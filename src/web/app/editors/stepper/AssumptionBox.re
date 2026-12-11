@@ -7,7 +7,7 @@ type proof_event =
   | EqualityRight(string);
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {ctx_entry: ProofCtx.entry};
 };
 

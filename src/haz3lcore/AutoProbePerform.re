@@ -16,7 +16,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
     | Some(
         InfoExp({
-          user_term: {term: Test(body) | HintedTest(body, _), _},
+          user_term: { term: Test(body) | HintedTest(body, _), _ },
           _,
         }),
       ) =>
@@ -26,12 +26,12 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
-    | Some(InfoExp({user_term: {term: Let(_, def, _), _}, _})) =>
+    | Some(InfoExp({ user_term: { term: Let(_, def, _), _ }, _ })) =>
       Some(IdTagged.rep_id(def))
-    | Some(InfoExp({user_term: {term: Seq(e1, _), _}, _})) =>
+    | Some(InfoExp({ user_term: { term: Seq(e1, _), _ }, _ })) =>
       Some(IdTagged.rep_id(e1))
-    | Some(InfoExp({user_term: {term: TyAlias(_), _}, _})) => None
-    | Some(InfoExp({user_term, _})) => Some(IdTagged.rep_id(user_term))
+    | Some(InfoExp({ user_term: { term: TyAlias(_), _ }, _ })) => None
+    | Some(InfoExp({ user_term, _ })) => Some(IdTagged.rep_id(user_term))
     | _ => None
     };
 
@@ -49,13 +49,13 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
             List.nth_exn(ancestors, idx - 1);
           };
         switch (Statics.Map.lookup(anc_id, statics)) {
-        | Some(InfoExp({user_term: {term: Let(_, def, body), _}, _})) =>
+        | Some(InfoExp({ user_term: { term: Let(_, def, body), _ }, _ })) =>
           if (Id.equal(child_id, IdTagged.rep_id(body))) {
             walk(idx - 1);
           } else {
             Some(IdTagged.rep_id(def));
           }
-        | Some(InfoExp({user_term: {term: Seq(e1, e2), _}, _})) =>
+        | Some(InfoExp({ user_term: { term: Seq(e1, e2), _ }, _ })) =>
           let e1_id = IdTagged.rep_id(e1);
           let e2_id = IdTagged.rep_id(e2);
           if (Id.equal(child_id, e1_id) || Id.equal(child_id, e2_id)) {
@@ -63,7 +63,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
           } else {
             Some(e1_id);
           };
-        | Some(InfoExp({user_term: {term: TyAlias(_, _, body), _}, _})) =>
+        | Some(InfoExp({ user_term: { term: TyAlias(_, _, body), _ }, _ })) =>
           if (Id.equal(child_id, IdTagged.rep_id(body))) {
             walk(idx - 1);
           } else {

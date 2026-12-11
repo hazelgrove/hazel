@@ -28,7 +28,7 @@ module Local = {
        calling get_inner_term_id(curr_node_info, Body) will return the id of the body "100 + 200".
        */
       switch (node.info) {
-      | InfoExp({user_term: term, _}) =>
+      | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
         | Let(pat, def, body) =>
           switch (inner_term) {
@@ -70,7 +70,7 @@ module Local = {
        the members), which must never be an edit target. */
     let is_module_member = (node: node): bool =>
       switch (node.info) {
-      | InfoExp({cls: Mod(_), _}) => true
+      | InfoExp({ cls: Mod(_), _ }) => true
       | _ => false
       };
 
@@ -253,7 +253,7 @@ module Local = {
     let pad_fusing_edges = (z: Zipper.t, seg: Segment.t): Segment.t => {
       let edge_token = (d: Direction.t, p: Piece.t): option(Token.t) =>
         switch (p) {
-        | Secondary({content: Whitespace(s) | Comment(s), _}) => Some(s)
+        | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
         | Grout(_)
         | Projector(_) => None
         | Tile(t) =>
@@ -305,7 +305,7 @@ module Local = {
        the run's linebreak ids and allocate only missing pieces. */
     let is_linebreak = (p: Piece.t): bool =>
       switch (p) {
-      | Secondary({content: Whitespace(s), _}) =>
+      | Secondary({ content: Whitespace(s), _ }) =>
         String.equal(s, Token.linebreak)
       | _ => false
       };
@@ -335,7 +335,7 @@ module Local = {
                   || module_body
                   && (
                     switch (p) {
-                    | Secondary({content: Whitespace(_), _}) => true
+                    | Secondary({ content: Whitespace(_), _ }) => true
                     | _ => false
                     }
                   ) =>
@@ -465,7 +465,7 @@ module Local = {
       };
     let is_space = (p: Piece.t): bool =>
       switch (p) {
-      | Secondary({content: Whitespace(w), _}) => w != Token.linebreak
+      | Secondary({ content: Whitespace(w), _ }) => w != Token.linebreak
       | _ => false
       };
     let is_mod_body = (t: Tile.t): bool =>
@@ -1643,7 +1643,7 @@ module Local = {
         /* an exception out of a structural action is OUR bug: dump the
            pre-action program and the action so it can be replayed in a test */
         Js_of_ocaml.(
-          Firebug.console##error_3(
+          Console.console##error_3(
             Js.string("[structural action] Failure: " ++ e),
             Js.string(Action.Structural.show(a)),
             Js.string(Printer.of_zipper(~holes="?", z)),

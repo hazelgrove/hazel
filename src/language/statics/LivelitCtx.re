@@ -5,16 +5,16 @@ type model_state = {
   set: TermBase.Exp.t => unit,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model_exp = TermBase.Exp.t /* of type model_t */;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type expansion_exp = TermBase.Exp.t /* of type expansion_t */;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action_exp = TermBase.Exp.t /* of type action_t */;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type send_action = action_exp => Ui_effect.t(unit);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
   id: Id.t,

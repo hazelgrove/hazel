@@ -27,7 +27,7 @@ open Util;
 
    */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   id: Id.t,
   expected_ty: Typ.t,
@@ -35,7 +35,7 @@ type entry = {
 
 /* Each co-context entry is a list of the uses of a variable
    within some scope, including their type demands */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = VarMap.t_(list(entry));
 
 let empty: t = VarMap.empty;
@@ -53,26 +53,25 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
 };
 
 /* Merge co-contexts, combining entry lists for the same variable name. */
-let union: list(t) => t =
-  co_ctxs => {
-    List.fold_left(
-      ~f=
-        (acc, co_ctx) =>
-          List.fold_left(
-            ~f=
-              (acc, (name, entries)) =>
-                if (VarMap.contains(acc, name)) {
-                  VarMap.update(acc, name, existing => existing @ entries);
-                } else {
-                  VarMap.extend(acc, (name, entries));
-                },
-            ~init=acc,
-            co_ctx,
-          ),
-      ~init=VarMap.empty,
-      co_ctxs,
-    );
-  };
+let union: list(t) => t = co_ctxs => {
+  List.fold_left(
+    ~f=
+      (acc, co_ctx) =>
+        List.fold_left(
+          ~f=
+            (acc, (name, entries)) =>
+              if (VarMap.contains(acc, name)) {
+                VarMap.update(acc, name, existing => existing @ entries);
+              } else {
+                VarMap.extend(acc, (name, entries));
+              },
+          ~init=acc,
+          co_ctx,
+        ),
+    ~init=VarMap.empty,
+    co_ctxs,
+  );
+};
 
 let singleton = (name, id, expected_ty): t => [
   (
@@ -86,16 +85,15 @@ let singleton = (name, id, expected_ty): t => [
   ),
 ];
 
-let meet: (Ctx.t, list(entry)) => Typ.t =
-  (ctx, entries) => {
-    let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
-    switch (
-      Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, expected_tys)
-    ) {
-    | None => Unknown(Internal) |> Typ.fresh
-    | Some(ty) => ty
-    };
+let meet: (Ctx.t, list(entry)) => Typ.t = (ctx, entries) => {
+  let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
+  switch (
+    Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, expected_tys)
+  ) {
+  | None => Unknown(Internal) |> Typ.fresh
+  | Some(ty) => ty
   };
+};
 
 let contains_hole = (co_ctx: t): bool =>
   Option.is_some(VarMap.lookup(co_ctx, "$hole"));

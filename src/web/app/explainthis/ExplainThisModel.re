@@ -3,18 +3,18 @@ open ExplainThisForm;
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type feedback_option =
   | ThumbsUp
   | ThumbsDown;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type example_model = {
   sub_id: example_id,
   feedback: feedback_option,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type form_model = {
   group: group_id,
   form: form_id,
@@ -22,13 +22,13 @@ type form_model = {
   examples: list(example_model),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type group_model = {
   group: group_id,
   selected: form_id,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   specificity_open: bool,
   forms: list(form_model),
@@ -36,26 +36,26 @@ type t = {
 };
 
 module Settings = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type highlight =
     | NoHighlight
     | One(Id.t)
     | All;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     show: bool,
     show_feedback: bool,
     highlight,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type highlight_action =
     | Toggle
     | Hover(Id.t)
     | UnsetHover;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | ToggleShowFeedback
     | SetHighlight(highlight_action);
@@ -158,12 +158,12 @@ let get_form_and_options =
 );
 
 // To prevent OCaml thinking t is a recursive type lower down
-[@deriving (show({with_path: false}), yojson, sexp)]
+[@deriving (show({ with_path: false }), yojson, sexp)]
 type explainthismodel = t;
 
 module Store =
   Store.F({
-    [@deriving (show({with_path: false}), yojson, sexp)]
+    [@deriving (show({ with_path: false }), yojson, sexp)]
     type t = explainthismodel;
     let default = () => init;
     let key = Store.ExplainThis;

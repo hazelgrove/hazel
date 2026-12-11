@@ -4,7 +4,7 @@ open Calc.Syntax;
 open Language;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     filter: Calc.t(string),
     all_rules: Calc.saved(ProofCtx.t),
@@ -19,7 +19,7 @@ module Model = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SetFilter(string);
 
@@ -65,12 +65,12 @@ module Update = {
           |> (
             String.equal(filter, "")
               ? x => x
-              : List.filter(~f=({name, _}: ProofCtx.entry) =>
+              : List.filter(~f=({ name, _ }: ProofCtx.entry) =>
                   StringUtil.subseq_search(name, filter)
                 )
           )
           |> List.map(~f=ctx_entry =>
-               AssumptionBox.Model.{ctx_entry: ctx_entry}
+               AssumptionBox.Model.{ ctx_entry: ctx_entry }
              )
           |> (
             String.equal(filter, "")
@@ -102,7 +102,7 @@ module Update = {
 module Selection = {
   open Cursor;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
 
   let get_cursor_info =
@@ -133,8 +133,8 @@ module View = {
         ~attrs=[
           Attr.value(model.filter |> Calc.get_value),
           Attr.placeholder("search assumptions..."),
-          Attr.on_focus(_ => take_focus()),
-          Attr.on_input((_, s) => inject(SetFilter(s))),
+          Attr.on_focus_js_of_ocaml(_ => take_focus()),
+          Attr.on_input_js_of_ocaml((_, s) => inject(SetFilter(s))),
         ],
         (),
       ),

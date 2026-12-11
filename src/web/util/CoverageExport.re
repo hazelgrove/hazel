@@ -31,7 +31,7 @@ let files = (main_snapshot: unit => option(string)): list(file) => {
 
 let files_js = main_snapshot =>
   files(main_snapshot)
-  |> List.map(~f=({name, contents}) =>
+  |> List.map(~f=({ name, contents }) =>
        Js.Unsafe.obj([|
          ("name", Js.Unsafe.inject(Js.string(name))),
          ("contents", Js.Unsafe.inject(Js.string(contents))),
@@ -41,7 +41,7 @@ let files_js = main_snapshot =>
   |> Js.array;
 
 let save = main_snapshot =>
-  List.iter(files(main_snapshot), ~f=({name, contents}) =>
+  List.iter(files(main_snapshot), ~f=({ name, contents }) =>
     Util.JsUtil.download_string_file(
       ~filename=name,
       ~content_type="application/octet-stream",

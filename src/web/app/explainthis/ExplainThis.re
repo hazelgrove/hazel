@@ -16,14 +16,14 @@ let feedback_view = (message, up_active, up_action, down_active, down_action) =>
       div(
         ~attrs=[
           clss(["option"] @ (up_active ? ["active"] : [])),
-          Attr.on_click(up_action),
+          Attr.on_click_js_of_ocaml(up_action),
         ],
         [text("👍")],
       ),
       div(
         ~attrs=[
           clss(["option"] @ (down_active ? ["active"] : [])),
-          Attr.on_click(down_action),
+          Attr.on_click_js_of_ocaml(down_action),
         ],
         [text("👎")],
       ),
@@ -100,19 +100,20 @@ let highlight =
   let classes = clss(["highlight-" ++ c, "clickable"]);
   let attrs = [
     classes,
-    Attr.on_mouseenter(_ =>
+    Attr.on_mouseenter_js_of_ocaml(_ =>
       globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
     ),
-    Attr.on_mouseleave(_ =>
+    Attr.on_mouseleave_js_of_ocaml(_ =>
       globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
     ),
-    Attr.on_click(_ => globals.inject_global(JumpToTile(id))),
+    Attr.on_click_js_of_ocaml(_ => globals.inject_global(JumpToTile(id))),
   ];
   (Node.span(~attrs, msg), mapping);
 };
 
 let memo_parse =
-  Core.Memo.general(~cache_size_bound=1000, code =>
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=1000, code =>
     Parser.to_zipper(~root=Exp, String.strip(code))
   );
 
@@ -146,7 +147,7 @@ let mk_translation_doc =
       (List.append(msg, nodes), mapping);
     | Omd.Text(_, d) => (List.append(msg, [Node.text(d)]), mapping)
     | Omd.Code(_, d) => (List.append(msg, [code_node(d)]), mapping)
-    | Omd.Link(_, {label, destination, _}) =>
+    | Omd.Link(_, { label, destination, _ }) =>
       let (d, mapping) = translate_inline(label, [], mapping, ~inject);
       let id =
         switch (Id.of_string(destination)) {
@@ -327,7 +328,7 @@ let mk_explanation =
 
 let expander_deco =
     (
-      ~globals as {font_metrics, _} as globals: Globals.t,
+      ~globals as { font_metrics, _ } as globals: Globals.t,
       ~docs: ExplainThisModel.t,
       ~inject,
       ~options: list((ExplainThisForm.form_id, Segment.t)),
@@ -387,7 +388,7 @@ let expander_deco =
               Node.div(
                 ~attrs=[
                   clss(classes),
-                  Attr.on_click(update_group_selection),
+                  Attr.on_click_js_of_ocaml(update_group_selection),
                 ],
                 [code_view],
               );
@@ -423,7 +424,7 @@ let expander_deco =
     Node.div(
       ~attrs=[
         clss(["expandable-target"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           inject(ExplainThisUpdate.SpecificityOpen(!docs.specificity_open))
         ),
       ],
@@ -448,7 +449,7 @@ let example_view =
         ~attrs=[Attr.id("examples")],
         List.mapi(
           ~f=
-            (_, {term, message, sub_id, _}: ExplainThisForm.example) => {
+            (_, { term, message, sub_id, _ }: ExplainThisForm.example) => {
               let feedback =
                 globals.settings.explainThis.show_feedback
                   ? [
@@ -600,9 +601,9 @@ let decide_deduction =
   let explanation =
     switch (info_deduction) {
     | None => "Deduction Not Available"
-    | Some({res: Correct, _}) => "✅ Correct"
-    | Some({res: Pending(p), _}) => DrvGrading.ExternalError.show(p)
-    | Some({res: PartialCorrect(specced), _}) =>
+    | Some({ res: Correct, _ }) => "✅ Correct"
+    | Some({ res: Pending(p), _ }) => DrvGrading.ExternalError.show(p)
+    | Some({ res: PartialCorrect(specced), _ }) =>
       if (globals.settings.explainThis.highlight == All) {
         sprintf(
           "❓ Correct until stop at a hole %s)",
@@ -611,7 +612,7 @@ let decide_deduction =
       } else {
         "❓ Correct until stop at a hole";
       }
-    | Some({res: Incorrect(failure), _}) =>
+    | Some({ res: Incorrect(failure), _ }) =>
       (
         switch (failure) {
         | Mismatch(expected, actual) =>
@@ -647,13 +648,13 @@ let decide_deduction =
                  ~f=
                    Base.map_piece(~f_piece=(cont, piece) => {
                      switch (piece) {
-                     | Tile({children: [], _} as t)
+                     | Tile({ children: [], _ } as t)
                          when
                            switch (Tile.mold(t).nibs) {
-                           | ({shape: Convex, _}, {shape: Convex, _}) =>
+                           | ({ shape: Convex, _ }, { shape: Convex, _ }) =>
                              true
-                           | ({shape: Concave(_), _}, _)
-                           | (_, {shape: Concave(_), _}) => false
+                           | ({ shape: Concave(_), _ }, _)
+                           | (_, { shape: Concave(_), _ }) => false
                            } =>
                        let label = Tile.label(t) |> List.hd_exn;
                        let (_, syntax) = Map.find_exn(map, label);
@@ -831,28 +832,28 @@ let decide =
   };
 
   switch (info) {
-  | Some(InfoMod({cls, _})) =>
+  | Some(InfoMod({ cls, _ })) =>
     switch (cls) {
     | Mod(ModLet) => message_single(ModLetDecl.single)
     | Mod(ModType) => message_single(ModTypeDecl.single)
     | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
     | _ => Prose("Module item")
     }
-  | Some(InfoSig({cls, _})) =>
+  | Some(InfoSig({ cls, _ })) =>
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
-  | Some(InfoExp({cls: Mod(ModLet), _})) =>
+  | Some(InfoExp({ cls: Mod(ModLet), _ })) =>
     message_single(ModLetDecl.single)
-  | Some(InfoExp({cls: Mod(ModType), _})) =>
+  | Some(InfoExp({ cls: Mod(ModType), _ })) =>
     message_single(ModTypeDecl.single)
-  | Some(InfoExp({cls: Mod(ModuleMod), _})) =>
+  | Some(InfoExp({ cls: Mod(ModuleMod), _ })) =>
     message_single(ModuleKeywordDecl.single)
-  | Some(InfoExp({cls: Mod(_), _})) => Prose("Module item")
-  | Some(InfoExp({user_term: term, _})) =>
+  | Some(InfoExp({ cls: Mod(_), _ })) => Prose("Module item")
+  | Some(InfoExp({ user_term: term, _ })) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -990,7 +991,7 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_var(~pat_id, ~body_id, ~name=var),
           )
-        | Tuple([{term: TupLabel(l, p), _}]) =>
+        | Tuple([{ term: TupLabel(l, p), _ }]) =>
           let group =
             FunctionExp.functions_tuplabel(
               ~label_id=Pat.rep_id(l),
@@ -1327,28 +1328,28 @@ let decide =
         let exp1_id = IdTagged.rep_id(left);
         let exp2_id = IdTagged.rep_id(right);
         get_message(SeqExp.seqs(~exp1_id, ~exp2_id));
-      | Filter(Filter({act: (Step, One), pat}), body) =>
+      | Filter(Filter({ act: (Step, One), pat }), body) =>
         message_single(
           FilterExp.filter_pause(
             ~p_id=Exp.rep_id(pat),
             ~body_id=Exp.rep_id(body),
           ),
         )
-      | Filter(Filter({act: (Step, All), pat}), body) =>
+      | Filter(Filter({ act: (Step, All), pat }), body) =>
         message_single(
           FilterExp.filter_debug(
             ~p_id=Exp.rep_id(pat),
             ~body_id=Exp.rep_id(body),
           ),
         )
-      | Filter(Filter({act: (Eval, All), pat}), body) =>
+      | Filter(Filter({ act: (Eval, All), pat }), body) =>
         message_single(
           FilterExp.filter_eval(
             ~p_id=Exp.rep_id(pat),
             ~body_id=Exp.rep_id(body),
           ),
         )
-      | Filter(Filter({act: (Eval, One), pat}), body) =>
+      | Filter(Filter({ act: (Eval, One), pat }), body) =>
         message_single(
           FilterExp.filter_hide(
             ~p_id=Exp.rep_id(pat),
@@ -1448,7 +1449,7 @@ let decide =
       | Projector(_, e) => get_message_exp(e.term)
       };
     get_message_exp(term.term);
-  | Some(InfoPat({user_term: term, _})) =>
+  | Some(InfoPat({ user_term: term, _ })) =>
     switch (bypass_parens_pat(term).term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
@@ -1538,7 +1539,7 @@ let decide =
       // Shouldn't be hit?
       NoDoc
     }
-  | Some(InfoTyp({user_term: term, _} as typ_info)) =>
+  | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
@@ -1667,7 +1668,7 @@ let decide =
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
     }
-  | Some(InfoDrv({term, _})) =>
+  | Some(InfoDrv({ term, _ })) =>
     let (syntax, msg) =
       switch (term) {
       | Exp(exp) => DrvDoc.exp_form(exp)
@@ -1713,7 +1714,7 @@ let view_doc =
       ),
       [],
     )
-  | Doc({group, form, options, explanation, colorings, _}) =>
+  | Doc({ group, form, options, explanation, colorings, _ }) =>
     let (explanation, color_map) =
       mk_explanation(~globals, ~inject, group.id, form.id, explanation, docs);
     let root =
@@ -1779,8 +1780,8 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   | Prose(_)
   | DrvSyntax(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
-  | Doc({color_map: Some(color_map), _}) => color_map
-  | Doc({explanation, _}) =>
+  | Doc({ color_map: Some(color_map), _ }) => color_map
+  | Doc({ explanation, _ }) =>
     snd(mk_translation(~globals, ~inject=_ => (), explanation))
   };
 
@@ -1844,12 +1845,12 @@ let view =
     ]
     @ (
       switch (info.deduction) {
-      | Some({rule, _}) => [
+      | Some({ rule, _ }) => [
           section(
             ~section_clss="syntactic-form",
             ~title=
               switch (rule) {
-              | Some({rule, _}) => Rule.show(rule)
+              | Some({ rule, _ }) => Rule.show(rule)
               | None => "Unknown Rule"
               },
             syn_form_Drv @ explanation_Drv,

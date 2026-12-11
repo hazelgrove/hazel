@@ -2,7 +2,7 @@ open Util;
 open HighLevelNodeMap.Public;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Store paths, not ids, as ids may change with binding edits
     // Definitely a thought experiment, can revisit in future
@@ -12,7 +12,7 @@ module Model = {
 
 module Utils = {
   let init = (): Model.t => {
-    {expanded_paths: []};
+    { expanded_paths: [] };
   };
 
   let add_paths = (paths: list(string), agent_view: Model.t): Model.t => {
@@ -47,7 +47,7 @@ module Utils = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Expand(list(string))
     | Collapse(list(string));

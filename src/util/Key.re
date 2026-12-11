@@ -1,27 +1,27 @@
 open Ppx_yojson_conv_lib.Yojson_conv;
 open Js_of_ocaml;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type dir =
   | KeyUp
   | KeyDown;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type key =
   | D(string)
   | U(string);
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type sys =
   | Mac
   | PC;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type held =
   | Down
   | Up;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type t = {
   key,
   code: string,
@@ -68,8 +68,8 @@ let mk = (dir, evt): t => {
 let handler = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
   Virtual_dom.Vdom.(
     Attr.many([
-      Attr.on_keydown(evt => f(mk(KeyDown, evt))),
-      Attr.on_keyup(evt => f(mk(KeyUp, evt))),
+      Attr.on_keydown_js_of_ocaml(evt => f(mk(KeyDown, evt))),
+      Attr.on_keyup_js_of_ocaml(evt => f(mk(KeyUp, evt))),
       Attr.tabindex(0),
     ])
   );
@@ -80,7 +80,7 @@ let handler = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
 let listener = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
   Virtual_dom.Vdom.(
     Attr.many([
-      Attr.on_keydown(evt => f(mk(KeyDown, evt))),
-      Attr.on_keyup(evt => f(mk(KeyUp, evt))),
+      Attr.on_keydown_js_of_ocaml(evt => f(mk(KeyDown, evt))),
+      Attr.on_keyup_js_of_ocaml(evt => f(mk(KeyUp, evt))),
     ])
   );

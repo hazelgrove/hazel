@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   siblings: Siblings.t,
   ancestors: Ancestors.t,
@@ -47,16 +47,16 @@ let pop = (d: Direction.t, rs: t): option((Piece.t, t)) =>
     }
   };
 
-let zip = (~sel=Segment.empty, {siblings, ancestors}: t) =>
+let zip = (~sel=Segment.empty, { siblings, ancestors }: t) =>
   Ancestors.zip(Siblings.zip(~sel, siblings), ancestors);
 
-let local_missing_shards = ({siblings, ancestors}: t): list(Tile.t) => {
+let local_missing_shards = ({ siblings, ancestors }: t): list(Tile.t) => {
   Siblings.local_missing_shards(siblings)
   @ Ancestors.local_missing_shards(ancestors);
 };
 
 let parent =
-    (~sel=Segment.empty, {siblings: (l_sibs, r_sibs), ancestors}: t)
+    (~sel=Segment.empty, { siblings: (l_sibs, r_sibs), ancestors }: t)
     : option(Piece.t) =>
   ancestors
   |> Ancestors.parent
@@ -67,7 +67,7 @@ let parent =
  * annotation ':' in patterns). This looks at the right nib
  * of the last tile to the left, which determines what sort
  * should come next - the same logic used by Segment.remold. */
-let sort = (~root, {siblings: (pre, _), ancestors}: t): Sort.t => {
+let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
   let outer_sort = Ancestors.sort(root, ancestors);
   let rec find_last_tile =
     fun
@@ -142,7 +142,7 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
     };
   };
 
-let remold = ({siblings, ancestors}: t, root: Sort.t): t => {
+let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   let s = Ancestors.sort(root, ancestors);
   let siblings = Siblings.remold(siblings, s);
   let ancestors = remold_parent(~root, ancestors);
@@ -152,7 +152,7 @@ let remold = ({siblings, ancestors}: t, root: Sort.t): t => {
   };
 };
 
-let regrout = (d: Direction.t, {siblings, ancestors}: t): t => {
+let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 
   let ancestors = Ancestors.regrout(ancestors);
@@ -280,7 +280,7 @@ let reassemble = (rs: t): t => {
       ) {
       | (_, None) => failwith("impossible")
       | (None, Some((inner_r, match_r, outer_r))) =>
-        let {siblings: (pre, suf), ancestors} =
+        let { siblings: (pre, suf), ancestors } =
           go({
             ...rs,
             siblings: (fst(rs.siblings), outer_r),

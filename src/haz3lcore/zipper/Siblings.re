@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = (Segment.t, Segment.t);
 
 let unzip: (int, Segment.t) => t = ListUtil.split_n;
@@ -91,8 +91,10 @@ let neighbor = (d: Direction.t, (l, r): t): option(Piece.t) =>
   | Right => ListUtil.hd_opt(r)
   };
 
-let neighbors: t => (option(Piece.t), option(Piece.t)) =
-  n => (neighbor(Left, n), neighbor(Right, n));
+let neighbors: t => (option(Piece.t), option(Piece.t)) = n => (
+  neighbor(Left, n),
+  neighbor(Right, n),
+);
 
 let trim_secondary = ((l_sibs, r_sibs): t) => (
   Segment.trim_secondary(Right, l_sibs),

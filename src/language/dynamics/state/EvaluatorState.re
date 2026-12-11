@@ -18,7 +18,7 @@ open Util;
  most of the work in appending states.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   initial_step_count: int,
   theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
@@ -76,7 +76,7 @@ let empty_at = (step_count: int): t => {
   step_count,
 };
 
-let get_step_count = ({step_count, _}: t): int => step_count;
+let get_step_count = ({ step_count, _ }: t): int => step_count;
 
 let shift_sample = (delta: int, s: Sample.t): Sample.t => {
   ...s,
@@ -172,13 +172,13 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
   };
 };
 
-let get_tests = ({tests, _}) => tests;
+let get_tests = ({ tests, _ }) => tests;
 
-let get_probes = ({probes, _}) => probes;
+let get_probes = ({ probes, _ }) => probes;
 
-let get_theorems = ({theorems, _}) => theorems;
+let get_theorems = ({ theorems, _ }) => theorems;
 
-let get_incr_eval = ({incr_eval, _}: t) => incr_eval;
+let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
 let add_incr_entry = (state: t, id: Id.t, entry: IncrEval.entry(t)): t => {
   ...state,
@@ -209,7 +209,7 @@ let update =
       ),
   };
 
-  let add_theorem = ({theorems, _} as es, id, name, env, goal) => {
+  let add_theorem = ({ theorems, _ } as es, id, name, env, goal) => {
     {
       ...es,
       theorems: theorems |> List.append([(id, name, env, goal)]),
@@ -254,7 +254,7 @@ let update =
             call_stack,
             add_test(state, instance_report),
           )
-        | RecordPatMatch({samples: sample_closures, _}) =>
+        | RecordPatMatch({ samples: sample_closures, _ }) =>
           /* Pattern probes are recorded at the current step, then we
            * increment to ensure patterns don't share step boundaries
            * with subsequent expressions (which would cause incorrect

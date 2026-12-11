@@ -104,7 +104,7 @@
 open Util;
 
 /* Record of which shards were originally present in an incomplete tile */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type shard_record = {
   /* partially-typed shards absorbed from prefix tokens */
   prefixes: list(Language.IdTagged.IdTag.shard_prefix),
@@ -133,7 +133,7 @@ let masks_of_records =
   );
 
 /* A single delimiter to be inserted, with hole info */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type delimiter_info = {
   text: string, /* The delimiter token (e.g., "in", "->", ")") */
   trailing_hole: option(Grout.shape), /* A synthesized hole after this delimiter */
@@ -150,7 +150,7 @@ type delimiter_info = {
 
 /* Information about a single insertion point for visualization.
  * Positions are looked up later using the adjacent piece ID. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type insertion = {
   adjacent_id: Id.t, /* ID of piece adjacent to insertion point */
   side: Direction.t, /* Which side of the adjacent piece (Left or Right) */
@@ -169,7 +169,7 @@ let anchor_point = (measured: Measured.t, ins: insertion): option(Point.t) =>
      );
 
 /* Result of completing a segment */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_result = {
   completed_seg: Segment.t,
   shard_records: list(shard_record),
@@ -352,7 +352,7 @@ let is_prefix_witness =
 let prefix_of_witness =
     (p: Piece.t, shard: int): option(Language.IdTagged.IdTag.shard_prefix) =>
   switch (p) {
-  | Tile({id, _} as t) when Tile.arity(t) == 1 =>
+  | Tile({ id, _ } as t) when Tile.arity(t) == 1 =>
     Some({
       shard,
       len: Token.length(Tile.token(t, 0)),
@@ -438,7 +438,7 @@ let middle_split_plan =
         indexed
         |> List.filter_map(~f=((j, pc): (int, Piece.t)) =>
              switch (pc) {
-             | Grout({shape: Concave, _}) => legal(j)
+             | Grout({ shape: Concave, _ }) => legal(j)
              | _ => None
              }
            );
@@ -666,7 +666,7 @@ let opener_schedule =
               && Tile.is_complete(t)
               && (
                 switch (Tile.nibs(t)) {
-                | ({shape: Nib.Shape.Convex, _}, {shape: Concave(_), _}) =>
+                | ({ shape: Nib.Shape.Convex, _ }, { shape: Concave(_), _ }) =>
                   true
                 | _ => false
                 }
@@ -765,7 +765,7 @@ let opener_schedule =
             List.init(max(idx - at, 0), ~f=k => at + k)
             |> List.filter(~f=j =>
                  switch (List.nth_exn(subseg, j)) {
-                 | Piece.Grout({shape: Concave, _}) => true
+                 | Piece.Grout({ shape: Concave, _ }) => true
                  | _ => false
                  }
                )
@@ -808,7 +808,7 @@ let opener_schedule =
           List.init(max(idx - at, 0), ~f=k => at + k)
           |> List.filter_map(~f=j =>
                switch (List.nth_exn(subseg, j)) {
-               | Piece.Tile({children: [], _} as t) as pc
+               | Piece.Tile({ children: [], _ } as t) as pc
                    when Tile.arity(t) == 1 =>
                  Some((j, pc))
                | _ => None
@@ -835,7 +835,7 @@ let opener_schedule =
           candidates
           |> List.filter_map(~f=((j, pc)) =>
                switch (pc) {
-               | Piece.Tile({id, _} as t) =>
+               | Piece.Tile({ id, _ } as t) =>
                  let tok = Tile.token(t, 0);
                  (Token.length(tok) >= 2 || corroborated(j))
                  && Token.length(tok) < Token.length(opener_text)
@@ -855,7 +855,7 @@ let opener_schedule =
         | [(j, tok, id)] =>
           let debris =
             switch (List.nth(subseg, j + 1)) {
-            | Some(Piece.Grout({id, shape: Concave})) => Some(id)
+            | Some(Piece.Grout({ id, shape: Concave })) => Some(id)
             | _ => None
             };
           Some((
@@ -927,8 +927,8 @@ let insert_openers =
         };
         switch (act, ps) {
         | (
-            ReplaceWitness({debris: Some(_), _}),
-            [_, Piece.Grout({shape: Concave, _}), ...ptl],
+            ReplaceWitness({ debris: Some(_), _ }),
+            [_, Piece.Grout({ shape: Concave, _ }), ...ptl],
           ) =>
           openers @ splice(i + 2, ptl, rest)
         | (_, [_, ...ptl]) => openers @ splice(i + 1, ptl, rest)
@@ -1119,7 +1119,7 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
         | _ => false
         } =>
     true
-  | Some(Tile({children: [], _} as t)) when Tile.arity(t) == 1 =>
+  | Some(Tile({ children: [], _ } as t)) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
     incomplete_acc
     |> List.exists(~f=(it: Tile.t) => {
@@ -1372,7 +1372,7 @@ let drop_dangling_grout = (subseg: Segment.t): Segment.t => {
     let rec go = (secs, ps) =>
       switch (ps) {
       | [Piece.Secondary(_) as w, ...rest] => go([w, ...secs], rest)
-      | [Piece.Grout({shape: Concave, _}), ...rest] =>
+      | [Piece.Grout({ shape: Concave, _ }), ...rest] =>
         List.rev_append(secs, rest)
       | _ => List.rev_append(secs, ps)
       };
@@ -1455,7 +1455,7 @@ let find_trailing_site =
         List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
         |> List.filter(~f=j =>
              switch (List.nth_exn(seg, j)) {
-             | Piece.Grout({shape: Concave, _}) => true
+             | Piece.Grout({ shape: Concave, _ }) => true
              | _ => false
              }
            )
@@ -1508,7 +1508,7 @@ let place_trailing_shards =
     if (j > floor) {
       switch (List.nth(seg, j - 1)) {
       | Some(Piece.Secondary(_))
-      | Some(Piece.Grout({shape: Concave, _})) =>
+      | Some(Piece.Grout({ shape: Concave, _ })) =>
         back_over_boundary(seg, j - 1, floor)
       | _ => j
       };
@@ -1871,7 +1871,7 @@ let verify_holes =
           ? first_content(ListUtil.split_n(i + 1, sg) |> snd)
           : Option.bind(List.nth(t.children, k), ~f=ch => first_content(ch));
       switch (probe) {
-      | Some(Piece.Grout({shape, id, _})) when fresh(id) => Some(shape)
+      | Some(Piece.Grout({ shape, id, _ })) when fresh(id) => Some(shape)
       | _ => None
       };
     };
@@ -2620,7 +2620,7 @@ let derive_insertions =
                 let trailing_hole =
                   j + 1 < b
                     ? switch (fst(arr[j + 1])) {
-                      | LPiece(Grout({shape, _})) => Some(shape)
+                      | LPiece(Grout({ shape, _ })) => Some(shape)
                       | _ => None
                       }
                     : None;
@@ -2713,4 +2713,9 @@ let for_editor = (seg: Segment.t): completion_result => {
 /* Rendered per frame by every completion-aware decoration (quiver
    chips, arm curtailing) and by tab dispatch — memoized on the
    segment so one edit-state completes once. */
-let for_editor = Core.Memo.general(~cache_size_bound=64, for_editor);
+let for_editor =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=64,
+    for_editor,
+  );

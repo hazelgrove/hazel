@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type state = {
   zipper: Zipper.t,
   col_target: option(int),
@@ -228,7 +228,7 @@ let rec go =
           ~syntax: CachedSyntax.t,
           ~root,
           a: Action.t,
-          {zipper: z, col_target}: state,
+          { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
   let maybe_reassoc = Reassociate.go;
@@ -603,7 +603,7 @@ let rec go =
         ZipperBase.MapPiece.go(
           p => {
             switch (p) {
-            | Tile({id, form: Tok(marker), _})
+            | Tile({ id, form: Tok(marker), _ })
                 when marker == Token.implicit_hole_marker =>
               old_markers := [id, ...old_markers^]
             | _ => ()
@@ -619,7 +619,7 @@ let rec go =
         List.map(
           ~f=
             fun
-            | Piece.Grout({id, shape: Convex}) =>
+            | Piece.Grout({ id, shape: Convex }) =>
               Piece.Tile({
                 id,
                 form: Tok(Token.implicit_hole_marker),
@@ -646,7 +646,7 @@ let rec go =
                ~f=
                  ZipperBase.MapPiece.go(p =>
                    switch (p) {
-                   | Tile({id, form: Tok(marker), _})
+                   | Tile({ id, form: Tok(marker), _ })
                        when
                          String.equal(marker, Token.implicit_hole_marker)
                          && !List.mem(old_markers^, id, ~equal=Id.equal) => [

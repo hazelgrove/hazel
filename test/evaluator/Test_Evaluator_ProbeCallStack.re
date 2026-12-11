@@ -340,7 +340,7 @@ let step_into_frame_tests = [
       let term_kind = (info_map, id): string =>
         switch (Statics.Map.lookup(id, info_map)) {
         | None => "NOT_IN_MAP"
-        | Some(Info.InfoExp({user_term: {term, _}, _})) =>
+        | Some(Info.InfoExp({ user_term: { term, _ }, _ })) =>
           switch (term) {
           | Fun(_) => "Fun"
           | TypFun(_) => "TypFun"
@@ -380,7 +380,8 @@ let step_into_frame_tests = [
           | None => false
           | Some(id) =>
             switch (Statics.Map.lookup(id, info_map)) {
-            | Some(Info.InfoExp({user_term: {term: Fun(_), _}, _})) => true
+            | Some(Info.InfoExp({ user_term: { term: Fun(_), _ }, _ })) =>
+              true
             | _ => false
             }
           };

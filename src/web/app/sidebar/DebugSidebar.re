@@ -66,7 +66,7 @@ let copy_button = (on_copy: unit => Effect.t(unit)): Node.t =>
     ~attrs=[
       clss(["debug-copy-button"]),
       Attr.title("Copy to clipboard"),
-      Attr.on_click(_ => on_copy()),
+      Attr.on_click_js_of_ocaml(_ => on_copy()),
     ],
     [text({|⧉|})],
   );
@@ -105,7 +105,7 @@ let section =
     div(
       ~attrs=[
         clss(["debug-section-title"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           globals.inject_global(Set(Sidebar(ToggleDebugExpanded(title))))
         ),
       ],
@@ -162,7 +162,7 @@ let field_collapsible =
     span(
       ~attrs=[
         clss(["debug-field-chevron"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           globals.inject_global(Set(Sidebar(ToggleDebugExpanded(label))))
         ),
       ],
@@ -240,16 +240,16 @@ let ctx_row = (label: Node.t, body: option(Node.t)): Node.t =>
 
 let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
   switch (entry) {
-  | VarEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ }) =>
     ctx_row(text(name ++ " :"), Some(typ_node(~globals, typ)))
-  | ConstructorEntry({name, typ, _}) =>
+  | ConstructorEntry({ name, typ, _ }) =>
     ctx_row(text("ctor " ++ name ++ " :"), Some(typ_node(~globals, typ)))
-  | TVarEntry({name, kind: Singleton(ty), _}) =>
+  | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     ctx_row(
       text("type " ++ TyVar.show(name) ++ " ="),
       Some(typ_node(~globals, ty)),
     )
-  | TVarEntry({name, kind: Abstract, _}) =>
+  | TVarEntry({ name, kind: Abstract, _ }) =>
     ctx_row(text("type " ++ TyVar.show(name)), None)
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
   };
@@ -299,16 +299,16 @@ let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
    what's displayed in rendered mode (raw mode copies `show`). */
 let ctx_entry_text = (entry: Ctx.entry): string =>
   switch (entry) {
-  | VarEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ }) =>
     name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
-  | ConstructorEntry({name, typ, _}) =>
+  | ConstructorEntry({ name, typ, _ }) =>
     "ctor " ++ name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
-  | TVarEntry({name, kind: Singleton(ty), _}) =>
+  | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     "type "
     ++ TyVar.show(name)
     ++ " = "
     ++ typ_to_text(~settings=code_settings, ty)
-  | TVarEntry({name, kind: Abstract, _}) => "type " ++ TyVar.show(name)
+  | TVarEntry({ name, kind: Abstract, _ }) => "type " ++ TyVar.show(name)
   | LivelitEntry(_) => "livelit"
   };
 
@@ -416,9 +416,9 @@ let warnings_str = (warnings: list(Warning.list_item)): string =>
 let label_inference_str = (li: option(Info.label_inference(_))): string =>
   switch (li) {
   | None => "None"
-  | Some(SingletonLabelInference({label, _})) =>
+  | Some(SingletonLabelInference({ label, _ })) =>
     "SingletonLabelInference(" ++ label ++ ")"
-  | Some(MultiLabelInference({reordered, introduced_labels})) =>
+  | Some(MultiLabelInference({ reordered, introduced_labels })) =>
     sprintf(
       "MultiLabelInference(reordered=%b, introduced=[%s])",
       reordered,
@@ -671,7 +671,7 @@ let measured_fields =
     (p: Haz3lcore.Piece.t, measured: Haz3lcore.Measured.t): list(Node.t) =>
   switch (Haz3lcore.Measured.find_by_id(Haz3lcore.Piece.id(p), measured)) {
   | None => [field_str("measurement", "(not measured)")]
-  | Some({origin, last}) => [
+  | Some({ origin, last }) => [
       field_str("origin", sprintf("row %d, col %d", origin.row, origin.col)),
       field_str("last", sprintf("row %d, col %d", last.row, last.col)),
     ]
@@ -738,7 +738,7 @@ let toggle_bar = (~globals: Globals.t): Node.t => {
       div(
         ~attrs=[
           clss(["debug-toggle-button"]),
-          Attr.on_click(on_click),
+          Attr.on_click_js_of_ocaml(on_click),
           Attr.title("Toggle between rendered code and raw `show` output"),
         ],
         [text(raw ? "Show rendered" : "Show raw")],

@@ -338,7 +338,7 @@ let skip_refractor_dead_rows =
   Id.Map.fold(
     refractor_rows, ~init=candidate, ~f=(~key as id, ~data as height, acc) =>
     switch (Measured.find_by_id(id, measured)) {
-    | Some({last, _})
+    | Some({ last, _ })
         when height > 0 && acc >= last.row + 1 && acc <= last.row + height =>
       dir > 0 ? last.row + height + 1 : last.row
     | _ => acc
@@ -429,7 +429,7 @@ let to_next_problem =
     problem_ids
     |> Stdlib.Seq.filter_map(id =>
          switch (Measured.find_by_id(id, measured)) {
-         | Some({origin, _}) => Some((id, origin))
+         | Some({ origin, _ }) => Some((id, origin))
          | None => None
          }
        )

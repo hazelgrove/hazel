@@ -6,7 +6,7 @@ open Ppx_yojson_conv_lib.Yojson_conv;
 module Model = {
   /** Typed payloads for the inline output of chat slash commands (/cost, /credits, /usage, /help).
       Carries the raw values so the view layer owns formatting. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type cost_output = {
     cost_model: string, // "" if no model selected
     cost_input_tokens: int,
@@ -14,13 +14,13 @@ module Model = {
     cost_estimated_usd: option(float) // None when no model selected
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type credits_output = {
     credits_used: float,
     credits_total: float,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type usage_output = {
     usage_label: option(string),
     usage_is_free_tier: bool,
@@ -32,16 +32,16 @@ module Model = {
     usage_remaining: option(float),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type help_entry = {
     help_name: string,
     help_description: string,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type help_output = {help_entries: list(help_entry)};
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type slash_command_payload =
     | CostOutput(cost_output)
     | CreditsOutput(credits_output)
@@ -51,7 +51,7 @@ module Model = {
     | Notice(string) // plain-text confirmation (e.g., toggle ack)
     | SlashError(string);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type system_kind =
     | ApiFailure
     | DeveloperNotes // Only one should exist
@@ -62,7 +62,7 @@ module Model = {
     | SlashCommandOutput(slash_command_payload) // Inline result of a chat slash command. UI-only.
     | CompactionSummary(string); // method label for UI; ends API prefix before this on older turns
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   // Separating like such, as agent messages appear on left
   // User messages appear on right
   // System messages auxillary
@@ -72,7 +72,7 @@ module Model = {
     | User
     | System(system_kind);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Id.t,
     content: string,
@@ -523,7 +523,7 @@ module Utils = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetToolResultExpanded(bool);
 
