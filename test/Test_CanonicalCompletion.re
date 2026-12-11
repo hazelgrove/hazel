@@ -1996,7 +1996,50 @@ let depth_count_tests = [
   ),
 ];
 
+/* A theorem typed without its proof gets a hole for the proof from
+   completion. Editing the statement keeps the hole's id, which the
+   stepper's rows for the unwritten proof are keyed by. */
+let stable_hole_tests = [
+  test_case(
+    "a completed theorem's proof keeps its id",
+    `Quick,
+    () => {
+      let proof_id = (z: Zipper.t): string => {
+        let found = ref("none");
+        let _: Language.Exp.t =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e: Language.Exp.t) => {
+                switch (e.term) {
+                | Theorem(_, _, proof, _) =>
+                  found := Id.to_string(Language.Proof.rep_id(proof))
+                | _ => ()
+                };
+                continue(e);
+              },
+            MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          );
+        found^;
+      };
+      let typed =
+        Test_Editing.perform(
+          Zipper.init(),
+          Test_Editing.mk("theorem t = 1¦"),
+        );
+      let edited = Test_Editing.perform(typed, [Action.Insert("2")]);
+      check(Alcotest.bool, "a theorem", true, proof_id(typed) != "none");
+      check(
+        string_testable,
+        "the proof's id",
+        proof_id(typed),
+        proof_id(edited),
+      );
+    },
+  ),
+];
+
 let tests: list((string, list(Alcotest.test_case(unit)))) = [
+  ("CanonicalCompletion: stable hole ids", stable_hole_tests),
   (
     "CanonicalCompletion: depth",
     run_completion_tests(depth_tests) @ depth_count_tests,

@@ -2141,11 +2141,13 @@ let of_semantic_source =
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+      let completed =
+        CanonicalCompletion.stable_hole_ids(~input=seg, result.completed_seg);
       (
-        go_impl(~masks, result.completed_seg),
+        go_impl(~masks, completed),
         {
           source: seg,
-          completed: result.completed_seg,
+          completed,
         },
       );
     },
