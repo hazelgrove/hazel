@@ -46,6 +46,43 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
   | None => false
   };
 
+/* Whether a constructor's own type [ty_con], unrolled, is consistent with
+   [ty], the type it is ascribed, unrolled: the question both constructor
+   arms of [transition] ask. Every constructor application the evaluator
+   ascribes asks it of two copies of the same sum type, a full meet each
+   time; the copies are fresh objects, so only their Merkle hashes (TypHash)
+   recognize them, and the answer is remembered by the two hashes. The
+   context is always Ctx.empty, and is_consistent ignores an Unknown's
+   provenance, as the hash does, so the answer depends only on the two
+   hashes. The memo holds answers to this one question, so the question is
+   fixed here rather than passed in. Past 4096 pairs the table is dropped
+   whole and refilled. */
+let consistent_memo: Stdlib.Hashtbl.t((TypHash.t, TypHash.t), bool) =
+  Stdlib.Hashtbl.create(64);
+let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
+  let compute = () =>
+    switch (unroll(ty)) {
+    | Some(ty) => unrolled_consistent(ty_con, ty)
+    | None => false
+    };
+  switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
+  | (Some(ha), Some(hb)) =>
+    let key = (ha, hb);
+    switch (Stdlib.Hashtbl.find_opt(consistent_memo, key)) {
+    | Some(r) => r
+    | None =>
+      let r = compute();
+      if (Stdlib.Hashtbl.length(consistent_memo) > 4096) {
+        Stdlib.Hashtbl.reset(consistent_memo);
+      };
+      Stdlib.Hashtbl.replace(consistent_memo, key, r);
+      r;
+    };
+  | (None, _)
+  | (_, None) => compute()
+  };
+};
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -204,9 +241,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           {term: Constructor(c, Some(Some({term: Arrow(_, sumt), _}))), _} as con,
           payload,
         ),
-        Sum(m) as sumt',
+        Sum(m),
       )
-        when unrolled_consistent(sumt, sumt' |> Typ.temp) =>
+        when consistent_by_hash(sumt, t) =>
       let entry = ConstructorMap.get_entry(c, m);
       switch (entry) {
       | Some(Some(t')) =>
@@ -222,8 +259,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Some(None)
       | None => None
       };
-    | (Constructor(_, Some(Some(t))), t')
-        when unrolled_consistent(t, t' |> Typ.temp) =>
+    | (Constructor(_, Some(Some(ty_con))), _)
+        when consistent_by_hash(ty_con, t) =>
       Some(e)
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(

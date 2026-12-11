@@ -1603,6 +1603,169 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "User-defined parameterized constructor",
           {|type Box(a) = + Mk(a) in let x : Box(Int) = Mk(1) in x|},
         );
+        check_stable(
+          "Unannotated constructor pattern (2254/F37)",
+          {|let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))|},
+        );
+        check_stable(
+          "User-defined unannotated constructor pattern (2254/F37)",
+          {|type Box(a) = + Mk(a) in let f = fun x -> case x | Mk(n) => n end in f(Mk(1))|},
+        );
+      },
+    ),
+    /* Regression (2254/F36): instantiation_args_for unfolds non-owner
+       parameterized/partial/module aliases to the owning alias's spine and
+       never steals type arguments from unrelated expected types. */
+    test_case(
+      "implicit polymorphic constructor instantiation unfolds non-owner aliases and checks spine head",
+      `Quick,
+      () => {
+        let check_ok_and_restatics = (name, src) => {
+          let exp = parse_exp(src);
+          let (m_user, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          check(
+            int,
+            name ++ ": user program has no static errors",
+            0,
+            List.length(Statics.Map.error_ids(m_user)),
+          );
+          let (m_elab, _) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), elab);
+          check(
+            int,
+            name ++ ": re-running statics on elab has no errors",
+            0,
+            List.length(Statics.Map.error_ids(m_elab)),
+          );
+          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+        };
+        check_ok_and_restatics(
+          "Flip(Int, Bool) with L(true)",
+          {|type Flip(a, b) = Either(b, a) in let x : Flip(Int, Bool) = L(true) in x|},
+        );
+        check_ok_and_restatics(
+          "Id(Option(Int)) with Some(1)",
+          {|type Id(a) = a in let x : Id(Option(Int)) = Some(1) in x|},
+        );
+        check_ok_and_restatics(
+          "Id(Option(Int)) with None",
+          {|type Id(a) = a in let x : Id(Option(Int)) = None in x|},
+        );
+        check_ok_and_restatics(
+          "Box(Bool) = Option(Int) with Some(1)",
+          {|type Box(a) = Option(Int) in let x : Box(Bool) = Some(1) in x|},
+        );
+        check_ok_and_restatics(
+          "Module parameterized alias M.Flip(Int, Bool)",
+          {|module M = { type Flip(a, b) = Either(b, a) } in let x : M.Flip(Int, Bool) = L(true) in case x | L(b) => b | R(_) => false end|},
+        );
+        check_ok_and_restatics(
+          "Partially applied curried StringResult(Int)",
+          {|type Result = abs err -> abs ok -> + Error(err) + Ok(ok) in type StringResult = Result(String) in let r : StringResult(Int) = Error("a") in r|},
+        );
+        /* Unrelated expected type Foo(Bool) must not donate Bool to None. */
+        let foo_map =
+          statics(
+            parse_exp(
+              {|type Foo(a) = + A(a) in let x : Foo(Bool) = None in x|},
+            ),
+          );
+        let none_infos =
+          Id.Map.fold(foo_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoExp(
+                {user_term: {term: Constructor("None", _), _}, _} as exp_info,
+              )
+                when Id.equal(id, Info.id_of(info)) => [
+                exp_info,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        check(int, "1 None info", 1, List.length(none_infos));
+        let none_arg_is_unknown =
+          switch (List.hd_exn(none_infos).syn_ty.term) {
+          | TypParamAp(_, {term: Unknown(_), _}) => true
+          | _ => false
+          };
+        check(
+          bool,
+          "None against unrelated Foo(Bool) instantiates at ? (not Bool)",
+          true,
+          none_arg_is_unknown,
+        );
+        /* Shadowed same-name alias T must not donate Bool to outer T's A. */
+        let shadow_map =
+          statics(
+            parse_exp(
+              {|type T(a) = + A(a) in type T(a) = + B(a) in let x : T(Bool) = A(1) in x|},
+            ),
+          );
+        let a_infos =
+          Id.Map.fold(
+            shadow_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoExp(
+                {user_term: {term: Constructor("A", _), _}, _} as exp_info,
+              )
+                when Id.equal(id, Info.id_of(info)) => [
+                exp_info,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        check(int, "1 A info", 1, List.length(a_infos));
+        let a_arg_is_unknown =
+          switch (List.hd_exn(a_infos).syn_ty.term) {
+          | Arrow({term: Unknown(_), _}, _) => true
+          | _ => false
+          };
+        check(
+          bool,
+          "A against shadowing T(Bool) instantiates at ? (not Bool)",
+          true,
+          a_arg_is_unknown,
+        );
+      },
+    ),
+    /* Regression (2254/F37): Pat.Constructor elaboration stores the
+       instantiated (non-Poly) normalized type with temp IDs when a
+       polymorphic constructor pattern matches an unannotated scrutinee. */
+    test_case(
+      "polymorphic constructor pattern on unannotated scrutinee elaborates cleanly for re-statics",
+      `Quick,
+      () => {
+        let check_pat_elab = (name, src) => {
+          let exp = parse_exp(src);
+          let (m_user, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          check(
+            int,
+            name ++ ": user program has no static errors",
+            0,
+            List.length(Statics.Map.error_ids(m_user)),
+          );
+          let (m_elab, _) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), elab);
+          check(
+            int,
+            name ++ ": re-running statics on elab has no errors",
+            0,
+            List.length(Statics.Map.error_ids(m_elab)),
+          );
+          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+        };
+        check_pat_elab(
+          "unannotated Option match",
+          {|let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))|},
+        );
+        check_pat_elab(
+          "unannotated user multi-param constructor match",
+          {|type Pair(a, b) = + Mk(a, b) in let f = fun p -> case p | Mk(x, y) => x end in f(Mk(1, true))|},
+        );
       },
     ),
   ],

@@ -536,6 +536,21 @@ let g = fun (y : T) -> y in
           {|type MyFn = Int -> Int in let x : Either(MyFn, Int) = R(1) in (x : ?) == (R(1) : ?)|},
           {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
         );
+        check_matches_unaliased(
+          "StringResult(MyFn) partial curried alias (2254/F36)",
+          {|type Result = abs err -> abs ok -> + Error(err) + Ok(ok) in type StringResult = Result(String) in type MyFn = Int -> Int in let r : StringResult(MyFn) = Error("a") in (r : ?) == (Error("a") : ?)|},
+          {|type Result = abs err -> abs ok -> + Error(err) + Ok(ok) in let r : Result(String)(Int -> Int) = Error("a") in (r : ?) == (Error("a") : ?)|},
+        );
+        check_matches_unaliased(
+          "IntEither(MyFn) partial alias (2254/F36)",
+          {|type IntEither(b) = Either(Int, b) in type MyFn = Int -> Int in let x : IntEither(MyFn) = L(1) in (x : ?) == (L(1) : ?)|},
+          {|let x : Either(Int, Int -> Int) = L(1) in (x : ?) == (L(1) : ?)|},
+        );
+        check_matches_unaliased(
+          "Flip(Int, MyFn) reordering alias (2254/F36)",
+          {|type Flip(a, b) = Either(b, a) in type MyFn = Int -> Int in let x : Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
+          {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
+        );
       },
     ),
   ],

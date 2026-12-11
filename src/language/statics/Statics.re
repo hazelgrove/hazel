@@ -4284,9 +4284,10 @@ and upat_to_info_map =
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
           ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana),
         ) {
-        | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
-        | (_, Some({typ: elab_syn_ty, _})) =>
-          Some(Typ.normalize(ctx, elab_syn_ty))
+        | (Some(ana_ty), _) =>
+          Some(Typ.normalize(ctx, ana_ty) |> Typ.all_ids_temp)
+        | (_, Some(_)) =>
+          Some(Typ.normalize(ctx, syn_ctr) |> Typ.all_ids_temp)
         | _ => None
         };
       add(
