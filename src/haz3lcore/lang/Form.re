@@ -216,8 +216,6 @@ let rows_of: family => list(row) =
   | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
-  | ProofOf => [mk_op_c(L, Typ, [Exp])]
-  | ProofObject => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),

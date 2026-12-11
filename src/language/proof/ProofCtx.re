@@ -24,31 +24,30 @@ let add_exp = (name: string, exp: Exp.t, ctx: t) => {
   ];
 };
 
-let of_env = (~builtins, ~ctx: Ctx.t, env: Environment.t(Exp.t)) => {
+/* The rules the old stepper may rewrite with in `ctx`: its theorems,
+   innermost first, then `builtins`. A theorem is captured when a variable
+   it mentions is bound again inside it. */
+let of_ctx = (~builtins: t, ctx: Ctx.t): t => {
   let (_, rules) =
-    Environment.to_list(env)
-    |> List.rev
-    |> List.fold(
-         ~f=
-           ((seen_vars, rules), (name, exp)) =>
-             switch (Exp.term_of(exp)) {
-             | Grammar.ProofObject(e) =>
-               let rule = ProofRule.exp_to_rule(e);
-               let coctx =
-                 ProofRule.get_coctx(ctx, Typ.temp(Atom(Bool)), rule);
-               let is_captured = CoCtx.has_any(coctx, seen_vars);
-               let entry = {
-                 name,
-                 rule,
-                 exp: e,
-                 is_captured,
-               };
-               ([name, ...seen_vars], [entry, ...rules]);
-             | _ => ([name, ...seen_vars], rules)
-             },
-         ~init=([], builtins),
-       );
-  rules;
+    List.fold(ctx.entries, ~init=([], []), ~f=((rebound, rules), entry) =>
+      switch (entry) {
+      | Ctx.VarEntry({name, _}) => ([name, ...rebound], rules)
+      | TheoremEntry({name, prop: exp, _}) =>
+        let rule = ProofRule.exp_to_rule(exp);
+        let coctx = ProofRule.get_coctx(ctx, Typ.temp(Atom(Bool)), rule);
+        let entry = {
+          name,
+          rule,
+          exp,
+          is_captured: CoCtx.has_any(coctx, rebound),
+        };
+        (rebound, [entry, ...rules]);
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => (rebound, rules)
+      }
+    );
+  List.rev(rules) @ builtins;
 };
 
 let lookup_rule = (name: string, ctx: t): option(ProofRule.t) =>

@@ -1901,7 +1901,7 @@ let clippable_guard_tests = {
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
            clippable_sort stands. */
-        "Exp 68/88 | Pat 9/88 | Typ 15/88 | TPat 4/88 | Rul 1/88",
+        "Exp 67/86 | Pat 9/86 | Typ 14/86 | TPat 4/86 | Rul 1/86",
         table,
       )
     ),
