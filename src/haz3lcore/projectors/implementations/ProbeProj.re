@@ -425,10 +425,14 @@ module DrawerHeight = {
       (model: probe_model, ~first: option(int), sample: Sample.t): int => {
     let probe_wide =
       Option.value(model.drawer_width, ~default=Settings.s^.drawer.width);
-    first == Some(sample.id)
-      ? probe_wide
-      : Stdlib.Hashtbl.find_opt(SampleLength.lengths, sample.id)
-        |> Option.value(~default=probe_wide);
+    /* a later sample's width may come from a narrower inline resize */
+    max(
+      ValueOutline.min_width,
+      first == Some(sample.id)
+        ? probe_wide
+        : Stdlib.Hashtbl.find_opt(SampleLength.lengths, sample.id)
+          |> Option.value(~default=probe_wide),
+    );
   };
 
   let folds = (model: probe_model): ValueOutline.folds => {
@@ -2548,18 +2552,24 @@ module DrawerEdge = {
         let (_, row_height) = JsUtil.font_metrics_from_specimen();
         let last = ref(DrawerHeight.cap(model));
         let move = (ev: Js.t(Dom_html.pointerEvent)) => {
-          let y = float_of_int(ev##.clientY) -. top;
-          let r =
-            max(
-              DrawerHeight.min_rows,
-              min(
-                DrawerHeight.most_rows,
-                int_of_float(Float.round(y /. row_height)),
-              ),
-            );
-          if (r != last^) {
-            last := r;
-            Ui_effect.Expert.handle(local(SetDrawerRows(r)));
+          let buttons: int = Js.Unsafe.get(ev, "buttons");
+          /* no button held: the pointerup was lost outside the window */
+          if (buttons == 0) {
+            stop();
+          } else {
+            let y = float_of_int(ev##.clientY) -. top;
+            let r =
+              max(
+                DrawerHeight.min_rows,
+                min(
+                  DrawerHeight.most_rows,
+                  int_of_float(Float.round(y /. row_height)),
+                ),
+              );
+            if (r != last^) {
+              last := r;
+              Ui_effect.Expert.handle(local(SetDrawerRows(r)));
+            };
           };
           Js._false;
         };

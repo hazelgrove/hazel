@@ -427,6 +427,8 @@ let test_reset_restores_drawer = () => {
 
 /* A shift-drag and Shift+Left/Right share one narrowest width, so a step
    from a dragged width never jumps. */
+let root_leaf = "^^probe(42)";
+
 let test_drawer_width_floor = () => {
   let (module P) = ProjectorInit.to_module(Probe);
   let str = sexp => Sexplib.Sexp.to_string(sexp);
@@ -453,6 +455,20 @@ let test_drawer_width_floor = () => {
     width_after(12),
   );
   check(option(int), "a wider one is kept", Some(36), width_after(36));
+  /* a later sample narrowed inline still draws at the floor in the drawer */
+  switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(root_leaf)) {
+  | ([sample, ..._], _) =>
+    Stdlib.Hashtbl.replace(ProbeProj.SampleLength.lengths, sample.id, 5);
+    let w =
+      ProbeProj.DrawerHeight.sample_width(
+        ProbeProj.init_probe_model,
+        ~first=None,
+        sample,
+      );
+    Stdlib.Hashtbl.remove(ProbeProj.SampleLength.lengths, sample.id);
+    check(int, "a narrow later sample stops at the floor", min_width, w);
+  | ([], _) => fail("no sample")
+  };
 };
 
 /* A long list inside a record; a root tuple too wide to open; a root
@@ -465,7 +481,6 @@ let wide_tuple =
        List.init(18, ~f=i => Printf.sprintf({|"string number %d"|}, i)),
      )
   ++ "))";
-let root_leaf = "^^probe(42)";
 
 let test_other_shapes = () => {
   check_lines("a root number is one row", ["42"], show(value(root_leaf)));
@@ -497,6 +512,43 @@ let test_other_shapes = () => {
   );
 };
 
+/* Code values shorten in a summary rather than becoming a bare …, and a
+   summary never overruns its budget. */
+let code_leaves = [
+  ("a function", {|^^probe(fun x -> x + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9)|}),
+  (
+    "a recursive function",
+    {|let f: Int -> Int = fun n -> if n == 0 then 0 else f(n - 1) + 100000 in ^^probe(f)|},
+  ),
+  (
+    "a partial application",
+    {|let g = fun (a, b) -> a + b + 100000 + 200000 + 300000 in ^^probe(g(1, _))|},
+  ),
+];
+let type_function = {|^^probe(typfun A -> fun (x: A) -> (x, x, x, x, x, x))|};
+
+let test_code_leaf_summaries = () => {
+  List.iter(code_leaves, ~f=((name, code)) =>
+    check(
+      bool,
+      name ++ " shortens",
+      true,
+      !String.equal(summary(u, build(value(code)), 12), ellipsis),
+    )
+  );
+  List.iter(
+    [type_function, ...List.map(code_leaves, ~f=snd)],
+    ~f=code => {
+      let n = build(value(code));
+      List.iter([1, 4, 8, 12, 16, 20, 30], ~f=b =>
+        if (Util.Unicode.length(summary(u, n, b)) > b) {
+          failf("summary over budget %d: %s", b, summary(u, n, b));
+        }
+      );
+    },
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -511,7 +563,7 @@ let test_rows_fit_width = () =>
     ],
     ~f=code => {
       let v = value(code);
-      List.iter([24, 32, 40, 50, 64, 80, 110], ~f=width =>
+      List.iter([min_width, 24, 32, 40, 50, 64, 80, 110], ~f=width =>
         List.iter(show(~width, v), ~f=l =>
           if (Util.Unicode.length(l) > width) {
             failf(
@@ -572,6 +624,7 @@ let tests = (
       test_reopened_list_shows_whole,
     ),
     test_case("chunk", `Quick, test_chunk),
+    test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
     test_case(
       "long list stops at a count",
