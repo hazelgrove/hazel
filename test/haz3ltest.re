@@ -84,6 +84,7 @@ let (suite, exit_with_test_status) =
     @ Test_RoundtripFuzz.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
+    @ Test_MatchExp.pattern_tests
     @ [Test_ProofHacks.tests]
     @ Test_RefractorSerialization.tests
     @ [
