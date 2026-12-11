@@ -77,6 +77,23 @@ let of_string = (s: string): t =>
       n;
     },
   );
+module TyVarTbl =
+  Stdlib.Hashtbl.Make({
+    type t = TyVar.t;
+    let equal = TyVar.equal;
+    let hash = (x: TyVar.t) => Stdlib.Hashtbl.hash(TyVar.written(x));
+  });
+let interned_tyvars: TyVarTbl.t(int) = TyVarTbl.create(256);
+let of_tyvar = (x: TyVar.t): t =>
+  of_int(
+    switch (TyVarTbl.find_opt(interned_tyvars, x)) {
+    | Some(n) => n
+    | None =>
+      let n = 0x100000 + TyVarTbl.length(interned_tyvars);
+      TyVarTbl.add(interned_tyvars, x, n);
+      n;
+    },
+  );
 let tag = (n: int): t => of_int(n * 1009 + 17);
 let combine = (n: int, parts: list(t)): t =>
   List.fold(parts, ~init=tag(n), ~f=mix);
@@ -132,7 +149,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | Unknown(_) => Some(tag(1))
   | Atom(c) => Some(combine(2, [of_int(Stdlib.Hashtbl.hash(c))]))
   | DrvQuoteTy(s) => Some(combine(3, [of_int(Stdlib.Hashtbl.hash(s))]))
-  | Var(x) => Some(combine(4, [of_string(x)]))
+  | Var(x) => Some(combine(4, [of_tyvar(x)]))
   | List(t) => all(5, [t])
   | Arrow(a, b) => all(6, [a, b])
   | Sum(m) =>
@@ -176,7 +193,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
 }
 and tpat = (p: TermBase.TPat.t): option(t) =>
   switch (p.term) {
-  | Var(x) => Some(combine(21, [of_string(x)]))
+  | Var(x) => Some(combine(21, [of_tyvar(x)]))
   | EmptyHole => Some(tag(22))
   | Invalid(s) => Some(combine(23, [of_string(s)]))
   | MultiHole(_) => None

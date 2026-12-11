@@ -88,15 +88,13 @@ let corpus_types =
                  term,
                );
              Id.Map.fold(
-               (_, info: Info.t, acc) =>
-                 switch (info) {
-                 | InfoExp(e) => [e.ty, e.ana, e.elab_syn_ty, ...acc]
-                 | InfoPat(p) => [p.ty, p.ana, p.elab_syn_ty, ...acc]
-                 | InfoTyp(t) => [t.user_term, ...acc]
-                 | _ => acc
-                 },
-               info_map,
-               [],
+               info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+               switch (info) {
+               | InfoExp(e) => [e.syn_ty, e.ana, e.elab_syn_ty, ...acc]
+               | InfoPat(p) => [p.ty, p.ana, p.elab_syn_ty, ...acc]
+               | InfoTyp(t) => [t.user_term, ...acc]
+               | _ => acc
+               }
              );
            };
          })
@@ -277,6 +275,11 @@ let tests = (
       t(Prod([ty_int(), ty_bool()])),
       t(Prod([ty_int(), ty_bool(), ty_int()])),
     ),
+    {
+      let a = TyVar.of_written("a");
+      let a' = TyVar.fresh(~taken=TyVar.equal(a), a);
+      differ("a type variable and its renaming", t(Var(a)), t(Var(a')));
+    },
     test_case(
       "the same object, asked twice",
       `Quick,
