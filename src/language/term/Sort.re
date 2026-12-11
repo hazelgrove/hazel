@@ -21,5 +21,18 @@ let class_of =
   | Drv(s) => DrvSort.class_of(s)
   | _ as s => show(s);
 
+let is_drv =
+  fun
+  | Drv(_) => true
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Exp
+  | Mod
+  | Sig
+  | MPat => false;
+
 let all =
   (DrvSort.all |> List.map(~f=s => Drv(s))) @ [Any, Pat, Typ, Rul, Exp, TPat];
