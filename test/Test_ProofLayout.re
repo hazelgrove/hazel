@@ -18,6 +18,28 @@ t|},
     (),
   ),
   layout(
+    ~name="several steps go one per line, between `proof` and `in`",
+    ~input="theorem t = 1 == 1 proof at 1 do step end; step in t",
+    ~expected={|theorem t = 1 == 1 proof
+  at 1 do step end;
+  step
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="one step too long for the theorem's line goes below it",
+    ~width=40,
+    ~input=
+      "theorem t = f(1) + g(2) == 3 proof at f(1) + g(2) do step end in t",
+    ~expected=
+      {|theorem t = f(1) + g(2) == 3 proof
+  at f(1) + g(2) do step end
+in
+t|},
+    (),
+  ),
+  layout(
     ~name="a statement too long for its line breaks as a let's would",
     ~width=40,
     ~input=
@@ -48,6 +70,97 @@ t|},
     (),
   ),
   layout(
+    ~name="a focus with several steps is a block",
+    ~input=
+      "theorem t = 1 == 1 proof at (2 + 3) * 2 do at 2 + 3 do step end; step end; step in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  at (2 + 3) * 2 do
+    at 2 + 3 do step end;
+    step
+  end;
+  step
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="a focus on a metavariable selector",
+    ~input=
+      "theorem t = 1 == 1 proof at $e([]) index 1 do step end; at $e(a, h) do step; step end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  at $e([]) index 1 do step end;
+  at $e(a, h) do
+    step;
+    step
+  end
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="a focus with one step too long for its line is a block",
+    ~width=50,
+    ~input=
+      "theorem t = 1 == 1 proof at a_long_function(x, y + 1) do rewrite a_long_lemma with n = f(1, 2) end end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  at a_long_function(x, y + 1) do
+    rewrite a_long_lemma with n = f(1, 2) end
+  end
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="a wrapping form with a short body stays on one line",
+    ~input=
+      "theorem t = forall n: Int -> n == n proof forall n => rewrite refl end in t",
+    ~expected=
+      {|theorem t = forall n : Int -> n == n proof forall n => rewrite refl end in
+t|},
+    (),
+  ),
+  layout(
+    ~name="a wrapping form after other steps takes the steps after it",
+    ~input="theorem t = 1 == 1 proof step; forall x => step; step in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  step;
+  forall x =>
+    step;
+    step
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="a wrapping form with an unwritten body leaves it a line",
+    ~input="theorem t = 1 == 1 proof forall n => ? in t",
+    ~expected={|theorem t = 1 == 1 proof
+  forall n =>
+    ?
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="a citation too long for its line breaks before its keywords",
+    ~width=30,
+    ~input=
+      "theorem t = 1 == 1 proof rewrite a_long_lemma_name with n = some_function(1, 2) end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  rewrite a_long_lemma_name
+  with n
+  = some_function(1, 2)
+  end
+in
+t|},
+    (),
+  ),
+  layout(
     ~name="a parenthesized proof keeps its `;`",
     ~input="theorem t = 1 == 1 proof (forall x => step); step in t",
     ~expected={|theorem t = 1 == 1 proof
@@ -55,6 +168,20 @@ t|},
   step
 in
 t|},
+    (),
+  ),
+  layout(
+    ~name="a theorem in an indented position",
+    ~input=
+      "let f = fun x -> theorem t = 1 == 1 proof at 1 do step end; step in t in f",
+    ~expected=
+      {|let f = fun x ->
+  theorem t = 1 == 1 proof
+    at 1 do step end;
+    step
+  in
+  t in
+f|},
     (),
   ),
 ];

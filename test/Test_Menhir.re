@@ -1311,6 +1311,9 @@ let ex5 = list_of_mylist(x) in
         Fresh.Exp.(dot(var("m"), label("X"))),
         {|m.X|},
       ),
+      /* ===================================================================
+         Prover syntax
+         =================================================================== */
       /* --- `==>` : right-associative, one level looser than `||` ------- */
       full_parser_test(
         "Implies",
@@ -1385,8 +1388,55 @@ let ex5 = list_of_mylist(x) in
         "Theorem with an empty-hole proof",
         "theorem t = forall x -> x == x proof ? in t",
       ),
+      /* `assume h = e => a; b` puts the whole sequence in the body: the prefix
+         forms sit at fun_ (37), looser than the proof `;` at semi (35). */
+      menhir_maketerm_equivalent_test(
+        "Proof rewrite step",
+        "theorem t = forall x -> x == x proof at x == x do rewrite refl end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof rewriteleft step",
+        "theorem t = forall x -> x == x proof at x == x do rewriteleft refl end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof rewriteleft step with an instantiation",
+        "theorem t = forall x -> x == x proof at x == x do rewriteleft refl with x = 1 end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof eval step",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do step end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof step at the root",
+        "theorem t = 2 == 2 proof step in t",
+      ),
+      /* `step` is a proof step only where a step goes. */
+      menhir_maketerm_equivalent_test(
+        "A function named step, focused on and stepped",
+        "let step = fun x -> x in theorem t = step(1) == 1 proof at step(1) do step end; step in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Parenthesized proof",
+        "theorem t = 1 == 1 proof (step) in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Focus selector with a metavariable",
+        "let rev = fun xs -> xs in theorem t = rev([]) == [] proof at $e([]) do step end; rewrite refl end in t",
+      ),
       /* --- core -> menhir AST (Conversion.of_core) ---------------------- */
       of_core_renders_test("of_core: implies", "a ==> b ==> c"),
+      of_core_renders_test(
+        "of_core: rewrite steps in both directions",
+        "theorem t = 1 == 1 proof at 1 do rewrite h end end; at 1 do rewriteleft h with x = 1 end end; rewriteleft refl end in t",
+      ),
+      of_core_renders_test(
+        "of_core: a focus with an index",
+        "theorem t = 1 + 1 == 1 + 1 proof at 1 + 1 index 1 do step end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a focus with an index, counting from 0",
+        "theorem t = (1 + 1) * (1 + 1) == 4 proof at 1 + 1 index 1 do step end; at 1 + 1 index 0 do step end; ? in t",
+      ),
       /* `from` was the focus's keyword; it is an ordinary name now. */
       menhir_maketerm_equivalent_test(
         "`from` is an ordinary name",

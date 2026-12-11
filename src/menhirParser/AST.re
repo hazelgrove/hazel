@@ -178,11 +178,26 @@ and exp =
   | Module(list(mod_item))
   | ModuleExp(pat, exp, exp)
 
-/* The proof sort (`proof_term` in Grammar.re). */
+/* The proof sort (`proof_term` in Grammar.re). Like the tiles, the
+   `with` and named variants are separate constructors, and `AxiomStep`'s
+   direction is encoded by the two ProofAxiom* constructors:
+   `rewrite` applies its equality left-to-right (Direction.Right),
+   `rewriteleft` right-to-left (Direction.Left). */
 and proof =
   | EmptyHoleProof
   | ProofSeq(proof, proof)
   | ParenProof(proof)
+  | ProofForall(pat, proof)
+  /* `rewrite <equality> end` */
+  | ProofAxiom(exp)
+  | ProofAxiomRev(exp)
+  /* (equality, var, instantiation): `rewrite <equality> with <var> = <exp>
+     end`. */
+  | ProofAxiomWith(exp, exp, exp)
+  | ProofAxiomRevWith(exp, exp, exp)
+  | ProofEval
+  /* `at <selector> [index <n>] do <proof> end`, <n> counting from 0 */
+  | ProofFocus(option(int), exp, proof)
 
 and mod_item =
   | ModItemLet(pat, exp)

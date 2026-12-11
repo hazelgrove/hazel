@@ -6281,6 +6281,59 @@ let fold_tests = [
   ),
 ];
 
+/* Proof words are keywords only in proof syntax: in an expression they are
+ * names, even in a case's rules, where typing falls back to forms of any
+ * sort. */
+let proof_word_tests = {
+  let sorts_of = (word: string, z: Zipper.t): list(string) =>
+    tile_sorts_of_zip(z)
+    |> List.filter_map(~f=((tok, sort)) =>
+         String.equal(tok, word) ? Some(Sort.show(sort)) : None
+       );
+  let typed_at = (init: string, word: string): list(string) =>
+    perform(parse_with_caret(init), string_to_ltr_actions(word))
+    |> sorts_of(word);
+  let in_case_rule = word =>
+    test_case("`" ++ word ++ "` typed in a case's rule is a name", `Quick, () =>
+      check(
+        list(string),
+        word,
+        ["Exp"],
+        typed_at("case 0 | _ => 1 | _ => ¦ end", word),
+      )
+    );
+  /* The rewrite step a theorem's typed proof is: its direction, and
+   * whether it has a `with` clause. */
+  let typed_rewrite = (proof: string): option((string, bool)) => {
+    let z =
+      mk("theorem t = 1 == 1 proof " ++ proof ++ " in t¦")
+      |> perform(Zipper.init());
+    switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+    | Theorem(_, _, {term: AxiomStep({direction, instantiation, _}), _}, _) =>
+      Some((Direction.show(direction), Option.is_some(instantiation)))
+    | _ => None
+    };
+  };
+  let rewrite_test = (proof, expected) =>
+    test_case(proof, `Quick, () =>
+      check(
+        option(pair(string, bool)),
+        proof,
+        Some(expected),
+        typed_rewrite(proof),
+      )
+    );
+  [
+    in_case_rule("from"),
+    in_case_rule("rewrite"),
+    in_case_rule("rewriteleft"),
+    rewrite_test("rewrite h end", ("Right", false)),
+    rewrite_test("rewriteleft h end", ("Left", false)),
+    rewrite_test("rewrite h with n = 1 end", ("Right", true)),
+    rewrite_test("rewriteleft h with n = 1 end", ("Left", true)),
+  ];
+};
+
 let tests = [
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
@@ -6320,4 +6373,5 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.ProofWords", proof_word_tests),
 ];
