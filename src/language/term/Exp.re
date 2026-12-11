@@ -835,9 +835,7 @@ let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool => {
         go_pat(bound, p);
         go(bound, def);
         under(Pat.bound_vars(p) @ bound, [body]);
-      | Theorem(p, stmt, _, body) =>
-        go_pat(bound, p);
-        under(bound, [stmt, body]);
+      | Theorem(_, stmt, _, body) => under(bound, [stmt, body])
       | Forall(p, body) =>
         go_pat(bound, p);
         under(Pat.bound_vars(p) @ bound, [body]);

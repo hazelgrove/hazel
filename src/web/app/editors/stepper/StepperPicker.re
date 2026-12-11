@@ -60,7 +60,11 @@ module Terms = {
   /* `assume <name> = <exp> => ?`. `fresh_fact_name` gives a name that
    * hides nothing in scope. */
   let assume = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
-    Assume(embed_exp(exp), Pat.fresh(Var(name)), Proof.fresh(EmptyHole));
+    Assume(
+      embed_exp(exp),
+      HypPat.fresh(Var(name)),
+      Proof.fresh(EmptyHole),
+    );
 
   /* A name for a new fact that no variable or fact in `ctx` has: `h`,
    * else `h1`, `h2`, ... */
@@ -86,7 +90,7 @@ module Terms = {
   let have = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
     Have(
       embed_exp(exp),
-      Pat.fresh(Var(name)),
+      HypPat.fresh(Var(name)),
       Proof.fresh(EmptyHole),
       Proof.fresh(EmptyHole),
     );

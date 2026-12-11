@@ -272,7 +272,6 @@ let core_mark_err_view =
     | LabelNotFound(_)
     | BadOperator(_)
     | BadLivelitModel(_)
-    | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
     | TypFreeTypeVariable(_)
@@ -774,11 +773,6 @@ let exp_mark_err_view =
       ...List.map(~f=label_view, labels),
     ])
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
-  | BadTheorem(typ) =>
-    div_err([
-      text("Theorem pattern is not of the form p : t, got "),
-      view_type(typ),
-    ])
   | TypFreeTypeVariable(_)
   | TypDuplicateConstructor(_)
   | TypDuplicateLabels(_, _)
@@ -1137,7 +1131,8 @@ let view_of_info = (~globals, ~proof_map: ProofMap.t, ci): list(Node.t) => {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoSig({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoMPat({cls, _})
+  | InfoHypPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoProof(info) => wrapper(proof_view(~globals, ~proof_map, info))
   | InfoExp({cls, message, _} as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))

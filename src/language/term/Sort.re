@@ -10,6 +10,7 @@ type t =
   | Mod
   | Sig
   | MPat
+  | HypPat
   | Proof
   | PRul;
 

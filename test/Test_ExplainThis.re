@@ -783,6 +783,7 @@ let contains = (hay: string, needle: string): bool => {
 let hole_proof = () => Proof.fresh(EmptyHole);
 let some_exp = (): Exp.t => Exp.fresh(EmptyHole);
 let some_pat = (): Pat.t => Pat.fresh(EmptyHole);
+let some_name = (): HypPat.t => HypPat.fresh(EmptyHole);
 let inst = () => Some((some_exp(), some_exp()));
 
 /* Representative terms, one per constructor (and one per shape of the
@@ -826,15 +827,15 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
       Proof.fresh(Induction(some_exp(), [(some_pat(), hole_proof())])),
     ]
   | Forall => [Proof.fresh(Forall(some_pat(), hole_proof()))]
-  | Assume => [Proof.fresh(Assume(some_exp(), some_pat(), hole_proof()))]
-  | Alias => [Proof.fresh(Alias(some_pat(), some_exp(), hole_proof()))]
+  | Assume => [Proof.fresh(Assume(some_exp(), some_name(), hole_proof()))]
+  | Alias => [Proof.fresh(Alias(some_name(), some_exp(), hole_proof()))]
   | Generalize => [Proof.fresh(Generalize(some_exp(), hole_proof()))]
   | Revert => [
       Proof.fresh(Revert(some_exp(), None, hole_proof())),
       Proof.fresh(Revert(some_exp(), inst(), hole_proof())),
     ]
   | Have => [
-      Proof.fresh(Have(some_exp(), some_pat(), hole_proof(), hole_proof())),
+      Proof.fresh(Have(some_exp(), some_name(), hole_proof(), hole_proof())),
     ]
   /* Parens are transparent: their doc is the inner form's, so the
      representative wraps a form that has a worked example. */

@@ -2127,7 +2127,7 @@ let built_fun_ap = (): Exp.t => {
 let theorem_around = (pf: TermBase.Proof.term): Exp.t =>
   Exp.fresh(
     Theorem(
-      Pat.fresh(Var("t")),
+      HypPat.fresh(Var("t")),
       Test_Evaluator_Prelude.parse_exp({|1 == 1|}),
       Proof.fresh(pf),
       Exp.fresh(Var("t")),
@@ -2176,7 +2176,7 @@ let proof_embedded_paren_tests = {
         {|assume hypothesis: fun in application head|},
         Assume(
           built_fun_ap(),
-          Pat.fresh(Var("h")),
+          HypPat.fresh(Var("h")),
           Proof.fresh(EmptyHole),
         ),
         {|theorem t = 1 == 1 proof assume h = (fun x -> 100 / x)(y) => ? in t|},

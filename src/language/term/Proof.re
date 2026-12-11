@@ -169,6 +169,7 @@ let rec args_have_hole = (p: t): bool => {
     | _ => false
     | exception M.Found_hole => true
     };
+  let name = (x: HypPat.t): bool => Option.is_none(HypPat.name(x));
   let inst = (inst: option((Exp.t, Exp.t))): bool =>
     switch (inst) {
     | None => false
@@ -190,11 +191,11 @@ let rec args_have_hole = (p: t): bool => {
   | Induction(scrut, cases) =>
     exp(scrut) || List.exists(~f=((case_pat, _)) => pat(case_pat), cases)
   | Forall(x, _) => pat(x)
-  | Assume(e, x, _) => exp(e) || pat(x)
-  | Alias(x, e, _) => pat(x) || exp(e)
+  | Assume(e, x, _) => exp(e) || name(x)
+  | Alias(x, e, _) => name(x) || exp(e)
   | Generalize(e, _) => exp(e)
   /* A have's subproof is a nested proof and reports its own holes. */
-  | Have(e, x, _, _) => exp(e) || pat(x)
+  | Have(e, x, _, _) => exp(e) || name(x)
   | Revert(e, i, _) => exp(e) || inst(i)
   };
 };

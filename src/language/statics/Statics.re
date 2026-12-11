@@ -53,6 +53,11 @@ let rec any_to_info_map =
   | Sig(s_term) => sig_to_info_map(~ctx, ~ancestors, ~probe_ids, s_term, m)
   | MPat(mp_term) =>
     mpat_to_info_map(~ctx, ~ancestors, ~probe_ids, mp_term, m)
+  | HypPat(hp) => (
+      CoCtx.empty,
+      HypPat(hp),
+      hyp_pat_to_info_map(~ctx, ~ancestors, hp, m),
+    )
   | Proof(p_term) =>
     let (p, m) = proof_to_info_map(~ctx, ~ancestors, p_term, m);
     (CoCtx.empty, Proof(p), m);
@@ -2365,98 +2370,38 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Theorem({term: Var(x), _} as p, e1, pf, e2) =>
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
+    | Theorem(name, e1, pf, e2) =>
       let (e1', e1_elab, pf_elab, pf_co_ctx, m) =
         theorem_to_info_map(e1, pf, m);
-      /* `theorem t = ...` binds `t` in the theorem namespace only. The
-         pattern is walked for its info, but nothing it binds reaches the
-         body's variable context, so `t` in expression position is free
-         (or names some value `t`).
-
-         The fact records the elaborated statement: citing the theorem
+      let m =
+        hyp_pat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, name, m);
+      /* The fact records the elaborated statement: citing the theorem
          splices its right-hand side into goals, which are elaborated, and
          `Equality.ignoring_ascriptions` doesn't equate the unelaborated
          `Constructor(c, None)` with the goal's
          `Constructor(c, Some(Some(ty)))`. An `eval ... at` target written
          after such a rewrite would not be found. */
-      let (p', _, _) =
-        go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
       let body_ctx =
-        Ctx.extend_theorem(
-          ctx,
-          {
-            name: x,
-            id: IdTagged.rep_id(p),
-            prop: Some(e1_elab),
-          },
-        );
+        switch (HypPat.name(name)) {
+        | Some(x) =>
+          Ctx.extend_theorem(
+            ctx,
+            {
+              name: x,
+              id: HypPat.rep_id(name),
+              prop: Some(e1_elab),
+            },
+          )
+        | None => ctx
+        };
       let (e2, e2_elab, m) = go(~ctx=body_ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=p'.ty,
-          p,
-          m,
-        );
       add(
-        ~elab_term=Theorem(p_elab, e1_elab, pf_elab, e2_elab) |> rewrap,
+        ~elab_term=Theorem(name, e1_elab, pf_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
-        /* No `CoCtx.mk(ctx, p.ctx, ...)`: the theorem pattern binds no
-           variable, so the body's uses are not closed off here. */
-        ~co_ctx=
-          CoCtx.union([
-            p'.co_ctx,
-            e1'.co_ctx,
-            pf_co_ctx,
-            e2.co_ctx,
-            pat_typ_refs,
-          ]),
+        ~co_ctx=CoCtx.union([e1'.co_ctx, pf_co_ctx, e2.co_ctx]),
         ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
-        m,
-      );
-    | Theorem(p, e1, pf, e2) =>
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (e1', e1_elab, pf_elab, pf_co_ctx, m) =
-        theorem_to_info_map(e1, pf, m);
-      let (p', _, _) =
-        go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=syn,
-          p,
-          m,
-        );
-      add(
-        ~elab_term=Theorem(p_elab, e1_elab, pf_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~marks=[BadTheorem(e2.ty)],
-        ~co_ctx=
-          CoCtx.union([
-            p'.co_ctx,
-            e1'.co_ctx,
-            pf_co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-            pat_typ_refs,
-          ]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
+          SubexpProbeTargets.union_all([e1'.probe_targets, e2.probe_targets]),
         m,
       );
     | FixF(p, e, env) =>
@@ -4507,6 +4452,29 @@ and mpat_to_info_map =
     (CoCtx.empty, MPat(mp_term), add_mpat_info(m));
   };
 }
+and hyp_pat_to_info_map = (~ctx, ~ancestors, hp: HypPat.t, m: Map.t): Map.t => {
+  let m =
+    switch (hp.term) {
+    | Invalid(_)
+    | EmptyHole
+    | Var(_) => m
+    | MultiHole(tms) =>
+      let (_, _, m) =
+        multi(~ctx, ~ancestors=[HypPat.rep_id(hp), ...ancestors], m, tms);
+      m;
+    };
+  add_info(
+    IdTagged.ids(hp),
+    InfoHypPat({
+      id: HypPat.rep_id(hp),
+      user_term: hp,
+      cls: HypPat(HypPat.cls_of_term(hp.term)),
+      ctx,
+      ancestors,
+    }),
+    m,
+  );
+}
 and proof_to_info_map =
     (~ctx, ~ancestors, ~goal: option(Exp.t)=?, p_term: Proof.t, m: Map.t)
     : (Proof.t, Map.t) => {
@@ -4563,26 +4531,15 @@ and proof_to_info_map =
     );
   /* A proof's binders (case patterns, `forall x =>`) name
      parts of the goal, which steps reach through the goal (`at $e do`)
-     as often as by name, so they count as used. Fact names
-     (`assume h = P`, `alias`) bind in the theorem namespace, not the variable one, so no
-     unused-variable warning applies to them either. */
+     as often as by name, so they count as used. */
   let go_binder = (~ana=?, p: Pat.t, m: Map.t) =>
     go_pat(~co_ctx=CoCtx.of_bindings(Pat.bindings(p)), ~ana?, p, m);
   let go_prop = (e: Exp.t, m: Map.t): (Exp.t, Map.t) => {
     let (_, e, m) = go_exp(~ana=Atom(Bool) |> Typ.temp, e, m);
     (e, m);
   };
-  /* The fact name a pattern gives (`assume h = P`, `have h = P`), read
-     through `Pat.bound_vars` as the checker reads it, so a name wrapped in
-     `Parens`/`Asc` still resolves. The pattern is walked with
-     `go_binder` for its info, but its ctx is discarded: like a theorem's
-     name, a fact's name binds in the theorem namespace, not the variable
-     one. */
-  let fact_name = (x: Pat.t): option(Var.t) =>
-    switch (Pat.bound_vars(x)) {
-    | [h] => Some(h)
-    | _ => None
-    };
+  let go_name = (name: HypPat.t, m: Map.t): Map.t =>
+    hyp_pat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, name, m);
   let with_fact = (~ctx=ctx, name: Var.t, ~id: Id.t, prop: Exp.t): Ctx.t =>
     Ctx.extend_theorem(
       ctx,
@@ -4968,13 +4925,13 @@ and proof_to_info_map =
     add(Forall(pat, body), m);
   | Assume(e, name, body) =>
     let (e_elab, m) = go_prop(e, m);
-    let (_, name, m) = go_binder(name, m);
+    let m = go_name(name, m);
     /* The body can cite the assumption under its name; a nested `assume`
        of the same name shadows the outer one. Only the theorem namespace
-       is extended: an assumption is not a value. A name that isn't a
-       single variable (a hole while editing) binds nothing. */
+       is extended: an assumption is not a value. A hole in the name slot
+       binds nothing. */
     let body_ctx =
-      switch (fact_name(name)) {
+      switch (HypPat.name(name)) {
       | Some(h) => with_fact(h, ~id=IdTagged.rep_id(p_term), e)
       | None => ctx
       };
@@ -4992,7 +4949,7 @@ and proof_to_info_map =
        given by name or as a proposition (the checker matches it against
        the facts in scope). The body sees the fact under <name>, with the
        statement as written, or, for a name, that fact's statement. */
-    let (_, x_elab, m) = go_binder(x, m);
+    let m = go_name(x, m);
     let (e_elab, aliased, m) =
       switch (go_fact_name(e, m)) {
       | Some((Some({prop: Some(prop), _}), e, m)) => (e, prop, m)
@@ -5002,12 +4959,12 @@ and proof_to_info_map =
         (e, e, m);
       };
     let body_ctx =
-      switch (fact_name(x_elab)) {
-      | Some(h) => with_fact(h, ~id=IdTagged.rep_id(x), aliased)
+      switch (HypPat.name(x)) {
+      | Some(h) => with_fact(h, ~id=HypPat.rep_id(x), aliased)
       | None => ctx
       };
     let (body, m) = go(~ctx=body_ctx, body, m);
-    add(Alias(x_elab, e_elab, body), m);
+    add(Alias(x, e_elab, body), m);
   | Generalize(e, body) =>
     /* `generalize x => body` re-quantifies the in-scope variable `x`
        (the checker rejects anything else with
@@ -5038,13 +4995,13 @@ and proof_to_info_map =
   | Have(e, name, sub, body) =>
     /* `have <name> = <exp> proof <subproof> => <body>`. The subproof
        proves `<exp>`, so it is checked without it in scope; the body can
-       cite it under its name. A name that isn't a single variable (a hole
-       while editing) binds nothing, as for `assume`. */
+       cite it under its name. A hole in the name slot binds nothing, as
+       for `assume`. */
     let (e_elab, m) = go_prop(e, m);
-    let (_, name, m) = go_binder(name, m);
+    let m = go_name(name, m);
     let (sub, m) = go(~goal=e, sub, m);
     let body_ctx =
-      switch (fact_name(name)) {
+      switch (HypPat.name(name)) {
       | Some(h) => with_fact(h, ~id=IdTagged.rep_id(p_term), e)
       | None => ctx
       };

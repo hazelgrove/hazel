@@ -882,7 +882,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           let (p', _) =
             AbbrevBudget.with_budget(
               ~budget=List.nth_exn(budgets, 0), ~run=() =>
-              abbreviate_pat(p)
+              abbreviate_hyp_pat(p)
             );
           let (e1', _) =
             AbbrevBudget.with_budget(
@@ -1288,6 +1288,16 @@ and abbreviate_mpat = (mp: MPat.t): MPat.t => {
     | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
     };
   rewrap(term);
+}
+and abbreviate_hyp_pat = (hp: HypPat.t): HypPat.t => {
+  ...hp,
+  term:
+    switch (hp.term) {
+    | Var(v) => Var(abbreviate_str(available^, v))
+    | EmptyHole => EmptyHole
+    | Invalid(s) => Invalid(abbreviate_str(available^, s))
+    | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
+    },
 }
 and abbreviate_pat = (pat: Pat.t): Pat.t => {
   let initial = available^;
@@ -1776,6 +1786,7 @@ and abbreviate_any = (any: Any.t): Any.t =>
   | Mod(m) => Mod(abbreviate_mod_item(m))
   | Sig(s) => Sig(abbreviate_sig_item(s))
   | MPat(mp) => MPat(abbreviate_mpat(mp))
+  | HypPat(hp) => HypPat(abbreviate_hyp_pat(hp))
   | Proof(_) => any
   | Any(_) => any
   };

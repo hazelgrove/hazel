@@ -218,13 +218,6 @@ let replace =
               ),
             )
             |> rewrap
-          | Theorem(p, e1, pf, e2) =>
-            if (is_bound(p)) {
-              check_capture(exp, restrict_blacklist(p, blacklist_vars));
-              Theorem(p, replace_exp(e1, blacklist_vars), pf, e2) |> rewrap;
-            } else {
-              continue(exp);
-            }
           | Forall(p, e) =>
             if (is_bound(p)) {
               check_capture(exp, restrict_blacklist(p, blacklist_vars));
@@ -242,6 +235,7 @@ let replace =
             exp;
           | Var(_) => continue(exp)
           /* Forms without binders: continue */
+          | Theorem(_)
           | EmptyHole
           | Undefined
           | Invalid(_)

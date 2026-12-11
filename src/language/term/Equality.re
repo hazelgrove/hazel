@@ -298,13 +298,10 @@ let equality =
       }
     | (Let(_, _, _), _) => false
     | (Theorem(p1, e1, pf1, e2), Theorem(p2, e3, pf2, e4)) =>
-      switch (pat'(p1, p2)) {
-      | Some(alphas_exp') =>
-        exp(alphas_exp, alphas_typ, e1, e3)
-        && proof(alphas_exp, alphas_typ, pf1, pf2)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
-      | None => false
-      }
+      hyp_pat(alphas_exp, alphas_typ, p1, p2)
+      && exp(alphas_exp, alphas_typ, e1, e3)
+      && proof(alphas_exp, alphas_typ, pf1, pf2)
+      && exp(alphas_exp, alphas_typ, e2, e4)
     | (Theorem(_, _, _, _), _) => false
 
     // Forms with type binders
@@ -795,6 +792,28 @@ let equality =
     | (Asc(_, _), _) => None
     };
   }
+  /* Theorem names bind in the theorem namespace, which has no alpha
+     renaming, so they compare by name. */
+  and hyp_pat =
+      (
+        alphas_exp: Alphas.t,
+        alphas_typ: Alphas.t,
+        hp1: TermBase.HypPat.t,
+        hp2: TermBase.HypPat.t,
+      )
+      : bool =>
+    switch (hp1 |> Annotated.term_of, hp2 |> Annotated.term_of) {
+    | (EmptyHole, EmptyHole) => true
+    | (EmptyHole, _) => false
+    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+    | (Invalid(_), _) => false
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      List.length(xs1) == List.length(xs2)
+      && List.for_all2_exn(xs1, xs2, ~f=any(alphas_exp, alphas_typ))
+    | (MultiHole(_), _) => false
+    | (Var(x1), Var(x2)) => String.equal(x1, x2)
+    | (Var(_), _) => false
+    }
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
     // Variables: special case depending on alpha equivalence.
@@ -920,6 +939,8 @@ let equality =
     | (MPat(mp1), MPat(mp2)) =>
       mpat(alphas_exp, alphas_typ, mp1, mp2) |> Option.is_some
     | (MPat(_), _) => false
+    | (HypPat(hp1), HypPat(hp2)) => hyp_pat(alphas_exp, alphas_typ, hp1, hp2)
+    | (HypPat(_), _) => false
     | (Proof(p1), Proof(p2)) => proof(alphas_exp, alphas_typ, p1, p2)
     | (Proof(_), _) => false
     | (PRul(r1), PRul(r2)) => prul(alphas_exp, alphas_typ, r1, r2)
@@ -941,6 +962,7 @@ let equality =
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
+    let hyp_pat' = hyp_pat(alphas_exp, alphas_typ);
     /* Optional `with <var> = <exp>` clauses. */
     let inst' =
         (
@@ -1000,10 +1022,10 @@ let equality =
         Option.is_some(pat'(x1, x2)) && proof'(b1, b2)
       | (Forall(_, _), _) => false
       | (Assume(e1, a1, b1), Assume(e2, a2, b2)) =>
-        exp'(e1, e2) && Option.is_some(pat'(a1, a2)) && proof'(b1, b2)
+        exp'(e1, e2) && hyp_pat'(a1, a2) && proof'(b1, b2)
       | (Assume(_, _, _), _) => false
       | (Alias(x1, e1, b1), Alias(x2, e2, b2)) =>
-        Option.is_some(pat'(x1, x2)) && exp'(e1, e2) && proof'(b1, b2)
+        hyp_pat'(x1, x2) && exp'(e1, e2) && proof'(b1, b2)
       | (Alias(_, _, _), _) => false
       | (Generalize(e1, b1), Generalize(e2, b2)) =>
         exp'(e1, e2) && proof'(b1, b2)
@@ -1013,7 +1035,7 @@ let equality =
       | (Revert(_, _, _), _) => false
       | (Have(e1, a1, s1, b1), Have(e2, a2, s2, b2)) =>
         exp'(e1, e2)
-        && Option.is_some(pat'(a1, a2))
+        && hyp_pat'(a1, a2)
         && proof'(s1, s2)
         && proof'(b1, b2)
       | (Have(_, _, _, _), _) => false

@@ -252,7 +252,7 @@ module Proofs = {
           };
         (
           ProofMap.union(proof_map, checked),
-          [(Pat.rep_id(p), verdict), ...verdicts],
+          [(HypPat.rep_id(p), verdict), ...verdicts],
           checks,
         );
       | _ => (proof_map, verdicts, checks)

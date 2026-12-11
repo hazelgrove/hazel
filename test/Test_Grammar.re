@@ -60,7 +60,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Let => let_(Pat.empty_hole(), empty_hole(), empty_hole())
       | Theorem =>
         theorem(
-          Pat.empty_hole(),
+          HypPat.empty_hole(),
           empty_hole(),
           Proof.empty_hole(),
           empty_hole(),

@@ -1372,12 +1372,12 @@ and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
     };
   switch (consequent) {
   | Some(b) =>
-    /* The hypothesis shadows any enclosing one of the same name. A name
-     * that isn't a single variable (a hole while editing) binds nothing. */
+    /* The hypothesis shadows any enclosing one of the same name. A hole
+     * in the name slot binds nothing. */
     let body_ctx =
-      switch (Pat.bound_vars(name)) {
-      | [h] => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
-      | _ => ctx
+      switch (HypPat.name(name)) {
+      | Some(h) => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
+      | None => ctx
       };
     let (_, m) = check(~step, ~statics, ~ctx=body_ctx, Some(b), body);
     /* Assuming the goal's antecedent proves the implication once the
@@ -1443,14 +1443,11 @@ and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
       ? []
       : [Discharge.obligation(~step, ~ctx, ~origin=id, ~kind=Premise, e)];
   /* As for `assume`: the fact shadows any enclosing one of the same name,
-   * and a name that isn't a single variable (a hole while editing) binds
-   * nothing. The checker runs on the elaborated proof, where a bare
-   * identifier pattern can arrive wrapped (`Parens`, `Asc`), so the name
-   * is read through `Pat.bound_vars`. */
+   * and a hole in the name slot binds nothing. */
   let body_ctx =
-    switch (Pat.bound_vars(name)) {
-    | [h] => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
-    | _ => ctx
+    switch (HypPat.name(name)) {
+    | Some(h) => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
+    | None => ctx
     };
   let (out_body, m_body) =
     check(~step, ~statics, ~ctx=body_ctx, incoming, body);
@@ -1645,18 +1642,18 @@ and check_revert =
  *
  * Nothing new is assumed, so there is no obligation, and the outgoing is
  * the body's. An unresolvable fact gets the mark `revert` would give it,
- * and the body is checked against the unchanged goal. A hole or compound
- * pattern in the name slot names nothing, so the step is then a no-op
- * rather than a broken one. */
+ * and the body is checked against the unchanged goal. A hole in the name
+ * slot names nothing, so the step is then a no-op rather than a broken
+ * one. */
 and check_alias = (~step, ~statics, ~ctx, ~id, incoming, x, e, body) => {
-  switch (cited_fact(~ctx, e), Pat.bound_vars(x)) {
+  switch (cited_fact(~ctx, e), HypPat.name(x)) {
   | (Error(mark), _) =>
     pass_through(~step, ~statics, ~ctx, ~id, ~marks=[mark], incoming, body)
-  | (Ok(fact), names) =>
+  | (Ok(fact), name) =>
     let body_ctx =
-      switch (names) {
-      | [h] => SemanticCtx.add_hypothesis(ctx, h, fact) |> fst
-      | _ => ctx
+      switch (name) {
+      | Some(h) => SemanticCtx.add_hypothesis(ctx, h, fact) |> fst
+      | None => ctx
       };
     let (out_body, m) =
       check(~step, ~statics, ~ctx=body_ctx, incoming, body);

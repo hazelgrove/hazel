@@ -23,6 +23,7 @@ type any_t('a) =
   | Mod(mod_t('a))
   | Sig(sig_t('a))
   | MPat(mpat_t('a))
+  | HypPat(hyp_pat_t('a))
   | Proof(proof_t('a))
   | PRul(prul_t('a))
   | Any(unit)
@@ -51,7 +52,7 @@ and exp_term('a) =
   | LivelitName(string)
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
-  | Theorem(pat_t('a), exp_t('a), proof_t('a), exp_t('a))
+  | Theorem(hyp_pat_t('a), exp_t('a), proof_t('a), exp_t('a))
   | Forall(pat_t('a), exp_t('a))
   | FixF(pat_t('a), exp_t('a), option(Environment.t(exp_t('a))))
   | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
@@ -157,6 +158,14 @@ and mpat_term('a) =
   | Var(Var.t)
   | Asc(mpat_t('a), typ_t('a))
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
+/* The name a theorem or hypothesis is given. It binds in the theorem
+ * namespace, not the variable one. */
+and hyp_pat_term('a) =
+  | Invalid(string)
+  | EmptyHole
+  | MultiHole(list(any_t('a)))
+  | Var(Var.t)
+and hyp_pat_t('a) = Annotated.t(hyp_pat_term('a), 'a)
 and proof_term('a) =
   | Invalid(string)
   | EmptyHole
@@ -210,7 +219,7 @@ and proof_term('a) =
   /* `assume <name> = <exp> => <proof>`: with goal `<exp> ==> G`,
    * hypothesize `<exp>` as the fact <name> and prove `G`. The hypothesis
    * shadows an enclosing one of the same name. */
-  | Assume(exp_t('a), pat_t('a), proof_t('a))
+  | Assume(exp_t('a), hyp_pat_t('a), proof_t('a))
   /* `alias <name> = <fact> => <proof>`: name a fact already in scope.
    * Resolves <fact> as `revert` does (by name, or by spelling out the
    * proposition) and makes the same proposition citable as <name> in the
@@ -218,7 +227,7 @@ and proof_term('a) =
    * a fact stay citable after a hypothesis of the same name shadows it.
    * An unresolvable <fact> is marked `UnknownFactReverted`, and a theorem
    * about a variable rebound since it was stated `CitesCaptured`. */
-  | Alias(pat_t('a), exp_t('a), proof_t('a))
+  | Alias(hyp_pat_t('a), exp_t('a), proof_t('a))
   /* `generalize x => <proof>`: re-quantify the in-scope variable `x`, so
    * the sub-proof's goal is `forall x -> G`. Used before `induction` to get
    * quantified induction hypotheses. */
@@ -235,7 +244,7 @@ and proof_term('a) =
    * reasoning, i.e. `assume` with a proof attached. The subproof's goal
    * is <exp>, and <body> can cite <exp> as <name>. Until the subproof
    * closes, the `have` carries the obligation for <exp>. */
-  | Have(exp_t('a), pat_t('a), proof_t('a), proof_t('a))
+  | Have(exp_t('a), hyp_pat_t('a), proof_t('a), proof_t('a))
 and proof_t('a) = Annotated.t(proof_term('a), 'a)
 and stepper_filter_kind_t('a) =
   | Filter(filter('a))
@@ -304,7 +313,7 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
           )
         | Theorem(p, e1, pf, e2) =>
           Theorem(
-            map_pat_annotation(f, p),
+            map_hyp_pat_annotation(f, p),
             map_exp_annotation(f, e1),
             map_proof_annotation(f, pf),
             map_exp_annotation(f, e2),
@@ -407,6 +416,7 @@ and map_any_annotation: 'a 'b. ('a => 'b, any_t('a)) => any_t('b) =
     | Mod(m) => Mod(map_mod_annotation(f, m))
     | Sig(s) => Sig(map_sig_annotation(f, s))
     | MPat(mp) => MPat(map_mpat_annotation(f, mp))
+    | HypPat(hp) => HypPat(map_hyp_pat_annotation(f, hp))
     | Proof(p) => Proof(map_proof_annotation(f, p))
     | PRul(r) => PRul(map_prul_annotation(f, r))
     | Any(_) => Any()
@@ -417,6 +427,7 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
     let annotation = f(e.annotation);
     let exp = map_exp_annotation(f);
     let pat = map_pat_annotation(f);
+    let hyp_pat = map_hyp_pat_annotation(f);
     let proof = map_proof_annotation(f);
     let inst = Option.map(~f=((v, i)) => (exp(v), exp(i)));
     {
@@ -461,12 +472,12 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
             List.map(~f=((p, body)) => (pat(p), proof(body)), cases),
           )
         | Forall(x, body) => Forall(pat(x), proof(body))
-        | Assume(e, name, body) => Assume(exp(e), pat(name), proof(body))
-        | Alias(x, e, body) => Alias(pat(x), exp(e), proof(body))
+        | Assume(e, name, body) => Assume(exp(e), hyp_pat(name), proof(body))
+        | Alias(x, e, body) => Alias(hyp_pat(x), exp(e), proof(body))
         | Generalize(e, body) => Generalize(exp(e), proof(body))
         | Revert(e, i, body) => Revert(exp(e), inst(i), proof(body))
         | Have(e, name, sub, body) =>
-          Have(exp(e), pat(name), proof(sub), proof(body))
+          Have(exp(e), hyp_pat(name), proof(sub), proof(body))
         },
       annotation,
     };
@@ -673,6 +684,17 @@ and map_mpat_annotation: 'a 'b. ('a => 'b, mpat_t('a)) => mpat_t('b) =
       annotation: new_annotation,
     };
   }
+and map_hyp_pat_annotation: 'a 'b. ('a => 'b, hyp_pat_t('a)) => hyp_pat_t('b) =
+  (f, hp) => {
+    term:
+      switch (hp.term) {
+      | Invalid(s) => Invalid(s)
+      | EmptyHole => EmptyHole
+      | MultiHole(l) => MultiHole(List.map(~f=map_any_annotation(f), l))
+      | Var(v) => Var(v)
+      },
+    annotation: f(hp.annotation),
+  }
 and map_stepper_filter_kind_annotation:
   'a 'b.
   ('a => 'b, stepper_filter_kind_t('a)) => stepper_filter_kind_t('b)
@@ -725,6 +747,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
   type typ_provenance = type_provenance(DefaultAnnotation.t);
   type mod_ = mod_t(DefaultAnnotation.t);
   type proof = proof_t(DefaultAnnotation.t);
+  type hyp_pat = hyp_pat_t(DefaultAnnotation.t);
 
   let default_annotation = ann =>
     Option.value(~default=DefaultAnnotation.default_value(), ann);
@@ -1267,6 +1290,25 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let asc = (~ann=?, mp, t): mpat_t(DefaultAnnotation.t) => {
       term: Asc(mp, t),
+      annotation: default_annotation(ann),
+    };
+  };
+
+  module HypPat = {
+    let invalid = (~ann=?, s): hyp_pat_t(DefaultAnnotation.t) => {
+      term: Invalid(s),
+      annotation: default_annotation(ann),
+    };
+    let empty_hole = (~ann=?, ()): hyp_pat_t(DefaultAnnotation.t) => {
+      term: EmptyHole,
+      annotation: default_annotation(ann),
+    };
+    let multi_hole = (~ann=?, l): hyp_pat_t(DefaultAnnotation.t) => {
+      term: MultiHole(l),
+      annotation: default_annotation(ann),
+    };
+    let var = (~ann=?, v): hyp_pat_t(DefaultAnnotation.t) => {
+      term: Var(v),
       annotation: default_annotation(ann),
     };
   };
