@@ -14,7 +14,7 @@ let test_failure_messages = () => {
     string,
     "stack overflow",
     "Tests did not finish. Stack overflow.",
-    message(UnknownException(Exn.to_string(Stack_overflow))),
+    message(StackOverflow),
   );
   check(
     string,
@@ -32,6 +32,35 @@ let test_failure_messages = () => {
       UnknownException("Sample error"),
     ),
   );
+};
+
+let test_worker_stack_overflow = () => {
+  let response: WorkerServer.ServerMessage.t =
+    Result({
+      request_id: 1,
+      response: [("cell", WorkerServer.error_response(Stack_overflow))],
+      eval_time: Core.Time_ns.Span.zero,
+    });
+  let received =
+    response
+    |> WorkerServer.Active.encode_response
+    |> WorkerServer.Active.decode_response;
+  switch (received) {
+  | Result({response: [("cell", Error(StackOverflow as err))], _}) =>
+    check(
+      string,
+      "evaluation error",
+      "Stack overflow",
+      Web.EvalResult.View.error_msg(err),
+    );
+    check(
+      string,
+      "hidden test error",
+      "Hidden tests did not finish. Stack overflow.",
+      Web.EvalResult.View.test_failure_message(~subject="Hidden tests", err),
+    );
+  | _ => fail("Expected the worker to return a typed stack overflow")
+  };
 };
 
 let test_settled_results = () => {
@@ -82,6 +111,11 @@ let tests = (
   "ExerciseFeedback",
   [
     test_case("Format test failures", `Quick, test_failure_messages),
+    test_case(
+      "Receive typed stack overflows from the worker",
+      `Quick,
+      test_worker_stack_overflow,
+    ),
     test_case("Only grade settled results", `Quick, test_settled_results),
   ],
 );

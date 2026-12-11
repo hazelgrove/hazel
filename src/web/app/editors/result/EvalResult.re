@@ -587,6 +587,7 @@ module View = {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
     | Timeout => "Evaluation timed out"
+    | StackOverflow => "Stack overflow"
     };
 
   /* Exercise reports may evaluate code that students cannot see. Only show
@@ -595,10 +596,8 @@ module View = {
       (~subject, ~show_details=false, err: ProgramResult.error) => {
     let summary = subject ++ " did not finish.";
     switch (err) {
-    | Timeout => summary ++ " Evaluation timed out."
-    | UnknownException(message)
-        when String.equal(message, Exn.to_string(Stack_overflow)) =>
-      summary ++ " Stack overflow."
+    | Timeout
+    | StackOverflow => summary ++ " " ++ error_msg(err) ++ "."
     | EvaulatorError(_)
     | UnknownException(_) =>
       show_details ? summary ++ " " ++ error_msg(err) : summary
