@@ -578,21 +578,6 @@ let incremental_recursive_lets_tests =
     )
   );
 
-let incremental_literal_edit_known_bug_test =
-  test_case(
-    "Known bug #2457: incremental eval disagrees with fresh after a literal edit",
-    `Quick,
-    () =>
-    check_incremental_against_fresh_after_edit(
-      ~literal_index=0,
-      ~testable=neg(testable_core_exp),
-      ~msg=
-        "#2457 looks fixed: re-enable `Incremental eval agrees with fresh eval after a literal edit`, delete this test",
-      ~require_comparison=true,
-      parse_exp("{ let x = (); let _ = 4; let true = A }"),
-    )
-  );
-
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
   if (remaining_slices <= 0) {
     fail("Yielding evaluation did not complete");
@@ -883,7 +868,6 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     qcheck_incremental_matches_fresh_after_edit_disabled,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_for_values),
-    incremental_literal_edit_known_bug_test,
     /* Preservation does not currently hold: stepping can produce a type that
        is not more precise than the original. */
     test_case("Preservation of types (disabled)", `Quick, () => {

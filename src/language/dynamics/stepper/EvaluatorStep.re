@@ -69,9 +69,6 @@ let rec matches =
           ids,
         });
       switch ((term: EvalCtx.term)) {
-      | Closure(env, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Closure(env, ctx) |> rewrap;
       | Filter(Filter(flt'), ctx) =>
         let flt = flt |> FilterEnvironment.extends(flt');
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
@@ -333,8 +330,8 @@ module Decompose = {
   };
 
   module Decomp = Transition(DecomposeEVMode);
-  let rec decompose = (~in_closure=?, env, exp) =>
-    Decomp.transition(decompose, ~mode=`Substitution, ~in_closure?, env, exp);
+  let rec decompose = (env, exp) =>
+    Decomp.transition(decompose, ~mode=`Substitution, env, exp);
 };
 
 module TakeStep = {
@@ -367,14 +364,8 @@ module TakeStep = {
 
   module TakeStepEV = Transition(TakeStepEVMode);
 
-  let take_step = (~in_closure=?, env, d) =>
-    TakeStepEV.transition(
-      (~in_closure as _=?, _, _) => None,
-      ~mode=`Substitution,
-      ~in_closure?,
-      env,
-      d,
-    )
+  let take_step = (env, d) =>
+    TakeStepEV.transition((_, _) => None, ~mode=`Substitution, env, d)
     |> Option.map(~f=DHExp.replace_all_ids);
 };
 
