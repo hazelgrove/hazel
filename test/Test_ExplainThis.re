@@ -205,6 +205,12 @@ let corpus = [
   ("let-var", "let x = 1 in x"),
   ("let-tuple2", "let (a, b) = (1, 2) in a"),
   ("let-cons", "let h::t = [1] in h"),
+  ("let-wild", "let _ = 1 in 2"),
+  ("let-tuple3", "let (a, b, c) = (1, 2, 3) in a"),
+  ("let-tuple4", "let (a, b, c, d) = (1, 2, 3, 4) in a"),
+  ("let-listlit", "let [a, b] = [1, 2] in a"),
+  ("let-conap", "type T = None + Some(Int) in let Some(a) = Some(2) in a"),
+  ("let-curried-ap", "let add(x)(y) = x + y in add(3)(4)"),
   ("binop-plus", "1 + 2"),
   ("ascription", "1 : Int"),
   ("if", "if true then 1 else 2"),
@@ -317,7 +323,7 @@ fun _ -> 3 => (FunctionExp Wild) colorings=[3]|},
   (
     "let-var",
     {|1 => IntExp colorings=[]
-let x = 1 in x => (LetExp Base) colorings=[1,x]
+let x = 1 in x => (LetExp Base) colorings=[1,x,x]
 let x = 1 in x => (LetExp Var) colorings=[1,x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
@@ -333,9 +339,9 @@ x => VarPat colorings=[]|},
 a => VarExp colorings=[]
 a => VarPat colorings=[]
 b => VarPat colorings=[]
-let (a, b) = (1, 2) in a => (LetExp Base) colorings=[(1, 2),(a, b)]
-let (a, b) = (1, 2) in a => (LetExp Tuple) colorings=[(1, 2),(a, b)]
-let (a, b) = (1, 2) in a => (LetExp Tuple2) colorings=[(1, 2),a,b]|},
+let (a, b) = (1, 2) in a => (LetExp Base) colorings=[(1, 2),(a, b),a]
+let (a, b) = (1, 2) in a => (LetExp Tuple) colorings=[(1, 2),(a, b),a]
+let (a, b) = (1, 2) in a => (LetExp Tuple2) colorings=[(1, 2),a,a,b]|},
   ),
   (
     "let-cons",
@@ -344,9 +350,102 @@ let (a, b) = (1, 2) in a => (LetExp Tuple2) colorings=[(1, 2),a,b]|},
 h => VarExp colorings=[]
 h => VarPat colorings=[]
 h:: t => ConsPat colorings=[h,t]
-let h:: t = [1] in h => (LetExp Base) colorings=[[1],h:: t]
-let h:: t = [1] in h => (LetExp ListCons) colorings=[[1],h,t]
+let h:: t = [1] in h => (LetExp Base) colorings=[[1],h,h:: t]
+let h:: t = [1] in h => (LetExp ListCons) colorings=[[1],h,h,t]
 t => VarPat colorings=[]|},
+  ),
+  (
+    "let-wild",
+    {|1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+_ => WildPat colorings=[]
+let _ = 1 in 2 => (LetExp Base) colorings=[1,2,_]
+let _ = 1 in 2 => (LetExp Wild) colorings=[1,2]|},
+  ),
+  (
+    "let-tuple3",
+    {|(1, 2, 3) => Tuple3Exp colorings=[1,2,3]
+(1, 2, 3) => TupleExp colorings=[]
+(a, b, c) => Tuple3Pat colorings=[a,b,c]
+(a, b, c) => TuplePat colorings=[]
+1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+3 => IntExp colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+b => VarPat colorings=[]
+c => VarPat colorings=[]
+let (a, b, c) = (1, 2, 3) in a => (LetExp Base) colorings=[(1, 2, 3),(a, b, c),a]
+let (a, b, c) = (1, 2, 3) in a => (LetExp Tuple) colorings=[(1, 2, 3),(a, b, c),a]
+let (a, b, c) = (1, 2, 3) in a => (LetExp Tuple3) colorings=[(1, 2, 3),a,a,b,c]|},
+  ),
+  (
+    "let-tuple4",
+    {|(1, 2, 3, 4) => TupleExp colorings=[]
+(a, b, c, d) => TuplePat colorings=[]
+1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+3 => IntExp colorings=[]
+4 => IntExp colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+b => VarPat colorings=[]
+c => VarPat colorings=[]
+d => VarPat colorings=[]
+let (a, b, c, d) = (1, 2, 3, 4) in a => (LetExp Base) colorings=[(1, 2, 3, 4),(a, b, c, d),a]
+let (a, b, c, d) = (1, 2, 3, 4) in a => (LetExp Tuple) colorings=[(1, 2, 3, 4),(a, b, c, d),a]|},
+  ),
+  (
+    "let-listlit",
+    {|1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+[1, 2] => ListExp colorings=[]
+[a, b] => ListLitPat colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+b => VarPat colorings=[]
+let [a, b] = [1, 2] in a => (LetExp Base) colorings=[[1, 2],[a, b],a]
+let [a, b] = [1, 2] in a => (LetExp ListLit) colorings=[[1, 2],[a, b],a]|},
+  ),
+  (
+    "let-conap",
+    {|2 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+None + Some(Int) => LabelledSumTyp colorings=[]
+None => SumTypNullaryConstructorDef colorings=[]
+Some => CtrExp colorings=[]
+Some => CtrPat colorings=[]
+Some => SumTypNullaryConstructorDef colorings=[]
+Some(2) => ConApExp colorings=[2,Some]
+Some(a) => ApConsPat colorings=[Some,a]
+T => VarTPat colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+let Some(a) = Some(2) in a => (LetExp ApCons) colorings=[Some,Some(2),a,a]
+let Some(a) = Some(2) in a => (LetExp Base) colorings=[Some(2),Some(a),a]
+type T = (None + Some(Int)) in let Some(a) = Some(2) in a => TyAliasExp colorings=[None + Some(Int),T]|},
+  ),
+  (
+    "let-curried-ap",
+    {|3 => IntExp colorings=[]
+4 => IntExp colorings=[]
+add => VarExp colorings=[]
+add => VarPat colorings=[]
+add(3) => FunApExp colorings=[3,add]
+add(3)(4) => FunApExp colorings=[4,add(3)]
+add(x) => ApFuncPat colorings=[add,x]
+add(x)(y) => ApFuncPat colorings=[add,x,y]
+fun x -> fun y -> x + y => (FunctionExp Base) colorings=[fun y -> x + y,x]
+fun x -> fun y -> x + y => (FunctionExp Var) colorings=[fun y -> x + y,x]
+fun y -> x + y => (FunctionExp Base) colorings=[x + y,y]
+fun y -> x + y => (FunctionExp Var) colorings=[x + y,y]
+let add(x)(y) = x + y in add(3)(4) => (LetExp ApFunc) colorings=[add,add(3)(4),x,x + y,y]
+let add(x)(y) = x + y in add(3)(4) => (LetExp Base) colorings=[add(3)(4),add(x)(y),x + y]
+x + y => (BinOpExp (Int Plus)) colorings=[x,y]
+x => VarExp colorings=[]
+x => VarPat colorings=[]
+y => VarExp colorings=[]
+y => VarPat colorings=[]|},
   ),
   (
     "binop-plus",
@@ -399,7 +498,7 @@ Int => IntTyp colorings=[]
 f => VarExp colorings=[]
 f => VarPat colorings=[]
 f:(Int -> Bool -> Int) => TypAnnPat colorings=[Int -> Bool -> Int,f]
-let f:(Int -> Bool -> Int) = f in f => (LetExp Base) colorings=[f,f]
+let f:(Int -> Bool -> Int) = f in f => (LetExp Base) colorings=[f,f,f]
 let f:(Int -> Bool -> Int) = f in f => (LetExp Var) colorings=[f,f,f]|},
   ),
   (
@@ -435,7 +534,7 @@ x:(Int) => TypAnnPat colorings=[Int,x]|},
     "let-annot-pat",
     {|1 => IntExp colorings=[]
 Int => IntTyp colorings=[]
-let x:(Int) = 1 in x => (LetExp Base) colorings=[1,x]
+let x:(Int) = 1 in x => (LetExp Base) colorings=[1,x,x]
 let x:(Int) = 1 in x => (LetExp Var) colorings=[1,x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
@@ -451,8 +550,8 @@ f(3) => FunApExp colorings=[3,f]
 f(x) => ApFuncPat colorings=[f,x]
 fun x -> x * 2 => (FunctionExp Base) colorings=[x,x * 2]
 fun x -> x * 2 => (FunctionExp Var) colorings=[x,x * 2]
-let f(x) = x * 2 in f(3) => (LetExp ApFunc) colorings=[f,x,x * 2]
-let f(x) = x * 2 in f(3) => (LetExp Base) colorings=[f(x),x * 2]
+let f(x) = x * 2 in f(3) => (LetExp ApFunc) colorings=[f,f(3),x,x * 2]
+let f(x) = x * 2 in f(3) => (LetExp Base) colorings=[f(3),f(x),x * 2]
 x * 2 => (BinOpExp (Int Times)) colorings=[2,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
@@ -492,8 +591,8 @@ a:: b:: c => ConsPat colorings=[a,b:: c]
 b => VarPat colorings=[]
 b:: c => ConsPat colorings=[b,c]
 c => VarPat colorings=[]
-let a:: b:: c = [1, 2] in a => (LetExp Base) colorings=[[1, 2],a:: b:: c]
-let a:: b:: c = [1, 2] in a => (LetExp ListCons) colorings=[[1, 2],a,b:: c]|},
+let a:: b:: c = [1, 2] in a => (LetExp Base) colorings=[[1, 2],a,a:: b:: c]
+let a:: b:: c = [1, 2] in a => (LetExp ListCons) colorings=[[1, 2],a,a,b:: c]|},
   ),
   (
     "tuple3",
@@ -523,7 +622,7 @@ _ => DeferralExp colorings=[]
 fun (x, y) -> x + y => (FunctionExp Base) colorings=[(x, y),x + y]
 fun (x, y) -> x + y => (FunctionExp Tuple) colorings=[(x, y),x + y]
 fun (x, y) -> x + y => (FunctionExp Tuple2) colorings=[x,x + y,y]
-let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Base) colorings=[fun (x, y) -> x + y,plus]
+let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Base) colorings=[fun (x, y) -> x + y,plus,plus(1, _)]
 let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Var) colorings=[fun (x, y) -> x + y,plus,plus(1, _)]
 plus => VarExp colorings=[]
 plus => VarPat colorings=[]
@@ -604,8 +703,9 @@ let reached_groups = () =>
 
    Note what is absent. `FunctionExp(Base)` and `LetExp(Base)` never appear as a
    *group*: they name the shared least-specific form, and `decide` always
-   dispatches to a more specific group that contains it. `FunctionExp(Tuple)` and
-   `LetExp(Tuple)` are only dispatched for tuples of size other than 2 or 3. */
+   dispatches to a more specific group that contains it. `FunctionExp(Tuple)` is
+   only dispatched for tuples of size other than 2 or 3, which only `let-tuple4`
+   exercises, and only for `let`. */
 let expected_groups = [
   "(BinOpExp (Int Plus))",
   "(BinOpExp (Int Power))",
@@ -617,11 +717,17 @@ let expected_groups = [
   "(FunctionExp Tuple3)",
   "(FunctionExp Var)",
   "(FunctionExp Wild)",
+  "(LetExp ApCons)",
   "(LetExp ApFunc)",
   "(LetExp ListCons)",
+  "(LetExp ListLit)",
+  "(LetExp Tuple)",
   "(LetExp Tuple2)",
+  "(LetExp Tuple3)",
   "(LetExp Var)",
+  "(LetExp Wild)",
   "(UnOpExp (Bool Not))",
+  "ApConsPat",
   "ApFuncPat",
   "Arrow3Typ",
   "ArrowTyp",
@@ -629,9 +735,12 @@ let expected_groups = [
   "BoolExp",
   "BoolTyp",
   "CaseExp",
+  "ConApExp",
   "Cons2Pat",
   "ConsExp",
   "ConsPat",
+  "CtrExp",
+  "CtrPat",
   "DeferralExp",
   "DeferredApExp",
   "DotExp",
@@ -643,10 +752,13 @@ let expected_groups = [
   "Label",
   "LabeledExp",
   "LabeledPat",
+  "LabelledSumTyp",
   "ListConcatExp",
   "ListExp",
+  "ListLitPat",
   "PipelineExp",
   "SeqExp",
+  "SumTypNullaryConstructorDef",
   "TestExp",
   "Tuple2Exp",
   "Tuple2Pat",
@@ -737,6 +849,48 @@ let pairing_case =
       "colorings referring to a piece outside the form",
       [],
       over_corpus_docs(stray_colorings)
+      |> List.dedup_and_sort(~compare=Poly.compare),
+    )
+  );
+
+/* Every let form, at every level of specificity, links the let's body: the
+   body is where the pattern's bindings are in scope, so a form that leaves it
+   unhighlighted explains only half the construct (issue #906). The body must be
+   both a coloring (so the syntactic form's `e_body` lights up) and a link in
+   the explanation (so the user's body lights up in the editor). */
+let unlinked_let_bodies = (info_map, info: Info.t): list(string) =>
+  switch (info) {
+  | InfoExp({user_term: {term: Let(_, _, body), _}, _}) =>
+    let body_id = Exp.rep_id(body);
+    swept_docs(info)
+    |> List.filter(~f=(d: ET.doc) =>
+         !List.exists(d.colorings, ~f=((_, id)) => Id.equal(id, body_id))
+         || !
+              String.is_substring(
+                d.explanation,
+                ~substring=Id.to_string(body_id),
+              )
+       )
+    |> List.map(~f=(d: ET.doc) =>
+         Web.ExplainThisForm.show_form_id(d.form.id)
+         ++ " does not link the body "
+         ++ canonical_id(info_map, body_id)
+       );
+  | _ => []
+  };
+
+let let_body_case =
+  Alcotest.test_case("every let form links the body", `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "let forms that leave the body unlinked",
+      [],
+      corpus
+      |> List.concat_map(~f=((_name, src)) => {
+           let info_map = info_map_of(src);
+           Id.Map.data(info_map)
+           |> List.concat_map(~f=unlinked_let_bodies(info_map));
+         })
       |> List.dedup_and_sort(~compare=Poly.compare),
     )
   );
@@ -856,6 +1010,7 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    let_body_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );
