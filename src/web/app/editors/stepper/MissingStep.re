@@ -626,11 +626,14 @@ module View = {
                               _ =>
                               signal(
                                 AddAlgebriteStep(
-                                  ProofHacks.exp_idx(
+                                  Occurrence.index(
                                     unboxed_selected_exp,
                                     model.full_exp
                                     |> Calc.get_saved_exc(~print="full_exp"),
-                                  ),
+                                  )
+                                  |> OptUtil.get_or_fail(
+                                       "MissingStep: selection not in goal",
+                                     ),
                                   unboxed_selected_exp,
                                   unboxed_cached_exp
                                   |> Substitution.in_exp(

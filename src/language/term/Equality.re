@@ -549,6 +549,9 @@ let equality =
     | (Var(x), Var(y)) when exp_alpha => Some(Alphas.singleton(x, y))
     | (Var(x), Var(y)) when String.equal(x, y) =>
       Some(Alphas.singleton(x, x))
+    /* `_` pairs as a name no variable has, so the variable it pairs with
+       equals nothing on the other side. */
+    | (Var(x), Wild) when exp_alpha => Some(Alphas.singleton(x, "_"))
     | (Var(_), _) => None
 
     // Constructors: might ignore constructor types.
@@ -584,6 +587,7 @@ let equality =
 
     // Other forms
     | (Wild, Wild) => Some(Alphas.empty)
+    | (Wild, Var(y)) when exp_alpha => Some(Alphas.singleton("_", y))
     | (Wild, _) => None
     | (Atom(c1), Atom(c2)) when Atom.same(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
