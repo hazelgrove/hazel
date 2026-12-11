@@ -432,6 +432,218 @@ let expectation_mismatch_mark =
   };
 };
 
+/* The smallest part of the written type `ann` that holds everything in it
+   that does not fit `ana`, with the part of ana it was expected to be. Steps
+   into parentheses, lists, arrows, labels, tuples whose entries line up,
+   sums with the same constructors (order-insensitive) and matching argument
+   presence, and `rec`/`poly` (`forall`) binders (alpha-renaming ana's binder
+   to ann's and binding it abstractly), while ann and ana agree in form and
+   only one of the parts within does not fit. Written-side type variables and
+   aliases, projections, projectors, signatures, proof types, and forms that
+   differ are marked whole (type application should be added with #2254).
+   None if ann fits ana. Signatures in ann are read as the types they stand
+   for, and `_=` entries as their types. */
+let rec misfit_part =
+        (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option((Typ.t, Typ.t)) => {
+  let ana = ana_skip_explicit_nonlabel(ana);
+  switch (Typ.meet(ctx, Typ.desugar_sig(ctx, ann), ana)) {
+  | Some(_) => None
+  | None =>
+    let go = (ann, ana) => misfit_part(ctx, ~ann, ~ana);
+    /* The part within that holds every misfit, if only one part does. */
+    let only = parts =>
+      switch (List.filter_opt(parts)) {
+      | [part] => Some(part)
+      | _ => None
+      };
+    let label = (ty: Typ.t) =>
+      Typ.match_tup_optional_label(ty)
+      |> Option.bind(~f=((label, _)) => label);
+    /* Argument type pairs for two sums that have the same constructor set
+       (without duplicates or bad entries) and carry an argument on both
+       sides or neither; None otherwise. */
+    let sum_args =
+        (anns: ConstructorMap.t(Typ.t), anas: ConstructorMap.t(Typ.t)) =>
+      switch (
+        ConstructorMap.venn_regions(
+          ConstructorMap.same_constructor(Typ.equal),
+          anns,
+          anas,
+        )
+      ) {
+      | (inter, [], [])
+          when
+            List.length(inter) == List.length(anns)
+            && List.length(inter) == List.length(anas) =>
+        List.fold_right(inter, ~init=Some([]), ~f=(pair, acc) =>
+          switch (acc, pair) {
+          | (None, _) => None
+          | (
+              Some(pairs),
+              (
+                ConstructorMap.Variant(_, _, Some(ann)),
+                ConstructorMap.Variant(_, _, Some(ana)),
+              ),
+            ) =>
+            Some([(ann, ana), ...pairs])
+          | (
+              Some(pairs),
+              (
+                ConstructorMap.Variant(_, _, None),
+                ConstructorMap.Variant(_, _, None),
+              ),
+            ) =>
+            Some(pairs)
+          | (
+              Some(_),
+              (
+                ConstructorMap.Variant(_, _, Some(_)),
+                ConstructorMap.Variant(_, _, None),
+              ) |
+              (
+                ConstructorMap.Variant(_, _, None),
+                ConstructorMap.Variant(_, _, Some(_)),
+              ) |
+              (ConstructorMap.BadEntry(_), _) |
+              (_, ConstructorMap.BadEntry(_)),
+            ) =>
+            None
+          }
+        )
+      | _ => None
+      };
+    /* Step into the bodies of matching `Rec` or `Poly` binders: alpha-rename
+       ana's binder to ann's (keeping ann's ids intact), bind it abstractly
+       in ctx (as Typ.meet does, so Var(t) meets only itself), and recurse.
+       Returns None (mark whole) if renaming would shadow or capture. */
+    let shadows = name =>
+      Option.is_some(Ctx.lookup_tvar(ctx, name))
+      || Ctx.is_base_typ(TyVar.of_written(TyVar.written(name)));
+    let under_binder = (ann_tp, ann_body, ana_tp, ana_body) =>
+      switch (TPat.tyvar_of_utpat(ann_tp), TPat.tyvar_of_utpat(ana_tp)) {
+      | (Some(ann_name), Some(ana_name)) =>
+        if (shadows(ann_name)) {
+          None;
+        } else if (TyVar.equal(ann_name, ana_name)) {
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        } else if (List.mem(
+                     Typ.free_vars(~bound=[ana_name], ana_body),
+                     ann_name,
+                     ~equal=TyVar.equal,
+                   )) {
+          None;
+        } else {
+          let ana_body =
+            Typ.subst(Typ.temp(Var(ann_name)), ana_tp, ana_body);
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (Some(ann_name), None) =>
+        if (shadows(ann_name)
+            || List.mem(
+                 Typ.free_vars(ana_body),
+                 ann_name,
+                 ~equal=TyVar.equal,
+               )) {
+          None;
+        } else {
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (None, Some(ana_name)) =>
+        if (List.mem(Typ.free_vars(ana_body), ana_name, ~equal=TyVar.equal)) {
+          None;
+        } else {
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (None, None) => misfit_part(ctx, ~ann=ann_body, ~ana=ana_body)
+      };
+    let within =
+      switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
+      | (Parens(inner), _)
+      | (TupLabel({term: ExplicitNonlabel, _}, inner), _) => go(inner, ana)
+      | (List(ann), List(ana)) => go(ann, ana)
+      | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
+        only([go(ann_in, ana_in), go(ann_out, ana_out)])
+      | (TupLabel(ann_label, ann), TupLabel(ana_label, ana))
+          when Typ.fast_equal(ann_label, ana_label) =>
+        go(ann, ana)
+      | (Prod(anns), Prod(anas))
+          when
+            List.length(anns) == List.length(anas)
+            && List.for_all2_exn(anns, anas, ~f=(ann, ana) =>
+                 Poly.equal(label(ann), label(ana))
+               ) =>
+        only(List.map2_exn(anns, anas, ~f=go))
+      | (Sum(anns), Sum(anas)) =>
+        Option.bind(sum_args(anns, anas), ~f=pairs =>
+          only(List.map(pairs, ~f=((ann, ana)) => go(ann, ana)))
+        )
+      | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body))
+      | (Poly(ann_tp, ann_body), Poly(ana_tp, ana_body)) =>
+        under_binder(ann_tp, ann_body, ana_tp, ana_body)
+      /* Forms that differ, and written-side type variables/aliases,
+         projections/extensions, projectors, signatures, and proof types, are
+         marked whole. Type application should be added with #2254. */
+      | _ => None
+      };
+    Some(Option.value(within, ~default=(ann, ana)));
+  };
+};
+
+/* Add marks to the type `t`'s info, which then has no ok message. None if
+   `t` has no info of its own. */
+let append_mark_typ =
+    (m: Map.t, t: Typ.t, extra: list(Mark.t)): option(Map.t) =>
+  switch (Map.lookup(Typ.rep_id(t), m)) {
+  | Some(Info.InfoTyp(info)) =>
+    Some(
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoTyp({
+          ...info,
+          marks: info.marks @ extra,
+          message: None,
+        }),
+        m,
+      ),
+    )
+  | Some(_)
+  | None => None
+  };
+
+/* Mark where the written type `ann` keeps an ascription from fitting `ana`:
+   on the smallest part of `ann` that holds what does not fit, or on the
+   whole of it if that part has no info of its own. Says whether it was
+   marked: if not, the ascription is marked instead. */
+let mark_misfit_ascription =
+    (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
+  let ana = ana_skip_explicit_nonlabel(ana);
+  let candidates =
+    Option.to_list(misfit_part(ctx, ~ann, ~ana)) @ [(ann, ana)];
+  switch (
+    List.find_map(candidates, ~f=((part, ana)) =>
+      append_mark_typ(
+        m,
+        part,
+        [
+          ExpectationMismatch({
+            ana,
+            syn:
+              Typ.strip_wrappers(part)
+              |> Typ.desugar_sig(ctx)
+              |> ana_skip_explicit_nonlabel,
+          }),
+        ],
+      )
+    )
+  ) {
+  | Some(m) => (true, m)
+  | None => (false, m)
+  };
+};
+
 /* Lightweight pat update: prepend a mark and update dependent fields. */
 let prepend_pat_mark =
     (

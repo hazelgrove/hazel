@@ -655,7 +655,45 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("Expected a tuple type, found type"),
       view_type(ty),
     ]
-  | _ => [text("Type error")]
+  | ExpectationMismatch({ana, syn}) =>
+    switch (
+      LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
+    ) {
+    | Some(message) => [text(message)]
+    | None => [
+        view_type(~together=[syn, ana], syn),
+        text("inconsistent with expected type"),
+        view_type(~together=[syn, ana], ana),
+      ]
+    }
+  /* Not marks statics puts on a type. */
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | BadLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | IsMulti
+  | DuplicateVar(_) => [text("Type error")]
   };
 };
 
