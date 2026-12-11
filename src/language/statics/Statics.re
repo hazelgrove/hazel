@@ -469,7 +469,7 @@ and uexp_to_info_map =
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       add(
-        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t.user_term)) |> rewrap,
+        ~elab_term=Asc(e_elab, elab_typ(ctx, t.user_term)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
@@ -1863,8 +1863,7 @@ and uexp_to_info_map =
            keeps the aliases written, so messages name them. */
         add(
           ~elab_term=
-            Constructor(ctr, Some(Some(Typ.normalize(ctx, ctor_ty))))
-            |> rewrap,
+            Constructor(ctr, Some(Some(elab_typ(ctx, ctor_ty)))) |> rewrap,
           ~elab_syn_ty=ctor_ty,
           ~syn_ty=syn_res,
           ~marks=marks_res,
@@ -2023,7 +2022,7 @@ and uexp_to_info_map =
           m,
         );
       let utyp = utyp_info.user_term;
-      let elab_term = TypAp(fn_elab, Typ.normalize(ctx, utyp)) |> rewrap;
+      let elab_term = TypAp(fn_elab, elab_typ(ctx, utyp)) |> rewrap;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       switch (option_name) {
@@ -2186,11 +2185,11 @@ and uexp_to_info_map =
             ]
           };
         };
-      /* Normalize like every other elaborated type position: `p.ty` is a meet
-         with the analyzed type, so it can still carry surface-only sugar —
-         `Parens`, aliases, or a `Sig` whose `SigLet` items hold patterns. */
+      /* `p.ty` is a meet with the analyzed type, so it can still carry
+         surface-only sugar: `Parens`, aliases, or a `Sig` whose `SigLet`
+         items hold patterns. */
       let elab_term =
-        Fun(p_elab, e_elab, Some(Typ.normalize(ctx, p.ty)), n) |> rewrap;
+        Fun(p_elab, e_elab, Some(elab_typ(ctx, p.ty)), n) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
@@ -4096,16 +4095,16 @@ and upat_to_info_map =
          still fill, not a resolution to nothing. */
       let elab_ty =
         switch (ty) {
-        | Some(Some(ann_ty)) => Some(Typ.normalize(ctx, ann_ty))
+        | Some(Some(ann_ty)) => Some(elab_typ(ctx, ann_ty))
         | Some(None)
         | None =>
           switch (
             ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
             Ctx.lookup_ctr(ctx, ctr),
           ) {
-          | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
+          | (Some(ana_ty), _) => Some(elab_typ(ctx, ana_ty))
           | (_, Some({typ: elab_syn_ty, _})) =>
-            Some(Typ.normalize(ctx, elab_syn_ty))
+            Some(elab_typ(ctx, elab_syn_ty))
           | _ => None
           }
         };
@@ -4157,8 +4156,7 @@ and upat_to_info_map =
       add(
         ~elab_term=
           ModuleHelpers.is_signature_ascription(~inner=p.user_term, upat)
-            ? p_elab
-            : Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
+            ? p_elab : Asc(p_elab, elab_typ(ctx, ann.user_term)) |> rewrap,
         ~elab_syn_ty=ann_ty,
         ~marks=[],
         ~ctx=p.ctx,
