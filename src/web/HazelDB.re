@@ -69,7 +69,10 @@ let saves_suspended = ref(false);
    Entries are scoped to this build's database (db_name, then a space,
    which a git branch name can't contain), so builds of other branches
    sharing this origin's localStorage never replay each other's state.
-   Deletes are not journaled: only saves made since the last autosave. */
+   Deletes are not journaled: only saves made since the last autosave.
+   Each entry records a digest of the key's value as this tab last loaded
+   or saved it (its base), and is replayed only if the database still holds
+   that base: another tab of this build may have saved a newer value since. */
 
 let journal_prefix = "hazel-unsaved:" ++ db_name ++ " ";
 let journaling = ref(false);
@@ -87,13 +90,26 @@ let local_storage = () =>
   | _ => None
   };
 
+/* A digest, not the base itself: values are whole serialized pages, and
+   localStorage holds a few megabytes. */
+let journal_base = (base: option(string)): string =>
+  switch (base) {
+  | Some(b) => Stdlib.Digest.(to_hex(string(b)))
+  | None => "none"
+  };
+
+let journal_entry = (~base: option(string), value: string): string =>
+  journal_base(base) ++ "\n" ++ value;
+
 let journal_set = (key: string, value: string): unit =>
   switch (local_storage()) {
   | Some(ls) =>
     let jk = Js_of_ocaml.Js.string(journal_prefix ++ key);
+    let entry =
+      journal_entry(~base=Util.Maps.StringMap.find(cache^, key), value);
     try(
       {
-        ls##setItem(jk, Js_of_ocaml.Js.string(value));
+        ls##setItem(jk, Js_of_ocaml.Js.string(entry));
         journaled := Util.Maps.StringMap.set(journaled^, ~key, ~data=());
       }
     ) {
@@ -147,24 +163,32 @@ let kv_journal = (save: unit => unit): unit => {
   Fun.protect(save, ~finally=() => journaling := false);
 };
 
-/* Moves a previous page's journal into the cache and the database */
+/* This build's journal entries, as localStorage keys. A snapshot: removing
+   items shifts localStorage indices. */
+let journal_items = ls =>
+  List.init(ls##.length, ~f=i => Js_of_ocaml.Js.Opt.to_option(ls##key(i)))
+  |> List.filter_map(~f=k => Option.map(k, ~f=Js_of_ocaml.Js.to_string))
+  |> List.filter(~f=String.is_prefix(~prefix=journal_prefix));
+
+/* Moves a previous page's journal into the cache and the database, skipping
+   entries whose base the database no longer holds. */
 let recover_journal = (): unit =>
   switch (local_storage()) {
   | None => ()
   | Some(ls) =>
     let n = String.length(journal_prefix);
-    /* Snapshot the keys first: removing items below shifts localStorage
-       indices. */
-    List.init(ls##.length, ~f=i => Js_of_ocaml.Js.Opt.to_option(ls##key(i)))
-    |> List.filter_map(~f=k => Option.map(k, ~f=Js_of_ocaml.Js.to_string))
-    |> List.filter(~f=String.is_prefix(~prefix=journal_prefix))
+    journal_items(ls)
     |> List.iter(~f=k => {
          let jk = Js_of_ocaml.Js.string(k);
-         Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), v =>
-           kv_save(
-             String.sub(k, ~pos=n, ~len=String.length(k) - n),
-             Js_of_ocaml.Js.to_string(v),
-           )
+         let key = String.sub(k, ~pos=n, ~len=String.length(k) - n);
+         let base = journal_base(Util.Maps.StringMap.find(cache^, key));
+         Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), entry =>
+           switch (String.lsplit2(Js_of_ocaml.Js.to_string(entry), ~on='\n')) {
+           | Some((entry_base, value)) when String.equal(entry_base, base) =>
+             kv_save(key, value)
+           | Some(_)
+           | None => ()
+           }
          );
          ls##removeItem(jk);
        });
@@ -174,6 +198,13 @@ let kv_get = (key: string): option(string) =>
   Util.Maps.StringMap.find(cache^, key);
 
 let kv_clear = (~callback=() => (), ()): unit => {
+  /* Any tab's pending entries would replay into the cleared store */
+  Option.iter(local_storage(), ~f=ls =>
+    List.iter(journal_items(ls), ~f=k =>
+      ls##removeItem(Js_of_ocaml.Js.string(k))
+    )
+  );
+  journaled := Util.Maps.StringMap.empty;
   cache := Util.Maps.StringMap.empty;
   let error = _ => print_endline("ERROR: HazelDB.kv_clear");
   with_db(db => IDBStore.clear(~error, ~callback, kv_store(db)));
