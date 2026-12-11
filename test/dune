@@ -4,7 +4,14 @@
  (name haz3ltest)
  (flags
   (:standard -open Core))
- (libraries core web menhirParser junit_alcotest bisect_ppx.runtime str)
+ (libraries
+  core
+  web
+  menhirParser
+  junit_alcotest
+  bisect_ppx.runtime
+  str
+  virtual_dom.vdom_test_helpers)
  (modes js)
  (preprocess
   (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
