@@ -2,6 +2,8 @@ include TermBase.Any;
 
 let fast_equal = Equality.syntactic.any;
 let equal = fast_equal;
+let annotation_trace = Equality.annotation_trace;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.any;
 
 let is_exp: t => option(TermBase.Exp.t) =
   fun
@@ -80,3 +82,11 @@ let rep_id =
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
+
+/* The term with the type variables in its types printed apart (see
+   Typ.written_apart_by). */
+let written_apart =
+  Typ.written_apart_by(
+    ~exp_binder=Exp.tpat_binder, (~f_exp, ~f_typ, ~f_tpat, any) =>
+    map_term(~f_exp, ~f_typ, ~f_tpat, any)
+  );
