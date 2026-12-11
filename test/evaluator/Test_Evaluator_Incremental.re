@@ -1839,6 +1839,179 @@ let lexeme_edit_test =
     },
   );
 
+/* The reuse check compares lexemes in the same walk as structure
+ * (Exp.fast_equal_hashed_with_lexemes); it must agree with the trace
+ * comparison it replaced (Exp.fast_equal_with_annotations): equal for the same
+ * term with new ids, unequal for a lexeme-only edit or a real change. */
+let one_walk_lexemes_test =
+  test_case(
+    "one-walk lexeme check agrees with the trace check",
+    `Quick,
+    () => {
+      let parse = text =>
+        switch (Haz3lcore.Parser.to_segment(text, ~root=Exp)) {
+        | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+        | None => Alcotest.fail("parse failed")
+        };
+      let relex = (from: string, to_: string, e: Exp.t): Exp.t =>
+        Exp.map_term(
+          ~f_exp=
+            (continue, t: Exp.t) =>
+              continue(
+                Option.equal(String.equal, t.annotation.lexeme, Some(from))
+                  ? {
+                    ...t,
+                    annotation: {
+                      ...t.annotation,
+                      lexeme: Some(to_),
+                    },
+                  }
+                  : t,
+              ),
+          e,
+        );
+      let e = parse("let y = 1 @@ 2 in let z = (y, [y, 3]) in z");
+      let cases = [
+        ("the same term with new ids", Exp.replace_all_ids(e), true),
+        ("a lexeme-only edit", relex("@@", "@@@", e), false),
+        (
+          "a real change",
+          parse("let y = 1 @@ 2 in let z = (y, [y, 4]) in z"),
+          false,
+        ),
+      ];
+      List.iter(
+        ~f=
+          ((name, e2, expected)) => {
+            check(
+              bool,
+              name ++ ": the trace check",
+              expected,
+              Exp.fast_equal_with_annotations(e, e2),
+            );
+            check(
+              bool,
+              name ++ ": the one-walk check",
+              expected,
+              Exp.fast_equal_hashed_with_lexemes(e, e2),
+            );
+          },
+        cases,
+      );
+    },
+  );
+
+/* Where the one-walk check and the trace check it replaced disagree (and
+ * the wrapped literals, where they once did). The corner left is safe: a stricter answer only loses a reuse, and a laxer one
+ * pairs (e) with e, which evaluate to the same value (a replayed step count
+ * can differ by the parentheses' one step). Pinned so that a change to
+ * either check is noticed, and the PR's description kept true. */
+let one_walk_corners_test =
+  test_case(
+    "where the one-walk check and the trace check disagree",
+    `Quick,
+    () => {
+      let parse = text =>
+        switch (Haz3lcore.Parser.to_segment(text, ~root=Exp)) {
+        | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+        | None => Alcotest.fail("parse failed")
+        };
+      /* A wrapper the walk unwraps, its literal under new ids: once a
+         corner (the one-walk check said unequal, and every enclosing let
+         lost its reuse), now both checks agree */
+      let new_ids = text => {
+        let e = parse(text);
+        (e, Exp.replace_all_ids(e));
+      };
+      let wrapped = (name, text) => {
+        let (e1, e2) = new_ids(text);
+        (name, e1, e2, true, true);
+      };
+      let cases = [
+        wrapped("a parenthesized literal under new ids", "let z = (1) in z"),
+        wrapped("a parenthesized float under new ids", "let z = (1.5) in z"),
+        wrapped("a parenthesized hole under new ids", "let z = (?) in z"),
+        wrapped(
+          "a parenthesized pattern under new ids",
+          "let ((a)) = 1 in a",
+        ),
+        wrapped(
+          "a parenthesized type hole under new ids",
+          "let z : (?) = 1 in z",
+        ),
+        (
+          "(e) against e",
+          parse("let y = 1 in (y)"),
+          parse("let y = 1 in y"),
+          false,
+          true,
+        ),
+      ];
+      List.iter(
+        ~f=
+          ((name, e1, e2, trace, one_walk)) => {
+            check(
+              bool,
+              name ++ ": the trace check",
+              trace,
+              Exp.fast_equal_with_annotations(e1, e2),
+            );
+            check(
+              bool,
+              name ++ ": the one-walk check",
+              one_walk,
+              Exp.fast_equal_hashed_with_lexemes(e1, e2),
+            );
+          },
+        cases,
+      );
+    },
+  );
+
+/* A slider (a projector) around a let's literal, with the let's
+ * definition under new ids, as when a livelit's cell is elaborated again:
+ * elaboration keeps the projector, and the reuse check must see through it
+ * (its lexeme included) for the root let to be reused. */
+let slider_new_ids_test =
+  test_case(
+    "a slider around a literal under new ids keeps the root let's reuse",
+    `Quick,
+    () => {
+      let slider = (e: Exp.t): Exp.t => {
+        term:
+          Grammar.Projector(
+            {
+              kind: ProjectorKind.Slider,
+              model: "",
+            },
+            e,
+          ),
+        annotation: IdTagged.IdTag.fresh(),
+      };
+      let with_def = (f, e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Let(p, def, body) => {
+            ...e,
+            term: Let(p, f(def), body),
+          }
+        | _ => Alcotest.fail("not a let")
+        };
+      let prog =
+        with_def(slider, parse_exp("let s = 5 in let t = s + 1 in t"));
+      let (r1, _, prev) = eval_incr(prog);
+      let edited = with_def(Exp.replace_all_ids, prog);
+      let (_, elab) = statics_and_elab(edited);
+      let (r2, _, _, plan) = eval_incr_with_plan(~prev, edited);
+      check(dhexp_typ, "the same result", r1, r2);
+      check(
+        bool,
+        "the root let is reused",
+        true,
+        directly_reused(Exp.rep_id(elab), plan),
+      );
+    },
+  );
+
 let parse_completed = (src: string): Exp.t =>
   switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
   | Some(seg) =>
@@ -1949,6 +2122,9 @@ let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
+    one_walk_lexemes_test,
+    one_walk_corners_test,
+    slider_new_ids_test,
     completion_edit_test,
     partial_completion_edit_test,
     test_case(

@@ -74,6 +74,29 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
 
+/* fast_equal_with_annotations in one walk, with Equality's hash shortcut and
+   memo: for comparing a term with a near-copy, as the eval worker's reuse
+   check does for every node. Two terms that differ only by ids then cost
+   one visit per node in all, instead of a lexeme trace of each subterm
+   every time it is asked about.
+   The memo is made once, here, and lives as long as the program (the eval
+   worker): an answer stays right because terms are immutable, but each
+   remembered pair holds its right term strongly, so a cached elaboration
+   keeps alive the last term it was compared with. */
+let fast_equal_hashed_with_lexemes =
+  Equality.(
+    equality(
+      ~hash_shortcut=true,
+      ~lexemes=true,
+      {
+        ...syntactic_settings,
+        ignore_parens: true,
+        ignore_projectors: true,
+      },
+    )
+  ).
+    exp;
+
 let temp: term => t =
   term => {
     term,

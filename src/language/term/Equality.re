@@ -97,8 +97,30 @@ type settings = {
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
 
+/* Whether every renaming in scope maps a name to itself, as when a term
+   is compared with a copy of itself: then two identical subterms are
+   equal. Under a real renaming (x to y) they may not be. */
+let identity_alphas = (~equal: ('a, 'a) => bool, alphas: Alphas.t('a)): bool =>
+  List.for_all(alphas, ~f=((a, b)) => equal(a, b));
+
+/* ~hash_shortcut: two subterms built the same way, by their Merkle hashes
+   (Util.ValueHash), are equal without being walked, and the answer for a
+   pair of subterms is remembered, under identity renamings. A comparison
+   of a term with a near-copy then visits only the paths to what changed,
+   and asking again about any pair of subterms already compared is one
+   lookup. For comparisons that are mostly of near-copies and repeat on
+   subterms, like the eval worker's reuse check, which compares every
+   node's elaboration with the cached one. Off when the settings carry
+   environments, a free-variable handler or expression wildcards.
+   Identical terms are then always equal, even where the walk alone would
+   say not: a NaN float against itself, or a module let whose pattern has
+   a label, hole or projector (pat_names_equal). Such a term is the same
+   term, so that answer is the right one for a reuse check, but the
+   shortcut does not always agree with the walk. */
 let equality =
     (
+      ~hash_shortcut=false,
+      ~lexemes=false,
       {
         type_alpha,
         exp_alpha,
@@ -126,6 +148,48 @@ let equality =
   } else {
     ();
   };
+  /* Identical terms are equal only when both sides are read alike: no
+     environments to look free variables up in, no handler deciding them,
+     and no wildcards (a matcher, not an equality). */
+  let hash_shortcut =
+    hash_shortcut
+    && Option.is_none(env1)
+    && Option.is_none(env2)
+    && Option.is_none(free_var_handler)
+    && Option.is_none(use_expr_wildcards);
+  /* Without alpha-equivalence, renamings only ever pair a name with
+     itself, so there is nothing to check. */
+  let identity = (alphas_exp, alphas_typ) =>
+    (!exp_alpha || identity_alphas(~equal=String.equal, alphas_exp))
+    && (!type_alpha || identity_alphas(~equal=TyVar.equal, alphas_typ));
+  let memo = hash_shortcut ? Some(Util.ValueHash.Pairs.create()) : None;
+  /* ~lexemes: two nodes are also equal only if their lexemes are, at
+     every node of every sort, as Exp.lexeme_trace compares them. Checked
+     here, in the one walk and through its hash shortcut and memo, a
+     comparison of two near-copies that differ only by ids costs one visit
+     per node, instead of a trace of each subterm every time it is asked
+     about (the eval worker's reuse check asks about every enclosing let). */
+  /* (dev's IdTagged.equal_display_annotations, "usable directly inside
+     single-walk equalities") the lexeme and the tile-completion masks, so a
+     completion-only edit invalidates reuse here too, as dev's
+     fast_equal_with_annotations has it */
+  let lex = (a: IdTagged.t(_), b: IdTagged.t(_)): bool =>
+    !lexemes || IdTagged.equal_display_annotations(a, b);
+  let shortcut = (walk, alphas_exp, alphas_typ, a, b): bool =>
+    switch (memo) {
+    | Some(memo) when identity(alphas_exp, alphas_typ) =>
+      Util.ValueHash.same(a, b)
+      || (
+        switch (Util.ValueHash.Pairs.find(memo, a, b)) {
+        | Some(r) => r
+        | None =>
+          let r = walk(alphas_exp, alphas_typ, a, b);
+          Util.ValueHash.Pairs.add(memo, a, b, r);
+          r;
+        }
+      )
+    | _ => walk(alphas_exp, alphas_typ, a, b)
+    };
 
   let rec exp =
           (
@@ -133,7 +197,80 @@ let equality =
             alphas_typ: Alphas.t(TyVar.t),
             e1: Exp.t,
             e2: Exp.t,
-          ) => {
+          ) =>
+    shortcut(exp_lex, alphas_exp, alphas_typ, e1, e2)
+  /* A node the walk is about to unwrap has its lexeme skipped; the node
+     inside is compared as usual. Otherwise a wrapped literal under new ids
+     (a parenthesized 1, or a slider's 5) would compare the literal's
+     lexeme with the wrapper's, and every enclosing let would lose its
+     reuse. These lists match the unwrapping arms at the top of each walk. */
+  and unwraps_exp = (e: Exp.t): bool =>
+    switch (e |> Annotated.term_of) {
+    | DynamicErrorHole(_) => ignore_dynamic_errors
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | Asc(_) => ignore_ascriptions
+    | Filter(_) => ignore_filters
+    | TupLabel({term: ExplicitNonlabel, _}, _) => ignore_explicit_unlabelling
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => false
+    }
+  and exp_lex =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        e1: Exp.t,
+        e2: Exp.t,
+      ) =>
+    (unwraps_exp(e1) || unwraps_exp(e2) || lex(e1, e2))
+    && exp_walk(alphas_exp, alphas_typ, e1, e2)
+  and exp_walk =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        e1: Exp.t,
+        e2: Exp.t,
+      ) => {
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
@@ -470,6 +607,15 @@ let equality =
         m1: TermBase.Mod.t,
         m2: TermBase.Mod.t,
       )
+      : bool =>
+    lex(m1, m2) && mod_walk(alphas_exp, alphas_typ, m1, m2)
+  and mod_walk =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        m1: TermBase.Mod.t,
+        m2: TermBase.Mod.t,
+      )
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
@@ -510,8 +656,39 @@ let equality =
       )
       : option(Alphas.t(string)) =>
     pat_with(~exp_alpha, alphas_exp, alphas_typ, p1, p2)
+  and unwraps_pat = (p: Pat.t): bool =>
+    switch (p |> Annotated.term_of) {
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | Asc(_) => ignore_ascriptions
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Ap(_) => false
+    }
   /* `pat`, with alpha-renaming of variables on or off. */
   and pat_with =
+      (
+        ~exp_alpha: bool,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        p1: Pat.t,
+        p2: Pat.t,
+      )
+      : option(Alphas.t(string)) =>
+    unwraps_pat(p1) || unwraps_pat(p2) || lex(p1, p2)
+      ? pat_walk(~exp_alpha, alphas_exp, alphas_typ, p1, p2) : None
+  and pat_walk =
       (
         ~exp_alpha: bool,
         alphas_exp: Alphas.t(string),
@@ -637,6 +814,47 @@ let equality =
         t1: Typ.t,
         t2: Typ.t,
       )
+      : bool =>
+    shortcut(typ_lex, alphas_exp, alphas_typ, t1, t2)
+  and typ_lex =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        t1: Typ.t,
+        t2: Typ.t,
+      ) =>
+    (unwraps_typ(t1) || unwraps_typ(t2) || lex(t1, t2))
+    && typ_walk(alphas_exp, alphas_typ, t1, t2)
+  and unwraps_typ = (t: Typ.t): bool =>
+    switch (t |> Annotated.term_of) {
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | TupLabel({term: ExplicitNonlabel, _}, _) => ignore_explicit_unlabelling
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => false
+    }
+  and typ_walk =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        t1: Typ.t,
+        t2: Typ.t,
+      )
       : bool => {
     // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
     let any' = any(alphas_exp, alphas_typ);
@@ -748,6 +966,15 @@ let equality =
         s1: TermBase.Sig.t,
         s2: TermBase.Sig.t,
       )
+      : bool =>
+    lex(s1, s2) && sig_walk(alphas_exp, alphas_typ, s1, s2)
+  and sig_walk =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        s1: TermBase.Sig.t,
+        s2: TermBase.Sig.t,
+      )
       : bool => {
     let typ' = typ(alphas_exp, alphas_typ);
     let tpat' = (tp1, tp2) => Option.is_some(tpat(tp1, tp2));
@@ -771,6 +998,15 @@ let equality =
     };
   }
   and mpat =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        mp1: TermBase.MPat.t,
+        mp2: TermBase.MPat.t,
+      )
+      : option(Alphas.t(string)) =>
+    lex(mp1, mp2) ? mpat_walk(alphas_exp, alphas_typ, mp1, mp2) : None
+  and mpat_walk =
       (
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -804,7 +1040,9 @@ let equality =
     | (Asc(_, _), _) => None
     };
   }
-  and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
+  and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) =>
+    lex(tp1, tp2) ? tpat_walk(tp1, tp2) : None
+  and tpat_walk = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
     // Variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) when type_alpha => Some(Alphas.singleton(x, y))
@@ -833,6 +1071,15 @@ let equality =
     };
   }
   and rul =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        r1: Rul.t,
+        r2: Rul.t,
+      )
+      : bool =>
+    lex(r1, r2) && rul_walk(alphas_exp, alphas_typ, r1, r2)
+  and rul_walk =
       (
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
