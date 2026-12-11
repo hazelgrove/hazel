@@ -81,6 +81,28 @@ let tests = (
         elaborate(parse_exp("float_mod(5.5, 1.)")),
       )
     ),
+    /* The old formula m - n * floor(m / n) rounded: it did not give this. */
+    test_case("float_mod inexact divisor", `Quick, () =>
+      evaluation_test(
+        "float_mod(5.3, 0.1)",
+        float(0.09999999999999953),
+        elaborate(parse_exp("float_mod(5.3, 0.1)")),
+      )
+    ),
+    test_case("float_mod infinite divisor", `Quick, () =>
+      evaluation_test(
+        "float_mod(3., infinity)",
+        float(3.),
+        elaborate(parse_exp("float_mod(3., infinity)")),
+      )
+    ),
+    test_case("float_mod infinite dividend", `Quick, () =>
+      evaluation_test(
+        "is_nan(float_mod(infinity, 3.))",
+        bool(true),
+        elaborate(parse_exp("is_nan(float_mod(infinity, 3.))")),
+      )
+    ),
     test_case("string_escaped", `Quick, () =>
       parse_and_evaluate_test({|"\\hello"|}, {|string_escaped("\hello")|})
     ),
