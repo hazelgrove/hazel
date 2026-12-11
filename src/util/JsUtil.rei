@@ -71,6 +71,11 @@ let on_dpr_change: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
   let set_param: (string, string) => unit;
+  /* The address bar with exactly these parameters, in one history entry. */
+  let set_params: list((string, string)) => unit;
+  /** This page's address with exactly these parameters and no fragment:
+      a link to hand someone else. */
+  let url_with: list((string, string)) => string;
 };
 let navigate_probes:
   (

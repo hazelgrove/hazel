@@ -728,6 +728,50 @@ module QueryParams = {
     };
   };
 
+  /* Drop the fragment, which is a mode of its own (`#debug`) and never part
+     of a link to a place in the document. */
+  let clear_fragment = (url: Url.url): Url.url =>
+    switch (url) {
+    | Http(u) =>
+      Http({
+        ...u,
+        hu_fragment: "",
+      })
+    | Https(u) =>
+      Https({
+        ...u,
+        hu_fragment: "",
+      })
+    | File(u) =>
+      File({
+        ...u,
+        fu_fragment: "",
+      })
+    };
+
+  /* This page with exactly these parameters: the link to hand someone else,
+     rather than the one in the address bar, which still carries whatever
+     parameters brought this reader here. */
+  let url_with = (args: list((string, string))): string =>
+    switch (Url.Current.get()) {
+    | None => ""
+    | Some(url) =>
+      url |> clear_fragment |> set_arguments(_, args) |> Url.string_of_url
+    };
+
+  /* The address bar with exactly these parameters, one history entry: a
+     link written there replaces every parameter, so none left from the
+     link that brought the reader here rides along (#2583's review). */
+  let set_params = (args: list((string, string))) =>
+    Url.Current.get()
+    |> Option.iter(~f=url =>
+         Dom_html.window##.history##pushState(
+           Js.null,
+           Js.string(""),
+           Js.some(Js.string(Url.string_of_url(set_arguments(url, args)))),
+         )
+       );
+
   let set_param = (name: string, value: string) => {
     Url.Current.get()
     |> Option.iter(~f=url => {

@@ -370,11 +370,66 @@ let vertical =
   do_towards_point(~force_progress=true, ~measured, local(ByChar), goal, z);
 };
 
-let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
+/* The leftmost piece that starts on [row], searched from a segment down
+   through the children of the piece spanning that row; not whitespace,
+   which a caret cannot indicate. A deep link to a line deep in a large
+   definition (a livelit's, 700 lines) walked there a character at a time,
+   thousands of characters, before the page could show it. */
+let rec piece_starting_on_row =
+        (~measured: Measured.t, ~row: int, seg: list(Piece.t)): option(Id.t) =>
+  Stdlib.List.fold_left(
+    (found, p: Piece.t) =>
+      switch (found, p) {
+      | (Some(_), _)
+      | (None, Secondary(_)) => found
+      | (None, _) =>
+        switch (Measured.find_by_id(Piece.id(p), measured), p) {
+        | (Some(m), _) when m.origin.row == row => Some(Piece.id(p))
+        | (Some(m), Tile(t)) when m.origin.row < row && row <= m.last.row =>
+          Stdlib.List.fold_left(
+            (f, child) =>
+              f == None ? piece_starting_on_row(~measured, ~row, child) : f,
+            None,
+            t.children,
+          )
+        | _ => None
+        }
+      },
+    None,
+    seg,
+  );
+
+/* a far move goes straight to the first piece on the goal's row, when
+   there is one and nothing is selected, then walks along the row */
+let far_rows = 50;
+
+let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) => {
+  let init = Zipper.Caret.point(measured, z);
+  let z =
+    if (abs(init.row - goal.row) > far_rows
+        && Selection.is_empty(z.selection)) {
+      switch (
+        piece_starting_on_row(
+          ~measured,
+          ~row=goal.row,
+          Zipper.unselect_and_zip(z),
+        )
+      ) {
+      | Some(id) =>
+        switch (jump_to_id_indicated(z, id)) {
+        | Some(z') => z'
+        | None => z
+        }
+      | None => z
+      };
+    } else {
+      z;
+    };
   Some(
     do_towards_point(~measured, local(ByChar), goal, z)
     |> Option.value(~default=z),
   );
+};
 
 let to_start: t => t = do_to_extreme(local(ByToken, Left));
 
