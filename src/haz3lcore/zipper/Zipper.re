@@ -46,6 +46,29 @@ let caret_to_start = (z: t): t => {
   refractors: z.refractors,
 };
 
+/* A copy of z with a fresh id for every piece, for content that will live
+   alongside the original (ids must be unique across a slide's editors).
+   The caret moves to the start; manual probes follow their pieces' new
+   ids, and the derived refractor state is reset to be recomputed. */
+let refresh_ids = (z: t): t => {
+  let seg = zip(z);
+  let seg' = Segment.IDs.replace(seg);
+  let fresh =
+    List.zip_exn(Segment.IDs.all(seg), Segment.IDs.all(seg'))
+    |> Id.Map.of_alist_reduce(~f=(id, _) => id);
+  let manuals =
+    List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+      Id.Map.find(fresh, id) |> Option.map(~f=id => (id, entry))
+    );
+  {
+    ...unzip(~direction=Left, seg'),
+    refractors: {
+      ...Refractor.init,
+      manuals,
+    },
+  };
+};
+
 let regrout = (d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
   let relatives = Relatives.regrout(d, z.relatives);
