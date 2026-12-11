@@ -307,6 +307,10 @@ module Update = {
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
+    /* Switching modes (and ShowConfig below) is navigation, like switching
+       slides within a mode, so it is not undoable: recording it would make
+       the first Cmd+Z after opening a slide restore the previous mode's
+       editor instead of undoing an edit. */
     | (SwitchMode(mode), _) =>
       WorkerClient.cancel();
       (
@@ -343,20 +347,20 @@ module Update = {
           )
         }
       )
-      |> return;
+      |> return(~historic=false);
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
-      Model.Config(next) |> return;
+      Model.Config(next) |> return(~historic=false);
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~historic=false);
     };
   };
 

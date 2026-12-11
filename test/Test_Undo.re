@@ -346,5 +346,29 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "opening a documentation slide is not undoable",
+      `Quick,
+      () => {
+        /* Switching modes is navigation, like switching slides: Cmd+Z
+           right after opening a docs slide must not restore the previous
+           mode's (here, empty scratch) editor */
+        let m0 = mk_model();
+        let m1 = apply(m0, Editors(SwitchMode(Documentation)));
+        let m2 = apply(m1, Editors(Scratch(SwitchSlide(1))));
+        let t2 = text_of(m2);
+        check(
+          bool,
+          "a documentation slide is open",
+          true,
+          !String.equal(t2, text_of(m0)),
+        );
+        check(int, "opening it pushed no undo entry", 0, undo_len(m2));
+        switch (apply(m2, undo)) {
+        | m3 => fail("undo restored another editor: " ++ text_of(m3))
+        | exception Updated.InvalidAction => ()
+        };
+      },
+    ),
   ],
 );
