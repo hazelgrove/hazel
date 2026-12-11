@@ -28,6 +28,9 @@ type t =
       theorem: string,
       rebound: list(string),
     })
+  /* Axiom: the named theorem's proof reaches `false`, so citing it would
+   * prove anything. */
+  | CitesRefuted(string)
   /* Axiom: the rule exists but doesn't unify with the target in the
    * chosen direction. */
   | RuleDoesNotApply({
