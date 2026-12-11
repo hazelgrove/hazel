@@ -6490,7 +6490,7 @@ let token_splitting_tests = [
   /* The caret ends up just after the typed character (`?` and `~` mark
      the holes the split leaves) */
   test(
-    ~name="caret after - typed inside -> (joins the left)",
+    ~name="caret after - typed inside -> (joins the right)",
     ~acts=mk("x -¦> y") @ [Insert("-")],
     ~goal={|x -?-¦> y|},
   ),
