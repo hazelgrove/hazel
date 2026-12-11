@@ -3,6 +3,37 @@ open FTemp;
 open Typ;
 open Util;
 
+let lowercase_constructor_error = (name, source) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let exp = parse_exp(source);
+      switch (exp.term) {
+      | TyAlias(_, {term: Sum([Variant("notvalid", {ids, _}, _)]), _}, _) =>
+        let constructor_id = List.hd_exn(ids);
+        let has_definition_error =
+          List.exists(errors(statics(exp)), ~f=((id, marks)) =>
+            Id.equal(constructor_id, id)
+            && List.exists(
+                 ~f=
+                   fun
+                   | Language.Mark.TypWantConstructorFoundType(_) => true
+                   | _ => false,
+                 marks,
+               )
+          );
+        Alcotest.check(
+          Alcotest.bool,
+          "expected a constructor diagnostic on the lowercase name",
+          true,
+          has_definition_error,
+        );
+      | _ => Alcotest.fail("expected a sum with one lowercase constructor")
+      };
+    },
+  );
+
 let tests = (
   "Statics.Sums",
   [
@@ -479,17 +510,13 @@ end
     |},
       // |> parse_exp,
     ),
-    // Issue #1609
-    skip_known_bug(
-      // inconsistent_typecheck(
-      "invalid constructor",
-      // #err: invalid#
-      {|
-    type BadCons =
-      + notvalid
-    in ?
-    |},
-      // |> parse_exp,
+    lowercase_constructor_error(
+      "lowercase constructor reports an error at its definition",
+      "type BadCons = + notvalid in ?",
+    ),
+    lowercase_constructor_error(
+      "lowercase constructor with a payload reports an error on its name",
+      "type BadCons = + notvalid(Int) in ?",
     ),
   ],
 );

@@ -4137,6 +4137,9 @@ and resolved_utyp_to_info_map =
       }
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
+    | (VariantExpected(_) | ConstructorExpected(_), Var(name))
+        when !Token.is_ctr(TyVar.written(name)) =>
+      err(TypWantConstructorFoundType(utyp))
     | (VariantExpected(Unique, sum_ty), Var(name))
     | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
       ok(Message.Variant(TyVar.written(name), sum_ty))
