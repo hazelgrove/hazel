@@ -165,7 +165,8 @@ module Model = {
             && phys_equal(probes, probes')
             && phys_equal(last, last') => kept
       | _ =>
-        let kept = Id.Map.set(probes, ~key=id, ~data=Id.Map.find_exn(last, id));
+        let kept =
+          Id.Map.set(probes, ~key=id, ~data=Id.Map.find_exn(last, id));
         kept_tail_memo := Some((id, probes, last, kept));
         kept;
       }

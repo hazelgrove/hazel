@@ -58,7 +58,9 @@ let of_info_map =
     : t => {
   let full =
     Id.Map.fold(
-      targets, ~init=[], ~f=(~key as id, ~data as spec: Sample.capture_spec, acc) =>
+      targets,
+      ~init=[],
+      ~f=(~key as id, ~data as spec: Sample.capture_spec, acc) =>
       spec.full ? [id, ...acc] : acc
     );
   /* a term holding a full-capture probe gets a witness of its own, so
@@ -74,7 +76,11 @@ let of_info_map =
       Id.Map.filter_map(info_map, ~f=info =>
         switch (info) {
         | Info.InfoExp({elab_term, co_ctx, probe_targets, _}) =>
-          Some({elab_term, co_ctx, probe_targets: witness(probe_targets)})
+          Some({
+            elab_term,
+            co_ctx,
+            probe_targets: witness(probe_targets),
+          })
         | InfoDrv(_)
         | InfoPat(_)
         | InfoTyp(_)

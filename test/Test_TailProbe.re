@@ -21,9 +21,7 @@ let analysed = (z: Zipper.t) => {
 
 let text = (syntax: CachedSyntax.t, id: Id.t): string =>
   switch (TermData.segment(id, syntax.term_data)) {
-  | Some(seg) =>
-    Printer.of_segment(~holes="?", seg)
-    |> String.trim
+  | Some(seg) => Printer.of_segment(~holes="?", seg) |> String.trim
   | None => "<no segment>"
   };
 
@@ -113,9 +111,7 @@ let toggles = () => {
   let tail = on.refractors.tail_target;
   check(bool, "anchored", true, tail != None);
   let entry =
-    Option.bind(tail, id =>
-      Id.Map.find(on.refractors.multis.ephemerals, id)
-    );
+    Option.bind(tail, id => Id.Map.find(on.refractors.multis.ephemerals, id));
   check(
     bool,
     "a drawer",
