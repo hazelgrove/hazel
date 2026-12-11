@@ -41,6 +41,55 @@ let of_slide_text = (text: string): t =>
     |> StringUtil.replace(StringUtil.regexp("\r"), _, "\n"),
   );
 
+/* Escape for a one-line console note: only control characters (and the
+   backslash, so the escaping is unambiguous) are rewritten; UTF-8 passes
+   through, so the ¿/⧖ markers stay readable. */
+let escape_line = (s: string): string => {
+  module B = Stdlib.Buffer;
+  let buf = B.create(String.length(s));
+  String.iter(
+    ~f=
+      fun
+      | '\n' => B.add_string(buf, "\\n")
+      | '\r' => B.add_string(buf, "\\r")
+      | '\t' => B.add_string(buf, "\\t")
+      | '\\' => B.add_string(buf, "\\\\")
+      | c when Stdlib.Char.code(c) < 32 || Stdlib.Char.code(c) == 127 =>
+        B.add_string(
+          buf,
+          Stdlib.Printf.sprintf("\\x%02x", Stdlib.Char.code(c)),
+        )
+      | c => B.add_char(buf, c),
+    s,
+  );
+  B.contents(buf);
+};
+
+/* The first n bytes of s, backed off to a UTF-8 character boundary
+   (continuation bytes are 10xxxxxx). */
+let utf8_prefix = (n: int, s: string): string =>
+  if (String.length(s) <= n) {
+    s;
+  } else {
+    let is_cont = i => Stdlib.Char.code(s.[i]) land 0xC0 == 0x80;
+    let rec back = i => i > 0 && is_cont(i) ? back(i - 1) : i;
+    String.sub(s, ~pos=0, ~len=back(n));
+  };
+
+/* The console note for a fast-path bail. One line, escaped: the quoted input
+   and the parser's message may contain newlines, which would otherwise
+   read as further lines of output. Goes to stderr (see parse_text) so it
+   never mixes into what the CLI prints on stdout. */
+let slow_parse_note = (~source: string, ~why: string, text: string): string =>
+  "SLOW PARSE ("
+  ++ source
+  ++ ", "
+  ++ string_of_int(String.length(text))
+  ++ " chars): "
+  ++ escape_line(why)
+  ++ " | head: "
+  ++ escape_line(utf8_prefix(60, text));
+
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
    marker-aware recovering parser. Persisted programs are complete, so the
@@ -76,17 +125,8 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
     )
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
-       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
-    print_endline(
-      "SLOW PARSE ("
-      ++ source
-      ++ ", "
-      ++ string_of_int(String.length(text))
-      ++ " chars): "
-      ++ why
-      ++ " | head: "
-      ++ String.sub(text, ~pos=0, ~len=min(60, String.length(text))),
-    );
+       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible (stderr): every slow parse names itself. */
+    prerr_endline(slow_parse_note(~source, ~why, text));
     switch (MarkerParse.of_text(~root, text)) {
     | None => None
     | Some(z) =>

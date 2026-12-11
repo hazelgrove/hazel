@@ -102,6 +102,52 @@ let rejected = (name, txt) =>
 let tests = (
   "FastParse",
   [
+    test_case("slow-parse note is a single escaped line", `Quick, () => {
+      check(
+        string,
+        "exact note",
+        "SLOW PARSE (cli, 10 chars): a\\nb\\r\\t\\\\ | head: x\\ny\\t\\r\\x01z!!!",
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="a\nb\r\t\\",
+          "x\ny\t\r\001z!!!",
+        ),
+      )
+    }),
+    test_case(
+      "slow-parse note keeps UTF-8 and truncates on a character boundary",
+      `Quick,
+      () => {
+        let note =
+          PersistentZipper.slow_parse_note(
+            ~source="cli",
+            ~why="\xc2\xbf bad",
+            String.make(59, 'a') ++ "\xe2\xa7\x96tail",
+          );
+        check(
+          string,
+          "marker readable; cut before the split character",
+          "SLOW PARSE (cli, 66 chars): \xc2\xbf bad | head: "
+          ++ String.make(59, 'a'),
+          note,
+        );
+        let long =
+          PersistentZipper.slow_parse_note(
+            ~source="cli",
+            ~why="",
+            String.make(100, 'b'),
+          );
+        check(
+          bool,
+          "head capped at 60 chars",
+          true,
+          Stdlib.String.ends_with(
+            ~suffix=" | head: " ++ String.make(60, 'b'),
+            long,
+          ),
+        );
+      },
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
