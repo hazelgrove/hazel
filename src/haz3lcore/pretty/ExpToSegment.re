@@ -2892,41 +2892,9 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         }
       },
     )
-  | Unknown(Hole(MultiHole([x]))) when op_lexeme(typ.annotation) != None =>
-    /* Stranded prefix op (see MakeTerm's Pre captures) */
-    let op = Option.value_exn(op_lexeme(typ.annotation));
-    let+ x = any_to_pretty(~settings, x);
-    wrap(typ, [pre_op_tile(typ |> Typ.rep_id, Sort.Typ, op), ...x]);
-  | Unknown(Hole(MultiHole([l, r]))) when op_lexeme(typ.annotation) != None =>
-    /* Unknown infix operator in type position (see MakeTerm's typ Bin
-       fallthrough) */
-    let op = Option.value_exn(op_lexeme(typ.annotation));
-    let id = typ |> Typ.rep_id;
-    let+ l = any_to_pretty(~settings, l)
-    and+ r = any_to_pretty(~settings, r);
-    wrap(typ, l @ [op_tile(id, Sort.Typ, op)] @ r);
   | Unknown(Hole(MultiHole(es))) =>
-    let+ es = es |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas. */
-    let ids =
-      IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
-    let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
+    let+ seg =
+      multihole_to_pretty(~settings, ~sort=Sort.Typ, typ.annotation, es);
     wrap(typ, seg);
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
@@ -3304,11 +3272,11 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
     wrap_item(item, seg);
   };
 }
-/* A MultiHole's content (Exp, Pat, TPat, MPat, Mod, Sig, Rul; Typ pads
-   its ids differently and keeps its own case): a stranded operator (its
-   spelling recorded as the lexeme by MakeTerm.op_hole) goes back
-   before or between its kids; otherwise the kids are joined by concave
-   grout under the term's ids. Kids, ids and comments all survive. */
+/* A MultiHole's content (Exp, Pat, Typ, TPat, MPat, Mod, Sig, Rul):
+   a stranded operator (its spelling recorded as the lexeme by
+   MakeTerm.op_hole) goes back before or between its kids; otherwise
+   the kids are joined by concave grout under the term's ids. Kids,
+   ids and comments all survive. */
 and multihole_to_pretty =
     (
       ~settings: Settings.t,
