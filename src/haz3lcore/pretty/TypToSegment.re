@@ -7,7 +7,10 @@ type t = {
 
 let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
-    typ
+    (
+      settings.show_implicit_quantifiers
+        ? typ : ImplicitQuantification.strip_typ(typ)
+    )
     |> Typ.forget_tokens
     |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(

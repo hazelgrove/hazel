@@ -166,6 +166,11 @@ let bind_tpat_abstract:
    Type, for a binder already named apart from ctx. */
 let bind_apart: (Ctx.t, TPat.t) => Ctx.t;
 
+/* The type variable that `x`, written where ctx is in scope, refers to:
+   the latest one bound under that written name. A renaming refers to
+   itself. None when nothing in ctx is bound under `x`. */
+let lookup_written: (Ctx.t, TyVar.t) => option(TyVar.t);
+
 /* ty, written where ctx is in scope, with each type variable named as the
    binding it refers to. A binder inside ty whose name is bound is renamed
    by `unshadow`, as statics binds it; a signature's type members keep

@@ -4,19 +4,24 @@ open Language;
  * separated out for dependency reasons */
 
 /* The settings every projector converts with, so two segments cannot end up
-   with ids that came from different configurations. */
-let seg_settings = (~inline: bool): ExpToSegment.Settings.t => {
+   with ids that came from different configurations. Only whether the
+   quantifiers implicit quantification inserts are shown varies, with the
+   "Implicit quantifiers" setting (probe values show elaborated terms). */
+let seg_settings =
+    (~inline: bool, ~show_implicit_quantifiers: bool): ExpToSegment.Settings.t => {
   ...ExpToSegment.Settings.of_core(~inline, CoreSettings.off),
   show_unknown_as_hole: false,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers,
   fold_fn_bodies: `NoFold,
   project_tables: false,
 };
 
 /* Gather utility functions/values to be passed to the projector.
  * See ProjectorBase.utility definition for more information */
-let utility: ProjectorBase.utility = {
+let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
+  let seg_settings = seg_settings(~show_implicit_quantifiers);
   let seg_to_term = MakeTerm.for_projection;
   let term_to_seg = (inline, any) =>
     ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
@@ -53,6 +58,7 @@ let utility: ProjectorBase.utility = {
   let seg_to_string = Printer.of_segment(~holes="?", ~indent="");
   {
     term_to_seg: (~inline, any) => term_to_seg(inline, any),
+    show_implicit_quantifiers,
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
       typ_to_seg_with_diff_ids(inline, ctx, against, typ),
     seg_to_term,
@@ -61,8 +67,13 @@ let utility: ProjectorBase.utility = {
   };
 };
 
+/* built once each: mk_info runs for every projector on every frame */
+let utility_shown = mk_utility(~show_implicit_quantifiers=true);
+let utility_hidden = mk_utility(~show_implicit_quantifiers=false);
+
 let mk_info =
     (
+      ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
       ~statics: Statics.Map.t,
@@ -107,12 +118,13 @@ let mk_info =
       None;
     };
   },
-  utility,
+  utility: show_implicit_quantifiers ? utility_shown : utility_hidden,
 };
 
 module ShapeMapSemantics = {
   let from_semantics =
       (
+        ~show_implicit_quantifiers: bool,
         sample_focus: Language.Sample.Focus.t,
         statics: Statics.Map.t,
         dynamics: Dynamics.Map.t,
@@ -121,12 +133,21 @@ module ShapeMapSemantics = {
       )
       : (ProjectorCore.Shape.t, option(ProjectorBase.error)) => {
     let (module P) = ProjectorInit.to_module(p.kind);
-    let info = mk_info(p, ~sample_focus, ~statics, ~dynamics, ~elaborated);
+    let info =
+      mk_info(
+        ~show_implicit_quantifiers,
+        p,
+        ~sample_focus,
+        ~statics,
+        ~dynamics,
+        ~elaborated,
+      );
     (P.placeholder(p.model, info), P.error(p.model, info));
   };
 
   let mk =
       (
+        ~show_implicit_quantifiers: bool,
         proj_map: Id.Map.t(Base.projector),
         refractors: ZipperBase.Refractor.t,
         statics: Statics.Map.t,
@@ -139,6 +160,7 @@ module ShapeMapSemantics = {
         proj_map,
         ~f=
           from_semantics(
+            ~show_implicit_quantifiers,
             refractors.sample_focus,
             statics,
             dynamics,

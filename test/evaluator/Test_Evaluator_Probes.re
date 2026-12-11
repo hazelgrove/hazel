@@ -43,6 +43,7 @@ let format_sample_value = (value: Exp.t): string => {
         show_unknown_as_hole: false,
         use_literal_lexemes: true,
         hole_tiles: false,
+        show_implicit_quantifiers: true,
       },
       value |> DHExp.strip_ascriptions,
     );

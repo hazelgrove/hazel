@@ -690,9 +690,9 @@ module Transition = (EV: EV_MODE) => {
         kind: UpdateTest,
         is_value: true,
       });
-    | TypAp(d, tau) =>
+    | TypAp(inner, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
-      and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, d);
+      and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, inner);
       let instantiate = (tpat, body) => {
         let (binders, args) = DHExp.type_args(tpat, tau);
         DHExp.ty_subst_many(args, binders, body);
@@ -701,7 +701,8 @@ module Transition = (EV: EV_MODE) => {
       | Constructor(name, Some(Some({term: Poly(tpat, body), _}))) =>
         /* A polymorphic constructor is specialized in place, keeping the
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
-           constructors preserve their identity through specialization. */
+           constructors (both implicit `None` and explicit `None@<Int>`)
+           preserve their identity through specialization. */
         let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:

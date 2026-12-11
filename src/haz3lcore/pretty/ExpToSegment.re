@@ -58,6 +58,10 @@ module Settings = {
        (whose text serialization is the `¿` marker). A recorded hole
        lexeme still wins: it IS the source spelling. */
     hole_tiles: bool,
+    /* Show the quantifiers and type abstractions that implicit
+       quantification inserts (ImplicitQuantification); off removes them,
+       showing types and terms as written. */
+    show_implicit_quantifiers: bool,
   };
 
   let of_core = (~inline, ~fold_fn_bodies=?, settings: CoreSettings.t) => {
@@ -78,6 +82,7 @@ module Settings = {
     show_filters: settings.evaluation.show_stepper_filters,
     show_unknown_as_hole: true,
     hole_tiles: false,
+    show_implicit_quantifiers: settings.show_implicit_quantifiers,
   };
 
   let editable = (~inline) => {
@@ -95,6 +100,7 @@ module Settings = {
       show_filters: true,
       show_unknown_as_hole: true,
       hole_tiles: false,
+      show_implicit_quantifiers: true,
     };
   };
 };
@@ -2211,7 +2217,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, [mk_form(Forall, id, [p])] @ e);
   | TypFun(tp, e, _) =>
     // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
+    let id = {
+      let id = exp |> Exp.rep_id;
+      ImplicitQuantification.is_implicit_tpat(tp) && !Id.is_implicit(id)
+        ? Id.derive_implicit(~salt="implicit-typfun", TPat.rep_id(tp)) : id;
+    };
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ e = go(e);
     let name =
@@ -3156,7 +3166,11 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     and+ t = go(t);
     wrap(typ, [mk_form(Rec, id, [tp])] @ t);
   | Poly(tp, t) =>
-    let id = typ |> Typ.rep_id;
+    let id = {
+      let id = typ |> Typ.rep_id;
+      ImplicitQuantification.is_implicit_tpat(tp) && !Id.is_implicit(id)
+        ? Id.derive_implicit(~salt="implicit-poly", TPat.rep_id(tp)) : id;
+    };
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(Poly, id, [tp])] @ t);
@@ -3798,7 +3812,7 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
     switch (p) {
     | Tile(t) =>
       let dup = List.exists(~f=i => Hashtbl.mem(seen, (t.id, i)), t.shards);
-      let id = dup ? Id.mk() : t.id;
+      let id = dup ? Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk() : t.id;
       List.iter(~f=i => Hashtbl.replace(seen, (id, i), ()), t.shards);
       Tile({
         ...t,
@@ -3819,6 +3833,9 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
   let exp =
+    settings.show_implicit_quantifiers
+      ? exp : ImplicitQuantification.strip_exp(exp);
+  let exp =
     exp
     |> Exp.written_apart
     |> parenthesize(
@@ -3836,6 +3853,9 @@ let exp_to_segment =
 
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+  let any =
+    settings.show_implicit_quantifiers
+      ? any : ImplicitQuantification.strip_any(any);
   let any =
     any
     |> Any.written_apart

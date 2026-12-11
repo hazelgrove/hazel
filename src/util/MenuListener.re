@@ -114,7 +114,7 @@ module Make = (C: Config) => {
   };
 
   let setup = (): unit =>
-    if (! listener_attached^) {
+    if (! listener_attached^ && Js.Optdef.test(Js.Unsafe.global##.document)) {
       listener_attached := true;
       let doc = Js.Unsafe.coerce(Dom_html.document);
       let capture =

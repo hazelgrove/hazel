@@ -214,7 +214,10 @@ module Model = {
           let* p = Id.Map.find(projectors, id);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
+            /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
@@ -381,6 +384,7 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
 
 let simple_code =
     (
+      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
       ~background=false,
       ~classes=?,
       ~is_single_line=false,
@@ -393,11 +397,15 @@ let simple_code =
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured =
     Measured.of_segment(~is_single_line, segment, shape_map, Id.Map.empty);
+  let settings = {
+    ...Settings.Model.init,
+    core: core_settings,
+  };
   let code =
     Code.view(
       ~classes?,
       ~measured,
-      ~settings=Settings.Model.init,
+      ~settings,
       ~shape_map,
       ~refractor_rows,
       ~font_metrics,
@@ -456,6 +464,7 @@ let text_code = (segment): Node.t =>
 
 let flex_code =
     (
+      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
       ~font_metrics,
       ~single_line=false, /* Perf optimization if you promise it's single-line */
       ~background=?,
@@ -467,6 +476,7 @@ let flex_code =
   text_only
     ? text_code(segment)
     : simple_code(
+        ~core_settings,
         ~background?,
         ~classes?,
         ~is_single_line=single_line,
@@ -548,6 +558,7 @@ let mk_view =
             segment,
           ) =>
           flex_code(
+            ~core_settings,
             ~font_metrics,
             ~single_line?,
             ~background?,

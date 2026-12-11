@@ -112,6 +112,7 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
   project_tables: false,
 };
 
@@ -122,39 +123,67 @@ let view_any = (~globals, any: Any.t) =>
 
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in). Each type
-   variable the program binds is a link to where it is bound. */
+   variable the program binds is a link to where it is bound.
+   [~show_implicit]: for a type in an error message, or compared with an
+   expected type, which shows an outermost implicit `poly` even with the
+   setting off (CodeViewable.view_typ_with). A term's own type alone hides it. */
 let view_type =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
+    (
+      ~globals: Globals.t,
+      ~ctx: Ctx.t,
+      ~together=?,
+      ~show_implicit=false,
+      typ: Typ.t,
+    )
+    : Node.t => {
   let tys = Option.value(together, ~default=[typ]);
-  let (segment, vars) =
-    Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=code_view_settings,
-      ~show=Typ.show_vars_in(~ctx, tys),
-      typ,
-    );
-  /* The click is the link's alone: a type is also shown inside things that
-     are themselves clicked, such as a row of the problems sidebar. */
-  let link = site => [
-    Attr.class_("binding-link"),
-    Attr.on_click(_ =>
-      Effect.Many([
-        Effect.Stop_propagation,
-        globals.inject_global(JumpToTileInActiveEditor(site)),
-      ])
-    ),
-  ];
-  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-  let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find(vars, tile)) {
-    | Some({site: None, tag: None, _})
-    | None => None
-    | Some({site, tag, _}) =>
-      Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
-        after: Option.value_map(tag, ~default=[], ~f=after_tag),
-      })
-    };
-  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
+  let plain = (~implicit_tp: option(TPat.t), typ: Typ.t) => {
+    /* If an outermost implicit `poly` was split off, bind its variables in
+       [ctx] so occurrences in [body] don't link to an outer binder of the
+       same written name. */
+    let ctx =
+      switch (implicit_tp) {
+      | None => ctx
+      | Some(tp) =>
+        List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
+          switch (TPat.tyvar_of_utpat(b)) {
+          | Some(name) => Typ.bind_named(ctx, ~name, b, Abstract)
+          | None => ctx
+          }
+        )
+      };
+    let (segment, vars) =
+      Haz3lcore.TypToSegment.typ_to_segment_shown(
+        ~settings=code_view_settings,
+        ~show=Typ.show_vars_in(~ctx, tys),
+        typ,
+      );
+    /* The click is the link's alone: a type is also shown inside things that
+       are themselves clicked, such as a row of the problems sidebar. */
+    let link = site => [
+      Attr.class_("binding-link"),
+      Attr.on_click(_ =>
+        Effect.Many([
+          Effect.Stop_propagation,
+          globals.inject_global(JumpToTileInActiveEditor(site)),
+        ])
+      ),
+    ];
+    let after_tag = tag => [span_c("binder-tag", [text(tag)])];
+    let extras = (tile: Id.t): option(Code.extras) =>
+      switch (Id.Map.find(vars, tile)) {
+      | Some({site: None, tag: None, _})
+      | None => None
+      | Some({site, tag, _}) =>
+        Some({
+          attrs: Option.value_map(site, ~default=[], ~f=link),
+          after: Option.value_map(tag, ~default=[], ~f=after_tag),
+        })
+      };
+    CodeViewable.view_segment(~extras, ~globals, segment);
+  };
+  CodeViewable.view_typ_with(~globals, ~show_implicit, ~plain, typ)
+  |> code_box_container;
 };
 
 /* A name shown as type syntax that refers to no type variable in scope: a
@@ -178,7 +207,7 @@ let core_mark_err_view =
       cls: Cls.t,
       m: Mark.t,
     ) => {
-  let view_type = view_type(~globals, ~ctx);
+  let view_type = view_type(~globals, ~ctx, ~show_implicit=true);
   let view_any = view_any(~globals);
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
   let shape_mismatch = (~ana, ~syn) =>
@@ -396,6 +425,16 @@ let warn_or_ok_view =
     div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
   | _ => ok_div(ok)
   };
+/* A type compared with an expected type shows an outermost implicit
+   `poly` unless both have one: `a -> a` "equals expected type" `a -> a`
+   for `fun x -> x` checked against `a -> a`, but `poly a -> a -> a`
+   "consistent with expected type" `?`. */
+let compared = (syn: Typ.t, ana: Typ.t): bool => {
+  let implicit = ty =>
+    Option.is_some(ImplicitQuantification.split_implicit_poly(ty));
+  !(implicit(syn) && implicit(ana));
+};
+
 let common_ok_view =
     (
       ~globals,
@@ -449,7 +488,7 @@ let common_ok_view =
       | Label(l) => [label_view(l), text(" is a valid label")]
       | _ =>
         colon_prefix(show_type_colon)
-        @ [view_type(syn)]
+        @ [view_type(~show_implicit=compared(syn, ana), syn)]
         @ [text("equals expected type")]
         @ (
           switch (lifted_ty) {
@@ -483,10 +522,13 @@ let common_ok_view =
         | Label(l) => [code(l), text(" is a valid label")]
         | _ =>
           colon_prefix(show_type_colon)
-          @ [view_type(syn), text("consistent with expected type")]
+          @ [
+            view_type(~show_implicit=compared(syn, ana), syn),
+            text("consistent with expected type"),
+          ]
         }
       )
-      @ [view_type(ana)]
+      @ [view_type(~show_implicit=compared(syn, ana), ana)]
       @ (
         switch (lifted_ty) {
         | None => []
@@ -513,13 +555,15 @@ let common_ok_view =
         }
       )
     | (_, Ana(Inconsistent({ana, syn}))) =>
+      let view_type = view_type(~show_implicit=true);
       colon_prefix(show_type_colon)
       @ [
         view_type(~together=[syn, ana], syn),
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
-      ]
+      ];
     | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
+      let view_type = view_type(~show_implicit=true);
       [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
         ...ListUtil.join(
@@ -527,7 +571,7 @@ let common_ok_view =
              List.map(~f=ty => view_type(~together=tys, ty), tys),
            ),
       ]
-      @ [text("but consistent with expected"), view_type(ana)]
+      @ [text("but consistent with expected"), view_type(ana)];
     }
   )
   @ (
@@ -625,7 +669,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
 };
 
 let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
-  let view_type = view_type(~globals, ~ctx);
+  let view_type = view_type(~globals, ~ctx, ~show_implicit=true);
   switch (m) {
   | TypFreeTypeVariable(name) => [
       view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
@@ -735,7 +779,7 @@ let exp_mark_err_view =
     | _ => None
     };
   let inferred_label = info.inferred_label;
-  let view_type = view_type(~globals, ~ctx=info.ctx);
+  let view_type = view_type(~globals, ~ctx=info.ctx, ~show_implicit=true);
   let view_any = view_any(~globals);
   let ctx = info.ctx;
   let ana = info.ana;

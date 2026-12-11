@@ -34,6 +34,8 @@ type utility = {
   seg_to_term: Base.segment => option(Any.t),
   /* Convert a term to a segment */
   term_to_seg: (~inline: bool, Any.t) => Base.segment,
+  /* Whether implicit quantifiers / type instantiations are shown */
+  show_implicit_quantifiers: bool,
   /* Convert a type to a segment, reporting the ids of the tokens that
    * [against] does not account for -- for a projector that colours the parts
    * of a type some other type did not supply. The two come together because

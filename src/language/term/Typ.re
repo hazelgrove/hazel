@@ -74,7 +74,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let distinct = id => {
     let distinct =
       if (Id.Set.mem(seen^, id)) {
-        let fresh = Id.mk();
+        let fresh = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
         replaced := Id.Map.set(replaced^, ~key=fresh, ~data=id);
         fresh;
       } else {
@@ -890,6 +890,20 @@ let shared_binders =
   | (_, [b]) when is_hole(b) =>
     let (_, tp1, body1) = under_binder(ctx, tp1, body1);
     Some((tp1, body1, body2));
+  /* The same names in the same order: nothing to rename, and the first
+     binder list is kept as it is (with its ids, which mark an implicit
+     quantifier). */
+  | (bs1, bs2)
+      when
+        List.equal(
+          Option.equal(TyVar.equal),
+          List.map(~f=TPat.tyvar_of_utpat, bs1),
+          List.map(~f=TPat.tyvar_of_utpat, bs2),
+        )
+        && List.for_all(bs1, ~f=b =>
+             Option.is_some(TPat.tyvar_of_utpat(b)) && !shadows(ctx, b)
+           ) =>
+    Some((tp1, body1, body2))
   | (bs1, bs2) when List.length(bs1) == List.length(bs2) =>
     /* All binders are renamed at once ([subst_many]): one at a time, a
        permuted list (`poly a, b` against `poly b, a`) would capture. Each
@@ -1351,12 +1365,14 @@ let show_vars_in =
       map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty)
       |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
-       temporary id, nor a builtin's. A repeated binder's site is that of
-       the binder it repeats. */
+       temporary id, nor a builtin's, nor an implicit quantifier's. A
+       repeated binder's site is that of the binder it repeats. */
     let site = id => {
       let id = Option.value(Id.Map.find(repeats, id), ~default=id);
       Option.some_if(
-        !Id.equal(id, Id.invalid) && !Id.Set.mem(minted^, id),
+        !Id.equal(id, Id.invalid)
+        && !Id.is_implicit(id)
+        && !Id.Set.mem(minted^, id),
         id,
       );
     };

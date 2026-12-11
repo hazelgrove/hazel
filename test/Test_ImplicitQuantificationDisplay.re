@@ -1,0 +1,1175 @@
+/* Display, result, stepper, and probe tests for implicit quantification (#1270):
+   - CursorInspector shows outermost implicit `poly` when comparing types
+     (including `Ana(InternallyInconsistent(_))`) even when the
+     "Implicit quantifiers" setting is off.
+   - EvalResult and StepperView hide inserted `typfun`s and `@<...>` type
+     instantiations when the setting is off, and show them dimmed
+     (`.implicit-quantifier`) when on, while keeping explicit ones normal.
+   - ProbeText.format_value and ProjectorInfo.utility_hidden strip implicit
+     `typfun`s and `@<...>` instantiations (while utility_shown keeps them).
+   - CachedSyntax.calculate refreshes shapes when ~show_implicit_quantifiers
+     toggles. */
+
+open Alcotest;
+open Haz3lcore;
+open Language;
+open Test_Statics_Prelude;
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+let mk_globals =
+    (~show_fn_bodies=false, ~show_implicit_quantifiers: bool, ())
+    : Web.Globals.t => {
+  let settings = Web.Settings.Model.init;
+  Web.Globals.Model.init(
+    ~settings={
+      ...settings,
+      core: {
+        ...settings.core,
+        show_implicit_quantifiers,
+        evaluation: {
+          ...settings.core.evaluation,
+          show_fn_bodies,
+        },
+      },
+    },
+    (),
+  );
+};
+
+let inspect_exp =
+    (~show_implicit_quantifiers: bool, ~message=?, info: Info.exp): H.t => {
+  let globals = mk_globals(~show_implicit_quantifiers, ());
+  let msg = Option.value(message, ~default=info.message);
+  Web.CursorInspector.exp_view(~globals, info.cls, msg, info)
+  |> H.unsafe_convert_exn;
+};
+
+let rec implicit_quantifier_texts = (node: H.t): list(string) =>
+  switch (node) {
+  | Text(_)
+  | Widget => []
+  | Element({children, _}) =>
+    let here =
+      H.has_class(node, ~cls="implicit-quantifier")
+        ? [String.strip(H.inner_text(node))] : [];
+    here @ List.concat_map(children, ~f=implicit_quantifier_texts);
+  };
+
+let exp_infos_of_map = (info_map: Statics.Map.t): list(Info.exp) =>
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+    switch (info) {
+    | Info.InfoExp(e) when Id.equal(id, Info.id_of(info)) => [e, ...acc]
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => acc
+    }
+  );
+
+let exp_infos = (code: string): list(Info.exp) =>
+  exp_infos_of_map(statics(parse_exp(code)));
+
+let is_var = (name: string, info: Info.exp): bool =>
+  Poly.equal(info.user_term.term, Grammar.Var(name));
+
+let find_exp_info = (code: string, ~f: Info.exp => bool): Info.exp =>
+  switch (List.filter(exp_infos(code), ~f)) {
+  | [info] => info
+  | found =>
+    failf("expected one matching InfoExp, found %d", List.length(found))
+  };
+
+let probe_text_value = (code: string): string => {
+  let z =
+    switch (Parser.to_zipper(~root=Exp, code)) {
+    | Some(z) => z
+    | None => failf("did not parse: %s", code)
+    };
+  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let probe_ids =
+    Id.Map.merge_skewed(
+      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+      ~combine=(~key as _, (), ()) =>
+      ()
+    );
+  let (info_map, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let targets: Sample.targets =
+    Id.Map.fold(
+      probe_ids, ~init=Id.Map.empty, ~f=(~key as id, ~data as (), acc) =>
+      Id.Map.set(
+        acc,
+        ~key=id,
+        ~data=Sample.{refs: Statics.Map.refs_in(info_map, id)},
+      )
+    );
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  let probe_map = EvaluatorState.get_probes(state);
+  let rendered = ProbeText.of_zipper(~probe_map, z);
+  switch (String.substr_index(rendered, ~pattern=" ≡ ")) {
+  | Some(i) => String.drop_prefix(rendered, i + String.length(" ≡ "))
+  | None => failf("expected probe value divider in: %s", rendered)
+  };
+};
+
+let eval_value = (code: string): Exp.t => {
+  let (_, elaborated) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      parse_exp(code),
+    );
+  let (value, _) = Evaluator.evaluate(~env=Builtins.env_init, elaborated);
+  value;
+};
+
+let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
+  u.term_to_seg(~inline=true, Exp(value |> DHExp.strip_ascriptions))
+  |> u.seg_to_string;
+
+let cached_statics_of = (code: string): CachedStatics.t => {
+  let z =
+    switch (Parser.to_zipper(~root=Exp, code)) {
+    | Some(z) => z
+    | None => failf("did not parse: %s", code)
+    };
+  CachedStatics.init(
+    ~settings=CoreSettings.on,
+    ~stitch=Fun.id,
+    ~is_dynamic_term=false,
+    ~root=Exp,
+    z,
+  );
+};
+
+let render_eval_result =
+    (~show_fn_bodies=false, ~show_implicit_quantifiers: bool, code: string)
+    : H.t => {
+  let globals = mk_globals(~show_fn_bodies, ~show_implicit_quantifiers, ());
+  let st = cached_statics_of(code);
+  let model =
+    Web.EvalResult.Update.calculate(
+      ~settings=globals.settings.core,
+      ~queue_worker=None,
+      ~is_edited=true,
+      st,
+      Web.EvalResult.Model.init,
+    );
+  let (nodes, _) =
+    Web.EvalResult.View.view(
+      ~globals,
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~selected=None,
+      ~locked=false,
+      model,
+    );
+  Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
+};
+
+let stepper_of =
+    (~show_implicit_quantifiers: bool, code: string)
+    : (Web.Globals.t, SemanticCtx.t, Web.StepperView.Model.t) => {
+  let globals = mk_globals(~show_implicit_quantifiers, ());
+  let st = cached_statics_of(code);
+  let ctx =
+    SemanticCtx.of_ctx_and_env(
+      Builtins.ctx_init(None),
+      Builtins.closure_env,
+    );
+  let stepper =
+    Web.StepperView.Update.calculate(
+      ~settings=Util.Calc.NewValue(globals.settings.core),
+      ~ctx=Util.Calc.OldValue(ctx),
+      Util.Calc.NewValue(st.elaborated),
+      Web.StepperView.Model.init,
+    );
+  (globals, ctx, stepper);
+};
+
+let render_stepper_model =
+    (~globals: Web.Globals.t, stepper: Web.StepperView.Model.t): H.t => {
+  let nodes =
+    Web.StepperView.View.view(
+      ~globals,
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~selected=None,
+      stepper,
+    );
+  Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
+};
+
+let render_stepper = (~show_implicit_quantifiers: bool, code: string): H.t => {
+  let (globals, _, stepper) = stepper_of(~show_implicit_quantifiers, code);
+  render_stepper_model(~globals, stepper);
+};
+
+let rec find_with_handler = (event_name: string, node: H.t): option(H.t) =>
+  switch (node) {
+  | Text(_)
+  | Widget => None
+  | Element({handlers, children, _}) =>
+    if (List.exists(handlers, ~f=((name, _)) =>
+          String.equal(name, event_name)
+        )) {
+      Some(node);
+    } else {
+      List.find_map(children, ~f=find_with_handler(event_name));
+    }
+  };
+
+let tests = (
+  "ImplicitQuantification.Display",
+  [
+    test_case(
+      "inspector shows implicit poly in Ana(InternallyInconsistent) with setting off",
+      `Quick,
+      () => {
+        /* `id` has implicit `poly a -> a -> a` and `fun (x : ?) -> x` has
+           `? -> ?`, which have no meet, while `[?]` expects elements
+           consistent with `?`. Even with the setting off, the
+           `Ana(InternallyInconsistent _)` arm must show `poly a ->` so the
+           user can see why the types conflict. */
+        let src = {|let id : a -> a = fun x -> x in let xs : [?] = [id, fun (x : ?) -> x] in xs|};
+        let list_info =
+          find_exp_info(src, ~f=info =>
+            Poly.equal(info.cls, Cls.Exp(ListLit))
+          );
+        let id_ty = find_exp_info(src, ~f=is_var("id")).elab_syn_ty;
+        let fn_exp = parse_exp({|fun (x : ?) -> x|});
+        let fn_ty =
+          Option.value_exn(type_of(~static_map=statics(fn_exp), fn_exp));
+        let message =
+          Message.Exp(
+            Common(
+              Ana(
+                InternallyInconsistent({
+                  ana: list_info.ana,
+                  nomeet: [id_ty, fn_ty],
+                }),
+              ),
+            ),
+          );
+        let node =
+          inspect_exp(~show_implicit_quantifiers=false, ~message, list_info);
+        check(
+          list(string),
+          "shows dimmed implicit quantifier",
+          ["poly a ->"],
+          implicit_quantifier_texts(node),
+        );
+        check(
+          bool,
+          "rendered text mentions poly a ->",
+          true,
+          String.is_substring(H.inner_text(node), ~substring="poly a ->"),
+        );
+      },
+    ),
+    test_case(
+      "inspector hides outermost implicit poly on a term's own type when setting off",
+      `Quick,
+      () => {
+        let src = {|let id : a -> a = fun x -> x in id|};
+        let id_info = find_exp_info(src, ~f=is_var("id"));
+        let node_off = inspect_exp(~show_implicit_quantifiers=false, id_info);
+        check(
+          list(string),
+          "hidden when setting off",
+          [],
+          implicit_quantifier_texts(node_off),
+        );
+        let node_on = inspect_exp(~show_implicit_quantifiers=true, id_info);
+        check(
+          list(string),
+          "shown when setting on",
+          ["poly a ->"],
+          implicit_quantifier_texts(node_on),
+        );
+      },
+    ),
+    test_case(
+      "ProbeText strips implicit typfuns and keeps explicit ones",
+      `Quick,
+      () => {
+        let implicit_str =
+          probe_text_value({|let id : a -> a = fun x -> x in ^^probe(id)|});
+        check(
+          bool,
+          "implicit typfun stripped",
+          false,
+          String.is_substring(implicit_str, ~substring="typfun"),
+        );
+        check(
+          bool,
+          "implicit body preserved",
+          true,
+          String.is_substring(implicit_str, ~substring="fun x -> x"),
+        );
+
+        let tuple_str =
+          probe_text_value(
+            {|let id : a -> a = fun x -> x in ^^probe((id, 1))|},
+          );
+        check(
+          bool,
+          "nested implicit typfun stripped",
+          false,
+          String.is_substring(tuple_str, ~substring="typfun"),
+        );
+
+        let explicit_str =
+          probe_text_value(
+            {|let id = typfun a -> fun (x : a) -> x in ^^probe(id)|},
+          );
+        check(
+          bool,
+          "explicit typfun kept",
+          true,
+          String.is_substring(explicit_str, ~substring="typfun a ->"),
+        );
+      },
+    ),
+    test_case(
+      "ProjectorInfo.utility_hidden strips implicit typfuns vs utility_shown",
+      `Quick,
+      () => {
+        let implicit_val = eval_value({|let id : a -> a = fun x -> x in id|});
+        let hidden =
+          render_with_utility(ProjectorInfo.utility_hidden, implicit_val);
+        let shown =
+          render_with_utility(ProjectorInfo.utility_shown, implicit_val);
+        check(
+          bool,
+          "utility_hidden strips implicit typfun",
+          false,
+          String.is_substring(hidden, ~substring="typfun"),
+        );
+        check(
+          bool,
+          "utility_shown keeps implicit typfun",
+          true,
+          String.is_substring(shown, ~substring="typfun a ->"),
+        );
+
+        let explicit_val =
+          eval_value({|let id = typfun a -> fun (x : a) -> x in id|});
+        check(
+          bool,
+          "utility_hidden keeps explicit typfun",
+          true,
+          String.is_substring(
+            render_with_utility(ProjectorInfo.utility_hidden, explicit_val),
+            ~substring="typfun a ->",
+          ),
+        );
+
+        /* mk_info selects utility_hidden vs utility_shown via the flag. */
+        let dummy_proj: Piece.projector = {
+          id: Id.mk(),
+          kind: Probe,
+          model: "",
+          syntax:
+            Secondary({
+              id: Id.invalid,
+              content: Whitespace(""),
+            }),
+        };
+        let mk = show_implicit_quantifiers =>
+          ProjectorInfo.mk_info(
+            ~show_implicit_quantifiers,
+            dummy_proj,
+            ~sample_focus=Sample.Focus.init,
+            ~statics=Id.Map.empty,
+            ~dynamics=Id.Map.empty,
+            ~elaborated=None,
+          ).
+            utility;
+        check(
+          bool,
+          "mk_info(false) strips implicit typfun",
+          false,
+          String.is_substring(
+            render_with_utility(mk(false), implicit_val),
+            ~substring="typfun",
+          ),
+        );
+        check(
+          bool,
+          "mk_info(true) keeps implicit typfun",
+          true,
+          String.is_substring(
+            render_with_utility(mk(true), implicit_val),
+            ~substring="typfun a ->",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "CachedSyntax.calculate refreshes shapes when ~show_implicit_quantifiers toggles",
+      `Quick,
+      () => {
+        /* With 6 implicit type parameters, `fun (a1, b1, c1, d1, e1, f1) -> (a1, b1)`
+           fits in one 80-column drawer row when the implicit `typfun` is hidden,
+           but wraps onto multiple rows when `typfun alpha, beta, ... ->` is shown. */
+        let src = {|let f : (alpha, beta, gamma, delta, epsilon, zeta) -> (alpha, beta) = fun (a1, b1, c1, d1, e1, f1) -> (a1, b1) in f|};
+        let z0 =
+          switch (Parser.to_zipper(~root=Exp, src)) {
+          | Some(z) => z
+          | None => fail("failed to parse test program")
+          };
+        let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z0, ~root=Exp);
+        let (info_map, elaborated) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        /* Attach a drawer-mode Probe refractor on the final `f` reference. */
+        let probe_id =
+          switch (List.filter(exp_infos_of_map(info_map), ~f=is_var("f"))) {
+          | [info] => Exp.rep_id(info.user_term)
+          | infos =>
+            failf("expected one `f` reference, found %d", List.length(infos))
+          };
+        let drawer_model =
+          ProbeProj.sexp_of_probe_model({
+            ...ProbeProj.init_probe_model,
+            drawer_mode: true,
+          })
+          |> Sexplib.Sexp.to_string;
+        let entry: Refractors.entry = {
+          kind: Probe,
+          model: drawer_model,
+        };
+        let z: Zipper.t = {
+          ...z0,
+          refractors: {
+            ...z0.refractors,
+            manuals: [(probe_id, entry)],
+          },
+        };
+        let targets =
+          Id.Map.singleton(
+            probe_id,
+            Sample.{refs: Statics.Map.refs_in(info_map, probe_id)},
+          );
+        let (_, eval_state) =
+          Evaluator.evaluate(
+            ~eval_info=EvalInfo.of_targets(targets),
+            ~env=Builtins.env_init,
+            elaborated,
+          );
+        let dyn_map = EvaluatorState.get_probes(eval_state);
+
+        let s_off =
+          CachedSyntax.mk(
+            ~show_implicit_quantifiers=false,
+            ~info_map,
+            ~dyn_map,
+            z,
+          );
+        check(
+          bool,
+          "initial flag is false",
+          false,
+          s_off.shape_show_implicit_quantifiers,
+        );
+        let rows_off =
+          Option.value_exn(
+            Id.Map.find(s_off.refractor_rows, probe_id),
+            ~message="expected drawer refractor rows when hidden",
+          );
+        check(
+          int,
+          "hidden implicit typfun fits on 1 drawer row",
+          1,
+          rows_off,
+        );
+
+        /* Same setting and identical inputs: calculate reuses cached value. */
+        let s_same =
+          CachedSyntax.calculate(
+            ~show_implicit_quantifiers=false,
+            z,
+            info_map,
+            dyn_map,
+            s_off,
+          );
+        check(
+          bool,
+          "unchanged setting hits cache",
+          true,
+          phys_equal(s_same, s_off),
+        );
+
+        /* Toggling to true refreshes shapes with the exact same z/info_map/dyn_map. */
+        let s_on =
+          CachedSyntax.calculate(
+            ~show_implicit_quantifiers=true,
+            z,
+            info_map,
+            dyn_map,
+            s_off,
+          );
+        check(
+          bool,
+          "toggled flag is true",
+          true,
+          s_on.shape_show_implicit_quantifiers,
+        );
+        let rows_on =
+          Option.value_exn(
+            Id.Map.find(s_on.refractor_rows, probe_id),
+            ~message="expected drawer refractor rows when shown",
+          );
+        check(
+          bool,
+          "shown implicit typfun expands drawer rows",
+          true,
+          rows_on > rows_off,
+        );
+        check(
+          bool,
+          "measured total_rows increases after refresh",
+          true,
+          Measured.total_rows(s_on.measured)
+          > Measured.total_rows(s_off.measured),
+        );
+
+        /* Toggling back to false shrinks shapes back to the hidden size. */
+        let s_back =
+          CachedSyntax.calculate(
+            ~show_implicit_quantifiers=false,
+            z,
+            info_map,
+            dyn_map,
+            s_on,
+          );
+        check(
+          bool,
+          "toggled back flag is false",
+          false,
+          s_back.shape_show_implicit_quantifiers,
+        );
+        check(
+          option(int),
+          "drawer rows shrink back",
+          Some(rows_off),
+          Id.Map.find(s_back.refractor_rows, probe_id),
+        );
+        check(
+          int,
+          "measured total_rows matches hidden state",
+          Measured.total_rows(s_off.measured),
+          Measured.total_rows(s_back.measured),
+        );
+      },
+    ),
+    test_case(
+      "EvalResult hides inserted type instantiations and typfuns when off, dims when on",
+      `Quick,
+      () => {
+        /* Stuck branches keep inserted `Some@<Int>` and `None@<Int>` in the
+           evaluation result even with default `show_fn_bodies = false`. */
+        let branch_src = {|let x : Option(Int) = if ? then Some(1) else None in x|};
+        let off =
+          render_eval_result(~show_implicit_quantifiers=false, branch_src);
+        check(
+          bool,
+          "setting off hides @<Int> in result",
+          false,
+          String.is_substring(H.inner_text(off), ~substring="@<"),
+        );
+        check(
+          list(string),
+          "setting off has no dimmed spans",
+          [],
+          implicit_quantifier_texts(off),
+        );
+        let on =
+          render_eval_result(~show_implicit_quantifiers=true, branch_src);
+        check(
+          list(string),
+          "setting on dims both inserted @<Int> instantiations",
+          ["@< Int >", "@< Int >"],
+          implicit_quantifier_texts(on),
+        );
+
+        /* Function body with inserted `Some@<Int>` when `show_fn_bodies = true`. */
+        let fn_src = {|let f : Int -> Option(Int) = fun x -> Some(x) in f|};
+        let fn_off =
+          render_eval_result(
+            ~show_fn_bodies=true,
+            ~show_implicit_quantifiers=false,
+            fn_src,
+          );
+        check(
+          bool,
+          "fn result hides inserted @<Int> when off",
+          false,
+          String.is_substring(H.inner_text(fn_off), ~substring="@<"),
+        );
+        let fn_on =
+          render_eval_result(
+            ~show_fn_bodies=true,
+            ~show_implicit_quantifiers=true,
+            fn_src,
+          );
+        check(
+          list(string),
+          "fn result dims inserted @<Int> when on",
+          ["@< Int >"],
+          implicit_quantifier_texts(fn_on),
+        );
+
+        /* Implicit `typfun` in result is hidden when off, dimmed when on. */
+        let id_src = {|let id : a -> a = fun x -> x in id|};
+        let id_off =
+          render_eval_result(
+            ~show_fn_bodies=true,
+            ~show_implicit_quantifiers=false,
+            id_src,
+          );
+        check(
+          bool,
+          "result hides implicit typfun when off",
+          false,
+          String.is_substring(H.inner_text(id_off), ~substring="typfun"),
+        );
+        let id_on =
+          render_eval_result(
+            ~show_fn_bodies=true,
+            ~show_implicit_quantifiers=true,
+            id_src,
+          );
+        check(
+          list(string),
+          "result dims implicit typfun when on",
+          ["typfun a ->"],
+          implicit_quantifier_texts(id_on),
+        );
+
+        /* Explicit `Some@<Int>` is never hidden or dimmed; only inserted
+           `None@<Int>` is. */
+        let mixed_src = {|let x : Option(Int) = if ? then Some@<Int>(1) else None in x|};
+        let mixed_off =
+          render_eval_result(~show_implicit_quantifiers=false, mixed_src);
+        check(
+          bool,
+          "explicit @<Int> stays visible when off",
+          true,
+          String.is_substring(
+            H.inner_text(mixed_off),
+            ~substring="@< Int >",
+          ),
+        );
+        let mixed_on =
+          render_eval_result(~show_implicit_quantifiers=true, mixed_src);
+        check(
+          list(string),
+          "only inserted @<Int> is dimmed when on",
+          ["@< Int >"],
+          implicit_quantifier_texts(mixed_on),
+        );
+
+        /* Evaluated constructor `Some(1)` is not dimmed after specialization. */
+        let specialized_on =
+          render_eval_result(
+            ~show_implicit_quantifiers=true,
+            {|let x : Option(Int) = Some(1) in x|},
+          );
+        check(
+          list(string),
+          "specialized constructor has no dimmed spans",
+          [],
+          implicit_quantifier_texts(specialized_on),
+        );
+      },
+    ),
+    test_case(
+      "StepperView hides inserted type instantiations and typfuns when off, dims when on",
+      `Quick,
+      () => {
+        let ctor_src = {|let x : Option(Int) = Some(1) in x|};
+        let off = render_stepper(~show_implicit_quantifiers=false, ctor_src);
+        check(
+          bool,
+          "stepper hides inserted @<Int> when off",
+          false,
+          String.is_substring(H.inner_text(off), ~substring="@<"),
+        );
+        check(
+          list(string),
+          "stepper has no dimmed spans when off",
+          [],
+          implicit_quantifier_texts(off),
+        );
+        let on = render_stepper(~show_implicit_quantifiers=true, ctor_src);
+        check(
+          list(string),
+          "stepper dims inserted @<Int> when on",
+          ["@< Int >"],
+          implicit_quantifier_texts(on),
+        );
+
+        /* Hidden implicit TypAp step is auto-stepped when off, explicit when on. */
+        let st = cached_statics_of(ctor_src);
+        let off_settings = CoreSettings.on;
+        let on_settings = {
+          ...CoreSettings.on,
+          show_implicit_quantifiers: true,
+        };
+        let is_auto =
+          fun
+          | EvaluatorStep.AutoStep(_) => true
+          | AvailableSteps(_) => false;
+        check(
+          bool,
+          "implicit TypAp auto-steps when setting off",
+          true,
+          is_auto(
+            EvaluatorStep.get_status(
+              ~settings=off_settings,
+              st.elaborated,
+              Builtins.env_init,
+            ),
+          ),
+        );
+        check(
+          bool,
+          "implicit TypAp is an explicit step when setting on",
+          false,
+          is_auto(
+            EvaluatorStep.get_status(
+              ~settings=on_settings,
+              st.elaborated,
+              Builtins.env_init,
+            ),
+          ),
+        );
+
+        /* Explicit `@<Int>` stays visible and undimmed in the stepper while
+           implicit `typfun` is hidden when off and dimmed when on. */
+        let id_src = {|let id : a -> a = fun x -> x in id@<Int>(1)|};
+        let id_off = render_stepper(~show_implicit_quantifiers=false, id_src);
+        check(
+          bool,
+          "stepper hides implicit typfun when off",
+          false,
+          String.is_substring(H.inner_text(id_off), ~substring="typfun"),
+        );
+        check(
+          bool,
+          "stepper keeps explicit @<Int> when off",
+          true,
+          String.is_substring(H.inner_text(id_off), ~substring="@< Int >"),
+        );
+        let id_on = render_stepper(~show_implicit_quantifiers=true, id_src);
+        check(
+          list(string),
+          "stepper dims implicit typfun (and not explicit @<Int>) when on",
+          ["typfun a ->"],
+          implicit_quantifier_texts(id_on),
+        );
+
+        /* Taking a LetBind step preserves the implicit id on `typfun a ->`. */
+        let id_ret =
+          cached_statics_of({|let id : a -> a = fun x -> x in id|});
+        let on_fn_settings = {
+          ...on_settings,
+          evaluation: {
+            ...on_settings.evaluation,
+            show_fn_bodies: true,
+          },
+        };
+        let rec step_to_value = (fuel, exp) =>
+          if (fuel <= 0) {
+            fail("stepper did not finish");
+          } else {
+            switch (
+              EvaluatorStep.get_status(
+                ~settings=on_fn_settings,
+                exp,
+                Builtins.env_init,
+              )
+            ) {
+            | AutoStep(step)
+            | AvailableSteps([step, ..._]) =>
+              step_to_value(
+                fuel - 1,
+                Option.value_exn(EvaluatorStep.take_step(step)),
+              )
+            | AvailableSteps([]) => exp
+            };
+          };
+        let stepped = step_to_value(10, id_ret.elaborated);
+        let stepped_node =
+          Web.CodeViewable.view_segment(
+            ~globals=
+              mk_globals(
+                ~show_fn_bodies=true,
+                ~show_implicit_quantifiers=true,
+                (),
+              ),
+            ExpToSegment.exp_to_segment(
+              ~settings=
+                ExpToSegment.Settings.of_core(~inline=true, on_fn_settings),
+              stepped,
+            ),
+          )
+          |> H.unsafe_convert_exn;
+        check(
+          list(string),
+          "stepped implicit typfun stays dimmed",
+          ["typfun a ->"],
+          implicit_quantifier_texts(stepped_node),
+        );
+      },
+    ),
+    test_case(
+      "Probes strip inserted type instantiations when off and dim them when on",
+      `Quick,
+      () => {
+        let fn_val =
+          eval_value({|let f : Int -> Option(Int) = fun x -> Some(x) in f|});
+        let hidden =
+          render_with_utility(ProjectorInfo.utility_hidden, fn_val);
+        let shown = render_with_utility(ProjectorInfo.utility_shown, fn_val);
+        check(
+          bool,
+          "utility_hidden strips inserted @<Int>",
+          false,
+          String.is_substring(hidden, ~substring="@<"),
+        );
+        check(
+          bool,
+          "utility_shown keeps inserted @<Int>",
+          true,
+          String.is_substring(shown, ~substring="@< Int >"),
+        );
+        let probe_str =
+          probe_text_value(
+            {|let f : Int -> Option(Int) = fun x -> Some(x) in ^^probe(f)|},
+          );
+        check(
+          bool,
+          "ProbeText strips inserted @<Int>",
+          false,
+          String.is_substring(probe_str, ~substring="@<"),
+        );
+        /* Rendered probe segment via ProjectorView.simple_code dims `@<Int>`. */
+        let seg =
+          ProjectorInfo.utility_shown.term_to_seg(
+            ~inline=true,
+            Exp(fn_val |> DHExp.strip_ascriptions),
+          );
+        let probe_node =
+          Web.ProjectorView.simple_code(Web.FontMetrics.init, Sort.Exp, seg)
+          |> H.unsafe_convert_exn;
+        check(
+          list(string),
+          "ProjectorView.simple_code dims inserted @<Int>",
+          ["@< Int >"],
+          implicit_quantifier_texts(probe_node),
+        );
+      },
+    ),
+    /* Regression (2955/F6): ProjectorView.mk_view must thread core_settings
+       through flex_code into simple_code so implicit `poly` quantifiers inside
+       projectors (such as TypeProj / `^^statics(id)`) are dimmed when
+       "Implicit quantifiers" is on. */
+    test_case(
+      "ProjectorView dims implicit poly in TypeProj when setting is on",
+      `Quick,
+      () => {
+        let src = {|let id : a -> a = fun x -> x in ^^statics(id)|};
+        let z =
+          Parser.to_zipper(~root=Exp, src)
+          |> Option.value_exn(~message="parse ^^statics(id)");
+        let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        let render_type_proj = (~show_implicit_quantifiers: bool) => {
+          let core_settings = {
+            ...CoreSettings.on,
+            show_implicit_quantifiers,
+          };
+          let syntax =
+            CachedSyntax.mk(
+              ~show_implicit_quantifiers,
+              z,
+              ~info_map,
+              ~dyn_map=Dynamics.Map.empty,
+            );
+          let refractors = Id.Map.of_alist_exn(z.refractors.manuals);
+          let data =
+            Web.RefractorView.mk_data(
+              ~refractors,
+              ~syntax,
+              ~indicated=None,
+              ~statics=info_map,
+              ~dynamics=Dynamics.Map.empty,
+              ~sample_focus=Sample.Focus.init,
+              ~editor_active=true,
+              (),
+            );
+          let pd =
+            switch (data) {
+            | [pd] => pd
+            | _ => fail("expected exactly one TypeProj refractor")
+            };
+          let view =
+            Web.ProjectorView.mk_view(
+              _ => Ui_effect.Ignore,
+              Web.FontMetrics.init,
+              ~core_settings,
+              pd,
+              [pd.p.id],
+            );
+          Option.value_exn(view.offside, ~message="expected TypeProj offside")
+          |> H.unsafe_convert_exn;
+        };
+        let off = render_type_proj(~show_implicit_quantifiers=false);
+        check(
+          bool,
+          "TypeProj hides outermost implicit poly when setting off",
+          false,
+          String.is_substring(H.inner_text(off), ~substring="poly"),
+        );
+        check(
+          list(string),
+          "TypeProj has no dimmed spans when setting off",
+          [],
+          implicit_quantifier_texts(off),
+        );
+        let on = render_type_proj(~show_implicit_quantifiers=true);
+        check(
+          bool,
+          "TypeProj shows implicit poly when setting on",
+          true,
+          String.is_substring(H.inner_text(on), ~substring="poly a ->"),
+        );
+        check(
+          list(string),
+          "TypeProj dims implicit poly when setting on",
+          ["poly a ->"],
+          implicit_quantifier_texts(on),
+        );
+      },
+    ),
+    /* Regression (2955/F7): ExpToSegment must keep the TypAp's original id
+       (without mutating it to a derived implicit id) so every AvailableSteps
+       id resolves in syntax.term_data and info_map, rendering .step-next and
+       .step-taken decorations while Code.of_segment still dims implicit
+       constructor `@<...>` tiles. */
+    test_case(
+      "Stepper resolves implicit constructor TypAp step ids and dims without mutating Tile.id (2955/F7)",
+      `Quick,
+      () => {
+        let check_stepper_program =
+            (~label: string, ~expected_dimmed: list(string), src: string) => {
+          let (globals, ctx, stepper) =
+            stepper_of(~show_implicit_quantifiers=true, src);
+          let editor =
+            stepper.root.editor |> Util.Calc.get_saved_exc(~print="editor");
+          let steps =
+            switch (stepper.root.step_kind) {
+            | Web.StepperBase.MissingStep(m) =>
+              switch (m.next_steps |> Util.Calc.get_saved_exc(~print="steps")) {
+              | EvaluatorStep.AvailableSteps(steps) => steps
+              | EvaluatorStep.AutoStep(_) =>
+                failf("%s: expected AvailableSteps, got AutoStep", label)
+              }
+            | SingleStep(_)
+            | InductionStep(_)
+            | ForallStep(_)
+            | AxiomStep(_)
+            | AlgebriteStep(_) =>
+              failf("%s: expected MissingStep at root", label)
+            };
+          check(
+            int,
+            label ++ ": AvailableSteps count",
+            2,
+            List.length(steps),
+          );
+          let step_ids = List.map(steps, ~f=EvaluatorStep.get_step_id);
+          check(
+            list(bool),
+            label ++ ": every AvailableSteps id resolves in syntax.term_data",
+            [true, true],
+            List.map(step_ids, ~f=id =>
+              Option.is_some(
+                TermData.root_tile(id, editor.editor.syntax.term_data),
+              )
+            ),
+          );
+          check(
+            list(bool),
+            label ++ ": every AvailableSteps id is present in info_map",
+            [true, true],
+            List.map(step_ids, ~f=Id.Map.mem(editor.statics.info_map)),
+          );
+          let node = render_stepper_model(~globals, stepper);
+          check(
+            int,
+            label ++ ": .step-next decoration count",
+            2,
+            List.length(H.select(node, ~selector=".step-next")),
+          );
+          check(
+            list(string),
+            label ++ ": dimmed implicit quantifier texts",
+            expected_dimmed,
+            implicit_quantifier_texts(node),
+          );
+          /* Stepping the constructor TypAp (step 0) renders .step-taken. */
+          let updated =
+            Web.StepperView.Update.update(
+              ~settings=globals.settings,
+              StepForward(0),
+              stepper,
+            );
+          let stepped =
+            Web.StepperView.Update.calculate(
+              ~settings=Util.Calc.OldValue(globals.settings.core),
+              ~ctx=Util.Calc.OldValue(ctx),
+              Util.Calc.OldValue(
+                stepper.cached_elab_subst
+                |> Util.Calc.get_saved_exc(~print="elab"),
+              ),
+              updated.model,
+            );
+          let globals_with_history = {
+            ...globals,
+            settings: {
+              ...globals.settings,
+              core: {
+                ...globals.settings.core,
+                evaluation: {
+                  ...globals.settings.core.evaluation,
+                  stepper_history: true,
+                },
+              },
+            },
+          };
+          let stepped_node =
+            render_stepper_model(~globals=globals_with_history, stepped);
+          check(
+            int,
+            label ++ ": .step-taken decoration count after StepForward(0)",
+            1,
+            List.length(H.select(stepped_node, ~selector=".step-taken")),
+          );
+        };
+        check_stepper_program(
+          ~label="implicit None",
+          ~expected_dimmed=["@< Int >"],
+          {|let x : Option(Int) = None in x|},
+        );
+        check_stepper_program(
+          ~label="implicit Some(1)",
+          ~expected_dimmed=["@< Int >"],
+          {|let x : Option(Int) = Some(1) in x|},
+        );
+        check_stepper_program(
+          ~label="explicit None@<Int>",
+          ~expected_dimmed=[],
+          {|let x : Option(Int) = None@<Int> in x|},
+        );
+        check_stepper_program(
+          ~label="explicit Some@<Int>(1)",
+          ~expected_dimmed=[],
+          {|let x : Option(Int) = Some@<Int>(1) in x|},
+        );
+      },
+    ),
+    /* Regression (2955/F7): StepperEditor.View.deco must preserve original
+       step indices when filtering out ids missing from syntax.term_data, so
+       clicking a sibling .step-next tile dispatches its true index. */
+    test_case(
+      "StepperEditor.View.deco preserves step click indices when an earlier id is absent (2955/F7)",
+      `Quick,
+      () => {
+        let (_, _, stepper) =
+          stepper_of(
+            ~show_implicit_quantifiers=true,
+            {|let x : Option(Int) = None@<Int> in x|},
+          );
+        let editor =
+          stepper.root.editor |> Util.Calc.get_saved_exc(~print="editor");
+        let real_step_id =
+          switch (stepper.root.step_kind) {
+          | Web.StepperBase.MissingStep(m) =>
+            switch (m.next_steps |> Util.Calc.get_saved_exc(~print="steps")) {
+            | EvaluatorStep.AvailableSteps([_, second, ..._]) =>
+              EvaluatorStep.get_step_id(second)
+            | EvaluatorStep.AvailableSteps([] | [_])
+            | EvaluatorStep.AutoStep(_) =>
+              fail("expected at least two AvailableSteps")
+            }
+          | SingleStep(_)
+          | InductionStep(_)
+          | ForallStep(_)
+          | AxiomStep(_)
+          | AlgebriteStep(_) => fail("expected MissingStep")
+          };
+        let events = ref([]);
+        let model =
+          Web.StepperEditor.Model.{
+            editor,
+            taken_steps: [],
+            next_steps: [Id.mk(), real_step_id],
+            refls: [],
+          };
+        let deco_nodes =
+          Web.StepperEditor.View.deco(
+            ~syntax=editor.editor.syntax,
+            ~font_metrics=Web.FontMetrics.init,
+            ~inject=_ => Ui_effect.Ignore,
+            ~selected_id=Some(real_step_id),
+            ev => {
+              events := [ev, ...events^];
+              Ui_effect.Ignore;
+            },
+            model,
+          );
+        let deco_root =
+          Virtual_dom.Vdom.Node.div(deco_nodes) |> H.unsafe_convert_exn;
+        let step_next_nodes = H.select(deco_root, ~selector=".step-next");
+        check(
+          int,
+          "one .step-next rendered",
+          1,
+          List.length(step_next_nodes),
+        );
+        let clickable =
+          find_with_handler("onmousedown", List.hd_exn(step_next_nodes))
+          |> Option.value_exn(~message="expected onmousedown handler");
+        H.trigger(clickable, ~event_name="onmousedown");
+        let took_index =
+          switch (events^) {
+          | [Web.StepperEditor.View.TakeStep(i)] => Some(i)
+          | [MakeActive | Refl(_)]
+          | []
+          | [_, _, ..._] => None
+          };
+        check(
+          option(int),
+          "clicking surviving .step-next dispatches original index 1",
+          Some(1),
+          took_index,
+        );
+      },
+    ),
+  ],
+);
