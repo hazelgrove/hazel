@@ -106,6 +106,32 @@ let tests = (
       },
     ),
     test_case(
+      "a default dropped or renamed in the source leaves the deck",
+      `Quick,
+      () => {
+        /* "old" was offered as a default and is one no longer (renamed
+           "b"); "mine" was never a default */
+        let m =
+          meta(
+            ~current=2,
+            ~known=["a", "old", "c", "d"],
+            ["a", "old", "c", "mine", "d"],
+          );
+        let r = P.reconcile_names(~default_names=defaults, m);
+        check_names(
+          "old gone, b in its place, mine kept",
+          ["a", "b", "c", "mine", "d"],
+          names(r),
+        );
+        check(
+          string,
+          "current still on c",
+          "c",
+          List.nth(names(r), r.current),
+        );
+      },
+    ),
+    test_case(
       "reconciling twice changes nothing",
       `Quick,
       () => {
