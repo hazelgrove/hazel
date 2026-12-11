@@ -43,7 +43,7 @@ let point =
       | Some((tid, i, typed_len)) =>
         /* the reified shard stands where the partial token sat: land
            at its origin + typed_len (the typed/ghost boundary) */
-        switch (Id.Map.find_opt(tid, measured.tiles)) {
+        switch (Id.Map.find(measured.tiles, tid)) {
         | Some(shards) =>
           switch (List.Assoc.find(shards, i, ~equal=Poly.equal)) {
           | Some(m: Measured.measurement) =>

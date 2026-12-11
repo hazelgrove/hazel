@@ -153,16 +153,8 @@ let replay = (actions: list(Action.t)): Zipper.t =>
 
 /* ---------- render helpers ---------- */
 
-let seg_text = (seg: Segment.t): string => {
-  let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
-  Printer.of_segment(
-    ~holes="?",
-    ~concave_holes="~",
-    ~indent=" ",
-    ~measured,
-    seg,
-  );
-};
+let seg_text = (seg: Segment.t): string =>
+  Printer.of_segment(~holes="?", ~concave_holes="~", seg);
 
 /* raw = no display fork: rows before the caret row + caret-row prefix */
 let raw_pre_caret = (z: Zipper.t): string => {
@@ -173,8 +165,6 @@ let raw_pre_caret = (z: Zipper.t): string => {
     Printer.of_segment(
       ~holes="?",
       ~concave_holes="~",
-      ~indent=" ",
-      ~measured,
       seg,
     )
     |> String.split(~on='\n');
@@ -235,8 +225,6 @@ let raw_promised = (z: Zipper.t): option(char) => {
     Printer.of_segment(
       ~holes="?",
       ~concave_holes="~",
-      ~indent=" ",
-      ~measured,
       seg,
     )
     |> String.split(~on='\n')
@@ -716,8 +704,6 @@ let crash_stage_probe = {
           Printer.of_segment(
             ~holes="?",
             ~concave_holes="~",
-            ~indent=" ",
-            ~measured,
             seg,
           );
         stage := "insert";

@@ -412,13 +412,7 @@ let mk_inner =
     let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
     let caret = DisplayCaret.point(~caret_witnesses, measured, z);
     let rows =
-      Printer.of_segment(
-        ~holes="?",
-        ~concave_holes="~",
-        ~indent=" ",
-        ~measured,
-        seg,
-      )
+      Printer.of_segment(~holes="?", ~concave_holes="~", seg)
       |> String.split(~on='\n');
     let before = List.filteri(rows, ~f=(i, _) => i < caret.row);
     let at = List.nth(rows, caret.row) |> Option.value(~default="");

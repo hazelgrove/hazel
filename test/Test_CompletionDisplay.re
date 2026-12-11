@@ -192,8 +192,6 @@ let display_state_of =
     Printer.of_segment(
       ~holes="?",
       ~concave_holes="~",
-      ~indent=" ",
-      ~measured,
       seg,
     );
   /* insert markers back-to-front so points stay valid; at a shared
@@ -1170,8 +1168,6 @@ if tr¦⟪ue then ? else ?⟫   CHIPS[]|},
             Printer.of_segment(
               ~holes="?",
               ~concave_holes="~",
-              ~indent=" ",
-              ~measured,
               seg,
             )
             |> String.split(~on='\n')
@@ -1221,8 +1217,6 @@ string_replace(a, b, c)|},
               Printer.of_segment(
                 ~holes="?",
                 ~concave_holes="~",
-                ~indent=" ",
-                ~measured,
                 seg,
               )
               |> String.split(~on='\n')
@@ -1742,7 +1736,7 @@ NONE|},
               Alcotest.bool,
               "presumed hole id in reified info_map",
               true,
-              Id.Map.mem(hole_id, info_map),
+              Id.Map.mem(info_map, hole_id),
             );
           };
         },

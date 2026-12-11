@@ -105,7 +105,7 @@ let error_clses = (code, ~reify) =>
     ((im, ids)) =>
       ids
       |> List.map(~f=id =>
-           switch (Id.Map.find_opt(id, im)) {
+           switch (Id.Map.find(im, id)) {
            | Some(info) => Info.cls_of(info) |> Cls.show
            | None => "?"
            }
@@ -297,7 +297,9 @@ let probe_chips = [
         |> String.concat(~sep=" | ");
       let arg_shape =
         Id.Map.fold(
-          (_, info: Info.t, acc) =>
+          info_map,
+          ~init="",
+          ~f=(~key as _, ~data as info: Info.t, acc) =>
             switch (info) {
             | InfoExp({user_term, _}) =>
               switch (Exp.term_of(user_term)) {
@@ -316,8 +318,6 @@ let probe_chips = [
               }
             | _ => acc
             },
-          info_map,
-          "",
         );
       check(
         string_testable,

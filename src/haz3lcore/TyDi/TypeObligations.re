@@ -85,7 +85,7 @@ let present_of = (inner: Exp.t, info_map: Statics.Map.t): option(int) =>
   | EmptyHole => Some(1)
   | Parens(_) => None
   | _ =>
-    switch (Id.Map.find_opt(Exp.rep_id(inner), info_map)) {
+    switch (Id.Map.find(info_map, Exp.rep_id(inner))) {
     | Some(Info.InfoExp({elab_syn_ty, ctx, ana, _})) =>
       let syn = Typ.weak_head_normalize(ctx, elab_syn_ty);
       switch (Typ.term_of(syn)) {
@@ -118,7 +118,7 @@ let mk = (~commas_at=None, ~junctions=false, site, ~present as k, tys): t => {
 };
 
 let syn_of = (e: Exp.t, info_map): option((Ctx.t, Typ.t)) =>
-  switch (Id.Map.find_opt(Exp.rep_id(e), info_map)) {
+  switch (Id.Map.find(info_map, Exp.rep_id(e))) {
   | Some(Info.InfoExp({elab_syn_ty, ctx, _})) =>
     Some((ctx, Typ.weak_head_normalize(ctx, elab_syn_ty)))
   | _ => None
@@ -232,7 +232,7 @@ let of_wrapper =
   };
 
 let ana_elements = (e: Exp.t, info_map): option((Ctx.t, list(Typ.t))) =>
-  switch (Id.Map.find_opt(Exp.rep_id(e), info_map)) {
+  switch (Id.Map.find(info_map, Exp.rep_id(e))) {
   | Some(Info.InfoExp({ana, ctx, _})) =>
     prod_elements(ctx, ana) |> Option.map(~f=tys => (ctx, tys))
   | _ => None
@@ -289,7 +289,9 @@ let split_nested =
 
 let derive = (info_map: Statics.Map.t): list(t) =>
   Id.Map.fold(
-    (id, info: Info.t, acc) =>
+    info_map,
+    ~init=[],
+    ~f=(~key as id, ~data as info: Info.t, acc) =>
       switch (info) {
       | InfoExp({user_term, ancestors, _})
           when Id.equal(id, Exp.rep_id(user_term)) =>
@@ -298,7 +300,7 @@ let derive = (info_map: Statics.Map.t): list(t) =>
         let is_ap_arg = () =>
           switch (ancestors) {
           | [parent, ..._] =>
-            switch (Id.Map.find_opt(parent, info_map)) {
+            switch (Id.Map.find(info_map, parent)) {
             | Some(Info.InfoExp({user_term: p, _})) =>
               switch (Exp.term_of(p)) {
               | Ap(Forward, _, arg) => Id.equal(Exp.rep_id(arg), id)
@@ -343,8 +345,6 @@ let derive = (info_map: Statics.Map.t): list(t) =>
         };
       | _ => acc
       },
-    info_map,
-    [],
   );
 
 /* === Display integration ===
@@ -650,14 +650,13 @@ let synthesize_new_sites =
   let fn_tys = (fn: Tile.t): option(list(Typ.t)) =>
     switch (Tile.label(fn)) {
     | [name] =>
-      switch (Id.Map.find_opt(fn.id, info_map)) {
+      switch (Id.Map.find(info_map, fn.id)) {
       | Some(Info.InfoExp({elab_syn_ty, ctx, _})) =>
         arrow_arg_tys(ctx, elab_syn_ty)
       | _ =>
         /* burst-typed name: its id postdates the pass — the BINDING
            doesn't; find it by name in any stale entry's ctx */
-        Id.Map.fold(
-          (_, info, acc) =>
+        Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
             switch (acc, info) {
             | (Some(_), _) => acc
             | (None, Info.InfoExp({ctx, _})) =>
@@ -666,9 +665,7 @@ let synthesize_new_sites =
               | None => None
               }
             | (None, _) => None
-            },
-          info_map,
-          None,
+            }
         )
       }
     | _ => None
@@ -689,7 +686,7 @@ let synthesize_new_sites =
             when
               Tile.is_paren_shaped(ap)
               && !List.exists(known, ~f=Id.equal(ap.id))
-              && Id.Map.find_opt(ap.id, info_map) == None =>
+              && !Id.Map.mem(info_map, ap.id) =>
           switch (fn_tys(fn)) {
           | Some(tys) => [mk(ap.id, ~present=1, tys), ...acc]
           | None => acc
