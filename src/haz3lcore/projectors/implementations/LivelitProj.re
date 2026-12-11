@@ -2055,6 +2055,56 @@ module M: Projector = {
     | Some(pid) => Hashtbl.find_opt(HazelJitRun.answers, pid ++ "/model")
     | None => None
     };
+  /* (^ticket(1006), ^report(91)) A foreign store's first state, from the
+     compiled definition's init, when it is Pure(model) and the model holds
+     no splice (a fresh splice has no value until the program runs). On the
+     interpreter, init_model evaluated the whole definition by substitution
+     on the main thread: about 4 to 5 s of pinball's load, and most of the
+     garbage collected during it (V8's log, 2026-12-11). */
+  let js_has_splice: Js_of_ocaml.Js.Unsafe.any => bool =
+    v =>
+      Js_of_ocaml.Js.to_bool(
+        Js_of_ocaml.Js.Unsafe.fun_call(
+          Js_of_ocaml.Js.Unsafe.js_expr(
+            {|(function (v) {
+              const seen = new Set();
+              const go = x => {
+                if (x === null || typeof x !== "object" || seen.has(x)) return false;
+                seen.add(x);
+                if (typeof x.c === "string" && /Splice/.test(x.c)) return true;
+                for (const k of Object.keys(x)) if (go(x[k])) return true;
+                return false;
+              };
+              return go(v);
+            })|},
+          ),
+          [|v|],
+        ),
+      );
+  let aside_compiled_init =
+      (def_elab: TermBase.Exp.t): option(Js_of_ocaml.Js.Unsafe.any) =>
+    switch (aside_compiled(def_elab, HazelJitValue.update_on^)) {
+    | None => None
+    | Some(v) =>
+      switch (HazelJitValue.get(v.members, "init")) {
+      | init
+          when
+            HazelJitValue.typeof(init) == "object"
+            && !HazelJitValue.is_null(init)
+            && !HazelJitValue.has(init, "$missing")
+            && HazelJitValue.has(init, "c")
+            && Js_of_ocaml.Js.to_string(
+                 Js_of_ocaml.Js.Unsafe.coerce(HazelJitValue.get(init, "c")),
+               )
+            == "Pure" =>
+        let m = HazelJitValue.get(init, "v");
+        js_has_splice(m) ? None : Some(m);
+      | _ => None
+      | exception exn =>
+        jit_warn(Printexc.to_string(exn));
+        None;
+      }
+    };
   let aside_get =
       (k: string, def_elab: TermBase.Exp.t): result(aside_state, string) => {
     let got =
@@ -2074,9 +2124,13 @@ module M: Projector = {
         switch (Hashtbl.find_opt(aside_runs, k)) {
         | Some(run) => Ok(AsHazel(run))
         | None =>
-          switch (UpdateCmdRunner.init_model(unsealed(def_elab))) {
-          | Ok(m) => Ok(AsHazel(m))
-          | Error(e) => Error(e)
+          switch (aside_compiled_init(def_elab)) {
+          | Some(js) => Ok(AsJs(js))
+          | None =>
+            switch (UpdateCmdRunner.init_model(unsealed(def_elab))) {
+            | Ok(m) => Ok(AsHazel(m))
+            | Error(e) => Error(e)
+            }
           }
         }
       };
