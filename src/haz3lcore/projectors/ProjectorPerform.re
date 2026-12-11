@@ -331,7 +331,7 @@ let go =
               pending_probe_cursor:
                 Some({
                   ids: [id],
-                  only_if_not_aligned: false,
+                  kind: Explicit,
                 }),
             }
           );

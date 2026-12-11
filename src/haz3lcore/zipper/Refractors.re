@@ -66,13 +66,18 @@ let empty_multi_state = {
    Auto Probe adds lines. Resolved by
    ProbeFocus.resolve_pending_probe_cursor. */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
+type request_kind =
+  /* adding or focusing a probe: always captures */
+  | Explicit
+  /* the automatic requests (post-edit alignment, new autoprobe lines,
+     autoprobe re-anchoring): move the focus only to fill a gap, i.e. when
+     the probe would otherwise show ⊖ */
+  | Fill_gap;
+
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type pending_probe_cursor = {
   ids: list(Id.t),
-  /* Set by the automatic requests (post-edit alignment, new autoprobe
-     lines, autoprobe re-anchoring): they move the focus only to fill a
-     gap, i.e. when the probe would otherwise show ⊖. Explicit requests
-     (adding or focusing a probe) always capture. */
-  only_if_not_aligned: bool,
+  kind: request_kind,
 };
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]

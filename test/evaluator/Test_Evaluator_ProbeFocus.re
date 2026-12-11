@@ -584,7 +584,7 @@ let tests = (
         /* the new line is the then line, with the caret on it */
         let pend = (row, z) =>
           Haz3lcore.ProbePerform.set_pending_probe(
-            ~only_if_not_aligned=true,
+            ~kind=Fill_gap,
             [probe_on_row(ed, row)],
             caret_on_row(ed, z, row),
           );
@@ -650,8 +650,7 @@ let tests = (
           "explicit request for the line",
           true,
           switch (z.refractors.pending_probe_cursor) {
-          | Some({ids, only_if_not_aligned: false}) =>
-            List.mem(ids, id, ~equal=Id.equal)
+          | Some({ids, kind: Explicit}) => List.mem(ids, id, ~equal=Id.equal)
           | _ => false
           },
         );
@@ -668,10 +667,7 @@ let tests = (
         let z =
           ed.z
           |> Haz3lcore.ProbePerform.set_pending_probe([id3])
-          |> Haz3lcore.ProbePerform.set_pending_probe(
-               ~only_if_not_aligned=true,
-               [id4],
-             );
+          |> Haz3lcore.ProbePerform.set_pending_probe(~kind=Fill_gap, [id4]);
         check(
           bool,
           "explicit request kept",
@@ -681,7 +677,7 @@ let tests = (
             z.refractors.pending_probe_cursor,
             Some({
               ids: [id3],
-              only_if_not_aligned: false,
+              kind: Explicit,
             }),
           ),
         );

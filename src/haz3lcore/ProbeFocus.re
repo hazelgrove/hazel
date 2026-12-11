@@ -174,13 +174,13 @@ let resolve_pending_probe_cursor =
     | Some({ids, _})
         when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
       clear_pending_probe_cursor(z)
-    | Some({only_if_not_aligned: true, _}) when !ProbePerform.auto_focus(z) =>
+    | Some({kind: Fill_gap, _}) when !ProbePerform.auto_focus(z) =>
       clear_pending_probe_cursor(z)
     | _ => z
     };
   let request =
     switch (z.refractors.pending_probe_cursor) {
-    | Some({ids, only_if_not_aligned}) => Some((ids, only_if_not_aligned))
+    | Some({ids, kind}) => Some((ids, kind))
     | None =>
       if (cursor_is_aligned(~dynamics, z) || !ProbePerform.auto_focus(z)) {
         None;
@@ -191,17 +191,17 @@ let resolve_pending_probe_cursor =
           @ List.map(~f=fst, z.refractors.manuals);
         switch (all_ids) {
         | [] => None
-        | _ => Some((all_ids, false))
+        | _ => Some((all_ids, Explicit))
         };
       }
     };
 
   switch (request) {
   | None => z
-  | Some((ids, only_if_not_aligned)) =>
-    /* Prioritize caret-nearest probe; each candidate carries whether it
-     * moves the focus only into a gap. */
-    let tag = id => (id, only_if_not_aligned);
+  | Some((ids, kind: Refractors.request_kind)) =>
+    /* Prioritize caret-nearest probe; each candidate carries its own
+     * kind (the caret's, injected, fills a gap only). */
+    let tag = id => (id, kind);
     let candidates =
       switch (caret_nearest_ephemeral(~syntax, z)) {
       | Some(nearest) when List.mem(ids, nearest, ~equal=Id.equal) => [
@@ -211,14 +211,14 @@ let resolve_pending_probe_cursor =
                List.filter(~f=i => !Id.equal(i, nearest), ids),
              ),
         ]
-      | Some(nearest) => [(nearest, true), ...List.map(~f=tag, ids)]
+      | Some(nearest) => [(nearest, Fill_gap), ...List.map(~f=tag, ids)]
       | None => List.map(~f=tag, ids)
       };
 
     let rec resolve = candidates =>
       switch (candidates) {
       | [] => z /* nothing has samples yet; stay pending */
-      | [(probe_id, gap_only), ...rest] =>
+      | [(probe_id, candidate_kind: Refractors.request_kind), ...rest] =>
         switch (Dynamics.Map.lookup(probe_id, dynamics)) {
         | None
         | Some([]) => resolve(rest)
@@ -243,7 +243,7 @@ let resolve_pending_probe_cursor =
                     ProjectorInfo.pinned_interval(~sample_focus, dynamics),
                   samples,
                 );
-          if (gap_only
+          if (Refractors.equal_request_kind(candidate_kind, Fill_gap)
               && has_focus(z)
               && shows_aligned_sample(
                    ~ap_id,
@@ -252,8 +252,10 @@ let resolve_pending_probe_cursor =
                    z,
                    samples,
                  )) {
-            only_if_not_aligned
-              ? clear_pending_probe_cursor(z) : resolve(rest);
+            switch (kind) {
+            | Fill_gap => clear_pending_probe_cursor(z)
+            | Explicit => resolve(rest)
+            };
           } else {
             switch (
               List.is_empty(samples)
@@ -299,8 +301,7 @@ let align_to_indicated_probe =
     z;
   } else {
     switch (caret_nearest_ephemeral(~syntax, z)) {
-    | Some(id) =>
-      ProbePerform.set_pending_probe(~only_if_not_aligned=true, [id], z)
+    | Some(id) => ProbePerform.set_pending_probe(~kind=Fill_gap, [id], z)
     | None => z
     };
   };

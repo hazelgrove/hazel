@@ -3,22 +3,23 @@ open OptUtil.Syntax;
 open Language;
 open ProbeTargets;
 
-/* ~only_if_not_aligned marks an automatic request (see
- * Refractors.pending_probe_cursor); it never replaces a pending explicit
- * one, which would make that request conditional. */
+/* An automatic request (Fill_gap, see Refractors.request_kind) never
+ * replaces a pending explicit one, which would make that request
+ * conditional. */
 let set_pending_probe =
-    (~only_if_not_aligned: bool=false, ids: list(Id.t), z: Zipper.t)
+    (~kind: Refractors.request_kind=Explicit, ids: list(Id.t), z: Zipper.t)
     : Zipper.t =>
-  switch (z.refractors.pending_probe_cursor) {
-  | Some({only_if_not_aligned: false, _}) when only_if_not_aligned => z
-  | _ =>
+  switch (z.refractors.pending_probe_cursor, kind) {
+  | (Some({kind: Explicit, _}), Fill_gap) => z
+  | (Some({kind: Fill_gap, _}) | None, Fill_gap)
+  | (Some(_) | None, Explicit) =>
     Zipper.update_refractors(z, r =>
       {
         ...r,
         pending_probe_cursor:
           Some({
             ids,
-            only_if_not_aligned,
+            kind,
           }),
       }
     )
@@ -337,18 +338,18 @@ let add_ids_from_multi_term =
   | _ when !auto_focus(z) => z
   | _ =>
     let sorted = sort_ids_lexically(~syntax, new_ids);
-    set_pending_probe(~only_if_not_aligned=true, sorted, z);
+    set_pending_probe(~kind=Fill_gap, sorted, z);
   };
 };
 
-/* ~only_if_not_aligned makes the pending cursor request automatic (the
- * autoprobe re-anchoring); explicit probe toggles leave it off. */
+/* ~kind=Fill_gap makes the pending cursor request automatic (the
+ * autoprobe re-anchoring); explicit probe toggles leave it Explicit. */
 let add_multi =
     (
       id: Id.t,
       ~drill: bool=true,
       ~set_pending_cursor: bool=true,
-      ~only_if_not_aligned: bool=false,
+      ~kind: Refractors.request_kind=Explicit,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       z: Zipper.t,
@@ -378,7 +379,7 @@ let add_multi =
     let ephemeral_ids =
       List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
     let sorted_ids = sort_ids_lexically(~syntax, ephemeral_ids);
-    set_pending_probe(~only_if_not_aligned, sorted_ids, z);
+    set_pending_probe(~kind, sorted_ids, z);
   } else {
     z;
   };
