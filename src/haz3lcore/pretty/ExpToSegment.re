@@ -267,7 +267,6 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | ListLit(_)
   | Test(_)
   | HintedTest(_)
-  | ProofObject(_)
   | Module(_)
   | Match(_) => Precedence.max
 
@@ -351,7 +350,6 @@ let external_precedence_typ = (tp: Typ.t) =>
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
-  | ProofOf(_)
   | List(_) => Precedence.max
 
   // Other forms
@@ -596,15 +594,13 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | Theorem(p, thm, e) =>
+  | Theorem(name, thm, e) =>
     Theorem(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      name,
       parenthesize(thm) |> paren_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | ProofObject(t) =>
-    ProofObject(parenthesize(t) |> paren_at(Precedence.min)) |> rewrap
   | FixF(p, e, c) =>
     FixF(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
@@ -864,7 +860,6 @@ and parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
-  let paren_at = paren_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
@@ -946,12 +941,6 @@ and parenthesize_typ =
     Poly(
       tp,
       parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
-    )
-    |> rewrap
-  | ProofOf(e) =>
-    ProofOf(
-      parenthesize(~parenthesization, ~show_ascriptions, ~show_filters, e)
-      |> paren_at(Precedence.min),
     )
     |> rewrap
   | Arrow(t1, t2) =>
@@ -1138,13 +1127,14 @@ and parenthesize_any =
         r,
       ),
     )
-  /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
+  /* Parenthesization for Drv, Mod, Sig, MPat, Hyp and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
   | Mod(_) => any
   | Sig(_) => any
   | MPat(_) => any
+  | Hyp(_) => any
   | Any(_) => any
   };
 
@@ -2292,18 +2282,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     and+ e2 = go(e2);
     let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
     wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
-  | Theorem(p, thm, e) =>
+  | Theorem(name, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p = hyp_to_pretty(~settings: Settings.t, name)
     and+ thm = go(thm)
     and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
-  | ProofObject(t) =>
-    let id = exp |> Exp.rep_id;
-    let+ t = exp_to_pretty(~settings: Settings.t, t);
-    wrap(exp, [mk_form(ProofObject, id, [t])]);
   | FixF(p, e, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -3106,10 +3092,6 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(Poly, id, [tp])] @ t);
-  | ProofOf(e) =>
-    let id = typ |> Typ.rep_id;
-    let+ e = exp_to_pretty(~settings, e);
-    wrap(typ, [mk_form(ProofOf, id, [e])]);
   | Arrow(t1, t2) =>
     let id = typ |> Typ.rep_id;
     let+ t1 = go(t1)
@@ -3331,6 +3313,49 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
   p_just(mpat_to_seg(~settings, mp));
 }
+and hyp_to_pretty = (~settings: Settings.t, h: Hyp.t): pretty => {
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let id = Hyp.rep_id(h);
+  switch (h.term) {
+  | Invalid(t) => wrap(h, invalid_to_pretty(id, Sort.Hyp, t))
+  | EmptyHole =>
+    let seg =
+      switch (hole_lexeme(h.annotation)) {
+      | Some(tok) => text_to_pretty(id, Sort.Hyp, tok)
+      | None =>
+        p_just([
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ])
+      };
+    wrap(h, seg);
+  | MultiHole(xs) =>
+    let+ xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
+    let ids =
+      IdTagged.ids(h) |> PadIds.pad_ids(max(0, List.length(xs) - 1));
+    let seg =
+      switch (xs) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(ids, rest, ~f=(id, x) =>
+              [
+                Grout({
+                  id,
+                  shape: Concave,
+                }),
+                ...x,
+              ]
+            ),
+          )
+      };
+    wrap(h, seg);
+  | Var(v) => wrap(h, text_to_pretty(id, Sort.Hyp, v))
+  };
+}
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
@@ -3341,6 +3366,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Mod(m) => mod_to_pretty(~settings, m)
   | Sig(s) => sig_to_pretty(~settings, s)
   | MPat(mp) => mpat_to_pretty(~settings, mp)
+  | Hyp(h) => hyp_to_pretty(~settings, h)
   | Rul(r) => rul_to_pretty(~settings, r)
   | Any(_) =>
     let id = any |> Any.rep_id;

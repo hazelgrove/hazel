@@ -107,7 +107,6 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | LivelitName(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -447,18 +446,6 @@ let rec replace_exp =
             ),
           )
           |> rewrap
-        | Theorem(p, e1, e2) =>
-          if (is_bound(p)) {
-            if (uses_blacklist_var(
-                  exp,
-                  restrict_blacklist(p, blacklist_vars),
-                )) {
-              raise(BlacklistVarFound);
-            };
-            Theorem(p, replace_exp(e1, blacklist_vars), e2) |> rewrap;
-          } else {
-            continue(exp);
-          }
         | Forall(p, e) =>
           if (is_bound(p)) {
             if (uses_blacklist_var(
@@ -483,6 +470,7 @@ let rec replace_exp =
         | MultiHole(_)
         | DynamicErrorHole(_, _)
         | Deferral(_)
+        | Theorem(_)
         | Atom(_)
         | DrvQuote(_, _)
         | ListLit(_)
@@ -512,7 +500,6 @@ let rec replace_exp =
         | UnOp(_, _)
         | BinOp(_, _, _)
         | BuiltinFun(_)
-        | ProofObject(_)
         | Asc(_, _)
         | ExplicitNonlabel
         | Module(_)

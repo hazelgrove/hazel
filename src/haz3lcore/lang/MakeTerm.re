@@ -508,6 +508,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   | Mod => Mod(mod_(unsorted(Mod, skel, seg))) /* Phase 1.2: proper module parsing */
   | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
   | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
+  | Hyp => Hyp(hyp(unsorted(Hyp, skel, seg)))
   | Any =>
     let sort = Segment.sort_of(skel, seg);
     if (sort == Any) {
@@ -879,8 +880,6 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | term => ret(ListLit([term]))
         }
       | (F(Compound(Test)), [Exp(test)]) => ret(Test(test))
-      | (F(Compound(ProofObject)), [Exp(proof)]) =>
-        ret(ProofObject(proof))
       | (F(Compound(HintedTest)), [Exp(hint), Exp(test)]) =>
         ret(HintedTest(test, hint))
       | (F(Compound(Case)), [Rul({term, annotation: {ids, _}})]) =>
@@ -936,8 +935,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
         | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
           ModuleExp(mp, def, r)
-        | (F(Compound(Theorem)), [Pat(pat), Exp(thm)]) =>
-          Theorem(pat, thm, r)
+        | (F(Compound(Theorem)), [Hyp(name), Exp(thm)]) =>
+          Theorem(name, thm, r)
         | (F(Compound(FilterHide)), [Exp(filter)]) =>
           Filter(
             Filter({
@@ -1424,7 +1423,6 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (_, (F(Tok(t)), [])) when Token.is_empty_module(t) => Sig([])
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => ExplicitNonlabel
-        | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
         | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) =>
           Var(TyVar.of_written(t))
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
@@ -1742,6 +1740,23 @@ and mpat_term: unsorted => TermBase.MPat.term = {
     }
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
+and hyp = unsorted => {
+  let term = hyp_term(unsorted);
+  let lexeme = take_lexeme();
+  let ids = ids(unsorted);
+  return(h => Hyp(h), ~lexeme, ids, term);
+}
+and hyp_term: unsorted => TermBase.Hyp.term = {
+  let hole = unsorted => Hyp.hole(kids_of_unsorted(unsorted));
+  fun
+  | Op(([(_id, (F(Tok(t)), []))], [])) when Token.is_var(t) => Var(t)
+  | Op(([(_id, (F(Tok(t)), []))], [])) as tm when is_hole_label(t) => {
+      set_lexeme(t);
+      hole(tm);
+    }
+  | Op(([(_id, (F(Tok(t)), []))], [])) => Invalid(t)
+  | (Op(_) | Pre(_) | Post(_) | Bin(_)) as tm => hole(tm);
+}
 
 and rul = (unsorted): Rul.t => {
   let e = exp(unsorted);
@@ -1989,6 +2004,7 @@ let for_projection =
         | Mod => Some(Mod(mod_(unsorted)))
         | Sig => Some(Sig(sig_(unsorted)))
         | MPat => Some(MPat(mpat(unsorted)))
+        | Hyp => Some(Hyp(hyp(unsorted)))
         /* Default unresolved sort to Exp, matching go_s above.
          * Reject bare Tuple(_) for the same reason as the Exp
          * branch: at top level it isn't well-structured in

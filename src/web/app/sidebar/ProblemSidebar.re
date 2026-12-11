@@ -75,7 +75,8 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
   | InfoMod({cls, _})
   | InfoSig({cls, _})
-  | InfoMPat({cls, _}) =>
+  | InfoMPat({cls, _})
+  | InfoHyp({cls, _}) =>
     span(
       ~attrs=[clss(["problem-description"])],
       [text(Language.Cls.show(cls))],

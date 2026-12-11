@@ -36,7 +36,11 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
           content: name,
           strategy: Exp(Common(FromCtx(typ))),
         })
-      | _ => None,
+      | Ctx.VarEntry(_)
+      | Ctx.ConstructorEntry(_)
+      | Ctx.TVarEntry(_)
+      | Ctx.LivelitEntry(_)
+      | Ctx.TheoremEntry(_) => None,
     ctx.entries,
   );
 
@@ -50,7 +54,11 @@ let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
           content: "^" ++ name,
           strategy: Exp(Common(FromCtx(expansion_t))),
         })
-      | _ => None,
+      | Ctx.VarEntry(_)
+      | Ctx.ConstructorEntry(_)
+      | Ctx.TVarEntry(_)
+      | Ctx.LivelitEntry(_)
+      | Ctx.TheoremEntry(_) => None,
     ctx.entries,
   );
 
@@ -67,7 +75,11 @@ let bound_constructors =
           content: name,
           strategy: wrap(FromCtx(typ)),
         })
-      | _ => None,
+      | Ctx.VarEntry(_)
+      | Ctx.ConstructorEntry(_)
+      | Ctx.TVarEntry(_)
+      | Ctx.LivelitEntry(_)
+      | Ctx.TheoremEntry(_) => None,
     ctx.entries,
   );
 
@@ -85,7 +97,11 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
-      | _ => None,
+      | Ctx.VarEntry(_)
+      | Ctx.ConstructorEntry(_)
+      | Ctx.TVarEntry(_)
+      | Ctx.LivelitEntry(_)
+      | Ctx.TheoremEntry(_) => None,
     ctx.entries,
   );
 
@@ -106,7 +122,11 @@ let bound_constructor_aps =
           content: name ++ "(",
           strategy: wrap(FromCtxAp(ty_out)),
         })
-      | _ => None,
+      | Ctx.VarEntry(_)
+      | Ctx.ConstructorEntry(_)
+      | Ctx.TVarEntry(_)
+      | Ctx.LivelitEntry(_)
+      | Ctx.TheoremEntry(_) => None,
     ctx.entries,
   );
 
@@ -158,7 +178,11 @@ let bound_qualified =
           )
         | _ => []
         }
-      | _ => [],
+      | Ctx.VarEntry(_)
+      | Ctx.ConstructorEntry(_)
+      | Ctx.TVarEntry(_)
+      | Ctx.LivelitEntry(_)
+      | Ctx.TheoremEntry(_) => [],
     ctx.entries,
   );
 
@@ -192,7 +216,11 @@ let bound_qualified_aps =
           )
         | _ => []
         }
-      | _ => [],
+      | Ctx.VarEntry(_)
+      | Ctx.ConstructorEntry(_)
+      | Ctx.TVarEntry(_)
+      | Ctx.LivelitEntry(_)
+      | Ctx.TheoremEntry(_) => [],
     ctx.entries,
   );
 
@@ -206,7 +234,11 @@ let typ_context_entries = (ctx: Ctx.t): list(TyDiSuggestion.t) =>
           content: TyVar.written(name),
           strategy: Typ(FromCtx),
         })
-      | _ => None,
+      | Ctx.VarEntry(_)
+      | Ctx.ConstructorEntry(_)
+      | Ctx.TVarEntry(_)
+      | Ctx.LivelitEntry(_)
+      | Ctx.TheoremEntry(_) => None,
     ctx.entries,
   );
 

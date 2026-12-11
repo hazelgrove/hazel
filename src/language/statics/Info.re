@@ -136,6 +136,16 @@ type mpat = {
   ancestors,
 };
 
+/* A fact's name binds in the theorem namespace, so it has no type. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type hyp = {
+  id: Id.t,
+  user_term: Hyp.t,
+  cls: Cls.t,
+  ctx: Ctx.t,
+  ancestors,
+};
+
 [@deriving (show({with_path: false}), sexp, yojson)]
 type secondary = {
   id: Id.t, // Id of term static info is sourced from
@@ -155,6 +165,7 @@ type t =
   | InfoMod(mod_)
   | InfoSig(sig_)
   | InfoMPat(mpat)
+  | InfoHyp(hyp)
   | Secondary(secondary);
 
 /* ==================================== Getters ==================================== */
@@ -170,6 +181,7 @@ let sort_of: t => Sort.t =
   | InfoMod(_) => Mod
   | InfoSig(_) => Sig
   | InfoMPat(_) => MPat
+  | InfoHyp(_) => Hyp
   | Secondary(s) => s.sort;
 
 /* The grammar's mold system uses a single `Drv(Exp)` outer sort for all of
@@ -188,6 +200,7 @@ let refine_sort_from_mold =
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
         InfoSig(_) |
         InfoMPat(_) |
+        InfoHyp(_) |
         Secondary(_),
       )
     | None => mold_out
@@ -200,7 +213,8 @@ let refine_sort_from_mold =
   | Exp
   | Mod
   | Sig
-  | MPat => mold_out
+  | MPat
+  | Hyp => mold_out
   };
 
 let class_of: t => string =
@@ -218,6 +232,7 @@ let cls_of: t => Cls.t =
   | InfoMod({cls, _})
   | InfoSig({cls, _})
   | InfoMPat({cls, _})
+  | InfoHyp({cls, _})
   | Secondary({cls, _}) => cls;
 
 /* Display label for a term's cls. The parser always builds numeric
@@ -243,6 +258,7 @@ let any_of: t => option(Any.t) =
   | InfoMod({user_term, _}) => Some(Mod(user_term))
   | InfoSig({user_term, _}) => Some(Sig(user_term))
   | InfoMPat({user_term, _}) => Some(MPat(user_term))
+  | InfoHyp({user_term, _}) => Some(Hyp(user_term))
   | Secondary(_) => None;
 
 let ctx_of: t => Ctx.t =
@@ -255,6 +271,7 @@ let ctx_of: t => Ctx.t =
   | InfoMod({ctx, _})
   | InfoSig({ctx, _})
   | InfoMPat({ctx, _})
+  | InfoHyp({ctx, _})
   | Secondary({ctx, _}) => ctx;
 
 /* Replace every ctx an info holds, including those of the pre-labeled
@@ -339,6 +356,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
       ...i,
       ctx,
     });
+  | InfoHyp(i) =>
+    let+ ctx = f(i.ctx);
+    InfoHyp({
+      ...i,
+      ctx,
+    });
   | Secondary(i) =>
     let+ ctx = f(i.ctx);
     Secondary({
@@ -357,7 +380,8 @@ let ancestors_of: t => ancestors =
   | InfoTPat({ancestors, _})
   | InfoMod({ancestors, _})
   | InfoSig({ancestors, _})
-  | InfoMPat({ancestors, _}) => ancestors
+  | InfoMPat({ancestors, _})
+  | InfoHyp({ancestors, _}) => ancestors
   | Secondary(_) => []; //TODO
 
 let parent_id_of: t => option(Id.t) =
@@ -372,7 +396,8 @@ let id_of: t => Id.t =
   | InfoTPat(i) => TPat.rep_id(i.user_term)
   | InfoMod({id, _})
   | InfoSig({id, _})
-  | InfoMPat({id, _}) => id
+  | InfoMPat({id, _})
+  | InfoHyp({id, _}) => id
   | Secondary(s) => s.id;
 
 let marks_of: t => list(Mark.t) =
@@ -385,6 +410,7 @@ let marks_of: t => list(Mark.t) =
   | InfoMod(_)
   | InfoSig(_)
   | InfoMPat(_)
+  | InfoHyp(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own
@@ -405,6 +431,7 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoMod(_)
   | InfoSig(_)
   | InfoMPat(_)
+  | InfoHyp(_)
   | Secondary(_) => [];
 
 let is_warning = (ci: t): bool => !List.is_empty(warnings_of(ci));
@@ -424,6 +451,7 @@ let is_typable_term: option(t) => bool =
     false
   | Some(
       InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
+      InfoHyp(_) |
       InfoDrv(_) |
       Secondary(_),
     ) =>

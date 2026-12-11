@@ -106,7 +106,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
       String.equal(l1, l2) && ls1 == ls2
     | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
     | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
-    | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
     | (Redundant, Redundant) => true
     | (ExpectedConstructor, ExpectedConstructor) => true
     | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)

@@ -23,12 +23,58 @@ let type_entries_kept = (ctx: Ctx.t): list(string) =>
       | Ctx.TVarEntry({name, _}) => Some(TyVar.show(name))
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
+  );
+
+let var = (name: string, ctx: Ctx.t): Ctx.t =>
+  Ctx.extend(
+    ctx,
+    VarEntry({
+      name,
+      id: Id.mk(),
+      typ: Typ.fresh_atom(Int),
+      custom_statics: None,
+    }),
+  );
+
+let theorem = (name: string, ctx: Ctx.t): Ctx.t =>
+  Ctx.extend_theorem(
+    ctx,
+    {
+      name,
+      id: Id.mk(),
+      prop: Exp.fresh(Atom(Bool(true))),
+    },
+  );
+
+let entries_kept = (ctx: Ctx.t): list(string) =>
+  List.map(
+    Ctx.filter_shadowed(ctx).entries,
+    ~f=
+      fun
+      | VarEntry({name, _}) => "var " ++ name
+      | TheoremEntry({name, _}) => "theorem " ++ name
+      | ConstructorEntry({name, _}) => "constructor " ++ name
+      | TVarEntry({name, _}) => "type " ++ TyVar.show(name)
+      | LivelitEntry({name, _}) => "livelit " ++ name,
   );
 
 let tests = (
   "Ctx",
   [
+    test_case("filter_shadowed: a theorem hides only theorems", `Quick, () =>
+      check(
+        list(string),
+        "entries kept",
+        ["theorem t", "var t"],
+        Ctx.empty
+        |> var("t")
+        |> theorem("t")
+        |> theorem("t")
+        |> entries_kept,
+      )
+    ),
     test_case(
       "filter_shadowed drops a type alias shadowed by a renamed one",
       `Quick,

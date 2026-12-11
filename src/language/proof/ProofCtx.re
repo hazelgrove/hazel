@@ -24,31 +24,46 @@ let add_exp = (name: string, exp: Exp.t, ctx: t) => {
   ];
 };
 
-let of_env = (~builtins, ~ctx: Ctx.t, env: Environment.t(Exp.t)) => {
-  let (_, rules) =
-    Environment.to_list(env)
-    |> List.rev
-    |> List.fold(
-         ~f=
-           ((seen_vars, rules), (name, exp)) =>
-             switch (Exp.term_of(exp)) {
-             | Grammar.ProofObject(e) =>
-               let rule = ProofRule.exp_to_rule(e);
-               let coctx =
-                 ProofRule.get_coctx(ctx, Typ.temp(Atom(Bool)), rule);
-               let is_captured = CoCtx.has_any(coctx, seen_vars);
-               let entry = {
-                 name,
-                 rule,
-                 exp: e,
-                 is_captured,
-               };
-               ([name, ...seen_vars], [entry, ...rules]);
-             | _ => ([name, ...seen_vars], rules)
-             },
-         ~init=([], builtins),
-       );
-  rules;
+/* The rules the old stepper may rewrite with in `ctx`: its theorems,
+   innermost first, then `builtins`. A theorem is captured when a variable
+   it mentions is bound again inside it, and an inner theorem hides an outer
+   one of the same name. */
+let of_ctx = (~builtins: t, ~env: Environment.t(Exp.t), ctx: Ctx.t): t => {
+  let (_, _, rules) =
+    List.fold(
+      ctx.entries,
+      ~init=([], String.Set.empty, []),
+      ~f=((rebound, shadowed, rules), entry) =>
+      switch (entry) {
+      | Ctx.VarEntry({name, _}) => ([name, ...rebound], shadowed, rules)
+      | TheoremEntry({name, _}) when Set.mem(shadowed, name) => (
+          rebound,
+          shadowed,
+          rules,
+        )
+      | TheoremEntry({name, prop, _}) =>
+        let coctx =
+          ProofRule.get_coctx(
+            ctx,
+            Typ.temp(Atom(Bool)),
+            ProofRule.exp_to_rule(prop),
+          );
+        let is_captured = CoCtx.has_any(coctx, rebound);
+        /* Stopgap until the old stepper goes: its goals have `env` substituted. */
+        let exp = is_captured ? prop : Substitution.in_exp(env, prop);
+        let entry = {
+          name,
+          rule: ProofRule.exp_to_rule(exp),
+          exp,
+          is_captured,
+        };
+        (rebound, Set.add(shadowed, name), [entry, ...rules]);
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => (rebound, shadowed, rules)
+      }
+    );
+  List.rev(rules) @ builtins;
 };
 
 let lookup_rule = (name: string, ctx: t): option(ProofRule.t) =>

@@ -25,23 +25,29 @@ let check_unused = (name, input, expected_unused) =>
     },
   );
 
-/* The theorem pattern `t`'s own Info, from statics of `input`. */
-let theorem_binder = (input, name): Info.pat => {
+/* The Info of the theorem's name in `input`. */
+let theorem_name = (input): Info.hyp => {
   let found =
     Id.Map.fold(
       statics(parse_exp(input)),
       ~init=None,
       ~f=(~key as _id, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoPat({user_term: {term: Var(n), _}, _} as p)
-          when String.equal(n, name) =>
-        Some(p)
-      | _ => acc
+      | InfoHyp(h) => Some(h)
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoDrv(_)
+      | Secondary(_) => acc
       }
     );
   switch (found) {
-  | Some(p) => p
-  | None => fail("no pattern info for " ++ name)
+  | Some(h) => h
+  | None => fail("no name info in " ++ input)
   };
 };
 
@@ -64,7 +70,7 @@ let tests = (
       [],
     ),
     check_unused(
-      "theorem: invalid pattern bindings are exempt too",
+      "theorem: a name that isn't a variable binds nothing",
       "theorem (x, y) = true in 0",
       [],
     ),
@@ -74,7 +80,7 @@ let tests = (
       ["x", "y"],
     ),
     check_unused(
-      "theorem: exemption does not use an outer binding",
+      "theorem: its name does not use an outer binding",
       "let t = 1 in theorem t = true in 0",
       ["t"],
     ),
@@ -84,38 +90,17 @@ let tests = (
       [],
     ),
     check_unused(
-      "theorem: statement uses outer binding (invalid pattern)",
+      "theorem: statement uses outer binding (name not a variable)",
       "let x = 1 in theorem (a, b) = x == x in 0",
       [],
     ),
-    test_case(
-      "theorem: exemption does not record its name as a use",
-      `Quick,
-      () => {
-        let t = theorem_binder("theorem t = true in 0", "t");
-        check(
-          bool,
-          "t is not in its own co_ctx",
-          false,
-          CoCtx.has_any(t.co_ctx, ["t"]),
-        );
-      },
-    ),
-    test_case(
-      "theorem: binder's info has the proof type",
-      `Quick,
-      () => {
-        let t = theorem_binder("theorem t = true in t", "t");
-        check(
-          bool,
-          "t : ProofOf(...)",
-          true,
-          switch (Typ.term_of(t.ty)) {
-          | ProofOf(_) => true
-          | _ => false
-          },
-        );
-      },
+    test_case("theorem: its name is a fact name", `Quick, () =>
+      check(
+        option(string),
+        "the name",
+        Some("t"),
+        Hyp.name(theorem_name("theorem t = true in 0").user_term),
+      )
     ),
     check_unused("forall: used binder", "forall (x : Int) -> x == x", []),
     check_unused("forall: unused binder", "forall (x : Int) -> true", ["x"]),

@@ -92,7 +92,8 @@
 .code .token.Exp {
   color: var(--token-exp);
 }
-.code .token.Pat {
+.code .token.Pat,
+.code .token.Hyp {
   color: var(--token-pat);
 }
 .code .token.Typ {
@@ -239,7 +240,8 @@ svg.shard.indicated.Exp {
     var(--off-x) var(--off-y) var(--blur) var(--shard-lines-exp)
   );
 }
-svg.shard.indicated.Pat {
+svg.shard.indicated.Pat,
+svg.shard.indicated.Hyp {
   filter: drop-shadow(var(--off-x) var(--off-y) var(--blur) var(--token-pat));
 }
 svg.shard.indicated.Typ {
@@ -272,7 +274,8 @@ svg.shard.indicated.Any > path {
 svg.shard.indicated.Exp > path {
   fill: var(--shard-exp);
 }
-svg.shard.indicated.Pat > path {
+svg.shard.indicated.Pat > path,
+svg.shard.indicated.Hyp > path {
   fill: var(--shard-pat);
 }
 svg.shard.indicated.Typ > path {
@@ -300,7 +303,8 @@ svg.shard.indicated.MPat > path {
 svg.shard.indicated.caret.Exp > path {
   fill: var(--shard-caret-exp);
 }
-svg.shard.indicated.caret.Pat > path {
+svg.shard.indicated.caret.Pat > path,
+svg.shard.indicated.caret.Hyp > path {
   fill: var(--shard-caret-pat);
 }
 svg.shard.indicated.caret.Typ > path {
@@ -530,7 +534,8 @@ svg:has(.child-line) {
 .child-line.Exp {
   stroke: var(--shard-lines-exp);
 }
-.child-line.Pat {
+.child-line.Pat,
+.child-line.Hyp {
   stroke: var(--token-pat);
 }
 .child-line.Typ {
