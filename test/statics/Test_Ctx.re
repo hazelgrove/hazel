@@ -23,6 +23,7 @@ let type_entries_kept = (ctx: Ctx.t): list(string) =>
       | Ctx.TVarEntry({name, _}) => Some(TyVar.show(name))
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
   );
 
