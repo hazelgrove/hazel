@@ -499,9 +499,9 @@ module Fragment = {
   let get_current = () => {
     let fragment_of_url = (url: Url.url): string =>
       switch (url) {
-      | Http({hu_fragment: str, _})
-      | Https({hu_fragment: str, _})
-      | File({fu_fragment: str, _}) => str
+      | Http({ hu_fragment: str, _ })
+      | Https({ hu_fragment: str, _ })
+      | File({ fu_fragment: str, _ }) => str
       };
     Url.Current.get() |> Option.map(~f=fragment_of_url);
   };
@@ -703,9 +703,9 @@ let on_dpr_change = (callback: unit => unit): unit => {
 module QueryParams = {
   let get_arguments = (url: Url.url): list((string, string)) =>
     switch (url) {
-    | Http({hu_arguments, _}) => hu_arguments
-    | Https({hu_arguments, _}) => hu_arguments
-    | File({fu_arguments, _}) => fu_arguments
+    | Http({ hu_arguments, _ }) => hu_arguments
+    | Https({ hu_arguments, _ }) => hu_arguments
+    | File({ fu_arguments, _ }) => fu_arguments
     };
 
   let set_arguments = (url: Url.url, args: list((string, string))): Url.url =>

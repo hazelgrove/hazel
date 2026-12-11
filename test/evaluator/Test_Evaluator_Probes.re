@@ -58,7 +58,7 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => IntMap.empty
   | Some(z) =>
-    let MakeTerm.{term, term_data, _} =
+    let MakeTerm.{ term, term_data, _ } =
       MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, elaborated) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);

@@ -40,7 +40,7 @@ let sections = (~globals, ~editors_inject): list(NutMenu.section) =>
 
 let row_text = (row: NutMenu.row): string =>
   switch (row) {
-  | Toggle({name, tooltip, _}) =>
+  | Toggle({ name, tooltip, _ }) =>
     name ++ " " ++ Option.value(tooltip, ~default="")
   | Choice(name, desc, choices) =>
     name
@@ -70,7 +70,7 @@ let desc = (text: string): Node.t =>
 
 let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
   switch (row) {
-  | Toggle({name, active, setting, tooltip}) =>
+  | Toggle({ name, active, setting, tooltip }) =>
     Node.button(
       ~attrs=[
         Attr.create("type", "button"),

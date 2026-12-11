@@ -4,12 +4,12 @@ open Poly;
    exercises. TutorialMode.re handles the actual exercise. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     exercises: list(TutorialMode.Model.t),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     cur_exercise: Haz3lcore.Id.t,
     exercise_data: list((Haz3lcore.Id.t, TutorialMode.Model.persistent)),
@@ -43,7 +43,7 @@ module Model = {
 };
 module StoreTutorialKey =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Haz3lcore.Id.t;
     /* Lesson 0, so keep "Basics / Holes" first in Slides.re. */
     let default = () =>
@@ -56,7 +56,7 @@ module Store = {
     let value = TutorialMode.Model.persist(exercise, ~instructor_mode);
     module S =
       Store.F({
-        [@deriving (show({with_path: false}), sexp, yojson)]
+        [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = TutorialMode.Model.persistent;
         let default = () => failwith("default should not be used in save");
         let key = Store.Tutorial(key);
@@ -75,7 +75,7 @@ module Store = {
       (~settings, key, spec, ~instructor_mode): TutorialMode.Model.persistent => {
     module S =
       Store.F({
-        [@deriving (show({with_path: false}), sexp, yojson)]
+        [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = TutorialMode.Model.persistent;
         let default = () =>
           spec
@@ -92,7 +92,7 @@ module Store = {
       List.nth_exn(TutorialSettings.lessons, model.current) |> Tutorial.id_of;
     StoreTutorialKey.save(key);
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load = (~settings, ~instructor_mode): Model.persistent => {
     let cur_exercise = StoreTutorialKey.load();
@@ -170,7 +170,7 @@ module Store = {
 };
 module Update = {
   open Updated;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchExercise(int)
     | Tutorial(TutorialMode.Update.t)
@@ -184,7 +184,7 @@ module Update = {
     let filename = exercise.editors.module_name ++ ".ml";
     let content_type = "text/plain";
     let contents =
-      Tutorial.export_module(module_name, {eds: exercise.editors});
+      Tutorial.export_module(module_name, { eds: exercise.editors });
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
   let export_submission = (~globals: Globals.t) =>
@@ -206,7 +206,7 @@ module Update = {
     let contents =
       Tutorial.export_transitionary_module(
         module_name,
-        {eds: exercise.editors},
+        { eds: exercise.editors },
       );
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
@@ -300,7 +300,7 @@ module Update = {
 };
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = TutorialMode.Selection.t;
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
@@ -332,7 +332,7 @@ module View = {
     /* First/last within the current lesson's folder, not the whole list: the
        arrows walk one folder and the last lesson of a folder shows the
        completion message instead of a next arrow. */
-    let {index_in_folder, folder_size}: SlidePath.folder_position =
+    let { index_in_folder, folder_size }: SlidePath.folder_position =
       SlidePath.folder_position(~current=model.current, Model.paths(model));
     TutorialMode.View.view(
       ~globals,

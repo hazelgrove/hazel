@@ -6,7 +6,7 @@ open Haz3lcore;
 open Poly;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type open_box =
     | AxiomsOpen(AxiomsBox.Model.t)
     | RewritesOpen({
@@ -16,10 +16,10 @@ module Model = {
       })
     | NoneOpen;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type assumptions = list(AssumptionBox.Model.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     next_steps: Calc.saved(EvaluatorStep.status),
     refls: Calc.saved(list(Exp.t)),
@@ -41,7 +41,7 @@ module Model = {
     open_box: NoneOpen,
     cached_env: Calc.Pending,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = unit;
 
   let persist = (_: t): persistent => ();
@@ -52,7 +52,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | ToggleAxioms
     | ProposeRewrite
@@ -94,7 +94,7 @@ module Update = {
         open_box,
       }
       |> Updated.return_quiet(~recalculate=true, ~logged=true);
-    | (RewriteEditorAction(action), RewritesOpen({editor, _} as r)) =>
+    | (RewriteEditorAction(action), RewritesOpen({ editor, _ } as r)) =>
       let* new_editor = CodeEditable.Update.update(~settings, action, editor);
       Model.{
         ...model,
@@ -197,7 +197,7 @@ module Update = {
                ~init=Axioms.v,
              )
           |> List.map(~f=ctx_entry =>
-               AssumptionBox.Model.{ctx_entry: ctx_entry}
+               AssumptionBox.Model.{ ctx_entry: ctx_entry }
              );
         Some(proof_ctx);
       };
@@ -226,7 +226,7 @@ module Update = {
       };
     let open_box =
       switch (open_box) {
-      | RewritesOpen({editor, cached_exp, cached_result}) =>
+      | RewritesOpen({ editor, cached_exp, cached_result }) =>
         // Calculate syntax, holes, types, etc for the editor
         let editor =
           CodeEditable.Update.calculate(
@@ -286,7 +286,7 @@ module Selection = {
   open Cursor;
   // Selection handles focus
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | RewriteEditor(CodeEditable.Selection.t)
     | AxiomBoxSelection(AxiomsBox.Selection.t);
@@ -294,7 +294,7 @@ module Selection = {
   let get_cursor_info =
       (~inject, ~selection: t, model: Model.t): cursor(Update.t) => {
     switch (selection, model.open_box) {
-    | (RewriteEditor(selection), RewritesOpen({editor, _})) =>
+    | (RewriteEditor(selection), RewritesOpen({ editor, _ })) =>
       let+ ci =
         CodeEditable.Selection.get_cursor_info(
           ~inject=a => inject(Update.RewriteEditorAction(a)),
@@ -325,11 +325,11 @@ module View = {
 
   let get_segment_bounds = (~measured: Measured.t, segment: Segment.t) => {
     let* first_piece = ListUtil.hd_opt(segment);
-    let Point.{row: start_y, col: start_x} =
+    let Point.{ row: start_y, col: start_x } =
       Measured.find_p(~msg="get_segment_bounds", first_piece, measured)
       |> (m => m.origin);
     let* last_piece = ListUtil.last_opt(segment);
-    let Point.{row: end_y, col: end_x} =
+    let Point.{ row: end_y, col: end_x } =
       Measured.find_p(~msg="get_segment_bounds", last_piece, measured)
       |> (m => m.last);
     let rec get_left = (current_left: int, row: int, final_row: int) =>
@@ -564,7 +564,7 @@ module View = {
                       ),
                     ),
                   ]
-                | RewritesOpen({editor, cached_exp, cached_result}) =>
+                | RewritesOpen({ editor, cached_exp, cached_result }) =>
                   let unboxed_cached_exp =
                     Calc.get_saved_exc(
                       ~print="cached exp not calculated",

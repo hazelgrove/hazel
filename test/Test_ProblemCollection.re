@@ -279,7 +279,7 @@ let nearest_measured_id_inside_fold = () => {
     "resolved exp is a Fold projector",
     true,
     switch (Language.Exp.term_of(resolved_exp)) {
-    | Projector({kind: Fold, _}, _) => true
+    | Projector({ kind: Fold, _ }, _) => true
     | _ => false
     },
   );
@@ -337,7 +337,7 @@ let tuple_mark_drawn_over_parens = () => {
       ~f_exp=
         (cont, e) => {
           switch (Language.Exp.term_of(e)) {
-          | Parens({term: Tuple(_), _} as tuple) when found^ == None =>
+          | Parens({ term: Tuple(_), _ } as tuple) when found^ == None =>
             found :=
               Some((Language.Exp.rep_id(e), Language.Exp.rep_id(tuple)))
           | _ => ()
@@ -615,7 +615,7 @@ let projector_error_collection = () => {
   /* Synthesize a projector error in the problem context and verify it
    * surfaces as a Projector-category problem. */
   let (ctx, _) = from_string_exn("1");
-  let err: Haz3lcore.ProjectorBase.error = {message: "synthetic error"};
+  let err: Haz3lcore.ProjectorBase.error = { message: "synthetic error" };
   let fake_id = Haz3lcore.Id.mk();
   let ctx_with_err = {
     ...ctx,
@@ -687,7 +687,12 @@ let parens_list_the_marked_term = () =>
   switch (static_problems("(y)")) {
   | (
       _,
-      [{source: FromInfo(InfoExp({user_term: {term: Var(_), _}, _})), _}],
+      [
+        {
+          source: FromInfo(InfoExp({ user_term: { term: Var(_), _ }, _ })),
+          _,
+        },
+      ],
     ) =>
     ()
   | (_, statics) =>

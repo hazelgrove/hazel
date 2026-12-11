@@ -76,7 +76,7 @@ let syn_marks_ctr =
     | Some(ty) => (ty, [])
     | None =>
       switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some({typ, _}) => (typ, [])
+      | Some({ typ, _ }) => (typ, [])
       | None => (
           free_constructor_syn_ty(name),
           [Mark.FreeConstructor(name)],

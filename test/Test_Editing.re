@@ -1704,8 +1704,7 @@ else f|});
   ),
   test(
     ~name="Move to right from selection",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
@@ -1730,32 +1729,27 @@ else f|});
   ),
   test(
     ~name="Select term when on comma in tuple selects whole tuple",
-    ~acts=
-      mk({|let x = 1 in (x, 1,¦ ?)|}) @ [Action.Select(Term(Current))],
+    ~acts=mk({|let x = 1 in (x, 1,¦ ?)|}) @ [Action.Select(Term(Current))],
     ~goal={|let x = 1 in §(x, 1, ?)¦|},
   ),
   test(
     ~name="Move to left from selection starting at left",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_l(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_l(1),
     ~goal={|¦(1,2,3,4,5)|},
   ),
   test(
     ~name="Move to left from selection starting at right",
-    ~acts=
-      mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_l(1),
+    ~acts=mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_l(1),
     ~goal={|¦(1,2,3,4,5)|},
   ),
   test(
     ~name="Move to right from selection starting at right",
-    ~acts=
-      mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
     ~name="Move to right from selection starting at right",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
@@ -1902,8 +1896,7 @@ else f|});
   test(
     ~name="Triple-click on single-char infix: select full expression",
     ~acts=
-      mk({|1 ¦+ 2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1 ¦+ 2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
@@ -1936,8 +1929,7 @@ else f|});
   test(
     ~name="Triple-click outside nested parens: select outer term",
     ~acts=
-      mk({|((c))¦|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|((c))¦|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§((c))¦|},
   ),
   test(
@@ -2058,15 +2050,13 @@ else f|});
   test(
     ~name="Triple-click on operand in binary op: select expression",
     ~acts=
-      mk({|1 + ¦2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1 + ¦2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   test(
     ~name="Triple-click on left operand: select expression",
     ~acts=
-      mk({|¦1 + 2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦1 + 2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   test(
@@ -2079,8 +2069,7 @@ else f|});
   test(
     ~name="Triple-click on identifier in binary op: select expression",
     ~acts=
-      mk({|¦x + y|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦x + y|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§x + y¦|},
   ),
   /* --- Smart(3) for let expressions --- */
@@ -2109,8 +2098,7 @@ else f|});
   test(
     ~name="Triple-click on inner term in nested parens: select inner paren",
     ~acts=
-      mk({|((¦c))|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|((¦c))|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|(§(c)¦)|},
   ),
   /* --- Smart(2) and Smart(3) for function application --- */
@@ -2237,14 +2225,12 @@ else f|});
   ),
   test(
     ~name="Cmd+D on function name: select fn, then escalate to app",
-    ~acts=
-      mk({|¦f(x)|}) @ [Select(Term(Current)), Select(Term(Current))],
+    ~acts=mk({|¦f(x)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§f(x)¦|},
   ),
   test(
     ~name="Cmd+D on arg inside app: select arg, then app",
-    ~acts=
-      mk({|f(¦x)|}) @ [Select(Term(Current)), Select(Term(Current))],
+    ~acts=mk({|f(¦x)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§f(x)¦|},
   ),
   test(
@@ -2303,8 +2289,7 @@ else f|});
   test(
     ~name="Cmd+D inside tuple element: select element, then parens",
     ~acts=
-      mk({|(1, ¦2, 3)|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+      mk({|(1, ¦2, 3)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§(1, 2, 3)¦|},
   ),
   test(
@@ -2575,8 +2560,7 @@ else f|});
   test(
     ~name="Cmd+D in chained binop: x to x+y (left assoc)",
     ~acts=
-      mk({|¦x + y + z|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+      mk({|¦x + y + z|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§x + y¦ + z|},
   ),
   test(
@@ -3147,8 +3131,7 @@ let shard_theft_tests = [
   test_complete(
     ~name="Prepend type before existing type",
     ~acts=
-      mk({|¦type T = Int in T|})
-      @ string_to_ltr_actions("type S = Bool in "),
+      mk({|¦type T = Int in T|}) @ string_to_ltr_actions("type S = Bool in "),
     ~goal={|type S = Bool in ¦type T = Int in T|},
   ),
   /* Delete leading char of keyword, retype it.
@@ -3499,9 +3482,7 @@ let wrap_selection_tests = [
   test(
     ~name="Wrap single number in brackets",
     ~acts=
-      mk({|¦42|})
-      @ [Action.Select(Term(Current))]
-      @ [Action.Insert("[")],
+      mk({|¦42|}) @ [Action.Select(Term(Current))] @ [Action.Insert("[")],
     ~goal={|[§42¦]|},
   ),
   test(
@@ -3617,9 +3598,7 @@ let unwrap_quote_tests = [
   test(
     ~name="Delete at closing delimiter boundary unwraps",
     ~acts=
-      mk({|"hello"¦|})
-      @ mv_l(1)
-      @ [Action.Destruct(Local(Right, ByChar))],
+      mk({|"hello"¦|}) @ mv_l(1) @ [Action.Destruct(Local(Right, ByChar))],
     ~goal={|hello¦|},
   ),
   /* --- Roundtrip with wrapping --- */
@@ -3761,7 +3740,7 @@ and tile_sorts_of_piece = (p: Piece.t): list((string, Sort.t)) =>
       List.map(~f=tok => (tok, Tile.mold(t).out), Tile.label(t));
     let child_sorts = List.concat_map(~f=tile_sorts_of_seg, t.children);
     label_sorts @ child_sorts;
-  | Projector({syntax, _}) => tile_sorts_of_piece(syntax)
+  | Projector({ syntax, _ }) => tile_sorts_of_piece(syntax)
   | Grout(_)
   | Secondary(_) => []
   };
@@ -4379,9 +4358,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         selected,
-        copied_text(
-          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
-        ),
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
       );
     },
   ),
@@ -4396,9 +4373,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         selected,
-        copied_text(
-          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
-        ),
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
       );
     },
   ),
@@ -4413,9 +4388,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         selected,
-        copied_text(
-          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
-        ),
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
       );
     },
   ),
@@ -4430,9 +4403,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         selected,
-        copied_text(
-          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
-        ),
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
       );
     },
   ),
@@ -4813,8 +4784,7 @@ let multi_delim_selection_bug_tests = [
   test(
     ~name=
       "Bug B5: Move(Right) after multi-char grow from Inner(2) lands at Inner(5)",
-    ~acts=
-      mk({|var¦iable + 1|}) @ sel_r(3) @ [Move(Local(Right, ByChar))],
+    ~acts=mk({|var¦iable + 1|}) @ sel_r(3) @ [Move(Local(Right, ByChar))],
     ~goal={|variab¦le + 1|},
   ),
   test(
@@ -4915,9 +4885,7 @@ let multi_delim_backpack_tests = [
   test_caret_and_backpack(
     ~name="Backpack ByChar: Inner(2) of 'then' + sel_r(1) + Move(Left)",
     ~acts=
-      mk({|if x the¦n y else z|})
-      @ sel_r(1)
-      @ [Move(Local(Left, ByChar))],
+      mk({|if x the¦n y else z|}) @ sel_r(1) @ [Move(Local(Left, ByChar))],
     ~goal={|if x the¦n y else z|},
   ),
   test_caret_and_backpack(
@@ -5435,26 +5403,22 @@ let smart_selection_tests = [
   /* D. Shrinking */
   test(
     ~name="smart: shrink from token-phase pops whole piece",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(1),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(1),
     ~goal={|let §hello ¦= 1 in hello|},
   ),
   test(
     ~name="smart: shrink back to single-piece restores original anchor",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(2),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(2),
     ~goal={|let he§llo¦ = 1 in hello|},
   ),
   test(
     ~name="smart: char-shrink continues with restored anchor",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(3),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(3),
     ~goal={|let he§ll¦o = 1 in hello|},
   ),
   test(
     ~name="smart: full grow+shrink round-trips through round-up",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(5),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(5),
     ~goal={|let he¦llo = 1 in hello|},
   ),
   test(
@@ -6017,8 +5981,7 @@ let grapheme_tests = [
   ),
   test(
     ~name="Backspace the emoji itself, string with left sibling",
-    ~acts=
-      mk({|1 + "a😀"¦|}) @ mv_l(1) @ [Destruct(Local(Left, ByChar))],
+    ~acts=mk({|1 + "a😀"¦|}) @ mv_l(1) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1 + "a¦"|},
   ),
   test(
@@ -6105,12 +6068,7 @@ let grapheme_tests = [
         [{|café|}],
         tiles(mk({|café¦|})),
       );
-      check(
-        list(string),
-        "CJK name",
-        [{|日本語|}],
-        tiles(mk({|日本語¦|})),
-      );
+      check(list(string), "CJK name", [{|日本語|}], tiles(mk({|日本語¦|})));
       check(
         list(string),
         "name led by an emoji",
@@ -6152,18 +6110,8 @@ let grapheme_tests = [
       };
       /* `#a😀b#` is five clusters but six columns */
       check(pair(int, int), "comment", (6, 7), cols({|#a😀b#¦|}));
-      check(
-        pair(int, int),
-        "cjk comment",
-        (8, 9),
-        cols({|#日本語#¦|}),
-      );
-      check(
-        pair(int, int),
-        "string literal",
-        (6, 6),
-        cols({|"a😀b"¦|}),
-      );
+      check(pair(int, int), "cjk comment", (8, 9), cols({|#日本語#¦|}));
+      check(pair(int, int), "string literal", (6, 6), cols({|"a😀b"¦|}));
     },
   ),
 ];

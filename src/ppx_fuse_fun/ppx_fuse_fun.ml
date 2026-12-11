@@ -13,14 +13,18 @@ let fuse =
       let e = super#expression e in
       match e.pexp_desc with
       | Pexp_function
-          ( (_ :: _ as params)
-          , None
-          , Pfunction_body
-              { pexp_desc = Pexp_function (inner_params, constraint_, body)
-              ; pexp_attributes = []
-              ; _
+          ( (_ :: _ as params),
+            None,
+            Pfunction_body
+              {
+                pexp_desc = Pexp_function (inner_params, constraint_, body);
+                pexp_attributes = [];
+                _;
               } ) ->
-        { e with pexp_desc = Pexp_function (params @ inner_params, constraint_, body) }
+          {
+            e with
+            pexp_desc = Pexp_function (params @ inner_params, constraint_, body);
+          }
       | _ -> e
   end
 

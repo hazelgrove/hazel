@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -25,7 +25,7 @@ let fast_equal = Equality.syntactic.pat;
 let equal = fast_equal;
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.pat;
 
-let rep_id = ({annotation: {ids, _}, _}: t) => {
+let rep_id = ({ annotation: { ids, _ }, _ }: t) => {
   List.hd_exn(ids);
 };
 
@@ -227,34 +227,33 @@ let rec get_num_of_vars = (pat: t) =>
     }
   };
 
-let rec match_tup_label: t => option((LabeledTuple.label, t)) =
-  p =>
-    switch (p.term) {
-    | Parens(p)
-    | Projector(_, p) => match_tup_label(p)
-    | TupLabel(plab, p') =>
-      switch (strip_wrappers(plab).term) {
-      | Label(name) => Some((name, p'))
-      | _ => None
-      }
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | ExplicitNonlabel
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Var(_)
-    | Tuple(_)
-    | Label(_)
-    | Ap(_)
-    | Asc(_) => None
-    };
+let rec match_tup_label: t => option((LabeledTuple.label, t)) = p =>
+  switch (p.term) {
+  | Parens(p)
+  | Projector(_, p) => match_tup_label(p)
+  | TupLabel(plab, p') =>
+    switch (strip_wrappers(plab).term) {
+    | Label(name) => Some((name, p'))
+    | _ => None
+    }
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | Label(_)
+  | Ap(_)
+  | Asc(_) => None
+  };
 
-let get_label: t => option(LabeledTuple.label) =
-  p => match_tup_label(p) |> Option.map(~f=fst);
+let get_label: t => option(LabeledTuple.label) = p =>
+  match_tup_label(p) |> Option.map(~f=fst);
 
 let rec bindings = (dp: t): Binding.s =>
   switch (dp |> term_of) {

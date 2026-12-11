@@ -75,10 +75,7 @@ let auto_probe_toggle = (~globals: Globals.t, ~is_new: bool) => {
     [
       div(
         ~attrs=[clss(["toggle-label"])],
-        [
-          text("Auto Probe"),
-          kbd(Util.Os.is_mac^ ? {js|⌘P|js} : "Ctrl+P"),
-        ],
+        [text("Auto Probe"), kbd(Util.Os.is_mac^ ? {js|⌘P|js} : "Ctrl+P")],
       ),
       div(
         ~attrs=[clss(["segmented-control"])],

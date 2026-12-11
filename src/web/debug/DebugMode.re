@@ -1,6 +1,6 @@
 open Virtual_dom.Vdom;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | TurnOffDynamics
   | ClearStore;

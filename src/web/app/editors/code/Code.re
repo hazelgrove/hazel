@@ -216,7 +216,7 @@ let view =
             switch (classes(t.id), extras(t.id)) {
             | ([], None) => nodes
             | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
-            | (clss, Some({attrs, after})) => [
+            | (clss, Some({ attrs, after })) => [
                 span(~attrs=[Attr.classes(clss), ...attrs], nodes @ after),
               ]
             };

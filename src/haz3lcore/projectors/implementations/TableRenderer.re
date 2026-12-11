@@ -8,29 +8,29 @@ open Poly;
 
 /* TableRenderer - A reusable module for rendering interactive tables with column operations */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type v = (list(option(string)), list(list(Exp.t))); /* (headers, rows) */
 
 /* Open column menu: column index + Menu state (path + selected_idx).
  * The Menu module owns the inner state — projector code never reads it. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type menu_state = option((int, Menu.t));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type m = {menu_state};
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a =
   | CloseMenu
   | ShowMenu(int)
   | MenuAction(Menu.action);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model = m;
 
 /* Table actions that can be performed on columns */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action = a;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type value = v;
 
 /* Column menu items use the shared `Util.Menu` framework. */
@@ -40,7 +40,7 @@ type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 let parse = (_sort: Sort.t, exp: Exp.t) => parse_table(exp);
 
 /* Initialize table model from parsed value */
-let empty = {menu_state: None};
+let empty = { menu_state: None };
 let init = (_: v) => empty;
 
 /* Never auto-selected: any list of tuples parses as a table, and the
@@ -405,10 +405,10 @@ let render =
                 );
               let dir_class =
                 switch (dir) {
-                | {vertical: `Down, horizontal: `Right} => "cm-down-right"
-                | {vertical: `Down, horizontal: `Left} => "cm-down-left"
-                | {vertical: `Up, horizontal: `Right} => "cm-up-right"
-                | {vertical: `Up, horizontal: `Left} => "cm-up-left"
+                | { vertical: `Down, horizontal: `Right } => "cm-down-right"
+                | { vertical: `Down, horizontal: `Left } => "cm-down-left"
+                | { vertical: `Up, horizontal: `Right } => "cm-up-right"
+                | { vertical: `Up, horizontal: `Left } => "cm-up-left"
                 };
               content
               @ [
@@ -504,26 +504,25 @@ let render =
 let menu_col = (st: menu_state): option(int) =>
   Option.map(~f=((c, _)) => c, st);
 
-let update: (model, action) => model =
-  (model, action) => {
-    switch (action) {
-    | CloseMenu => {menu_state: None}
-    | ShowMenu(i) when Some(i) == menu_col(model.menu_state) => {
-        menu_state: None,
-      }
-    | ShowMenu(i) => {menu_state: Some((i, Menu.opened))}
-    | MenuAction(a) =>
-      switch (model.menu_state) {
-      | Some((col, menu_t)) =>
-        let new_menu = Menu.update(a, menu_t);
-        switch (new_menu) {
-        | None => {menu_state: None}
-        | Some(_) => {menu_state: Some((col, new_menu))}
-        };
-      | None => model
-      }
-    };
+let update: (model, action) => model = (model, action) => {
+  switch (action) {
+  | CloseMenu => { menu_state: None }
+  | ShowMenu(i) when Some(i) == menu_col(model.menu_state) => {
+      menu_state: None,
+    }
+  | ShowMenu(i) => { menu_state: Some((i, Menu.opened)) }
+  | MenuAction(a) =>
+    switch (model.menu_state) {
+    | Some((col, menu_t)) =>
+      let new_menu = Menu.update(a, menu_t);
+      switch (new_menu) {
+      | None => { menu_state: None }
+      | Some(_) => { menu_state: Some((col, new_menu)) }
+      };
+    | None => model
+    }
   };
+};
 
 let table_icon =
   SvgUtil.simple_icon(

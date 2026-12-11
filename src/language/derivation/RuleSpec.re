@@ -15,11 +15,11 @@
  */
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type test = RuleFormula.t(bool);
 
 module Spec = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t('a, 'b) = {
     prems: list('a),
     concl: 'a,
@@ -27,23 +27,23 @@ module Spec = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Spec.t(Drv.Exp.t, test);
 
 module M_Id = {
   module M_Id =
     DrvGrammar.M({
-      [@deriving (show({with_path: false}), sexp, yojson, eq)]
+      [@deriving (show({ with_path: false }), sexp, yojson, eq)]
       type t('a, 'b) = 'a;
     });
   include M_Id;
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type exp_t = M_Id.exp_t(unit);
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type pat_t = M_Id.pat_t(unit);
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type typ_t = M_Id.typ_t(unit);
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type tpat_t = M_Id.tpat_t(unit);
 };
 
@@ -1090,98 +1090,91 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
     };
 };
 
-let of_spec: Rule.t => t =
-  rule => {
-    let rec tag_exp_term: M_Id.exp_t => Drv.Exp.term =
-      fun
-      | Hole(_) => failwith("Hole in spec")
-      | Quote(_) => failwith("Quote in spec")
-      | Var(x) => Var(x)
-      | Parens(e) => Parens(tag_exp(e))
-      | Val(e) => Val(tag_exp(e))
-      | Eval(e1, e2) => Eval(tag_exp(e1), tag_exp(e2))
-      | Entail(e1, e2) => Entail(tag_exp(e1), tag_exp(e2))
-      | Consistent(t1, t2) => Consistent(tag_typ(t1), tag_typ(t2))
-      | MatchedArrow(t1, t2) => MatchedArrow(tag_typ(t1), tag_typ(t2))
-      | MatchedProd(t1, t2) => MatchedProd(tag_typ(t1), tag_typ(t2))
-      | MatchedSum(t1, t2) => MatchedSum(tag_typ(t1), tag_typ(t2))
-      | Ctx(es) => Ctx(List.map(~f=tag_exp, es))
-      | Cons(e1, e2) => Cons(tag_exp(e1), tag_exp(e2))
-      | Concat(e1, e2) => Concat(tag_exp(e1), tag_exp(e2))
-      | Type(t) => Type(tag_typ(t))
-      | HasType(e, t) => HasType(tag_exp(e), tag_typ(t))
-      | Syn(e, t) => Syn(tag_exp(e), tag_typ(t))
-      | Ana(e, t) => Ana(tag_exp(e), tag_typ(t))
-      | And(e1, e2) => And(tag_exp(e1), tag_exp(e2))
-      | Or(e1, e2) => Or(tag_exp(e1), tag_exp(e2))
-      | Impl(e1, e2) => Impl(tag_exp(e1), tag_exp(e2))
-      | Truth => Truth
-      | Falsity => Falsity
-      | Tuple(es) => Tuple(List.map(~f=tag_exp, es))
-      | NumLit(n) => NumLit(n)
-      | Neg(e) => Neg(tag_exp(e))
-      | BinOp(op, e1, e2) => BinOp(op, tag_exp(e1), tag_exp(e2))
-      | True => True
-      | False => False
-      | If(e1, e2, e3) => If(tag_exp(e1), tag_exp(e2), tag_exp(e3))
-      | Let(p, e1, e2) => Let(tag_pat(p), tag_exp(e1), tag_exp(e2))
-      | Fix(p, e) => Fix(tag_pat(p), tag_exp(e))
-      | Fun(p, e) => Fun(tag_pat(p), tag_exp(e))
-      | Ap(e1, e2) => Ap(tag_exp(e1), tag_exp(e2))
-      | Pair(e1, e2) => Pair(tag_exp(e1), tag_exp(e2))
-      | Triv => Triv
-      | PrjL(e) => PrjL(tag_exp(e))
-      | PrjR(e) => PrjR(tag_exp(e))
-      | InjL(e) => InjL(tag_exp(e))
-      | InjR(e) => InjR(tag_exp(e))
-      | Case(e, x, e1, y, e2) =>
-        Case(
-          tag_exp(e),
-          tag_pat(x),
-          tag_exp(e1),
-          tag_pat(y),
-          tag_exp(e2),
-        )
-      | Roll(e) => Roll(tag_exp(e))
-      | Unroll(e) => Unroll(tag_exp(e))
-      | ExpHole => ExpHole
-    and tag_exp = e => e |> tag_exp_term |> IdTagged.fresh
-    and tag_pat_term: M_Id.pat_t => Drv.Pat.term =
-      fun
-      | Hole(_) => failwith("Hole in spec")
-      | Quote(_) => failwith("Quote in spec")
-      | Var(x) => Var(x)
-      | Parens(p) => Parens(tag_pat(p))
-      | Cast(p, t) => Cast(tag_pat(p), tag_typ(t))
-      | InjL(p) => InjL(tag_pat(p))
-      | InjR(p) => InjR(tag_pat(p))
-      | Pair(p1, p2) => Pair(tag_pat(p1), tag_pat(p2))
-    and tag_pat = p => p |> tag_pat_term |> IdTagged.fresh
-    and tag_typ_term: M_Id.typ_t => Drv.Typ.term =
-      fun
-      | Hole(_) => failwith("Hole in spec")
-      | Quote(_) => failwith("Quote in spec")
-      | Var(x) => Var(x)
-      | Parens(t) => Parens(tag_typ(t))
-      | Num => Num
-      | Bool => Bool
-      | Arrow(t1, t2) => Arrow(tag_typ(t1), tag_typ(t2))
-      | Prod(t1, t2) => Prod(tag_typ(t1), tag_typ(t2))
-      | Unit => Unit
-      | Sum(t1, t2) => Sum(tag_typ(t1), tag_typ(t2))
-      | Rec(p, t) => Rec(tag_tpat(p), tag_typ(t))
-      | TypHole => TypHole
-    and tag_typ = t => t |> tag_typ_term |> IdTagged.fresh
-    and tag_tpat_term: M_Id.tpat_t => Drv.TPat.term =
-      fun
-      | Hole(_) => failwith("Hole in spec")
-      | Quote(_) => failwith("Quote in spec")
-      | Var(x) => Var(x)
-    and tag_tpat = p => p |> tag_tpat_term |> IdTagged.fresh;
-    let Spec.{concl, prems, tests} = of_spec(rule);
-    {
-      concl: tag_exp(concl),
-      prems: List.map(~f=tag_exp, prems),
-      tests: List.map(~f=RuleFormula.M_Id.tag, tests),
-    };
+let of_spec: Rule.t => t = rule => {
+  let rec tag_exp_term: M_Id.exp_t => Drv.Exp.term =
+    fun
+    | Hole(_) => failwith("Hole in spec")
+    | Quote(_) => failwith("Quote in spec")
+    | Var(x) => Var(x)
+    | Parens(e) => Parens(tag_exp(e))
+    | Val(e) => Val(tag_exp(e))
+    | Eval(e1, e2) => Eval(tag_exp(e1), tag_exp(e2))
+    | Entail(e1, e2) => Entail(tag_exp(e1), tag_exp(e2))
+    | Consistent(t1, t2) => Consistent(tag_typ(t1), tag_typ(t2))
+    | MatchedArrow(t1, t2) => MatchedArrow(tag_typ(t1), tag_typ(t2))
+    | MatchedProd(t1, t2) => MatchedProd(tag_typ(t1), tag_typ(t2))
+    | MatchedSum(t1, t2) => MatchedSum(tag_typ(t1), tag_typ(t2))
+    | Ctx(es) => Ctx(List.map(~f=tag_exp, es))
+    | Cons(e1, e2) => Cons(tag_exp(e1), tag_exp(e2))
+    | Concat(e1, e2) => Concat(tag_exp(e1), tag_exp(e2))
+    | Type(t) => Type(tag_typ(t))
+    | HasType(e, t) => HasType(tag_exp(e), tag_typ(t))
+    | Syn(e, t) => Syn(tag_exp(e), tag_typ(t))
+    | Ana(e, t) => Ana(tag_exp(e), tag_typ(t))
+    | And(e1, e2) => And(tag_exp(e1), tag_exp(e2))
+    | Or(e1, e2) => Or(tag_exp(e1), tag_exp(e2))
+    | Impl(e1, e2) => Impl(tag_exp(e1), tag_exp(e2))
+    | Truth => Truth
+    | Falsity => Falsity
+    | Tuple(es) => Tuple(List.map(~f=tag_exp, es))
+    | NumLit(n) => NumLit(n)
+    | Neg(e) => Neg(tag_exp(e))
+    | BinOp(op, e1, e2) => BinOp(op, tag_exp(e1), tag_exp(e2))
+    | True => True
+    | False => False
+    | If(e1, e2, e3) => If(tag_exp(e1), tag_exp(e2), tag_exp(e3))
+    | Let(p, e1, e2) => Let(tag_pat(p), tag_exp(e1), tag_exp(e2))
+    | Fix(p, e) => Fix(tag_pat(p), tag_exp(e))
+    | Fun(p, e) => Fun(tag_pat(p), tag_exp(e))
+    | Ap(e1, e2) => Ap(tag_exp(e1), tag_exp(e2))
+    | Pair(e1, e2) => Pair(tag_exp(e1), tag_exp(e2))
+    | Triv => Triv
+    | PrjL(e) => PrjL(tag_exp(e))
+    | PrjR(e) => PrjR(tag_exp(e))
+    | InjL(e) => InjL(tag_exp(e))
+    | InjR(e) => InjR(tag_exp(e))
+    | Case(e, x, e1, y, e2) =>
+      Case(tag_exp(e), tag_pat(x), tag_exp(e1), tag_pat(y), tag_exp(e2))
+    | Roll(e) => Roll(tag_exp(e))
+    | Unroll(e) => Unroll(tag_exp(e))
+    | ExpHole => ExpHole
+  and tag_exp = e => e |> tag_exp_term |> IdTagged.fresh
+  and tag_pat_term: M_Id.pat_t => Drv.Pat.term =
+    fun
+    | Hole(_) => failwith("Hole in spec")
+    | Quote(_) => failwith("Quote in spec")
+    | Var(x) => Var(x)
+    | Parens(p) => Parens(tag_pat(p))
+    | Cast(p, t) => Cast(tag_pat(p), tag_typ(t))
+    | InjL(p) => InjL(tag_pat(p))
+    | InjR(p) => InjR(tag_pat(p))
+    | Pair(p1, p2) => Pair(tag_pat(p1), tag_pat(p2))
+  and tag_pat = p => p |> tag_pat_term |> IdTagged.fresh
+  and tag_typ_term: M_Id.typ_t => Drv.Typ.term =
+    fun
+    | Hole(_) => failwith("Hole in spec")
+    | Quote(_) => failwith("Quote in spec")
+    | Var(x) => Var(x)
+    | Parens(t) => Parens(tag_typ(t))
+    | Num => Num
+    | Bool => Bool
+    | Arrow(t1, t2) => Arrow(tag_typ(t1), tag_typ(t2))
+    | Prod(t1, t2) => Prod(tag_typ(t1), tag_typ(t2))
+    | Unit => Unit
+    | Sum(t1, t2) => Sum(tag_typ(t1), tag_typ(t2))
+    | Rec(p, t) => Rec(tag_tpat(p), tag_typ(t))
+    | TypHole => TypHole
+  and tag_typ = t => t |> tag_typ_term |> IdTagged.fresh
+  and tag_tpat_term: M_Id.tpat_t => Drv.TPat.term =
+    fun
+    | Hole(_) => failwith("Hole in spec")
+    | Quote(_) => failwith("Quote in spec")
+    | Var(x) => Var(x)
+  and tag_tpat = p => p |> tag_tpat_term |> IdTagged.fresh;
+  let Spec.{ concl, prems, tests } = of_spec(rule);
+  {
+    concl: tag_exp(concl),
+    prems: List.map(~f=tag_exp, prems),
+    tests: List.map(~f=RuleFormula.M_Id.tag, tests),
   };
+};

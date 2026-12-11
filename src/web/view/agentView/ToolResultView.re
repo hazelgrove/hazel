@@ -165,7 +165,7 @@ let view =
     };
   let signifier_node: Node.t =
     switch (summary_opt) {
-    | Some({signifier: Some(s), _}) =>
+    | Some({ signifier: Some(s), _ }) =>
       span(~attrs=[clss(["tool-call-signifier"])], [text(s)])
     | _ => Node.none
     };

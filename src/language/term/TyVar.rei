@@ -8,7 +8,7 @@
    from it. Its text is its written name; only `tag`, for display, tells
    renamings apart. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t;
 
 let compare: (t, t) => int;

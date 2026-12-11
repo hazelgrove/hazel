@@ -241,14 +241,14 @@ module Shortcut = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
     | Ctrl
     | Shift
     | Alt;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
@@ -394,7 +394,7 @@ module Color = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Oklch(float, float, float)
     | Fade(t, float)

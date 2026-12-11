@@ -30,7 +30,7 @@ let verified_tree =
   );
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type editing_flags = {
     editing_title: bool,
     editing_module_name: bool,
@@ -43,7 +43,7 @@ module Model = {
     editing_prompt: false,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     spec: DerivationExercise.spec,
     editors: DerivationExercise.p(Editor.t),
@@ -99,7 +99,7 @@ module Model = {
       };
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
 
   let persist = (exercise: t, ~instructor_mode as _: bool): persistent => {
@@ -128,7 +128,7 @@ module Model = {
         let tree = List.nth_exn(eds.trees, i);
         let ed = Tree.nth(tree, pos);
         switch (ed, res) {
-        | (Just({rule: Some(rule), _}), {rule: None, _}) =>
+        | (Just({ rule: Some(rule), _ }), { rule: None, _ }) =>
           Language.(
             switch (RuleImage.to_rule(eds.rule_set, rule)) {
             | Some(rule) =>
@@ -189,7 +189,7 @@ module Model = {
 
 module Update = {
   open Updated;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
     | EditingModuleName
@@ -198,7 +198,7 @@ module Update = {
     | UpdateModuleName(string)
     | UpdatePrompt(string);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
@@ -383,7 +383,7 @@ module Update = {
     };
     let cells: DerivationExercise.stitched(CellEditor.Model.t) =
       DerivationExercise.map_stitched(
-        (pos, {term, editor}: DerivationExercise.TermItem.t) => {
+        (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
             try({
               let cell = DerivationExercise.get_stitched(pos, model.cells);
@@ -473,7 +473,7 @@ module Update = {
                    | (
                        Some(di: CellEditor.Model.t),
                        DerivationExercise.Abbr.Just(
-                         DerivationExercise.{jdmt, rule},
+                         DerivationExercise.{ jdmt, rule },
                        ),
                      ) => {
                        DerivationExercise.Abbr.Just(
@@ -522,7 +522,7 @@ module Selection = {
      only updated on edit actions (not on click/focus), which causes
      cursor-info and derivation-info to reflect the previously edited cell
      rather than the currently focused one. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | TextBox
     | InCell(DerivationExercise.pos, CellEditor.Selection.t);
@@ -890,7 +890,7 @@ module View = {
         ~tooltip="Cancel Abbr",
       );
 
-    let class_of_result = ({res, _}: DrvGrading.VerifiedTree.info) =>
+    let class_of_result = ({ res, _ }: DrvGrading.VerifiedTree.info) =>
       switch (res) {
       | Incorrect(_) => "incorrect"
       | Correct => "correct"
@@ -1131,7 +1131,9 @@ module View = {
              Tree.map(
                fun
                | (
-                   DerivationExercise.Abbr.Just(DerivationExercise.{rule, _}),
+                   DerivationExercise.Abbr.Just(
+                     DerivationExercise.{ rule, _ },
+                   ),
                    Some(di),
                  ) => (
                    Just(rule, di): ed

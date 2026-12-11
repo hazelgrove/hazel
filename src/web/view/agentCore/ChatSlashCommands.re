@@ -30,5 +30,5 @@ let help_payload = (): Message.Model.help_output => {
           },
       all_alphabetical,
     );
-  {help_entries: entries};
+  { help_entries: entries };
 };
