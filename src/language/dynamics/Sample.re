@@ -890,7 +890,8 @@ module Selection = {
       /* Collect distinct frames with their min seq for sorting */
       let frame_seqs: ref(list((CallStack.frame, int))) = ref([]);
       Id.Map.iter(
-        (_, samples) =>
+        probe_map,
+        ~f=samples =>
           List.iter(
             ~f=
               (sample: t) => {
@@ -926,7 +927,6 @@ module Selection = {
               },
             samples,
           ),
-        probe_map,
       );
       /* Sort by min seq, then rotate to sightline (same cycle as tree) */
       let sorted =
@@ -1093,18 +1093,15 @@ module CallTree = {
   let of_probe_map =
       (~sightline_rev: CallStack.t, probe_map: Id.Map.t(list(sample))): t => {
     let forest =
-      Id.Map.fold(
-        (_, samples, forest) =>
-          List.fold(
-            samples,
-            ~init=forest,
-            ~f=(acc, s: sample) => {
-              let path = List.rev(s.call_stack);
-              insert_path(path, s.seq, acc);
-            },
-          ),
-        probe_map,
-        [],
+      Id.Map.fold(probe_map, ~init=[], ~f=(~key as _, ~data as samples, forest) =>
+        List.fold(
+          samples,
+          ~init=forest,
+          ~f=(acc, s: sample) => {
+            let path = List.rev(s.call_stack);
+            insert_path(path, s.seq, acc);
+          },
+        )
       );
     sort_tree(~sightline_rev, ~depth=0, forest);
   };
