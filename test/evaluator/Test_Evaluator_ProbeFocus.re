@@ -8,9 +8,10 @@ open Test_Evaluator_Prelude;
  * Automatic focus moves (ProbeFocus.editor_effects): the edited or newly
  * placed autoprobe line moves the focus only when it would otherwise show
  * ⊖, i.e. to fill a gap. An edit is simulated by putting the caret on a
- * line and running editor_effects with is_edited=true against those
- * dynamics, which is what happens when the edited line's probe survives
- * the edit. */
+ * line and running CellEditor.calculate's two passes of editor_effects:
+ * the edit's (is_edited=true, on the dynamics from before the edit), then
+ * the next (on the new dynamics). Both read these dynamics, which is what
+ * happens when the edited line's probe survives the edit. */
 
 type editor = {
   z: Haz3lcore.Zipper.t,
@@ -155,15 +156,22 @@ let caret_on_row =
   | None => fail(Printf.sprintf("could not put the caret on row %d", row))
   };
 
+let effects =
+    (~is_edited, ~dynamics, ed: editor, z: Haz3lcore.Zipper.t)
+    : Haz3lcore.Zipper.t =>
+  Haz3lcore.ProbeFocus.editor_effects(
+    ~is_edited,
+    ~syntax=ed.syntax,
+    ~info_map=ed.info_map,
+    ~dynamics,
+    z,
+  );
+
 let edit_on_row =
     (ed: editor, z: Haz3lcore.Zipper.t, row: int): Haz3lcore.Zipper.t =>
   caret_on_row(ed, z, row)
-  |> Haz3lcore.ProbeFocus.editor_effects(
-       ~is_edited=true,
-       ~syntax=ed.syntax,
-       ~info_map=ed.info_map,
-       ~dynamics=ed.dynamics,
-     );
+  |> effects(~is_edited=true, ~dynamics=ed.dynamics, ed)
+  |> effects(~is_edited=false, ~dynamics=ed.dynamics, ed);
 
 let resolve = (ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
@@ -458,6 +466,51 @@ let tests = (
         shows(ed, z', 4, "\"other\"");
         shows(ed, z', 1, "2");
         shows(ed, z', 3, "⊖");
+      },
+    ),
+    test_case(
+      "An edit's request waits for the dynamics after the edit",
+      `Quick,
+      () => {
+        let ed = load(nested_map);
+        /* Focus the n = 1 call, which never reaches the else branch. */
+        let z = click(ed, ed.z, 1, 0);
+        shows(ed, z, 4, "⊖");
+        /* Before the edit the else line ran under n = 1 too: there its
+           probe has a sample at the n = 1 call (then line's, relabelled). */
+        let id3 = probe_on_row(ed, 3);
+        let id4 = probe_on_row(ed, 4);
+        let stale =
+          Id.Map.add(
+            id4,
+            List.map(samples_of(ed, id3), ~f=(s: Sample.t) =>
+              {
+                ...s,
+                syntax_id: id4,
+              }
+            ),
+            ed.dynamics,
+          );
+        /* the edit's pass leaves the request for the next one */
+        let z' =
+          caret_on_row(ed, z, 4)
+          |> effects(~is_edited=true, ~dynamics=stale, ed);
+        check(
+          focus_testable,
+          "focus unchanged",
+          z.refractors.sample_focus,
+          z'.refractors.sample_focus,
+        );
+        check(
+          bool,
+          "request pending",
+          true,
+          Option.is_some(z'.refractors.pending_probe_cursor),
+        );
+        /* after the edit the else line shows ⊖: the focus moves to n = 2 */
+        let z' = effects(~is_edited=false, ~dynamics=ed.dynamics, ed, z');
+        shows(ed, z', 4, "\"other\"");
+        shows(ed, z', 1, "2");
       },
     ),
     test_case(

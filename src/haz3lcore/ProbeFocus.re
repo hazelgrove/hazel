@@ -335,6 +335,20 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
     }
   );
 
+/* An edit's pass runs on the dynamics from before the edit, so focus
+ * requests wait for the next pass (CellEditor.calculate's second). */
+let resolve_unless_edited =
+    (
+      ~is_edited: bool,
+      ~dynamics: Dynamics.Map.t,
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
+  is_edited
+    ? z : resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map, z);
+
 let editor_effects =
     (
       ~is_edited: bool,
@@ -350,5 +364,5 @@ let editor_effects =
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
   |> align_to_indicated_probe(~is_edited, ~syntax)
   |> resolve_pending_focus(~dynamics)
-  |> resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map)
+  |> resolve_unless_edited(~is_edited, ~dynamics, ~syntax, ~info_map)
   |> ProbePerform.maybe_reset_cursor;

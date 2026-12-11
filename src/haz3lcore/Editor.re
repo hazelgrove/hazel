@@ -257,7 +257,8 @@ module Update = {
           );
         /* Resolve pending_probe_cursor again since update_autoprobe
            may have set it after editor_effects already ran */
-        ProbeFocus.resolve_pending_probe_cursor(
+        ProbeFocus.resolve_unless_edited(
+          ~is_edited,
           ~dynamics=new_dynamics,
           ~syntax,
           ~info_map=statics.info_map,
