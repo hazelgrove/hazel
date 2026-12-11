@@ -178,10 +178,10 @@ let tests = (
         );
       },
     ),
-    /* SInt is 64-bit for the bit operations: counts modulo 64, and a
-       64-bit result the host int cannot hold is IntegerTooBig. The
-       expectations here fit 32 bits, since tests run under
-       js_of_ocaml. */
+    /* SInt has 64 bits: counts modulo 64, and a 64-bit result the
+       OCaml int holding the SInt cannot hold is IntegerTooBig. The
+       expected values here fit an OCaml int under js_of_ocaml, where
+       the tests run. */
     test_case(
       "SInt shifts and rotations: 64 bits, counts modulo 64",
       `Quick,
@@ -237,7 +237,7 @@ let tests = (
         );
         check(
           bool,
-          "1 <>> 1 sets bit 63: too big for the host int",
+          "1 <>> 1 sets bit 63: too big for the OCaml int",
           true,
           Poly.equal(
             Operators.sint_rotate_right(1, 1),
@@ -246,7 +246,7 @@ let tests = (
         );
         check(
           bool,
-          "1 << 63 sets bit 63: too big for the host int",
+          "1 << 63 sets bit 63: too big for the OCaml int",
           true,
           Poly.equal(
             Operators.sint_shift_left(1, 63),

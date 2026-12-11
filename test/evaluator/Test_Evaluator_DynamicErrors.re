@@ -57,7 +57,7 @@ let evaluation_tests = [
     ),
   ),
   /* bit operations: a negative Int shift count; an SInt result past the
-     host int (64-bit results; SInt is held in a host int today) */
+     OCaml int that holds an SInt until #2828 */
   evaluates_to(
     "1 << -1",
     dynamic_error_hole(

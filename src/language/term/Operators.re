@@ -416,16 +416,16 @@ let sint_divide = (x, y) =>
    Zarith): ~x == -x - 1, and -1 has every bit set. Shifts are exact:
    x << n == x * 2^n, and x >> n == floor(x / 2^n) (arithmetic). A
    negative count is a dynamic error; so is a left-shift count too big
-   for the host int, while a right shift by such a count is 0 or -1.
+   for an OCaml int (IntegerTooBig), while a right shift by such a count is 0 or -1.
    Rotation needs a width, so it is undefined on Int and Nat.
 
    SInt follows Motoko's Int64: the count of a shift or rotation is
    taken modulo 64 (so it is never an error, and -1 means 63), `<<`
    drops the bits it shifts past bit 63, and `>>` copies the sign bit.
-   The work is done in Int64. SInt is held in a host int today (63 bits
-   natively, 32 under js_of_ocaml), so a 64-bit result the host int
-   cannot hold is an IntegerTooBig error rather than a silent wrap;
-   and/or/xor/complement always fit. */
+   The work is done in Int64. SInt has 64 bits, but until #2828 lands
+   its value is held in an OCaml int, which can be narrower; a 64-bit
+   result the OCaml int cannot hold is an IntegerTooBig error rather
+   than a silent wrap. And, or, xor and complement always fit. */
 let int_shift_count = (n: Bigint.t): result(option(int), _) =>
   if (Bigint.is_negative(n)) {
     Error(InvalidOperationError.NegativeShift);
