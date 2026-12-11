@@ -82,7 +82,7 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
   let rec go = (e: Exp.t): Exp.t => {
     let f_exp = (continue, e: Exp.t): Exp.t =>
       switch (e.term) {
-      | Let(_, def, body)
+      | Let(_, _, def, body)
           when
             switch (def.term) {
             | Atom(Int(n)) =>
@@ -133,8 +133,8 @@ let directly_reused = (id: Id.t, ack_incr: EvaluatorState.incr_eval): bool =>
 let nth_top_level_rhs = (n, exp: Exp.t): Exp.t => {
   let rec go = (depth, e: Exp.t) =>
     switch (e.term) {
-    | Let(_, rhs, _) when depth == n => rhs
-    | Let(_, _, body) => go(depth + 1, body)
+    | Let(_, _, rhs, _) when depth == n => rhs
+    | Let(_, _, _, body) => go(depth + 1, body)
     | _ => failwith("nth_top_level_rhs: fewer top-level lets")
     };
   go(0, exp);
@@ -1117,7 +1117,7 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   let (_, elab) = statics_and_elab(exp);
   let rhs_tuple_elts =
     switch (elab.term) {
-    | Let(_, rhs, _) =>
+    | Let(_, _, rhs, _) =>
       /* The tuple does not fit the pattern, so it is ascribed with it. */
       switch (rhs.term) {
       | Tuple(elts)
@@ -1195,7 +1195,7 @@ let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
   );
   let rec find_let_x_rhs = (e: Exp.t): option(Exp.t) =>
     switch (e.term) {
-    | Let(_, rhs, _) => Some(rhs)
+    | Let(_, _, rhs, _) => Some(rhs)
     | Parens(inner) => find_let_x_rhs(inner)
     | _ => None
     };
