@@ -233,11 +233,12 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   /* (^ticket(994)) a use whose state is aside: aside(key, snapshot) is the
      snapshot (HazelJit.model_literal makes it a run parameter), so a program
      that differs only there runs as the old one, not compiled again */
-  | Ap(Forward, {term: Var("aside"), _}, arg) =>
+  | Ap(Forward, {term: Var("foreign" | "aside"), _}, arg) =>
     switch (Exp.term_of(arg)) {
     | Tuple([_, snapshot])
     | Parens({term: Tuple([_, snapshot]), _}) => to_js(snapshot)
-    | _ => unsupported("a value hazel-jit does not carry into JS: aside(...)")
+    | _ =>
+      unsupported("a value hazel-jit does not carry into JS: foreign(...)")
     }
   | t =>
     /* (named by its form: printing a whole model, ~106,000 numbers for

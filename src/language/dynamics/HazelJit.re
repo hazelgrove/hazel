@@ -693,11 +693,11 @@ let rec model_literal = (e: Exp.t): bool =>
   | Tuple(es) => List.for_all(model_literal, es)
   | TupLabel(a, b) => model_literal(a) && model_literal(b)
   | Ap(Forward, {term: Constructor(_), _}, arg) => model_literal(arg)
-  /* (^ticket(994)) a use whose state is kept aside: aside(key, snapshot), the
+  /* (^ticket(994)) a foreign use, its state kept beside the AST: foreign(key, snapshot) (or aside, its first name), the
      snapshot a literal. Its value is the snapshot, so a parameter in its place
      takes the state the editor keeps, and a checkpoint is a step of the run
      with that state, not an edit of the text */
-  | Ap(Forward, {term: Var("aside"), _}, arg) =>
+  | Ap(Forward, {term: Var("foreign" | "aside"), _}, arg) =>
     let rec unparen = (e: Exp.t) =>
       switch (Exp.term_of(e)) {
       | Parens(e) => unparen(e)

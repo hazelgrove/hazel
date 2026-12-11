@@ -1815,16 +1815,21 @@ module M: Projector = {
     | AsJs(Js_of_ocaml.Js.Unsafe.any)
     | AsHazel(DHExp.t);
   let aside_store: Hashtbl.t(string, aside_state) = Hashtbl.create(4);
+  /* (Cyrus, 2026-12-11: "aside" is renamed "foreign", as in foreign data)
+     the function a use is written with, foreign or aside, by key: a
+     checkpoint that writes the text writes the name the use already has */
+  let foreign_names: Hashtbl.t(string, string) = Hashtbl.create(4);
   let rec aside_key = (model: TermBase.Exp.t): option(string) =>
     switch (model.term) {
     | Parens(e) => aside_key(e)
-    | Ap(_, {term: Var("aside"), _}, arg) =>
+    | Ap(_, {term: Var(("foreign" | "aside") as name), _}, arg) =>
       switch (arg.term) {
       | Atom(String(k))
       | Parens({term: Atom(String(k)), _})
       | Tuple([{term: Atom(String(k)), _}, ..._])
       | Parens({term: Tuple([{term: Atom(String(k)), _}, ..._]), _}) =>
-        Some(k)
+        Hashtbl.replace(foreign_names, k, name);
+        Some(k);
       | _ => None
       }
     | _ => None
@@ -2514,7 +2519,12 @@ module M: Projector = {
             let term =
               IdTagged.FreshGrammar.Exp.ap(
                 Forward,
-                IdTagged.FreshGrammar.Exp.var("aside"),
+                IdTagged.FreshGrammar.Exp.var(
+                  Option.value(
+                    ~default="foreign",
+                    Hashtbl.find_opt(foreign_names, key),
+                  ),
+                ),
                 IdTagged.FreshGrammar.Exp.tuple([
                   IdTagged.FreshGrammar.Exp.string(key),
                   snapshot,

@@ -592,7 +592,7 @@ let expose_splice_refs =
       | (
           Ap(
             Forward,
-            {term: Var("aside"), _} as f,
+            {term: Var("foreign" | "aside"), _} as f,
             {term: Tuple([k, m]), _} as a,
           ),
           _,

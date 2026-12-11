@@ -1142,6 +1142,6 @@ let ^dig = {
 } in
 
 # The game, its state aside, under this key #
-let aside = fun (key : String, snapshot) -> snapshot in
-let dig = ^^livelit(^dig(aside("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in
+let foreign = fun (key : String, snapshot) -> snapshot in
+let dig = ^^livelit(^dig(foreign("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in
 dig
