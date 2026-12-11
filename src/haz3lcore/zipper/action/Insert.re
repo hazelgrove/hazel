@@ -54,8 +54,14 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (FormLabel.t, Direction.t) => 
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
    - Mod context falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
-  let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
+  /* A label expands nothing itself: after `N.f` a token expands as it would
+     in the form holding the label */
+  let local_sort =
+    switch (Relatives.sort(~root, z.relatives)) {
+    | Label => parent_sort
+    | sort => sort
+    };
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
   if (String.equal(t, ";")

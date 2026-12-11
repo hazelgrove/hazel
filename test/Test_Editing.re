@@ -3478,6 +3478,17 @@ let label_sort_tests = {
         check_label_tiles_parse_as_labels(z);
       },
     ),
+    test_case(
+      "An opening paren after a dot label closes in a module body", `Quick, () =>
+      check(
+        string,
+        "the ) waits in the backpack, as after N.f in an expression",
+        "module M = { N.f(¦? } in 1",
+        [Action.Insert("(")]
+        |> perform(parse_with_caret("module M = { N.f¦ } in 1"))
+        |> printer,
+      )
+    ),
     /* as an expression, or the editor shows its root tile as
        sort-inconsistent */
     test_case("A form left of a lone = parses at its own sort", `Quick, () =>
