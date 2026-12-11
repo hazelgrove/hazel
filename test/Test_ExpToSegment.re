@@ -600,6 +600,9 @@ let tests = (
               "module M = { let f = fun x -> x } in M",
               "module M = { let f = fun x -> x } in M",
             ),
+            /* A multihole item is not wrapped in fresh parens, which
+               would reparse as a different term. */
+            ("{ 1 2 }", "{ 1  2 }"),
           ],
         )
       ),
