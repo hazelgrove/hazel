@@ -1611,7 +1611,19 @@ and tpat_term: unsorted => TPat.term = {
       )
     | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_)) as tm => ret(hole(tm))
+  | Bin(_, ([(_id, (F(f), []))], []), _) as tm when op_lexeme(f) != None => {
+      /* Unknown infix operator (see the exp Bin fallthrough): TPat has
+         no operators, so a token in operator position (the `w` of
+         `type x Nat w`) lands here and must keep its spelling */
+      Option.iter(~f=set_lexeme, op_lexeme(f));
+      ret(hole(tm));
+    }
+  | Pre(([(_id, (F(f), []))], []), _) as tm when op_lexeme(f) != None => {
+      /* Stranded prefix op; printed back by the 1-kid MultiHole op
+         branches */
+      Option.iter(~f=set_lexeme, op_lexeme(f));
+      ret(hole(tm));
+    }
   | tm => ret(hole(tm));
 }
 /* Phase 1.2: Module parsing - placeholder implementation */
