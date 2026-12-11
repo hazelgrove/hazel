@@ -444,22 +444,23 @@ module Update = {
        one of the editors is shown in two cells, so we arbitrarily choose which
        statics to take */
     let editors: DerivationExercise.eds = {
-      let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
+      let calculate = (cell: CellEditor.Model.t) =>
+        Editor.Update.calculate(
+          ~settings,
+          ~autoprobe_mode,
+          ~is_edited,
+          ~dynamics_current=
+            CellEditor.Update.dynamics_current(
+              ~statics_mode=Normal,
+              cell.result,
+            ),
+          cell.editor.statics,
+          cell.editor.dynamics,
+        );
       {
         ...model.editors,
-        prelude:
-          calculate(
-            cells.prelude.editor.statics,
-            cells.prelude.editor.dynamics,
-            model.editors.prelude,
-          ),
-        setup:
-          calculate(
-            cells.setup.editor.statics,
-            cells.setup.editor.dynamics,
-            model.editors.setup,
-          ),
+        prelude: calculate(cells.prelude, model.editors.prelude),
+        setup: calculate(cells.setup, model.editors.setup),
         trees: {
           List.map2_exn(
             cells.trees,
@@ -478,12 +479,7 @@ module Update = {
                      ) => {
                        DerivationExercise.Abbr.Just(
                          DerivationExercise.{
-                           jdmt:
-                             calculate(
-                               di.editor.statics,
-                               di.editor.dynamics,
-                               jdmt,
-                             ),
+                           jdmt: calculate(di, jdmt),
                            rule,
                          },
                        );

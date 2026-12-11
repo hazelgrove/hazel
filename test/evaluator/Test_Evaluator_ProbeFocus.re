@@ -161,6 +161,7 @@ let effects =
     : Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.editor_effects(
     ~is_edited,
+    ~dynamics_current=true,
     ~syntax=ed.syntax,
     ~info_map=ed.info_map,
     ~dynamics,
@@ -270,6 +271,127 @@ fact(1)|};
 /* The stack focus bar's click on its i-th entry from the outer end. */
 let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
   Haz3lcore.SampleFocusPerform.set_index(z, i);
+
+/* A cell evaluated as on the page: calculate queues a worker request,
+   which `deliver` answers as the worker would. */
+let cell_calculate =
+    (~is_edited, ~statics_mode=Web.StaticsMode.Normal, ~queued, cell) =>
+  Web.CellEditor.Update.calculate(
+    ~settings=CoreSettings.on,
+    ~is_edited,
+    ~statics_mode,
+    ~queue_worker=Some(request => queued := [request, ...queued^]),
+    ~stitch=Fn.id,
+    cell,
+  );
+
+let deliver = (~queued, cell: Web.CellEditor.Model.t) => {
+  let request =
+    switch (queued^) {
+    | [request, ..._] => request
+    | [] => fail("no evaluation was requested")
+    };
+  queued := [];
+  let result: ProgramResult.t(ProgramResult.inner) =
+    switch (WorkerServer.evaluate_sync(request)) {
+    | Ok((result, state)) =>
+      ResultOk({
+        result,
+        state,
+      })
+    | Error(e) => ResultFail(e)
+    };
+  Web.CellEditor.Update.update(
+    ~settings=Web.Settings.Model.init,
+    ResultAction(UpdateResult(result)),
+    cell,
+  ).
+    model;
+};
+
+let cell_zipper = (cell: Web.CellEditor.Model.t) =>
+  cell.editor.editor.state.zipper;
+
+let request_waits = (msg, cell) =>
+  check(
+    bool,
+    msg,
+    true,
+    Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
+  );
+
+/* `f(1)` run once, then edited to `f(1) + f(2)` with a focus request on
+   its probe, as adding or focusing one leaves it. */
+let run_then_edit = (~queued) => {
+  let z =
+    switch (
+      Haz3lcore.Parser.to_zipper(
+        ~root=Exp,
+        "let f = fun x -> ^^probe(x * 10) in f(1)",
+      )
+    ) {
+    | Some(z) => z
+    | None => fail("Failed to parse")
+    };
+  let probe_id =
+    switch (z.refractors.manuals) {
+    | [(id, _)] => id
+    | _ => fail("expected one probe")
+    };
+  let cell =
+    Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+    |> cell_calculate(~is_edited=true, ~queued)
+    |> deliver(~queued)
+    |> cell_calculate(~is_edited=false, ~queued);
+  let edited =
+    switch (
+      Haz3lcore.Parser.to_zipper(
+        ~root=Exp,
+        ~zipper_init=cell_zipper(cell),
+        " + f(2)",
+      )
+    ) {
+    | Some(z) => Haz3lcore.ProbePerform.set_pending_probe([probe_id], z)
+    | None => fail("Failed to edit")
+    };
+  /* the edit keeps the cell's statics, as typing does until they refresh */
+  let editor = cell.editor;
+  let cell = {
+    ...cell,
+    editor: {
+      ...editor,
+      editor: {
+        ...editor.editor,
+        state: {
+          ...editor.editor.state,
+          zipper: edited,
+        },
+      },
+    },
+  };
+  (probe_id, cell);
+};
+
+/* After the re-run's result arrives, the request resolves on it. */
+let resolves_on_rerun = (~queued, probe_id, cell) => {
+  let cell =
+    cell |> deliver(~queued) |> cell_calculate(~is_edited=false, ~queued);
+  check(
+    bool,
+    "on the re-run's result it resolves",
+    true,
+    Option.is_none(cell_zipper(cell).refractors.pending_probe_cursor),
+  );
+  check(
+    int,
+    "the re-run's samples",
+    2,
+    List.length(
+      Id.Map.find(Web.EvalResult.Model.dynamics(cell.result), probe_id)
+      |> Option.value(~default=[]),
+    ),
+  );
+};
 
 let tests = (
   "Evaluator.ProbeFocus",
@@ -800,6 +922,73 @@ let tests = (
           "request resolved",
           true,
           Option.is_none(z'.refractors.pending_probe_cursor),
+        );
+      },
+    ),
+    /* With the worker, the edit's result stays pending (with the old
+       dynamics) until the worker answers; neither the edit's second pass
+       nor a caret move meanwhile may settle the request on them. */
+    test_case(
+      "With the worker, an edit's request waits for its result",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let (probe_id, cell) = run_then_edit(~queued);
+        let cell = cell_calculate(~is_edited=true, ~queued, cell);
+        check(bool, "the edit is re-run", true, !List.is_empty(queued^));
+        request_waits("after the edit's passes", cell);
+        let cell = cell_calculate(~is_edited=false, ~queued, cell);
+        request_waits("after a caret move while it runs", cell);
+        resolves_on_rerun(~queued, probe_id, cell);
+      },
+    ),
+    /* While typing, statics (and so the re-run) wait for the debounce. */
+    test_case(
+      "While statics are deferred, an edit's request waits",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let (probe_id, cell) = run_then_edit(~queued);
+        let debounce = Web.CodeWithStatics.StaticsDebounce.force_on_next;
+        Exn.protect(
+          ~finally=() => debounce := false,
+          ~f=
+            () => {
+              let cell =
+                cell_calculate(
+                  ~is_edited=true,
+                  ~statics_mode=Defer,
+                  ~queued,
+                  cell,
+                );
+              check(
+                bool,
+                "nothing re-runs yet",
+                true,
+                List.is_empty(queued^),
+              );
+              request_waits("after the edit's passes", cell);
+              /* the debounce has fired; its refresh is still to come */
+              debounce := true;
+              let cell = cell_calculate(~is_edited=false, ~queued, cell);
+              request_waits("after a caret move before the refresh", cell);
+              debounce := false;
+              let cell =
+                cell_calculate(
+                  ~is_edited=false,
+                  ~statics_mode=Force,
+                  ~queued,
+                  cell,
+                );
+              check(
+                bool,
+                "the refresh re-runs",
+                true,
+                !List.is_empty(queued^),
+              );
+              request_waits("while the re-run runs", cell);
+              resolves_on_rerun(~queued, probe_id, cell);
+            },
         );
       },
     ),

@@ -340,23 +340,27 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
     }
   );
 
-/* An edit's pass runs on the dynamics from before the edit, so focus
- * requests wait for the next pass (CellEditor.calculate's second). */
-let resolve_unless_edited =
+/* Focus requests resolve only on dynamics of the program as it now is: not
+ * in an edit's pass, which runs on the dynamics from before the edit, and not
+ * while `dynamics_current` is false (a re-run is pending or streaming, or the
+ * statics it waits on are deferred). The request waits for a later pass. */
+let resolve_when_current =
     (
       ~is_edited: bool,
+      ~dynamics_current: bool,
       ~dynamics: Dynamics.Map.t,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       z: Zipper.t,
     )
     : Zipper.t =>
-  is_edited
+  is_edited || !dynamics_current
     ? z : resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map, z);
 
 let editor_effects =
     (
       ~is_edited: bool,
+      ~dynamics_current: bool,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       ~dynamics: Dynamics.Map.t,
@@ -369,5 +373,11 @@ let editor_effects =
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
   |> align_to_indicated_probe(~is_edited, ~syntax)
   |> resolve_pending_focus(~dynamics)
-  |> resolve_unless_edited(~is_edited, ~dynamics, ~syntax, ~info_map)
+  |> resolve_when_current(
+       ~is_edited,
+       ~dynamics_current,
+       ~dynamics,
+       ~syntax,
+       ~info_map,
+     )
   |> ProbePerform.maybe_reset_cursor;
