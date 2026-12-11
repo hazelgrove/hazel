@@ -415,6 +415,95 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
   };
 };
 
+/* an error inside a fold has no measurements */
+let error_arms_inside_fold = () => {
+  let src = "let g = ^^fold(f) in 1";
+  let z =
+    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+    | Some(z) => z
+    | None => fail("Failed to parse: " ++ src)
+    };
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  let statics =
+    Haz3lcore.CachedStatics.init(
+      ~settings=Language.CoreSettings.on,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      editor.state.zipper,
+    );
+  check(
+    bool,
+    "an error id is not measured",
+    true,
+    List.exists(statics.error_ids, ~f=id =>
+      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) == None
+    ),
+  );
+  /* every unmeasured error id draws nothing: the wrapper div is empty */
+  let unmeasured_ids =
+    List.filter(statics.error_ids, ~f=id =>
+      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) == None
+    );
+  let arms = (~is_warning, ~simple_indication) =>
+    List.map(unmeasured_ids, ~f=id =>
+      Web.Arms.Errors.nodes_of_id(
+        ~is_warning,
+        ~simple_indication,
+        ~font_metrics=Web.FontMetrics.init,
+        ~syntax=editor.syntax,
+        ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+        id,
+      )
+    );
+  List.iter([false, true], ~f=is_warning =>
+    List.iter([false, true], ~f=simple_indication =>
+      List.iter(arms(~is_warning, ~simple_indication), ~f=nodes =>
+        check(
+          int,
+          "an unmeasured error draws no nodes",
+          0,
+          List.length(nodes),
+        )
+      )
+    )
+  );
+};
+
+/* a module's semicolon inside a fold has no measurements either */
+let semi_arm_inside_fold = () => {
+  let src = "let a = ^^fold(module M = {let x = 1; let y = 2} in 1) in a";
+  let z =
+    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+    | Some(z) => z
+    | None => fail("Failed to parse: " ++ src)
+    };
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  let semis =
+    Haz3lcore.Id.Map.data(editor.syntax.term_data)
+    |> List.filter_map(~f=(d: Haz3lcore.TermData.data) =>
+         switch (d.root_piece) {
+         | Tile(t) when Haz3lcore.Tile.is_semi(t) => Some(t)
+         | _ => None
+         }
+       );
+  check(bool, "a semicolon term", true, semis != []);
+  List.iter(semis, ~f=t =>
+    check(
+      int,
+      "an unmeasured semicolon draws no nodes",
+      0,
+      List.length(
+        Web.Arms.term(
+          ~syntax=editor.syntax,
+          ~font_metrics=Web.FontMetrics.init,
+          t,
+        ),
+      ),
+    )
+  );
+};
+
 /* ---------- ProblemCollection.make tests ---------- */
 
 let make_empty_inputs = () => {
@@ -785,6 +874,16 @@ let nearest_measured_id_cases = [
     error_inside_fold_located_at_projector(
       {|let a = ^^fold(1 + ^^fold("s")) in a|},
     ),
+  ),
+  test_case(
+    "an error inside a fold draws no arm, with or without Simple Indication",
+    `Quick,
+    error_arms_inside_fold,
+  ),
+  test_case(
+    "a module semicolon inside a fold draws no arm",
+    `Quick,
+    semi_arm_inside_fold,
   ),
 ];
 

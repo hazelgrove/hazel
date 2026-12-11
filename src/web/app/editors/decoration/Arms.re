@@ -341,15 +341,21 @@ let term =
     };
 
   if (is_module && is_semi) {
-    let msg = "Arms.term";
-    switch (TermData.root_tile(tile.id, term_data)) {
-    | Some(t) =>
+    let measured_root = {
+      open OptUtil.Syntax;
+      let* t = TermData.root_tile(tile.id, term_data);
+      /* not measured, e.g. inside a fold */
+      let+ shards = Id.Map.find(measured.tiles, t.id);
+      (t, shards);
+    };
+    switch (measured_root) {
+    | Some((t, tile_shards)) =>
       shards(
         ~refine_sort,
         ~attr?,
         ~font_metrics,
         ~base_clss=None,
-        [(tile.id, Tile.mold(t), Measured.find_shards(~msg, t, measured))],
+        [(tile.id, Tile.mold(t), tile_shards)],
       )
     | None => []
     };
@@ -499,7 +505,9 @@ let simple_arm =
 open Util.WebUtil;
 
 module Errors = {
-  let of_id =
+  /* The nodes drawn for one error/warning id; empty if the id has no
+   * on-screen measurements (e.g. inside a fold). */
+  let nodes_of_id =
       (
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
         ~is_warning=false,
@@ -509,35 +517,40 @@ module Errors = {
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         id: Id.t,
       ) =>
-    div_c(
-      is_warning ? "warnings-piece" : "errors-piece",
-      switch (Id.Map.find(syntax.projectors, id)) {
-      | Some(p) =>
-        /* Special case for projectors as they are not in tile map */
-        switch (Id.Map.find(syntax.measured.projectors, id)) {
-        | Some(measurement) => [
-            ShardDec.simple(
-              {
-                font_metrics,
-                tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
-                measurement,
-              },
-              [is_warning ? "warning" : "error"],
-            ),
-          ]
-        | None =>
-          /* This is caused by the statics overloading for exercise mode. The overriding
-           * Exercise mode statics maps are calculated based on splicing together multiple
-           * editors, but error_ids are extracted generically from the statics map, so
-           * there may be error holes that don't occur in the editor being rendered */
-          []
-        }
+    switch (Id.Map.find(syntax.projectors, id)) {
+    | Some(p) =>
+      /* Special case for projectors as they are not in tile map */
+      switch (Id.Map.find(syntax.measured.projectors, id)) {
+      | Some(measurement) => [
+          ShardDec.simple(
+            {
+              font_metrics,
+              tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
+              measurement,
+            },
+            [is_warning ? "warning" : "error"],
+          ),
+        ]
       | None =>
-        switch (TermData.root_tile(id, syntax.term_data)) {
-        /* Simplified style: bare term arm (like indication) in the
-         * error/warning color, over a strokeless term-shaped backing (the
-         * red/orange analog of the probe refractor backing). */
-        | Some(t) when simple_indication =>
+        /* This is caused by the statics overloading for exercise mode. The overriding
+         * Exercise mode statics maps are calculated based on splicing together multiple
+         * editors, but error_ids are extracted generically from the statics map, so
+         * there may be error holes that don't occur in the editor being rendered */
+        []
+      }
+    | None =>
+      switch (TermData.root_tile(id, syntax.term_data)) {
+      /* Simplified style: bare term arm (like indication) in the
+       * error/warning color, over a strokeless term-shaped backing (the
+       * red/orange analog of the probe refractor backing). */
+      | Some(t) when simple_indication =>
+        switch (term_range(~syntax, Piece.Tile(t))) {
+        /* Not measured, e.g. inside a fold (or an exercise-mode editor that
+         * doesn't contain the term). Checking the term's two end points is
+         * enough for the backing below too: a term's segment is either
+         * entirely measured or entirely inside a fold. */
+        | None => []
+        | Some(range) =>
           let backing =
             switch (TermData.segment(id, syntax.term_data)) {
             | Some(seg) =>
@@ -551,28 +564,46 @@ module Errors = {
               )
             | None => []
             };
-          let arm =
-            switch (term_range(~syntax, Piece.Tile(t))) {
-            | Some(range) =>
-              simple_arm(
-                ~font_metrics,
-                ~rows=syntax.measured.rows,
-                ~path_cls=[
-                  "child-line",
-                  "simple",
-                  is_warning ? "warning" : "error",
-                ],
-                range,
-              )
-            | None => []
-            };
-          backing @ arm;
-        | Some(t) =>
-          let clip_right = completion_clip(~syntax, ~completion, t);
-          term(~refine_sort, ~syntax, ~font_metrics, ~clip_right, t);
-        | None => []
+          backing
+          @ simple_arm(
+              ~font_metrics,
+              ~rows=syntax.measured.rows,
+              ~path_cls=[
+                "child-line",
+                "simple",
+                is_warning ? "warning" : "error",
+              ],
+              range,
+            );
         }
-      },
+      | Some(t) =>
+        let clip_right = completion_clip(~syntax, ~completion, t);
+        term(~refine_sort, ~syntax, ~font_metrics, ~clip_right, t);
+      | None => []
+      }
+    };
+
+  let of_id =
+      (
+        ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
+        ~is_warning=false,
+        ~simple_indication=false,
+        ~font_metrics: FontMetrics.t,
+        ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
+        id: Id.t,
+      ) =>
+    div_c(
+      is_warning ? "warnings-piece" : "errors-piece",
+      nodes_of_id(
+        ~refine_sort,
+        ~is_warning,
+        ~simple_indication,
+        ~font_metrics,
+        ~syntax,
+        ~completion,
+        id,
+      ),
     );
 
   let of_ids =
@@ -746,7 +777,9 @@ module Refractors = {
           switch (t.root_piece) {
           | Tile(rt) =>
             apply_clip(completion_clip(~syntax, ~completion, rt), last)
-          | _ => last
+          | Grout(_)
+          | Projector(_)
+          | Secondary(_) => last
           };
         let range = (first, last);
         let sort = Piece.sort(t.root_piece) |> fst;
