@@ -469,6 +469,25 @@ end
       {|let s : +A({let x : Int}) = A({let x = 42}) in 0|},
       Some(int()),
     ),
+    /* Issue #1612: a free constructor is an error, so like any other error
+       it synthesizes the unknown type. It used to synthesize a sum
+       containing itself, which then defined it for whatever was checked
+       against that type, here the other occurrence. */
+    reports_errors(
+      2,
+      "free constructor bound to itself",
+      {|let Undefined = Undefined in 1|},
+    ),
+    reports_errors(
+      2,
+      "free constructor matched against itself",
+      {|case Undefined | Undefined => 1 end|},
+    ),
+    reports_errors(
+      1,
+      "free constructor in a branch does not clash with the other branch",
+      {|if true then false else Undefined|},
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
