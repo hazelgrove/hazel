@@ -3,6 +3,10 @@
 /* The exercise's overall score sits in the top bar's right corner. It has a
    fixed minimum footprint so the top bar's build info (nut-menu.css) can
    reserve exactly that much room and stay visible to its left. */
+#page:has(#main > .score-unavailable) {
+  --corner-score-width: 11.5em;
+}
+
 #main > .test-percent {
   position: absolute;
   top: 0;
@@ -11,6 +15,12 @@
   z-index: 1000;
   min-width: var(--corner-score-width);
   justify-content: center;
+}
+
+.test-percent.score-unavailable {
+  color: var(--light-page-color);
+  background-color: color-mix(in oklab, var(--surface-shard-strong), black 35%);
+  white-space: nowrap;
 }
 
 .test-panel {

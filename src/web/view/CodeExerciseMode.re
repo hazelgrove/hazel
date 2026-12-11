@@ -694,7 +694,7 @@ module View = {
       if (Option.is_some(mutation_testing_error)
           || Option.is_some(hidden_tests_error)) {
         div(
-          ~attrs=[Attr.class_("test-percent")],
+          ~attrs=[Attr.classes(["test-percent", "score-unavailable"])],
           [text("Score unavailable")],
         );
       } else {
