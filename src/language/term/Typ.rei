@@ -95,6 +95,9 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 let contains_unknown: t => bool;
 
+/* How many Unknown holes [ty] has. */
+let count_unknowns: t => int;
+
 /* Capture-avoiding substitution of `s` for `x` in `ty`.
 
    When recursing under a type binder `Poly(tp2, body)` or `Rec(tp2, body)`
@@ -318,6 +321,21 @@ let meet: (~seen: list((t, t))=?, Ctx.t, t, t) => option(t);
 let match_synswitch: (t, t) => t;
 
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
+
+/* Lattice join: the least precise type at least as imprecise as both;
+   Unknown dominates. The dual of meet. */
+/* One binder to compare the bodies of two binding forms under where ctx
+   is in scope, [body1] bound by [tp1] and [body2] by [tp2], with each body
+   renamed to it: one that captures no free name and shadows nothing. */
+let shared_binder: (Ctx.t, TPat.t, t, TPat.t, t) => (TPat.t, t, t);
+
+/* ctx with [tp] bound as an abstract type variable, as it is. Only for a
+   binder already named apart from ctx (by shared_binder). */
+let bind_apart: (Ctx.t, TPat.t) => Ctx.t;
+
+let join: (~expanded_aliases: list(TyVar.t)=?, Ctx.t, t, t) => t;
+
+let join_all: (Ctx.t, list(t)) => option(t);
 
 let is_consistent: (Ctx.t, t, t) => bool;
 
