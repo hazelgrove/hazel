@@ -117,7 +117,7 @@ let binary = (f: (DHExp.t, DHExp.t) => outcome, d: DHExp.t) => {
 };
 
 [@warning "-8"]
-// let-unbox guarantees that the tuple will have length 3int
+// let-unbox guarantees that the tuple will have length 3
 let ternary = (f: (DHExp.t, DHExp.t, DHExp.t) => outcome, d: DHExp.t) => {
   let-unbox [d1, d2, d3] = (Tuple(3), d);
   f(d1, d2, d3);
