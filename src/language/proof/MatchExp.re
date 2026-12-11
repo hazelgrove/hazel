@@ -122,3 +122,24 @@ let match_exp =
  * they name are unfolded. */
 let equal_modulo = (~defs: Environment.t(Exp.t), a: Exp.t, b: Exp.t): bool =>
   equality(~statics=ProofStatics.empty, ~defs, ref([])).exp(a, b);
+
+/* The equations `a == b` in `e` whose sides match, which reflexivity
+ * closes. */
+let find_refls = (~statics, ~defs, e) => {
+  let eq = equality(~statics, ~defs, ref([]));
+  let refls = ref([]);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (cont, exp) => {
+          switch (exp |> Exp.term_of) {
+          | BinOp(Poly(Equals), e1, e2) when eq.exp(e1, e2) =>
+            refls := [exp, ...refls^];
+            cont(exp);
+          | _ => cont(exp)
+          }
+        },
+      e,
+    );
+  refls^;
+};
