@@ -325,6 +325,20 @@ let mk_explanation =
   );
 };
 
+/* The expand arrow is a CSS triangle whose base is one character cell
+   wide, so it never extends past a single-character pattern like `x`. */
+let expand_arrow_half_width = (font_metrics: FontMetrics.t): float =>
+  font_metrics.col_width /. 2.;
+
+let expand_arrow_style = (font_metrics: FontMetrics.t): string =>
+  sprintf(
+    "position: absolute; top: %fpx; border-left-width: %fpx; border-right-width: %fpx; border-top-width: %fpx;",
+    font_metrics.row_height,
+    expand_arrow_half_width(font_metrics),
+    expand_arrow_half_width(font_metrics),
+    expand_arrow_half_width(font_metrics),
+  );
+
 let expander_deco =
     (
       ~globals as {font_metrics, _} as globals: Globals.t,
@@ -396,9 +410,14 @@ let expander_deco =
         ),
       );
 
-    let expand_arrow_style = Attr.create("style", specificity_pos);
     let expand_arrow =
-      Node.div(~attrs=[clss(["arrow"]), expand_arrow_style], []);
+      Node.div(
+        ~attrs=[
+          clss(["arrow"]),
+          Attr.create("style", expand_arrow_style(font_metrics)),
+        ],
+        [],
+      );
 
     let expandable_deco =
       div_c(
