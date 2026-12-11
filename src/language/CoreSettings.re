@@ -16,6 +16,10 @@ module Evaluation = {
     show_settings: bool,
     show_hidden_steps: bool,
     enable_proof: bool,
+    /* Theorems are checked and stepped by the new prover, in place of the
+       old stepper's proofs. Off until the new prover replaces the old. */
+    [@sexp.default false] [@yojson.default false]
+    new_prover: bool,
     project_tables: bool,
   };
 
@@ -32,6 +36,7 @@ module Evaluation = {
     show_settings: false,
     show_hidden_steps: false,
     enable_proof: false,
+    new_prover: false,
     project_tables: true,
   };
 };
