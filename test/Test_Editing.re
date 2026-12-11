@@ -470,6 +470,30 @@ let basic_tests = [
     ~acts=mk("#hel¦lo#") @ [Insert("X")],
     ~goal="#helX¦lo#?",
   ),
+  /* #2980: a quoted token cannot span lines, so a linebreak inside one
+   * ends it there, without leaving an empty token behind */
+  test(
+    ~name="Linebreak at end of comment closes it",
+    ~acts=mk("#hello¦#") @ [Insert("\n")],
+    ~goal="#hello#\n¦?",
+  ),
+  test(
+    ~name="Linebreak inside comment splits it into two",
+    ~acts=mk("#hel¦lo#") @ [Insert("\n")],
+    ~goal="#hel#\n¦#lo#?",
+  ),
+  test(
+    ~name="Linebreak at end of string closes it",
+    ~acts=mk({|"hello¦"|}) @ [Insert("\n")],
+    ~goal={|"hello"
+¦|},
+  ),
+  test(
+    ~name="Linebreak inside string splits it into two",
+    ~acts=mk({|"hel¦lo"|}) @ [Insert("\n")],
+    ~goal={|"hel"~
+¦"lo"|},
+  ),
   test(
     ~name="Paste into comment at Inner caret",
     ~acts=mk("#hel¦lo#") @ [Paste("abc")],
@@ -5918,6 +5942,12 @@ let inner_destruct_tests = [
     ~name="Wrap char-level selection inside a string wraps the whole string",
     ~acts=mk({|"abcd"¦|}) @ mv_l(2) @ sel_l(1) @ [Insert("(")],
     ~goal={|(§"abcd"¦)|},
+  ),
+  /* Same split as a linebreak in a string (#2980): both halves stay quoted. */
+  test(
+    ~name="Wrap char-level selection inside a string in a comment",
+    ~acts=mk({|"abcd"¦|}) @ mv_l(2) @ sel_l(1) @ [Insert("#")],
+    ~goal={|"ab"~#c#¦"d"|},
   ),
 ];
 
