@@ -36,13 +36,14 @@ let is_in_alphas_l = (alphas: alphas, x: string): bool =>
 let rec match_exp =
         (
           ~info_map: Statics.Map.t,
+          ~meta: option(MetaVar.env)=None,
           alphas: alphas,
           ctx: match_ctx,
           exp_r: Exp.t,
           exp: Exp.t,
         )
         : option(match_ctx) => {
-  let match_exp = match_exp(~info_map);
+  let match_exp = match_exp(~info_map, ~meta);
   switch (exp_r |> Exp.term_of, exp |> Exp.term_of) {
   /* Parens */
   | (Parens(e1), _)
@@ -52,6 +53,23 @@ let rec match_exp =
   // TODO: Better cast logic
   | (Asc(e1, _), _) => match_exp(alphas, ctx, e1, exp)
   | (_, Asc(e2, _)) => match_exp(alphas, ctx, exp_r, e2)
+  /* Pattern metavariables $e and $v, only when the caller supplies
+   * `meta`. They are non-linear: they match without recording anything,
+   * as the stepper's filter patterns do (Equality's `use_expr_wildcards`).
+   * Named metavariables ($x) are seeded into `ctx` by the caller and go
+   * through the ordinary match_ctx case below, which makes them linear. */
+  | (Var(x), _)
+      when
+        switch (meta, MetaVar.of_name(x)) {
+        | (Some(_), Some(Any | Value)) => true
+        | _ => false
+        } =>
+    MetaVar.matches(
+      ~env=Option.value_exn(meta),
+      Option.value_exn(MetaVar.of_name(x)),
+      exp,
+    )
+      ? Some(ctx) : None
   /* Variables */
   | (Var(x), _) when match_ctx_has(ctx, x) && !is_in_alphas_l(alphas, x) =>
     let (typ, assigned_exp) =
@@ -361,6 +379,48 @@ let substitute_exp = (sub: match_ctx, exp: Exp.t): Exp.t =>
     ),
     exp,
   );
+
+/* ---- Pattern matching for focus selectors ---------------------------
+ *
+ * A "pattern" here is just an Exp that may contain metavariables (see
+ * MetaVar). A pattern with no metavariables is a ground pattern and
+ * matches only expressions it is structurally equal to.
+ *
+ * Named metavariables ($x) get their linearity from `match_ctx`: we
+ * seed one unassigned entry per distinct name, and the existing
+ * `Var(x) when match_ctx_has(ctx, x)` case both records the first
+ * occurrence and requires later occurrences to agree with it.
+ */
+
+/* The value notion is the stepper's, injected rather than reimplemented
+ * — the same predicate FilterMatcher hands to Equality. */
+let meta_env = (~env: Environment.t(Exp.t)): MetaVar.env =>
+  MetaVar.{
+    is_value: exp => ValueChecker.check_value(env, exp) != ValueChecker.Expr,
+  };
+
+/* One unassigned match_ctx entry per distinct named metavariable. */
+let meta_ctx = (pat: Exp.t): match_ctx =>
+  pat
+  |> MetaVar.named_names
+  |> List.map(~f=name => (name, (Unknown(Internal) |> Typ.temp, None)));
+
+/* Match `pat` against `exp`, returning the metavariable assignments.
+ * `env` is used only to decide `$v`. */
+let match_pattern =
+    (~env: Environment.t(Exp.t)=Environment.empty, pat: Exp.t, exp: Exp.t)
+    : option(match_ctx) =>
+  match_exp(
+    ~info_map=Statics.Map.empty,
+    ~meta=Some(meta_env(~env)),
+    [],
+    meta_ctx(pat),
+    pat,
+    exp,
+  );
+
+let matches_pattern = (~env=Environment.empty, pat: Exp.t, exp: Exp.t): bool =>
+  match_pattern(~env, pat, exp) |> Option.is_some;
 
 /* TODO[Matt]: we can probably make this faster by avoiding substituting
    if we know it doesn't match */
