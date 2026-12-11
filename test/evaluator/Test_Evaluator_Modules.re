@@ -255,6 +255,8 @@ let value_errors = (program: string): int =>
   |> Language.Statics.Map.error_ids
   |> List.length;
 
+let sealing_shadowed_type_program = {|({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|};
+
 /* `f`'s annotation names the first `B`, Int, by its site, so the member
    `B` sealing rebinds ahead of `f` does not capture it. */
 let test_sealing_keeps_shadowed_type_mention =
@@ -266,10 +268,47 @@ let test_sealing_keeps_shadowed_type_mention =
       int,
       "errors in the sealed value",
       0,
-      value_errors(
-        {|({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
-      ),
+      value_errors(sealing_shadowed_type_program),
     )
+  );
+
+/* The annotation `f` prints with in [printed], the sealed result of
+   [sealing_shadowed_type_program]: what the last parenthesis before the
+   arrow holds. */
+let printed_annotation_of_f = (printed: string): string =>
+  String.prefix(printed, String.substr_index_exn(printed, ~pattern=") -> "))
+  |> String.rsplit2_exn(~on='(')
+  |> snd;
+
+/* `f`'s annotation is the module's first `B`, a local alias for Int that
+   the signature does not expose. With ascriptions shown, the evaluator's
+   and the stepper's results should print it as `Int`, or at least as a `B`
+   apart from the member `B = Bool` printed before it. Both print `B`. */
+let test_known_bug_sealed_value_prints_shadowed_type_as_member =
+  test_case(
+    "Known Bug: a sealed value prints a mention of a type the module redefines as the member's name",
+    `Quick,
+    () => {
+      let stepped =
+        switch (
+          full_small_step_reduction(
+            elaborate(parse_exp(sealing_shadowed_type_program)),
+          )
+        ) {
+        | LimitedCompleted((result, _)) => result
+        | StepLimitExceeded => Alcotest.fail("step limit exceeded")
+        };
+      let annotations =
+        List.map(
+          ~f=v => printed_annotation_of_f(printed_with_ascriptions(v)),
+          [parse_and_evaluate(sealing_shadowed_type_program), stepped],
+        );
+      List.exists(~f=String.equal("B"), annotations)
+        ? Alcotest.skip()
+        : Alcotest.fail(
+            "The sealed value no longer prints the mention as the member: make it an ordinary test",
+          );
+    },
   );
 
 let test_member_rebound_after_stuck_item =
@@ -548,5 +587,6 @@ let tests = (
     test_pattern_binding_sealed,
     test_sealing_hole_item,
     test_sealing_keeps_shadowed_type_mention,
+    test_known_bug_sealed_value_prints_shadowed_type_as_member,
   ],
 );
