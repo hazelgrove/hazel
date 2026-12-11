@@ -92,12 +92,12 @@ let tests = (
     ),
     warns(
       "forall in a theorem statement is quiet",
-      {|theorem t = forall x -> x == x proof ? in 0|},
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
       0,
     ),
     no_errors(
       "forall in a theorem statement is not an error",
-      {|theorem t = forall x -> x == x proof ? in 0|},
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
     ),
     warns(
       "forall after a theorem's `in` warns",
@@ -159,6 +159,11 @@ let tests = (
     no_errors(
       "autolabeled singleton tuple in theorem: function == is not an error",
       {|let f : (a=Bool) -> Bool = fun (a=b) -> b in theorem t = f((fun x -> x) == (fun x -> x)) in 0|},
+    ),
+    warns(
+      "forall inside a proof is quiet",
+      {|theorem t = true proof at (forall x -> x == x) do rewrite refl end end in 0|},
+      0,
     ),
     warns(
       ~statics_of=statics_stepper,
