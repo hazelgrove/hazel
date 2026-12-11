@@ -30,6 +30,11 @@ module Model = {
     /* The program its proof was checked in. */
     program: StepperPicker.Program.t,
     stepper: StepperView.Model.t,
+    /* While the program no longer reaches the theorem, or its proof can't
+     * be found, the stepper is drawn as it last was, with the proof map
+     * it was checked with, and keeps its state for when the theorem is
+     * back. */
+    stale: option(ProofMap.t),
   };
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -59,8 +64,10 @@ module Model = {
     );
 
   let get_score = (model: t): option((float, float)) => {
-    let thms = theorems(model);
-    /* Only a proof with nothing unproven scores. */
+    let thms =
+      List.filter(~f=((_, thm)) => thm.stale == None, theorems(model));
+    /* Only a proof with nothing unproven scores. One relying on an
+     * unfinished lemma doesn't: the lemma could state the theorem itself. */
     let proven =
       List.filter(
         ~f=
@@ -245,6 +252,10 @@ module Update = {
           | Some(info) => Some(info)
           | None => Statics.Map.lookup_exp(id, checked_statics.info_map)
           };
+        let stale = (thm: Model.theorem) => {
+          ...thm,
+          stale: Some(Option.value(~default=model.proof_map, thm.stale)),
+        };
         /* Each theorem keeps its stepper's state from the last pass. */
         let theorem = ((id, name, _, _)) =>
           switch (
@@ -274,19 +285,41 @@ module Update = {
                 proof,
                 program,
                 stepper,
+                stale: None,
               },
             );
-          | (_, _) => (
+          | (_, Some(thm)) => (id, stale(thm))
+          | (_, None) => (
               id,
               Model.{
                 name,
                 proof: Proof.fresh(EmptyHole),
                 program: program(id),
                 stepper: StepperView.Model.init,
+                stale: None,
               },
             )
           };
-        let theorems = List.rev_map(~f=theorem, dynamics.theorems);
+        let reached = List.rev_map(~f=theorem, dynamics.theorems);
+        /* A theorem the evaluation didn't reach, after a typo above it,
+         * stays while it is still in the program. */
+        let unreached =
+          List.filter_map(
+            ~f=
+              id =>
+                switch (
+                  List.Assoc.mem(reached, id, ~equal=Id.equal),
+                  Id.Map.find_opt(id, model.thm_map),
+                  Statics.Map.lookup_exp(id, info_map),
+                ) {
+                | (false, Some(thm), Some(_)) => Some((id, stale(thm)))
+                | (true, _, _)
+                | (false, None, _)
+                | (false, _, None) => None
+                },
+            model.thms,
+          );
+        let theorems = reached @ unreached;
         prune({
           thms: List.map(~f=fst, theorems),
           thm_map: Id.Map.of_list(theorems),
@@ -356,8 +389,12 @@ module View = {
       ...globals,
       settings: stepper_settings(globals.settings),
     };
-    let theorem = ((id, {name, proof, program: _, stepper}: Model.theorem)) => {
-      let proof_map = model.proof_map;
+    let theorem =
+        ((id, {name, proof, program: _, stepper, stale}: Model.theorem)) => {
+      let proof_map = Option.value(~default=model.proof_map, stale);
+      /* A stale stepper is for reading: its proof may not be where it was
+       * in the program. */
+      let edit_syntax = stale == None ? edit_syntax : (_ => Ui_effect.Ignore);
       let status = Obligations.Status.of_proof(proof_map, proof);
       let dom_id = "theorem-" ++ Id.to_string(id);
       let header =
@@ -366,15 +403,69 @@ module View = {
           [
             Node.strong([Node.text("Proof of theorem ")]),
             Node.text(name),
-            Node.div(
-              ~attrs=[
-                Attr.classes([
-                  "theorem-status",
-                  Obligations.Status.class_(status),
-                ]),
-              ],
-              [Node.text(Obligations.Status.label(status))],
-            ),
+            switch (stale) {
+            | Some(_) =>
+              Node.div(
+                ~attrs=[
+                  Attr.classes(["theorem-status", "stale"]),
+                  Attr.title(
+                    "The program doesn't run as far as this theorem, or its proof can't be found. This is how it was last checked.",
+                  ),
+                ],
+                [Node.text("not checked")],
+              )
+            | None =>
+              let to_first_gap = _ =>
+                Ui_effect.of_sync_fun(
+                  () =>
+                    Js_of_ocaml.(
+                      Dom_html.document##querySelector(
+                        Js.string(
+                          "#"
+                          ++ dom_id
+                          ++ " .condition-dot.unproven:not(.citation)",
+                        ),
+                      )
+                    )
+                    |> Js_of_ocaml.Js.Opt.to_option
+                    |> Option.iter(
+                         ~f=JsUtil.scroll_vertically_into_view_ancestors,
+                       ),
+                  (),
+                );
+              Node.div(
+                ~attrs=
+                  [
+                    Attr.classes([
+                      "theorem-status",
+                      Obligations.Status.class_(status),
+                    ]),
+                  ]
+                  @ (
+                    switch (status) {
+                    | Relying(names) => [
+                        Attr.title(
+                          "Proven, assuming "
+                          ++ String.concat(~sep=", ", names)
+                          ++ ": cited here, but not proven yet.",
+                        ),
+                      ]
+                    | Incomplete(n) when n > 0 => [
+                        Attr.title(
+                          "Not proven: "
+                          ++ (n == 1 ? "a condition is" : "conditions are")
+                          ++ " still open. Click to find the first; its circle opens it.",
+                        ),
+                        Attr.on_click(to_first_gap),
+                      ]
+                    | Proven
+                    | Refuted
+                    | Incomplete(_) => []
+                    }
+                  ),
+                [Node.text(Obligations.Status.label(status))],
+              );
+            },
           ],
         );
       let stepper =
@@ -400,7 +491,10 @@ module View = {
           stepper,
         );
       Node.div(
-        ~attrs=[Attr.id(dom_id), Attr.classes(["theorem"])],
+        ~attrs=[
+          Attr.id(dom_id),
+          Attr.classes(["theorem"] @ (stale == None ? [] : ["stale"])),
+        ],
         [header] @ stepper,
       );
     };

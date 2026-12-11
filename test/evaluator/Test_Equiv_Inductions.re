@@ -421,7 +421,7 @@ let test_nat_round_trip_proven_modulo = () => {
   let (pm, proof) =
     run_named("round", prelude_c ++ lemmas_c ++ round ++ "round");
   check_mark_free("the round-trip proof is mark-free", pm, proof);
-  let obs = ProofMap.obligations_of_proof(pm, proof);
+  let obs = without_citations(ProofMap.obligations_of_proof(pm, proof));
   Alcotest.check(
     Alcotest.int,
     "exactly one obligation (of_s's positivity guard)",

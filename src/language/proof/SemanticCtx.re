@@ -11,10 +11,22 @@ open Util;
      (`Definitions`).
  */
 
+/* What checking a theorem's proof found, for the proofs that cite it. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type verdict =
+  | Proven
+  /* Neither proven nor refuted, or proven only modulo open obligations:
+   * a proof citing it rests on its statement. */
+  | Unfinished
+  | Refuted;
+
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   ctx: Ctx.t,
   env: Environment.t(Exp.t),
+  /* The verdicts of the theorems checked before this proof, by the id of
+     the name each binds. A hypothesis has none. */
+  verdicts: list((Id.t, verdict)),
   /* Theorems in `ctx` that are about a variable since rebound by the
    * program, which `ctx` has no binder for, each with the rebound
    * variables it mentions. */
@@ -24,6 +36,7 @@ type t = {
 let of_ctx_and_env = (~captured=[], ctx: Ctx.t, env: Environment.t(Exp.t)): t => {
   ctx,
   env,
+  verdicts: [],
   captured,
 };
 
@@ -49,10 +62,25 @@ let with_typing = (typing: Ctx.t, t: t): t => {
   },
 };
 
+let with_verdicts = (verdicts: list((Id.t, verdict)), t: t): t => {
+  ...t,
+  verdicts,
+};
+
 let map_ctx = (f: Ctx.t => Ctx.t, t: t): t => {
   ...t,
   ctx: f(t.ctx),
 };
+
+/* The verdict of the theorem with this id, None for a hypothesis. */
+let verdict = (t: t, id: Id.t): option(verdict) =>
+  List.Assoc.find(t.verdicts, id, ~equal=Id.equal);
+
+/* The verdict of the theorem `name` cites, None for a hypothesis or an
+   axiom. */
+let cited_verdict = (t: t, name: Var.t): option(verdict) =>
+  Ctx.lookup_theorem(t.ctx, name)
+  |> Option.bind(_, ~f=(e: Ctx.theorem_entry) => verdict(t, e.id));
 
 /* `ctx` with the variables `pat` binds, at their types when `pat` has type
    `ty`. `None` when `pat` can't have that type. */

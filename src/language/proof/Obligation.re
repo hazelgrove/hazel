@@ -25,7 +25,10 @@ type discharge =
 type kind =
   /* A cited rule's assumption, `A` of `A ==> …`, as the match
    * instantiated it; or a premise of `have`'s cut rule. */
-  | Premise;
+  | Premise
+  /* A cited theorem whose proof isn't finished: the step rests on its
+   * statement. */
+  | Citation;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
