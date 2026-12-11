@@ -100,6 +100,20 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
   go(exp);
 };
 
+/* Replace the type atom `from` with `to_` everywhere in `exp`, keeping
+ * every id, as a single-token edit of a type in the editor would. */
+let replace_typ_atom = (~from: Atom.cls, ~to_: Atom.cls, exp: Exp.t): Exp.t => {
+  let f_typ = (continue, t: Typ.t): Typ.t =>
+    switch (t.term) {
+    | Atom(c) when Poly.equal(c, from) => {
+        ...t,
+        term: Atom(to_),
+      }
+    | _ => continue(t)
+    };
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
 /* A non-empty incremental map after a run of a non-trivial program. */
 let test_populates_entries = () => {
   let src = "let x = 1 + 2 in let y = x + 10 in y";
@@ -1945,6 +1959,50 @@ let partial_completion_edit_test =
     },
   );
 
+/* A binder's ascription casts the value it binds, so editing the ascribed
+ * type (directly, or through the alias it names) changes the bound value
+ * even when the right-hand side is reused. Uses of the binder must not
+ * reuse the old cast's outcome (#2973, #2634). */
+let check_typ_edit_matches_fresh =
+    (~src: string, ~from: Atom.cls, ~to_: Atom.cls, ~expected: string) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_typ_atom(~from, ~to_, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r_fresh, _, _) = eval_incr(exp2);
+  let (r_incr, _, _) = eval_incr(~prev=incr1, exp2);
+  check(
+    dhexp_typ,
+    "Fresh run gives the expected value",
+    parse_exp(expected),
+    r_fresh,
+  );
+  check(dhexp_typ, "Seeded run agrees with a fresh run", r_fresh, r_incr);
+};
+
+let test_type_alias_edit_invalidates_cast = () =>
+  check_typ_edit_matches_fresh(
+    ~src="type T = Int in let y : ? = true in let z : T = y in z",
+    ~from=Int,
+    ~to_=Bool,
+    ~expected="true",
+  );
+
+let test_type_alias_edit_invalidates_nested_cast = () =>
+  check_typ_edit_matches_fresh(
+    ~src="type T = Bool in let y : ? = 1 in let w = (let z : T = y in z) in w",
+    ~from=Bool,
+    ~to_=Int,
+    ~expected="1",
+  );
+
+let test_binder_ascription_edit_invalidates_uses = () =>
+  check_typ_edit_matches_fresh(
+    ~src="let y : ? = true in let z : Int = y in z",
+    ~from=Int,
+    ~to_=Bool,
+    ~expected="true",
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -2165,6 +2223,21 @@ let tests = (
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "TYPE ALIAS: editing the alias invalidates a cast to it",
+      `Quick,
+      test_type_alias_edit_invalidates_cast,
+    ),
+    test_case(
+      "TYPE ALIAS: editing the alias invalidates a nested cast to it",
+      `Quick,
+      test_type_alias_edit_invalidates_nested_cast,
+    ),
+    test_case(
+      "ASCRIPTION: editing a binder's ascription invalidates its uses",
+      `Quick,
+      test_binder_ascription_edit_invalidates_uses,
     ),
   ],
 );
