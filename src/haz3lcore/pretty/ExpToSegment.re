@@ -3214,28 +3214,8 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
       };
     wrap(tpat, seg);
   | MultiHole(xs) =>
-    let+ xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas.
-       For N elements, we need N-1 grout pieces (one between each pair). */
-    let num_grouts = max(0, List.length(xs) - 1);
-    let ids = IdTagged.ids(tpat) |> PadIds.pad_ids(num_grouts);
-    let seg =
-      switch (xs) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, x) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...x,
-              ]
-            ),
-          )
-      };
+    let+ seg =
+      multihole_to_pretty(~settings, ~sort=Sort.TPat, tpat.annotation, xs);
     wrap(tpat, seg);
   | Var(v) =>
     wrap(
@@ -3324,8 +3304,8 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
     wrap_item(item, seg);
   };
 }
-/* A MultiHole's content (Exp, Pat, MPat, Mod, Sig; Typ pads its ids
-   differently and keeps its own case): a stranded operator (its
+/* A MultiHole's content (Exp, Pat, TPat, MPat, Mod, Sig, Rul; Typ pads
+   its ids differently and keeps its own case): a stranded operator (its
    spelling recorded as the lexeme by MakeTerm.op_hole) goes back
    before or between its kids; otherwise the kids are joined by concave
    grout under the term's ids. Kids, ids and comments all survive. */
@@ -3401,26 +3381,8 @@ and rul_to_pretty = (~settings: Settings.t, rul: Rul.t): pretty => {
   switch (rul |> IdTagged.term_of) {
   | Invalid(t) => wrap(rul, invalid_to_pretty(rep_id, Sort.Rul, t))
   | MultiHole(es) =>
-    let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(rul) |> PadIds.pad_ids(num_grouts);
-    let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
+    let+ seg =
+      multihole_to_pretty(~settings, ~sort=Sort.Rul, rul.annotation, es);
     wrap(rul, seg);
   | Rules(scrut, rules) =>
     /* A case-less rule chain (scrutinee followed by | p => e clauses),
