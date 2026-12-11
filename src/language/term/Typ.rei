@@ -91,6 +91,10 @@ let match_tup_optional_label: t => option((option(string), t));
 
 let match_tup_label: t => option((string, t));
 
+/* Whether a type is an entry of a tuple type whose label is a hole, which
+   could be filled with any label. */
+let has_label_hole: t => bool;
+
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 let contains_unknown: t => bool;

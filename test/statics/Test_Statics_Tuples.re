@@ -1071,5 +1071,12 @@ let tests = (
   @ TupleExtension.tests
   @ ProductProjection.tests
   @ ExplicitlyUnlabeledTuples.tests
-  @ ShapeMessages.tests,
+  @ ShapeMessages.tests
+  @ [
+    reports_errors(
+      0,
+      "A labeled pattern against a tuple whose label is a hole has no invalid label",
+      "case (?=?) | (a=1) => ? end",
+    ),
+  ],
 );

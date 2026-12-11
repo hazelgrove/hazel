@@ -100,9 +100,12 @@ let standalone_tup_label_syn_type =
     ~malformed_source,
   );
 
-/* Compute expected labels from an analysis type. */
+/* Compute expected labels from an analysis type. None when they are not
+   known: when it is not a tuple type, or one of its labels is a hole, which
+   could be any label. */
 let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
+  | Prod(ts) when List.exists(ts, ~f=Typ.has_label_hole) => None
   | Prod(ts) =>
     Some(
       List.filter_map(

@@ -315,6 +315,52 @@ let match_tup_label = ty => {
   };
 };
 
+/* Whether ty is an entry of a tuple type whose label is a hole, which
+   could be filled with any label. */
+let has_label_hole = (ty: t): bool =>
+  switch (term_of(strip_wrappers(ty))) {
+  | TupLabel(label, _) =>
+    switch (term_of(strip_wrappers(label))) {
+    | Unknown(_) => true
+    | Parens(_)
+    | Projector(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => false
+    }
+  | Parens(_)
+  | Projector(_)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
 let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
   switch (term_of(ty)) {
   | Unknown(_)
