@@ -557,6 +557,80 @@ let tests = (
       },
     ),
     test_case(
+      "induction step: wildcard case on a hole is not exhaustive",
+      `Quick,
+      () => {
+        // Regression test for #2052: a wildcard case on `?` must not count
+        // as exhaustive either.
+        let step =
+          mk_test_step(
+            ~step_kind=
+              InductionCaseHelpers.mk_induction_with_cases(
+                ~scrut_str="?",
+                ~cases=[
+                  InductionCaseHelpers.mk_case_with_steps(
+                    ~pattern_str="_",
+                    ~goal_str="true",
+                    [],
+                  ),
+                ],
+              ),
+            (),
+          );
+        let (model, _, _) = test_calculate(~exp=parse_exp("true"), step);
+        switch (model.step_kind) {
+        | StepperBase.InductionStep(ind_model) =>
+          check(
+            bool,
+            "wildcard case on a hole is not exhaustive",
+            false,
+            ind_model.is_exhaustive
+            |> Calc.get_saved_exc(~print="is_exhaustive not calculated"),
+          )
+        | _ => failwith("Expected InductionStep")
+        };
+      },
+    ),
+    test_case(
+      "induction step: true and false cases on a Bool are exhaustive",
+      `Quick,
+      () => {
+        // Positive control: a known finite type with all constructors covered.
+        let step =
+          mk_test_step(
+            ~step_kind=
+              InductionCaseHelpers.mk_induction_with_cases(
+                ~scrut_str="true",
+                ~cases=[
+                  InductionCaseHelpers.mk_case_with_steps(
+                    ~pattern_str="true",
+                    ~goal_str="true",
+                    [],
+                  ),
+                  InductionCaseHelpers.mk_case_with_steps(
+                    ~pattern_str="false",
+                    ~goal_str="true",
+                    [],
+                  ),
+                ],
+              ),
+            (),
+          );
+        let (model, _, _) = test_calculate(~exp=parse_exp("true"), step);
+        switch (model.step_kind) {
+        | StepperBase.InductionStep(ind_model) =>
+          check(
+            bool,
+            "both Bool cases are exhaustive",
+            true,
+            ind_model.is_exhaustive
+            |> Calc.get_saved_exc(~print="is_exhaustive not calculated"),
+          )
+        | _ => failwith("Expected InductionStep")
+        };
+      },
+    ),
+    test_case(
       "induction step: calculate result expression",
       `Quick,
       () => {
