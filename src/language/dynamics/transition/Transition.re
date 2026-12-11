@@ -1475,6 +1475,12 @@ module Transition = (EV: EV_MODE) => {
             };
           };
         };
+        /* The module once a non-binding item is discarded. Its id is
+           fresh until it is a value, as after a binding item. */
+        let discarded = () =>
+          is_last
+            ? Module(prefix @ suffix) |> rewrap
+            : Module(prefix @ suffix) |> DHExp.fresh;
         switch (item.term) {
         | ModExp(d1) =>
           let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
@@ -1485,7 +1491,7 @@ module Transition = (EV: EV_MODE) => {
               d1,
             );
           Step({
-            expr: Module(prefix @ suffix) |> rewrap,
+            expr: discarded(),
             side_effects: [],
             kind: ModuleDiscardExp,
             is_value: is_last,
@@ -1506,7 +1512,7 @@ module Transition = (EV: EV_MODE) => {
         | MultiHole(_) =>
           let. _ = otherwise(env, d);
           Step({
-            expr: Module(prefix @ suffix) |> rewrap,
+            expr: discarded(),
             side_effects: [],
             kind: ModuleDiscardExp,
             is_value: is_last,
