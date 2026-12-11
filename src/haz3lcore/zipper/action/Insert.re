@@ -56,9 +56,11 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
      `let` typed after an ascription (local Typ) is still Exp's let-in.
    - Mod has no operand forms (bare expressions are module items), so at
      a Mod local sort a delimiter unknown there is tried in Exp, mirroring
-     remold_mod. Only at a Mod local sort: after a module-body type alias
-     (local Typ), `if` stays a plain token, as it does after an
-     expression-level alias.
+     remold_mod. Likewise at an Any local sort under Mod: a token split
+     in a bare-expression item (`{ f|oo }`) gets an interim Any mold, and
+     `(` typed after it must still pair. Not at other local sorts: after
+     a module-body type alias (local Typ), `if` stays a plain token, as
+     it does after an expression-level alias.
    - Anything else (variables, literals, operators) takes the local sort,
      which is what remold will pick anyway. Taking the parent sort instead
      gave interim Any molds inside module bodies, and a `(` split into
@@ -85,6 +87,7 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   } else {
     switch (local_sort) {
     | Mod when expands_in(Exp) => Exp
+    | Any when parent_sort == Mod && expands_in(Exp) => Exp
     | Mod
     | Sig => local_sort
     | Any => parent_sort

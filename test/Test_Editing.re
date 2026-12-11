@@ -3001,6 +3001,21 @@ let module_tests = [
       @ string_to_ltr_actions("+A("),
     ~goal={|module M : { type T = +A(¦Int } = { type T = Int } in 1|},
   ),
+  test(
+    ~name="Module: #2575 paren in a bare-expression item",
+    ~acts=mk({|module M = { f¦oo } in 1|}) @ [Insert("(")],
+    ~goal={|module M = { f(¦oo } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 paren in a bare-expression item after a let",
+    ~acts=mk({|module M = { let x = 1; f¦oo } in 1|}) @ [Insert("(")],
+    ~goal={|module M = { let x = 1; f(¦oo } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 type an application into a bare-expression item",
+    ~acts=mk({|module M = { ¦foo } in 1|}) @ string_to_ltr_actions("f("),
+    ~goal={|module M = { f(¦foo } in 1|},
+  ),
   /* A delimiter that expands only in Exp, typed after a module-body type
      alias, stays a plain token, as it does after an expression-level
      alias: the Exp fallback applies only at a Mod local sort. */
