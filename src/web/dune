@@ -43,6 +43,12 @@
  (name web)
  (flags
   (:standard -open Core))
+ ; Warning 58 (no-cmx-file): ezjs_idb is built in byte mode only (it is only
+ ; ever used through js_of_ocaml), so it installs no .cmx files and ocamlopt
+ ; warns on every module that uses it (HazelDB). Harmless; scoped here
+ ; rather than to the whole workspace.
+ (ocamlopt_flags
+  (:standard -w -58))
  (instrumentation
   (backend bisect_ppx))
  (modules
