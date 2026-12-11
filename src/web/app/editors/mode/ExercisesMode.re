@@ -183,6 +183,30 @@ module Model = {
     | Theorem(e) => TheoremExerciseMode.Model.get_problem_editors(e)
     };
   };
+
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    ...model,
+    exercises:
+      List.map(
+        model.exercises,
+        ~f=
+          fun
+          | Code(e) =>
+            Code(CodeExerciseMode.Model.map_editors(~editor, ~cell, e))
+          | Derivation(e) =>
+            Derivation(
+              DerivationExerciseMode.Model.map_editors(~editor, ~cell, e),
+            )
+          | Theorem(e) =>
+            Theorem(TheoremExerciseMode.Model.map_editors(~cell, e)),
+      ),
+  };
 };
 
 module StoreExerciseKey =

@@ -40,6 +40,21 @@ module Model = {
       ~f=(e: TutorialMode.Model.t) => Tutorial.path_of(e.editors),
       m.exercises,
     );
+
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    ...model,
+    exercises:
+      List.map(
+        model.exercises,
+        ~f=TutorialMode.Model.map_editors(~editor, ~cell),
+      ),
+  };
 };
 module StoreTutorialKey =
   Store.F({

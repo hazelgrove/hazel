@@ -2,6 +2,84 @@ open Util;
 
 let capped_undo_stack_size = 250;
 
+/* Undo entries are whole page models. Restoring one rebuilds its syntax
+   (marked stale) and statics (forced on undo/redo), so entries drop them.
+   The newest few keep their evaluation results, so undoing recent edits
+   doesn't re-evaluate; older entries drop those too. */
+let entries_with_results = 8;
+
+let stale_syntax =
+  lazy(
+    Haz3lcore.CachedSyntax.mark_old(
+      Haz3lcore.CachedSyntax.init(
+        Haz3lcore.Zipper.unzip(
+          ~direction=Left,
+          [
+            Haz3lcore.Piece.Grout({
+              id: Haz3lcore.Id.mk(),
+              shape: Convex,
+            }),
+          ],
+        ),
+      ),
+    )
+  );
+
+let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
+  ...e,
+  syntax: Lazy.force(stale_syntax),
+};
+
+let slim_cell =
+    (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
+  editor: {
+    ...c.editor,
+    statics: Haz3lcore.CachedStatics.empty,
+    dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
+  },
+  result: drop_results ? EvalResult.Model.drop_results(c.result) : c.result,
+};
+
+/* Slim every editor and cell in the page through one mode-agnostic pass.
+   Restoring an entry runs calculate on the active slide/exercise (with
+   forced statics), which rebuilds stale syntax and empty statics from the
+   zippers; non-current slides/exercises keep the placeholder until switched
+   to, when their switch action triggers calculate (and, for dormant
+   scratchpads, Persist.hydrate_current). */
+let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
+  ...m,
+  editors:
+    Editors.Model.map_editors(
+      ~editor=slim_editor,
+      ~cell=slim_cell(~drop_results),
+      m.editors,
+    ),
+};
+
+/* Push an entry onto an undo or redo stack. Pushing shifts every older entry
+   down one place, so the one that lands at index entries_with_results drops
+   its results; entries further down already have. The stack is then capped. */
+let push_entry =
+    (entry: Updated.t(Page.Model.t), stack: list(Updated.t(Page.Model.t)))
+    : list(Updated.t(Page.Model.t)) =>
+  [entry, ...stack]
+  |> List.filteri(~f=(i, _) => i < capped_undo_stack_size)
+  |> List.mapi(~f=(i, e: Updated.t(Page.Model.t)) =>
+       i == entries_with_results
+         ? {
+           ...e,
+           model: slim(~drop_results=true, e.model),
+         }
+         : e
+     );
+
+/* Restored entries have no statics: compute them now, not after the typing
+   debounce, so types and errors don't blink off. */
+let restore = (m: Page.Model.t): Page.Model.t => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  m;
+};
+
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type state = Page.Model.t;
@@ -83,15 +161,16 @@ module Update = {
       | [x, ...rest] => {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current: restore(keep_environment(~from=model.current, x.model)),
             undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model: model.current,
-              },
-              ...model.redo_stack,
-            ],
+            redo_stack:
+              push_entry(
+                {
+                  ...x,
+                  model: slim(model.current),
+                },
+                model.redo_stack,
+              ),
           },
         }
       }
@@ -103,14 +182,15 @@ module Update = {
       | [x, ...rest] => {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model),
-            undo_stack: [
-              {
-                ...x,
-                model: model.current,
-              },
-              ...model.undo_stack,
-            ],
+            current: restore(keep_environment(~from=model.current, x.model)),
+            undo_stack:
+              push_entry(
+                {
+                  ...x,
+                  model: slim(model.current),
+                },
+                model.undo_stack,
+              ),
             redo_stack: rest,
           },
         }
@@ -125,19 +205,14 @@ module Update = {
           model.current,
         );
       if (current.historic) {
-        let new_stack = [
-          {
-            ...current,
-            model: model.current,
-          },
-          ...model.undo_stack,
-        ];
         let undo_stack =
-          if (model.current.globals.settings.cap_undo_stack) {
-            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
-          } else {
-            new_stack;
-          };
+          push_entry(
+            {
+              ...current,
+              model: slim(model.current),
+            },
+            model.undo_stack,
+          );
         {
           ...current,
           model: {
