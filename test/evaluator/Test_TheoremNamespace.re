@@ -183,5 +183,39 @@ let tests = (
         },
       )
     ),
+    test_case(
+      "the message names the theorem and the rebound variables",
+      `Quick,
+      () => {
+        let globals = Web.Globals.Model.init();
+        let message = rebound =>
+          Web.ProofMarkView.message(
+            ~globals,
+            CitesCaptured({
+              theorem: "t",
+              rebound,
+            }),
+          )
+          |> List.map(
+               ~f=
+                 fun
+                 | Virtual_dom.Vdom.Node.Text(s) => s
+                 | _ => "",
+             )
+          |> String.concat;
+        Alcotest.check(
+          Alcotest.string,
+          "one variable",
+          "`t` is about an earlier `f`; `f` has been rebound since `t` was stated.",
+          message(["f"]),
+        );
+        Alcotest.check(
+          Alcotest.string,
+          "two variables",
+          "`t` is about earlier `f`, `g`; they have been rebound since `t` was stated.",
+          message(["f", "g"]),
+        );
+      },
+    ),
   ],
 );
