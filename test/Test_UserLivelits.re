@@ -440,23 +440,24 @@ let projector_gets_html_sample = () => {
     probe_run(view_probe_def ++ "^^livelit(^dbl(21)) + 1");
   let html_samples =
     Id.Map.fold(mtr.projectors, ~init=0, ~f=(~key as id, ~data as _, acc) =>
-acc
-        + (
-          switch (Sample.Map.lookup(id, probes)) {
-          | Some(samples) =>
-            List.length(
-              List.filter(
-                ~f=
-                  (s: Sample.t) =>
-                    Haz3lcore.MvuShape.is_html(
-                      Haz3lcore.MvuShape.strip_wrappers(s.value),
-                    ),
-                samples,
-              ),
-            )
-          | None => 0
-          }
-        ));
+      acc
+      + (
+        switch (Sample.Map.lookup(id, probes)) {
+        | Some(samples) =>
+          List.length(
+            List.filter(
+              ~f=
+                (s: Sample.t) =>
+                  Haz3lcore.MvuShape.is_html(
+                    Haz3lcore.MvuShape.strip_wrappers(s.value),
+                  ),
+              samples,
+            ),
+          )
+        | None => 0
+        }
+      )
+    );
   check(int, "projector stream carries the live HTML", 1, html_samples);
 };
 
@@ -566,20 +567,21 @@ let expand = fun m -> m
     );
   let html =
     Id.Map.fold(mtr.projectors, ~init=None, ~f=(~key as id, ~data as _, acc) =>
-switch (acc) {
-        | Some(_) => acc
-        | None =>
-          Option.bind(Sample.Map.lookup(id, probes), ~f=samples =>
-            List.find_map(
-              ~f=
-                (s: Sample.t) => {
-                  let v = Haz3lcore.MvuShape.close_value(s.value);
-                  Haz3lcore.MvuShape.is_html(v) ? Some(v) : None;
-                },
-              samples,
-            )
+      switch (acc) {
+      | Some(_) => acc
+      | None =>
+        Option.bind(Sample.Map.lookup(id, probes), ~f=samples =>
+          List.find_map(
+            ~f=
+              (s: Sample.t) => {
+                let v = Haz3lcore.MvuShape.close_value(s.value);
+                Haz3lcore.MvuShape.is_html(v) ? Some(v) : None;
+              },
+            samples,
           )
-        });
+        )
+      }
+    );
   switch (html) {
   | None => fail("no HTML sample recorded")
   | Some(html) =>
