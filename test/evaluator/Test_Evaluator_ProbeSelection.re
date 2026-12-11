@@ -41,7 +41,7 @@ let mk_cursor =
   pinned_span: None,
 };
 
-/* Selection.select with no ~below, i.e. PerLine: each line below the
+/* Selection.select with ~below=PerLine: each line below the
  * sightline picks its own first related sample. The tests through this
  * helper cover that line-by-line reading, which the sidebar legend and the
  * unpinned ↑/↓ test still use; probe lines in the editor render with the
@@ -56,6 +56,7 @@ let run_select =
     : (list(Sample.t), int) => {
   let (selected, _offset) =
     Sample.Selection.select(
+      ~below=Sample.Selection.PerLine,
       ~mode,
       ~offset=0,
       ~ap_id,
@@ -478,6 +479,7 @@ in [f(1), f(2), f(3)]|};
       /* most_aligned_index should find sample 1, not 0 */
       let found_idx =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -507,6 +509,7 @@ in [f(10), f(20), f(30)]|};
         mk_cursor_at_index(~index=outer_index, sample_2.call_stack);
       let cursor_idx =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -557,6 +560,7 @@ in ^^probe(f(1))
             let cursor = mk_cursor(~indicated_call=Some(app_id), []);
             let result =
               Sample.Selection.most_aligned_index(
+                ~below=Sample.Selection.PerLine,
                 ~ap_id=None,
                 cursor,
                 inner_samples,
@@ -644,6 +648,7 @@ in ^^probe(f(1))
       let cursor = mk_cursor([]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -1097,7 +1102,12 @@ in fold_left([10, 20, 30], go, 0)|},
         anchor: Some(Sample.ref_of_sample(last)),
       };
       switch (
-        Sample.Selection.most_aligned_index(~ap_id=None, anchored, by_step)
+        Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
+          ~ap_id=None,
+          anchored,
+          by_step,
+        )
       ) {
       | Some(i) =>
         check(
@@ -1132,6 +1142,7 @@ in fold_left([10, 20, 30], go, 0)|},
       };
       switch (
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           stale_anchor,
           by_step,
@@ -1287,6 +1298,7 @@ in fact(4)|};
       };
       switch (
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           anchored,
           body_samples,
@@ -1367,6 +1379,7 @@ in fact(4)|};
       };
       let by_interval_cursor =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           history_cursor,
           by_interval,
@@ -1420,7 +1433,12 @@ let coordinated_pick =
 
 let per_line_pick =
     (~cursor, (_, samples): (Id.t, list(Sample.t))): option(Sample.t) =>
-  Sample.Selection.most_aligned_index(~ap_id=None, cursor, samples)
+  Sample.Selection.most_aligned_index(
+    ~below=Sample.Selection.PerLine,
+    ~ap_id=None,
+    cursor,
+    samples,
+  )
   |> Option.map(~f=List.nth_exn(samples));
 
 /* the probe whose samples number n (unique in each program below) */

@@ -1057,7 +1057,7 @@ module Selection = {
   let rec most_aligned_index =
           (
             ~ap_id: option(Id.t),
-            ~below: below=PerLine,
+            ~below: below,
             cursor: Focus.t,
             samples: list(t),
           )
@@ -1293,7 +1293,7 @@ module Selection = {
   let most_aligned_sample =
       (
         ~ap_id: option(Id.t),
-        ~below: below=PerLine,
+        ~below: below,
         ~cursor: Focus.t,
         samples: list(t),
       )
@@ -1341,7 +1341,7 @@ module Selection = {
         ~ap_id: option(Id.t),
         ~pinned: option(CallStack.t),
         ~pinned_interval: option((int, int))=None,
-        ~below: below=PerLine,
+        ~below: below,
         ~cursor: Focus.t,
         samples: list(t),
       )
