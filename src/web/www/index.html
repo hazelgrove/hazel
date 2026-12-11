@@ -32,6 +32,9 @@
 		</script>
 	<title>hazel</title>
 	<link rel="stylesheet" href="style.css" />
+	<!-- The interface font's regular face, fetched now rather than once
+	     style.css's @import of style/fonts.css is read (see that file). -->
+	<link rel="preload" href="style/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin />
 
 	<!-- The saved color theme, applied before the first paint so the loading
 	     screen below is themed too (it consumes --ui-bkg, --nut-menu and
@@ -56,8 +59,6 @@
 		} catch (e) {}
 	</script>
 	<link rel="icon" type="image/svg" href="img/hazelnut.svg" />
-	<link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin />
-	<link href="https://fonts.googleapis.com/css?family=Material+Icons&display=swap" rel="stylesheet" />
 	<style>
 		patchwork-view {
 			display: flow-root;

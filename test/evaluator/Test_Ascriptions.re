@@ -17,9 +17,86 @@ let typ = (src: string): Typ.t =>
 let push = (v: Exp.t, t: Typ.t): Exp.t =>
   Ascriptions.transition_multiple(Asc(v, t) |> DHExp.fresh);
 
+/* A program's result, printed with its ascriptions, as the CLI does. */
+let result = (src: string): string =>
+  Haz3lcore.(
+    Printer.of_segment(
+      ExpToSegment.exp_to_segment(
+        ~settings={
+          ...ExpToSegment.Settings.of_core(~inline=Inline, CoreSettings.on),
+          show_ascriptions: true,
+        },
+        parse_and_evaluate(src),
+      ),
+    )
+  );
+
+/* (Cyrus's review of #2661) The constructor arms remember whether a
+   constructor's sum is consistent with the type it is ascribed
+   (Ascriptions.consistent_by_hash). A cast through ? to a sum with a
+   different constructor must still fail after the memo has said yes to a
+   pair like it, and a correct cast must still pass after it has said no.
+   The names NPdr亿佴Ɩ and NPdr8jॽ4Pp collided under Hashtbl.hash and both
+   its seeded forms, which names were hashed by before they were
+   interned. */
+let cast_case = (name, ~expect, src) =>
+  test_case(name, `Quick, () =>
+    check(string, "result", expect, result(src))
+  );
+let memo_tests = [
+  cast_case(
+    "a failing cast fails after a passing one",
+    ~expect="D(5):(Nab(Int) + D(Int))",
+    {|type S = Nab(Int) + D(Int) in
+let warm : S = D(0) in
+let v : ? = (type S = Nxy(Int) + D(Int) in D(5)) in
+let y : S = v in
+y|},
+  ),
+  cast_case(
+    "a failing cast fails, names that collided under Hashtbl.hash",
+    ~expect="D(5):(NPdr亿佴Ɩ(Int) + D(Int))",
+    {|type S = NPdr亿佴Ɩ(Int) + D(Int) in
+let warm : S = D(0) in
+let v : ? = (type S = NPdr8jॽ4Pp(Int) + D(Int) in D(5)) in
+let y : S = v in
+y|},
+  ),
+  cast_case(
+    "a passing cast passes after a failing one, names that collided",
+    ~expect="(D(5):(NPdr亿佴Ɩ(Int) + D(Int)), D(1))",
+    {|type S = NPdr亿佴Ɩ(Int) + D(Int) in
+let f = fun (x : S) -> x in
+let v : ? = (type S = NPdr8jॽ4Pp(Int) + D(Int) in D(5)) in
+let bad : S = v in
+let w : ? = D(1) in
+(bad, f(w))|},
+  ),
+  cast_case(
+    "a nullary constructor: a failing cast fails after a passing one",
+    ~expect="L:(L + M)",
+    {|type S = L + M in
+let warm : S = L in
+let v : ? = (type S = L + K in L) in
+let y : S = v in
+y|},
+  ),
+  cast_case(
+    "a nullary constructor: a passing cast passes after a failing one",
+    ~expect="(L:(L + M), L)",
+    {|type S = L + M in
+let f = fun (x : S) -> x in
+let v : ? = (type S = L + K in L) in
+let bad : S = v in
+let w : ? = L in
+(bad, f(w))|},
+  ),
+];
+
 let tests = (
   "Ascriptions",
-  [
+  memo_tests
+  @ [
     test_case(
       "a value that already has the type is given back, not copied",
       `Quick,

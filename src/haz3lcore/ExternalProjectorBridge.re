@@ -97,7 +97,7 @@ let register = (parent, local, info, exo: Exo.info): string => {
   let entry = mk_entry(parent, local, info, exo);
   print_endline("register url: " ++ entry.url);
   print_endline("TODO: Don't do this every draw");
-  registry := Id.Map.add(entry.id, entry, registry^);
+  registry := Id.Map.set(registry^, ~key=entry.id, ~data=entry);
   entry.url;
 };
 
@@ -238,7 +238,7 @@ let extract_origin = (url: string): string =>
   };
 
 let registry_lookup = (id: Id.t, origin: string): option(entry) =>
-  switch (Id.Map.find_opt(id, registry^)) {
+  switch (Id.Map.find(registry^, id)) {
   | Some(entry) =>
     let expected_origin = extract_origin(entry.target_origin);
     if (!String.equal(origin, expected_origin)) {
