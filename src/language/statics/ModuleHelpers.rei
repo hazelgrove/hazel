@@ -19,6 +19,8 @@ let expected_pat_type:
 /* Keep the last binding of each member name and kind. */
 let exports: list(Sig.t) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
+/* The items of the list the analyzed signature declares. */
+let declared_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 let extra_members: (~ana_items: list(Sig.t), list(Sig.t)) => list(Var.t);
 let has_hole_binder: list(Mod.t) => bool;
 

@@ -2835,13 +2835,13 @@ and uexp_to_info_map =
           @ List.map(~f=Info.exp_probe_targets, es),
         );
       let es_elabs =
-        List.map2_exn(es, es_elabs, ~f=(e: Info.exp, elab) =>
+        List.map2_exn(e_syn_tys, es_elabs, ~f=(e_syn_ty, elab) =>
           ascribe_branch(
             ctx,
             ~marks=marks_match,
             ~met=syn_ty_match,
             elab,
-            e.elab_syn_ty,
+            e_syn_ty,
           )
         );
       let elab_term =
@@ -2853,7 +2853,9 @@ and uexp_to_info_map =
           meet_syn_types(
             ctx,
             ~settled=syn_ty_match,
-            List.map(~f=(e: Info.exp) => e.syn_ty, es),
+            List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
+              Typ.leave_scope(~inner, ~outer=ctx, e.syn_ty)
+            ),
           ),
         ~marks=marks_match',
         ~co_ctx,
@@ -3396,9 +3398,9 @@ and uexp_to_info_map =
         };
       let (c, m) = go_items(~ctx, items, m);
       let have_items = ModuleHelpers.exports(c.members);
-      let (sig_items, marks) =
+      let (sig_items, marks, fits_without_marked) =
         switch (ana_items) {
-        | None => (have_items, [])
+        | None => (have_items, [], false)
         | Some(ana_items) =>
           /* A hole among the items may bind the missing members: assume
              them. */
@@ -3425,15 +3427,29 @@ and uexp_to_info_map =
             | [] => []
             | names => [Mark.ModuleExtraMembers(names)]
             };
-          (
+          let sealed =
             ModuleHelpers.sealed(
               ~ctx,
               ~expected,
               ~checked=c.checked,
               ~mismatched_types=c.mismatched_types,
               have_items,
-            ),
+            );
+          /* The module with its marked members put right: the extra ones
+             left out and the missing ones as the signature declares them. */
+          let without_marked =
+            ModuleHelpers.declared_items(~ana_items, sealed)
+            @ ModuleHelpers.missing_items(~ana_items, sealed);
+          (
+            sealed,
             missing_marks @ extra_marks,
+            Option.is_none(
+              expectation_mismatch_mark(
+                ctx,
+                ana,
+                Sig(Closed(ClosedSig.of_items(without_marked))) |> Typ.temp,
+              ),
+            ),
           );
         };
       /* Each member is typed outside the module (see [export]), and a
@@ -3444,9 +3460,9 @@ and uexp_to_info_map =
         ~elab_term=Module(c.items) |> rewrap,
         ~elab_syn_ty,
         ~marks,
-        /* Missing and extra members are marked as such; the module settles on
-           the signature all the same. */
-        ~mark_mismatch=List.is_empty(marks),
+        /* Its missing and extra members, each marked, may be all that keep
+           it from fitting. */
+        ~mark_mismatch=!fits_without_marked,
         ~co_ctx=c.co_ctx,
         ~probe_targets=c.probe_targets,
         m,
