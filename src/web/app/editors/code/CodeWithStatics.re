@@ -57,6 +57,20 @@ module Model = {
 
   let get_statics = (model: t) => model.statics;
 
+  /* The errors in syntax the projector at the cursor folds away. */
+  let folded_error_ids = (model: t): list(Id.t) =>
+    switch (Indicated.for_decoration(model.editor.state.zipper)) {
+    | Some({piece: Projector({id, _}), _}) =>
+      ErrorSites.folded_into(
+        ~info_map=model.statics.info_map,
+        ~measured=model.editor.syntax.measured,
+        id,
+        model.statics.error_ids,
+      )
+    | Some({piece: Tile(_) | Grout(_) | Secondary(_), _})
+    | None => []
+    };
+
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
     inspected:
@@ -82,6 +96,7 @@ module Model = {
     undo_action: None,
     redo_action: None,
     error_ids: model.statics.error_ids,
+    folded_error_ids: folded_error_ids(model),
     contextual_actions: [],
   };
 

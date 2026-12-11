@@ -177,9 +177,67 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 /* A second `Foo` alias, which statics renames apart from the first. */
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
+/* The inspector's bar with the caret at the ¦ in [code]. */
+let bar = (code: string): H.t => {
+  let z = Test_TabDispatch.padding_zipper(code);
+  let statics =
+    Haz3lcore.CachedStatics.init(
+      ~settings=CoreSettings.on,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      z,
+    );
+  let model =
+    Web.CodeWithStatics.Model.mk(
+      ~statics,
+      Haz3lcore.Editor.Model.mk(~root=Exp, z),
+    );
+  Web.Cursor.map_opt(
+    _ => None,
+    Web.CodeWithStatics.Model.get_cursor_info(model),
+  )
+  |> Web.CursorInspector.view(
+       ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+     )
+  |> H.unsafe_convert_exn;
+};
+
+/* Whether the inspector in [bar] shows an error. */
+let is_error = (bar: H.t): bool =>
+  H.has_class(
+    H.select_first_exn(bar, ~selector="#cursor-inspector"),
+    ~cls="error",
+  );
+
 let tests = (
   "CursorInspector",
   [
+    test_case(
+      "a fold that hides errors says how many",
+      `Quick,
+      () => {
+        let bar = bar({|let a = ¦^^fold((1 + "s", 2 + "t")) in a|});
+        check(bool, "marked as an error", true, is_error(bar));
+        check(
+          bool,
+          "says how many",
+          true,
+          String.is_substring(
+            H.inner_text(bar),
+            ~substring="2 hidden errors",
+          ),
+        );
+      },
+    ),
+    test_case("a fold that hides no errors is ok", `Quick, () =>
+      check(
+        bool,
+        "not marked as an error",
+        false,
+        is_error(bar({|let a = ¦^^fold((1 + 1, 2 + 2)) in a|})),
+      )
+    ),
     test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
