@@ -1205,7 +1205,42 @@ let grout_indent_tests = [
   ),
 ];
 
+/* `level_map` threads one accumulator through nested tile children. Every
+   linebreak, in a nested child or not, must end up in the map exactly once
+   with its own level (children are visited after their parent's earlier
+   siblings, and ids are unique per linebreak, so nothing is overwritten). */
+let level_map_tests = [
+  test_case(
+    "level_map holds one entry per linebreak, nested children included",
+    `Quick,
+    () => {
+      let src = "let f =\nfun x ->\nlet y =\n1\nin\ny";
+      let seg =
+        src
+        |> string_to_ltr_actions
+        |> perform(Zipper.init())
+        |> Zipper.unselect_and_zip;
+      let levels = Indentation.level_map(seg);
+      let printed =
+        Printer.of_segment(
+          ~holes=convex_char,
+          ~concave_holes=concave_char,
+          seg,
+        );
+      let linebreaks = String.count(printed, ~f=Char.equal('\n'));
+      check(int, "entries", linebreaks, Id.Map.length(levels));
+      check(
+        list(int),
+        "levels, ascending",
+        [2, 4, 4, 4, 6],
+        List.sort(Id.Map.data(levels), ~compare=Int.compare),
+      );
+    },
+  ),
+];
+
 let tests = [
+  ("Editing.IndentationLevelMap", level_map_tests),
   ("Editing.Indentation", indentation_tests),
   ("Editing.IndentationUX", indent_ux_tests),
   ("Editing.GroutIndent", grout_indent_tests),
