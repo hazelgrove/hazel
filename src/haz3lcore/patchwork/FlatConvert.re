@@ -99,13 +99,13 @@ let seg_to_doc = (seg: Segment.t): Doc.t => {
            _,
            ~key=id,
            ~data=
-           Flat.Tile({
-             id,
-             label,
-             mold: Tile.mold(t),
-             shards,
-             children: children |> List.map(~f=List.map(~f=Piece.id)),
-           }),
+             Flat.Tile({
+               id,
+               label,
+               mold: Tile.mold(t),
+               shards,
+               children: children |> List.map(~f=List.map(~f=Piece.id)),
+             }),
          );
     };
   };

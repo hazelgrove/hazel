@@ -317,15 +317,18 @@ module JsConvert = {
     let pieces =
       FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.t_of_js(pieces_obj);
     map
-    |> Id.Map.iteri(_, ~f=(~key as id, ~data as piece) => {
-         let id_str = Id.to_string(id);
-         let js_piece = of_flat_piece(piece);
-         FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
-           pieces,
-           id_str,
-           js_piece,
-         );
-       });
+    |> Id.Map.iteri(
+         _,
+         ~f=(~key as id, ~data as piece) => {
+           let id_str = Id.to_string(id);
+           let js_piece = of_flat_piece(piece);
+           FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
+             pieces,
+             id_str,
+             js_piece,
+           );
+         },
+       );
     FlatDoc.HazelDoc.AnonymousInterface2.create(~title="", ~pieces, ());
   };
 
@@ -472,7 +475,8 @@ module JsConvert = {
            // Piece exists, check if changed using structural inequality
            if (!Poly.equal(old_piece, new_piece)) {
              changed := Id.Map.set(changed^, ~key=id, ~data=new_piece);
-             changed_before := Id.Map.set(changed_before^, ~key=id, ~data=old_piece);
+             changed_before :=
+               Id.Map.set(changed_before^, ~key=id, ~data=old_piece);
            };
          }
        });
@@ -501,30 +505,36 @@ module JsConvert = {
       FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.t_of_js(changed_obj);
 
     delta.changed
-    |> Id.Map.iteri(_, ~f=(~key as id, ~data as piece) => {
-         let id_str = Id.to_string(id);
-         let js_piece = of_flat_piece(piece);
-         FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
-           changed_pieces,
-           id_str,
-           js_piece,
-         );
-       });
+    |> Id.Map.iteri(
+         _,
+         ~f=(~key as id, ~data as piece) => {
+           let id_str = Id.to_string(id);
+           let js_piece = of_flat_piece(piece);
+           FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
+             changed_pieces,
+             id_str,
+             js_piece,
+           );
+         },
+       );
 
     let added_obj = Ojs.empty_obj();
     let added_pieces =
       FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.t_of_js(added_obj);
 
     delta.added
-    |> Id.Map.iteri(_, ~f=(~key as id, ~data as piece) => {
-         let id_str = Id.to_string(id);
-         let js_piece = of_flat_piece(piece);
-         FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
-           added_pieces,
-           id_str,
-           js_piece,
-         );
-       });
+    |> Id.Map.iteri(
+         _,
+         ~f=(~key as id, ~data as piece) => {
+           let id_str = Id.to_string(id);
+           let js_piece = of_flat_piece(piece);
+           FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
+             added_pieces,
+             id_str,
+             js_piece,
+           );
+         },
+       );
 
     // Create JS array for deleted IDs
     let deleted_array =
@@ -652,7 +662,8 @@ let listen = (schedule_action: Action.t => unit): unit => {
             shape,
             side,
           };
-          remote_carets := Maps.StringMap.set(remote_carets^, ~key=user_id, ~data=caret);
+          remote_carets :=
+            Maps.StringMap.set(remote_carets^, ~key=user_id, ~data=caret);
           schedule_action(UpdateRemoteCarets);
         | None =>
           // Firebug.console##log(
@@ -846,7 +857,8 @@ let send_state =
 
   // Combine changed and added pieces into a single map for sending
   let affected_pieces =
-    Id.Map.merge_skewed(delta.changed, delta.added, ~combine=(~key as _, _, b) =>
+    Id.Map.merge_skewed(
+      delta.changed, delta.added, ~combine=(~key as _, _, b) =>
       b
     );
 
