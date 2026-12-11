@@ -124,5 +124,54 @@ let tests = (
         );
       },
     ),
+    /* exp_idx and nth_exp must stay inverse on nested occurrences: in
+       `(1 : Int) : Int`, the ascriptions and the literal all equal `1` up to
+       ascriptions, and are indexed 0, 1, ... in pre-order. */
+    test_case(
+      "exp_idx and nth_exp round-trip on nested ascriptions",
+      `Quick,
+      () => {
+        let root = parse_exp("(1 : Int) : Int");
+        let nodes = ref([]);
+        let _ =
+          Exp.map_term(
+            ~f_exp=
+              (cont, exp) => {
+                nodes := [exp, ...nodes^];
+                cont(exp);
+              },
+            root,
+          );
+        let nodes = List.rev(nodes^);
+        let literal = List.last_exn(nodes);
+        let occurrences =
+          List.filter(~f=Equality.ignoring_ascriptions.exp(literal), nodes);
+        check(
+          bool,
+          "asc wrappers and literal all occur",
+          true,
+          List.length(occurrences) >= 3,
+        );
+        List.iteri(
+          ~f=
+            (i, node) => {
+              check(
+                int,
+                "exp_idx is pre-order index",
+                i,
+                ProofHacks.exp_idx(node, root),
+              );
+              check(
+                option(testable(Fmt.using(Id.show, Fmt.string), Id.equal)),
+                "nth_exp returns the same node",
+                Some(Exp.rep_id(node)),
+                ProofHacks.nth_exp(literal, i, root)
+                |> Option.map(~f=Exp.rep_id),
+              );
+            },
+          occurrences,
+        );
+      },
+    ),
   ],
 );
