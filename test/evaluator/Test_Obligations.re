@@ -28,7 +28,7 @@ let str_check = (msg, expected, actual) =>
  *   z > 1   Pending    (open; nothing in scope covers it)
  *   2 > 1   Evaluated  (ground; closed evaluation)
  */
-let gt = {|theorem gt = forall x: Int -> x > 1 ==> x + 0 == x proof ? in
+let gt = {|theorem gt = forall x: Int -> x > 1 ==> x + 0 == x proof assume h = x > 1 => at x + 0 do algebra x end end; at x == x do rewrite refl end end in
 |};
 let repro =
   gt
@@ -38,7 +38,9 @@ in t|};
 
 /* --- status mapping ----------------------------------------------- */
 
-/* The header's status: proven, or incomplete. */
+/* The header's status: proven; proven relying on the unfinished theorems
+ * a proof cites, which aren't counted as gaps; or incomplete, with a
+ * count of its open conditions. Only proven scores. */
 let test_status = () => {
   let status = src => {
     let (pm, proof) = Test_ProofMap.Harness.run_named("t", src);
@@ -51,7 +53,24 @@ let test_status = () => {
       {|theorem t = 1 == 1 proof at 1 == 1 do rewrite refl end end in t|},
     ),
   );
-  str_check("an open condition", "incomplete", status(repro));
+  str_check(
+    "relying",
+    "proven*",
+    status(
+      {|theorem lemma = forall n: Int -> n + 0 == n proof ? in theorem t = 2 + 0 == 2 proof at 2 + 0 do rewrite lemma end end; rewrite refl end in t|},
+    ),
+  );
+  let (pm, proof) =
+    Test_ProofMap.Harness.run_named(
+      "t",
+      {|theorem lemma = forall n: Int -> n + 0 == n proof ? in theorem t = 2 + 0 == 2 proof at 2 + 0 do rewrite lemma end end; rewrite refl end in t|},
+    );
+  bool_check(
+    "relying names what it assumes",
+    true,
+    Status.of_proof(pm, proof) == Status.Relying(["lemma"]),
+  );
+  str_check("an open condition", "incomplete · 1 open", status(repro));
   str_check(
     "a hole",
     "incomplete",
@@ -64,9 +83,18 @@ let test_status = () => {
   let score_t = Alcotest.(option(pair(float(0.), float(0.))));
   Alcotest.check(
     score_t,
-    "an open condition scores 0, as gt's hole does",
-    Some((0., 2.)),
+    "an open condition scores 0, beside the proven gt",
+    Some((1., 2.)),
     score(repro),
+  );
+  /* Both theorems count; neither is proven outright. */
+  Alcotest.check(
+    score_t,
+    "relying on an unfinished lemma scores 0",
+    Some((0., 2.)),
+    score(
+      {|theorem lemma = forall n: Int -> n + 0 == n proof ? in theorem t = 2 + 0 == 2 proof at 2 + 0 do rewrite lemma end end; rewrite refl end in t|},
+    ),
   );
 };
 
@@ -164,7 +192,11 @@ in t|};
 let tests = (
   "Obligations",
   [
-    test_case("the header reads proven or incomplete", `Quick, test_status),
+    test_case(
+      "the header reads proven, proven* or incomplete with a count",
+      `Quick,
+      test_status,
+    ),
     test_case(
       "one pending obligation makes a proven theorem ProvenModulo",
       `Quick,
