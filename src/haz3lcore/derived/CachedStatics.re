@@ -92,10 +92,13 @@ let compute_targets =
 let projector_probe_ids =
     (projectors: Id.Map.t(Base.projector)): Id.Map.t(unit) =>
   Id.Map.fold(
-    projectors, ~init=Id.Map.empty, ~f=(~key as id, ~data as p: Base.projector, acc) => {
+    projectors,
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as p: Base.projector, acc) => {
       let (module P) = ProjectorInit.to_module(p.kind);
       P.dynamics ? Id.Map.set(acc, ~key=id, ~data=()) : acc;
-    });
+    },
+  );
 
 /* Extract probe IDs directly from zipper's refractors (manuals + ephemerals),
  * plus the ids of any dynamics-requesting projectors.
@@ -111,7 +114,7 @@ let probe_ids_of_zipper =
     ),
     projector_probe_ids(projectors),
     ~combine=(~key as _, _, _) =>
-    (),
+    ()
   );
 
 let init_from_term =

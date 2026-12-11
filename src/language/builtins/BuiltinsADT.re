@@ -1038,7 +1038,8 @@ let constructors: Ctx.t = {
     ~f=
       (ctx, (name, typ)) => {
         switch (Typ.term_of(typ)) {
-        | Sum(cons_map) => Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map)
+        | Sum(cons_map) =>
+          Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map)
         | Rec(_, tbody) =>
           switch (Typ.term_of(tbody)) {
           | Sum(cons_map) =>

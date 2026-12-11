@@ -1838,7 +1838,9 @@ and uexp_to_info_map =
             Constructor(
               ctr,
               Some(
-                Some(ConstructorStaticsHelpers.normalize_ctr_type(ctx, ctor_ty)),
+                Some(
+                  ConstructorStaticsHelpers.normalize_ctr_type(ctx, ctor_ty),
+                ),
               ),
             )
             |> rewrap,

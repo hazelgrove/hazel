@@ -137,15 +137,20 @@ let init =
     };
   let sub_handles =
     resubscribe(~schedule_msg, id, ~model, ~subs_fn, old_handles);
-  Id.Map.set(store, ~key=id, ~data=Entry.{
-      source_result,
-      model,
-      update_fn,
-      view_fn,
-      subs_fn,
-      html,
-      sub_handles,
-    });
+  Id.Map.set(
+    store,
+    ~key=id,
+    ~data=
+      Entry.{
+        source_result,
+        model,
+        update_fn,
+        view_fn,
+        subs_fn,
+        html,
+        sub_handles,
+      },
+  );
 };
 
 // Route a msg through the entry's update_fn: eval update(model, msg), accept
@@ -195,12 +200,17 @@ let dispatch =
           ~subs_fn=entry.subs_fn,
           entry.sub_handles,
         );
-      Id.Map.set(store, ~key=id, ~data=Entry.{
-          ...entry,
-          model: new_model,
-          html,
-          sub_handles,
-        });
+      Id.Map.set(
+        store,
+        ~key=id,
+        ~data=
+          Entry.{
+            ...entry,
+            model: new_model,
+            html,
+            sub_handles,
+          },
+      );
     }) {
     | exn =>
       Js_of_ocaml.Firebug.console##error(

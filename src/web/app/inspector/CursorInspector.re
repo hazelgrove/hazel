@@ -128,7 +128,11 @@ let view_type =
   /* A rec type reads as its internal alias (e.g. HTML), not its unrolling. */
   let typ = Typ.abstract_rec_types(typ);
   let tys =
-    Option.value_map(together, ~default=[typ], ~f=List.map(~f=Typ.abstract_rec_types));
+    Option.value_map(
+      together,
+      ~default=[typ],
+      ~f=List.map(~f=Typ.abstract_rec_types),
+    );
   let (segment, vars) =
     Haz3lcore.TypToSegment.typ_to_segment_shown(
       ~settings=code_view_settings,
