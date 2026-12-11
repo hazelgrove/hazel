@@ -65,7 +65,7 @@ for (const slug of slugs) {
   fs.mkdirSync(dir, { recursive: true });
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME || "/usr/bin/google-chrome", headless: true,
-    args: ["--no-sandbox", "--window-size=1600,1000", `--js-flags=--stack-size=4000 --prof --logfile=${dir}/v8.log`],
+    args: ["--no-sandbox", "--window-size=1600,1000", `--js-flags=${process.env.STACK_KB ? `--stack-size=${process.env.STACK_KB} ` : ""}--prof --logfile=${dir}/v8.log`],
     protocolTimeout: 60000,
   });
   const page = await browser.newPage();
