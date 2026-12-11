@@ -127,5 +127,31 @@ let tests = (
         check(bool, "a valid capitalized name", true, Token.is_ctr(binder));
       },
     ),
+    /* A second collision keeps appending `_`, never `'`. */
+    test_case(
+      "repeated capitalized collision yields N__",
+      `Quick,
+      () => {
+        let env =
+          Environment.of_list([
+            ("N", Exp.var("N")),
+            ("N_", Exp.var("N_")),
+            ("y", Exp.var("N")),
+          ]);
+        let expr = Exp.let_(Pat.var("N"), Exp.tuple([]), Exp.var("y"));
+        let result = Substitution.in_exp(env, expr);
+        let binder =
+          switch (Language.Exp.term_of(result)) {
+          | Let(p, _, _) =>
+            switch (Language.Pat.term_of(p)) {
+            | Var(x) => x
+            | _ => fail("expected a variable binder")
+            }
+          | _ => fail("expected a let")
+          };
+        check(string, "renamed binder", "N__", binder);
+        check(bool, "a valid capitalized name", true, Token.is_ctr(binder));
+      },
+    ),
   ],
 );
