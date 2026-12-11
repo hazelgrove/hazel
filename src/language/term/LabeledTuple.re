@@ -15,6 +15,8 @@ let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
     };
   };
 
+let label_of = (get_label, e) => Option.map(get_label(e), ~f=fst);
+
 // returns a pair containing a list of option(label) and a list of 'a
 // if 'a is a tuplabel, extracts the label but keeps the tuplabel together
 let separate_and_keep_labels:
@@ -27,11 +29,7 @@ let separate_and_keep_labels:
     let (ls, ns) =
       List.fold_left(
         ~f=
-          ((ls, ns), e) =>
-            switch (get_label(e)) {
-            | Some((s1, _)) => ([Some(s1), ...ls], [e, ...ns])
-            | None => ([None, ...ls], [e, ...ns])
-            },
+          ((ls, ns), e) => ([label_of(get_label, e), ...ls], [e, ...ns]),
         ~init=([], []),
         es,
       );
@@ -47,18 +45,20 @@ let intersect = (xs: list(label), ys: list(label)) => {
 // Can also be modified to get unique labels.
 let get_duplicate_labels_base: list(label) => list(label) =
   labels => {
-    // Duplicates are returned in the order each is first seen again.
-    let (duplicates, _seen) =
+    // Duplicates are returned in the order each is first seen again;
+    // sets track membership in O(n log n) while the list preserves order.
+    let (duplicates, _dupe_set, _seen) =
       List.fold_left(
         ~f=
-          ((dupes, seen), label) =>
-            if (List.exists(~f=l => String.equal(label, l), seen)) {
-              List.exists(~f=l => String.equal(label, l), dupes)
-                ? (dupes, seen) : ([label, ...dupes], seen);
+          ((dupes, dupe_set, seen), label) =>
+            if (Set.mem(seen, label)) {
+              Set.mem(dupe_set, label)
+                ? (dupes, dupe_set, seen)
+                : ([label, ...dupes], Set.add(dupe_set, label), seen);
             } else {
-              (dupes, [label, ...seen]);
+              (dupes, dupe_set, Set.add(seen, label));
             },
-        ~init=([], []),
+        ~init=([], String.Set.empty, String.Set.empty),
         labels,
       );
     List.rev(duplicates);
@@ -69,10 +69,8 @@ let get_duplicate_labels:
   ('a => option((label, 'b)), list('a)) => list(label)
  =
   (get_label, es) => {
-    // Same label extraction as separate_and_keep_labels, but one pass and
-    // keeping only the labels; update both if the extraction rule changes.
     es
-    |> List.filter_map(~f=e => Option.map(get_label(e), ~f=fst))
+    |> List.filter_map(~f=label_of(get_label))
     |> get_duplicate_labels_base;
   };
 
