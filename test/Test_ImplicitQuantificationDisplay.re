@@ -178,7 +178,9 @@ let render_eval_result =
   Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
 };
 
-let render_stepper = (~show_implicit_quantifiers: bool, code: string): H.t => {
+let stepper_of =
+    (~show_implicit_quantifiers: bool, code: string)
+    : (Web.Globals.t, SemanticCtx.t, Web.StepperView.Model.t) => {
   let globals = mk_globals(~show_implicit_quantifiers, ());
   let st = cached_statics_of(code);
   let ctx =
@@ -193,6 +195,11 @@ let render_stepper = (~show_implicit_quantifiers: bool, code: string): H.t => {
       Util.Calc.NewValue(st.elaborated),
       Web.StepperView.Model.init,
     );
+  (globals, ctx, stepper);
+};
+
+let render_stepper_model =
+    (~globals: Web.Globals.t, stepper: Web.StepperView.Model.t): H.t => {
   let nodes =
     Web.StepperView.View.view(
       ~globals,
@@ -203,6 +210,25 @@ let render_stepper = (~show_implicit_quantifiers: bool, code: string): H.t => {
     );
   Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
 };
+
+let render_stepper = (~show_implicit_quantifiers: bool, code: string): H.t => {
+  let (globals, _, stepper) = stepper_of(~show_implicit_quantifiers, code);
+  render_stepper_model(~globals, stepper);
+};
+
+let rec find_with_handler = (event_name: string, node: H.t): option(H.t) =>
+  switch (node) {
+  | Text(_)
+  | Widget => None
+  | Element({handlers, children, _}) =>
+    if (List.exists(handlers, ~f=((name, _)) =>
+          String.equal(name, event_name)
+        )) {
+      Some(node);
+    } else {
+      List.find_map(children, ~f=find_with_handler(event_name));
+    }
+  };
 
 let tests = (
   "ImplicitQuantification.Display",
@@ -937,6 +963,211 @@ let tests = (
           "TypeProj dims implicit poly when setting on",
           ["poly a ->"],
           implicit_quantifier_texts(on),
+        );
+      },
+    ),
+    /* Regression (2955/F7): ExpToSegment must keep the TypAp's original id
+       (without mutating it to a derived implicit id) so every AvailableSteps
+       id resolves in syntax.term_data and info_map, rendering .step-next and
+       .step-taken decorations while Code.of_segment still dims implicit
+       constructor `@<...>` tiles. */
+    test_case(
+      "Stepper resolves implicit constructor TypAp step ids and dims without mutating Tile.id (2955/F7)",
+      `Quick,
+      () => {
+        let check_stepper_program =
+            (~label: string, ~expected_dimmed: list(string), src: string) => {
+          let (globals, ctx, stepper) =
+            stepper_of(~show_implicit_quantifiers=true, src);
+          let editor =
+            stepper.root.editor |> Util.Calc.get_saved_exc(~print="editor");
+          let steps =
+            switch (stepper.root.step_kind) {
+            | Web.StepperBase.MissingStep(m) =>
+              switch (m.next_steps |> Util.Calc.get_saved_exc(~print="steps")) {
+              | EvaluatorStep.AvailableSteps(steps) => steps
+              | EvaluatorStep.AutoStep(_) =>
+                failf("%s: expected AvailableSteps, got AutoStep", label)
+              }
+            | SingleStep(_)
+            | InductionStep(_)
+            | ForallStep(_)
+            | AxiomStep(_)
+            | AlgebriteStep(_) =>
+              failf("%s: expected MissingStep at root", label)
+            };
+          check(
+            int,
+            label ++ ": AvailableSteps count",
+            2,
+            List.length(steps),
+          );
+          let step_ids = List.map(steps, ~f=EvaluatorStep.get_step_id);
+          check(
+            list(bool),
+            label ++ ": every AvailableSteps id resolves in syntax.term_data",
+            [true, true],
+            List.map(step_ids, ~f=id =>
+              Option.is_some(
+                TermData.root_tile(id, editor.editor.syntax.term_data),
+              )
+            ),
+          );
+          check(
+            list(bool),
+            label ++ ": every AvailableSteps id is present in info_map",
+            [true, true],
+            List.map(step_ids, ~f=Id.Map.mem(editor.statics.info_map)),
+          );
+          let node = render_stepper_model(~globals, stepper);
+          check(
+            int,
+            label ++ ": .step-next decoration count",
+            2,
+            List.length(H.select(node, ~selector=".step-next")),
+          );
+          check(
+            list(string),
+            label ++ ": dimmed implicit quantifier texts",
+            expected_dimmed,
+            implicit_quantifier_texts(node),
+          );
+          /* Stepping the constructor TypAp (step 0) renders .step-taken. */
+          let updated =
+            Web.StepperView.Update.update(
+              ~settings=globals.settings,
+              StepForward(0),
+              stepper,
+            );
+          let stepped =
+            Web.StepperView.Update.calculate(
+              ~settings=Util.Calc.OldValue(globals.settings.core),
+              ~ctx=Util.Calc.OldValue(ctx),
+              Util.Calc.OldValue(
+                stepper.cached_elab_subst
+                |> Util.Calc.get_saved_exc(~print="elab"),
+              ),
+              updated.model,
+            );
+          let globals_with_history = {
+            ...globals,
+            settings: {
+              ...globals.settings,
+              core: {
+                ...globals.settings.core,
+                evaluation: {
+                  ...globals.settings.core.evaluation,
+                  stepper_history: true,
+                },
+              },
+            },
+          };
+          let stepped_node =
+            render_stepper_model(~globals=globals_with_history, stepped);
+          check(
+            int,
+            label ++ ": .step-taken decoration count after StepForward(0)",
+            1,
+            List.length(H.select(stepped_node, ~selector=".step-taken")),
+          );
+        };
+        check_stepper_program(
+          ~label="implicit None",
+          ~expected_dimmed=["@< Int >"],
+          {|let x : Option(Int) = None in x|},
+        );
+        check_stepper_program(
+          ~label="implicit Some(1)",
+          ~expected_dimmed=["@< Int >"],
+          {|let x : Option(Int) = Some(1) in x|},
+        );
+        check_stepper_program(
+          ~label="explicit None@<Int>",
+          ~expected_dimmed=[],
+          {|let x : Option(Int) = None@<Int> in x|},
+        );
+        check_stepper_program(
+          ~label="explicit Some@<Int>(1)",
+          ~expected_dimmed=[],
+          {|let x : Option(Int) = Some@<Int>(1) in x|},
+        );
+      },
+    ),
+    /* Regression (2955/F7): StepperEditor.View.deco must preserve original
+       step indices when filtering out ids missing from syntax.term_data, so
+       clicking a sibling .step-next tile dispatches its true index. */
+    test_case(
+      "StepperEditor.View.deco preserves step click indices when an earlier id is absent (2955/F7)",
+      `Quick,
+      () => {
+        let (_, _, stepper) =
+          stepper_of(
+            ~show_implicit_quantifiers=true,
+            {|let x : Option(Int) = None@<Int> in x|},
+          );
+        let editor =
+          stepper.root.editor |> Util.Calc.get_saved_exc(~print="editor");
+        let real_step_id =
+          switch (stepper.root.step_kind) {
+          | Web.StepperBase.MissingStep(m) =>
+            switch (m.next_steps |> Util.Calc.get_saved_exc(~print="steps")) {
+            | EvaluatorStep.AvailableSteps([_, second, ..._]) =>
+              EvaluatorStep.get_step_id(second)
+            | EvaluatorStep.AvailableSteps([] | [_])
+            | EvaluatorStep.AutoStep(_) =>
+              fail("expected at least two AvailableSteps")
+            }
+          | SingleStep(_)
+          | InductionStep(_)
+          | ForallStep(_)
+          | AxiomStep(_)
+          | AlgebriteStep(_) => fail("expected MissingStep")
+          };
+        let events = ref([]);
+        let model =
+          Web.StepperEditor.Model.{
+            editor,
+            taken_steps: [],
+            next_steps: [Id.mk(), real_step_id],
+            refls: [],
+          };
+        let deco_nodes =
+          Web.StepperEditor.View.deco(
+            ~syntax=editor.editor.syntax,
+            ~font_metrics=Web.FontMetrics.init,
+            ~inject=_ => Ui_effect.Ignore,
+            ~selected_id=Some(real_step_id),
+            ev => {
+              events := [ev, ...events^];
+              Ui_effect.Ignore;
+            },
+            model,
+          );
+        let deco_root =
+          Virtual_dom.Vdom.Node.div(deco_nodes) |> H.unsafe_convert_exn;
+        let step_next_nodes = H.select(deco_root, ~selector=".step-next");
+        check(
+          int,
+          "one .step-next rendered",
+          1,
+          List.length(step_next_nodes),
+        );
+        let clickable =
+          find_with_handler("onmousedown", List.hd_exn(step_next_nodes))
+          |> Option.value_exn(~message="expected onmousedown handler");
+        H.trigger(clickable, ~event_name="onmousedown");
+        let took_index =
+          switch (events^) {
+          | [Web.StepperEditor.View.TakeStep(i)] => Some(i)
+          | [MakeActive | Refl(_)]
+          | []
+          | [_, _, ..._] => None
+          };
+        check(
+          option(int),
+          "clicking surviving .step-next dispatches original index 1",
+          Some(1),
+          took_index,
         );
       },
     ),

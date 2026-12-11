@@ -2418,11 +2418,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     );
   | TypAp(e, t) =>
     // TODO: Add optional newlines
-    let id = {
-      let id = exp |> Exp.rep_id;
-      ImplicitQuantification.is_implicit_typap(exp) && !Id.is_implicit(id)
-        ? Id.derive_implicit(~salt="implicit-typap", id) : id;
-    };
+    let id = exp |> Exp.rep_id;
     let+ e = go(e)
     and+ tp = typ_to_pretty(~settings: Settings.t, t);
     wrap(exp, e @ [mk_form(ApExpTyp, id, [tp])]);
