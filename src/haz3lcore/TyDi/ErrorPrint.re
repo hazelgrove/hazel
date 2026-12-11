@@ -19,7 +19,7 @@ module Print = {
   };
 
   let settings =
-    ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+    ExpToSegment.Settings.of_core(~inline=Block, CoreSettings.off);
 
   /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>

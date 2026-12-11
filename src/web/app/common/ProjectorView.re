@@ -168,6 +168,7 @@ module Model = {
       (
         p: Base.projector,
         ~editor_active: bool,
+        ~shape_map: ProjectorCore.Shape.Map.t,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
         ~error: bool,
@@ -177,6 +178,7 @@ module Model = {
       )
       : status => {
     sort,
+    shape: ProjectorCore.Shape.Map.lookup(p.id, shape_map),
     error,
     warning,
     kind: p.kind,
@@ -197,7 +199,7 @@ module Model = {
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
       ) => {
-    let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    let {projectors, measured, term_data, selection_ids, shape_map, _}: CachedSyntax.t = syntax;
     /* Where the editor shows each error and warning. A projector hides its
        syntax, so a problem anywhere in it, projectors it folds included, is
        shown at the projector, as next/previous problem finds it. */
@@ -232,6 +234,7 @@ module Model = {
                 p,
                 ~sort=TermData.sort(id, term_data),
                 ~editor_active,
+                ~shape_map,
                 ~indicated,
                 ~selection_ids,
                 ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
@@ -265,9 +268,14 @@ let backing_deco =
 let projector_clss =
     (
       ~view_error: bool=false,
-      {kind, sort, indication, selected, error, warning}: Model.status,
+      {kind, sort, shape, indication, selected, error, warning}: Model.status,
     ) =>
-  ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
+  [
+    "projector",
+    ProjectorCore.Kind.name(kind),
+    Sort.show(sort),
+    ProjectorShape.s(shape),
+  ]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
