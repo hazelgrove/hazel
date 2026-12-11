@@ -1393,11 +1393,75 @@ let incomplete_tile_tests = [
     ~expected="hint \"m\" test 1",
     (),
   ),
+  /* A lone trailing hole is deliberately put on its own line by
+     body_doc (as for complete forms), so the space is not kept here. */
   test_format_seg(
     ~name="if/then without else, trailing hole",
     ~input="if c then ?",
     ~expected={|if c then
 ?|},
+    (),
+  ),
+  test_format_seg(
+    ~name="fun without arrow",
+    ~input="fun x",
+    ~expected="fun x",
+    (),
+  ),
+  test_format_seg(
+    ~name="fun/-> without body end",
+    ~input="fun x -> 1",
+    ~expected="fun x -> 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="case without end",
+    ~input="case x",
+    ~expected="case x",
+    (),
+  ),
+  test_format_seg(
+    ~name="case/rule without end",
+    ~input="case x | 1 => 2",
+    ~expected="case\nx\n| 1 => 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="test without end",
+    ~input="test 1",
+    ~expected="test 1",
+    (),
+  ),
+  test_format_seg(~name="unclosed paren", ~input="(1", ~expected="( 1", ()),
+  test_format_seg(~name="unclosed bracket", ~input="[1", ~expected="[ 1", ()),
+  test_format_seg(
+    ~name="unclosed paren then juxtaposition",
+    ~input="(1 2",
+    ~expected="( 1   2",
+    (),
+  ),
+  test_format_seg(
+    ~name="if without then",
+    ~input="if c",
+    ~expected="if c",
+    (),
+  ),
+  test_format_seg(
+    ~name="let with rest",
+    ~input="let x = 1 2",
+    ~expected="let x = 1   2",
+    (),
+  ),
+  test_format_seg(
+    ~name="let/= with trailing in",
+    ~input="let x = 1 in",
+    ~expected="let x = 1 in\n?",
+    (),
+  ),
+  test_format_seg(
+    ~name="type application unclosed",
+    ~input="f(1",
+    ~expected="f( 1",
     (),
   ),
 ];
