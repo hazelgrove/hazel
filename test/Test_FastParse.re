@@ -179,6 +179,10 @@ let tests = (
       "let x = 400.0 in let y = 250. in x +. y *. 2.",
     ),
     verbatim(
+      "float literals past six decimal places",
+      "let pi = 3.141592653589793 in let tiny = 0.0000001 in pi *. tiny",
+    ),
+    verbatim(
       "type alias keeps aliased-type parens",
       "type Model = ([Int], [(Int, Int)]) in 1",
     ),
