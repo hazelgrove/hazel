@@ -954,6 +954,8 @@ module View = {
            * same chunkiness mode the user had selected. */
           let chunk_override = drag_chunkiness_override(pointer);
           EdgeScroll.update(
+            ~container,
+            ~client_x=float_of_int(pointer.loc.col),
             ~client_y=float_of_int(pointer.loc.row),
             ~on_scroll=() => {
               let goal =
