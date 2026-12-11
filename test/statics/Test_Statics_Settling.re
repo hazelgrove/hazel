@@ -962,6 +962,16 @@ let tests = (
       ],
     ),
     marks_anywhere(
+      "An entry of a tuple pattern with an invalid label is marked for its label, not as a mismatch",
+      "let (1=x, y) : (Int, Int) = (1, 2) in y",
+      ["Invalid label", "Invalid tuple label", "Invalid tuple label"],
+    ),
+    marks_anywhere(
+      "An entry of a tuple with an invalid label is marked for its label, not as a mismatch",
+      "let x : (Int, Int) = (1=1, 2) in x",
+      ["Invalid label", "Invalid tuple label", "Invalid tuple label"],
+    ),
+    marks_anywhere(
       "A cons pattern with a wrong head is still checked for coverage",
       {|case [1] | "s" :: xs => 1 end|},
       [
