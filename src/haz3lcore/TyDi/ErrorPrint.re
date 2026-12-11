@@ -23,7 +23,10 @@ module Print = {
 
   /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>
-    term
+    (
+      settings.show_implicit_quantifiers
+        ? term : ImplicitQuantification.strip_any(term)
+    )
     |> Any.written_apart
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");

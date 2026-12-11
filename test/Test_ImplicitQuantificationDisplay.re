@@ -1,9 +1,12 @@
-/* Display and probe tests for implicit quantification (#1270):
+/* Display, result, stepper, and probe tests for implicit quantification (#1270):
    - CursorInspector shows outermost implicit `poly` when comparing types
      (including `Ana(InternallyInconsistent(_))`) even when the
      "Implicit quantifiers" setting is off.
+   - EvalResult and StepperView hide inserted `typfun`s and `@<...>` type
+     instantiations when the setting is off, and show them dimmed
+     (`.implicit-quantifier`) when on, while keeping explicit ones normal.
    - ProbeText.format_value and ProjectorInfo.utility_hidden strip implicit
-     `typfun`s (while utility_shown keeps them).
+     `typfun`s and `@<...>` instantiations (while utility_shown keeps them).
    - CachedSyntax.calculate refreshes shapes when ~show_implicit_quantifiers
      toggles. */
 
@@ -13,7 +16,9 @@ open Language;
 open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-let mk_globals = (~show_implicit_quantifiers: bool): Web.Globals.t => {
+let mk_globals =
+    (~show_fn_bodies=false, ~show_implicit_quantifiers: bool, ())
+    : Web.Globals.t => {
   let settings = Web.Settings.Model.init;
   Web.Globals.Model.init(
     ~settings={
@@ -21,6 +26,10 @@ let mk_globals = (~show_implicit_quantifiers: bool): Web.Globals.t => {
       core: {
         ...settings.core,
         show_implicit_quantifiers,
+        evaluation: {
+          ...settings.core.evaluation,
+          show_fn_bodies,
+        },
       },
     },
     (),
@@ -29,7 +38,7 @@ let mk_globals = (~show_implicit_quantifiers: bool): Web.Globals.t => {
 
 let inspect_exp =
     (~show_implicit_quantifiers: bool, ~message=?, info: Info.exp): H.t => {
-  let globals = mk_globals(~show_implicit_quantifiers);
+  let globals = mk_globals(~show_implicit_quantifiers, ());
   let msg = Option.value(message, ~default=info.message);
   Web.CursorInspector.exp_view(~globals, info.cls, msg, info)
   |> H.unsafe_convert_exn;
@@ -128,6 +137,72 @@ let eval_value = (code: string): Exp.t => {
 let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
   u.term_to_seg(~inline=true, Exp(value |> DHExp.strip_ascriptions))
   |> u.seg_to_string;
+
+let cached_statics_of = (code: string): CachedStatics.t => {
+  let z =
+    switch (Parser.to_zipper(~root=Exp, code)) {
+    | Some(z) => z
+    | None => failf("did not parse: %s", code)
+    };
+  CachedStatics.init(
+    ~settings=CoreSettings.on,
+    ~stitch=Fun.id,
+    ~is_dynamic_term=false,
+    ~root=Exp,
+    z,
+  );
+};
+
+let render_eval_result =
+    (~show_fn_bodies=false, ~show_implicit_quantifiers: bool, code: string)
+    : H.t => {
+  let globals = mk_globals(~show_fn_bodies, ~show_implicit_quantifiers, ());
+  let st = cached_statics_of(code);
+  let model =
+    Web.EvalResult.Update.calculate(
+      ~settings=globals.settings.core,
+      ~queue_worker=None,
+      ~is_edited=true,
+      st,
+      Web.EvalResult.Model.init,
+    );
+  let (nodes, _) =
+    Web.EvalResult.View.view(
+      ~globals,
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~selected=None,
+      ~locked=false,
+      model,
+    );
+  Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
+};
+
+let render_stepper = (~show_implicit_quantifiers: bool, code: string): H.t => {
+  let globals = mk_globals(~show_implicit_quantifiers, ());
+  let st = cached_statics_of(code);
+  let ctx =
+    SemanticCtx.of_ctx_and_env(
+      Builtins.ctx_init(None),
+      Builtins.closure_env,
+    );
+  let stepper =
+    Web.StepperView.Update.calculate(
+      ~settings=Util.Calc.NewValue(globals.settings.core),
+      ~ctx=Util.Calc.OldValue(ctx),
+      Util.Calc.NewValue(st.elaborated),
+      Web.StepperView.Model.init,
+    );
+  let nodes =
+    Web.StepperView.View.view(
+      ~globals,
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~selected=None,
+      stepper,
+    );
+  Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
+};
 
 let tests = (
   "ImplicitQuantification.Display",
@@ -470,6 +545,315 @@ let tests = (
           "measured total_rows matches hidden state",
           Measured.total_rows(s_off.measured),
           Measured.total_rows(s_back.measured),
+        );
+      },
+    ),
+    test_case(
+      "EvalResult hides inserted type instantiations and typfuns when off, dims when on",
+      `Quick,
+      () => {
+        /* Stuck branches keep inserted `Some@<Int>` and `None@<Int>` in the
+           evaluation result even with default `show_fn_bodies = false`. */
+        let branch_src = {|let x : Option(Int) = if ? then Some(1) else None in x|};
+        let off =
+          render_eval_result(~show_implicit_quantifiers=false, branch_src);
+        check(
+          bool,
+          "setting off hides @<Int> in result",
+          false,
+          String.is_substring(H.inner_text(off), ~substring="@<"),
+        );
+        check(
+          list(string),
+          "setting off has no dimmed spans",
+          [],
+          implicit_quantifier_texts(off),
+        );
+        let on =
+          render_eval_result(~show_implicit_quantifiers=true, branch_src);
+        check(
+          list(string),
+          "setting on dims both inserted @<Int> instantiations",
+          ["@< Int >", "@< Int >"],
+          implicit_quantifier_texts(on),
+        );
+
+        /* Function body with inserted `Some@<Int>` when `show_fn_bodies = true`. */
+        let fn_src = {|let f : Int -> Option(Int) = fun x -> Some(x) in f|};
+        let fn_off =
+          render_eval_result(
+            ~show_fn_bodies=true,
+            ~show_implicit_quantifiers=false,
+            fn_src,
+          );
+        check(
+          bool,
+          "fn result hides inserted @<Int> when off",
+          false,
+          String.is_substring(H.inner_text(fn_off), ~substring="@<"),
+        );
+        let fn_on =
+          render_eval_result(
+            ~show_fn_bodies=true,
+            ~show_implicit_quantifiers=true,
+            fn_src,
+          );
+        check(
+          list(string),
+          "fn result dims inserted @<Int> when on",
+          ["@< Int >"],
+          implicit_quantifier_texts(fn_on),
+        );
+
+        /* Implicit `typfun` in result is hidden when off, dimmed when on. */
+        let id_src = {|let id : a -> a = fun x -> x in id|};
+        let id_off =
+          render_eval_result(
+            ~show_fn_bodies=true,
+            ~show_implicit_quantifiers=false,
+            id_src,
+          );
+        check(
+          bool,
+          "result hides implicit typfun when off",
+          false,
+          String.is_substring(H.inner_text(id_off), ~substring="typfun"),
+        );
+        let id_on =
+          render_eval_result(
+            ~show_fn_bodies=true,
+            ~show_implicit_quantifiers=true,
+            id_src,
+          );
+        check(
+          list(string),
+          "result dims implicit typfun when on",
+          ["typfun a ->"],
+          implicit_quantifier_texts(id_on),
+        );
+
+        /* Explicit `Some@<Int>` is never hidden or dimmed; only inserted
+           `None@<Int>` is. */
+        let mixed_src = {|let x : Option(Int) = if ? then Some@<Int>(1) else None in x|};
+        let mixed_off =
+          render_eval_result(~show_implicit_quantifiers=false, mixed_src);
+        check(
+          bool,
+          "explicit @<Int> stays visible when off",
+          true,
+          String.is_substring(
+            H.inner_text(mixed_off),
+            ~substring="@< Int >",
+          ),
+        );
+        let mixed_on =
+          render_eval_result(~show_implicit_quantifiers=true, mixed_src);
+        check(
+          list(string),
+          "only inserted @<Int> is dimmed when on",
+          ["@< Int >"],
+          implicit_quantifier_texts(mixed_on),
+        );
+
+        /* Evaluated constructor `Some(1)` is not dimmed after specialization. */
+        let specialized_on =
+          render_eval_result(
+            ~show_implicit_quantifiers=true,
+            {|let x : Option(Int) = Some(1) in x|},
+          );
+        check(
+          list(string),
+          "specialized constructor has no dimmed spans",
+          [],
+          implicit_quantifier_texts(specialized_on),
+        );
+      },
+    ),
+    test_case(
+      "StepperView hides inserted type instantiations and typfuns when off, dims when on",
+      `Quick,
+      () => {
+        let ctor_src = {|let x : Option(Int) = Some(1) in x|};
+        let off = render_stepper(~show_implicit_quantifiers=false, ctor_src);
+        check(
+          bool,
+          "stepper hides inserted @<Int> when off",
+          false,
+          String.is_substring(H.inner_text(off), ~substring="@<"),
+        );
+        check(
+          list(string),
+          "stepper has no dimmed spans when off",
+          [],
+          implicit_quantifier_texts(off),
+        );
+        let on = render_stepper(~show_implicit_quantifiers=true, ctor_src);
+        check(
+          list(string),
+          "stepper dims inserted @<Int> when on",
+          ["@< Int >"],
+          implicit_quantifier_texts(on),
+        );
+
+        /* Hidden implicit TypAp step is auto-stepped when off, explicit when on. */
+        let st = cached_statics_of(ctor_src);
+        let off_settings = CoreSettings.on;
+        let on_settings = {
+          ...CoreSettings.on,
+          show_implicit_quantifiers: true,
+        };
+        let is_auto =
+          fun
+          | EvaluatorStep.AutoStep(_) => true
+          | AvailableSteps(_) => false;
+        check(
+          bool,
+          "implicit TypAp auto-steps when setting off",
+          true,
+          is_auto(
+            EvaluatorStep.get_status(
+              ~settings=off_settings,
+              st.elaborated,
+              Builtins.env_init,
+            ),
+          ),
+        );
+        check(
+          bool,
+          "implicit TypAp is an explicit step when setting on",
+          false,
+          is_auto(
+            EvaluatorStep.get_status(
+              ~settings=on_settings,
+              st.elaborated,
+              Builtins.env_init,
+            ),
+          ),
+        );
+
+        /* Explicit `@<Int>` stays visible and undimmed in the stepper while
+           implicit `typfun` is hidden when off and dimmed when on. */
+        let id_src = {|let id : a -> a = fun x -> x in id@<Int>(1)|};
+        let id_off = render_stepper(~show_implicit_quantifiers=false, id_src);
+        check(
+          bool,
+          "stepper hides implicit typfun when off",
+          false,
+          String.is_substring(H.inner_text(id_off), ~substring="typfun"),
+        );
+        check(
+          bool,
+          "stepper keeps explicit @<Int> when off",
+          true,
+          String.is_substring(H.inner_text(id_off), ~substring="@< Int >"),
+        );
+        let id_on = render_stepper(~show_implicit_quantifiers=true, id_src);
+        check(
+          list(string),
+          "stepper dims implicit typfun (and not explicit @<Int>) when on",
+          ["typfun a ->"],
+          implicit_quantifier_texts(id_on),
+        );
+
+        /* Taking a LetBind step preserves the implicit id on `typfun a ->`. */
+        let id_ret =
+          cached_statics_of({|let id : a -> a = fun x -> x in id|});
+        let on_fn_settings = {
+          ...on_settings,
+          evaluation: {
+            ...on_settings.evaluation,
+            show_fn_bodies: true,
+          },
+        };
+        let rec step_to_value = (fuel, exp) =>
+          if (fuel <= 0) {
+            fail("stepper did not finish");
+          } else {
+            switch (
+              EvaluatorStep.get_status(
+                ~settings=on_fn_settings,
+                exp,
+                Builtins.env_init,
+              )
+            ) {
+            | AutoStep(step)
+            | AvailableSteps([step, ..._]) =>
+              step_to_value(
+                fuel - 1,
+                Option.value_exn(EvaluatorStep.take_step(step)),
+              )
+            | AvailableSteps([]) => exp
+            };
+          };
+        let stepped = step_to_value(10, id_ret.elaborated);
+        let stepped_node =
+          Web.CodeViewable.view_segment(
+            ~globals=
+              mk_globals(
+                ~show_fn_bodies=true,
+                ~show_implicit_quantifiers=true,
+                (),
+              ),
+            ExpToSegment.exp_to_segment(
+              ~settings=
+                ExpToSegment.Settings.of_core(~inline=true, on_fn_settings),
+              stepped,
+            ),
+          )
+          |> H.unsafe_convert_exn;
+        check(
+          list(string),
+          "stepped implicit typfun stays dimmed",
+          ["typfun a ->"],
+          implicit_quantifier_texts(stepped_node),
+        );
+      },
+    ),
+    test_case(
+      "Probes strip inserted type instantiations when off and dim them when on",
+      `Quick,
+      () => {
+        let fn_val =
+          eval_value({|let f : Int -> Option(Int) = fun x -> Some(x) in f|});
+        let hidden =
+          render_with_utility(ProjectorInfo.utility_hidden, fn_val);
+        let shown = render_with_utility(ProjectorInfo.utility_shown, fn_val);
+        check(
+          bool,
+          "utility_hidden strips inserted @<Int>",
+          false,
+          String.is_substring(hidden, ~substring="@<"),
+        );
+        check(
+          bool,
+          "utility_shown keeps inserted @<Int>",
+          true,
+          String.is_substring(shown, ~substring="@< Int >"),
+        );
+        let probe_str =
+          probe_text_value(
+            {|let f : Int -> Option(Int) = fun x -> Some(x) in ^^probe(f)|},
+          );
+        check(
+          bool,
+          "ProbeText strips inserted @<Int>",
+          false,
+          String.is_substring(probe_str, ~substring="@<"),
+        );
+        /* Rendered probe segment via ProjectorView.simple_code dims `@<Int>`. */
+        let seg =
+          ProjectorInfo.utility_shown.term_to_seg(
+            ~inline=true,
+            Exp(fn_val |> DHExp.strip_ascriptions),
+          );
+        let probe_node =
+          Web.ProjectorView.simple_code(Web.FontMetrics.init, Sort.Exp, seg)
+          |> H.unsafe_convert_exn;
+        check(
+          list(string),
+          "ProjectorView.simple_code dims inserted @<Int>",
+          ["@< Int >"],
+          implicit_quantifier_texts(probe_node),
         );
       },
     ),

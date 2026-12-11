@@ -21,14 +21,16 @@
 
    Display, with the "Implicit quantifiers" setting off, hides an implicit
    `poly` only where it is outermost in a type shown as something's type,
-   and inserted `typfun`s in terms. Nested ones, and any type shown in an
-   error message, keep it (see `strip_typ`).
+   and inserted `typfun`s and `@<...>` type instantiations in terms. Nested
+   `poly`s, and any type shown in an error message, keep it (see
+   `strip_typ`). With the setting on, inserted `poly`s, `typfun`s, and
+   `@<...>` instantiations are shown dimmed.
 
-   The inserted `poly` binders and `typfun`s carry implicit ids
-   (`Id.derive_implicit`), which is how the display tells them apart from
-   written ones (`strip_typ`, `strip_exp`, and the "Show implicit
-   quantifiers" setting). Which names count as type variables agrees with
-   implicit polymorphism's written type variables (#2688): lowercase, and
+   The inserted `poly` binders, `typfun`s, and `TypAp` instantiations carry
+   implicit ids (`Id.derive_implicit`), which is how the display tells them
+   apart from written ones (`strip_typ`, `strip_exp`, `Code.view`, and the
+   "Implicit quantifiers" setting). Which names count as type variables agrees
+   with implicit polymorphism's written type variables (#2688): lowercase, and
    not a built-in type's name in the wrong case (`int` stays unbound, as
    the likely typo). */
 
@@ -43,11 +45,68 @@ let quantifiable = (name: string): bool =>
          String.equal(String.lowercase(t), String.lowercase(name))
        );
 
-/* Whether a binder was inserted by implicit quantification. */
-let is_implicit_tpat = (tp: TPat.t): bool =>
-  switch (tp.annotation.ids) {
+let has_implicit_id = (ids: list(Id.t)): bool =>
+  switch (ids) {
   | [id, ..._] => Id.is_implicit(id)
   | [] => false
+  };
+
+/* Whether a binder was inserted by implicit quantification. */
+let is_implicit_tpat = (tp: TPat.t): bool =>
+  has_implicit_id(tp.annotation.ids);
+
+/* Whether a type application (`e@<T>`) was inserted by elaboration
+   (e.g. polymorphic constructor instantiation) rather than written by the
+   user. */
+let is_implicit_typap = (e: Exp.t): bool =>
+  switch (e.term) {
+  | TypAp(_, _) => has_implicit_id(e.annotation.ids)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => false
   };
 
 /* Whether a type application's head names a type function (`f` in
@@ -570,13 +629,15 @@ let strip_typ = (ty: Typ.t): Typ.t =>
   | None => ty
   };
 
-/* A term as written: without the `typfun`s implicit quantification
-   inserted (at any depth; each one's `poly` is in a type), and each type
-   in it as [strip_typ] shows it. */
+/* A term as written: without the `typfun`s and `@<...>` instantiations
+   elaboration inserted (at any depth), and each type in it as [strip_typ]
+   shows it. */
 let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   switch (e.term) {
   | TypFun(tp, body, _) when is_implicit_tpat(tp) =>
     Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body)
+  | TypAp(fn, _) when is_implicit_typap(e) =>
+    Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn)
   | _ => continue(e)
   }
 /* At the root of a type in a term: its insides are left alone. */

@@ -690,26 +690,32 @@ module Transition = (EV: EV_MODE) => {
         kind: UpdateTest,
         is_value: true,
       });
-    | TypAp(d, tau) =>
+    | TypAp(inner, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
-      and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, d);
+      and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, inner);
       let instantiate = (tpat, body) => {
         let (binders, args) = DHExp.type_args(tpat, tau);
         DHExp.ty_subst_many(args, binders, body);
       };
       switch (DHExp.term_of(d')) {
       | Constructor(name, Some(Some({term: Poly(tpat, body), _}))) =>
-        /* A polymorphic constructor is specialized in place, keeping the
-           enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
-           constructors preserve their identity through specialization. */
+        /* A polymorphic constructor is specialized in place. For an explicit
+           `TypAp` (`None@<Int>`), keep the enclosing `TypAp`'s id (`rewrap`)
+           so probes on `None@<Int>` preserve their identity. For an implicit
+           `TypAp` inserted by elaboration (`None`), keep the inner
+           constructor's source id instead so the specialized value is not
+           tagged with an implicit id. */
         let (binders, args) = DHExp.type_args(tpat, tau);
+        let (_, ctor_rewrap) = DHExp.unwrap(d');
+        let result_rewrap =
+          ImplicitQuantification.is_implicit_typap(d) ? ctor_rewrap : rewrap;
         Step({
           expr:
             Constructor(
               name,
               Some(Some(Typ.subst_many(args, binders, body))),
             )
-            |> rewrap,
+            |> result_rewrap,
           side_effects: [],
           kind: TypFunAp,
           is_value: true,

@@ -1947,8 +1947,7 @@ and uexp_to_info_map_core =
               | None => ctor_ty_for_ann
               };
             ConstructorStaticsHelpers.wrap_typ_param_aps(
-              ~rewrap,
-              Constructor(ctr, Some(Some(schema))) |> Exp.fresh,
+              Constructor(ctr, Some(Some(schema))) |> rewrap,
               type_args,
             );
           };

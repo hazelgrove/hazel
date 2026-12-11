@@ -103,7 +103,7 @@ let semantics = (~globals: Globals.t): section => {
       "Implicit quantifiers",
       globals.settings.core.show_implicit_quantifiers,
       ShowImplicitQuantifiers,
-      "Show the poly and typfun inserted for lowercase type variables that nothing binds, so that a -> a shows as poly a -> a -> a",
+      "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed",
     ),
     toggle(
       "Code completion",

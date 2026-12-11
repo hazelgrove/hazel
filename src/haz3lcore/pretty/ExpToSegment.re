@@ -2217,7 +2217,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, [mk_form(Forall, id, [p])] @ e);
   | TypFun(tp, e, _) =>
     // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
+    let id = {
+      let id = exp |> Exp.rep_id;
+      ImplicitQuantification.is_implicit_tpat(tp) && !Id.is_implicit(id)
+        ? Id.derive_implicit(~salt="implicit-typfun", TPat.rep_id(tp)) : id;
+    };
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ e = go(e);
     let name =
@@ -3162,7 +3166,11 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     and+ t = go(t);
     wrap(typ, [mk_form(Rec, id, [tp])] @ t);
   | Poly(tp, t) =>
-    let id = typ |> Typ.rep_id;
+    let id = {
+      let id = typ |> Typ.rep_id;
+      ImplicitQuantification.is_implicit_tpat(tp) && !Id.is_implicit(id)
+        ? Id.derive_implicit(~salt="implicit-poly", TPat.rep_id(tp)) : id;
+    };
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(Poly, id, [tp])] @ t);
@@ -3804,7 +3812,7 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
     switch (p) {
     | Tile(t) =>
       let dup = List.exists(~f=i => Hashtbl.mem(seen, (t.id, i)), t.shards);
-      let id = dup ? Id.mk() : t.id;
+      let id = dup ? Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk() : t.id;
       List.iter(~f=i => Hashtbl.replace(seen, (id, i), ()), t.shards);
       Tile({
         ...t,

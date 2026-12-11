@@ -91,6 +91,15 @@ type extras = {
 
 let no_extras = (_: Id.t): option(extras) => None;
 
+let is_implicit_quantifier_tile = (~show_implicit_poly: bool, t: Tile.t): bool =>
+  Id.is_implicit(t.id)
+  && (
+    t.form == Form.Compound(TypFun)
+    || t.form == Form.Compound(ApExpTyp)
+    || show_implicit_poly
+    && t.form == Form.Compound(Poly)
+  );
+
 let view =
     (
       ~classes=no_classes,
@@ -193,17 +202,26 @@ let view =
     };
   };
 
-  let rec of_segment = (seg: Segment.t): list(Node.t) =>
+  let rec of_segment = (~in_implicit=false, seg: Segment.t): list(Node.t) =>
     List.concat_map(
       ~f=
         fun
         | Piece.Tile(t) => {
+            let is_implicit =
+              !in_implicit
+              && is_implicit_quantifier_tile(
+                   ~show_implicit_poly=settings.core.show_implicit_quantifiers,
+                   t,
+                 );
             /* fold_left (not Aba.join, which folds right-to-left) so DeferredLinebreaks
              * side effects fire in document order, matching Measured.of_segment */
             let nodes =
               Aba.fold_left(
                 i => [of_delim(t, i)],
-                (acc, seg, i) => acc @ of_segment(seg) @ [of_delim(t, i)],
+                (acc, seg, i) =>
+                  acc
+                  @ of_segment(~in_implicit=in_implicit || is_implicit, seg)
+                  @ [of_delim(t, i)],
                 Aba.mk(t.shards, t.children),
               );
             let _ =
@@ -213,7 +231,9 @@ let view =
                 ();
               | None => ()
               };
-            switch (classes(t.id), extras(t.id)) {
+            let clss =
+              (is_implicit ? ["implicit-quantifier"] : []) @ classes(t.id);
+            switch (clss, extras(t.id)) {
             | ([], None) => nodes
             | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
             | (clss, Some({attrs, after})) => [

@@ -64,10 +64,10 @@ type t = {
   indentation_ux: bool,
   flip_animations: bool,
   display_warnings: bool,
-  /* Show the `poly`s and `typfun`s that implicit quantification inserts
-     (ImplicitQuantification) in types and elaborated terms, marked as
-     implicit. Off shows types as written: `a -> a`, not
-     `poly a -> a -> a`. */
+  /* Show the `poly`s, `typfun`s, and `@<...>` type instantiations that
+     elaboration inserts (ImplicitQuantification / polymorphic constructors),
+     dimmed. Off hides them: `a -> a` rather than `poly a -> a -> a`, and
+     `Some(1)` rather than `Some@<Int>(1)`. */
   [@sexp.default false] [@yojson.default false]
   show_implicit_quantifiers: bool,
   /* "Character-level mouse". When false (default), a mouse drag does
