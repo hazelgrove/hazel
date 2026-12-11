@@ -16,7 +16,7 @@ let custom_statics_deferred_ap:
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),
     StaticsBase.Map.t,
-    list(Exp.t),
+    list(TupleEntry.t(Exp.t)),
     ~elab_term: Exp.t
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);

@@ -1339,7 +1339,12 @@ module PositionalArguments = {
       [
         test_case(name ++ " rejects named arguments", `Quick, () =>
           List.iter(
-            ["tup=(a=1, b=2), `a`", "(a=1, b=2), lab=`a`"],
+            [
+              "tup=(a=1, b=2), `a`",
+              "(a=1, b=2), lab=`a`",
+              "tup=_, `a`",
+              "_, lab=`a`",
+            ],
             ~f=args => {
               let program = name ++ "(" ++ args ++ ")";
               check(
@@ -1353,7 +1358,7 @@ module PositionalArguments = {
         ),
         test_case(name ++ " accepts explicit positional arguments", `Quick, () =>
           List.iter(
-            ["(a=1, b=2), `a`", "_=(a=1, b=2), _=`a`"],
+            ["(a=1, b=2), `a`", "_=(a=1, b=2), _=`a`", "_, `a`"],
             ~f=args => {
               let program = name ++ "(" ++ args ++ ")";
               check(
