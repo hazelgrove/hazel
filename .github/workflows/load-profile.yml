@@ -45,7 +45,7 @@ jobs:
           cp $GITHUB_WORKSPACE/scripts/load_profile.mjs /tmp/lp/
           google-chrome --version
           node --max-old-space-size=6000 /tmp/lp/load_profile.mjs http://localhost:8111 $GITHUB_WORKSPACE/_build/default/src/web/www $GITHUB_WORKSPACE/load-profile \
-            "" livelits-foreign-data-beside-the-program livelits-pinball-foreign-state livelits-pinball livelits-gnome-dig-foreign-state \
+            "" livelits-foreign-data-beside-the-program livelits-pinball-foreign-model livelits-pinball livelits-gnome-dig-foreign-model \
             2>&1 | tee $GITHUB_WORKSPACE/load-profile.log
           exit ${PIPESTATUS[0]}
         timeout-minutes: 60
