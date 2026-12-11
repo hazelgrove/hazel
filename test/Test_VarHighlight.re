@@ -596,6 +596,38 @@ let test_ctr_def_named_like_its_type =
     },
   );
 
+let test_bare_ctr_def_named_like_its_type =
+  test_case(
+    "Constructor: bare definition sharing its type's name is not a type reference",
+    `Quick,
+    () => {
+      let exp = parse_exp("type Foo = Foo + Bar in let v : Foo = Foo in v");
+      let info_map = statics(exp);
+      let defs =
+        List.filter(
+          ~f=
+            ((_, info: Info.t)) =>
+              switch (info) {
+              | InfoTyp(ti) => Info.typ_is_constructor_expected(ti)
+              | _ => false
+              },
+          find_tvar_refs(info_map, "Foo"),
+        );
+      check(bool, "found bare constructor definition", true, defs != []);
+      List.iter(
+        ~f=
+          ((_, info)) =>
+            check(
+              option(string),
+              "bare constructor definition has no binding site",
+              None,
+              Info.get_binding_site(info) |> Option.map(~f=Id.to_string),
+            ),
+        defs,
+      );
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
@@ -615,5 +647,6 @@ let tests = (
     test_ctr_ref_to_siblings,
     test_ctr_pat_in_case,
     test_ctr_def_named_like_its_type,
+    test_bare_ctr_def_named_like_its_type,
   ],
 );
