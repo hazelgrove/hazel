@@ -838,14 +838,15 @@ let value_view =
     | (Some(_), Some(goal)) =>
       let target_width = max(1, goal.col);
       /* Inline: width isn't linear in budget (Abbreviate is discrete), so
-       * bisect. Block: wrap width is target_width directly. */
+       * bisect. Block: wrap width is target_width directly, floored as the
+       * drawer draws it, so a drag never stores a narrower width. */
       let budget =
         switch (display) {
         | Inline =>
           let width_at = (b: int): int =>
             abbreviated_seg_of(utility, b, sample.value) |> snd;
           find_best_budget(width_at, target_width);
-        | Block => target_width
+        | Block => max(ValueOutline.min_width, target_width)
         };
       display == Block && ctx.first_sample == Some(sample.id)
         ? local(SetDrawerWidth(budget))
