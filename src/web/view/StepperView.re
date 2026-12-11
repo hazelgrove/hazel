@@ -23,7 +23,8 @@ module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type tab =
     | Write
-    | Step;
+    | Step
+    | Strategy;
 
   /* The write box at the end of an unfinished chain. Its text stays while
    * the row exists, and goes with it. */
@@ -121,9 +122,9 @@ module Model = {
     };
 
   /* The box's tabs, its default first. A cell's stepper steps a program,
-   * so it starts on Step. */
+   * so it has no Strategy tab, and starts on Step. */
   let tabs = (~settings as _: CoreSettings.t, ~cell: bool): list(tab) =>
-    cell ? [Step, Write] : [Write, Step];
+    cell ? [Step, Write] : [Write, Step, Strategy];
 
   /* Whether nothing is typed in the box. */
   let is_empty = (box: box): bool =>
@@ -614,12 +615,12 @@ module Update = {
               local.box,
             ),
         });
-      /* Step acts on the whole goal, so it drops a selection made to
-       * write a part's replacement. */
+      /* Step and Proof strategy act on the whole goal, so they drop a
+       * selection made to write a part's replacement. */
       | (Tab(tab), Some(box)) =>
         let (goal, box) =
           switch (tab, selected_part(local.goal)) {
-          | (Step, Some(_)) =>
+          | (Step | Strategy, Some(_)) =>
             let unselected =
               CodeSelectable.Update.update(
                 ~settings,
@@ -640,7 +641,7 @@ module Update = {
                 },
               ),
             );
-          | (Write | Step, _) => (local.goal, box)
+          | (Write | Step | Strategy, _) => (local.goal, box)
           };
         set({
           ...local,
@@ -765,6 +766,8 @@ module Update = {
               : [i, ...local.expanded],
         })
         |> return_quiet(~logged=true)
+      /* A strategy is an occasional intervention, so the box after it
+       * opens on the stepper's default tab. */
       | (Wrote(next), _) =>
         {
           ...model,
@@ -774,7 +777,8 @@ module Update = {
               next,
               tab:
                 switch (local.box) {
-                | Some({tab, _}) => tab
+                | Some({tab: Some((Write | Step) as tab), _}) => Some(tab)
+                | Some({tab: Some(Strategy) | None, _})
                 | None => None
                 },
             }),
@@ -1117,6 +1121,20 @@ module View = {
     | Parens(_) => ""
     };
 
+  /* Whether the checker says cases are still to write on a split. */
+  let cases_missing = (row: Rows.t): bool =>
+    Picker.Patches.cases_missing(
+      Option.value_map(row.entry, ~default=[], ~f=(e: ProofMap.entry) =>
+        e.marks
+      ),
+    );
+
+  /* A split's dark section, holding its bars and its cases' slots. While
+   * cases are missing its bars and left edge are tinted as an error, and
+   * once the last one is written they aren't. */
+  let split_classes = (row: Rows.t): list(string) =>
+    ["step-section", "arm"] @ (cases_missing(row) ? ["missing-cases"] : []);
+
   open WebUtil;
 
   type event =
@@ -1175,7 +1193,7 @@ module View = {
    * The same syntax always takes the same space, so status never moves the
    * proof (no scroll jumps). It shows only on the lozenge, by its border,
    * and as a popup above it, hidden until the lozenge is clicked, holding
-   * the message and any detail. */
+   * the message, any detail and the repair buttons. */
   module Row = {
     /* A lozenge: a step's justification, or a case's keyword. With
      * something to explain it reads as a button, and clicking it opens a
@@ -1216,6 +1234,7 @@ module View = {
           ~delete: option(Ui_effect.t(unit)),
           /* A pattern no case of a split covers, which its popup names. */
           ~missing: option(Any.t)=None,
+          ~repair: list(Node.t)=[],
           ~editor_view: Node.t,
           ~justification: Node.t,
           /* Collapsed side conditions, drawn left of the lozenge. */
@@ -1231,9 +1250,9 @@ module View = {
         | Incomplete => (["incomplete"], [])
         | Broken(mark) => (
             ["broken"],
-            ProofMarkView.message(~globals, ~missing?, mark),
+            ProofMarkView.message(~globals, ~missing?, mark) @ repair,
           )
-        | Blocked => (["blocked"], [Node.text(blocked_note)])
+        | Blocked => (["blocked"], [Node.text(blocked_note)] @ repair)
         };
       let justification = lozenge(~popup=popup_body, justification);
       let delete_button =
@@ -1328,6 +1347,64 @@ module View = {
           ),
         ],
       );
+
+    /* The repairs a broken step offers beyond what its line has (the
+     * line already deletes it): for an axiom that doesn't apply, trying
+     * the other direction; for a split whose cases miss a pattern, adding
+     * a case. */
+    let repairs =
+        (
+          ~settings as _: CoreSettings.t,
+          ~edit_syntax: Picker.Patches.patch => Ui_effect.t(unit),
+          /* The step's goal, which the repairs are checked from. */
+          ~goal: option(Picker.Goal.t),
+          ~proof_map: ProofMap.t,
+          status: Rows.Status.t,
+          step: Proof.t,
+        )
+        : list(Node.t) => {
+      let button = (~tooltip, label, patch) =>
+        Widgets.button(~clss=["proof-button"], ~tooltip, Node.text(label), _ =>
+          edit_syntax(patch)
+        );
+      switch (status) {
+      | Broken(mark) =>
+        let flip =
+          switch (mark) {
+          | RuleDoesNotApply(_) =>
+            Option.bind(goal, ~f=goal =>
+              Picker.Patches.flip_direction(
+                ~statics=Picker.Goal.statics(goal),
+                ~proof_map,
+                step,
+              )
+            )
+            |> Option.map(
+                 ~f=
+                   button(
+                     ~tooltip="Apply the equality in the other direction",
+                     "Try other direction",
+                   ),
+               )
+            |> Option.to_list
+          | _ => []
+          };
+        let add_case =
+          (
+            Picker.Patches.cases_missing([mark])
+              ? Picker.Patches.add_case(step) : None
+          )
+          |> Option.map(
+               ~f=button(~tooltip="Add a case to fill in", "Add case"),
+             )
+          |> Option.to_list;
+        flip @ add_case;
+      | Clean
+      | Incomplete
+      | Blocked
+      | Pending => []
+      };
+    };
   };
 
   /* A side condition: a circle on a line, which opens into a section
@@ -1366,7 +1443,13 @@ module View = {
     };
 
     let view =
-        (~globals: Globals.t, ~toggle: Ui_effect.t(unit), ob: Obligation.t) => {
+        (
+          ~globals: Globals.t,
+          ~edit_syntax: Picker.Patches.patch => Ui_effect.t(unit),
+          ~exits: list(Obligations.Exits.t),
+          ~toggle: Ui_effect.t(unit),
+          ob: Obligation.t,
+        ) => {
       let (_, label) = kind(ob.kind);
       let code = code(~globals);
       let goal = ob.goal;
@@ -1390,6 +1473,24 @@ module View = {
             [div_c("step-output", [code(Exp(truth))])],
           ),
         ];
+      let exit = (e: Obligations.Exits.t) =>
+        Node.button(
+          ~attrs=
+            (
+              switch (e.patch) {
+              | Some(patch) => [
+                  Attr.classes(["condition-exit"]),
+                  Attr.on_click(_ => edit_syntax(patch)),
+                ]
+              | None => [
+                  Attr.classes(["condition-exit", "disabled"]),
+                  Attr.disabled,
+                ]
+              }
+            )
+            @ [Attr.title(e.title)],
+          [Node.text(e.label)],
+        );
       let rows =
         switch (ob.discharge, Obligation.remote_fact(ob)) {
         | (Remote(_), Some((name, _))) => closed(name)
@@ -1408,7 +1509,12 @@ module View = {
               ~equiv=Row.equiv_hidden(),
               [
                 div_c("step-unknown", [Node.text("?")]),
-                div_c("condition-hint", [Node.text("Not proven yet.")]),
+                switch (exits) {
+                | [] =>
+                  div_c("condition-hint", [Node.text("Not proven yet.")])
+                | [_, ..._] =>
+                  div_c("condition-exits", List.map(~f=exit, exits))
+                },
               ],
             ),
             Row.target(~globals),
@@ -1577,6 +1683,7 @@ module View = {
       switch (tab) {
       | Write => "Write"
       | Step => "Step"
+      | Strategy => "Strategy"
       };
 
     /* The tab the user picked, or the stepper's default, its first. */
@@ -1898,6 +2005,44 @@ module View = {
           items == [] ? [] : [div_c("box-items", List.mapi(~f=item, items))]
         );
       };
+      let strategies = () => {
+        let button = (~clss=[], ~tooltip, contents, effect) =>
+          Node.div(
+            ~attrs=[
+              Attr.classes(["strategy-button"] @ clss),
+              Attr.title(tooltip),
+              Attr.on_click(_ => effect),
+            ],
+            contents,
+          );
+        /* A strategy is an occasional intervention: after one, the box
+         * goes back to writing steps. */
+        let write_whole = term =>
+          Ui_effect.Many([
+            inject(Tab(Write)),
+            write({
+              at: None,
+              step: Proof.fresh(term),
+            }),
+          ]);
+        let strategy = (~intro, s: Picker.Strategies.strategy) =>
+          button(
+            ~clss=intro ? ["intro"] : [],
+            ~tooltip=s.tooltip,
+            [Node.text(s.label)],
+            write_whole(s.writes),
+          );
+        let intros = Picker.Strategies.intros(goal);
+        div_c(
+          "strategy-buttons",
+          List.map(~f=strategy(~intro=true), intros)
+          @ (intros == [] ? [] : [div_c("strategy-separator", [])])
+          @ List.map(
+              ~f=strategy(~intro=false),
+              Picker.Strategies.general(goal),
+            ),
+        );
+      };
       /* In pixels from the goal's first column, which the box's text
        * lines up with. The arrow starts just under the goal and ends at
        * the middle of the box's input, 55px further down. */
@@ -1962,6 +2107,7 @@ module View = {
             switch (tab) {
             | Write => input()
             | Step => []
+            | Strategy => [strategies()]
             },
           ),
         ]
@@ -1985,6 +2131,8 @@ module View = {
         /* The statics of the proof text. */
         ~info_map: Statics.Map.t,
         ~proof_map: ProofMap.t,
+        /* What a pending side condition offers to discharge it. */
+        ~exits: Obligation.t => list(Obligations.Exits.t),
         proof: Proof.t,
         model: Model.t,
       )
@@ -2413,7 +2561,13 @@ module View = {
                   i =>
                     List.nth(conditions, i)
                     |> Option.map(~f=ob =>
-                         Condition.view(~globals, ~toggle=toggle(i), ob)
+                         Condition.view(
+                           ~globals,
+                           ~edit_syntax,
+                           ~exits=checking(row) ? [] : exits(ob),
+                           ~toggle=toggle(i),
+                           ob,
+                         )
                        ),
                 open_conditions,
               )
@@ -2429,6 +2583,20 @@ module View = {
           ~checking=checking(row),
           ~delete=Some(edit_syntax(Picker.Patches.remove(step))),
           ~missing,
+          ~repair=
+            Row.repairs(
+              ~settings=globals.settings.core,
+              ~edit_syntax,
+              ~goal=
+                switch (Model.find(row.key, model)) {
+                | Some({goal, checking: false, _}) => Some(goal)
+                | Some({checking: true, _})
+                | None => None
+                },
+              ~proof_map,
+              status,
+              step,
+            ),
           ~editor_view=goal_view(~hints=false, ~prev_broken, row),
           ~justification=Node.text(justification(step)),
           ~dots,
@@ -2679,10 +2847,17 @@ module View = {
             ),
           ],
         );
-      | (Cases(case_rows), Cases(scrut, _)) =>
-        split(~keyword="cases", ~typed=true, row, scrut, case_rows)
-      | (Cases(case_rows), Induction(scrut, _)) =>
-        split(~keyword="induction", ~typed=false, row, scrut, case_rows)
+      | (Cases(case_rows), Cases(scrut, cases)) =>
+        split(~keyword="cases", ~typed=true, row, scrut, cases, case_rows)
+      | (Cases(case_rows), Induction(scrut, cases)) =>
+        split(
+          ~keyword="induction",
+          ~typed=false,
+          row,
+          scrut,
+          cases,
+          case_rows,
+        )
       /* Not an arm: the part the goal above underlines, rewritten in a box
        * an arrow runs to from that part, as the write box's does. */
       | (Focus(rows), Focus(_)) => focus_box(row, rows)
@@ -2725,9 +2900,15 @@ module View = {
         ),
       ];
     }
-    and split = (~keyword, ~typed, row: Rows.t, scrut: Exp.t, case_rows) => {
+    and split =
+        (~keyword, ~typed, row: Rows.t, scrut: Exp.t, cases, case_rows) => {
       let step = row.step;
       let anchor = Proof.rep_id(step);
+      let set_cases = cases =>
+        switch (Picker.Patches.set_cases(step, cases)) {
+        | Some(patch) => edit_syntax(patch)
+        | None => Ui_effect.Ignore
+        };
       /* The facts a case adds to the split's scope: the case equation or
        * the inductive hypotheses. */
       let outer_facts =
@@ -2779,6 +2960,17 @@ module View = {
           ]
         };
       let case = (i, (pat: Pat.t, rows)) => {
+        let remove_case =
+          Widgets.button(
+            Icons.trash,
+            _ =>
+              switch (ListUtil.remove_nth(i, cases)) {
+              | Some(cases) => set_cases(cases)
+              | None => Ui_effect.Ignore
+              },
+            ~tooltip="Remove case",
+            ~clss=["subtle-button"],
+          );
         let pattern =
           splice(
             ~step,
@@ -2815,11 +3007,28 @@ module View = {
         [
           div_c(
             "step-arm-bar",
-            [bar_keyword("case"), pattern] @ note @ lozenge,
+            [bar_keyword("case"), pattern] @ note @ [remove_case] @ lozenge,
           ),
           div_c("step-slot", chain(~unreached, rows)),
         ];
       };
+      /* Any split can take another case. While cases are missing the
+       * button shows without a hover, as what to do next. */
+      let missing = cases_missing(row);
+      let add_case =
+        Picker.Patches.add_case(step)
+        |> Option.map(~f=patch =>
+             Widgets.button(
+               Node.text("Case ..."),
+               ~tooltip="Add case",
+               ~clss=
+                 ["subtle-button", "add-case-button"]
+                 @ (missing ? ["missing"] : []),
+               _ =>
+               edit_syntax(patch)
+             )
+           )
+        |> Option.to_list;
       /* The scrutinee is edited in place, in the bar that opens the C. */
       let scrut_bar =
         div_c(
@@ -2841,9 +3050,11 @@ module View = {
           @ (typed ? typed_of(Exp.rep_id(scrut)) : []),
         );
       [
-        div_c(
-          "step-section arm",
-          [scrut_bar] @ List.concat(List.mapi(~f=case, case_rows)),
+        Node.div(
+          ~attrs=[Attr.classes(split_classes(row))],
+          [scrut_bar]
+          @ List.concat(List.mapi(~f=case, case_rows))
+          @ add_case,
         ),
       ];
     };

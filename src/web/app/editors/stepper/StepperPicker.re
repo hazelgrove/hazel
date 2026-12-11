@@ -41,14 +41,39 @@ module Terms = {
       body: step,
     });
 
+  /* The splits start with no cases: the user adds them in the split's
+   * row. */
+  let cases = (~exp: Exp.t): TermBase.Proof.term =>
+    Cases(embed_exp(exp), []);
+
+  let induction = (~exp: Exp.t): TermBase.Proof.term =>
+    Induction(embed_exp(exp), []);
+
+  let forall = (): TermBase.Proof.term =>
+    Forall(Pat.fresh(EmptyHole), Proof.fresh(EmptyHole));
+
   /* The wrapping forms start with a hole for a body, so inserting one
    * never discards proof text: the hole it replaces reappears inside the
    * new scope. Because `;` prints flat, inserting one before a step
    * reparses with that step and the rest of the chain inside the new
    * scope, which is the intended reading. */
-  /* `assume <name> = <exp> => ?`. */
+  /* `assume <name> = <exp> => ?`. `fresh_fact_name` gives a name that
+   * hides nothing in scope. */
   let assume = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
     Assume(embed_exp(exp), Pat.fresh(Var(name)), Proof.fresh(EmptyHole));
+
+  /* A name for a new fact that no variable or fact in `ctx` has: `h`,
+   * else `h1`, `h2`, ... */
+  let fresh_fact_name = (ctx: Ctx.t): Var.t => {
+    let taken = x =>
+      Option.is_some(Ctx.lookup_var(ctx, x))
+      || Option.is_some(Ctx.lookup_theorem(ctx, x));
+    let rec go = i => {
+      let x = i == 0 ? "h" : "h" ++ string_of_int(i);
+      taken(x) ? go(i + 1) : x;
+    };
+    go(0);
+  };
 
   let revert = (~exp: Exp.t): TermBase.Proof.term =>
     Revert(embed_exp(exp), None, Proof.fresh(EmptyHole));
@@ -134,6 +159,106 @@ module Patches = {
       | _ => Proof.fresh(Seq(body, step))
       },
     );
+
+  /* The repair for an axiom step that doesn't apply: the same step in
+   * the other direction, when that checks from the step's goal. A
+   * one-step focus is drawn as its step, so it offers its step's repair. */
+  let rec flip_direction =
+          (~statics: ProofStatics.t, ~proof_map: ProofMap.t, step: Proof.t)
+          : option(patch) =>
+    switch (step.term, StepperRows.single_step(step)) {
+    | (AxiomStep({direction, equality, instantiation}), _) =>
+      let flipped: Proof.t = {
+        ...step,
+        term:
+          AxiomStep({
+            direction: Direction.toggle(direction),
+            equality,
+            instantiation,
+          }),
+      };
+      switch (ProofMap.lookup(Proof.rep_id(step), proof_map)) {
+      | Some({incoming: Some(goal), ctx, _})
+          when
+            Evaluator.Proofs.check_proof(~statics, ~ctx, ~goal, flipped)
+            |> ProofMap.error_ids == [] =>
+        Some(
+          EditorTransform.mk_proof_patch(
+            ~target_id=Proof.rep_id(step),
+            flipped,
+          ),
+        )
+      | _ => None
+      };
+    | (_, Some(inner)) => flip_direction(~statics, ~proof_map, inner)
+    | (_, None) => None
+    };
+
+  /* Adding or removing a split's case rewrites the whole node. */
+  let set_cases =
+      (step: Proof.t, cases: list((Pat.t, Proof.t))): option(patch) => {
+    let rewrite = term =>
+      Some(
+        EditorTransform.mk_proof_patch(
+          ~target_id=Proof.rep_id(step),
+          Proof.fresh(term),
+        ),
+      );
+    switch (step.term) {
+    | Cases(scrut, _) => rewrite(Cases(scrut, cases))
+    | Induction(scrut, _) => rewrite(Induction(scrut, cases))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Seq(_)
+    | Parens(_)
+    | AxiomStep(_)
+    | AlgebriteStep(_)
+    | EvalStep
+    | Focus(_)
+    | Forall(_)
+    | Assume(_)
+    | Alias(_)
+    | Generalize(_)
+    | Revert(_)
+    | Have(_) => None
+    };
+  };
+
+  /* Whether the checker's `marks` on a split say cases are still to
+   * write: some are missing, or it couldn't tell which are needed. This
+   * decides only how a split asks for one; any split can take one. */
+  let cases_missing = (marks: list(ProofMark.t)): bool =>
+    List.exists(marks, ~f=m =>
+      Poly.equal(m, ProofMark.InductionNotExhaustive)
+      || Poly.equal(m, ProofMark.InductionScrutineeUntyped)
+    );
+
+  /* A new case, `| ? => ?`, after a split's others. Offered on every
+   * split, whether or not its cases already cover its scrutinee: a case
+   * the checker finds redundant says so itself. */
+  let add_case = (step: Proof.t): option(patch) => {
+    let new_case = (Pat.fresh(EmptyHole), Proof.fresh(EmptyHole));
+    switch (step.term) {
+    | Cases(_, cases)
+    | Induction(_, cases) => set_cases(step, cases @ [new_case])
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Seq(_)
+    | Parens(_)
+    | AxiomStep(_)
+    | AlgebriteStep(_)
+    | EvalStep
+    | Focus(_)
+    | Forall(_)
+    | Assume(_)
+    | Alias(_)
+    | Generalize(_)
+    | Revert(_)
+    | Have(_) => None
+    };
+  };
 };
 
 // Goals
@@ -1039,5 +1164,85 @@ module Ghost = {
       pick,
       result,
     };
+  };
+};
+
+/* The Proof strategy tab: the goal's own introduction, then the
+ * strategies any goal can use. Each writes its form with holes for the
+ * user to fill in. */
+module Strategies = {
+  type strategy = {
+    label: string,
+    /* What it writes and what for. */
+    tooltip: string,
+    writes: TermBase.Proof.term,
+  };
+
+  /* Those the checker accepts from the goal. `assume` is offered only on
+   * an implication `A ==> B`, and writes `A` in for its fact. */
+  let intros = (goal: Goal.t): list(strategy) => {
+    let written = goal.written;
+    let assume =
+      switch (ProofRule.implication(written)) {
+      | None => []
+      | Some((antecedent, _)) => [
+          {
+            label: "Assume",
+            tooltip: "Writes `assume h = A =>`: for a goal A ==> B, adds A as the fact h and proves B",
+            writes:
+              Terms.assume(
+                ~name=Terms.fresh_fact_name(Goal.typing_ctx(goal)),
+                ~exp=antecedent,
+              ),
+          },
+        ]
+      };
+    [
+      {
+        label: "Forall",
+        tooltip: "Writes `forall x =>`: names the argument, to prove the body for any x",
+        writes: Terms.forall(),
+      },
+      ...assume,
+    ]
+    |> List.filter(~f=s =>
+         check(goal, written, Proof.fresh(s.writes)) != None
+       );
+  };
+
+  /* `goal` names the fact `have` adds, as for `assume`. */
+  let general = (goal: Goal.t): list(strategy) => {
+    let hole = Exp.fresh(EmptyHole);
+    [
+      {
+        label: "Induction",
+        tooltip: "Writes `induction x end`: one case per form of x, each with its inductive hypotheses",
+        writes: Terms.induction(~exp=hole),
+      },
+      {
+        label: "Cases",
+        tooltip: "Writes `cases e end` on any expression: one case per form of its value, each with its case equation `case_eq`",
+        writes: Terms.cases(~exp=hole),
+      },
+      {
+        label: "Have",
+        tooltip: "Writes `have h = ? proof ? =>`: proves a stepping-stone fact h first, then uses it here",
+        writes:
+          Terms.have(
+            ~name=Terms.fresh_fact_name(Goal.typing_ctx(goal)),
+            ~exp=hole,
+          ),
+      },
+      {
+        label: "Generalize",
+        tooltip: "Writes `generalize x =>`: makes x arbitrary again, a forall in the goal, e.g. before induction",
+        writes: Terms.generalize(~exp=hole),
+      },
+      {
+        label: "Revert",
+        tooltip: "Writes `revert <fact> =>`: moves a fact back into the goal as fact ==> goal, e.g. before induction",
+        writes: Terms.revert(~exp=hole),
+      },
+    ];
   };
 };

@@ -403,7 +403,7 @@ module Walk = {
       },
     ),
     test_case(
-      "a step that doesn't apply is broken",
+      "a step that doesn't apply is broken, and offers its repairs",
       `Quick,
       () => {
         let f =
@@ -422,6 +422,73 @@ module Walk = {
             ),
           )
         };
+        let flips = (f: Fixture.t, row: Rows.t) =>
+          Picker.Patches.flip_direction(
+            ~statics=Picker.Goal.statics(Fixture.goal(f, row)),
+            ~proof_map=f.cell.theorems.proof_map,
+            row.step,
+          )
+          != None;
+        check(bool, "it can be flipped", true, flips(f, row));
+        let f =
+          Fixture.mk(
+            "theorem t = 1 + 4 == 5 proof at 1 + 4 == 5 do rewrite refl end end in t",
+          );
+        check(
+          bool,
+          "reflexivity, the same both ways, can't",
+          false,
+          flips(f, first(f.rows)),
+        );
+      },
+    ),
+    test_case(
+      "a broken step's popup offers only repairs its line doesn't have",
+      `Quick,
+      () => {
+        /* The line already deletes the step, so the popup doesn't. */
+        let repairs = (src, pick) => {
+          let f = Fixture.mk(src);
+          let row = pick(f.rows);
+          List.length(
+            Stepper.View.Row.repairs(
+              ~settings=Web.Globals.Model.init().settings.core,
+              ~edit_syntax=_ => Ui_effect.Ignore,
+              ~goal=Some(Fixture.goal(f, row)),
+              ~proof_map=f.cell.theorems.proof_map,
+              Rows.Status.of_row(row),
+              row.step,
+            ),
+          );
+        };
+        check(
+          int,
+          "an equality that applies the other way: trying that",
+          1,
+          repairs(
+            "theorem t = forall x: Int -> x == 1 ==> 1 + 1 == 2 proof assume h = x == 1 => at 1 do rewrite h end end in t",
+            rows =>
+            first(body(first(rows)))
+          ),
+        );
+        check(
+          int,
+          "reflexivity that doesn't apply: nothing",
+          0,
+          repairs(
+            "theorem t = 1 + 4 == 5 proof at 1 + 4 == 5 do rewrite refl end end in t",
+            first,
+          ),
+        );
+        check(
+          int,
+          "an induction missing a case: adding one",
+          1,
+          repairs(
+            "theorem t = forall xs: [Int] -> xs @ [] == xs proof induction xs | [] => ? end in t",
+            first,
+          ),
+        );
       },
     ),
     test_case(
@@ -454,6 +521,98 @@ module Walk = {
           "without one",
           ["The cases don't cover the scrutinee's type."],
           texts(Web.ProofMarkView.message(~globals, InductionNotExhaustive)),
+        );
+      },
+    ),
+    test_case(
+      "a split with cases missing is tinted, and not once they are all written",
+      `Quick,
+      () => {
+        let tinted = src => {
+          let f = Fixture.mk(src);
+          List.mem(
+            ~equal=String.equal,
+            Stepper.View.split_classes(first(f.rows)),
+            "missing-cases",
+          );
+        };
+        List.iter(
+          ~f=
+            keyword => {
+              check(
+                bool,
+                keyword ++ ", one case of two",
+                true,
+                tinted(
+                  "theorem t = forall b: Bool -> b || !b proof "
+                  ++ keyword
+                  ++ " b | true => ? end in t",
+                ),
+              );
+              check(
+                bool,
+                keyword ++ ", both",
+                false,
+                tinted(
+                  "theorem t = forall b: Bool -> b || !b proof "
+                  ++ keyword
+                  ++ " b | true => ? | false => ? end in t",
+                ),
+              );
+            },
+          ["cases", "induction"],
+        );
+      },
+    ),
+    test_case(
+      "an induction can always take another case, and says when it needs one",
+      `Quick,
+      () => {
+        /* (offers a case, says cases are missing) */
+        let case = src => {
+          let f = Fixture.mk(src);
+          let row = first(f.rows);
+          (
+            Picker.Patches.add_case(row.step) != None,
+            Picker.Patches.cases_missing(
+              Option.value_map(row.entry, ~default=[], ~f=(e: ProofMap.entry) =>
+                e.marks
+              ),
+            ),
+          );
+        };
+        let pair = pair(bool, bool);
+        check(
+          pair,
+          "one case of two",
+          (true, true),
+          case(
+            "theorem t = forall b: Bool -> b || !b proof induction b | true => ? end in t",
+          ),
+        );
+        check(
+          pair,
+          "both",
+          (true, false),
+          case(
+            "theorem t = forall b: Bool -> b || !b proof induction b | true => ? | false => ? end in t",
+          ),
+        );
+        check(
+          pair,
+          "a scrutinee whose type is unknown",
+          (true, true),
+          case(
+            "theorem t = forall xs -> xs @ [] == xs proof induction xs end in t",
+          ),
+        );
+        check(
+          pair,
+          "not a split",
+          (false, false),
+          case(
+            "theorem t = 1 + 4 == 5 proof at 1 + 4 == 5 do rewrite refl end end in t",
+          ),
         );
       },
     ),
@@ -887,7 +1046,7 @@ module State = {
       () => {
         let f = Fixture.mk("theorem t = 1 + 2 == 3 proof ? in t");
         let row = first(f.rows);
-        let f = Fixture.act(f, (row.key, Tab(Step)));
+        let f = Fixture.act(f, (row.key, Tab(Strategy)));
         let changed = {
           ...row,
           goal: Some(parse_exp("2 + 2 == 4")),
@@ -911,7 +1070,7 @@ module State = {
             bool,
             "the box keeps its tab",
             true,
-            tab(local) == Some(Step),
+            tab(local) == Some(Strategy),
           );
         | None => Alcotest.fail("the row lost its state")
         };
@@ -924,7 +1083,7 @@ module State = {
         let f = Fixture.mk(Settings_change.src);
         let row = first(f.rows);
         let applied = Settings_change.applied(Fixture.goal(f, row));
-        let f = Fixture.act(f, (row.key, Tab(Step)));
+        let f = Fixture.act(f, (row.key, Tab(Strategy)));
         let f =
           Fixture.act(
             f,
@@ -966,7 +1125,7 @@ module State = {
             bool,
             "the box keeps its tab",
             true,
-            tab(local) == Some(Step),
+            tab(local) == Some(Strategy),
           );
         | None => Alcotest.fail("the row lost its state")
         };
@@ -1243,6 +1402,21 @@ module Picking = {
 
   let ghost_t = option(triple(string, string, string));
 
+  let labels = (strategies: list(Picker.Strategies.strategy)) =>
+    List.map(~f=(s: Picker.Strategies.strategy) => s.label, strategies);
+
+  /* What the strategy labelled `label` writes. */
+  let writes = (strategies: list(Picker.Strategies.strategy), label) =>
+    switch (
+      List.find(
+        ~f=(s: Picker.Strategies.strategy) => s.label == label,
+        strategies,
+      )
+    ) {
+    | Some(s) => written(Proof.fresh(s.writes))
+    | None => Alcotest.fail("no " ++ label ++ " strategy")
+    };
+
   let equation = "theorem t = 1 + 2 + 3 == 6 proof ? in t";
   let implication = "theorem t = forall x -> x == 2 ==> x + 1 == 3 proof ? in t";
 
@@ -1317,6 +1491,164 @@ module Picking = {
           "nothing selected",
           Some(("step", "at $e + $e do step end", "inc(5) == 6")),
           ghost(goal),
+        );
+      },
+    ),
+    test_case(
+      "the goal's own introduction comes first: Assume for an implication",
+      `Quick,
+      () => {
+        let goal = root_goal(implication);
+        let intros = Picker.Strategies.intros(goal);
+        check(list(string), "intros", ["Assume"], labels(intros));
+        check(
+          string,
+          "the antecedent to assume",
+          "assume h = x == 2 => ?",
+          writes(intros, "Assume"),
+        );
+        check(
+          list(string),
+          "an equation has none",
+          [],
+          labels(Picker.Strategies.intros(root_goal(equation))),
+        );
+        check(
+          list(string),
+          "an implication in parentheses",
+          ["Assume"],
+          labels(
+            Picker.Strategies.intros(
+              root_goal(
+                "theorem t = forall x -> (x == 2 ==> x + 1 == 3) proof ? in t",
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "Assume writes the antecedent and names its fact `h`, or the first of `h1`, `h2`, ... not in scope",
+      `Quick,
+      () => {
+        let assume_in = (src, pick) => {
+          let f = Fixture.mk(src);
+          writes(
+            Picker.Strategies.intros(Fixture.goal(f, pick(f.rows))),
+            "Assume",
+          );
+        };
+        check(
+          string,
+          "a fact named h",
+          "assume h1 = x == 2 => ?",
+          assume_in(
+            "theorem t = forall x -> x == 1 ==> x == 2 ==> x == 2 proof assume h = x == 1 => ? in t",
+            rows =>
+            first(body(first(rows)))
+          ),
+        );
+        check(
+          string,
+          "facts named h and h1",
+          "assume h2 = x == 3 => ?",
+          assume_in(
+            "theorem t = forall x -> x == 1 ==> x == 2 ==> x == 3 ==> x == 3 proof assume h = x == 1 => assume h1 = x == 2 => ? in t",
+            rows =>
+            first(body(first(body(first(rows)))))
+          ),
+        );
+        check(
+          string,
+          "a variable named h",
+          "assume h1 = h == 1 => ?",
+          writes(
+            Picker.Strategies.intros(
+              root_goal(
+                "theorem t = forall h -> h == 1 ==> h == 1 proof ? in t",
+              ),
+            ),
+            "Assume",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "then the strategies any goal can use, each saying what it writes",
+      `Quick,
+      () => {
+        let general = Picker.Strategies.general(root_goal(equation));
+        check(
+          list(string),
+          "strategies",
+          ["Induction", "Cases", "Have", "Generalize", "Revert"],
+          labels(general),
+        );
+        check(
+          list(string),
+          "without a tooltip",
+          [],
+          general
+          @ Picker.Strategies.intros(root_goal(implication))
+          |> List.filter(~f=(s: Picker.Strategies.strategy) =>
+               s.tooltip == ""
+             )
+          |> labels,
+        );
+      },
+    ),
+    test_case(
+      "every strategy writes its form with holes to fill in",
+      `Quick,
+      () => {
+        let general = Picker.Strategies.general(root_goal(equation));
+        check(
+          list(string),
+          "writes",
+          [
+            "induction ? end",
+            "cases ? end",
+            "have h = ? proof ? => ?",
+            "generalize ? => ?",
+            "revert ? => ?",
+          ],
+          List.map(~f=writes(general), labels(general)),
+        );
+      },
+    ),
+    /* The bar of a `have` edits the name written in the text, as an
+     * `assume`'s does; an unnamed one only prints its default name. */
+    test_case(
+      "Have writes its fact's name, as Assume does, so the bar can rename it",
+      `Quick,
+      () => {
+        let general = Picker.Strategies.general(root_goal(equation));
+        check(
+          string,
+          "Have",
+          "have h = ? proof ? => ?",
+          writes(general, "Have"),
+        );
+      },
+    ),
+    test_case(
+      "Forall is offered on a forall goal",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall x: Int -> x > 0 ==> (forall y: Int -> y == y) proof assume h = x > 0 => ? in t",
+          );
+        let goal = Fixture.goal(f, first(body(first(f.rows))));
+        check(
+          bool,
+          "Forall",
+          true,
+          List.mem(
+            labels(Picker.Strategies.intros(goal)),
+            "Forall",
+            ~equal=String.equal,
+          ),
         );
       },
     ),
@@ -1509,7 +1841,7 @@ module Regressions = {
 
   let tests = [
     test_case(
-      "Step drops a selection of part of the goal, and Write keeps it",
+      "Step and Proof strategy drop a selection of part of the goal, and Write keeps it",
       `Quick,
       () => {
         let f = Fixture.mk("theorem t = 2 * (1 + 1) == 4 proof ? in t");
@@ -1524,8 +1856,8 @@ module Regressions = {
           Option.map(~f=print, Picker.Goal.selected(Fixture.goal(f, row)));
         let f = Fixture.act(f, (row.key, Tab(Write)));
         check(option(string), "Write", Some("(1 + 1)"), selected(f));
-        let f = Fixture.act(f, (row.key, Tab(Step)));
-        check(option(string), "Step", None, selected(f));
+        let f = Fixture.act(f, (row.key, Tab(Strategy)));
+        check(option(string), "Proof strategy", None, selected(f));
       },
     ),
     test_case(
@@ -3476,7 +3808,7 @@ module Scrolling = {
             ((label, action)) =>
               check(bool, label, true, not_always(update(action))),
           [
-            ("Tab", Stepper.Update.Tab(Step)),
+            ("Tab", Stepper.Update.Tab(Strategy)),
             ("Choose", Choose(Some(0))),
             ("SearchSlice", SearchSlice(0)),
             ("Complete", Complete("refl")),
@@ -4223,6 +4555,45 @@ module Offers = {
             "let f = fun x -> x + 1 in theorem t = (fun (k: Int -> Int) -> f(1 + 1)) == (fun (h: Int -> Int) -> 3) proof ? in t",
             "let inc = fun x -> x + 1 in theorem t = inc(2 + 3) == 6 && 1 + 1 == 2 proof ? in t",
             "theorem t = forall n: Int -> n == 1 ==> n == n && (1 + 2) * 3 == 9 proof ? in t",
+          ],
+        );
+      },
+    ),
+    test_case(
+      "an introduction is offered only where the checker, reading the program's statics, accepts it",
+      `Quick,
+      () => {
+        let w = Writing.mk(adders);
+        let goal = Fixture.goal(w.f, Writing.box_row(w.f));
+        check(string, "the goal", "add(x) == add2(x)", print(goal.written));
+        check(
+          list(string),
+          "nothing types the sides as functions",
+          [],
+          Picking.labels(Picker.Strategies.intros(goal)),
+        );
+        List.iter(
+          ~f=
+            src => {
+              let w = Writing.mk(src);
+              let goal = Fixture.goal(w.f, Writing.box_row(w.f));
+              List.iter(
+                ~f=
+                  (s: Picker.Strategies.strategy) =>
+                    check(
+                      list(string),
+                      s.label,
+                      [],
+                      marks_after(w, Proof.fresh(s.writes)),
+                    ),
+                Picker.Strategies.intros(goal),
+              );
+            },
+          [
+            adders,
+            "theorem t = (fun x -> x + 1) == (fun x -> 1 + x) proof ? in t",
+            "theorem t = forall x -> x == 2 ==> x + 1 == 3 proof ? in t",
+            "theorem t = forall x: Int -> x > 0 ==> (forall y: Int -> y == y) proof assume h = x > 0 => ? in t",
           ],
         );
       },
