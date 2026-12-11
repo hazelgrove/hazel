@@ -517,30 +517,23 @@ and exp =
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
   | Module([@gen gen_ppx_list(gen_mod_item_sized(n / 2))] list(mod_item))
-  /* Menhir binders are IDENT/CTR (as VarPat), wild, or hole — keep to vars. */
-  | ModuleExp(
-      [@gen
-        QCheck.Gen.(
-          map(name => VarPat(name), oneof([Var.gen, Constructor.gen]))
-        )
-      ] pat,
-      exp,
-      exp,
-    )
+  /* NB: the parser reads only `_` as an InvalidMPat, so a module binder
+     drawn from gen_invalid_token (e.g. `^o^`) is a Menhir grammar gap until
+     A1 adds the INVALID token. */
+  | ModuleExp(mpat, exp, exp)
 
 and mod_item =
   | ModItemLet(pat, exp)
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
-  /* Menhir only accepts `module name [=|: typ =] …` with IDENT/CTR binders. */
-  | ModItemModule(
-      [@gen
-        QCheck.Gen.(
-          map(name => VarPat(name), oneof([Var.gen, Constructor.gen]))
-        )
-      ] pat,
-      exp,
-    )
+  | ModItemModule(mpat, exp)
+
+/* A module binder, MakeTerm's MPat sort. */
+and mpat =
+  | InvalidMPat([@gen gen_invalid_token] string)
+  | EmptyHoleMPat
+  | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
+  | AscMPat(mpat, typ)
 
 and sig_item =
   | SigItemLet(pat)
@@ -1479,18 +1472,18 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_exp(e3);
             return(If(e1, e2, shrunk));
           }
-        | ModuleExp(p, e1, e2) =>
+        | ModuleExp(mp, e1, e2) =>
           of_list([e1, e2])
           <+> {
             let* shrunk = shrink_exp(e1);
-            return(ModuleExp(p, shrunk, e2));
+            return(ModuleExp(mp, shrunk, e2));
           }
           <+> {
             let* shrunk = shrink_exp(e2);
-            return(ModuleExp(p, e1, shrunk));
+            return(ModuleExp(mp, e1, shrunk));
           }
           <+> {
-            let* shrunk = shrink_pat(p);
+            let* shrunk = shrink_mpat(mp);
             return(ModuleExp(shrunk, e1, e2));
           }
         | IndicationExp(_)
@@ -1607,6 +1600,27 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | WildPat
         | BinHolePat(_) /* not generated; see gen_exp_sized */
         | EmptyHolePat => Iter.empty
+        }
+      )
+  )
+and shrink_mpat: QCheck.Shrink.t(mpat) =
+  QCheck.(
+    (mp: mpat) =>
+      Iter.(
+        switch (mp) {
+        | VarMPat(x) => shrink_ident(x) >|= ((x: string) => VarMPat(x))
+        | AscMPat(mp, t) =>
+          return(mp)
+          <+> {
+            let* shrunk = shrink_mpat(mp);
+            return(AscMPat(shrunk, t));
+          }
+          <+> {
+            let* shrunk = shrink_typ(t);
+            return(AscMPat(mp, shrunk));
+          }
+        | InvalidMPat(_)
+        | EmptyHoleMPat => Iter.empty
         }
       )
   )

@@ -1238,6 +1238,90 @@ let ex5 = list_of_mylist(x) in
         "Nested module keyword",
         {|module Outer = { module Inner = { let x = 10 } } in Outer.Inner.x|},
       ),
+      /* A module binder is its own sort in both parsers (MPat). */
+      full_parser_test(
+        "Module binder with ascription",
+        Fresh.Exp.(
+          module_exp(
+            Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+            int(1),
+            int(2),
+          )
+        ),
+        {|module M : T = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module binder with two ascriptions",
+        Fresh.Exp.(
+          module_exp(
+            Fresh.MPat.(
+              asc(asc(var("m"), Fresh.Typ.var("A")), Fresh.Typ.int())
+            ),
+            int(1),
+            int(2),
+          )
+        ),
+        {|module m : A : Int = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder ascribed an arrow",
+        {|{ module F : Int -> Int = fun x -> x }|},
+      ),
+      full_parser_test(
+        "Module binder named like a base type",
+        Fresh.Exp.(module_exp(Fresh.MPat.var("Int"), int(1), int(2))),
+        {|module Int = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module binder named Void",
+        Fresh.Exp.(module_exp(Fresh.MPat.var("Void"), int(1), int(2))),
+        {|module Void = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module item binder with ascription",
+        Fresh.Exp.(
+          module_([
+            Fresh.Mod.module_mod(
+              Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+              int(1),
+            ),
+          ])
+        ),
+        {|{ module M : T = 1 }|},
+      ),
+      test_case("Invalid module binder prints as its token", `Quick, () =>
+        Alcotest.check(
+          Alcotest.string,
+          "printed",
+          "module _ = 1 in 2",
+          print_exp(
+            Fresh.Exp.(
+              module_exp(Fresh.MPat.invalid("_"), int(1), int(2))
+            ),
+          ),
+        )
+      ),
+      full_parser_test(
+        "Module binder hole",
+        Fresh.Exp.(module_exp(Fresh.MPat.empty_hole(), int(1), int(2))),
+        {|module ? = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module binder wildcard is invalid",
+        Fresh.Exp.(module_exp(Fresh.MPat.invalid("_"), int(1), int(2))),
+        {|module _ = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module item binder hole",
+        Fresh.Exp.(
+          module_([Fresh.Mod.module_mod(Fresh.MPat.empty_hole(), int(1))])
+        ),
+        {|{ module ? = 1 }|},
+      ),
+      menhir_roundtrip_test(
+        "Module binders reprint",
+        {|module M : T = { module ? = 1; module _ : Int = 2 } in module m = 3 in 4|},
+      ),
       /* Singleton labeled tuple type: source parens are explicit
          (ParenTyp) and a lone labeled entry is still a product —
          asc(x, parens(prod([a=Int]))), MakeTerm parity. */

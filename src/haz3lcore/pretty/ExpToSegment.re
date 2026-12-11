@@ -2637,7 +2637,9 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
         }),
       ]
       @ typ_seg;
-    | _ => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
+    | Invalid(s) => invalid_to_pretty(mp |> MPat.rep_id, Sort.MPat, s)
+    | EmptyHole
+    | MultiHole(_) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
     };
   wrap(mp, content);
 }
