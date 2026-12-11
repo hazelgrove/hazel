@@ -2700,6 +2700,63 @@ let derive_insertions =
      });
 };
 
+/* `completed` with each hole that completing `input` added inside a tile
+   given an id derived from that tile, the child it is in and its place
+   there. The final regrout mints a hole's id afresh on every run, so
+   otherwise an edit elsewhere in the tile, such as to a theorem's
+   statement, would give the hole a new id. */
+let stable_hole_ids = (~input: Segment.t, completed: Segment.t): Segment.t => {
+  let input_ids = Stdlib.Hashtbl.create(256);
+  List.iter(
+    ~f=id => Stdlib.Hashtbl.replace(input_ids, id, ()),
+    Segment.ids(input),
+  );
+  let rec in_tile = (t: Tile.t): Tile.t => {
+    ...t,
+    children:
+      List.mapi(
+        ~f=
+          (k, child) => {
+            let added = ref(0);
+            List.map(
+              ~f=
+                (p: Piece.t) =>
+                  switch (p) {
+                  | Grout(g) when !Stdlib.Hashtbl.mem(input_ids, g.id) =>
+                    let id =
+                      Id.derive(
+                        ~salt=sprintf("hole %d %d", k, added^),
+                        t.id,
+                      );
+                    added := added^ + 1;
+                    Piece.Grout({
+                      ...g,
+                      id,
+                    });
+                  | Tile(t) => Piece.Tile(in_tile(t))
+                  | Grout(_)
+                  | Secondary(_)
+                  | Projector(_) => p
+                  },
+              child,
+            );
+          },
+        t.children,
+      ),
+  };
+  List.map(
+    ~f=
+      (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) => Piece.Tile(in_tile(t))
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => p
+        },
+    completed,
+  );
+};
+
 /* === Integration Points === */
 
 let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
