@@ -320,7 +320,7 @@ let update_autoprobe =
 let program_exp = (syntax: CachedSyntax.t): option(Exp.t) =>
   switch (
     Option.bind(program_root_id(syntax), ~f=id =>
-      Id.Map.find_opt(id, syntax.terms)
+      Id.Map.find(syntax.terms, id)
     )
   ) {
   | Some(Exp(e)) => Some(e)
@@ -367,7 +367,7 @@ let update_tail =
   let placed =
     switch (target) {
     | Some(id) =>
-      Id.Map.mem(id, z.refractors.multis.ephemerals)
+      Id.Map.mem(z.refractors.multis.ephemerals, id)
       || List.Assoc.mem(z.refractors.manuals, ~equal=Id.equal, id)
     | None => true
     };
@@ -389,16 +389,16 @@ let update_tail =
           | Some(old)
               when
                 !Option.equal(Id.equal, Some(old), target)
-                && Id.Map.mem(old, eph) =>
-            Id.Map.add(old, Refractors.mk_entry(Probe), eph)
+                && Id.Map.mem(eph, old) =>
+            Id.Map.set(eph, ~key=old, ~data=Refractors.mk_entry(Probe))
           | _ => eph
           };
         switch (target) {
-        | Some(id) when Id.Map.mem(id, eph) =>
-          Id.Map.add(
-            id,
-            Refractors.mk_entry(~model=ProbeProj.tail_model, Probe),
+        | Some(id) when Id.Map.mem(eph, id) =>
+          Id.Map.set(
             eph,
+            ~key=id,
+            ~data=Refractors.mk_entry(~model=ProbeProj.tail_model, Probe),
           )
         | _ => eph
         };
@@ -451,7 +451,7 @@ let update_proofs =
     };
   let proofs =
     List.fold(wanted, ~init=Id.Map.empty, ~f=(m, (id, model)) =>
-      Id.Map.add(id, Refractors.mk_entry(~model, Proof), m)
+      Id.Map.set(m, ~key=id, ~data=Refractors.mk_entry(~model, Proof))
     );
   Id.Map.equal(
     (a: Refractors.entry, b: Refractors.entry) =>

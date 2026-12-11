@@ -22,7 +22,7 @@ let analysed = (z: Zipper.t) => {
 let text = (syntax: CachedSyntax.t, id: Id.t): string =>
   switch (TermData.segment(id, syntax.term_data)) {
   | Some(seg) =>
-    Printer.of_segment(~holes="?", ~indent="", ~is_single_line=true, seg)
+    Printer.of_segment(~holes="?", seg)
     |> String.trim
   | None => "<no segment>"
   };
@@ -54,7 +54,7 @@ let reserved = (z: Zipper.t) => {
 
 /* by the predicate the views use */
 let is_program_value = (z: Zipper.t, id: Id.t): bool =>
-  switch (Id.Map.find_opt(id, CachedSyntax.refractor_entries(z.refractors))) {
+  switch (Id.Map.find(CachedSyntax.refractor_entries(z.refractors), id)) {
   | Some(e) =>
     ProjectorInfo.is_program_value(
       ~tail=z.refractors.tail_target,
@@ -114,7 +114,7 @@ let toggles = () => {
   check(bool, "anchored", true, tail != None);
   let entry =
     Option.bind(tail, id =>
-      Id.Map.find_opt(id, on.refractors.multis.ephemerals)
+      Id.Map.find(on.refractors.multis.ephemerals, id)
     );
   check(
     bool,
@@ -129,7 +129,7 @@ let toggles = () => {
     bool,
     "probed",
     true,
-    Id.Map.mem(Option.get(tail), CachedStatics.probe_ids_of_zipper(on)),
+    Id.Map.mem(CachedStatics.probe_ids_of_zipper(on), Option.get(tail)),
   );
   let off = update(~on=false, on);
   check(bool, "unanchored", true, off.refractors.tail_target == None);
@@ -137,7 +137,7 @@ let toggles = () => {
     bool,
     "removed",
     false,
-    Id.Map.mem(Option.get(tail), off.refractors.multis.ephemerals),
+    Id.Map.mem(off.refractors.multis.ephemerals, Option.get(tail)),
   );
 };
 
@@ -168,7 +168,7 @@ let manual_wins = () => {
     bool,
     "no ephemeral beside it",
     false,
-    Id.Map.mem(last, z.refractors.multis.ephemerals),
+    Id.Map.mem(z.refractors.multis.ephemerals, last),
   );
   check(bool, "not the program value", false, is_program_value(z, last));
   check(bool, "steady", true, update(~on=true, z) === z);
@@ -211,7 +211,7 @@ let remade_drawer = () => {
     bool,
     "a drawer",
     true,
-    Id.Map.find_opt(tail, z.refractors.multis.ephemerals)
+    Id.Map.find(z.refractors.multis.ephemerals, tail)
     == Some(Refractors.mk_entry(~model=ProbeProj.tail_model, Probe)),
   );
 };
@@ -283,7 +283,7 @@ let promoted_reserves_nothing = () => {
     bool,
     "no ephemeral beside it",
     false,
-    Id.Map.mem(tail, z.refractors.multis.ephemerals),
+    Id.Map.mem(z.refractors.multis.ephemerals, tail),
   );
   check(bool, "no rows", true, Id.Map.is_empty(reserved(z)));
 };

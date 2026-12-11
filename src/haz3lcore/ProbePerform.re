@@ -795,7 +795,7 @@ let go =
         ...r,
         stepping: Some(span),
         /* a new stepper starts from its own count */
-        drawer_rows: Id.Map.remove(span.probe_id, r.drawer_rows),
+        drawer_rows: Id.Map.remove(r.drawer_rows, span.probe_id),
       }
     )
   | HideSteps => hide_steps(z)

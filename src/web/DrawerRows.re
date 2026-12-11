@@ -24,11 +24,12 @@ let current = (): Haz3lcore.Id.Map.t(int) =>
     switch (rows) {
     | Some((id, n)) =>
       Haz3lcore.Id.Map.update(
-        id,
-        fun
-        | Some(m) => Some(max(m, n))
-        | None => Some(n),
         acc,
+        id,
+        ~f=
+          fun
+          | Some(m) => max(m, n)
+          | None => n,
       )
     | None => acc
     }

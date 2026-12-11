@@ -7,7 +7,7 @@ open Util;
    result lives in the zipper (Refractors.drawer_rows). */
 
 let rows = (table: Id.Map.t(int), id: Id.t): int =>
-  Id.Map.find_opt(id, table) |> Option.value(~default=1);
+  Id.Map.find(table, id) |> Option.value(~default=1);
 
 /* a drawer opens to its whole length below its line */
 let shape = (table: Id.Map.t(int), id: Id.t): ProjectorShape.t => {
@@ -18,4 +18,6 @@ let shape = (table: Id.Map.t(int), id: Id.t): ProjectorShape.t => {
 /* the rows each counted drawer reserves */
 let fit =
     (~counted: Id.Map.t(int), ~measured: Id.Map.t(int)): Id.Map.t(int) =>
-  Id.Map.mapi((id, n) => max(n, rows(measured, id)), counted);
+  Id.Map.mapi(counted, ~f=(~key as id, ~data as n) =>
+    max(n, rows(measured, id))
+  );

@@ -60,7 +60,7 @@ module Model = {
     let ids = Calc.get_saved([], model.thms);
     let proven =
       List.filter(ids, ~f=id =>
-        switch (Id.Map.find_opt(id, model.thm_map)) {
+        switch (Id.Map.find(model.thm_map, id)) {
         | Some(th: theorem) =>
           StepperView.Model.get_validity(th.stepper_view) == Some(true)
         | None => false
@@ -325,14 +325,12 @@ module Focus = {
 
 /* each theorem's proof drawer: its header row, then the proof's trace */
 let rows = (~settings: CoreSettings.t, model: Model.t): Id.Map.t(int) =>
-  Id.Map.map(
-    (thm: Model.theorem) =>
-      1
-      + ProbeSteps.stepper_rows(
-          ~settings=proof_core(settings),
-          thm.stepper_view,
-        ),
-    model.thm_map,
+  Id.Map.map(model.thm_map, ~f=(thm: Model.theorem) =>
+    1
+    + ProbeSteps.stepper_rows(
+        ~settings=proof_core(settings),
+        thm.stepper_view,
+      )
   );
 
 module View = {
@@ -378,7 +376,7 @@ module View = {
     let thms = model.thms |> Calc.get_saved([]);
     switch (
       List.findi(thms, ~f=(_, x) => Id.equal(x, id)) |> Option.map(~f=fst),
-      Id.Map.find_opt(id, model.thm_map),
+      Id.Map.find(model.thm_map, id),
     ) {
     | (Some(idx), Some(thm)) =>
       let proven =

@@ -38,7 +38,7 @@ let placed = () => {
     true,
     List.for_all(
       id =>
-        switch (Id.Map.find_opt(id, on.refractors.proofs)) {
+        switch (Id.Map.find(on.refractors.proofs, id)) {
         | Some(e) => e.kind == Proof
         | None => false
         },
@@ -50,7 +50,7 @@ let placed = () => {
     "never sampled",
     false,
     List.exists(
-      id => Id.Map.mem(id, CachedStatics.probe_ids_of_zipper(on)),
+      id => Id.Map.mem(CachedStatics.probe_ids_of_zipper(on), id),
       ids,
     ),
   );
@@ -80,7 +80,7 @@ let in_a_cell = () => {
     bool,
     "one drawer, naming its theorem",
     true,
-    switch (Id.Map.bindings(placed.refractors.proofs)) {
+    switch (Id.Map.to_alist(placed.refractors.proofs)) {
     | [(_, e)] => e.model == ProofProj.model_string(~theorem=thm, ())
     | _ => false
     },

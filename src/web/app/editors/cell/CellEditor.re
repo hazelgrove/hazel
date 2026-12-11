@@ -119,7 +119,7 @@ module Update = {
             ProbeSteps.rows(~settings, ps)
           | _ => 1
           };
-        Id.Map.add(span.probe_id, rows, proofs);
+        Id.Map.set(proofs, ~key=span.probe_id, ~data=rows);
       | None => proofs
       };
     let drawer_rows = Haz3lcore.DrawerFit.fit(~counted, ~measured);
@@ -364,12 +364,7 @@ module View = {
               ) {
               | Some(seg) =>
                 ProbeSteps.one_line(
-                  Haz3lcore.Printer.of_segment(
-                    ~holes="?",
-                    ~indent="",
-                    ~is_single_line=true,
-                    seg,
-                  ),
+                  Haz3lcore.Printer.of_segment(~holes="?", seg),
                 )
               | None => ""
               },

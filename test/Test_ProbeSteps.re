@@ -103,7 +103,7 @@ let eval = (~prev=IncrEval.empty, ~targets, z: Zipper.t) => {
 };
 
 let samples = (state: EvaluatorState.t): list(Sample.t) =>
-  EvaluatorState.get_probes(state) |> Id.Map.bindings |> List.concat_map(snd);
+  EvaluatorState.get_probes(state) |> Id.Map.to_alist |> List.concat_map(snd);
 
 /* f is in the sample's environment as a value, not elided */
 let keeps_f = (state: EvaluatorState.t): bool =>
@@ -125,18 +125,18 @@ let keeps_f = (state: EvaluatorState.t): bool =>
 
 let full_targets = () => {
   let z = parsed();
-  let full = (_, spec: Sample.capture_spec) => spec.full;
+  let full = (spec: Sample.capture_spec) => spec.full;
   check(
     bool,
     "other probes elide",
     false,
-    Id.Map.exists(full, targets(~full=false, z)),
+    Id.Map.exists(targets(~full=false, z), ~f=full),
   );
   check(
     bool,
     "the stepping probe keeps values",
     true,
-    Id.Map.for_all(full, targets(~full=true, z)),
+    Id.Map.for_all(targets(~full=true, z), ~f=full),
   );
 };
 
