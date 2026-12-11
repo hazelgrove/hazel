@@ -2,7 +2,8 @@ open Alcotest;
 open Haz3lcore;
 
 /* Pure helpers behind the probe drawer's menus and scroll compensation:
-   Menu.fit_direction and RefractorShift.above_locus_delta_rows. */
+   Menu.fit_direction, MenuListener.transition and
+   RefractorShift.above_locus_delta_rows. */
 
 /* --- Menu.fit_direction --- */
 
@@ -335,4 +336,92 @@ let shift_tests = [
   ),
 ];
 
-let tests = ("ProbeUiHelpers", List.concat([fit_tests, shift_tests]));
+/* --- MenuListener.transition --- */
+
+let transition_str = (t: Util.MenuListener.transition): string =>
+  switch (t) {
+  | Activate => "activate"
+  | Refresh => "refresh"
+  | Deactivate => "deactivate"
+  | Ignore => "ignore"
+  };
+
+let check_transition = (msg, ~active, ~owner, ~menu_open, expected) =>
+  check(
+    string,
+    msg,
+    expected,
+    transition_str(
+      Util.MenuListener.transition(~active, ~owner, ~menu_open),
+    ),
+  );
+
+let listener_tests = [
+  test_case(
+    "menu listener: opening a menu activates its owner",
+    `Quick,
+    () => {
+      check_transition(
+        "none active",
+        ~active=None,
+        ~owner="a",
+        ~menu_open=true,
+        "activate",
+      );
+      check_transition(
+        "another active",
+        ~active=Some("b"),
+        ~owner="a",
+        ~menu_open=true,
+        "activate",
+      );
+    },
+  ),
+  test_case(
+    "menu listener: the open owner refreshes, then closes",
+    `Quick,
+    () => {
+      check_transition(
+        "still open",
+        ~active=Some("a"),
+        ~owner="a",
+        ~menu_open=true,
+        "refresh",
+      );
+      check_transition(
+        "closed",
+        ~active=Some("a"),
+        ~owner="a",
+        ~menu_open=false,
+        "deactivate",
+      );
+    },
+  ),
+  /* A dimmed Many-mode table preview renders after the live table with no
+     menu open; it must not drop the live table's click-outside and keys. */
+  test_case(
+    "menu listener: a closed rendering leaves another's open menu alone",
+    `Quick,
+    () => {
+      check_transition(
+        "other owner open",
+        ~active=Some("live"),
+        ~owner="preview",
+        ~menu_open=false,
+        "ignore",
+      );
+      check_transition(
+        "nothing open",
+        ~active=None,
+        ~owner="preview",
+        ~menu_open=false,
+        "ignore",
+      );
+    },
+  ),
+];
+
+let tests = (
+  "ProbeUiHelpers",
+  List.concat([fit_tests, shift_tests, listener_tests]),
+);

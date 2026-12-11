@@ -354,13 +354,9 @@ let render =
   let (headers, rows) = value;
   let numeric = numeric_columns(rows);
   /* Scoped by probe and by `scope` (the sample, in Many mode): every table
-     on the page draws these */
-  let dom_id = (prefix, i) =>
-    prefix
-    ++ Id.to_string(info.id)
-    ++ (scope == "" ? "" : "-" ++ scope)
-    ++ "-"
-    ++ string_of_int(i);
+     on the page draws these ids and owns its column menu's listener */
+  let table_key = Id.to_string(info.id) ++ (scope == "" ? "" : "-" ++ scope);
+  let dom_id = (prefix, i) => prefix ++ table_key ++ "-" ++ string_of_int(i);
   let menu_button_id = dom_id("column-menu-button-");
   let make_menu_button = i =>
     Node.div(
@@ -492,6 +488,7 @@ let render =
       );
     };
   ColumnMenuListener.sync(
+    ~owner=table_key,
     ~menu_open=Option.is_some(model.menu_state),
     ~on_close=() => local(CloseMenu),
     ~handle_key,
