@@ -8,6 +8,9 @@ type all = {
   tutorial: string,
   exercise: string,
   documentation: string,
+  /* absent from exports that predate it */
+  [@default ""]
+  configuration: string,
   log: string,
 };
 
@@ -24,20 +27,23 @@ type all_public = {
 let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   let settings = Settings.Store.export();
   let explainThisModel = ExplainThisModel.Store.export();
-  let (scratch_current, scratch_slides) = Lazy.force(Init.startup).scratch;
+  /* same defaults the modes load with, so a never-visited mode still
+     exports every slide it would show (incl. derivation doc slides) */
+  let (scratch_current, scratch_names) = Editors.Store.scratch_defaults();
   let scratch =
     ScratchMode.Persist.export_all(
       "scratch",
-      ~default_names=List.map(~f=fst, scratch_slides),
+      ~default_names=scratch_names,
       ~default_current=scratch_current,
     );
-  let (doc_current, doc_slides) = Lazy.force(Init.startup).documentation;
+  let (doc_current, doc_names) = Editors.Store.doc_defaults();
   let documentation =
     ScratchMode.Persist.export_all(
       "doc",
-      ~default_names=List.map(~f=fst, doc_slides),
+      ~default_names=doc_names,
       ~default_current=doc_current,
     );
+  let configuration = ConfigurationMode.StoreConfig.export();
   let tutorial =
     TutorialsMode.Store.export(~settings=core_settings, ~instructor_mode);
   let exercise =
@@ -47,6 +53,7 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
     explainThisModel,
     scratch,
     documentation,
+    configuration,
     exercise,
     tutorial,
     log,
@@ -67,6 +74,7 @@ let import_all =
         settings: all_public.settings,
         scratch: all_public.scratch,
         documentation: "",
+        configuration: "",
         exercise: all_public.exercise,
         tutorial: all_public.tutorial,
         log: all_public.log,
@@ -80,6 +88,9 @@ let import_all =
   ScratchMode.Persist.import_all("scratch", all.scratch);
   if (!String.equal(all.documentation, "")) {
     ScratchMode.Persist.import_all("doc", all.documentation);
+  };
+  if (!String.equal(all.configuration, "")) {
+    ConfigurationMode.StoreConfig.import(all.configuration);
   };
   ExercisesMode.Store.import(
     ~settings,
@@ -105,6 +116,7 @@ let import_just_log = (data: string) => {
         settings: all_public.settings,
         scratch: all_public.scratch,
         documentation: "",
+        configuration: "",
         exercise: all_public.exercise,
         tutorial: all_public.tutorial,
         log: all_public.log,

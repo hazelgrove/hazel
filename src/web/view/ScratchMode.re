@@ -614,9 +614,9 @@ module Update = {
 
   let encode_scratch_slide = (model: Model.t): unit => {
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
-    JsUtil.QueryParams.set_param("name", scratchpad.name);
     switch (scratchpad.kind) {
     | Code({editor, _}) =>
+      JsUtil.QueryParams.set_param("name", scratchpad.name);
       let c = editor |> CellEditor.Model.to_string;
       JsUtil.QueryParams.set_param("share", StringUtil.compress(c));
     | Drv(_) => ()
