@@ -1398,7 +1398,7 @@ module Local = {
                     ? new_z
                     : GeneralTreeUtils.update_use_sites_of_pat(
                         ~z=new_z,
-                        ~co_ctx=
+                        ~uses=
                           GeneralTreeUtils.get_refs_to_after_pattern_edit(
                             ~pre_edit_let_info=initial_node.info,
                             ~post_edit_let_info=new_node.info,

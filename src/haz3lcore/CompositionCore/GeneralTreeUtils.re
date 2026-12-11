@@ -188,53 +188,6 @@ let subtree_of =
   map;
 };
 
-let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
-  /*
-   Returns the CoCtx containing exclusively references to the given let/tyalis expression
-   */
-
-  let exp_to_info = (term: Exp.t): Info.t => exp_to_info(term, info_map);
-
-  switch (curr) {
-  | InfoExp(info) =>
-    let entire_coctx = info.co_ctx;
-    let body_coctx =
-      switch (Exp.term_of(info.user_term)) {
-      | Let(_, _, body)
-      | TyAlias(_, _, body)
-      | ModuleExp(_, _, body) =>
-        switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
-        | _ =>
-          raise(
-            Failure("Body of let/type alias/module is not an expression"),
-          )
-        }
-      | _ =>
-        raise(
-          Failure(
-            "Current node is not a let, type alias, or module expression",
-          ),
-        )
-      };
-    {
-      // Find variables that appear in body_coctx but not in entire_coctx
-      // Effectively takes the set difference of body_coctx and entire_coctx
-
-      uses:
-        VarMap.filter(
-          ((var_name, _)) => !CoCtx.contains(entire_coctx, var_name),
-          body_coctx.uses,
-        ),
-      has_hole: false,
-    };
-  | _ =>
-    raise(
-      Failure("Current node is not a let, type alias, or module expression"),
-    )
-  };
-};
-
 let rec var_names_of_pat = (pat: Pat.t): list(string) => {
   switch (pat.term) {
   | Var(name) => [name]
@@ -257,18 +210,23 @@ let rec var_names_of_pat = (pat: Pat.t): list(string) => {
   };
 };
 
-/** After a pattern edit, the post-edit [[Let]]'s [[co_ctx]] can already treat
-    stale body spellings (old pattern name) as outer/free, so they wrongly
-    survive the [[entire_coctx]] filter in [[get_refs_to]]. Use the pre-edit
-    [[Let]]'s [[co_ctx]] for that filter, while still taking the body from the
-    post-edit term and resolving it in the current [[info_map]]. */
+/** Returns the uses, within a let/type alias/module expression, of the names
+    it binds: the variables free in its body but not free in the whole
+    expression (a set difference of the two co-contexts' uses).
+
+    After a pattern edit, the post-edit [[Let]]'s [[co_ctx]] can already treat
+    stale body spellings (old pattern name) as outer/free, so they would wrongly
+    be dropped by that set difference. So the whole-expression [[co_ctx]] is
+    taken from the pre-edit [[Let]], while the body is taken from the post-edit
+    term and resolved in the current [[info_map]]. When nothing was edited, pass
+    the same info for both. */
 let get_refs_to_after_pattern_edit =
     (
       ~pre_edit_let_info: Info.t,
       ~post_edit_let_info: Info.t,
       info_map: Id.Map.t(Info.t),
     )
-    : CoCtx.t => {
+    : VarMap.t_(list(CoCtx.entry)) => {
   let exp_to_info = (term: Exp.t): Info.t => exp_to_info(term, info_map);
   switch (pre_edit_let_info, post_edit_let_info) {
   | (InfoExp(pre_let), InfoExp(term_after)) =>
@@ -333,18 +291,12 @@ let get_refs_to_after_pattern_edit =
           ((n, _)) => String.equal(n, head_name),
           body_coctx.uses,
         );
-      {
-        uses: def_refs @ body_refs,
-        has_hole: false,
-      };
-    | _ => {
-        uses:
-          VarMap.filter(
-            ((var_name, _)) => !CoCtx.contains(entire_coctx, var_name),
-            body_coctx.uses,
-          ),
-        has_hole: false,
-      }
+      def_refs @ body_refs;
+    | _ =>
+      VarMap.filter(
+        ((var_name, _)) => !CoCtx.contains(entire_coctx, var_name),
+        body_coctx.uses,
+      )
     };
   | _ =>
     raise(
@@ -395,12 +347,17 @@ let name_occurs_within =
 };
 
 let update_use_sites_of_var =
-    (z: Zipper.t, co_ctx: CoCtx.t, old_name: string, new_name: string)
+    (
+      z: Zipper.t,
+      uses: VarMap.t_(list(CoCtx.entry)),
+      old_name: string,
+      new_name: string,
+    )
     : Zipper.t => {
   /*
-   Updates the use sites of the given variables in the co-context.
+   Rewrites the given use sites of old_name to new_name.
    */
-  // Iterate through all variables in the co-context
+  // Iterate through all variables in the uses map
   List.fold_left(
     ~f=
       (acc_z, (var_name, entries)) =>
@@ -429,20 +386,20 @@ let update_use_sites_of_var =
           acc_z;
         },
     ~init=z,
-    co_ctx.uses,
+    uses,
   );
 };
 
 let update_use_sites_of_pat =
     (
       ~z: Zipper.t,
-      ~co_ctx: CoCtx.t,
+      ~uses: VarMap.t_(list(CoCtx.entry)),
       ~old_names: list(string),
       ~new_names: list(string),
     )
     : Zipper.t =>
   /*
-   Updates the use sites of the given variables in the co-context.
+   Rewrites the given use sites of each old name to the corresponding new name.
 
    When old/new bind different numbers of names (e.g. (x, y, z) -> (a, b)) we
    cannot determine which new var maps to which old var; callers must reject
@@ -464,7 +421,7 @@ let update_use_sites_of_pat =
     List.fold_left(
       ~f=
         (acc_z, (old_name, new_name)) =>
-          update_use_sites_of_var(acc_z, co_ctx, old_name, new_name),
+          update_use_sites_of_var(acc_z, uses, old_name, new_name),
       ~init=z,
       pairs,
     )
