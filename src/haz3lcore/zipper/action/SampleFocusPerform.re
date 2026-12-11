@@ -10,7 +10,9 @@ let update = (z: Zipper.t, f: Sample.Focus.t => Sample.Focus.t) =>
   );
 
 /* pinned_span is the pinned sample's identity, so it goes with the pin:
- * when f drops the pin, the span is cleared too. */
+ * when f drops the pin, the span is cleared too. f must either keep the stack
+ * unchanged or drop it (return None); a different stack would leave the span
+ * stale. */
 let update_pinned_call =
     (z: Zipper.t, f: option(CallStack.t) => option(CallStack.t)) =>
   update(z, sample_focus =>
