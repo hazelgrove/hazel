@@ -30,7 +30,9 @@ let ^birds = {
   # stale an answer may be, in seconds #
   type Expansion = Float -> Db;
 
-  let init = Pure((title = "sightings", rows = []));
+  # The store starts from init, not from the use's snapshot, so the two #
+  # agree here #
+  let init = Pure((title = "sightings", rows = [("wren", 1.), ("robin", 1.)]));
 
   let update = fun m : Model -> fun a : Action ->
     Pure(case a | Saw(b) => (title = m.title, rows = (b, 1.) :: m.rows) end);
