@@ -36,7 +36,10 @@ type entry = {
 /* `uses` maps each free variable to the list of its uses within some scope,
    including their type demands. `has_hole` records whether the scope contains
    a hole, which might later be filled with a use of any variable in scope;
-   binders above a hole are therefore not warned about as unused. */
+   binders above a hole are therefore not warned about as unused. `mk`
+   deliberately keeps `has_hole` when it removes a binder's names from `uses`:
+   the hole may be filled with any name, including the binder's own, so the
+   hole stays visible to every enclosing binder too. */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   uses: VarMap.t_(list(entry)),

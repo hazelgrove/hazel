@@ -210,6 +210,11 @@ let tests = (
       "let x = 1 in $hole",
       ["x"],
     ),
+    check_unused(
+      "let: a binder named $hole does not hide a hole",
+      "let x = 1 in let $hole = 2 in ?",
+      [],
+    ),
     /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
        LET: UNDERSCORE PREFIX IN PATTERNS
        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
