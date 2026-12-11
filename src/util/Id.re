@@ -53,7 +53,6 @@ let t_of_yojson: Yojson.Safe.t => Uuidm.t =
     |> OptUtil.get(_ => failwith("Uuidm.t_of_yojson: not valid UUID (1)"))
   | _ => failwith("Uuidm.t_of_yojson: not valid UUID (2)");
 
-[@deriving eq]
 type t = Uuidm.t;
 
 /* mk must be cheap: evaluation mints an id per rebuilt term and per
