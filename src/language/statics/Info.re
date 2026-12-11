@@ -376,6 +376,18 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
   | _ => None
   };
 
+let typ_is_constructor_expected = t =>
+  switch (t) {
+  | {
+      expects:
+        TypExpectation.ConstructorExpected(_) |
+        TypExpectation.VariantExpected(_),
+      _,
+    } =>
+    true
+  | _ => false
+  };
+
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs */
 let get_binding_site = (info: t): option(Id.t) => {
@@ -393,24 +405,17 @@ let get_binding_site = (info: t): option(Id.t) => {
       let* entry = Ctx.lookup_var(ctx, name);
       Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     }
+  /* A Var where a constructor is expected is that constructor's own
+     binding site in a sum, not a reference to a type variable */
+  | InfoTyp({user_term: {term: Var(_), _}, _} as typ_info)
+      when typ_is_constructor_expected(typ_info) =>
+    None
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | _ => None
   };
 };
-
-let typ_is_constructor_expected = t =>
-  switch (t) {
-  | {
-      expects:
-        TypExpectation.ConstructorExpected(_) |
-        TypExpectation.VariantExpected(_),
-      _,
-    } =>
-    true
-  | _ => false
-  };
 
 let rec pre_labeled_info = (info: t): t =>
   switch (info) {
