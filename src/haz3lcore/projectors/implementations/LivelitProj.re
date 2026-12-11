@@ -9,8 +9,8 @@ module Shape = {
   /* The statics at the projector's id describe the Projector node itself,
      and a slide's ^^livelit(...) invoke adds a Parens layer, so look
      through both to find the application. This is the single definition of
-     what a livelit application looks like: get_model, init and
-     replace_model_term all go through it. */
+     what a livelit application looks like: get_model and init go through
+     it, and replace_in_exp below matches the same shape. */
   let rec livelit_app =
           (term: TermBase.Exp.term): option((string, TermBase.Exp.t)) =>
     switch (term) {
@@ -27,7 +27,7 @@ module Shape = {
           (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
           : option(TermBase.Exp.t) =>
     switch (exp.term) {
-    | Ap(dir, name, _model) =>
+    | Ap(dir, {term: LivelitName(_), _} as name, _model) =>
       Some({
         ...exp,
         term: Ap(dir, name, updated_model_term),

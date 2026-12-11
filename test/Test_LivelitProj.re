@@ -6,7 +6,7 @@ open Language;
    and a text-loaded use adds a Parens layer; the model lookup has to see
    through both, or the livelit renders "No livelit found". The placeholder
    width comes from the livelit's own size only when the lookup succeeds. */
-let info_of_first_projector = (source: string) => {
+let infos_of_projectors = (source: string) => {
   let z =
     PersistentZipper.parse_text(~source="livelit test", ~root=Exp, source)
     |> Option.value_exn;
@@ -19,33 +19,40 @@ let info_of_first_projector = (source: string) => {
       z,
     );
   let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-  let id =
-    switch (parsed.projector_list) {
-    | [id, ..._] => id
-    | [] => failwith("no projector found in: " ++ source)
-    };
-  let p = Id.Map.find(id, parsed.projectors);
-  let info =
-    ProjectorInfo.mk_info(
-      p,
-      ~sample_focus=Sample.Focus.init,
-      ~statics=statics.info_map,
-      ~dynamics=Dynamics.Map.empty,
-      ~elaborated=None,
-    );
-  (p, info);
+  List.map(
+    parsed.projector_list,
+    ~f=id => {
+      let p = Id.Map.find(id, parsed.projectors);
+      let info =
+        ProjectorInfo.mk_info(
+          p,
+          ~sample_focus=Sample.Focus.init,
+          ~statics=statics.info_map,
+          ~dynamics=Dynamics.Map.empty,
+          ~elaborated=None,
+        );
+      (p, info);
+    },
+  );
 };
 
-let placeholder_width = (source: string): int => {
-  let (p, info) = info_of_first_projector(source);
+let info_of_first_projector = (source: string) =>
+  switch (infos_of_projectors(source)) {
+  | [first, ..._] => first
+  | [] => failwith("no projector found in: " ++ source)
+  };
+
+let width_of = ((p: Piece.projector, info)): int => {
   let (module P) = ProjectorInit.to_module(p.kind);
   P.placeholder(p.model, info).horizontal;
 };
 
+let placeholder_width = (source: string): int =>
+  width_of(info_of_first_projector(source));
+
 /* The width a livelit declares for itself, so the tests below do not
    hard-code it. */
-let declared_width = (source: string, llname: string): int => {
-  let (_, info) = info_of_first_projector(source);
+let declared_width_at = (info: ProjectorBase.info, llname: string): int =>
   switch (info.statics) {
   | Some(InfoExp(exp)) =>
     switch (Ctx.lookup_livelit(exp.ctx, llname)) {
@@ -54,7 +61,9 @@ let declared_width = (source: string, llname: string): int => {
     }
   | _ => failwith("no expression statics at the projector")
   };
-};
+
+let declared_width = (source: string, llname: string): int =>
+  declared_width_at(snd(info_of_first_projector(source)), llname);
 
 let int_lit = (n: int): Exp.t => Exp.fresh(Atom(Int(Bigint.of_int(n))));
 let livelit_name = (name: string): Exp.t => Exp.fresh(LivelitName(name));
@@ -102,13 +111,26 @@ let tests = (
       "two livelits in one program both resolve",
       `Quick,
       () => {
-        let src = "(^^livelit(^slider(50)), ^^livelit(^slider(7)))";
-        check(
-          int,
-          "placeholder width",
-          declared_width(src, "slider"),
-          placeholder_width(src),
-        );
+        let src = {|(^^livelit(^slider(50)), ^^livelit(^js("1 + 1", "")))|};
+        switch (infos_of_projectors(src)) {
+        | [slider, js] =>
+          check(
+            int,
+            "slider width",
+            declared_width_at(snd(slider), "slider"),
+            width_of(slider),
+          );
+          check(
+            int,
+            "js width",
+            declared_width_at(snd(js), "js"),
+            width_of(js),
+          );
+        | ps =>
+          fail(
+            "expected 2 projectors, got " ++ string_of_int(List.length(ps)),
+          )
+        };
       },
     ),
     test_case(
@@ -187,10 +209,12 @@ let tests = (
       () => {
         let updated = int_lit(9);
         let start: Any.t = Exp(ap(Reverse, "slider", int_lit(1)));
-        switch (LivelitProj.Shape.replace_model_term(updated, start)) {
+        let replaced = LivelitProj.Shape.replace_model_term(updated, start);
+        switch (replaced) {
         | Exp({term: Ap(Reverse, _, _), _}) => ()
         | _ => fail("direction changed")
         };
+        check_model("updated", updated, replaced);
       },
     ),
     test_case(
@@ -200,11 +224,12 @@ let tests = (
         let updated = int_lit(9);
         let start: Any.t =
           Exp(parens(parens(ap(Forward, "slider", int_lit(1)))));
-        check_model(
-          "updated",
-          updated,
-          LivelitProj.Shape.replace_model_term(updated, start),
-        );
+        let replaced = LivelitProj.Shape.replace_model_term(updated, start);
+        switch (replaced) {
+        | Exp({term: Parens({term: Parens({term: Ap(_), _}), _}), _}) => ()
+        | _ => fail("Parens layers not kept")
+        };
+        check_model("updated", updated, replaced);
       },
     ),
     test_case(
@@ -215,13 +240,33 @@ let tests = (
         let updated = int_lit(9);
         switch (info.statics) {
         | Some(InfoExp({user_term, _})) =>
-          check_model(
-            "updated",
-            updated,
-            LivelitProj.Shape.replace_model_term(updated, Exp(user_term)),
-          )
+          let replaced =
+            LivelitProj.Shape.replace_model_term(updated, Exp(user_term));
+          switch (user_term.term, replaced) {
+          | (Projector(_), Exp({term: Projector(_), _})) => ()
+          | (Projector(_), _) => fail("Projector layer not kept")
+          | _ => fail("statics term is not a Projector")
+          };
+          check_model("updated", updated, replaced);
         | _ => fail("no expression statics at the projector")
         };
+      },
+    ),
+    test_case(
+      "replace_model_term: a non-livelit application is unchanged",
+      `Quick,
+      () => {
+        let start: Any.t =
+          Exp(Exp.fresh(Ap(Forward, Exp.fresh(Var("f")), int_lit(1))));
+        check(
+          bool,
+          "same term",
+          true,
+          phys_equal(
+            LivelitProj.Shape.replace_model_term(int_lit(9), start),
+            start,
+          ),
+        );
       },
     ),
     test_case(
