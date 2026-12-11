@@ -63,5 +63,81 @@ let tests = (
         ),
       )
     }),
+    /* #2331: a `pause` filter directly around a redex made
+       EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
+       the stepper. Every step offered along the way must persist and
+       refresh back to itself. */
+    test_case(
+      "Steps under a pause filter persist and refresh (#2331)",
+      `Quick,
+      () => {
+        let settings = CoreSettings.on;
+        let refreshes_to_itself = (exp, step) =>
+          switch (
+            EvaluatorStep.refresh_step(
+              ~settings,
+              exp,
+              Environment.empty,
+              EvaluatorStep.persist(step),
+            )
+          ) {
+          | Some((_, step')) =>
+            Id.equal(
+              EvaluatorStep.get_step_id(step'),
+              EvaluatorStep.get_step_id(step),
+            )
+          | None => false
+          };
+        let rec go = (fuel, exp) => {
+          if (fuel == 0) {
+            Alcotest.fail("Step limit exceeded");
+          };
+          let steps =
+            switch (
+              EvaluatorStep.get_status(~settings, exp, Environment.empty)
+            ) {
+            | AutoStep(step) => [step]
+            | AvailableSteps(steps) => steps
+            };
+          List.iter(steps, ~f=step =>
+            check(
+              bool,
+              "step "
+              ++ Transition.show_step_kind(
+                   EvaluatorStep.get_step_kind(step),
+                 )
+              ++ " refreshes to itself",
+              true,
+              refreshes_to_itself(exp, step),
+            )
+          );
+          switch (steps) {
+          | [] => exp
+          | [step, ..._] =>
+            switch (EvaluatorStep.take_step(step)) {
+            | Some(exp) => go(fuel - 1, exp)
+            | None => Alcotest.fail("take_step failed")
+            }
+          };
+        };
+        check(
+          dhexp_typ,
+          "fac(3) = 12",
+          parse_exp("12"),
+          go(
+            100,
+            elaborate(
+              parse_exp(
+                {|let fac : Int -> Int =
+                    fun n -> if n < 2 then 2 else n * fac(n - 1)
+                  in
+                  pause fac($v) in
+                  fac(3)|},
+              ),
+            ),
+          ),
+        );
+      },
+    ),
   ],
 );
