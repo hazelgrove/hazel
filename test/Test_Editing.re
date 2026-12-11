@@ -5067,6 +5067,20 @@ let test_destruct_char = (~name, ~init: string, ~goal: string): test_case(_) =>
     },
   );
 
+/* Helper: like test_destruct_char, but types a character over the selection. */
+let test_insert_char =
+    (~name, ~init: string, ~insert: string, ~goal: string): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = mk_zipper(init);
+      let z = perform(z, [Insert(insert)]);
+      let actual = printer(z);
+      check(testable(Fmt.string, String.equal), name, goal, actual);
+    },
+  );
+
 /* Q. Cross-boundary cut-paste tests */
 let cross_boundary_tests = [
   /* --- Within single delimiter of multi-shard tiles --- */
@@ -5242,6 +5256,40 @@ let cross_boundary_tests = [
     ~name="Delete selection spanning two strings keeps both outer quotes",
     ~init={|"a§b" ++ "c¦d"|},
     ~goal={|"a"¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from comment into string keeps both outer delimiters",
+    ~init={|1 #a§b# ++ "c¦d"|},
+    ~goal={|1 #a#¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from string into comment keeps both outer delimiters",
+    ~init={|"a§b" ++ #c¦d#|},
+    ~goal={|"a"¦#d#|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection of only an opening quote leaves the string intact",
+    ~init={|§"¦ab"|},
+    ~goal={|"¦ab"|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection of only a closing quote leaves the string intact",
+    ~init={|"ab§"¦|},
+    ~goal={|"ab¦"|},
+  ),
+  test_insert_char(
+    ~name="Insert over selection leaving a string keeps its closing quote",
+    ~init={|"a§bc" ++ "d"¦|},
+    ~insert="X",
+    ~goal={|"a"~X¦|},
+  ),
+  test_insert_char(
+    ~name="Insert over selection leaving a comment keeps its closing hash",
+    ~init={|1 #a§bc# + 2¦|},
+    ~insert="X",
+    ~goal={|1 #a#~X¦|},
   ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(

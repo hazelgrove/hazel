@@ -474,7 +474,7 @@ let normalize_char_selection = (z: t): t =>
      * delimiter and a last piece cut partway loses its opening one. */
     let delims = (p: Piece.t): option((Token.t, Token.t)) =>
       switch (Piece.token_of(p)) {
-      | Some(tok) when Token.is_string_or_comment(tok) && tok != "" =>
+      | Some(tok) when Token.is_string_or_comment(tok) =>
         let (opening, _) = Token.split_nth(tok, 1);
         let (_, closing) = Token.split_nth(tok, Token.length(tok) - 1);
         Some((opening, closing));
