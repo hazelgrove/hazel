@@ -282,15 +282,30 @@ let co_ctx_entry_node =
   );
 };
 
+/* Shown as an extra co-ctx row when the scope contains a hole
+   (`CoCtx.has_hole`), which suppresses unused-variable warnings above it. */
+let co_ctx_hole_marker = "(contains a hole)";
+
 let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
-  switch (co_ctx.uses) {
-  | [] => div(~attrs=[clss(["debug-ctx-empty"])], [text("(empty)")])
-  | uses =>
+  switch (co_ctx.uses, co_ctx.has_hole) {
+  | ([], false) =>
+    div(~attrs=[clss(["debug-ctx-empty"])], [text("(empty)")])
+  | (uses, has_hole) =>
     div(
       ~attrs=[clss(["debug-coctx"])],
       List.map(
         ~f=((name, entries)) => co_ctx_entry_node(~globals, name, entries),
         uses,
+      )
+      @ (
+        has_hole
+          ? [
+            div(
+              ~attrs=[clss(["debug-coctx-var", "debug-ctx-empty"])],
+              [text(co_ctx_hole_marker)],
+            ),
+          ]
+          : []
       ),
     )
   };
@@ -319,9 +334,9 @@ let ctx_to_text = (ctx: Ctx.t): string =>
   };
 
 let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
-  switch (co_ctx.uses) {
-  | [] => "(empty)"
-  | uses =>
+  switch (co_ctx.uses, co_ctx.has_hole) {
+  | ([], false) => "(empty)"
+  | (uses, has_hole) =>
     String.concat(
       ~sep="\n",
       List.map(
@@ -339,7 +354,8 @@ let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
                  ),
                ),
         uses,
-      ),
+      )
+      @ (has_hole ? [co_ctx_hole_marker] : []),
     )
   };
 
