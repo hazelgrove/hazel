@@ -131,19 +131,18 @@ module Model = {
         : {
           thm_map:
             Id.Map.map(
-              (thm: Theorems.Model.theorem) =>
-                {
-                  ...thm,
-                  ctx: Calc.Pending,
-                  env: Calc.Pending,
-                  sem_ctx: Calc.Pending,
-                  goal_exp: Calc.Pending,
-                  stepper_view: {
-                    ...thm.stepper_view,
-                    cached_elab_subst: Calc.Pending,
-                  },
+              model.theorems.thm_map, ~f=(thm: Theorems.Model.theorem) =>
+              {
+                ...thm,
+                ctx: Calc.Pending,
+                env: Calc.Pending,
+                sem_ctx: Calc.Pending,
+                goal_exp: Calc.Pending,
+                stepper_view: {
+                  ...thm.stepper_view,
+                  cached_elab_subst: Calc.Pending,
                 },
-              model.theorems.thm_map,
+              }
             ),
           thms: Calc.Pending,
         };
@@ -312,7 +311,7 @@ module Update = {
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_lexemes, statics.elaborated, elab);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -768,7 +767,7 @@ module View = {
       List.filter_map(
         ~f=
           ((id, insts)) =>
-            switch (Id.Map.find_opt(id, measured.tiles)) {
+            switch (Id.Map.find(measured.tiles, id)) {
             | Some(ms) => test_status_icon_view(~font_metrics, insts, ms)
             | None => None
             },
