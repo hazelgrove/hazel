@@ -19,13 +19,11 @@ let run_test = (msg, expected_text, program) =>
   check(dhexp_typ, msg, run(expected_text), run(program));
 
 let has_mark = (pred: Mark.t => bool, m: Statics.Map.t): bool =>
-  Id.Map.exists(
-    (_, info) =>
-      switch ((info: Info.t)) {
-      | InfoExp({marks, _}) => List.exists(~f=pred, marks)
-      | _ => false
-      },
-    m,
+  Id.Map.exists(m, ~f=info =>
+    switch ((info: Info.t)) {
+    | InfoExp({marks, _}) => List.exists(~f=pred, marks)
+    | _ => false
+    }
   );
 
 let dbl_def = "(0, fun (m, a) -> a, fun m -> 0, fun m -> m * 2)";
@@ -441,27 +439,24 @@ let projector_gets_html_sample = () => {
   let (mtr, _, probes) =
     probe_run(view_probe_def ++ "^^livelit(^dbl(21)) + 1");
   let html_samples =
-    Id.Map.fold(
-      (id, _, acc) =>
-        acc
-        + (
-          switch (Sample.Map.lookup(id, probes)) {
-          | Some(samples) =>
-            List.length(
-              List.filter(
-                ~f=
-                  (s: Sample.t) =>
-                    Haz3lcore.MvuShape.is_html(
-                      Haz3lcore.MvuShape.strip_wrappers(s.value),
-                    ),
-                samples,
-              ),
-            )
-          | None => 0
-          }
-        ),
-      mtr.projectors,
-      0,
+    Id.Map.fold(mtr.projectors, ~init=0, ~f=(~key as id, ~data as _, acc) =>
+      acc
+      + (
+        switch (Sample.Map.lookup(id, probes)) {
+        | Some(samples) =>
+          List.length(
+            List.filter(
+              ~f=
+                (s: Sample.t) =>
+                  Haz3lcore.MvuShape.is_html(
+                    Haz3lcore.MvuShape.strip_wrappers(s.value),
+                  ),
+              samples,
+            ),
+          )
+        | None => 0
+        }
+      )
     );
   check(int, "projector stream carries the live HTML", 1, html_samples);
 };
@@ -541,7 +536,7 @@ let commit_text = (redex: Exp.t): string => {
       },
       Exp(redex),
     );
-  Haz3lcore.Printer.of_segment(~holes="?", ~indent="", seg);
+  Haz3lcore.Printer.of_segment(~holes="?", seg);
 };
 
 /* The commit path's product: the redex term must print to text that
@@ -627,24 +622,21 @@ let expand = fun m -> m
 } in ^^livelit(^pk(5))",
     );
   let html =
-    Id.Map.fold(
-      (id, _, acc) =>
-        switch (acc) {
-        | Some(_) => acc
-        | None =>
-          Option.bind(Sample.Map.lookup(id, probes), ~f=samples =>
-            List.find_map(
-              ~f=
-                (s: Sample.t) => {
-                  let v = Haz3lcore.MvuShape.close_value(s.value);
-                  Haz3lcore.MvuShape.is_html(v) ? Some(v) : None;
-                },
-              samples,
-            )
+    Id.Map.fold(mtr.projectors, ~init=None, ~f=(~key as id, ~data as _, acc) =>
+      switch (acc) {
+      | Some(_) => acc
+      | None =>
+        Option.bind(Sample.Map.lookup(id, probes), ~f=samples =>
+          List.find_map(
+            ~f=
+              (s: Sample.t) => {
+                let v = Haz3lcore.MvuShape.close_value(s.value);
+                Haz3lcore.MvuShape.is_html(v) ? Some(v) : None;
+              },
+            samples,
           )
-        },
-      mtr.projectors,
-      None,
+        )
+      }
     );
   switch (html) {
   | None => fail("no HTML sample recorded")
@@ -1307,7 +1299,7 @@ let literal_statics_reused = () =>
       bool,
       "targets reach past the probe pins",
       true,
-      Id.Map.cardinal(m.statics.targets) > Id.Map.cardinal(pins),
+      Id.Map.length(m.statics.targets) > Id.Map.length(pins),
     );
     /* every init of this (unstitched) editor is remembered here */
     Haz3lcore.CachedStatics.last_inits := [];

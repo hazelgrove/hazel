@@ -9,10 +9,22 @@ include TermBase.TPat;
 
 let fast_equal = Equality.syntactic.tpat;
 let equal = fast_equal;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.tpat;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
+
+/* The pattern with its variable named `x`; holes are unchanged. */
+let rename = (x: TyVar.t, tp: t): t => {
+  let (term, rewrap) = IdTagged.unwrap(tp);
+  switch (term) {
+  | Var(_) => (Var(x): term) |> rewrap
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => tp
+  };
+};
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.TPat.term =>
   switch (tms) {

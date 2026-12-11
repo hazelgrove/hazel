@@ -49,9 +49,8 @@ let should_probe = (info: Info.t): bool =>
 /* Collect all expression and pattern IDs from info_map that pass the should_probe predicate. */
 let all_probeable_ids = (info_map: Statics.Map.t): Id.Map.t(unit) =>
   Id.Map.fold(
-    (id, info, acc) => should_probe(info) ? Id.Map.add(id, (), acc) : acc,
-    info_map,
-    Id.Map.empty,
+    info_map, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
+    should_probe(info) ? Id.Map.set(acc, ~key=id, ~data=()) : acc
   );
 
 /* Compute targets from probe_ids. For each ID, determine whether it's
@@ -72,7 +71,7 @@ let compute_targets =
      sample's env copy of the enclosing bindings was ~80% of the
      retained memory (each of a site's samples ships its own copy of
      every bound list and view). Explicit probes keep their env. */
-  let ambient = id => settings.probe_all && !Id.Map.mem(id, probe_ids);
+  let ambient = id => settings.probe_all && !Id.Map.mem(probe_ids, id);
   /* The model argument of a projected livelit use, whose value the commit
      path reads when writing a ^name.update(model, action) transition */
   let rec livelit_model = (e: Exp.t): option(Id.t) =>
@@ -82,7 +81,9 @@ let compute_targets =
     | _ => None
     };
   Id.Map.fold(
-    (id, (), acc) => {
+    effective_probe_ids,
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as (), acc) => {
       let entries =
         switch (Statics.Map.lookup_exp(id, info_map)) {
         /* A livelit projector's samples are read only for their value;
@@ -108,11 +109,9 @@ let compute_targets =
           }
         };
       List.fold(entries, ~init=acc, ~f=(acc, (id, spec)) =>
-        Id.Map.add(id, spec, acc)
+        Id.Map.set(acc, ~key=id, ~data=spec)
       );
     },
-    effective_probe_ids,
-    Id.Map.empty,
   );
 };
 
@@ -122,12 +121,12 @@ let compute_targets =
 let projector_probe_ids =
     (projectors: Id.Map.t(Base.projector)): Id.Map.t(unit) =>
   Id.Map.fold(
-    (id, p: Base.projector, acc) => {
-      let (module P) = ProjectorInit.to_module(p.kind);
-      P.dynamics ? Id.Map.add(id, (), acc) : acc;
-    },
     projectors,
-    Id.Map.empty,
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as p: Base.projector, acc) => {
+      let (module P) = ProjectorInit.to_module(p.kind);
+      P.dynamics ? Id.Map.set(acc, ~key=id, ~data=()) : acc;
+    },
   );
 
 /* Extract probe IDs directly from zipper's refractors (manuals + ephemerals),
@@ -135,14 +134,16 @@ let projector_probe_ids =
  * Map values to unit since we only need the IDs as keys. */
 let probe_ids_of_zipper =
     (~projectors=Id.Map.empty, z: Zipper.t): Id.Map.t(unit) =>
-  Id.Map.union(
-    (_, _, _) => Some(),
-    Id.Map.union(
-      (_, _, _) => Some(),
-      Id.Map.map(_ => (), Id.Map.of_list(z.refractors.manuals)),
-      Id.Map.map(_ => (), z.refractors.multis.ephemerals),
+  Id.Map.add_all(
+    Id.Map.merge_skewed(
+      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+      ~combine=(~key as _, _, _) =>
+      ()
     ),
     projector_probe_ids(projectors),
+    ~combine=(~key as _, _, _) =>
+    ()
   );
 
 let init_from_term =

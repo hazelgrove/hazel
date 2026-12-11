@@ -20,7 +20,7 @@ How hazel.org and these previews are hosted (Cloudflare Pages and R2) is describ
 
 ### Short version
 
-If you already have `ocaml` version 5.2.0, at least version 2.0 of `opam`, and a recent version of `npm` installed, and you have your GitHub SSH keys set up, you can build Hazel by running the following commands.
+If you already have `ocaml` version 5.2.0, at least version 2.0 of `opam`, and Node 22 or newer (with `npm`) installed, and you have your GitHub SSH keys set up, you can build Hazel by running the following commands.
 
 - `git clone git@github.com:hazelgrove/hazel.git`
 - `cd hazel`

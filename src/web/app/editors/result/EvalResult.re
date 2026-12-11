@@ -280,7 +280,7 @@ module Update = {
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_lexemes, statics.elaborated, elab);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -439,10 +439,11 @@ module Update = {
                   fresh.Dynamics.test_results.test_map @ carried,
                 ),
               probe_map:
-                Id.Map.union(
-                  (_, fresh_samples, _old) => Some(fresh_samples),
+                Id.Map.merge_skewed(
                   fresh.Dynamics.probe_map,
                   old.Dynamics.probe_map,
+                  ~combine=(~key as _, fresh_samples, _old) =>
+                  fresh_samples
                 ),
             });
           | None => Some(fresh)
@@ -767,7 +768,7 @@ module View = {
       List.filter_map(
         ~f=
           ((id, insts)) =>
-            switch (Id.Map.find_opt(id, measured.tiles)) {
+            switch (Id.Map.find(measured.tiles, id)) {
             | Some(ms) => test_status_icon_view(~font_metrics, insts, ms)
             | None => None
             },
