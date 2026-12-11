@@ -339,8 +339,8 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
   );
 };
 
-let program: Gen.t(exp) =
-  rs => exp(ref(0), [], 6 + Gen.int_bound(8, rs), rs);
+let program: Gen.t(exp) = rs =>
+  exp(ref(0), [], 6 + Gen.int_bound(8, rs), rs);
 
 /* Each shrink replaces a part by a leaf, or a part by a part of it that is
    in the same scope, so references keep naming the same binders. A `let`'s

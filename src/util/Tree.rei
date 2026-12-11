@@ -5,10 +5,10 @@
    Functions taking a `pos` raise when it leads past the tree, except
    `farthest_cond`, which stops instead. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type p('a) =
   | Node('a, list(p('a)));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | Value
   | Children(int, pos);

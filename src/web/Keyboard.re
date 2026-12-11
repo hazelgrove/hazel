@@ -30,7 +30,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
   let def = kbd_default_chunk;
   let modif = kbd_modifier_chunk;
   switch (k) {
-  | {key: U(key), _} =>
+  | { key: U(key), _ } =>
     /* Keu-UPpEvents:
        NOTE: Remember that since there is a keyup for every
        keydown, making an update here may trigger an entire
@@ -38,7 +38,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     switch (key) {
     | _ => None
     }
-  | {key: D(key), sys: _, shift, meta: Up, ctrl: Up, alt: Up, _} =>
+  | { key: D(key), sys: _, shift, meta: Up, ctrl: Up, alt: Up, _ } =>
     switch (shift, key) {
     | (Up, "ArrowLeft") => now(Move(Local(Left, ByChar)))
     | (Up, "ArrowRight") => now(Move(Local(Right, ByChar)))
@@ -71,7 +71,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
       now(Insert(key))
     | _ => None
     }
-  | {key: D(key), sys: Mac, shift: Down, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D(key), sys: Mac, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
     switch (key) {
     | "ArrowLeft" => now(Select(Resize(Local(Left, modif))))
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
@@ -79,7 +79,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
     | _ => None
     }
-  | {key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _} =>
+  | { key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
     | "ArrowLeft" => now(Select(Resize(Line(Left))))
     | "ArrowRight" => now(Select(Resize(Line(Right))))
@@ -88,7 +88,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "s" => now(Format(Pretty))
     | _ => None
     }
-  | {key: D(key), sys: PC, shift: Down, meta: Up, ctrl: Down, alt: Up, _} =>
+  | { key: D(key), sys: PC, shift: Down, meta: Up, ctrl: Down, alt: Up, _ } =>
     switch (key) {
     | "ArrowLeft" => now(Select(Resize(Local(Left, modif))))
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
@@ -101,7 +101,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "Backspace" => now(Destruct(Line(Left)))
     | _ => None
     }
-  | {key: D(key), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _} =>
+  | { key: D(key), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
     | "d" => now(Select(Term(Current)))
     | "a" => now(Select(All))
@@ -118,7 +118,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | _ => None
     }
 
-  | {key: D(key), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
+  | { key: D(key), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
     switch (key) {
     | "d" => now(Select(Term(Current)))
     | "a" => now(Select(All))
@@ -135,30 +135,30 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "End" => now(Move(End))
     | _ => None
     }
-  | {key: D(key), sys: Mac, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
+  | { key: D(key), sys: Mac, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
     switch (key) {
     | "a" => now(Move(Line(Left)))
     | "e" => now(Move(Line(Right)))
     | _ => None
     }
-  | {key: D("f"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D("f"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     Some(Project(SetIndicated(Specific(Fold))))
-  | {key: D("ƒ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D("ƒ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     /* Curly ƒ is what holding option turns f into on Mac */
     Some(Project(SetIndicated(Specific(Fold))))
-  | {key: D("t"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D("t"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     Some(Probe(ToggleStatics))
-  | {key: D("†"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D("†"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     /* † is what holding option turns t into on Mac */
     Some(Probe(ToggleStatics))
-  | {key: D("l"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D("l"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     Some(Project(SetIndicated(ChooseLivelit)))
-  | {key: D("¬"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D("¬"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     /* † is what holding option turns t into on Mac */
     Some(Project(SetIndicated(ChooseLivelit)))
-  | {key: D("µ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D("µ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     Some(ApplyCompletion(All))
-  | {key: D(key), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D(key), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     switch (key) {
     | "Backspace" => now(Destruct(Local(Left, ByToken)))
     | "Delete" => now(Destruct(Local(Right, ByToken)))
@@ -166,7 +166,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Move(Local(Right, ByToken)))
     | _ => None
     }
-  | {key: D(key), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Down, _} =>
+  | { key: D(key), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
     switch (key) {
     | "ArrowLeft" => now(Select(Resize(Local(Left, modif))))
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))

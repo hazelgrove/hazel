@@ -62,7 +62,7 @@ let indicator_select =
     (~signal: int => Effect.t(unit), cur_slide, paths: list(SlidePath.t))
     : list(t) => {
   SlidePath.breadcrumb(~current=cur_slide, paths)
-  |> List.map(~f=({selected, options}: SlidePath.crumb) =>
+  |> List.map(~f=({ selected, options }: SlidePath.crumb) =>
        select(
          ~attrs=[
            // drive the <select> from the model via the `value` property: the

@@ -44,7 +44,7 @@ let jump_to = (~globals: Globals.t, id: Id.t, _) =>
 
 let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   switch (ci) {
-  | InfoExp({cls, message, _} as ie) =>
+  | InfoExp({ cls, message, _ } as ie) =>
     CursorInspector.exp_view(
       ~globals,
       ~show_type_colon=false,
@@ -52,7 +52,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       message,
       ie,
     )
-  | InfoPat({cls, message, _} as ip) =>
+  | InfoPat({ cls, message, _ } as ip) =>
     CursorInspector.pat_view(
       ~globals,
       ~show_type_colon=false,
@@ -60,9 +60,9 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       message,
       ip,
     )
-  | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+  | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
     CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
-  | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+  | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
     CursorInspector.tpat_view(
       ~globals,
       ~ctx,
@@ -75,9 +75,9 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
      defer entirely to the cursor inspector's drv_view rather than building
      a generic problem-row from cls/marks/message like the cases above. */
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
-  | InfoMod({cls, _})
-  | InfoSig({cls, _})
-  | InfoMPat({cls, _}) =>
+  | InfoMod({ cls, _ })
+  | InfoSig({ cls, _ })
+  | InfoMPat({ cls, _ }) =>
     span(
       ~attrs=[clss(["problem-description"])],
       [text(Language.Cls.show(cls))],
@@ -104,7 +104,7 @@ let line_num_view =
       )
     };
   switch (resolved) {
-  | Some({origin, _}) =>
+  | Some({ origin, _ }) =>
     switch (row_to_line(origin.row)) {
     | Some(line) =>
       span(
@@ -236,7 +236,7 @@ let problem_row =
     | Structural(desc) =>
       span(~attrs=[clss(["problem-description"])], [text(desc)])
     | FromInfo(ci) => problem_status_view(~globals, ci)
-    | FromProjector(_, {message}) =>
+    | FromProjector(_, { message }) =>
       span(~attrs=[clss(["problem-description"])], [text(message)])
     };
   row_view(

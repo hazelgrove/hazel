@@ -244,17 +244,17 @@ let rec neighbors = (xs: list('x)): list(('x, 'x)) =>
   };
 
 let map_alt: ('a => 'c, 'b => 'c, list('a), list('b)) => list('c) =
-  (fx, fy, xs, ys) => {
-    if (List.length(xs) != List.length(ys) + 1) {
-      raise(Invalid_argument("ListUtil.map_alt"));
-    };
-    List.fold2_exn(
-      ~f=(acc, x, y) => acc @ [fy(y), fx(x)],
-      ~init=[fx(List.hd_exn(xs))],
-      List.tl_exn(xs),
-      ys,
-    );
+    (fx, fy, xs, ys) => {
+  if (List.length(xs) != List.length(ys) + 1) {
+    raise(Invalid_argument("ListUtil.map_alt"));
   };
+  List.fold2_exn(
+    ~f=(acc, x, y) => acc @ [fy(y), fx(x)],
+    ~init=[fx(List.hd_exn(xs))],
+    List.tl_exn(xs),
+    ys,
+  );
+};
 
 let interleave = (xs, ys) => map_alt(x => x, y => y, xs, ys);
 
@@ -295,23 +295,23 @@ let rec update_nth = (n, xs, f) =>
   | (n, [x, ...xs]) => [x, ...update_nth(n - 1, xs, f)]
   };
 
-let findi_opt: ('x => bool, list('x)) => option((int, 'x)) =
-  (f, xs) => List.findi(xs, ~f=(_, x) => f(x));
+let findi_opt: ('x => bool, list('x)) => option((int, 'x)) = (f, xs) =>
+  List.findi(xs, ~f=(_, x) => f(x));
 
-let find_with_rest:
-  type a b. (a => option(b), list(a)) => option((b, list(a))) =
-  (f, xs) => {
-    let rec go = (xs, acc) =>
-      switch (xs) {
-      | [] => None
-      | [x, ...xs] =>
-        switch (f(x)) {
-        | None => go(xs, [x, ...acc])
-        | Some(y) => Some((y, List.rev_append(acc, xs)))
-        }
-      };
-    go(xs, []);
-  };
+let find_with_rest
+    : type a b. (a => option(b), list(a)) => option((b, list(a))) =
+    (f, xs) => {
+  let rec go = (xs, acc) =>
+    switch (xs) {
+    | [] => None
+    | [x, ...xs] =>
+      switch (f(x)) {
+      | None => go(xs, [x, ...acc])
+      | Some(y) => Some((y, List.rev_append(acc, xs)))
+      }
+    };
+  go(xs, []);
+};
 
 let assoc_err = (x, xs, err: string) =>
   switch (List.Assoc.find(~equal=Poly.equal, xs, x)) {
@@ -347,8 +347,8 @@ let first_and_last = (xss: list(list('a))): list(('a, 'a)) =>
          | [x, ...xs] => Some((x, last(xs))),
      );
 
-let rev_concat: (list('a), list('a)) => list('a) =
-  (ls, rs) => List.rev_append(ls, rs);
+let rev_concat: (list('a), list('a)) => list('a) = (ls, rs) =>
+  List.rev_append(ls, rs);
 
 let unzip3 = (lst: list(('a, 'b, 'c))): (list('a), list('b), list('c)) =>
   List.unzip3(lst);

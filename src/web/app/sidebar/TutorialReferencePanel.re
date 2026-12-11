@@ -35,7 +35,7 @@ let strip_view =
       ~config: TutorialProbeConfig.t,
     )
     : list(Node.t) => {
-  let {TutorialProbeConfig.flags, new_flags, initial: _} = config;
+  let { TutorialProbeConfig.flags, new_flags, initial: _ } = config;
   let toggles =
     (
       mem(flags, AutoProbe)

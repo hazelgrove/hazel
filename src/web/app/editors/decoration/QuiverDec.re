@@ -251,7 +251,7 @@ let flagpole_geometry =
 };
 
 let flagpole_view = (~font_metrics, ~row, ~col, ~caret_form, body) => {
-  let {top, left, width, height}: DecUtil.fdims =
+  let { top, left, width, height }: DecUtil.fdims =
     flagpole_geometry(~font_metrics, ~row, ~col, ~caret_form);
   div(
     ~attrs=[

@@ -78,18 +78,18 @@ module Path = {
   let cmdfudge = (~x=0., ~y=0., c: cmd): cmd => {
     let (h, v) = (x, y);
     switch (c) {
-    | M({x, y}) =>
+    | M({ x, y }) =>
       M({
         x: x +. h,
         y: y +. v,
       })
-    | L({x, y}) =>
+    | L({ x, y }) =>
       L({
         x: x +. h,
         y: y +. v,
       })
-    | H({x}) => H({x: x +. h})
-    | V({y}) => V({y: y +. v})
+    | H({ x }) => H({ x: x +. h })
+    | V({ y }) => V({ y: y +. v })
     | _ => c
     };
   };
@@ -99,23 +99,23 @@ module Path = {
       x: Float.of_int(x),
       y: Float.of_int(y),
     });
-  let h = (~x) => H({x: Float.of_int(x)});
-  let v = (~y) => V({y: Float.of_int(y)});
+  let h = (~x) => H({ x: Float.of_int(x) });
+  let v = (~y) => V({ y: Float.of_int(y) });
   let scale_cmd = (~scale_x=1., ~scale_y=1.) =>
     fun
     | (Z | M(_) | L(_) | H(_) | V(_) | A_(_)) as cmd => cmd
-    | M_({dx, dy}) =>
+    | M_({ dx, dy }) =>
       M_({
         dx: scale_x *. dx,
         dy: scale_y *. dy,
       })
-    | L_({dx, dy}) =>
+    | L_({ dx, dy }) =>
       L_({
         dx: scale_x *. dx,
         dy: scale_y *. dy,
       })
-    | H_({dx}) => H_({dx: scale_x *. dx})
-    | V_({dy}) => V_({dy: scale_y *. dy});
+    | H_({ dx }) => H_({ dx: scale_x *. dx })
+    | V_({ dy }) => V_({ dy: scale_y *. dy });
 
   let scale_x = s => List.map(~f=scale_cmd(~scale_x=s));
   let scale_y = s => List.map(~f=scale_cmd(~scale_y=s));
@@ -130,15 +130,15 @@ module Path = {
   let string_of_command =
     fun
     | Z => "Z"
-    | M({x, y}) => sprintf("M %f %f", x, y)
-    | M_({dx, dy}) => sprintf("m %f %f", dx, dy)
-    | L({x, y}) => sprintf("L %f %f", x, y)
-    | L_({dx, dy}) => sprintf("l %f %f", dx, dy)
-    | H({x}) => sprintf("H %f", x)
-    | H_({dx}) => sprintf("h %f", dx)
-    | V({y}) => sprintf("V %f", y)
-    | V_({dy}) => sprintf("v %f", dy)
-    | A_({rx, ry, x_axis_rotation, large_arc_flag, sweep_flag, dx, dy}) =>
+    | M({ x, y }) => sprintf("M %f %f", x, y)
+    | M_({ dx, dy }) => sprintf("m %f %f", dx, dy)
+    | L({ x, y }) => sprintf("L %f %f", x, y)
+    | L_({ dx, dy }) => sprintf("l %f %f", dx, dy)
+    | H({ x }) => sprintf("H %f", x)
+    | H_({ dx }) => sprintf("h %f", dx)
+    | V({ y }) => sprintf("V %f", y)
+    | V_({ dy }) => sprintf("v %f", dy)
+    | A_({ rx, ry, x_axis_rotation, large_arc_flag, sweep_flag, dx, dy }) =>
       sprintf(
         "a %f %f %f %s %s %f %f",
         rx,

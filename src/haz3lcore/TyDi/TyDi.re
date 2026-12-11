@@ -13,7 +13,7 @@ let min_prefix_len = 2;
    source. Syntax-derived; needs no statics. */
 let suggest_witnesses = (z: Zipper.t): list(t) =>
   switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({id, _} as t), ..._]) when Tile.arity(t) == 1 =>
+  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
     let result = CanonicalCompletion.for_editor(seg);
@@ -21,7 +21,7 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
     |> List.filter_map(~f=(i: CanonicalCompletion.insertion) =>
          Id.equal(i.adjacent_id, id) && i.side == Util.Direction.Right
            ? switch (i.delimiters) {
-             | [{typed_len: Some(n), text, _}, ..._]
+             | [{ typed_len: Some(n), text, _ }, ..._]
                  when n == Token.length(tok) =>
                Some({
                  content: text,
@@ -37,8 +37,8 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
 /* Check if the expected type is unknown (no type annotation context) */
 let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
-  | InfoExp({ana, _})
-  | InfoPat({ana, _}) =>
+  | InfoExp({ ana, _ })
+  | InfoPat({ ana, _ }) =>
     switch (Typ.term_of(ana)) {
     | Unknown(_) => true
     | _ => false
@@ -53,7 +53,7 @@ let suggest = (ci: Info.t, z: Zipper.t): list(t) => {
    * recency bias in ctx. Revisit this later. I'm sorting before
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
-  | InfoExp({dot_labels, _}) when dot_labels != [] =>
+  | InfoExp({ dot_labels, _ }) when dot_labels != [] =>
     List.map(
       ~f=
         label =>
@@ -77,14 +77,14 @@ let suggest = (ci: Info.t, z: Zipper.t): list(t) => {
           },
       labels,
     )
-  | InfoExp({label_sort: true, _})
-  | InfoPat({label_sort: true, _})
-  | InfoExp({cls: Exp(Label), _})
-  | InfoPat({cls: Pat(Label), _})
-  | InfoTyp({cls: Typ(Label), _})
-  | InfoExp({cls: Exp(TupLabel), _})
-  | InfoPat({cls: Pat(TupLabel), _})
-  | InfoTyp({cls: Typ(TupLabel), _}) => []
+  | InfoExp({ label_sort: true, _ })
+  | InfoPat({ label_sort: true, _ })
+  | InfoExp({ cls: Exp(Label), _ })
+  | InfoPat({ cls: Pat(Label), _ })
+  | InfoTyp({ cls: Typ(Label), _ })
+  | InfoExp({ cls: Exp(TupLabel), _ })
+  | InfoPat({ cls: Pat(TupLabel), _ })
+  | InfoTyp({ cls: Typ(TupLabel), _ }) => []
   | _ =>
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
@@ -150,7 +150,7 @@ let suffix_of = (candidate: Token.t, current: Token.t): option(Token.t) => {
 /* Returns the text content of the suggestion buffer */
 let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
   switch (z.selection.mode, z.selection.content) {
-  | (Buffer(Unparsed), [Secondary({content: Comment(completion), _})]) =>
+  | (Buffer(Unparsed), [Secondary({ content: Comment(completion), _ })]) =>
     Some(completion)
   | _ => None
   };
@@ -175,7 +175,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     };
   let suggestions =
     suggestions
-    |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+    |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
          String.is_prefix(content, ~prefix=tok_to_left)
        );
   /* expectation-backed suggestions bypass the length gate: a 1-char
@@ -183,7 +183,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let expectation_backed =
     List.exists(
       ~f=
-        ({strategy, _}: TyDiSuggestion.t) =>
+        ({ strategy, _ }: TyDiSuggestion.t) =>
           strategy == Any(FromMissingShards),
       suggestions,
     );
@@ -198,7 +198,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let has_exact_match =
     List.exists(
       ~f=
-        ({content, _}: TyDiSuggestion.t) =>
+        ({ content, _ }: TyDiSuggestion.t) =>
           String.equal(content, tok_to_left),
       suggestions,
     );

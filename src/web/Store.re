@@ -46,7 +46,7 @@ let key_to_string =
 module F =
        (
          STORE_KIND: {
-           [@deriving (show({with_path: false}), sexp, yojson)]
+           [@deriving (show({ with_path: false }), sexp, yojson)]
            type t;
            let default: unit => t;
            let key: key;

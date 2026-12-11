@@ -3,14 +3,14 @@ open ProjectorBase;
 open Virtual_dom.Vdom;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let bool_of = (any: Language.Any.t): option(bool) =>
     switch (any) {
-    | Exp({term: Atom(Bool(b)), _}) => Some(b)
+    | Exp({ term: Atom(Bool(b)), _ }) => Some(b)
     | _ => None
     };
 
@@ -33,7 +33,7 @@ module M: Projector = {
       info.utility.lift_syntax(
         ~inline=true,
         fun
-        | Exp({term: Atom(Bool(b)), _} as t) =>
+        | Exp({ term: Atom(Bool(b)), _ } as t) =>
           Exp({
             ...t,
             term: Atom(Bool(!b)),
@@ -52,7 +52,7 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) =>
+  let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.input(
         ~attrs=

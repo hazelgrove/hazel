@@ -4,7 +4,7 @@ open Calc.Syntax;
 open Language;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     filter: Calc.t(string),
     all_rules: Calc.saved(ProofCtx.t),
@@ -19,7 +19,7 @@ module Model = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SetFilter(string);
 
@@ -65,12 +65,12 @@ module Update = {
           |> (
             String.equal(filter, "")
               ? x => x
-              : List.filter(~f=({name, _}: ProofCtx.entry) =>
+              : List.filter(~f=({ name, _ }: ProofCtx.entry) =>
                   StringUtil.subseq_search(name, filter)
                 )
           )
           |> List.map(~f=ctx_entry =>
-               AssumptionBox.Model.{ctx_entry: ctx_entry}
+               AssumptionBox.Model.{ ctx_entry: ctx_entry }
              )
           |> (
             String.equal(filter, "")
@@ -102,7 +102,7 @@ module Update = {
 module Selection = {
   open Cursor;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
 
   let get_cursor_info =

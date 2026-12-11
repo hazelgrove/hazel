@@ -34,8 +34,8 @@
 
    */
 
-let sexp_of_t: Uuidm.t => Sexplib.Sexp.t =
-  t => Sexplib.Sexp.Atom(Uuidm.to_string(t));
+let sexp_of_t: Uuidm.t => Sexplib.Sexp.t = t =>
+  Sexplib.Sexp.Atom(Uuidm.to_string(t));
 
 let t_of_sexp: Sexplib.Sexp.t => Uuidm.t =
   fun
@@ -125,12 +125,10 @@ let derive = (~salt: string, x: t): t =>
    compare it as one, in the same order as Uuidm.compare. (Uuidm.compare
    already compiles to a string compare, so this is for clarity, not
    speed.) */
-let compare: (t, t) => int =
-  (a, b) =>
-    String.compare(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
-let equal: (t, t) => bool =
-  (a, b) =>
-    String.equal(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
+let compare: (t, t) => int = (a, b) =>
+  String.compare(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
+let equal: (t, t) => bool = (a, b) =>
+  String.equal(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
 let to_string: (~upper: bool=?, t) => string = Uuidm.to_string;
 let of_string: (~pos: int=?, string) => option(t) = Uuidm.of_string;
 
@@ -141,12 +139,11 @@ let cls = (id: t) => "id" ++ str8(id);
 /* OCaml-literal id constructor: pp/show render ids as
  * Haz3lcore.Id.v("<uuid>"), consumed as compilable OCaml in generated
  * exercise/derivation files (and as debug display). */
-let v: string => t =
-  s =>
-    Uuidm.of_string(s)
-    |> OptUtil.get(_ => failwith("Id.v: not a valid UUID: " ++ s));
-let pp: (Format.formatter, t) => unit =
-  (f, id) => Format.fprintf(f, "Haz3lcore.Id.v(\"%s\")", to_string(id));
+let v: string => t = s =>
+  Uuidm.of_string(s)
+  |> OptUtil.get(_ => failwith("Id.v: not a valid UUID: " ++ s));
+let pp: (Format.formatter, t) => unit = (f, id) =>
+  Format.fprintf(f, "Haz3lcore.Id.v(\"%s\")", to_string(id));
 let show = id => sprintf("Haz3lcore.Id.v(\"%s\")", to_string(id));
 
 module Key = {

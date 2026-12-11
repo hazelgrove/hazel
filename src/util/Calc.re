@@ -6,7 +6,7 @@
 // ================================================================================
 // t('a) is the basic datatype that stores a value and whether it has been updated
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) =
   | OldValue('a)
   | NewValue('a);
@@ -63,7 +63,7 @@ let is_new = (x: t('a)): bool =>
 
 // ================================================================================
 // saved('a) is used to store a value that has been calculated in the model
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type saved('a) =
   | Pending
   | Calculated('a);

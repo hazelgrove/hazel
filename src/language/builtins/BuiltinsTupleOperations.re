@@ -54,12 +54,12 @@ let builtins: list(BuiltinsUtil.fn) = [
       ),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
-      let-unbox entries:
-        list((option(string), Grammar.exp_t(IdTagged.IdTag.t))) = (
+      let-unbox (entries:
+        list((option(string), Grammar.exp_t(IdTagged.IdTag.t)))) = (
         LabeledTupleEntries,
         e,
       );
-      let* entries: list((string, Grammar.exp_t(IdTagged.IdTag.t))) =
+      let* (entries: list((string, Grammar.exp_t(IdTagged.IdTag.t)))) =
         OptUtil.traverse(
           fun
           | (Some(name), e) => Some((name, e))
@@ -96,7 +96,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
-      let-unbox elems: list(Exp.t) = (ListLit, e);
+      let-unbox (elems: list(Exp.t)) = (ListLit, e);
       let* tuple_entries =
         OptUtil.traverse(
           elem => {
@@ -104,11 +104,14 @@ let builtins: list(BuiltinsUtil.fn) = [
 
             switch (tuple_parts) {
             | [
-                (Some("label"), {term: Atom(String(s)), _}),
+                (Some("label"), { term: Atom(String(s)), _ }),
                 (Some("value"), v),
               ] =>
               Some((Label(s) |> Exp.temp, v))
-            | [(Some("label"), {term: EmptyHole, _}), (Some("value"), v)] =>
+            | [
+                (Some("label"), { term: EmptyHole, _ }),
+                (Some("value"), v),
+              ] =>
               Some((EmptyHole |> Exp.temp, v))
             | [(Some("label"), bad_label), (Some("value"), v)] =>
               Some((MultiHole([Exp(bad_label)]) |> Exp.temp, v))

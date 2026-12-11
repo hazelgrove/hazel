@@ -10,7 +10,7 @@ open RichProbeRegistry;
 
 /* Global, UI-only probe display state (mutable refs). See ZipperBase.re. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(packed_model),
   drawer_mode: bool,
@@ -80,12 +80,12 @@ let model_string_auto_rich = (stored: option(string)): string => {
 
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
-  | {active_renderer: Some(PModel(rid, _, _)), _} => Some(rid)
-  | {active_renderer: None, _} => None
+  | { active_renderer: Some(PModel(rid, _, _)), _ } => Some(rid)
+  | { active_renderer: None, _ } => None
   | exception _ => None
   };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
   | ToggleModal(option(packed_model))
@@ -103,17 +103,17 @@ type sample_display =
   | Block;
 
 module Settings = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type sample_base =
     | Calls
     | Hybrid
     | StepRange
     | Simple;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type drawer_settings = {width: int};
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type settings = {
     window: Sample.Window.mode,
     sample_base,
@@ -138,7 +138,7 @@ module Settings = {
     | ToggleCallerCutoff
     | ToggleCalleeCutoff;
 
-  let init_drawer: drawer_settings = {width: 80};
+  let init_drawer: drawer_settings = { width: 80 };
 
   let init: settings = {
     window: Single,
@@ -569,7 +569,7 @@ module Debug = {
     ++ "ap:"
     ++ (
       switch (Sample.Focus.cur_call(ap_id, sample)) {
-      | Some([{id: ap_id, _}, ..._]) => Id.str3(ap_id)
+      | Some([{ id: ap_id, _ }, ..._]) => Id.str3(ap_id)
       | _ => "None"
       }
     )
@@ -642,7 +642,7 @@ let value_view =
       local,
       sample: Sample.t,
     ) => {
-  let {settings, ap_id, utility, _} = ctx;
+  let { settings, ap_id, utility, _ } = ctx;
   let val_pointerdown = (e: Js.t(Dom_html.pointerEvent)) => {
     if (Js.to_bool(e##.shiftKey)) {
       let target =
@@ -935,7 +935,10 @@ let step_into_sample =
 let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool => {
   let fn_var_name =
     switch (statics) {
-    | InfoExp({user_term: {term: Ap(_, {term: Var(name), _}, _), _}, _}) =>
+    | InfoExp({
+        user_term: { term: Ap(_, { term: Var(name), _ }, _), _ },
+        _,
+      }) =>
       Some(name)
     | _ => None
     };
@@ -1080,7 +1083,7 @@ let sample_primary_actions =
 let get_fn_name_from_statics =
     (statics: Language.Statics.Info.t): option(string) =>
   switch (statics) {
-  | InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _}) =>
+  | InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ }) =>
     switch (fn_exp.term) {
     | Var(name) => Some(name)
     | Constructor(name, _) => Some(name)
@@ -1100,7 +1103,7 @@ let get_arg_var_info =
     | _ => None
     };
   switch (statics) {
-  | InfoExp({user_term: {term: Ap(_, _, arg), _}, _}) =>
+  | InfoExp({ user_term: { term: Ap(_, _, arg), _ }, _ }) =>
     switch (arg.term) {
     | Var(name) => [Some(name)]
     | Parens(inner) => [extract_var(inner)]
@@ -1263,7 +1266,7 @@ let sample_environment =
 /* Don't redundantly show an env for variable references, patterns */
 let hide_env = (statics: Language.Statics.Info.t): bool =>
   switch (statics) {
-  | InfoExp({user_term: {term: Var(_), _}, _}) => true
+  | InfoExp({ user_term: { term: Var(_), _ }, _ }) => true
   | InfoPat(_) => true
   | _ => false
   };
@@ -1412,7 +1415,7 @@ let sample_view =
 /* Select a default sample by preferring the closest match to the current
  * sample focus. */
 let mv_least_distant_sample = (ctx: probe_ctx, _evt): Effect.t(unit) => {
-  let {ap_id, dynamics, parent, _} = ctx;
+  let { ap_id, dynamics, parent, _ } = ctx;
   let samples =
     Sample.Selection.filter_by_pin(
       ~ap_id,
@@ -1486,7 +1489,7 @@ let empty_status_view =
   };
 
 let move_cursor = (ctx: probe_ctx, offset: int) => {
-  let {ap_id, dynamics, parent, _} = ctx;
+  let { ap_id, dynamics, parent, _ } = ctx;
   let samples =
     Sample.Selection.filter_by_pin(
       ~ap_id,
@@ -1691,7 +1694,7 @@ let indicated_sample = (ctx: probe_ctx): option(Sample.t) =>
 
 let key_handler =
     (ctx: probe_ctx, ~id: Id.t, ~drawer_mode_active: bool, local, evt) => {
-  let {ap_id, parent, _} = ctx;
+  let { ap_id, parent, _ } = ctx;
   open Effect;
   let key = Key.mk(KeyDown, evt);
   /* expect_blur stops the focus keeper re-grabbing the probe; blur drops focus; schedule_editor restores it to .code-editor after render. */
@@ -1977,7 +1980,7 @@ let prepare_offside =
     let (num_shown, groups) = Sample.Selection.collate(samples);
     let is_evaluating =
       switch (dynamics.sample_focus.pending_focus) {
-      | Some({probe_id, _}) => probe_id == id
+      | Some({ probe_id, _ }) => probe_id == id
       | None => false
       };
     let empty_status =
@@ -2039,7 +2042,15 @@ let live_offside_view =
       ~settings: settings,
     )
     : Node.t => {
-  let {ctx, id, num_total, num_shown, groups, is_cursor_aligned, empty_status} = data;
+  let {
+    ctx,
+    id,
+    num_total,
+    num_shown,
+    groups,
+    is_cursor_aligned,
+    empty_status,
+  } = data;
   let base_classes =
     ["live-offside", settings.window |> Sample.Window.show_mode]
     @ (Settings.sticky^ ? ["sticky"] : [])
@@ -2243,11 +2254,11 @@ let set_drawer_mode =
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = probe_model;
   let init_model: model = init_probe_model;
   /* Fall back to defaults on any sexp parse failure (old serialized models). */
@@ -2255,7 +2266,7 @@ module M: Projector = {
     try(model_of_sexp(sexp)) {
     | _ => init_model
     };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = a;
 
   let init = (any: Any.t) => {
@@ -2442,7 +2453,7 @@ module M: Projector = {
 
   let view =
       (
-        {info, local, parent, view_seg, model, status, _}:
+        { info, local, parent, view_seg, model, status, _ }:
           View.args(model, action),
       ) => {
     let settings = Settings.s^;

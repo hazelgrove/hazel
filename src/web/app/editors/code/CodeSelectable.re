@@ -8,7 +8,7 @@ open Util;
 module Model = CodeEditable.Model;
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Move(Action.move)
     | Select(Action.select)
@@ -55,7 +55,7 @@ module Update = {
 };
 
 module Selection = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeEditable.Selection.t;
   let get_cursor_info = (~inject, ~selection, model) =>
     CodeEditable.Selection.get_cursor_info(
@@ -86,7 +86,7 @@ module View = {
       : EditMode.t(CodeEditable.Update.t, unit) =>
     switch (edit_mode) {
     | ReadOnly => ReadOnly
-    | Editable({inject, escape, take_focus, focus}) =>
+    | Editable({ inject, escape, take_focus, focus }) =>
       Editable({
         inject: a =>
           switch (Update.convert_action(a)) {

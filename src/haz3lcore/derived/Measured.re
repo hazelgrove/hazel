@@ -3,7 +3,7 @@ open Point;
 
 module Point = Point;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type measurement = {
   origin: Point.t,
   last: Point.t,
@@ -39,9 +39,9 @@ module Rows = {
 };
 
 module Shards = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
   // elements of returned list are nonempty
@@ -498,8 +498,10 @@ let of_segment_inner =
 let small_cache_bound = 256;
 
 let of_segment_memo =
-  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly, 
-    ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=small_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );
 
@@ -510,8 +512,10 @@ let of_segment_memo =
 let program_cache_bound = 16;
 
 let of_program_memo =
-  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly, 
-    ~cache_size_bound=program_cache_bound, ((seg, shape_map, refractor_rows)) =>
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=program_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );
 

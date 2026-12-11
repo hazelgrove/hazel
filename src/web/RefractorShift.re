@@ -49,7 +49,7 @@ let above_locus_delta_rows =
   )
   |> Id.Map.fold(_, ~init=0, ~f=(~key as id, ~data as delta, acc) =>
        switch (Measured.find_by_id(id, measured)) {
-       | Some({origin, _}) when origin.row < caret_row => acc + delta
+       | Some({ origin, _ }) when origin.row < caret_row => acc + delta
        | _ => acc
        }
      );

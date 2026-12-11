@@ -4,7 +4,7 @@ open Poly;
 
 /* ---------- Problem category ---------- */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type problem_category =
   | Syntax
   | Hole

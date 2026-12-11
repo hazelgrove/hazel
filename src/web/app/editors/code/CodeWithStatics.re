@@ -12,10 +12,10 @@ module Model = {
   /* Context menu state lives in Util.Menu — None = closed, Some({…})
    * holds the selected item index and (unused for the editor menu) the
    * submenu path. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type context_menu_state = Util.Menu.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Updated:
     editor: Editor.t,
@@ -67,7 +67,7 @@ module Model = {
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(~f=({piece, _}: Indicated.piece) => piece),
+      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
     selected_text:
       Some(
         () => {
@@ -85,7 +85,7 @@ module Model = {
     contextual_actions: [],
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Editor.Model.persistent;
   let persist = (model: t) => model.editor |> Editor.Model.persist;
   let to_string = (model: t) => model.editor |> Editor.Model.to_string;
@@ -158,7 +158,7 @@ module Update = {
         ~dynamics: Language.Dynamics.Map.t,
         ~is_dynamic_term,
         ~ana=?,
-        {editor, statics, context_menu, _}: Model.t,
+        { editor, statics, context_menu, _ }: Model.t,
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
@@ -273,7 +273,7 @@ module View = {
               term_data,
               _,
             },
-          state: {zipper: z, _},
+          state: { zipper: z, _ },
           _,
         },
       _,

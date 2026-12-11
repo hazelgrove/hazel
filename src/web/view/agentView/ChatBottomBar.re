@@ -446,7 +446,7 @@ let view =
       switch (last_usage, active_id) {
       | (
           Some(
-            {cache_read_input_tokens: Some(n), model_id: Some(mid), _}: OpenRouter.Reply.Model.usage,
+            { cache_read_input_tokens: Some(n), model_id: Some(mid), _ }: OpenRouter.Reply.Model.usage,
           ),
           Some(aid),
         )

@@ -26,7 +26,7 @@ let caret_base_path = (side, shape): list(SvgUtil.Path.cmd) => {
 let main =
     (
       ~font_metrics: FontMetrics.t,
-      ~profile as {shape, side, origin}: Profile.t,
+      ~profile as { shape, side, origin }: Profile.t,
     ) =>
   DecUtil.code_svg(
     ~font_metrics,
@@ -49,7 +49,7 @@ let side_of = (z: Haz3lcore.Zipper.t): Direction.t => {
           !Selection.is_empty(z.selection)
           && !Selection.is_buffer(z.selection) =>
       z.selection.focus
-    | Some({side, _}) => Direction.toggle(side)
+    | Some({ side, _ }) => Direction.toggle(side)
     | _ => Right
     }
   );

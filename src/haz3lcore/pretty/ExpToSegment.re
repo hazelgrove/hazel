@@ -501,7 +501,7 @@ let rec parenthesize =
   // Forms that currently need to stripped before outputting
   | Closure(_, x)
   | DynamicErrorHole(x, _) => parenthesize(x)
-  | Filter(Filter({pat, act}), x) =>
+  | Filter(Filter({ pat, act }), x) =>
     Filter(
       Filter({
         pat: parenthesize(pat),
@@ -1439,7 +1439,7 @@ let rec drv_exp_to_pretty =
       let+ l = go(l, ~sort=Prop)
       and+ r = go(r, ~sort=Prop);
       l @ [mk_form(LogicalOrLegacy, id, [])] @ r;
-    | Impl(l, {term: Falsity, _}) =>
+    | Impl(l, { term: Falsity, _ }) =>
       let+ l = go(l, ~sort=Prop);
       [mk_form(Not, id, [])] @ l;
     | Impl(l, r) =>
@@ -1483,7 +1483,7 @@ let rec drv_exp_to_pretty =
       let+ l = go(l, ~sort=Exp)
       and+ r = go(r, ~sort=Exp);
       l @ [mk_form(Eval, id, [])] @ r;
-    | Entail({term: Ctx([]), _}, r) =>
+    | Entail({ term: Ctx([]), _ }, r) =>
       let+ r = go(r, ~sort=Prop);
       [mk_form(UnaryEntail, id, [])] @ r;
     | Entail(l, r) =>
@@ -1765,108 +1765,109 @@ and drv_to_pretty = (~settings: Settings.t, drv: Drv.Any.t, ~sort): pretty => {
   res;
 };
 
-let rec drv_formula_to_pretty: type a. (RuleFormula.t(a), DrvSort.t) => pretty =
-  (formula, sort) => {
-    let mk_form = (~sort=Sort.Drv(Exp), fam, id, children) =>
-      mk_form(~secondary=Settings.AutoFormat, ~sort, fam, id, children);
-    let go = drv_formula_to_pretty;
-    let id = List.hd_exn(formula.annotation.ids);
-    let mk_jdmt_binop = (op, l, r, sort_l, sort_r) => {
-      let+ l = go(l, sort_l)
-      and+ r = go(r, sort_r);
-      let (form, sort) = Form.classify_label(Sort.Drv(Exp), [op]);
-      l
-      @ [
-        Tile({
-          id,
-          /* ops with no registered Drv form ("=", "≯", "≮", "≠",
-           * "∈", "⊆") classify to Any-sorted fallbacks whose derived
-           * molds are operator-shaped; these segments only feed
-           * read-only ExplainThis displays */
-          form,
-          sort,
-          shards: [0],
-          children: [],
-        }),
-      ]
-      @ r;
-    };
-    switch (formula.term) {
-    | LookUpExp(x)
-    | LookUpPat(x)
-    | LookUpTyp(x)
-    | LookUpTPat(x) => text_to_pretty(id, Sort.Drv(sort), x)
-    | UnboxCtx(e) => go(e, sort)
-    | UnboxNumLit(e) => go(e, sort)
-    | UnboxExpVar(e) => go(e, sort)
-    | UnboxPatVar(p) => go(p, sort)
-    | UnboxTypVar(t) => go(t, sort)
-    | UnboxTPatVar(tp) => go(tp, sort)
-    | ExpVar(x) => go(x, Exp)
-    | HasType(e, t) =>
-      let+ e = go(e, Exp)
-      and+ t = go(t, Typ);
-      [mk_form(Parens, id, [e @ [mk_form(TypeAsc, id, [])] @ t])];
-    | Type(t) =>
-      let+ t = go(t, Typ);
-      [mk_form(Valid, id, [t])];
-    | Fix(p, e) =>
-      let+ p = go(p, Pat)
-      and+ e = go(e, Exp);
-      [mk_form(Fix, id, [p])] @ e;
-    | Subst(e, x, e') =>
-      let+ e = go(e, Exp)
-      and+ x = go(x, Pat)
-      and+ e' = go(e', Exp);
-      [mk_form(Subst, id, [e, x])] @ e';
-    | Ctx(ctx) => go(ctx, Ctx)
-    | Cons(e, ctx) =>
-      let+ e = go(e, Prop)
-      and+ ctx = go(ctx, Ctx);
-      e @ [mk_form(Cons, id, [])] @ ctx;
-    | Neg(n) =>
-      let+ n = go(n, Exp);
-      [mk_form(UnaryMinus, id, [])] @ n;
-    | Plus(l, r) =>
-      let+ l = go(l, Exp)
-      and+ r = go(r, Exp);
-      l @ [mk_form(Plus, id, [])] @ r;
-    | Minus(l, r) =>
-      let+ l = go(l, Exp)
-      and+ r = go(r, Exp);
-      l @ [mk_form(Minus, id, [])] @ r;
-    | Times(l, r) =>
-      let+ l = go(l, Exp)
-      and+ r = go(r, Exp);
-      l @ [mk_form(Times, id, [])] @ r;
-    | TypVar(x) => go(x, Typ)
-    | Rec(tp, t) =>
-      let+ tp = go(tp, TPat)
-      and+ t = go(t, Typ);
-      [mk_form(~sort=Sort.Drv(Typ), Rec, id, [tp])] @ t;
-    | Glb(l, r) =>
-      let+ l = go(l, Typ)
-      and+ r = go(r, Typ);
-      [mk_form(~sort=Sort.Drv(Typ), Glb, id, [l, r])];
-    | SubstTy(t, x, t') =>
-      let+ t = go(t, Typ)
-      and+ x = go(x, TPat)
-      and+ t' = go(t', Typ);
-      [mk_form(~sort=Sort.Drv(Typ), Subst, id, [t, x])] @ t';
-    | Ignore(_) => []
-    | Gt(l, r) => mk_jdmt_binop(">", l, r, Exp, Exp)
-    | Lt(l, r) => mk_jdmt_binop("<", l, r, Exp, Exp)
-    | Eq(l, r) => mk_jdmt_binop("=", l, r, Exp, Exp)
-    | NotGt(l, r) => mk_jdmt_binop("≯", l, r, Exp, Exp)
-    | NotLt(l, r) => mk_jdmt_binop("≮", l, r, Exp, Exp)
-    | NotEq(l, r) => mk_jdmt_binop("≠", l, r, Exp, Exp)
-    | Mem(p, ctx) => mk_jdmt_binop("∈", p, ctx, Prop, Ctx)
-    | Subset(l, r) => mk_jdmt_binop("⊆", l, r, Ctx, Ctx)
-    | EqExp(l, r) => mk_jdmt_binop("=", l, r, Exp, Exp)
-    | EqCtx(l, r) => mk_jdmt_binop("=", l, r, Ctx, Ctx)
-    | EqTyp(l, r) => mk_jdmt_binop("=", l, r, Typ, Typ)
-    };
+let rec drv_formula_to_pretty
+        : type a. (RuleFormula.t(a), DrvSort.t) => pretty =
+        (formula, sort) => {
+  let mk_form = (~sort=Sort.Drv(Exp), fam, id, children) =>
+    mk_form(~secondary=Settings.AutoFormat, ~sort, fam, id, children);
+  let go = drv_formula_to_pretty;
+  let id = List.hd_exn(formula.annotation.ids);
+  let mk_jdmt_binop = (op, l, r, sort_l, sort_r) => {
+    let+ l = go(l, sort_l)
+    and+ r = go(r, sort_r);
+    let (form, sort) = Form.classify_label(Sort.Drv(Exp), [op]);
+    l
+    @ [
+      Tile({
+        id,
+        /* ops with no registered Drv form ("=", "≯", "≮", "≠",
+         * "∈", "⊆") classify to Any-sorted fallbacks whose derived
+         * molds are operator-shaped; these segments only feed
+         * read-only ExplainThis displays */
+        form,
+        sort,
+        shards: [0],
+        children: [],
+      }),
+    ]
+    @ r;
   };
+  switch (formula.term) {
+  | LookUpExp(x)
+  | LookUpPat(x)
+  | LookUpTyp(x)
+  | LookUpTPat(x) => text_to_pretty(id, Sort.Drv(sort), x)
+  | UnboxCtx(e) => go(e, sort)
+  | UnboxNumLit(e) => go(e, sort)
+  | UnboxExpVar(e) => go(e, sort)
+  | UnboxPatVar(p) => go(p, sort)
+  | UnboxTypVar(t) => go(t, sort)
+  | UnboxTPatVar(tp) => go(tp, sort)
+  | ExpVar(x) => go(x, Exp)
+  | HasType(e, t) =>
+    let+ e = go(e, Exp)
+    and+ t = go(t, Typ);
+    [mk_form(Parens, id, [e @ [mk_form(TypeAsc, id, [])] @ t])];
+  | Type(t) =>
+    let+ t = go(t, Typ);
+    [mk_form(Valid, id, [t])];
+  | Fix(p, e) =>
+    let+ p = go(p, Pat)
+    and+ e = go(e, Exp);
+    [mk_form(Fix, id, [p])] @ e;
+  | Subst(e, x, e') =>
+    let+ e = go(e, Exp)
+    and+ x = go(x, Pat)
+    and+ e' = go(e', Exp);
+    [mk_form(Subst, id, [e, x])] @ e';
+  | Ctx(ctx) => go(ctx, Ctx)
+  | Cons(e, ctx) =>
+    let+ e = go(e, Prop)
+    and+ ctx = go(ctx, Ctx);
+    e @ [mk_form(Cons, id, [])] @ ctx;
+  | Neg(n) =>
+    let+ n = go(n, Exp);
+    [mk_form(UnaryMinus, id, [])] @ n;
+  | Plus(l, r) =>
+    let+ l = go(l, Exp)
+    and+ r = go(r, Exp);
+    l @ [mk_form(Plus, id, [])] @ r;
+  | Minus(l, r) =>
+    let+ l = go(l, Exp)
+    and+ r = go(r, Exp);
+    l @ [mk_form(Minus, id, [])] @ r;
+  | Times(l, r) =>
+    let+ l = go(l, Exp)
+    and+ r = go(r, Exp);
+    l @ [mk_form(Times, id, [])] @ r;
+  | TypVar(x) => go(x, Typ)
+  | Rec(tp, t) =>
+    let+ tp = go(tp, TPat)
+    and+ t = go(t, Typ);
+    [mk_form(~sort=Sort.Drv(Typ), Rec, id, [tp])] @ t;
+  | Glb(l, r) =>
+    let+ l = go(l, Typ)
+    and+ r = go(r, Typ);
+    [mk_form(~sort=Sort.Drv(Typ), Glb, id, [l, r])];
+  | SubstTy(t, x, t') =>
+    let+ t = go(t, Typ)
+    and+ x = go(x, TPat)
+    and+ t' = go(t', Typ);
+    [mk_form(~sort=Sort.Drv(Typ), Subst, id, [t, x])] @ t';
+  | Ignore(_) => []
+  | Gt(l, r) => mk_jdmt_binop(">", l, r, Exp, Exp)
+  | Lt(l, r) => mk_jdmt_binop("<", l, r, Exp, Exp)
+  | Eq(l, r) => mk_jdmt_binop("=", l, r, Exp, Exp)
+  | NotGt(l, r) => mk_jdmt_binop("≯", l, r, Exp, Exp)
+  | NotLt(l, r) => mk_jdmt_binop("≮", l, r, Exp, Exp)
+  | NotEq(l, r) => mk_jdmt_binop("≠", l, r, Exp, Exp)
+  | Mem(p, ctx) => mk_jdmt_binop("∈", p, ctx, Prop, Ctx)
+  | Subset(l, r) => mk_jdmt_binop("⊆", l, r, Ctx, Ctx)
+  | EqExp(l, r) => mk_jdmt_binop("=", l, r, Exp, Exp)
+  | EqCtx(l, r) => mk_jdmt_binop("=", l, r, Ctx, Ctx)
+  | EqTyp(l, r) => mk_jdmt_binop("=", l, r, Typ, Typ)
+  };
+};
 
 /* We assume that parentheses have already been added as necessary, and
       that the expression has no Closures or DynamicErrorHoles
@@ -1888,7 +1889,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   // Assume these have been removed by the parenthesizer
   | DynamicErrorHole(_)
   | Filter(Residue(_), _) => failwith("printing these not implemented yet")
-  | Filter(Filter({pat, act}), e) =>
+  | Filter(Filter({ pat, act }), e) =>
     let id = exp |> Exp.rep_id;
     let* p = go(pat);
     let+ e = go(e);
@@ -2079,7 +2080,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
           )
       };
     wrap(exp, seg);
-  | Parens({term: Fun(p, e, _, _), _} as inner_exp) =>
+  | Parens({ term: Fun(p, e, _, _), _ } as inner_exp) =>
     // TODO: Add optional newlines
     let id = inner_exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
@@ -2098,7 +2099,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       [mk_form(Parens, exp |> Exp.rep_id, [fun_form])]
       |> fold_fun_if(settings.fold_fn_bodies, name, _, inner_exp),
     );
-  | Parens({term: FixF(p, e, _), _} as inner_exp) =>
+  | Parens({ term: FixF(p, e, _), _ } as inner_exp) =>
     let id = inner_exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
@@ -2169,7 +2170,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
      (the inner TupLabel is fresh) -- carry it back onto the TupLabel so
      the reprinted = tile keeps the parse's id, mirroring MakeTerm's own
      singleton-unwrap convention for comma children. */
-  | Tuple([{term: TupLabel(_), _} as le]) =>
+  | Tuple([{ term: TupLabel(_), _ } as le]) =>
     let (le_term, _) = IdTagged.unwrap(le);
     let (_, rewrap_tup) = IdTagged.unwrap(exp);
     go(rewrap_tup(le_term));
@@ -2312,7 +2313,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Use, id, [t])] @ e);
-  | Ap(Forward, e1, {term: Tuple([]), _} as arg)
+  | Ap(Forward, e1, { term: Tuple([]), _ } as arg)
       when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
     /* f() — the flag id marks the empty argument tuple as coming from
        the single-token nullary-ap form (see MakeTerm.exp_term), not
@@ -2419,7 +2420,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(Parens, id, [e])]);
-  | Projector({kind, model}, e) =>
+  | Projector({ kind, model }, e) =>
     let id = exp |> Exp.rep_id;
     let+ inner_seg = go(e);
     let syntax = Segment.parenthesize(inner_seg);
@@ -2468,7 +2469,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
        rule IDs must be distinct from each other AND from the case
        ID — see pad_ids for the deduplication behavior. */
     let+ e = go(e)
-    and+ rs: list((Segment.t, Segment.t)) = {
+    and+ (rs: list((Segment.t, Segment.t))) = {
       rs
       |> List.map(~f=((p, e)) =>
            (pat_to_pretty(~settings: Settings.t, p), go(e))
@@ -2794,7 +2795,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     let id = pat |> Pat.rep_id;
     let+ p = go(p);
     wrap(pat, [mk_form(Parens, id, [p])]);
-  | Projector({kind, model}, p) =>
+  | Projector({ kind, model }, p) =>
     let id = pat |> Pat.rep_id;
     let+ inner_seg = go(p);
     let syntax = Segment.parenthesize(inner_seg);
@@ -2838,7 +2839,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
           )
       };
     wrap(pat, seg);
-  | Ap(p1, {term: Tuple([]), _} as arg)
+  | Ap(p1, { term: Tuple([]), _ } as arg)
       when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
     /* C() in patterns — see the exp Ap case */
     let id = pat |> Pat.rep_id;
@@ -3081,7 +3082,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let id = typ |> Typ.rep_id;
     let+ t = go(t);
     wrap(typ, [mk_form(Parens, id, [t])]);
-  | Projector({kind, model}, t) =>
+  | Projector({ kind, model }, t) =>
     let id = typ |> Typ.rep_id;
     let+ inner_seg = go(t);
     let syntax = Segment.parenthesize(inner_seg);
@@ -3529,11 +3530,11 @@ let rec strip_synthesized_shards =
              x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
            };
          switch (Id.Map.find(masks, t.id)) {
-         | Some({present: [], _}) =>
+         | Some({ present: [], _ }) =>
            /* Fully synthetic tile (e.g. the case/end wrapped around an
               orphaned rule chain): drop it, splice out all children */
            List.concat(children)
-         | Some({present: orig, prefixes})
+         | Some({ present: orig, prefixes })
              when orig != t.shards && is_subsequence(orig, t.shards) =>
            /* General mask (prefix = trailing completion, suffix = leading,
               subsequence = middle): keep the originally-present shards.

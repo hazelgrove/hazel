@@ -237,7 +237,7 @@ let table_node =
       Node.tr(
         List.map(~f=c => node_of_cell(~scale, c.cell(data)), columns),
       )
-    | Group({kind, label}) =>
+    | Group({ kind, label }) =>
       Node.tr([
         Node.td(
           ~attrs=[

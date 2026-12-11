@@ -7,7 +7,7 @@ open Language;
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.sample_focus.pending_focus) {
   | None => z
-  | Some({probe_id, target_stack}) =>
+  | Some({ probe_id, target_stack }) =>
     switch (Dynamics.Map.lookup(probe_id, dynamics)) {
     | None => z
     | Some(samples) =>

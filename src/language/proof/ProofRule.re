@@ -1,11 +1,11 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type conclusion =
   | Equality(Exp.t, Exp.t)
   | Other(Exp.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   bindings: list(Ctx.entry),
   // assumptions: list(Exp.t),
@@ -19,7 +19,7 @@ let rec exp_to_rule = (exp: Exp.t): t =>
       ProofHacks.dhpat_extend_ctx(p, Typ.temp(Unknown(Internal)), Ctx.empty)
       |> Option.map(~f=(x: Ctx.t) => x.entries)
       |> OptUtil.get(() => []);
-    let {bindings, conclusion} = exp_to_rule(e);
+    let { bindings, conclusion } = exp_to_rule(e);
     {
       bindings: bindings' @ bindings,
       conclusion,
@@ -55,7 +55,7 @@ let rule_to_exp = (rule: t): Exp.t => {
   let rec wrap_foralls = (bindings: list(Ctx.entry), body: Exp.t): Exp.t =>
     switch (bindings) {
     | [] => body
-    | [VarEntry({name, typ, _}), ...rs] =>
+    | [VarEntry({ name, typ, _ }), ...rs] =>
       wrap_foralls(
         rs,
         Exp.fresh(

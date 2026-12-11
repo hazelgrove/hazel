@@ -3,7 +3,7 @@ open ProjectorBase;
 open Virtual_dom.Vdom;
 open Node;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   [@default "⋱"]
   text: string,
@@ -24,9 +24,9 @@ let t_of_sexp = (sexp: Sexplib.Sexp.t): t =>
   };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Toggle;
 
@@ -63,7 +63,9 @@ module M: Projector = {
   };
 
   let view =
-      ({model, info, local, view_seg, status, _}: View.args(model, action)) =>
+      (
+        { model, info, local, view_seg, status, _ }: View.args(model, action),
+      ) =>
     ProjectorBase.View.mk(
       if (model.always_render) {
         /* Always render mode: Use checkbox hack for CSS-only toggle */

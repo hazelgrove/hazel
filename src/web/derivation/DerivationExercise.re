@@ -1,11 +1,11 @@
 open Util;
 open Haz3lcore;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tree('a) = Tree.p('a);
 
 module Abbr = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type p('a) =
     | Just('a)
     | Abbr(option(index))
@@ -38,13 +38,13 @@ module Abbr = {
     | _ as a => a;
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr('a) = Abbr.p('a);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr_trees('a) = list(tree(abbr('a)));
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type p('code) = {
   id: Id.t,
   title: string,
@@ -69,7 +69,7 @@ let map_jdmt = f =>
     }
   );
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | Prelude
   | Setup
@@ -252,13 +252,13 @@ let with_none = l => [None, ...List.map(~f=Option.some, l)];
 let all_abbrs = pos =>
   pos |> get_trees_pos |> fst |> List.init(_, ~f=Fn.id) |> with_none;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hint = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Zipper.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
 
 let farthest_pos = (pos: pos, editors: p('a)): pos =>
@@ -309,10 +309,10 @@ let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Editor.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {eds};
 
 let main_editor_of_state = (~selection: pos, eds) =>
@@ -406,7 +406,7 @@ module StaticsItem = {
   type t = CachedStatics.t;
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stitched('a) = {
   prelude: 'a, // prelude
   setup: 'a,
@@ -549,7 +549,7 @@ let editor_pp = (fmt, editor: Editor.t) => {
   Format.pp_print_string(fmt, serialization);
 };
 
-let export_module = ({eds, _}: state) => {
+let export_module = ({ eds, _ }: state) => {
   let prefix = "let exercise: Exercise.t = Derivation ";
   let record = show_p(editor_pp, eds);
   let data = prefix ++ record ++ "\n";
@@ -570,7 +570,7 @@ let transitionary_editor_pp = (fmt, editor: Editor.t) => {
   Format.pp_print_string(fmt, "\"" ++ String.escaped(code) ++ "\"");
 };
 
-let export_transitionary_module = (_module_name, {eds, _}: state) => {
+let export_transitionary_module = (_module_name, { eds, _ }: state) => {
   let prefix = "let exercise: Exercise.t = Derivation (DerivationExercise.transition(";
   let record = show_p(transitionary_editor_pp, eds);
   let data = prefix ++ record ++ "))\n";
@@ -599,7 +599,7 @@ let blank_spec = (~title, ~module_name): spec => {
   transition(ts);
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = p(PersistentZipper.t);
 
 /* Persistent counterpart of [spec] (see CodeExercise.persistent_spec):

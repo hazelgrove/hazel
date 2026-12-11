@@ -24,12 +24,12 @@ module C = Language.BuiltinsADT.Color;
 module M: Projector = {
   /* Read off the term, not held in the model, so the lit tab and the
      constructor on screen cannot disagree. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type form =
     | AsOklch
     | AsRgb;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type target =
     | Plane /* Oklch: lightness x chroma.  Rgb: saturation x value */
     | Hue;
@@ -38,12 +38,12 @@ module M: Projector = {
      because that is what a saturation x value square addresses: drag value to
      the floor and the hue must still be there on the way back up, which is
      what `C.hsv_of_rgb`'s `~like` preserves. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type components =
     | Lch(float, float, float) /* l 0..100, chroma, hue 0..360 */
     | Hsv(float, float, float); /* hue 0..360, s 0..1, v 0..1 */
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = {
     open_: bool,
     /* Feedback only; the syntax is written once, on pointerup, so a drag is
@@ -57,7 +57,7 @@ module M: Projector = {
     dragging: bool,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Toggle
     | Set(target, float, float)
@@ -246,7 +246,7 @@ module M: Projector = {
       );
     let rewrite = (e: Language.Exp.t): Language.Exp.t =>
       switch (e.term) {
-      | Ap(d, c, {term: Tuple([el, ec, eh]), _} as tup) => {
+      | Ap(d, c, { term: Tuple([el, ec, eh]), _ } as tup) => {
           ...e,
           term:
             Ap(
@@ -402,7 +402,7 @@ module M: Projector = {
         }
       : ProjectorCore.Shape.inline(2);
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) => {
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) => {
     let current = showing(model, info);
     let form = form_of_info(info);
     let swatch = (~extra=[], ()) =>

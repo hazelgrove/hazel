@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   out: Sort.t,
   in_: list(Sort.t),
@@ -139,12 +139,12 @@ let nib_shapes = (~index, mold: t): Nibs.shapes => {
 
 let is_infix_op = (mold: t): bool =>
   switch (mold.nibs, mold.in_) {
-  | (({shape: Concave(_), _}, {shape: Concave(_), _}), []) => true
+  | (({ shape: Concave(_), _ }, { shape: Concave(_), _ }), []) => true
   | _ => false
   };
 
 let is_prefix_op = (mold: t): bool =>
   switch (mold.nibs, mold.in_) {
-  | (({shape: Convex, _}, {shape: Concave(_), _}), []) => true
+  | (({ shape: Convex, _ }, { shape: Concave(_), _ }), []) => true
   | _ => false
   };
