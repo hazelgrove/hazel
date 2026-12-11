@@ -857,5 +857,88 @@ let tests = (
         );
       },
     ),
+    /* Regression (2955/F6): ProjectorView.mk_view must thread core_settings
+       through flex_code into simple_code so implicit `poly` quantifiers inside
+       projectors (such as TypeProj / `^^statics(id)`) are dimmed when
+       "Implicit quantifiers" is on. */
+    test_case(
+      "ProjectorView dims implicit poly in TypeProj when setting is on",
+      `Quick,
+      () => {
+        let src = {|let id : a -> a = fun x -> x in ^^statics(id)|};
+        let z =
+          Parser.to_zipper(~root=Exp, src)
+          |> Option.value_exn(~message="parse ^^statics(id)");
+        let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        let render_type_proj = (~show_implicit_quantifiers: bool) => {
+          let core_settings = {
+            ...CoreSettings.on,
+            show_implicit_quantifiers,
+          };
+          let syntax =
+            CachedSyntax.mk(
+              ~show_implicit_quantifiers,
+              z,
+              ~info_map,
+              ~dyn_map=Dynamics.Map.empty,
+            );
+          let refractors = Id.Map.of_alist_exn(z.refractors.manuals);
+          let data =
+            Web.RefractorView.mk_data(
+              ~refractors,
+              ~syntax,
+              ~indicated=None,
+              ~statics=info_map,
+              ~dynamics=Dynamics.Map.empty,
+              ~sample_focus=Sample.Focus.init,
+              ~editor_active=true,
+              (),
+            );
+          let pd =
+            switch (data) {
+            | [pd] => pd
+            | _ => fail("expected exactly one TypeProj refractor")
+            };
+          let view =
+            Web.ProjectorView.mk_view(
+              _ => Ui_effect.Ignore,
+              Web.FontMetrics.init,
+              ~core_settings,
+              pd,
+              [pd.p.id],
+            );
+          Option.value_exn(view.offside, ~message="expected TypeProj offside")
+          |> H.unsafe_convert_exn;
+        };
+        let off = render_type_proj(~show_implicit_quantifiers=false);
+        check(
+          bool,
+          "TypeProj hides outermost implicit poly when setting off",
+          false,
+          String.is_substring(H.inner_text(off), ~substring="poly"),
+        );
+        check(
+          list(string),
+          "TypeProj has no dimmed spans when setting off",
+          [],
+          implicit_quantifier_texts(off),
+        );
+        let on = render_type_proj(~show_implicit_quantifiers=true);
+        check(
+          bool,
+          "TypeProj shows implicit poly when setting on",
+          true,
+          String.is_substring(H.inner_text(on), ~substring="poly a ->"),
+        );
+        check(
+          list(string),
+          "TypeProj dims implicit poly when setting on",
+          ["poly a ->"],
+          implicit_quantifier_texts(on),
+        );
+      },
+    ),
   ],
 );
