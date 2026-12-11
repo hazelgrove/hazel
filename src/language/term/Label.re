@@ -29,6 +29,37 @@ let name = (l: t): option(string) =>
   | ExplicitNonlabel => None
   };
 
+/* What a label tells us when lining it up with another label: a written
+   name, no label (an explicit `_`), or a label not known yet (a hole or a
+   malformed label), which could still become any name */
+type status =
+  | Named(string)
+  | NoLabel
+  | UnknownLabel;
+
+let status = (l: t): status =>
+  switch (l.term) {
+  | Label(name) => Named(name)
+  | ExplicitNonlabel => NoLabel
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => UnknownLabel
+  };
+
+/* Whether two labels are the same; None while either is unknown */
+let statuses_agree = (s1: status, s2: status): option(bool) =>
+  switch (s1, s2) {
+  | (UnknownLabel, _)
+  | (_, UnknownLabel) => None
+  | (Named(n1), Named(n2)) => Some(String.equal(n1, n2))
+  | (NoLabel, NoLabel) => Some(true)
+  | (Named(_), NoLabel)
+  | (NoLabel, Named(_)) => Some(false)
+  };
+
+let agree = (l1: t, l2: t): option(bool) =>
+  statuses_agree(status(l1), status(l2));
+
 let hole = (tms: list(TermBase.Any.t)): term =>
   switch (tms) {
   | [] => EmptyHole

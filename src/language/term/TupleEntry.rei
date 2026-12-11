@@ -3,9 +3,7 @@
 type t('e) = Grammar.tuple_entry(IdTagged.IdTag.t, 'e);
 
 type label_status =
-  | Named(LabeledTuple.label)
-  | NoLabel
-  | UnknownLabel;
+  Label.status = | Named(LabeledTuple.label) | NoLabel | UnknownLabel;
 let label_status: t('e) => label_status;
 let labels_agree: (t('e1), t('e2)) => option(bool);
 /* For name lookup only: None does not imply that the entry is unlabeled. */

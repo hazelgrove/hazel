@@ -43,17 +43,17 @@ let rec match_exp =
         )
         : option(match_ctx) => {
   let match_exp = match_exp(~info_map);
+  /* A label still unknown on either side does not match */
+  let known_to_agree =
+    fun
+    | Some(true) => true
+    | Some(false)
+    | None => false;
   /* Entries match when their labels agree and their values match */
   let match_entries = (alphas, ctx, xs, ys) =>
     ListUtil.fold_left_opt(
       (ctx, (x, y)) =>
-        (
-          switch (TupleEntry.labels_agree(x, y)) {
-          | Some(true) => true
-          | Some(false)
-          | None => false
-          }
-        )
+        known_to_agree(TupleEntry.labels_agree(x, y))
           ? match_exp(
               alphas,
               ctx,
@@ -261,8 +261,7 @@ let rec match_exp =
   | (Match(_, _), _) => None
   | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(ctx)
   | (Label(_), _) => None
-  | (Dot(e1, l1), Dot(e2, l2))
-      when Option.equal(String.equal, Label.name(l1), Label.name(l2)) =>
+  | (Dot(e1, l1), Dot(e2, l2)) when known_to_agree(Label.agree(l1, l2)) =>
     match_exp(alphas, ctx, e1, e2)
   | (Dot(_, _), _) => None
   | (LivelitName(l1), LivelitName(l2)) when String.equal(l1, l2) =>
