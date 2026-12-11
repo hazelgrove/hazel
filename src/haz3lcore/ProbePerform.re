@@ -3,14 +3,27 @@ open OptUtil.Syntax;
 open Language;
 open ProbeTargets;
 
-let set_pending_probe = (ids: list(Id.t), z: Zipper.t): Zipper.t => {
-  Zipper.update_refractors(z, r =>
-    {
-      ...r,
-      pending_probe_cursor: Some(ids),
-    }
-  );
-};
+/* An automatic request (Fill_gap, see Refractors.request_kind) never
+ * replaces a pending explicit one, which would make that request
+ * conditional. */
+let set_pending_probe =
+    (~kind: Refractors.request_kind=Explicit, ids: list(Id.t), z: Zipper.t)
+    : Zipper.t =>
+  switch (z.refractors.pending_probe_cursor, kind) {
+  | (Some({kind: Explicit, _}), Fill_gap) => z
+  | (Some({kind: Fill_gap, _}) | None, Fill_gap)
+  | (Some(_) | None, Explicit) =>
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        pending_probe_cursor:
+          Some({
+            ids,
+            kind,
+          }),
+      }
+    )
+  };
 
 /* Automatic focus paths (ephemeral capture, post-edit alignment, stale-cursor
  * fallback) are honored only in auto mode; pinning switches to manual and
@@ -237,6 +250,12 @@ let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
     z,
   );
 
+/* Showing a hidden autoprobe line again is adding a probe: request the focus
+ * explicitly, as add_manual does (its reappearance alone would only fill a
+ * gap). */
+let show_suppressed = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
+  rm_suppression(ids, z) |> set_pending_probe(ids);
+
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
   let auto_ids =
@@ -310,22 +329,26 @@ let add_ids_from_multi_term =
     } else {
       Zipper.update_ephemerals(_ => new_ephemeral_map, z);
     };
-  /* Gated on auto_focus: in manual focus mode, don't auto-capture new ephemerals. */
+  /* Gated on auto_focus: in manual focus mode, don't auto-capture new
+   * ephemerals. Automatic: a new line moves the focus only if it shows ⊖. */
   let new_ids = List.filter(~f=id => !Id.Map.mem(old_ephemerals, id), ids);
   switch (new_ids) {
   | [] => z
   | _ when !auto_focus(z) => z
   | _ =>
     let sorted = sort_ids_lexically(~syntax, new_ids);
-    set_pending_probe(sorted, z);
+    set_pending_probe(~kind=Fill_gap, sorted, z);
   };
 };
 
+/* ~kind=Fill_gap makes the pending cursor request automatic (the
+ * autoprobe re-anchoring); explicit probe toggles leave it Explicit. */
 let add_multi =
     (
       id: Id.t,
       ~drill: bool=true,
       ~set_pending_cursor: bool=true,
+      ~kind: Refractors.request_kind=Explicit,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       z: Zipper.t,
@@ -355,7 +378,7 @@ let add_multi =
     let ephemeral_ids =
       List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
     let sorted_ids = sort_ids_lexically(~syntax, ephemeral_ids);
-    set_pending_probe(sorted_ids, z);
+    set_pending_probe(~kind, sorted_ids, z);
   } else {
     z;
   };
@@ -402,7 +425,7 @@ let toggle_probe =
     | Manual(ids) => rm_manual(ids, z)
     | Statics(ids) => rm_manual(ids, z) |> add_multi(id, ~syntax, ~info_map)
     | Ephemeral(ids) => add_suppression(ids, z)
-    | Suppressed(ids) => rm_suppression(ids, z)
+    | Suppressed(ids) => show_suppressed(ids, z)
     | Non =>
       switch (target_subterm_ids(id, info_map)) {
       | [] => z
@@ -416,7 +439,7 @@ let toggle_probe =
     | Multi => rm_multi(~syntax, ~info_map, id, z)
     | Statics(ids) => rm_manual(ids, z) |> add_manual(~syntax, id, info_map)
     | Ephemeral(ids) => add_suppression(ids, z)
-    | Suppressed(ids) => rm_suppression(ids, z)
+    | Suppressed(ids) => show_suppressed(ids, z)
     | Non => add_manual(~syntax, id, info_map, z)
     };
   };

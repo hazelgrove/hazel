@@ -324,12 +324,18 @@ let go =
         };
         let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
         /* pending_probe_cursor so sample focus follows the newly focused probe
-           (a click's later Capture overrides with the specific sample) */
+           (a click's later Capture overrides with the specific sample). An
+           explicit request, as ProbePerform.set_pending_probe([id]) makes;
+           built here because ProbePerform depends on this module. */
         let z =
           Zipper.update_refractors(z, r =>
             {
               ...r,
-              pending_probe_cursor: Some([id]),
+              pending_probe_cursor:
+                Some({
+                  ids: [id],
+                  kind: Explicit,
+                }),
             }
           );
         Ok(z);

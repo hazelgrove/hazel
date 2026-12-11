@@ -61,6 +61,26 @@ let empty_multi_state = {
 };
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
+type request_kind =
+  /* adding or focusing a probe: always captures */
+  | Explicit
+  /* the automatic requests (post-edit alignment, new autoprobe lines,
+     autoprobe re-anchoring): move the focus only to fill a gap, i.e. when
+     the probe would otherwise show ⊖ */
+  | Fill_gap;
+
+/* A request to move the sample focus to one of these probes (in lexical
+   order; the caret's is tried first) once evaluation results give them
+   samples: set when a probe is added or focused, after an edit, and when
+   Auto Probe adds lines. Resolved by
+   ProbeFocus.resolve_pending_probe_cursor. */
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type pending_probe_cursor = {
+  ids: list(Id.t),
+  kind: request_kind,
+};
+
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = {
   manuals: RefractorList.t,
   multis: multi_state,
@@ -68,10 +88,7 @@ type t = {
   /* anchor ids of the top-level def being auto-probed; usually one (the body),
      but `let f(args) = body` sugar also anchors the param pattern, so it's a list. */
   autoprobe_target: list(Id.t),
-  /* When a probe is added, this stores the target IDs (in lexical order)
-     so that when evaluation results return, we can set the sample focus
-     to the first sample of the first probe that has samples. */
-  pending_probe_cursor: option(list(Id.t)),
+  pending_probe_cursor: option(pending_probe_cursor),
 };
 
 let init = {
