@@ -108,6 +108,10 @@ build.
 ## Adding New Tests
 
 - To add a new test, create a new file named `Test_<Feature>.re` or add to an existing file.
+- Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
+  (e.g. `statics/Test_Statics.re`). dune compiles every file here but links
+  only what `haz3ltest.re` reaches, so both aliases also run
+  `scripts/check_test_linkage.py`, which fails on any file left unreached.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
 - Tag a test `` `Slow `` if it is heavy next to the rest of the quick set:
   about half a second on CI, where the `` `Quick `` tests (CI's Fast checks)
