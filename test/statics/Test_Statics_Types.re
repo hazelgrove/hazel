@@ -1239,6 +1239,37 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       "type T = (T, Int) in type L = + C(T) in let v : L = C(?, 2) in 0",
       Some(FTemp.Typ.int()),
     ),
+    fully_consistent_typecheck(
+      "A field is projected from a recursive alias through its unrolling",
+      "type R = (x=Int, next=R) in let r : R = (x=1, next=?) in r.next.next.x",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A recursive alias is extended through its unrolling",
+      "type R = (x=Int, next=R) in let r : R = (x=1, next=?) in (r ... (y=2)).y + r.x",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A type-level projection reads a field of a recursive alias",
+      "type R = (x=Int, next=R) in let k : R.next.x = 3 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A type-level extension extends a recursive alias",
+      "type R = (x=Int, next=R) in let e : R ... (y=Int) = (x=1, next=?, y=2) in e.y + e.next.x",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A singleton recursive alias checks its own values and projects through its unrolling",
+      "type S = (next=S) in let s : S = (next=?) in let t : S = s in let u : S = t.next.next in 0",
+      Some(FTemp.Typ.int()),
+    ),
+    inconsistent_typecheck(
+      "A recursive alias projected or extended from itself is marked and does not loop",
+      parse_exp(
+        "type T = T.x in type U = U ... (y=Int) in let a : T = 1 in let b : U = 2 in 3",
+      ),
+    ),
     test_case(
       "Type parse failure",
       `Quick,

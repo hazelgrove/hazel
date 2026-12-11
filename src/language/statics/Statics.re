@@ -916,14 +916,14 @@ and uexp_to_info_map =
     | TupleExtension(e1, e2) =>
       let (t1, e1_elab, m) = go(e1, m);
       let m =
-        switch (Typ.weak_head_normalize(ctx, t1.elab_syn_ty).term) {
+        switch (MatchedTyp.head(ctx, t1.elab_syn_ty).term) {
         | Prod(_)
         | Unknown(_) => m
         | _ => append_mark_exp(m, e1, [TupleExtensionRequiresTuples])
         };
       let (t2, e2_elab, m) = go(e2, m);
       let m =
-        switch (Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term) {
+        switch (MatchedTyp.head(ctx, t2.elab_syn_ty).term) {
         | Prod(_)
         | Unknown(_) => m
         | _ => append_mark_exp(m, e2, [TupleExtensionRequiresTuples])
@@ -935,8 +935,8 @@ and uexp_to_info_map =
       let elab_term = TupleExtension(e1_elab, e2_elab) |> rewrap;
 
       switch (
-        Typ.weak_head_normalize(ctx, t1.elab_syn_ty).term,
-        Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term,
+        MatchedTyp.head(ctx, t1.elab_syn_ty).term,
+        MatchedTyp.head(ctx, t2.elab_syn_ty).term,
       ) {
       | (Prod(ts1), Prod(ts2)) =>
         let extract_entry: Typ.t => (option(string), Typ.t) = (
@@ -1480,10 +1480,10 @@ and uexp_to_info_map =
       /* Dot looks through one List level (column projection over a list
          of labeled tuples), so the element head must be resolved too. */
       let whnf_dot = ty => {
-        let ty = Typ.weak_head_normalize(ctx, ty);
+        let ty = MatchedTyp.head(ctx, ty);
         switch (Typ.term_of(ty)) {
         | List(inner) =>
-          let inner' = Typ.weak_head_normalize(ctx, inner);
+          let inner' = MatchedTyp.head(ctx, inner);
           phys_equal(inner', inner)
             ? ty
             : {
@@ -2276,10 +2276,7 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=true, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
       let (def_term, def_rewrap) = Exp.unwrap(def);
       let def =
-        switch (
-          def_term,
-          Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty)),
-        ) {
+        switch (def_term, Typ.term_of(MatchedTyp.head(ctx, p_syn.ty))) {
         | (Tuple(ds), Prod(tys)) =>
           Tuple(
             LabeledTuple.rearrange(
@@ -4058,7 +4055,7 @@ and resolved_utyp_to_info_map =
     | (LabelProjectionExpected(_), Unknown(Hole(EmptyHole))) =>
       ok(Message.EmptyLabel)
     | (TypeExpected | ProductExpected, ProdProjection(pty, l)) =>
-      switch (Typ.weak_head_normalize(ctx, pty), l.term) {
+      switch (MatchedTyp.head(ctx, pty), l.term) {
       | ({term: Prod(tys), _}, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
@@ -4100,10 +4097,7 @@ and resolved_utyp_to_info_map =
         )
       }
     | (TypeExpected | ProductExpected, ProdExtension(t1, t2)) =>
-      switch (
-        Typ.weak_head_normalize(ctx, t1).term,
-        Typ.weak_head_normalize(ctx, t2).term,
-      ) {
+      switch (MatchedTyp.head(ctx, t1).term, MatchedTyp.head(ctx, t2).term) {
       | (Prod(t1s), Prod(t2s)) =>
         ok(
           Message.WHNormalizedTo({
@@ -4131,10 +4125,11 @@ and resolved_utyp_to_info_map =
         )
       }
     | (ProductExpected, _) =>
-      switch (Typ.weak_head_normalize(ctx, utyp)) {
-      | {term: Prod(_), _} as ty_prod => ok(Message.Type(ty_prod))
-      | ty_n => err(TypWantProduct(ty_n))
-      }
+      let ty_n = Typ.weak_head_normalize(ctx, utyp);
+      switch (MatchedTyp.head_of_whnf(ctx, ty_n).term) {
+      | Prod(_) => ok(Message.Type(ty_n))
+      | _ => err(TypWantProduct(ty_n))
+      };
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
@@ -4252,7 +4247,7 @@ and resolved_utyp_to_info_map =
     add(m);
   | ProdProjection(t, label) =>
     let labels =
-      switch (Typ.weak_head_normalize(ctx, t).term) {
+      switch (MatchedTyp.head(ctx, t).term) {
       | Prod(ts) =>
         Some(
           List.filter_map(

@@ -1470,7 +1470,8 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     let (_, rewrap) = unwrap(ty);
 
     let normalized_ty =
-      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty);
+      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+      |> head_of_whnf(~rec_counter=rec_counter + 1, ctx);
 
     (
       switch (normalized_ty.term, label.term) {
@@ -1492,8 +1493,11 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | ProdExtension(t1, t2) =>
     let (_, rewrap) = unwrap(ty);
 
-    let t1 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t1);
-    let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
+    let head = ty =>
+      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+      |> head_of_whnf(~rec_counter=rec_counter + 1, ctx);
+    let t1 = head(t1);
+    let t2 = head(t2);
     switch (t1.term, t2.term) {
     | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
     | _ =>
@@ -1502,7 +1506,41 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     };
   | _ => ty
   };
-};
+}
+/* Unroll a type already in weak head normal form, so that a recursive
+   type's shape is its unrolling's. A non-contractive type has no unrolling
+   and stays a Rec, which has no shape. */
+and head_of_whnf = (~rec_counter=0, ctx: Ctx.t, ty: t): t =>
+  switch (term_of(ty)) {
+  | Rec(_) =>
+    switch (unroll(ty)) {
+    | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+    | None => ty
+    }
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ty
+  };
+
+/* Weak head normal form with a recursive type unrolled: the shape a type
+   is expected to have, for the sites that read one off it. */
+let head = (ctx: Ctx.t, ty: t): t =>
+  head_of_whnf(ctx, weak_head_normalize(ctx, ty));
 
 /* The field a signature's `let` item declares: `let x : T` gives
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
