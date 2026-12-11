@@ -79,6 +79,9 @@ module Model = {
      * written from. That box exists only once the write is reparsed. */
     next: Rows.key,
     tab: option(tab),
+    /* What the box written from held, for the box where the proof goes
+     * on: a focus written with "Focus" keeps what was typed. */
+    draft: option(CodeEditable.Model.t),
   };
 
   /* Each row's state, by its key (StepperRows.key). */
@@ -87,12 +90,17 @@ module Model = {
     incoming: Id.Map.t(local),
     outgoing: Id.Map.t(local),
     last_write: option(write),
+    /* The focuses opened with "Focus", drawn as a block even once they
+     * hold one step: their text is that of a step on an underlined part.
+     * Kept for the session, not in the program. */
+    blocks: list(Id.t),
   };
 
   let init = {
     incoming: Id.Map.empty,
     outgoing: Id.Map.empty,
     last_write: None,
+    blocks: [],
   };
 
   let find = ((id, side): Rows.key, model: t): option(local) =>
@@ -255,7 +263,11 @@ module Update = {
     | ToggleCondition(int)
     /* A step was written at the row, and the proof goes on at the box
      * with this key, which keeps the row's tab. */
-    | Wrote(Rows.key);
+    | Wrote(Rows.key)
+    /* The focus with this id was written on the row's selected part
+     * ("Focus"), and the proof goes on in its block, at the box with
+     * this key, which keeps the row's tab and what its box holds. */
+    | FocusedHere(Rows.key, Id.t);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = (Rows.key, action);
@@ -801,9 +813,14 @@ module Update = {
         |> return_quiet(~logged=true)
       /* A strategy is an occasional intervention, so the box after it
        * opens on the stepper's default tab. */
-      | (Wrote(next), _) =>
+      | (Wrote(next) | FocusedHere(next, _), _) =>
         {
           ...model,
+          blocks:
+            switch (action) {
+            | FocusedHere(_, focus) => [focus, ...model.blocks]
+            | _ => model.blocks
+            },
           last_write:
             Some({
               from: local.goal,
@@ -813,6 +830,12 @@ module Update = {
                 | Some({tab: Some((Write | Step) as tab), _}) => Some(tab)
                 | Some({tab: Some(Strategy) | None, _})
                 | None => None
+                },
+              draft:
+                switch (action, local.box) {
+                | (FocusedHere(_), Some(box)) when !Model.is_empty(box) =>
+                  Some(box.editor)
+                | _ => None
                 },
             }),
         }
@@ -1010,16 +1033,29 @@ module Update = {
             let local =
               switch (row.continues, local.box) {
               | (true, None) =>
-                let tab =
+                let (tab, draft) =
                   switch (model.last_write) {
-                  | Some({next, tab, _}) when next == row.key => tab
+                  | Some({next, tab, draft, _}) when next == row.key => (
+                      tab,
+                      draft,
+                    )
                   | Some(_)
-                  | None => None
+                  | None => (None, None)
                   };
                 let box = {
                   ...new_box(~settings, ~checking, local.goal),
                   tab,
                 };
+                let box =
+                  switch (draft) {
+                  | Some(editor) =>
+                    let box = {
+                      ...box,
+                      editor: calculate_box(~settings, local.goal, editor),
+                    };
+                    checking ? box : search(local.goal, box);
+                  | None => box
+                  };
                 {
                   ...local,
                   box: Some(checking ? quiet(box) : box),
@@ -1042,6 +1078,7 @@ module Update = {
       ~init={
         ...Model.init,
         last_write: checking ? model.last_write : None,
+        blocks: model.blocks,
       },
       Rows.all(rows),
     )
@@ -1803,6 +1840,9 @@ module View = {
           ~focused: bool,
           /* Escape takes focus out of the box. */
           ~escape: Ui_effect.t(unit),
+          /* "Focus": a block of steps on the goal's selected part,
+           * when part of it is selected. */
+          ~focus_here: option(Ui_effect.t(unit)),
           /* The columns of the goal's selected part, when the box writes
            * its replacement: the box moves right of it, with an arrow
            * from it. */
@@ -1827,7 +1867,26 @@ module View = {
                   [Node.text(label(t))],
                 ),
             tabs,
-          ),
+          )
+          @ [
+            Node.div(
+              ~attrs=[
+                Attr.classes(
+                  ["box-tab", "box-focus-here"]
+                  @ (Option.is_none(focus_here) ? ["off"] : []),
+                ),
+                Attr.title(
+                  Option.is_none(focus_here)
+                    ? "Select part of the goal to work on it in a block of its own"
+                    : "Work on the selected part in a block of its own, keeping what is typed",
+                ),
+                Attr.on_click(_ =>
+                  Option.value(focus_here, ~default=Ui_effect.Ignore)
+                ),
+              ],
+              [Node.text("Focus")],
+            ),
+          ],
         );
       let input = () => {
         let empty = Model.is_empty(box);
@@ -2335,6 +2394,40 @@ module View = {
       | None => Ui_effect.Ignore
       };
     };
+    /* "Focus": `at <selected part> do ? end` after `row`'s goal,
+     * a block for steps on that part. The proof goes on in the block's
+     * box, which keeps what the row's box holds: with part of the goal
+     * selected, the box's text is that part's replacement, which is what
+     * the block's box writes too. None without a selected part. */
+    let focus_here = (row: Rows.t): option(Ui_effect.t(unit)) => {
+      open OptUtil.Syntax;
+      let* local = Model.find(row.key, model);
+      let* part = Update.selected_part(local.goal);
+      let* {selector, index, _} = Picker.Goal.target(local.goal, part);
+      let steps =
+        final_steps(
+          row,
+          [
+            Proof.fresh(
+              Picker.Terms.focus(~selector, ~index, Proof.fresh(EmptyHole)),
+            ),
+          ],
+        );
+      let rec find_focus = (p: Proof.t) =>
+        switch (p.term) {
+        | Focus(_) => Some(Proof.rep_id(p))
+        | _ => List.find_map(~f=find_focus, Proof.children(p))
+        };
+      let* focus = List.find_map(~f=find_focus, steps);
+      let* patch = Picker.write_steps(row, steps);
+      let+ next = Focus.after_write(steps);
+      Ui_effect.Many([
+        globals.inject_global(Set(Evaluation(ForceShowRecord))),
+        inject((row.key, FocusedHere(next, focus))),
+        edit_syntax(patch),
+        take_focus(Box(next)),
+      ]);
+    };
     /* A slice of the proof text, edited in place in the backing editor.
      * Read-only while the slice can't be found there (the statics lagging
      * an edit). */
@@ -2659,7 +2752,13 @@ module View = {
               step,
             ),
           ~editor_view=goal_view(~hints=false, ~prev_broken, row),
-          ~justification=Node.text(justification(step)),
+          ~justification=
+            Node.text(
+              switch (row.kind) {
+              | Step(Focus(_)) => "focus"
+              | _ => justification(step)
+              },
+            ),
           ~dots,
           ~block,
           (),
@@ -2780,6 +2879,7 @@ module View = {
                     ),
                   ]),
                 ~replacing,
+                ~focus_here=focus_here(row),
                 box,
                 goal,
               ),
@@ -3128,7 +3228,8 @@ module View = {
         : [];
     let rows =
       is_toplevel
-        ? Rows.chain(~proof_map, proof) : Rows.of_theorem(~proof_map, proof);
+        ? Rows.chain(~proof_map, ~blocks=model.blocks, proof)
+        : Rows.of_theorem(~proof_map, ~blocks=model.blocks, proof);
     settings_modal @ chain(~top=true, rows);
   };
 };
