@@ -409,7 +409,11 @@ let rec evaluate =
         };
       Trampoline.return(entry.value);
     | None =>
-      // Evaluation cache miss: evaluate the expression from scratch
+      /* Evaluation cache miss: evaluate the expression from scratch.
+         the table of arrays used in evaluating it (BuiltinsAct.touches): no
+         entry is kept, so the next evaluation makes its arrays and runs its actions again, rather than reuse a handle
+         to an array this one wrote */
+      let touches = BuiltinsAct.touches^;
       let.trampoline final_value =
         eval_3_record_probe_sample(
           ~call_stack,
@@ -422,7 +426,7 @@ let rec evaluate =
 
       // Record incremental entry if required
       let info_snapshot =
-        if (!List.is_empty(call_stack)) {
+        if (!List.is_empty(call_stack) || BuiltinsAct.touches^ != touches) {
           None;
         } else {
           EvalInfo.find_opt(expr_id, eval_info);
@@ -591,16 +595,22 @@ let evaluate_and_limit =
     : limited_result => {
   let (state, result) =
     prepare_evaluation(~prev, ~eval_info, ~env, ~reuse_map, ~outbox, d);
-  switch (
-    Trampoline.Yielding.run_slice(
-      ~step_budget=step_limit,
-      result |> Trampoline.Yielding.start,
-    )
-  ) {
-  | SliceDone(x, _) =>
-    LimitedCompleted((finish(~env, x), completed(state^)))
-  | SliceYielded(_) => StepLimitExceeded
-  };
+  /* a transaction (BuiltinsAct): a run of an action that stops leaves the store
+     as it was, and so does an evaluation cut off at its limit */
+  BuiltinsAct.transaction(() =>
+    switch (
+      Trampoline.Yielding.run_slice(
+        ~step_budget=step_limit,
+        result |> Trampoline.Yielding.start,
+      )
+    ) {
+    | SliceDone(x, _) =>
+      LimitedCompleted((finish(~env, x), completed(state^)))
+    | SliceYielded(_) =>
+      BuiltinsAct.note_stop();
+      StepLimitExceeded;
+    }
+  );
 };
 
 type yielding_evaluation = {
@@ -698,16 +708,23 @@ let evaluate_counting_work_limited =
       ~outbox=None,
       d,
     );
-  switch (
-    Trampoline.Yielding.run_slice(
-      ~step_budget=step_limit,
-      Trampoline.Yielding.start(result),
-    )
-  ) {
-  | SliceDone(x, steps) =>
-    Some(((finish(~env, x), completed(state^)), steps))
-  | SliceYielded(_) => None
-  };
+  /* (Cyrus's follow-up review of #2873, F8) a transaction around the whole
+     run, as evaluate_and_limit has it: cut off at its limit, an evaluation
+     leaves the store as it was */
+  BuiltinsAct.transaction(() =>
+    switch (
+      Trampoline.Yielding.run_slice(
+        ~step_budget=step_limit,
+        Trampoline.Yielding.start(result),
+      )
+    ) {
+    | SliceDone(x, steps) =>
+      Some(((finish(~env, x), completed(state^)), steps))
+    | SliceYielded(_) =>
+      BuiltinsAct.note_stop();
+      None;
+    }
+  );
 };
 
 let evaluate_counting_work =
@@ -750,7 +767,12 @@ let evaluate =
       d,
     );
   /* Must be sequenced before reading `state`: running the trampoline is what
-     populates it, and tuple components are evaluated right-to-left. */
-  let value = finish(~env, Trampoline.run(result));
+     populates it, and tuple components are evaluated right-to-left.
+     A transaction (BuiltinsAct): if a
+     run of an action stops in it (at a hole), the store is left as it was.
+     Around the run only: the reuse pre-pass in prepare_evaluation applies
+     builtins to terms not evaluated, and would seem to stop runs. */
+  let value =
+    BuiltinsAct.transaction(() => finish(~env, Trampoline.run(result)));
   (value, completed(state^));
 };

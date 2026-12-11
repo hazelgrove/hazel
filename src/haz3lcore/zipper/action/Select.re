@@ -551,7 +551,7 @@ let current_term =
     ) => {
   let* {piece: p, _} = Indicated.for_decoration(z);
   switch (p) {
-  | Tile({form: Form.Compound(Let | TypeAlias | ModuleExp), _})
+  | Tile({form: Form.Compound(Let | LetBind | TypeAlias | ModuleExp), _})
       when defs_exclude_bodies =>
     current_tile(z)
   | Tile({form: Form.Compound(Rule), _}) when case_rules =>

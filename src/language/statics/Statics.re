@@ -1751,8 +1751,10 @@ and uexp_to_info_map =
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
       let (e2, e2_elab, m) = go(~ana, e2, m);
+      /* (Cyrus's review of #2873, bug 1) a bind when m is an action by its
+         type: StaticsBase.seq_elab, kept out of this function (see there) */
       add(
-        ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
+        ~elab_term=seq_elab(ctx, e1.ty, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~syn_ty=e2.syn_ty,
         ~marks=[],
@@ -4223,6 +4225,9 @@ and resolved_utyp_to_info_map =
   | List(t)
   | Parens(t)
   | Projector(_, t) => add(go(t, m) |> snd)
+  /* Cell(T), Act(T): the parameters are types; MakeTerm made this only for a name in
+     Typ.parameterized */
+  | Named(_, ts) => add(map_m(go, ts, m) |> snd)
   | Arrow(t1, t2) =>
     let m = go(t1, m) |> snd;
     let m = go(t2, m) |> snd;

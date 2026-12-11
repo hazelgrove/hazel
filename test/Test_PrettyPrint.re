@@ -1358,7 +1358,63 @@ f(2)",
   ),
 ];
 
+/* (Cyrus's review of #2873, bug 4) a let <- ... in is a definition form: the
+   formatter used to glue its in to what follows ("inlet", "inpure") */
+let let_bind_test =
+  test_case(
+    "let <- keeps a space after its in",
+    `Quick,
+    () => {
+      /* read as hazel format reads action syntax: FastParse (Parser.to_segment
+         has no let <-) */
+      let out =
+        switch (
+          Haz3lcore.FastParse.of_text(
+            ~root=Exp,
+            "run_act(let x <- pure(1) in let y <- pure(2) in pure(x + y))",
+          )
+        ) {
+        | Some(seg) =>
+          Printer.of_segment(
+            ~holes="?",
+            PrettySegment.prettify(
+              ~width=80,
+              ~settings=PrettySegment.default_settings,
+              seg,
+            ),
+          )
+        | None => fail("the fast parser bails on the let <- example")
+        };
+      let has = sub =>
+        switch (Str.search_forward(Str.regexp_string(sub), out, 0)) {
+        | _ => true
+        | exception _ => false
+        };
+      check(bool, "no \"inlet\": " ++ out, false, has("inlet"));
+      check(bool, "no \"inpure\": " ++ out, false, has("inpure"));
+    },
+  );
+
+/* (#2873 review) an index a[i] is printed tight, as an application f(x) is:
+   the formatter used to print a [ 0 ] */
+let index_test =
+  test_case(
+    "a[i] keeps its [ against the array",
+    `Quick,
+    () => {
+      let out =
+        format_seg("let a = floats32(2) in run_act(a[0] := 2.5; a[0])");
+      check(
+        string,
+        "formatted",
+        "let a = floats32(2) in\nrun_act(a[0] := 2.5; a[0])",
+        out,
+      );
+    },
+  );
+
 let tests = [
+  ("PrettyPrint.LetBind", [let_bind_test, index_test]),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
   ("PrettyPrint.Flat", flat_tests),

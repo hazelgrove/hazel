@@ -282,6 +282,33 @@ let qcheck_menhir_serialized_equivalent_test =
     },
   );
 
+/* Conversion both ways for a parameterized builtin type, Act(()) */
+let named_type_conversion =
+  test_case(
+    "Named to the menhir AST and back",
+    `Quick,
+    () => {
+      let t =
+        Conversion.IndicatedG.Typ.named(
+          "Act",
+          [Conversion.IndicatedG.Typ.prod([])],
+        );
+      let ast = Conversion.Typ.of_core(t);
+      Alcotest.check(
+        Alcotest.bool,
+        "of_core gives NamedType",
+        true,
+        Poly.equal(ast, AST.NamedType("Act", [AST.TupleType([])])),
+      );
+      Alcotest.check(
+        Alcotest.bool,
+        "of_menhir_ast gives Named back",
+        true,
+        Poly.equal(Conversion.Typ.of_menhir_ast(ast).term, t.term),
+      );
+    },
+  );
+
 /* Concave-grout marker (`⧖`) parity. The editor side loads through
    MarkerParse.of_text, which strips the marker to real grout — the
    state a persisted document actually reaches (kept as a marker TILE,
@@ -472,6 +499,25 @@ let tests =
          ascription (arrow types need parens), single-caret livelits.
          Equivalence against MakeTerm is the contract that matters. */
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
+      /* a parameterized builtin type applied, in type position, is Named (Language.Typ.parameterized);
+         first in a sum without the leading plus, an applied constructor is still a variant */
+      menhir_maketerm_equivalent_test(
+        "parameterized builtin types: Cell(Float) -> Act(())",
+        "let f : Cell(Float) -> Act(()) = fun c -> set(c, 1.) in f",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a parameterized builtin type in a parenthesized ascription",
+        "fun (c : Cell(Int)) -> get(c)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "an applied constructor first in a sum without the leading plus",
+        "type T = Ctor(Int) + Other in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a parameterized name first in a sum without the leading plus is a variant",
+        "type T = Act(Int) + Other in 1",
+      ),
+      named_type_conversion,
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
          funPat level, which had no ascription production). */
       menhir_maketerm_equivalent_test(

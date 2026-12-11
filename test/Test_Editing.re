@@ -5796,10 +5796,12 @@ let inner_destruct_tests = [
     ~acts=mk({|abcd¦|}) @ mv_l(2) @ sel_l(2) @ [Insert("(")],
     ~goal={|(§ab¦)~cd|},
   ),
+  /* a [ ] tile after an operand is an index, a[i], as a ( )
+     tile there is an application: no grout between ab and [ */
   test(
     ~name="Wrap char-level selection interior to a token in brackets",
     ~acts=mk({|abcd¦|}) @ mv_l(1) @ sel_l(1) @ [Insert("[")],
-    ~goal={|ab~[§c¦]~d|},
+    ~goal={|ab[§c¦]~d|},
   ),
   test(
     ~name="Wrap char-level selection interior to a token in braces",
@@ -6228,6 +6230,37 @@ let delim_prefix_class_tests = [
   ),
 ];
 
+/* Select.term with ~defs_exclude_bodies selects a definition without its body: let p = e in, and (#2873) the action
+   syntax's let p <- m in, read from text as only text gives it */
+let defs_exclude_bodies_test = (text: string, expected: string) =>
+  test_case(
+    text,
+    `Quick,
+    () => {
+      let z =
+        Zipper.unzip(Option.value_exn(FastParse.of_text(~root=Exp, text)));
+      let MakeTerm.{term, term_data, _} =
+        MakeTerm.from_zip_for_sem(z, ~root=Exp);
+      let selected =
+        Select.term(
+          ~defs_exclude_bodies=true,
+          ~case_rules=false,
+          term_data,
+          Language.IdTagged.rep_id(term),
+          z,
+        )
+        |> Option.map(~f=z => String.strip(Printer.selected_text(z)));
+      check(option(string), text, Some(expected), selected);
+    },
+  );
+let defs_exclude_bodies_tests = [
+  defs_exclude_bodies_test("let x = 1 in x", "let x = 1 in"),
+  defs_exclude_bodies_test(
+    "let x <- pure(1) in pure(x)",
+    "let x <- pure(1) in",
+  ),
+];
+
 let fold = Action.Project(SetIndicated(Specific(Fold)));
 
 let has_fold = (z: Zipper.t): bool =>
@@ -6281,6 +6314,7 @@ let fold_tests = [
   ),
 ];
 let tests = [
+  ("Editing.DefsExcludeBodies", defs_exclude_bodies_tests),
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),

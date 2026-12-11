@@ -19,6 +19,7 @@ type cls =
   | ExplicitNonlabel
   | Sum
   | List
+  | Named
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
   | Parens
@@ -39,6 +40,11 @@ let term_of: t => term;
 let unwrap: t => (term, term => t);
 
 let rep_id: t => Id.t;
+
+/* The builtin type constructors that take parameters (Cell(T), Act(T), ...), with how many: the
+   type Named. */
+let parameterized: list((string, int));
+let parameterized_arity: string => option(int);
 
 let fresh: term => t;
 

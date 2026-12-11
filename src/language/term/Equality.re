@@ -710,6 +710,10 @@ let equality =
     | (Label(_), _) => false
     | (List(ty1), List(ty2)) => typ'(ty1, ty2)
     | (List(_), _) => false
+    | (Named(n1, tys1), Named(n2, tys2))
+        when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+      List.equal(typ', tys1, tys2)
+    | (Named(_), _) => false
     | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
       List.equal(typ', tys1, tys2)
     | (Prod(_), _) => false

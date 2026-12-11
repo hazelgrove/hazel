@@ -1,0 +1,843 @@
+/* Mutable arrays, cells and actions. An array (Floats32, Bytes, Ints32: 32-bit floats, bytes, 32-bit ints) is a place
+   that holds numbers; a cell names one of its elements, or a field of a record that can be written; an action is a value
+   that says which cells to read and write, in what order, and does it only when run. So a program can say a loop over an
+   array as the loop itself, while its meaning stays pure: an action is a value like any other, and running one is a step
+   of evaluation. As builtins:
+
+   - Floats32, Bytes and Ints32 are builtin names the statics hold abstract, consistent with themselves and with ?;
+     Cell(T) and Act(T) are builtin type constructors with a parameter (Typ.parameterized, the type Named), invariant
+     in it, as List; the builtins' own types are gradual where an array's element type or an
+     action's answer goes (an array's element type is not in its type yet);
+   - here, in the interpreter, an array is a handle (the constructor %arr:N) to contents kept in [arrays]; a cell and
+     each action are constructors (%Cell, %Get, %Set, %Pure, %Bind, %Each) built by the builtins, which do nothing;
+     run_act does an action, a step at a time, in order;
+   - a host, a JavaScript program that embeds Hazel, can hand over its own arrays and records (adopt and adopt_obj,
+     below): the interpreter holds them by handles, as it holds its own.
+
+   (Sequencing is named bind: then is a keyword.)
+
+   Two more:
+
+   - a record that can be written, Obj(T): obj(r) copies the record r into the interpreter's table of objects, under a
+     handle (%obj:N), as an array is held; field(o, "x") is the cell of its field x, read and written by get and set as
+     an array's element is; fields(o) is the action that reads the whole record back (a copy). obj copies, so the
+     record itself stays a value;
+   - a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, so an array made in the run (floats32_in, of
+     type Floats32In(s)) cannot be its answer: the answer's type a is chosen outside the scope of s. The actions with a
+     scope are the actions above (the same constructors; ST(s, T) is Act(T) with a scope), each builtin of them given a
+     polymorphic type (poly_vars, quantify), its type applications erased when run (Transition's TypAp of a builtin). */
+open BuiltinsUtil;
+module Fresh = IdTagged.FreshGrammar;
+
+open Fresh.Typ;
+
+/* Cell(T) and Act(T) */
+let cell_of = (t: Typ.t): Typ.t => named("Cell", [t]);
+let act_of = (t: Typ.t): Typ.t => named("Act", [t]);
+let q = (): Typ.t => unknown(Internal);
+/* Obj(T); ST(s, T); Floats32In(s) */
+let obj_of = (t: Typ.t): Typ.t => named("Obj", [t]);
+let st_of = (s: Typ.t, t: Typ.t): Typ.t => named("ST", [s, t]);
+let floats32_in_of = (s: Typ.t): Typ.t => named("Floats32In", [s]);
+let cell_in_of = (s: Typ.t, t: Typ.t): Typ.t => named("CellIn", [s, t]);
+
+/* the arrays' kinds: a Float32Array, a Uint8Array, an Int32Array */
+type kind =
+  | F32
+  | U8
+  | I32;
+
+/* the interpreter's arrays, by handle; a host's array handed to the interpreter is copied in, and back out once the
+   host's call has run */
+let arrays: Stdlib.Hashtbl.t(int, (kind, array(float))) =
+  Stdlib.Hashtbl.create(16);
+let next = ref(0);
+/* the interpreter's objects, by handle (one count with the arrays', so a handle names one or
+   the other): a record's fields in order, each a label and its value, written in place by a field's cell */
+let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))) =
+  Stdlib.Hashtbl.create(16);
+
+/* The store, as an evaluation sees it.
+
+   A run that stops leaves the store as it was. run_act writes the table in place as it steps an action, so a run that
+   stops (at a hole, or an index out of bounds) would leave the writes it made before it stopped; the program evaluated
+   again once the hole is filled, on the same arrays (a host's, or a program's own that a function the host holds closes
+   over), would see them, and answer as no complete program does. So an evaluation (Evaluator.evaluate) and a host's
+   call into a program are each a transaction: each write in it is noted with the element's old value;
+   when it ends, if a run in it stopped, the elements it wrote are put back, newest first, and the transaction round it
+   is told it stopped too; if none did, its notes go to the transaction round it, which may yet stop. Outside one (the
+   stepper; the worker's sliced evaluation, whose arrays are its own and made afresh each time) nothing is noted.
+
+   touches counts every use of the table (an array made, adopted, read, written, measured): the incremental evaluator
+   keeps no result for a part of the program whose evaluation used it (Evaluator's eval_4_reuse), so the next evaluation
+   makes its arrays afresh and runs its actions again, rather than reuse a handle to an array the last one wrote. */
+let touches = ref(0);
+type transaction = {
+  /* each write's undoing, newest first: an array's element or an object's field put back */
+  mutable undo: list(unit => unit),
+  mutable stopped: bool,
+};
+let transactions: ref(list(transaction)) = ref([]);
+let note_write = (xs: array(float), i: int): unit =>
+  switch (transactions^) {
+  | [t, ..._] =>
+    let x = xs[i];
+    t.undo = [(() => xs[i] = x), ...t.undo];
+  | [] => ()
+  };
+/* an object's field written: noted as an array's element is, and a use of the store */
+let note_field = (fs: array((string, DHExp.t)), j: int): unit => {
+  incr(touches);
+  switch (transactions^) {
+  | [t, ..._] =>
+    let old = fs[j];
+    t.undo = [(() => fs[j] = old), ...t.undo];
+  | [] => ()
+  };
+};
+let note_stop = (): unit =>
+  switch (transactions^) {
+  | [t, ..._] => t.stopped = true
+  | [] => ()
+  };
+let undo = (t: transaction): unit => {
+  List.iter(t.undo, ~f=f => f());
+  t.undo = [];
+};
+/* the store as it was when the innermost transaction began, if a run in it stopped (before a host's arrays get the
+   table's contents back). Unused here: for the host API (#2859) */
+let undo_if_stopped = (): unit =>
+  switch (transactions^) {
+  | [t, ..._] when t.stopped => undo(t)
+  | _ => ()
+  };
+/* (Cyrus's review of #2873, bug 3; Matthew: one store per evaluation, the stepper on a copy) f run with every write it
+   makes put back when it ends, however it ends: what the stepper does to see the next steps (decompose runs an
+   action's step to know what it is) leaves the store as it found it */
+let dry_run = (f: unit => 'a): 'a => {
+  let t = {
+    undo: [],
+    stopped: false,
+  };
+  transactions := [t, ...transactions^];
+  let close = () => {
+    transactions :=
+      (
+        switch (transactions^) {
+        | [_, ...rest] => rest
+        | [] => []
+        }
+      );
+    undo(t);
+  };
+  switch (f()) {
+  | r =>
+    close();
+    r;
+  | exception e =>
+    close();
+    raise(e);
+  };
+};
+/* (bug 7: nothing ever left the tables, so each evaluation in the editor, at every keystroke, kept its arrays for the
+   life of the worker) a new evaluation's store: empty. The worker begins each evaluation of the program with it; a host
+   (hazeljs) that holds a program's functions between calls does not, its handles kept. touches counted, so nothing
+   kept from before is reused as if the old store were still there */
+let reset = (): unit => {
+  Stdlib.Hashtbl.reset(arrays);
+  Stdlib.Hashtbl.reset(objects);
+  incr(touches);
+};
+let transaction = (f: unit => 'a): 'a => {
+  let t = {
+    undo: [],
+    stopped: false,
+  };
+  transactions := [t, ...transactions^];
+  let close = (~failed: bool) => {
+    transactions :=
+      (
+        switch (transactions^) {
+        | [_, ...rest] => rest
+        | [] => []
+        }
+      );
+    if (failed || t.stopped) {
+      undo(t);
+      note_stop();
+    } else {
+      switch (transactions^) {
+      | [outer, ..._] => outer.undo = t.undo @ outer.undo
+      | [] => ()
+      };
+    };
+  };
+  switch (f()) {
+  | v =>
+    close(~failed=false);
+    v;
+  | exception e =>
+    close(~failed=true);
+    raise(e);
+  };
+};
+
+/* Cell and Act are not here: they take a parameter, so they are Named types (Typ.parameterized), not names */
+let type_names = ["Floats32", "Bytes", "Ints32"];
+let ctx_entries: list(Ctx.entry) =
+  List.map(type_names, ~f=name =>
+    Ctx.TVarEntry({
+      name: TyVar.of_written(name),
+      id: Id.invalid,
+      kind: Ctx.Abstract,
+    })
+  );
+
+let handle_prefix = "%arr:";
+let obj_prefix = "%obj:";
+let rec peel = (d: DHExp.t): DHExp.t =>
+  switch (DHExp.term_of(d)) {
+  | Asc(d, _)
+  | Parens(d) => peel(d)
+  | _ => d
+  };
+let handle_with = (prefix: string, d: DHExp.t): option(int) =>
+  switch (DHExp.term_of(peel(d))) {
+  | Constructor(name, _) =>
+    Option.bind(String.chop_prefix(name, ~prefix), ~f=Int.of_string_opt)
+  | _ => None
+  };
+let handle_of = (d: DHExp.t): option(int) => handle_with(handle_prefix, d);
+/* an object's handle */
+let obj_handle_of = (d: DHExp.t): option(int) => handle_with(obj_prefix, d);
+let new_array = (k: kind, n: int): DHExp.t => {
+  incr(touches);
+  let h = next^;
+  next := h + 1;
+  Stdlib.Hashtbl.replace(arrays, h, (k, Array.create(~len=max(n, 0), 0.)));
+  Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None);
+};
+/* an existing array's contents under a new handle: a host's array, handed over (the host API, #2859; here only
+   tests use it) */
+let adopt = (k: kind, xs: array(float)): (int, DHExp.t) => {
+  incr(touches);
+  let h = next^;
+  next := h + 1;
+  Stdlib.Hashtbl.replace(arrays, h, (k, xs));
+  (h, Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None));
+};
+
+/* a record's fields, every entry labeled: a tuple of them, or one alone */
+let record_fields = (d: DHExp.t): option(list((string, DHExp.t))) =>
+  switch (DHExp.term_of(peel(d))) {
+  | Tuple([_, ..._] as es) =>
+    Option.all(List.map(es, ~f=DHExp.match_tup_label))
+  | TupLabel(_) => Option.map(DHExp.match_tup_label(peel(d)), ~f=f => [f])
+  | _ => None
+  };
+/* a record's fields under a new handle: obj, and a host's record, handed over */
+let adopt_obj = (fs: list((string, DHExp.t))): (int, DHExp.t) => {
+  /* (Cyrus's review of #2873, bug 2: an object made was no use of the store, so the incremental evaluator kept a
+     result holding its handle, and an edited program read the last run's object) */
+  incr(touches);
+  let h = next^;
+  next := h + 1;
+  Stdlib.Hashtbl.replace(objects, h, Array.of_list(fs));
+  (h, Fresh.Exp.constructor(obj_prefix ++ string_of_int(h), None));
+};
+/* an object's fields as a record, a copy */
+let record_of = (fs: array((string, DHExp.t))): DHExp.t =>
+  Fresh.Exp.tuple(
+    List.map(Array.to_list(fs), ~f=((l, v)) =>
+      Fresh.Exp.tup_label(Fresh.Exp.label(l), v)
+    ),
+  );
+/* the field k of the object o: its object's fields and its index there */
+let field_at =
+    (o: DHExp.t, k: DHExp.t): option((array((string, DHExp.t)), int)) =>
+  switch (obj_handle_of(o)) {
+  | Some(h) =>
+    let-unbox k = (Atom(String), k);
+    switch (Stdlib.Hashtbl.find_opt(objects, h)) {
+    | Some(fs) =>
+      Option.map(
+        Array.findi(fs, ~f=(_, (l, _)) => String.equal(l, k)), ~f=((i, _)) =>
+        (fs, i)
+      )
+    | None => None
+    };
+  | None => None
+  };
+
+/* a value as an array element stores it: rounded to 32 bits, or wrapped to a byte, or to 32 bits, as JavaScript's
+   Float32Array, Uint8Array and Int32Array do */
+let f32 = (x: float): float =>
+  Stdlib.Int32.float_of_bits(Stdlib.Int32.bits_of_float(x));
+let store = (k: kind, x: float): float =>
+  switch (k) {
+  | F32 => f32(x)
+  | U8 => Float.of_int(Int.bit_and(Float.to_int(x), 255))
+  | I32 =>
+    Float.of_int(Stdlib.Int32.to_int(Stdlib.Int32.of_int(Float.to_int(x))))
+  };
+let elem = (k: kind, x: float): DHExp.t =>
+  switch (k) {
+  | F32 => Fresh.Exp.float(x)
+  | U8
+  | I32 => Fresh.Exp.int(Float.to_int(x))
+  };
+let num = (k: kind, d: DHExp.t): option(float) =>
+  switch (k) {
+  | F32 =>
+    let-unbox x = (Atom(Float), d);
+    Some(x);
+  | U8
+  | I32 =>
+    let-unbox n = (Atom(Int), d);
+    Some(Float.of_int(Bigint.to_int_exn(n)));
+  };
+let int_of = (d: DHExp.t): option(int) => {
+  let-unbox n = (Atom(Int), d);
+  Some(Bigint.to_int_exn(n));
+};
+let at = (a: DHExp.t, i: DHExp.t): option((kind, array(float), int)) => {
+  incr(touches);
+  switch (handle_of(a), int_of(i)) {
+  | (Some(h), Some(i)) =>
+    switch (Stdlib.Hashtbl.find_opt(arrays, h)) {
+    | Some((k, xs)) when i >= 0 && i < Array.length(xs) => Some((k, xs, i))
+    | _ => None
+    }
+  | _ => None
+  };
+};
+
+let ctr = (name: string, arg: DHExp.t): DHExp.t =>
+  Fresh.Exp.ap(Forward, Fresh.Exp.constructor(name, None), arg);
+let sum_of = (d: DHExp.t): option((string, DHExp.t)) =>
+  switch (DHExp.term_of(peel(d))) {
+  | Ap(_, {term: Constructor(name, _), _}, arg) => Some((name, peel(arg)))
+  | _ => None
+  };
+let parts = (d: DHExp.t): list(DHExp.t) =>
+  switch (DHExp.term_of(peel(d))) {
+  | Tuple(ds) => List.map(ds, ~f=peel)
+  | _ => [d]
+  };
+let unit = (): DHExp.t => Fresh.Exp.tuple([]);
+let run = (d: DHExp.t): DHExp.t =>
+  Fresh.Exp.ap(Forward, Fresh.Exp.builtin_fun("run_act"), d);
+let ap = (f: DHExp.t, x: DHExp.t): DHExp.t => Fresh.Exp.ap(Forward, f, x);
+
+let read = (c: DHExp.t): option(DHExp.t) =>
+  switch (sum_of(c)) {
+  | Some(("%Cell", t)) =>
+    switch (parts(t)) {
+    | [a, i] =>
+      switch (at(a, i)) {
+      | Some((k, xs, i)) => Some(elem(k, xs[i]))
+      | None =>
+        /* an object's field */
+        switch (field_at(a, i)) {
+        | Some((fs, j)) => Some(snd(fs[j]))
+        | None => None
+        }
+      }
+    | _ => None
+    }
+  | _ => None
+  };
+let write = (c: DHExp.t, v: DHExp.t): bool =>
+  switch (sum_of(c)) {
+  | Some(("%Cell", t)) =>
+    switch (parts(t)) {
+    | [a, i] =>
+      switch (at(a, i)) {
+      | Some((k, xs, i)) =>
+        switch (num(k, v)) {
+        | Some(x) =>
+          note_write(xs, i);
+          xs[i] = store(k, x);
+          true;
+        | None => false
+        }
+      | None =>
+        /* an object's field, any value */
+        switch (field_at(a, i)) {
+        | Some((fs, j)) =>
+          note_field(fs, j);
+          fs[j] = (fst(fs[j]), v);
+          true;
+        | None => false
+        }
+      }
+    | _ => false
+    }
+  | _ => false
+  };
+
+let new_of = (k: kind, d: DHExp.t): option(DHExp.t) =>
+  switch (int_of(d)) {
+  | Some(n) => Some(new_array(k, n))
+  | None => None
+  };
+
+/* each(i, j, f), unrolled one turn: f(i), then each(i + 1, j, f) */
+let each_turn = (i: int, j: DHExp.t, f: DHExp.t): DHExp.t =>
+  ctr(
+    "%Bind",
+    Fresh.Exp.tuple([
+      ap(f, Fresh.Exp.int(i)),
+      Fresh.Exp.fn(
+        Fresh.Pat.var("%u"),
+        ctr("%Each", Fresh.Exp.tuple([Fresh.Exp.int(i + 1), j, f])),
+        None,
+        None,
+      ),
+    ]),
+  );
+
+/* run_act(m): m done, a step at a time: the next term is the answer, or run_act of what is left */
+let rec run_step = (m: DHExp.t): option(DHExp.t) =>
+  switch (sum_of(m)) {
+  | Some(("%Pure", v)) => Some(v)
+  | Some(("%Get", c)) => read(c)
+  /* an object's fields, read; an array made in a run with a scope */
+  | Some(("%Fields", o)) =>
+    incr(touches);
+    switch (obj_handle_of(o)) {
+    | Some(h) =>
+      Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=record_of)
+    | None => None
+    };
+  | Some(("%New", n)) => new_of(F32, n)
+  | Some(("%Set", t)) =>
+    switch (parts(t)) {
+    | [c, v] => write(c, v) ? Some(unit()) : None
+    | _ => None
+    }
+  | Some(("%Each", t)) =>
+    switch (parts(t)) {
+    | [i, j, f] =>
+      switch (int_of(i), int_of(j)) {
+      | (Some(i'), Some(j')) =>
+        i' >= j' ? Some(unit()) : Some(run(each_turn(i', j, f)))
+      | _ => None
+      }
+    | _ => None
+    }
+  | Some(("%Bind", t)) =>
+    switch (parts(t)) {
+    | [m1, k] =>
+      switch (sum_of(m1)) {
+      | Some(("%Pure", v)) => Some(run(ap(k, v)))
+      | Some(("%Get", c)) =>
+        switch (read(c)) {
+        | Some(v) => Some(run(ap(k, v)))
+        | None => None
+        }
+      | Some(("%Set", _)) =>
+        switch (run_step(m1)) {
+        | Some(_) => Some(run(ap(k, unit())))
+        | None => None
+        }
+      | Some(("%Fields" | "%New", _)) =>
+        switch (run_step(m1)) {
+        | Some(v) => Some(run(ap(k, v)))
+        | None => None
+        }
+      | Some(("%Bind", t2)) =>
+        switch (parts(t2)) {
+        | [m2, k2] =>
+          /* (m2 >>= k2) >>= k, as m2 >>= (x -> k2(x) >>= k) */
+          Some(
+            run(
+              ctr(
+                "%Bind",
+                Fresh.Exp.tuple([
+                  m2,
+                  Fresh.Exp.fn(
+                    Fresh.Pat.var("%x"),
+                    ctr(
+                      "%Bind",
+                      Fresh.Exp.tuple([ap(k2, Fresh.Exp.var("%x")), k]),
+                    ),
+                    None,
+                    None,
+                  ),
+                ]),
+              ),
+            ),
+          )
+        | _ => None
+        }
+      | Some(("%Each", t2)) =>
+        switch (parts(t2)) {
+        | [i, j, f] =>
+          switch (int_of(i), int_of(j)) {
+          | (Some(i'), Some(j')) =>
+            i' >= j'
+              ? Some(run(ap(k, unit())))
+              : Some(
+                  run(
+                    ctr("%Bind", Fresh.Exp.tuple([each_turn(i', j, f), k])),
+                  ),
+                )
+          | _ => None
+          }
+        | _ => None
+        }
+      | _ => None
+      }
+    | _ => None
+    }
+  | _ => None
+  };
+
+let fns: list(fn) = [
+  {
+    name: "floats32",
+    arg: Atom(Int),
+    ret: Var(TyVar.of_written("Floats32")),
+    imp: new_of(F32),
+    custom_statics: None,
+  },
+  {
+    name: "bytes",
+    arg: Atom(Int),
+    ret: Var(TyVar.of_written("Bytes")),
+    imp: new_of(U8),
+    custom_statics: None,
+  },
+  {
+    name: "ints32",
+    arg: Atom(Int),
+    ret: Var(TyVar.of_written("Ints32")),
+    imp: new_of(I32),
+    custom_statics: None,
+  },
+  {
+    name: "size",
+    arg: Unknown(Internal),
+    ret: Atom(Int),
+    imp: d =>
+      switch (handle_of(d)) {
+      | Some(h) =>
+        incr(touches);
+        switch (Stdlib.Hashtbl.find_opt(arrays, h)) {
+        | Some((_, xs)) => Some(Fresh.Exp.int(Array.length(xs)))
+        | None => None
+        };
+      | None => None
+      },
+    custom_statics: None,
+  },
+  {
+    /* a pure read, for an array filled once and not changed while Hazel holds it (a table of constants) */
+
+    name: "peek",
+    arg: Prod([unknown(Internal), int()]),
+    ret: Unknown(Internal),
+    imp:
+      binary((a, i) =>
+        switch (at(a, i)) {
+        | Some((k, xs, i)) => Some(elem(k, xs[i]))
+        | None => None
+        }
+      ),
+    custom_statics: None,
+  },
+  {
+    name: "cell",
+    arg: Prod([unknown(Internal), int()]),
+    ret: Named("Cell", [q()]),
+    imp: binary((a, i) => Some(ctr("%Cell", Fresh.Exp.tuple([a, i])))),
+    custom_statics: None,
+  },
+  {
+    name: "get",
+    arg: Named("Cell", [q()]),
+    ret: Named("Act", [q()]),
+    imp: c => Some(ctr("%Get", c)),
+    custom_statics: None,
+  },
+  {
+    name: "set",
+    arg: Prod([cell_of(q()), unknown(Internal)]),
+    ret: Named("Act", [prod([])]),
+    imp: binary((c, v) => Some(ctr("%Set", Fresh.Exp.tuple([c, v])))),
+    custom_statics: None,
+  },
+  {
+    name: "pure",
+    arg: Unknown(Internal),
+    ret: Named("Act", [q()]),
+    imp: v => Some(ctr("%Pure", v)),
+    custom_statics: None,
+  },
+  {
+    name: "bind",
+    arg: Prod([act_of(q()), arrow(unknown(Internal), act_of(q()))]),
+    ret: Named("Act", [q()]),
+    imp: binary((m, k) => Some(ctr("%Bind", Fresh.Exp.tuple([m, k])))),
+    custom_statics: None,
+  },
+  {
+    name: "each",
+    arg: Prod([int(), int(), arrow(int(), act_of(q()))]),
+    ret: Named("Act", [prod([])]),
+    imp: d => {
+      let-unbox ds = (Tuple(3), d);
+      Some(ctr("%Each", Fresh.Exp.tuple(ds)));
+    },
+    custom_statics: None,
+  },
+  {
+    name: "run_act",
+    arg: Named("Act", [q()]),
+    ret: Unknown(Internal),
+    /* a run that cannot take its next step has stopped: the transaction it is in undoes its
+       writes when it ends */
+    imp: m =>
+      switch (run_step(m)) {
+      | None =>
+        note_stop();
+        None;
+      | Some(_) as step => step
+      },
+    custom_statics: None,
+  },
+  {
+    /* records that can be written */
+
+    name: "obj",
+    arg: Unknown(Internal),
+    ret: Named("Obj", [q()]),
+    imp: d => Option.map(record_fields(d), ~f=fs => snd(adopt_obj(fs))),
+    custom_statics: None,
+  },
+  {
+    name: "field",
+    arg: Prod([obj_of(q()), string()]),
+    ret: Named("Cell", [q()]),
+    imp: binary((o, k) => Some(ctr("%Cell", Fresh.Exp.tuple([o, k])))),
+    custom_statics: None,
+  },
+  {
+    name: "fields",
+    arg: Named("Obj", [q()]),
+    ret: Named("Act", [q()]),
+    imp: o => Some(ctr("%Fields", o)),
+    custom_statics: None,
+  },
+  {
+    /* a host's method called, as an action: call(o, "m", args) does o.m(...args) when run, args a
+       tuple (each part an argument), () (none) or one value; its answer the method's. A host's object only: here, in
+       the interpreter, it has no host to call, and stays as it is */
+    name: "call",
+    arg: Prod([q(), string(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* a function a host can call: callback(f), f taking one value (several arguments come as a tuple, none
+       as ()) to an action, is a host function that runs f's action each time it is called, and answers the action's answer
+       (none for ()). So Hazel can hand a host what calls it back later: an event's handler, a frame's, a timer's, a promise's
+       then. A host's function only: here, in the interpreter, it has no host to be called by, and stays as it is */
+    name: "callback",
+    arg: Arrow(q(), act_of(q())),
+    ret: Unknown(Internal),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 924-930, ^report(82); Matthew, 2026-12-02: "Work on those features") what the host's last code waits on. Each a host's
+       only: here, in the interpreter, there is no host, and each stays as it is */
+
+    /* (ticket 926) try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
+       operations, which still propagate), answer d instead */
+    name: "try_act",
+    arg: Prod([act_of(q()), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 926) try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
+       action answers instead */
+    name: "try_catch",
+    arg: Prod([act_of(q()), arrow(string(), act_of(q()))]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 924) try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
+       what it threw, thrown on (JavaScript's try ... finally) */
+    name: "try_finally",
+    arg: Prod([act_of(q()), act_of(prod([]))]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
+    name: "host",
+    arg: Atom(String),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 927) construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
+    name: "construct",
+    arg: Prod([q(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 929) defined(o, "f"): whether o has the field f, neither missing nor null */
+    name: "defined",
+    arg: Prod([q(), string()]),
+    ret: Named("Act", [bool()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 929) field_or(o, "f", d): o's field f, or d where it is missing or null */
+    name: "field_or",
+    arg: Prod([q(), string(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 930) obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
+    name: "obj_with",
+    arg: Prod([q(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 928) js_string(x): JavaScript's String(x); js_number(s): its Number(s) (hex with 0x); to_fixed(x, n): x.toFixed(n) */
+    name: "js_string",
+    arg: Atom(Float),
+    ret: Atom(String),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    name: "js_number",
+    arg: Atom(String),
+    ret: Atom(Float),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    name: "to_fixed",
+    arg: Prod([float(), int()]),
+    ret: Atom(String),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* a run with a scope: the types here have the type variables poly_vars quantifies */
+
+    name: "run_in",
+    arg: Poly(Fresh.TPat.var("s"), st_of(var("s"), var("a"))),
+    ret: Var(TyVar.of_written("a")),
+    /* the action for some scope (types are erased when run), run */
+    imp: m => Some(run(Fresh.Exp.typ_ap(m, q()))),
+    custom_statics: None,
+  },
+  {
+    name: "floats32_in",
+    arg: Atom(Int),
+    ret: Named("ST", [var("s"), floats32_in_of(var("s"))]),
+    imp: n => Some(ctr("%New", n)),
+    custom_statics: None,
+  },
+  {
+    name: "pure_in",
+    arg: Var(TyVar.of_written("a")),
+    ret: Named("ST", [var("s"), var("a")]),
+    imp: v => Some(ctr("%Pure", v)),
+    custom_statics: None,
+  },
+  {
+    name: "bind_in",
+    arg:
+      Prod([
+        st_of(var("s"), var("a")),
+        arrow(var("a"), st_of(var("s"), var("b"))),
+      ]),
+    ret: Named("ST", [var("s"), var("b")]),
+    imp: binary((m, k) => Some(ctr("%Bind", Fresh.Exp.tuple([m, k])))),
+    custom_statics: None,
+  },
+  {
+    /* an action of no scope (an array made outside the run, read or written) as one of the scope s */
+
+    name: "lift_in",
+    arg: Named("Act", [var("a")]),
+    ret: Named("ST", [var("s"), var("a")]),
+    imp: m => Some(m),
+    custom_statics: None,
+  },
+  {
+    /* a cell of an array of the scope s, and its read and write: the cell's type keeps the scope, so it cannot be the
+       run's answer either (a cell made by cell, of no scope, can: cell's array is ?) */
+
+    name: "cell_in",
+    arg: Prod([floats32_in_of(var("s")), int()]),
+    ret: Named("CellIn", [var("s"), float()]),
+    imp: binary((a, i) => Some(ctr("%Cell", Fresh.Exp.tuple([a, i])))),
+    custom_statics: None,
+  },
+  {
+    name: "get_in",
+    arg: Named("CellIn", [var("s"), float()]),
+    ret: Named("ST", [var("s"), float()]),
+    imp: c => Some(ctr("%Get", c)),
+    custom_statics: None,
+  },
+  {
+    name: "set_in",
+    arg: Prod([cell_in_of(var("s"), float()), float()]),
+    ret: Named("ST", [var("s"), prod([])]),
+    imp: binary((c, v) => Some(ctr("%Set", Fresh.Exp.tuple([c, v])))),
+    custom_statics: None,
+  },
+];
+
+/* the builtins above whose types have type variables, each quantified over them in this order
+   (forall s -> forall a -> ...): bind_in@<s>@<A>@<B>(m, k) */
+let poly_vars: list((string, list(string))) = [
+  ("run_in", ["a"]),
+  ("floats32_in", ["s"]),
+  ("pure_in", ["s", "a"]),
+  ("bind_in", ["s", "a", "b"]),
+  ("lift_in", ["s", "a"]),
+  ("cell_in", ["s"]),
+  ("get_in", ["s"]),
+  ("set_in", ["s"]),
+];
+let quantify = (entry: Ctx.entry): Ctx.entry =>
+  switch (entry) {
+  | Ctx.VarEntry({name, typ, _} as e) =>
+    switch (List.Assoc.find(poly_vars, name, ~equal=String.equal)) {
+    | Some(xs) =>
+      Ctx.VarEntry({
+        ...e,
+        typ:
+          List.fold_right(xs, ~init=typ, ~f=(x, t) =>
+            poly(Fresh.TPat.var(x), t)
+          ),
+      })
+    | None => entry
+    }
+  | _ => entry
+  };

@@ -134,6 +134,11 @@ type family =
   | Impl
   | If
   | Let
+  /* the syntax of actions: let x <- m in e, a
+     postfix index a[i] and c := v, read by MakeTerm as calls of the action builtins (Language.ActSugar) */
+  | LetBind
+  | Index
+  | Assign
   | Theorem
   | TypeAlias
   | ModBody
@@ -251,6 +256,9 @@ let label_of_family: family => Label.t =
   | Impl => ["==>"]
   | If => ["if", "then", "else"]
   | Let => ["let", "=", "in"]
+  | LetBind => ["let", "<-", "in"]
+  | Index => Token.listlit_lbl
+  | Assign => [":="]
   | Theorem => ["theorem", "=", "in"]
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl

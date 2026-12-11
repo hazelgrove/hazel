@@ -579,6 +579,7 @@ and Typ: {
       prod_projection(of_menhir_ast(t1), t2);
     | ProdExtension(t1, t2) =>
       prod_extension(of_menhir_ast(t1), of_menhir_ast(t2))
+    | NamedType(name, ts) => named(name, List.map(~f=of_menhir_ast, ts))
     | SumTyp(sumterms) =>
       open Language;
       let converted_terms: list(ConstructorMap.variant(IndicatedG.typ)) =
@@ -669,6 +670,8 @@ and Typ: {
       SumTyp(sumterms);
     /* Same as DrvQuote in the Exp case: no menhir syntax for Drv types. */
     | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
+    /* Cell(T), Act(T) */
+    | Named(name, ts) => NamedType(name, List.map(~f=of_core, ts))
     | Projector(_, t) => of_core(t)
     | Sig(items) => Sig(List.map(~f=SigItem.of_core, items))
     };
