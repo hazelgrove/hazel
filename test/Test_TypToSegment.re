@@ -639,7 +639,7 @@ let abstract_rec_tests = {
     Id.Map.fold(
       info_map(src), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoExp({user_term, ty, ctx, _})
+      | InfoExp({user_term, elab_syn_ty: ty, ctx, _})
           when Id.equal(id, Info.id_of(info)) && is_target(user_term.term) => [
           print_shown_typ(~ctx, ty),
           ...acc,

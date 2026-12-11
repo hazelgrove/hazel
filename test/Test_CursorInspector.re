@@ -863,10 +863,12 @@ let context_tests = (
       "ctx_view uses scope_ctx to abbreviate recursive aliases omitted from a suffix context",
       `Quick,
       () => {
-        /* Mirrors CodeExerciseMode: prelude binds List, suffix binds only xs. */
+        /* Mirrors CodeExerciseMode: prelude binds List, suffix binds only xs.
+           xs is annotated with the unrolled type, since an unannotated
+           `Cons(1, Nil)` is typed by the alias name. */
         let infos =
           infos(
-            "type List = + Nil + Cons(Int, List) in let xs = Cons(1, Nil) in xs",
+            "type List = + Nil + Cons(Int, List) in let xs : rec List -> + Nil + Cons(Int, List) = Cons(1, Nil) in xs",
           );
         let list_binder = binder(infos, "List", ~shadows=false);
         let prelude_ctx =

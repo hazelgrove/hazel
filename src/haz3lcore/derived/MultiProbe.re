@@ -220,10 +220,18 @@ let let_body_is_hole = (term: Language.Any.t): bool =>
   | _ => false
   };
 
+/* Whether the term is a function: it synthesizes a function type, or a
+   function is what it is expected to be, as for a `?`-typed term in a
+   function's place. */
 let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
-  Language.Statics.Map.ty_of(id, info_map)
-  |> Option.map(~f=Language.Typ.is_arrow)
-  |> Option.value(~default=false);
+  switch (Language.Statics.Map.lookup_exp(id, info_map)) {
+  | Some({elab_syn_ty, ana, _}) =>
+    Language.Typ.is_arrow(elab_syn_ty) || Language.Typ.is_arrow(ana)
+  | None =>
+    Language.Statics.Map.ty_of(id, info_map)
+    |> Option.map(~f=Language.Typ.is_arrow)
+    |> Option.value(~default=false)
+  };
 
 let term_spans_multiple_rows =
     (id: Id.t, data: TermData.t, measured: Measured.t): bool =>
