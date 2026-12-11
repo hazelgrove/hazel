@@ -10,13 +10,14 @@ let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 let context_entry_view =
     (~globals: Globals.t, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry)
     : Node.t => {
+  let binder = Language.Ctx.get_id(entry);
   let view_type = typ =>
     div(
       ~attrs=[
         clss(["context-entry-type"]),
         Attr.on_click(_ => Effect.Stop_propagation),
       ],
-      [TypeSourceView.view(~globals, ~ctx, typ)],
+      [TypeSourceView.view(~globals, ~ctx, ~binder, typ)],
     );
   let div_name = div(~attrs=[clss(["name"])]);
   switch (entry) {
@@ -42,7 +43,10 @@ let context_entry_view =
       [
         div_name([alias_view(Language.TyVar.written(name))]),
         div(~attrs=[clss(["seperator"])], [text("::")]),
-        Kind.view(~globals, kind),
+        switch (kind) {
+        | Singleton(ty) => div_c("kind-view", [view_type(ty)])
+        | Abstract => Kind.view(~globals, kind)
+        },
       ],
     )
   | LivelitEntry({name, expansion_t, _}) =>

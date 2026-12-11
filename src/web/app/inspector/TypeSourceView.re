@@ -48,7 +48,12 @@ let held_tint =
   );
 
 let source_attrs =
-    (~globals: Globals.t, ~definition: option(Id.t), stamps: list(Id.t))
+    (
+      ~globals: Globals.t,
+      ~definition: option(Id.t),
+      ~binder: option(Id.t),
+      stamps: list(Id.t),
+    )
     : list(Attr.t) => {
   let tint =
     switch (held_tint(globals.type_sources.held, stamps)) {
@@ -70,6 +75,7 @@ let source_attrs =
             Float.of_int(evt##.clientY),
             stamps,
             definition,
+            binder,
           ),
         ),
       ])
@@ -83,7 +89,9 @@ let source_attrs =
   ];
 };
 
-let view = (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
+let view =
+    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, ~binder=?, typ: Typ.t)
+    : Node.t => {
   let tys = Option.value(together, ~default=[typ]);
   let (typ, stamps) = relabel(typ);
   let (segment, vars) =
@@ -104,7 +112,10 @@ let view = (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t =
   let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let sources = tile =>
     switch (Id.Map.find(stamps, tile)) {
-    | Some(stamps) when !List.is_empty(Typ.valid_ids(stamps)) =>
+    | Some(stamps)
+        when
+          !globals.inert_type_sources
+          && !List.is_empty(Typ.valid_ids(stamps)) =>
       Some(Typ.valid_ids(stamps))
     | _ => None
     };
@@ -113,7 +124,7 @@ let view = (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t =
     | (Some({site: None, tag: None, _}) | None, None) => None
     | (Some({site: None, tag: None, _}) | None, Some(stamps)) =>
       Some({
-        attrs: source_attrs(~globals, ~definition=None, stamps),
+        attrs: source_attrs(~globals, ~definition=None, ~binder, stamps),
         after: [],
       })
     | (Some({site, tag, _}), None) =>
@@ -123,7 +134,7 @@ let view = (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t =
       })
     | (Some({site, tag, _}), Some(stamps)) =>
       Some({
-        attrs: source_attrs(~globals, ~definition=site, stamps),
+        attrs: source_attrs(~globals, ~definition=site, ~binder, stamps),
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };

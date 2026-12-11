@@ -818,7 +818,13 @@ module View = {
           switch (specific_ctx) {
           | None => Node.div([text("No context available")]) // TODO show exercise configuration error
           | Some(specific_ctx) =>
-            ContextInspector.ctx_view(~globals, specific_ctx)
+            ContextInspector.ctx_view(
+              ~globals={
+                ...globals,
+                inert_type_sources: true,
+              },
+              specific_ctx,
+            )
           };
         };
       };

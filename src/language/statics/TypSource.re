@@ -203,20 +203,25 @@ let definition_of = (map: StaticsBase.Map.t, binder: Id.t): option(Id.t) =>
   | _ => None
   };
 
-let binders = (map: StaticsBase.Map.t, focus: Id.t): list(Id.t) => {
-  let rec go = (seen, id) =>
-    switch (binder_of(map, id)) {
-    | Some(binder) when !List.mem(seen, binder, ~equal=Id.equal) =>
-      let next =
-        switch (definition_of(map, binder)) {
-        | Some(def) => go([binder, ...seen], def)
-        | None => []
-        };
-      [binder, ...next];
-    | _ => []
-    };
-  go([], focus);
-};
+let rec chain = (map: StaticsBase.Map.t, seen: list(Id.t), id: Id.t) =>
+  switch (binder_of(map, id)) {
+  | Some(binder) when !List.mem(seen, binder, ~equal=Id.equal) =>
+    chain_from(map, seen, binder)
+  | _ => []
+  }
+and chain_from = (map: StaticsBase.Map.t, seen: list(Id.t), binder: Id.t) => [
+  binder,
+  ...switch (definition_of(map, binder)) {
+     | Some(def) => chain(map, [binder, ...seen], def)
+     | None => []
+     },
+];
+
+let binders = (map: StaticsBase.Map.t, focus: Id.t): list(Id.t) =>
+  chain(map, [], focus);
+
+let binders_from = (map: StaticsBase.Map.t, binder: Id.t): list(Id.t) =>
+  chain_from(map, [], binder);
 
 let stamp_below = (ancestors: list(Id.t), ty: Typ.t): Typ.t =>
   switch (ancestors) {

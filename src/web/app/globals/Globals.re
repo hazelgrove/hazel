@@ -150,6 +150,7 @@ module Action = {
         float,
         list(Haz3lcore.Id.t),
         option(Haz3lcore.Id.t),
+        option(Haz3lcore.Id.t),
       )
     | CloseTypeSourceMenu
     | ClearTypeSources
@@ -170,6 +171,7 @@ module Model = {
     /* the settings panel's filter text; not saved */
     settings_filter: string,
     type_sources: TypeSources.t,
+    inert_type_sources: bool,
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
@@ -197,6 +199,7 @@ module Model = {
     visible_rows: None,
     settings_filter: "",
     type_sources: TypeSources.init,
+    inert_type_sources: false,
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),

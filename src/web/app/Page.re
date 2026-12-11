@@ -126,15 +126,12 @@ module Update = {
     };
   };
 
-  let info_map = (model: Model.t): Language.StaticsBase.Map.t =>
-    get_problem_editors(model)
-    |> List.concat_map(~f=snd)
-    |> List.fold(~init=Id.Map.empty, ~f=(map, editor: CodeEditable.Model.t) =>
-         Id.Map.merge_skewed(
-           map, editor.statics.info_map, ~combine=(~key as _, a, _) =>
-           a
-         )
-       );
+  let active_cursor = (model: Model.t) =>
+    Editors.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=model.selection,
+      model.editors,
+    );
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type benchmark_action =
@@ -199,6 +196,37 @@ module Update = {
         };
       };
     };
+    let jump_in_active_editor = (id, model: Model.t) => {
+      let cursor_info = active_cursor(model);
+      let move =
+        switch (cursor_info.editor) {
+        | Some(editor)
+            when
+              Option.is_some(
+                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+              ) =>
+          cursor_info.editor_action(Move(Goal(TileId(id))))
+        | _ => None
+        };
+      switch (move) {
+      | None => jump_to_tile(id, model)
+      | Some(action) =>
+        let* editors =
+          Editors.Update.update(
+            ~globals,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_global=a => schedule_action(Globals(a)),
+            action,
+            model.editors,
+          );
+        /* DOM focus stays on the clicked link; return it to the editor */
+        Haz3lcore.FocusEffect.schedule_editor();
+        {
+          ...model,
+          editors,
+        };
+      };
+    };
     switch (action) {
     /* Measuring the font happens at load, again when web fonts settle (the
        #font-specimen size observer), and on zoom, none of which is the user
@@ -243,41 +271,7 @@ module Update = {
       }
       |> Updated.return(~scroll=Never);
     | JumpToTile(id) => jump_to_tile(id, model)
-    | JumpToTileInActiveEditor(id) =>
-      let cursor_info =
-        Editors.Selection.get_cursor_info(
-          ~inject=_ => Ui_effect.Ignore,
-          ~selection=model.selection,
-          model.editors,
-        );
-      let move =
-        switch (cursor_info.editor) {
-        | Some(editor)
-            when
-              Option.is_some(
-                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
-              ) =>
-          cursor_info.editor_action(Move(Goal(TileId(id))))
-        | _ => None
-        };
-      switch (move) {
-      | None => jump_to_tile(id, model)
-      | Some(action) =>
-        let* editors =
-          Editors.Update.update(
-            ~globals,
-            ~schedule_action=a => schedule_action(Editors(a)),
-            ~schedule_global=a => schedule_action(Globals(a)),
-            action,
-            model.editors,
-          );
-        /* DOM focus stays on the clicked link; return it to the editor */
-        Haz3lcore.FocusEffect.schedule_editor();
-        {
-          ...model,
-          editors,
-        };
-      };
+    | JumpToTileInActiveEditor(id) => jump_in_active_editor(id, model)
     | InitImportAll(file) =>
       JsUtil.read_file(file, data =>
         schedule_action(Globals(FinishImportAll(data)))
@@ -406,7 +400,8 @@ module Update = {
         };
       };
     | ToggleTypeSource(ids) =>
-      let sources = Language.TypSource.sources(info_map(model), ids);
+      let sources =
+        Language.TypSource.sources(active_cursor(model).info_map, ids);
       model
       |> with_type_sources(type_sources =>
            {
@@ -424,21 +419,20 @@ module Update = {
                menu: None,
              }
            );
-      jump_to_tile(target, model);
-    | OpenTypeSourceMenu(x, y, ids, definition) =>
-      let info_map = info_map(model);
-      let focus =
-        Editors.Selection.get_cursor_info(
-          ~inject=_ => Ui_effect.Ignore,
-          ~selection=model.selection,
-          model.editors,
-        ).
-          info
-        |> Option.map(~f=Language.Info.id_of);
+      jump_in_active_editor(target, model);
+    | OpenTypeSourceMenu(x, y, ids, definition, binder) =>
+      let cursor = active_cursor(model);
+      let info_map = cursor.info_map;
+      let chain =
+        switch (binder) {
+        | Some(binder) => Language.TypSource.binders_from(info_map, binder)
+        | None =>
+          Option.value_map(cursor.info, ~default=[], ~f=info =>
+            Language.TypSource.binders(info_map, Language.Info.id_of(info))
+          )
+        };
       let binders =
-        Option.value_map(focus, ~default=[], ~f=focus =>
-          Language.TypSource.binders(info_map, focus)
-        )
+        chain
         |> List.filter_map(~f=id =>
              switch (Id.Map.find(info_map, id)) {
              | Some(
@@ -522,6 +516,10 @@ module Update = {
           ? {
             ...model.globals,
             visible_rows: None,
+            type_sources: {
+              ...model.globals.type_sources,
+              menu: None,
+            },
           }
           : model.globals;
       {
@@ -672,9 +670,10 @@ module Update = {
         })
         |> List.concat_map(~f=snd);
       let live = (h: Globals.TypeSources.held) =>
-        List.exists(shown, ~f=(editor: CodeEditable.Model.t) =>
-          Id.Map.mem(editor.statics.info_map, h.source)
-        );
+        Id.Map.mem(cursor_info.info_map, h.source)
+        || List.exists(shown, ~f=(editor: CodeEditable.Model.t) =>
+             Id.Map.mem(editor.statics.info_map, h.source)
+           );
       let model = {
         ...model,
         globals: {

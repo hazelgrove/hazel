@@ -46,9 +46,15 @@ module Update = {
         Editors.Model.editor_key(state.editors),
       )
         ? f.visible_rows : None;
+    let type_sources: Globals.TypeSources.t = {
+      ...f.type_sources,
+      menu: None,
+    };
     FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
+    && phys_equal(type_sources.held, g.type_sources.held)
+    && Option.is_none(g.type_sources.menu)
       ? state
       : {
         ...state,
@@ -57,6 +63,7 @@ module Update = {
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
           visible_rows,
+          type_sources,
         },
       };
   };

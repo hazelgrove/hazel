@@ -275,6 +275,14 @@ let unit_tests = [
           binders_named("y", map) @ binders_named("x", map),
           TypSource.binders(map, use),
         );
+        check(
+          list(
+            Alcotest.testable(Fmt.using(Id.to_string, Fmt.string), Id.equal),
+          ),
+          s ++ " from its binder",
+          binders_named("y", map) @ binders_named("x", map),
+          TypSource.binders_from(map, List.hd_exn(binders_named("y", map))),
+        );
       },
     )
   ),
