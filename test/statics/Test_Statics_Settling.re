@@ -656,6 +656,22 @@ let tests = (
       "let f : poly b -> poly a -> (b, a) = (? : poly a -> poly b -> (a, Int)) in f",
       "Expecting type b but got inconsistent type Int",
     ),
+    marks_anywhere(
+      "A polymorphic type whose binder is named after a base type is marked whole",
+      "let f : poly a -> a = (? : poly Int -> Int) in f",
+      [
+        "Can't shadow type Int",
+        "Expecting type poly a -> a but got inconsistent type poly Int -> Int",
+      ],
+    ),
+    marks_anywhere(
+      "A recursive type whose binder is named after a base type is marked whole",
+      "let x : rec u -> u = (? : rec Int -> Int) in x",
+      [
+        "Can't shadow type Int",
+        "Expecting type rec u -> u but got inconsistent type rec Int -> Int",
+      ],
+    ),
     one_mark_anywhere(
       "A written-side type alias that does not fit is marked whole",
       "type F = String -> Int in let f : Int -> Int = (? : F) in f",

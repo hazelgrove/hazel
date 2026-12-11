@@ -516,10 +516,12 @@ let rec misfit_part =
        ana's binder to ann's (keeping ann's ids intact), bind it abstractly
        in ctx (as Typ.meet does, so Var(t) meets only itself), and recurse.
        Returns None (mark whole) if renaming would shadow or capture. */
+    let shadows = name =>
+      Option.is_some(Ctx.lookup_tvar(ctx, name)) || Ctx.is_base_typ(name);
     let under_binder = (ann_tp, ann_body, ana_tp, ana_body) =>
       switch (TPat.tyvar_of_utpat(ann_tp), TPat.tyvar_of_utpat(ana_tp)) {
       | (Some(ann_name), Some(ana_name)) =>
-        if (Option.is_some(Ctx.lookup_tvar(ctx, ann_name))) {
+        if (shadows(ann_name)) {
           None;
         } else if (TyVar.equal(ann_name, ana_name)) {
           let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
@@ -537,7 +539,7 @@ let rec misfit_part =
           misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
         }
       | (Some(ann_name), None) =>
-        if (Option.is_some(Ctx.lookup_tvar(ctx, ann_name))
+        if (shadows(ann_name)
             || List.mem(
                  Typ.free_vars(ana_body),
                  ann_name,
