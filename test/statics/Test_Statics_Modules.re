@@ -538,6 +538,27 @@ let test_error_module_item_name_invalid =
     [[BadToken("1")]],
   );
 
+let test_error_module_name_invalid_ascribed =
+  module_name_marks(
+    "Invalid module name under an ascription is a bad token",
+    {|module 1 : { let x : Int } = { let x = 1 } in 2|},
+    [[BadToken("1")]],
+  );
+
+let test_error_module_name_multihole_ascribed =
+  module_name_marks(
+    "Broken module name under an ascription is a multi-hole",
+    {|module A B : { let x : Int } = { let x = 1 } in 2|},
+    [[IsMulti]],
+  );
+
+let test_error_module_item_name_invalid_ascribed =
+  module_name_marks(
+    "Invalid module item name under an ascription is a bad token",
+    {|{ module 1 : { let x : Int } = { let x = 1 } }|},
+    [[BadToken("1")]],
+  );
+
 let test_module_name_empty_hole =
   fully_consistent_typecheck(
     "Empty module name is a hole, not an error",
@@ -1095,6 +1116,9 @@ let tests = (
     test_error_module_name_invalid,
     test_error_module_name_multihole,
     test_error_module_item_name_invalid,
+    test_error_module_name_invalid_ascribed,
+    test_error_module_name_multihole_ascribed,
+    test_error_module_item_name_invalid_ascribed,
     test_module_name_empty_hole,
     /* Qualified type access tests (Phase 1) */
     test_qualified_type_basic,
