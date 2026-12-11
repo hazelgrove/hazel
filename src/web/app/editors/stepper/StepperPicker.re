@@ -548,8 +548,13 @@ module Goal = {
     };
   };
 
+  /* Whether `name` cites a refuted theorem in the goal's scope, which
+   * the checker refuses. */
+  let cites_refuted = (goal: t, name: string): bool =>
+    SemanticCtx.cited_verdict(goal.ctx, name) == Some(Refuted);
+
   /* Whether `goal`'s offers hold for `written` in `ctx` and `program`:
-   * the same goal, with the same facts and binders in scope; the
+   * the same goal, with the same facts, verdicts and binders in scope; the
    * same text defining each name it or a fact uses, as a step can unfold
    * any of them, and the names those use; and the same types for its
    * parts. The checker reads those by id, and a goal kept from an earlier
@@ -584,6 +589,8 @@ module Goal = {
       | (TheoremEntry(a), TheoremEntry(b)) =>
         String.equal(a.name, b.name)
         && Option.equal(Exp.fast_equal, a.prop, b.prop)
+        && SemanticCtx.verdict(goal.ctx, a.id)
+        == SemanticCtx.verdict(ctx, b.id)
         && List.equal(
              String.equal,
              SemanticCtx.rebound(goal.ctx, a.id),

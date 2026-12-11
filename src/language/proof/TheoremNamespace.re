@@ -1,8 +1,12 @@
 /* The scope a theorem's proof is checked in, at the env `env` where
- * evaluation reached the theorem: the theorems in its namespace and the
- * builtin axioms. */
+ * evaluation reached the theorem: the theorems in its namespace, the builtin
+ * axioms, and the verdicts of the theorems checked before it. */
 let scope =
-    (~env: Environment.t(Exp.t), namespace: ProofStatics.namespace)
+    (
+      ~env: Environment.t(Exp.t),
+      ~verdicts: list((Id.t, SemanticCtx.verdict)),
+      namespace: ProofStatics.namespace,
+    )
     : SemanticCtx.t =>
   SemanticCtx.of_ctx_and_env(
     ~captured=namespace.captured,
@@ -16,7 +20,8 @@ let scope =
           ),
     },
     env,
-  );
+  )
+  |> SemanticCtx.with_verdicts(verdicts);
 
 /* Whether a proof cites the same theorems in either namespace. */
 let same = (a: ProofStatics.namespace, b: ProofStatics.namespace): bool =>

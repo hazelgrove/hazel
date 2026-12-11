@@ -45,11 +45,13 @@ type entry('state) = {
 };
 
 /* What a theorem's check depends on besides the values its proof reads:
- * the theorem, with its body dropped, and the theorems it can cite. */
+ * the theorem, with its body dropped, the theorems it can cite and their
+ * verdicts. */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type proof_key = {
   theorem: Exp.t,
   namespace: ProofStatics.namespace,
+  verdicts: list((Id.t, SemanticCtx.verdict)),
 };
 
 /* A theorem's proof as checked, by the theorem's id. Unlike the theorem's
@@ -493,15 +495,17 @@ module CheckedProofs = {
     Reached(restrict_to_names(reuse_map, names^));
   };
 
-  let key = (~namespace, theorem: Exp.t): proof_key => {
+  let key = (~namespace, ~verdicts, theorem: Exp.t): proof_key => {
     theorem: theorem_header(theorem),
     namespace,
+    verdicts,
   };
 
   let same_key = (a: proof_key, b: proof_key): bool => {
     Exp.fast_equal_with_annotations(a.theorem, b.theorem)
     && List.equal(Id.equal, ids_of(a.theorem), ids_of(b.theorem))
-    && TheoremNamespace.same(a.namespace, b.namespace);
+    && TheoremNamespace.same(a.namespace, b.namespace)
+    && Poly.equal(a.verdicts, b.verdicts);
   };
 
   let find =
