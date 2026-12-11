@@ -46,6 +46,9 @@ type theorem_entry = {
      whose statements are rules in `Axioms.re` (see
      `Statics.initial_theorems`). */
   prop: option(TermBase.exp_t),
+  /* The kind of law it is declared, `name : kind`, when its statement has
+     that kind's shape. */
+  kind: option(LawKind.t),
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]

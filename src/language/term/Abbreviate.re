@@ -1297,6 +1297,8 @@ and abbreviate_hyp_pat = (hp: HypPat.t): HypPat.t => {
     | EmptyHole => EmptyHole
     | Invalid(s) => Invalid(abbreviate_str(available^, s))
     | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
+    | Asc(name, kind) =>
+      Asc(abbreviate_hyp_pat(name), abbreviate_hyp_pat(kind))
     },
 }
 and abbreviate_pat = (pat: Pat.t): Pat.t => {

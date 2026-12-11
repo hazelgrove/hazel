@@ -35,7 +35,8 @@ let same = (a: ProofStatics.namespace, b: ProofStatics.namespace): bool =>
        (x: Ctx.theorem_entry, y: Ctx.theorem_entry) =>
          String.equal(x.name, y.name)
          && Id.equal(x.id, y.id)
-         && Option.equal(Exp.fast_equal_with_lexemes, x.prop, y.prop),
+         && Option.equal(Exp.fast_equal_with_lexemes, x.prop, y.prop)
+         && Option.equal(LawKind.equal, x.kind, y.kind),
        a.theorems,
        b.theorems,
      );

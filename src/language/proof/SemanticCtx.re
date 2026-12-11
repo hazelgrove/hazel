@@ -222,7 +222,9 @@ let unevaluated_in = (t: t, e: Exp.t): option(Var.t) =>
    `Ctx.lookup_theorem` takes the first match. To keep a shadowed fact
    citable, name it at introduction (`assume h = e`, `have h = e`)
    or re-bind it with `alias h = <fact> => ...`. */
-let add_hypothesis = (t: t, name: Var.t, hyp: Exp.t): (t, Binding.t) => {
+let add_hypothesis =
+    (~kind: option(LawKind.t)=?, t: t, name: Var.t, hyp: Exp.t)
+    : (t, Binding.t) => {
   let id = Id.mk();
   (
     {
@@ -234,6 +236,7 @@ let add_hypothesis = (t: t, name: Var.t, hyp: Exp.t): (t, Binding.t) => {
             name,
             id,
             prop: Some(hyp),
+            kind,
           },
         ),
     },

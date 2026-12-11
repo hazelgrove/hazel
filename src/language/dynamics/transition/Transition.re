@@ -562,22 +562,23 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem({term: Var(n), _}, e, _pf, d1) =>
+    | Theorem(p, e, _pf, d1) =>
       let. _ = otherwise(env, d);
-      let e' = Substitution.in_exp(env, e);
-      /* A theorem is a judgment, not a value, so its name binds nothing
-         in `env`; citations resolve through the theorem namespace in
-         `Ctx`. The statement is recorded as a side effect for the theorem
-         stepper (`Theorems.re`). */
-      Step({
-        expr: subst_env(env, d1),
-        side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],
-        kind: TheoremBind,
-        is_value: false,
-      });
-    | Theorem(_) =>
-      let. _ = otherwise(env, d);
-      Indet;
+      switch (HypPat.name(p)) {
+      | Some(n) =>
+        let e' = Substitution.in_exp(env, e);
+        /* A theorem is a judgment, not a value, so its name binds nothing
+           in `env`; citations resolve through the theorem namespace in
+           `Ctx`. The statement is recorded as a side effect for the theorem
+           stepper (`Theorems.re`). */
+        Step({
+          expr: subst_env(env, d1),
+          side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],
+          kind: TheoremBind,
+          is_value: false,
+        });
+      | None => Indet
+      };
     // Note[Matt]: we could make this spin, but for now it's indet
     | Forall(_) =>
       let. _ = otherwise(env, d);

@@ -155,6 +155,7 @@ let rows_of: family => list(row) =
       /* derivation Cast */
       mk(L, Mold.mk_bin'(P.asc, Drv(Pat), Drv(Pat), [], Drv(Typ))),
       mk_infix(MPat, ~l=MPat, ~r=Typ, P.asc),
+      mk_infix(HypPat, ~l=HypPat, ~r=HypPat, P.asc),
     ]
   | TupleLabeled => [
       mk_infix(Exp, P.lab),

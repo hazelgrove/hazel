@@ -1440,19 +1440,21 @@ and HypPat: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = hyp_pat_t;
 
-  let map_term =
-      (
-        ~f_exp=continue,
-        ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
-        ~f_rul=continue,
-        ~f_any=continue,
-        ~f_proof=continue,
-        x: t,
-      ) => {
+  let rec map_term =
+          (
+            ~f_exp=continue,
+            ~f_pat=continue,
+            ~f_typ=continue,
+            ~f_tpat=continue,
+            ~f_rul=continue,
+            ~f_any=continue,
+            ~f_proof=continue,
+            x: t,
+          ) => {
     let any_map_term =
       Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    let hyp_pat_map_term =
+      map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
     {
       ...x,
       term:
@@ -1461,6 +1463,8 @@ and HypPat: {
         | EmptyHole
         | Var(_) => x.term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Asc(name, kind) =>
+          Asc(hyp_pat_map_term(name), hyp_pat_map_term(kind))
         },
     };
   };

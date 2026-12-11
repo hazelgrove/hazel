@@ -101,6 +101,9 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | FreeHypothesis(name) => "Hypothesis " ++ name ++ " is not in scope"
+  | UnknownLawKind(kind) =>
+    "`" ++ kind ++ "` is not a kind of law. The kinds are " ++ Law.kind_names
+  | NotALaw(kind, mismatch) => Law.mismatch_message(kind, mismatch)
   | AxiomSlotNotHypothesis(_) => "Axiom slot must reference a hypothesis by name"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"

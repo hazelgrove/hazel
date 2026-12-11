@@ -99,7 +99,8 @@ let tests = (
           Id.Map.fold(
             (_id, info: Info.t, acc) =>
               switch (info) {
-              | InfoExp({user_term: {term: Var("t"), _}, ctx, _}) => Some(ctx)
+              | InfoExp({user_term: {term: Var("t"), _}, ctx, _}) =>
+                Some(ctx)
               | _ => acc
               },
             statics(parse_exp(input)),
@@ -113,7 +114,8 @@ let tests = (
           | MultiHole(_) => true
           | Invalid(_)
           | EmptyHole
-          | Var(_) => false
+          | Var(_)
+          | Asc(_) => false
           },
         );
         check(

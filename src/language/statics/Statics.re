@@ -2374,7 +2374,13 @@ and uexp_to_info_map =
       let (e1', e1_elab, pf_elab, pf_co_ctx, m) =
         theorem_to_info_map(e1, pf, m);
       let m =
-        hyp_pat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, name, m);
+        hyp_pat_to_info_map(
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~prop=e1_elab,
+          name,
+          m,
+        );
       /* The fact records the elaborated statement: citing the theorem
          splices its right-hand side into goals, which are elaborated, and
          `Equality.ignoring_ascriptions` doesn't equate the unelaborated
@@ -2390,6 +2396,7 @@ and uexp_to_info_map =
               name: x,
               id: HypPat.rep_id(name),
               prop: Some(e1_elab),
+              kind: Law.declared_kind(name, e1_elab),
             },
           )
         | None => ctx
@@ -4452,7 +4459,10 @@ and mpat_to_info_map =
     (CoCtx.empty, MPat(mp_term), add_mpat_info(m));
   };
 }
-and hyp_pat_to_info_map = (~ctx, ~ancestors, hp: HypPat.t, m: Map.t): Map.t => {
+/* A name's info, and, given the fact it names, the marks on declaring that
+   fact a law: an unknown kind, or a statement without the kind's shape. */
+and hyp_pat_to_info_map =
+    (~ctx, ~ancestors, ~prop: option(Exp.t)=?, hp: HypPat.t, m: Map.t): Map.t => {
   let m =
     switch (hp.term) {
     | Invalid(_)
@@ -4462,6 +4472,11 @@ and hyp_pat_to_info_map = (~ctx, ~ancestors, hp: HypPat.t, m: Map.t): Map.t => {
       let (_, _, m) =
         multi(~ctx, ~ancestors=[HypPat.rep_id(hp), ...ancestors], m, tms);
       m;
+    | Asc(name, kind) =>
+      let ancestors = [HypPat.rep_id(hp), ...ancestors];
+      m
+      |> hyp_pat_to_info_map(~ctx, ~ancestors, name)
+      |> hyp_pat_to_info_map(~ctx, ~ancestors, kind);
     };
   add_info(
     IdTagged.ids(hp),
@@ -4471,6 +4486,13 @@ and hyp_pat_to_info_map = (~ctx, ~ancestors, hp: HypPat.t, m: Map.t): Map.t => {
       cls: HypPat(HypPat.cls_of_term(hp.term)),
       ctx,
       ancestors,
+      marks:
+        switch (Option.map(prop, ~f=Law.declaration(hp))) {
+        | Some(UnknownKind(kind)) => [Mark.UnknownLawKind(kind)]
+        | Some(Mismatch(kind, mismatch)) => [Mark.NotALaw(kind, mismatch)]
+        | Some(Plain | Declared(_))
+        | None => []
+        },
     }),
     m,
   );
@@ -4538,15 +4560,17 @@ and proof_to_info_map =
     let (_, e, m) = go_exp(~ana=Atom(Bool) |> Typ.temp, e, m);
     (e, m);
   };
-  let go_name = (name: HypPat.t, m: Map.t): Map.t =>
-    hyp_pat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, name, m);
-  let with_fact = (~ctx=ctx, name: Var.t, ~id: Id.t, prop: Exp.t): Ctx.t =>
+  let go_name = (name: HypPat.t, ~prop: Exp.t, m: Map.t): Map.t =>
+    hyp_pat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~prop, name, m);
+  let with_fact =
+      (~ctx=ctx, ~kind=?, name: Var.t, ~id: Id.t, prop: Exp.t): Ctx.t =>
     Ctx.extend_theorem(
       ctx,
       {
         name,
         id,
         prop: Some(prop),
+        kind,
       },
     );
   /* `ctx` with `name` bound to a placeholder variable, for walking a name
@@ -4715,6 +4739,7 @@ and proof_to_info_map =
                   name: Induction.hypothesis_name(h),
                   id,
                   prop: None,
+                  kind: None,
                 },
               ),
           ~init=Ctx.forget_facts(Induction.mentions(scrut), info.ctx),
@@ -4925,14 +4950,20 @@ and proof_to_info_map =
     add(Forall(pat, body), m);
   | Assume(e, name, body) =>
     let (e_elab, m) = go_prop(e, m);
-    let m = go_name(name, m);
+    let m = go_name(name, ~prop=e, m);
     /* The body can cite the assumption under its name; a nested `assume`
        of the same name shadows the outer one. Only the theorem namespace
        is extended: an assumption is not a value. A hole in the name slot
        binds nothing. */
     let body_ctx =
       switch (HypPat.name(name)) {
-      | Some(h) => with_fact(h, ~id=IdTagged.rep_id(p_term), e)
+      | Some(h) =>
+        with_fact(
+          ~kind=?Law.declared_kind(name, e),
+          h,
+          ~id=IdTagged.rep_id(p_term),
+          e,
+        )
       | None => ctx
       };
     let rec consequent = (g: Exp.t) =>
@@ -4949,7 +4980,6 @@ and proof_to_info_map =
        given by name or as a proposition (the checker matches it against
        the facts in scope). The body sees the fact under <name>, with the
        statement as written, or, for a name, that fact's statement. */
-    let m = go_name(x, m);
     let (e_elab, aliased, m) =
       switch (go_fact_name(e, m)) {
       | Some((Some({prop: Some(prop), _}), e, m)) => (e, prop, m)
@@ -4958,9 +4988,16 @@ and proof_to_info_map =
         let (e, m) = go_prop(e, m);
         (e, e, m);
       };
+    let m = go_name(x, ~prop=aliased, m);
     let body_ctx =
       switch (HypPat.name(x)) {
-      | Some(h) => with_fact(h, ~id=HypPat.rep_id(x), aliased)
+      | Some(h) =>
+        with_fact(
+          ~kind=?Law.declared_kind(x, aliased),
+          h,
+          ~id=HypPat.rep_id(x),
+          aliased,
+        )
       | None => ctx
       };
     let (body, m) = go(~ctx=body_ctx, body, m);
@@ -4998,11 +5035,17 @@ and proof_to_info_map =
        cite it under its name. A hole in the name slot binds nothing, as
        for `assume`. */
     let (e_elab, m) = go_prop(e, m);
-    let m = go_name(name, m);
+    let m = go_name(name, ~prop=e, m);
     let (sub, m) = go(~goal=e, sub, m);
     let body_ctx =
       switch (HypPat.name(name)) {
-      | Some(h) => with_fact(h, ~id=IdTagged.rep_id(p_term), e)
+      | Some(h) =>
+        with_fact(
+          ~kind=?Law.declared_kind(name, e),
+          h,
+          ~id=IdTagged.rep_id(p_term),
+          e,
+        )
       | None => ctx
       };
     let (body, m) = go(~ctx=body_ctx, ~goal?, body, m);
@@ -5048,6 +5091,7 @@ let initial_theorems: list(Ctx.theorem_entry) =
          name,
          id: Id.mk_str(name),
          prop: None,
+         kind: None,
        }
      );
 

@@ -55,7 +55,7 @@ let remote_fact = (ob: t): option((Var.t, Exp.t)) =>
     ob.bindings
     |> List.find_map(~f=(e: Ctx.entry) =>
          switch (e) {
-         | TheoremEntry({id, name, prop: Some(fact)})
+         | TheoremEntry({id, name, prop: Some(fact), _})
              when Id.compare(id, fact_id) == 0 =>
            Some((name, fact))
          | _ => None

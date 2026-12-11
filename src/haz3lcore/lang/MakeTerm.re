@@ -1781,6 +1781,12 @@ and hyp_pat_term: unsorted => HypPat.term = {
       hole(tm);
     }
   | Op(([(_id, (F(Tok(t)), []))], [])) => Invalid(t)
+  | Bin(
+      HypPat(name),
+      ([(_id, (F(Compound(TypeAsc)), []))], []),
+      HypPat(kind),
+    ) =>
+    Asc(name, kind)
   | (Op(_) | Pre(_) | Post(_) | Bin(_)) as tm => hole(tm);
 }
 and proof = unsorted => {

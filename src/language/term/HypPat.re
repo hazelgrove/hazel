@@ -3,7 +3,8 @@ type cls =
   | Invalid
   | EmptyHole
   | MultiHole
-  | Var;
+  | Var
+  | Asc;
 
 include TermBase.HypPat;
 
@@ -22,18 +23,32 @@ let cls_of_term: Grammar.hyp_pat_term('a) => cls =
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
-  | Var(_) => Var;
+  | Var(_) => Var
+  | Asc(_) => Asc;
 
 let show_cls: cls => string =
   fun
   | Invalid => "Invalid hypothesis name"
   | MultiHole => "Broken hypothesis name"
   | EmptyHole => "Empty hypothesis name hole"
-  | Var => "Hypothesis name";
+  | Var => "Hypothesis name"
+  | Asc => "Hypothesis name with a kind";
 
-let name = (hp: t): option(Var.t) =>
+let rec name = (hp: t): option(Var.t) =>
   switch (hp.term) {
   | Var(x) => Some(x)
+  | Asc(hp, _) => name(hp)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+
+/* The kind a name is ascribed, as written. */
+let kind = (hp: t): option(Var.t) =>
+  switch (hp.term) {
+  | Asc(_, {term: Var(k), _}) => Some(k)
+  | Asc(_)
+  | Var(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None

@@ -813,6 +813,10 @@ let equality =
     | (MultiHole(_), _) => false
     | (Var(x1), Var(x2)) => String.equal(x1, x2)
     | (Var(_), _) => false
+    | (Asc(n1, k1), Asc(n2, k2)) =>
+      hyp_pat(alphas_exp, alphas_typ, n1, n2)
+      && hyp_pat(alphas_exp, alphas_typ, k1, k2)
+    | (Asc(_), _) => false
     }
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {

@@ -3445,6 +3445,24 @@ and hyp_pat_to_pretty = (~settings: Settings.t, hp: HypPat.t): pretty => {
       };
     wrap(hp, seg);
   | Var(v) => wrap(hp, text_to_pretty(id, Sort.HypPat, v))
+  | Asc(name, kind) =>
+    let (@) = concat_segment(~secondary=settings.secondary);
+    let+ name = hyp_pat_to_pretty(~settings, name)
+    and+ kind = hyp_pat_to_pretty(~settings, kind);
+    wrap(
+      hp,
+      name
+      @ [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.HypPat,
+          TypeAsc,
+          id,
+          [],
+        ),
+      ]
+      @ kind,
+    );
   };
 }
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {

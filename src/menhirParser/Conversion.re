@@ -951,6 +951,7 @@ and HypPat: {
         ...of_menhir_ast(p),
         annotation: true,
       }
+    | AscPat(p, TypVar(k)) => asc(of_menhir_ast(p), var(k))
     | ParenPat(_)
     | AscPat(_)
     | BinHolePat(_)
@@ -965,9 +966,11 @@ and HypPat: {
     | LabelPat(_)
     | ExplicitNonlabel => multi_hole([Pat(Pat.of_menhir_ast(pat))])
     };
-  let of_core = (hp: IndicatedG.hyp_pat): AST.pat =>
+  let rec of_core = (hp: IndicatedG.hyp_pat): AST.pat =>
     switch (hp.term) {
     | Var(x) => VarPat(x)
+    | Asc(name, {term: Var(k), _}) => AscPat(of_core(name), TypVar(k))
+    | Asc(_) => raise(Failure("A kind must be a name"))
     | EmptyHole => EmptyHolePat
     | Invalid(s) => InvalidPat(s)
     | MultiHole([Pat(p)]) => Pat.of_core(p)

@@ -292,6 +292,13 @@ let core_mark_err_view =
     | AxiomSlotNotHypothesis(_) => [
         text("Axiom slot must be a hypothesis name"),
       ]
+    | UnknownLawKind(kind) => [
+        code(kind),
+        text(" is not a kind of law. The kinds are " ++ Law.kind_names),
+      ]
+    | NotALaw(kind, mismatch) => [
+        text(Law.mismatch_message(kind, mismatch)),
+      ]
     }
   )
   @ (
@@ -805,6 +812,13 @@ let exp_mark_err_view =
     div_err([code(name), text(" is not a hypothesis in scope")])
   | AxiomSlotNotHypothesis(_) =>
     div_err([text("Axiom slot must be a hypothesis name")])
+  | UnknownLawKind(kind) =>
+    div_err([
+      code(kind),
+      text(" is not a kind of law. The kinds are " ++ Law.kind_names),
+    ])
+  | NotALaw(kind, mismatch) =>
+    div_err([text(Law.mismatch_message(kind, mismatch))])
   };
 };
 
@@ -1094,6 +1108,26 @@ let tpat_view =
   };
 };
 
+/* A hypothesis name, under the highest-priority mark of the kind it
+ * declares. */
+let hyp_pat_view = (~globals, {cls, ctx, marks, _}: Info.hyp_pat) =>
+  switch (Mark.highest(marks)) {
+  | Some(m) =>
+    div_err(
+      core_mark_err_view(
+        ~globals,
+        ~introduced_labels=[],
+        ~lifted_ty=None,
+        ~inferred_label=None,
+        ~ctx,
+        ~ana=Typ.fresh(Unknown(Internal)),
+        cls,
+        m,
+      ),
+    )
+  | None => div_ok([text(cls |> Cls.show)])
+  };
+
 /* A proof step's goal coming in and going out, where an expression shows
  * its type, under the highest-priority mark the checker recorded there. */
 let proof_view = (~globals, ~proof_map: ProofMap.t, info: Info.proof) => {
@@ -1131,8 +1165,8 @@ let view_of_info = (~globals, ~proof_map: ProofMap.t, ci): list(Node.t) => {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoSig({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({cls, _})
-  | InfoHypPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoHypPat(info) => wrapper(hyp_pat_view(~globals, info))
   | InfoProof(info) => wrapper(proof_view(~globals, ~proof_map, info))
   | InfoExp({cls, message, _} as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))
