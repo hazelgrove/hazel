@@ -60,6 +60,27 @@ let tests = (
   "StepSearch",
   [
     test_case(
+      "writing out steps, a goal one step away is found and two steps away isn't",
+      `Quick,
+      () => {
+        let src = "theorem t = 1 + 2 + 3 == 6 proof ? in t";
+        let g = goal(~settings=Test_StepperView.Writing_out.write_out, src);
+        check(
+          steps,
+          "one step",
+          Some(["at 1 + 2 do step end"]),
+          found(search(g, "3 + 3 == 6")),
+        );
+        check(steps, "two steps", None, found(search(g, "6 == 6")));
+        check(
+          steps,
+          "two steps, not writing out",
+          Some(["at 1 + 2 do step end", "at 3 + 3 do step end"]),
+          found(search(goal(src), "6 == 6")),
+        );
+      },
+    ),
+    test_case(
       "a step on either operand is found",
       `Quick,
       () => {
@@ -538,8 +559,23 @@ let tests = (
           None,
           found(search(goal(src), "true")),
         );
+        /* Writing out steps, the box writes one step: `true` is two away,
+         * and the equation with its sides the same is one. */
+        let g = goal(~settings=Test_StepperView.Writing_out.write_out, src);
+        check(
+          steps,
+          "writing out steps, not `true`",
+          None,
+          found(search(~algebra, g, "true")),
+        );
+        check(
+          steps,
+          "writing out steps, the sides made the same",
+          Some(["at a + b do algebra b + a end end"]),
+          found(search(~algebra, g, "b + a == b + a")),
+        );
         /* With the whole equation selected, the first step acts inside
-         * it. */
+         * it, whichever setting. */
         let selected = (g: Picker.Goal.t, text) =>
           found(
             Search.run(
@@ -558,6 +594,12 @@ let tests = (
           "the equation selected",
           Some(["at a + b do algebra b + a end end", "rewrite refl end"]),
           selected(goal(src), "true"),
+        );
+        check(
+          steps,
+          "the equation selected, writing out steps",
+          Some(["at a + b do algebra b + a end end"]),
+          selected(g, "b + a == b + a"),
         );
       },
     ),

@@ -4601,6 +4601,320 @@ module Offers = {
   ];
 };
 
+/* With steps written out, nothing offers a step: each is typed into the
+ * box, which writes only a step that reaches the typed goal at once. */
+module Writing_out = {
+  let write_out = {
+    ...settings,
+    evaluation: {
+      ...settings.evaluation,
+      write_out_steps: true,
+    },
+  };
+
+  /* Types `text` into the box a character at a time. */
+  let type_ = (f: Fixture.t, text: string): Fixture.t =>
+    String.fold(text, ~init=f, ~f=(f, c) =>
+      Writing.type_(f, String.of_char(c))
+    );
+
+  /* The box's search's steps, each as written, or None if it found
+   * none. */
+  let found = (box: Stepper.Model.box): option(list(string)) =>
+    switch (box.search) {
+    | Some({status: Found(steps), _}) => Some(List.map(~f=written, steps))
+    | Some({status: NotFound, _}) => None
+    | Some({status: Searching, _})
+    | None => Alcotest.fail("no finished search")
+    };
+
+  /* What the stepper offers at the first row: the ghost, the eval steps
+   * and reflexivities marked on the goal, and the uses of rules listed
+   * once something is typed. */
+  let offers = (~settings, src) => {
+    let f = Fixture.mk(~settings, src);
+    let row = first(f.rows);
+    let local = Fixture.local(f, row);
+    let typed = type_(f, "3");
+    (
+      Option.is_some(Writing.box(f).ghost),
+      !List.is_empty(local.deco.marks.next_steps)
+      || !List.is_empty(local.deco.marks.refls),
+      Option.is_some(Writing.box(typed).suggestions),
+    );
+  };
+
+  /* A cell's stepper, with `text` typed into its last row's box. */
+  let cell = (src: string, text: string) => {
+    let statics = Fixture.statics(src);
+    let calculate = (~is_edited, cell) =>
+      Fixture.calculate(~settings=write_out, ~is_edited, statics, cell);
+    let update = (action, cell) =>
+      calculate(
+        ~is_edited=false,
+        Web.EvalResult.Update.update(
+          ~settings=Web.Settings.Model.init,
+          action,
+          cell,
+        ).
+          model,
+      );
+    let stepper = (cell: Web.EvalResult.Model.t) =>
+      switch (cell.display) {
+      | Stepper(s) => s
+      | Evaluation(_) => Alcotest.fail("the stepper is off")
+      };
+    let rows = cell =>
+      Rows.chain(
+        ~proof_map=stepper(cell).proof_map,
+        Web.EvalResult.CellStepper.proof(stepper(cell)),
+      );
+    let box = cell =>
+      switch (
+        Stepper.Model.find(last(rows(cell)).key, stepper(cell).stepper)
+      ) {
+      | Some({box: Some(box), _}) => box
+      | Some({box: None, _})
+      | None => Alcotest.fail("the last row has no box")
+      };
+    let act = (action, cell) =>
+      update(StepperAction((last(rows(cell)).key, action)), cell);
+    let rec run = (cell, slices) =>
+      slices > 1000 || !Stepper.Model.running(box(cell))
+        ? cell
+        : run(act(SearchSlice(box(cell).generation), cell), slices + 1);
+    let cell =
+      String.fold(
+        text,
+        ~init=
+          update(
+            ToggleStepper,
+            calculate(~is_edited=true, Web.EvalResult.Model.init),
+          ),
+        ~f=(cell, c) =>
+        run(act(BoxEditor(Perform(Insert(String.of_char(c)))), cell), 0)
+      );
+    let write = cell =>
+      switch (box(cell).search) {
+      | Some({status: Found(steps), _}) =>
+        switch (Picker.write_steps(last(rows(cell)), steps)) {
+        | Some(patch) => update(StepperPatch(patch), cell)
+        | None => Alcotest.fail("the steps found write nothing")
+        }
+      | _ => Alcotest.fail("nothing found")
+      };
+    (box(cell), () => List.map(~f=goal, rows(write(cell))));
+  };
+
+  let tests = [
+    test_case(
+      "`true` typed for an arithmetic equation is algebra then reflexivity, unless writing out steps",
+      `Quick,
+      () => {
+        let src = "theorem t = forall (a : Int) -> forall (b : Int) -> a + b == b + a proof ? in t";
+        let typed = (~settings, text) =>
+          found(Writing.box(type_(Fixture.mk(~settings, src), text)));
+        check(
+          option(list(string)),
+          "two steps",
+          Some(["at a + b do algebra b + a end end", "rewrite refl end"]),
+          typed(~settings, "true"),
+        );
+        check(
+          option(list(string)),
+          "writing out steps, `true` is two steps away",
+          None,
+          typed(~settings=write_out, "true"),
+        );
+        check(
+          option(list(string)),
+          "writing out steps, the sides made the same is one",
+          Some(["at a + b do algebra b + a end end"]),
+          typed(~settings=write_out, "b + a == b + a"),
+        );
+      },
+    ),
+    test_case(
+      "a selected call `step` takes to its value, through a hidden case, is found for that value",
+      `Quick,
+      () => {
+        let crops = {|type Crop = + Seed + Sprout + Bloom in
+let is_bloom = fun (c: Crop) -> case c | Bloom => true | _ => false end in
+|};
+        /* The box's search for `false` typed with `is_bloom(Seed)`
+         * selected, at the row with a box whose goal has the call. */
+        let found_for = (~settings, theorem) => {
+          let f = Fixture.mk(~settings, crops ++ theorem);
+          let row =
+            switch (
+              List.find(Fixture.all(f), ~f=(row: Rows.t) =>
+                switch (Stepper.Model.find(row.key, f.theorem.stepper)) {
+                | Some({box: Some(_), goal, _}) =>
+                  Test_ProofMap.contains(
+                    print(goal.written),
+                    "is_bloom(Seed)",
+                  )
+                | _ => false
+                }
+              )
+            ) {
+            | Some(row) => row
+            | None => Alcotest.fail("no box under is_bloom(Seed)")
+            };
+          let call = Picking.node(Fixture.goal(f, row), "is_bloom(Seed)");
+          let f =
+            Fixture.act(
+              f,
+              (row.key, Goal(Select(Term(Id(Exp.rep_id(call), Right))))),
+            );
+          let box = f =>
+            switch (Fixture.local(f, row).box) {
+            | Some(box) => box
+            | None => Alcotest.fail("no box")
+            };
+          /* Typed as `Writing.type_` does, at this row. */
+          let rec run = (f, slices) =>
+            slices > 1000 || !Stepper.Model.running(box(f))
+              ? f
+              : run(
+                  Fixture.act(
+                    f,
+                    (row.key, SearchSlice(box(f).generation)),
+                  ),
+                  slices + 1,
+                );
+          let f =
+            run(
+              Fixture.act(
+                f,
+                (row.key, BoxEditor(Perform(Insert("false")))),
+              ),
+              0,
+            );
+          found(box(f));
+        };
+        let steps = option(list(string));
+        let one_step = Some(["at is_bloom(Seed) do step end"]);
+        let in_parens = "theorem t = forall n: Int -> (if is_bloom(Seed) then 1 else 0) + n == n proof ? in t";
+        /* Inside a case of a split on `c`, its fact `case_eq : c == Seed`
+         * in scope. */
+        let in_case = "theorem t = forall c: Crop -> forall n: Int -> (if is_bloom(c) then 1 else 0) + n == n proof cases c | Seed => ? | Sprout => rewrite refl end | Bloom => rewrite refl end end in t";
+        check(
+          steps,
+          "writing out steps",
+          one_step,
+          found_for(~settings=write_out, in_parens),
+        );
+        check(
+          steps,
+          "not writing out steps",
+          one_step,
+          found_for(~settings, in_parens),
+        );
+        check(
+          steps,
+          "in a case, writing out steps",
+          one_step,
+          found_for(~settings=write_out, in_case),
+        );
+        check(
+          steps,
+          "in a case, not writing out steps",
+          one_step,
+          found_for(~settings, in_case),
+        );
+      },
+    ),
+    test_case(
+      "there is no Step tab",
+      `Quick,
+      () => {
+        let tabs = (~cell) =>
+          List.map(
+            ~f=Stepper.Model.show_tab,
+            Stepper.Model.tabs(~settings=write_out, ~cell),
+          );
+        check(
+          list(string),
+          "a theorem",
+          ["Write", "Strategy"],
+          tabs(~cell=false),
+        );
+        check(list(string), "a cell", ["Write"], tabs(~cell=true));
+      },
+    ),
+    test_case(
+      "the stepper offers no ghost, marks or listed uses of rules",
+      `Quick,
+      () => {
+        let src = "theorem t = 1 + 2 + 3 == 6 proof ? in t";
+        let offered = triple(bool, bool, bool);
+        check(offered, "off", (true, true, true), offers(~settings, src));
+        check(
+          offered,
+          "on",
+          (false, false, false),
+          offers(~settings=write_out, src),
+        );
+      },
+    ),
+    test_case(
+      "the box completes no name, so Tab has nothing to take",
+      `Quick,
+      () => {
+        let completes = settings => {
+          let f =
+            Fixture.mk(~settings, "theorem t = 1 + 2 + 3 == 6 proof ? in t");
+          let f = type_(f, "and_");
+          let box = Writing.box(f);
+          let goal = Fixture.goal(f, Writing.box_row(f));
+          Option.is_some(box.ghost)
+          || !List.is_empty(fst(Stepper.Update.listing(goal, box)));
+        };
+        check(bool, "off", true, completes(settings));
+        check(bool, "on", false, completes(write_out));
+      },
+    ),
+    test_case(
+      "the box's editor suggests no completion",
+      `Quick,
+      () => {
+        let suggests = settings => {
+          let f =
+            Fixture.mk(~settings, "theorem t = 1 + 2 + 3 == 6 proof ? in t");
+          let selection =
+            Writing.box(type_(f, "tr")).editor.editor.state.zipper.selection;
+          Selection.is_buffer(selection) && !List.is_empty(selection.content);
+        };
+        check(bool, "off", true, suggests(settings));
+        check(bool, "on", false, suggests(write_out));
+      },
+    ),
+    test_case(
+      "in a cell, typing the next goal writes its step",
+      `Quick,
+      () => {
+        let (box, written) = cell("1 + 2 + 3", "3 + 3");
+        check(
+          option(list(string)),
+          "found",
+          Some(["at 1 + 2 do step end"]),
+          found(box),
+        );
+        check(list(string), "the goals", ["1 + 2 + 3", "3 + 3"], written());
+      },
+    ),
+    test_case(
+      "in a cell, a goal two steps away isn't found",
+      `Quick,
+      () => {
+        let (box, _) = cell("1 + 2 + 3", "6");
+        check(option(list(string)), "found", None, found(box));
+      },
+    ),
+  ];
+};
+
 let tests = (
   "StepperView",
   Walk.tests
@@ -4615,6 +4929,7 @@ let tests = (
   @ Focusing.tests
   @ Focusing.generalizing_tests
   @ Writing.tests
+  @ Writing_out.tests
   @ Recreated.tests
   @ Scrolling.tests
   @ Redrawing.tests
