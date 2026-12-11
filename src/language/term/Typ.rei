@@ -34,7 +34,8 @@ type cls =
   | ProofOf
   | ProdProjection
   | ProdExtension
-  | Sig;
+  | Sig
+  | TypeMember;
 
 include (module type of {
   include TermBase.Typ;
@@ -98,18 +99,20 @@ let match_tup_optional_label: t => option((option(string), t));
 let match_tup_label: t => option((string, t));
 
 /* What a substituted name is bound as: a type variable, replaced wherever it
-   occurs, or a module, replaced only where it roots a path (`m.T`). [`Type]
-   is a name replaced only where it is a type, not where it roots a path. */
+   occurs; a module, replaced only where it roots a path (`m.T`); a
+   signature's type member, replaced at its `TypeMember` leaves. [`Type] is
+   a name replaced only where it is a type, not where it roots a path. */
 type binder = [
   | `TVar
   | `Var
   | `Type
+  | `TypeMember
 ];
 
 /* The free variables of [ty] that substituting for a [binder] would
    replace: every one for a type variable, only path roots for a module,
-   only types for [`Type].
-   A closed signature's members bind nothing: see [close]. A path root is
+   only types for [`Type], only `TypeMember` leaves for a type member. A
+   closed signature's members bind nothing: see [close]. A path root is
    bound by a value member, which is named as written. */
 let free_vars:
   (
@@ -136,8 +139,11 @@ let contains_unknown: t => bool;
    renaming is itself capture-avoiding, so repeated collisions are handled
    naturally.
 
-   A signature's members bind nothing (see [close]), so its items are
-   substituted into independently. */
+   A closed signature's items name each other only by `TypeMember` leaves
+   (see [close]), which only a `TypeMember` substitution touches, and that
+   stops at a nested signature's item declaring the name: the leaves after
+   it are that item's. Otherwise the items are substituted into
+   independently. */
 let subst: (~binder: binder=?, t, TPat.t, t) => t;
 
 /* A recursive type whose body, under any binders, parentheses, projectors
@@ -205,6 +211,12 @@ let bind_var:
    left as written. The expression of a ProofOf type is resolved when
    statics checks it. */
 let resolve_vars: (Ctx.t, t) => t;
+
+/* The binding that `x`, written where ctx is in scope as the root of a
+   path (`x` in `x.T`), refers to: the newest type or value of its name,
+   as it is bound. None for a name nothing binds. A renaming refers to
+   itself. */
+let lookup_root: (Ctx.t, TyVar.t) => option(TyVar.t);
 
 /* How a type variable in a type shown to the user reads. */
 type shown_var = {
@@ -301,9 +313,9 @@ let product_extension: (list(t), list(t)) => term;
 let remove_duplicate_labels:
   (~duplicate_labels: list(string), list(t)) => list(t);
 
-/* The signature items a module path denotes, if any. A type alias whose
-   expansion is a signature also counts, so `S.T` resolves on
-   `type S = { type T = Int }`. */
+/* The signature items a module path denotes, if any, each independent of
+   the others (see `sig_members`). A type alias whose expansion is a
+   signature also counts, so `S.T` resolves on `type S = { type T = Int }`. */
 let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 
 /* The labeled tuple type the left of a projection denotes, if any, with
@@ -313,10 +325,22 @@ let path_prod: (Ctx.t, t) => option(list(t));
 
 let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 
+/* The signature [ty] is, if it is one, its items as they are. */
+let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
+
+/* The members of a closed signature, each typed independently of the
+   others: its own `TypeMember` leaves are resolved to each member's
+   definition or, given the module path [self] the signature is read
+   through, to the member of that path (`self.T`). Every reading of a
+   member's type goes through here. */
+let sig_members:
+  (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
+
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
-   being [outer] with some values bound: each path rooted at one of those
-   values (`m` in `m.T`) is replaced by the member of its signature, so no
-   type names a value outside its scope. */
+   being [outer] with some values bound: each type path rooted at one of
+   those values (`m` in `m.T`) is replaced by what it denotes in [inner], or
+   by `?` where it denotes nothing there, so no type names a value outside
+   its scope. */
 let leave_scope: (~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
 /* [tvar]'s variable bound over the body of a binder in a type
@@ -374,16 +398,23 @@ type sig_item_scope = {
 let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
 
 /* [ty] with every signature in it closed: each member's type written in
-   terms of the context outside its signature alone, so the members are
-   independent and the signature is a record. Signature items are written
-   sequentially: a later item may mention an earlier type member by name or
-   root a path at an earlier module member, and a type member's name is in
-   scope in its own definition. Closing substitutes the earlier members in,
-   makes a self-mentioning type member recursive, and expands an outer alias
-   named like one of the signature's type members, so no member type
-   mentions a name a sibling binds. Every signature type statics works with
-   is closed, here, when it is read from the syntax. */
+   terms of the context outside its signature, except for an earlier type
+   member, which it names by a `TypeMember` leaf. Signature items are
+   written sequentially: a later item may mention an earlier type member by
+   name or root a path at an earlier module member, and a type member's
+   name is in scope in its own definition. Closing turns a mention of an
+   earlier type member into its leaf, resolves paths rooted at earlier
+   module members, makes a self-mentioning type member recursive, and
+   expands an outer alias named like a later type member, so no `Var` in a
+   member type means a sibling and no substitution can capture one. Every
+   signature type statics works with is closed, here, when it is read from
+   the syntax. */
 let close: (Ctx.t, t) => t;
+
+/* [ty], read where ctx is in scope, with each type member [labels] names,
+   declared earlier in a signature or module and bound in ctx, read as its
+   `TypeMember` leaf. */
+let to_type_members: (Ctx.t, list(string), t) => t;
 
 /* The type an alias [tp] defined as [def] stands for: [def] closed with
    the alias's own name abstract, then recursive as recursive_def says. */

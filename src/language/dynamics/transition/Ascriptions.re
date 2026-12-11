@@ -94,7 +94,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          member the module lacks is a hole: statics allows that only when a
          hole item stands in for it. */
       let members =
-        Sig.closed_members(s)
+        Typ.sig_members(s)
         |> List.filter_map(~f=(m: Sig.member) =>
              switch (m) {
              | Val(x, ty) => Some((x, ty))
@@ -107,7 +107,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          mentions no type it does not bind, and a member of the same name
          placed first cannot capture a mention. */
       let is_type_member = name =>
-        List.exists(Sig.closed_members(s), ~f=(m: Sig.member) =>
+        List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
           switch (m) {
           | TypeManifest(member, _) => String.equal(member, name)
           | Val(_) => false
@@ -225,7 +225,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                    |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
                  : [];
              let type_members =
-               Sig.closed_members(s)
+               Typ.sig_members(s)
                |> List.filter_map(~f=(m: Sig.member) =>
                     switch (m) {
                     | TypeManifest(name, ty) =>
