@@ -529,6 +529,10 @@ module View = {
     );
   };
 
+  /* ~lines defaults to false here, unlike CellEditor.View.view (which
+     defaults to true and so honours the Line Numbers setting for every
+     program cell): this raw editor is also used for non-program text such as
+     inline snippets, so program cells opt in via CellEditor. */
   let view =
       (
         ~globals: Globals.t,

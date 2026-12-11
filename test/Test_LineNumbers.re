@@ -96,10 +96,60 @@ let configuration = () => {
   check(bool, "unless the setting is off", false, shown(view(false)));
 };
 
+/* A derivation's conclusion is a judgment in the tree, not a program, so it
+   is the one cell that opts out; the other cells in the same exercise (the
+   prelude and setup) still follow the setting. */
+let rec concl_has_line_numbers = (node: H.t): bool =>
+  switch (node) {
+  | Text(_)
+  | Widget => false
+  | Element({children, _}) =>
+    H.has_class(node, ~cls="deduction-concl")
+      ? has_line_numbers(node)
+      : List.exists(children, ~f=concl_has_line_numbers)
+  };
+
+let derivation_conclusion = () => {
+  let spec = Web.DerivationExercise.blank_spec(~title="t", ~module_name="M");
+  let model =
+    Web.DerivationExerciseMode.Model.of_spec(
+      ~settings=Web.Settings.Model.init.core,
+      ~instructor_mode=false,
+      spec,
+    );
+  let view =
+    Web.DerivationExerciseMode.View.view(
+      ~globals=globals(~line_numbers=true),
+      ~signal=_ => Ui_effect.Ignore,
+      ~inject=_ => Ui_effect.Ignore,
+      ~inject_explainthis=_ => Ui_effect.Ignore,
+      ~selection=None,
+      model,
+    );
+  let nodes = List.map(view, ~f=H.unsafe_convert_exn);
+  check(
+    bool,
+    "the exercise's other cells show line numbers",
+    true,
+    List.exists(nodes, ~f=has_line_numbers),
+  );
+  check(
+    bool,
+    "but the conclusion does not",
+    false,
+    List.exists(nodes, ~f=concl_has_line_numbers),
+  );
+};
+
 let tests = (
   "LineNumbers",
   [
     test_case("cells show line numbers by default", `Quick, cell_default),
     test_case("Configuration honours the setting", `Quick, configuration),
+    test_case(
+      "Derivation conclusions opt out",
+      `Quick,
+      derivation_conclusion,
+    ),
   ],
 );
