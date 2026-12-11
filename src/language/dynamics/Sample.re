@@ -889,44 +889,40 @@ module Selection = {
       let prefix_ids = CallStack.ids_of_stack(prefix);
       /* Collect distinct frames with their min seq for sorting */
       let frame_seqs: ref(list((CallStack.frame, int))) = ref([]);
-      Id.Map.iter(
-        probe_map,
-        ~f=samples =>
-          List.iter(
-            ~f=
-              (sample: t) => {
-                let sample_rev = List.rev(sample.call_stack);
-                let sample_len = List.length(sample_rev);
-                if (sample_len > view_index) {
-                  let sample_prefix =
-                    ListUtil.slice(0, view_index, sample_rev);
-                  let sample_prefix_ids =
-                    CallStack.ids_of_stack(sample_prefix);
-                  if (List.equal(Id.equal, sample_prefix_ids, prefix_ids)) {
-                    let frame_at_depth = List.nth_exn(sample_rev, view_index);
-                    switch (
-                      List.find(frame_seqs^, ~f=((f, _)) =>
-                        CallStack.equal_frame(f, frame_at_depth)
-                      )
-                    ) {
-                    | Some((_, existing_seq)) =>
-                      /* Update min_seq if this sample is earlier */
-                      if (sample.seq < existing_seq) {
-                        frame_seqs :=
-                          List.map(frame_seqs^, ~f=((f, s)) =>
-                            CallStack.equal_frame(f, frame_at_depth)
-                              ? (f, sample.seq) : (f, s)
-                          );
-                      }
-                    | None =>
+      Id.Map.iter(probe_map, ~f=samples =>
+        List.iter(
+          ~f=
+            (sample: t) => {
+              let sample_rev = List.rev(sample.call_stack);
+              let sample_len = List.length(sample_rev);
+              if (sample_len > view_index) {
+                let sample_prefix = ListUtil.slice(0, view_index, sample_rev);
+                let sample_prefix_ids = CallStack.ids_of_stack(sample_prefix);
+                if (List.equal(Id.equal, sample_prefix_ids, prefix_ids)) {
+                  let frame_at_depth = List.nth_exn(sample_rev, view_index);
+                  switch (
+                    List.find(frame_seqs^, ~f=((f, _)) =>
+                      CallStack.equal_frame(f, frame_at_depth)
+                    )
+                  ) {
+                  | Some((_, existing_seq)) =>
+                    /* Update min_seq if this sample is earlier */
+                    if (sample.seq < existing_seq) {
                       frame_seqs :=
-                        frame_seqs^ @ [(frame_at_depth, sample.seq)]
-                    };
+                        List.map(frame_seqs^, ~f=((f, s)) =>
+                          CallStack.equal_frame(f, frame_at_depth)
+                            ? (f, sample.seq) : (f, s)
+                        );
+                    }
+                  | None =>
+                    frame_seqs :=
+                      frame_seqs^ @ [(frame_at_depth, sample.seq)]
                   };
                 };
-              },
-            samples,
-          ),
+              };
+            },
+          samples,
+        )
       );
       /* Sort by min seq, then rotate to sightline (same cycle as tree) */
       let sorted =
@@ -1093,7 +1089,8 @@ module CallTree = {
   let of_probe_map =
       (~sightline_rev: CallStack.t, probe_map: Id.Map.t(list(sample))): t => {
     let forest =
-      Id.Map.fold(probe_map, ~init=[], ~f=(~key as _, ~data as samples, forest) =>
+      Id.Map.fold(
+        probe_map, ~init=[], ~f=(~key as _, ~data as samples, forest) =>
         List.fold(
           samples,
           ~init=forest,
