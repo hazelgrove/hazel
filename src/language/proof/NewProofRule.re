@@ -32,7 +32,7 @@ type t = {
  * may retain `==>` antecedents. */
 let rec peel_binders = (exp: Exp.t): (list(Ctx.entry), Exp.t) =>
   switch (exp |> Exp.term_of) {
-  /* A parenthesized binder is still a binder. */
+  /* A `Parens` from an editor splice must not hide a binder. */
   | Parens(e) => peel_binders(e)
   | Forall(p, e) =>
     let bindings' =

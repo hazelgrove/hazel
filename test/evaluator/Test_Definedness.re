@@ -40,8 +40,10 @@ let test_open_division_instantiation_pending = () => {
   };
 };
 
-/* A parenthesized inner binder. Binder peeling must look through the
- * parens, or the inner binder is never peeled. */
+/* A parenthesized inner binder. `EditorTransform` wraps a spliced
+ * sub-term in `Parens` whenever it shares a segment level with
+ * siblings. Binder peeling must look through the parens, or the inner
+ * binder is never peeled. */
 let test_parenthesized_binder_still_peels = () => {
   let src = {|theorem t = forall y -> (forall z -> y + z == y + z) proof at y + z == y + z do rewrite refl end end in t|};
   let (pm, proof, _) = obligations(src);
