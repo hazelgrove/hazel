@@ -86,21 +86,21 @@ let journal_set = (key: string, value: string): unit =>
     try(
       {
         ls##setItem(jk, Js_of_ocaml.Js.string(value));
-        journaled := Util.Maps.StringMap.add(key, (), journaled^);
+        journaled := Util.Maps.StringMap.set(journaled^, ~key, ~data=());
       }
     ) {
     | _ =>
       /* Over quota: best effort, but don't leave an older journaled value
          to be replayed over newer data in the database. */
-      journaled := Util.Maps.StringMap.remove(key, journaled^);
+      journaled := Util.Maps.StringMap.remove(journaled^, key);
       ls##removeItem(jk);
     };
   | None => ()
   };
 
 let journal_drop = (key: string): unit =>
-  if (Util.Maps.StringMap.mem(key, journaled^)) {
-    journaled := Util.Maps.StringMap.remove(key, journaled^);
+  if (Util.Maps.StringMap.mem(journaled^, key)) {
+    journaled := Util.Maps.StringMap.remove(journaled^, key);
     Option.iter(local_storage(), ~f=ls =>
       ls##removeItem(Js_of_ocaml.Js.string(journal_prefix ++ key))
     );
@@ -115,13 +115,13 @@ let kv_save = (key: string, value: string): unit =>
     if (!
           Option.equal(
             String.equal,
-            Util.Maps.StringMap.find_opt(key, cache^),
+            Util.Maps.StringMap.find(cache^, key),
             Some(value),
           )) {
       journal_set(key, value);
     };
   } else {
-    cache := Util.Maps.StringMap.add(key, value, cache^);
+    cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
     journal_drop(key);
     with_db(db =>
       IDBStore.put(~key, ~callback=_ => (), kv_store(db), value)
@@ -158,7 +158,7 @@ let recover_journal = (): unit =>
   };
 
 let kv_get = (key: string): option(string) =>
-  Util.Maps.StringMap.find_opt(key, cache^);
+  Util.Maps.StringMap.find(cache^, key);
 
 let kv_clear = (~callback=() => (), ()): unit => {
   cache := Util.Maps.StringMap.empty;
@@ -179,13 +179,13 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
       pairs => {
         cache :=
           List.fold_left(
-            ~f=(m, (k, v)) => Util.Maps.StringMap.add(k, v, m),
+            ~f=(m, (k, v)) => Util.Maps.StringMap.set(m, ~key=k, ~data=v),
             ~init=Util.Maps.StringMap.empty,
             pairs,
           );
         recover_journal();
         /* Hand back the recovered view, not the pre-recovery `pairs`. */
-        callback(Util.Maps.StringMap.bindings(cache^));
+        callback(Util.Maps.StringMap.to_alist(cache^));
       },
     );
   });
