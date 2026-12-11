@@ -92,7 +92,8 @@ for (const slug of slugs) {
     const who = txt.includes("/hazel.js:") ? "page" : txt.includes("/worker.js:") ? "worker" : null;
     if (!who || res.isolates[who]) continue;
     let pre;
-    try { pre = JSON.parse(execFileSync(process.execPath, ["--prof-process", "--preprocess", log], { maxBuffer: 1 << 30 }).toString()); }
+    // (node prints "Testing v8 version different from logging version" first when Chrome's V8 is newer)
+    try { const o = execFileSync(process.execPath, ["--prof-process", "--preprocess", log], { maxBuffer: 1 << 30 }).toString(); pre = JSON.parse(o.slice(o.indexOf("{"))); }
     catch (e) { res.isolates[who] = { error: String(e.message).slice(0, 300) }; continue; }
     const ticks = pre.ticks || [];
     if (!ticks.length) { res.isolates[who] = { error: "no ticks" }; continue; }

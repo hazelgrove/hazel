@@ -69,7 +69,7 @@ jobs:
             livelits-pinball livelits-pinball-foreign-model livelits-gnome-dig-foreign-model \
             2>&1 | tee $GITHUB_WORKSPACE/load-profile.log
           s=${PIPESTATUS[0]}
-          du -sh $GITHUB_WORKSPACE/load-profile; find $GITHUB_WORKSPACE/load-profile -name '*.log' -delete
+          du -sh $GITHUB_WORKSPACE/load-profile; find $GITHUB_WORKSPACE/load-profile -name '*.log' -exec gzip -9 {} +; du -sh $GITHUB_WORKSPACE/load-profile
           exit $s
         timeout-minutes: 40
 
