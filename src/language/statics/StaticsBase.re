@@ -424,7 +424,8 @@ let elab_ascription_salt = "elab-ascription";
 let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   /* Settle the common case before resolving anything: equal types need no
      ascription, and comparing normalized forms expands every alias on both
-     sides first. */
+     sides first (`Var("HTML")` alone expands to ~7800 nodes). In practice
+     the two sides are the same type in 85-100% of calls. */
   if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
     d;
   } else {

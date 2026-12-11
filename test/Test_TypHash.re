@@ -164,11 +164,13 @@ let remembered_is_direct =
       ),
       ((a, b)) => {
         /* consistent_by_hash's question, asked with no memo */
-        let direct = (x, y) =>
-          switch (Typ.unroll(y)) {
-          | Some(y) => Ascriptions.unrolled_consistent(x, y)
+        let direct = (x, y) => {
+          let ctx = Ascriptions.ctx_ref^;
+          switch (Typ.unroll(Typ.weak_head_normalize(ctx, y))) {
+          | Some(y) => Ascriptions.unrolled_consistent(ctx, x, y)
           | None => false
           };
+        };
         let memo = Ascriptions.consistent_by_hash;
         List.for_all(
           ~f=((x, y)) => Bool.equal(memo(x, y), direct(x, y)),

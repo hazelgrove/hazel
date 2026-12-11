@@ -342,6 +342,10 @@ let is_arrow_like: t => bool;
    Type variables print apart (see written_apart_by). */
 let pretty_print: t => string;
 
+/* Replaces rec types with a variable with the same name as their rec
+   parameter. Intended mostly for printing. */
+let abstract_rec_types: t => t;
+
 /**
  * Converts a list of types (`tys`) into a product type.
  *

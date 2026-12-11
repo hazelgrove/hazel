@@ -87,6 +87,7 @@ let (suite, exit_with_test_status) =
     @ [Test_ProofHacks.tests]
     @ Test_RefractorSerialization.tests
     @ [
+      Test_MVU.tests,
       Test_TableCore.tests,
       Test_StepperPasses.tests,
       Test_TableTransforms.tests,
