@@ -324,10 +324,11 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
-/* Split a quoted token (string, comment, label) around a char it cannot
- * hold, e.g. a linebreak: the token ends there, so the left half gets its
- * closing delimiter and the right half is reopened, unless all that is
- * left of it is the closing delimiter. */
+/* Split a quoted token (string, comment, label) around the char being
+ * inserted at idx, whenever that splits the token: a char it cannot hold
+ * (e.g. a linebreak) or a quote wrapped around a selection (wrap_quote).
+ * The left half gets its closing delimiter and the right half is
+ * reopened, unless all that is left of it is the closing delimiter. */
 let split_quoted = (t: Token.t, idx: int): (Token.t, option(Token.t)) => {
   let (l, r) = Token.split_nth(t, idx);
   let delim = fst(Token.split_nth(t, 1));

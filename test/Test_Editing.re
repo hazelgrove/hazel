@@ -495,6 +495,28 @@ let basic_tests = [
 ¦"lo"|},
   ),
   test(
+    ~name="Linebreak inside label splits it into two",
+    ~acts=mk("`hel¦lo`") @ [Insert("\n")],
+    ~goal="`hel`~\n¦`lo`",
+  ),
+  test(
+    ~name="Linebreak right after opening delimiter of string",
+    ~acts=mk({|"¦hello"|}) @ [Insert("\n")],
+    ~goal={|""~
+¦"hello"|},
+  ),
+  test(
+    ~name="Linebreak right after opening delimiter of comment",
+    ~acts=mk("#¦hello#") @ [Insert("\n")],
+    ~goal="##\n¦#hello#?",
+  ),
+  test(
+    ~name="Linebreak inside string with multi-grapheme content",
+    ~acts=mk({|"é👍¦ab"|}) @ [Insert("\n")],
+    ~goal={|"é👍"~
+¦"ab"|},
+  ),
+  test(
     ~name="Paste into comment at Inner caret",
     ~acts=mk("#hel¦lo#") @ [Paste("abc")],
     ~goal="#helabc¦lo#?",
