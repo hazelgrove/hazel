@@ -18,8 +18,8 @@
 }
 
 .test-percent.score-unavailable {
-  color: var(--light-page-color);
-  background-color: color-mix(in oklab, var(--surface-shard-strong), black 35%);
+  color: var(--test-percent-text);
+  background-color: var(--surface-accent-strong);
   white-space: nowrap;
 }
 
