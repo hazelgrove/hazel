@@ -96,7 +96,7 @@ let inspect = (info: Info.t): list(token) => {
     | InfoMPat(_)
     | Secondary(_) =>
       fail(
-        "only the inspector's expression, type and binder views are tested",
+        "only the inspector's expression and type views are tested",
       )
     };
   let jumps_to = (link: H.t): Id.t => {
@@ -375,7 +375,7 @@ let tests = (
           expected,
           find(infos(code), ~f=info =>
             switch (info) {
-            | InfoExp(_) => Info.is_error(info)
+            | InfoExp(_) when Info.is_error(info) => true
             | _ => false
             }
           )
