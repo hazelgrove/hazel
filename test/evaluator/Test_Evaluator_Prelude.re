@@ -186,6 +186,35 @@ let single_step = (exp: Exp.t) => {
   };
 };
 
+/* Preservation as the property checks it: one step, the stepped term
+   re-checked with no ambient mode, its type at least as precise. */
+let one_step_preserves = (src: string) => {
+  let uexp = parse_exp(src);
+  let (statics, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+  let orig_ty = elaborated_type(statics, uexp);
+  switch (single_step(elab)) {
+  | None => fail(src ++ ": expected a step")
+  | Some(next) =>
+    let (statics', _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
+    switch (Statics.Map.ty_of(Exp.rep_id(next), statics')) {
+    | None => fail(src ++ ": no type for the stepped term")
+    | Some(ty) =>
+      check(
+        bool,
+        src
+        ++ ": "
+        ++ QCheck_Util.show_core_typ(ty)
+        ++ " (after a step) is at least as precise as "
+        ++ QCheck_Util.show_core_typ(orig_ty),
+        true,
+        Typ.is_more_precise(Ctx.empty, ty, orig_ty),
+      )
+    };
+  };
+};
+
 let full_small_step_reduction =
     (~step_limit=1000, exp: TermBase.exp_t): Evaluator.limited_result => {
   let rec go = (~steps_counter=0, exp: TermBase.exp_t): option(Exp.t) =>
