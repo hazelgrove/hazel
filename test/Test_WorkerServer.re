@@ -37,6 +37,35 @@ let rt_of_encoding =
   };
 };
 
+let rt_request_of_encoding =
+    (encoding: (module WorkerServer.ENCODING))
+    : (
+        (~clone: bool, WorkerServer.ClientMessage.t) =>
+        WorkerServer.ClientMessage.t
+      ) => {
+  module M = (val encoding);
+  (~clone, msg) => {
+    let w = M.encode_request(msg);
+    let w = clone ? structured_clone(w) : w;
+    M.decode_request(w);
+  };
+};
+
+let request_of_exp = (e: Exp.t): WorkerServer.ClientMessage.t =>
+  WorkerServer.ClientMessage.Evaluate({
+    request_id: 1,
+    batch: [
+      (
+        "cell",
+        {
+          expr: e,
+          eval_info_map: EvalInfo.empty,
+          prev: IncrEval.empty,
+        },
+      ),
+    ],
+  });
+
 /* The evaluator time the worker reports back. Carried by the fixture so every
  * encoding is exercised on a Time_ns.Span crossing the boundary, not just on the
  * expression. */
@@ -146,6 +175,476 @@ let test_span_yojson = (): test_case(_) =>
           eval_time,
         ),
       );
+    },
+  );
+
+let check_float_bits = (label: string, expected: float, actual: float): unit => {
+  let exp_bits = Int64.bits_of_float(expected);
+  let act_bits = Int64.bits_of_float(actual);
+  if (Float.is_nan(expected)) {
+    check(bool, label ++ " is_nan", true, Float.is_nan(actual));
+  };
+  check(
+    string,
+    label ++ " bits",
+    Printf.sprintf("0x%016Lx", exp_bits),
+    Printf.sprintf("0x%016Lx", act_bits),
+  );
+};
+
+let extract_float_exp = (e: Exp.t): float =>
+  switch (e.term) {
+  | Atom(Float(f)) => f
+  | _ => fail("expected Atom(Float(_))")
+  };
+
+let extract_tuple_exps = (e: Exp.t): list(Exp.t) =>
+  switch (e.term) {
+  | Tuple(es) => es
+  | _ => fail("expected Tuple")
+  };
+
+let extract_float_tuple = (e: Exp.t): list(float) =>
+  List.map(extract_tuple_exps(e), ~f=extract_float_exp);
+
+/* Every float edge case must cross the active worker encoding losslessly in
+ * both request and response directions (including through structuredClone). */
+let test_marshal_float_round_trip = (): test_case(_) =>
+  test_case(
+    "Marshal: floats round-trip bit-identically in both directions",
+    `Quick,
+    () => {
+      let rt_req = rt_request_of_encoding((module WorkerServer.Active));
+      let rt_resp = rt_of_encoding((module WorkerServer.Active));
+      let float_cases: list((string, float)) = [
+        ("-0.0", (-0.0)),
+        ("0.0", 0.0),
+        ("nan", Float.nan),
+        ("-nan", Float.neg(Float.nan)),
+        ("0.0 /. 0.0", 0.0 /. 0.0),
+        ("qnan payload 1", Int64.float_of_bits(0x7ff8_0000_0000_0001L)),
+        ("qnan payload 0x1234", Int64.float_of_bits(0x7ff8_0000_0000_1234L)),
+        ("neg qnan", Int64.float_of_bits(0xfff8_0000_0000_0000L)),
+        ("snan pattern", Int64.float_of_bits(0x7ff0_0000_0000_0001L)),
+        ("infinity", Float.infinity),
+        ("-infinity", Float.neg_infinity),
+        ("1e-310 (subnormal)", 1e-310),
+        ("-1e-310 (neg subnormal)", (-1e-310)),
+        ("min subnormal", Float.min_positive_subnormal_value),
+        ("min normal", Float.min_positive_normal_value),
+        ("max finite", Float.max_finite_value),
+        ("1.0", 1.0),
+        ("-1.0", (-1.0)),
+        ("42.0", 42.0),
+        ("-2^31", (-2147483648.0)),
+        ("2^31", 2147483648.0),
+        ("pi", Float.pi),
+      ];
+      List.iter(
+        float_cases,
+        ~f=((name, f)) => {
+          let e = Exp.fresh(Atom(Float(f)));
+          /* Request direction */
+          let req_msg = request_of_exp(e);
+          switch (rt_req(~clone=true, req_msg)) {
+          | WorkerServer.ClientMessage.Evaluate({
+              batch: [("cell", {expr: e', _})],
+              _,
+            }) =>
+            check_float_bits("req " ++ name, f, extract_float_exp(e'))
+          | _ => fail("request round-trip did not preserve shape")
+          };
+          /* Caller's input must remain unmutated after encode */
+          check_float_bits(
+            "input unmutated after req " ++ name,
+            f,
+            extract_float_exp(e),
+          );
+          /* Response direction */
+          let resp_msg = response_of_exp(e);
+          switch (rt_resp(~clone=true, resp_msg)) {
+          | WorkerServer.ServerMessage.Result({
+              response: [("cell", Ok((e', _)))],
+              _,
+            }) =>
+            check_float_bits("resp " ++ name, f, extract_float_exp(e'))
+          | _ => fail("response round-trip did not preserve shape")
+          };
+          check_float_bits(
+            "input unmutated after resp " ++ name,
+            f,
+            extract_float_exp(e),
+          );
+        },
+      );
+      /* Coexistence of -0.0, +0.0, multiple -0.0s, and special values in one
+       * message (ensures Marshal sharing does not conflate -0.0 with +0.0). */
+      let mixed = [
+        (-0.0),
+        0.0,
+        (-0.0),
+        1e-310,
+        Float.infinity,
+        Float.neg_infinity,
+        Float.nan,
+      ];
+      let tuple_exp =
+        Exp.fresh(
+          Tuple(List.map(mixed, ~f=f => Exp.fresh(Atom(Float(f))))),
+        );
+      switch (rt_req(~clone=true, request_of_exp(tuple_exp))) {
+      | WorkerServer.ClientMessage.Evaluate({
+          batch: [("cell", {expr: e', _})],
+          _,
+        }) =>
+        List.iter2_exn(mixed, extract_float_tuple(e'), ~f=(a, b) =>
+          check_float_bits("req mixed", a, b)
+        )
+      | _ => fail("mixed request did not preserve shape")
+      };
+      switch (rt_resp(~clone=true, response_of_exp(tuple_exp))) {
+      | WorkerServer.ServerMessage.Result({
+          response: [("cell", Ok((e', _)))],
+          _,
+        }) =>
+        List.iter2_exn(mixed, extract_float_tuple(e'), ~f=(a, b) =>
+          check_float_bits("resp mixed", a, b)
+        )
+      | _ => fail("mixed response did not preserve shape")
+      };
+      /* Explicitly verify display formatting of -0.0 vs 0.0 after round-trip. */
+      switch (
+        rt_resp(
+          ~clone=true,
+          response_of_exp(Exp.fresh(Atom(Float(-0.0)))),
+        )
+      ) {
+      | WorkerServer.ServerMessage.Result({
+          response: [("cell", Ok(({term: Atom(Float(f)), _}, _)))],
+          _,
+        }) =>
+        check(
+          string,
+          "-0.0 formats with minus sign",
+          "-0.000000",
+          Atom.to_literal(Float(f)),
+        )
+      | _ => fail("expected Atom(Float(-0.0))")
+      };
+    },
+  );
+
+type all_float_record = {
+  neg_zero: float,
+  pos_zero: float,
+  subnormal: float,
+};
+
+/* Exercises MarshalNegZero edge cases not covered by flat expression lists:
+ * 1. Exception rollback: when Marshal raises (e.g. on a closure), the `finally`
+ *    loop must restore every patched `-0.0` slot in the caller's graph.
+ * 2. Shared DAG node: referencing the same `Exp.t` carrying `-0.0` twice in a
+ *    `Tuple` must round-trip both slots as `-0.0` without confusing the visited
+ *    set on encode or decode.
+ * 3. `Double_array_tag` (tag 254): both `float array` and all-float records
+ *    must round-trip `-0.0` and `+0.0` bit-identically without mutating inputs
+ *    (also guards against jsoo 6's `CODE_DOUBLE_ARRAY` coercion hazard). */
+let test_marshal_neg_zero_edge_cases = (): test_case(_) =>
+  test_case(
+    "Marshal: -0.0 exception rollback, shared DAG, and Double_array_tag",
+    `Quick,
+    () => {
+      let rt_req = rt_request_of_encoding((module WorkerServer.Active));
+      let rt_resp = rt_of_encoding((module WorkerServer.Active));
+      let rt_val: 'a. 'a => 'a =
+        x =>
+          WorkerServer.MarshalNegZero.from_string(
+            structured_clone(WorkerServer.MarshalNegZero.to_string(x)),
+          );
+
+      /* 1. Exception-path rollback when Marshal raises on a closure. */
+      let neg_zero_exp = Exp.fresh(Atom(Float(-0.0)));
+      let neg_zero_arr = [|(-0.0), 0.0, (-0.0)|];
+      let unmarshalable = (neg_zero_exp, neg_zero_arr, () => ());
+      switch (WorkerServer.MarshalNegZero.to_string(unmarshalable)) {
+      | exception (Invalid_argument(_) | Failure(_)) => ()
+      | exception exn =>
+        fail(
+          "expected Invalid_argument or Failure on closure, got "
+          ++ Exn.to_string(exn),
+        )
+      | _ => fail("expected MarshalNegZero.to_string to raise on closure")
+      };
+      check_float_bits(
+        "exp -0.0 restored after Marshal exn",
+        -0.0,
+        extract_float_exp(neg_zero_exp),
+      );
+      check_float_bits(
+        "float array[0] -0.0 restored after Marshal exn",
+        -0.0,
+        neg_zero_arr[0],
+      );
+      check_float_bits(
+        "float array[1] 0.0 intact after Marshal exn",
+        0.0,
+        neg_zero_arr[1],
+      );
+      check_float_bits(
+        "float array[2] -0.0 restored after Marshal exn",
+        -0.0,
+        neg_zero_arr[2],
+      );
+
+      /* 2. Shared DAG node containing -0.0 referenced twice in a Tuple. */
+      let shared_neg_zero = Exp.fresh(Atom(Float(-0.0)));
+      let dag_exp = Exp.fresh(Tuple([shared_neg_zero, shared_neg_zero]));
+      let check_dag = (label: string, decoded: Exp.t) =>
+        switch (extract_tuple_exps(decoded)) {
+        | [e1, e2] =>
+          check_float_bits(label ++ " elem 1", -0.0, extract_float_exp(e1));
+          check_float_bits(label ++ " elem 2", -0.0, extract_float_exp(e2));
+          check(
+            bool,
+            label ++ " preserves sharing",
+            true,
+            phys_equal(e1, e2),
+          );
+        | _ => fail(label ++ ": expected 2-element Tuple")
+        };
+      let WorkerServer.ClientMessage.Evaluate({batch: req_batch, _}) =
+        rt_req(~clone=true, request_of_exp(dag_exp));
+      switch (req_batch) {
+      | [("cell", {expr: e', _})] => check_dag("req DAG", e')
+      | _ => fail("req DAG did not preserve batch shape")
+      };
+      check_float_bits(
+        "shared input unmutated after req",
+        -0.0,
+        extract_float_exp(shared_neg_zero),
+      );
+      switch (rt_resp(~clone=true, response_of_exp(dag_exp))) {
+      | WorkerServer.ServerMessage.Result({
+          response: [("cell", Ok((e', _)))],
+          _,
+        }) =>
+        check_dag("resp DAG", e')
+      | WorkerServer.ServerMessage.Result(_)
+      | WorkerServer.ServerMessage.Ack(_)
+      | WorkerServer.ServerMessage.ReusePlan(_)
+      | WorkerServer.ServerMessage.Stream(_)
+      | WorkerServer.ServerMessage.Coverage(_) =>
+        fail("resp DAG did not preserve response shape")
+      };
+      check_float_bits(
+        "shared input unmutated after resp",
+        -0.0,
+        extract_float_exp(shared_neg_zero),
+      );
+
+      /* 3. Double_array_tag (254): float array and all-float record. */
+      let farr = [|
+        (-0.0),
+        0.0,
+        (-0.0),
+        1e-310,
+        Float.infinity,
+        Float.neg_infinity,
+        Float.nan,
+      |];
+      check(
+        int,
+        "float array has Double_array_tag (254)",
+        Stdlib.Obj.double_array_tag,
+        Stdlib.Obj.tag(Stdlib.Obj.repr(farr)),
+      );
+      let farr': array(float) = rt_val(farr);
+      check(
+        int,
+        "float array length preserved",
+        Array.length(farr),
+        Array.length(farr'),
+      );
+      Array.iteri(
+        farr,
+        ~f=(i, expected) => {
+          check_float_bits(
+            Printf.sprintf("float array[%d]", i),
+            expected,
+            farr'[i],
+          );
+          check_float_bits(
+            Printf.sprintf("float array input[%d] unmutated", i),
+            expected,
+            farr[i],
+          );
+        },
+      );
+
+      let frec: all_float_record = {
+        neg_zero: (-0.0),
+        pos_zero: 0.0,
+        subnormal: (-1e-310),
+      };
+      check(
+        int,
+        "all-float record has Double_array_tag (254)",
+        Stdlib.Obj.double_array_tag,
+        Stdlib.Obj.tag(Stdlib.Obj.repr(frec)),
+      );
+      let frec': all_float_record = rt_val(frec);
+      check_float_bits("all-float record.neg_zero", -0.0, frec'.neg_zero);
+      check_float_bits("all-float record.pos_zero", 0.0, frec'.pos_zero);
+      check_float_bits(
+        "all-float record.subnormal",
+        -1e-310,
+        frec'.subnormal,
+      );
+      check_float_bits(
+        "all-float record input unmutated",
+        -0.0,
+        frec.neg_zero,
+      );
+
+      /* Mixed scalar -0.0 + float array -0.0 in one payload, top-level -0.0,
+       * and fast-path (no prefix byte) when no -0.0 is present. */
+      let (scalar', arr'): (float, array(float)) =
+        rt_val(((-0.0), [|(-0.0), 0.0|]));
+      check_float_bits("mixed scalar -0.0", -0.0, scalar');
+      check_float_bits("mixed float array[0]", -0.0, arr'[0]);
+      check_float_bits("mixed float array[1]", 0.0, arr'[1]);
+      check_float_bits("top-level -0.0", -0.0, rt_val(-0.0));
+      let no_neg_zero_wire =
+        WorkerServer.MarshalNegZero.to_string([|0.0, 1.5|]);
+      check(
+        bool,
+        "no -0.0 omits prefix byte",
+        false,
+        Char.equal(
+          no_neg_zero_wire.[0],
+          WorkerServer.MarshalNegZero.neg_zero_prefix,
+        ),
+      );
+    },
+  );
+
+/* Floats inside EvaluatorState (probe Sample.value and Sample.time) and in a
+ * typical program also survive the active worker encoding. */
+let test_marshal_float_in_state_and_program = (): test_case(_) =>
+  test_case(
+    "Marshal: floats in EvaluatorState samples and a typical program",
+    `Quick,
+    () => {
+      let rt_req = rt_request_of_encoding((module WorkerServer.Active));
+      let rt_resp = rt_of_encoding((module WorkerServer.Active));
+      /* Typical program round-trip in both directions */
+      let prog = parse("let x = 1.5 +. -0.0 in (x, 0.0, -0.0)");
+      switch (rt_req(~clone=true, request_of_exp(prog))) {
+      | WorkerServer.ClientMessage.Evaluate({
+          batch: [("cell", {expr: prog', _})],
+          _,
+        }) =>
+        check(
+          bool,
+          "req program preserved",
+          true,
+          Exp.fast_equal(prog, prog'),
+        )
+      | _ => fail("request round-trip did not preserve shape")
+      };
+      switch (rt_resp(~clone=true, response_of_exp(prog))) {
+      | WorkerServer.ServerMessage.Result({
+          response: [("cell", Ok((prog', _)))],
+          _,
+        }) =>
+        check(
+          bool,
+          "resp program preserved",
+          true,
+          Exp.fast_equal(prog, prog'),
+        )
+      | _ => fail("response round-trip did not preserve shape")
+      };
+      /* Sample.t carries both a float `time` field and a DHExp `value`. */
+      let sid = Id.mk();
+      let sample: Sample.t = {
+        id: 1,
+        syntax_id: sid,
+        value: Exp.fresh(Atom(Float(-0.0))),
+        env: [],
+        call_stack: [],
+        args: None,
+        frame: None,
+        time: (-0.0),
+        seq: 0,
+        origin: Probe,
+        step_start: 0,
+        step_end: 1,
+      };
+      let state: EvaluatorState.t = {
+        ...EvaluatorState.empty,
+        probes: Sample.Map.extend(sid, sample, Sample.Map.empty),
+      };
+      let resp =
+        WorkerServer.ServerMessage.Result({
+          request_id: 1,
+          response: [
+            ("cell", Ok((Exp.fresh(Atom(Float(1e-310))), state))),
+          ],
+          eval_time,
+        });
+      switch (rt_resp(~clone=true, resp)) {
+      | WorkerServer.ServerMessage.Result({
+          response: [("cell", Ok((e', state')))],
+          _,
+        }) =>
+        check_float_bits("result 1e-310", 1e-310, extract_float_exp(e'));
+        switch (Sample.Map.lookup(sid, state'.probes)) {
+        | Some([s']) =>
+          check_float_bits("sample.time -0.0", -0.0, s'.time);
+          check_float_bits(
+            "sample.value -0.0",
+            -0.0,
+            extract_float_exp(s'.value),
+          );
+        | _ => fail("expected one probe sample")
+        };
+      | _ => fail("response round-trip did not preserve shape")
+      };
+    },
+  );
+
+/* The -0.0 encode/decode walks must remain iterative (depth-proof at 20k). */
+let test_marshal_deep_neg_zero = (): test_case(_) =>
+  test_case(
+    "Marshal: deep (20k) wrapping -0.0 through structuredClone",
+    `Quick,
+    () => {
+      let e = ref(Exp.fresh(Atom(Float(-0.0))));
+      for (_ in 1 to 20000) {
+        e := Exp.fresh(Parens(e^));
+      };
+      let rt_resp = rt_of_encoding((module WorkerServer.Active));
+      switch (rt_resp(~clone=true, response_of_exp(e^))) {
+      | WorkerServer.ServerMessage.Result({
+          response: [("cell", Ok((e', _)))],
+          _,
+        }) =>
+        let cur = ref(e');
+        let depth = ref(0);
+        while (switch (cur^.term) {
+               | Parens(inner) =>
+                 cur := inner;
+                 incr(depth);
+                 true;
+               | _ => false
+               }) {
+          ();
+        };
+        check(int, "unwrapped 20k parens", 20000, depth^);
+        check_float_bits("leaf -0.0", -0.0, extract_float_exp(cur^));
+      | _ => fail("deep -0.0 response did not preserve shape")
+      };
     },
   );
 
@@ -571,6 +1070,103 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
+/* Regression for the #2993 browser bug:
+ * 1. Evaluating `-0.0` across the worker boundary must return `-0.0` (displayed
+ *    as `-0.000000`, not `0.000000`).
+ * 2. Sending `case -0.0 | -0.0 => true | 0.0 => false end` (where the pattern
+ *    literal `-0.0` is folded in the main thread while the scrutinee negation
+ *    runs in the worker) must preserve `-0.0` on the pattern across the request
+ *    boundary and evaluate to `true` across the full worker path. */
+let test_worker_neg_zero_regression = (): test_case(_) =>
+  test_case(
+    "Worker path: -0.0 evaluation and case pattern preserve -0.0",
+    `Quick,
+    () => {
+      let rt_req = rt_request_of_encoding((module WorkerServer.Active));
+      let rt_resp = rt_of_encoding((module WorkerServer.Active));
+      let eval_via_worker = (exp: Exp.t): (Exp.t, Exp.t) => {
+        let (_, req_val) = request(exp);
+        let client_msg =
+          WorkerServer.ClientMessage.Evaluate({
+            request_id: 1,
+            batch: [("cell", req_val)],
+          });
+        let decoded_req_val =
+          switch (rt_req(~clone=true, client_msg)) {
+          | WorkerServer.ClientMessage.Evaluate({batch: [("cell", v)], _}) => v
+          | _ => fail("decoded request did not preserve shape")
+          };
+        let eval_res = WorkerServer.evaluate_sync(decoded_req_val);
+        let server_msg =
+          WorkerServer.ServerMessage.Result({
+            request_id: 1,
+            response: [("cell", eval_res)],
+            eval_time,
+          });
+        switch (rt_resp(~clone=true, server_msg)) {
+        | WorkerServer.ServerMessage.Result({
+            response: [("cell", Ok((result_exp, _)))],
+            _,
+          }) => (
+            decoded_req_val.expr,
+            result_exp,
+          )
+        | _ => fail("worker evaluation or response decode failed")
+        };
+      };
+      /* 1. Evaluating `-0.0` through the worker returns `-0.0`, not `+0.0`. */
+      let (_, neg_zero_result) =
+        eval_via_worker(
+          Exp.fresh(UnOp(Float(Minus), Exp.fresh(Atom(Float(0.0))))),
+        );
+      let f = extract_float_exp(neg_zero_result);
+      check_float_bits("evaluated -0.0", -0.0, f);
+      check(
+        string,
+        "evaluated -0.0 display",
+        "-0.000000",
+        Atom.to_literal(Float(f)),
+      );
+      /* 2. `case -0.0 | -0.0 => true | 0.0 => false end` with folded pattern
+       *    literal `-0.0` and runtime-negated scrutinee `-0.0`. */
+      let match_exp =
+        Exp.fresh(
+          Match(
+            Exp.fresh(UnOp(Float(Minus), Exp.fresh(Atom(Float(0.0))))),
+            [
+              (
+                Pat.fresh(Atom(Float(-0.0))),
+                Exp.fresh(Atom(Bool(true))),
+              ),
+              (
+                Pat.fresh(Atom(Float(0.0))),
+                Exp.fresh(Atom(Bool(false))),
+              ),
+            ],
+          ),
+        );
+      let (decoded_match_exp, match_result) = eval_via_worker(match_exp);
+      /* Verify the decoded request kept -0.0 on the first pattern and +0.0 on
+       * the second (before this fix, the first pattern arrived as +0.0). */
+      switch (decoded_match_exp.term) {
+      | Match(
+          _,
+          [
+            ({term: Atom(Float(p1)), _}, _),
+            ({term: Atom(Float(p2)), _}, _),
+          ],
+        ) =>
+        check_float_bits("decoded pattern 1 (-0.0)", -0.0, p1);
+        check_float_bits("decoded pattern 2 (0.0)", 0.0, p2);
+      | _ => fail("expected Match with two float patterns in decoded request")
+      };
+      switch (match_result.term) {
+      | Atom(Bool(b)) => check(bool, "case -0.0 evaluates to true", true, b)
+      | _ => fail("expected Atom(Bool(true)) result")
+      };
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -593,6 +1189,11 @@ let tests = [
     "WorkerServer encodings",
     [
       test_marshal_depth_proof(),
+      test_marshal_float_round_trip(),
+      test_marshal_neg_zero_edge_cases(),
+      test_marshal_float_in_state_and_program(),
+      test_marshal_deep_neg_zero(),
+      test_worker_neg_zero_regression(),
       test_eval_time_round_trips(),
       test_span_yojson(),
       test_isomorphic(~name="Marshal", (module WorkerServer.MarshalEncoding)),

@@ -170,18 +170,184 @@ module DirectEncoding: ENCODING = {
 };
 
 /* jsoo Marshal (iterative → depth-safe) to a flat string clone copies without
- * recursing. The active encoding and the #2368 fix. */
+ * recursing. The active encoding and the #2368 fix.
+ *
+ * jsoo's `caml_output_val` checks `v !== (v | 0)` to decide whether a JS number
+ * needs `CODE_DOUBLE_LITTLE`. Because `-0.0 | 0 === 0` and `-0.0 === 0`, `-0.0`
+ * takes the `PREFIX_SMALL_INT` branch and unmarshals as `+0.0`. Every other JS
+ * number already round-trips bit-identically (nonzero int32s have identical
+ * binary64 bits as int or float; non-int32s, subnormals, infinities, and NaN
+ * take `CODE_DOUBLE_LITTLE` via `caml_int64_bits_of_float`/`float_of_bits`).
+ *
+ * To preserve `-0.0` in every float anywhere in the transferred structures
+ * (expressions, patterns, coverage constraints, probe samples, float arrays,
+ * etc.) while staying depth-proof (iterative) and leaving the caller's graph
+ * unmutated:
+ * - Before Marshal, walk OCaml blocks (`Array.isArray`) iteratively and
+ *   temporarily replace each `-0.0` field with `[253]` (a 0-field block with
+ *   `Obj.double_tag`, which cannot exist in live jsoo values because floats are
+ *   unboxed JS numbers).
+ * - Restore every patched slot in a `finally` block even if Marshal raises.
+ * - Prefix the marshaled string with `\001` iff at least one `-0.0` was patched
+ *   (OCaml Marshal headers always start with magic byte `0x84`).
+ * - On decode, when the `\001` prefix is present, unmarshal from offset 1 and
+ *   iteratively restore `[253]` back to `-0.0`; otherwise unmarshal from offset
+ *   0 with zero extra work.
+ * - jsoo 6.x marshals `Double_array_tag` (tag 254: `float array` and all-float
+ *   records) directly as raw doubles via `caml_int64_bits_of_float`, preserving
+ *   `-0.0` natively (and coercing `[253]` to `253.0` if patched). Probe once at
+ *   module init and skip tag-254 blocks when Marshal already handles them. */
+module MarshalNegZero: {
+  let neg_zero_prefix: char;
+  let to_string: 'a => string;
+  let from_string: string => 'a;
+} = {
+  open Js_of_ocaml;
+
+  let neg_zero_prefix = '\001';
+
+  /* True on toolchains (e.g. jsoo 6.x) where `Marshal` preserves `-0.0` inside
+   * `Double_array_tag` (254) blocks natively. */
+  let marshal_preserves_double_array_neg_zero: bool = {
+    let decoded: array(float) =
+      Marshal.from_string(Marshal.to_string([|(-0.0)|], []), 0);
+    Int64.equal(Int64.bits_of_float(decoded[0]), Int64.bits_of_float(-0.0));
+  };
+
+  let marshal_preserving_neg_zero_js =
+    Js.Unsafe.pure_js_expr(
+      {|(function (root, marshal_fn, skip_double_array) {
+           var sentinel = [253];
+           if (root === 0 && 1 / root < 0) {
+             return [0, 1, marshal_fn(sentinel)];
+           }
+           var patches = [];
+           if (
+             Array.isArray(root) &&
+             !(skip_double_array && typeof root[0] === 'number' && (root[0] & 0xff) === 254)
+           ) {
+             var seen = new Set();
+             var stack = [root];
+             seen.add(root);
+             while (stack.length) {
+               var arr = stack.pop();
+               for (var i = 1; i < arr.length; i++) {
+                 var v = arr[i];
+                 if (v === 0 && 1 / v < 0) {
+                   patches.push(arr, i);
+                   arr[i] = sentinel;
+                 } else if (Array.isArray(v) && !seen.has(v)) {
+                   seen.add(v);
+                   if (
+                     !(skip_double_array && typeof v[0] === 'number' && (v[0] & 0xff) === 254)
+                   ) {
+                     stack.push(v);
+                   }
+                 }
+               }
+             }
+           }
+           try {
+             return [0, patches.length > 0 ? 1 : 0, marshal_fn(root)];
+           } finally {
+             for (var k = patches.length - 2; k >= 0; k -= 2) {
+               patches[k][patches[k + 1]] = -0;
+             }
+           }
+         })|},
+    );
+
+  let restore_neg_zero_js =
+    Js.Unsafe.pure_js_expr(
+      {|(function (root, skip_double_array) {
+           if (
+             Array.isArray(root) &&
+             root.length === 1 &&
+             typeof root[0] === 'number' &&
+             (root[0] & 0xff) === 253
+           ) {
+             return -0;
+           }
+           if (
+             Array.isArray(root) &&
+             !(skip_double_array && typeof root[0] === 'number' && (root[0] & 0xff) === 254)
+           ) {
+             var seen = new Set();
+             var stack = [root];
+             seen.add(root);
+             while (stack.length) {
+               var arr = stack.pop();
+               for (var i = 1; i < arr.length; i++) {
+                 var v = arr[i];
+                 if (Array.isArray(v)) {
+                   if (
+                     v.length === 1 &&
+                     typeof v[0] === 'number' &&
+                     (v[0] & 0xff) === 253
+                   ) {
+                     arr[i] = -0;
+                   } else if (!seen.has(v)) {
+                     seen.add(v);
+                     if (
+                       !(skip_double_array && typeof v[0] === 'number' && (v[0] & 0xff) === 254)
+                     ) {
+                       stack.push(v);
+                     }
+                   }
+                 }
+               }
+             }
+           }
+           return root;
+         })|},
+    );
+
+  let marshal_cb =
+    Js.wrap_callback((x: Js.Unsafe.any) => Marshal.to_string(x, []));
+
+  let skip_double_array_js = Js.bool(marshal_preserves_double_array_neg_zero);
+
+  let to_string: 'a. 'a => string =
+    v => {
+      let (has_neg_zero, bytes): (bool, string) =
+        Js.Unsafe.fun_call(
+          marshal_preserving_neg_zero_js,
+          [|
+            Js.Unsafe.inject(v),
+            Js.Unsafe.inject(marshal_cb),
+            Js.Unsafe.inject(skip_double_array_js),
+          |],
+        );
+      has_neg_zero ? String.of_char(neg_zero_prefix) ++ bytes : bytes;
+    };
+
+  let from_string: 'a. string => 'a =
+    w =>
+      if (String.length(w) > 0 && Char.equal(w.[0], neg_zero_prefix)) {
+        let decoded = Marshal.from_string(w, 1);
+        Js.Unsafe.fun_call(
+          restore_neg_zero_js,
+          [|
+            Js.Unsafe.inject(decoded),
+            Js.Unsafe.inject(skip_double_array_js),
+          |],
+        );
+      } else {
+        Marshal.from_string(w, 0);
+      };
+};
+
 module MarshalEncoding: ENCODING = {
   type request = string;
   type response = string;
   let encode_request = (req: ClientMessage.t): request =>
-    Marshal.to_string(req, []);
+    MarshalNegZero.to_string(req);
   let decode_request = (w: request): ClientMessage.t =>
-    Marshal.from_string(w, 0);
+    MarshalNegZero.from_string(w);
   let encode_response = (resp: ServerMessage.t): response =>
-    Marshal.to_string(resp, []);
+    MarshalNegZero.to_string(resp);
   let decode_response = (w: response): ServerMessage.t =>
-    Marshal.from_string(w, 0);
+    MarshalNegZero.from_string(w);
   let size_request = (w: request) =>
     Core.Byte_units.of_bytes_int(String.length(w));
   let size_response = (w: response) =>
