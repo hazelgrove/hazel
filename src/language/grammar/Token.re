@@ -271,6 +271,13 @@ let keywords = [
   "else",
   "hint",
   "module",
+  "fix",
+  "typfun",
+  "hide",
+  "eval",
+  "pause",
+  "debug",
+  "use",
 ];
 
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
