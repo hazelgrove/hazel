@@ -399,10 +399,10 @@ module Local = {
              | `Tok(p) => [p]
              | `Run(left, run, right, witness) => {
                  let preserved =
-                   Id.Map.mem(Piece.id(List.hd_exn(run)), keep)
+                   Id.Map.mem(keep, Piece.id(List.hd_exn(run)))
                    || (
                      switch (
-                       Id.Map.find_opt(Piece.id(List.hd_exn(run)), old_runs)
+                       Id.Map.find(old_runs, Piece.id(List.hd_exn(run)))
                      ) {
                      | Some((l, old, r)) =>
                        l == witness && r == id(right) && old == run
@@ -491,7 +491,7 @@ module Local = {
       t.form == Form.Compound(ModBody) && Tile.mold(t).in_ == [Sort.Mod];
     let ids = (ps: Segment.t): Id.Map.t(unit) =>
       List.fold_left(ps, ~init=Id.Map.empty, ~f=(acc, p) =>
-        Id.Map.add(Piece.id(p), (), acc)
+        Id.Map.set(acc, ~key=Piece.id(p), ~data=())
       );
     /* g0 t0 g1 t1 …: each token with the secondaries after it */
     let tok_gaps =
@@ -558,7 +558,11 @@ module Local = {
         | [] => acc
         | [p, ...rest] =>
           let acc =
-            Id.Map.add(Piece.id(p), (id(prev), id(next_tok(rest))), acc);
+            Id.Map.set(
+              acc,
+              ~key=Piece.id(p),
+              ~data=(id(prev), id(next_tok(rest))),
+            );
           let prev =
             switch (p) {
             | Piece.Secondary(_) => prev
@@ -568,10 +572,10 @@ module Local = {
         };
       let old_boundaries = boundaries(None, before, Id.Map.empty);
       let unchanged = (prev, p, rest) =>
-        Id.Map.find_opt(Piece.id(p), old_boundaries)
+        Id.Map.find(old_boundaries, Piece.id(p))
         == Some((id(prev), id(next_tok(rest))));
       let old = ids(before);
-      let is_new = p => !Id.Map.mem(Piece.id(p), old);
+      let is_new = p => !Id.Map.mem(old, Piece.id(p));
       /* Deleting a member leaves a convex grout in its slot (destruct
          replaces, it does not remove); a new hole standing alone between
          separators/edges is that leftover. It goes with the join after it,
@@ -690,7 +694,7 @@ module Local = {
              && !is_semi(toks[k + 1])
            )
         |> List.mapi(~f=(i, k) => (i, k));
-      let is_old = k => Id.Map.mem(Piece.id(toks[k]), old);
+      let is_old = k => Id.Map.mem(old, Piece.id(toks[k]));
       let clean = k => List.for_all(gaps[k - 1] @ gaps[k], ~f=is_ws);
       /* a hole standing alone is a placeholder member (a trailing `;`
          leaves one): its spacing is no model */
@@ -765,7 +769,7 @@ module Local = {
            )
         |> List.concat
         |> Id.Map.of_list;
-      let from = p => Id.Map.find_opt(Piece.id(p), origin);
+      let from = p => Id.Map.find(origin, Piece.id(p));
       let (g0, items) = tok_gaps(seg);
       let toks = Array.of_list(List.map(items, ~f=fst));
       let gaps = Array.of_list(List.map(items, ~f=snd));
@@ -853,7 +857,7 @@ module Local = {
         Segment.ptr_eq(next, ps) ? ps : next;
       }
       and piece = (p: Piece.t) =>
-        switch (Id.Map.find_opt(Piece.id(p), originals)) {
+        switch (Id.Map.find(originals, Piece.id(p))) {
         | Some(old) when phys_equal(old, p) || Poly.compare(old, p) == 0 => old
         | previous =>
           switch (p) {
@@ -899,7 +903,7 @@ module Local = {
     let materialize = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
       let originals = EditIdentity.index(Zipper.unselect_and_zip(before));
       let unchanged = (p: Piece.t) =>
-        switch (Id.Map.find_opt(Piece.id(p), originals)) {
+        switch (Id.Map.find(originals, Piece.id(p))) {
         | Some(old) => phys_equal(old, p) || Poly.compare(old, p) == 0
         | None => false
         };
