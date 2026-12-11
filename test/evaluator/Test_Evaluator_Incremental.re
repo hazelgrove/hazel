@@ -1726,6 +1726,46 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
+/* Issue #2634: changing a type annotation (ids kept) must not let the seeded
+ * run keep a value cast to the old type. Where only a pattern's ascription
+ * changes, the definition is rightly reused, but the variables it binds are
+ * cast to the new type and so must not be. */
+let test_annotation_edit_matches_cold_run = () => {
+  let int_to_bool =
+    Exp.map_term(~f_typ=(continue, ty: Typ.t) =>
+      switch (ty.term) {
+      | Atom(Int) => {
+          ...ty,
+          term: Atom(Bool),
+        }
+      | _ => continue(ty)
+      }
+    );
+  List.iter(
+    ~f=
+      src => {
+        let exp1 = parse_exp(src);
+        let exp2 = int_to_bool(exp1);
+        let (_, _, incr1) = eval_incr(exp1);
+        let (expected, _, _) = eval_incr(exp2);
+        let (r2, _, _) = eval_incr(~prev=incr1, exp2);
+        check(
+          dhexp_typ,
+          "seeded run matches a cold run: " ++ src,
+          expected,
+          r2,
+        );
+      },
+    [
+      "let r : Int = 9 in r",
+      "let r : Int = (9 : ?) in r",
+      "let r : Int = ? in r",
+      "let y : ? = 9 in let r : Int = y in r",
+      "case 9 | (x : Int) => x end",
+    ],
+  );
+};
+
 /* Regression test: builtins must participate in reuse.
  *
  * A subexpression that references a builtin (e.g. `string_length`) has that
@@ -1960,6 +2000,11 @@ let tests = (
       "Top-level cast call: edit propagates (no stale reuse)",
       `Quick,
       test_toplevel_cast_edit,
+    ),
+    test_case(
+      "Annotation edit: seeded run does not keep the value cast to the old type",
+      `Quick,
+      test_annotation_edit_matches_cold_run,
     ),
     test_case(
       "DIAG module in unchanged rhs tuple lands in frozen",

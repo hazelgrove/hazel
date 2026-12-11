@@ -13,7 +13,9 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(option(string))
-  | Ascribed;
+  /* The type matters: the match casts the value to it, so changing the
+   * ascription changes what the variable is bound to. */
+  | Ascribed(Typ.t);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type flag =
@@ -167,9 +169,21 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
 /* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
+let equal_projection = (a: projection, b: projection): bool =>
+  switch (a, b) {
+  | (Ascribed(t1), Ascribed(t2)) => Typ.fast_equal(t1, t2)
+  | (Ascribed(_), _) => false
+  | (
+      TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
+      TupleLabel(_),
+      _,
+    ) =>
+    Poly.equal(a, b)
+  };
+
 let equal_provenance = (a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && Poly.equal(a.path, b.path)
+  && List.equal(equal_projection, a.path, b.path)
   && Poly.equal(a.flag, b.flag);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
@@ -283,7 +297,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       ]
     | Parens(p)
     | Projector(_, p) => go(path, p)
-    | Asc(p, _) => go([Ascribed, ...path], p)
+    | Asc(p, t) => go([Ascribed(t), ...path], p)
     | TupLabel(label, p) => go([TupleLabel(pat_label(label)), ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
