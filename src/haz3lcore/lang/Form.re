@@ -445,6 +445,12 @@ let is_infix_delimiter_op_prefix: Token.t => bool = {
   t => Hashtbl.mem(tbl, t);
 };
 
+/* A lexeme the printer writes back as an operator tile: a hole that
+   records one (MakeTerm.lone_op) prints it between or before its
+   operands (ExpToSegment), where any other lexeme is dropped. */
+let is_op_lexeme = (t: Token.t): bool =>
+  Token.is_potential_operator(t) || is_infix_delimiter_op_prefix(t);
+
 /* Backup molds handed to delimiter prefixes in operator position. Mold
    identity, not token, is what tells a backup-molded `-` (pending `->`)
    from real infix minus or a labeled-tuple `=`. */
