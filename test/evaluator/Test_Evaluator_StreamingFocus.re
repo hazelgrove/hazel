@@ -5,7 +5,7 @@ open Test_Evaluator_Prelude;
 /* Probe upkeep while an evaluation streams. The worker evaluates in slices,
  * and until the last one each probe's samples stop wherever the evaluator
  * has got to. Pins and the sample focus are judged on the finished result
- * only (ProbeFocus.editor_effects ~complete). These replay a real yielding
+ * only (ProbeFocus.editor_effects ~progress). These replay a real yielding
  * evaluation slice by slice, materialized as EvalResult does. */
 
 type streamed = {
@@ -85,10 +85,10 @@ let probes_by_depth = (s: streamed): list(Id.t) => {
   |> List.sort(~compare=(a, b) => Int.compare(depth(a), depth(b)));
 };
 
-let upkeep = (~complete, ~dynamics, s: streamed, z: Haz3lcore.Zipper.t) =>
+let upkeep = (~progress, ~dynamics, s: streamed, z: Haz3lcore.Zipper.t) =>
   Haz3lcore.ProbeFocus.editor_effects(
     ~is_edited=false,
-    ~complete,
+    ~progress,
     ~syntax=s.syntax,
     ~info_map=s.info_map,
     ~dynamics,
@@ -153,6 +153,47 @@ let value_of = (sample: option(Sample.t)): string =>
   | None => "⊖"
   };
 
+/* A cell evaluated as on the page: calculate queues a worker request,
+   which `deliver` answers as the worker would. */
+let cell_calculate = (~is_edited, ~queued, cell: Web.CellEditor.Model.t) =>
+  Web.CellEditor.Update.calculate(
+    ~settings=CoreSettings.on,
+    ~is_edited,
+    ~queue_worker=Some(request => queued := [request, ...queued^]),
+    ~stitch=Fn.id,
+    cell,
+  );
+
+let deliver = (~queued, cell: Web.CellEditor.Model.t) => {
+  let request =
+    switch (queued^) {
+    | [request, ..._] => request
+    | [] => fail("no evaluation was requested")
+    };
+  queued := [];
+  let result: ProgramResult.t(ProgramResult.inner) =
+    switch (WorkerServer.evaluate_sync(request)) {
+    | Ok((result, state)) =>
+      ResultOk({
+        result,
+        state,
+      })
+    | Error(e) => ResultFail(e)
+    };
+  Web.CellEditor.Update.update(
+    ~settings=Web.Settings.Model.init,
+    ResultAction(UpdateResult(result)),
+    cell,
+  ).
+    model;
+};
+
+let cell_zipper = (cell: Web.CellEditor.Model.t) =>
+  cell.editor.editor.state.zipper;
+
+let cell_samples = (cell: Web.CellEditor.Model.t, id: Id.t) =>
+  samples_of(Web.EvalResult.Model.dynamics(cell.result), id);
+
 let tests = (
   "Evaluator.StreamingFocus",
   [
@@ -185,17 +226,26 @@ late|},
           "a partial result judged as finished drops the pin",
           true,
           Option.is_none(
-            pinned(upkeep(~complete=true, ~dynamics=partial, s, z)),
+            pinned(upkeep(~progress=Complete, ~dynamics=partial, s, z)),
           ),
         );
-        let z = upkeep(~complete=false, ~dynamics=partial, s, z);
+        let z = upkeep(~progress=Partial, ~dynamics=partial, s, z);
         check(
           bool,
           "while streaming the pin stays",
           true,
           Poly.equal(pinned(z), Some(pin_stack)),
         );
-        let z = upkeep(~complete=true, ~dynamics=s.final, s, z);
+        check(
+          bool,
+          "after a timeout the pin stays",
+          true,
+          Poly.equal(
+            pinned(upkeep(~progress=Stopped, ~dynamics=partial, s, z)),
+            Some(pin_stack),
+          ),
+        );
+        let z = upkeep(~progress=Complete, ~dynamics=s.final, s, z);
         check(
           bool,
           "on the result the pin stays",
@@ -237,17 +287,17 @@ run(early, [30, 40, 50])|},
           "a partial result judged as finished drops the step",
           true,
           Option.is_none(
-            pinned(upkeep(~complete=true, ~dynamics=partial, s, z)),
+            pinned(upkeep(~progress=Complete, ~dynamics=partial, s, z)),
           ),
         );
-        let z = upkeep(~complete=false, ~dynamics=partial, s, z);
+        let z = upkeep(~progress=Partial, ~dynamics=partial, s, z);
         check(
           bool,
           "while streaming the step stays",
           true,
           Poly.equal(pinned(z), stepped),
         );
-        let z = upkeep(~complete=true, ~dynamics=s.final, s, z);
+        let z = upkeep(~progress=Complete, ~dynamics=s.final, s, z);
         check(
           bool,
           "on the result the step stays",
@@ -298,14 +348,23 @@ let early = run(0, [1, 2]) in
           | Some(d) => d
           | None => fail("no partial result with only early calls")
           };
-        let z' = upkeep(~complete=false, ~dynamics=partial, s, z);
+        let z' = upkeep(~progress=Partial, ~dynamics=partial, s, z);
         check(
           bool,
           "while streaming the request waits",
           true,
           Option.is_some(z'.refractors.pending_probe_cursor),
         );
-        let z' = upkeep(~complete=true, ~dynamics=s.final, s, z');
+        check(
+          bool,
+          "after a timeout the request resolves on what streamed",
+          true,
+          Option.is_none(
+            upkeep(~progress=Stopped, ~dynamics=partial, s, z').refractors.
+              pending_probe_cursor,
+          ),
+        );
+        let z' = upkeep(~progress=Complete, ~dynamics=s.final, s, z');
         check(
           bool,
           "on the result the request resolves",
@@ -320,14 +379,14 @@ let early = run(0, [1, 2]) in
         );
       },
     ),
-    /* Pins and the focus are judged only on a successfully finished run:
-       not before the first result, and not after a failure (a timeout). */
+    /* Pins are judged only on a successfully finished run; the focus also
+       after a failure (a timeout), since nothing more is coming. */
     test_case(
-      "dynamics are complete only for a successful result",
+      "How much of a run the dynamics cover",
       `Quick,
       () => {
         let after = (r: ProgramResult.t(ProgramResult.inner)) =>
-          Web.EvalResult.Model.dynamics_complete(
+          Web.EvalResult.Model.dynamics_progress(
             Web.EvalResult.Update.update(
               ~settings=Web.Settings.Model.init,
               UpdateResult(r),
@@ -335,29 +394,117 @@ let early = run(0, [1, 2]) in
             ).
               model,
           );
+        let show = Haz3lcore.ProbeFocus.show_progress;
         check(
-          bool,
+          string,
           "awaiting the worker",
-          false,
-          Web.EvalResult.Model.dynamics_complete(Web.EvalResult.Model.init),
-        );
-        check(bool, "evaluating", false, after(ProgramResult.evaluating));
-        check(
-          bool,
-          "failed",
-          false,
-          after(ResultFail(ProgramResult.Timeout)),
-        );
-        check(
-          bool,
-          "ok",
-          true,
-          after(
-            ResultOk({
-              result: Exp.fresh(EmptyHole),
-              state: EvaluatorState.empty,
-            }),
+          "Partial",
+          show(
+            Web.EvalResult.Model.dynamics_progress(Web.EvalResult.Model.init),
           ),
+        );
+        check(
+          string,
+          "evaluating",
+          "Partial",
+          show(after(ProgramResult.evaluating)),
+        );
+        check(
+          string,
+          "failed",
+          "Stopped",
+          show(after(ResultFail(ProgramResult.Timeout))),
+        );
+        check(
+          string,
+          "ok",
+          "Complete",
+          show(
+            after(
+              ResultOk({
+                result: Exp.fresh(EmptyHole),
+                state: EvaluatorState.empty,
+              }),
+            ),
+          ),
+        );
+      },
+    ),
+    /* An edit's first pass still sees the previous program's result. A
+       focus request must wait for the re-run, not settle on those samples. */
+    test_case(
+      "A focus request after an edit waits for the re-run",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let z =
+          switch (
+            Haz3lcore.Parser.to_zipper(
+              ~root=Exp,
+              "let f = fun x -> ^^probe(x * 10) in f(1)",
+            )
+          ) {
+          | Some(z) => z
+          | None => fail("Failed to parse")
+          };
+        let probe_id =
+          switch (z.refractors.manuals) {
+          | [(id, _)] => id
+          | _ => fail("expected one probe")
+          };
+        let cell =
+          Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+          |> cell_calculate(~is_edited=true, ~queued)
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(
+          int,
+          "the first run's samples",
+          1,
+          List.length(cell_samples(cell, probe_id)),
+        );
+        let edited =
+          switch (
+            Haz3lcore.Parser.to_zipper(
+              ~root=Exp,
+              ~zipper_init=cell_zipper(cell),
+              " + f(2)",
+            )
+          ) {
+          | Some(z) =>
+            Haz3lcore.ProbePerform.set_pending_probe([probe_id], z)
+          | None => fail("Failed to edit")
+          };
+        let cell = {
+          ...
+            Web.CellEditor.Model.mk(
+              Haz3lcore.Editor.Model.mk(~root=Exp, edited),
+            ),
+          result: cell.result,
+        };
+        let cell = cell_calculate(~is_edited=true, ~queued, cell);
+        check(bool, "the edit is re-run", true, !List.is_empty(queued^));
+        check(
+          bool,
+          "until it is, the request waits",
+          true,
+          Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
+        );
+        let cell =
+          cell
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(
+          bool,
+          "on the re-run's result it resolves",
+          true,
+          Option.is_none(cell_zipper(cell).refractors.pending_probe_cursor),
+        );
+        check(
+          int,
+          "the re-run's samples",
+          2,
+          List.length(cell_samples(cell, probe_id)),
         );
       },
     ),

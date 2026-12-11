@@ -107,7 +107,7 @@ module F = (Stepper: STEPPER) => {
       CodeEditable.Update.calculate(
         ~settings=Calc.get_value(settings),
         ~dynamics=Dynamics.Map.empty,
-        ~dynamics_complete=true,
+        ~dynamics_progress=Haz3lcore.ProbeFocus.Complete,
         ~is_edited=true, // This editor technically edits Exps, but we want a Pat, so we put it in a function to emulate that.
         ~stitch=
           x =>

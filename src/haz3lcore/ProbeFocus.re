@@ -256,14 +256,24 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
     }
   );
 
-/* `complete`: the dynamics come from a finished evaluation. While one
- * streams, each probe's samples stop wherever the evaluator has got to, so a
- * pinned call or the best-aligned sample may just not have arrived yet:
- * dropping pins and moving the focus wait for the finished result. */
+/* How much of an evaluation the dynamics cover. While one streams, each
+ * probe's samples stop wherever the evaluator has got to, so a pinned call or
+ * the best-aligned sample may just not have arrived yet. */
+[@deriving show({with_path: false})]
+type progress =
+  /* streaming, not yet run, or evaluation is off: more may come */
+  | Partial
+  /* failed part-way (in practice, timed out): nothing more is coming */
+  | Stopped
+  | Complete;
+
+/* A pin is dropped only on a finished run's samples. A focus request waits
+ * until no more samples are coming, so Step into or a new probe still lands
+ * after a timeout. */
 let editor_effects =
     (
       ~is_edited: bool,
-      ~complete: bool,
+      ~progress: progress,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       ~dynamics: Dynamics.Map.t,
@@ -272,14 +282,21 @@ let editor_effects =
     : Zipper.t => {
   /* resolve_pending_focus is not gated: it needs an exact call-stack match,
      so partial samples cannot mislead it. */
-  let when_complete = f => complete ? f : Fn.id;
+  let (judge_pin, settle_focus) =
+    switch (progress) {
+    | Partial => (false, false)
+    | Stopped => (false, true)
+    | Complete => (true, true)
+    };
+  let only_if = (ok, f) => ok ? f : Fn.id;
   z
   |> ProbePerform.remove_colliding_probes(~syntax)
-  |> when_complete(drop_dead_pin(~dynamics))
+  |> only_if(judge_pin, drop_dead_pin(~dynamics))
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
   |> align_to_indicated_probe(~is_edited, ~syntax)
   |> resolve_pending_focus(~dynamics)
-  |> when_complete(
+  |> only_if(
+       settle_focus,
        resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map),
      )
   |> ProbePerform.maybe_reset_cursor;

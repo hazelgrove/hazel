@@ -114,14 +114,13 @@ module Model = {
     | ProgramResult.ResultFail(_) => false
     };
 
-  /* Whether `dynamics` are a finished evaluation's: not while one streams
-     or after it fails part-way. Pins and the sample focus are judged only
-     on these (see ProbeFocus). */
-  let dynamics_complete = (model: t): bool =>
+  /* How much of an evaluation `dynamics` cover (see ProbeFocus). After a
+     failure they are whatever had streamed in. */
+  let dynamics_progress = (model: t): Haz3lcore.ProbeFocus.progress =>
     switch (Calc.get_value(model.result)) {
-    | ProgramResult.ResultOk(_) => true
-    | ProgramResult.ResultFail(_)
-    | ProgramResult.ResultPending(_) => false
+    | ProgramResult.ResultOk(_) => Complete
+    | ProgramResult.ResultFail(_) => Stopped
+    | ProgramResult.ResultPending(_) => Partial
     };
 
   let pending_eval_ids = (model: t): list(Id.t) =>
@@ -473,7 +472,7 @@ module Update = {
                    ~is_dynamic_term=true,
                    ~stitch=_ => exp,
                    ~dynamics=Dynamics.Map.empty,
-                   ~dynamics_complete=true,
+                   ~dynamics_progress=Haz3lcore.ProbeFocus.Complete,
                    ~is_edited=is_edited || result_changed,
                    editor,
                  ),

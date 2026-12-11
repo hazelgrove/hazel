@@ -107,7 +107,9 @@ module Update = {
         {editor, result}: Model.t,
       )
       : Model.t => {
-    /* First pass: calculate editor with current dynamics (may be stale) */
+    /* First pass: calculate editor with current dynamics (may be stale).
+       After an edit they are the previous program's, so they settle nothing:
+       the second pass does, once the result is known to be current. */
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -117,7 +119,9 @@ module Update = {
         ~stitch,
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
-        ~dynamics_complete=EvalResult.Model.dynamics_complete(result),
+        ~dynamics_progress=
+          is_edited
+            ? ProbeFocus.Partial : EvalResult.Model.dynamics_progress(result),
         ~is_dynamic_term=false,
         editor,
       );
@@ -166,7 +170,7 @@ module Update = {
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
-          ~dynamics_complete=EvalResult.Model.dynamics_complete(result),
+          ~dynamics_progress=EvalResult.Model.dynamics_progress(result),
           ~is_dynamic_term=false,
           editor,
         );

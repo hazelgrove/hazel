@@ -234,7 +234,7 @@ module Update = {
             ~is_edited=true,
             ~is_dynamic_term=true,
             ~dynamics=Dynamics.Map.empty,
-            ~dynamics_complete=true,
+            ~dynamics_progress=Haz3lcore.ProbeFocus.Complete,
             ~stitch=x => x,
             ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
             editor,

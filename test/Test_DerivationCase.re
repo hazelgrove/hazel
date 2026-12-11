@@ -57,7 +57,7 @@ let update_once =
     ~settings,
     ~autoprobe_mode=AutoProbe.Off,
     ~is_edited=true,
-    ~dynamics_complete=true,
+    ~dynamics_progress=Haz3lcore.ProbeFocus.Complete,
     new_statics,
     Language.Dynamics.Map.empty,
     model,

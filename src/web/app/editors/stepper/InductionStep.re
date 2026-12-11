@@ -190,7 +190,7 @@ module F =
         ~settings=Calc.get_value(settings),
         ~ctx=Calc.get_value(ctx).ctx,
         ~dynamics=Dynamics.Map.empty,
-        ~dynamics_complete=true,
+        ~dynamics_progress=Haz3lcore.ProbeFocus.Complete,
         ~is_edited=true,
         ~stitch=x => x,
         ~is_dynamic_term=true,

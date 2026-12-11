@@ -106,7 +106,7 @@ let tests = (
             ~statics_mode=Force,
             ~stitch=x => x,
             ~dynamics=Language.Dynamics.Map.empty,
-            ~dynamics_complete=true,
+            ~dynamics_progress=Haz3lcore.ProbeFocus.Complete,
             ~is_dynamic_term=false,
             m,
           );
@@ -260,7 +260,7 @@ let tests = (
             ~statics_mode=Force,
             ~stitch=x => x,
             ~dynamics=Language.Dynamics.Map.empty,
-            ~dynamics_complete=true,
+            ~dynamics_progress=Haz3lcore.ProbeFocus.Complete,
             ~is_dynamic_term=false,
             m,
           );
