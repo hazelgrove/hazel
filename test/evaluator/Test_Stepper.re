@@ -139,5 +139,66 @@ let tests = (
         );
       },
     ),
+    /* `nth_exp` must invert `exp_idx` for every subexpression, including
+       equal-up-to-wrapper occurrences (siblings, and a `pause` filter
+       directly around a redex, #2331). Checked on every state along the
+       evaluation of a program with a `pause` filter. */
+    test_case(
+      "nth_exp inverts exp_idx on every subexpression (#2331)",
+      `Quick,
+      () => {
+        let settings = CoreSettings.on;
+        let check_all = (e: Exp.t) => {
+          let subs = ref([]);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (cont, sub) => {
+                  subs := [sub, ...subs^];
+                  cont(sub);
+                },
+              e,
+            );
+          List.iter(subs^, ~f=sub =>
+            check(
+              bool,
+              "nth_exp (exp_idx sub e) returns sub",
+              true,
+              switch (ProofHacks.nth_exp(sub, ProofHacks.exp_idx(sub, e), e)) {
+              | Some(found) => Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
+              | None => false
+              },
+            )
+          );
+        };
+        let rec go = (fuel, exp) => {
+          check_all(exp);
+          if (fuel == 0) {
+            Alcotest.fail("Step limit exceeded");
+          };
+          switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
+          | AutoStep(step)
+          | AvailableSteps([step, ..._]) =>
+            switch (EvaluatorStep.take_step(step)) {
+            | Some(exp) => go(fuel - 1, exp)
+            | None => Alcotest.fail("take_step failed")
+            }
+          | AvailableSteps([]) => ()
+          };
+        };
+        go(
+          100,
+          elaborate(
+            parse_exp(
+              {|let fac : Int -> Int =
+                  fun n -> if n < 2 then 2 else n * fac(n - 1)
+                in
+                pause fac($v) in
+                fac(3) + fac(3)|},
+            ),
+          ),
+        );
+      },
+    ),
   ],
 );

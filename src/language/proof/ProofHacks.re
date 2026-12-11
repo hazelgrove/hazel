@@ -6,12 +6,12 @@ exception Found(Exp.t);
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
-// Given an expression e1 that appears in e2, count how many
-// times e1 appears with a different id before e1 in e2 (in pre-order).
-// Matches are descended into, as e1 may sit inside an occurrence that
-// is equal to it only up to the wrappers equality ignores, e.g. a
-// `pause` filter directly around a redex (#2331). `nth_exp` must
-// count the same way.
+// Given an expression e1 that appears in e2, count the occurrences
+// (up to `Equality.ignoring_ascriptions`) that precede e1 in pre-order,
+// i.e. both earlier occurrences and enclosing ones. Matches are
+// descended into, as e1 may sit inside an occurrence that is equal to
+// it only up to the wrappers equality ignores, e.g. a `pause` filter
+// directly around a redex (#2331). `nth_exp` must count the same way.
 let exp_idx = (e1: Exp.t, e2: Exp.t) => {
   let n = ref(0);
   switch (
