@@ -136,7 +136,41 @@ let stepper_tests = [
   ),
 ];
 
+/* The hole wraps the call that failed as written, not a copy rebuilt by the
+   builtin, so a call made with |> keeps its shape, as an operator's does. */
+let piped_hole = (name, args, err) =>
+  dynamic_error_hole(ap(Reverse, builtin_fun(name), tuple(args)), err);
+
+let pipeline_tests = [
+  evaluates_to(
+    "(7, 0) |> int_mod",
+    piped_hole("int_mod", [int(7), int(0)], DivideByZero),
+  ),
+  evaluates_to(
+    "(7., 0.) |> float_mod",
+    piped_hole("float_mod", [float(7.), float(0.)], DivideByZero),
+  ),
+  term_evaluates_to(
+    "(7, 0) |> sint_mod",
+    ap(Reverse, builtin_fun("sint_mod"), tuple([sint(7), sint(0)])),
+    piped_hole("sint_mod", [sint(7), sint(0)], DivideByZero),
+  ),
+  term_evaluates_to(
+    "(7, 0) |> nat_mod",
+    ap(Reverse, builtin_fun("nat_mod"), tuple([nat7, nat0])),
+    piped_hole("nat_mod", [nat7, nat0], DivideByZero),
+  ),
+  evaluates_to(
+    {|("abc", 5, 2) |> string_sub|},
+    piped_hole(
+      "string_sub",
+      [string("abc"), int(5), int(2)],
+      IndexOutOfBounds,
+    ),
+  ),
+];
+
 let tests = (
   "Evaluator.DynamicErrors",
-  evaluation_tests @ value_checker_tests @ stepper_tests,
+  evaluation_tests @ pipeline_tests @ value_checker_tests @ stepper_tests,
 );

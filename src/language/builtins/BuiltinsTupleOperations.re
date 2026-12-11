@@ -35,7 +35,7 @@ let builtins: list(BuiltinsUtil.fn) = [
               ),
             unboxed,
           )
-          |> Option.map(~f=Exp.to_tuple);
+          |> Option.map(~f=entries => Ok(Exp.to_tuple(entries)));
 
         | _ => None
         }
@@ -80,7 +80,7 @@ let builtins: list(BuiltinsUtil.fn) = [
               ),
           entries,
         );
-      Some(IdTagged.FreshGrammar.Exp.list_lit(unpivoted_entries));
+      Some(Ok(IdTagged.FreshGrammar.Exp.list_lit(unpivoted_entries)));
     },
     custom_statics: Some(Ctx.ToLvs),
   },
@@ -124,7 +124,7 @@ let builtins: list(BuiltinsUtil.fn) = [
           tuple_entries,
         );
 
-      Some(Exp.to_tuple(tuple_entries));
+      Some(Ok(Exp.to_tuple(tuple_entries)));
     },
     custom_statics: None,
   },
@@ -162,7 +162,7 @@ let builtins: list(BuiltinsUtil.fn) = [
                   IdTagged.FreshGrammar.Exp.(dot(tup, label(l))),
               labels,
             );
-          Some(Exp.to_tuple(entries));
+          Some(Ok(Exp.to_tuple(entries)));
         | None => None
         };
       };
@@ -205,7 +205,7 @@ let builtins: list(BuiltinsUtil.fn) = [
                   ),
               labels,
             );
-          Some(Exp.to_tuple(entries));
+          Some(Ok(Exp.to_tuple(entries)));
         | None => None
         };
       };
@@ -258,7 +258,7 @@ let builtins: list(BuiltinsUtil.fn) = [
                 },
               entries,
             );
-          Some(Exp.to_tuple(entries));
+          Some(Ok(Exp.to_tuple(entries)));
         | None => None
         };
       };
@@ -272,7 +272,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     imp: d => {
       let-unbox entries = (LabeledTupleEntries, d);
       let entries = List.filter_map(~f=((_, e)) => Some(e), entries);
-      Some(Exp.to_tuple(entries));
+      Some(Ok(Exp.to_tuple(entries)));
     },
     custom_statics: Some(OmitAllLabels),
   },
