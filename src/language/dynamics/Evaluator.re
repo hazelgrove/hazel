@@ -120,6 +120,20 @@ let rec evaluate =
   let evaluate =
     evaluate(~prev, ~track_reuse, ~reused_ids, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
+  /* Directly under a `Closure`, a value that needs an environment (a
+   * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
+   * supplies it. Note when that happens, so the cache entry recorded for
+   * this id can carry the environment itself: an entry is replayed wherever
+   * its id is reached again, where no enclosing `Closure` will supply it. */
+  let omitted_closure = ref(false);
+  let in_closure =
+    Option.map(
+      in_closure,
+      ~f=(f, ()) => {
+        omitted_closure := true;
+        f();
+      },
+    );
   /* Outbox publication keys only on proper program nodes
    * (EvalInfo.is_program_node).
    * Administrative/stepped intermediates never publish: doing so either
@@ -442,7 +456,10 @@ let rec evaluate =
               IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
             ),
           prev_probe_targets,
-          value: final_value,
+          value:
+            omitted_closure^
+              ? IdTagged.FreshGrammar.Exp.closure(env, final_value)
+              : final_value,
           state: replay_state(state^),
         };
 
