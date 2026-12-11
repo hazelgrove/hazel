@@ -588,11 +588,12 @@ let suppression_tests = (
       ~code="let m : (x=Int) = (x=1) in let ab = 1 in m.a¦",
       ~expect=None /* "ab" from context is suppressed */
     ),
-    /* label_sort=true suppresses even when cls is not Label */
+    /* A label is offered only the tuple's labels, so a prefix none of them
+       extends gets no suggestion */
     tydi_test(
       ~name="Dot position: non-matching label prefix",
       ~code="let m : (abc=Int) = (abc=1) in let xyz = 1 in m.x¦",
-      ~expect=None /* "xyz" suppressed because label_sort=true */
+      ~expect=None /* "xyz" from context is suppressed */
     ),
   ],
 );
