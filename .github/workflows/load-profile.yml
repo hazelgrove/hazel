@@ -1,6 +1,6 @@
 # Where a slide's load goes (^ticket(1006)): scripts/load_profile.mjs loads each slide cold in Chrome with a CPU
 # profile of the page and its workers, maps the samples through the build's source map to .re files and functions,
-# and totals them. The build is a release build with an inline source map added (the deployed build, plus the map).
+# and totals them. The build is a release build with names and source lines (--pretty --debuginfo) added (the deployed build, plus the map).
 name: Slide load profile
 
 on:
@@ -26,11 +26,11 @@ jobs:
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
-      - name: Build Release, with an inline source map
+      - name: Build Release, with names and source lines (--pretty --debuginfo)
         run: |
           export DUNE_CACHE=enabled
-          sed -i 's/(flags (:standard)))))/(flags (:standard --source-map-inline)))))/' src/web/dune
-          grep -n "source-map-inline" src/web/dune
+          sed -i 's/(flags (:standard)))))/(flags (:standard --pretty --debuginfo)))))/' src/web/dune
+          grep -n "debuginfo" src/web/dune
           dune build src --profile release
           ls -la _build/default/src/web/www/
 

@@ -18,13 +18,22 @@ const [base, www, out, ...slugs] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
 
 // the inline source maps of the page's two scripts, read once
-const maps = {};
+const maps = {}, tags = {};
 for (const f of ["hazel.js", "worker.js"]) {
   const p = path.join(www, f);
   if (!fs.existsSync(p)) continue;
   const src = fs.readFileSync(p, "utf8");
   const m = src.match(/\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,([A-Za-z0-9+/=]+)\s*$/);
-  if (!m) { console.log(`${f}: no inline source map; samples stay as JS positions`); continue; }
+  if (!m) {
+    // a --pretty --debuginfo build: each line's code is tagged /*<<src/…re:LINE:COL>>*/ (or //# LINE "file");
+    // a function's location is the first tag at or after its start, within a few lines
+    const lines = src.split("\n"), tag = /\/\*<<([^:>]+):(\d+):\d+>>\*\/|\/\/# (\d+) "([^"]+)"/g;
+    const at = new Array(lines.length).fill(null);
+    lines.forEach((l, i) => { let x, last = null; tag.lastIndex = 0; while ((x = tag.exec(l))) last = x[1] ? [x[1], +x[2]] : [x[4], +x[3]]; at[i] = last; });
+    tags[f] = at;
+    console.log(`${f}: ${(src.length / 1e6).toFixed(1)} MB, no source map; ${at.filter(Boolean).length} lines tagged by --debuginfo`);
+    continue;
+  }
   maps[f] = new SourceMapConsumer(JSON.parse(Buffer.from(m[1], "base64").toString("utf8")));
   console.log(`${f}: ${(src.length / 1e6).toFixed(1)} MB, source map read`);
 }
@@ -37,6 +46,13 @@ const where = (cf) => {
   if (m && cf.lineNumber >= 0) {
     const o = m.originalPositionFor({ line: cf.lineNumber + 1, column: cf.columnNumber });
     if (o.source) return { file: o.source.replace(/^.*?\/(src\/|_build\/default\/)/, "$1").replace(/^\.\.\//g, ""), fn: `${o.name || cf.functionName || "?"}:${o.line}` };
+  }
+  const t = tags[file];
+  if (t && cf.lineNumber >= 0) {
+    let hit = null;
+    for (let i = cf.lineNumber; i < Math.min(t.length, cf.lineNumber + 6) && !hit; i++) hit = t[i];
+    for (let i = cf.lineNumber - 1; i >= 0 && !hit && i > cf.lineNumber - 200; i--) hit = t[i];
+    if (hit) return { file: hit[0].replace(/^.*?\/(src\/)/, "$1"), fn: `${cf.functionName || "?"}:${hit[1]}` };
   }
   if (!cf.url) return { file: "(native)", fn: cf.functionName || "(anonymous)" };
   return { file: file || cf.url, fn: cf.functionName || "(anonymous)" };
@@ -94,7 +110,7 @@ for (const slug of slugs) {
   try {
     await page.waitForFunction(
       () => !document.querySelector(".loading") &&
-        (!location.search.includes("slide=livelits") || document.querySelector(".user-livelit svg, .user-livelit canvas, .user-livelit hazel-canvas, .user-livelit table")),
+        (!location.search.includes("slide=livelits") || document.querySelector(".user-livelit svg, .user-livelit canvas, .user-livelit hazel-canvas, .user-livelit table, .user-livelit button")),
       { polling: 250, timeout: 240000 });
     tReady = Date.now() - t0;
   } catch (e) { err = e.message; }
