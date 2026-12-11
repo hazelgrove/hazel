@@ -413,21 +413,30 @@ let check_row = (~wrap: bool, fam: Form.family, mold: Mold.t): option(string) =>
     } else {
       /* Sum entries are variants, not Typ terms: is_hole(root) already
          rejects a BadEntry, and a constructor application's Ap tile id
-         maps to the MultiHole that parse_sum_term reads back. */
-      let kids =
-        switch (root) {
-        | Typ({term: Sum(_), _}) => []
-        | _ => kids
-        };
+         maps to the MultiHole that parse_sum_term reads back. Check each
+         variant's payload type directly instead of looking up kid_ids. */
       let bad_kid =
-        kids
-        |> List.concat_map(~f=kid_ids)
-        |> List.exists(~f=id =>
-             switch (Id.Map.find_opt(id, map)) {
-             | Some(t) => is_hole(t)
-             | None => false
-             }
-           );
+        switch (root) {
+        | Typ({term: Sum(entries), _}) =>
+          List.exists(
+            ~f=
+              fun
+              | Language.ConstructorMap.Variant(_, _, Some(u)) =>
+                is_hole(Typ(u))
+              | Variant(_, _, None)
+              | BadEntry(_) => false,
+            entries,
+          )
+        | _ =>
+          kids
+          |> List.concat_map(~f=kid_ids)
+          |> List.exists(~f=id =>
+               switch (Id.Map.find(map, id)) {
+               | Some(t) => is_hole(t)
+               | None => false
+               }
+             )
+        };
       bad_kid ? Some("a kid parses as a hole") : None;
     }
   };
@@ -609,16 +618,29 @@ let folded_ctor_tests = [
 /* Folding the literal of a negative-literal pattern keeps it a literal
    (the minus used to be stranded, a hole). */
 let folded_neg_literal_tests = [
-  test_case("folded literal under a pattern minus is a literal", `Quick, () =>
+  test_case(
+    "folded int literal under a pattern minus is a literal", `Quick, () =>
     switch (parse_term("case 0 | -^^fold(1) => 1 | _ => 0 end").term) {
     | Match(_, [({term: Atom(Int(n)), _}, _), _]) =>
       check(string, "literal", "-1", Bigint.to_string(n))
     | _ => Alcotest.fail("expected the first rule's pattern to be -1")
     }
   ),
+  test_case(
+    "folded float literal under a pattern minus is a literal", `Quick, () =>
+    switch (parse_term("case 0.0 | -^^fold(1.5) => 1 | _ => 0 end").term) {
+    | Match(_, [({term: Atom(Float(f)), _}, _), _]) =>
+      check(float(0.0), "literal", -1.5, f)
+    | _ => Alcotest.fail("expected the first rule's pattern to be -1.5")
+    }
+  ),
   no_static_errors(
-    "folded negative literal pattern typechecks",
+    "folded negative int literal pattern typechecks",
     "case 0 | -^^fold(1) => 1 | -^^fold(2) => 2 | _ => 0 end",
+  ),
+  no_static_errors(
+    "folded negative float literal pattern typechecks",
+    "case 0.0 | -^^fold(1.5) => 1 | -^^fold(2.5) => 2 | _ => 0 end",
   ),
 ];
 
