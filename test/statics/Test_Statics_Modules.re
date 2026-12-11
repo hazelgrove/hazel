@@ -1214,6 +1214,81 @@ let test_missing_member_mark =
     | _ => false,
   );
 
+/* A member whose pattern takes no type from the signature, like a
+   constructor pattern's, is checked only by the module as a whole: its
+   mismatch is reported there beside any missing or extra members. */
+let mismatch_beside_test = (name, source, other: Language.Mark.t => bool) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let marks = marks_of(source);
+      Alcotest.(check(bool))(
+        "other mark",
+        true,
+        List.exists(~f=other, marks),
+      );
+      Alcotest.(check(bool))(
+        "mismatch mark",
+        true,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ExpectationMismatch(_) => true
+            | _ => false,
+          marks,
+        ),
+      );
+    },
+  );
+
+let test_unchecked_member_mismatch_beside_extra =
+  mismatch_beside_test(
+    "A constructor-pattern member that does not fit is reported beside an extra member",
+    {|type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true|},
+    fun
+    | Language.Mark.ModuleExtraMembers(["z"]) => true
+    | _ => false,
+  );
+
+let test_unchecked_member_mismatch_beside_missing =
+  mismatch_beside_test(
+    "A constructor-pattern member that does not fit is reported beside a missing member",
+    {|type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m.x && true|},
+    fun
+    | Language.Mark.ModuleMissingMembers(["y"]) => true
+    | _ => false,
+  );
+
+let test_conflicting_list_member_mismatch_beside_extra =
+  mismatch_beside_test(
+    "A list-pattern member the signature types differently is reported beside an extra member",
+    {|let m : { let a : Int; let b : Bool } = { let [a, b] = [1, 2]; let z = 3 } in m.b && true|},
+    fun
+    | Language.Mark.ModuleExtraMembers(["z"]) => true
+    | _ => false,
+  );
+
+let test_unchecked_member_fits_beside_extra =
+  Alcotest.test_case(
+    "A constructor-pattern member that fits leaves only the extra member reported",
+    `Quick,
+    () =>
+    Alcotest.(check(bool))(
+      "only extra-member marks",
+      true,
+      List.for_all(
+        ~f=
+          fun
+          | Language.Mark.ModuleExtraMembers(["z"]) => true
+          | _ => false,
+        marks_of(
+          {|type T = + A(Bool) in let m : { let x : Bool } = { let A(x) = A(true); let z = 2 } in m.x && true|},
+        ),
+      ),
+    )
+  );
+
 let test_type_member_mismatch_mark =
   has_mark_test(
     "Differing type member is reported on the type item",
@@ -3745,6 +3820,10 @@ let tests = (
     test_extra_member_mark,
     test_extra_type_member_mark,
     test_missing_member_mark,
+    test_unchecked_member_mismatch_beside_extra,
+    test_unchecked_member_mismatch_beside_missing,
+    test_conflicting_list_member_mismatch_beside_extra,
+    test_unchecked_member_fits_beside_extra,
     test_type_member_mismatch_mark,
     test_type_member_mismatch_on_the_definition,
     test_type_member_mismatch_with_right_definition,
