@@ -209,6 +209,77 @@ let replace_by_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
     exp,
   );
 
+/* `selector` with as many of its subterms replaced by `$e` as keep
+ * `nth_env_target` resolving it to the node with id `node` in `goal`, at
+ * an index no greater than `index`, and the index it resolves at. Only a
+ * replacement that passes this check is kept, so a `selector` that misses
+ * the node comes back unchanged. Subterms are tried outermost first, then
+ * left to right, so a whole argument becomes one `$e` before its parts are
+ * tried. */
+let generalize =
+    (
+      ~statics: ProofStatics.t,
+      ~env: Environment.t(Exp.t),
+      ~index: int,
+      selector: Exp.t,
+      node: Id.t,
+      goal: Exp.t,
+    )
+    : (Exp.t, int) => {
+  let index_of = candidate =>
+    List.init(index + 1, ~f=n => n)
+    |> List.find(~f=n =>
+         Option.equal(
+           Id.equal,
+           Option.map(
+             ~f=Exp.rep_id,
+             nth_env_target(~statics, ~env, candidate, n, goal),
+           ),
+           Some(node),
+         )
+       );
+  List.fold_left(
+    ~f=
+      ((current, _) as best, sub) =>
+        switch (Exp.find_by_id(Exp.rep_id(sub), current)) {
+        /* Inside a subterm already replaced. */
+        | None => best
+        /* The `_` of `f(_, x)` is what makes it a partial application:
+         * written as `$e(…)` it reads back as a call. */
+        | Some({term: Deferral(_), _}) => best
+        | Some(_) =>
+          let candidate =
+            replace_by_id(
+              Exp.rep_id(sub),
+              current,
+              Exp.fresh(Wildcard(AnyExp)),
+            );
+          switch (index_of(candidate)) {
+          | Some(n) => (candidate, n)
+          | None => best
+          };
+        },
+    ~init=(selector, index),
+    in_source_order(~stop=_ => false, selector),
+  );
+};
+
+/* The node of `onto` at the position the node with id `id` has in
+ * `from`, for two copies of one term with different ids. */
+let rec at_same_position =
+        (~from: Exp.t, ~onto: Exp.t, id: Id.t): option(Exp.t) =>
+  if (Id.equal(Exp.rep_id(from), id)) {
+    Some(onto);
+  } else {
+    let (from_kids, onto_kids) = (children(from), children(onto));
+    List.length(from_kids) == List.length(onto_kids)
+      ? List.zip_exn(from_kids, onto_kids)
+        |> List.find_map(~f=((f, o)) =>
+             at_same_position(~from=f, ~onto=o, id)
+           )
+      : None;
+  };
+
 /* The patterns binding variables around the node with id `id` in `e`,
  * outermost first: the parameters of the
  * `fun`s, `fix`es and `forall`s it is inside, the patterns of the
