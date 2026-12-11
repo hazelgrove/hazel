@@ -277,6 +277,7 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | TypAp(_) => Precedence.ap
   | UnOp(Bool(Not), _) => Precedence.not_
   | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), _) => Precedence.neg
+  | UnOp(Int(BitNot) | Nat(BitNot) | Float(BitNot) | SInt(BitNot), _) => Precedence.neg
   | Cons(_) => Precedence.cons
   | Ap(Reverse, _, _) => Precedence.eqs
   | ListConcat(_) => Precedence.concat
@@ -705,7 +706,14 @@ let rec parenthesize =
       parenthesize(e) |> paren_at(Precedence.plus),
     )
     |> rewrap;
-  | UnOp((Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
+  | UnOp(
+      (
+        Int(Minus) | Nat(Minus) | SInt(Minus) | Int(BitNot) | Nat(BitNot) |
+        SInt(BitNot) |
+        Float(BitNot)
+      ) as op,
+      e,
+    ) =>
     UnOp(op, parenthesize(e) |> paren_at(Precedence.neg)) |> rewrap
   | BinOp(op, e1, e2) =>
     (
@@ -2447,6 +2455,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(UnaryMinus, id, [])] @ e);
+  | UnOp(Int(BitNot) | Nat(BitNot) | SInt(BitNot) | Float(BitNot), e) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e);
+    wrap(exp, [mk_form(BitNot, id, [])] @ e);
   | UnOp(Float(Minus), _) =>
     failwith(
       "ExpToSegment: UnOp(Float(Minus)) should have been rewritten by parenthesize",

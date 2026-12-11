@@ -121,6 +121,14 @@ let rows_of: family => list(row) =
   | Power => [mk_infix(Exp, P.power)]
   | FPower => [mk_infix(Exp, P.power)]
   | Divide => [mk_infix(Exp, P.mult)]
+  | BitAnd => [mk_infix(Exp, P.bit_and)]
+  | BitOr => [mk_infix(Exp, P.bit_or)]
+  | BitXor => [mk_infix(Exp, P.bit_xor)]
+  | BitNot => [mk_prefix(Exp, P.neg)]
+  | ShiftLeft => [mk_infix(Exp, P.shift)]
+  | ShiftRight => [mk_infix(Exp, P.shift)]
+  | RotateLeft => [mk_infix(Exp, P.shift)]
+  | RotateRight => [mk_infix(Exp, P.shift)]
   | Equals => [mk_infix(Exp, P.eqs), mk_infix(Drv(Exp), P.eqs)]
   | StringConcat => [mk_infix(Exp, P.concat)]
   | Lt => [mk_infix(Exp, P.eqs), mk_infix(Drv(Exp), P.eqs)]
@@ -332,10 +340,10 @@ let defs_of_rows = (fam: family): list(def) => {
      });
 };
 
-/* Priority between families that share a label. Four labels each
+/* Priority between families that share a label. Five labels each
  * belong to two families — ["(", ")"] to Parens/Ap, ["-"] to
  * Minus/UnaryMinus, ["+"] to Plus/SumSingle, ["|-"] to
- * Entail/UnaryEntail. Where both families have a row at the same out
+ * Entail/UnaryEntail, ["~"] to BitXor/BitNot. Where both families have a row at the same out
  * sort, classify_label stores the lower-ranked family and remold
  * offers candidates in rank order (ties keep family declaration
  * order); the intended orders are pinned in
@@ -360,6 +368,9 @@ let same_label_rank = (fam: family, out: Sort.t): int =>
   /* ["|-"]: bin Entail over prefix UnaryEntail */
   | (Entail, _) => 0
   | (UnaryEntail, _) => 1
+  /* ["~"]: bin BitXor over prefix BitNot, as for ["-"] at Exp */
+  | (BitXor, _) => 0
+  | (BitNot, _) => 1
   | _ => 0
   };
 
@@ -376,7 +387,19 @@ let forms: list((family, def)) =
  * This category is doubly nominative in that it has proven hard
  * to derive automatically; typically these are annoying bacause
  * they have a prefix that occurs more commonly */
-let annoying_delims = ["|>", "||", "::", "!=", "!=.", "**."];
+let annoying_delims = [
+  "|>",
+  "||",
+  "::",
+  "!=",
+  "!=.",
+  "**.",
+  /* bit operations whose prefixes are far more common: `.` projects,
+     `<<` shifts */
+  ".|.",
+  "<<>",
+  "<>>",
+];
 let is_annoying_delim = t =>
   List.mem(annoying_delims, t, ~equal=String.equal);
 

@@ -56,6 +56,31 @@ let evaluation_tests = [
       IndexOutOfBounds,
     ),
   ),
+  /* bit operations: a negative Int shift count; an SInt result past the
+     host int (64-bit results; SInt is held in a host int today) */
+  evaluates_to(
+    "1 << -1",
+    dynamic_error_hole(
+      bin_op(Int(ShiftLeft), int(1), int(-1)),
+      NegativeShift,
+    ),
+  ),
+  term_evaluates_to(
+    "8 >> -2",
+    bin_op(Int(ShiftRight), int(8), int(-2)),
+    dynamic_error_hole(
+      bin_op(Int(ShiftRight), int(8), int(-2)),
+      NegativeShift,
+    ),
+  ),
+  term_evaluates_to(
+    "use SInt in 1 << 63",
+    bin_op(SInt(ShiftLeft), sint(1), sint(63)),
+    dynamic_error_hole(
+      bin_op(SInt(ShiftLeft), sint(1), sint(63)),
+      IntegerTooBig,
+    ),
+  ),
   /* the hole appears once, not nested */
   evaluates_to(
     "int_mod(7, 0) + 1",
