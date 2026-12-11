@@ -3032,7 +3032,13 @@ and upat_to_info_map =
               | Some(l) => Labeled(IdTagged.IdTag.temp(), l, value_ty)
               | None => Unlabeled(value_ty)
               };
-            let constraint_ = info.constraint_;
+            /* While either label is unknown the entry may not match its
+               field at all, as a hole may not */
+            let constraint_ =
+              switch (TupleEntry.labels_agree(entry, ana)) {
+              | None => Coverage.Constraint.Hole(Some(info.constraint_))
+              | Some(true | false) => info.constraint_
+              };
             (
               info.ctx,
               tys @ [entry_ty],

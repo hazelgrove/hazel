@@ -1283,6 +1283,31 @@ let exhaustive_ints_with_wilds =
     |},
   );
 
+/* Menhir reads no label hole, so these parse as the editor does */
+let no_errors_editor_parse = (name: string, code: string) =>
+  test_case(name, `Quick, () =>
+    Alcotest.check(
+      testable_error_map,
+      "Static Errors",
+      Id.Map.empty,
+      collect_errors(statics(parse_exp(code))) |> issue_map_of_marks_map,
+    )
+  );
+
+/* Whether an entry matches its field is open while either label is unknown,
+   so it may not match, as a hole may not: the wildcard after it is needed */
+let unknown_label_scrutinee_irredundant =
+  no_errors_editor_parse(
+    "Unknown label in the scrutinee: a later wildcard is not redundant",
+    "case (?=1, b=2) | (x, y) => x | _ => 0 end",
+  );
+
+let unknown_label_pattern_irredundant =
+  no_errors_editor_parse(
+    "Unknown label in a pattern: a later wildcard is not redundant",
+    "case (a=1, b=2) | (?=x, b=y) => x | _ => 0 end",
+  );
+
 let exhaustive_strings_with_wilds =
   no_errors(
     "Exhaustive Strings Tuples with Wilds",
@@ -1388,6 +1413,8 @@ let tests = (
     function_scrutinee,
     type_function_scrutinee,
     fun_labeled_tuple,
+    unknown_label_scrutinee_irredundant,
+    unknown_label_pattern_irredundant,
     exhaustive_ints_with_wilds,
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
