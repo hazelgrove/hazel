@@ -906,7 +906,13 @@ module View = {
     );
   };
 
-  let top_bar = (~globals, ~inject: Update.t => Ui_effect.t(unit), ~editors) =>
+  let top_bar =
+      (
+        ~globals,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~editors,
+        ~edit_history,
+      ) =>
     div(
       ~attrs=[Attr.id("top-bar")],
       [
@@ -929,6 +935,7 @@ module View = {
             ),
           ],
         ),
+        edit_history,
         build_info_view,
       ],
     );
@@ -937,6 +944,7 @@ module View = {
       (
         ~get_log_and: (string => unit) => unit,
         ~log_model,
+        ~edit_history,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
         {globals, editors, explain_this: explainThisModel, selection} as model: Model.t,
@@ -1039,7 +1047,7 @@ module View = {
     };
 
     [
-      top_bar(~globals, ~inject, ~editors),
+      top_bar(~globals, ~inject, ~editors, ~edit_history),
       closure_cursor_bar,
       div(
         ~attrs=[
@@ -1062,6 +1070,7 @@ module View = {
   let view =
       (
         ~log_model,
+        ~edit_history,
         ~get_log_and,
         ~inject: Update.t => Ui_effect.t(unit),
         model: Model.t,
@@ -1079,7 +1088,14 @@ module View = {
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
       [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      @ main_view(
+          ~log_model,
+          ~edit_history,
+          ~get_log_and,
+          ~cursor,
+          ~inject,
+          model,
+        ),
     );
   };
 };
