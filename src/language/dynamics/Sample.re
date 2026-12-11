@@ -175,28 +175,22 @@ module Map = {
 
   let empty = Id.Map.empty;
 
-  let lookup = (id, map) =>
-    Id.Map.find_opt(id, map) |> Option.map(~f=List.rev);
+  let lookup = (id, map) => Id.Map.find(map, id) |> Option.map(~f=List.rev);
 
   let fold = (f, map: t, init) =>
-    Id.Map.fold(
-      (id, samples, acc) => f(id, List.rev(samples), acc),
-      map,
-      init,
+    Id.Map.fold(map, ~init, ~f=(~key as id, ~data as samples, acc) =>
+      f(id, List.rev(samples), acc)
     );
 
   let extend = (id, report, map: t) =>
-    Id.Map.update(
-      id,
-      opt =>
-        switch (opt) {
-        | Some(a) => Some([report, ...a])
-        | None => Some([report])
-        },
-      map,
+    Id.Map.change(map, id, ~f=opt =>
+      switch (opt) {
+      | Some(a) => Some([report, ...a])
+      | None => Some([report])
+      }
     );
 
-  let finalize = (map: t): t => Id.Map.map(List.rev, map);
+  let finalize = (map: t): t => Id.Map.map(map, ~f=List.rev);
 
   /* Ascription dominance: a non-empty call_stack sample is dominated by
    * an existing empty call_stack sample for the same syntax_id. Guards
@@ -207,7 +201,7 @@ module Map = {
    * minting path and the batch fold — both go through
    * ObsTrace.fold_step. */
   let dominated = (sample: sample, map: t): bool =>
-    switch (Id.Map.find_opt(sample.syntax_id, map)) {
+    switch (Id.Map.find(map, sample.syntax_id)) {
     | Some(existing) =>
       List.exists(
         ~f=
@@ -661,17 +655,14 @@ module Selection = {
     | Some((a, has)) when phys_equal(a, all) => has
     | _ =>
       let fns: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(16);
-      Id.Map.iter(
-        (_, samples) =>
-          List.iter(samples, ~f=(s: t) =>
-            switch (s.call_stack) {
-            | [{fn_def_id: Some(fn), _}, ..._]
-                when is_probe_origin(s.origin) =>
-              Stdlib.Hashtbl.replace(fns, fn, ())
-            | _ => ()
-            }
-          ),
-        all,
+      Id.Map.iter(all, ~f=samples =>
+        List.iter(samples, ~f=(s: t) =>
+          switch (s.call_stack) {
+          | [{fn_def_id: Some(fn), _}, ..._] when is_probe_origin(s.origin) =>
+            Stdlib.Hashtbl.replace(fns, fn, ())
+          | _ => ()
+          }
+        )
       );
       let has = fn => Stdlib.Hashtbl.mem(fns, fn);
       lines_memo := Some((all, has));
@@ -885,23 +876,21 @@ module Selection = {
       | [] => None
       };
     let instances = ref([]);
-    Id.Map.iter(
-      (_, samples) =>
-        List.iter(samples, ~f=(s: t) =>
-          if (is_probe_origin(s.origin)) {
-            let c = call_of(s.call_stack);
-            if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
-              Stdlib.Hashtbl.replace(shown, s.syntax_id, ());
-            };
-            if (!List.is_empty(c.samples)) {
-              c.samples = [s, ...c.samples];
-            } else if (beneath_root(c)) {
-              instances := [c, ...instances^];
-              c.samples = [s];
-            };
-          }
-        ),
-      all,
+    Id.Map.iter(all, ~f=samples =>
+      List.iter(samples, ~f=(s: t) =>
+        if (is_probe_origin(s.origin)) {
+          let c = call_of(s.call_stack);
+          if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
+            Stdlib.Hashtbl.replace(shown, s.syntax_id, ());
+          };
+          if (!List.is_empty(c.samples)) {
+            c.samples = [s, ...c.samples];
+          } else if (beneath_root(c)) {
+            instances := [c, ...instances^];
+            c.samples = [s];
+          };
+        }
+      )
     );
     /* Execution order: a call's key is the first step anything beneath it
      * ran, so a call sorts before the calls it makes (ties: shallower
@@ -968,8 +957,13 @@ module Selection = {
           Option.iter(fn, ~f=fn => Stdlib.Hashtbl.replace(shown_fns, fn, ()));
           let chosen =
             List.fold(samples, ~init=chosen, ~f=(chosen, s: t) =>
-              Id.Map.mem(s.syntax_id, chosen)
-                ? chosen : Id.Map.add(s.syntax_id, ref_of_sample(s), chosen)
+              Id.Map.mem(chosen, s.syntax_id)
+                ? chosen
+                : Id.Map.set(
+                    chosen,
+                    ~key=s.syntax_id,
+                    ~data=ref_of_sample(s),
+                  )
             );
           List.iter(samples, ~f=(s: t) =>
             Stdlib.Hashtbl.replace(shown, s.syntax_id, ())
@@ -1037,7 +1031,7 @@ module Selection = {
   let below_of =
       (~cursor: Focus.t, ~probe_id: Id.t, all: Id.Map.t(list(t))): below => {
     let (path, chosen) = coordinated(~cursor, all);
-    Coordinated(Id.Map.find_opt(probe_id, chosen), path);
+    Coordinated(Id.Map.find(chosen, probe_id), path);
   };
 
   /* Find the sample most aligned with the sightline.

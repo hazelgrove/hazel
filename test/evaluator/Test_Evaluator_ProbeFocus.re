@@ -24,7 +24,7 @@ type editor = {
 let ephemeral_on_row =
     (z: Haz3lcore.Zipper.t, syntax: Haz3lcore.CachedSyntax.t, row: int): Id.t =>
   switch (
-    Id.Map.bindings(z.refractors.multis.ephemerals)
+    Id.Map.to_alist(z.refractors.multis.ephemerals)
     |> List.map(~f=fst)
     |> List.filter(~f=id =>
          switch (
@@ -505,15 +505,16 @@ let tests = (
         let id3 = probe_on_row(ed, 3);
         let id4 = probe_on_row(ed, 4);
         let stale =
-          Id.Map.add(
-            id4,
-            List.map(samples_of(ed, id3), ~f=(s: Sample.t) =>
-              {
-                ...s,
-                syntax_id: id4,
-              }
-            ),
+          Id.Map.set(
             ed.dynamics,
+            ~key=id4,
+            ~data=
+              List.map(samples_of(ed, id3), ~f=(s: Sample.t) =>
+                {
+                  ...s,
+                  syntax_id: id4,
+                }
+              ),
           );
         /* the edit's pass leaves the request for the next one */
         let z' =

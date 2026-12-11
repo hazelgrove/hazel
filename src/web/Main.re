@@ -354,7 +354,10 @@ let start = default_model => {
         ProbeStagger.update(~font_metrics);
         /* flip open probe sample menus that run out of room (once the
            staggering above has settled where their samples are) */
-        SampleMenuPlacement.update_all();
+        SampleMenuPlacement.update_all(
+          ~open_id=Haz3lcore.ProbeProj.Settings.open_dropdown^,
+          ~sticky=Haz3lcore.ProbeProj.Settings.sticky^,
+        );
         SampleAnchor.consume();
         seed_visible_rows(model, ~dispatch=a =>
           app_inject(a) |> Bonsai.Effect.Expert.handle
