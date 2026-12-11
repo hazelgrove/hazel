@@ -517,7 +517,8 @@ let rec misfit_part =
        in ctx (as Typ.meet does, so Var(t) meets only itself), and recurse.
        Returns None (mark whole) if renaming would shadow or capture. */
     let shadows = name =>
-      Option.is_some(Ctx.lookup_tvar(ctx, name)) || Ctx.is_base_typ(name);
+      Option.is_some(Ctx.lookup_tvar(ctx, name))
+      || Ctx.is_base_typ(TyVar.of_written(TyVar.written(name)));
     let under_binder = (ann_tp, ann_body, ana_tp, ana_body) =>
       switch (TPat.tyvar_of_utpat(ann_tp), TPat.tyvar_of_utpat(ana_tp)) {
       | (Some(ann_name), Some(ana_name)) =>

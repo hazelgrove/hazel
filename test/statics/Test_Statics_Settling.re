@@ -665,6 +665,17 @@ let tests = (
       ],
     ),
     marks_anywhere(
+      "A base-type binder renamed under another of that name is still marked whole",
+      "let x : poly Int -> Bool = (? : poly Int -> proof_of let f : poly a -> a = (? : poly Int -> Int) in true end) in x",
+      [
+        "Can't shadow type Int",
+        "Can't shadow type Int",
+        "Can't shadow type Int",
+        "Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f = (?) in\ntrue end",
+        "Expecting type poly a -> a but got inconsistent type poly Int -> Int",
+      ],
+    ),
+    marks_anywhere(
       "A recursive type whose binder is named after a base type is marked whole",
       "let x : rec u -> u = (? : rec Int -> Int) in x",
       [
