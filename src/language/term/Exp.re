@@ -18,6 +18,11 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
+  | ModuleProjection
+  | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
@@ -238,6 +243,9 @@ let show_cls: cls => string =
   | TupLabel => "Tuple Item"
   | TupleExtension => "Tuple Extension"
   | Dot => "Dot operator"
+  | ModuleProjection => "Module projection"
+  | TupleProjection => "Labeled tuple projection"
+  | ModuleMember => "Module member"
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
@@ -586,9 +594,30 @@ let (replace_all_ids, replace_all_ids_typ) = {
         },
       }
       |> continue;
+  /* A type pattern keeps its id: it is the site its binder's mentions
+     name (Typ.named_at), and copies of one binder are one definition. */
+  let keep_tpat = (continue, tp) => continue(tp);
   (
-    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=keep_tpat,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+    ),
+    Typ.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=keep_tpat,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+    ),
   );
 };
 

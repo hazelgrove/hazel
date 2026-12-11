@@ -379,6 +379,69 @@ let tests = (
         );
       },
     ),
+    /* The stepper substitutes into a module's items, so their operands need
+       the same parentheses as anywhere else. */
+    test_case(
+      "Module items are parenthesized",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let sum = Exp.(bin_op(Int(Plus), int(3), int(3)));
+        let m =
+          Exp.module_([
+            Mod.mod_let(Pat.var("x"), sum),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.(bin_op(Int(Times), sum, int(2))),
+            ),
+          ]);
+        check(
+          string,
+          "An item's operand",
+          {|{ let x = 3 + 3; let y = (3 + 3) * 2 }|},
+          print_seg(exp_to_segment(m)),
+        );
+        check(
+          string,
+          "A module needs no parentheses of its own",
+          {|let M = { let x = 3 + 3; let y = (3 + 3) * 2 } in M|},
+          print_seg(
+            exp_to_segment(Exp.(let_(Pat.var("M"), m, var("M")))),
+          ),
+        );
+      },
+    ),
+    /* Evaluation binds a module item's value as a ModVal under the
+       module's name. */
+    test_case(
+      "An evaluated module item prints as a module item",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let inner = Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
+        let m =
+          Exp.module_([
+            Language.Mod.fresh(ModVal("N", inner)),
+            Language.Mod.fresh(ModVal("y", Exp.int(2))),
+          ]);
+        let printed = print_seg(exp_to_segment(m));
+        check(
+          string,
+          "printed",
+          {|{ module N = { let x = 1 }; let y = 2 }|},
+          printed,
+        );
+        check(
+          bool,
+          "parses as a module item",
+          true,
+          switch (Parser.to_term(printed, ~root=Exp)) {
+          | Some({term: Module([{term: ModuleMod(_), _}, _]), _}) => true
+          | _ => false
+          },
+        );
+      },
+    ),
     test_case("Unit type", `Quick, () => {
       check(
         string,
@@ -525,6 +588,28 @@ let tests = (
         ),
       )
     }),
+    test_case(
+      "A projected module or signature literal hugs its dot", `Quick, () =>
+      List.iter(
+        ~f=
+          ((source, expected)) =>
+            switch (Parser.to_term(source, ~root=Exp)) {
+            | Some(term) =>
+              check(
+                string,
+                source,
+                expected,
+                print_seg(exp_to_segment(term)),
+              )
+            | None => Alcotest.fail("Failed to parse " ++ source)
+            },
+        [
+          ("{ let x = 1 }.x", "{ let x = 1 }.x"),
+          ("{}.x", "{}.x"),
+          ("1 : { type T = Int }.T", "1:{ type T = Int }.T"),
+        ],
+      )
+    ),
     test_case("ProdProjection - basic product type", `Quick, () => {
       type_equivalent_to_make_term("(a=Int, b=String).a")
     }),
@@ -1035,6 +1120,14 @@ end|}),
     roundtrip_test(
       {|Sig: multiple lets|},
       {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: type member|},
+      {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module member|},
+      {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
     ),
   ],
 );
@@ -1821,6 +1914,61 @@ let pad_ids_tests = (
   ],
 );
 
+/* `:` is an operator character: printed flush against a following operator
+   character the two lex as one token (`:+` is no form), so should_add_space
+   keeps them apart. `$` is a name character and still needs the gap. */
+let spacing_tests = (
+  "Ascription spacing",
+  [
+    test_case(
+      "`:` stays apart from a following operator character",
+      `Quick,
+      () => {
+        check(
+          bool,
+          ": then +",
+          true,
+          ExpToSegment.should_add_space(":", "+"),
+        );
+        check(
+          bool,
+          ": then $",
+          true,
+          ExpToSegment.should_add_space(":", "$"),
+        );
+      },
+    ),
+  ],
+);
+
+let idempotence_tests = (
+  "Print idempotence",
+  [
+    test_case(
+      "printing a parenthesized bare sum is idempotent",
+      `Quick,
+      () => {
+        let src = {|type T = + Adid in ?|};
+        switch (Parser.to_term(src, ~root=Exp)) {
+        | None => fail("failed to parse " ++ src)
+        | Some(exp) =>
+          let once = print_seg(exp_to_segment(exp));
+          switch (Parser.to_term(once, ~root=Exp)) {
+          | None => fail("failed to reparse " ++ once)
+          | Some(exp') =>
+            check(
+              string,
+              "second print equals the first",
+              once,
+              print_seg(exp_to_segment(exp')),
+            )
+          };
+        };
+      },
+    ),
+  ],
+);
+
 /* A type binder statics renamed (Typ.unshadow) prints as the user wrote it,
    so results and the stepper show the program's own names. */
 /* [text], parsed, with each type variable written as a key of
@@ -1923,14 +2071,13 @@ let renamed_binder_tests = (
     ),
     /* A binder written where its name was free can end up, by substitution,
        around a renaming of that name. Its whole scope is in the term, so
-       it is the one printed apart; the renaming keeps `T1` for where it
-       prints apart itself. */
+       it is the one printed apart, with the lowest number free. */
     test_case(
       "a written binder under a renaming of its name that its scope uses prints apart",
       `Quick,
       () =>
       prints_as(
-        "typfun T -> typfun T2 -> (? : T)",
+        "typfun T -> typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun Ta -> typfun T -> (? : Ta)",
@@ -1942,7 +2089,7 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> (? : T)",
+        "typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> (? : Ta)",
@@ -1968,7 +2115,7 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        "typfun T1 -> fun (x : T -> (T(Int) + C(T1))) -> x",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
@@ -2031,6 +2178,8 @@ let renamed_binder_tests = (
 );
 
 let all = [
+  spacing_tests,
+  idempotence_tests,
   renamed_binder_tests,
   tests,
   pad_ids_tests,

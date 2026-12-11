@@ -1,25 +1,27 @@
 open Alcotest;
 open Test_Evaluator_Prelude;
 
-/* Module dynamics tests - Phase 1 implementation */
+/* Module dynamics: a module evaluates item by item to a module value, whose
+   items are its exported bindings. Expected values are written as module
+   literals; an evaluated binding compares equal to `let x = v`. */
 
-/* Test empty module evaluates to empty tuple */
+/* Test empty module evaluates to the empty module */
 let test_empty_module =
-  test_case("Empty module evaluates to unit", `Quick, () => {
-    parse_and_evaluate_test("()", {|{}|})
+  test_case("Empty module evaluates to the empty module", `Quick, () => {
+    parse_and_evaluate_test("{}", {|{}|})
   });
 
 /* Test single binding module */
 let test_single_binding =
   test_case("Single binding module", `Quick, () => {
-    parse_and_evaluate_test("(x=1)", {|{ let x = 1 }|})
+    parse_and_evaluate_test("{ let x = 1 }", {|{ let x = 1 }|})
   });
 
 /* Test multiple bindings module */
 let test_multiple_bindings =
   test_case("Multiple bindings module", `Quick, () => {
     parse_and_evaluate_test(
-      {|(x=1, y="hello")|},
+      {|{ let x = 1; let y = "hello" }|},
       {|{ let x = 1; let y = "hello" }|},
     )
   });
@@ -28,8 +30,19 @@ let test_multiple_bindings =
 let test_shadowing =
   test_case("Shadowed binding exports last value", `Quick, () => {
     parse_and_evaluate_test(
-      {|(x="hello")|},
+      {|{ let x = "hello" }|},
       {|{ let x = 1; let x = "hello" }|},
+    )
+  });
+
+let test_shadowing_keeps_last_position =
+  test_case(
+    "Shadowed binding is exported at the position of its last definition",
+    `Quick,
+    () => {
+    parse_and_evaluate_test(
+      {|{ let y = 2; let x = 3 }|},
+      {|{ let x = 1; let y = 2; let x = 3 }|},
     )
   });
 
@@ -39,9 +52,8 @@ let test_module_access =
     parse_and_evaluate_test("1", {|{ let x = 1 }.x|})
   });
 
-/* Test module used as labeled tuple */
-let test_module_as_tuple =
-  test_case("Module as labeled tuple", `Quick, () => {
+let test_bound_module_member_access =
+  test_case("Member access on a bound module", `Quick, () => {
     parse_and_evaluate_test(
       "3",
       {|let point = { let x = 1; let y = 2 } in point.x + point.y|},
@@ -50,8 +62,8 @@ let test_module_as_tuple =
 
 /* Test bare expression side effect */
 let test_bare_expression =
-  test_case("Bare expression evaluated", `Quick, () => {
-    parse_and_evaluate_test("(x=2)", {|{ 1 + 1; let x = 2 }|})
+  test_case("Bare expression evaluated and dropped", `Quick, () => {
+    parse_and_evaluate_test("{ let x = 2 }", {|{ 1 + 1; let x = 2 }|})
   });
 
 /* Test module with function binding */
@@ -63,16 +75,51 @@ let test_module_with_function =
     )
   });
 
+let test_module_with_shorthand_function =
+  test_case("Module with a function shorthand member", `Quick, () => {
+    parse_and_evaluate_test(
+      "11",
+      {|{ let f(x) = x + 1; let result = f(10) }.result|},
+    )
+  });
+
+let test_module_shorthand_under_signature =
+  test_case("Function shorthand member under a signature", `Quick, () => {
+    parse_and_evaluate_test(
+      "11",
+      {|module M : { let f : Int -> Int } = { let f(x) = x + 1 } in M.f(10)|},
+    )
+  });
+
 /* Test module bindings can refer to earlier bindings */
 let test_sequential_bindings =
   test_case("Sequential bindings can refer to earlier ones", `Quick, () => {
-    parse_and_evaluate_test("(x=1, y=2)", {|{ let x = 1; let y = x + 1 }|})
+    parse_and_evaluate_test(
+      "{ let x = 1; let y = 2 }",
+      {|{ let x = 1; let y = x + 1 }|},
+    )
   });
 
-/* Test type alias in module */
+/* Manifest types remain visible while their value members evaluate. */
 let test_type_alias =
-  test_case("Type alias in module", `Quick, () => {
-    parse_and_evaluate_test("(x=42)", {|{ type T = Int; let x = 42 : T }|})
+  test_case("Type alias in module is retained at runtime", `Quick, () => {
+    parse_and_evaluate_test(
+      "{ type T = Int; let x = 42 }",
+      {|{ type T = Int; let x = 42 : T }|},
+    )
+  });
+
+let test_pattern_binding =
+  test_case("Pattern binding exports each variable", `Quick, () => {
+    parse_and_evaluate_test(
+      "{ let a = 1; let b = 2 }",
+      {|{ let (a, b) = (1, 2) }|},
+    )
+  });
+
+let test_function_member_applied =
+  test_case("Function member applied", `Quick, () => {
+    parse_and_evaluate_test("2", {|{ let f = fun x -> x + 1 }.f(1)|})
   });
 
 /* ===== MODULE KEYWORD TESTS ===== */
@@ -110,12 +157,11 @@ let test_nested_module_keyword =
     )
   });
 
-/* Test module keyword with type annotation */
 let test_module_keyword_annotated =
-  test_case("Module keyword with annotation", `Quick, () => {
+  test_case("Module keyword with multi-member sig annotation", `Quick, () => {
     parse_and_evaluate_test(
-      "1",
-      {|module M : (x=Int) = { let x = 1 } in M.x|},
+      "3",
+      {|module M : { let x : Int; let y : Int } = { let x = 1; let y = 2 } in M.x + M.y|},
     )
   });
 
@@ -128,21 +174,527 @@ let test_module_keyword_sig_annotated =
     )
   });
 
+let test_sig_type_member_retained =
+  test_case("Signature type members do not block value projection", `Quick, () => {
+    parse_and_evaluate_test(
+      "1",
+      {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m.x|},
+    )
+  });
+
+/* Sealing at runtime keeps only the signature's members */
+let test_sealing_drops_extras =
+  test_case("Sealing drops members absent from the signature", `Quick, () => {
+    parse_and_evaluate_test(
+      "{ let x = 1 }",
+      {|module M : { let x : Int } = { let x = 1; let y = 2 } in M|},
+    )
+  });
+
+let test_sealing_keeps_extras_under_a_signature_hole =
+  test_case(
+    "Sealing keeps the members a hole item in the signature could declare",
+    `Quick,
+    () =>
+    parse_and_evaluate_test(
+      "{ let x = 1; let y = 2 }",
+      {|module M : { let x : Int; ? } = { let x = 1; let y = 2 } in M|},
+    )
+  );
+
+let test_signature_hole_member_projected =
+  test_case(
+    "A member a hole item in the signature could declare is projected",
+    `Quick,
+    () =>
+    parse_and_evaluate_test(
+      "2",
+      {|let m : { let x : Int; ? } = { let x = 1; let y = 2 } in m.y|},
+    )
+  );
+
+/* Sealing applies to sub-modules declared in the signature */
+let test_sealing_nested =
+  test_case("Sealing applies to a sub-module member", `Quick, () => {
+    parse_and_evaluate_test(
+      "{ let x = 1 }",
+      {|module M : { module Inner : { let x : Int } } = { module Inner = { let x = 1; let y = 2 } } in M.Inner|},
+    )
+  });
+
+let test_pattern_binding_sealed =
+  test_case(
+    "A destructured definition checked against a signature evaluates",
+    `Quick,
+    () => {
+    parse_and_evaluate_test(
+      "{ let a = 1; let b = 2 }",
+      {|module M : { let a : Int; let b : Int } = { let (a, b) = (1, 2) } in M|},
+    )
+  });
+
+let test_sealing_hole_item =
+  test_case(
+    "Sealing a module with a hole item makes its missing members holes",
+    `Quick,
+    () => {
+    parse_and_evaluate_test(
+      "(1, ?)",
+      {|module M : { let x : Int; let y : Int } = { let x = 1; ? } in (M.x, M.y)|},
+    )
+  });
+
+/* The number of nodes statics marks in the value [program] evaluates to. */
+let value_errors = (program: string): int =>
+  Language.Statics.mk(
+    Language.CoreSettings.on,
+    Language.Builtins.ctx_init(Some(Int)),
+    parse_and_evaluate(program),
+  )
+  |> fst
+  |> Language.Statics.Map.error_ids
+  |> List.length;
+
+let sealing_shadowed_type_program = {|({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|};
+
+/* `f`'s annotation names the first `B`, Int. Sealing drops that item and
+   puts the member `B = Bool` ahead of `f`, so the mention must not stay a
+   `B` the member would capture. */
+let test_sealing_keeps_shadowed_type_mention =
+  test_case(
+    "Sealing keeps a value's mention of a type the module redefines",
+    `Quick,
+    () =>
+    check(
+      int,
+      "errors in the sealed value",
+      0,
+      value_errors(sealing_shadowed_type_program),
+    )
+  );
+
+/* The annotation `f` prints with in [printed], the sealed result of
+   [sealing_shadowed_type_program]: what the last parenthesis before the
+   arrow holds. */
+let printed_annotation_of_f = (printed: string): string =>
+  String.prefix(printed, String.substr_index_exn(printed, ~pattern=") -> "))
+  |> String.rsplit2_exn(~on='(')
+  |> snd;
+
+/* `f`'s annotation is the module's first `B`, a local alias for Int that
+   the signature does not expose. With ascriptions shown, the evaluator's
+   and the stepper's results print it as `Int`, or at least as a `B` apart
+   from the member `B = Bool` printed before it. */
+let test_sealed_value_prints_shadowed_type_apart_from_member =
+  test_case(
+    "A sealed value prints a mention of a type the module redefines apart from the member",
+    `Quick,
+    () => {
+      let stepped =
+        switch (
+          full_small_step_reduction(
+            elaborate(parse_exp(sealing_shadowed_type_program)),
+          )
+        ) {
+        | LimitedCompleted((result, _)) => result
+        | StepLimitExceeded => Alcotest.fail("step limit exceeded")
+        };
+      List.iter(
+        ~f=
+          ((by, value)) => {
+            let printed = printed_with_ascriptions(value);
+            check(
+              bool,
+              by
+              ++ " prints f's annotation apart from the member B: "
+              ++ printed,
+              false,
+              String.equal(printed_annotation_of_f(printed), "B"),
+            );
+          },
+        [
+          ("evaluator", parse_and_evaluate(sealing_shadowed_type_program)),
+          ("stepper", stepped),
+        ],
+      );
+    },
+  );
+
+/* A dropped alias defined by another dropped alias is replaced by what
+   that one means. */
+let test_sealing_inlines_chained_local_aliases =
+  test_case(
+    "Sealing replaces a chain of local aliases by what they mean", `Quick, () =>
+    check(
+      string,
+      "f's annotation",
+      "Int",
+      printed_annotation_of_f(
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|({ type A = Int; type B = A; let f = fun (y : B) -> y } : { let f : Int -> Int })|},
+          ),
+        ),
+      ),
+    )
+  );
+
+/* A type the signature exposes is kept, and so is its name in values. */
+let test_sealing_keeps_exposed_type_name =
+  test_case(
+    "Sealing keeps the name of a type the signature exposes", `Quick, () =>
+    check(
+      string,
+      "f's annotation",
+      "T",
+      printed_annotation_of_f(
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|({ type T = Int; let f = fun (y : T) -> y } : { type T = Int; let f : T -> T })|},
+          ),
+        ),
+      ),
+    )
+  );
+
+/* With a hole item, sealing keeps the module's undeclared type members,
+   but only members: the last item of each name. The shadowed `C` is
+   dropped like any other, so `f`'s mention of it becomes Int rather than
+   the kept `C = Bool` placed ahead of it. */
+let test_sealing_with_hole_item_keeps_only_last_type_of_a_name =
+  test_case(
+    "Sealing with a hole item keeps only the last type item of a name",
+    `Quick,
+    () =>
+    check(
+      string,
+      "sealed module",
+      "{ type C = Bool; let f = fun (y:((Int))):((Int)):(Int) -> y:Int }",
+      printed_with_ascriptions(
+        parse_and_evaluate(
+          {|({ type C = Int; let f = fun (y : C) -> y; type C = Bool } : { let f : Int -> Int; ? })|},
+        ),
+      ),
+    )
+  );
+
+/* Errors in a sealed value as it prints: the printout names a type by its
+   written name alone, so a mention the printed member would capture shows
+   up as a type error when the printout is read back. */
+let printed_value_errors = (program: string): int =>
+  Language.Statics.mk(
+    Language.CoreSettings.on,
+    Language.Builtins.ctx_init(Some(Int)),
+    parse_exp(printed_with_ascriptions(parse_and_evaluate(program))),
+  )
+  |> fst
+  |> Language.Statics.Map.error_ids
+  |> List.length;
+
+/* Values mentioning a type named like a member the sealed module keeps:
+   the mention must not read as that member once it prints. */
+let test_sealed_value_reads_back_without_capture =
+  test_case(
+    "A sealed value's type mentions read back as the types they meant",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=
+        ((what, program)) =>
+          check(int, what, 0, printed_value_errors(program)),
+      [
+        (
+          "two dropped items of the member's name",
+          {|({ type B = String; type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
+        ),
+        (
+          "a dropped item shadowing an outer alias",
+          {|type B = String in ({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
+        ),
+        (
+          "a value aliasing an earlier one",
+          {|({ type B = Int; let g = fun (z : B) -> z; type B = Bool; let f = g } : { type B = Bool; let g : Int -> Int; let f : Int -> Int })|},
+        ),
+        (
+          "an earlier item's value under a later dropped item",
+          {|({ type B = Int; let g = fun (z : B) -> z; type B = Bool; let f = g; type B = String } : { type B = String; let g : Int -> Int; let f : Int -> Int })|},
+        ),
+        (
+          "an outer alias in a value defined outside the module",
+          {|type B = String in let g = fun (z : B) -> z in ({ type B = Int; let f = g; type B = Bool } : { type B = Bool; let f : String -> String })|},
+        ),
+        (
+          "a dropped type in a closure's environment",
+          {|({ type B = Int; let g = fun (y : B) -> y; let f = fun (x : Int) -> (let h = g in h)(x); type B = Bool } : { type B = Bool; let g : Int -> Int; let f : Int -> Int })|},
+        ),
+        (
+          "an outer alias named like a kept member",
+          {|type B = Bool in ({ let f = fun (y : B) -> y; type B = Int } : { type B = Int; let f : Bool -> Bool })|},
+        ),
+      ],
+    )
+  );
+
+let test_member_rebound_after_stuck_item =
+  test_case("A member rebound after a stuck item stays stuck", `Quick, () => {
+    parse_and_evaluate_test(
+      {|{ let x = 1; let (a, b) = ?; let x = 2 }.x|},
+      {|{ let x = 1; let (a, b) = ?; let x = 2 }.x|},
+    )
+  });
+
+let test_member_before_stuck_item =
+  test_case(
+    "A member no item from the stuck one on rebinds is read from a stuck module",
+    `Quick,
+    () => {
+    parse_and_evaluate_test(
+      "1",
+      {|{ let x = 1; let (a, b) = ?; let y = 3 }.x|},
+    )
+  });
+
+let test_hole_item_dropped =
+  test_case("A hole item is dropped, as a sequence drops a hole", `Quick, () => {
+    parse_and_evaluate_test("{ let x = 2 }", {|{ let x = 1; ?; let x = 2 }|})
+  });
+
+/* Built by hand: the parser does not put a pattern inside a hole item. */
+let test_hole_item_annotation_closed =
+  test_case(
+    "A hole item's written annotation does not reach a type application",
+    `Quick,
+    () => {
+      open Language.IdTagged.FreshGrammar;
+      let annotated =
+        Pat.asc(
+          Pat.var("x"),
+          Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("y"), Typ.var("T")))]),
+        );
+      let body =
+        Exp.module_([
+          Mod.mod_let(Pat.var("z"), Exp.int(1)),
+          Mod.multi_hole([Language.Grammar.Pat(annotated)]),
+        ]);
+      evaluation_test(
+        "the hole item is dropped",
+        parse_exp("{ let z = 1 }"),
+        elaborate(
+          Exp.typ_ap(Exp.typ_fun(TPat.var("T"), body, None), Typ.int()),
+        ),
+      );
+    },
+  );
+
+/* Polymorphic equality on module values compares members by name. */
+let test_equal_module_values =
+  test_case("Equal module values are equal", `Quick, () =>
+    parse_and_evaluate_test(
+      "true",
+      {|let m = { let name = ""; let age = 3 } in m == m|},
+    )
+  );
+
+let test_module_equality_matches_members_by_name =
+  test_case("Module equality matches members by name", `Quick, () =>
+    parse_and_evaluate_test(
+      "true",
+      {|{ let x = 1; let y = 2 } == { let y = 2; let x = 1 }|},
+    )
+  );
+
+let test_differing_module_values =
+  test_case("Module values with a differing member are not equal", `Quick, () =>
+    parse_and_evaluate_test(
+      "false",
+      {|{ let x = 1; let y = 2 } == { let x = 1; let y = 3 }|},
+    )
+  );
+
+/* Check the full interface after every displayed step, not just runtime
+   value equality (which deliberately ignores manifest type members). */
+let check_module_steps = code => {
+  open Language;
+  let synth = e => {
+    let (map, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+    check(
+      list(string),
+      "no static errors in " ++ QCheck_Util.show_core_exp(e),
+      [],
+      Haz3lcore.ErrorPrint.all(map),
+    );
+    switch (Statics.Map.lookup_exp(Exp.rep_id(e), map)) {
+    | Some({ana, elab_syn_ty: ty, ctx, _}) =>
+      Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp
+    | None => fail("missing root type")
+    };
+  };
+  let source = parse_exp(code);
+  let expected = synth(source);
+  let elaborated = elaborate(source);
+  let check_type = e =>
+    check(
+      Alcotest.testable(
+        (fmt, t) =>
+          Format.pp_print_string(fmt, QCheck_Util.show_core_typ(t)),
+        Typ.equal_up_to_aliases(Ctx.empty),
+      ),
+      "full interface of " ++ QCheck_Util.show_core_exp(e),
+      expected,
+      synth(e),
+    );
+  let rec steps = (fuel, e) => {
+    check_type(e);
+    switch (single_step(e)) {
+    | None => e
+    | Some(next) =>
+      if (fuel == 0) {
+        fail("module stepping did not finish");
+      };
+      steps(fuel - 1, next);
+    };
+  };
+  let stepped = steps(100, elaborated);
+  let evaluated = evaluate(elaborated);
+  check_type(evaluated);
+  check(dhexp_typ, "evaluator agrees with stepper", stepped, evaluated);
+};
+
+let retained_module_programs = (n: int) => {
+  let v = string_of_int(n);
+  [
+    "{type T = Int; let x : T = " ++ v ++ " + 1}",
+    "type A = Int in {type T = A; let x : T = " ++ v ++ " + 1}",
+    "{type T = Int; type U = T; type T = Bool; let x : U = " ++ v ++ " + 1}",
+    "{module N = {type T = Int; let x : T = " ++ v ++ " + 1}}",
+    "({type T = Int; let x = " ++ v ++ " + 1} : {type T = Int; let x : T})",
+    "{type T = Int; let x = " ++ v ++ " + 1; type U = T}",
+  ];
+};
+
+let retained_module_property =
+  QCheck.Test.make(
+    ~name=
+      "Manifest module interface survives elaboration and every evaluation step",
+    ~count=500,
+    QCheck.make(
+      ~print=Fn.id,
+      rs => {
+        let n = QCheck.Gen.int_bound(100, rs);
+        QCheck.Gen.oneofl(retained_module_programs(n), rs);
+      },
+    ),
+    code => {
+      check_module_steps(code);
+      true;
+    },
+  );
+
+let retained_type_visibility =
+  test_case(
+    "type members survive evaluation and sealing",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          ("{type T = Int}", "type T = Int"),
+          ("(typfun A -> {type T = A})@<Int>", "type T = Int"),
+          ("module M = {type T = Int} in {type U = M.T}", "type U = Int"),
+          ("type A = Int in {type T = A}", "type T = Int"),
+          (
+            "({type T = Int; let x = 1} : {type T = Int; let x : T})",
+            "type T = Int",
+          ),
+          (
+            "({type T = Int; type Hidden = Bool; let x = 1} : {type T = Int; let x : T; ?})",
+            "type Hidden = Bool",
+          ),
+        ],
+        ~f=((code, member)) => {
+          let actual =
+            evaluate(elaborate(parse_exp(code)))
+            |> QCheck_Util.show_core_exp;
+          check(
+            bool,
+            "visible member in " ++ actual,
+            true,
+            String.is_substring(actual, ~substring=member),
+          );
+        },
+      );
+      let sealed =
+        evaluate(
+          elaborate(
+            parse_exp(
+              "({type T = Int; type Hidden = Bool; let x = 1} : {type T = Int; let x : T})",
+            ),
+          ),
+        )
+        |> QCheck_Util.show_core_exp;
+      check(
+        bool,
+        "sealing hides unexported type",
+        false,
+        String.is_substring(sealed, ~substring="Hidden"),
+      );
+      parse_and_evaluate_test(
+        "true",
+        "{type T = Int; let x = 1} == {type T = Bool; let x = 1}",
+      );
+    },
+  );
+
+/* https://github.com/hazelgrove/hazel/pull/2493#issuecomment-7533270296 */
+let retained_type_stepper_regression =
+  test_case(
+    "module type survives substitution into a signature annotation",
+    `Quick,
+    () => {
+      let code = {|let x = {type T = Int} in
+let y : {type T = Int} = x in
+x;
+let f = fun (m : {type T = Int}) ->
+  let z : m.T = 3 in z
+in f(y)|};
+      check_module_steps(code);
+      parse_and_evaluate_test("3", code);
+    },
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
+    retained_type_stepper_regression,
+    retained_type_visibility,
+    QCheck_alcotest.to_alcotest(retained_module_property),
     test_empty_module,
+    test_equal_module_values,
+    test_module_equality_matches_members_by_name,
+    test_differing_module_values,
     test_single_binding,
     test_multiple_bindings,
     test_shadowing,
+    test_shadowing_keeps_last_position,
     test_module_access,
-    test_module_as_tuple,
+    test_bound_module_member_access,
     test_bare_expression,
     test_module_with_function,
+    test_module_with_shorthand_function,
+    test_module_shorthand_under_signature,
     test_sequential_bindings,
     test_type_alias,
+    test_pattern_binding,
+    test_function_member_applied,
+    test_member_rebound_after_stuck_item,
+    test_member_before_stuck_item,
+    test_hole_item_dropped,
+    test_hole_item_annotation_closed,
     test_case("Nested modules", `Quick, () => {
-      parse_and_evaluate_test("(m=(y=1))", {|{ let m = { let y = 1 } }|})
+      parse_and_evaluate_test(
+        "{ let m = { let y = 1 } }",
+        {|{ let m = { let y = 1 } }|},
+      )
     }),
     /* Module keyword tests */
     test_module_keyword_lowercase,
@@ -151,5 +703,18 @@ let tests = (
     test_nested_module_keyword,
     test_module_keyword_annotated,
     test_module_keyword_sig_annotated,
+    test_sig_type_member_retained,
+    test_sealing_drops_extras,
+    test_sealing_keeps_extras_under_a_signature_hole,
+    test_signature_hole_member_projected,
+    test_sealing_nested,
+    test_pattern_binding_sealed,
+    test_sealing_hole_item,
+    test_sealing_keeps_shadowed_type_mention,
+    test_sealed_value_prints_shadowed_type_apart_from_member,
+    test_sealing_inlines_chained_local_aliases,
+    test_sealing_keeps_exposed_type_name,
+    test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
+    test_sealed_value_reads_back_without_capture,
   ],
 );

@@ -11,6 +11,78 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+/* `let p = def`, analyzed before the scope it binds over: see
+   [uexp_to_info_map]'s `let_binding`. */
+type let_binding = {
+  p: Pat.t,
+  def: Info.exp,
+  def_elab: Exp.t,
+  def_ana: Typ.t,
+  ty_p: Typ.t,
+  ctx_scope: Ctx.t,
+  is_rec: bool,
+};
+
+/* A binding completed once its scope is analyzed: see `let_finish`. */
+type let_finished = {
+  p_ana: Info.pat,
+  p_elab: Pat.t,
+  def_elab: Exp.t,
+  marks: list(Mark.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+};
+
+/* `type T = def`, analyzed before the scope it binds over: see
+   [uexp_to_info_map]'s `alias_binding`. */
+type alias_binding = {
+  bound: TPat.t, /* the alias's pattern as bound (Typ.bind_tvar) */
+  ty_def: Typ.t,
+  ctx_scope: Ctx.t, /* binds the alias and its constructors */
+  def_info: Info.typ,
+  typ_refs: CoCtx.t /* the modules the definition names */
+};
+
+/* The items of a module body checked in order: see [uexp_to_info_map]'s
+   `Module` arm. */
+type checked_items = {
+  items: list(Mod.t),
+  members: list(Sig.t), /* exported, each typed outside the module */
+  checked: list(Var.t), /* value members checked against the signature on their item */
+  mismatched_types: list(Var.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+};
+
+/* The type the function of an application is analyzed at. A constructor
+   is analyzed at its entry in the expected sum, so its application
+   localizes errors as a constructor's does. A capitalized name that a
+   variable binds more recently than any constructor, as a module's name
+   is, means that variable (see the Constructor arm), so it is analyzed as
+   any function is: how a name is capitalized does not change its errors. */
+let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t): Typ.t => {
+  let any_fn = Arrow(syn, syn) |> Typ.temp;
+  let names_variable = name =>
+    switch (Ctx.newest_var_or_ctr(ctx, name)) {
+    | Some(`Var(_)) => true
+    | Some(`Ctr(_))
+    | None => false
+    };
+  switch (Exp.ctr_name(fn)) {
+  | Some(name) when !names_variable(name) =>
+    switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
+    | Some(ty_ana) =>
+      switch (MatchedTyp.arrow(ctx, ty_ana)) {
+      | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
+      | None => any_fn
+      }
+    | None => any_fn
+    }
+  | Some(_)
+  | None => any_fn
+  };
+};
+
 let rec any_to_info_map =
         (
           ~ctx: Ctx.t,
@@ -222,6 +294,7 @@ and uexp_to_info_map =
         ~inferred_label: option(string)=None,
         ~label_sort=false,
         ~dot_labels: list(string)=[],
+        ~cls: Cls.t=Cls.Exp(Exp.cls_of_term(user_term.term)),
         /* Whether a mismatch with ana is marked on this node. False where
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
@@ -247,7 +320,6 @@ and uexp_to_info_map =
           },
         message,
       );
-    let cls = Cls.Exp(Exp.cls_of_term(uexp.term));
     /* The rule's elab syn type, unless it fails ana (marked here): then ana,
        so the failure goes no further up, and the elaboration is ascribed
        with it so it still synthesizes its elab syn type on its own. A
@@ -326,6 +398,304 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
+  /* `let p = def` before the scope it binds over is analyzed. The
+     definition is analyzed against the pattern's own type, the parts the
+     pattern leaves open taken from [ana_pat]: the signature's expectation
+     on the binding when it is a module item. [ctx_scope] binds the pattern
+     at [ty_p], the definition's type met with that expectation. */
+  let let_binding =
+      (
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        ~ana_pat: option(Typ.t)=None,
+        p: Pat.t,
+        def: Exp.t,
+        m,
+      )
+      : (let_binding, Map.t) => {
+    let go = go(~ancestors);
+    let go_pat = upat_to_info_map(~ctx, ~ancestors, ~probe_ids);
+    let is_recursive = (p, def, syn: Typ.t) => {
+      switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
+      | (Some(num_vars), Some(num_fns))
+          when num_vars != 0 && num_vars == num_fns =>
+        let norm = MatchedTyp.head(ctx, syn);
+        let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
+        switch (norm |> Typ.term_of) {
+        | Prod(syns) when List.length(syns) == num_vars =>
+          syns |> List.for_all(~f=arrow_like)
+        | _ when arrow_like(norm) => num_vars == 1
+        | _ => false
+        };
+      | _ => false
+      };
+    };
+    let (p_syn, _, _) =
+      go_pat(~is_synswitch=true, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
+    let def_ana =
+      switch (ana_pat) {
+      | None => p_syn.ty
+      | Some(expected) => Typ.match_synswitch(p_syn.ty, expected)
+      };
+    let (def_term, def_rewrap) = Exp.unwrap(def);
+    let def =
+      switch (def_term, Typ.term_of(Typ.weak_head_normalize(ctx, def_ana))) {
+      | (Tuple(ds), Prod(tys)) =>
+        Tuple(
+          LabeledTuple.rearrange(
+            Typ.match_tup_label, DHExp.match_tup_label, tys, ds, (t, b) =>
+            TupLabel(Label(t) |> Exp.fresh, b) |> Exp.fresh
+          ),
+        )
+        |> def_rewrap
+      | (_, _) => def
+      };
+    let (def_rec_probe, _, _) = go(~ctx=p_syn.ctx, ~ana=def_ana, def, m);
+    let rec_check_ty =
+      switch (Typ.term_of(Typ.weak_head_normalize(ctx, def_ana))) {
+      | Unknown(SynSwitch) => def_rec_probe.elab_syn_ty
+      | _ => def_ana
+      };
+    let is_rec = is_recursive(p, def, rec_check_ty);
+    let (def, def_elab, def_ty, m) =
+      if (!is_rec) {
+        let (def, def_elab, m) = go(~ctx, ~ana=def_ana, def, m);
+        (def, def_elab, def.elab_syn_ty, m);
+      } else {
+        let (def_base, _, _) = go(~ctx=p_syn.ctx, ~ana=def_ana, def, m);
+        /* Analyze pattern to incorporate def type into ctx */
+        let (p_ana', _, _) =
+          go_pat(
+            ~is_synswitch=false,
+            ~co_ctx=CoCtx.empty,
+            ~ana=def_base.elab_syn_ty,
+            p,
+            m,
+          );
+        let def_ctx = p_ana'.ctx;
+        let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=def_ana, def, m);
+        let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) =>
+          switch (Typ.term_of(ty_p)) {
+          | Unknown(SynSwitch) when !Typ.equal(ty_fn1, ty_fn2) => ty_fn1
+          | _ => ty_p
+          };
+        let ana =
+          switch (
+            (
+              def_base.elab_syn_ty |> Typ.term_of,
+              def_base2.elab_syn_ty |> Typ.term_of,
+            ),
+            def_ana |> Typ.term_of,
+          ) {
+          | ((Prod(ty_fns1), Prod(ty_fns2)), Prod(ty_ps)) =>
+            let tys =
+              List.map2_exn(
+                ~f=ana_ty_fn,
+                List.zip_exn(ty_fns1, ty_fns2),
+                ty_ps,
+              );
+            Prod(tys) |> Typ.temp;
+          | ((_, _), _) =>
+            ana_ty_fn((def_base.elab_syn_ty, def_base2.elab_syn_ty), def_ana)
+          };
+        let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
+        /* The pattern is bound at the definition's type with the pattern at
+           its own type; the analysis under the recursive binding places the
+           definition's marks and elaborates it. */
+        (def, def_elab, def_base.elab_syn_ty, m);
+      };
+    let ty_p =
+      switch (ana_pat) {
+      | None => def_ty
+      | Some(expected) =>
+        Typ.meet(ctx, expected, def_ty) |> Option.value(~default=expected)
+      };
+    let (p_scope, _, _) =
+      go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=ty_p, p, m);
+    (
+      {
+        p,
+        def,
+        def_elab,
+        def_ana,
+        ty_p,
+        ctx_scope: p_scope.ctx,
+        is_rec,
+      },
+      m,
+    );
+  };
+  /* The binding completed once its scope, of co-context [scope_co_ctx], is
+     analyzed: the pattern as bound over it, and the definition as a fixpoint
+     where it is recursive. */
+  let let_finish =
+      (~ctx, ~ancestors=ancestors_inclusive, b: let_binding, ~scope_co_ctx, m)
+      : (let_finished, Map.t) => {
+    let (p_ana, p_elab, m) =
+      upat_to_info_map(
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        ~is_synswitch=false,
+        ~co_ctx=scope_co_ctx,
+        ~ana=b.ty_p,
+        b.p,
+        m,
+      );
+    let p_constraint = Info.pat_constraint(p_ana);
+    let marks =
+      if (Coverage.Constraint.is_irrefutable(p_constraint)) {
+        [];
+      } else {
+        let Coverage.CheckMatrix.{exhaustiveness, _} =
+          Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
+        switch (exhaustiveness) {
+        | Exhaustive => []
+        | Inexhaustive(unseen_pattern) => [
+            Mark.InexhaustiveMatch([], unseen_pattern),
+          ]
+        };
+      };
+    let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, b.p);
+    let scope_co_ctx = CoCtx.mk(ctx, p_ana.ctx, scope_co_ctx);
+    let requires_fixf =
+      b.is_rec
+      && CoCtx.has_any(
+           CoCtx.union([b.def.co_ctx, scope_co_ctx, pat_typ_refs]),
+           Pat.bound_vars(b.p),
+         );
+    /* A fixpoint binds the pattern in its definition too, so the names
+       the definition uses recursively are not free in the let, as they
+       are not at fun_id below. Leaving them in made every expression
+       around a recursive let -- a module of recursive helpers, a
+       function with one inside -- read a name that has no provenance
+       in any reuse map, so none of it was ever reused, nor anything
+       that reads it. When an outer binding has the same name, the name
+       did have provenance, but the wrong one: the let depended on that
+       outer binding, which it never reads, and editing it redid the
+       let. */
+    let co_ctx =
+      CoCtx.union([
+        requires_fixf ? CoCtx.mk(ctx, p_ana.ctx, b.def.co_ctx) : b.def.co_ctx,
+        scope_co_ctx,
+        pat_typ_refs,
+      ]);
+    let def_elab =
+      LabeledTupleHelpers.align_exp_if_needed(ctx, b.def_ana, b.def_elab);
+    let (def_elab, m) =
+      if (!requires_fixf) {
+        (def_elab |> Exp.add_name(Pat.get_var(b.p)), m);
+      } else {
+        let def_elab =
+          def_elab
+          |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(b.p)));
+        /* Give the fixpoint the function's surface id (which IS in
+         * info_map, so it gets a cache entry), and give the inner Fun a
+         * derived id (which isn't in info_map, but that's fine — the
+         * FixF's cache entry subsumes it). This makes the function->closure
+         * evaluation itself a reusable computation: on a second run with
+         * an unrelated edit, reuse_check at the FixF id short-circuits
+         * before the FixF unwrap, so no fresh substitution ids are
+         * introduced into the cached closure value. */
+        let fun_id = Exp.rep_id(def_elab);
+        let def_elab = IdTagged.fresh_deterministic(fun_id, def_elab.term);
+        let fixf =
+          IdTagged.mk_internal(
+            [fun_id],
+            FixF(p_elab, def_elab, None): Exp.term,
+          );
+        /* The InfoExp at fun_id was written when `go` traversed the
+         * surface Fun above; its co_ctx contains the Fun's free vars,
+         * which for a recursive binding includes the recursive name (e.g.
+         * `fib` in `let fib = fun n -> ... fib ...`). The elab now places
+         * a FixF at this id, and FixF binds the let pattern. So the
+         * effective co_ctx at fun_id is the Fun's co_ctx with pat-bound
+         * vars removed; otherwise reuse_check at fun_id permanently fails
+         * because the recursive name has no provenance in any reuse_map,
+         * and every transitive cache hit downstream dies with it. */
+        let m =
+          switch (Id.Map.find(m, fun_id)) {
+          | Some(Info.InfoExp(info)) =>
+            add_info(
+              [fun_id],
+              Info.InfoExp({
+                ...info,
+                co_ctx: CoCtx.mk(ctx, p_ana.ctx, info.co_ctx),
+              }),
+              m,
+            )
+          /* go always writes an InfoExp at a definition's id, so this
+             arm is unreachable; if it ever ran, reuse at fun_id would
+             quietly fail, as without this patch, rather than go wrong. */
+          | Some(
+              Info.InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+              InfoMod(_) |
+              InfoSig(_) |
+              InfoMPat(_) |
+              Secondary(_),
+            )
+          | None => m
+          };
+        (fixf, m);
+      };
+    (
+      {
+        p_ana,
+        p_elab,
+        def_elab,
+        marks,
+        co_ctx,
+        probe_targets:
+          SubexpProbeTargets.union_all([
+            p_ana.probe_targets,
+            b.def.probe_targets,
+          ]),
+      },
+      m,
+    );
+  };
+  /* `type T = def`, [typat] naming [name], before the scope it binds over
+     is analyzed: the definition is read with its own name abstract, then
+     bound with its constructors over the scope. It binds through
+     Typ.bind_tvar, named by its binding site, so it captures nothing. */
+  let alias_binding =
+      (
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        typat: TPat.t,
+        name: TyVar.t,
+        utyp: Typ.t,
+        m,
+      )
+      : (alias_binding, Map.t) => {
+    /* the definition may refer to the alias itself */
+    let (ctx_self, name, bound) = Typ.bind_tvar(ctx, ~name, typat, Abstract);
+    let def_written = Typ.resolve_vars(ctx_self, utyp);
+    let ty_def =
+      Typ.alias_def(ctx, bound, def_written) |> Typ.unbound_to_unknown(ctx);
+    let ctx_def = Typ.bind_named(ctx, ~name, bound, Singleton(ty_def));
+    let ctx_scope =
+      switch (Typ.get_sum_constructors(ctx, ty_def)) {
+      | Some(sm) => Ctx.add_ctrs(ctx_def, name, sm)
+      | None => ctx_def
+      };
+    /* The definition as resolved above, where the alias binds itself, so
+       the info names each binder as ty_def does. */
+    let (def_info, m) =
+      resolved_utyp_to_info_map(~ctx=ctx_def, ~ancestors, def_written, m);
+    let typ_refs =
+      ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(utyp), utyp);
+    (
+      {
+        bound,
+        ty_def,
+        ctx_scope,
+        def_info,
+        typ_refs,
+      },
+      m,
+    );
+  };
   /* Analyze an expression in label position. Adds info for the label
      directly (like TupLabel does for its children) and returns
      the label name if valid. Used by CustomStatics for builtin label args. */
@@ -465,7 +835,7 @@ and uexp_to_info_map =
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       add(
-        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t.user_term)) |> rewrap,
+        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t_ty)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
@@ -875,20 +1245,20 @@ and uexp_to_info_map =
             ~probe_targets=probe_targets_poly,
             m,
           )
-        | Some(ty) when Typ.has_fun_up_to_aliases(ctx, ty) =>
+        | Some(ty) =>
           add(
             ~elab_term=elab_poly,
             ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
-            ~marks=[CompareFun(ty)],
-            ~co_ctx=co_poly,
-            ~probe_targets=probe_targets_poly,
-            m,
-          )
-        | Some(_) =>
-          add(
-            ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
-            ~marks=[],
+            ~marks=
+              switch (Typ.fun_in(ctx, ty)) {
+              | Some(found) => [
+                  CompareFun({
+                    ty,
+                    found,
+                  }),
+                ]
+              | None => []
+              },
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
             m,
@@ -1477,219 +1847,219 @@ and uexp_to_info_map =
 
     | Dot(e1, e2) =>
       let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
-      /* Dot looks through one List level (column projection over a list
-         of labeled tuples), so the element head must be resolved too. */
-      let whnf_dot = ty => {
-        let ty = Typ.weak_head_normalize(ctx, ty);
-        switch (Typ.term_of(ty)) {
-        | List(inner) =>
-          let inner' = Typ.weak_head_normalize(ctx, inner);
-          phys_equal(inner', inner)
-            ? ty
-            : {
-              ...ty,
-              term: List(inner'),
-            };
-        | _ => ty
-        };
-      };
-      let available_labels = {
-        let ty = whnf_dot(info_e1.elab_syn_ty);
-        switch (ty.term) {
-        | Prod(ts) =>
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-        | List({term: Prod(ts), _}) =>
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-        | _ => []
-        };
-      };
-
-      /* Analyze label child, then patch with label_sort, dot_labels,
-         and correct self (Label produces UnexpectedLabelSort by default,
-         but in dot position it should be Just(Label(name))) */
-
-      let (info_e2, elab_e2, m) =
+      /* The label child, in dot position. A `Label` is a label here, with
+         [marks] and [message] of its own; anything else is analyzed as an
+         expression and tagged as being in label position. [labels] are
+         what could stand here, for completion. */
+      let label_child = (~cls=?, ~marks, ~message=?, ~elab_syn_ty, labels, m) =>
         switch (e2.term) {
-        | Label(name) =>
+        | Label(_) =>
           add(
+            ~cls?,
             ~user_term=e2,
             ~elab_term=e2,
             ~ancestors=ancestors_inclusive,
             ~ctx,
             ~ana=syn,
-            ~elab_syn_ty=Label(name) |> Typ.temp,
-            ~marks=[],
+            ~elab_syn_ty,
+            ~marks,
+            ~message?,
             ~co_ctx=CoCtx.empty,
             ~label_inference=None,
             ~inferred_label=None,
-            ~dot_labels=available_labels,
+            ~dot_labels=labels,
             ~label_sort=true,
             ~warnings=[],
             m,
           )
         | _ =>
-          /* Malformed label — analyze via go to cover sub-expression IDs */
           let (info_e2, elab_e2, m) = go(~ana=syn, e2, m);
           (
             info_e2,
             elab_e2,
             m
             |> set_label_sort_exp(_, e2, true)
-            |> set_dot_labels_exp(_, e2, available_labels),
+            |> set_dot_labels_exp(_, e2, labels),
           );
         };
-
-      let dot_elab = Dot(e1_elab, elab_e2) |> rewrap;
-      let dot_co_ctx = CoCtx.union([info_e1.co_ctx, info_e2.co_ctx]);
-      let dot_probe_targets =
-        SubexpProbeTargets.union_all([
-          info_e1.probe_targets,
-          info_e2.probe_targets,
-        ]);
-
-      let (ty, m) = {
-        switch (info_e1.elab_syn_ty.term, info_e2.elab_syn_ty.term) {
-        | (Unknown(_), Label(name)) =>
-          // This is so that the statics will result in Unknown(Internal)
-          let ty =
-            Prod([
-              TupLabel(
-                Label(name) |> Typ.temp,
-                Unknown(Internal) |> Typ.temp,
-              )
-              |> Typ.temp,
-            ])
-            |> Typ.temp;
-          let (_, _, m) = go(~ana=ty, e1, m);
-          (ty, m);
-        | _ => (whnf_dot(info_e1.elab_syn_ty), m)
-        };
-      };
-      switch (ty.term) {
-      | Prod(ts) =>
-        let labels =
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
-
+      let dot =
+          (
+            ~cls=?,
+            ~marks=[],
+            ~message=?,
+            ~elab_syn_ty,
+            labels,
+            (info_e2, elab_e2, m): (Info.exp, Exp.t, Map.t),
+          ) =>
+        add(
+          ~cls?,
+          ~elab_term=Dot(e1_elab, elab_e2) |> rewrap,
+          ~elab_syn_ty,
+          ~marks,
+          ~message?,
+          ~dot_labels=labels,
+          ~co_ctx=CoCtx.union([info_e1.co_ctx, info_e2.co_ctx]),
+          ~probe_targets=
+            SubexpProbeTargets.union_all([
+              info_e1.probe_targets,
+              info_e2.probe_targets,
+            ]),
+          m,
+        );
+      let unknown = Unknown(Internal) |> Typ.temp;
+      switch (Typ.as_sig(ctx, info_e1.elab_syn_ty)) {
+      | Some(items) =>
+        /* `m.x`: the module's value member x. A missing member, or a type
+           member named as a value, is marked on the label; the dot carries
+           the same as a message. Unless a hole item in the signature could
+           declare x: then x is unknown. */
+        let members = Sig.members(ClosedSig.items(items));
+        let labels = Sig.value_names(members);
+        let label_child = label_child(~cls=Cls.Exp(ModuleMember));
+        let dot = (~marks=?, ~message=?, ~elab_syn_ty, child) =>
+          dot(
+            ~cls=Cls.Exp(ModuleProjection),
+            ~marks?,
+            ~message?,
+            ~elab_syn_ty,
+            labels,
+            child,
+          );
         switch (e2.term) {
         | Label(name) =>
-          let element: option(Typ.t) =
-            LabeledTuple.find_label(Typ.match_tup_label, ts, name);
-          switch (element) {
-          | Some({term: TupLabel(_, typ), _})
-          | Some(typ) =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=typ,
-              ~marks=[],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
-              m,
-            )
+          switch (Sig.find_value(members, name)) {
+          | Some(ty) =>
+            label_child(~marks=[], ~elab_syn_ty=ty, labels, m)
+            |> dot(~elab_syn_ty=ty)
+          | None when Sig.has_hole_item(ClosedSig.items(items)) =>
+            label_child(~marks=[], ~elab_syn_ty=unknown, labels, m)
+            |> dot(~elab_syn_ty=unknown)
           | None =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-              ~marks=[LabelNotFound(name, labels)],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
+            let (mark, message) =
+              switch (Sig.find_type_def(members, name)) {
+              | Some(_) => (
+                  Mark.ModuleMemberIsType(name),
+                  Message.ModuleMemberIsType(name),
+                )
+              | None =>
+                let not_found: Mark.member_not_found = {
+                  name,
+                  members: labels,
+                };
+                (
+                  Mark.ModuleMemberNotFound(not_found),
+                  Message.ModuleMemberNotFound(not_found),
+                );
+              };
+            label_child(
+              ~marks=[mark],
+              ~elab_syn_ty=Label(name) |> Typ.temp,
+              labels,
               m,
             )
-          };
+            |> dot(~message=Message.Exp(message), ~elab_syn_ty=unknown);
+          }
         | EmptyHole =>
-          add(
-            ~elab_term=dot_elab,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[],
-            ~dot_labels=available_labels,
-            ~co_ctx=dot_co_ctx,
-            ~probe_targets=dot_probe_targets,
-            m,
-          )
+          label_child(~marks=[], ~elab_syn_ty=unknown, labels, m)
+          |> dot(~elab_syn_ty=unknown)
         | _ =>
-          add(
-            ~elab_term=dot_elab,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[BadLabel(Exp(e2))],
-            ~dot_labels=available_labels,
-            ~co_ctx=dot_co_ctx,
-            ~probe_targets=dot_probe_targets,
-            m,
-          )
+          label_child(~marks=[], ~elab_syn_ty=unknown, labels, m)
+          |> dot(~marks=[BadLabel(Exp(e2))], ~elab_syn_ty=unknown)
         };
-      | List({term: Prod(ts), _}) =>
+      | None =>
+        /* `t.x`: the labeled element x of a tuple, or the column x of a
+           list of tuples, so the element head is resolved too. */
+        let whnf_dot = ty => {
+          let ty = Typ.weak_head_normalize(ctx, ty);
+          switch (Typ.term_of(ty)) {
+          | List(inner) =>
+            let inner' = Typ.weak_head_normalize(ctx, inner);
+            phys_equal(inner', inner)
+              ? ty
+              : {
+                ...ty,
+                term: List(inner'),
+              };
+          | _ => ty
+          };
+        };
+        let e1_ty = whnf_dot(info_e1.elab_syn_ty);
         let labels =
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
-
-        switch (e2.term) {
-        | Label(name) =>
-          let element: option(Typ.t) =
-            LabeledTuple.find_label(Typ.match_tup_label, ts, name);
-          switch (element) {
-          | Some({term: TupLabel(_, typ), _})
-          | Some(typ) =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=List(typ) |> Typ.fresh,
-              ~marks=[],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
-              m,
-            )
-          | None =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-              ~marks=[LabelNotFound(name, labels)],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
-              m,
-            )
+          switch (e1_ty.term) {
+          | Prod(ts)
+          | List({term: Prod(ts), _}) =>
+            List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
+          | _ => []
           };
-        | EmptyHole =>
-          add(
-            ~elab_term=dot_elab,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[],
-            ~dot_labels=available_labels,
-            ~co_ctx=dot_co_ctx,
-            ~probe_targets=dot_probe_targets,
-            m,
-          )
+        let label_child = (~marks=[], ~elab_syn_ty, m) =>
+          label_child(~marks, ~elab_syn_ty, labels, m);
+        let dot =
+            (
+              ~cls=Cls.Exp(TupleProjection),
+              ~marks=[],
+              ~message=?,
+              ~elab_syn_ty,
+              child,
+            ) =>
+          dot(~cls, ~marks, ~message?, ~elab_syn_ty, labels, child);
+        let (ty, m) =
+          switch (info_e1.elab_syn_ty.term, e2.term) {
+          | (Unknown(_), Label(name)) =>
+            /* The left is a tuple with at least this label. */
+            let ty =
+              Prod([TupLabel(Label(name) |> Typ.temp, unknown) |> Typ.temp])
+              |> Typ.temp;
+            let (_, _, m) = go(~ana=ty, e1, m);
+            (ty, m);
+          | _ => (e1_ty, m)
+          };
+        let element = (ts, name) =>
+          LabeledTuple.find_label(Typ.match_tup_label, ts, name)
+          |> Option.map(~f=(t: Typ.t) =>
+               switch (t.term) {
+               | TupLabel(_, typ) => typ
+               | _ => t
+               }
+             );
+        /* The element named: the label at the element's type, the dot at
+           the type [projected] from it. A label the tuple lacks is marked on
+           the label, and the dot carries the same as a message. */
+        let project = (ts, name, ~projected) =>
+          switch (element(ts, name)) {
+          | Some(typ) =>
+            label_child(~elab_syn_ty=typ, m)
+            |> dot(~elab_syn_ty=projected(typ))
+          | None =>
+            label_child(
+              ~marks=[LabelNotFound(name, labels)],
+              ~elab_syn_ty=Label(name) |> Typ.temp,
+              m,
+            )
+            |> dot(
+                 ~message=Message.Exp(TupleLabelNotFound(name, labels)),
+                 ~elab_syn_ty=unknown,
+               )
+          };
+        switch (ty.term, e2.term) {
+        | (Prod(ts), Label(name)) => project(ts, name, ~projected=Fun.id)
+        | (List({term: Prod(ts), _}), Label(name)) =>
+          project(ts, name, ~projected=typ => List(typ) |> Typ.fresh)
+        | (Prod(_) | List({term: Prod(_), _}), EmptyHole) =>
+          label_child(~elab_syn_ty=unknown, m) |> dot(~elab_syn_ty=unknown)
+        | (Prod(_) | List({term: Prod(_), _}), _) =>
+          label_child(~elab_syn_ty=unknown, m)
+          |> dot(~marks=[BadLabel(Exp(e2))], ~elab_syn_ty=unknown)
+        | (List({term: Unknown(_), _}), _) =>
+          label_child(~elab_syn_ty=unknown, m)
+          |> dot(~elab_syn_ty=List(unknown) |> Typ.temp)
         | _ =>
-          add(
-            ~elab_term=dot_elab,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[BadLabel(Exp(e2))],
-            ~dot_labels=available_labels,
-            ~co_ctx=dot_co_ctx,
-            ~probe_targets=dot_probe_targets,
-            m,
-          )
+          label_child(~elab_syn_ty=unknown, m)
+          |> dot(
+               ~cls=Cls.Exp(Dot),
+               ~marks=[DotOperatorRequiresTuple],
+               ~elab_syn_ty=unknown,
+             )
         };
-      | List({term: Unknown(_), _}) =>
-        add(
-          ~elab_term=dot_elab,
-          ~elab_syn_ty=List(Unknown(Internal) |> Typ.temp) |> Typ.temp,
-          ~marks=[],
-          ~dot_labels=available_labels,
-          ~co_ctx=dot_co_ctx,
-          ~probe_targets=dot_probe_targets,
-          m,
-        )
-      | _ =>
-        add(
-          ~elab_term=dot_elab,
-          ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-          ~marks=[DotOperatorRequiresTuple],
-          ~dot_labels=available_labels,
-          ~co_ctx=dot_co_ctx,
-          ~probe_targets=dot_probe_targets,
-          m,
-        )
       };
     | Test(e) =>
       let (e, e_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e, m);
@@ -1777,11 +2147,12 @@ and uexp_to_info_map =
         | _ => None
         };
       switch (marks_res, shadowing_var) {
-      | ([FreeConstructor(name)], _)
-      | (_, Some({name, _})) =>
+      | ([FreeConstructor(_)], _)
+      | (_, Some(_)) =>
         /* If not a known constructor, try looking up as a variable.
            This supports capitalized module names like M.x where M is
            parsed as Constructor but is actually a variable binding. */
+        let name = ctr;
         switch (Ctx.lookup_var(ctx, name)) {
         | Some({typ, _}) =>
           let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
@@ -1815,7 +2186,7 @@ and uexp_to_info_map =
             ~co_ctx=CoCtx.empty,
             m,
           );
-        }
+        };
       | _ =>
         /* The constructor's type, refined by ana where the two agree.
            Where they do not, it keeps its own type, so that add marks the
@@ -1840,7 +2211,7 @@ and uexp_to_info_map =
         );
       };
     | Ap(dir, fn, arg) =>
-      switch (fn.term) {
+      switch (Exp.strip_wrappers(fn).term) {
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
@@ -1914,22 +2285,7 @@ and uexp_to_info_map =
           | _ => None
           };
 
-        /* This logic lets us treat constructors differently to functions in
-           terms of error localization */
-        let fn_ana =
-          switch (Exp.ctr_name(fn)) {
-          | Some(name) =>
-            switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
-            | Some(ty_ana) =>
-              switch (MatchedTyp.arrow(ctx, ty_ana)) {
-              | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
-              | None => Arrow(syn, syn) |> Typ.temp
-              }
-            | None => Arrow(syn, syn) |> Typ.temp
-            }
-          | None => Arrow(syn, syn) |> Typ.temp
-          };
-        let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+        let (fn, fn_elab, m) = go(~ana=fn_ana(ctx, ana, fn), fn, m);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -1989,15 +2345,15 @@ and uexp_to_info_map =
           utyp,
           m,
         );
-      let utyp = utyp_info.user_term;
-      let elab_term = TypAp(fn_elab, Typ.normalize(ctx, utyp)) |> rewrap;
+      let elab_term =
+        TypAp(fn_elab, Typ.normalize(ctx, utyp_info.ty)) |> rewrap;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       switch (option_name) {
-      | Some(name) =>
+      | Some(_) =>
         add(
           ~elab_term,
-          ~elab_syn_ty=Typ.subst(arg_ty, name, ty_body),
+          ~elab_syn_ty=Typ.open_with(arg_ty, ty_body),
           ~marks=[],
           ~co_ctx=fn.co_ctx,
           ~probe_targets=fn.probe_targets,
@@ -2023,22 +2379,7 @@ and uexp_to_info_map =
         | _ => None
         };
 
-      /* This logic lets us treat constructors differently to functions in
-         terms of error localization */
-      let fn_ana =
-        switch (Exp.ctr_name(fn)) {
-        | Some(name) =>
-          switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
-          | Some(ty_ana) =>
-            switch (MatchedTyp.arrow(ctx, ty_ana)) {
-            | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
-            | None => Arrow(syn, syn) |> Typ.temp
-            }
-          | None => Arrow(syn, syn) |> Typ.temp
-          }
-        | None => Arrow(syn, syn) |> Typ.temp
-        };
-      let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+      let (fn, fn_elab, m) = go(~ana=fn_ana(ctx, ana, fn), fn, m);
 
       switch (custom_statics) {
       | Some(kind) =>
@@ -2136,7 +2477,9 @@ and uexp_to_info_map =
          recorded `ana`). `p'.ty` preserves the ana. */
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=p'.ty, p, m);
-      let elab_syn_ty_fun = Arrow(p.ty, e.elab_syn_ty) |> Typ.temp;
+      let elab_syn_ty_fun =
+        Arrow(p.ty, Typ.leave_scope(~inner=p.ctx, ~outer=ctx, e.elab_syn_ty))
+        |> Typ.temp;
       /* Irrefutable patterns exhaust any type: skip the coverage check
          and, more importantly, the deep normalize it requires. */
       let p_constraint = Info.pat_constraint(p);
@@ -2149,7 +2492,7 @@ and uexp_to_info_map =
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
-              Mark.InexhaustiveMatch(elab_syn_ty_fun, [], unseen_pattern),
+              Mark.InexhaustiveMatch([], unseen_pattern),
             ]
           };
         };
@@ -2157,7 +2500,9 @@ and uexp_to_info_map =
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
-        ~syn_ty=Arrow(p.ty, e.syn_ty) |> Typ.temp,
+        ~syn_ty=
+          Arrow(p.ty, Typ.leave_scope(~inner=p.ctx, ~outer=ctx, e.syn_ty))
+          |> Typ.temp,
         ~marks=marks_fun,
         ~co_ctx=CoCtx.union([CoCtx.mk(ctx, p.ctx, e.co_ctx), pat_typ_refs]),
         ~probe_targets=
@@ -2183,331 +2528,59 @@ and uexp_to_info_map =
         m,
       );
     | TypFun(utpat, body, tfname) =>
-      let (name_expected_opt, item) =
-        MatchedTyp.poly_pair_tolerant(ctx, ana);
+      let (_, item) = MatchedTyp.poly_pair_tolerant(ctx, ana);
       let m =
         utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
         |> snd;
-      let (utpat, mode_body, ctx_body) =
+      /* The body is checked against the expected body at this binder's
+         variable, and its type goes back under the binder. A binder that
+         names no variable stands for an unknown type. */
+      let (utpat, mode_body, ctx_body, close) =
         switch (TPat.tyvar_of_utpat(utpat)) {
         | Some(name) when !Ctx.is_base_typ(name) =>
           let (ctx_body, name, utpat) =
             Typ.bind_tvar(ctx, ~name, utpat, Abstract);
-          let mode_body = {
-            switch (name_expected_opt) {
-            | Some(name_expected) =>
-              Typ.subst(Var(name) |> Typ.temp, name_expected, item)
-            | _ => item
-            };
-          };
-          (utpat, mode_body, ctx_body);
+          (
+            utpat,
+            Typ.open_with(Var(name) |> Typ.temp, item),
+            ctx_body,
+            Typ.close_over(name),
+          );
         | Some(_)
-        | None => (utpat, item, ctx)
+        | None => (
+            utpat,
+            Typ.open_with(Unknown(Internal) |> Typ.temp, item),
+            ctx,
+            Fn.id,
+          )
         };
       let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
-        ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,
-        ~syn_ty=Poly(utpat, body.syn_ty) |> Typ.temp,
+        ~elab_syn_ty=
+          Poly(TPat.as_written(utpat), close(body.elab_syn_ty)) |> Typ.temp,
+        ~syn_ty=
+          Poly(TPat.as_written(utpat), close(body.syn_ty)) |> Typ.temp,
         ~marks=[],
         ~co_ctx=body.co_ctx,
         ~probe_targets=body.probe_targets,
         m,
       );
-    | Let(p, def, body) when Option.is_some(FunctionSugar.detect(p)) =>
-      /* Syntactic sugar: `let f(x: Int, y): Ret = def` desugars to
-         `let f = fun (x: Int, y) -> (def : Ret)`. Build the rewrite and
-         delegate to the regular Let machinery by recursing; patch up
-         the info map for pattern ids that vanish in the rewrite
-         (the Ap wrapper and optional outer Asc). Same structural
-         pattern as `ModuleExp` expansion above and `Typ.desugar_sig`. */
-      let (f_name, args, ret_ty) =
-        Option.value_exn(FunctionSugar.detect(p));
-      let rewritten =
-        FunctionSugar.rewrite(
-          ~orig_let=uexp,
-          ~f_name,
-          ~args,
-          ~ret_ty,
-          ~def,
-          ~body,
-        );
-      let (rewritten_info, rewritten_elab, m) = go(~ana, rewritten, m);
-      let m = FunctionSugar.add_binder_infos(m, ~user_pat=p, ~f_name);
-      add(
-        ~elab_term=rewritten_elab,
-        ~elab_syn_ty=rewritten_info.elab_syn_ty,
-        ~syn_ty=rewritten_info.syn_ty,
-        ~marks=rewritten_info.marks,
-        ~co_ctx=rewritten_info.co_ctx,
-        ~probe_targets=rewritten_info.probe_targets,
-        m,
-      );
     | Let(p, def, body) =>
-      let is_recursive = (ctx, p, def, syn: Typ.t) => {
-        switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
-        | (Some(num_vars), Some(num_fns))
-            when num_vars != 0 && num_vars == num_fns =>
-          let norm = MatchedTyp.head(ctx, syn);
-          let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
-          switch (norm |> Typ.term_of) {
-          | Prod(syns) when List.length(syns) == num_vars =>
-            syns |> List.for_all(~f=arrow_like)
-          | _ when arrow_like(norm) => num_vars == 1
-          | _ => false
-          };
-        | _ => false
-        };
-      };
-      /* Save module items and RHS variable name before def is shadowed */
-      let module_items =
-        switch (Exp.strip_wrappers(def).term) {
-        | Module(items) => Some(items)
-        | _ => None
-        };
-      let def_rhs_var =
-        switch (Exp.strip_wrappers(def).term) {
-        | Var(v) => Some(v)
-        | Constructor(v, _) when Option.is_some(Ctx.lookup_var(ctx, v)) =>
-          Some(v)
-        | _ => None
-        };
-      let (p_syn, _, _) =
-        go_pat(~is_synswitch=true, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
-      let (def_term, def_rewrap) = Exp.unwrap(def);
-      let def =
-        switch (
-          def_term,
-          Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty)),
-        ) {
-        | (Tuple(ds), Prod(tys)) =>
-          Tuple(
-            LabeledTuple.rearrange(
-              Typ.match_tup_label, DHExp.match_tup_label, tys, ds, (t, b) =>
-              TupLabel(Label(t) |> Exp.fresh, b) |> Exp.fresh
-            ),
-          )
-          |> def_rewrap
-        | (_, _) => def
-        };
-      let (def_rec_probe, _, _) = go(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, m);
-      let rec_check_ty =
-        switch (Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty))) {
-        | Unknown(SynSwitch) => def_rec_probe.elab_syn_ty
-        | _ => p_syn.ty
-        };
-      let is_rec = is_recursive(ctx, p, def, rec_check_ty);
-      let (def, def_elab, p_ana_ctx, m, ty_p_ana) =
-        if (!is_rec) {
-          let (def, def_elab, m) = go(~ana=p_syn.ty, def, m);
-          let ty_p_ana = def.elab_syn_ty;
-          let (p_ana', _, _) =
-            go_pat(
-              ~is_synswitch=false,
-              ~co_ctx=CoCtx.empty,
-              ~ana=ty_p_ana,
-              p,
-              m,
-            );
-          (def, def_elab, p_ana'.ctx, m, ty_p_ana);
-        } else {
-          let (def_base, _, _) = go(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, m);
-          let ty_p_ana = def_base.elab_syn_ty;
-          /* Analyze pattern to incorporate def type into ctx */
-          let (p_ana', _, _) =
-            go_pat(
-              ~is_synswitch=false,
-              ~co_ctx=CoCtx.empty,
-              ~ana=ty_p_ana,
-              p,
-              m,
-            );
-          let def_ctx = p_ana'.ctx;
-          let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=p_syn.ty, def, m);
-          let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
-            Poly.equal(Typ.term_of(ty_p), Unknown(SynSwitch))
-            && !Typ.equal(ty_fn1, ty_fn2)
-              ? ty_fn1 : ty_p;
-          };
-          let ana =
-            switch (
-              (
-                def_base.elab_syn_ty |> Typ.term_of,
-                def_base2.elab_syn_ty |> Typ.term_of,
-              ),
-              p_syn.ty |> Typ.term_of,
-            ) {
-            | ((Prod(ty_fns1), Prod(ty_fns2)), Prod(ty_ps)) =>
-              let tys =
-                List.map2_exn(
-                  List.zip_exn(ty_fns1, ty_fns2),
-                  ty_ps,
-                  ~f=ana_ty_fn,
-                );
-              Prod(tys) |> Typ.temp;
-            | ((_, _), _) =>
-              ana_ty_fn(
-                (def_base.elab_syn_ty, def_base2.elab_syn_ty),
-                p_syn.ty,
-              )
-            };
-          let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
-          (def, def_elab, def_ctx, m, ty_p_ana);
-        };
-      /* Inject module type exports into body context */
-      let p_ana_ctx =
-        switch (module_items) {
-        | Some(items) =>
-          switch (ModuleHelpers.single_bound_var(p)) {
-          | Some(name) =>
-            let exports_ty =
-              ModuleHelpers.collect_type_exports(ctx, items)
-              |> ModuleHelpers.type_exports_alias_type;
-            switch (exports_ty) {
-            | Some(exports_ty) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
-            | None => p_ana_ctx
-            };
-          | None => p_ana_ctx
-          }
-        | None =>
-          /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
-          switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
-          | (Some(name), Some(rhs)) =>
-            switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-            | Some(Singleton(exports_ty)) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
-            | _ => p_ana_ctx
-            }
-          | _ => p_ana_ctx
-          }
-        };
-      let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);
-      /* add co_ctx to pattern */
-      let (p_ana, p_elab, m) =
-        go_pat(~is_synswitch=false, ~co_ctx=body.co_ctx, ~ana=ty_p_ana, p, m);
-      let syn_ty_let = body.elab_syn_ty;
-      let p_constraint = Info.pat_constraint(p_ana);
-      let marks_let =
-        if (Coverage.Constraint.is_irrefutable(p_constraint)) {
-          [];
-        } else {
-          let Coverage.CheckMatrix.{exhaustiveness, _} =
-            Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
-          switch (exhaustiveness) {
-          | Exhaustive => []
-          | Inexhaustive(unseen_pattern) => [
-              Mark.InexhaustiveMatch(syn_ty_let, [], unseen_pattern),
-            ]
-          };
-        };
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let requires_fixf =
-        is_rec
-        && CoCtx.has_any(
-             CoCtx.union([
-               def.co_ctx,
-               CoCtx.mk(ctx, p_ana.ctx, body.co_ctx),
-               pat_typ_refs,
-             ]),
-             Pat.bound_vars(p),
-           );
-      let (elab_term, m) =
-        if (!requires_fixf) {
-          let def_elab =
-            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
-            |> Exp.add_name(Pat.get_var(p));
-          (Let(p_elab, def_elab, body_elab) |> rewrap, m);
-        } else {
-          let def_elab =
-            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
-            |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
-          /* Give the fixpoint the function's surface id (which IS in
-           * info_map, so it gets a cache entry), and give the inner Fun a
-           * derived id (which isn't in info_map, but that's fine — the
-           * FixF's cache entry subsumes it). This makes the function->closure
-           * evaluation itself a reusable computation: on a second run with
-           * an unrelated edit, reuse_check at the FixF id short-circuits
-           * before the FixF unwrap, so no fresh substitution ids are
-           * introduced into the cached closure value. */
-          let fun_id = Exp.rep_id(def_elab);
-          let def_elab = IdTagged.fresh_deterministic(fun_id, def_elab.term);
-          let fixf =
-            IdTagged.mk_internal(
-              [fun_id],
-              FixF(p_elab, def_elab, None): Exp.term,
-            );
-          /* The InfoExp at fun_id was written when `go` traversed the
-           * surface Fun above; its co_ctx contains the Fun's free vars,
-           * which for a recursive binding includes the recursive name (e.g.
-           * `fib` in `let fib = fun n -> ... fib ...`). The elab now places
-           * a FixF at this id, and FixF binds the let pattern. So the
-           * effective co_ctx at fun_id is the Fun's co_ctx with pat-bound
-           * vars removed; otherwise reuse_check at fun_id permanently fails
-           * because the recursive name has no provenance in any reuse_map,
-           * and every transitive cache hit downstream dies with it. */
-          let m =
-            switch (Id.Map.find(m, fun_id)) {
-            | Some(Info.InfoExp(info)) =>
-              add_info(
-                [fun_id],
-                Info.InfoExp({
-                  ...info,
-                  co_ctx: CoCtx.mk(ctx, p_ana.ctx, info.co_ctx),
-                }),
-                m,
-              )
-            /* go always writes an InfoExp at a definition's id, so this
-               arm is unreachable; if it ever ran, reuse at fun_id would
-               quietly fail, as without this patch, rather than go wrong. */
-            | Some(
-                Info.InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
-                InfoMod(_) |
-                InfoSig(_) |
-                InfoMPat(_) |
-                Secondary(_),
-              )
-            | None => m
-            };
-          (Let(p_elab, fixf, body_elab) |> rewrap, m);
-        };
+      let (binder, def) = FunctionSugar.binding(p, def);
+      let (b, m) = let_binding(~ctx, binder, def, m);
+      let (body, body_elab, m) = go(~ctx=b.ctx_scope, ~ana, body, m);
+      let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
+      let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
       add(
-        ~elab_term,
-        ~elab_syn_ty=syn_ty_let,
-        ~syn_ty=body.syn_ty,
-        ~marks=marks_let,
-        /* A fixpoint binds the pattern in its definition too, so the names
-           the definition uses recursively are not free in the let, as they
-           are not at fun_id above. Leaving them in made every expression
-           around a recursive let -- a module of recursive helpers, a
-           function with one inside -- read a name that has no provenance
-           in any reuse map, so none of it was ever reused, nor anything
-           that reads it. When an outer binding has the same name, the name
-           did have provenance, but the wrong one: the let depended on that
-           outer binding, which it never reads, and editing it redid the
-           let. */
-        ~co_ctx=
-          CoCtx.union([
-            requires_fixf ? CoCtx.mk(ctx, p_ana.ctx, def.co_ctx) : def.co_ctx,
-            CoCtx.mk(ctx, p_ana.ctx, body.co_ctx),
-            pat_typ_refs,
-          ]),
+        ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
+        ~elab_syn_ty=
+          Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.elab_syn_ty),
+        ~syn_ty=Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.syn_ty),
+        ~marks=f.marks,
+        ~co_ctx=f.co_ctx,
         ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p_ana.probe_targets,
-            def.probe_targets,
-            body.probe_targets,
-          ]),
+          SubexpProbeTargets.union_all([f.probe_targets, body.probe_targets]),
         m,
       );
     | Theorem({term: Var(_), _} as p, e1, e2) =>
@@ -2685,7 +2758,10 @@ and uexp_to_info_map =
           p_ctxs,
         );
 
-      let e_syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
+      let e_syn_tys =
+        List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
+          Typ.leave_scope(~inner, ~outer=ctx, e.elab_syn_ty)
+        );
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
@@ -2726,7 +2802,7 @@ and uexp_to_info_map =
         switch (exhaustiveness) {
         | Exhaustive => marks_match
         | Inexhaustive(unseen_pattern) => [
-            Mark.InexhaustiveMatch(syn_ty_match, marks_match, unseen_pattern),
+            Mark.InexhaustiveMatch(marks_match, unseen_pattern),
           ]
         };
       let add_pattern_redundancy =
@@ -2759,13 +2835,13 @@ and uexp_to_info_map =
           @ List.map(~f=Info.exp_probe_targets, es),
         );
       let es_elabs =
-        List.map2_exn(es, es_elabs, ~f=(e: Info.exp, elab) =>
+        List.map2_exn(e_syn_tys, es_elabs, ~f=(e_syn_ty, elab) =>
           ascribe_branch(
             ctx,
             ~marks=marks_match,
             ~met=syn_ty_match,
             elab,
-            e.elab_syn_ty,
+            e_syn_ty,
           )
         );
       let elab_term =
@@ -2777,7 +2853,9 @@ and uexp_to_info_map =
           meet_syn_types(
             ctx,
             ~settled=syn_ty_match,
-            List.map(~f=(e: Info.exp) => e.syn_ty, es),
+            List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
+              Typ.leave_scope(~inner, ~outer=ctx, e.syn_ty)
+            ),
           ),
         ~marks=marks_match',
         ~co_ctx,
@@ -2787,42 +2865,16 @@ and uexp_to_info_map =
     | TyAlias(typat, utyp, body) =>
       switch (typat.term) {
       | Var(written) when !Ctx.is_base_typ(written) =>
-        /* The definition may refer to the alias itself. */
-        let (ctx_self, name, bound) =
-          Typ.bind_tvar(ctx, ~name=written, typat, Abstract);
-        let def_written = Typ.resolve_vars(ctx_self, utyp);
-        /* Desugar Sig types so that type aliases like `type T = {let x : Int}`
-           store Prod([TupLabel(...)]) rather than Sig([...]) in the context.
-           This ensures meet/join can unify them with module expression types. */
-        let utyp_desugared = Typ.desugar_sig(ctx, def_written);
-        let def = Typ.recursive_def(bound, utyp_desugared);
+        let (a, m) = alias_binding(~ctx, typat, written, utyp, m);
         let m =
           utpat_to_info_map(
             ~ctx,
             ~ancestors=ancestors_inclusive,
-            ~warnings=Warning.type_binding(written, def),
+            ~warnings=Warning.type_binding(typat, a.ty_def),
             typat,
             m,
           )
           |> snd;
-        let bind = ty => Typ.bind_named(ctx, ~name, bound, Singleton(ty));
-        /* ctx_def: where the definition's info is read. The alias is in
-           scope there, as it was where its names were resolved. */
-        let (ty_def, ctx_def, ctx_body) =
-          switch (def) {
-          | Plain =>
-            let ty = Typ.unbound_to_unknown(ctx, utyp_desugared);
-            (ty, ctx_self, bind(ty));
-          | Recursive(ty_rec) =>
-            let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
-            let ctx_def = bind(ty_rec);
-            (ty_rec, ctx_def, ctx_def);
-          };
-        let ctx_body =
-          switch (Typ.get_sum_constructors(ctx, ty_def)) {
-          | Some(sm) => Ctx.add_ctrs(ctx_body, name, sm)
-          | None => ctx_body
-          };
         let (
           {
             co_ctx,
@@ -2834,31 +2886,18 @@ and uexp_to_info_map =
           body_elab,
           m,
         ) =
-          go(~ctx=ctx_body, ~ana, body, m);
-        /* Make sure types don't escape their scope */
-        let ty_escape = Typ.subst(ty_def, bound, ty_body);
-        /* The definition as resolved above, where the alias binds itself,
-           so the info names each binder as ty_def does. */
-        let m =
-          resolved_utyp_to_info_map(
-            ~ctx=ctx_def,
-            ~ancestors=ancestors_inclusive,
-            def_written,
-            m,
-          )
-          |> snd;
-        let typ_refs =
-          ModuleHelpers.collect_module_refs_in_typ(
-            ctx,
-            Typ.rep_id(utyp),
-            utyp,
-          );
+          go(~ctx=a.ctx_scope, ~ana, body, m);
+        /* Make sure types don't escape their scope: elaboration drops the
+           alias, so neither its type nor its elaborated body may mention it.
+           Left in the body, a mention would read as whatever binds the name
+           where the body ends up, such as a sealed module's type member. */
+        let ty_escape = Typ.subst(a.ty_def, a.bound, ty_body);
         add(
-          ~elab_term=body_elab,
+          ~elab_term=DHExp.ty_subst(a.ty_def, a.bound, body_elab),
           ~elab_syn_ty=ty_escape,
-          ~syn_ty=Typ.subst(ty_def, bound, syn_ty_body),
+          ~syn_ty=Typ.subst(a.ty_def, a.bound, syn_ty_body),
           ~marks=[],
-          ~co_ctx=CoCtx.union([co_ctx, typ_refs]),
+          ~co_ctx=CoCtx.union([co_ctx, a.typ_refs]),
           ~probe_targets,
           m,
         );
@@ -2881,9 +2920,8 @@ and uexp_to_info_map =
           m,
         ) =
           go(~ctx, ~ana, body, m);
-        let m =
-          utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m)
-          |> snd;
+        let (_, m) =
+          utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
         let typ_refs =
           ModuleHelpers.collect_module_refs_in_typ(
             ctx,
@@ -2904,7 +2942,7 @@ and uexp_to_info_map =
       let (typ, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, typ, m);
       let use_mode: option(Operators.mode) =
-        switch (typ.user_term |> Typ.weak_head_normalize(ctx) |> Typ.term_of) {
+        switch (typ.ty |> Typ.weak_head_normalize(ctx) |> Typ.term_of) {
         | Atom(Nat) => Some(Nat)
         | Atom(Int) => Some(Int)
         | Atom(Float) => Some(Float)
@@ -2956,45 +2994,485 @@ and uexp_to_info_map =
         )
       };
     | Module(items) =>
-      /* Expand module to nested let/type + labeled tuple, then type-check expansion.
-         The expansion preserves Mod item IDs on wrapper Let/TyAlias expressions.
-         Pass ~ana to expand so it can add sig type annotations to patterns.
-         Process expansion in syn mode: definition errors are caught via pattern
-         annotations, and the Module's own add() checks the overall type against
-         ana. Using ~ana here would double-count type inconsistencies (once on
-         the expansion's inner tuple, once on the Module expression). */
-      let lowered = ModuleHelpers.lower(~ana, items);
-      let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
-      let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
-      /* Build actual Prod type from module's exported bindings, rather than
-         using the expanded body's type, which ana would settle. */
-      let actual_ty =
-        ModuleHelpers.module_actual_type(~ctx, lowered.value_exports, m);
-      let module_elab =
-        ModuleHelpers.module_elab(
-          ~module_exp_id=Exp.rep_id(uexp),
-          expanded_elab,
+      let ana_items = Typ.as_sig(ctx, ana) |> Option.map(~f=ClosedSig.items);
+      let declared = ModuleHelpers.declared_type_names(items);
+      let expected =
+        Option.value_map(
+          ana_items,
+          ~default=[],
+          ~f=ModuleHelpers.expected_members(~ctx, ~declared),
         );
+      /* The exported signature is closed: the body's own type names are
+         expanded in it. */
+      let export = (ctx, ty) =>
+        Typ.normalize(
+          ~expand=
+            n => List.exists(~f=String.equal(TyVar.written(n)), declared),
+          ctx,
+          ty,
+        );
+      /* Each item with the names it exports: those it binds that no later
+         item rebinds. */
+      let exports: Id.Map.t(list(Var.t)) =
+        List.fold_right(
+          ~f=
+            (item: Mod.t, (by_item, rebound)) => {
+              let names = Mod.bound_names(item);
+              (
+                Id.Map.set(
+                  by_item,
+                  ~key=Mod.rep_id(item),
+                  ~data=List.filter(~f=x => !Set.mem(rebound, x), names),
+                ),
+                Set.union(rebound, String.Set.of_list(names)),
+              );
+            },
+          items,
+          ~init=(Id.Map.empty, String.Set.empty),
+        )
+        |> fst;
+      let exported_by = (item: Mod.t): list(Var.t) =>
+        Id.Map.find(exports, Mod.rep_id(item)) |> Option.value(~default=[]);
+      let add_item =
+          (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
+        add_info(
+          IdTagged.ids(item),
+          InfoMod({
+            id: Mod.rep_id(item),
+            user_term: item,
+            cls: Mod(Mod.cls_of_term(item.term)),
+            sort: Mod,
+            ctx,
+            ancestors: ancestors_inclusive,
+            marks,
+            ty,
+            co_ctx,
+            scope_co_ctx,
+          }),
+          m,
+        );
+      let with_item = (c: checked_items, item: Mod.t, term: Mod.term) => {
+        ...c,
+        items: [
+          {
+            ...item,
+            term,
+          },
+          ...c.items,
+        ],
+      };
+      /* A binding item, bound over the items after it. [p] binds the
+         names it exports; [member] forms the exported item of each. Only
+         the exported names are expected anything of, and they are used by
+         being exported. */
+      let binding_item =
+          (
+            ~ctx,
+            ~member: (Var.t, Typ.t) => Sig.t,
+            ~go_rest,
+            item: Mod.t,
+            p: Pat.t,
+            def: Exp.t,
+            m,
+          )
+          : (let_finished, checked_items, Map.t) => {
+        let exported = exported_by(item);
+        let expected =
+          List.filter(
+            ~f=
+              (m: Sig.member) =>
+                switch (m) {
+                | Val(x, _) => List.exists(~f=String.equal(x), exported)
+                | TypeManifest(_) => true
+                },
+            expected,
+          );
+        let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
+        let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
+        let ana_pat =
+          Option.map(
+            ~f=(e: ModuleHelpers.pat_expectation) => e.ty,
+            expectation,
+          );
+        let checked =
+          Option.value_map(
+            expectation, ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
+            e.names
+          );
+        let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
+        let (c, m) = go_rest(~ctx=b.ctx_scope, m);
+        let export_uses =
+          exported
+          |> List.map(~f=name =>
+               CoCtx.singleton(
+                 name,
+                 Exp.rep_id(uexp),
+                 Unknown(Internal) |> Typ.temp,
+               )
+             );
+        let (f, m) =
+          let_finish(
+            ~ctx,
+            ~ancestors,
+            b,
+            ~scope_co_ctx=CoCtx.union([c.co_ctx, ...export_uses]),
+            m,
+          );
+        let members =
+          Pat.bound_vars(p)
+          |> List.filter_map(~f=x =>
+               Ctx.lookup_var(b.ctx_scope, x)
+               |> Option.map(~f=(entry: Ctx.var_entry) =>
+                    member(x, export(b.ctx_scope, entry.typ))
+                  )
+             );
+        let m =
+          add_item(
+            ~ctx,
+            ~marks=f.marks,
+            ~ty=Some(f.p_ana.ty),
+            ~co_ctx=f.co_ctx,
+            ~scope_co_ctx=c.co_ctx,
+            item,
+            m,
+          );
+        (
+          f,
+          {
+            ...c,
+            members: members @ c.members,
+            checked: checked @ c.checked,
+            co_ctx: f.co_ctx,
+            probe_targets:
+              SubexpProbeTargets.union_all([
+                f.probe_targets,
+                c.probe_targets,
+              ]),
+          },
+          m,
+        );
+      };
+      let rec go_items =
+              (~ctx, items: list(Mod.t), m): (checked_items, Map.t) =>
+        switch (items) {
+        | [] => (
+            {
+              items: [],
+              members: [],
+              checked: [],
+              mismatched_types: [],
+              co_ctx: CoCtx.empty,
+              probe_targets: SubexpProbeTargets.empty,
+            },
+            m,
+          )
+        | [item, ...rest] =>
+          let go_rest = (~ctx, m) => go_items(~ctx, rest, m);
+          let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
+          switch (item.term) {
+          | ModLet(p, def) =>
+            let (binder, def) = FunctionSugar.binding(p, def);
+            let (f, c, m) =
+              binding_item(
+                ~ctx,
+                ~member=(x, ty) => Sig.item_of_member(Val(x, ty)),
+                ~go_rest,
+                item,
+                binder,
+                def,
+                m,
+              );
+            let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
+            (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
+          | ModuleMod(mp, def) =>
+            let (f, c, m) =
+              binding_item(
+                ~ctx,
+                ~member=Sig.module_item,
+                ~go_rest,
+                item,
+                MPat.to_pat(mp),
+                def,
+                m,
+              );
+            (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
+          | ModType({term: Var(name), _} as tpat, def)
+              when !Ctx.is_base_typ(name) =>
+            let m = utpat_to_info_map(~ctx, ~ancestors, tpat, m) |> snd;
+            /* Bound as a `type` alias is, so it captures nothing written
+               before it. The member is named by its label, and later items
+               find it by its written name. */
+            let (a, m) = alias_binding(~ctx, ~ancestors, tpat, name, def, m);
+            let label = TyVar.written(name);
+            /* The last declaration of the name is the member the signature
+               sees. Inconsistent definitions are marked on the definition. */
+            let (mismatched, m) =
+              switch (Sig.find_type_def(expected, label)) {
+              | Some(expected)
+                  when
+                    !ModuleHelpers.type_declared_later(label, rest)
+                    && !Typ.is_consistent(a.ctx_scope, a.ty_def, expected) => (
+                  [label],
+                  add_info(
+                    IdTagged.ids(def),
+                    Info.InfoTyp({
+                      ...a.def_info,
+                      marks: [
+                        ModuleTypeMemberMismatch({
+                          name: label,
+                          expected,
+                          actual: def,
+                        }),
+                        ...a.def_info.marks,
+                      ],
+                      message: None,
+                    }),
+                    m,
+                  ),
+                )
+              | _ => ([], m)
+              };
+            let (c, m) = go_rest(~ctx=a.ctx_scope, m);
+            let co_ctx = CoCtx.union([a.typ_refs, c.co_ctx]);
+            let m =
+              add_item(
+                ~ctx,
+                ~ty=Some(a.ty_def),
+                ~co_ctx,
+                ~scope_co_ctx=c.co_ctx,
+                item,
+                m,
+              );
+            /* Retain a closed manifest definition for stepping. Expand aliases
+               now, while their lexical context is available: later value
+               substitution must not capture names in this type. */
+            let c =
+              with_item(
+                c,
+                item,
+                ModType(tpat, Typ.normalize(ctx, a.ty_def)),
+              );
+            (
+              {
+                ...c,
+                members: [
+                  Sig.item_of_member(
+                    TypeManifest(label, export(ctx, a.ty_def)),
+                  ),
+                  ...c.members,
+                ],
+                mismatched_types: mismatched @ c.mismatched_types,
+                co_ctx,
+              },
+              m,
+            );
+          | ModType(tpat, def) =>
+            let m = utpat_to_info_map(~ctx, ~ancestors, tpat, m) |> snd;
+            let m = utyp_to_info_map(~ctx, ~ancestors, def, m) |> snd;
+            let (c, m) = go_rest(~ctx, m);
+            let m =
+              add_item(
+                ~ctx,
+                ~ty=None,
+                ~co_ctx=c.co_ctx,
+                ~scope_co_ctx=c.co_ctx,
+                item,
+                m,
+              );
+            (c, m);
+          | ModExp(e) =>
+            /* A bare expression item is its expression: they share ids, the
+               expression's info is the item's, and its parent is the
+               module. */
+            let (e, e_elab, m) =
+              go(~ctx, ~ancestors=ancestors_inclusive, ~ana=syn, e, m);
+            let (c, m) = go_rest(~ctx, m);
+            let co_ctx = CoCtx.union([e.co_ctx, c.co_ctx]);
+            (
+              with_item(
+                {
+                  ...c,
+                  co_ctx,
+                  probe_targets:
+                    SubexpProbeTargets.union_all([
+                      e.probe_targets,
+                      c.probe_targets,
+                    ]),
+                },
+                item,
+                ModExp(e_elab),
+              ),
+              m,
+            );
+          | ModVal(x, e) =>
+            let (e, e_elab, m) = go(~ctx, ~ancestors, ~ana=syn, e, m);
+            let (ctx_rest, _) =
+              Typ.bind_var(
+                ctx,
+                ~name=x,
+                ~id=Mod.rep_id(item),
+                ~typ=e.elab_syn_ty,
+                (),
+              );
+            let (c, m) = go_rest(~ctx=ctx_rest, m);
+            let co_ctx =
+              CoCtx.union([e.co_ctx, CoCtx.mk(ctx, ctx_rest, c.co_ctx)]);
+            let m =
+              add_item(
+                ~ctx,
+                ~ty=Some(e.elab_syn_ty),
+                ~co_ctx,
+                ~scope_co_ctx=c.co_ctx,
+                item,
+                m,
+              );
+            (
+              with_item(
+                {
+                  ...c,
+                  members: [
+                    Sig.item_of_member(Val(x, export(ctx, e.elab_syn_ty))),
+                    ...c.members,
+                  ],
+                  co_ctx,
+                  probe_targets:
+                    SubexpProbeTargets.union_all([
+                      e.probe_targets,
+                      c.probe_targets,
+                    ]),
+                },
+                item,
+                ModVal(x, e_elab),
+              ),
+              m,
+            );
+          | Invalid(_)
+          | EmptyHole =>
+            let (c, m) = go_rest(~ctx, m);
+            let m =
+              add_item(
+                ~ctx,
+                ~ty=None,
+                ~co_ctx=c.co_ctx,
+                ~scope_co_ctx=c.co_ctx,
+                item,
+                m,
+              );
+            (with_item(c, item, item.term), m);
+          | MultiHole(tms) =>
+            /* A hole item binds nothing. As an expression hole, it keeps
+               only its expression children, elaborated: the others are
+               written syntax, which an elaborated term does not carry. */
+            let (co_ctxs, tms_elab, m) =
+              multi(~ctx, ~ancestors, ~probe_ids, m, tms);
+            let co_ctx = CoCtx.union(co_ctxs);
+            let (c, m) = go_rest(~ctx, m);
+            let m =
+              add_item(
+                ~ctx,
+                ~ty=None,
+                ~co_ctx=CoCtx.union([co_ctx, c.co_ctx]),
+                ~scope_co_ctx=c.co_ctx,
+                item,
+                m,
+              );
+            let exps =
+              List.filter(
+                ~f=
+                  (any: Any.t) =>
+                    switch (any) {
+                    | Exp(_) => true
+                    | _ => false
+                    },
+                tms_elab,
+              );
+            (
+              with_item(
+                {
+                  ...c,
+                  co_ctx: CoCtx.union([co_ctx, c.co_ctx]),
+                },
+                item,
+                Mod.hole(exps),
+              ),
+              m,
+            );
+          };
+        };
+      let (c, m) = go_items(~ctx, items, m);
+      let have_items = ModuleHelpers.exports(c.members);
+      let (sig_items, marks, fits_without_marked) =
+        switch (ana_items) {
+        | None => (have_items, [], false)
+        | Some(ana_items) =>
+          /* A hole among the items may bind the missing members: assume
+             them. */
+          let (have_items, missing_marks) =
+            switch (ModuleHelpers.missing_items(~ana_items, have_items)) {
+            | [] => (have_items, [])
+            | missing when ModuleHelpers.has_hole_binder(items) => (
+                have_items @ missing,
+                [],
+              )
+            | missing =>
+              let ms = Sig.members(missing);
+              (
+                have_items,
+                [
+                  Mark.ModuleMissingMembers(
+                    Sig.value_names(ms) @ Sig.type_names(ms),
+                  ),
+                ],
+              );
+            };
+          let extra_marks =
+            switch (ModuleHelpers.extra_members(~ana_items, have_items)) {
+            | [] => []
+            | names => [Mark.ModuleExtraMembers(names)]
+            };
+          let sealed =
+            ModuleHelpers.sealed(
+              ~ctx,
+              ~expected,
+              ~checked=c.checked,
+              ~mismatched_types=c.mismatched_types,
+              have_items,
+            );
+          /* The module with its marked members put right: the extra ones
+             left out and the missing ones as the signature declares them. */
+          let without_marked =
+            ModuleHelpers.declared_items(~ana_items, sealed)
+            @ ModuleHelpers.missing_items(~ana_items, sealed);
+          (
+            sealed,
+            missing_marks @ extra_marks,
+            Option.is_none(
+              expectation_mismatch_mark(
+                ctx,
+                ana,
+                Sig(Closed(ClosedSig.of_items(without_marked))) |> Typ.temp,
+              ),
+            ),
+          );
+        };
+      /* Each member is typed outside the module (see [export]), and a
+         missing one as the closed signature declares it. */
+      let elab_syn_ty =
+        Sig(Closed(ClosedSig.of_items(sig_items))) |> Typ.temp;
       add(
-        ~elab_term=module_elab,
-        ~elab_syn_ty=actual_ty,
-        ~marks=[],
-        ~co_ctx=expanded_info.co_ctx,
-        ~probe_targets=expanded_info.probe_targets,
+        ~elab_term=Module(c.items) |> rewrap,
+        ~elab_syn_ty,
+        ~marks,
+        /* Its missing and extra members, each marked, may be all that keep
+           it from fitting. */
+        ~mark_mismatch=!fits_without_marked,
+        ~co_ctx=c.co_ctx,
+        ~probe_targets=c.probe_targets,
         m,
       );
     | ModuleExp(mp, def, body) =>
-      /* Expand module M = def in body → let M = def in body.
-         Process the MPat for cursor info, then expand to Let and type-check. */
-      let (_, _, m) =
-        any_to_info_map(
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          ~probe_ids,
-          MPat(mp),
-          m,
-        );
-      let pat = ModuleHelpers.mpat_to_pat(mp);
+      /* Expand module M = def in body → let M = def in body. */
+      let pat = MPat.to_pat(mp);
       let expanded =
         IdTagged.fast_copy(
           Exp.rep_id(uexp),
@@ -3015,16 +3493,8 @@ and uexp_to_info_map =
           )
         | _ => m
         };
-      let def_ana =
-        switch (pat.term) {
-        | Asc(_, typ) => typ
-        | _ => syn
-        };
-      let (_, def_elab_direct, m) = go(~ana=def_ana, def, m);
-      let moduleexp_elab =
-        ModuleHelpers.moduleexp_elab(~def_elab_direct, expanded_elab);
       add(
-        ~elab_term=moduleexp_elab,
+        ~elab_term=expanded_elab,
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
         ~marks=[],
@@ -3225,9 +3695,22 @@ and upat_to_info_map =
   let default_case = () =>
     switch (term) {
     | MultiHole(tms) =>
-      let (_, _, m) =
+      let (_, tms_elab, m) =
         multi(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids, m, tms);
+      /* Only the pattern children are elaborated; the others are written
+         syntax, which an elaborated term does not carry. */
+      let pats =
+        List.filter(
+          ~f=
+            (any: Any.t) =>
+              switch (any) {
+              | Pat(_) => true
+              | _ => false
+              },
+          tms_elab,
+        );
       add(
+        ~elab_term=Pat.hole(pats) |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[IsMulti],
         ~ctx,
@@ -3435,20 +3918,15 @@ and upat_to_info_map =
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
-      let entry =
-        Ctx.VarEntry({
-          name,
-          id: Pat.rep_id(upat),
-          typ: ctx_typ,
-          custom_statics: None,
-        });
+      let (ctx_bound, _) =
+        Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
 
       List.exists(~f=l => String.equal(name, l), duplicate_bindings)
         ? {
           add(
             ~elab_syn_ty=unknown,
             ~marks=[Mark.DuplicateVar(name, unknown)],
-            ~ctx=Ctx.extend(ctx, entry),
+            ~ctx=ctx_bound,
             ~constraint_=Coverage.Constraint.Truth,
             m,
           );
@@ -3456,7 +3934,7 @@ and upat_to_info_map =
         : add(
             ~elab_syn_ty=unknown,
             ~marks=[],
-            ~ctx=Ctx.extend(ctx, entry),
+            ~ctx=ctx_bound,
             ~constraint_=Coverage.Constraint.Truth,
             m,
           );
@@ -3949,12 +4427,12 @@ and upat_to_info_map =
         m,
       );
     | Asc(p, ann) =>
-      let (ann, ann_ty, m) =
+      let (_, ann_ty, m) =
         utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(
-        ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
+        ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann_ty)) |> rewrap,
         ~elab_syn_ty=ann_ty,
         ~marks=[],
         ~ctx=p.ctx,
@@ -3974,7 +4452,7 @@ and upat_to_info_map =
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
-      switch (Typ.weak_head_normalize(ctx, e.ty).term) {
+      switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
       | Prod([{term: TupLabel({term: Label(l2), _}, _), _}])
           when String.equal(l1, l2) =>
         default_case()
@@ -4016,20 +4494,17 @@ and utyp_to_info_map =
     m,
   )
 /* utyp_to_info_map, and the type the written type stands for, as a type
-   statics checks against: its signatures desugared to labeled tuples,
-   which meet and join unify with module types, without the rest of
-   normalization, and each name ctx does not bind unknown, so a binding
-   in scope where the type is used cannot capture it. */
+   statics checks against: the type it denotes, its signatures closed
+   (Info.typ's [ty]), with each name ctx does not bind unknown, so a
+   binding in scope where the type is used cannot capture it. */
 and utyp_to_ty_and_info_map =
     (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
   let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
-  let ty =
-    Typ.desugar_sig(ctx, info.user_term) |> Typ.unbound_to_unknown(ctx);
-  (info, ty, m);
+  (info, Typ.unbound_to_unknown(ctx, info.ty), m);
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
-   it refers to as resolve_vars resolved it, and its binders, named apart
-   there, bind as they are named. */
+   it refers to as resolve_vars resolved it, and each of its binders is
+   opened (Typ.open_binder) to read the body it scopes over. */
 and resolved_utyp_to_info_map =
     (
       ~ctx,
@@ -4041,9 +4516,28 @@ and resolved_utyp_to_info_map =
     : (Info.typ, Map.t) => {
   open TypExpectation;
   let ids = IdTagged.ids(utyp);
-  let term = IdTagged.term_of(utyp);
+  let (term, rewrap) = Typ.unwrap(utyp);
+  let names_type = name =>
+    switch (Ctx.newest_tvar_or_var(ctx, name)) {
+    | Some(`TVar(_)) => true
+    | Some(`Var(_))
+    | None => false
+    };
+  /* The left of a projection is a module path: one to a module statics
+     knows, or one whose root names no type, so is a module or should be. */
+  let rec root_names_no_type = (t: Typ.t) =>
+    switch (t.term) {
+    | Var(name) => !names_type(name)
+    | ProdProjection(t, _)
+    | Parens(t) => root_names_no_type(t)
+    | _ => false
+    };
+  let module_path = (t: Typ.t) =>
+    Option.is_some(Typ.path_sig(ctx, t)) || root_names_no_type(t);
+  /* On the closed type the node denotes, so that a signature literal in a
+     path is read closed. */
   let rec status_for_node =
-          (~expects=expects, utyp: Typ.t)
+          (~expects=expects, ty: Typ.t)
           : (list(Mark.t), option(Message.ok_typ)) => {
     let ok = (o: Message.ok_typ): (list(Mark.t), option(Message.ok_typ)) => {
       ([], Some(o));
@@ -4051,54 +4545,92 @@ and resolved_utyp_to_info_map =
     let err = (m: Mark.t): (list(Mark.t), option(Message.ok_typ)) => {
       ([m], None);
     };
-    switch (expects, utyp.term) {
+    switch (expects, ty.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (LabelExpected(_), Unknown(Hole(EmptyHole))) =>
       ok(Message.EmptyLabel)
-    | (LabelProjectionExpected(_), Unknown(Hole(EmptyHole))) =>
+    | (
+        LabelProjectionExpected(_) | ModuleMemberExpected(_),
+        Unknown(Hole(EmptyHole)),
+      ) =>
       ok(Message.EmptyLabel)
     | (TypeExpected | ProductExpected, ProdProjection(pty, l)) =>
-      switch (Typ.weak_head_normalize(ctx, pty), l.term) {
-      | ({term: Prod(tys), _}, Label(l)) =>
-        switch (Typ.project_type(tys, l)) {
+      let whole_path =
+        switch (expects) {
+        | ProductExpected => Typ.path_sig(ctx, ty)
+        | _ => None
+        };
+      /* The projected type, or [missing] when the label names nothing. */
+      let projected = (found: option(Typ.t), missing) =>
+        switch (found) {
         | Some(ty') =>
           ok(
             Message.WHNormalizedTo({
-              unnormalized: utyp,
+              unnormalized: ty,
               whnormalized: ty',
             }),
           )
-        | None =>
-          ok(
-            Message.TypeUnderdetermined(
-              Message.ProdProjectionMissingLabel(
-                l,
-                List.filter_map(
-                  ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
-                  tys,
-                ),
+        | None => ok(Message.TypeUnderdetermined(missing))
+        };
+      switch (whole_path, Typ.path_sig(ctx, pty), l.term) {
+      | (Some(items), _, _) =>
+        /* A module path (`M.P`) used as the left of a further projection. */
+        ok(
+          Message.ModulePath({
+            path: ty,
+            signature: Sig(Closed(items)) |> Typ.temp,
+          }),
+        )
+      | (None, Some(items), Label(l)) =>
+        /* `M.T`: a type member of a module path or signature alias; in
+           the middle of a path (`M.P.T`), a sub-module, which `M.P` is
+           not when it names a type member. */
+        let items = ClosedSig.items(items);
+        let (member: TypExpectation.module_member, members) =
+          switch (expects) {
+          | ProductExpected => (
+              SubModule,
+              Typ.sig_module_member_names(ctx, items),
+            )
+          | _ => (TypeMember, Sig.type_names(Sig.members(items)))
+          };
+        projected(
+          Sig.find_type_def(Sig.members(items), l),
+          Message.ModuleMemberMissing(
+            member,
+            {
+              name: l,
+              members,
+            },
+          ),
+        );
+      | (None, Some(_), _) =>
+        ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
+      | (None, None, _) =>
+        switch (Typ.path_prod(ctx, pty), l.term) {
+        | (Some(tys), Label(l)) =>
+          projected(
+            Typ.project_type(tys, l),
+            Message.ProdProjectionMissingLabel(
+              l,
+              List.filter_map(
+                ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
+                tys,
               ),
             ),
           )
+        | (Some(_), _) =>
+          ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
+        | (None, _) =>
+          /* The left names neither a module nor a tuple type: its own node
+             says why, or its type is unknown. */
+          ok(
+            Message.TypeUnderdetermined(
+              Message.ProdProjectionUnknownLeft(pty),
+            ),
+          )
         }
-      | (t1, _) =>
-        ok(
-          Message.TypeUnderdetermined(
-            Message.ProdProjectionBadArgs({
-              product:
-                switch (t1.term) {
-                | Prod(_) => None
-                | _ => Some(Typ.weak_head_normalize(ctx, utyp))
-                },
-              label:
-                switch (l.term) {
-                | Label(_) => None
-                | _ => Some(l)
-                },
-            }),
-          ),
-        )
-      }
+      };
     | (TypeExpected | ProductExpected, ProdExtension(t1, t2)) =>
       switch (
         Typ.weak_head_normalize(ctx, t1).term,
@@ -4107,7 +4639,7 @@ and resolved_utyp_to_info_map =
       | (Prod(t1s), Prod(t2s)) =>
         ok(
           Message.WHNormalizedTo({
-            unnormalized: utyp,
+            unnormalized: ty,
             whnormalized: Typ.product_extension(t1s, t2s) |> Typ.fresh,
           }),
         )
@@ -4131,11 +4663,57 @@ and resolved_utyp_to_info_map =
         )
       }
     | (ProductExpected, _) =>
-      switch (Typ.weak_head_normalize(ctx, utyp)) {
-      | {term: Prod(_), _} as ty_prod => ok(Message.Type(ty_prod))
-      | ty_n => err(TypWantProduct(ty_n))
-      }
-    | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
+      /* A root names the newest binding of its name, type or value, as
+         Typ.path_head reads it: a value bound after a type alias of the
+         same name is the root even when the alias could be projected. */
+      let root =
+        switch (ty.term) {
+        | Var(name) => Some((name, Ctx.newest_tvar_or_var(ctx, name)))
+        | _ => None
+        };
+      switch (Typ.path_sig(ctx, ty), root) {
+      | (Some(items), Some((name, Some(`TVar(_))))) =>
+        /* A signature alias used as the left of a type projection. */
+        ok(Message.TypeAlias(name, Sig(Closed(items)) |> Typ.temp))
+      | (Some(items), _) =>
+        /* A module used as the left of a type projection. */
+        ok(
+          Message.ModulePath({
+            path: ty,
+            signature: Sig(Closed(items)) |> Typ.temp,
+          }),
+        )
+      | (None, Some((name, Some(`Var({typ, _}))))) =>
+        /* A value variable: a module root only if its type is a
+           signature, or unknown (it may be a module). */
+        switch (Typ.weak_head_normalize(ctx, typ).term) {
+        | Unknown(_) =>
+          ok(
+            Message.ModulePath({
+              path: ty,
+              signature: typ,
+            }),
+          )
+        | _ =>
+          err(
+            TypWantModule({
+              name: TyVar.written(name),
+              typ,
+            }),
+          )
+        }
+      | (None, Some((name, None))) =>
+        err(TypFreePathRoot(TyVar.written(name)))
+      | (None, Some((_, Some(`TVar(_)))) | None) =>
+        switch (Typ.weak_head_normalize(ctx, ty), root) {
+        | ({term: Prod(_), _} as ty_prod, Some((name, _))) =>
+          ok(Message.TypeAlias(name, ty_prod))
+        | ({term: Prod(_), _} as ty_prod, None) =>
+          ok(Message.Type(ty_prod))
+        | (ty_n, _) => err(TypWantProduct(ty_n))
+        }
+      };
+    | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(ty))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
     | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
@@ -4151,40 +4729,61 @@ and resolved_utyp_to_info_map =
         | true => ok(Message.Type(Var(name) |> Typ.temp))
         }
       | true =>
-        ok(Message.TypeAlias(name, Typ.weak_head_normalize(ctx, utyp)))
+        ok(Message.TypeAlias(name, Typ.weak_head_normalize(ctx, ty)))
       }
     | (TypeExpected, Label(_))
-    | (LabelExpected(Unique, _), Label(_)) => ok(Message.Type(utyp))
+    | (LabelExpected(Unique, _), Label(_)) => ok(Message.Type(ty))
     | (LabelExpected(Duplicate, dupes), Label(name)) =>
       List.exists(~f=l => String.equal(name, l), dupes)
-        ? err(DuplicateLabel(name, utyp)) : err(TypWantLabel)
+        ? err(DuplicateLabel(name, ty)) : err(TypWantLabel)
     | (LabelProjectionExpected(Some(labels)), Label(name)) =>
       List.mem(labels, name, ~equal=String.equal)
-        ? ok(Message.Type(utyp)) : err(InvalidLabel(name, labels))
+        ? ok(Message.Type(ty)) : err(InvalidLabel(name, labels))
     | (LabelProjectionExpected(None), Label(_)) =>
       ok(Message.Type(Unknown(Internal) |> Typ.temp))
+    | (ModuleMemberExpected(member, {listed, hole}), Label(name)) =>
+      hole || List.exists(~f=String.equal(name), listed)
+        ? ok(Message.Type(ty))
+        : err(
+            ModuleTypeMemberNotFound(
+              member,
+              {
+                name,
+                members: listed,
+              },
+            ),
+          )
     | (ConstructorExpected(_), Label(_))
-    | (VariantExpected(_), Label(_)) =>
-      err(TypWantConstructorFoundType(utyp))
+    | (VariantExpected(_), Label(_)) => err(TypWantConstructorFoundType(ty))
     | (LabelExpected(_), _)
-    | (LabelProjectionExpected(_), _) => err(TypWantLabel)
+    | (LabelProjectionExpected(_), _)
+    | (ModuleMemberExpected(_), _) => err(TypWantLabel)
     | (ConstructorExpected(_), _)
-    | (VariantExpected(_), _) => err(TypWantConstructorFoundType(utyp))
+    | (VariantExpected(_), _) => err(TypWantConstructorFoundType(ty))
     | (_, Parens(t)) => status_for_node(~expects, t)
-    | (TypeExpected, _) => ok(Message.Type(utyp))
+    | (TypeExpected, _) => ok(Message.Type(ty))
     };
   };
-  let add = (~expects=expects, ~utyp=utyp, ~warnings=[], m) => {
-    let st = status_for_node(~expects, utyp);
+  /* [ty] is [utyp] closed, built from the children's closed types. */
+  let add = (~expects=expects, ~utyp=utyp, ~ty: Typ.t, ~warnings=[], m) => {
+    let st = status_for_node(~expects, ty);
     let cls: Cls.t =
-      switch (expects, Typ.cls_of_term(utyp.term)) {
+      switch (expects, Typ.cls_of_term(utyp.term), ty.term) {
       | (
           TypExpectation.VariantExpected(_) |
           TypExpectation.ConstructorExpected(_),
           Var,
+          _,
         ) =>
         Cls.Typ(Constructor)
-      | (_, cls) => Cls.Typ(cls)
+      /* A path's root that names no type: a module, or a value or name
+         that should be one. */
+      | (ProductExpected, Var, Var(name)) when !names_type(name) =>
+        Cls.Typ(ModuleRef)
+      | (ModuleMemberExpected(_), Label, _) => Cls.Typ(ModuleMember)
+      | (_, ProdProjection, ProdProjection(pty, _)) when module_path(pty) =>
+        Cls.Typ(ModuleProjection)
+      | (_, cls, _) => Cls.Typ(cls)
       };
     let info: Info.typ = {
       cls,
@@ -4195,6 +4794,7 @@ and resolved_utyp_to_info_map =
       expects,
       warnings,
       user_term: utyp,
+      ty,
     };
     (info, add_info(ids, InfoTyp(info), m));
   };
@@ -4213,62 +4813,100 @@ and resolved_utyp_to_info_map =
   switch (term) {
   | Unknown(Hole(MultiHole(tms))) =>
     let (_, _, m) = multi(~ctx, ~ancestors=ancestors_inclusive, m, tms);
-    add(m);
+    add(~ty=utyp, m);
   | Unknown(_)
-  | DrvQuoteTy(_) => add(m)
-  | Atom(_) => add(m)
+  | DrvQuoteTy(_)
+  | Atom(_)
+  | Label(_)
   | Var(_) =>
     /* Names are resolved in this function's status rules */
-    add(m)
-  | List(t)
-  | Parens(t)
-  | Projector(_, t) => add(go(t, m) |> snd)
+    add(~ty=utyp, m)
+  | List(t) =>
+    let (t, m) = go(t, m);
+    add(~ty=List(t.ty) |> rewrap, m);
+  | Parens(t) =>
+    let (t, m) = go(t, m);
+    add(~ty=Parens(t.ty) |> rewrap, m);
+  | Projector(d, t) =>
+    let (t, m) = go(t, m);
+    add(~ty=Projector(d, t.ty) |> rewrap, m);
   | Arrow(t1, t2) =>
-    let m = go(t1, m) |> snd;
-    let m = go(t2, m) |> snd;
-    add(m);
+    let (t1, m) = go(t1, m);
+    let (t2, m) = go(t2, m);
+    add(~ty=Arrow(t1.ty, t2.ty) |> rewrap, m);
   | Prod(ts) =>
     let duplicate_labels =
       LabeledTuple.get_duplicate_labels(Typ.match_tup_label, ts);
-    let m =
-      List.is_empty(duplicate_labels)
-        ? map_m(go, ts, m) |> snd
-        : map_m(
-            (t: Typ.t) =>
-              go(
-                ~expects=
-                  switch (t.term) {
-                  | Label(_)
-                  | TupLabel(_, _) =>
-                    LabelExpected(Duplicate, duplicate_labels)
-                  | _ => TypeExpected
-                  },
-                t,
-              ),
-            ts,
-            m,
-          )
-          |> snd;
-    add(m);
-  | ProdProjection(t, label) =>
-    let labels =
-      switch (Typ.weak_head_normalize(ctx, t).term) {
-      | Prod(ts) =>
-        Some(
-          List.filter_map(
-            ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
-            ts,
-          ),
-        )
-      | _ => None
+    let expects_of = (t: Typ.t): TypExpectation.t =>
+      switch (t.term) {
+      | Label(_)
+      | TupLabel(_, _) when !List.is_empty(duplicate_labels) =>
+        LabelExpected(Duplicate, duplicate_labels)
+      | _ => TypeExpected
       };
-    let m = go(~expects=LabelProjectionExpected(labels), label, m) |> snd;
-    let m = go(~expects=ProductExpected, t, m) |> snd;
-    add(~expects=TypeExpected, m);
+    let (ts, m) =
+      map_m((t: Typ.t) => go(~expects=expects_of(t), t), ts, m);
+    add(~ty=Prod(List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap, m);
+  | ProdProjection(t, label) =>
+    let (t, m) = go(~expects=ProductExpected, t, m);
+    let label_expects: TypExpectation.t =
+      switch (Typ.path_sig(ctx, t.ty)) {
+      | Some(items) =>
+        let items = ClosedSig.items(items);
+        /* In the middle of a path (`M.P.T`) the label names a sub-module;
+           at the end it names a type member. */
+        let hole = Sig.has_hole_item(items);
+        switch (expects) {
+        | ProductExpected =>
+          ModuleMemberExpected(
+            SubModule,
+            {
+              listed: Typ.sig_module_member_names(ctx, items),
+              hole,
+            },
+          )
+        | _ =>
+          ModuleMemberExpected(
+            TypeMember,
+            {
+              listed: Sig.type_names(Sig.members(items)),
+              hole,
+            },
+          )
+        };
+      | None when root_names_no_type(t.ty) =>
+        /* A module statics does not know: any member may be named, and
+           the root says what is wrong with it, if anything. */
+        ModuleMemberExpected(
+          switch (expects) {
+          | ProductExpected => SubModule
+          | _ => TypeMember
+          },
+          {
+            listed: [],
+            hole: true,
+          },
+        )
+      | None =>
+        switch (Typ.path_prod(ctx, t.ty)) {
+        | Some(ts) =>
+          LabelProjectionExpected(
+            Some(
+              List.filter_map(
+                ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
+                ts,
+              ),
+            ),
+          )
+        | None => LabelProjectionExpected(None)
+        }
+      };
+    let (label, m) = go(~expects=label_expects, label, m);
+    add(~ty=ProdProjection(t.ty, label.ty) |> rewrap, m);
   | ProdExtension(t1, t2) =>
-    let m = go(~expects=ProductExpected, t1, m) |> snd;
-    let m = go(~expects=ProductExpected, t2, m) |> snd;
-    add(m);
+    let (t1, m) = go(~expects=ProductExpected, t1, m);
+    let (t2, m) = go(~expects=ProductExpected, t2, m);
+    add(~ty=ProdExtension(t1.ty, t2.ty) |> rewrap, m);
   | ExplicitNonlabel =>
     let ancestors = List.tl_exn(ancestors_inclusive); // Recover original ancestors
 
@@ -4280,11 +4918,12 @@ and resolved_utyp_to_info_map =
       message: None,
       expects,
       user_term: utyp,
+      ty: utyp,
       warnings: [],
     };
     (info, add_info(ids, InfoTyp(info), m));
   | TupLabel({term: ExplicitNonlabel, _} as label, t) =>
-    let (_, m) = go(t, m);
+    let (t_info, m) = go(t, m);
 
     let label_info: Info.typ = {
       cls: Typ(ExplicitNonlabel),
@@ -4294,23 +4933,23 @@ and resolved_utyp_to_info_map =
       message: Some(Message.TypOk(Message.EmptyLabel)),
       expects,
       user_term: utyp,
+      ty: utyp,
       warnings: [],
     };
 
     let m = add_info(label.annotation.ids, InfoTyp(label_info), m);
-    add(~expects=TypeExpected, ~utyp=t, m);
+    add(~expects=TypeExpected, ~utyp=t, ~ty=t_info.ty, m);
   | TupLabel(label, t) =>
     let expects_label =
       switch (expects) {
       | LabelExpected(_) => expects
       | _ => LabelExpected(Unique, [])
       };
-    let m = go(~expects=expects_label, label, m) |> snd;
-    let m = go(t, m) |> snd;
-    add(~expects=TypeExpected, m);
-  | Label(_) => add(m)
+    let (label, m) = go(~expects=expects_label, label, m);
+    let (t, m) = go(t, m);
+    add(~expects=TypeExpected, ~ty=TupLabel(label.ty, t.ty) |> rewrap, m);
   | Sum(variants) =>
-    let (m, _) =
+    let (m, _, closed) =
       List.fold_left(
         ~f=
           variant_to_info_map(
@@ -4318,44 +4957,29 @@ and resolved_utyp_to_info_map =
             ~ancestors=ancestors_inclusive,
             ~ty_sum=utyp,
           ),
-        ~init=(m, []),
+        ~init=(m, [], []),
         variants,
       );
-    add(m);
-  | Poly({term: Var(name), _} as utpat, tbody) =>
-    /* The binder's own info shows it as written. */
+    add(~ty=Sum(List.rev(closed)) |> rewrap, m);
+  | Poly(utpat, tbody) =>
+    let o = Typ.open_binder(ctx, utpat);
+    let (body, m) =
+      resolved_utyp_to_info_map(
+        o.enter(tbody),
+        ~ctx=o.ctx,
+        ~ancestors=ancestors_inclusive,
+        ~expects=TypeExpected,
+        m,
+      );
     let m =
       utpat_to_info_map(
         ~ctx,
         ~ancestors=ancestors_inclusive,
-        TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
+        TPat.as_written(utpat),
         m,
       )
       |> snd;
-    let body_ctx = Typ.bind_named(ctx, ~name, utpat, Abstract);
-    let m =
-      resolved_utyp_to_info_map(
-        tbody,
-        ~ctx=body_ctx,
-        ~ancestors=ancestors_inclusive,
-        ~expects=TypeExpected,
-        m,
-      )
-      |> snd;
-    add(m);
-  | Poly(utpat, tbody) =>
-    let m =
-      resolved_utyp_to_info_map(
-        tbody,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~expects=TypeExpected,
-        m,
-      )
-      |> snd;
-    let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m);
+    add(~ty=Poly(utpat, o.leave(body.ty)) |> rewrap, m);
   | ProofOf(e) =>
     let (_, _, m) =
       uexp_to_info_map(
@@ -4365,58 +4989,89 @@ and resolved_utyp_to_info_map =
         e,
         m,
       );
-    add(m);
-  | Rec({term: Var(name), _} as utpat, tbody) =>
+    add(~ty=utyp, m);
+  | Rec(utpat, tbody) =>
+    /* The body is read with the binder standing for the whole type,
+       closed, so whatever it expands to is closed. */
+    let ty = Typ.close(ctx, utyp);
+    let o = Typ.open_binder(~kind=Singleton(ty), ctx, utpat);
+    let m =
+      resolved_utyp_to_info_map(
+        o.enter(tbody),
+        ~ctx=o.ctx,
+        ~ancestors=ancestors_inclusive,
+        ~expects=TypeExpected,
+        m,
+      )
+      |> snd;
     let m =
       utpat_to_info_map(
         ~ctx,
         ~ancestors=ancestors_inclusive,
-        TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
+        TPat.as_written(utpat),
         m,
       )
       |> snd;
-    let body_ctx = Typ.bind_named(ctx, ~name, utpat, Singleton(utyp));
-    let m =
-      resolved_utyp_to_info_map(
-        tbody,
-        ~ctx=body_ctx,
-        ~ancestors=ancestors_inclusive,
-        ~expects=TypeExpected,
-        m,
-      )
-      |> snd;
-    add(~warnings=Warning.rec_type(utpat, utyp), m);
-  | Rec(utpat, tbody) =>
-    let m =
-      resolved_utyp_to_info_map(
-        tbody,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~expects=TypeExpected,
-        m,
-      )
-      |> snd;
-    let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m);
-  | Sig(items) =>
+    add(~ty, ~warnings=Warning.rec_type(utpat, ty), m);
+  | Sig(s) =>
+    /* Written items scope sequentially, each read where the earlier ones
+       are bound closed; closed items are independent. An item that binds
+       nothing is marked where it is written. */
+    let marks = (closed: Typ.sig_item_closed): list(Mark.t) =>
+      switch (closed) {
+      | Item(_) => []
+      | Duplicate(member) => [SigDuplicateMember(member)]
+      | NotAName => [SigLetNotAName]
+      };
+    let (scoped, ty) =
+      switch (s) {
+      | Open(items) =>
+        let scopes = Typ.sig_item_scopes(ctx, items);
+        (
+          List.map(
+            ~f=
+              (scope: Typ.sig_item_scope) =>
+                (
+                  scope.ctx,
+                  scope.written,
+                  marks(scope.closed),
+                  switch (scope.closed) {
+                  | Item(item) => Sig.member_of_item(item)
+                  | Duplicate(_)
+                  | NotAName => None
+                  },
+                ),
+            scopes,
+          ),
+          Sig(Closed(Typ.closed_of_scopes(scopes))) |> rewrap,
+        );
+      | Closed(items) => (
+          List.map(
+            ~f=item => (ctx, item, [], Sig.member_of_item(item)),
+            ClosedSig.items(items),
+          ),
+          Typ.close(ctx, utyp),
+        )
+      };
     let m =
       List.fold_left(
         ~f=
-          (m, item: Sig.t) => {
+          (m, (ctx, item, marks, member)) => {
             let (_, _, m) =
-              any_to_info_map(
+              sig_to_info_map(
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
-                Sig(item),
+                ~marks,
+                ~member,
+                item,
                 m,
               );
             m;
           },
         ~init=m,
-        items,
+        scoped,
       );
-    add(m);
+    add(~ty, m);
   };
 }
 and utpat_to_info_map =
@@ -4466,15 +5121,15 @@ and variant_to_info_map =
       ~ctx,
       ~ancestors,
       ~ty_sum,
-      (m, ctrs),
+      (m, ctrs, closed),
       uty: ConstructorMap.variant(Typ.t),
     ) => {
   open TypExpectation;
   let go = expects => resolved_utyp_to_info_map(~ctx, ~ancestors, ~expects);
   switch (uty) {
   | BadEntry(uty) =>
-    let m = go(VariantExpected(Unique, ty_sum), uty, m) |> snd;
-    (m, ctrs);
+    let (info, m) = go(VariantExpected(Unique, ty_sum), uty, m);
+    (m, ctrs, [ConstructorMap.BadEntry(info.ty), ...closed]);
   | Variant(ctr, ann, param) =>
     let m =
       go(
@@ -4489,12 +5144,18 @@ and variant_to_info_map =
         m,
       )
       |> snd;
-    let m =
+    let (param, m) =
       switch (param) {
-      | Some(param_ty) => go(TypeExpected, param_ty, m) |> snd
-      | None => m
+      | Some(param_ty) =>
+        let (info, m) = go(TypeExpected, param_ty, m);
+        (Some(info.ty), m);
+      | None => (None, m)
       };
-    (m, [ctr, ...ctrs]);
+    (
+      m,
+      [ctr, ...ctrs],
+      [ConstructorMap.Variant(ctr, ann, param), ...closed],
+    );
   };
 }
 and rul_to_info_map =
@@ -4556,6 +5217,10 @@ and mod_to_info_map =
         sort: Mod,
         ctx,
         ancestors,
+        marks: [],
+        ty: None,
+        co_ctx: CoCtx.empty,
+        scope_co_ctx: CoCtx.empty,
       }),
       m,
     );
@@ -4576,12 +5241,17 @@ and mod_to_info_map =
     let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
     (CoCtx.empty, Mod(m_term), add_mod_info(m));
   | ModExp(e) =>
+    /* Its expression's info is the item's: they share ids. */
     let (co_ctx, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
-    (co_ctx, Mod(m_term), add_mod_info(m));
+    (co_ctx, Mod(m_term), m);
   | ModuleMod(mp, e) =>
     let (_, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
+    let (co_ctx, _, m) =
+      any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+    (co_ctx, Mod(m_term), add_mod_info(m));
+  | ModVal(_, e) =>
     let (co_ctx, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
     (co_ctx, Mod(m_term), add_mod_info(m));
@@ -4592,12 +5262,12 @@ and sig_to_info_map =
       ~ctx,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      ~marks: list(Mark.t)=[],
+      ~member: option(Sig.member)=None,
       s_term: Sig.t,
       m: Map.t,
     )
     : (CoCtx.t, Any.t, Map.t) => {
-  /* NOTE: This function is only used for signature items that are not properly positioned in signatures.
-     Properly positioned signature items are handled in the signature cases of typ_to_info_map. */
   let ids = IdTagged.ids(s_term);
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
   let add_sig_info = m =>
@@ -4610,6 +5280,8 @@ and sig_to_info_map =
         sort: Sig,
         ctx,
         ancestors,
+        marks,
+        member,
       }),
       m,
     );
@@ -4640,6 +5312,9 @@ and sig_to_info_map =
   | SigType(tp, t) =>
     let (_, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
     let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
+    (CoCtx.empty, Sig(s_term), add_sig_info(m));
+  | SigModule(mp) =>
+    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, MPat(mp), m);
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }

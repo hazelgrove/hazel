@@ -60,74 +60,103 @@ let assign_name_if_none = (t, name) =>
     t,
   );
 
+/* [exp] with [s] for the type variable [tpat] binds, the values a closure
+   holds in its environment included: a closure over a value that mentions
+   it would otherwise bring the mention back when its environment is put
+   into its body. Closures share environments, each holding closures over
+   prefixes of the others, so each environment is rewritten once. */
 let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
-    Exp.map_term(
-      ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
-      ~f_exp=
-        (continue, exp) =>
-          switch (term_of(exp)) {
-          | TypFun(utpat, _, _) =>
-            switch (TPat.tyvar_of_utpat(utpat)) {
-            | Some(x') when TyVar.equal(x, x') => exp
-            | Some(_)
-            | None => continue(exp)
-            /* Capture avoidance inside embedded types is handled by
-               `Typ.subst`, which alpha-renames clashing binders. The
-               `TypFun` binder here is on the expression side, not the
-               type side, so it cannot capture free type variables in `s`. */
-            }
-          | Asc(_)
-          | FixF(_)
-          | Fun(_)
-          | TypAp(_)
-          | ListLit(_)
-          | Test(_)
-          | HintedTest(_)
-          | Closure(_)
-          | Seq(_)
-          | Let(_)
-          | Theorem(_)
-          | ProofObject(_)
-          | Forall(_)
-          | Ap(_)
-          | BuiltinFun(_)
-          | BinOp(_)
-          | Cons(_)
-          | ListConcat(_)
-          | Tuple(_)
-          | TupLabel(_)
-          | TupleExtension(_)
-          | Label(_)
-          | ExplicitNonlabel
-          | Dot(_)
-          | Match(_)
-          | LivelitName(_)
-          | DynamicErrorHole(_)
-          | Filter(_)
-          | If(_)
-          | EmptyHole
-          | Invalid(_)
-          | Undefined
-          | Constructor(_)
-          | Var(_)
-          | Atom(_)
-          | DrvQuote(_)
-          | MultiHole(_)
-          | Deferral(_)
-          | TyAlias(_)
-          | Use(_)
-          | DeferredAp(_)
-          | Parens(_)
-          | UnOp(_)
-          | Projector(_)
-          | Module(_)
-          | ModuleExp(_) => continue(exp)
-          },
-      exp,
-    )
+    let envs = ref(Id.Map.empty);
+    let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
+      switch (env) {
+      | Empty => Empty
+      | E({id, binding: (name, value), prev_env, cached_search_tree: _}) =>
+        switch (Id.Map.find(envs^, id)) {
+        | Some(env) => env
+        | None =>
+          let env' =
+            Environment.extend(~id, go_env(prev_env), (name, go(value)));
+          envs := Id.Map.set(envs^, ~key=id, ~data=env');
+          env';
+        }
+      }
+    and go = exp =>
+      Exp.map_term(
+        ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
+        ~f_exp=
+          (continue, exp) =>
+            switch (term_of(exp)) {
+            | Closure(env, body) =>
+              continue({
+                ...exp,
+                term: Closure(go_env(env), body),
+              })
+            | FixF(p, body, env) =>
+              continue({
+                ...exp,
+                term: FixF(p, body, Option.map(env, ~f=go_env)),
+              })
+            | TypFun(utpat, _, _) =>
+              switch (TPat.tyvar_of_utpat(utpat)) {
+              | Some(x') when TyVar.equal(x, x') => exp
+              | Some(_)
+              | None => continue(exp)
+              /* A binder inside an embedded type binds no name, so it
+                 captures nothing of `s` (see Typ.subst). The `TypFun` binder
+                 here is on the expression side, not the type side, so it
+                 cannot capture free type variables in `s`. */
+              }
+            | Asc(_)
+            | Fun(_)
+            | TypAp(_)
+            | ListLit(_)
+            | Test(_)
+            | HintedTest(_)
+            | Seq(_)
+            | Let(_)
+            | Theorem(_)
+            | ProofObject(_)
+            | Forall(_)
+            | Ap(_)
+            | BuiltinFun(_)
+            | BinOp(_)
+            | Cons(_)
+            | ListConcat(_)
+            | Tuple(_)
+            | TupLabel(_)
+            | TupleExtension(_)
+            | Label(_)
+            | ExplicitNonlabel
+            | Dot(_)
+            | Match(_)
+            | LivelitName(_)
+            | DynamicErrorHole(_)
+            | Filter(_)
+            | If(_)
+            | EmptyHole
+            | Invalid(_)
+            | Undefined
+            | Constructor(_)
+            | Var(_)
+            | Atom(_)
+            | DrvQuote(_)
+            | MultiHole(_)
+            | Deferral(_)
+            | TyAlias(_)
+            | Use(_)
+            | DeferredAp(_)
+            | Parens(_)
+            | UnOp(_)
+            | Projector(_)
+            | Module(_)
+            | ModuleExp(_) => continue(exp)
+            },
+        exp,
+      );
+    go(exp);
   };
 };
 
@@ -228,6 +257,13 @@ let rec ty_comparable = (d1, d2) => {
     Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2) && !Typ.has_fun(t1)
   | (Constructor(_), _) => false
   | (Ap(_), _) => false
+  /* Module values: members comparable, matched by name. */
+  | (Module(items1), Module(items2)) =>
+    switch (Mod.paired_bindings(items1, items2)) {
+    | Some(pairs) =>
+      List.for_all(~f=((v1, v2)) => ty_comparable(v1, v2), pairs)
+    | None => false
+    }
   | (Module(_), _) => false
   | (ModuleExp(_), _) => false
   };
@@ -333,6 +369,19 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Ap(_, {term: Constructor(_), _}, _), Constructor(_)) => Some(false)
   | (Ap(_), _) => None
   | (Constructor(_), _) => None
+  /* Module values: members equal, matched by name. */
+  | (Module(items1), Module(items2)) =>
+    let* pairs = Mod.paired_bindings(items1, items2);
+    List.fold_left(
+      ~f=
+        (eq, (v1, v2)) => {
+          let* eq = eq;
+          let+ v_eq = poly_equal(v1, v2);
+          eq && v_eq;
+        },
+      ~init=Some(true),
+      pairs,
+    );
   | (Module(_), _) => None
   | (ModuleExp(_), _) => None
   };

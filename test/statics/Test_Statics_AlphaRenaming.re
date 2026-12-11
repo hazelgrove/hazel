@@ -11,13 +11,30 @@ open Test_Statics_Prelude;
    variable names the newest binder of its own sort, so a type and a value
    can share a name: their pools overlap. A type name may be capitalized;
    a value's may not, as an upper-case name in an expression is a
-   constructor.
+   constructor, except a module's, which is looked up as a value when no
+   constructor has it. A path's root (`m` in `m.T`) names the newest type
+   or value of its name.
 
    Aliases and `rec` types may be recursive. A `let` is recursive only
    when it defines a function, as statics reads it.
 
-   Not generated: modules, which modules-ii rewrites, sums and
-   constructors, and patterns other than names. */
+   A module's items are labels, not binders: they are named the same on
+   both sides, and shadow names inside the module. Its value and module
+   labels are never a binder's name: a pattern variable named as the one
+   label of a labeled tuple binds its member, so `let x = { let x = 1 } in
+   x.x` is an error where `let m = { let x = 1 } in m.x` is not. Type
+   labels are not in a module's value, so they share the pool with type
+   variables.
+
+   Constructors are not renamed: a sum's are named the same on both sides.
+   An alias whose definition is a sum, or names one, brings them into
+   scope, where a capitalized name in an expression is the newest value
+   or constructor of its name, so one may hide a module named like it on
+   one side only. A constructor no binding has is read against the type
+   it is analyzed at.
+
+   Signatures use fixed member labels outside the binder-name pools.
+   Not generated: patterns other than names. */
 
 type side =
   | Left
@@ -41,14 +58,22 @@ type typ =
   | Int
   | Bool
   | Var(names)
+  /* `m.P.T`: a type member of a module, through its module members. */
+  | Path(names, list(string))
+  | Signature(typ)
   | Arrow(typ, typ)
   | Poly(names, typ)
-  | Rec(names, typ);
+  | Rec(names, typ)
+  /* `+ A + B(t)`: its constructors, each with an argument or none. */
+  | Sum(list((string, option(typ))));
 
 type exp =
   | One
   | True
   | Var(names)
+  | Ctr(string)
+  /* `m.P.p`: a value member of a module, through its module members. */
+  | Path(names, list(string))
   | Asc(exp, typ)
   | If(exp, exp, exp)
   | Ap(exp, exp)
@@ -58,12 +83,23 @@ type exp =
   /* `type a = t in e`: [t] is in [a]'s scope, so the alias may be
      recursive. */
   | Alias(names, typ, exp)
-  /* `let x : t = d in e`, with [d] one [defines_let] accepts: [x] is not
-     in scope in [d]. */
+  /* `let x : t = d in e`: [d] is not a function, so [x] is not in scope
+     in it. */
   | Let(names, typ, exp, exp)
   /* `let f : (t1 -> t2) = fun (x : t1) -> d in e`: [f] is in scope in
      [d]. */
-  | LetFun(names, typ, typ, names, exp, exp);
+  | LetFun(names, typ, typ, names, exp, exp)
+  /* `module m = { items } in e`, or `let m = { items } in e` if not
+     [by_module]. */
+  | Module(names, bool, list(item), exp)
+  /* `module n = m in e`, or `let n = m in e`, for a module [m]. */
+  | Rebind(names, bool, names, exp)
+and item =
+  /* `type l = t`: as an alias, [t] is in [l]'s scope. */
+  | TypeItem(string, typ)
+  /* `let l : t = d`, where [d] is not a function. */
+  | LetItem(string, typ, exp)
+  | ModuleItem(string, list(item));
 
 /* Whether statics reads `let x : t = e` as recursive for this [e] (with a
    function annotation), as Exp.is_fun does. */
@@ -75,23 +111,16 @@ let rec is_fun: exp => bool =
   | One
   | True
   | Var(_)
+  | Ctr(_)
+  | Path(_)
   | If(_)
   | Ap(_)
   | TypAp(_)
   | Alias(_)
   | Let(_)
-  | LetFun(_) => false;
-
-/* Whether [d] can be a `let`'s definition. A function would make the
-   `let` recursive. A variable is left out because `let x = y` makes [x] a
-   type alias whenever a type alias named [y] is in scope, as it would be
-   for a module [y] (a gap on dev, which modules-ii removes): renaming the
-   type changes whether [x] is one. */
-let defines_let = (d: exp): bool =>
-  switch (d) {
-  | Var(_) => false
-  | d => !is_fun(d)
-  };
+  | LetFun(_)
+  | Module(_)
+  | Rebind(_) => false;
 
 /* As the text parser reads `e` printed with every compound part in
    parentheses. */
@@ -103,10 +132,45 @@ module Print = {
     | Int => IntType
     | Bool => BoolType
     | Var(a) => TypVar(on(side, a))
+    | Path(m, path) =>
+      ParenTyp(
+        List.fold(path, ~init=AST.TypVar(on(side, m)), ~f=(t, l) =>
+          ProdProjection(t, TypVar(l))
+        ),
+      )
+    | Signature(t) =>
+      Sig([
+        SigItemType(VarTPat("Element"), typ(side, t)),
+        SigItemLet(AscPat(VarPat("p"), TypVar("Element"))),
+        SigItemModule(
+          AscPat(
+            VarPat("Q"),
+            Sig([
+              SigItemType(VarTPat("Inner"), TypVar("Element")),
+              SigItemLet(AscPat(VarPat("q"), TypVar("Inner"))),
+            ]),
+          ),
+        ),
+      ])
     | Arrow(t1, t2) => ParenTyp(ArrowType(typ(side, t1), typ(side, t2)))
     | Poly(a, t) =>
       ParenTyp(PolyType(VarTPat(on(side, a)), typ(side, t)))
     | Rec(a, t) => ParenTyp(RecType(VarTPat(on(side, a)), typ(side, t)))
+    /* Not parenthesized: a `rec`'s sum in parentheses brings no
+       constructors into scope, though one without them does (#1931). */
+    | Sum(vs) =>
+      SumTyp(
+        List.map(vs, ~f=((c, arg)) =>
+          AST.Variant(c, Option.map(arg, ~f=typ(side)))
+        ),
+      )
+    };
+
+  /* A name in an expression: a capitalized one parses as a constructor. */
+  let name = (x: string): AST.exp =>
+    switch (x.[0]) {
+    | 'A' .. 'Z' => Constructor(x, None)
+    | _ => Var(x)
     };
 
   let rec exp = (side, e: exp): AST.exp => {
@@ -115,10 +179,19 @@ module Print = {
     let tvar = a => AST.VarTPat(on(side, a));
     let fun_ = (x, t, e) =>
       AST.Fun(ParenPat(AscPat(var(x), typ(t))), e, None);
+    let bind = (by_module, x, def, e) =>
+      by_module ? AST.ModuleExp(var(x), def, e) : Let(var(x), def, e);
     switch (e) {
     | One => Atom(Int(Bigint.of_int(1)))
     | True => Atom(Bool(true))
-    | Var(x) => Var(on(side, x))
+    | Var(x) => name(on(side, x))
+    | Ctr(c) => Constructor(c, None)
+    | Path(m, path) =>
+      ParenExp(
+        List.fold(path, ~init=name(on(side, m)), ~f=(e, l) =>
+          Dot(e, Var(l))
+        ),
+      )
     | Asc(e, t) => ParenExp(Asc(exp(e), typ(t)))
     | If(c, e1, e2) => ParenExp(If(exp(c), exp(e1), exp(e2)))
     | Ap(e1, e2) => ParenExp(ApExp(exp(e1), exp(e2)))
@@ -136,8 +209,24 @@ module Print = {
           exp(e),
         ),
       )
+    | Module(m, by_module, items, e) =>
+      ParenExp(bind(by_module, m, module_(side, items), exp(e)))
+    | Rebind(n, by_module, m, e) =>
+      ParenExp(bind(by_module, n, name(on(side, m)), exp(e)))
     };
-  };
+  }
+  and module_ = (side, items): AST.exp =>
+    Module(
+      List.map(items, ~f=(item): AST.mod_item =>
+        switch (item) {
+        | TypeItem(l, t) => ModItemType(VarTPat(l), typ(side, t))
+        | LetItem(l, t, d) =>
+          ModItemLet(AscPat(VarPat(l), typ(side, t)), exp(side, d))
+        | ModuleItem(l, items) =>
+          ModItemModule(VarPat(l), module_(side, items))
+        }
+      ),
+    );
 };
 
 /* [e] as written on [side]. */
@@ -146,24 +235,45 @@ let term = (side, e: exp): Exp.t =>
   |> MenhirParser.Conversion.Exp.of_menhir_ast
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
 
-/* What a binder binds. */
+/* A module's labels: its type members, each with the constructors an
+   alias of it brings into scope, its value members and its modules. */
+type members = {
+  types: list((string, list(string))),
+  values: list(string),
+  modules: list((string, members)),
+};
+
+/* What a binder binds: a type, with the constructors an alias of it
+   brings into scope; a value, which is a module if it has members; or a
+   constructor. */
 type sort =
-  | Type
-  | Value;
+  | Type(list(string))
+  | Value(option(members))
+  | Ctor;
 
 let same_sort = (a: sort, b: sort): bool =>
   switch (a, b) {
-  | (Type, Type)
-  | (Value, Value) => true
-  | (Type, Value)
-  | (Value, Type) => false
+  | (Type(_), Type(_))
+  | (Value(_), Value(_))
+  | (Ctor, Ctor) => true
+  | (Type(_), Value(_) | Ctor)
+  | (Value(_), Type(_) | Ctor)
+  | (Ctor, Type(_) | Value(_)) => false
   };
 
-/* The names binders of a sort are picked from. */
+/* The names binders of a sort are picked from. A module bound by `module`
+   may be capitalized, as a type may. */
+let types = ["x", "y", "T"];
+let values = ["x", "y"];
+let ctrs = ["A", "B", "T"];
 let pool =
   fun
-  | Type => ["x", "y", "T"]
-  | Value => ["x", "y"];
+  | Type(_) => types
+  | Value(_) => values
+  | Ctor => ctrs;
+/* A module's value and module labels: see the top. */
+let value_labels = ["p", "q"];
+let module_labels = ["P", "Q"];
 
 /* A binder in scope. */
 type bound = {
@@ -174,13 +284,39 @@ type bound = {
 /* The binders in scope, newest first, as a context lists its entries. */
 type scope = list(bound);
 
-/* The binders a reference of [sort] can name, newest first. A type
+/* The binders in [bs] that no newer one shares a name with, on either
+   side: a reference to one names the same binder on both. */
+let newest = (bs: list(bound)): list(bound) =>
+  List.filteri(bs, ~f=(i, b) =>
+    !
+      List.exists(List.take(bs, i), ~f=newer =>
+        String.equal(newer.names.left, b.names.left)
+        || String.equal(newer.names.right, b.names.right)
+      )
+  );
+
+/* The binders a reference of [sort] can see, newest first. A type
    variable names the newest type of its name, and an expression variable
    the newest value: a binder of one sort hides none of the other. */
-let seen = (sort, scope: scope): list(names) =>
-  List.filter_map(scope, ~f=b =>
-    same_sort(b.sort, sort) ? Some(b.names) : None
-  );
+let seen = (sort, scope: scope): list(bound) =>
+  List.filter(scope, ~f=b => same_sort(b.sort, sort));
+
+/* The binders a name in an expression can mean: a capitalized one means
+   the newest value or constructor of its name (Ctx.newest_var_or_ctr). */
+let in_exp = (b: bound): bool =>
+  switch (b.sort) {
+  | Value(_)
+  | Ctor => true
+  | Type(_) => false
+  };
+
+/* The binders a type path's root can mean (Ctx.newest_tvar_or_var). */
+let in_typ = (b: bound): bool =>
+  switch (b.sort) {
+  | Type(_)
+  | Value(_) => true
+  | Ctor => false
+  };
 
 module Gen = QCheck.Gen;
 
@@ -197,12 +333,19 @@ let pick = (rs, choices: list(choice('a)), ~leaf: Gen.t('a)): 'a =>
 
 let some = (g: Gen.t('a)): choice('a) => rs => Some(g(rs));
 
-/* A binder of [sort], named on each side from its pool two times in
-   three, else apart. [counter] numbers the names apart. */
-let binder = (counter, sort, rs): bound => {
+let one_of = (xs: list('a)): choice('a) =>
+  rs =>
+    switch (xs) {
+    | [] => None
+    | xs => Some(Gen.oneofl(xs, rs))
+    };
+
+/* A binder of [sort], named on each side from [pool] two times in three,
+   else apart. [counter] numbers the names apart. */
+let binder = (~pool as p=?, counter, sort, rs): bound => {
   let pick = () =>
     if (Gen.int_bound(2, rs) < 2) {
-      Gen.oneofl(pool(sort), rs);
+      Gen.oneofl(Option.value(p, ~default=pool(sort)), rs);
     } else {
       incr(counter);
       "n" ++ string_of_int(counter^);
@@ -217,25 +360,47 @@ let binder = (counter, sort, rs): bound => {
   };
 };
 
-/* A reference of [sort] to a binder in [scope] that no newer binder it
-   can see shares a name with, on either side, so it names the same
-   binder on both. */
-let reference = (sort, scope): choice(names) =>
-  rs => {
-    let seen = seen(sort, scope);
-    switch (
-      List.filteri(seen, ~f=(i, b) =>
-        !
-          List.exists(List.take(seen, i), ~f=newer =>
-            String.equal(newer.left, b.left)
-            || String.equal(newer.right, b.right)
-          )
-      )
-    ) {
-    | [] => None
-    | bs => Some(Gen.oneofl(bs, rs))
+/* A module item's label, binding it on both sides. */
+let label = (sort, l): bound => {
+  sort,
+  names: {
+    left: l,
+    right: l,
+  },
+};
+
+/* A reference of [sort] to a binder in [scope]. */
+let reference = (sort, scope): choice(names) => {
+  let visible =
+    switch (sort) {
+    | Type(_) => seen(sort, scope)
+    | Value(_)
+    | Ctor => List.filter(scope, ~f=in_exp)
     };
-  };
+  one_of(
+    List.filter_map(newest(visible), ~f=b =>
+      same_sort(b.sort, sort) ? Some(b.names) : None
+    ),
+  );
+};
+
+/* A constructor that means the same on both sides: the newest value or
+   constructor of its name, when that is a constructor, or else one
+   nothing binds, read against the type it is analyzed at. */
+let constructor = (scope): choice(string) =>
+  one_of(
+    List.filter(ctrs, ~f=c =>
+      switch (
+        List.find(List.filter(scope, ~f=in_exp), ~f=b =>
+          String.equal(b.names.left, c) || String.equal(b.names.right, c)
+        )
+      ) {
+      | None
+      | Some({sort: Ctor, _}) => true
+      | Some({sort: Type(_) | Value(_), _}) => false
+      }
+    ),
+  );
 
 /* A name of [sort]'s pool that no binder a reference of [sort] can see
    has on that side, or `free`, which nothing binds. */
@@ -247,7 +412,7 @@ let unbound = (sort, scope): choice(names) =>
         [
           "free",
           ...List.filter(pool(sort), ~f=n =>
-               !List.exists(seen, ~f=b => String.equal(on(side, b), n))
+               !List.exists(seen, ~f=b => String.equal(on(side, b.names), n))
              ),
         ],
         rs,
@@ -259,83 +424,326 @@ let unbound = (sort, scope): choice(names) =>
     });
   };
 
+/* The labels [want] picks in a module, each as a path through its module
+   members. */
+let rec paths = (ms: members, ~want: members => list(string)) =>
+  List.map(want(ms), ~f=l => [l])
+  @ List.concat_map(ms.modules, ~f=((n, ms)) =>
+      List.map(paths(ms, ~want), ~f=p => [n, ...p])
+    );
+
+/* A path to a label [want] picks, from a module a root can name: one no
+   newer binder [root] keeps shares a name with. */
+let path = (scope, ~root, ~want): choice((names, list(string))) =>
+  one_of(
+    List.concat_map(newest(List.filter(scope, ~f=root)), ~f=b =>
+      switch (b.sort) {
+      | Value(Some(ms)) => List.map(paths(ms, ~want), ~f=p => (b.names, p))
+      | Type(_)
+      | Value(None)
+      | Ctor => []
+      }
+    ),
+  );
+
+/* The constructors an alias of the member at [path] brings into scope. */
+let rec member_ctrs = (ms: members, path: list(string)): list(string) =>
+  switch (path) {
+  | [] => []
+  | [l] =>
+    List.find(ms.types, ~f=((l', _)) => String.equal(l, l'))
+    |> Option.value_map(~default=[], ~f=snd)
+  | [n, ...path] =>
+    List.find(ms.modules, ~f=((n', _)) => String.equal(n, n'))
+    |> Option.value_map(~default=[], ~f=((_, ms)) => member_ctrs(ms, path))
+  };
+
+/* The constructors an alias defined as [t], in [scope], brings into
+   scope, as Typ.get_sum_constructors finds them: a sum's, under any
+   `rec`s, and those of the type a reference or path names. */
+let rec ctrs_of = (scope, t: typ): list(string) => {
+  let named = (n: names, b: bound) =>
+    String.equal(n.left, b.names.left)
+    && String.equal(n.right, b.names.right);
+  switch (t) {
+  | Sum(vs) => List.map(vs, ~f=fst)
+  | Rec(_, t) =>
+    let rec body = (t: typ) =>
+      switch (t) {
+      | Rec(_, t) => body(t)
+      | Sum(_) => ctrs_of(scope, t)
+      | Int
+      | Bool
+      | Var(_)
+      | Path(_)
+      | Arrow(_)
+      | Signature(_)
+      | Poly(_) => []
+      };
+    body(t);
+  | Var(a) =>
+    switch (List.find(seen(Type([]), scope), ~f=named(a))) {
+    | Some({sort: Type(cs), _}) => cs
+    | Some({sort: Value(_) | Ctor, _})
+    | None => []
+    }
+  | Path(m, path) =>
+    switch (List.find(List.filter(scope, ~f=in_typ), ~f=named(m))) {
+    | Some({sort: Value(Some(ms)), _}) => member_ctrs(ms, path)
+    | Some({sort: Type(_) | Value(None) | Ctor, _})
+    | None => []
+    }
+  | Int
+  | Bool
+  | Arrow(_)
+  | Signature(_)
+  | Poly(_) => []
+  };
+};
+
+/* The constructor binders for [cs], as a sum's alias binds them. */
+let ctr_binders = (cs: list(string)): list(bound) =>
+  List.map(cs, ~f=label(Ctor));
+
 let rec typ = (counter, scope, fuel, rs): typ => {
   let leaf = Gen.oneofl([Int, Bool]);
   let sub = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);
   let var = rs =>
-    Option.map(reference(Type, scope, rs), ~f=(a): typ => Var(a));
+    Option.map(reference(Type([]), scope, rs), ~f=(a): typ => Var(a));
+  let path = rs =>
+    Option.map(
+      path(scope, ~root=in_typ, ~want=ms => List.map(ms.types, ~f=fst), rs),
+      ~f=((m, p)): typ =>
+      Path(m, p)
+    );
   let free = rs =>
-    Option.map(unbound(Type, scope, rs), ~f=(a): typ => Var(a));
+    Option.map(unbound(Type([]), scope, rs), ~f=(a): typ => Var(a));
   let arrow = some(rs => Arrow(sub(rs), sub(rs)));
   let binding = (mk, rs) => {
-    let a = binder(counter, Type, rs);
+    let a = binder(counter, Type([]), rs);
     Some(mk(a.names, sub(~scope=[a, ...scope], rs)));
   };
   let poly = binding((a, t) => Poly(a, t));
   let rec_ = binding((a, t) => Rec(a, t));
-  let leaves = [some(leaf), var, var, free];
-  pick(rs, fuel <= 1 ? leaves : leaves @ [arrow, arrow, poly, rec_], ~leaf);
+  let sum = some(sum(counter, scope, fuel));
+  let leaves = [some(leaf), var, var, path, path, free];
+  pick(
+    rs,
+    fuel <= 1
+      ? leaves
+      : leaves
+        @ [arrow, arrow, poly, rec_, sum, some(rs => Signature(sub(rs)))],
+    ~leaf,
+  );
+}
+/* A sum of distinct constructors, each with an argument or none. */
+and sum = (counter, scope, fuel, rs): typ => {
+  let cs = List.take(Gen.shuffle_l(ctrs, rs), 1 + Gen.int_bound(1, rs));
+  Sum(
+    List.map(cs, ~f=c =>
+      (c, Gen.bool(rs) ? Some(typ(counter, scope, fuel / 2, rs)) : None)
+    ),
+  );
 };
 
-/* An expression in [scope]: a function only if [fn], a variable only if
-   [var]. A binding's body continues it, so it is not shrunk as a part
-   is: chains of bindings are where names are shadowed. */
-let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
+/* An alias's definition in [scope], a sum one time in three. */
+let definition = (counter, scope, fuel, rs): typ =>
+  Gen.int_bound(2, rs) == 0
+    ? sum(counter, scope, fuel, rs) : typ(counter, scope, fuel, rs);
+
+/* An expression in [scope], a function only if [fn]. A binding's body
+   continues it, so it is not shrunk as a part is: chains of bindings are
+   where names are shadowed. */
+let rec exp = (counter, scope, fuel, ~fn=true, rs): exp => {
   let leaf = Gen.oneofl([One, True]);
-  let sub = (~scope=scope, ~fn=true, ~var=true, rs) =>
-    exp(counter, scope, fuel / 2, ~fn, ~var, rs);
+  let sub = (~scope=scope, ~fn=true, rs) =>
+    exp(counter, scope, fuel / 2, ~fn, rs);
   let typ = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);
   let body = (scope, rs) => exp(counter, scope, fuel - 1, rs);
   /* [scope] under [bs], newest first. */
   let under = (bs: list(bound)) => bs @ scope;
   let reference = rs =>
-    Option.map(reference(Value, scope, rs), ~f=x => Var(x));
-  let free = rs => Option.map(unbound(Value, scope, rs), ~f=x => Var(x));
-  let vars = var ? [reference, reference, free] : [];
+    Option.map(reference(Value(None), scope, rs), ~f=x => Var(x));
+  let path = rs =>
+    Option.map(
+      path(scope, ~root=in_exp, ~want=ms => ms.values, rs), ~f=((m, p)) =>
+      Path(m, p)
+    );
+  let free = rs =>
+    Option.map(unbound(Value(None), scope, rs), ~f=x => Var(x));
+  let ctr = rs => Option.map(constructor(scope, rs), ~f=c => Ctr(c));
+  /* `(C : + C + …)`: a constructor at a sum that has it. */
+  let tagged = rs =>
+    Option.map(constructor(scope, rs), ~f=c =>
+      switch (sum(counter, scope, fuel / 2, rs)) {
+      | Sum(vs) =>
+        Asc(
+          Ctr(c),
+          Sum([
+            (c, None),
+            ...List.filter(vs, ~f=((c', _)) => !String.equal(c, c')),
+          ]),
+        )
+      | t => Asc(Ctr(c), t)
+      }
+    );
+  let vars = [reference, reference, path, ctr, free];
   let ascribe = some(rs => Asc(sub(~fn, rs), typ(rs)));
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
   let ap = some(rs => Ap(sub(rs), sub(rs)));
   let typ_ap = some(rs => TypAp(sub(rs), typ(rs)));
   let typfun =
     some(rs => {
-      let a = binder(counter, Type, rs);
+      let a = binder(counter, Type([]), rs);
       TypFun(a.names, body(under([a]), rs));
     });
   let fun_ =
     some(rs => {
-      let (x, t) = (binder(counter, Value, rs), typ(rs));
+      let (x, t) = (binder(counter, Value(None), rs), typ(rs));
       Fun(x.names, t, body(under([x]), rs));
     });
   let alias =
     some(rs => {
-      let a = binder(counter, Type, rs);
-      let t = typ(~scope=under([a]), rs);
-      Alias(a.names, t, body(under([a]), rs));
+      let a = binder(counter, Type([]), rs);
+      let t = definition(counter, under([a]), fuel / 2, rs);
+      let cs = ctrs_of(under([a]), t);
+      let a = {
+        ...a,
+        sort: Type(cs),
+      };
+      Alias(a.names, t, body(under(ctr_binders(cs) @ [a]), rs));
     });
   let let_ =
     some(rs => {
-      let (x, t) = (binder(counter, Value, rs), typ(rs));
-      let d = sub(~fn=false, ~var=false, rs);
+      let (x, t) = (binder(counter, Value(None), rs), typ(rs));
+      let d = sub(~fn=false, rs);
       Let(x.names, t, d, body(under([x]), rs));
     });
+  /* The second `t1`, in the definition, is in [f]'s scope, so neither
+     roots a path at a module [f] shadows. */
   let let_fun =
     some(rs => {
       let (f, x) = (
-        binder(counter, Value, rs),
-        binder(counter, Value, rs),
+        binder(counter, Value(None), rs),
+        binder(counter, Value(None), rs),
       );
-      let (t1, t2) = (typ(rs), typ(rs));
+      let (t1, t2) = (typ(~scope=under([f]), rs), typ(rs));
       let d = sub(~scope=under([x, f]), rs);
       LetFun(f.names, t1, t2, x.names, d, body(under([f]), rs));
     });
+  let module_ =
+    some(rs => {
+      let by_module = Gen.bool(rs);
+      let (items, ms) = items(counter, scope, fuel / 2, rs);
+      let pool = by_module ? types : values;
+      let m = binder(~pool, counter, Value(Some(ms)), rs);
+      Module(m.names, by_module, items, body(under([m]), rs));
+    });
+  let rebind = rs =>
+    Option.map(
+      one_of(
+        List.filter_map(newest(List.filter(scope, ~f=in_exp)), ~f=b =>
+          switch (b.sort) {
+          | Value(Some(ms)) => Some((b.names, ms))
+          | Type(_)
+          | Value(None)
+          | Ctor => None
+          }
+        ),
+        rs,
+      ),
+      ~f=((m, ms)) => {
+        let by_module = Gen.bool(rs);
+        let pool = by_module ? types : values;
+        let n = binder(~pool, counter, Value(Some(ms)), rs);
+        Rebind(n.names, by_module, m, body(under([n]), rs));
+      },
+    );
   pick(
     rs,
     fuel <= 1
       ? [some(leaf), ...vars]
-      : List.take(vars, 1)
-        @ [ascribe, if_, ap, ap, typ_ap, alias, alias, let_, let_, let_fun]
+      : [
+          reference,
+          path,
+          ctr,
+          tagged,
+          ascribe,
+          if_,
+          ap,
+          ap,
+          typ_ap,
+          alias,
+          alias,
+          let_,
+          let_,
+          let_fun,
+          module_,
+          module_,
+          rebind,
+        ]
         @ (fn ? [typfun, typfun, fun_] : []),
     ~leaf,
+  );
+}
+/* A module's items, each in the scope of the ones before it, and the
+   labels they declare. */
+and items = (counter, scope, fuel, rs): (list(item), members) => {
+  let typ = scope => typ(counter, scope, fuel, rs);
+  let rec go = (n, scope, done_, ms) =>
+    if (n == 0) {
+      (List.rev(done_), ms);
+    } else {
+      let (item, bs, ms) =
+        switch (Gen.int_bound(fuel > 2 ? 2 : 1, rs)) {
+        | 0 =>
+          let l = Gen.oneofl(types, rs);
+          let scope_def = [label(Type([]), l), ...scope];
+          let t = definition(counter, scope_def, fuel, rs);
+          let cs = ctrs_of(scope_def, t);
+          (
+            TypeItem(l, t),
+            ctr_binders(cs) @ [label(Type(cs), l)],
+            {
+              ...ms,
+              types: [(l, cs), ...ms.types],
+            },
+          );
+        | 1 =>
+          let l = Gen.oneofl(value_labels, rs);
+          let t = typ(scope);
+          let d = exp(counter, scope, fuel, ~fn=false, rs);
+          (
+            LetItem(l, t, d),
+            [label(Value(None), l)],
+            {
+              ...ms,
+              values: [l, ...ms.values],
+            },
+          );
+        | _ =>
+          let l = Gen.oneofl(module_labels, rs);
+          let (inner, inner_ms) = items(counter, scope, fuel / 2, rs);
+          (
+            ModuleItem(l, inner),
+            [label(Value(Some(inner_ms)), l)],
+            {
+              ...ms,
+              modules: [(l, inner_ms), ...ms.modules],
+            },
+          );
+        };
+      go(n - 1, bs @ scope, [item, ...done_], ms);
+    };
+  go(
+    1 + Gen.int_bound(2, rs),
+    scope,
+    [],
+    {
+      types: [],
+      values: [],
+      modules: [],
+    },
   );
 };
 
@@ -344,7 +752,9 @@ let program: Gen.t(exp) =
 
 /* Each shrink replaces a part by a leaf, or a part by a part of it that is
    in the same scope, so references keep naming the same binders. A `let`'s
-   definition stays one [defines_let] accepts. */
+   definition never becomes a function, which would make it recursive. A
+   module keeps its items, which paths name, and shrinks what is in them.
+   An alias's definition keeps the constructors it brings into scope. */
 module Shrink = {
   open QCheck.Iter;
 
@@ -352,19 +762,70 @@ module Shrink = {
     fun
     | Int => empty
     | Bool
-    | Var(_) => return(Int)
+    | Var(_)
+    | Path(_) => return(Int)
     | Arrow(t1, t2) =>
       of_list([Int, t1, t2])
       <+> (typ(t1) >|= (t1 => Arrow(t1, t2)))
       <+> (typ(t2) >|= (t2 => Arrow(t1, t2)))
+    | Signature(t) => return(Int) <+> (typ(t) >|= (t => Signature(t)))
     | Poly(a, t) => return(Int) <+> (typ(t) >|= (t => Poly(a, t)))
-    | Rec(a, t) => return(Int) <+> (typ(t) >|= (t => Rec(a, t)));
+    | Rec(a, t) => return(Int) <+> (typ(t) >|= (t => Rec(a, t)))
+    | Sum(vs) => return(Int) <+> (arguments(vs) >|= (vs => Sum(vs)))
+  /* A sum's arguments, its constructors kept. */
+  and arguments = vs =>
+    QCheck.Shrink.list_elems(
+      ((c, arg)) =>
+        switch (arg) {
+        | None => empty
+        | Some(t) => return((c, None)) <+> (typ(t) >|= (t => (c, Some(t))))
+        },
+      vs,
+    );
+
+  /* The type an alias's definition is, under its `rec`s. */
+  let rec head: typ => typ =
+    fun
+    | Rec(_, t) => head(t)
+    | t => t;
+
+  /* An alias's definition, bringing the same constructors into scope: a
+     sum, under its `rec`s, keeps its constructors, a reference or path to
+     a type that may be a sum is kept, and anything else shrinks to none of
+     those. */
+  let rec definition: QCheck.Shrink.t(typ) =
+    t =>
+      switch (head(t), t) {
+      | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
+      | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
+      | (Var(_) | Path(_), _) => empty
+      | _ =>
+        filter(
+          t =>
+            switch (head(t)) {
+            | Sum(_)
+            | Var(_)
+            | Path(_) => false
+            | Int
+            | Bool
+            | Arrow(_)
+            | Poly(_)
+            | Signature(_)
+            | Rec(_) => true
+            },
+          typ(t),
+        )
+      };
+
+  let not_fun = (shrink, d) => filter(d => !is_fun(d), shrink(d));
 
   let rec exp: QCheck.Shrink.t(exp) =
     fun
     | One => empty
     | True
-    | Var(_) => return(One)
+    | Var(_)
+    | Ctr(_)
+    | Path(_) => return(One)
     | Asc(e, t) =>
       of_list([One, e])
       <+> (exp(e) >|= (e => Asc(e, t)))
@@ -389,19 +850,34 @@ module Shrink = {
       <+> (exp(e) >|= (e => Fun(x, t, e)))
     | Alias(a, t, e) =>
       return(One)
-      <+> (typ(t) >|= (t => Alias(a, t, e)))
+      <+> (definition(t) >|= (t => Alias(a, t, e)))
       <+> (exp(e) >|= (e => Alias(a, t, e)))
     | Let(x, t, d, e) =>
       of_list([One, d])
       <+> (typ(t) >|= (t => Let(x, t, d, e)))
-      <+> (filter(defines_let, exp(d)) >|= (d => Let(x, t, d, e)))
+      <+> (not_fun(exp, d) >|= (d => Let(x, t, d, e)))
       <+> (exp(e) >|= (e => Let(x, t, d, e)))
     | LetFun(f, t1, t2, x, d, e) =>
       return(One)
       <+> (typ(t1) >|= (t1 => LetFun(f, t1, t2, x, d, e)))
       <+> (typ(t2) >|= (t2 => LetFun(f, t1, t2, x, d, e)))
       <+> (exp(d) >|= (d => LetFun(f, t1, t2, x, d, e)))
-      <+> (exp(e) >|= (e => LetFun(f, t1, t2, x, d, e)));
+      <+> (exp(e) >|= (e => LetFun(f, t1, t2, x, d, e)))
+    | Module(m, by_module, is, e) =>
+      return(One)
+      <+> (items(is) >|= (is => Module(m, by_module, is, e)))
+      <+> (exp(e) >|= (e => Module(m, by_module, is, e)))
+    | Rebind(n, by_module, m, e) =>
+      return(One) <+> (exp(e) >|= (e => Rebind(n, by_module, m, e)))
+  and items = is => QCheck.Shrink.list_elems(item, is)
+  and item =
+    fun
+    | TypeItem(l, t) => definition(t) >|= (t => TypeItem(l, t))
+    | LetItem(l, t, d) =>
+      typ(t)
+      >|= (t => LetItem(l, t, d))
+      <+> (not_fun(exp, d) >|= (d => LetItem(l, t, d)))
+    | ModuleItem(l, is) => items(is) >|= (is => ModuleItem(l, is));
 };
 
 /* The static errors on a program, each as its kind and the class of the
@@ -416,9 +892,12 @@ let errors = (e: Exp.t): list(string) =>
   )
   |> List.sort(~compare=String.compare);
 
-/* About 0.75ms a program, so 8000 take about 6s. It fails on every seed
+/* About 1.4ms a program, so 8000 take about 12s. It fails on every seed
    tried with either half of the #2478 fix undone: a shadowing type binder
-   not renamed, or an unbound name left for a later binding to capture. */
+   not renamed, or an unbound name left for a later binding to capture. It
+   does too with value binders bound as written, where a path's root in a
+   value's annotation is read again in the value's scope, under it, and
+   with an applied module analyzed as the constructor its name spells. */
 let qcheck_renaming_keeps_errors =
   QCheck.Test.make(
     ~name="Renaming binders through their uses keeps static errors",
@@ -437,7 +916,42 @@ let qcheck_renaming_keeps_errors =
     )
   );
 
+/* A signature alias and a module value can use the same spelling. The
+   first path names the type binder; the later path names the value binder.
+   Exercise this explicitly: the general path generator tracks module values. */
+let signature_root_renaming =
+  Alcotest.test_case(
+    "renaming a path root shared by signature and module binders",
+    `Quick,
+    () => {
+      let source = name =>
+        "type "
+        ++ name
+        ++ " = {type Element = Int} in "
+        ++ "let first : "
+        ++ name
+        ++ ".Element = 1 in "
+        ++ "module "
+        ++ name
+        ++ " = {type Element = Bool} in "
+        ++ "let second : "
+        ++ name
+        ++ ".Element = true in (first, second)";
+      List.iter(["m", "n", "M"], ~f=name => {
+        Alcotest.check(
+          Alcotest.list(Alcotest.string),
+          "both paths keep their meanings",
+          [],
+          errors(parse_exp(source(name))),
+        )
+      });
+    },
+  );
+
 let tests = (
   "Statics.AlphaRenaming",
-  [QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors)],
+  [
+    signature_root_renaming,
+    QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
+  ],
 );

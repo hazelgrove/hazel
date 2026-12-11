@@ -123,6 +123,189 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               TupLabel(l, inner') |> DHExp.fresh,
             ),
           );
+    | (Module(items), Sig(s)) =>
+      /* Sealing: keep the signature's value members, in signature order,
+         ascribing each to its declared type, and, when a hole item in the
+         signature could declare them, the module's other members as they
+         are. A module still evaluating leaves the ascription stuck. A
+         member the module lacks is a hole: statics allows that only when a
+         hole item stands in for it. */
+      let members =
+        Sig.closed_members(s)
+        |> List.filter_map(~f=(m: Sig.member) =>
+             switch (m) {
+             | Val(x, ty) => Some((x, ty))
+             | TypeManifest(_) => None
+             }
+           );
+      /* A type item sealing drops, one shadowed by a later item of its name
+         or one the signature neither declares nor lets a hole item keep, is
+         replaced in later items by its definition, so the sealed module
+         mentions no type it does not bind, and a member of the same name
+         placed first cannot capture a mention. */
+      let is_type_member = name =>
+        List.exists(Sig.closed_members(s), ~f=(m: Sig.member) =>
+          switch (m) {
+          | TypeManifest(member, _) => String.equal(member, name)
+          | Val(_) => false
+          }
+        );
+      let type_name = (item: Mod.t) =>
+        switch (item.term) {
+        | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
+        | ModType(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModExp(_)
+        | ModuleMod(_)
+        | ModVal(_) => None
+        };
+      let kept_type = (i, name) =>
+        !
+          List.existsi(items, ~f=(j, later) =>
+            j > i
+            && Option.equal(String.equal, type_name(later), Some(name))
+          )
+        && (is_type_member(name) || Sig.has_hole_item(Sig.items(s)));
+      let items =
+        List.foldi(
+          items,
+          ~init=([], []),
+          ~f=(i, (items, dropped), item: Mod.t) => {
+            let in_typ = ty =>
+              List.fold(dropped, ~init=ty, ~f=(ty, (tp, def)) =>
+                Typ.subst(def, tp, ty)
+              );
+            let in_exp = d =>
+              List.fold(dropped, ~init=d, ~f=(d, (tp, def)) =>
+                DHExp.ty_subst(def, tp, d)
+              );
+            switch (item.term) {
+            | ModType(tp, ty) =>
+              let def = in_typ(ty);
+              let dropped =
+                List.filter(dropped, ~f=((tp', _)) =>
+                  !
+                    Option.equal(
+                      TyVar.equal,
+                      TPat.tyvar_of_utpat(tp'),
+                      TPat.tyvar_of_utpat(tp),
+                    )
+                );
+              let dropped =
+                switch (type_name(item)) {
+                | Some(name) when !kept_type(i, name) => [
+                    /* Mentions name the item by its site. */
+                    (
+                      TPat.rename(
+                        Typ.named_at(
+                          TyVar.of_written(name),
+                          TPat.rep_id(tp),
+                        ),
+                        tp,
+                      ),
+                      def,
+                    ),
+                    ...dropped,
+                  ]
+                | Some(_)
+                | None => dropped
+                };
+              (
+                [
+                  {
+                    ...item,
+                    term: (ModType(tp, def): TermBase.mod_term),
+                  },
+                  ...items,
+                ],
+                dropped,
+              );
+            | ModVal(x, d) => (
+                [
+                  {
+                    ...item,
+                    term: (ModVal(x, in_exp(d)): TermBase.mod_term),
+                  },
+                  ...items,
+                ],
+                dropped,
+              )
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModExp(_)
+            | ModuleMod(_) => ([item, ...items], dropped)
+            };
+          },
+        )
+        |> fst
+        |> List.rev;
+      let picked =
+        Mod.value_bindings(items)
+        |> Option.map(~f=bindings => {
+             let declared =
+               members
+               |> List.map(~f=((x, ty)) => {
+                    let d =
+                      switch (
+                        Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
+                      ) {
+                      | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
+                      | None => DHExp.fresh(EmptyHole)
+                      };
+                    Mod.fresh(ModVal(x, d));
+                  });
+             let undeclared =
+               Sig.has_hole_item(Sig.items(s))
+                 ? bindings
+                   |> List.filter(~f=((x, _)) =>
+                        !
+                          List.exists(
+                            ~f=((y, _)) => String.equal(x, y),
+                            members,
+                          )
+                      )
+                   |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
+                 : [];
+             let type_members =
+               Sig.closed_members(s)
+               |> List.filter_map(~f=(m: Sig.member) =>
+                    switch (m) {
+                    | TypeManifest(name, ty) =>
+                      Some(
+                        Mod.fresh(
+                          ModType(
+                            TPat.fresh(Var(TyVar.of_written(name))),
+                            ty,
+                          ),
+                        ),
+                      )
+                    | Val(_) => None
+                    }
+                  );
+             let extra_types =
+               List.filteri(items, ~f=(i, item) =>
+                 switch (type_name(item)) {
+                 | Some(name) => kept_type(i, name) && !is_type_member(name)
+                 | None => false
+                 }
+               );
+             type_members @ extra_types @ declared @ undeclared;
+           });
+      switch (picked) {
+      | Some(items') =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            Module(items') |> DHExp.fresh,
+          ),
+        )
+      | None => None
+      };
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       let es' =
         List.map2_exn(es, tys, ~f=(e, ty) =>
@@ -170,7 +353,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               Cons(d1', d2') |> DHExp.fresh,
             ),
           );
-    | (TypFun(tp, body, name), Poly(tp', t')) =>
+    | (TypFun(tp, body, name), Poly(_, t')) =>
       let new_ty: Typ.t =
         switch (TPat.tyvar_of_utpat(tp)) {
         | Some(tyvar) => Var(tyvar) |> Typ.temp
@@ -181,7 +364,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           DHExp.rep_id(e),
           TypFun(
             tp,
-            recur(Asc(body, Typ.subst(new_ty, tp', t')) |> DHExp.fresh),
+            recur(Asc(body, Typ.open_with(new_ty, t')) |> DHExp.fresh),
             name,
           )
           |> DHExp.fresh,

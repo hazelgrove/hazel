@@ -52,7 +52,7 @@ let find_tvar_binding =
     | None =>
       switch (info) {
       | InfoTPat({user_term: {term: Var(n), _}, _})
-          when TyVar.equal(n, TyVar.of_written(name)) =>
+          when String.equal(TyVar.written(n), name) =>
         Some((id, info))
       | _ => None
       }
@@ -65,7 +65,7 @@ let find_tvar_refs =
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoTyp({user_term: {term: Var(n), _}, _})
-        when TyVar.equal(n, TyVar.of_written(name)) => [
+        when String.equal(TyVar.written(n), name) => [
         (id, info),
         ...acc,
       ]
@@ -363,7 +363,7 @@ let find_ctr_def =
           expects: ConstructorExpected(_, _),
           _,
         })
-          when TyVar.equal(n, TyVar.of_written(name)) =>
+          when String.equal(TyVar.written(n), name) =>
         Some((id, info))
       | _ => None
       }
