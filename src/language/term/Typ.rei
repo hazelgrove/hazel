@@ -193,6 +193,10 @@ let unbound_to_unknown: (Ctx.t, t) => t;
    multihole's, a proof type's) keep theirs. */
 let forget_tokens: t => t;
 
+/* The name a type binder, written `name` at the pattern `id`, gives its
+   mentions: `name` at that site, unless it already names one. */
+let named_at: (TyVar.t, Id.t) => TyVar.t;
+
 /* Bind the type variable [tp], a pattern naming [name], over a scope, as
    [kind]. Every binder of an expression binds through here, or through
    bind_named once it is named: it is named by its site (TyVar.at), the

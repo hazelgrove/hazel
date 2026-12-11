@@ -594,12 +594,15 @@ let (replace_all_ids, replace_all_ids_typ) = {
         },
       }
       |> continue;
+  /* A type pattern keeps its id: it is the site its binder's mentions
+     name (Typ.named_at), and copies of one binder are one definition. */
+  let keep_tpat = (continue, tp) => continue(tp);
   (
     map_term(
       ~f_exp=f,
       ~f_pat=f,
       ~f_typ=f,
-      ~f_tpat=f,
+      ~f_tpat=keep_tpat,
       ~f_rul=f,
       ~f_mod=f,
       ~f_sig=f,
@@ -609,7 +612,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       ~f_exp=f,
       ~f_pat=f,
       ~f_typ=f,
-      ~f_tpat=f,
+      ~f_tpat=keep_tpat,
       ~f_rul=f,
       ~f_mod=f,
       ~f_sig=f,

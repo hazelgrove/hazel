@@ -160,7 +160,17 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               let dropped =
                 switch (type_name(item)) {
                 | Some(name) when !kept_type(i, name) => [
-                    (tp, def),
+                    /* Mentions name the item by its site. */
+                    (
+                      TPat.rename(
+                        Typ.named_at(
+                          TyVar.of_written(name),
+                          TPat.rep_id(tp),
+                        ),
+                        tp,
+                      ),
+                      def,
+                    ),
                     ...dropped,
                   ]
                 | Some(_)
