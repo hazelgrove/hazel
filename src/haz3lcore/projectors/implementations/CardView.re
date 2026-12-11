@@ -41,7 +41,7 @@ module Card = {
   /* One tuple argument, so the memo is keyed on both: memoizing the
      curried version cached only its partial application on the sort. */
   let view =
-    Core.Memo.general(~cache_size_bound=256, ((sort: Sort.t, card: card)) =>
+    Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=256, ((sort: Sort.t, card: card)) =>
       Node.div(
         ~attrs=[Attr.classes(["card-scene", Sort.show(sort)])],
         [
@@ -131,7 +131,7 @@ module Chooser = {
         Attr.classes(
           ["card-wrapper"] @ (equal_card(c, indicated) ? ["indicated"] : []),
         ),
-        Attr.on_mousedown(_ => on_pick(c)),
+        Attr.on_mousedown_js_of_ocaml(_ => on_pick(c)),
         card_pos(col, row),
       ],
       [Card.view((sort, c))],

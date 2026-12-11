@@ -498,7 +498,7 @@ let of_segment_inner =
 let small_cache_bound = 256;
 
 let of_segment_memo =
-  Core.Memo.general(
+  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly, 
     ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );
@@ -510,7 +510,7 @@ let of_segment_memo =
 let program_cache_bound = 16;
 
 let of_program_memo =
-  Core.Memo.general(
+  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly, 
     ~cache_size_bound=program_cache_bound, ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );

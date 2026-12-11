@@ -32,7 +32,7 @@ jobs:
       - name: Set-up OCaml
         uses: ocaml/setup-ocaml@v3
         with:
-          ocaml-compiler: 5.2.0
+          ocaml-compiler: 5.4.1
           # Keyed on the run id, so never an exact hit, yet it uploads hundreds
           # of MB every run, crowding out the caches that do hit.
           dune-cache: false

@@ -13,7 +13,7 @@ let path_of_mold = (shape: Grout.shape): list(SvgUtil.Path.cmd) =>
    entries per zoom level (code metrics plus the scaled chip metrics that
    QuiverDec passes, times two shapes), so a zoom change can evict. */
 let view =
-  Core.Memo.general(
+  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly, 
     ~cache_size_bound=16, ((font_metrics: FontMetrics.t, shape: Grout.shape)) =>
     Node.create_svg(
       "svg",
