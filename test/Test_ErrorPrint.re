@@ -281,4 +281,15 @@ let tests = [
       ),
     ],
   ),
+  (
+    "ErrorPrint label errors",
+    [
+      test_case("a projected label missing from the tuple", `Quick, () =>
+        check_has("(a=1, b=2).c", "Label not found")
+      ),
+      test_case("a label used twice in one tuple", `Quick, () =>
+        check_has("(a=1, a=2)", "Duplicate label")
+      ),
+    ],
+  ),
 ];
