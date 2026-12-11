@@ -768,13 +768,14 @@ let opener_schedule =
           | _ => true /* no evidence: don't clamp */
           };
         let inner_starts =
-          List.init(max(idx - at - 1, 0), ~f=k => at + 1 + k)
-          |> List.filter(~f=j =>
-               switch (List.nth_exn(subseg, j)) {
-               | Piece.Tile(_) => !operand_to_left(subseg, j)
-               | _ => false
-               }
-             );
+          List.filter_mapi(subseg, ~f=(j, p) =>
+            switch (p) {
+            | Piece.Tile(_)
+                when j > at && j < idx && !operand_to_left(subseg, j) =>
+              Some(j)
+            | _ => None
+            }
+          );
         switch (List.find(~f=fits, [at, ...inner_starts])) {
         | Some(j) => j
         | None => at

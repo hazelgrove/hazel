@@ -850,6 +850,25 @@ let leading_tests = [
     ~input="let map : Int, Int -> Int) = 1 in map",
     ~expected="let (map : Int, Int -> Int) = 1 in map",
   ),
+  /* the clamp is not `)`-specific: a `]` closer restores after the `:` */
+  test(
+    ~name="deleted annotation bracket restores after the colon",
+    ~input="let map : Int, Int -> Int] -> Int = 1 in map",
+    ~expected="let map : [Int, Int -> Int] -> Int = 1 in map",
+  ),
+  /* ...and in a case-rule pattern annotation */
+  test(
+    ~name="deleted annotation paren restores after the colon in case rule",
+    ~input="case 1 | x : Int, Int -> Int) -> Int => 1 end",
+    ~expected="case 1 | x : (Int, Int -> Int) -> Int => 1 end",
+  ),
+  /* negative: no inner start makes the tail well-formed, so the maximal
+     placement is kept */
+  test(
+    ~name="deleted annotation paren keeps maximal span when none fits",
+    ~input="let map : Int, Int) + 1 = 1 in map",
+    ~expected="let (map : Int, Int) + 1 = 1 in map",
+  ),
 ];
 
 let middle_tests = [
