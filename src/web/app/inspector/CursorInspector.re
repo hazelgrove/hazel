@@ -299,21 +299,21 @@ let core_mark_err_view =
       ]
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
-    | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
-        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...ListUtil.join(
-             text(","),
-             {
-               let tys = Typ.of_source(tys);
-               List.map(~f=ty => view_type(~together=tys, ty), tys);
-             },
-           ),
-      ]
-    | NoMeet(wrap, _) =>
+    | NoMeet(wrap, tys) =>
       let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
+      /* As in ErrorPrint: where the expectation admits a term of this
+         shape, the elements disagree with each other. */
       switch (Typ.meet(ctx, ana, syn)) {
-      | Some(_) => [text("Type error")]
+      | Some(_) => [
+          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+          ...ListUtil.join(
+               text(","),
+               {
+                 let tys = Typ.of_source(tys);
+                 List.map(~f=ty => view_type(~together=tys, ty), tys);
+               },
+             ),
+        ]
       | None =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
