@@ -375,19 +375,6 @@ and uexp_to_info_map =
     (info, elab, m);
   };
 
-  // HACK: we use the co-context to check for unused variables in surrounding
-  // pattern bindings, but we don't want unused variable warnings to appear
-  // when there are holes present in the binding scopes. so if we detect a
-  // a hole in this expression, we add a "$hole" entry to the co-context
-  // that gets bubbled up to the relevant bindings and is checked for in the
-  // warning logic.
-  let hole_co_ctx =
-    CoCtx.singleton(
-      "$hole",
-      Exp.rep_id(uexp),
-      Unknown(Internal) |> Typ.temp,
-    );
-
   // This is the case where we aren't a singleton labeled tuple
   let default_case = () => {
     switch (term) {
@@ -477,7 +464,7 @@ and uexp_to_info_map =
         ~elab_term=Invalid(token) |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[BadToken(token)],
-        ~co_ctx=hole_co_ctx,
+        ~co_ctx=CoCtx.hole,
         m,
       )
     | EmptyHole =>
@@ -485,7 +472,7 @@ and uexp_to_info_map =
         ~elab_term=EmptyHole |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[],
-        ~co_ctx=hole_co_ctx,
+        ~co_ctx=CoCtx.hole,
         m,
       )
     | Deferral(position) =>
@@ -4620,16 +4607,10 @@ and sig_to_info_map =
     let (co_ctxs, _, m) = multi(~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Sig(s_term), add_sig_info(m));
   | SigLet(p) =>
-    let hole_co_ctx =
-      CoCtx.singleton(
-        "$hole",
-        IdTagged.rep_id(s_term),
-        Unknown(Internal) |> Typ.temp,
-      );
     let (_, _, m) =
       upat_to_info_map(
         ~is_synswitch=false,
-        ~co_ctx=hole_co_ctx,
+        ~co_ctx=CoCtx.hole,
         ~ancestors,
         ~ctx,
         ~probe_ids,

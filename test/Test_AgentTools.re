@@ -3830,14 +3830,14 @@ let agent_tools_with_projectors_tests = (
 );
 
 /* ============================================================
-   GENERAL TREE — get_refs_to_after_pattern_edit vs get_refs_to
+   GENERAL TREE — get_refs_to_after_pattern_edit
    ============================================================ */
 
 let general_tree_refs_tests = (
   "AgentTools.GeneralTreeRefs",
   [
     test_case(
-      "get_refs_to_after_pattern_edit matches get_refs_to when pre/post let info agree",
+      "get_refs_to_after_pattern_edit returns the body's uses of the bound name when pre/post let info agree",
       `Quick,
       () => {
         let code = "let k = 1 in k + k";
@@ -3847,18 +3847,20 @@ let general_tree_refs_tests = (
         | None => Alcotest.fail("expected node map")
         | Some(nm) =>
           let node = HighLevelNodeMap.path_to_node(nm, "k");
-          let co_plain = GeneralTreeUtils.get_refs_to(node.info, info_map);
-          let co_hybrid =
+          let uses =
             GeneralTreeUtils.get_refs_to_after_pattern_edit(
               ~pre_edit_let_info=node.info,
               ~post_edit_let_info=node.info,
               info_map,
             );
           check(
-            string,
-            "co_ctx same as plain get_refs_to",
-            CoCtx.show(co_plain),
-            CoCtx.show(co_hybrid),
+            list(pair(string, int)),
+            "two uses of k",
+            [("k", 2)],
+            List.map(
+              ~f=((name, entries)) => (name, List.length(entries)),
+              uses,
+            ),
           );
         };
       },
