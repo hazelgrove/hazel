@@ -836,7 +836,8 @@ module Transition = (EV: EV_MODE) => {
                   RecordStackFrame(Some(ident), Some(d2'), None),
                 ],
                 kind: BuiltinAp(ident),
-                is_value: false,
+                // an error hole is final, as for UnOp/BinOp
+                is_value: Result.is_error(result),
               })
             | None => Indet
             };
