@@ -5150,7 +5150,47 @@ and proof_to_info_map =
       );
     let (_, selector, m) =
       go_exp(~ctx=selector_ctx, ~is_in_filter=true, selector, m);
-    let (body, m) = go(~ctx=selector_ctx, body, m);
+    /* The checker gives the body the facts `given`, `given1`, … when
+       the occurrence is beside a connective (`ProofCheck.Given`). The
+       statics don't track the goal, so a name of that form the body
+       cites is taken as a fact here; a missing one is the checker's to
+       report. */
+    let rec cited_givens = (p: Proof.t): list(Var.t) => {
+      let cited = (e: Exp.t) =>
+        switch (unwrap_head(e).term) {
+        | Var(name)
+            when
+              GivenName.is_one(name)
+              && Option.is_none(Ctx.lookup_theorem(ctx, name)) => [
+            name,
+          ]
+        | _ => []
+        };
+      let here =
+        switch (p.term) {
+        | AxiomStep({equality, _}) => cited(equality)
+        | Revert(e, _, _)
+        | Alias(_, e, _) => cited(e)
+        | _ => []
+        };
+      here @ List.concat_map(~f=cited_givens, Proof.children(p));
+    };
+    let body_ctx =
+      List.fold_left(
+        ~f=
+          (ctx, name) =>
+            Ctx.extend_theorem(
+              ctx,
+              {
+                name,
+                id: IdTagged.rep_id(body),
+                prop: None,
+              },
+            ),
+        ~init=selector_ctx,
+        cited_givens(body),
+      );
+    let (body, m) = go(~ctx=body_ctx, body, m);
     add(
       Focus({
         index,
