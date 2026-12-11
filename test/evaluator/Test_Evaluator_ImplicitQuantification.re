@@ -86,5 +86,41 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
         elaborate(parse_exp({|let x : a = ? in x@<Int>|})),
       )
     ),
+    test_case(
+      "nullary inline sum constructor evaluates as under explicit typfun (2955/F3)",
+      `Quick,
+      () =>
+      evaluation_test(
+        "let c : (+ Nil + Cons(a)) = Nil in c@<Int>",
+        evaluate(
+          elaborate(
+            parse_exp(
+              {|let c : poly a -> (+ Nil + Cons(a)) = typfun a -> Nil in c@<Int>|},
+            ),
+          ),
+        ),
+        elaborate(parse_exp({|let c : (+ Nil + Cons(a)) = Nil in c@<Int>|})),
+      )
+    ),
+    test_case(
+      "nullary named non-parameterized constructor evaluates as under explicit typfun (2955/F3)",
+      `Quick,
+      () =>
+      evaluation_test(
+        "type Color = + Red + Blue in let c : poly a -> Color = Red in c@<Int>",
+        evaluate(
+          elaborate(
+            parse_exp(
+              {|type Color = + Red + Blue in let c : poly a -> Color = typfun a -> Red in c@<Int>|},
+            ),
+          ),
+        ),
+        elaborate(
+          parse_exp(
+            {|type Color = + Red + Blue in let c : poly a -> Color = Red in c@<Int>|},
+          ),
+        ),
+      )
+    ),
   ],
 );

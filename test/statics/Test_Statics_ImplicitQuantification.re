@@ -501,5 +501,47 @@ len|};
         );
       },
     ),
+    test_case(
+      "nullary constructors get an implicit typfun (2955/F3)",
+      `Quick,
+      () => {
+        /* Inline sum nullary constructor checked against an implicit poly. */
+        let inline_src = {|let c : (+ Nil + Cons(a)) = Nil in c@<Int>|};
+        no_errors(inline_src);
+        check(
+          binders,
+          "inline sum typfun",
+          [("a", true)],
+          fst(elab_binders(inline_src)),
+        );
+        /* Named non-parameterized nullary constructor checked against a poly. */
+        let named_src = {|type Color = + Red + Blue in
+let c : poly a -> Color = Red in
+c@<Int>|};
+        no_errors(named_src);
+        check(
+          binders,
+          "named sum typfun",
+          [("a", true)],
+          fst(elab_binders(named_src)),
+        );
+        /* Parameterized named nullary constructor still works too. */
+        no_errors({|let n : Option(a) = None in n@<Int>|});
+        /* A bound capitalized module variable is still a variable, not a
+           constructor, so it is not wrapped in an implicit typfun. */
+        check(
+          binders,
+          "module var not wrapped",
+          [],
+          fst(
+            elab_binders(
+              {|module M = { let x = 1 } in
+let y : poly a -> { let x : Int } = M in
+y@<Int>|},
+            ),
+          ),
+        );
+      },
+    ),
   ],
 );

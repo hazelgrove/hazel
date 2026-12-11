@@ -368,6 +368,17 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | ModuleExp(_) => []
   };
 
+/* A capitalized name is parsed as a constructor, but may refer to a
+   bound variable (e.g. a module `module M = ...`). Only treat it as a
+   constructor introduction form when no variable binding shadows it. */
+let is_bound_var =
+    (ctx: Ctx.t, ctr: Constructor.t, ty: option(option(Typ.t))): bool =>
+  switch (ty, Ctx.newest_var_or_ctr(ctx, ctr)) {
+  | (None, Some(`Var(_))) => true
+  | (None, Some(`Ctr(_)) | None)
+  | (Some(_), _) => false
+  };
+
 /* Rule 2: the introduction forms that are checked against a `poly` type's
    body under an implicit `typfun`, and the empty hole, which stands for
    one (so `let x : a = ?` elaborates as `typfun a -> ?` would). Variables,
@@ -375,7 +386,7 @@ and returned = (body: Exp.t): list(Typ.t) =>
    itself be a `poly`; `let`, `if`, `case` and parentheses pass the
    expected type to their parts; a `typfun` is checked against the `poly`
    itself. */
-let introduces = (e: Exp.t): bool =>
+let introduces = (~ctx: Ctx.t, e: Exp.t): bool =>
   switch (e.term) {
   | Fun(_)
   | ListLit(_)
@@ -383,14 +394,18 @@ let introduces = (e: Exp.t): bool =>
   | Tuple(_)
   | Atom(_)
   | EmptyHole => true
-  | Ap(_, fn, _) => Option.is_some(Exp.ctr_name(fn))
+  | Constructor(ctr, ty) => !is_bound_var(ctx, ctr, ty)
+  | Ap(_, fn, _) =>
+    switch (Exp.ctr_name(fn)) {
+    | Some(ctr) => !is_bound_var(ctx, ctr, None)
+    | None => false
+    }
   | Invalid(_)
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Deferral(_)
   | Undefined
   | DrvQuote(_)
-  | Constructor(_)
   | TypFun(_)
   | Label(_)
   | ExplicitNonlabel
@@ -502,12 +517,12 @@ let wrap_exp =
     };
   /* Checked first: this runs at every expression, and only these can be
      wrapped. */
-  !introduces(e) && !generalize
+  !introduces(~ctx, e) && !generalize
     ? None
     : (
       switch (MatchedTyp.poly_pair(ctx, ana)) {
       | Some((Some(tp), body)) =>
-        introduces(e) && named(tp) && !Typ.is_syn(body)
+        introduces(~ctx, e) && named(tp) && !Typ.is_syn(body)
           ? Some(mk_typfun(~depth, TPat.tyvars_of(tp), e)) : None
       /* a synthetic expected type, which poly_pair reads as `poly ? -> ?` */
       | Some((None, _))
