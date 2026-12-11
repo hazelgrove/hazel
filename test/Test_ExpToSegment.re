@@ -97,6 +97,40 @@ let tests = (
       | _ => Alcotest.fail("Failed to parse the ascription")
       }
     ),
+    test_case(
+      "A function's parameter type wraps each ascription in one pair of parentheses",
+      `Quick,
+      ()
+      /* Elaboration keeps the written ascription in the pattern and also
+         records the parameter type on the Fun; both print as ascriptions. */
+      =>
+        switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
+        | Some(
+            {
+              term:
+                Fun(
+                  {term: Parens({term: Asc(_, t), _}), _} as p,
+                  body,
+                  None,
+                  name,
+                ),
+              _,
+            } as e,
+          ) =>
+          check(
+            string,
+            "function",
+            "fun (x:(Int)):(Int) -> x",
+            print_seg(
+              exp_to_segment({
+                ...e,
+                term: Fun(p, body, Some(t), name),
+              }),
+            ),
+          )
+        | _ => Alcotest.fail("Failed to parse the function")
+        }
+      ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
       switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
       | Some(e) =>
