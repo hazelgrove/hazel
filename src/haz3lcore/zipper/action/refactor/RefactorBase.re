@@ -398,7 +398,7 @@ let binder_redirect: ref(Id.Map.t(Id.t)) = ref(Id.Map.empty);
 
 let fresh_from = (id: Id.t): Id.t => {
   let n = Id.mk();
-  id_origin := Id.Map.add(n, id, id_origin^);
+  id_origin := Id.Map.set(id_origin^, ~key=n, ~data=id);
   n;
 };
 
@@ -1003,11 +1003,11 @@ let dedupe_ids = (e: Exp.t): Exp.t => {
     ~f_exp=
       (cont, e: Exp.t) => {
         let ids = IdTagged.ids(e);
-        if (List.exists(~f=id => Id.Map.mem(id, seen^), ids)) {
+        if (List.exists(~f=id => Id.Map.mem(seen^, id), ids)) {
           dedupe_healed := dedupe_healed^ + 1;
           refresh_ids(e);
         } else {
-          List.iter(~f=id => seen := Id.Map.add(id, (), seen^), ids);
+          List.iter(~f=id => seen := Id.Map.set(seen^, ~key=id, ~data=()), ids);
           cont(e);
         };
       },
@@ -1061,7 +1061,7 @@ let binder_of_occurrence =
     );
   switch (occ^) {
   | Some((name, id)) =>
-    switch (Id.Map.find_opt(id, info_map)) {
+    switch (Id.Map.find(info_map, id)) {
     | Some(InfoExp({ctx, _})) =>
       Ctx.lookup_var(ctx, name)
       |> Option.map(~f=(entry: Ctx.var_entry) => entry.id)
@@ -1337,12 +1337,12 @@ let rename_typ_var = (x: string, y: string, e: Exp.t): Exp.t => {
       ~f_typ=
         (cont, t: Typ.t) =>
           switch (IdTagged.term_of(t)) {
-          | Var(z) when z == x => {
+          | Var(z) when String.equal(TyVar.written(z), x) => {
               annotation: {
                 ...t.annotation,
                 lexeme: None,
               },
-              term: Var(y),
+              term: Var(TyVar.of_written(y)),
             }
           | Rec(tp, _)
           | Poly(tp, _) when stops(tp) => t
@@ -1375,7 +1375,7 @@ let mentions_typ_free = (x: string, e: Exp.t): bool => {
       ~f_typ=
         (cont, t: Typ.t) =>
           switch (IdTagged.term_of(t)) {
-          | Var(z) when z == x =>
+          | Var(z) when String.equal(TyVar.written(z), x) =>
             found := true;
             t;
           | Rec(tp, _)
@@ -1422,7 +1422,7 @@ let rename_alias_binding = (~alias_id: Id.t, y: string, e: Exp.t): Exp.t =>
                   ...tp.annotation,
                   lexeme: None,
                 },
-                term: Var(y),
+                term: Var(TyVar.of_written(y)),
               };
               {
                 ...e,
@@ -1656,7 +1656,7 @@ let same_meaning_defs = (~info_map: Statics.Map.t, a: Exp.t, b: Exp.t): bool => 
          switch (IdTagged.term_of(e')) {
          | Var(_)
          | Constructor(_) => [
-             Id.Map.find_opt(Exp.rep_id(e'), info_map)
+             Id.Map.find(info_map, Exp.rep_id(e'))
              |> Option.map(~f=resolution_of),
            ]
          | _ => []

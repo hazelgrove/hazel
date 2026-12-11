@@ -455,7 +455,7 @@ let drag_candidates =
   let shard_meas = (id: Id.t, m: Measured.t) =>
     switch (grab_shard) {
     | Some(k) when id == target =>
-      switch (Id.Map.find_opt(id, m.tiles)) {
+      switch (Id.Map.find(m.tiles, id)) {
       | Some(shards) =>
         switch (List.Assoc.find(shards, k, ~equal=Poly.equal)) {
         | Some(meas) => Some(meas)
@@ -753,7 +753,7 @@ let next_rung =
     | _ => false
     };
   let held =
-    Id.Map.mem(fst(held), prev.measured.tiles) ? held : (prev.focus, None);
+    Id.Map.mem(prev.measured.tiles, fst(held)) ? held : (prev.focus, None);
   /* the way a ladder goes. A move of where a value lives goes up its
      path of places (extract, hoist, lift, merge up) or down it (sink,
      move into caller, merge down, feed), whatever the geometry: a run of

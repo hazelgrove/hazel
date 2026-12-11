@@ -345,7 +345,7 @@ let applies =
          same entry it has at the program root (the builtin env the
          evaluation runs in) */
       let root_ctx =
-        Id.Map.find_opt(Exp.rep_id(program), info_map)
+        Id.Map.find(info_map, Exp.rep_id(program))
         |> Option.map(~f=Info.ctx_of);
       let builtin_only = (ctx, co_ctx: CoCtx.t) =>
         Util.VarMap.to_list(co_ctx)
@@ -389,7 +389,7 @@ let applies =
       && !has_test
       && !is_value_literal(e)
       && (
-        switch (Id.Map.find_opt(Exp.rep_id(e), info_map)) {
+        switch (Id.Map.find(info_map, Exp.rep_id(e))) {
         | Some(InfoExp({co_ctx, ctx, _})) => builtin_only(ctx, co_ctx)
         | _ => false
         }
@@ -546,7 +546,7 @@ let statics_of =
       term: Exp.t,
     )
     : Statics.Map.t =>
-  switch (Id.Map.find_opt(Exp.rep_id(root), info_map)) {
+  switch (Id.Map.find(info_map, Exp.rep_id(root))) {
   | Some(r) => fst(Statics.mk(settings, Info.ctx_of(r), term))
   | None => info_map
   };
@@ -589,7 +589,7 @@ let land_result =
        the user was (target), else its statics ancestors — a
        vanished focus must not dump the caret at the document end */
     let ancestors =
-      switch (Id.Map.find_opt(target, info_map)) {
+      switch (Id.Map.find(info_map, target)) {
       | Some(InfoExp({ancestors, _}))
       | Some(InfoPat({ancestors, _})) => ancestors
       | _ => []

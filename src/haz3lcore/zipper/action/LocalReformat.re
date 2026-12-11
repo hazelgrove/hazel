@@ -307,7 +307,7 @@ let go_refactor = (~enabled: bool, z: Zipper.t): Zipper.t =>
     let targets =
       collect_lb_indents(full)
       |> List.filter_map(~f=((id, cur)) =>
-           switch (Id.Map.find_opt(id, canon)) {
+           switch (Id.Map.find(canon, id)) {
            | Some(lvl) when lvl != cur => Some((id, lvl))
            | _ => None
            }

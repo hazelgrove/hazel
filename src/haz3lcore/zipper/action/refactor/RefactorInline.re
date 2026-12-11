@@ -71,11 +71,12 @@ let inline_let_impl: impl = {
                   ~is_dynamic_term=false,
                   def,
                 );
-              switch (Id.Map.find_opt(Exp.rep_id(def), st.info_map)) {
-              | Some(InfoExp({ty, _})) =>
+              switch (Id.Map.find(st.info_map, Exp.rep_id(def))) {
+              | Some(InfoExp(def_info)) =>
+                let ty = Statics.refined_by_ana(def_info);
                 typ_known(ty)
                 && (
-                  switch (Id.Map.find_opt(Exp.rep_id(def), info_map)) {
+                  switch (Id.Map.find(info_map, Exp.rep_id(def))) {
                   | Some(InfoExp({ctx, _})) =>
                     Typ.equal(
                       Typ.normalize(ctx, ann),
@@ -489,7 +490,7 @@ let typ_mentions = (names: list(string), t: Typ.t): bool => {
       ~f_typ=
         (cont, t: Typ.t) => {
           switch (IdTagged.term_of(t)) {
-          | Var(y) when List.mem(names, y, ~equal=Poly.equal) => found := true
+          | Var(y) when List.mem(names, TyVar.written(y), ~equal=String.equal) => found := true
           | _ => ()
           };
           cont(t);
@@ -584,7 +585,7 @@ let subst_alias = (~first: ref(bool), t: string, def: Typ.t, e: Exp.t): Exp.t =>
       ~f_typ=
         (cont, ty: Typ.t) =>
           switch (IdTagged.term_of(ty)) {
-          | Var(z) when z == t => at_use(ty)
+          | Var(z) when String.equal(TyVar.written(z), t) => at_use(ty)
           /* rebound below: uses under these binders are the inner
              alias's, not ours */
           | Rec(tp, _)
@@ -648,7 +649,7 @@ let count_typ_uses = (t: string, body: Exp.t): int => {
       ~f_typ=
         (cont, u: Typ.t) =>
           switch (IdTagged.term_of(u)) {
-          | Var(z) when z == t =>
+          | Var(z) when String.equal(TyVar.written(z), t) =>
             n := n^ + 1;
             u;
           | Rec(tp, _)
@@ -714,7 +715,7 @@ let subst_alias_one =
       ~f_typ=
         (cont, u: Typ.t) =>
           switch (IdTagged.term_of(u)) {
-          | Var(z) when z == t =>
+          | Var(z) when String.equal(TyVar.written(z), t) =>
             seen := seen^ + 1;
             seen^ == visit_target ? at_use(u) : u;
           | Rec(tp, _)
@@ -800,7 +801,7 @@ let feed_let_impl: impl = {
 /* Statics-gated: the binding's pattern var carries an UnusedVar
  * warning (co-ctx says the body never uses it) */
 let pat_unused = (~info_map: Statics.Map.t, p: Pat.t): bool =>
-  switch (Id.Map.find_opt(Pat.rep_id(p), info_map)) {
+  switch (Id.Map.find(info_map, Pat.rep_id(p))) {
   | Some(InfoPat({warnings, _})) =>
     warnings
     |> List.exists(~f=(w: Warning.list_item) =>
@@ -855,8 +856,8 @@ let remove_unused_let_impl: impl = {
 };
 
 let exp_ty = (~info_map: Statics.Map.t, e: Exp.t): option(Typ.t) =>
-  switch (Id.Map.find_opt(Exp.rep_id(e), info_map)) {
-  | Some(InfoExp({ty, _})) => Some(ty)
+  switch (Id.Map.find(info_map, Exp.rep_id(e))) {
+  | Some(InfoExp(info)) => Some(Statics.refined_by_ana(info))
   | _ => None
   };
 
@@ -867,7 +868,7 @@ let exp_ty = (~info_map: Statics.Map.t, e: Exp.t): option(Typ.t) =>
 let annotation_unambiguous =
     (~info_map: Statics.Map.t, def: Exp.t, ty: Typ.t): bool => {
   let ctx =
-    Id.Map.find_opt(Exp.rep_id(def), info_map) |> Option.map(~f=Info.ctx_of);
+    Id.Map.find(info_map, Exp.rep_id(def)) |> Option.map(~f=Info.ctx_of);
   let clash = ref(false);
   let _ =
     Typ.map_term(
@@ -876,7 +877,14 @@ let annotation_unambiguous =
           switch (IdTagged.term_of(t), ctx) {
           | (Poly(tp, _) | Rec(tp, _), Some(c)) =>
             if (List.exists(
-                  ~f=n => Ctx.lookup_tvar(c, n) != None,
+                  ~f=
+                    n =>
+                      List.exists(c.entries, ~f=
+                        fun
+                        | Ctx.TVarEntry({name, _}) =>
+                          String.equal(TyVar.written(name), n)
+                        | _ => false
+                      ),
                   tpat_names(tp),
                 )) {
               clash := true;
@@ -1282,7 +1290,7 @@ let extract_let_impl: impl = {
  * of the old name are invisible here (no Free marks). */
 
 let free_marked = (~info_map: Statics.Map.t, e: Exp.t): bool =>
-  switch (Id.Map.find_opt(Exp.rep_id(e), info_map)) {
+  switch (Id.Map.find(info_map, Exp.rep_id(e))) {
   | Some(InfoExp({marks, _})) =>
     marks
     |> List.exists(~f=(m: Mark.t) =>
@@ -1604,7 +1612,7 @@ let extract_alias_impl: impl = {
             s,
             {
               annotation: IdTagged.IdTag.mk_internal([Id.mk()]),
-              term: Var(name),
+              term: Var(TyVar.of_written(name)),
             },
           );
         let tp: TPat.t = {
@@ -1612,7 +1620,7 @@ let extract_alias_impl: impl = {
             ...IdTagged.IdTag.mk_internal([Id.mk()]),
             secondary: (space(), space()),
           },
-          term: Var(name),
+          term: Var(TyVar.of_written(name)),
         };
         let sep = sep_like(Slot.of_exp(line).lead);
         rewrite_node(
@@ -2057,18 +2065,15 @@ let rename_typ_pairs =
   /* names statics reports as unbound type references: a constructor
      inside a sum definition is not a type mention */
   let unbound =
-    Id.Map.fold(
-      (_, info: Info.t, acc) =>
-        switch (info) {
-        | InfoTyp({user_term: {term: Var(x), _}, ctx, _})
-            when Ctx.lookup_tvar(ctx, x) == None && Info.is_error(info) => [
-            x,
-            ...acc,
-          ]
-        | _ => acc
-        },
-      info_map,
-      [],
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoTyp({user_term: {term: Var(x), _}, ctx, _})
+          when Ctx.lookup_tvar(ctx, x) == None && Info.is_error(info) => [
+          TyVar.written(x),
+          ...acc,
+        ]
+      | _ => acc
+      }
     );
   switch (find_hit(~hit=hit_tyalias(target), program)) {
   | Some(e) =>

@@ -1984,7 +1984,9 @@ let sync =
             Float.round_down(s.down_at.x /. font_metrics.col_width),
           );
         Id.Map.fold(
-          (id, shards, found) =>
+          measured.tiles,
+          ~init=None,
+          ~f=(~key as id, ~data as shards, found) =>
             switch (found) {
             | Some(_) => found
             | None =>
@@ -1997,8 +1999,6 @@ let sync =
                      ? Some((id, i)) : None
                  )
             },
-          measured.tiles,
-          None,
         );
       };
       let (grab_id, grab_shard) =
@@ -2065,7 +2065,7 @@ let sync =
               (ids, meas: (Id.t, int) => option(Measured.Point.t)) =>
             ids
             |> List.concat_map(~f=id =>
-                 switch (Id.Map.find_opt(id, measured.tiles)) {
+                 switch (Id.Map.find(measured.tiles, id)) {
                  | Some(shards) =>
                    shards |> List.filter_map(~f=((i, _)) => meas(id, i))
                  | None => []
@@ -2155,7 +2155,7 @@ let sync =
           piece_delta,
           cand: c,
           held:
-            Id.Map.mem(fst(held), c.measured.tiles)
+            Id.Map.mem(c.measured.tiles, fst(held))
               ? held : (c.focus, None),
         };
       };
@@ -2250,7 +2250,7 @@ let sync =
       let on_clicked_token =
         switch (Indicated.index(z)) {
         | Some(id) =>
-          switch (Id.Map.find_opt(id, measured.tiles)) {
+          switch (Id.Map.find(measured.tiles, id)) {
           | Some(shards) =>
             shards
             |> List.exists(~f=((_, m: Measured.measurement)) =>

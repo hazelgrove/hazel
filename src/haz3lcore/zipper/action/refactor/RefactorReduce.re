@@ -313,7 +313,7 @@ let evaluate_in_place_impl: impl = {
          values — any use evaluates indeterminate and fails the
          value gate. */
       let ctx =
-        Id.Map.find_opt(Exp.rep_id(e), info_map)
+        Id.Map.find(info_map, Exp.rep_id(e))
         |> Option.map(~f=Info.ctx_of);
       let elab =
         CachedStatics.init_from_term(

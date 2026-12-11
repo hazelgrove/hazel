@@ -234,7 +234,7 @@ let negate_if_impl: impl = {
 
 /* witness for an inexhaustive match, from statics marks */
 let match_witness = (~info_map: Statics.Map.t, e: Exp.t): option(Pat.t) =>
-  switch (Id.Map.find_opt(Exp.rep_id(e), info_map)) {
+  switch (Id.Map.find(info_map, Exp.rep_id(e))) {
   | Some(InfoExp({marks, _})) =>
     marks
     |> List.find_map(~f=(m: Mark.t) =>
@@ -306,7 +306,7 @@ let pat_needs_parens = (p: Pat.t): bool =>
 /* statics' coverage: the case a pattern fully covers — the case with
    no payload, or with an irrefutable one */
 let covered_case = (~info_map: Statics.Map.t, p: Pat.t): option(string) =>
-  switch (Id.Map.find_opt(Pat.rep_id(p), info_map)) {
+  switch (Id.Map.find(info_map, Pat.rep_id(p))) {
   | Some(InfoPat({constraint_: Ap(c, None), _})) => Some(c)
   | Some(InfoPat({constraint_: Ap(c, Some(arg)), _}))
       when Coverage.Constraint.is_irrefutable(arg) =>
@@ -318,8 +318,9 @@ let covered_case = (~info_map: Statics.Map.t, p: Pat.t): option(string) =>
    (name, takes a payload) */
 let scrutinee_cases =
     (~info_map: Statics.Map.t, scrut: Exp.t): list((string, bool)) =>
-  switch (Id.Map.find_opt(Exp.rep_id(scrut), info_map)) {
-  | Some(InfoExp({ty, ctx, _})) =>
+  switch (Id.Map.find(info_map, Exp.rep_id(scrut))) {
+  | Some(InfoExp({ctx, _} as info)) =>
+    let ty = Statics.refined_by_ana(info);
     let rec cases_of = (t: Typ.t) =>
       switch (IdTagged.term_of(t)) {
       | Sum(variants) =>
@@ -783,7 +784,7 @@ let absorb_lines =
       switch (head_var_pat(dissolved_head), head_var_pat(sp)) {
       | (Some(d), Some(s)) =>
         binder_redirect :=
-          Id.Map.add(Pat.rep_id(d), Pat.rep_id(s), binder_redirect^)
+          Id.Map.set(binder_redirect^, ~key=Pat.rep_id(d), ~data=Pat.rep_id(s))
       | _ => ()
       };
       Some((scope', Pat.rep_id(sp)));
@@ -2337,7 +2338,7 @@ let rec constraints_disjoint =
    annotations transparent) */
 let arms_disjoint = (~info_map: Statics.Map.t, a: Pat.t, b: Pat.t): bool => {
   let constraint_of = (p: Pat.t) =>
-    switch (Id.Map.find_opt(Pat.rep_id(p), info_map)) {
+    switch (Id.Map.find(info_map, Pat.rep_id(p))) {
     | Some(InfoPat({constraint_, _})) => Some(constraint_)
     | _ => None
     };

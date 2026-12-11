@@ -21,8 +21,7 @@ type held =
   | Free;
 
 let resolutions = (info_map: Statics.Map.t): Id.Map.t((option(Id.t), held)) =>
-  Id.Map.fold(
-    (id, info: Info.t, acc) =>
+  Id.Map.fold(info_map, ~init=Id.Map.empty, ~f=(~key as id, ~data as info: Info.t, acc) =>
       if (id != Info.id_of(info)) {
         acc;
       } else {
@@ -35,16 +34,14 @@ let resolutions = (info_map: Statics.Map.t): Id.Map.t((option(Id.t), held)) =>
           | _ => Free
           };
         switch (resolution_of(info)) {
-        | Some(b) => Id.Map.add(id, (b, held), acc)
+        | Some(b) => Id.Map.set(acc, ~key=id, ~data=(b, held))
         | None => acc
         };
-      },
-    info_map,
-    Id.Map.empty,
+      }
   );
 
 let rec origin = (id: Id.t): Id.t =>
-  switch (Id.Map.find_opt(id, id_origin^)) {
+  switch (Id.Map.find(id_origin^, id)) {
   | Some(o) when o != id => origin(o)
   | _ => id
   };
@@ -60,61 +57,54 @@ let preserves =
       after: Exp.t,
     )
     : bool =>
-  switch (Id.Map.find_opt(Exp.rep_id(before), info_map)) {
+  switch (Id.Map.find(info_map, Exp.rep_id(before))) {
   | Some(root) when settings.statics && enabled^ =>
     let (info', _) = Statics.mk(settings, Info.ctx_of(root), after);
     let old = resolutions(info_map);
     let bound_same =
-      Id.Map.for_all(
-        (ref', (binder', held')) =>
-          switch (Id.Map.find_opt(origin(ref'), old)) {
+      Id.Map.for_alli(resolutions(info'), ~f=(~key as ref', ~data as (binder', held')) =>
+          switch (Id.Map.find(old, origin(ref'))) {
           | Some((Some(b), Exact)) =>
             let expected =
-              Id.Map.find_opt(b, binder_redirect^)
+              Id.Map.find(binder_redirect^, b)
               |> Option.value(~default=b);
             Option.map(~f=origin, binder') == Some(expected);
           | Some((Some(_), AbstractTVar)) =>
             binder' != None && held' == AbstractTVar
           /* was unbound, isn't held, or is new */
           | _ => true
-          },
-        resolutions(info'),
+          }
       );
     /* a number literal's meaning can depend on scope too (`use Nat in`
        makes 2 a Nat, no binder involved): a surviving number literal
        keeps its numeric kind. Only the kind — other type differences
        (an inferred type that moved) aren't the literal's meaning. */
     let numeric_kinds = (m: Statics.Map.t) =>
-      Id.Map.fold(
-        (id, info: Info.t, acc) =>
+      Id.Map.fold(m, ~init=Id.Map.empty, ~f=(~key as id, ~data as info: Info.t, acc) =>
           switch (info) {
-          | InfoExp({user_term: {term: Atom(_), _}, ty, ctx, _})
+          | InfoExp({user_term: {term: Atom(_), _}, ctx, _} as e)
               when id == Info.id_of(info) =>
-            switch (IdTagged.term_of(Typ.normalize(ctx, ty))) {
-            | Atom((Int | SInt | Nat | Float) as k) => Id.Map.add(id, k, acc)
+            switch (IdTagged.term_of(Typ.normalize(ctx, Statics.refined_by_ana(e)))) {
+            | Atom((Int | SInt | Nat | Float) as k) => Id.Map.set(acc, ~key=id, ~data=k)
             | _ => acc
             }
           | _ => acc
-          },
-        m,
-        Id.Map.empty,
+          }
       );
     let old_kinds = numeric_kinds(info_map);
     let literals_same =
-      Id.Map.for_all(
-        (id, k') =>
-          switch (Id.Map.find_opt(origin(id), old_kinds)) {
+      Id.Map.for_alli(numeric_kinds(info'), ~f=(~key as id, ~data as k') =>
+          switch (Id.Map.find(old_kinds, origin(id))) {
           | Some(k) => k == k'
           | None => true
-          },
-        numeric_kinds(info'),
+          }
       );
     let old_errors =
       Statics.Map.error_ids(info_map)
-      |> List.fold(~init=Id.Map.empty, ~f=(s, id) => Id.Map.add(id, (), s));
+      |> List.fold(~init=Id.Map.empty, ~f=(s, id) => Id.Map.set(s, ~key=id, ~data=()));
     let no_new_errors =
       Statics.Map.error_ids(info')
-      |> List.for_all(~f=id => Id.Map.mem(origin(id), old_errors));
+      |> List.for_all(~f=id => Id.Map.mem(old_errors, origin(id)));
     bound_same && literals_same && no_new_errors;
   /* no statics to consult (disabled, or no root info): cheap tier only */
   | _ => true

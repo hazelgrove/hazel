@@ -283,7 +283,7 @@ let lift_function_impl: impl = {
            (what statics says x means at the lifted def), so the check
            sees references rebinding to it as preserved */
         let outer_binder = x =>
-          Id.Map.find_opt(Exp.rep_id(cdef), info_map)
+          Id.Map.find(info_map, Exp.rep_id(cdef))
           |> Option.bind(_, ~f=i => Ctx.lookup_var(Info.ctx_of(i), x))
           |> Option.map(~f=(e: Ctx.var_entry) => e.id);
         let var_pats = () =>
@@ -627,7 +627,7 @@ let unlift_rewrite = (site: unlift_site): option((Exp.t, Id.t)) => {
         ((x, hb)) =>
           switch (List.Assoc.find(site.caller_params, x, ~equal=Poly.equal)) {
           | Some(pb) =>
-            binder_redirect := Id.Map.add(hb, pb, binder_redirect^)
+            binder_redirect := Id.Map.set(binder_redirect^, ~key=hb, ~data=pb)
           | None => ()
           },
       site.helper_params,

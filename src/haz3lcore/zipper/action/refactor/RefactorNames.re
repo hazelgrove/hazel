@@ -70,7 +70,7 @@ let pat_var_names = (p: Pat.t): list(string) =>
 
 let tpat_names = (tp: TPat.t): list(string) =>
   switch (IdTagged.term_of(tp)) {
-  | Var(name) => [name]
+  | Var(name) => [TyVar.written(name)]
   | _ => []
   };
 
@@ -84,7 +84,8 @@ let mentions_typ_names = (names: list(string), e: Exp.t): bool => {
       ~f_typ=
         (cont, t: Typ.t) => {
           switch (IdTagged.term_of(t)) {
-          | Var(y) when List.mem(names, y, ~equal=Poly.equal) => found := true
+          | Var(y) when List.mem(names, TyVar.written(y), ~equal=String.equal) =>
+            found := true
           | _ => ()
           };
           cont(t);
@@ -266,7 +267,7 @@ let typ_names_mentioned = (e: Exp.t): list(string) => {
       ~f_typ=
         (cont, t: Typ.t) => {
           switch (IdTagged.term_of(t)) {
-          | Var(y) => acc := [y, ...acc^]
+          | Var(y) => acc := [TyVar.written(y), ...acc^]
           | _ => ()
           };
           cont(t);
