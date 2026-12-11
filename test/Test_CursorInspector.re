@@ -834,7 +834,7 @@ let context_tests = (
       () => {
         let infos =
           infos(
-            "type List = + Nil + Cons(Int, List) in let x = Nil in type List = Int in x",
+            "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(_, x) => type List = Int in x end",
           );
         let first_list = binder(infos, "List", ~shadows=false);
         let entries =

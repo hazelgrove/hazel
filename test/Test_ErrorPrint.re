@@ -283,18 +283,20 @@ let tests = [
   ),
   (
     "ErrorPrint recursive type aliases",
+    /* Case-bound tails: they are typed by the unrolled rec, while
+       `Cons(1, Nil)` itself is typed by the alias name. */
     [
       test_case(
         "type mismatch prints in-scope recursive alias by name", `Quick, () =>
         check_has(
-          "type List = + Nil + Cons(Int, List) in let x : Int = Cons(1, Nil) in x",
+          "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(_, t) => (t : Int) end",
           "Expecting type Int but got inconsistent type List",
         )
       ),
       test_case(
         "branch mismatch prints in-scope recursive alias by name", `Quick, () =>
         check_has(
-          "type List = + Nil + Cons(Int, List) in if true then Cons(1, Nil) else 1",
+          "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(_, t) => if true then t else 1 end",
           "Expecting branches to have consistent types but got types: List, Int",
         )
       ),
@@ -317,7 +319,7 @@ let tests = [
       test_case(
         "shadowed recursive alias is tagged in error message", `Quick, () =>
         reports(
-          "type List = + Nil + Cons(Int, List) in let x = Nil in type List = Int in (x : Int)",
+          "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(_, t) => type List = Int in (t : Int) end",
           "Expecting type Int but got inconsistent type List" ++ tag ++ "$",
         )
       ),
