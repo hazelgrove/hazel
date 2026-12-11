@@ -88,12 +88,13 @@ let rows_key = (id: Id.t, term_data: TermData.t): Id.t =>
 /* every refractor by id: an ephemeral entry over a manual one, either
    over a proof */
 let refractor_entries = (r: Refractors.t): Refractors.Map.t =>
-  Id.Map.union(
-    (_, _, b) => Some(b),
+  Id.Map.merge_skewed(
     r.manuals |> Id.Map.of_list,
     r.multis.ephemerals,
+    ~combine=(~key as _, _, b) =>
+    b
   )
-  |> Id.Map.union((_, a, _) => Some(a), _, r.proofs);
+  |> Id.Map.merge_skewed(_, r.proofs, ~combine=(~key as _, a, _) => a);
 
 let mk_refractor_rows =
     (
@@ -109,29 +110,31 @@ let mk_refractor_rows =
      last line (RefractorView), past any trailing blank lines */
   let entries =
     refractor_entries(z.refractors)
-    |> Id.Map.filter((id, e: Refractors.entry) =>
+    |> Id.Map.filteri(~f=(~key as id, ~data as e: Refractors.entry) =>
          !ProjectorInfo.is_program_value(~tail, id, e.kind, e.model)
        );
   /* proofs keep their theorem tile: their rows go under its own line */
   let rekey = rows =>
     Id.Map.fold(
-      (id, n, acc) => {
+      rows,
+      ~init=Id.Map.empty,
+      ~f=(~key as id, ~data as n, acc) => {
         let key =
-          Id.Map.mem(id, z.refractors.proofs) ? id : rows_key(id, term_data);
+          Id.Map.mem(z.refractors.proofs, id) ? id : rows_key(id, term_data);
         Id.Map.update(
-          key,
-          fun
-          | Some(m) => Some(max(m, n))
-          | None => Some(n),
           acc,
+          key,
+          ~f=
+            fun
+            | Some(m) => max(m, n)
+            | None => n,
         );
       },
-      rows,
-      Id.Map.empty,
     );
   rekey @@
-  Id.Map.filter_map(
-    (id, entry: Refractors.entry) => {
+  Id.Map.filter_mapi(
+    entries,
+    ~f=(~key as id, ~data as entry: Refractors.entry) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
@@ -155,7 +158,6 @@ let mk_refractor_rows =
       | Block(n) => Some(n)
       };
     },
-    entries,
   );
 };
 
@@ -174,7 +176,7 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let refractor_rows =
     mk_refractor_rows(z, term_data, info_map, dyn_map, ~elaborated);
   let measured =
-    Measured.of_segment(segment, projector_shapes, refractor_rows);
+    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
     old: false,
     segment,
@@ -227,7 +229,8 @@ let refresh_shapes =
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
-  let measured = Measured.of_segment(old.segment, shape_map, refractor_rows);
+  let measured =
+    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
   {
     ...old,
     shape_map,

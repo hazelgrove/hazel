@@ -150,7 +150,6 @@ module View = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type seg =
     (
-      ~single_line: bool=?,
       ~background: bool=?,
       ~classes: Id.t => list(string)=?,
       ~text_only: bool=?,

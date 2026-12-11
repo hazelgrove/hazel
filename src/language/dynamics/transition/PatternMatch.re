@@ -60,7 +60,7 @@ let match_pattern =
   | Var(x) => Matches([(x, d)])
   | Label(name) =>
     let* name' = Unboxing.unbox(Label, d);
-    LabeledTuple.match_labels(name, name') ? Matches([]) : DoesNotMatch;
+    LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
   | TupLabel(_, x) =>
     let* x' = Unboxing.unbox(TupLabel(dp), d);
     recur(x, x');
@@ -114,7 +114,7 @@ let rec matches_inner =
         : match_result => {
   let d = Ascriptions.transition_multiple(d);
   let pat_id = Pat.rep_id(dp);
-  let maybe_spec = Id.Map.find_opt(pat_id, targets);
+  let maybe_spec = Id.Map.find(targets, pat_id);
   let recur = matches_inner(targets, sample_closures);
 
   let result = match_pattern(recur, dp, d);

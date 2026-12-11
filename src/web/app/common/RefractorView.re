@@ -73,7 +73,7 @@ let row_range =
     (measurement.origin.row, Int.max_value);
   } else {
     let drawer_rows =
-      Id.Map.find_opt(CachedSyntax.rows_key(id, term_data), refractor_rows)
+      Id.Map.find(refractor_rows, CachedSyntax.rows_key(id, term_data))
       |> Option.value(~default=0);
     (measurement.origin.row, measurement.last.row + drawer_rows);
   };
@@ -99,7 +99,7 @@ let mk_data =
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   let program_value = (id, entry: Refractors.entry) =>
     ProjectorInfo.is_program_value(~tail, id, entry.kind, entry.model);
-  Id.Map.bindings(refractors)
+  Id.Map.to_alist(refractors)
   |> List.filter_map(~f=((id, entry: Refractors.entry)) =>
        (
          if (Poly.equal(entry.kind, Proof)) {
@@ -164,7 +164,9 @@ let mk_data =
              ~editor_active,
              ~indicated,
              ~selection_ids,
-             ~info,
+             ~error=Option.exists(info.statics, ~f=Language.Info.is_error),
+             ~warning=
+               Option.exists(info.statics, ~f=Language.Info.is_warning),
              ~id,
            ),
          statics_map: statics,

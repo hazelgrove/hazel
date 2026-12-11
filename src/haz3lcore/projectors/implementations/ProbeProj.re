@@ -2136,20 +2136,8 @@ let live_offside_view =
     | (Some(status), _) => [empty_status_view(ctx, ~status, local)]
     | (None, Some(content)) => [content]
     | (None, None) =>
-      /* single_line follows the display mode (Block has real linebreaks). */
-      let single_line =
-        switch (display) {
-        | Inline => true
-        | Block => false
-        };
       let view_seg_line = (~text_only, segment) =>
-        view_seg(
-          ~single_line,
-          ~background=false,
-          ~text_only,
-          Sort.Exp,
-          segment,
-        );
+        view_seg(~background=false, ~text_only, Sort.Exp, segment);
       let indicated_sample_id =
         indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
       let sample_view =

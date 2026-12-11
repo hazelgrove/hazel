@@ -241,7 +241,7 @@ module Selection = {
   let focus_indicated_probe = (model: Model.t): option(Update.t) => {
     let z = model.editor.state.zipper;
     let refractors =
-      z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     switch (Indicated.index(z)) {
     | Some(id) =>
       switch (
@@ -261,7 +261,7 @@ module Selection = {
     let measured = model.editor.syntax.measured;
     let caret_row = Zipper.Caret.point(measured, z).row;
     let refractors =
-      z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     let probe_on_row =
       refractors
       |> (
@@ -581,11 +581,7 @@ module View = {
       let z = model.editor.state.zipper;
       let segment = z.selection.content;
       let full =
-        Printer.of_segment(
-          ~indent=" ",
-          ~refractors=z.refractors.manuals,
-          segment,
-        );
+        Printer.of_segment(~refractors=z.refractors.manuals, segment);
       let str = Zipper.trim_selected_text(z, full);
       /* Cache for paste reuse only when nothing was trimmed: a trimmed
          sub-token string must re-parse on paste, not round-trip to the
@@ -730,9 +726,9 @@ module View = {
         List.map(~f=fst, zipper.refractors.manuals)
         @ List.map(
             ~f=fst,
-            Id.Map.to_list(zipper.refractors.multis.ephemerals),
+            Id.Map.to_alist(zipper.refractors.multis.ephemerals),
           )
-        @ List.map(~f=fst, Id.Map.to_list(zipper.refractors.proofs)),
+        @ List.map(~f=fst, Id.Map.to_alist(zipper.refractors.proofs)),
       );
     let projectors =
       ProjectorView.all(
@@ -749,6 +745,8 @@ module View = {
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
           ~elaborated=Some(model.statics.elaborated),
+          ~error_ids=model.statics.error_ids,
+          ~warning_ids=model.statics.warning_ids,
         ),
         model.editor.syntax.projector_list,
       );
