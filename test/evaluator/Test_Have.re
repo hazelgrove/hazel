@@ -105,7 +105,7 @@ let test_incomplete_subproof_pending = () => {
  * body discharges against the have's hypothesis by lookup even while
  * the subproof is still a hole. `8 / z` in the goal makes the axiom step
  * incur `z != 0`, and nothing else in scope covers it. */
-let citable_src = {|theorem gt = forall x: Int -> x > 1 ==> x + 0 == x proof ? in
+let citable_src = {|theorem gt = forall x: Int -> x > 1 ==> x + 0 == x proof assume h = x > 1 => at x + 0 do algebra x end end; at x == x do rewrite refl end end in
 theorem t = forall z: Int -> z + 0 == z
 proof have big = z > 1 proof ? => at z + 0 do rewrite gt end end; rewrite refl end
 in t|};
@@ -200,7 +200,7 @@ let test_form_roundtrips = () => {
   );
 };
 
-let split_probe_src = {|theorem gt = forall x: Int -> x > 1 ==> x + 0 == x proof ? in
+let split_probe_src = {|theorem gt = forall x: Int -> x > 1 ==> x + 0 == x proof assume h = x > 1 => at x + 0 do algebra x end end; at x == x do rewrite refl end end in
 theorem t = forall z: Int -> z + 0 == z
 proof cases z > 1 | true => at z + 0 do rewrite gt end end; rewrite refl end | false => ? end
 in t|};

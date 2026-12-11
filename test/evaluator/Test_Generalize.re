@@ -129,7 +129,7 @@ let test_quantified_ih_proves = () => {
     true,
     is_forall(incoming_of(pm, body)),
   );
-  let obs = ProofMap.obligations_of_proof(pm, proof);
+  let obs = without_citations(ProofMap.obligations_of_proof(pm, proof));
   Alcotest.check(Alcotest.int, "no obligations", 0, List.length(obs));
   check_proven_given_lemmas(
     "theorem u is fully Proven (IH cited at x :: ys)",

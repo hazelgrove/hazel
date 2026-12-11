@@ -35,7 +35,7 @@ let test_premise_of_a_proposition_rule = () => {
   let (pm, proof) =
     run_named(
       "t",
-      {|theorem gt = forall x: Int -> x > 1 ==> x + 0 > 1 proof ? in
+      {|theorem gt = forall x: Int -> x > 1 ==> x + 0 > 1 proof assume h = x > 1 => at x + 0 do algebra x end end; rewrite h end in
 theorem t = forall y: Int -> y + 0 > 1 proof rewrite gt end in t|},
     );
   switch (ProofMap.obligations_of_proof(pm, proof)) {

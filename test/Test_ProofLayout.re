@@ -551,10 +551,10 @@ proof
     at x :: [] do step end;
     rewrite refl end
   | y :: t =>
-    at (y :: t) @ [x] do rewrite app_cons end end;
+    at (y :: t) @ [x] do rewrite cons_app end end;
     at rev(y :: (t @ [x])) do rewrite rev_cons end end;
     at rev(t @ [x]) do rewrite ih_t end end;
-    at (x :: rev(t)) @ [y] do rewrite app_cons end end;
+    at (x :: rev(t)) @ [y] do rewrite cons_app end end;
     at rev(y :: t) do rewrite rev_cons end end;
     rewrite refl end
   end

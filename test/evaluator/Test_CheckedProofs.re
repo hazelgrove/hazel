@@ -248,6 +248,48 @@ let test_recreated_theorem_is_reached = () => {
   );
 };
 
+/* `exp` with theorem `name`'s proof a hole, keeping every id. */
+let drop_proof = (name: string, exp: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e: Exp.t) =>
+        switch (e.term) {
+        | Theorem({term: Var(x), _} as p, goal, proof, body) when x == name => {
+            ...e,
+            term:
+              Theorem(
+                p,
+                goal,
+                {
+                  ...proof,
+                  term: EmptyHole,
+                },
+                continue(body),
+              ),
+          }
+        | _ => continue(e)
+        },
+    exp,
+  );
+
+/* Citing an unfinished theorem incurs its statement as an obligation, so a
+ * proof is checked again when the verdict of a theorem it cites changes. */
+let test_cited_verdict_changes = () => {
+  let exp =
+    parse_exp(
+      "theorem a = 1 == 1 proof rewrite refl end in theorem b = 1 == 1 proof at 1 do rewrite a end end; rewrite refl end in 0",
+    );
+  let before = eval(exp);
+  check(list(string), "a is proven", [], discharges("b", before));
+  let after = eval(~prev=fst(before).incr_eval, drop_proof("a", exp));
+  check(
+    list(string),
+    "a is unfinished, so citing it incurs its statement",
+    ["Evaluated"],
+    discharges("b", after),
+  );
+};
+
 let tests = (
   "CheckedProofs",
   [
@@ -275,6 +317,11 @@ let tests = (
       "a proof is rechecked when a theorem it cites changes",
       `Quick,
       test_cited_theorem_changes,
+    ),
+    test_case(
+      "a proof is rechecked when the verdict of a theorem it cites changes",
+      `Quick,
+      test_cited_verdict_changes,
     ),
     test_case(
       "a theorem re-created under a node that keeps its id is reached again",

@@ -90,7 +90,7 @@ let test_obligations_belong_to_the_inner_step = () => {
   let (pm, proof) =
     run_named(
       "t",
-      "theorem gt = forall x: Int -> x > 1 ==> x + 0 == x proof ? in theorem t = forall z: Int -> z + 0 == z proof at z + 0 do rewrite gt end end; ? in t",
+      "theorem gt = forall x: Int -> x > 1 ==> x + 0 == x proof assume h = x > 1 => at x + 0 do algebra x end end; at x == x do rewrite refl end end in theorem t = forall z: Int -> z + 0 == z proof at z + 0 do rewrite gt end end; ? in t",
     );
   let focus = head(proof);
   let obligations = p =>
