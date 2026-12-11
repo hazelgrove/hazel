@@ -675,6 +675,42 @@ let tests = (
         "Expecting type poly a -> a but got inconsistent type poly Int -> Int",
       ],
     ),
+    one_mark_anywhere(
+      "A polymorphic type with a ? binder is stepped into when the expected binder is unused",
+      "let f : poly a -> Int = (? : poly ? -> String) in f",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A polymorphic type is stepped into when the expected type has a ? binder",
+      "let f : poly ? -> Int = (? : poly a -> String) in f",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A polymorphic type with a ? binder is marked whole when the expected binder is used",
+      "let f : poly a -> (a, Int) = (? : poly ? -> (Bool, String)) in f",
+      "Expecting type poly a -> (a, Int) but got inconsistent type poly ? -> (Bool, String)",
+    ),
+    one_mark_anywhere(
+      "A recursive type with a ? binder is stepped into when the expected binder is unused",
+      "let x : (rec t -> A + B(Int)) = (? : (rec ? -> A + B(String))) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    marks_anywhere(
+      "A sum with a repeated constructor is marked whole",
+      "let x : (A + B(Int)) = (? : (A + A + B(String))) in x",
+      [
+        "Constructor A already used in this sum",
+        "Expecting type + A + B(Int) but got inconsistent type + A + A+ B(String)",
+      ],
+    ),
+    marks_anywhere(
+      "A sum with an entry that is not a constructor is marked whole",
+      "let x : (A + B(Int)) = (? : (A + B(String) + Int)) in x",
+      [
+        "Expected a constructor, found type Int",
+        "Expecting type + A + B(Int) but got inconsistent type + A + B(String)+ Int",
+      ],
+    ),
     marks_anywhere(
       "A recursive type whose binder is named after a base type is marked whole",
       "let x : rec u -> u = (? : rec Int -> Int) in x",
