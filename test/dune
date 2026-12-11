@@ -42,15 +42,22 @@
 ; test file nobody references would never run (issue #2329).
 
 (rule
- (alias runtest)
+ (alias test-linkage)
  (deps
   (glob_files_rec *.re))
  (action
   (run python3 %{dep:../scripts/check_test_linkage.py} .)))
 
 (rule
+ (alias runtest)
+ (deps
+  (alias test-linkage))
+ (action
+  (progn)))
+
+(rule
  (alias test-quick)
  (deps
-  (glob_files_rec *.re))
+  (alias test-linkage))
  (action
-  (run python3 %{dep:../scripts/check_test_linkage.py} .)))
+  (progn)))
