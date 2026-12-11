@@ -40,6 +40,7 @@ jobs:
           for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
 
       - name: Pinball's history table in Firefox (^ticket(1014))
+        if: ${{ false }}  # checked twice on 12-11; off while profiling
         continue-on-error: true
         run: |
           firefox --version
@@ -53,7 +54,7 @@ jobs:
           cp $GITHUB_WORKSPACE/scripts/load_profile.mjs /tmp/lp/
           google-chrome --version
           node --max-old-space-size=6000 /tmp/lp/load_profile.mjs http://localhost:8111 $GITHUB_WORKSPACE/_build/default/src/web/www $GITHUB_WORKSPACE/load-profile \
-            "" livelits-foreign-data-beside-the-program livelits-pinball-foreign-model livelits-pinball livelits-gnome-dig-foreign-model \
+            livelits-pinball livelits-pinball-foreign-model livelits-gnome-dig livelits-gnome-dig-foreign-model livelits-pinball livelits-pinball-foreign-model \
             2>&1 | tee $GITHUB_WORKSPACE/load-profile.log
           exit ${PIPESTATUS[0]}
         timeout-minutes: 60

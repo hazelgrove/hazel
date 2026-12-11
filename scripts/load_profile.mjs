@@ -58,12 +58,28 @@ const where = (cf) => {
   return { file: file || cf.url, fn: cf.functionName || "(anonymous)" };
 };
 
+// a sample's phase: the innermost file on its stack that belongs to a known phase
+const PHASES = [
+  ["hazel-jit compile", /language\/dynamics\/HazelJit(Compile)?\.re$|HazelJitValue\.re$/],
+  ["hazel-jit compiled code", /^hazel-jit-\d+\.js$/],
+  ["hazel-jit run", /HazelJitRun\.re$/],
+  ["livelit", /LivelitProj\.re$|UserLivelit\.re$|MvuShape\.re$/],
+  ["elaboration", /Elaborator\.re$/],
+  ["evaluation", /language\/dynamics\//],
+  ["statics", /language\/statics\/|CachedStatics\.re$|DefStatics\.re$/],
+  ["parse", /FastParse\.re$|Parser\.re$|MakeTerm\.re$|haz3lcore\/lang\/|menhir|PersistentZipper\.re$/],
+  ["persistence", /HazelDB\.re$|ezjs_idb|ScratchPersist\.re$|ShareCodec\.re$|marshal/],
+  ["view", /virtual_?dom|ProjectorView\.re$|Code\w*\.re$|CellEditor\.re$|\/view\//],
+  ["gc", /^\(gc\)$/], ["idle", /^\(idle\)$/],
+];
+const phaseOf = (file) => { for (const [name, re] of PHASES) if (re.test(file)) return name; return null; };
+
 const summarize = (profile) => {
   const byId = new Map(profile.nodes.map((n) => [n.id, n]));
   const parent = new Map();
   for (const n of profile.nodes) for (const c of n.children || []) parent.set(c, n.id);
   const loc = new Map(profile.nodes.map((n) => [n.id, where(n.callFrame)]));
-  const selfFile = {}, selfFn = {}, inclFile = {};
+  const selfFile = {}, selfFn = {}, inclFile = {}, phases = {};
   let total = 0;
   profile.samples.forEach((id, i) => {
     const dt = (profile.timeDeltas[i] || 0) / 1000;
@@ -72,6 +88,10 @@ const summarize = (profile) => {
     selfFile[l.file] = (selfFile[l.file] || 0) + dt;
     const k = `${l.file} ${l.fn}`;
     selfFn[k] = (selfFn[k] || 0) + dt;
+    let ph = null;
+    for (let p = id; p !== undefined && !ph; p = parent.get(p)) ph = phaseOf(loc.get(p).file);
+    ph = ph || "other";
+    phases[ph] = (phases[ph] || 0) + dt;
     const seen = new Set();
     for (let p = id; p !== undefined; p = parent.get(p)) {
       const f = loc.get(p).file;
@@ -79,7 +99,7 @@ const summarize = (profile) => {
     }
   });
   const top = (o, k) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, k).map(([name, ms]) => ({ name, ms: Math.round(ms) }));
-  return { total_ms: Math.round(total), self_by_file: top(selfFile, 40), self_by_fn: top(selfFn, 60), incl_by_file: top(inclFile, 60) };
+  return { total_ms: Math.round(total), phases: top(phases, 20), self_by_file: top(selfFile, 40), self_by_fn: top(selfFn, 60), incl_by_file: top(inclFile, 60) };
 };
 
 const browser = await puppeteer.launch({
@@ -118,7 +138,13 @@ for (const slug of slugs) {
       { polling: 250, timeout: 120000 });
     tReady = Date.now() - t0;
   } catch (e) { err = e.message; }
-  await new Promise((r) => setTimeout(r, 1500)); // the first frames after the draw
+  // stop the game's frames at once (timer frames and animation frames), so the profile is the load alone
+  await page.evaluate(() => {
+    const st = window.setTimeout.bind(window);
+    window.setTimeout = (f, d, ...a) => ((d || 0) <= 40 ? 0 : st(f, d, ...a));
+    window.requestAnimationFrame = () => 0;
+  }).catch((e) => console.log("freeze:", e.message));
+  await new Promise((r) => setTimeout(r, 300));
   const counts = await page.evaluate(() => ({
     livelits: document.querySelectorAll(".user-livelit").length,
     errors: [...document.querySelectorAll(".livelit-user-error")].map((e) => e.textContent.slice(0, 120)),
@@ -139,7 +165,8 @@ for (const slug of slugs) {
   console.log(`\n== ${slug || "(start page)"}: dom ${tDom} ms, drawn ${tReady} ms${err ? ` (${err})` : ""}`);
   for (const [name, t] of Object.entries(targets)) {
     if (t.error) { console.log(`  ${name}: ${t.error}`); continue; }
-    console.log(`  ${name}: ${t.total_ms} ms sampled. Inclusive by file:`);
+    console.log(`  ${name}: ${t.total_ms} ms sampled. By phase: ${t.phases.map((x) => `${x.name} ${x.ms}`).join(", ")}`);
+    console.log(`  ${name}: inclusive by file:`);
     for (const x of t.incl_by_file.slice(0, 25)) console.log(`    ${String(x.ms).padStart(7)}  ${x.name}`);
     console.log(`  ${name}: self by function:`);
     for (const x of t.self_by_fn.slice(0, 25)) console.log(`    ${String(x.ms).padStart(7)}  ${x.name}`);
