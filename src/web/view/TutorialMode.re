@@ -9,7 +9,7 @@ open Poly;
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
-    spec: Tutorial.spec, // The spec that the model will be reset to on ResetExercise
+    spec: Tutorial.spec, // The spec that the model will be reset to on ResetTutorial
     /* We keep a separate editors field below (even though each cell technically also has its own editor)
        for two reasons:
          1. There are two synced cells that have the same internal `editor` model
