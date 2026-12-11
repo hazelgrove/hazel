@@ -243,15 +243,22 @@ let resolve_pending_probe_cursor =
                     ProjectorInfo.pinned_interval(~sample_focus, dynamics),
                   samples,
                 );
-          if (Refractors.equal_request_kind(candidate_kind, Fill_gap)
-              && has_focus(z)
+          /* a gap-filling candidate that shows an aligned sample has no
+             gap to fill */
+          let no_gap =
+            switch (candidate_kind) {
+            | Explicit => false
+            | Fill_gap =>
+              has_focus(z)
               && shows_aligned_sample(
                    ~ap_id,
                    ~probe_id,
                    ~dynamics,
                    z,
                    samples,
-                 )) {
+                 )
+            };
+          if (no_gap) {
             switch (kind) {
             | Fill_gap => clear_pending_probe_cursor(z)
             | Explicit => resolve(rest)
