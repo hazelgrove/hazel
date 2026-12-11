@@ -297,27 +297,25 @@ let probe_chips = [
         |> String.concat(~sep=" | ");
       let arg_shape =
         Id.Map.fold(
-          info_map,
-          ~init="",
-          ~f=(~key as _, ~data as info: Info.t, acc) =>
-            switch (info) {
-            | InfoExp({user_term, _}) =>
-              switch (Exp.term_of(user_term)) {
-              | Ap(Forward, _, arg) =>
-                let d =
-                  switch (Exp.term_of(arg)) {
-                  | MultiHole(ts) =>
-                    Printf.sprintf("MultiHole(%d)", List.length(ts))
-                  | Tuple(es) => Printf.sprintf("Tuple(%d)", List.length(es))
-                  | Parens(_) => "Parens"
-                  | EmptyHole => "EmptyHole"
-                  | t => Cls.show(Exp(Exp.cls_of_term(t)))
-                  };
-                acc == "" ? d : acc ++ ";" ++ d;
-              | _ => acc
-              }
+          info_map, ~init="", ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoExp({user_term, _}) =>
+            switch (Exp.term_of(user_term)) {
+            | Ap(Forward, _, arg) =>
+              let d =
+                switch (Exp.term_of(arg)) {
+                | MultiHole(ts) =>
+                  Printf.sprintf("MultiHole(%d)", List.length(ts))
+                | Tuple(es) => Printf.sprintf("Tuple(%d)", List.length(es))
+                | Parens(_) => "Parens"
+                | EmptyHole => "EmptyHole"
+                | t => Cls.show(Exp(Exp.cls_of_term(t)))
+                };
+              acc == "" ? d : acc ++ ";" ++ d;
             | _ => acc
-            },
+            }
+          | _ => acc
+          }
         );
       check(
         string_testable,

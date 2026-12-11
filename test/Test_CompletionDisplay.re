@@ -188,12 +188,7 @@ let display_state_of =
     List.rev(Option.to_list(open_) @ closed);
   };
   let caret = DisplayCaret.point(~caret_witnesses, measured, zc);
-  let text =
-    Printer.of_segment(
-      ~holes="?",
-      ~concave_holes="~",
-      seg,
-    );
+  let text = Printer.of_segment(~holes="?", ~concave_holes="~", seg);
   /* insert markers back-to-front so points stay valid; at a shared
      point later inserts land left, so descending priority yields
      ⟫¦ at a run end and ¦⟪ at a run start */
@@ -1165,11 +1160,7 @@ if tr¦⟪ue then ? else ?⟫   CHIPS[]|},
             let measured =
               Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
             let caret = Zipper.Caret.point(measured, z);
-            Printer.of_segment(
-              ~holes="?",
-              ~concave_holes="~",
-              seg,
-            )
+            Printer.of_segment(~holes="?", ~concave_holes="~", seg)
             |> String.split(~on='\n')
             |> Printer.insert_string("¦", caret)
             |> String.concat(~sep="\n");
@@ -1214,11 +1205,7 @@ string_replace(a, b, c)|},
               let measured =
                 Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
               let caret = Zipper.Caret.point(measured, z);
-              Printer.of_segment(
-                ~holes="?",
-                ~concave_holes="~",
-                seg,
-              )
+              Printer.of_segment(~holes="?", ~concave_holes="~", seg)
               |> String.split(~on='\n')
               |> Printer.insert_string("¦", caret)
               |> String.concat(~sep="\n");

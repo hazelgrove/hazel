@@ -162,11 +162,7 @@ let raw_pre_caret = (z: Zipper.t): string => {
   let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
   let caret = Zipper.Caret.point(measured, z);
   let rows =
-    Printer.of_segment(
-      ~holes="?",
-      ~concave_holes="~",
-      seg,
-    )
+    Printer.of_segment(~holes="?", ~concave_holes="~", seg)
     |> String.split(~on='\n');
   let before = List.filteri(rows, ~f=(i, _) => i < caret.row);
   let at =
@@ -222,11 +218,7 @@ let raw_promised = (z: Zipper.t): option(char) => {
   let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
   let caret = Zipper.Caret.point(measured, z);
   let s =
-    Printer.of_segment(
-      ~holes="?",
-      ~concave_holes="~",
-      seg,
-    )
+    Printer.of_segment(~holes="?", ~concave_holes="~", seg)
     |> String.split(~on='\n')
     |> Printer.insert_string("¦", caret)
     |> String.concat(~sep="\n");
@@ -700,12 +692,7 @@ let crash_stage_probe = {
         stage := "caret";
         let caret = DisplayCaret.point(~caret_witnesses, measured, zc);
         stage := "printer";
-        let text =
-          Printer.of_segment(
-            ~holes="?",
-            ~concave_holes="~",
-            seg,
-          );
+        let text = Printer.of_segment(~holes="?", ~concave_holes="~", seg);
         stage := "insert";
         let rows =
           Printer.insert_string("|", caret, String.split(text, ~on='\n'));

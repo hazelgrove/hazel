@@ -288,63 +288,60 @@ let split_nested =
   };
 
 let derive = (info_map: Statics.Map.t): list(t) =>
-  Id.Map.fold(
-    info_map,
-    ~init=[],
-    ~f=(~key as id, ~data as info: Info.t, acc) =>
-      switch (info) {
-      | InfoExp({user_term, ancestors, _})
-          when Id.equal(id, Exp.rep_id(user_term)) =>
-        /* an ap's argument parens are claimed by the ap entry
-           (split_nested); don't double-derive from the parens */
-        let is_ap_arg = () =>
-          switch (ancestors) {
-          | [parent, ..._] =>
-            switch (Id.Map.find(info_map, parent)) {
-            | Some(Info.InfoExp({user_term: p, _})) =>
-              switch (Exp.term_of(p)) {
-              | Ap(Forward, _, arg) => Id.equal(Exp.rep_id(arg), id)
-              | _ => false
-              }
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoExp({user_term, ancestors, _})
+        when Id.equal(id, Exp.rep_id(user_term)) =>
+      /* an ap's argument parens are claimed by the ap entry
+         (split_nested); don't double-derive from the parens */
+      let is_ap_arg = () =>
+        switch (ancestors) {
+        | [parent, ..._] =>
+          switch (Id.Map.find(info_map, parent)) {
+          | Some(Info.InfoExp({user_term: p, _})) =>
+            switch (Exp.term_of(p)) {
+            | Ap(Forward, _, arg) => Id.equal(Exp.rep_id(arg), id)
             | _ => false
             }
-          | [] => false
-          };
-        switch (Exp.term_of(user_term)) {
-        | Parens(_) when is_ap_arg() => acc
-        | Parens(inner) =>
-          switch (Exp.term_of(inner)) {
-          | Parens(_) => acc /* innermost wrapper carries it */
-          | _ =>
-            switch (ana_elements(user_term, info_map)) {
-            | Some((_, tys)) =>
-              switch (of_wrapper(id, inner, ~tys, info_map)) {
-              | Some(ob) => [ob, ...acc]
-              | None => acc
-              }
-            | None => acc
-            }
+          | _ => false
           }
-        | Ap(Forward, _, arg) =>
-          switch (Exp.term_of(arg)) {
-          | Parens(inner) =>
-            /* claim the parens here (nested split needs the ap
-               site); the bare Parens case above must not also fire */
-            split_nested(id, arg, inner, info_map) @ acc
-          | _ =>
-            switch (ana_elements(arg, info_map)) {
-            | Some((_, tys)) =>
-              switch (of_wrapper(id, arg, ~tys, info_map)) {
-              | Some(ob) => [ob, ...acc]
-              | None => acc
-              }
-            | None => acc
-            }
-          }
-        | _ => acc
+        | [] => false
         };
+      switch (Exp.term_of(user_term)) {
+      | Parens(_) when is_ap_arg() => acc
+      | Parens(inner) =>
+        switch (Exp.term_of(inner)) {
+        | Parens(_) => acc /* innermost wrapper carries it */
+        | _ =>
+          switch (ana_elements(user_term, info_map)) {
+          | Some((_, tys)) =>
+            switch (of_wrapper(id, inner, ~tys, info_map)) {
+            | Some(ob) => [ob, ...acc]
+            | None => acc
+            }
+          | None => acc
+          }
+        }
+      | Ap(Forward, _, arg) =>
+        switch (Exp.term_of(arg)) {
+        | Parens(inner) =>
+          /* claim the parens here (nested split needs the ap
+             site); the bare Parens case above must not also fire */
+          split_nested(id, arg, inner, info_map) @ acc
+        | _ =>
+          switch (ana_elements(arg, info_map)) {
+          | Some((_, tys)) =>
+            switch (of_wrapper(id, arg, ~tys, info_map)) {
+            | Some(ob) => [ob, ...acc]
+            | None => acc
+            }
+          | None => acc
+          }
+        }
       | _ => acc
-      },
+      };
+    | _ => acc
+    }
   );
 
 /* === Display integration ===
@@ -657,15 +654,15 @@ let synthesize_new_sites =
         /* burst-typed name: its id postdates the pass — the BINDING
            doesn't; find it by name in any stale entry's ctx */
         Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
-            switch (acc, info) {
-            | (Some(_), _) => acc
-            | (None, Info.InfoExp({ctx, _})) =>
-              switch (Ctx.lookup_var(ctx, name)) {
-              | Some(entry) => arrow_arg_tys(ctx, entry.typ)
-              | None => None
-              }
-            | (None, _) => None
+          switch (acc, info) {
+          | (Some(_), _) => acc
+          | (None, Info.InfoExp({ctx, _})) =>
+            switch (Ctx.lookup_var(ctx, name)) {
+            | Some(entry) => arrow_arg_tys(ctx, entry.typ)
+            | None => None
             }
+          | (None, _) => None
+          }
         )
       }
     | _ => None
