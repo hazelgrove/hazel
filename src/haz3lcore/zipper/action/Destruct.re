@@ -186,24 +186,19 @@ let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) => {
   Zipper.rescan_reassemble(d, z, ~root);
 };
 
-/* Delete from caret to start of line (Cmd+Backspace). On a continuation row
- * of a multiline comment, Select.to_linebreak steps by character and stops
- * at the comment's internal linebreak, so the selection stays inside the
- * comment and normalizing keeps the rest of it. Elsewhere select by token. */
-let delete_to_line_start = (z: t, ~root): option(t) => {
-  let z = Zipper.unselect(z);
-  let on_continuation_row =
-    switch (z.caret, Zipper.caret_token(z)) {
-    | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
-      String.contains(fst(Token.split_nth(token, idx + 1)), '\n')
-    | (Inner(_) | Outer, _) => false
-    };
-  let* z =
-    on_continuation_row
-      ? Select.to_linebreak(Left, z)
-      : Zipper.do_until_linebreak(Select.local(Left), Left, z);
+let is_multiline_comment: option(Piece.t) => bool =
+  fun
+  | Some(Secondary(w))
+      when
+        Secondary.is_comment(w)
+        && String.contains(Secondary.get_string(w.content), '\n') =>
+    true
+  | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
+  | None => false;
+
+let destroy_line_selection = (z: t, ~root): t =>
   if (Selection.is_empty(z.selection)) {
-    Some(z);
+    z;
   } else {
     let z = Zipper.normalize_char_selection(z);
     let z = capture(z);
@@ -213,7 +208,40 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
       |> Insert.merge_or_noop(~root)
       |> remold_regrout(Left, ~root)
       |> Insert.merge_or_noop(~root);
-    Some(Zipper.rescan_reassemble(Left, z, ~root));
+    Zipper.rescan_reassemble(Left, z, ~root);
+  };
+
+/* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
+ * comment, Select.to_linebreak steps by character and stops at the
+ * comment's internal linebreak; normalizing keeps the rest of the comment.
+ * Elsewhere select by token, stopping at a multiline comment that ends on
+ * this row, then delete that comment's part of the row, keeping its
+ * closing delimiter. */
+let delete_to_line_start = (z: t, ~root): option(t) => {
+  let z = Zipper.unselect(z);
+  let on_continuation_row =
+    switch (z.caret, Zipper.caret_token(z)) {
+    | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
+      String.contains(fst(Token.split_nth(token, idx + 1)), '\n')
+    | (Inner(_) | Outer, _) => false
+    };
+  let row_start = ((left, _) as neighbors) =>
+    Zipper.linebreak_on(Left, neighbors) || is_multiline_comment(left);
+  let* z =
+    if (on_continuation_row) {
+      Select.to_linebreak(Left, z);
+    } else if (row_start(Zipper.generalized_neighbors(z))) {
+      Some(z);
+    } else {
+      Zipper.do_until(Select.local(Left), row_start, z);
+    };
+  let z = destroy_line_selection(z, ~root);
+  switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
+  | (Outer, left) when is_multiline_comment(left) =>
+    let* z = Move.by_char(Left, z);
+    let* z = Select.to_linebreak(Left, z);
+    Some(destroy_line_selection(z, ~root));
+  | (Outer | Inner(_), _) => Some(z)
   };
 };
 

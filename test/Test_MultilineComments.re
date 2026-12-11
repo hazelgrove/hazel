@@ -384,6 +384,65 @@ let tests = (
         printed(z),
       );
     }),
+    run("toggle before the indent of a multiline comment unwraps it", () => {
+      let text = "let f = fun x ->\n  #1 +\n  2# in f";
+      let z = at(text, 1, 0) |> perform(_, [ToggleLineComment]);
+      check(
+        string,
+        "row start of indented comment",
+        "let f = fun x ->\n  1 +\n  2 in f",
+        printed(z),
+      );
+      /* Rows after the first take auto-indent, so compare without spaces */
+      let unspaced = z =>
+        String.filter(printed(z), ~f=c => !Char.equal(c, ' '));
+      let z = at("  #a\nb# + 1", 0, 1) |> perform(_, [ToggleLineComment]);
+      check(string, "inside leading indent", "a\nb+1", unspaced(z));
+      let z = at("  #a\nb#", 0, 0) |> perform(_, [ToggleLineComment]);
+      check(string, "comment at end of buffer", "a\nb", unspaced(z));
+      let z = at("#a\nb#", 1, 2) |> perform(_, [ToggleLineComment]);
+      check(string, "after the closing delimiter", "a\nb", unspaced(z));
+    }),
+    run("uncommenting selected comment rows keeps row indent", () => {
+      let uncomment = (text, col) => {
+        let z = at(text, 1, 2);
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 2,
+              col,
+            },
+          z,
+        )
+        |> Option.value_exn
+        |> perform(_, [ToggleLineComment])
+        |> printed;
+      };
+      let expected = "let f = fun x ->\n  1 +\n  2\n  in f";
+      check(
+        string,
+        "multiline comment",
+        expected,
+        uncomment("let f = fun x ->\n  #1 +\n  2#\n  in f", 4),
+      );
+      check(
+        string,
+        "one comment per row",
+        expected,
+        uncomment("let f = fun x ->\n  #1 +#\n  #2#\n  in f", 5),
+      );
+    }),
+    run("Cmd+Backspace after a multiline comment stays on its last row", () => {
+      let z =
+        at("let x = 1 in # first\n  second # + 2", 1, 14)
+        |> perform(_, [Destruct(Line(Left))]);
+      check(string, "row 0 kept", "let x = 1 in # first\n#2", printed(z));
+      let z =
+        at("# first\n  second #", 1, 10)
+        |> perform(_, [Destruct(Line(Left))]);
+      check(string, "caret after closing #", "# first\n#", printed(z));
+    }),
     run("Cmd+Backspace on a continuation row stops at the row start", () => {
       let z =
         at("# first\n  second third # 1", 1, 10)
