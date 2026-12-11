@@ -896,7 +896,18 @@ module View = {
             ),
             None,
           )
-        | ResultPending(_)
+        | ResultPending(_) => (
+            div(
+              ~attrs=[Attr.class_("test-summary")],
+              [
+                div(
+                  ~attrs=[Attr.class_("test-text")],
+                  [Grading.pending_score_view(), text("Running tests…")],
+                ),
+              ],
+            ),
+            None,
+          )
         | ResultOk(_) =>
           let test_results = Model.test_results(model);
           (
