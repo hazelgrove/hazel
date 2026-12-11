@@ -281,18 +281,26 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
-    | Editor(pos, MainEditor(action))
-        when Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model) =>
+    | Editor(pos, MainEditor(action)) =>
       let editor =
         DerivationExercise.main_editor_of_state(
           ~selection=pos,
           model.editors,
         );
-      let* new_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        editor
-        |> CodeEditable.Model.mk
-        |> CodeEditable.Update.update(~settings, action);
+      let cell =
+        switch (DerivationExercise.get_stitched(pos, model.cells)) {
+        | cell_editor => cell_editor
+        | exception (Invalid_argument(_)) => CellEditor.Model.mk(editor)
+        };
+      let* new_cell =
+        CellEditor.Update.update_main_editor(
+          ~settings,
+          ~read_only=
+            !Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model),
+          ~editor,
+          action,
+          cell,
+        );
       {
         ...model,
         pos,
@@ -300,34 +308,10 @@ module Update = {
           DerivationExercise.put_main_editor(
             ~selection=pos,
             model.editors,
-            new_editor.editor,
+            new_cell.editor.editor,
           ),
+        cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(pos, MainEditor(action)) =>
-      switch (CodeSelectable.Update.convert_action(action)) {
-      | Some(action) =>
-        let editor =
-          DerivationExercise.main_editor_of_state(
-            ~selection=pos,
-            model.editors,
-          );
-        let* new_editor =
-          // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
-          |> CodeSelectable.Update.update(~settings, action);
-        {
-          ...model,
-          pos,
-          editors:
-            DerivationExercise.put_main_editor(
-              ~selection=pos,
-              model.editors,
-              new_editor.editor,
-            ),
-        };
-      | None => Updated.return_quiet(model)
-      }
     | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
       let cell = DerivationExercise.get_stitched(pos, model.cells);
       let* new_cell = CellEditor.Update.update(~settings, action, cell);

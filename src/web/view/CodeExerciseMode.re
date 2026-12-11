@@ -327,9 +327,7 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
-    | Editor(pos, MainEditor(action))
-        when CodeExercise.is_editable(pos, ~instructor_mode) =>
-      // Redirect to editors
+    | Editor(pos, MainEditor(action)) =>
       let editor =
         CodeExercise.main_editor_of_state(~selection=pos, model.editors);
       let cell =
@@ -337,52 +335,24 @@ module Update = {
         | cell_editor => cell_editor
         | exception (Failure(_)) => CellEditor.Model.mk(editor)
         };
-      let* new_code_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
-        |> CodeEditable.Update.update(~settings, action);
+      let* new_cell =
+        CellEditor.Update.update_main_editor(
+          ~settings,
+          ~read_only=!CodeExercise.is_editable(pos, ~instructor_mode),
+          ~editor,
+          action,
+          cell,
+        );
       {
         ...model,
         editors:
           CodeExercise.put_main_editor(
             ~selection=pos,
             model.editors,
-            new_code_editor.editor,
+            new_cell.editor.editor,
           ),
-        cells:
-          CodeExercise.put_stitched(
-            pos,
-            model.cells,
-            {
-              ...cell,
-              editor: new_code_editor,
-            },
-          ),
+        cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(pos, MainEditor(action)) =>
-      switch (CodeSelectable.Update.convert_action(action)) {
-      | Some(action) =>
-        let editor =
-          CodeExercise.main_editor_of_state(~selection=pos, model.editors);
-        let* new_editor =
-          // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
-          |> CodeSelectable.Update.update(~settings, action);
-        {
-          ...model,
-          editors:
-            CodeExercise.put_main_editor(
-              ~selection=pos,
-              model.editors,
-              new_editor.editor,
-            ),
-        };
-      | None => Updated.return_quiet(model)
-      }
     | Editor(pos, ResultAction(result_action) as action)
         when
           CodeExercise.is_editable(pos, ~instructor_mode)
