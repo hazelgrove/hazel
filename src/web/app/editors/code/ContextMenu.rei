@@ -4,6 +4,10 @@
 
 module Model = Util.Menu;
 
+let menu_height_estimate: float;
+let menu_width_estimate: float;
+let direction_class: Util.Menu.open_direction => string;
+
 type command =
   | Perform(Haz3lcore.Action.t)
   | PasteFromClipboard

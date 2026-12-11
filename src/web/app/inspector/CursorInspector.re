@@ -185,9 +185,17 @@ let source_menu_view = (~globals: Globals.t): list(Node.t) =>
             "type-source-menu",
             "context-menu",
             "nut-menu",
-            menu.y > Float.of_int(Js_of_ocaml.Dom_html.window##.innerHeight)
-            /. 2.
-              ? "open-up-right" : "open-down-right",
+            Menu.space_from(
+              ~anchor_top=menu.y,
+              ~anchor_bot=menu.y,
+              ~anchor_left=menu.x,
+              ~anchor_right=menu.x,
+            )
+            |> Menu.direction_of(
+                 ~menu_height=ContextMenu.menu_height_estimate,
+                 ~menu_width=ContextMenu.menu_width_estimate,
+               )
+            |> ContextMenu.direction_class,
           ]),
           Attr.create(
             "style",

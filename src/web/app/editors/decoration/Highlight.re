@@ -734,20 +734,51 @@ let color_tile =
         | Piece.Tile(t) => List.find_map(t.children, ~f=find)
         | _ => None,
     );
-  switch (Option.bind(TermData.segment(id, syntax.term_data), ~f=find)) {
-  | Some(t) when !Id.Map.mem(syntax.measured.tiles, t.id) => []
+  let measured = (piece: Piece.t) => {
+    let id = Piece.id(piece);
+    Id.Map.mem(syntax.measured.tiles, id)
+    || Id.Map.mem(syntax.measured.grout, id)
+    || Id.Map.mem(syntax.measured.secondary, id)
+    || Id.Map.mem(syntax.measured.projectors, id);
+  };
+  let segment = TermData.segment(id, syntax.term_data);
+  let roots =
+    Option.value_map(
+      Id.Map.find(syntax.term_data, id),
+      ~default=[],
+      ~f=({skel, base_seg, _}: TermData.data) =>
+      Aba.get_as(Aba.map_a(List.nth_exn(base_seg), Skel.root(skel)))
+      |> List.filter_map(
+           ~f=
+             fun
+             | Piece.Tile(t) => Some(t)
+             | _ => None,
+         )
+    );
+  let shards = (t: Tile.t) =>
+    Id.Map.mem(syntax.measured.tiles, t.id)
+      ? List.concat_map(t.shards, ~f=i =>
+          of_segment(
+            ~measured=syntax.measured,
+            ~shape_map=syntax.shape_map,
+            ~font_metrics,
+            ~shape_init=Some(Convex),
+            ~clss,
+            [Tile(Tile.shard_of(t, i))],
+          )
+        )
+      : [];
+  switch (Option.bind(segment, ~f=find)) {
   | Some(t) =>
-    List.concat_map(t.shards, ~f=i =>
-      of_segment(
-        ~measured=syntax.measured,
-        ~shape_map=syntax.shape_map,
-        ~font_metrics,
-        ~shape_init=Some(Convex),
-        ~clss,
-        [Tile(Tile.shard_of(t, i))],
-      )
-    )
-  | None => color(~syntax, ~font_metrics, clss, id)
+    List.exists(roots, ~f=root => Id.equal(root.id, t.id))
+      ? List.concat_map(roots, ~f=shards) : shards(t)
+  | None
+      when
+        Option.for_all(segment, ~f=segment =>
+          List.for_all(segment, ~f=measured)
+        ) =>
+    color(~syntax, ~font_metrics, clss, id)
+  | None => []
   };
 };
 
