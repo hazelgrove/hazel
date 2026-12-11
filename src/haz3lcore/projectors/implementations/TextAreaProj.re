@@ -149,10 +149,9 @@ let textarea =
     ~attrs=[
       Attr.id(Id.cls(info.id)),
       Attr.classes(["text-projector-input"]),
-      /* Keep pointer and focus events inside the textarea. */
-      Attr.on_pointerdown(_ => Effect.Stop_propagation),
-      Attr.on_focus(_ => Effect.Stop_propagation),
-      Attr.on_blur(_ => Effect.Stop_propagation),
+      /* No pointerdown handler: the press must reach the projector wrapper
+       * (ProjectorView.view_wrapper), which moves the editor caret to this
+       * projector and makes its editor active. */
       Attr.on_keydown(key_handler(info.id, ~parent)),
       /* Capture the pre-edit native selection for undo, including IME,
        * paste and cut (which need not originate from a keydown). */
