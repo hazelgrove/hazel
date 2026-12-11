@@ -3018,7 +3018,8 @@ let module_tests = [
   ),
   /* A delimiter that expands only in Exp, typed after a module-body type
      alias, stays a plain token, as it does after an expression-level
-     alias: the Exp fallback applies only at a Mod local sort. */
+     alias: the Exp fallback applies only at a Mod local sort, or at an
+     Any local sort under Mod, not at Typ. */
   test(
     ~name="Module: `if` after a module-body type alias",
     ~acts=
