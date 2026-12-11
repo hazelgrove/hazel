@@ -75,7 +75,8 @@ let of_info_map =
     Id.Map.exists(
       (_, info) =>
         switch (info) {
-        | Info.InfoExp({elab_term: {term: Theorem(_), _}, _}) => true
+        | Info.InfoExp({elab_term: {term: Theorem(_) | Explore(_), _}, _}) =>
+          true
         | _ => false
         },
       info_map,
@@ -118,7 +119,11 @@ let of_info_map =
         Id.Map.filter_map(
           (_, info) =>
             switch (info) {
-            | Info.InfoExp({elab_term: {term: Theorem(_), _}, ctx, _}) =>
+            | Info.InfoExp({
+                elab_term: {term: Theorem(_) | Explore(_), _},
+                ctx,
+                _,
+              }) =>
               Some(ProofStatics.namespace_of_ctx(ctx))
             | _ => None
             },

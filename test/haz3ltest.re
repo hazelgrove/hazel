@@ -64,6 +64,7 @@ let (suite, exit_with_test_status) =
     @ Test_Editing.tests
     @ Test_TypToSegment.tests
     @ [Test_EditorTransform.tests]
+    @ Test_Explore.tests
     @ Test_Reassociate.tests
     @ Test_MultiProbe.tests
     @ [Test_SampleSelection.tests]

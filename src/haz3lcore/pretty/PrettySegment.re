@@ -998,7 +998,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
 
   /* test/end: flat when it fits; otherwise break after "test" with
      "end" trailing the last body line */
-  | Form.Compound(Test) =>
+  | Form.Compound(Test)
+  | Form.Compound(Explore) =>
     switch (triples) {
     | [(_, body_child, _)] =>
       let inner = child_doc(s, body_child);
