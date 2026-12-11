@@ -421,3 +421,40 @@
 #page .binding-link:hover {
   text-decoration: underline;
 }
+
+#page .type-source {
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+#page .type-source:hover:not(:has(.type-source:hover)) {
+  outline: 1px solid var(--menu-outline);
+}
+
+#page .type-source-a {
+  background-color: var(--surface-highlight-a);
+}
+
+#page .type-source-b {
+  background-color: var(--surface-highlight-b);
+}
+
+#page .type-source-c {
+  background-color: var(--surface-highlight-c);
+}
+
+#page .type-source-d {
+  background-color: var(--surface-highlight-d);
+}
+
+#page .type-source-e {
+  background-color: var(--surface-highlight-e);
+}
+
+#page .type-source-f {
+  background-color: var(--surface-highlight-f);
+}
+
+.context-inspector .context-entry .context-entry-type {
+  cursor: default;
+}

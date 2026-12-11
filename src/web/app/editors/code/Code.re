@@ -220,7 +220,13 @@ let view =
               ]
             };
           }
-        | Grout(g) => [of_grout(g)]
+        | Grout(g) =>
+          switch (extras(g.id)) {
+          | None => [of_grout(g)]
+          | Some({attrs, after}) => [
+              span(~attrs, [of_grout(g), ...after]),
+            ]
+          }
         | Secondary(s) => [of_secondary(s)]
         | Projector(pr) => [of_projector(pr)],
       seg,

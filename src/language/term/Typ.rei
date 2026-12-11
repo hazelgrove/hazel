@@ -49,6 +49,10 @@ let fresh_atom: Atom.cls => t;
    shortly after, it makes sense to use it. */
 let temp: term => t;
 
+let valid_ids: list(Id.t) => list(Id.t);
+
+let with_sources_of: (t, t) => t;
+
 let all_ids_temp: t => t;
 
 let replace_temp: t => t;

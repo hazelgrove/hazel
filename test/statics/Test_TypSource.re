@@ -1,0 +1,645 @@
+open Alcotest;
+open Language;
+open Poly;
+
+let check_exp = (s: string): (Exp.t, Statics.Map.t) => {
+  let e = Test_Statics_Prelude.parse_exp(s);
+  (e, Test_Statics_Prelude.statics(e));
+};
+
+let rec strip = (ty: Typ.t): Typ.t =>
+  switch (ty.term) {
+  | Parens(ty)
+  | Projector(_, ty) => strip(ty)
+  | _ => ty
+  };
+
+let children = (ty: Typ.t): list(Typ.t) =>
+  List.map(TypSource.parts(strip(ty)), ~f=strip);
+
+let rec positions = (ty: Typ.t): list((list(int), Typ.t)) => {
+  let ty = strip(ty);
+  [
+    ([], ty),
+    ...List.concat_mapi(children(ty), ~f=(i, child) =>
+         List.map(positions(child), ~f=((path, node)) =>
+           ([i, ...path], node)
+         )
+       ),
+  ];
+};
+
+let rec node_at = (ty: Typ.t, path: list(int)): option(Typ.t) =>
+  switch (path) {
+  | [] => Some(strip(ty))
+  | [i, ...path] =>
+    switch (List.nth(children(ty), i)) {
+    | Some(child) => node_at(child, path)
+    | None => None
+    }
+  };
+
+let sources_of = (map, node: Typ.t): list(Id.t) =>
+  TypSource.sources(map, IdTagged.ids(node));
+
+let same_set = (a: list(Id.t), b: list(Id.t)): bool =>
+  List.for_all(a, ~f=x => List.mem(b, x, ~equal=Id.equal))
+  && List.for_all(b, ~f=x => List.mem(a, x, ~equal=Id.equal));
+
+let rep_infos = (map: Statics.Map.t): list((Id.t, Info.t)) =>
+  Id.Map.to_alist(map)
+  |> List.filter(~f=((k, i)) => Id.equal(k, Info.id_of(i)));
+
+let ty_of_info: Info.t => option(Typ.t) =
+  fun
+  | InfoExp({syn_ty, _}) => Some(syn_ty)
+  | InfoPat({ty, _}) => Some(ty)
+  | _ => None;
+
+let ty_at = (map, id) => Id.Map.find(map, id) |> Option.bind(~f=ty_of_info);
+
+let literals = map =>
+  rep_infos(map)
+  |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
+       switch (i) {
+       | InfoExp({user_term: {term: Atom(_), _}, _}) => Some(k)
+       | _ => None
+       }
+     );
+
+let atom_tiles = map =>
+  rep_infos(map)
+  |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
+       switch (i) {
+       | InfoTyp({user_term: {term: Atom(_), _}, _}) => Some(k)
+       | _ => None
+       }
+     );
+
+let var_uses = (x, map) =>
+  rep_infos(map)
+  |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
+       switch (i) {
+       | InfoExp({user_term: {term: Var(y), _}, _}) when x == y => Some(k)
+       | _ => None
+       }
+     );
+
+let binders_named = (x, map) =>
+  rep_infos(map)
+  |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
+       switch (i) {
+       | InfoPat({user_term: {term: Var(y), _}, _}) when x == y => Some(k)
+       | _ => None
+       }
+     );
+
+let sources_at = (map, id, path) =>
+  switch (Option.bind(ty_at(map, id), ~f=ty => node_at(ty, path))) {
+  | Some(node) => sources_of(map, node)
+  | None => Alcotest.fail("no type position at the focus")
+  };
+
+let ids = testable(Fmt.list(Fmt.using(Id.to_string, Fmt.string)), same_set);
+
+let unit_tests = [
+  test_case("a constructor's type comes from its declaration", `Quick, () =>
+    List.iter(
+      ["type T = + A + B(Int) in A", "type T = + A + B(Int) in B(1)"],
+      ~f=s => {
+        let (_, map) = check_exp(s);
+        rep_infos(map)
+        |> List.iter(~f=((id, info): (Id.t, Info.t)) =>
+             switch (info) {
+             | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
+               let declared =
+                 Option.map(Ctx.lookup_ctr(ctx, name), ~f=entry => entry.id);
+               check(
+                 ids,
+                 s,
+                 Option.to_list(declared),
+                 sources_at(map, id, []),
+               );
+             | _ => ()
+             }
+           );
+      },
+    )
+  ),
+  test_case("builtin context types carry no ids", `Quick, () =>
+    List.iter(Builtins.ctx_entries, ~f=entry =>
+      switch (entry) {
+      | Ctx.VarEntry({typ, _})
+      | ConstructorEntry({typ, _})
+      | TVarEntry({kind: Singleton(typ), _}) =>
+        List.iter(positions(typ), ~f=((_, node)) =>
+          check(ids, Typ.show(typ), [], Typ.valid_ids(IdTagged.ids(node)))
+        )
+      | _ => ()
+      }
+    )
+  ),
+  test_case(
+    "a literal is its own source",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("1");
+      check(
+        ids,
+        "source",
+        [Exp.rep_id(e)],
+        sources_at(map, Exp.rep_id(e), []),
+      );
+    },
+  ),
+  test_case(
+    "an equality is the source of its boolean",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("let b = 1 == 2 in b");
+      let eq =
+        switch (e.term) {
+        | Let(_, def, _) => Exp.rep_id(def)
+        | _ => Id.invalid
+        };
+      check(ids, "source", [eq], sources_at(map, Exp.rep_id(e), []));
+    },
+  ),
+  test_case(
+    "a builtin variable is the source of its type",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("string_length(\"a\")");
+      let f =
+        switch (e.term) {
+        | Ap(_, f, _) => Exp.rep_id(f)
+        | _ => Id.invalid
+        };
+      check(ids, "source", [f], sources_at(map, Exp.rep_id(e), []));
+      check(bool, "builtin", true, TypSource.is_source(map, f));
+    },
+  ),
+  test_case(
+    "an introduction form is a source and a variable is not",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("let x = 1 in x");
+      let (def, body) =
+        switch (e.term) {
+        | Let(_, def, body) => (Exp.rep_id(def), Exp.rep_id(body))
+        | _ => (Id.invalid, Id.invalid)
+        };
+      check(bool, "literal", true, TypSource.is_source(map, def));
+      check(bool, "variable", false, TypSource.is_source(map, body));
+    },
+  ),
+  test_case(
+    "if branches are alternative sources",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("if true then 1 else 2");
+      check(
+        ids,
+        "sources",
+        List.filter(literals(map), ~f=id =>
+          ty_at(map, id)
+          |> Option.map(~f=ty => Typ.fast_equal(ty, Typ.temp(Atom(Int))))
+          == Some(true)
+        ),
+        sources_at(map, Exp.rep_id(e), []),
+      );
+    },
+  ),
+  test_case(
+    "a hole branch is not a source",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("if true then 1 else ?");
+      check(
+        int,
+        "one source",
+        1,
+        List.length(sources_at(map, Exp.rep_id(e), [])),
+      );
+    },
+  ),
+  test_case(
+    "a variable takes its definition's source",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("let x = 1 in x");
+      let use = List.hd_exn(var_uses("x", map));
+      check(ids, "source", literals(map), sources_at(map, use, []));
+      check(
+        ids,
+        "binder",
+        binders_named("x", map),
+        TypSource.binders(map, use),
+      );
+    },
+  ),
+  test_case(
+    "the binding chain follows let aliases",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("let x = 1 in let y = x in y");
+      let use = List.hd_exn(var_uses("y", map));
+      check(ids, "source", literals(map), sources_at(map, use, []));
+      check(
+        list(
+          Alcotest.testable(Fmt.using(Id.to_string, Fmt.string), Id.equal),
+        ),
+        "chain",
+        binders_named("y", map) @ binders_named("x", map),
+        TypSource.binders(map, use),
+      );
+    },
+  ),
+  test_case(
+    "an annotation is the source of a parameter",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("fun (x : Int) -> x");
+      check(
+        ids,
+        "source",
+        atom_tiles(map),
+        sources_at(map, Exp.rep_id(e), [1]),
+      );
+    },
+  ),
+  test_case(
+    "an unannotated parameter is sourced at its binder",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("fun x -> x");
+      check(
+        ids,
+        "source",
+        binders_named("x", map),
+        sources_at(map, Exp.rep_id(e), [0]),
+      );
+    },
+  ),
+  test_case(
+    "analysis reaches the outer annotation",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("(fun (f : Int -> Int) -> f)(fun x -> x)");
+      let use = List.hd_exn(var_uses("x", map));
+      let sources = sources_at(map, use, []);
+      check(bool, "some source", true, sources != []);
+      check(
+        bool,
+        "from the annotation",
+        true,
+        List.for_all(sources, ~f=id =>
+          List.mem(atom_tiles(map), id, ~equal=Id.equal)
+        ),
+      );
+    },
+  ),
+  test_case(
+    "type application takes the argument's source",
+    `Quick,
+    () => {
+      let (e, map) =
+        check_exp("let id = typfun a -> fun (x : a) -> x in id@<Int>");
+      check(
+        ids,
+        "source",
+        atom_tiles(map),
+        sources_at(map, Exp.rep_id(e), [0]),
+      );
+    },
+  ),
+  test_case(
+    "an alias is sourced at its definition",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("type T = Int in let x : T = 1 in x");
+      let use = List.hd_exn(var_uses("x", map));
+      let sources = sources_at(map, use, []);
+      check(
+        bool,
+        "the definition or the literal",
+        true,
+        sources != []
+        && List.for_all(sources, ~f=id =>
+             List.mem(atom_tiles(map) @ literals(map), id, ~equal=Id.equal)
+             || (
+               switch (Id.Map.find(map, id)) {
+               | Some(InfoTyp(_)) => true
+               | _ => false
+               }
+             )
+           ),
+      );
+    },
+  ),
+  test_case(
+    "a builtin variable is its own source",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("string_length");
+      check(
+        ids,
+        "source",
+        [Exp.rep_id(e)],
+        sources_at(map, Exp.rep_id(e), []),
+      );
+    },
+  ),
+];
+
+let tint_tests = {
+  open Web.Globals.TypeSources;
+  let a = Id.mk();
+  let b = Id.mk();
+  let c = Id.mk();
+  let tints = held => List.map(held, ~f=h => h.tint);
+  [
+    test_case("the first held source takes the first tint", `Quick, () => {
+      check(list(int), "tints", [0], tints(toggle([a], [])))
+    }),
+    test_case("a second source takes the next tint", `Quick, () => {
+      check(
+        list(int),
+        "tints",
+        [0, 1],
+        tints(toggle([a], []) |> toggle([b])),
+      )
+    }),
+    test_case(
+      "the cycle restarts once nothing is held",
+      `Quick,
+      () => {
+        let held =
+          toggle([a], []) |> toggle([b]) |> toggle([a]) |> toggle([b]);
+        check(int, "empty", 0, List.length(held));
+        check(list(int), "tints", [0], tints(toggle([c], held)));
+      },
+    ),
+    test_case(
+      "a freed tint is reused first",
+      `Quick,
+      () => {
+        let held =
+          toggle([a], []) |> toggle([b]) |> toggle([a]) |> toggle([c]);
+        check(list(int), "tints", [1, 0], tints(held));
+      },
+    ),
+    test_case("sources picked together share a tint", `Quick, () => {
+      check(list(int), "tints", [0, 0], tints(toggle([a, b], [])))
+    }),
+    test_case("holding sources keeps a held one and adds the rest", `Quick, () => {
+      check(int, "held", 2, List.length(hold([a, b], toggle([a], []))))
+    }),
+  ];
+};
+
+let corpus = [
+  "1",
+  "true",
+  "(1, true)",
+  "[1, 2]",
+  "fun x -> x",
+  "fun (x : Int) -> x + 1",
+  "let x = 1 in x",
+  "let x = 1 in let y = x in (y, x)",
+  "if true then 1 else 2",
+  "if true then 1 else ?",
+  "(fun (f : Int -> Int) -> f)(fun x -> x)",
+  "let f = fun x -> x + 1 in f(2)",
+  "let id = typfun a -> fun (x : a) -> x in id@<Int>(1)",
+  "let (a, b) = (1, true) in a",
+  "case 1 | 0 => true | _ => false end",
+  "type T = Int in let x : T = 1 in x",
+  "1 :: [2]",
+  "let x : (Int, Bool) = (1, true) in x",
+  "let f : Int -> Int = fun x -> x in f",
+  "fun (x : [Int]) -> x",
+  "[1, true]",
+  "case 1 | 0 => 1 | _ => true end",
+  "[case 1 end]",
+  "Some(1)",
+  "type T = + A + B(Int) in A",
+  "type T = + A + B(Int) in B(1)",
+  "type T = + A + B(Int) in B",
+];
+
+let exp_positions = map =>
+  rep_infos(map)
+  |> List.concat_map(~f=((id, info): (Id.t, Info.t)) =>
+       switch (info) {
+       | InfoExp({syn_ty, _}) =>
+         List.map(positions(syn_ty), ~f=((path, node)) => (id, path, node))
+       | _ => []
+       }
+     );
+
+let is_synswitch = (node: Typ.t) =>
+  switch (node.term) {
+  | Unknown(SynSwitch) => true
+  | _ => false
+  };
+
+let head_tag = (ty: Typ.t): string =>
+  switch (strip(ty).term) {
+  | Unknown(_) => "unknown"
+  | Atom(_) => "atom"
+  | Arrow(_) => "arrow"
+  | Prod(ts) => "prod" ++ string_of_int(List.length(ts))
+  | List(_) => "list"
+  | Poly(_) => "poly"
+  | Sum(_) => "sum"
+  | Rec(_) => "rec"
+  | Var(_) => "var"
+  | _ => "other"
+  };
+
+let introduces = (map, source: Id.t): option(string) =>
+  switch (Id.Map.find(map, source)) {
+  | Some(Info.InfoExp({user_term: {term, _}, _})) =>
+    switch (term) {
+    | Atom(_) => Some("atom")
+    | Tuple(es) => Some("prod" ++ string_of_int(List.length(es)))
+    | Fun(_) => Some("arrow")
+    | TypFun(_) => Some("poly")
+    | ListLit(_) => Some("list")
+    | _ => None
+    }
+  | Some(InfoTyp({user_term, _})) =>
+    switch (head_tag(user_term)) {
+    | "var"
+    | "unknown" => None
+    | tag => Some(tag)
+    }
+  | _ => None
+  };
+
+let holed = (sources: list(Id.t), e: Exp.t): Exp.t => {
+  let hit = ids =>
+    List.exists(ids, ~f=id => List.mem(sources, id, ~equal=Id.equal));
+  let f_exp = (continue, e: Exp.t) =>
+    hit(IdTagged.ids(e))
+      ? {
+        ...e,
+        term: (EmptyHole: Exp.term),
+      }
+      : continue(e);
+  let f_pat = (continue, p: Pat.t) =>
+    hit(IdTagged.ids(p))
+      ? {
+        ...p,
+        term: (EmptyHole: Pat.term),
+      }
+      : continue(p);
+  let f_typ = (continue, t: Typ.t) =>
+    hit(IdTagged.ids(t))
+      ? {
+        ...t,
+        term: (Unknown(Hole(EmptyHole)): Typ.term),
+      }
+      : continue(t);
+  Exp.map_term(~f_exp, ~f_pat, ~f_typ, e);
+};
+
+let recovers_free_constructor = map =>
+  Id.Map.exists(map, ~f=info =>
+    List.exists(
+      Info.marks_of(info),
+      ~f=
+        fun
+        | Mark.FreeConstructor(_) => true
+        | _ => false,
+    )
+  );
+
+let recheck = (e: Exp.t) => Test_Statics_Prelude.statics(e);
+
+let property = (name, check_program) =>
+  test_case(name, `Quick, () =>
+    List.iter(
+      corpus,
+      ~f=s => {
+        let (e, map) = check_exp(s);
+        check_program(s, e, map);
+      },
+    )
+  );
+
+let describe = (s, id, path) =>
+  Printf.sprintf(
+    "%s at %s/[%s]",
+    s,
+    Id.str8(id),
+    String.concat(~sep=",", List.map(path, ~f=string_of_int)),
+  );
+
+let property_tests = [
+  property("every type position has a source", (s, _, map) =>
+    List.iter(exp_positions(map), ~f=((id, path, node)) =>
+      if (!is_synswitch(node)) {
+        check(
+          bool,
+          describe(s, id, path),
+          true,
+          sources_of(map, node) != [],
+        );
+      }
+    )
+  ),
+  property("every source introduces the constructor it sources", (s, _, map) =>
+    List.iter(exp_positions(map), ~f=((id, path, node)) =>
+      List.iter(sources_of(map, node), ~f=source =>
+        switch (introduces(map, source)) {
+        | Some(tag) when head_tag(node) != "unknown" =>
+          check(string, describe(s, id, path), tag, head_tag(node))
+        | _ => ()
+        }
+      )
+    )
+  ),
+  property("a use carries its definition's sources", (s, _, map) =>
+    rep_infos(map)
+    |> List.iter(~f=((id, info): (Id.t, Info.t)) =>
+         switch (info) {
+         | InfoExp({user_term: {term: Var(_), _}, elab_syn_ty, _}) =>
+           switch (
+             Option.bind(
+               TypSource.binder_of(map, id),
+               ~f=TypSource.definition_of(map),
+             )
+           ) {
+           | Some(def) =>
+             switch (ty_at(map, def)) {
+             | Some(def_ty) =>
+               List.iter(positions(elab_syn_ty), ~f=((path, node)) =>
+                 switch (node_at(def_ty, path)) {
+                 | Some(def_node) =>
+                   check(
+                     ids,
+                     describe(s, id, path),
+                     sources_of(map, def_node),
+                     sources_of(map, node),
+                   )
+                 | None => ()
+                 }
+               )
+             | None => ()
+             }
+           | None => ()
+           }
+         | _ => ()
+         }
+       )
+  ),
+  property("removing every source removes the part", (s, e, map) =>
+    List.iter(exp_positions(map), ~f=((id, path, node)) =>
+      switch (head_tag(node), sources_of(map, node)) {
+      | ("unknown", _)
+      | (_, []) => ()
+      | (tag, sources) =>
+        let map' = recheck(holed(sources, e));
+        switch (ty_at(map', id)) {
+        | Some(_) when recovers_free_constructor(map') => ()
+        | Some(ty') =>
+          check(
+            bool,
+            describe(s, id, path),
+            true,
+            switch (node_at(ty', path)) {
+            | Some(node') => head_tag(node') != tag
+            | None => true
+            },
+          )
+        | None => ()
+        };
+      }
+    )
+  ),
+  property("each source suffices alone", (s, e, map) =>
+    List.iter(exp_positions(map), ~f=((id, path, node)) =>
+      switch (head_tag(node), sources_of(map, node)) {
+      | ("unknown", _)
+      | (_, [] | [_]) => ()
+      | (tag, sources) =>
+        List.iter(
+          sources,
+          ~f=kept => {
+            let others = List.filter(sources, ~f=x => !Id.equal(x, kept));
+            let map' = recheck(holed(others, e));
+            switch (Option.bind(ty_at(map', id), ~f=ty => node_at(ty, path))) {
+            | Some(node') =>
+              check(string, describe(s, id, path), tag, head_tag(node'))
+            | None => ()
+            };
+          },
+        )
+      }
+    )
+  ),
+];
+
+let tests = ("TypSource", unit_tests @ tint_tests @ property_tests);

@@ -82,7 +82,8 @@ module Shortcuts = {
  * the view layer supplies the text (see CodeEditable.perform_from_menu). */
 type command =
   | Perform(Action.t)
-  | PasteFromClipboard;
+  | PasteFromClipboard
+  | ToggleTypeSource(Id.t);
 
 let action_item = (~shortcut=?, ~tooltip=?, ~enabled=true, label, action) =>
   Menu.action_item(
@@ -427,8 +428,29 @@ let refractor_actions_data =
  * 2. Add it to the appropriate section in get_sections below
  * ============================================================ */
 
+let type_source_data =
+    (
+      ~held_sources: list(Id.t),
+      ~info_map: Language.Statics.Map.t,
+      ci: option(Language.Info.t),
+    )
+    : list(Menu.item(command)) =>
+  switch (ci) {
+  | Some((InfoExp(_) | InfoPat(_) | InfoTyp(_)) as info) =>
+    let id = Language.Info.id_of(info);
+    if (List.mem(held_sources, id, ~equal=Id.equal)) {
+      [command_item("Deselect type source", ToggleTypeSource(id))];
+    } else if (Language.TypSource.is_source(info_map, id)) {
+      [command_item("Select type source", ToggleTypeSource(id))];
+    } else {
+      [];
+    };
+  | _ => []
+  };
+
 let get_sections =
     (
+      ~held_sources: list(Id.t),
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
@@ -437,7 +459,9 @@ let get_sections =
   let ci = Indicated.ci_of(z, info_map);
   [
     /* Section 1: Navigation & Selection */
-    jump_to_binding_data(ci) @ select_current_term_data(),
+    jump_to_binding_data(ci)
+    @ select_current_term_data()
+    @ type_source_data(~held_sources, ~info_map, ci),
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
@@ -467,12 +491,13 @@ let flatten_sections =
 
 let get_all_items =
     (
+      ~held_sources: list(Id.t),
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~info_map, ~elaborated, z));
+  flatten_sections(get_sections(~held_sources, ~info_map, ~elaborated, z));
 
 /* ============================================================
  * Update + keyboard
@@ -496,6 +521,7 @@ module WithContext = {
    * `Some(effect)` for handled keys, `None` to let the editor see them. */
   let handle_listener_key =
       (
+        ~held_sources: list(Id.t),
         ~info_map: Language.Statics.Map.t,
         ~elaborated: Language.Exp.t,
         ~zipper: Zipper.t,
@@ -505,7 +531,7 @@ module WithContext = {
         key_str: string,
       )
       : option(Ui_effect.t(unit)) => {
-    let items = get_all_items(~info_map, ~elaborated, zipper);
+    let items = get_all_items(~held_sources, ~info_map, ~elaborated, zipper);
     Menu.key_dispatcher(
       ~items,
       ~dispatch_menu,
@@ -557,6 +583,7 @@ let get_direction =
 
 let view =
     (
+      ~held_sources: list(Id.t),
       ~inject: command => Ui_effect.t(unit),
       ~inject_menu: Menu.action => Ui_effect.t(unit),
       ~syntax: Haz3lcore.CachedSyntax.t,
@@ -568,7 +595,7 @@ let view =
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~info_map, ~elaborated, z);
+  let items = get_all_items(~held_sources, ~info_map, ~elaborated, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,

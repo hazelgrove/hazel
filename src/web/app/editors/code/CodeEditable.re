@@ -612,6 +612,10 @@ module View = {
        result is dispatched as the real Paste, closing the menu
        immediately. Both are Effects, so the clipboard is touched when the
        row fires rather than when its Effect is built. */
+    let held_sources =
+      List.map(globals.type_sources.held, ~f=(h: Globals.TypeSources.held) =>
+        h.source
+      );
     let perform_from_menu = (c: ContextMenu.command): Ui_effect.t(unit) =>
       switch (c) {
       | Perform(Copy) =>
@@ -621,6 +625,11 @@ module View = {
       | PasteFromClipboard =>
         Effect.Many([
           paste_from_clipboard(),
+          inject(ContextMenu(ContextMenu.Model.Close)),
+        ])
+      | ToggleTypeSource(id) =>
+        Effect.Many([
+          globals.inject_global(ToggleTypeSource([id])),
           inject(ContextMenu(ContextMenu.Model.Close)),
         ])
       | Perform(a) => inject(Perform(a))
@@ -634,6 +643,7 @@ module View = {
       ~handle_key=
         key_str =>
           ContextMenu.WithContext.handle_listener_key(
+            ~held_sources,
             ~info_map=model.statics.info_map,
             ~elaborated=model.statics.elaborated,
             ~zipper=model.editor.state.zipper,
@@ -678,6 +688,7 @@ module View = {
                   [],
                 ),
                 ContextMenu.view(
+                  ~held_sources,
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,

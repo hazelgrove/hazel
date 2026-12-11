@@ -99,63 +99,121 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
   );
 };
 
-let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
-  secondary: AutoFormat,
-  parenthesization: Defensive,
-  label_format: QuoteWhenNecessary,
-  inline: true,
-  fold_case_clauses: false,
-  fold_fn_bodies: `NoFold,
-  hide_fixpoints: false,
-  show_ascriptions: true,
-  show_filters: false,
-  show_unknown_as_hole: true,
-  use_literal_lexemes: false,
-  hole_tiles: false,
-  project_tables: false,
-};
+let code_view_settings = TypeSourceView.settings;
 
 let view_any = (~globals, any: Any.t) =>
   any
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-/* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Each type
-   variable the program binds is a link to where it is bound. */
 let view_type =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
-  let tys = Option.value(together, ~default=[typ]);
-  let (segment, vars) =
-    Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=code_view_settings,
-      ~show=Typ.show_vars_in(~ctx, tys),
-      typ,
-    );
-  /* The click is the link's alone: a type is also shown inside things that
-     are themselves clicked, such as a row of the problems sidebar. */
-  let link = site => [
-    Attr.class_("binding-link"),
-    Attr.on_click(_ =>
+    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t =>
+  TypeSourceView.view(~globals, ~ctx, ~together?, typ) |> code_box_container;
+
+let source_menu_view = (~globals: Globals.t): list(Node.t) =>
+  switch (globals.type_sources.menu) {
+  | None => []
+  | Some(menu) =>
+    let item = (label, action: Globals.Action.t) =>
+      div(
+        ~attrs=[
+          clss(["named-menu-item"]),
+          Attr.on_pointerdown(_ =>
+            Effect.Many([
+              Effect.Stop_propagation,
+              Effect.Prevent_default,
+              globals.inject_global(CloseTypeSourceMenu),
+              globals.inject_global(action),
+            ])
+          ),
+        ],
+        [text(label)],
+      );
+    let held =
+      List.exists(
+        menu.sources,
+        ~f=Globals.TypeSources.is_held(globals.type_sources.held),
+      );
+    let jumps =
+      List.mapi(menu.sources, ~f=(i, source) =>
+        item(
+          List.length(menu.sources) > 1
+            ? Printf.sprintf("jump to source %d", i + 1) : "jump to source",
+          JumpToTypeSource(menu.sources, source),
+        )
+      );
+    let binders =
+      List.map(menu.binders, ~f=((binder, name)) =>
+        item("jump to binder (" ++ name ++ ")", JumpToTile(binder))
+      );
+    let definition =
+      Option.value_map(menu.definition, ~default=[], ~f=site =>
+        [item("jump to type definition", JumpToTileInActiveEditor(site))]
+      );
+    let toggle =
+      List.is_empty(menu.sources)
+        ? []
+        : [
+          item(
+            held ? "deselect type source" : "select type source",
+            ToggleTypeSource(menu.sources),
+          ),
+        ];
+    let clear =
+      Globals.TypeSources.tints_held(globals.type_sources.held) > 1
+        ? [item("deselect all type sources", ClearTypeSources)] : [];
+    let items = jumps @ definition @ binders @ toggle @ clear;
+    let close =
       Effect.Many([
         Effect.Stop_propagation,
-        globals.inject_global(JumpToTileInActiveEditor(site)),
-      ])
-    ),
-  ];
-  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-  let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find(vars, tile)) {
-    | Some({site: None, tag: None, _})
-    | None => None
-    | Some({site, tag, _}) =>
-      Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
-        after: Option.value_map(tag, ~default=[], ~f=after_tag),
-      })
-    };
-  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
-};
+        globals.inject_global(CloseTypeSourceMenu),
+      ]);
+    [
+      div(
+        ~attrs=[
+          clss(["context-menu-backdrop"]),
+          Attr.on_pointerdown(_ => close),
+          Attr.on_contextmenu(_ =>
+            Effect.Many([Effect.Prevent_default, close])
+          ),
+        ],
+        [],
+      ),
+      div(
+        ~attrs=[
+          clss([
+            "type-source-menu",
+            "context-menu",
+            "nut-menu",
+            menu.y > Float.of_int(Js_of_ocaml.Dom_html.window##.innerHeight)
+            /. 2.
+              ? "open-up-right" : "open-down-right",
+          ]),
+          Attr.create(
+            "style",
+            Printf.sprintf(
+              "position: fixed; left: %fpx; top: %fpx;",
+              menu.x,
+              menu.y,
+            ),
+          ),
+        ],
+        [
+          div(
+            ~attrs=[clss(["group"])],
+            [
+              div(
+                ~attrs=[clss(["contents"])],
+                List.is_empty(items)
+                  ? [item("no type source here", CloseTypeSourceMenu)]
+                  : items,
+              ),
+            ],
+          ),
+        ],
+      ),
+    ];
+  };
 
 /* A name shown as type syntax that refers to no type variable in scope: a
    sum's constructor, or the binder at the cursor. Unlike view_type, it
@@ -593,7 +651,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
     )
 
   | TypeAlias(name, ty_lookup) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(name) |> Typ.temp),
       text("is equal to"),
       view_type(ty_lookup),
     ]
@@ -616,7 +674,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   let view_type = view_type(~globals, ~ctx);
   switch (m) {
   | TypFreeTypeVariable(name) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.temp),
       text("not found"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
@@ -813,7 +871,7 @@ let exp_mark_err_view =
       text("Function argument type"),
       view_type(ty),
       text("inconsistent with"),
-      view_type(Prod([]) |> Typ.fresh),
+      view_type(Prod([]) |> Typ.temp),
     ])
   | TupleExtensionRequiresTuples =>
     div_err([text("Tuple extension requires tuple")])
@@ -1155,17 +1213,17 @@ let tpat_view =
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
           text("Can't shadow base type"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | TPatShadowsType(name, TyAlias) =>
         div_err([
           text("Can't shadow existing alias"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | TPatShadowsType(name, TyVar) =>
         div_err([
           text("Can't shadow existing type variable"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | _ => div_err([text("Type pattern error")])
       }
@@ -1230,7 +1288,11 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+  let bar_view = nodes =>
+    div(
+      ~attrs=[Attr.id("bottom-bar")],
+      nodes @ source_menu_view(~globals),
+    );
   let err_view = err =>
     bar_view([
       div(

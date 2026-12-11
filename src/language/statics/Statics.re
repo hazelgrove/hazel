@@ -202,6 +202,7 @@ and uexp_to_info_map =
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
+  let ana = TypSource.stamp_below(ancestors, ana);
   let ids = IdTagged.ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
   let add =
@@ -229,6 +230,8 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
+    let elab_syn_ty = TypSource.stamp_at(Exp.rep_id(user_term), elab_syn_ty);
+    let syn_ty = TypSource.stamp_at(Exp.rep_id(user_term), syn_ty);
     let mismatch = expectation_mismatch_mark(ctx, ana, elab_syn_ty);
     let marks =
       switch (mismatch) {
@@ -745,6 +748,10 @@ and uexp_to_info_map =
       let (syn_v, marks_v) =
         switch (Ctx.lookup_var(ctx, name)) {
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
+        | Some(var) when Id.equal(var.id, Id.invalid) => (
+            TypSource.unsourced(var.typ),
+            [],
+          )
         | Some(var) => (var.typ, [])
         };
       add(
@@ -869,7 +876,7 @@ and uexp_to_info_map =
         | None =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[NoMeet(PolyEq, Typ.add_source(ids, tys))],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -878,7 +885,7 @@ and uexp_to_info_map =
         | Some(ty) when Typ.has_fun_up_to_aliases(ctx, ty) =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[CompareFun(ty)],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -887,7 +894,7 @@ and uexp_to_info_map =
         | Some(_) =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -1631,7 +1638,7 @@ and uexp_to_info_map =
           | Some(typ) =>
             add(
               ~elab_term=dot_elab,
-              ~elab_syn_ty=List(typ) |> Typ.fresh,
+              ~elab_syn_ty=List(typ) |> Typ.temp,
               ~marks=[],
               ~dot_labels=available_labels,
               ~co_ctx=dot_co_ctx,
@@ -2517,7 +2524,7 @@ and uexp_to_info_map =
         go_pat(
           ~is_synswitch=false,
           ~co_ctx=CoCtx.empty,
-          ~ana=Typ.fresh(ProofOf(e1)),
+          ~ana=Typ.temp(ProofOf(e1)),
           p,
           m,
         );
@@ -3069,6 +3076,7 @@ and upat_to_info_map =
       m: Map.t,
     )
     : (Info.pat, Pat.t, Map.t) => {
+  let ana = TypSource.stamp_below(ancestors, ana);
   let ids = IdTagged.ids(upat);
   let (term, rewrap) = Pat.unwrap(upat);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
@@ -3092,6 +3100,8 @@ and upat_to_info_map =
         m: Id.Map.t(Info.t),
       )
       : (Info.pat, Pat.t, Map.t) => {
+    let elab_syn_ty = TypSource.stamp_at(Pat.rep_id(user_term), elab_syn_ty);
+    let syn_ty = TypSource.stamp_at(Pat.rep_id(user_term), syn_ty);
     let marks =
       if (!List.is_empty(marks)) {
         marks;
@@ -3411,7 +3421,7 @@ and upat_to_info_map =
          performed for `Let` patterns once the def's type is known. */
       let (hd, hd_elab, m) = go(~ctx, ~ana=refined_inner, hd, m);
       let (tl, tl_elab, m) =
-        go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
+        go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.temp, tl, m);
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~elab_syn_ty=List(hd.elab_syn_ty) |> Typ.temp,
@@ -3434,7 +3444,9 @@ and upat_to_info_map =
       /* NOTE: The self type assigned to pattern variables (Unknown)
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
-      let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
+      let ctx_typ =
+        fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp)
+        |> TypSource.stamp_at(Pat.rep_id(upat));
       let entry =
         Ctx.VarEntry({
           name,

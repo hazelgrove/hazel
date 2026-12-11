@@ -126,6 +126,16 @@ module Update = {
     };
   };
 
+  let info_map = (model: Model.t): Language.StaticsBase.Map.t =>
+    get_problem_editors(model)
+    |> List.concat_map(~f=snd)
+    |> List.fold(~init=Id.Map.empty, ~f=(map, editor: CodeEditable.Model.t) =>
+         Id.Map.merge_skewed(
+           map, editor.statics.info_map, ~combine=(~key as _, a, _) =>
+           a
+         )
+       );
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type benchmark_action =
     | Start
@@ -152,7 +162,14 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
-    let jump_to_tile = id => {
+    let with_type_sources = (f, model: Model.t): Model.t => {
+      ...model,
+      globals: {
+        ...model.globals,
+        type_sources: f(model.globals.type_sources),
+      },
+    };
+    let jump_to_tile = (id, model: Model.t) => {
       let jump =
         Editors.Selection.jump_to_tile(
           ~settings=model.globals.settings,
@@ -225,7 +242,7 @@ module Update = {
         },
       }
       |> Updated.return(~scroll=Never);
-    | JumpToTile(id) => jump_to_tile(id)
+    | JumpToTile(id) => jump_to_tile(id, model)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
         Editors.Selection.get_cursor_info(
@@ -244,7 +261,7 @@ module Update = {
         | _ => None
         };
       switch (move) {
-      | None => jump_to_tile(id)
+      | None => jump_to_tile(id, model)
       | Some(action) =>
         let* editors =
           Editors.Update.update(
@@ -388,6 +405,77 @@ module Update = {
           editors,
         };
       };
+    | ToggleTypeSource(ids) =>
+      let sources = Language.TypSource.sources(info_map(model), ids);
+      model
+      |> with_type_sources(type_sources =>
+           {
+             held: Globals.TypeSources.toggle(sources, type_sources.held),
+             menu: None,
+           }
+         )
+      |> return(~is_edit=false, ~scroll=Never, ~historic=false);
+    | JumpToTypeSource(sources, target) =>
+      let model =
+        model
+        |> with_type_sources(type_sources =>
+             {
+               held: Globals.TypeSources.hold(sources, type_sources.held),
+               menu: None,
+             }
+           );
+      jump_to_tile(target, model);
+    | OpenTypeSourceMenu(x, y, ids, definition) =>
+      let info_map = info_map(model);
+      let focus =
+        Editors.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=model.selection,
+          model.editors,
+        ).
+          info
+        |> Option.map(~f=Language.Info.id_of);
+      let binders =
+        Option.value_map(focus, ~default=[], ~f=focus =>
+          Language.TypSource.binders(info_map, focus)
+        )
+        |> List.filter_map(~f=id =>
+             switch (Id.Map.find(info_map, id)) {
+             | Some(
+                 Language.Info.InfoPat({user_term: {term: Var(x), _}, _}),
+               ) =>
+               Some((id, x))
+             | _ => None
+             }
+           );
+      model
+      |> with_type_sources(type_sources =>
+           {
+             ...type_sources,
+             menu:
+               Some({
+                 x,
+                 y,
+                 sources: Language.TypSource.sources(info_map, ids),
+                 binders,
+                 definition,
+               }),
+           }
+         )
+      |> return_quiet;
+    | CloseTypeSourceMenu =>
+      model
+      |> with_type_sources(type_sources =>
+           {
+             ...type_sources,
+             menu: None,
+           }
+         )
+      |> return_quiet
+    | ClearTypeSources =>
+      model
+      |> with_type_sources(_ => Globals.TypeSources.init)
+      |> return(~is_edit=false, ~scroll=Never, ~historic=false)
     | Log(_)
     | Undo
     | Redo
@@ -577,6 +665,43 @@ module Update = {
             )
           }
         );
+      let shown =
+        get_problem_editors({
+          ...model,
+          editors,
+        })
+        |> List.concat_map(~f=snd);
+      let live = (h: Globals.TypeSources.held) =>
+        List.exists(shown, ~f=(editor: CodeEditable.Model.t) =>
+          Id.Map.mem(editor.statics.info_map, h.source)
+        );
+      let model = {
+        ...model,
+        globals: {
+          ...model.globals,
+          type_sources: {
+            ...model.globals.type_sources,
+            held: List.filter(model.globals.type_sources.held, ~f=live),
+          },
+        },
+      };
+      let color_highlights =
+        switch (model.globals.type_sources.held) {
+        | [] => color_highlights
+        | held =>
+          Some(
+            List.fold(
+              held,
+              ~init=Option.value(color_highlights, ~default=Id.Map.empty),
+              ~f=(acc, h) =>
+              Id.Map.set(
+                acc,
+                ~key=h.source,
+                ~data="source-" ++ Globals.TypeSources.tint_name(h.tint),
+              )
+            ),
+          )
+        };
       let globals = Globals.Update.calculate(color_highlights, model.globals);
       {
         ...model,
