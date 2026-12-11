@@ -154,6 +154,20 @@
   margin-right: 1px;
 }
 
+/* on, but waiting for a setting it needs (Evaluation while Types is off):
+   still checked, in a faded accent */
+#settings-panel .settings-toggle.waiting .settings-name {
+  color: var(--text-muted);
+}
+
+#settings-panel .settings-toggle.waiting .toggle-switch.active {
+  background-color: color-mix(
+    in srgb,
+    var(--primary-accent) 40%,
+    var(--toggle-track)
+  );
+}
+
 /* multi-way settings: the control spans the row under the name, with
    the description beneath */
 #settings-panel .settings-choice {
