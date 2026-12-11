@@ -659,7 +659,9 @@ let toggle_statics =
    Sound type is represented as Var("Sound"). */
 let rec is_sound_type = (ty: Typ.t): bool =>
   switch (ty.term) {
-  | Var("Sound") => true
+  | Var(x)
+      when Option.equal(String.equal, TyVar.as_written(x), Some("Sound")) =>
+    true
   | Parens(inner) => is_sound_type(inner)
   | _ => false
   };
@@ -673,7 +675,7 @@ let can_player = (id: Id.t, info_map: Statics.Map.t): bool => {
   } else {
     /* Check if the expression has type Sound */
     switch (Statics.Map.lookup(id, info_map)) {
-    | Some(InfoExp({ty, _})) => is_sound_type(ty)
+    | Some(InfoExp(info)) => is_sound_type(Statics.refined_by_ana(info))
     | _ => false
     };
   };
