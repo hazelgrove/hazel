@@ -436,8 +436,8 @@ let expectation_mismatch_mark =
    that does not fit `ana`, with the part of ana it was expected to be. Steps
    into parentheses, lists, arrows, labels, tuples whose entries line up,
    sums with the same constructors (order-insensitive) and matching argument
-   presence, and `rec`/`poly` (`forall`) binders (using Typ.shared_binder and
-   Typ.bind_apart, matching Typ.meet), while ann and ana agree in form and
+   presence, and `rec`/`poly` (`forall`) binders (alpha-renaming ana's binder
+   to ann's and binding it abstractly), while ann and ana agree in form and
    only one of the parts within does not fit. Written-side type variables and
    aliases, projections, projectors, signatures, proof types, and forms that
    differ are marked whole (type application should be added with #2254).
@@ -512,6 +512,53 @@ let rec misfit_part =
         )
       | _ => None
       };
+    /* Step into the bodies of matching `Rec` or `Poly` binders: alpha-rename
+       ana's binder to ann's (keeping ann's ids intact), bind it abstractly
+       in ctx (as Typ.meet does, so Var(t) meets only itself), and recurse.
+       Returns None (mark whole) if renaming would shadow or capture. */
+    let shadows = name =>
+      Option.is_some(Ctx.lookup_tvar(ctx, name))
+      || Ctx.is_base_typ(TyVar.of_written(TyVar.written(name)));
+    let under_binder = (ann_tp, ann_body, ana_tp, ana_body) =>
+      switch (TPat.tyvar_of_utpat(ann_tp), TPat.tyvar_of_utpat(ana_tp)) {
+      | (Some(ann_name), Some(ana_name)) =>
+        if (shadows(ann_name)) {
+          None;
+        } else if (TyVar.equal(ann_name, ana_name)) {
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        } else if (List.mem(
+                     Typ.free_vars(~bound=[ana_name], ana_body),
+                     ann_name,
+                     ~equal=TyVar.equal,
+                   )) {
+          None;
+        } else {
+          let ana_body =
+            Typ.subst(Typ.temp(Var(ann_name)), ana_tp, ana_body);
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (Some(ann_name), None) =>
+        if (shadows(ann_name)
+            || List.mem(
+                 Typ.free_vars(ana_body),
+                 ann_name,
+                 ~equal=TyVar.equal,
+               )) {
+          None;
+        } else {
+          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (None, Some(ana_name)) =>
+        if (List.mem(Typ.free_vars(ana_body), ana_name, ~equal=TyVar.equal)) {
+          None;
+        } else {
+          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
+        }
+      | (None, None) => misfit_part(ctx, ~ann=ann_body, ~ana=ana_body)
+      };
     let within =
       switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
       | (Parens(inner), _)
@@ -535,12 +582,7 @@ let rec misfit_part =
         )
       | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body))
       | (Poly(ann_tp, ann_body), Poly(ana_tp, ana_body)) =>
-        /* Pass ana first so shared_binder prefers ann's written binder name
-           (keeping its AST ids intact) unless it shadows, names a base type,
-           or would capture. */
-        let (tp, ana_body, ann_body) =
-          Typ.shared_binder(ctx, ana_tp, ana_body, ann_tp, ann_body);
-        misfit_part(Typ.bind_apart(ctx, tp), ~ann=ann_body, ~ana=ana_body);
+        under_binder(ann_tp, ann_body, ana_tp, ana_body)
       /* Forms that differ, and written-side type variables/aliases,
          projections/extensions, projectors, signatures, and proof types, are
          marked whole. Type application should be added with #2254. */

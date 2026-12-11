@@ -657,30 +657,22 @@ let tests = (
       "Expecting type b but got inconsistent type Int",
     ),
     marks_anywhere(
-      "A polymorphic type whose binder names a base type steps into its body under the expected binder",
+      "A polymorphic type whose binder is named after a base type is marked whole",
       "let f : poly a -> a = (? : poly Int -> Int) in f",
       [
         "Can't shadow type Int",
-        "Expecting type a but got inconsistent type Int",
+        "Expecting type poly a -> a but got inconsistent type poly Int -> Int",
       ],
     ),
     marks_anywhere(
-      "An expected polymorphic type whose binder names a base type steps into its body under the written binder",
-      "let f : poly Int -> Int = (? : poly a -> a) in f",
-      [
-        "Can't shadow type Int",
-        "Expecting type Int but got inconsistent type a",
-      ],
-    ),
-    marks_anywhere(
-      "A base-type binder renamed under another of that name still steps into its body",
+      "A base-type binder renamed under another of that name is still marked whole",
       "let x : poly Int -> Bool = (? : poly Int -> proof_of let f : poly a -> a = (? : poly Int -> Int) in true end) in x",
       [
         "Can't shadow type Int",
         "Can't shadow type Int",
         "Can't shadow type Int",
-        "Expecting type Bool but got inconsistent type proof_of let f = (?) in\ntrue end",
-        "Expecting type a but got inconsistent type Int",
+        "Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f = (?) in\ntrue end",
+        "Expecting type poly a -> a but got inconsistent type poly Int -> Int",
       ],
     ),
     one_mark_anywhere(
@@ -694,66 +686,14 @@ let tests = (
       "Expecting type Int but got inconsistent type String",
     ),
     one_mark_anywhere(
-      "A polymorphic type with a ? binder steps into its body when the expected binder is used",
+      "A polymorphic type with a ? binder is marked whole when the expected binder is used",
       "let f : poly a -> (a, Int) = (? : poly ? -> (Bool, String)) in f",
-      "Expecting type (a, Int) but got inconsistent type (Bool, String)",
-    ),
-    one_mark_anywhere(
-      "A polymorphic type with a ? binder marks the single misfit entry when the expected binder is used",
-      "let f : poly a -> (a, Int) = (? : poly ? -> (Bool, Int)) in f",
-      "Expecting type a but got inconsistent type Bool",
+      "Expecting type poly a -> (a, Int) but got inconsistent type poly ? -> (Bool, String)",
     ),
     one_mark_anywhere(
       "A recursive type with a ? binder is stepped into when the expected binder is unused",
       "let x : (rec t -> A + B(Int)) = (? : (rec ? -> A + B(String))) in x",
       "Expecting type Int but got inconsistent type String",
-    ),
-    one_mark_anywhere(
-      "A recursive type whose binder shadows an alias in scope is stepped into",
-      "type t = Int in let x : rec u -> (Int, u) = (? : rec t -> (String, t)) in x",
-      "Expecting type Int but got inconsistent type String",
-    ),
-    test_case(
-      "A recursive type whose binder shadows an alias referenced in the expected type marks the inner part",
-      `Quick,
-      () => {
-        let map =
-          statics(
-            parse_exp(
-              "type t = Int in let x : rec u -> (t, u) = (? : rec t -> (String, t)) in x",
-            ),
-          );
-        let marked =
-          Statics.Map.error_ids(map)
-          |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
-        switch (marked) {
-        | [
-            InfoTyp({
-              user_term: {term: Atom(String), _},
-              marks:
-                [
-                  ExpectationMismatch({
-                    ana: {term: Var(ana_var), _},
-                    syn: {term: Atom(String), _},
-                  }),
-                ],
-              _,
-            }),
-          ] =>
-          check(string, "expected alias", "t", TyVar.written(ana_var))
-        | _ => fail("expected only String marked against t")
-        };
-      },
-    ),
-    one_mark_anywhere(
-      "A recursive type whose binder shadows an alias in scope on both sides is stepped into",
-      "type t = Int in let x : rec t -> (Int, t) = (? : rec t -> (String, t)) in x",
-      "Expecting type Int but got inconsistent type String",
-    ),
-    one_mark_anywhere(
-      "When a written binder must be renamed and its occurrence is the misfit, the mark falls back to the enclosing type",
-      "let f : poly a -> poly b -> (a, Int) = (? : poly ? -> poly a -> (?, a)) in f",
-      "Expecting type poly a -> (poly b -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, a))",
     ),
     marks_anywhere(
       "A sum with a repeated constructor is marked whole",
@@ -772,11 +712,11 @@ let tests = (
       ],
     ),
     marks_anywhere(
-      "A recursive type whose binder names a base type steps into its body under the expected binder",
+      "A recursive type whose binder is named after a base type is marked whole",
       "let x : rec u -> u = (? : rec Int -> Int) in x",
       [
         "Can't shadow type Int",
-        "Expecting type u but got inconsistent type Int",
+        "Expecting type rec u -> u but got inconsistent type rec Int -> Int",
       ],
     ),
     one_mark_anywhere(

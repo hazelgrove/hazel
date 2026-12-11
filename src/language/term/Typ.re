@@ -621,9 +621,8 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
 /* One binder to compare the bodies of two binding forms under where ctx
    is in scope, [body1] bound by [tp1] and [body2] by [tp2], with each body
    renamed to it. Its name must not be free in either form, or renaming
-   would capture that free variable, must not shadow, and must not name a
-   base type: the second binder, else the first, else one of them renamed
-   apart. */
+   would capture that free variable, and it must not shadow: the second
+   binder, else the first, else one of them renamed apart. */
 let shared_binder =
     (ctx: Ctx.t, tp1: TPat.t, body1: t, tp2: TPat.t, body2: t)
     : (TPat.t, t, t) => {
@@ -633,8 +632,6 @@ let shared_binder =
   let free_in = (x, free) =>
     List.mem(Lazy.force(free), x, ~equal=TyVar.equal);
   let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
-  let is_base_typ = x =>
-    Ctx.is_base_typ(TyVar.of_written(TyVar.written(x)));
   /* [tp], of name [x], renamed apart from both forms and from ctx; it keeps
      its id, so the shared binder is still one written in the program. */
   let fresh_binder = (x, tp) => {
@@ -657,14 +654,12 @@ let shared_binder =
       body1,
       body2,
     ) /* no renaming needed */
-  | (_, Some(x2))
-      when !free_in(x2, free1) && !shadows(ctx, tp2) && !is_base_typ(x2) => (
+  | (_, Some(x2)) when !free_in(x2, free1) && !shadows(ctx, tp2) => (
       tp2,
       rename(x2, tp1, body1),
       body2,
     )
-  | (Some(x1), _)
-      when !free_in(x1, free2) && !shadows(ctx, tp1) && !is_base_typ(x1) => (
+  | (Some(x1), _) when !free_in(x1, free2) && !shadows(ctx, tp1) => (
       tp1,
       body1,
       rename(x1, tp2, body2),
