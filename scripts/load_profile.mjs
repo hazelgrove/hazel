@@ -85,7 +85,8 @@ const summarize = (profile) => {
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME || "/usr/bin/google-chrome",
   headless: true,
-  args: ["--no-sandbox", "--window-size=1600,1000"],
+  args: ["--no-sandbox", "--window-size=1600,1000", "--js-flags=--stack-size=4000"],
+  protocolTimeout: 300000,
 });
 const results = [];
 for (const slug of slugs) {
@@ -99,6 +100,9 @@ for (const slug of slugs) {
     await s.send("Profiler.start");
     sessions.push({ name, s });
   };
+  const pageErrors = [];
+  page.on("pageerror", (e) => pageErrors.push(String(e.message || e).slice(0, 300)));
+  page.on("console", (m) => { if (m.type() === "error") pageErrors.push("console: " + m.text().slice(0, 300)); });
   page.on("workercreated", (w) => start(`worker${sessions.length}`, w.client).catch((e) => console.log("worker profile:", e.message)));
   await start("page", await page.target().createCDPSession());
   const url = `${base}/?${slug ? `slide=${slug}&` : ""}fresh=1&frames=timer`;
@@ -111,7 +115,7 @@ for (const slug of slugs) {
     await page.waitForFunction(
       () => !document.querySelector(".loading") &&
         (!location.search.includes("slide=livelits") || document.querySelector(".user-livelit svg, .user-livelit canvas, .user-livelit hazel-canvas, .user-livelit table, .user-livelit button")),
-      { polling: 250, timeout: 240000 });
+      { polling: 250, timeout: 120000 });
     tReady = Date.now() - t0;
   } catch (e) { err = e.message; }
   await new Promise((r) => setTimeout(r, 1500)); // the first frames after the draw
@@ -129,7 +133,8 @@ for (const slug of slugs) {
       targets[name] = summarize(profile);
     } catch (e) { targets[name] = { error: e.message }; }
   }
-  const r = { slug, url, dom_ms: tDom, ready_ms: tReady, wait_error: err, counts, targets };
+  const r = { slug, url, dom_ms: tDom, ready_ms: tReady, wait_error: err, page_errors: pageErrors.slice(0, 20), counts, targets };
+  if (pageErrors.length) console.log(`  page errors: ${JSON.stringify(pageErrors.slice(0, 5))}`);
   results.push(r);
   console.log(`\n== ${slug || "(start page)"}: dom ${tDom} ms, drawn ${tReady} ms${err ? ` (${err})` : ""}`);
   for (const [name, t] of Object.entries(targets)) {
