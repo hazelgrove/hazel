@@ -20,6 +20,12 @@ open Util;
  * invokes the checker.
  */
 
+type step_result = {
+  auto_incoming: list((string, Exp.t)),
+  auto_outgoing: list((Exp.t, string)),
+  outgoing: Exp.t,
+};
+
 /* Where a `step_fn` takes its step: at the first redex in evaluation
  * order, or only at the root of the expression it is given. */
 type redex_at =
@@ -27,12 +33,14 @@ type redex_at =
   | Root;
 
 type step_fn =
-  (~env: Environment.t(Exp.t), ~at: redex_at, Exp.t) => option(Exp.t);
+  (~env: Environment.t(Exp.t), ~at: redex_at, Exp.t) => option(step_result);
 
 let record =
     (
       ~ctx: NewSemanticCtx.t,
       ~marks: list(ProofMark.t)=[],
+      ~auto_incoming: list((string, Exp.t))=[],
+      ~auto_outgoing: list((Exp.t, string))=[],
       ~obligations: list(Obligation.t)=[],
       id: Id.t,
       incoming: option(Exp.t),
@@ -44,6 +52,8 @@ let record =
     id,
     {
       incoming,
+      auto_incoming,
+      auto_outgoing,
       outgoing,
       marks,
       obligations,
@@ -122,8 +132,8 @@ module Discharge = {
       };
     let rec go = (fuel, e) =>
       switch (fuel <= 0 ? None : step(~env, ~at=Anywhere, e)) {
-      | Some(outgoing) when has_subterm(is_error, outgoing) => outgoing
-      | Some(outgoing) => go(fuel - 1, outgoing)
+      | Some({outgoing, _}) when has_subterm(is_error, outgoing) => outgoing
+      | Some({outgoing, _}) => go(fuel - 1, outgoing)
       | None => e
       };
     go(1000, e);
@@ -249,6 +259,13 @@ let rec peel_stmt_binders =
 
 // Rewrite steps
 
+/* A rewrite step's effect, for a step that only rewrites. */
+let rewritten = (outgoing: Exp.t): step_result => {
+  auto_incoming: [],
+  auto_outgoing: [],
+  outgoing,
+};
+
 /* `rewrite <rule> end`: rewrite the goal with a rule in scope. */
 module Axiom = {
   /* The rewritten goal, with the rule's assumptions instantiated by the
@@ -348,7 +365,7 @@ module Axiom = {
         ~instantiation: option((Exp.t, Exp.t)),
         goal: Exp.t,
       )
-      : result((Exp.t, list(Obligation.t)), ProofMark.t) => {
+      : result((step_result, list(Obligation.t)), ProofMark.t) => {
     open Result.Syntax;
     let* equality =
       ProofSyntax.exp_to_name(equality)
@@ -378,7 +395,7 @@ module Axiom = {
         ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Premise),
         conditions,
       );
-    Ok((out, obligations));
+    Ok((rewritten(out), obligations));
   };
 };
 
@@ -530,13 +547,23 @@ module Beta = {
 module Eval = {
   let check =
       (~step: step_fn, ~env: Environment.t(Exp.t), goal: Exp.t)
-      : result((Exp.t, list(Obligation.t)), ProofMark.t) => {
+      : result((step_result, list(Obligation.t)), ProofMark.t) => {
     let fold = Definitions.fold(env);
     switch (step(~env, ~at=Root, goal)) {
-    | Some(outgoing) => Ok((fold(outgoing), []))
+    | Some({auto_incoming, auto_outgoing, outgoing}) =>
+      Ok((
+        {
+          auto_incoming:
+            List.map(~f=((j, e)) => (j, fold(e)), auto_incoming),
+          auto_outgoing:
+            List.map(~f=((e, j)) => (fold(e), j), auto_outgoing),
+          outgoing: fold(outgoing),
+        },
+        [],
+      ))
     | None =>
       switch (Beta.redex(~env, goal)) {
-      | Some(contracted) => Ok((fold(contracted), []))
+      | Some(contracted) => Ok((rewritten(fold(contracted)), []))
       | None => Error(ProofMark.NothingToStep)
       }
     };
@@ -553,7 +580,8 @@ let check_rewrite =
       ~ctx: NewSemanticCtx.t,
       ~id: Id.t,
       incoming: option(Exp.t),
-      apply: Exp.t => result((Exp.t, list(Obligation.t)), ProofMark.t),
+      apply:
+        Exp.t => result((step_result, list(Obligation.t)), ProofMark.t),
     )
     : (option(Exp.t), ProofMap.t) =>
   switch (incoming) {
@@ -570,11 +598,20 @@ let check_rewrite =
     )
   | Some(goal) =>
     switch (apply(goal)) {
-    | Ok((outgoing, obligations)) =>
+    | Ok(({auto_incoming, auto_outgoing, outgoing}, obligations)) =>
       let outgoing = Some(outgoing);
       (
         outgoing,
-        record(~ctx, ~obligations, id, incoming, outgoing, ProofMap.empty),
+        record(
+          ~ctx,
+          ~auto_incoming,
+          ~auto_outgoing,
+          ~obligations,
+          id,
+          incoming,
+          outgoing,
+          ProofMap.empty,
+        ),
       );
     | Error(mark) => (
         incoming,
