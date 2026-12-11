@@ -110,7 +110,8 @@ let tests = (
           | MultiHole(_) => true
           | Invalid(_)
           | EmptyHole
-          | Var(_) => false
+          | Var(_)
+          | Asc(_) => false
           },
         );
         check(

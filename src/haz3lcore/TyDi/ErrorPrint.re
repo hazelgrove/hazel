@@ -157,6 +157,9 @@ let exp_mark_to_string =
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | FreeHypothesis(name) => "Hypothesis " ++ name ++ " is not in scope"
+  | UnknownLawKind(kind) =>
+    "`" ++ kind ++ "` is not a kind of law. The kinds are " ++ Law.kind_names
+  | NotALaw(kind, mismatch) => Law.mismatch_message(kind, mismatch)
   | AxiomSlotNotHypothesis(_) => "Axiom slot must reference a hypothesis by name"
   | StandardFactOutsideForall => "Only a proof's forall step can name its binder's standardness fact"
   | InexhaustiveMatch(_) => "Match is not exhaustive"

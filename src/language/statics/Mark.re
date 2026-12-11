@@ -112,7 +112,9 @@ type t =
   | AxiomSlotNotHypothesis(Grammar.any_t(IdTagged.IdTag.t))
   /* `p !! h` outside a proof's `forall` step, the one place a binder can
    * name its standardness fact. */
-  | StandardFactOutsideForall;
+  | StandardFactOutsideForall
+  | UnknownLawKind(string)
+  | NotALaw(LawKind.t, Law.mismatch);
 
 /* Declaration-order tag index, derived by ppx_variants_conv. */
 let compare = (a: t, b: t): int =>

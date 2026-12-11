@@ -181,6 +181,8 @@ and hyp_pat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(Var.t)
+  /* `name : kind`, a fact the prover also uses as a law of that kind. */
+  | Asc(hyp_pat_t('a), hyp_pat_t('a))
 and hyp_pat_t('a) = Annotated.t(hyp_pat_term('a), 'a)
 and proof_term('a) =
   | Invalid(string)
@@ -719,6 +721,11 @@ and map_hyp_pat_annotation: 'a 'b. ('a => 'b, hyp_pat_t('a)) => hyp_pat_t('b) =
       | EmptyHole => EmptyHole
       | MultiHole(l) => MultiHole(List.map(~f=map_any_annotation(f), l))
       | Var(v) => Var(v)
+      | Asc(name, kind) =>
+        Asc(
+          map_hyp_pat_annotation(f, name),
+          map_hyp_pat_annotation(f, kind),
+        )
       },
     annotation: f(hp.annotation),
   }
@@ -1354,6 +1361,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let var = (~ann=?, v): hyp_pat_t(DefaultAnnotation.t) => {
       term: Var(v),
+      annotation: default_annotation(ann),
+    };
+    let asc = (~ann=?, name, kind): hyp_pat_t(DefaultAnnotation.t) => {
+      term: Asc(name, kind),
       annotation: default_annotation(ann),
     };
   };

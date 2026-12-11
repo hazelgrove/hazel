@@ -12,6 +12,8 @@ type entry = {
      the UI can show the fact, which is still in scope and still true,
      while saying that its name does not reach it. */
   is_shadowed: bool,
+  /* Declared a law of this kind (`Law`). */
+  kind: option(LawKind.t),
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -26,6 +28,7 @@ let add_exp = (name: string, exp: Exp.t, ctx: t) => {
       exp,
       is_captured: false,
       is_shadowed: false,
+      kind: None,
     },
     ...ctx,
   ];
@@ -47,7 +50,7 @@ let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
       ~f=
         entry =>
           switch (entry) {
-          | Ctx.TheoremEntry({name, id, prop: Some(prop)}) =>
+          | Ctx.TheoremEntry({name, id, prop: Some(prop), kind}) =>
             Some({
               name,
               rule: ProofRule.exp_to_rule(prop),
@@ -55,6 +58,7 @@ let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
               is_captured: List.Assoc.mem(captured, id, ~equal=Id.equal),
               /* Filled in below, once the whole list is known. */
               is_shadowed: false,
+              kind,
             })
           | Ctx.TheoremEntry({prop: None, _})
           | Ctx.VarEntry(_)
