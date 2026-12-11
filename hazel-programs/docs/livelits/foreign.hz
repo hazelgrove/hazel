@@ -73,7 +73,7 @@ let db = sightings(1.) in
 
 let rows = db.rows in
 let newest = fst(nth(rows, 0)) in
-let robins = length(filter(rows, fun (b, _n) -> b $== "robin")) in
+let robins = length(filter(rows, fun (b, _n) -> b == "robin")) in
 let summary = db.title ++ ": " ++ string_of_int(length(rows)) ++ " in all, " ++ string_of_int(robins) ++ " robins, the newest a " ++ newest in
 
 # ---- Seeing the answers as the data changes ---- #
