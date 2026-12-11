@@ -1,8 +1,8 @@
 # Hazel's opam overlay
 
 A tiny opam repository that `scripts/opam-repos.sh` (run by `make deps` and
-`make change-deps`) selects for the current switch as `hazel-overlay`, ranked
-first. Each entry shadows the same package version from the upstream
+`make change-deps`) selects for the current switch as
+`hazel-overlay-<checkout id>`, ranked first. Each entry shadows the same package version from the upstream
 repositories (opam.ocaml.org, and Jane Street's repository for the
 `v0.18~preview` packages) and adds one patch:
 
@@ -27,7 +27,7 @@ Handled elsewhere:
 - `incremental`: its build runs `sed` over sources with non-UTF-8 bytes, which
   macOS `sed` rejects under a UTF-8 locale; the Makefile installs with `LC_ALL=C`.
 
-After editing a file here, run `opam update hazel-overlay`. Each patch is tied
-to an exact package version: when the lock file moves to a newer version of one
+After editing a file here, run `make deps` (which runs `opam update`). Each
+patch is tied to an exact package version: when the lock file moves to a newer version of one
 of these packages, check whether the patch is still needed and move or drop
 the entry.
