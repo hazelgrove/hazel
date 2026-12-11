@@ -32,12 +32,12 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
     let left =
       switch (Zipper.neighbor_token(Left, z)) {
       | None => false
-      | Some(t) => Token.is_potential_token(Token.append(t, first_char))
+      | Some(t) => Form.is_potential_token(Token.append(t, first_char))
       };
     let right =
       switch (Zipper.neighbor_token(Right, z)) {
       | None => false
-      | Some(t) => Token.is_potential_token(Token.append(last_char, t))
+      | Some(t) => Form.is_potential_token(Token.append(last_char, t))
       };
     left || right;
   };

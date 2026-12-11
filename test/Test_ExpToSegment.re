@@ -725,6 +725,8 @@ let roundtrip_tests = (
     roundtrip_test({|Unknown op|}, {|1 @@@ 2|}),
     roundtrip_test({|Unknown op: chained|}, {|1 @@@ 2 @@@ 3|}),
     roundtrip_test({|Unknown op: spaced|}, {|1  @@@  2|}),
+    roundtrip_test({|Unknown op: one character|}, {|1 % 2|}),
+    roundtrip_test({|Unknown op: one character, chained|}, {|1 % 2 % 3|}),
     roundtrip_test({|Negative int|}, {|-42|}),
     roundtrip_test({|Variable|}, {|x|}),
     roundtrip_test({|String literal|}, {|"hello"|}),
