@@ -28,10 +28,20 @@ open Util.OptUtil.Syntax;
 let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
+/* Unroll [ty] until its head is not a Rec, first unfolding one step of a
+   higher-kinded recursive family applied at an argument
+   (`(rec L -> abs a -> …)(Int)`), so a value of a parameterized
+   recursive type exposes its sum like any other recursive type. */
+let unroll = (ty: Typ.t): option(Typ.t) =>
+  switch (Typ.unfold_family(ty)) {
+  | Some(ty) => Typ.unroll(ty)
+  | None => Typ.unroll(ty)
+  };
+
 /* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
    unrolling and is consistent with nothing. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
-  switch (Typ.unroll(ty_rec)) {
+  switch (unroll(ty_rec)) {
   | Some(ty_rec) => Typ.is_consistent(Ctx.empty, ty_rec, ty)
   | None => false
   };
@@ -51,7 +61,7 @@ let consistent_memo: Stdlib.Hashtbl.t((TypHash.t, TypHash.t), bool) =
   Stdlib.Hashtbl.create(64);
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   let compute = () =>
-    switch (Typ.unroll(ty)) {
+    switch (unroll(ty)) {
     | Some(ty) => unrolled_consistent(ty_con, ty)
     | None => false
     };
@@ -83,11 +93,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
-    let* t_unrolled = Typ.unroll(t);
+    let* t_unrolled = unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
     | (Asc(e', t'), _) =>
-      let* t' = Typ.unroll(t');
+      let* t' = unroll(t');
       let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
       recur(
         IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
@@ -171,19 +181,31 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           );
     | (TypFun(tp, body, name), Poly(tp', t')) =>
-      let new_ty: Typ.t =
-        switch (TPat.tyvar_of_utpat(tp)) {
-        | Some(tyvar) => Var(tyvar) |> Typ.temp
-        | None => Unknown(Internal) |> Typ.temp
+      /* Push the ascription into the body, renaming the `poly`'s binders
+         to the `typfun`'s (element-wise for `typfun a, b`). Arities that differ
+         are a type error, so the body is left unconstrained. */
+      let user_binders = TPat.binders_of(tp);
+      let outer_binders = TPat.binders_of(tp');
+      let body_ty =
+        if (List.length(user_binders) == List.length(outer_binders)) {
+          let args =
+            List.map(
+              ~f=
+                (b: TPat.t): Typ.t =>
+                  switch (TPat.tyvar_of_utpat(b)) {
+                  | Some(tyvar) => Var(tyvar) |> Typ.temp
+                  | None => Unknown(Internal) |> Typ.temp
+                  },
+              user_binders,
+            );
+          Typ.subst_many(args, outer_binders, t');
+        } else {
+          Unknown(Internal) |> Typ.temp;
         };
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          TypFun(
-            tp,
-            recur(Asc(body, Typ.subst(new_ty, tp', t')) |> DHExp.fresh),
-            name,
-          )
+          TypFun(tp, recur(Asc(body, body_ty) |> DHExp.fresh), name)
           |> DHExp.fresh,
         ),
       );

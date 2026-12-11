@@ -684,6 +684,10 @@ and Typ: {
         | ExplicitNonlabel
         | Var(_) => term
         | List(t) => List(typ_map_term(t))
+        | TypAbs(tp, t) => TypAbs(tpat_map_term(tp), typ_map_term(t))
+        | TypParamAp(t1, t2) =>
+          TypParamAp(typ_map_term(t1), typ_map_term(t2))
+        | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))
         | Unknown(Hole(MultiHole(things))) =>
           Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
         | Prod(xs) => Prod(List.map(~f=typ_map_term, xs))
@@ -807,6 +811,18 @@ and TPat: {
         ~f_mpat,
         ~f_any,
       );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_any,
+      );
     let rec_call = ({term, _} as exp: t) => {
       ...exp,
       term:
@@ -815,14 +831,19 @@ and TPat: {
         | Invalid(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Param(head, params) =>
+          Param(tpat_map_term(head), List.map(~f=tpat_map_term, params))
+        | Tuple(tps) => Tuple(List.map(~f=tpat_map_term, tps))
+        | Parens(tp) => Parens(tpat_map_term(tp))
         },
     };
     x |> f_tpat(rec_call);
   };
 
-  let tyvar_of_utpat = ({term, _}: t) =>
+  let rec tyvar_of_utpat = ({term, _}: t) =>
     switch (term) {
     | Var(x) => Some(x)
+    | Parens(inner) => tyvar_of_utpat(inner)
     | _ => None
     };
 }

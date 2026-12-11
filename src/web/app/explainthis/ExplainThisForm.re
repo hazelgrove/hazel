@@ -13,9 +13,7 @@ type list_examples =
 [@deriving (show({with_path: false}), sexp, yojson)]
 type typfun_examples =
   | Basic
-  | EmptyHole
-  | MultiHole /* TODO: Maybe no good examples with Multihole? */
-  | Var;
+  | Multi;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type fun_examples =
@@ -106,6 +104,13 @@ type example_id =
   | Yes
   | UseExp1
   | TypFunAp
+  | TypFunAp2
+  | TypAbsTyp1
+  | TypAbsTyp2
+  | TypParamAp1
+  | TypParamAp2
+  | ParamTyAlias1
+  | ParamTyAlias2
   | FunAp
   | ConAp
   | LivelitAp
@@ -238,6 +243,7 @@ type form_id =
   | BinOpExp(Language.Operators.op_bin)
   | CaseExp
   | TyAliasExp
+  | ParamTyAliasExp
   | EmptyHolePat
   | MultiHolePat
   | WildPat
@@ -272,6 +278,9 @@ type form_id =
   | VarTyp
   | ListTyp
   | PolyTyp
+  | TypAbsTyp
+  | TypParamApTyp
+  | TypArgsTyp
   | RecTyp
   | ArrowTyp
   | Arrow3Typ
@@ -290,6 +299,8 @@ type form_id =
   | EmptyHoleTPat
   | MultiHoleTPat
   | VarTPat
+  | ParamTPat
+  | TupleTPat
   | PipelineExp
   | FilterPause
   | FilterEval

@@ -25,6 +25,9 @@ type cls =
   | Projector
   | Rec
   | Poly
+  | TypAbs
+  | TypParamAp
+  | TypTuple
   | ProofOf
   | ProdProjection
   | ProdExtension
@@ -107,6 +110,11 @@ let contains_unknown: t => bool;
    naturally. */
 let subst: (t, TPat.t, t) => t;
 
+/* Substitute `args` for the corresponding `binders` of a multi-binder
+   form (`TPat.binders_of`) in one step. The lists must have equal length;
+   callers check the arity first. */
+let subst_many: (list(t), list(TPat.t), t) => t;
+
 /* A recursive type whose body, under any binders, parentheses, projectors
    and non-labels, is one of its own bound variables: `rec x -> x`,
    `rec x -> (x)`, `rec x -> rec y -> x`. It has no unrolling and stands for
@@ -139,13 +147,24 @@ let unshadow: (Ctx.t, TyVar.t) => option(TyVar.t);
    the name and pattern it is bound as, which are what the scope's types
    name it by. */
 let bind_tvar:
-  (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => (Ctx.t, TyVar.t, TPat.t);
+  (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) =>
+  (Ctx.t, TyVar.t, TPat.t);
 
 /* ctx extended with [tp] bound as [name], a binder that is already named
    apart from ctx: by bind_tvar in this ctx, or by resolve_vars, which
    renamed it, and the types in its scope, as bind_tvar would. It is not
    renamed again, since its scope already names it [name]. */
-let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
+let bind_named:
+  (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) => Ctx.t;
+
+/* Bind each variable in [tp] (single, parenthesized, or multi-binder
+   tuple) as an abstract type parameter through [bind_tvar]. */
+let bind_tpat_abstract:
+  (~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
+
+/* ctx extended with [tp]'s variables as abstract type parameters of kind
+   Type, for a binder already named apart from ctx. */
+let bind_apart: (Ctx.t, TPat.t) => Ctx.t;
 
 /* ty, written where ctx is in scope, with each type variable named as the
    binding it refers to. A binder inside ty whose name is bound is renamed
@@ -221,11 +240,23 @@ let written_apart: t => t;
    cannot be renamed apart, a module's: the types in ctx that mention
    [name] are rewritten to what it meant before, so they keep their
    meaning. Every other binder binds through bind_tvar. */
-let extend_alias: (Ctx.t, TyVar.t, Id.t, t) => Ctx.t;
+let extend_alias: (Ctx.t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, t) => Ctx.t;
 
 /* Unroll a recursive type until its head is not a Rec; None when it is
    non-contractive. */
 let unroll: t => option(t);
+
+/* The binders of a type function's leading `abs`s and the body under
+   them: `abs a, b -> body` gives ([[a, b]], body) and the curried
+   `abs a -> abs b -> body` gives ([[a], [b]], body). */
+let typabs_binders: t => (list(list(TPat.t)), t);
+
+/* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
+   function (looking through parens). */
+let beta: (t, t) => option(t);
+
+/* One unfolding of a higher-kinded recursive family at an argument. */
+let unfold_family: t => option(t);
 
 /* Type Equality: This coincides with alpha equivalence for normalized types.
    Other types may be equivalent but this will not detect so if they are not normalized. */
@@ -337,6 +368,8 @@ let is_ana_atom: t => option(Atom.cls);
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;
+
+let pretty_print_tvar: TPat.t => string;
 
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
    Type variables print apart (see written_apart_by). */

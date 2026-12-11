@@ -144,6 +144,9 @@ let shape_mismatch_message =
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | Sig(_) => None
     };
   switch (labels(ana), labels(syn)) {

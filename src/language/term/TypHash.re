@@ -186,15 +186,34 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     combine(15, [hp, ht]);
   | ProdProjection(a, b) => all(16, [a, b])
   | ProdExtension(a, b) => all(17, [a, b])
+  | TypAbs(p, t) =>
+    let* hp = tpat(p);
+    let+ ht = hash(t);
+    combine(18, [hp, ht]);
+  | TypParamAp(a, b) => all(19, [a, b])
+  | TypTuple(ts) => all(20, ts)
   | Projector(_)
   | ProofOf(_)
   | Sig(_) => None
   };
 }
-and tpat = (p: TermBase.TPat.t): option(t) =>
-  switch (p.term) {
-  | Var(x) => Some(combine(21, [of_tyvar(x)]))
-  | EmptyHole => Some(tag(22))
-  | Invalid(s) => Some(combine(23, [of_string(s)]))
-  | MultiHole(_) => None
-  };
+and tpat = (p: TermBase.TPat.t): option(t) => {
+  Util.OptUtil.Syntax.(
+    switch (p.term) {
+    | Var(x) => Some(combine(21, [of_tyvar(x)]))
+    | EmptyHole => Some(tag(22))
+    | Invalid(s) => Some(combine(23, [of_string(s)]))
+    | Param(head, ps) =>
+      let* hh = tpat(head);
+      let+ hps = Util.OptUtil.sequence(List.map(ps, ~f=tpat));
+      combine(24, [hh, ...hps]);
+    | Tuple(ps) =>
+      let+ hps = Util.OptUtil.sequence(List.map(ps, ~f=tpat));
+      combine(25, hps);
+    | Parens(p) =>
+      let+ hp = tpat(p);
+      combine(26, [hp]);
+    | MultiHole(_) => None
+    }
+  );
+};

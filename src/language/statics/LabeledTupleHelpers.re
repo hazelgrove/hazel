@@ -73,9 +73,12 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
               ])
               |> Exp.fresh;
             switch (Typ.term_of(normalized)) {
-            | Rec(_) when List.exists(seen, ~f=Typ.equal(normalized)) =>
+            | Rec(_)
+            | TypParamAp({term: Rec(_), _}, _)
+                when List.exists(seen, ~f=Typ.equal(normalized)) =>
               Error(normalized)
-            | Rec(_) =>
+            | Rec(_)
+            | TypParamAp({term: Rec(_), _}, _) =>
               switch (go([normalized, ...seen], inner_ty, exp)) {
               | Ok(inner) => Ok(wrap(inner))
               | Error(cycled) when Typ.equal(cycled, normalized) => Ok(exp)
@@ -98,6 +101,9 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
             | ProofOf(_)
             | ProdProjection(_)
             | ProdExtension(_)
+            | TypAbs(_)
+            | TypParamAp(_)
+            | TypTuple(_)
             | Sig(_) => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
             };
           | _ => Ok(exp)

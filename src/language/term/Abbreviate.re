@@ -1627,6 +1627,32 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
             );
           };
         }
+      | TypAbs(tp, t) =>
+        if (available^ <= 6) {
+          available := available^ - 1;
+          indet_term_typ;
+        } else {
+          available := available^ - 3;
+          let tp' = abbreviate_tpat(tp);
+          let t' = abbreviate_typ(t);
+          TypAbs(tp', t');
+        }
+      | TypParamAp(t1, t2) =>
+        if (available^ <= 2) {
+          available := available^ - 1;
+          indet_term_typ;
+        } else {
+          available := available^ - 2;
+          TypParamAp(abbreviate_typ(t1), abbreviate_typ(t2));
+        }
+      | TypTuple(ts) =>
+        if (available^ <= List.length(ts) + 1) {
+          available := available^ - 1;
+          indet_term_typ;
+        } else {
+          available := available^ - List.length(ts);
+          TypTuple(List.map(~f=abbreviate_typ, ts));
+        }
       | TupLabel(t1, t2) =>
         if (available^ < 3) {
           available := available^ - 1;
@@ -1793,6 +1819,30 @@ and abbreviate_tpat = (tpat: TPat.t): TPat.t =>
             : abbreviate_str(available^, str);
         Invalid(abbreviated);
       | Var(v) => Var(abbreviate_tyvar(available^, v))
+      | Param(head, params) =>
+        if (available^ <= 2) {
+          indet_term_tpat;
+        } else {
+          available := available^ - 2;
+          Param(
+            abbreviate_tpat(head),
+            List.map(~f=abbreviate_tpat, params),
+          );
+        }
+      | Tuple(tps) =>
+        if (available^ <= 2) {
+          indet_term_tpat;
+        } else {
+          available := available^ - 2;
+          Tuple(List.map(~f=abbreviate_tpat, tps));
+        }
+      | Parens(tp) =>
+        if (available^ <= 2) {
+          indet_term_tpat;
+        } else {
+          available := available^ - 2;
+          Parens(abbreviate_tpat(tp));
+        }
       | MultiHole(things) =>
         if (available^ <= 1) {
           indet_term_tpat;

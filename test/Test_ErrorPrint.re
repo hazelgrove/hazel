@@ -279,6 +279,38 @@ let tests = [
       test_case("unknown expected type prints ?", `Quick, () =>
         check_has("let x : ? -> Bool = 1 in x", "Expecting type ? -> Bool")
       ),
+      test_case(
+        "abs( function call suggests abs_int",
+        `Quick,
+        () => {
+          check_has("abs(0 - 3)", "abs_int");
+          check_has("type F = Int -> Int in let f : F = abs in f", "abs_int");
+          /* Bare `abs` not in call position reports the plain free-var error. */
+          let errs = errors_of("let x = abs in x");
+          check(
+            bool,
+            "no abs_int hint on non-call abs",
+            false,
+            List.exists(errs, ~f=contains("abs_int")),
+          );
+          /* Bound `abs` is not an error. */
+          check(
+            list(string),
+            "bound abs has no error",
+            [],
+            errors_of("let abs = fun x -> x in abs(3)"),
+          );
+        },
+      ),
+      test_case(
+        "shadowed parameterized alias is tagged in mismatch", `Quick, () =>
+        reports(
+          "type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a -> fun x -> (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b",
+          "Expecting type Box(Int) but got inconsistent type Box"
+          ++ tag
+          ++ "(Int)$",
+        )
+      ),
     ],
   ),
 ];

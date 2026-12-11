@@ -153,7 +153,14 @@ let inspect = (info: Info.t): list(token) => {
 let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
   find(infos, ~f=info =>
     switch (info) {
-    | InfoTPat({message: Some(TPatOk(Var(n))), ctx, _})
+    | InfoTPat({
+        message:
+          Some(
+            TPatOk(TypeAlias({name: n, _}) | TypeParameter({name: n, _})),
+          ),
+        ctx,
+        _,
+      })
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
@@ -223,7 +230,7 @@ let tests = (
         let builtin =
           find(
             infos(
-              "type U = [Option] in type Option = Bool in let u : U = [] in u",
+              "type U = [Option(Int)] in type Option = Bool in let u : U = [] in u",
             ),
             ~f=info =>
             switch (info) {
@@ -347,6 +354,462 @@ let tests = (
             }
           )
           |> subject,
+        );
+      },
+    ),
+    test_case(
+      "abs( call suggests abs_int in cursor inspector",
+      `Quick,
+      () => {
+        let check_abs_hint = code => {
+          let info =
+            find(infos(code), ~f=info =>
+              switch (info) {
+              | InfoExp({user_term: {term: Var("abs"), _}, _}) => true
+              | _ => false
+              }
+            );
+          switch (info) {
+          | InfoExp({cls, message, _} as exp_info) =>
+            let globals =
+              Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+            let view =
+              Web.CursorInspector.exp_view(~globals, cls, message, exp_info);
+            let rendered = H.inner_text(H.unsafe_convert_exn(view));
+            check(
+              bool,
+              "mentions abs_int: " ++ rendered,
+              true,
+              String.is_substring(rendered, ~substring="abs_int"),
+            );
+          | _ => fail("expected InfoExp")
+          };
+        };
+        check_abs_hint("abs(0 - 3)");
+        check_abs_hint("type F = Int -> Int in let f : F = abs in f");
+      },
+    ),
+    test_case(
+      "abs/poly/rec highlight as keywords only in Typ sort, not Exp/Pat",
+      `Quick,
+      () => {
+        let render_delim = (token, sort) =>
+          Web.Code.of_delim'((
+            token,
+            1,
+            sort,
+            true,
+            false,
+            true,
+            false,
+            Web.FontMetrics.init,
+          ))
+          |> H.unsafe_convert_exn;
+        List.iter(
+          ["abs", "poly", "rec"],
+          ~f=tok => {
+            let exp_node = render_delim(tok, Sort.Exp);
+            let pat_node = render_delim(tok, Sort.Pat);
+            let typ_node = render_delim(tok, Sort.Typ);
+            check(
+              bool,
+              tok ++ " in Exp is not keyword",
+              false,
+              H.has_class(exp_node, ~cls="keyword"),
+            );
+            check(
+              bool,
+              tok ++ " in Exp is ref",
+              true,
+              H.has_class(exp_node, ~cls="ref"),
+            );
+            check(
+              bool,
+              tok ++ " in Pat is not keyword",
+              false,
+              H.has_class(pat_node, ~cls="keyword"),
+            );
+            check(
+              bool,
+              tok ++ " in Typ is keyword",
+              true,
+              H.has_class(typ_node, ~cls="keyword"),
+            );
+            check(
+              bool,
+              tok ++ " in Typ is not ref",
+              false,
+              H.has_class(typ_node, ~cls="ref"),
+            );
+          },
+        );
+        let typfun_exp = render_delim("typfun", Sort.Exp);
+        check(
+          bool,
+          "typfun in Exp is keyword",
+          true,
+          H.has_class(typfun_exp, ~cls="keyword"),
+        );
+      },
+    ),
+    test_case(
+      "cursor inspector displays kinds for parameterized types and kind errors",
+      `Quick,
+      () => {
+        let globals =
+          Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+        let render_typ = (info: Info.t): string =>
+          switch (info) {
+          | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+            Web.CursorInspector.typ_view(
+              ~globals,
+              ~ctx,
+              cls,
+              ~marks,
+              ~message,
+              ~warnings,
+            )
+            |> H.unsafe_convert_exn
+            |> H.inner_text
+          | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+            Web.CursorInspector.tpat_view(
+              ~globals,
+              ~ctx,
+              cls,
+              ~marks,
+              ~message,
+              ~warnings,
+            )
+            |> H.unsafe_convert_exn
+            |> H.inner_text
+          | _ => fail("expected InfoTyp or InfoTPat")
+          };
+        /* Type-level function shows its kind */
+        let abs_infos = infos("type F = abs a -> [a] in 1");
+        let abs_typ =
+          find(abs_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        let abs_text = render_typ(abs_typ);
+        check(
+          bool,
+          "abs shows type function kind: " ++ abs_text,
+          true,
+          String.is_substring(abs_text, ~substring="type function of kind")
+          && String.is_substring(abs_text, ~substring="Type -> Type"),
+        );
+        /* Unapplied parameterized alias reports kind mismatch */
+        let unapplied_infos = infos("let x : Option = 1 in x");
+        let unapplied_opt =
+          find(unapplied_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "Option")
+            | _ => false
+            }
+          );
+        let unapplied_text = render_typ(unapplied_opt);
+        check(
+          bool,
+          "unapplied Option shows kind mismatch: " ++ unapplied_text,
+          true,
+          String.is_substring(
+            unapplied_text,
+            ~substring="Expected a type, found a type function of kind",
+          )
+          && String.is_substring(unapplied_text, ~substring="Type -> Type"),
+        );
+        /* Wrong arity reports expected vs actual arguments */
+        let arity_infos = infos("let x : Either(Int) = 1 in x");
+        let arity_ap =
+          find(arity_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: TypParamAp(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        let arity_text = render_typ(arity_ap);
+        check(
+          bool,
+          "Either(Int) shows arity mismatch: " ++ arity_text,
+          true,
+          String.is_substring(arity_text, ~substring="expects")
+          && String.is_substring(arity_text, ~substring="2")
+          && String.is_substring(arity_text, ~substring="got")
+          && String.is_substring(arity_text, ~substring="1"),
+        );
+        /* Parameterized alias head distinguishes Type alias vs Type parameter */
+        let param_infos =
+          infos(
+            "type Pair(a, b) = (a, b) in let x : Pair(Int, Bool) = (1, true) in x",
+          );
+        let param_a =
+          find(param_infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "a")
+            | _ => false
+            }
+          );
+        check(
+          string,
+          "parameter a cls_label",
+          "Type parameter",
+          Info.cls_label(param_a),
+        );
+        let alias_pair =
+          find(param_infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "Pair")
+            | _ => false
+            }
+          );
+        check(
+          string,
+          "alias Pair cls_label",
+          "Type alias",
+          Info.cls_label(alias_pair),
+        );
+        let pair_text = render_typ(alias_pair);
+        check(
+          bool,
+          "Pair alias shows (Type, Type) -> Type kind: " ++ pair_text,
+          true,
+          String.is_substring(pair_text, ~substring="has kind")
+          && String.is_substring(pair_text, ~substring="(Type, Type) -> Type"),
+        );
+        let param_a_text = render_typ(param_a);
+        check(
+          bool,
+          "param a shows type parameter kind Type: " ++ param_a_text,
+          true,
+          String.is_substring(param_a_text, ~substring="is a type parameter")
+          && String.is_substring(param_a_text, ~substring="has kind")
+          && String.is_substring(param_a_text, ~substring="Type"),
+        );
+        /* Applying a non-function type reports TypParamApplyNonArrowKind */
+        let non_arrow_infos = infos("let x : Int(Bool) = 1 in x");
+        let non_arrow_ap =
+          find(non_arrow_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: TypParamAp(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        let non_arrow_text = render_typ(non_arrow_ap);
+        check(
+          bool,
+          "Int(Bool) suggests e@<T>: " ++ non_arrow_text,
+          true,
+          String.is_substring(
+            non_arrow_text,
+            ~substring="Only type functions take type arguments",
+          )
+          && String.is_substring(non_arrow_text, ~substring="e@<T>"),
+        );
+        /* Value-level TypAp arity mismatch reports TypFunApplyArityMismatch */
+        let typap_arity_infos =
+          infos(
+            "let f : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun _ -> x in f@<Int>",
+          );
+        let typap_arity =
+          find(typap_arity_infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: TypAp(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        let typap_arity_text =
+          switch (typap_arity) {
+          | InfoExp({cls, message, _} as ie) =>
+            Web.CursorInspector.exp_view(~globals, cls, message, ie)
+            |> H.unsafe_convert_exn
+            |> H.inner_text
+          | _ => fail("expected InfoExp")
+          };
+        check(
+          bool,
+          "f@<Int> shows type abstraction arity mismatch: " ++ typap_arity_text,
+          true,
+          String.is_substring(
+            typap_arity_text,
+            ~substring="Type abstraction expects",
+          )
+          && String.is_substring(typap_arity_text, ~substring="2")
+          && String.is_substring(typap_arity_text, ~substring="1"),
+        );
+        /* Module parameterized type M.L(Int): M links to module binding */
+        let mod_infos =
+          infos(
+            "module M = { type L(a) = + Nil + Cons(a, L(a)) } in let x : M.L(Int) = Nil in x",
+          );
+        let m_binding =
+          find(mod_infos, ~f=info =>
+            switch (info) {
+            | InfoPat({user_term: {term: Var("M"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> Info.id_of;
+        let m_typ_use =
+          find(mod_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "M")
+            | _ => false
+            }
+          );
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "M in M.L(Int) jumps to module M",
+          Some(m_binding),
+          Info.get_binding_site(m_typ_use),
+        );
+        let ml_proj =
+          find(mod_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: ProdProjection(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        let ml_proj_text = render_typ(ml_proj);
+        check(
+          bool,
+          "M.L shows kind Type -> Type: " ++ ml_proj_text,
+          true,
+          String.is_substring(ml_proj_text, ~substring="has kind")
+          && String.is_substring(ml_proj_text, ~substring="Type -> Type"),
+        );
+      },
+    ),
+    test_case(
+      "jump-to-definition on M and L in M.L(Int) via Move and ContextMenu",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let src = "module M = { type L(a) = + Nil + Cons(a, L(a)) } in let x : M.L(Int) = Nil in x";
+        let z0 =
+          switch (PersistentZipper.parse_text(~source="test", ~root=Exp, src)) {
+          | Some(z) => z
+          | None => fail("failed to parse M.L(Int) program")
+          };
+        let syntax = CachedSyntax.init(z0);
+        let exp = MakeTerm.go(syntax.segment).term;
+        let (info_map, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let all_infos =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            Id.equal(id, Info.id_of(info)) ? [info, ...acc] : acc
+          );
+        let l_binding_id =
+          find(all_infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "L")
+            | _ => false
+            }
+          )
+          |> Info.id_of;
+        let l_use_id =
+          find(all_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({
+                user_term: {term: Label("L"), _},
+                expects: LabelProjectionExpected(_),
+                _,
+              }) =>
+              true
+            | _ => false
+            }
+          )
+          |> Info.id_of;
+        let m_binding_id =
+          find(all_infos, ~f=info =>
+            switch (info) {
+            | InfoPat({user_term: {term: Var("M"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> Info.id_of;
+        let m_use_id =
+          find(all_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "M")
+            | _ => false
+            }
+          )
+          |> Info.id_of;
+        let goto_def = (z: Zipper.t) =>
+          Move.go(
+            ~statics=info_map,
+            ~problem_ids=Stdlib.Seq.empty,
+            ~col_target=0,
+            ~measured=syntax.measured,
+            ~refractor_rows=Id.Map.empty,
+            Goal(BindingSiteOfIndicatedVar),
+            z,
+          );
+        /* Jump from L in M.L(Int) to type L(a) = ... */
+        let z_on_l =
+          switch (Move.jump_to_id_indicated(z0, l_use_id)) {
+          | Some(z) => z
+          | None => fail("could not move caret to L in M.L(Int)")
+          };
+        let l_menu_text =
+          Web.ContextMenu.view(
+            ~inject=_ => Ui_effect.Ignore,
+            ~inject_menu=_ => Ui_effect.Ignore,
+            ~syntax,
+            ~info_map,
+            ~elaborated=elab,
+            ~font_metrics=Web.FontMetrics.init,
+            ~model=Web.ContextMenu.Model.opened,
+            z_on_l,
+          )
+          |> H.unsafe_convert_exn
+          |> H.inner_text;
+        check(
+          bool,
+          "ContextMenu on L offers Goto definition: " ++ l_menu_text,
+          true,
+          String.is_substring(l_menu_text, ~substring="Goto definition"),
+        );
+        let z_after_l =
+          switch (goto_def(z_on_l)) {
+          | Some(z) => z
+          | None => fail("Goto definition on L in M.L(Int) returned None")
+          };
+        let landed_l_id =
+          Indicated.ci_of(z_after_l, info_map) |> Option.map(~f=Info.id_of);
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "Goto definition on L lands on type L(a) binding",
+          Some(l_binding_id),
+          landed_l_id,
+        );
+        /* Jump from M in M.L(Int) to module M = ... */
+        let z_on_m =
+          switch (Move.jump_to_id_indicated(z0, m_use_id)) {
+          | Some(z) => z
+          | None => fail("could not move caret to M in M.L(Int)")
+          };
+        let z_after_m =
+          switch (goto_def(z_on_m)) {
+          | Some(z) => z
+          | None => fail("Goto definition on M in M.L(Int) returned None")
+          };
+        let landed_m_id =
+          Indicated.ci_of(z_after_m, info_map) |> Option.map(~f=Info.id_of);
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "Goto definition on M lands on module M binding",
+          Some(m_binding_id),
+          landed_m_id,
         );
       },
     ),

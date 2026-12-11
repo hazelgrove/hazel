@@ -1,5 +1,14 @@
 /* Module-related helper functions used during statics/elaboration. */
 
+/* A type a module exports: its name, its type, and the id of the
+   declaration that binds it (where jump-to-definition and var-highlight
+   on `M.T` land). */
+type type_export = {
+  name: Var.t,
+  typ: Typ.t,
+  binding_id: Id.t,
+};
+
 type value_export = {
   name: Var.t,
   pat: Pat.t,
@@ -176,31 +185,34 @@ let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
   | _ => []
   };
 
-let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
+/* The labeled tuple of a module's type exports, the last of each name
+   winning. Each label carries its declaration's id, so var-highlight on
+   the label of `M.T` can find where `T` is bound. */
+let type_exports_type = (exports: list(type_export)): Typ.t => {
   let deduped =
     List.fold_right(
       ~f=
-        ((name, ty), (seen, acc)) =>
-          if (List.mem(seen, name, ~equal=String.equal)) {
-            (seen, acc);
-          } else {
-            ([name, ...seen], [(name, ty), ...acc]);
-          },
+        (export: type_export, (seen, acc)) =>
+          List.mem(seen, export.name, ~equal=String.equal)
+            ? (seen, acc) : ([export.name, ...seen], [export, ...acc]),
       ~init=([], []),
       exports,
     )
     |> snd;
   Prod(
     deduped
-    |> List.map(~f=((name, ty)) =>
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp
+    |> List.map(~f=({name, typ, binding_id}) =>
+         TupLabel(
+           IdTagged.mk_internal([binding_id], Label(name): Typ.term),
+           typ,
+         )
+         |> Typ.temp
        ),
   )
   |> Typ.temp;
 };
 
-let type_exports_alias_type =
-    (exports: list((Var.t, Typ.t))): option(Typ.t) =>
+let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   switch (exports) {
   | [] => None
   | _ => Some(type_exports_type(exports))
@@ -213,43 +225,99 @@ let type_exports_alias_type =
    are exported under their written names, with the module's own earlier
    items expanded. */
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
+        (ctx: Ctx.t, items: list(Mod.t)): list(type_export) =>
   items
   |> List.fold(
        ~f=
          ((ctx, locals, acc), item: Mod.t) =>
            switch (item.term) {
            | ModType(tpat, typ) =>
-             switch (tpat.term) {
-             | Var(written) =>
+             /* As for `type` in an expression (Statics' TyAlias), a
+                parameterized alias `type T(a, b) = body` stands for the
+                type function `abs a, b -> body`. */
+             let tpat' = TPat.unwrap_parens(tpat);
+             let alias =
+               switch (tpat'.term) {
+               | Var(written) => Some((written, tpat', []))
+               | Param(head, params) =>
+                 let head = TPat.unwrap_parens(head);
+                 switch (TPat.head_name_of(head)) {
+                 | Some(written) => Some((written, head, params))
+                 | None => None
+                 };
+               | Tuple(_)
+               | Parens(_)
+               | Invalid(_)
+               | EmptyHole
+               | MultiHole(_) => None
+               };
+             switch (alias) {
+             | Some((written, head_tpat, params)) =>
+               let binding_id = TPat.rep_id(head_tpat);
                let (ctx_self, name, bound) =
-                 Typ.bind_tvar(ctx, ~name=written, tpat, Abstract);
-               let def = Typ.resolve_vars(ctx_self, typ);
+                 Typ.bind_tvar(
+                   ctx,
+                   ~name=written,
+                   ~typ_kind=TypKind.of_param_count(List.length(params)),
+                   head_tpat,
+                   Abstract,
+                 );
+               let (ctx_for_typ, rev_bound_params) =
+                 List.fold_left(
+                   params,
+                   ~init=(ctx_self, []),
+                   ~f=((ctx, acc), p) => {
+                     let (ctx, p) =
+                       Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
+                     (ctx, [p, ...acc]);
+                   },
+                 );
+               let bound_params = List.rev(rev_bound_params);
+               let def = Typ.resolve_vars(ctx_for_typ, typ);
+               let ty_fun =
+                 switch (bound_params) {
+                 | [] => def
+                 | [param] => TypAbs(param, def) |> Typ.temp
+                 | _ =>
+                   TypAbs(TPat.fresh(Tuple(bound_params)), def) |> Typ.temp
+                 };
+               let kind = Kinding.kind_of_typ(ctx_self, ty_fun);
+               let expand_locals =
+                 Typ.normalize(
+                   ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
+                   ctx,
+                 );
                let (resolved, alias_ty) =
-                 switch (Typ.recursive_def(bound, def)) {
+                 switch (Typ.recursive_def(bound, ty_fun)) {
                  | Typ.Recursive(ty_rec) =>
                    let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
-                   (ty_rec, ty_rec);
+                   (expand_locals(ty_rec), ty_rec);
                  | Typ.Plain =>
-                   let def = Typ.unbound_to_unknown(ctx, def);
-                   (
-                     Typ.normalize(
-                       ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
-                       ctx,
-                       def,
-                     ),
-                     def,
-                   );
+                   let ty_fun = Typ.unbound_to_unknown(ctx, ty_fun);
+                   (expand_locals(ty_fun), ty_fun);
                  };
                let ctx =
-                 Typ.bind_named(ctx, ~name, bound, Singleton(alias_ty));
+                 Typ.bind_named(
+                   ctx,
+                   ~name,
+                   ~typ_kind=kind,
+                   bound,
+                   Singleton(alias_ty),
+                 );
                (
                  ctx,
                  [name, ...locals],
-                 [(TyVar.written(written), resolved), ...acc],
+                 [
+                   {
+                     name: TyVar.written(written),
+                     typ: resolved,
+                     binding_id,
+                   },
+                   ...acc,
+                 ],
                );
-             | _ => (ctx, locals, acc)
-             }
+             | None => (ctx, locals, acc)
+             };
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
                switch (Exp.strip_wrappers(def).term) {
@@ -267,9 +335,20 @@ let rec collect_type_exports =
              switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
                let local = TyVar.of_written(name);
-               let ctx =
-                 Typ.extend_alias(ctx, local, MPat.rep_id(mp), exports_ty);
-               (ctx, [local, ...locals], [(name, exports_ty), ...acc]);
+               let binding_id = MPat.rep_id(mp);
+               let ctx = Typ.extend_alias(ctx, local, binding_id, exports_ty);
+               (
+                 ctx,
+                 [local, ...locals],
+                 [
+                   {
+                     name,
+                     typ: exports_ty,
+                     binding_id,
+                   },
+                   ...acc,
+                 ],
+               );
              | _ => (ctx, locals, acc)
              };
            | _ => (ctx, locals, acc)

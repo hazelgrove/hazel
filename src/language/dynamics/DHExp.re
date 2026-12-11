@@ -70,14 +70,17 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
         (continue, exp) =>
           switch (term_of(exp)) {
           | TypFun(utpat, _, _) =>
-            switch (TPat.tyvar_of_utpat(utpat)) {
-            | Some(x') when TyVar.equal(x, x') => exp
-            | Some(_)
-            | None => continue(exp)
-            /* Capture avoidance inside embedded types is handled by
-               `Typ.subst`, which alpha-renames clashing binders. The
-               `TypFun` binder here is on the expression side, not the
-               type side, so it cannot capture free type variables in `s`. */
+            /* `utpat` may itself be a `TPat.Tuple([…])` for multi-binder
+               typfuns. The binder shadows `x` if any of its element names
+               equals `x`. Capture avoidance inside embedded types is
+               handled by `Typ.subst`, which alpha-renames clashing
+               binders. The `TypFun` binder here is on the expression
+               side, not the type side, so it cannot capture free type
+               variables in `s`. */
+            if (List.mem(TPat.tyvars_of(utpat), x, ~equal=TyVar.equal)) {
+              exp;
+            } else {
+              continue(exp);
             }
           | Asc(_)
           | FixF(_)
@@ -128,6 +131,91 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           },
       exp,
     )
+  };
+};
+
+/* Substitute a list of types for a corresponding list of binders all
+   at once. Used for reducing `TypAp(TypFun(TPat.Tuple([a, b, …]),
+   body, _), TypTuple([t1, t2, …]))` and the analogous `Poly` schema
+   specialization in a single step. The lists must have the same
+   length; the caller is expected to enforce that. */
+/* Simultaneous, as Typ.subst_many. */
+let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
+  let names = List.filter_map(~f=TPat.tyvar_of_utpat, binders);
+  let subst_all = (binders, exp) =>
+    List.fold2_exn(args, binders, ~init=exp, ~f=(exp, arg, binder) =>
+      ty_subst(arg, binder, exp)
+    );
+  if (List.exists(
+        ~f=
+          arg =>
+            List.exists(
+              ~f=x => List.mem(names, x, ~equal=TyVar.equal),
+              Typ.free_vars(arg),
+            ),
+        args,
+      )) {
+    let exp_vars = ref([]);
+    let _ =
+      Exp.map_term(
+        ~f_typ=
+          (continue, ty) => {
+            Option.iter(Typ.var_of(ty), ~f=x =>
+              exp_vars := [x, ...exp_vars^]
+            );
+            continue(ty);
+          },
+        ~f_tpat=
+          (continue, tp) => {
+            Option.iter(TPat.tyvar_of_utpat(tp), ~f=x =>
+              exp_vars := [x, ...exp_vars^]
+            );
+            continue(tp);
+          },
+        exp,
+      );
+    let taken_base =
+      names @ List.concat_map(args, ~f=Typ.free_vars) @ exp_vars^;
+    let (_, rev_renamed) =
+      List.fold_left(
+        binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>
+        switch (TPat.tyvar_of_utpat(b)) {
+        | Some(x) =>
+          let x' =
+            TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x);
+          ([x', ...taken], [TPat.rename(x', b), ...acc]);
+        | None => (taken, [b, ...acc])
+        }
+      );
+    let renamed = List.rev(rev_renamed);
+    let exp =
+      List.fold2_exn(binders, renamed, ~init=exp, ~f=(exp, b, b') =>
+        switch (TPat.tyvar_of_utpat(b')) {
+        | Some(x') => ty_subst(Var(x') |> Typ.temp, b, exp)
+        | None => exp
+        }
+      );
+    subst_all(renamed, exp);
+  } else {
+    subst_all(binders, exp);
+  };
+};
+
+/* The type arguments of `e@<tau>` for the binders of [tpat]: one each
+   from a `TypTuple` of matching length, or `tau` itself for a single
+   binder. Any other arity is a type error (statics marks it); the
+   binders are then taken as unknown so evaluation can go on. */
+let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
+  let binders = TPat.binders_of(tpat);
+  let unknown = () => Typ.temp(Unknown(Internal));
+  switch (binders, Typ.term_of(tau)) {
+  | ([_], TypTuple(_)) => (binders, [unknown()])
+  | ([_], _) => (binders, [tau])
+  | (_, TypTuple(ts)) when List.length(ts) == List.length(binders) => (
+      binders,
+      ts,
+    )
+  | _ => (binders, List.map(~f=_ => unknown(), binders))
   };
 };
 
