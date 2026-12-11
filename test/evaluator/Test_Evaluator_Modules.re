@@ -255,25 +255,22 @@ let value_errors = (program: string): int =>
   |> Language.Statics.Map.error_ids
   |> List.length;
 
-/* `f`'s annotation names the first `B`, Int. Sealing rebinds the member
-   `B` by its written name ahead of `f`, capturing that mention, so the
-   sealed module no longer typechecks. Fixed on modules-ii/1-nameless-types
-   (https://github.com/hazelgrove/hazel/pull/3035), where a mention names
-   its definition's site. */
 let sealing_shadowed_type_program = {|({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|};
 
-let test_known_bug_sealing_captures_shadowed_type =
+/* `f`'s annotation names the first `B`, Int. Sealing drops that item and
+   puts the member `B = Bool` ahead of `f`, so the mention must not stay a
+   `B` the member would capture. */
+let test_sealing_keeps_shadowed_type_mention =
   test_case(
-    "Known Bug: sealing captures a value's mention of a type the module redefines",
+    "Sealing keeps a value's mention of a type the module redefines",
     `Quick,
     () =>
-    switch (value_errors(sealing_shadowed_type_program)) {
-    | 0 =>
-      Alcotest.fail(
-        "Sealing no longer captures the mention: make it an ordinary test",
-      )
-    | _ => Alcotest.skip()
-    }
+    check(
+      int,
+      "errors in the sealed value",
+      0,
+      value_errors(sealing_shadowed_type_program),
+    )
   );
 
 /* The annotation `f` prints with in [printed], the sealed result of
@@ -321,6 +318,43 @@ let test_sealed_value_prints_shadowed_type_apart_from_member =
         ],
       );
     },
+  );
+
+/* A dropped alias defined by another dropped alias is replaced by what
+   that one means. */
+let test_sealing_inlines_chained_local_aliases =
+  test_case(
+    "Sealing replaces a chain of local aliases by what they mean", `Quick, () =>
+    check(
+      string,
+      "f's annotation",
+      "Int",
+      printed_annotation_of_f(
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|({ type A = Int; type B = A; let f = fun (y : B) -> y } : { let f : Int -> Int })|},
+          ),
+        ),
+      ),
+    )
+  );
+
+/* A type the signature exposes is kept, and so is its name in values. */
+let test_sealing_keeps_exposed_type_name =
+  test_case(
+    "Sealing keeps the name of a type the signature exposes", `Quick, () =>
+    check(
+      string,
+      "f's annotation",
+      "T",
+      printed_annotation_of_f(
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|({ type T = Int; let f = fun (y : T) -> y } : { type T = Int; let f : T -> T })|},
+          ),
+        ),
+      ),
+    )
   );
 
 let test_member_rebound_after_stuck_item =
@@ -598,7 +632,9 @@ let tests = (
     test_sealing_nested,
     test_pattern_binding_sealed,
     test_sealing_hole_item,
-    test_known_bug_sealing_captures_shadowed_type,
+    test_sealing_keeps_shadowed_type_mention,
     test_sealed_value_prints_shadowed_type_apart_from_member,
+    test_sealing_inlines_chained_local_aliases,
+    test_sealing_keeps_exposed_type_name,
   ],
 );

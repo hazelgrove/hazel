@@ -101,6 +101,102 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
              | TypeManifest(_) => None
              }
            );
+      /* A type item sealing drops, one shadowed by a later item of its name
+         or one the signature neither declares nor lets a hole item keep, is
+         replaced in later items by its definition, so the sealed module
+         mentions no type it does not bind, and a member of the same name
+         placed first cannot capture a mention. */
+      let is_type_member = name =>
+        List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
+          switch (m) {
+          | TypeManifest(member, _) => String.equal(member, name)
+          | Val(_) => false
+          }
+        );
+      let type_name = (item: Mod.t) =>
+        switch (item.term) {
+        | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
+        | ModType(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModExp(_)
+        | ModuleMod(_)
+        | ModVal(_) => None
+        };
+      let kept_type = (i, name) =>
+        !
+          List.existsi(items, ~f=(j, later) =>
+            j > i
+            && Option.equal(String.equal, type_name(later), Some(name))
+          )
+        && (is_type_member(name) || Sig.has_hole_item(Sig.items(s)));
+      let items =
+        List.foldi(
+          items,
+          ~init=([], []),
+          ~f=(i, (items, dropped), item: Mod.t) => {
+            let in_typ = ty =>
+              List.fold(dropped, ~init=ty, ~f=(ty, (tp, def)) =>
+                Typ.subst(def, tp, ty)
+              );
+            let in_exp = d =>
+              List.fold(dropped, ~init=d, ~f=(d, (tp, def)) =>
+                DHExp.ty_subst(def, tp, d)
+              );
+            switch (item.term) {
+            | ModType(tp, ty) =>
+              let def = in_typ(ty);
+              let dropped =
+                List.filter(dropped, ~f=((tp', _)) =>
+                  !
+                    Option.equal(
+                      TyVar.equal,
+                      TPat.tyvar_of_utpat(tp'),
+                      TPat.tyvar_of_utpat(tp),
+                    )
+                );
+              let dropped =
+                switch (type_name(item)) {
+                | Some(name) when !kept_type(i, name) => [
+                    (tp, def),
+                    ...dropped,
+                  ]
+                | Some(_)
+                | None => dropped
+                };
+              (
+                [
+                  {
+                    ...item,
+                    term: (ModType(tp, def): TermBase.mod_term),
+                  },
+                  ...items,
+                ],
+                dropped,
+              );
+            | ModVal(x, d) => (
+                [
+                  {
+                    ...item,
+                    term: (ModVal(x, in_exp(d)): TermBase.mod_term),
+                  },
+                  ...items,
+                ],
+                dropped,
+              )
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModExp(_)
+            | ModuleMod(_) => ([item, ...items], dropped)
+            };
+          },
+        )
+        |> fst
+        |> List.rev;
       let picked =
         Mod.value_bindings(items)
         |> Option.map(~f=bindings => {
@@ -145,22 +241,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                     }
                   );
              let extra_types =
-               Sig.has_hole_item(Sig.items(s))
-                 ? List.filter(items, ~f=(item: Mod.t) =>
-                     switch (item.term) {
-                     | ModType({term: Var(n), _}, _) =>
-                       !
-                         List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
-                           switch (m) {
-                           | TypeManifest(name, _) =>
-                             String.equal(name, TyVar.written(n))
-                           | Val(_) => false
-                           }
-                         )
-                     | _ => false
-                     }
-                   )
-                 : [];
+               List.filteri(items, ~f=(i, item) =>
+                 switch (type_name(item)) {
+                 | Some(name) => kept_type(i, name) && !is_type_member(name)
+                 | None => false
+                 }
+               );
              type_members @ extra_types @ declared @ undeclared;
            });
       switch (picked) {
