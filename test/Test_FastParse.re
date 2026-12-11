@@ -182,6 +182,19 @@ let tests = (
       "type alias keeps aliased-type parens",
       "type Model = ([Int], [(Int, Int)]) in 1",
     ),
+    verbatim(
+      "type alias of an unparenthesized tuple",
+      "type t = Int, Bool in 1",
+    ),
+    semantic(
+      "type alias of an unparenthesized tuple",
+      "type t = Int, Bool in let x : t = (1, true) in x",
+    ),
+    semantic(
+      "list of an unparenthesized tuple type",
+      "type t = [Int, Bool] in 1",
+    ),
+    semantic("type application to an unparenthesized tuple", "f@<Int, Bool>"),
     semantic("simple binding", "let x = 1 in x + 1"),
     semantic(
       "type alias with paren tuple type",
