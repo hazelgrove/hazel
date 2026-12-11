@@ -186,39 +186,40 @@ module Update = {
   let update = (~action, ~settings: Model.t): Updated.t(Model.t) => {
     (
       switch (action) {
+      /* Types never writes the settings that depend on it (see
+         CoreSettings.evaluating). Clicking a dependent toggle flips whether
+         it is in effect, so one that is on but waiting for Types turns
+         Types on and stays on. */
       | Statics => {
           ...settings,
           core: {
             ...settings.core,
             statics: !settings.core.statics,
-            assist: !settings.core.statics,
-            dynamics: !settings.core.statics && settings.core.dynamics,
           },
         }
       | Elaborate => {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.elaborate || settings.core.statics,
-            elaborate: !settings.core.elaborate,
+            statics: true,
+            elaborate: !Language.CoreSettings.elaborating(settings.core),
           },
         }
       | Dynamics => {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.dynamics || settings.core.statics,
-            dynamics: !settings.core.dynamics,
+            statics: true,
+            dynamics: !Language.CoreSettings.evaluating(settings.core),
           },
         }
       | ProbeAll => {
           ...settings,
           core: {
             ...settings.core,
-            /* Turning on probe_all requires dynamics to be on */
-            dynamics: !settings.core.probe_all || settings.core.dynamics,
-            statics: !settings.core.probe_all || settings.core.statics,
-            probe_all: !settings.core.probe_all,
+            statics: true,
+            dynamics: true,
+            probe_all: !Language.CoreSettings.probing_all(settings.core),
           },
         }
       | AutoReindent => {
@@ -246,8 +247,8 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.assist || settings.core.statics,
-            assist: !settings.core.assist,
+            statics: true,
+            assist: !Language.CoreSettings.completing(settings.core),
           },
         }
       | FlipAnimations => {
