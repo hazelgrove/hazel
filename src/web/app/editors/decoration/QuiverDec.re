@@ -135,7 +135,7 @@ let padding_nodes =
   Token.to_list(text)
   |> List.map(~f=c =>
        String.equal(c, Token.implicit_hole_marker)
-         ? EmptyHoleDec.view(chip_metrics, shape) : Node.text(c)
+         ? EmptyHoleDec.view((chip_metrics, shape)) : Node.text(c)
      );
 };
 
