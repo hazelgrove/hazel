@@ -2382,21 +2382,23 @@ let rec diff =
       tys1,
       tys2,
       ~f=(e1, e2) => {
-        let label_ids =
-          switch (e2) {
-          | Grammar.Labeled(_, l, _)
-              when
-                !
-                  Option.equal(
-                    String.equal,
-                    TupleEntry.known_label_name(e1),
-                    TupleEntry.known_label_name(e2),
-                  ) =>
-            Label.ids(l)
-          | Labeled(_)
-          | Unlabeled(_) => []
-          };
-        label_ids @ diff(~ctx?, TupleEntry.value(e1), TupleEntry.value(e2));
+        let same_label =
+          Option.equal(
+            String.equal,
+            TupleEntry.known_label_name(e1),
+            TupleEntry.known_label_name(e2),
+          );
+        let values_diff = () =>
+          diff(~ctx?, TupleEntry.value(e1), TupleEntry.value(e2));
+        switch (e2) {
+        | Grammar.Labeled(_, l, _) when !same_label =>
+          Label.ids(l) @ values_diff()
+        /* The printed entry dropped a label: it has no label to mark, so the
+           whole entry is */
+        | Unlabeled(v) when !same_label => all_ids(v)
+        | Labeled(_)
+        | Unlabeled(_) => values_diff()
+        };
       },
     )
     |> List.concat

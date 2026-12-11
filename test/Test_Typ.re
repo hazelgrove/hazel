@@ -1377,6 +1377,38 @@ let diff_tests = (
       },
     ),
     test_case(
+      "diff product entries whose labels differ",
+      `Quick,
+      () => {
+        let int_typ = () => Typ.fresh(Atom(Atom.Int));
+        let labeled = (name, t) => TupleEntry.labeled(name, t);
+        let prod = entries => Typ.fresh(Prod(entries));
+        let dropped = int_typ();
+        check(
+          list(testable_id),
+          "a dropped label marks the printed entry",
+          [Typ.rep_id(dropped)],
+          Typ.diff(
+            prod([labeled("a", int_typ()), Unlabeled(int_typ())]),
+            prod([Unlabeled(dropped), Unlabeled(int_typ())]),
+          ),
+        );
+        let b = IdTagged.fresh(Grammar.Label("b"): TermBase.label_term);
+        check(
+          list(testable_id),
+          "an added label marks the label",
+          Label.ids(b),
+          Typ.diff(
+            prod([Unlabeled(int_typ()), Unlabeled(int_typ())]),
+            prod([
+              Labeled(IdTagged.IdTag.fresh(), b, int_typ()),
+              Unlabeled(int_typ()),
+            ]),
+          ),
+        );
+      },
+    ),
+    test_case(
       "diff arrow different codomain",
       `Quick,
       () => {
