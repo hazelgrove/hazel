@@ -1473,6 +1473,16 @@ let roundtrip_incomplete_tests = (
       {|Module: incomplete item + brace|},
       {|{ let x = 1; let y |},
     ),
+    /* #2856: an item with no `=` and a juxtaposed type pattern keeps
+       every token, the trailing `w` included */
+    roundtrip_incomplete_test(
+      {|Module: type item missing = keeps every token|},
+      {|{ type ? x Nat w }|},
+    ),
+    roundtrip_incomplete_test(
+      {|Sig: type item missing = keeps every token|},
+      {|1 : { type ? x Nat w }|},
+    ),
     roundtrip_incomplete_test(
       {|Sig: incomplete SigType|},
       {|1 : { type T }|},
