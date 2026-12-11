@@ -7,10 +7,24 @@ open Poly;
  * win.
  *
  * Its moves are steps a user could write: `step`, at the goal's root or
- * through a focus on a part that can step; reflexivity; and each fact,
- * theorem and axiom in either direction, at each part it rewrites.
- * Where `step` reaches the typed goal in as few steps as a rule, it is
- * found first, as it is tried first.
+ * through a focus on a part that can step; reflexivity; each fact, theorem
+ * and axiom in either direction, at each part it rewrites; and `algebra`
+ * of an arithmetic part to the typed part, when the algebra check says
+ * they're equal. That includes arithmetic with no variables, which `step`
+ * can only reduce in evaluation order: `1 + 2 + 3` to `1 + 5` is one
+ * `algebra` step and no sequence of `step`s. The fewest steps win, so
+ * `1 + 2 + 3` to `6` is one `algebra` step too; where `step` reaches the
+ * typed goal in as few, it is found first, as it is tried first. Writing
+ * out steps, arithmetic with no variables is left to `step`, one
+ * evaluation step at a time.
+ * An arithmetic equation also has `algebra` of one side to the other,
+ * kept though it doesn't shrink the part that differs, as reflexivity
+ * closes the equation next: `true` typed for `a + b == b + a` finds
+ * `algebra` of `a + b` to `b + a`, then `rewrite refl`. Writing out steps,
+ * that is two steps, so `true` isn't found there.
+ * The checker verifies only Int arithmetic over Int variables, and Nat
+ * sums, products and powers over Nat variables, and refuses any other
+ * `algebra` step, so a part with a call in it is left to other steps.
  * Each candidate is checked by the checker against the goal it starts
  * from, not by checking the theorem again, so a step found is a step the
  * checker accepts.
@@ -18,8 +32,9 @@ open Poly;
  * Moves act only inside the smallest part of the goal that differs from
  * the typed goal: a step elsewhere would change something already right.
  * With part of the goal selected, the first step acts inside that part
- * instead, so a step that also works on a smaller part still acts on the
- * part the user chose.
+ * instead, so a step that also works on a smaller part, as `algebra` of
+ * `(x + 0) + (x + 0)` to `x + (x + 0)` does on the first `x + 0`, still
+ * acts on the part the user chose.
  * A rule can rewrite most goals somehow (`rewriteleft not_not` turns any
  * boolean `b` into `!!b`), so a rule's step is kept only if it shrinks
  * that part; a `step`, which may unfold a definition first, is kept
@@ -51,7 +66,10 @@ type node = {
 [@deriving (show({with_path: false}), sexp, yojson)]
 type move =
   | Eval
-  | Rule;
+  | Rule
+  /* `algebra` of one side of an equation to the other. The equation is no
+   * nearer the typed goal, but reflexivity closes it next. */
+  | Equate;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type status =
@@ -169,6 +187,26 @@ let start =
     depth: size(here) <= small_goal ? max_depth + 1 : max_depth,
   };
 };
+
+/* What can be checked as `rewrite`: arithmetic, with no booleans in it.
+ * A call isn't: the checker can't verify an `algebra` step with one in
+ * it, so it refuses it.
+ *
+ * Nat arithmetic is its literals, `+`, `*` and `**`, which is what the
+ * checker verifies of it. The algebra check subtracts and divides as a
+ * field does and Nat doesn't, so a part with a Nat `-` or `/` is left to
+ * other steps. */
+let rec arithmetic = (e: Exp.t): bool =>
+  switch (Exp.term_of(e)) {
+  | Atom(Int(_) | Nat(_))
+  | Var(_) => true
+  | Parens(e)
+  | UnOp(Int(Minus), e) => arithmetic(e)
+  | BinOp(Int(Plus | Minus | Times | Divide | Power), a, b)
+  | BinOp(Nat(Plus | Times | Power), a, b) =>
+    arithmetic(a) && arithmetic(b)
+  | _ => false
+  };
 
 /* A goal prepared for proposing steps on: as written, and without
  * ascriptions, as it is compared. */
@@ -316,10 +354,11 @@ let rule_uses =
  * typed replacement is `wanted_part`. */
 let candidates =
     (
+      ~algebra: (Exp.t, Exp.t) => bool,
       goal: Picker.Goal.t,
       ~wanted: Exp.t,
       from: node,
-      (part: Exp.t, _wanted_part: Exp.t),
+      (part: Exp.t, wanted_part: Exp.t),
     )
     : list((move, Proof.t)) => {
   let env = Picker.Goal.env(goal);
@@ -367,14 +406,50 @@ let candidates =
            Picker.Terms.axiom_step(~direction=Right, ~equality="refl"),
          )
        );
+  /* Ascriptions are left out of the test: stepping leaves them on what
+   * it substitutes (`j:Int`), and they print as nothing. */
+  let algebraic =
+    arithmetic(part_compared)
+    && arithmetic(wanted_part)
+    && algebra(part_compared, wanted_part)
+      ? Option.to_list(
+          at(part, Picker.Terms.algebrite_step(~replacement=wanted_part)),
+        )
+      : [];
+  /* In an arithmetic equation the algebra check equates the sides of,
+   * `algebra` of the left side to the right, or of the right to the left.
+   * The equation is no nearer the typed part, but reflexivity closes it
+   * next, as when `true` is typed. */
+  let equated =
+    switch (Exp.term_of(unwrap(part_compared))) {
+    | BinOp(Poly(Equals), l, r)
+        when !same(l, r) && arithmetic(l) && arithmetic(r) && algebra(l, r) =>
+      [(l, r), (r, l)]
+      |> List.filter_map(~f=((side, other)) =>
+           Exp.find_by_id(Exp.rep_id(side), part)
+           |> Option.bind(~f=node =>
+                at(node, Picker.Terms.algebrite_step(~replacement=other))
+              )
+         )
+    | _ => []
+    };
   let rules = rule_uses(~keep=shrinks, goal, p, within) |> List.map(~f=snd);
   List.map(~f=step => (Eval, step), evals)
-  @ List.map(~f=step => (Rule, step), refls @ rules);
+  @ List.map(~f=step => (Rule, step), refls @ algebraic @ rules)
+  @ List.map(~f=step => (Equate, step), equated);
 };
 
 /* Searches on until `continue_` says to stop, the search ends, or it
- * reaches its bounds. */
-let run = (~continue_: unit => bool, goal: Picker.Goal.t, search: t): t => {
+ * reaches its bounds. `algebra` says whether two arithmetic expressions
+ * are equal. */
+let run =
+    (
+      ~continue_: unit => bool,
+      ~algebra: (Exp.t, Exp.t) => bool,
+      goal: Picker.Goal.t,
+      search: t,
+    )
+    : t => {
   let rec loop = (t: t) =>
     switch (t.status, t.expanding, t.frontier) {
     | (Found(_) | NotFound, _, _) => t
@@ -405,7 +480,7 @@ let run = (~continue_: unit => bool, goal: Picker.Goal.t, search: t): t => {
             status: Found(steps),
           })
         | (_, Rule) when differs >= node.differs => loop(t)
-        | (_, Eval | Rule) =>
+        | (_, Eval | Rule | Equate) =>
           loop({
             ...t,
             seen: [compared, ...t.seen],
@@ -453,7 +528,7 @@ let run = (~continue_: unit => bool, goal: Picker.Goal.t, search: t): t => {
             )
             |> Option.value_map(
                  ~default=[],
-                 ~f=candidates(goal, ~wanted=t.wanted, node),
+                 ~f=candidates(~algebra, goal, ~wanted=t.wanted, node),
                );
       loop({
         ...t,
@@ -657,6 +732,7 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
     | Parens(_)
     | EvalStep
     | AxiomStep(_)
+    | AlgebriteStep(_)
     | Forall(_)
     | Assume(_)
     | Have(_)
@@ -732,7 +808,8 @@ module Bridge = {
   let rec is_rewrite = (step: Proof.t) =>
     switch (step.term) {
     | EvalStep
-    | AxiomStep(_) => true
+    | AxiomStep(_)
+    | AlgebriteStep(_) => true
     | Focus({body, _})
     | Parens(body) => is_rewrite(StepperRows.unparen(body))
     | EmptyHole
@@ -753,6 +830,7 @@ module Bridge = {
    * alone, unless `row` is a hole with a step after it in `proof`. */
   let steps =
       (
+        ~algebra: (Exp.t, Exp.t) => bool,
         ~proof: Proof.t,
         goal: Picker.Goal.t,
         row: StepperRows.t,
@@ -807,6 +885,7 @@ module Bridge = {
                 incr(checks);
                 checks^ <= max_checks;
               },
+            ~algebra,
             from,
             start(from, ~selected=None, ~wanted=goal.written),
           );

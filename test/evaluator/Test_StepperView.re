@@ -309,14 +309,7 @@ module Walk = {
       "a step inserted before another heads the chain before the reparse",
       `Quick,
       () => {
-        let step = s =>
-          Proof.fresh(
-            Focus({
-              index: None,
-              selector: parse_exp(s),
-              body: Proof.fresh(EvalStep),
-            }),
-          );
+        let step = s => Proof.fresh(AlgebriteStep(parse_exp(s)));
         let (a, b, c) = (step("1"), step("2"), step("3"));
         let (head, tail) =
           Rows.split(Proof.fresh(Seq(Proof.fresh(Seq(a, b)), c)));
