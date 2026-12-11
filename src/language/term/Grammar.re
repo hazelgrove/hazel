@@ -50,7 +50,6 @@ and exp_term('a) =
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(pat_t('a), exp_t('a), exp_t('a))
-  | ProofObject(exp_t('a))
   | Forall(pat_t('a), exp_t('a))
   | FixF(pat_t('a), exp_t('a), option(Environment.t(exp_t('a))))
   | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
@@ -112,7 +111,6 @@ and typ_term('a) =
   | Projector(projector_data, typ_t('a))
   | Rec(tpat_t('a), typ_t('a))
   | Poly(tpat_t('a), typ_t('a))
-  | ProofOf(exp_t('a))
   | ProdProjection(typ_t('a), typ_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
   | Sig(list(sig_t('a)))
@@ -222,7 +220,6 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
             map_exp_annotation(f, e1),
             map_exp_annotation(f, e2),
           )
-        | ProofObject(t) => ProofObject(map_exp_annotation(f, t))
         | Forall(p, e) =>
           Forall(map_pat_annotation(f, p), map_exp_annotation(f, e))
         | FixF(p, e, _) =>
@@ -382,7 +379,6 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) =
           Rec(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
         | Poly(tp, t) =>
           Poly(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
-        | ProofOf(e) => ProofOf(map_exp_annotation(f, e))
         | Prod(l) => Prod(List.map(~f=x => map_typ_annotation(f, x), l))
         | Label(l) => Label(l)
         | ExplicitNonlabel => ExplicitNonlabel
@@ -686,10 +682,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Theorem(p, e1, e2),
       annotation: default_annotation(ann),
     };
-    let proof_object = (~ann=?, t): exp_t(DefaultAnnotation.t) => {
-      term: ProofObject(t),
-      annotation: default_annotation(ann),
-    };
     let forall = (~ann=?, p, e): exp_t(DefaultAnnotation.t) => {
       term: Forall(p, e),
       annotation: default_annotation(ann),
@@ -972,10 +964,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let poly = (~ann=?, tp, t): typ_t(DefaultAnnotation.t) => {
       term: Poly(tp, t),
-      annotation: default_annotation(ann),
-    };
-    let proof_of = (~ann=?, e): typ_t(DefaultAnnotation.t) => {
-      term: ProofOf(e),
       annotation: default_annotation(ann),
     };
     let empty_hole = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {

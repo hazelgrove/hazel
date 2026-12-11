@@ -107,7 +107,6 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | LivelitName(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -512,7 +511,6 @@ let rec replace_exp =
         | UnOp(_, _)
         | BinOp(_, _, _)
         | BuiltinFun(_)
-        | ProofObject(_)
         | Asc(_, _)
         | ExplicitNonlabel
         | Module(_)
