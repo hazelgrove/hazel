@@ -148,6 +148,18 @@ module Harness = {
         | Some(_) as s => s
         | None => find_marked_sub(pm, body)
         }
+      | Cases(_, cases)
+      | Induction(_, cases) =>
+        let rec scan = (
+          fun
+          | [] => None
+          | [(_p, body), ...rest] =>
+            switch (find_marked_sub(pm, body)) {
+            | Some(_) as s => s
+            | None => scan(rest)
+            }
+        );
+        scan(cases);
       | EmptyHole
       | Invalid(_)
       | MultiHole(_)

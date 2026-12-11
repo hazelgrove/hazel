@@ -1018,6 +1018,7 @@ module View = {
             model: cell.editor,
             inject: a => inject(StepperEditorAction(a)),
           },
+          ~info_map=CodeEditable.Model.get_statics(cell.editor).info_map,
           ~proof_map=cell.proof_map,
           CellStepper.proof(cell),
           cell.stepper,

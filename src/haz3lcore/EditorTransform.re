@@ -372,8 +372,8 @@ module Reflow = {
  * Tokens are matched by id first: the printer stamps term ids onto the
  * pieces it writes, so a carried-over sub-term's tokens keep theirs. A
  * node the edit rebuilt has fresh ids, and its tokens are matched to the
- * old ones by label between the id matches, so that rebuilding a form
- * keeps the layout around its other children. */
+ * old ones by label between the id matches, so that rebuilding an
+ * induction to add a case keeps the layout around its other cases. */
 module Keep = {
   /* A segment as its tokens (tile shards, grout, projectors), with the
    * run of secondary before each one and one more for the run at the

@@ -8,8 +8,11 @@ open Util;
  * The gates in ProofCheck incur one obligation per condition.
  *
  * The scan is path-insensitive: in `if b == 0 then 0 else a / b` the
- * guarded division still emits `b != 0`. A weakest-precondition pass
- * would avoid that; conservative is always sound.
+ * guarded division still emits `b != 0`. The user repairs an over-strong
+ * condition by splitting on the guard and eval-stepping the conditional
+ * away in each branch, where the branch's `case_eq` fact discharges the
+ * condition by lookup. A weakest-precondition pass would avoid that;
+ * conservative is always sound.
  *
  * Coverage:
  *   - `a / b` (Int / SInt / Nat) → `b != 0`. Float division is total

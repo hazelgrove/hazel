@@ -165,6 +165,8 @@ type example_id =
   | ProofRewrite1
   | ProofEval1
   | ProofFocus1
+  | ProofCases1
+  | ProofInduction1
   | ProofForall1
   | ProofAssume1
   | ProofGeneralize1
@@ -331,6 +333,8 @@ type form_id =
   | ProofRewriteStep
   | ProofEvalStep
   | ProofFocusStep
+  | ProofCasesStep
+  | ProofInductionStep
   | ProofForallStep
   | ProofAssumeStep
   | ProofGeneralizeStep

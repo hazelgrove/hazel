@@ -246,6 +246,7 @@ let rows_of: family => list(row) =
           Drv(Exp),
         ),
       ),
+      mk(L, Mold.mk_bin'(P.rule_sep, PRul, Exp, [Pat], Proof)),
     ]
   | Pipeline => [mk_infix(Exp, P.eqs)] // in OCaml, pipeline precedence is in same class as '=', '<', etc.
   | FilterHide => [mk_pre_c(L, P.let_, Exp, [Exp])]
@@ -314,6 +315,8 @@ let rows_of: family => list(row) =
   | ProofAxiomRev => [mk_op_c(L, Proof, [Exp])]
   | ProofAxiomRevWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]
   | ProofEval => [mk_op_c(L, Proof, [])]
+  | ProofCases
+  | ProofInduction => [mk_op_c(L, Proof, [PRul])]
   /* The naming forms put the fact's name first, as `alias` does:
      `have <name> = <exp> proof <subproof> => <body>`,
      `assume <name> = <exp> => <body>`. Every `have` and `assume` names
@@ -410,7 +413,7 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
        /* The prover's delimiters (`at`, `do`, `with`, `proof`) would
           make common short variables (`a`, `d`, `w`, `p`) mold as
           operators in broken buffers outside proofs. */
-       | _ when form.mold.out == Proof => None
+       | _ when form.mold.out == Proof || form.mold.out == PRul => None
        | _ when fam == Theorem => None
        /* Only NON-leading delimiters contribute prefixes. A
           non-leading delimiter (the `in` of a let) is typed in infix
@@ -636,10 +639,11 @@ module Expansion = {
 
   /* Get expansion for a token in a specific sort context.
      Returns monotile if no expansion exists for this sort.
-     Exception: Rul context is permissive - it falls back to any
+     Exception: Rul and PRul contexts are permissive - they fall back to any
      expansion, because rules contain operands of other sorts but have no
-     direct forms for things like parens. Proof words stay names in a
-     case's rules. Other sorts remain strict. */
+     direct forms for things like parens. Proof words expand only in a
+     proof's rules, so in a case's rules they stay names. Other sorts remain
+     strict. */
   let get = (sort: Sort.t, t: Token.t): (Label.t, Direction.t) => {
     let matching =
       sorted_expansions
@@ -648,11 +652,13 @@ module Expansion = {
     | Some((_, _, lbl, dir)) => (lbl, dir)
     | None =>
       switch (sort) {
-      | Rul =>
+      | Rul
+      | PRul =>
         let any_match =
           sorted_expansions
           |> List.find(~f=((tok, s, _, _)) =>
-               String.equal(tok, t) && s != Proof
+               String.equal(tok, t)
+               && (sort == PRul || s != Proof && s != PRul)
              );
         switch (any_match) {
         | Some((_, _, lbl, dir)) => (lbl, dir)
@@ -878,7 +884,7 @@ let classify_label = (sort: Sort.t, label: Label.t): (t, Sort.t) => {
  * segment (Segment.parenthesize). classify_label can't be used for
  * this: parenthesization must always produce the Parens form, and at
  * Drv(Exp)/Drv(Pat) classify_label finds the Ap form first (see
- * same_label_rank). Sorts with no registered paren row (Rul, Mod,
+ * same_label_rank). Sorts with no registered paren row (Rul, PRul, Mod,
  * Sig, MPat, Any, remaining Drv) do fall back to classify_label:
  * (Parens, Any) with the op fallback mold. */
 let parens_form = (sort: Sort.t): (t, Sort.t) =>

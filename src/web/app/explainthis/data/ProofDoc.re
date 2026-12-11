@@ -6,7 +6,7 @@ open Example;
 /* ExplainThis documentation for the Proof sort — the prover's step forms.
  *
  * House rule for this file: every message names the facts the step brings
- * into scope (`assume`'s and `have`'s) and says whether the
+ * into scope (`assume`'s and `have`'s, `case_eq`, `ih_t`) and says whether the
  * step adds a side condition, in the words the Prover slides use, because
  * that is what a user sitting on the step needs to write the next one. */
 
@@ -81,7 +81,7 @@ let axiom = (~name_id: Id.t): Simple.t => {
     abstract: ([mk_axiom([slot(nm)])], [(Piece.id(nm), name_id)]),
     explanation:
       sprintf(
-        "Uses the [*fact*](%s) — a theorem, a builtin rule, or a fact in scope such as an `assume`'s or a `have`'s — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A fact that is a proposition `P` rather than an equation reads as `P == true`, so it rewrites `P` to `true`. A name means the nearest fact with that name; `alias` reaches one that a nearer fact hides. A rule with `==>` conditions adds them as side conditions of this step. Add `with x = e` when matching can't determine one of the rule's variables.",
+        "Uses the [*fact*](%s) — a theorem, a builtin rule, or a fact in scope such as an `assume`'s or a `have`'s, `case_eq` or `ih_t` — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A fact that is a proposition `P` rather than an equation reads as `P == true`, so it rewrites `P` to `true`. A name means the nearest fact with that name; `alias` reaches one that a nearer fact hides. A rule with `==>` conditions adds them as side conditions of this step. Add `with x = e` when matching can't determine one of the rule's variables.",
         name_id |> Id.to_string,
       ),
     examples: [
@@ -217,7 +217,7 @@ let focus = (~selector_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Focuses on the first part of the goal that matches the [*selector*](%s), or another with `index n`, counting matches from 0 left to right, and runs the [*steps*](%s) on that part alone. Their result goes back into the goal in its place. In the selector, `$e` matches any expression, `$v` any value and `$x` any variable. It can match under a `fun`, a `forall`, a `let` body or a case arm, and facts about an outer variable of the same name don't apply there. A `forall`'s variable is an unknown value, as under `forall x =>`. A `fun`'s parameter may stand for an unfinished computation, so citing a theorem at it is refused there: state facts about functions for each argument, as `forall x -> f(x) == g(x)`. The steps' side conditions are their own.",
+        "Focuses on the first part of the goal that matches the [*selector*](%s), or another with `index n`, counting matches from 0 left to right, and runs the [*steps*](%s) on that part alone. Their result goes back into the goal in its place. In the selector, `$e` matches any expression, `$v` any value and `$x` any variable. It can match under a `fun`, a `forall`, a `let` body or a case arm, and facts about an outer variable of the same name don't apply there. A `forall`'s variable is an unknown value, as under `forall x =>`. A `fun`'s parameter may stand for an unfinished computation, so `cases` and citing a theorem at it are refused there: state facts about functions for each argument, as `forall x -> f(x) == g(x)`. The steps' side conditions are their own.",
         selector_id |> Id.to_string,
         body_id |> Id.to_string,
       ),
@@ -229,6 +229,70 @@ let focus = (~selector_id: Id.t, ~body_id: Id.t): Simple.t => {
             "theorem t = (1 + 2) + (3 + 4) == 10 proof at $v + $v index 1 do step end; at $v + $v do step end; at 3 + 7 do step end; step in 0",
           ),
         message: "`$v + $v` matches an addition of two values. `index 1` picks the second, so the first focus evaluates `3 + 4`, leaving `(1 + 2) + 7 == 10`; the second evaluates `1 + 2`. Then `3 + 7` evaluates to `10`, and `10 == 10` to `true`.",
+      },
+    ],
+  };
+};
+
+// Case analysis and induction
+
+let cases = (~scrut_id: Id.t): Simple.t => {
+  let (sc, pt, bd) = (exp("e"), pat("p"), proof("proof"));
+  {
+    group_id: ProofCasesStep,
+    form_id: ProofCasesStep,
+    abstract: (
+      [
+        mk_cases([
+          [space(), sc, space(), mk_proof_rule([slot(pt)]), space(), bd],
+        ]),
+      ],
+      [(Piece.id(sc), scrut_id)],
+    ),
+    explanation:
+      sprintf(
+        "Splits the goal into one case per pattern of the [*expression*](%s), which can be any expression. In each case the expression is replaced by the pattern in the goal, and the fact `case_eq` states `expression == pattern`. The patterns must cover the expression's type, and its type must be known; a split with no cases covers only a type with no values. Cases give no `ih_` facts: for those, use `induction`. A nested split's `case_eq` hides the outer one: write `alias h = case_eq =>` at the top of a case to keep its equation available as `h` in splits nested inside.",
+        scrut_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofCases1,
+        term:
+          mk_example(
+            "let sign = fun n -> if n > 0 then 1 else 0 in\ntheorem t = forall n: Int -> sign(n) <= 1 proof at sign(n) do step end; cases n > 0\n| true => at if true then 1 else 0 do step end; step\n| false => at if false then 1 else 0 do step end; step\nend in 0",
+          ),
+        message: "Unfolding `sign(n)` leaves an `if` on `n > 0`. In the `true` case that test is `true` in the goal, so the `if` takes its first branch; in the `false` case, its second. Either way the result is at most `1`.",
+      },
+    ],
+  };
+};
+
+let induction = (~scrut_id: Id.t): Simple.t => {
+  let (sc, pt, bd) = (exp("e"), pat("p"), proof("proof"));
+  {
+    group_id: ProofInductionStep,
+    form_id: ProofInductionStep,
+    abstract: (
+      [
+        mk_induction([
+          [space(), sc, space(), mk_proof_rule([slot(pt)]), space(), bd],
+        ]),
+      ],
+      [(Piece.id(sc), scrut_id)],
+    ),
+    explanation:
+      sprintf(
+        "Splits the goal into one case per pattern of the [*expression*](%s), as `cases` does, and in each case adds a fact for every variable of the expression's own type, named after it: `ih_t` for a tail `t`. That fact is the goal with the variable in place of the expression. The patterns must cover the type. A computed expression is first replaced by a fresh variable, so there is no `case_eq`, and facts that mention the expression leave scope in the cases: `revert` a fact before the induction to keep it. Write `generalize` first to get `ih_` facts that are `forall`s, which can be used at other values. An `ih_` fact hides an outer one of the same name; `alias` keeps the outer one.",
+        scrut_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofInduction1,
+        term:
+          mk_example(
+            "type Nt = +Z+S(Nt) in\nlet pos = fun e -> case e | Z => true | S(b) => true end in\ntheorem t = forall e: Nt -> pos(e) proof induction e\n| Z => at pos(Z) do step end\n| S(b) => revert pos(b) => at pos(b) do rewrite ih_b end end; at true ==> pos(S(b)) do step end; at pos(S(b)) do step end\nend in 0",
+          ),
+        message: "The two cases cover `Nt`. The base case evaluates outright; the step case uses the fact `ih_b`, which states the goal for `b`.",
       },
     ],
   };
@@ -308,7 +372,7 @@ let generalize = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Turns the named [*variable*](%s) back into a `forall`: the [*rest of the proof*](%s) proves `forall x -> goal`. Facts that mention the variable (from `assume` or `have`) leave scope inside, since they are about the old value.",
+        "Turns the named [*variable*](%s) back into a `forall`: the [*rest of the proof*](%s) proves `forall x -> goal`. Before `induction`, this makes the `ih_` facts `forall`s, so they can be used at values other than the one in hand. Facts that mention the variable (`assume`, `case_eq`, earlier `ih_` facts) leave scope inside, since they are about the old value.",
         exp_id |> Id.to_string,
         body_id |> Id.to_string,
       ),
@@ -347,9 +411,9 @@ let revert = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
         sub_id: ProofRevert1,
         term:
           mk_example(
-            "theorem t = forall x: Int -> x == 1 ==> x + 1 == 2 proof assume h = x == 1 => revert h => at x do rewrite h end end; at 1 == 1 do step end; at true ==> x + 1 == 2 do step end; at x do rewrite h end end; at 1 + 1 do step end; step in 0",
+            "type Nt = +Z+S(Nt) in\nlet pos = fun e -> case e | Z => true | S(b) => true end in\ntheorem t = forall e: Nt -> pos(e) proof induction e\n| Z => at pos(Z) do step end\n| S(b) => revert pos(b) => at pos(b) do rewrite ih_b end end; at true ==> pos(S(b)) do step end; at pos(S(b)) do step end\nend in 0",
           ),
-        message: "`revert h` puts the fact back into the goal, giving `x == 1 ==> x + 1 == 2`. Rewriting its `x` with `h` gives `1 == 1`, which evaluates to `true`, and evaluation drops the antecedent. `h` is still in scope, so it rewrites the other `x` too.",
+        message: "In the step case the fact `pos(b)` goes into the goal, giving `pos(b) ==> pos(S(b))`. Rewriting it with `ih_b` makes the antecedent `true`, and evaluation drops it.",
       },
     ],
   };
@@ -372,7 +436,7 @@ let revert_with =
     ),
     explanation:
       sprintf(
-        "Moves one instance of the [*fact*](%s) into the goal: the fact must be a `forall` over the [*variable*](%s), which is set to the [*value*](%s), and the [*rest of the proof*](%s) gets that instance as an antecedent. The value's side conditions are added here. This is how a `forall` fact is used at a value other than its own.",
+        "Moves one instance of the [*fact*](%s) into the goal: the fact must be a `forall` over the [*variable*](%s), which is set to the [*value*](%s), and the [*rest of the proof*](%s) gets that instance as an antecedent. The value's side conditions are added here. This is how a `forall` fact, such as an `ih_` fact after `generalize`, is used at a value other than its own.",
         exp_id |> Id.to_string,
         var_id |> Id.to_string,
         inst_id |> Id.to_string,
@@ -451,7 +515,7 @@ let alias = (~name_id: Id.t, ~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Gives a fact in scope a second [*name*](%s) for the [*rest of the proof*](%s). The [*fact*](%s) is given as for `revert`: by name, or written out. Nothing else changes: no side condition, and the goal stays the same. Its use is to keep a fact available when a later step will hide its name: alias an `assume`'s fact before another `assume` of the same name. Writing the proposition out is the only way to reach a fact that is already hidden.",
+        "Gives a fact in scope a second [*name*](%s) for the [*rest of the proof*](%s). The [*fact*](%s) is given as for `revert`: by name, or written out. Nothing else changes: no side condition, and the goal stays the same. Its use is to keep a fact available when a later step will hide its name: alias an outer `case_eq` at the top of a case before a nested split, or an `assume`'s fact before another `assume` of the same name. Writing the proposition out is the only way to reach a fact that is already hidden.",
         name_id |> Id.to_string,
         body_id |> Id.to_string,
         exp_id |> Id.to_string,
@@ -494,6 +558,8 @@ let rec single = (p: Proof.t): Simple.t =>
   | EvalStep => eval_step
   | Focus({selector, body, _}) =>
     focus(~selector_id=Exp.rep_id(selector), ~body_id=Proof.rep_id(body))
+  | Cases(scrut, _cases) => cases(~scrut_id=Exp.rep_id(scrut))
+  | Induction(scrut, _cases) => induction(~scrut_id=Exp.rep_id(scrut))
   | Forall(pat, body) =>
     forall_step(~pat_id=Pat.rep_id(pat), ~body_id=Proof.rep_id(body))
   | Assume(e, h, body) =>
