@@ -171,7 +171,7 @@ module Proofs = {
     };
 
   let check_proof =
-      (~statics: ProofStatics.t, ~ctx: NewSemanticCtx.t, ~goal: Exp.t, proof)
+      (~statics: ProofStatics.t, ~ctx: SemanticCtx.t, ~goal: Exp.t, proof)
       : ProofMap.t =>
     ProofCheck.check(~step, ~statics, ~ctx, Some(goal), proof) |> snd;
 
@@ -179,10 +179,10 @@ module Proofs = {
    * are introduced first, so their variables enter the proof's context,
    * and the proof is checked against the rest, including any `==>`
    * antecedents (which the proof introduces with `assume`). The
-   * per-theorem stepper (`NewTheorems.re`) seeds its goal the same way, so
+   * per-theorem stepper (`Theorems.re`) seeds its goal the same way, so
    * the two agree. */
   let check_theorem =
-      (~statics: ProofStatics.t, ~scope: NewSemanticCtx.t, ~statement, proof)
+      (~statics: ProofStatics.t, ~scope: SemanticCtx.t, ~statement, proof)
       : ProofMap.t => {
     let (ctx, goal) = ProofCheck.peel_stmt_binders(scope, statement);
     check_proof(~statics, ~ctx, ~goal, proof);

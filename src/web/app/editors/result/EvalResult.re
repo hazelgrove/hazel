@@ -23,7 +23,7 @@ module CellStepper = {
     /* The hidden editor changed since its proof was last checked. */
     edited: bool,
     proof_map: ProofMap.t,
-    stepper: NewStepperView.Model.t,
+    stepper: StepperView.Model.t,
   };
 
   let init = (elab: Exp.t): t => {
@@ -37,12 +37,12 @@ module CellStepper = {
         CodeEditable.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, zipper)),
       edited: true,
       proof_map: ProofMap.empty,
-      stepper: NewStepperView.Model.init,
+      stepper: StepperView.Model.init,
     };
   };
 
   let ctx =
-    NewSemanticCtx.of_ctx_and_env(
+    SemanticCtx.of_ctx_and_env(
       Builtins.ctx_init(None),
       Builtins.closure_env,
     );
@@ -100,7 +100,7 @@ module CellStepper = {
       {
         ...cell,
         stepper:
-          NewStepperView.Update.calculate(
+          StepperView.Update.calculate(
             ~settings,
             ~program={
               info_map: statics.info_map,
@@ -134,7 +134,7 @@ module Model = {
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
     display,
-    theorems: NewTheorems.Model.t,
+    theorems: Theorems.Model.t,
     /* Bumped whenever an input of evaluation (elab, settings, targets)
      * changes. Worker replies carry the generation of their request, and
      * replies to an older request are refused. */
@@ -160,7 +160,7 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
     display: Evaluation(Calc.Pending),
-    theorems: NewTheorems.Model.init,
+    theorems: Theorems.Model.init,
     request_gen: 0,
     request_statics: None,
     checked: Calc.Pending,
@@ -225,7 +225,7 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | ToggleStepper
-    | StepperAction(NewStepperView.Update.t)
+    | StepperAction(StepperView.Update.t)
     /* Edits to the cell stepper's hidden editor: a picked step, or typing
      * in one of its sub-editors. */
     | StepperPatch(Haz3lcore.EditorTransform.patch)
@@ -235,7 +235,7 @@ module Update = {
     | UpdateResult(int, ProgramResult.t(ProgramResult.inner))
     | UpdateStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
     | MergeStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
-    | TheoremsAction(NewTheorems.Update.t);
+    | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
      results arrive as these whether or not the cell is editable. Exhaustive on
@@ -273,7 +273,7 @@ module Update = {
       }
       |> Updated.return(~scroll=IfCaretVisible);
     | (StepperAction(a), {display: Stepper(cell), _}) =>
-      let* stepper = NewStepperView.Update.update(~settings, a, cell.stepper);
+      let* stepper = StepperView.Update.update(~settings, a, cell.stepper);
       {
         ...model,
         display:
@@ -326,7 +326,7 @@ module Update = {
     | (EvalEditorAction(_), _) => model |> Updated.raise_invalid_action
     | (TheoremsAction(action), _) =>
       let* theorems =
-        NewTheorems.Update.update(~settings, action, model.theorems);
+        Theorems.Update.update(~settings, action, model.theorems);
       {
         ...model,
         theorems,
@@ -658,7 +658,7 @@ module Update = {
 
     let theorems =
       Calc.get_value(settings).dynamics
-        ? NewTheorems.Update.calculate(
+        ? Theorems.Update.calculate(
             ~settings,
             ~statics=Calc.map(_ => statics, elab),
             ~checked,
@@ -699,8 +699,8 @@ module Selection = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | Evaluation(CodeSelectable.Selection.t)
-    | Stepper(NewStepperView.Focus.t)
-    | Theorems(NewTheorems.Focus.t);
+    | Stepper(StepperView.Focus.t)
+    | Theorems(Theorems.Focus.t);
 
   let get_cursor_info =
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
@@ -715,7 +715,7 @@ module Selection = {
       Update.EvalEditorAction(ci);
     | (Stepper(focus), Stepper(cell)) =>
       let+ ci =
-        NewStepperView.Focus.get_cursor_info(
+        StepperView.Focus.get_cursor_info(
           ~inject=x => inject(Update.StepperAction(x)),
           ~focus,
           cell.stepper,
@@ -725,7 +725,7 @@ module Selection = {
     | (Stepper(_), _) => Cursor.empty
     | (Theorems(focus), _) =>
       let+ ci =
-        NewTheorems.Focus.get_cursor_info(
+        Theorems.Focus.get_cursor_info(
           ~inject=x => inject(Update.TheoremsAction(x)),
           ~focus,
           mr.theorems,
@@ -860,7 +860,7 @@ module View = {
       ]
     | Stepper(cell) =>
       let stepper_view =
-        NewStepperView.View.view(
+        StepperView.View.view(
           ~globals,
           ~selected=
             switch (selected) {
@@ -986,7 +986,7 @@ module View = {
       let theorems =
         result_kind == `NoTheorems
           ? []
-          : NewTheorems.View.view(
+          : Theorems.View.view(
               ~globals,
               ~take_focus=f => signal(MakeActive(Theorems(f))),
               ~return_to_editor=signal(ReturnToEditor),

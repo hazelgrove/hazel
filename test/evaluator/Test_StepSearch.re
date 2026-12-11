@@ -25,7 +25,7 @@ let typed = (goal: Picker.Goal.t, text: string): Exp.t =>
   switch (Parser.to_zipper(~root=Exp, text)) {
   | Some(z) =>
     Web.CodeEditable.Model.mk(Editor.Model.mk(z, ~root=Exp))
-    |> Web.NewStepperView.Update.calculate_box(
+    |> Web.StepperView.Update.calculate_box(
          ~settings=Test_StepperView.settings,
          goal,
        )
@@ -701,7 +701,7 @@ let tests = (
           | None => Alcotest.fail("no box")
           };
         let rec slices = (n, f: Fixture.t) =>
-          Web.NewStepperView.Model.running(box(f)) && n < 100
+          Web.StepperView.Model.running(box(f)) && n < 100
             ? slices(
                 n + 1,
                 Fixture.act(f, (row.key, SearchSlice(box(f).generation))),

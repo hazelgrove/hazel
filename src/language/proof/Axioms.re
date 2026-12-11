@@ -122,7 +122,7 @@ let axioms: list((string, Exp.t)) = [
   /* --- Closure lemmas ---------------------------------------------------
    *
    * Conditional rewrite rules with boolean conclusions. A cited rule
-   * concluding `P` reads as `P == true` (`NewProofRule.BoolReading`),
+   * concluding `P` reads as `P == true` (`ProofRule.BoolReading`),
    * so rewriting `P` to `true` incurs the antecedents as obligations,
    * which are discharged like any other (applying `nonzero_mul` incurs
    * `a != 0` and `b != 0`).
@@ -174,9 +174,9 @@ let axioms: list((string, Exp.t)) = [
   ),
 ];
 
-let v: NewProofCtx.t =
+let v: ProofCtx.t =
   List.fold_left(
-    ~f=(ctx, (name, exp)) => NewProofCtx.add_exp(name, exp, ctx),
+    ~f=(ctx, (name, exp)) => ProofCtx.add_exp(name, exp, ctx),
     ~init=[],
     axioms,
   );

@@ -79,7 +79,7 @@ let test_status = () => {
     status({|theorem t = 1 + 1 == 2 proof ? in t|}),
   );
   let score = src =>
-    Web.NewTheorems.Model.get_score(
+    Web.Theorems.Model.get_score(
       Test_StepperView.Fixture.mk(src).cell.theorems,
     );
   let score_t = Alcotest.(option(pair(float(0.), float(0.))));
