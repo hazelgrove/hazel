@@ -286,11 +286,11 @@ let printed_annotation_of_f = (printed: string): string =>
 
 /* `f`'s annotation is the module's first `B`, a local alias for Int that
    the signature does not expose. With ascriptions shown, the evaluator's
-   and the stepper's results should print it as `Int`, or at least as a `B`
-   apart from the member `B = Bool` printed before it. Both print `B`. */
-let test_known_bug_sealed_value_prints_shadowed_type_as_member =
+   and the stepper's results print it as `Int`, or at least as a `B` apart
+   from the member `B = Bool` printed before it. */
+let test_sealed_value_prints_shadowed_type_apart_from_member =
   test_case(
-    "Known Bug: a sealed value prints a mention of a type the module redefines as the member's name",
+    "A sealed value prints a mention of a type the module redefines apart from the member",
     `Quick,
     () => {
       let stepped =
@@ -302,16 +302,24 @@ let test_known_bug_sealed_value_prints_shadowed_type_as_member =
         | LimitedCompleted((result, _)) => result
         | StepLimitExceeded => Alcotest.fail("step limit exceeded")
         };
-      let annotations =
-        List.map(
-          ~f=v => printed_annotation_of_f(printed_with_ascriptions(v)),
-          [parse_and_evaluate(sealing_shadowed_type_program), stepped],
-        );
-      List.exists(~f=String.equal("B"), annotations)
-        ? Alcotest.skip()
-        : Alcotest.fail(
-            "The sealed value no longer prints the mention as the member: make it an ordinary test",
-          );
+      List.iter(
+        ~f=
+          ((by, value)) => {
+            let printed = printed_with_ascriptions(value);
+            check(
+              bool,
+              by
+              ++ " prints f's annotation apart from the member B: "
+              ++ printed,
+              false,
+              String.equal(printed_annotation_of_f(printed), "B"),
+            );
+          },
+        [
+          ("evaluator", parse_and_evaluate(sealing_shadowed_type_program)),
+          ("stepper", stepped),
+        ],
+      );
     },
   );
 
@@ -591,6 +599,6 @@ let tests = (
     test_pattern_binding_sealed,
     test_sealing_hole_item,
     test_known_bug_sealing_captures_shadowed_type,
-    test_known_bug_sealed_value_prints_shadowed_type_as_member,
+    test_sealed_value_prints_shadowed_type_apart_from_member,
   ],
 );
