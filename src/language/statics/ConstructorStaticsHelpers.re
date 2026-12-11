@@ -165,17 +165,36 @@ let syn_marks_ctr =
     }
   };
 
-/* Left-to-right type-application spine of a `TypParamAp` chain. The
-   multi-arg form `TypParamAp(T, TypTuple([a, b]))` flattens to
-   `[a, b]`; a curried chain `TypParamAp(TypParamAp(T, a), b)` (no
-   longer produced by elaboration but accepted defensively) flattens
-   to the same. */
-let typ_param_ap_spine = (ty: Typ.t): list(Typ.t) => {
+/* Head and left-to-right type-application spine of a `TypParamAp` chain.
+   The multi-arg form `TypParamAp(T, TypTuple([a, b]))` flattens to
+   `[a, b]`; a curried chain `TypParamAp(TypParamAp(T, a), b)` flattens
+   to the same. Looks through `Parens`/`Projector` wrappers on callees. */
+let typ_param_ap_head_and_spine = (ty: Typ.t): (Typ.t, list(Typ.t)) => {
   let rec go = (ty: Typ.t, acc) =>
     switch (ty.term) {
+    | Parens(inner)
+    | Projector(_, inner) => go(inner, acc)
     | TypParamAp(fn, {term: TypTuple(args), _}) => go(fn, args @ acc)
     | TypParamAp(fn, arg) => go(fn, [arg, ...acc])
-    | _ => acc
+    | Atom(_)
+    | Unknown(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => (ty, acc)
     };
   go(ty, []);
 };
@@ -207,61 +226,209 @@ let wrap_typ_param_aps =
   | _ => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
   };
 
-/* Resolve surface wrappers and kind-`Type` aliases without unrolling
-   `Rec` or unfolding type-constructor aliases. Used by constructor
-   instantiation to read the user-visible type-application spine while
-   preserving `TypParamAp(Var("List"), Int)` so we can pick `[Int]`
-   off as an argument; an alias like `type IntList = List(Int)` still
-   reduces to the same spine. */
-let rec surface_resolve = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  switch (ty.term) {
-  | Parens(inner)
-  | Projector(_, inner) => surface_resolve(ctx, inner)
-  | Var(name) =>
-    switch (Ctx.lookup_tvar_typ_kind(ctx, name)) {
-    | Some(TypKind.Type) =>
-      switch (Ctx.lookup_alias(ctx, name)) {
-      | Some(aliased) => surface_resolve(ctx, aliased)
-      | None => ty
+/* Weak-head reduce [ty] until its head is [Var(owner)] (or a
+   `TypParamAp` spine whose head is [Var(owner)]) or no further
+   non-owner alias/projection/beta step applies. Unlike
+   `Typ.weak_head_normalize`, this never expands `Var(owner)` itself,
+   so `Option(MyFn)` stays `Option(MyFn)` (preserving `[MyFn]`), while
+   wrapper, reordering, partial, and module aliases (`Flip(Int, Bool)`,
+   `Id(Option(Int))`, `Box(Bool)`, `StringResult(MyFn)`,
+   `IntEither(MyFn)`, `M.Opt(Int)`) reduce to the owning alias's spine
+   with its true arguments. */
+let rec unfold_to_owner =
+        (~rec_counter=0, ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t): Typ.t =>
+  if (rec_counter > 1000) {
+    ty;
+  } else {
+    switch (ty.term) {
+    | Parens(inner)
+    | Projector(_, inner) =>
+      unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, inner)
+    | TupLabel({term: ExplicitNonlabel, _}, inner) =>
+      unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, inner)
+    | Var(name) =>
+      if (TyVar.equal(name, owner)) {
+        ty;
+      } else {
+        switch (Ctx.lookup_tvar(ctx, name)) {
+        | Some(Singleton(aliased)) =>
+          unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, aliased)
+        | Some(Abstract)
+        | None => ty
+        };
       }
-    | Some(TypKind.Unknown | TypKind.Arrow(_, _))
-    | None => ty
-    }
-  | _ => ty
+    | TypParamAp(fn, arg) =>
+      let fn' =
+        unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, fn);
+      switch (Typ.beta(fn', arg)) {
+      | Some(reduced) =>
+        unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, reduced)
+      | None => TypParamAp(fn', arg) |> Typ.temp
+      };
+    | ProdProjection(base, label) =>
+      let base' =
+        unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, base);
+      let projected =
+        switch (base'.term) {
+        | Prod(tys) =>
+          switch (label.term) {
+          | Label(l) => Typ.project_type(tys, l)
+          | Atom(_)
+          | Unknown(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | TypAbs(_)
+          | TypParamAp(_)
+          | TypTuple(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => None
+          }
+        | Atom(_)
+        | Unknown(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Sum(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => None
+        };
+      switch (projected) {
+      | Some(projected) =>
+        unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, projected)
+      | None => ty
+      };
+    | Atom(_)
+    | Unknown(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdExtension(_)
+    | Sig(_) => ty
+    };
   };
 
-let rec result_of_arrow_surface = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let ty = surface_resolve(ctx, ty);
+let rec result_of_arrow_to_owner =
+        (ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t): Typ.t => {
+  let ty = unfold_to_owner(ctx, ~owner, ty);
   switch (ty.term) {
-  | Arrow(_, out) => result_of_arrow_surface(ctx, out)
-  | _ => ty
+  | Arrow(_, out) => result_of_arrow_to_owner(ctx, ~owner, out)
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ty
   };
 };
 
+let is_poly = (ty: Typ.t): bool =>
+  switch (ty.term) {
+  | Poly(_, _) => true
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
 /* Instantiation args for a polymorphic constructor whose schema arity
-   is `n` and whose result-type's surface form mentions an analysis
-   target. Returns `[]` for monomorphic constructors and for the
-   `Poly(_, _)` analysis case (the surrounding `Statics.TypAp` will
-   instantiate explicitly). When the analysis target doesn't expose
-   a usable `TypParamAp` spine (e.g. `fun x -> Some(x)` where `ana`
-   is `Unknown`), falls back to `Unknown(Internal)` for each missing
-   argument so the schema still specializes to a monomorphic shape
-   the runtime can handle. */
+   is `n` and whose result-type's surface form names an owning alias.
+   Returns `[]` for monomorphic constructors and for the `Poly(_, _)`
+   analysis case (the surrounding `Statics.TypAp` will instantiate
+   explicitly). When the analysis target reduces to the owning alias's
+   `TypParamAp` spine with matching arity, returns those arguments;
+   otherwise falls back to `Unknown(Internal)` for each argument without
+   stealing arguments from unrelated expected types. */
 let instantiation_args_for =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): list(Typ.t) =>
   switch (lookup_ctr_for_ana(ctx, name, ana)) {
   | Some({typ, _}) when schema_arity(typ) > 0 =>
-    switch (Typ.term_of(ana)) {
-    | Poly(_, _) => []
-    | _ =>
-      let arity = schema_arity(typ);
-      let target = result_of_arrow_surface(ctx, ana);
-      let args = typ_param_ap_spine(target);
-      if (List.length(args) == arity) {
-        args;
+    let arity = schema_arity(typ);
+    let fallback = () =>
+      List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
+    switch (Ctx.result_head_name_of(typ)) {
+    | None => is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
+    | Some(owner) =>
+      let ana_head = unfold_to_owner(ctx, ~owner, ana);
+      if (is_poly(ana_head)) {
+        [];
       } else {
-        List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
+        let target = result_of_arrow_to_owner(ctx, ~owner, ana_head);
+        let (head, args) = typ_param_ap_head_and_spine(target);
+        switch (Typ.var_of(head)) {
+        | Some(head_name)
+            when TyVar.equal(head_name, owner) && List.length(args) == arity => args
+        | Some(_)
+        | None => fallback()
+        };
       };
-    }
-  | _ => []
+    };
+  | Some(_)
+  | None => []
   };

@@ -229,6 +229,10 @@ let programs = [
   "let x : Either(Int, Bool) = L(1) in x",
   "let f = fun x -> Some(x) in f(1)",
   "type MyInt = Int in (None : Option(MyInt))",
+  "type Flip(a, b) = Either(b, a) in let x : Flip(Int, Bool) = L(true) in x",
+  "type Id(a) = a in let x : Id(Option(Int)) = Some(1) in x",
+  "type Foo(a) = + A(a) in let x : Foo(Bool) = None in x",
+  "let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))",
 ];
 
 let tests = (
