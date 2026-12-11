@@ -316,11 +316,11 @@ let ^pinball = {
   # when this game began, and every finished game: the dataset) #
   # (^ticket(1002)) and the robot: on or off, and its plan, kept across steps #
   # (the buttons it holds, for how many more steps, and the launch it pulls) #
-  type Keys = (left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float, bot = Bool, hold = Float, bl = Bool, br = Bool, bpull = Float);
+  type Keys = (left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float, bot = Bool, hold = Float, bl = Bool, br = Bool, bpull = Float, hist = Bool);
   type Strike = (Float, Float, Float, Float, Float);
   type Log = (clock = Float, started = Float, history = [Row]);
   type Model = (board = Float, play = Play, keys = Keys, win_h = Float, strikes = [Strike], log = Log);
-  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Resize(Float, Float) + Robot;
+  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Resize(Float, Float) + Robot + History;
   # What a use means to the program: a query, given how often it may be #
   # refreshed (seconds; the editor reads the shortest period written as a #
   # number where the use's variable is applied). The current game, and #
@@ -328,10 +328,10 @@ let ^pinball = {
   type Current = (board = String, score = Float, balls = Float, over = Bool, seconds = Float, games = Float);
   type Expansion = Float -> (current = Current, history = [Row]);
 
-  let bot_keys : Bool -> Keys = fun on -> (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = on, hold = 0., bl = false, br = false, bpull = 0.);
+  let bot_keys : Bool -> Keys = fun on -> (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = on, hold = 0., bl = false, br = false, bpull = 0., hist = false);
   let no_keys : Keys = bot_keys(false);
   let with_bot : (Keys, Float, Bool, Bool, Float) -> Keys = fun (k, hold, l, r, pull) ->
-    (left = k.left, right = k.right, pulling = k.pulling, pull = k.pull, launch = k.launch, bot = k.bot, hold = hold, bl = l, br = r, bpull = pull);
+    (left = k.left, right = k.right, pulling = k.pulling, pull = k.pull, launch = k.launch, bot = k.bot, hold = hold, bl = l, br = r, bpull = pull, hist = k.hist);
   let fresh : (Float, Float, Log) -> Model = fun (i, wh, log) ->
     (board = i, play = Ready, keys = no_keys, win_h = wh, strikes = [], log = log);
   let init = Pure(fresh(0., 0., (clock = 0., started = 0., history = [])));
@@ -438,11 +438,27 @@ let ^pinball = {
   let game_row : (Model, Game) -> Row = fun (m, g) ->
     (date = m.log.started, board = board(m.board).name, seconds = (m.log.clock -. m.log.started) /. 1000., score = g.score);
   let count_rows : [Row] -> Float = fun rs -> case rs | [] => 0. | _ :: rest => 1. +. count_rows(rest) end;
+  # ---- 📜 make history (Matthew, 2026-12-11: "the goal isn't to win, it's #
+  # to create a history quickly"): no flipper is ever pressed, every ball #
+  # is launched at once as hard as it goes, 30 steps a frame (a bound in #
+  # work: no look-ahead), and a game that ends, or passes 2 minutes of game #
+  # time, adds its row and the next board's game begins #
+  let in_lane : Game -> Bool = fun g -> g.x >. 545000. && g.y >. 900000. && fabs(g.vy) <. 2000.;
+  let run_fast : (Float, Game, Float) -> Game = fun (i, g, n) ->
+    if n <=. 0. || g.over then g else run_fast(i, step(i, g, false, false, if in_lane(g) then 100. else 0.), n -. 1.);
+  let history_tick : (Model, Game, Float) -> Model = fun (m, g, now) ->
+    let g2 = run_fast(m.board, g, 30.) in
+    if g2.over || g2.t >. 7200. then
+      (let row = (date = m.log.started, board = board(m.board).name, seconds = g2.t /. 60., score = g2.score) in
+       let next = (if m.board >=. 9. then 0. else m.board +. 1.) in
+       with_keys(fresh(next, m.win_h, (clock = now, started = now, history = row :: m.log.history)), m.keys))
+    else with_play(m, Playing(g2), [], (clock = now, started = m.log.started, history = m.log.history));
   let tick : (Model, Float) -> Model = fun (m, now) ->
     let k = m.keys in
     case m.play
     | Ready => with_play(m, Playing(start(m.board)), m.strikes, (clock = now, started = now, history = m.log.history))
     | Playing(g) =>
+      if k.hist then history_tick(m, g, now) else
       if g.over then with_play(m, m.play, m.strikes, (clock = now, started = m.log.started, history = m.log.history)) else
       # (^ticket(1002)) with the robot on, it holds the buttons #
       let (bl, br, launch, k) = (if k.bot then bot_choose(m.board, board(m.board), g, k) else (k.left, k.right, k.launch, k)) in
@@ -452,7 +468,7 @@ let ^pinball = {
       let log = (clock = now, started = m.log.started, history = (if ended then row :: m.log.history else m.log.history)) in
       let keys = (left = k.left, right = k.right, pulling = k.pulling,
                   pull = (if k.pulling then (if k.pull >=. 98. then 100. else k.pull +. 2.) else k.pull), launch = 0.,
-                  bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull) in
+                  bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull, hist = k.hist) in
       with_keys(with_play(m, Playing(g2), struck(m, g, g2), log), keys)
     end;
 
@@ -463,18 +479,19 @@ let ^pinball = {
     | KeyDown(key) =>
       with_keys(m, (left = k.left || is_left(key), right = k.right || is_right(key),
                     pulling = k.pulling || is_plunger(key), pull = k.pull, launch = k.launch,
-                    bot = (if key == "r" || key == "R" then !k.bot else k.bot), hold = 0., bl = false, br = false, bpull = 0.))
+                    bot = (if key == "r" || key == "R" then !k.bot else k.bot), hold = 0., bl = false, br = false, bpull = 0., hist = k.hist))
     | KeyUp(key) =>
       let released = k.pulling && is_plunger(key) in
       with_keys(m, (left = k.left && !is_left(key), right = k.right && !is_right(key),
                     pulling = k.pulling && !is_plunger(key), pull = (if released then 0. else k.pull),
                     launch = (if released then (if k.pull <. 1. then 1. else k.pull) else k.launch),
-                    bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull))
+                    bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull, hist = k.hist))
     | NewGame(i) =>
       let history = (case m.play | Playing(g) => (if g.over then m.log.history else game_row(m, g) :: m.log.history) | Ready => m.log.history end) in
       with_keys(fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, history = history)), bot_keys(k.bot))
     | Resize(_, h) => with_win(m, h)
     | Robot => with_keys(m, bot_keys(!k.bot))
+    | History => with_keys(m, (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = !k.hist))
     end);
 
   # The subscriptions: a tick each animation frame, with the wall clock's #
@@ -676,7 +693,8 @@ let ^pinball = {
         table(b, g, m.keys.pull, m.strikes),
         Html.div([Attr.style([("display", "flex"), ("gap", "0.4em")])], [
           hold("◀ flip", "ArrowLeft"), hold("launch", "ArrowDown"), hold("flip ▶", "ArrowRight"),
-          Html.button([Attr.on_click(Robot), Attr.title("pinball's robot, in Hazel, plays (R)")], [Html.text(if m.keys.bot then "🤖 stop" else "🤖 Hazel plays")])
+          Html.button([Attr.on_click(Robot), Attr.title("pinball's robot, in Hazel, plays (R)")], [Html.text(if m.keys.bot then "🤖 stop" else "🤖 Hazel plays")]),
+          Html.button([Attr.on_click(History), Attr.title("plays to finish games fast, not to win: no flippers, every ball launched at once, 30 steps a frame; each finished game a row in the history")], [Html.text(if m.keys.hist then "📜 stop" else "📜 make history")])
         ])
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
@@ -706,7 +724,7 @@ let ^pinball = {
 let foreign = fun (key : String, snapshot) -> snapshot in
 
 # A table, its state aside, under this key #
-let score = ^^livelit(^pinball(foreign("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0.), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []))))) in
+let score = ^^livelit(^pinball(foreign("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = false), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []))))) in
 
 # A query: the current game and every finished game, refreshed at most #
 # every 2 seconds #
