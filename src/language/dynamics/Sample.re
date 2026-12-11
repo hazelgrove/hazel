@@ -62,9 +62,15 @@ module Env = {
     switch ((d |> DHExp.strip_ascriptions).term) {
     | Fun(_)
     | FixF(_)
+    | TypFun(_)
     | Closure(_)
     | BuiltinFun(_) => Opaque
-    | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
+    /* Everything else is kept, including any new function-like form:
+       add it above to make it opaque. */
+    | _ =>
+      Val(
+        d |> DHExp.strip_ascriptions |> Substitution.in_exp(~fns=Shown, env),
+      )
     };
 
   let mk_entry = (env: Environment.t(Exp.t), {name, id, _}: Binding.t) =>
