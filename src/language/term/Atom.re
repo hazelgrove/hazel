@@ -216,7 +216,13 @@ let float_to_literal = (f: float): string => {
     precision >= 17 || Float.equal(float_of_string(s), f)
       ? s : shortest(precision + 1);
   };
-  let s = String.substr_replace_all(shortest(15), ~pattern="e+", ~with_="e");
+  /* Starting at 15 digits keeps %g from switching to exponent form for small
+     whole numbers (100. would print as "1e+02"). Denormals carry fewer
+     significant bits, so from 15 digits 5e-324 would print as
+     4.94065645841247e-324; search them from one digit. */
+  let start = Float.abs(f) < Float.min_positive_normal_value ? 1 : 15;
+  let s =
+    String.substr_replace_all(shortest(start), ~pattern="e+", ~with_="e");
   Float.is_finite(f)
   && !String.exists(s, ~f=c => Char.equal(c, '.') || Char.equal(c, 'e'))
     ? s ++ "." : s;

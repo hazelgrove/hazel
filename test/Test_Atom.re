@@ -132,6 +132,11 @@ let tests = (
           ((-2.), "-2."),
           (0., "0."),
           (Float.infinity, "inf"),
+          (Float.neg_infinity, "-inf"),
+          (Float.nan, "nan"),
+          (-0., "-0."),
+          (5e-324, "5e-324"),
+          (1e-310, "1e-310"),
         ],
       )
     ),
