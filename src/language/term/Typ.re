@@ -2390,7 +2390,16 @@ let rec diff =
           );
         let values_diff = () =>
           diff(~ctx?, TupleEntry.value(e1), TupleEntry.value(e2));
+        /* As with a printed `?` above, a printed entry knowing less than
+           statics is not marked: its label is unknown, or it is `?` */
+        let printed_knows_less =
+          switch (TupleEntry.label_status(e2), e2) {
+          | (UnknownLabel, _) => true
+          | (_, Unlabeled({term: Unknown(_), _})) => true
+          | (Named(_) | NoLabel, Labeled(_) | Unlabeled(_)) => false
+          };
         switch (e2) {
+        | _ when printed_knows_less => values_diff()
         | Grammar.Labeled(_, l, _) when !same_label =>
           Label.ids(l) @ values_diff()
         /* The printed entry dropped a label: it has no label to mark, so the

@@ -1406,6 +1406,28 @@ let diff_tests = (
             ]),
           ),
         );
+        check(
+          list(testable_id),
+          "a printed unknown entry is not marked",
+          [],
+          Typ.diff(
+            prod([labeled("a", int_typ()), Unlabeled(int_typ())]),
+            prod([
+              Unlabeled(Typ.fresh(Unknown(Internal))),
+              Unlabeled(int_typ()),
+            ]),
+          ),
+        );
+        let hole = IdTagged.fresh(Grammar.EmptyHole: TermBase.label_term);
+        check(
+          list(testable_id),
+          "a printed label hole is not marked",
+          [],
+          Typ.diff(
+            prod([labeled("a", int_typ())]),
+            prod([Labeled(IdTagged.IdTag.fresh(), hole, int_typ())]),
+          ),
+        );
       },
     ),
     test_case(
