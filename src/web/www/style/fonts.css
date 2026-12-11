@@ -1,15 +1,39 @@
+/* IBM Plex Sans, the interface font, under the SIL Open Font License
+   (licenses/LICENSE.IBMPlexSans): IBM's own files, unmodified, from
+   @ibm/plex-sans 2.0.0 (fonts/complete/woff2). They hold Latin, Greek,
+   Cyrillic and IBM's symbols, so the interface's λ, Γ, →, ≈ and ∞ are
+   Plex's too; ●, ⏎ and ␣ come from the reader's own sans-serif.
+
+   Each face lays out with the vertical metrics of the Helvetica Neue face it
+   replaces (ascent, descent and line gap, from its hhea table), so every line
+   box is as tall as before and every centering tuned for Helvetica (the
+   toggles' knobs, the bars, the badges) still centers: only the glyphs
+   change. Plex's own (ascent 1025, descent 275, no gap) sat text about a
+   pixel lower and cut the bottom of a toggle knob's letter.
+
+   font-display: swap draws text in the fallback font until Plex arrives,
+   rather than none at all for up to 3 s. index.html preloads the regular
+   face, which nearly every screen uses. */
 @font-face {
-  font-family: "Helvetica Neue";
+  font-family: "IBM Plex Sans";
   font-style: normal;
   font-weight: normal;
-  src: url("fonts/HelveticaNeue-Regular.woff2") format("woff2");
+  font-display: swap;
+  src: url("fonts/IBMPlexSans-Regular.woff2") format("woff2");
+  ascent-override: 95.2%;
+  descent-override: 21.3%;
+  line-gap-override: 2.8%;
 }
 
 @font-face {
-  font-family: "Helvetica Neue";
+  font-family: "IBM Plex Sans";
   font-style: normal;
   font-weight: bold;
-  src: url("fonts/HelveticaNeue-Bold.woff2") format("woff2");
+  font-display: swap;
+  src: url("fonts/IBMPlexSans-Bold.woff2") format("woff2");
+  ascent-override: 97.5%;
+  descent-override: 21.7%;
+  line-gap-override: 2.9%;
 }
 
 @font-face {
@@ -34,4 +58,16 @@
   font-style: normal;
   font-stretch: normal;
   src: url("fonts/SourceCodePro-Black.otf.woff2") format("woff2");
+}
+
+/* Material Icons, the command palette's icons (ninja-keys draws each one
+   from its name, e.g. "undo"), shipped with Hazel rather than loaded from
+   Google Fonts, so they work offline. Apache License 2.0
+   (licenses/LICENSE.MaterialIcons). */
+@font-face {
+  font-family: "Material Icons";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/MaterialIcons-Regular.woff2") format("woff2");
 }

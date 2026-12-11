@@ -156,6 +156,36 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
+    let jump_to_tile = id => {
+      let jump =
+        Editors.Selection.jump_to_tile(
+          ~settings=model.globals.settings,
+          id,
+          model.editors,
+        );
+      switch (jump) {
+      | None => model |> Updated.raise_invalid_action
+      | Some((action, selection)) =>
+        let* editors =
+          Editors.Update.update(
+            ~globals,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_global=a => schedule_action(Globals(a)),
+            action,
+            model.editors,
+          );
+        /* The jump moves the model selection to the target cell but not DOM
+           focus (which stays on the clicked sidebar row). Schedule a focus
+           of the now-active cell after render so the editor receives
+           keystrokes and the caret (gated on :focus) shows there. */
+        Haz3lcore.FocusEffect.schedule_cell();
+        {
+          ...model,
+          editors,
+          selection,
+        };
+      };
+    };
     switch (action) {
     /* Measuring the font happens at load, again when web fonts settle (the
        #font-specimen size observer), and on zoom, none of which is the user
@@ -199,16 +229,27 @@ module Update = {
         },
       }
       |> Updated.return(~scroll=Never);
-    | JumpToTile(id) =>
-      let jump =
-        Editors.Selection.jump_to_tile(
-          ~settings=model.globals.settings,
-          id,
+    | JumpToTile(id) => jump_to_tile(id)
+    | JumpToTileInActiveEditor(id) =>
+      let cursor_info =
+        Editors.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=model.selection,
           model.editors,
         );
-      switch (jump) {
-      | None => model |> Updated.raise_invalid_action
-      | Some((action, selection)) =>
+      let move =
+        switch (cursor_info.editor) {
+        | Some(editor)
+            when
+              Option.is_some(
+                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+              ) =>
+          cursor_info.editor_action(Move(Goal(TileId(id))))
+        | _ => None
+        };
+      switch (move) {
+      | None => jump_to_tile(id)
+      | Some(action) =>
         let* editors =
           Editors.Update.update(
             ~globals,
@@ -217,15 +258,11 @@ module Update = {
             action,
             model.editors,
           );
-        /* The jump moves the model selection to the target cell but not DOM
-           focus (which stays on the clicked sidebar row). Schedule a focus
-           of the now-active cell after render so the editor receives
-           keystrokes and the caret (gated on :focus) shows there. */
-        Haz3lcore.FocusEffect.schedule_cell();
+        /* DOM focus stays on the clicked link; return it to the editor */
+        Haz3lcore.FocusEffect.schedule_editor();
         {
           ...model,
           editors,
-          selection,
         };
       };
     | InitImportAll(file) =>

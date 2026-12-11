@@ -22,8 +22,6 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
     ),
   );
 
-/* literal text only: indentation is materialized as space pieces, so
-   re-deriving it at print time (~indent) would double-count */
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
 
@@ -1705,7 +1703,7 @@ let high_level_node_map_tests = (
         /* The node map also indexes sequence elements ((k) / [k]);
            this test is about the named bindings. */
         let all_names =
-          Id.Map.bindings(node_map)
+          Id.Map.to_alist(node_map)
           |> List.map(~f=((_, n: HighLevelNodeMap.node)) => n.name)
           |> List.filter(~f=name =>
                !String.is_empty(name)
@@ -9375,7 +9373,7 @@ fib(10)|};
               bool,
               "statics rebuild on probed fib is non-empty",
               true,
-              Id.Map.cardinal(info_map2) > 0,
+              Id.Map.length(info_map2) > 0,
             );
             switch (HighLevelNodeMap.build(z2, info_map2)) {
             | None =>
