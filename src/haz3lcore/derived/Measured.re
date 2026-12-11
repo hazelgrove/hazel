@@ -202,6 +202,32 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
 
+/* find_p, for a piece that may not be laid out in `map`. Raising and
+ * catching is slow in the browser, and callers like the stepper's
+ * decorations ask for many such pieces on every render. */
+let find_p_opt = (p: Piece.t, map): option(measurement) =>
+  switch (p) {
+  | Secondary(w) => Id.Map.find(map.secondary, w.id)
+  | Grout(g) => Id.Map.find(map.grout, g.id)
+  | Projector(p) => Id.Map.find(map.projectors, p.id)
+  | Tile(t) =>
+    switch (Id.Map.find(map.tiles, t.id)) {
+    | Some(shards) =>
+      switch (
+        List.Assoc.find(shards, Tile.l_shard(t), ~equal=Int.equal),
+        List.Assoc.find(shards, Tile.r_shard(t), ~equal=Int.equal),
+      ) {
+      | (Some(first), Some(last)) =>
+        Some({
+          origin: first.origin,
+          last: last.last,
+        })
+      | _ => None
+      }
+    | None => None
+    }
+  };
+
 let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
   switch (Id.Map.find(map.secondary, id)) {
   | Some(m) => Some(m)
