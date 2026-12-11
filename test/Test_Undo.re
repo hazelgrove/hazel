@@ -373,6 +373,7 @@ let tests = (
           false,
           m5.current.globals.settings.agent_globals.show_thinking,
         );
+        check(string, "redo keeps the session mode", "converse", mode(m5));
       },
     ),
   ],
