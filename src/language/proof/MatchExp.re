@@ -23,6 +23,13 @@ let rec are_alpha_equiv = (alphas: alphas, x: string, y: string): bool =>
 let is_in_alphas_l = (alphas: alphas, x: string): bool =>
   List.exists(~f=((x1, _)) => String.equal(x, x1), alphas);
 
+/* A label still unknown on either side does not match */
+let known_to_agree: option(bool) => bool =
+  fun
+  | Some(true) => true
+  | Some(false)
+  | None => false;
+
 /* Match exp against another pattern exp_r.
 
      - alphas: list of alpha equivalences, e.g. [("x", "y")] means x in exp_r
@@ -43,12 +50,6 @@ let rec match_exp =
         )
         : option(match_ctx) => {
   let match_exp = match_exp(~info_map);
-  /* A label still unknown on either side does not match */
-  let known_to_agree =
-    fun
-    | Some(true) => true
-    | Some(false)
-    | None => false;
   /* Entries match when their labels agree and their values match */
   let match_entries = (alphas, ctx, xs, ys) =>
     ListUtil.fold_left_opt(
@@ -334,13 +335,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (Tuple(xs), Tuple(ys)) when List.length(xs) == List.length(ys) =>
     ListUtil.fold_left_opt(
       (alphas, (x, y)) =>
-        (
-          switch (TupleEntry.labels_agree(x, y)) {
-          | Some(true) => true
-          | Some(false)
-          | None => false
-          }
-        )
+        known_to_agree(TupleEntry.labels_agree(x, y))
           ? match_pat(TupleEntry.value(x), TupleEntry.value(y))
             |> Option.map(~f=alphas1 => alphas1 @ alphas)
           : None,
