@@ -5217,6 +5217,32 @@ let cross_boundary_tests = [
     ~init={|#hel§lo#¦?|},
     ~goal={|#hel¦#?|},
   ),
+  /* --- Selection leaving a comment/string keeps its far delimiter (#2984) --- */
+  test_destruct_char(
+    ~name="Delete selection leaving a comment keeps its closing hash",
+    ~init={|1 #a§bc# + 2¦|},
+    ~goal={|1 #a#¦|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection entering a comment keeps its opening hash",
+    ~init={|§1 + #ab¦c# 2|},
+    ~goal={|¦#c# 2|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection leaving a string keeps its closing quote",
+    ~init={|"a§bc" ++ "d"¦|},
+    ~goal={|"a"¦|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection entering a string keeps its opening quote",
+    ~init={|§"a" ++ "bc¦d"|},
+    ~goal={|¦"d"|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection spanning two strings keeps both outer quotes",
+    ~init={|"a§b" ++ "c¦d"|},
+    ~goal={|"a"¦~"d"|},
+  ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(
     ~name="Delete char selection within comment (text)",
