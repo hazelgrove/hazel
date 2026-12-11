@@ -302,3 +302,24 @@ let sealed =
        }
      );
 };
+
+/* The signature of any module: one hole item, standing in for every
+   member. */
+let any_module: Typ.t =
+  Sig(Closed(ClosedSig.of_items([TempGrammar.Sig.empty_hole()])))
+  |> Typ.temp;
+
+/* Whether a `module` binding's type [ty] may be a module's: a signature,
+   or unknown. */
+let may_be_module = (ctx: Ctx.t, ty: Typ.t): bool =>
+  Typ.is_consistent(ctx, ty, any_module);
+
+/* A `module` binding's definition as evaluated: ascribed [any_module]
+   unless its type [ty] is known to be a signature, so evaluation is stuck
+   on a definition that is not a module. A module passes the ascription
+   with all its members. */
+let ascribe_module = (ctx: Ctx.t, ty: Typ.t, def_elab: Exp.t): Exp.t =>
+  switch (Typ.as_sig(ctx, ty)) {
+  | Some(_) => def_elab
+  | None => Asc(def_elab, any_module) |> Exp.fresh
+  };

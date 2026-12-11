@@ -83,6 +83,47 @@ let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t): Typ.t => {
   };
 };
 
+/* A `module` binding binds a module, so the type its annotation [ann]
+   denotes must be a signature, or unknown: otherwise the annotation is
+   marked. */
+let mark_non_signature = (ann: Typ.t, m: Map.t): Map.t =>
+  switch (Id.Map.find(m, Typ.rep_id(ann))) {
+  | Some(InfoTyp(info)) when !ModuleHelpers.may_be_module(info.ctx, info.ty) =>
+    add_info(
+      IdTagged.ids(ann),
+      InfoTyp({
+        ...info,
+        marks: [TypWantSignature(info.ty), ...info.marks],
+        message: None,
+      }),
+      m,
+    )
+  | Some(_)
+  | None => m
+  };
+
+/* A `module` binding whose type is not a module's is marked where that
+   type comes from: its annotation if it has one, else its definition. */
+let mark_non_module = (mp: MPat.t, def: Exp.t, m: Map.t): Map.t =>
+  switch (MPat.annotation(mp)) {
+  | Some(ann) => mark_non_signature(ann, m)
+  | None =>
+    switch (Id.Map.find(m, Exp.rep_id(def))) {
+    | Some(InfoExp(info))
+        when !ModuleHelpers.may_be_module(info.ctx, info.elab_syn_ty) =>
+      add_info(
+        IdTagged.ids(def),
+        InfoExp({
+          ...info,
+          marks: [ModuleDefNotModule(info.elab_syn_ty), ...info.marks],
+        }),
+        m,
+      )
+    | Some(_)
+    | None => m
+    }
+  };
+
 let rec any_to_info_map =
         (
           ~ctx: Ctx.t,
@@ -3186,7 +3227,10 @@ and uexp_to_info_map =
                 def,
                 m,
               );
-            (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
+            let m = mark_non_module(mp, def, m);
+            let def_elab =
+              ModuleHelpers.ascribe_module(ctx, f.p_ana.ty, f.def_elab);
+            (with_item(c, item, ModLet(f.p_elab, def_elab)), m);
           | ModType({term: Var(name), _} as tpat, def)
               when !Ctx.is_base_typ(name) =>
             let m = utpat_to_info_map(~ctx, ~ancestors, tpat, m) |> snd;
@@ -3462,35 +3506,23 @@ and uexp_to_info_map =
         m,
       );
     | ModuleExp(mp, def, body) =>
-      /* Expand module M = def in body → let M = def in body. */
-      let pat = MPat.to_pat(mp);
-      let expanded =
-        IdTagged.fast_copy(
-          Exp.rep_id(uexp),
-          Exp.fresh(Let(pat, def, body)),
-        );
-      let (expanded_info, expanded_elab, m) = go(~ana, expanded, m);
-      /* Override cls to show "Module binding" */
-      let m =
-        switch (Id.Map.find(m, Exp.rep_id(uexp))) {
-        | Some(Info.InfoExp(info)) =>
-          add_info(
-            ids,
-            Info.InfoExp({
-              ...info,
-              cls: Exp(ModuleExp),
-            }),
-            m,
-          )
-        | _ => m
-        };
+      /* Bound as `let M = def in body` is, the name as a value pattern;
+         the definition must be a module, and is evaluated ascribed one. */
+      let (b, m) = let_binding(~ctx, MPat.to_pat(mp), def, m);
+      let (body, body_elab, m) = go(~ctx=b.ctx_scope, ~ana, body, m);
+      let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
+      let m = mark_non_module(mp, def, m);
+      let def_elab =
+        ModuleHelpers.ascribe_module(ctx, f.p_ana.ty, f.def_elab);
       add(
-        ~elab_term=expanded_elab,
-        ~elab_syn_ty=expanded_info.elab_syn_ty,
-        ~syn_ty=expanded_info.syn_ty,
-        ~marks=[],
-        ~co_ctx=expanded_info.co_ctx,
-        ~probe_targets=expanded_info.probe_targets,
+        ~elab_term=Let(f.p_elab, def_elab, body_elab) |> rewrap,
+        ~elab_syn_ty=
+          Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.elab_syn_ty),
+        ~syn_ty=Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.syn_ty),
+        ~marks=f.marks,
+        ~co_ctx=f.co_ctx,
+        ~probe_targets=
+          SubexpProbeTargets.union_all([f.probe_targets, body.probe_targets]),
         m,
       );
     };
@@ -5306,6 +5338,11 @@ and sig_to_info_map =
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   | SigModule(mp) =>
     let (_, _, m) = any_to_info_map(~ctx, ~ancestors, MPat(mp), m);
+    let m =
+      switch (MPat.annotation(mp)) {
+      | Some(ann) => mark_non_signature(ann, m)
+      | None => m
+      };
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }

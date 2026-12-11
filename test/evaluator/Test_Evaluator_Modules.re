@@ -263,6 +263,33 @@ let test_member_before_stuck_item =
     )
   });
 
+/* A `module` binding's definition is evaluated ascribed the signature of
+   any module, so one that is not a module is stuck there, and a module
+   passes with all its members. */
+let test_module_binding_of_value_is_stuck =
+  test_case(
+    "A module binding of a value that is not a module is stuck", `Quick, () =>
+    evaluation_test(
+      "stuck at the ascription to the signature of any module",
+      Language.IdTagged.FreshGrammar.Exp.asc(
+        Language.IdTagged.FreshGrammar.Exp.int(1),
+        Language.ModuleHelpers.any_module,
+      ),
+      elaborate(parse_exp({|let f = fun m -> (module M = m in M) in f(1)|})),
+    )
+  );
+
+let test_module_binding_of_unknown_module =
+  test_case(
+    "A module binding of a module of unknown type keeps its members",
+    `Quick,
+    () => {
+    parse_and_evaluate_test(
+      "5",
+      {|let f = fun m -> (module M = m in M.x) in f({ let x = 5 })|},
+    )
+  });
+
 let test_hole_item_dropped =
   test_case("A hole item is dropped, as a sequence drops a hole", `Quick, () => {
     parse_and_evaluate_test("{ let x = 2 }", {|{ let x = 1; ?; let x = 2 }|})
@@ -497,6 +524,8 @@ let tests = (
     test_function_member_applied,
     test_member_rebound_after_stuck_item,
     test_member_before_stuck_item,
+    test_module_binding_of_value_is_stuck,
+    test_module_binding_of_unknown_module,
     test_hole_item_dropped,
     test_hole_item_annotation_closed,
     test_case("Nested modules", `Quick, () => {
