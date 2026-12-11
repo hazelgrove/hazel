@@ -589,7 +589,7 @@ module View = {
       };
     let copy_selection = () => {
       let z = model.editor.state.zipper;
-      let segment = z.selection.content;
+      let segment = Printer.copied_segment(z);
       let full =
         Printer.of_segment(
           ~indent=" ",

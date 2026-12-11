@@ -1490,7 +1490,8 @@ let prettify =
      editor's single indentation authority, so pretty output is a
      fixpoint of Format (Indentation.level_map) for every caller */
   let indent_map = Indentation.level_map(out);
-  Indentation.fix_indentation_in_segment(indent_map, out);
+  Indentation.fix_indentation_in_segment(indent_map, out)
+  |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
 };
 
 /* === Legacy API (used by ExpToSegment.re) === */

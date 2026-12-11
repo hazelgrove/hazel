@@ -31,8 +31,8 @@ let run_hazel = path => {
   print_endline(Print.print(evaluated));
 };
 
-/* Code indentation is recomputed by the pretty printer, but leading spaces
-   on a multiline comment's continuation rows are content, so keep those. */
+/* Code indentation is recomputed by the pretty printer; a multiline
+   comment's continuation rows keep their place relative to its `#`. */
 let strip_leading_whitespace = (s: string): string => {
   let lines =
     String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');

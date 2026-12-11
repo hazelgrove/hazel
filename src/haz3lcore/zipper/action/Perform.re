@@ -266,10 +266,11 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   } else {
     let deltas = ref(IntMap.empty);
     let record = (row, delta) => deltas := IntMap.add(row, delta, deltas^);
+    let step = n => d == Direction.Right ? n + 2 : max(0, n - 2);
     let adjust_run = (row, seg) => {
       let (spaces, rest) = Segment.split_space_run(seg);
       let n = List.length(spaces);
-      let k = d == Direction.Right ? n + 2 : max(0, n - 2);
+      let k = step(n);
       record(row, k - n);
       Indentation.make_indent_spaces(k) @ rest;
     };
@@ -282,35 +283,26 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
       | [Piece.Secondary(w), ...rest] when Secondary.is_comment(w) =>
         let text = Secondary.get_string(w.content);
         let m = Measured.find_w(w, measured);
-        let (_, lines) =
-          String.split(text, ~on='\n')
-          |> List.fold_map(
-               ~init=0,
-               ~f=(offset, line) => {
-                 let row = Measured.point_in_token(m, text, offset).row;
-                 let next = offset + Token.length(line) + 1;
-                 if (offset == 0 || !affected(row)) {
-                   (next, line);
-                 } else {
-                   let n = Token.leading_spaces(line);
-                   let k = d == Direction.Right ? n + 2 : max(0, n - 2);
-                   record(row, k - n);
-                   (
-                     next,
-                     String.make(k, ' ')
-                     ++ String.sub(
-                          line,
-                          ~pos=n,
-                          ~len=String.length(line) - n,
-                        ),
-                   );
-                 };
-               },
-             );
+        let last = List.length(String.split(text, ~on='\n')) - 1;
+        let text =
+          Token.map_continuation_indents(
+            text,
+            ~f=(i, line) => {
+              let row = m.last.row - (last - i);
+              let n = Token.leading_spaces(line);
+              if (affected(row)) {
+                let k = step(n);
+                record(row, k - n);
+                k;
+              } else {
+                n;
+              };
+            },
+          );
         [
           Piece.Secondary({
             ...w,
-            content: Comment(String.concat(~sep="\n", lines)),
+            content: Comment(text),
           }),
           ...level(rest),
         ];
@@ -355,7 +347,8 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
   ZipperBase.MapSegment.go(
     Indentation.fix_indentation_in_segment(indent_map),
     z,
-  );
+  )
+  |> LocalReformat.follow_comments(~before=z);
 };
 
 let rec go =
@@ -405,8 +398,17 @@ let rec go =
     let before = LocalReformat.snapshot(~enabled=settings.auto_reindent, z);
     let before_pieces =
       LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
+    let comment_pieces =
+      LocalReformat.snapshot_pieces(
+        ~enabled=
+          String.contains(clipboard, '#')
+          && String.contains(clipboard, '\n')
+          && Zipper.equal_caret(z.caret, Outer),
+        z,
+      );
     let finish = z =>
       z
+      |> LocalReformat.follow_pasted_comments(~before_pieces=comment_pieces)
       |> maybe_reassoc_thorough
       |> LocalReformat.go(~before)
       |> LocalReformat.go_region(~before_pieces);
@@ -507,7 +509,11 @@ let rec go =
        synthesized segments (agent/structural edits) so prettify is
        safe to run on them. */
     let f = seg => seg |> SpaceNormalize.go |> PrettySegment.prettify;
-    Some(CaretPreserving.transform(z, f)) |> return(CantReparse);
+    Some(
+      CaretPreserving.transform(z, f)
+      |> LocalReformat.keep_inner_caret(~before=z),
+    )
+    |> return(CantReparse);
   | Buffer(a) =>
     /* accepting a TyDi suggestion inserts delimiter text like typing
        it, but via a separate path from the Insert arm */

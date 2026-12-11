@@ -75,6 +75,55 @@ let shift = (delta: int, seg: Segment.t): Segment.t => {
   Segment.map_deep(level, seg);
 };
 
+/* An inner caret in a comment whose rows moved stays on its character */
+let keep_inner_caret = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+  let realign = (before_token, after_token, idx) =>
+    switch (before_token, after_token) {
+    | (Some(b), Some(a)) when !String.equal(a, b) && Token.is_comment(a) =>
+      Token.realign_offset(~before=b, ~after=a, idx + 1) - 1
+    | _ => idx
+    };
+  let anchor_token = (z: Zipper.t) =>
+    Option.bind(Selection.anchor_piece(z.selection), ~f=Piece.token_of);
+  {
+    ...z,
+    caret:
+      switch (z.caret) {
+      | Inner(idx) =>
+        Inner(
+          realign(Zipper.caret_token(before), Zipper.caret_token(z), idx),
+        )
+      | Outer => Outer
+      },
+    selection: {
+      ...z.selection,
+      anchor_caret:
+        switch (z.selection.anchor_caret) {
+        | Inner(idx) =>
+          Inner(realign(anchor_token(before), anchor_token(z), idx))
+        | Outer => Outer
+        },
+    },
+  };
+};
+
+/* Re-indenting moves rows: carry each multiline comment's continuation
+   rows along with the row its `#` is on (Indentation.follow_comments) */
+let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+  let cols = Indentation.comment_columns(Zipper.unselect_and_zip(before));
+  let texts =
+    Id.Map.is_empty(cols)
+      ? Id.Map.empty
+      : Indentation.realigned_comments(
+          ~before=cols,
+          Zipper.unselect_and_zip(z),
+        );
+  Id.Map.is_empty(texts)
+    ? z
+    : ZipperBase.MapSegment.go(Indentation.set_comment_texts(texts), z)
+      |> keep_inner_caret(~before=z);
+};
+
 /* Per newly-completed tile, a plan per child:
    - Fix: child contains no incomplete tiles (deeply settled), so its
      canonical indentation is unambiguous — recompute every line. This
@@ -215,6 +264,28 @@ let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t => {
   Segment.map_deep(level, seg);
 };
 
+/* Pasted text holds its comments' continuation rows in the clipboard's
+   frame, where the first pasted row starts at column 0: a new comment
+   landing on that row moves by the column the paste started at */
+let follow_pasted_comments =
+    (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+  switch (before_pieces) {
+  | None => z
+  | Some(before) =>
+    let seg = Zipper.unselect_and_zip(z);
+    let cols =
+      Indentation.comment_columns(
+        ~restart=p => !Id.Map.mem(Piece.id(p), before),
+        seg,
+      )
+      |> Id.Map.filter((id, _) => !Id.Map.mem(id, before));
+    let texts = Indentation.realigned_comments(~before=cols, seg);
+    Id.Map.is_empty(texts)
+      ? z
+      : ZipperBase.MapSegment.go(Indentation.set_comment_texts(texts), z)
+        |> keep_inner_caret(~before=z);
+  };
+
 let go_region =
     (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
   switch (before_pieces) {
@@ -251,7 +322,8 @@ let go_region =
         : ZipperBase.MapSegment.go(
             set_lb_indents(targets |> Id.Map.of_list),
             z,
-          );
+          )
+          |> follow_comments(~before=z);
     };
   };
 
@@ -283,7 +355,9 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
         |> Id.Map.of_list;
       let indent_map = lazy(Indentation.level_map(full));
       Id.Map.is_empty(plans)
-        ? z : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z);
+        ? z
+        : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z)
+          |> follow_comments(~before=z);
     };
   };
 

@@ -88,22 +88,22 @@ let tests = (
       check(string, "paste", "# x\n  y\n\nzab# 1", printed(z));
       check_point(3, 1, z);
     }),
-    run("clipboard preprocessing preserves nested comment indentation", () => {
+    run("clipboard preprocessing keeps comment rows under their #", () => {
       let text = "let f = fun x ->\n  # first\n    中🙂\n  \n  last #\n  x\nin f(2)";
       let prepared = Parser.prepare_clipboard(parse(""), text);
       check(
         string,
         "code indentation only",
-        "let f = fun x ->\n# first\n    中🙂\n  \n  last #\nx\nin f(2)",
+        "let f = fun x ->\n# first\n  中🙂\n\nlast #\nx\nin f(2)",
         prepared,
       );
       let z = perform(parse(""), [Paste(prepared)]);
       check(
         bool,
-        "body whitespace retained",
+        "comment rows retained",
         true,
         StringUtil.plain_search(
-          "# first\n    中🙂\n  \n  last #",
+          "# first\n  中🙂\n\nlast #",
           printed(z),
           0,
         )
@@ -124,7 +124,7 @@ let tests = (
       check(
         string,
         "quoted hashes and Windows newlines",
-        "let x = \"#\" in\n`#`\n# a\n  b #\nx",
+        "let x = \"#\" in\n`#`\n# a\nb #\nx",
         Token.trim_leading_code_whitespace(
           "  let x = \"#\" in\r\n  `#`\r\n  # a\r\n  b #\r\n  x",
         ),
@@ -565,6 +565,105 @@ let tests = (
         (p.row, p.col),
       );
       check(int, "rendered rows", 4, Measured.total_rows(measured));
+    }),
+    run("Format moves continuation rows with their first row", () => {
+      let text = "let f = fun x ->\n# note one\nnote two #\nx + 1 in f(1)";
+      let indented = "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in f(1)";
+      let format = (f, text) =>
+        perform(parse(text), [Format(f)]) |> printed;
+      check(string, "Indent", indented, format(Indent, text));
+      check(string, "Spacing", indented, format(Spacing, text));
+      check(
+        string,
+        "Pretty",
+        "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in\nf(1)",
+        format(Pretty, text),
+      );
+      check(
+        string,
+        "a comment opening on another's last row moves too",
+        "let f = fun x ->\n  # a\n  b # # c\n  d #\n  x in f",
+        format(Indent, "let f = fun x ->\n# a\nb # # c\nd #\nx in f"),
+      );
+      check(
+        string,
+        "rows left of the new column stop at column 0",
+        "let f = fun x ->\n  # a\nb\nc #\n  x in f",
+        format(Indent, "let f = fun x ->\n      # a\n  b\n c #\nx in f"),
+      );
+      let z = at(text, 2, 5) |> perform(_, [Format(Indent)]);
+      check_point(2, 7, z);
+    }),
+    run("auto-reindent moves continuation rows with their first row", () => {
+      let settings = {
+        ...Test_Editing.default_settings,
+        auto_reindent: true,
+      };
+      let z =
+        Test_Editing.perform(
+          ~settings,
+          at("(\n# a\nb #\n1", 3, 1),
+          [Insert(")")],
+        );
+      check(string, "completion", "(\n  # a\n  b #\n  1)", printed(z));
+      let z =
+        Test_Editing.perform(
+          ~settings,
+          at("let f = fun x ->\n  x in f", 1, 2),
+          [Paste("let y = 1 in\n# a\nb #\ny in ")],
+        );
+      check(
+        string,
+        "pasted lines",
+        "let f = fun x ->\n  let y = 1 in\n  # a\n  b #\n  yin x in f",
+        printed(z),
+      );
+    }),
+    run("CLI format moves continuation rows with their first row", () => {
+      /* Cli.format_hazel: strip code indentation, parse, prettify */
+      let cli_format = text => {
+        let text =
+          String.split(Token.trim_leading_code_whitespace(text), ~on='\n')
+          |> List.map(~f=String.rstrip)
+          |> String.concat(~sep="\n");
+        Zipper.unselect_and_zip(~erase_buffer=true, parse(text))
+        |> PrettySegment.prettify
+        |> Printer.of_segment(~holes="");
+      };
+      check(
+        string,
+        "reindented",
+        "let f = fun x ->\n  # note one\n    note two #\n  x + 1 in\nf(1)",
+        cli_format(
+          "let f = fun x ->\n      # note one\n        note two #\n  x + 1 in f(1)",
+        ),
+      );
+    }),
+    run("copy and paste keep continuation rows under the opening #", () => {
+      let source = "let y = 1 in\n  # a\n  b #\ny";
+      let z = at(source, 1, 2);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 2,
+              col: 5,
+            },
+          z,
+        )
+        |> Option.value_exn;
+      let text = Printer.selected_text(~holes="", z);
+      check(string, "clipboard", "# a\nb #", text);
+      let expected = "let z = 1 in # a\n             b #z";
+      let target = at("let z = 1 in z", 0, 13);
+      let pasted =
+        perform(target, [Paste(Parser.prepare_clipboard(target, text))]);
+      check(string, "text paste", expected, printed(pasted));
+      Parser.set_segment_cache(Some(Printer.copied_segment(z)), text);
+      let pasted = perform(target, [Paste(text)]);
+      Parser.set_segment_cache(None, "");
+      check(string, "segment paste", expected, printed(pasted));
     }),
     Test_FastParse.verbatim(
       "fast parse keeps multiline comment",
