@@ -78,7 +78,6 @@ let mk_pause: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_debug: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_theorem: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_forall: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
-let mk_proof_of: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let linebreak: unit => Haz3lcore.Piece.piece;
 let space: unit => Haz3lcore.Piece.piece;
 let mk_example: string => lazy_t(Haz3lcore.Segment.t);

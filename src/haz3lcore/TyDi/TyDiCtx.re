@@ -45,6 +45,7 @@ let bound_variables =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -63,6 +64,7 @@ let bound_livelits =
       | LivelitEntry(_)
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | TVarEntry(_) => None,
     ctx.entries,
   );
@@ -111,6 +113,7 @@ let bound_constructors =
       | ConstructorEntry(_)
       | VarEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -137,6 +140,7 @@ let bound_aps =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -168,6 +172,7 @@ let bound_constructor_aps =
         }
       | VarEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -216,7 +221,6 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => []
@@ -241,6 +245,7 @@ let bound_qualified =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
     ctx.entries,
   );
@@ -279,6 +284,7 @@ let bound_qualified_aps =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
     ctx.entries,
   );
@@ -317,6 +323,7 @@ let bound_types =
         }
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -356,6 +363,7 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
@@ -453,6 +461,7 @@ let suggest_lookahead_variable =
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []

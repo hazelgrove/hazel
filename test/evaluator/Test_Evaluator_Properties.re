@@ -320,7 +320,7 @@ let stepper_laws = {
       | Theorem(_, statement, body) =>
         continue({
           ...e,
-          term: Theorem(Pat.fresh(Var("t")), statement, body),
+          term: Theorem(Hyp.fresh(Var("t")), statement, body),
         })
       | Forall(_, body) => continue(body)
       /* No other form has these faults. */

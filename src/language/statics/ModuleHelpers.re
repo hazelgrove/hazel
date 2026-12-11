@@ -217,7 +217,6 @@ let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): list((Var.t, Typ.t)) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => []

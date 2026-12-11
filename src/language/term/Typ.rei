@@ -28,7 +28,6 @@ type cls =
   | TypAbs
   | TypParamAp
   | TypTuple
-  | ProofOf
   | ProdProjection
   | ProdExtension
   | Sig;
@@ -265,8 +264,8 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    the binding it refers to: the innermost whose binder the term calls by that
    name (Ctx.lookup_in_term). A binder inside ty whose name is bound is renamed
    ([bind_tpat_abstract]); a signature's type members keep their names, which
-   are its labels. A name ctx does not bind is left as written, as is one that
-   the expression of a ProofOf type binds itself. [on_line] is first given each
+   are its labels. A name ctx does not bind is left as written.
+   [on_line] is first given each
    `let` line of a signature, where the ctx is in scope that it is read in: a type
    that the user wrote is resolved by ImplicitQuantification.resolve_written. [quantify], [on_line] if it is not
    given, does the same for the annotated definitions in an expression, only to

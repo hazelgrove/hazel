@@ -39,24 +39,6 @@ let has_mark = (info, f) =>
     List.exists(Info.marks_of(Id.Map.find_exn(info, id)), ~f)
   );
 
-/* The body of a theorem can change on substitution. An error on its
-   binder still has to identify this pattern. */
-let marked_theorem = (info, p) =>
-  List.exists(Statics.Map.error_ids(info), ~f=id =>
-    switch (Statics.Map.lookup_exp(id, info)) {
-    | Some({ elab_term: { term: Theorem(q, _, _), _ }, marks, _ }) =>
-      Equality.ignoring_ascriptions.pat(p, q)
-      && List.exists(
-           marks,
-           ~f=
-             fun
-             | BadTheorem(_) => true
-             | _ => false,
-         )
-    | _ => false
-    }
-  );
-
 let marked_projection = (info, name) =>
   List.exists(Statics.Map.error_ids(info), ~f=id =>
     switch (Statics.Map.lookup_exp(id, info)) {
@@ -144,7 +126,6 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
     | Atom(_)
     | DrvQuote(_)
     | LabelLit(_)
-    | ProofObject(_)
     | Fun(_)
     | BuiltinFun(_)
     | DeferredAp(_)
@@ -174,7 +155,6 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
   | (LabelLit(a), Label(b)) => String.equal(a, b)
   | (DrvQuote(_, a), DrvQuoteTy(b)) => DrvSort.equal(a, b)
-  | (ProofObject(a), ProofOf(b)) => Exp.fast_equal_ignoring_list_types(a, b)
   | (Constructor(_, Some(Some(s))), Sum(_))
   | (
       Ap(
@@ -454,8 +434,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | Fun(_)
   | TypFun(_)
   | BuiltinFun(_)
-  | LabelLit(_)
-  | ProofObject(_) => None
+  | LabelLit(_) => None
   /* All elements and fields must be final. A hole in a label
      can also keep a tuple indeterminate. */
   | ListLit((vs, _)) => all(vs)
@@ -579,7 +558,13 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     };
   /* A theorem can be blocked by a marked binder. Every remaining
      form must step or have disappeared during elaboration. */
-  | Theorem(p, _, _) => marked_theorem(info, p) ? Some(Marked) : stuck()
+  | Theorem(h, _, _) =>
+    switch (h.term) {
+    | EmptyHole
+    | MultiHole(_)
+    | Invalid(_) => Some(Hole)
+    | Var(_) => stuck()
+    }
   | Parens(_)
   | Projector(_)
   | Closure(_)

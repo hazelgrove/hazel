@@ -88,7 +88,8 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
-  | LivelitEntry({ name, _ }) => name
+  | LivelitEntry({ name, _ })
+  | TheoremEntry({ name, _ }) => name
   | TVarEntry({ name, _ }) => TyVar.written(name);
 
 /* Every ctx statics records for a program. */
@@ -166,6 +167,7 @@ let disagreements = (ctx: Ctx.t): list(string) => {
         | TVarEntry({ name, in_term, _ }) => [name, in_term]
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => []
         }
       )
@@ -175,7 +177,8 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     | []
     | [TVarEntry(_) | ConstructorEntry(_), ..._] => entries
     | [VarEntry({ name, _ }), ..._] when Token.is_ctr(name) => entries
-    | [VarEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
+    | [VarEntry(_) | TheoremEntry(_) | LivelitEntry(_), ...rest] =>
+      type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
@@ -388,6 +391,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
                     | VarEntry(_)
                     | ConstructorEntry(_)
                     | TVarEntry(_)
+                    | TheoremEntry(_)
                     | LivelitEntry(_) => phys_equal(e, given)
                     };
                   if (!right) {

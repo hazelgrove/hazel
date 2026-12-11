@@ -2739,13 +2739,6 @@ end|}),
     roundtrip_test({|Use: simple|}, {|use Nat in 1|}),
     roundtrip_test({|Use: spaced|}, {|use Nat  in  1|}),
     roundtrip_test({|Use: compact|}, {|use Nat in 1|}),
-    /* ProofOf (proof_of ... end) - type-level */
-    roundtrip_test({|ProofOf: simple|}, {|1 : proof_of 1 end|}),
-    roundtrip_test({|ProofOf: spaced|}, {|1 : proof_of  1  end|}),
-    /* ProofObject (proof_object ... end) - expression-level */
-    roundtrip_test({|ProofObject: simple|}, {|proof_object 1 end|}),
-    roundtrip_test({|ProofObject: spaced|}, {|proof_object  1  end|}),
-    roundtrip_test({|ProofObject: with expr|}, {|proof_object 1 + 2 end|}),
     /* Theorem expressions (theorem ... = ... in) */
     roundtrip_test({|Theorem: simple|}, {|theorem x = 1 in x|}),
     roundtrip_test({|Theorem: spaced|}, {|theorem x  =  1  in  x|}),
@@ -3912,13 +3905,6 @@ let hidden_fixpoint_tests = (
           let expected =
             show_ascriptions ? "let f = fun x:? -> f(x) in f" : src;
           check(string, "whole recursive definition", expected, printed);
-          let proof = Typ.fresh(ProofOf(elab));
-          check(
-            string,
-            "the type printer hides the same fixpoint in a proposition",
-            ExpToSegment.any_to_segment(~settings, Typ(proof)) |> print_seg,
-            TypToSegment.typ_to_segment(~settings, proof) |> print_seg,
-          );
         },
       );
     },

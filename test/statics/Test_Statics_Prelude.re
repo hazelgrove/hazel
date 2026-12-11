@@ -100,7 +100,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     && List.equal(String.equal, ls1, ls2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
-  | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
@@ -166,7 +165,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       LabelNotFound(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       BadToken(_) |
@@ -227,7 +225,6 @@ let has_names: Typ.t => bool =
     | TypAbs(_)
     | Rec(_)
     | Sig(_)
-    | ProofOf(_)
     /* A hole can hold types. */
     | Unknown(_) => true
     | Atom(_)
@@ -266,6 +263,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoHyp(_)
       | InfoLabel(_)
       | Secondary(_) => acc
       }
@@ -295,6 +293,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoHyp(_)
       | InfoLabel(_)
       | Secondary(_) => acc
       }
@@ -369,6 +368,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoHyp(_)
       | InfoLabel(_)
       | Secondary(_) => acc
       };
@@ -464,6 +464,7 @@ let parse_typ = (s: string): Typ.t =>
   | Some(Typ(ty)) => ty
   | Some(
       Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Hyp(_) |
       Label(_) |
       Any(_),
     )

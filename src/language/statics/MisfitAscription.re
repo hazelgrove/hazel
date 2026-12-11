@@ -287,7 +287,6 @@ let rec misfits =
           TypTuple(_) |
           Deferral |
           Label(_) |
-          ProofOf(_) |
           ProdProjection(_) |
           ProdExtension(_) |
           Sig(_),

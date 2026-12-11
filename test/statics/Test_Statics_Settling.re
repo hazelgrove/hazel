@@ -318,6 +318,7 @@ let other_marks_on_a_typ =
              | InfoTPat(_)
              | InfoMod(_)
              | InfoSig(_)
+             | InfoHyp(_)
              | InfoMPat(_)
              | InfoLabel(_)
              | Secondary(_) => false
@@ -349,7 +350,6 @@ let other_marks_on_a_typ =
           LabelNotFound(Tuple, "a", []),
           BadOperator("+"),
           BadLivelitModel(ty),
-          BadTheorem(ty),
           IsLivelitName({
             name: "x",
             exp_t: ty,
@@ -1795,6 +1795,7 @@ let tests = (
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoLabel(_)
       | Secondary(_) => None

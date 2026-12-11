@@ -17,6 +17,7 @@ type kind =
   | T
   | TP
   | MP
+  | H
   | M
   | S
   | DE
@@ -59,6 +60,7 @@ let leaves = {
   | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
   | TP => ["t", "?", "??"]
   | MP => ["M", "?", "??", "_"]
+  | H => ["t", "?", "??"]
   | M => ["1", "let x = 1"]
   | S => ["let x : Int", "type t = Int"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
@@ -73,6 +75,7 @@ let kinds: list((kind, Sort.t, string)) = [
   (T, Typ, "%t"),
   (TP, TPat, "%q"),
   (MP, MPat, "%n"),
+  (H, Hyp, "%h"),
   (M, Mod, "%m"),
   (S, Sig, "%s"),
   (DE, Drv(Exp), "%d"),
@@ -2567,6 +2570,7 @@ let members_with_in = {
     | DE
     | DT
     | MP
+    | H
     | DP => [];
   let gen = size => {
     let* tree = gen_tree(~forms, M, size) >|= text_of;
