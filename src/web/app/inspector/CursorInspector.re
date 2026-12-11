@@ -1139,7 +1139,37 @@ let label_info_view = ({user_term, cls, marks, dot_labels, _}: Info.label) =>
       ...List.map(~f=label_view, labels),
     ])
   /* Label statics produce only the marks above */
-  | Some(_) => div_err([text("Invalid label")])
+  | Some(
+      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      BadLabel(_) |
+      UnexpectedLabelSort(_) |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TypFreeTypeVariable(_) |
+      TypDuplicateConstructor(_) |
+      TypWantTypeFoundAp |
+      TypWantProduct(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      DuplicateVar(_),
+    ) =>
+    div_err([text("Invalid label")])
   };
 
 let view_of_info = (~globals, ci): list(Node.t) => {
