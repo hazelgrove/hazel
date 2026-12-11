@@ -393,6 +393,16 @@ let get_binding_site = (info: t): option(Id.t) => {
       let* entry = Ctx.lookup_var(ctx, name);
       Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     }
+  /* A Var where a constructor is expected is that constructor's own
+     binding site in a sum, not a reference to a type variable */
+  | InfoTyp({
+      user_term: {term: Var(_), _},
+      expects:
+        TypExpectation.ConstructorExpected(_) |
+        TypExpectation.VariantExpected(_),
+      _,
+    }) =>
+    None
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
