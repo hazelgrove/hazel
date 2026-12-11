@@ -13,6 +13,7 @@ let dhexp_typ =
         ignore_parens: true,
         ignore_projectors: true,
         ignore_unknown_provenance: true,
+        ignore_list_types: true,
       })
     ).
       exp,
@@ -62,7 +63,7 @@ let adt_node_ids = exp => {
     | Tuple(es) =>
       ids := [Exp.rep_id(e), ...ids^];
       List.iter(~f=go, es);
-    | ListLit(es) => List.iter(~f=go, es)
+    | ListLit((es, _)) => List.iter(~f=go, es)
     | TupLabel(label, body) =>
       go(label);
       go(body);
@@ -470,6 +471,41 @@ module PlainTests = {
       ignore(dhexp_of_uexp(parse_exp(expression)))
     );
   let tests = [
+    /* Terms built without source ids (`Exp.temp`) all carry the invalid
+       id; the nodes elaboration adds around them still need ids of their
+       own, or statics records them all under one. */
+    test_case(
+      "Elaborating terms without ids",
+      `Quick,
+      () => {
+        let temp =
+          Grammar.map_exp_annotation(
+            (_: IdTagged.IdTag.t) =>
+              IdTagged.IdTag.mk_internal([Id.invalid]),
+            Option.value_exn(
+              Haz3lcore.Parser.to_term("[1, ?, ?]", ~root=Exp),
+            ),
+          );
+        let (_, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), temp);
+        let ids = ref([]);
+        let _ =
+          Grammar.map_exp_annotation(
+            ({ids: these, _}: IdTagged.IdTag.t) => {
+              ids := these @ ids^;
+              IdTagged.IdTag.mk_internal(these);
+            },
+            elab,
+          );
+        let made = List.filter(ids^, ~f=id => !Id.equal(id, Id.invalid));
+        check(
+          int,
+          "distinct ids in " ++ Language.Exp.show(elab),
+          List.length(made),
+          List.length(List.dedup_and_sort(made, ~compare=Id.compare)),
+        );
+      },
+    ),
     test_case("Single integer", `Quick, single_integer),
     /* A quoted label binds as a variable does: coverage treats its `Label`
        type as no sum. */
@@ -920,6 +956,28 @@ in 1|},
         parse_exp({|(1, 2)|}),
         DHExp.strip_ascriptions(
           dhexp_of_uexp(parse_exp({|(1, 2) : (a= ,b= ,  )|})),
+        ),
+      )
+    ),
+    /* A hole is still fillable by anything, the label included, so it is
+       left alone until something fills it. */
+    test_case("Does not add a label to a hole", `Quick, () =>
+      alco_check(
+        "Hole keeps no label",
+        Exp.empty_hole(),
+        DHExp.strip_ascriptions(dhexp_of_uexp(parse_exp({|? : (a=Int)|}))),
+      )
+    ),
+    test_case("Adds a label to a wide tuple", `Quick, () =>
+      alco_check(
+        "Wide tuple becomes the labeled field",
+        Exp.(
+          tuple([
+            tup_label(label("a"), parens(tuple([int(1), int(2)]))),
+          ])
+        ),
+        DHExp.strip_ascriptions(
+          dhexp_of_uexp(parse_exp({|(1, 2) : (a=(Int, Int))|})),
         ),
       )
     ),
