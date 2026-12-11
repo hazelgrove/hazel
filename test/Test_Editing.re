@@ -4076,10 +4076,7 @@ let assert_no_incomplete = (~skip=false, ~name, input: string) =>
       Stdlib.Printexc.record_backtrace(true);
       let z_sel = mk_zipper(input);
       let clipboard =
-        Printer.of_segment(
-          ~holes=convex_char,
-          z_sel.selection.content,
-        );
+        Printer.of_segment(~holes=convex_char, z_sel.selection.content);
       let z =
         try(perform(z_sel, [Cut, Paste(clipboard)])) {
         | exn =>
@@ -4130,10 +4127,7 @@ let cut_paste_sort_recovery_tests = [
       let _ = Alcotest.skip();
       let z_sel = mk_zipper({|¦let f: (Int) = g(x§) in f|});
       let clipboard =
-        Printer.of_segment(
-          ~holes=convex_char,
-          z_sel.selection.content,
-        );
+        Printer.of_segment(~holes=convex_char, z_sel.selection.content);
       let z = perform(z_sel, [Cut, Paste(clipboard)]);
       let let_tile =
         List.find_map(
@@ -4253,10 +4247,7 @@ let cut_paste_sort_recovery_tests = [
        * ByChar moves overshoot mk's caret walk-back (Cant_move) */
       let z_sel = mk_zipper(partition_at_program);
       let clipboard =
-        Printer.of_segment(
-          ~holes=convex_char,
-          z_sel.selection.content,
-        );
+        Printer.of_segment(~holes=convex_char, z_sel.selection.content);
       let z =
         try(perform(~settings, z_sel, [Cut, Paste(clipboard)])) {
         | exn =>
