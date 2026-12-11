@@ -44,7 +44,7 @@ let theorem = (name: string, ctx: Ctx.t): Ctx.t =>
     {
       name,
       id: Id.mk(),
-      prop: Exp.fresh(Atom(Bool(true))),
+      prop: Some(Exp.fresh(Atom(Bool(true)))),
     },
   );
 

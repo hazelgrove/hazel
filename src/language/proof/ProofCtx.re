@@ -41,7 +41,12 @@ let of_ctx = (~builtins: t, ~env: Environment.t(Exp.t), ctx: Ctx.t): t => {
           shadowed,
           rules,
         )
-      | TheoremEntry({name, prop, _}) =>
+      | TheoremEntry({name, prop: None, _}) => (
+          rebound,
+          Set.add(shadowed, name),
+          rules,
+        )
+      | TheoremEntry({name, prop: Some(prop), _}) =>
         let coctx =
           ProofRule.get_coctx(
             ctx,

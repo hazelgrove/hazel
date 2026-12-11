@@ -974,3 +974,10 @@ let free_vars = (e: t): list(Var.t) => {
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
 };
+
+/* Does any name in `vs` occur free in `e`, given `bound` already in scope? */
+let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool =>
+  List.exists(free_vars(e), ~f=x =>
+    List.mem(vs, x, ~equal=String.equal)
+    && !List.mem(bound, x, ~equal=String.equal)
+  );
