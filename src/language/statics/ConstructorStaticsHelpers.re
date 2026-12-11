@@ -209,7 +209,7 @@ let wrap_typ_param_aps = (ctor: Exp.t, args: list(Typ.t)): Exp.t => {
   switch (args) {
   | [] => ctor
   | [arg] => TypAp(ctor, arg) |> wrap
-  | _ => TypAp(ctor, TypTuple(args) |> Typ.fresh) |> wrap
+  | _ => TypAp(ctor, TypTuple(args) |> Typ.temp) |> wrap
   };
 };
 
@@ -266,7 +266,7 @@ let instantiation_args_for =
       if (List.length(args) == arity) {
         args;
       } else {
-        List.init(arity, ~f=_ => Unknown(Internal) |> Typ.fresh);
+        List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
       };
     }
   | _ => []

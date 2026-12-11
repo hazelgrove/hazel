@@ -1904,7 +1904,7 @@ and uexp_to_info_map_core =
           | None => fixed_typ(ctx, ana, syn_res)
           | Some(_) => syn_res
           };
-        let ctor_ty_for_ann = Typ.normalize(ctx, ctor_ty);
+        let ctor_ty_for_ann = Typ.normalize(ctx, ctor_ty) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
              *normalized* — a `Poly` whose body exposes the
@@ -1922,7 +1922,7 @@ and uexp_to_info_map_core =
           switch (ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana)) {
           | Some({typ: {term: Poly(_), _} as schema, _}) => (
               Some(schema),
-              Some(Typ.normalize(ctx, schema)),
+              Some(Typ.normalize(ctx, schema) |> Typ.all_ids_temp),
             )
           | _ => (None, None)
           };
@@ -1946,9 +1946,15 @@ and uexp_to_info_map_core =
               | Some(schema) => schema
               | None => ctor_ty_for_ann
               };
+            let elab_type_args =
+              List.map(type_args, ~f=arg =>
+                Kinding.erase_kind_errors(ctx, arg)
+                |> Typ.normalize(ctx)
+                |> Typ.all_ids_temp
+              );
             ConstructorStaticsHelpers.wrap_typ_param_aps(
               Constructor(ctr, Some(Some(schema))) |> rewrap,
-              type_args,
+              elab_type_args,
             );
           };
         /* When the elaboration wraps the constructor in

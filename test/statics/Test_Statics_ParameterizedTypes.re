@@ -1474,5 +1474,136 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         );
       },
     ),
+    /* Regression (2254/F34): implicit polymorphic constructor instantiation
+       normalizes and erases kind errors on type_args in elab_term while
+       preserving surface alias names in syn_ty. */
+    test_case(
+      "implicit polymorphic constructor elaboration has no escaping local type aliases",
+      `Quick,
+      () => {
+        let check_closed_elab = (name, src) => {
+          let exp = parse_exp(src);
+          let (m_user, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          check(
+            int,
+            name ++ ": user program has no static errors",
+            0,
+            List.length(Statics.Map.error_ids(m_user)),
+          );
+          let (m_elab, _) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), elab);
+          check(
+            int,
+            name ++ ": re-running statics on elab has no errors",
+            0,
+            List.length(Statics.Map.error_ids(m_elab)),
+          );
+          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+        };
+        check_closed_elab(
+          "single-arg Option(MyInt)",
+          {|type MyInt = Int in (None : Option(MyInt))|},
+        );
+        check_closed_elab(
+          "let-annotated Option(MyFn)",
+          {|type MyFn = Int -> Int in let x : Option(MyFn) = None in x|},
+        );
+        check_closed_elab(
+          "multi-arg Either(MyInt, Bool)",
+          {|type MyInt = Int in let x : Either(MyInt, Bool) = L(1) in x|},
+        );
+        /* Surface syn_ty still retains the user-written alias name `MyInt`. */
+        let info_map =
+          statics(parse_exp({|type MyInt = Int in (None : Option(MyInt))|}));
+        let none_infos =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoExp(
+                {user_term: {term: Constructor("None", _), _}, _} as exp_info,
+              )
+                when Id.equal(id, Info.id_of(info)) => [
+                exp_info,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        check(int, "1 None info", 1, List.length(none_infos));
+        let none_syn = List.hd_exn(none_infos).syn_ty;
+        let has_myint =
+          switch (none_syn.term) {
+          | TypParamAp(_, {term: Var(v), _}) =>
+            String.equal(TyVar.written(v), "MyInt")
+          | _ => false
+          };
+        check(
+          bool,
+          "surface syn_ty preserves Option(MyInt) alias name",
+          true,
+          has_myint,
+        );
+      },
+    ),
+    /* Regression (2254/F35): implicitly instantiated polymorphic constructors
+       produce deterministic exp and typ IDs across uncached Statics runs (no
+       Exp.fresh or Typ.fresh in elaboration). */
+    test_case(
+      "implicit polymorphic constructor elaboration IDs are stable across runs",
+      `Quick,
+      () => {
+        let all_elab_exp_and_typ_ids = (exp: Exp.t): list(string) => {
+          let (_, elab, _) =
+            Statics.uexp_to_info_map(
+              ~ana=Typ.temp(Unknown(SynSwitch)),
+              ~ctx=Builtins.ctx_init(Some(Int)),
+              ~ancestors=[],
+              exp,
+              Id.Map.empty,
+            );
+          let ids = ref([]);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (cont, e) => {
+                  ids := IdTagged.ids(e) @ ids^;
+                  cont(e);
+                },
+              ~f_typ=
+                (cont, t) => {
+                  ids := IdTagged.ids(t) @ ids^;
+                  cont(t);
+                },
+              elab,
+            );
+          ids^
+          |> List.dedup_and_sort(~compare=Id.compare)
+          |> List.map(~f=Id.to_string);
+        };
+        let check_stable = (name, src) => {
+          let exp = parse_exp(src);
+          check(
+            list(string),
+            name ++ ": stable exp & typ ids",
+            all_elab_exp_and_typ_ids(exp),
+            all_elab_exp_and_typ_ids(exp),
+          );
+        };
+        check_stable("Option None", {|let x : Option(Int) = None in x|});
+        check_stable("Option Some", {|let x : Option(Int) = Some(1) in x|});
+        check_stable(
+          "Either L (multi-arg TypTuple)",
+          {|let x : Either(Int, Bool) = L(1) in x|},
+        );
+        check_stable(
+          "Synthetic fallback unknown args",
+          {|let f = fun x -> Some(x) in f(1)|},
+        );
+        check_stable(
+          "User-defined parameterized constructor",
+          {|type Box(a) = + Mk(a) in let x : Box(Int) = Mk(1) in x|},
+        );
+      },
+    ),
   ],
 );
