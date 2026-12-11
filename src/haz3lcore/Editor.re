@@ -90,7 +90,9 @@ module Update = {
       (~settings: Language.CoreSettings.t, ~a: Action.t, state: Model.state) => {
     /* We clear the TyDi (unparsed) buffer on every action except Accept.
      * For the LLM (parsed) buffer, we accept resize actions to permit
-     * incremental acceptance token-by-token or line-by-line. */
+     * incremental acceptance token-by-token or line-by-line.
+     * No buffer, nothing to clear: the syntax cache survives (e.g. a
+     * plain caret move). */
     let is_local_resize = (a: Action.t) =>
       switch (a) {
       | Select(Resize(Local(_))) => true
@@ -98,6 +100,7 @@ module Update = {
       };
     settings.assist
     && settings.statics
+    && Selection.is_buffer(state.zipper.selection)
     && a != Buffer(Accept)
     && !(
          Selection.non_empty_parsed_buffer(state.zipper.selection)
@@ -173,6 +176,44 @@ module Update = {
     /* 3. Update the zipper */
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+
+    /* 4. SetModel isn't an edit, but a syntax projector's model lives in
+     * the segment. (Refractor models don't; CachedSyntax.calculate
+     * detects those.) Together with Action.is_edit this holds the
+     * invariant that a non-edit action leaves the segment alone, so
+     * every other action is listed, and a new one must be classified
+     * here. */
+    let syntax =
+      switch (a) {
+      | Project(SetModel(_, kind, _))
+          when !ProjectorCore.Kind.is_refractor(kind) =>
+        CachedSyntax.mark_old(syntax)
+      | Project(
+          SetModel(_) | SetSyntax(_) | SetIndicated(_) | RemoveIndicated |
+          Focus(_) |
+          SampleFocus(_) |
+          Escape(_) |
+          EscapeToLineEnd(_),
+        )
+      | Reparse
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Cut
+      | Move(_)
+      | Select(_)
+      | Unselect(_)
+      | Destruct(_)
+      | Insert(_)
+      | Put_down
+      | ApplyCompletion(_)
+      | Introduce
+      | Probe(_)
+      | Format(_)
+      | AdjustIndent(_, _)
+      | ToggleLineComment
+      | Structural(_) => syntax
+      };
 
     Model.{
       root,
