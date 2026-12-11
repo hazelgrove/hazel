@@ -230,6 +230,24 @@ let tests = (
         equivalent_to_make_term({|(x=1, y=2)|});
       },
     ),
+    test_case(
+      "A label spelled like a form's opening keyword prints quoted", `Quick, () =>
+      List.iter(
+        ~f=
+          kw =>
+            check(
+              option(segment),
+              kw ++ " opens a form, so as a label it keeps its quotes",
+              Parser.to_segment("(`" ++ kw ++ "`=1)", ~root=Exp),
+              Some(
+                exp_to_segment(
+                  TempGrammar.Exp.(tuple([tup_label(label(kw), int(1))])),
+                ),
+              ),
+            ),
+        ["fix", "typfun", "hide", "eval", "pause", "debug", "use"],
+      )
+    ),
     test_case("Labels in types with single quotes", `Quick, () => {
       equivalent_to_make_term({|type t = (``=Int, ab=String) in 7|})
     }),
