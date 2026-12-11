@@ -200,7 +200,7 @@ let algebra = (~with_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Replaces the goal, or the focused part inside an `at`, with the [*replacement*](%s), and checks with computer algebra that the two are equal. It checks Int and Nat arithmetic (`+`, `-`, `*`, and powers by a number) over variables of that type. A part that isn't arithmetic, such as a call `f(x)`, is an unknown, and must be standard: the step adds what that needs. A step it can't check is refused, not taken on trust. On Float terms the step is refused too: the field laws don't hold for floating point.",
+        "Replaces the goal, or the focused part inside an `at`, with the [*replacement*](%s), and checks with computer algebra that the two are equal. It checks Int, Nat, Bool and String expressions (arithmetic, comparisons, `&&`, `||`, `!`, `if`, `++` and some builtins such as `abs` and `int_mod`) over variables of those types. A part it can't read, such as a call `f(x)`, is an unknown, and must be standard: the step adds what that needs. A step it can't check is refused, not taken on trust. On Float terms the step is refused too: the field laws don't hold for floating point.",
         with_id |> Id.to_string,
       ),
     examples: [
