@@ -1,7 +1,7 @@
 open Alcotest;
 
 /* Pure helpers behind the probe drawer's menus: Menu.fit_direction and
-   MenuListener.transition. */
+   MenuListener's state. */
 
 /* --- Menu.fit_direction --- */
 
@@ -140,7 +140,7 @@ let fit_tests = [
   ),
 ];
 
-/* --- MenuListener.transition --- */
+/* --- MenuListener.transition and State --- */
 
 let transition_str = (t: Util.MenuListener.transition): string =>
   switch (t) {
@@ -225,4 +225,109 @@ let listener_tests = [
   ),
 ];
 
-let tests = ("ProbeUiHelpers", List.concat([fit_tests, listener_tests]));
+/* A table's column menu, opened at time 0, whose Enter runs its first
+   item (Drop Column). Effects are strings. */
+let open_column_menu = (~owner) => {
+  let s = Util.MenuListener.State.create();
+  let _: Util.MenuListener.transition =
+    Util.MenuListener.State.sync(
+      s,
+      ~now=0.0,
+      ~owner,
+      ~menu_open=true,
+      ~on_close=() => "close",
+      ~handle_key=Some(k => String.equal(k, "Enter") ? Some("drop") : None),
+    );
+  s;
+};
+
+let effect = option(string);
+
+let state_tests = [
+  /* Many mode keys the live table by sample; switching to One renders the
+     same table under the probe's key, which never deactivates the old one. */
+  test_case(
+    "menu listener: a click outside lets go even if the owner's key changes",
+    `Quick,
+    () => {
+      let s = open_column_menu(~owner="p-s0");
+      check(
+        effect,
+        "click outside closes",
+        Some("close"),
+        Util.MenuListener.State.close(s, ~now=100.0, ~menu_in_dom=true),
+      );
+      check_transition(
+        "renders as One",
+        ~active=s.owner,
+        ~owner="p",
+        ~menu_open=false,
+        "ignore",
+      );
+      check(
+        effect,
+        "Enter passes through",
+        None,
+        Util.MenuListener.State.key(s, ~menu_in_dom=false, "Enter"),
+      );
+    },
+  ),
+  test_case(
+    "menu listener: a menu that left the page is dropped on the next key",
+    `Quick,
+    () => {
+      let s = open_column_menu(~owner="p");
+      check(
+        effect,
+        "menu gone",
+        None,
+        Util.MenuListener.State.key(s, ~menu_in_dom=false, "Enter"),
+      );
+      check(option(string), "no owner", None, s.owner);
+      check(
+        effect,
+        "a later menu-shaped element doesn't revive it",
+        None,
+        Util.MenuListener.State.key(s, ~menu_in_dom=true, "Enter"),
+      );
+    },
+  ),
+  test_case(
+    "menu listener: the opening click doesn't close the menu",
+    `Quick,
+    () => {
+      let s = open_column_menu(~owner="p");
+      check(
+        effect,
+        "within grace",
+        None,
+        Util.MenuListener.State.close(s, ~now=10.0, ~menu_in_dom=true),
+      );
+      check(
+        effect,
+        "still handles keys",
+        Some("drop"),
+        Util.MenuListener.State.key(s, ~menu_in_dom=true, "Enter"),
+      );
+    },
+  ),
+  test_case(
+    "menu listener: an outside click after unmount skips the close effect",
+    `Quick,
+    () => {
+      let s = open_column_menu(~owner="p");
+      check(
+        effect,
+        "no close effect",
+        None,
+        Util.MenuListener.State.close(s, ~now=100.0, ~menu_in_dom=false),
+      );
+      check(option(string), "no owner", None, s.owner);
+    },
+  ),
+];
+
+let tests = (
+  "ProbeUiHelpers",
+  List.concat([fit_tests, listener_tests, state_tests]),
+);
