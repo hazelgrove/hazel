@@ -103,7 +103,7 @@ module F =
         let.calc exp = exp
         and.calc ctx = ctx
         and.calc info_map = info_map;
-        let* e = ProofHacks.nth_exp(at_exp, at_idx, exp);
+        let* e = Occurrence.nth(at_exp, at_idx, exp);
         let proof_ctx =
           ProofCtx.of_ctx(
             ~builtins=Axioms.v,
@@ -123,7 +123,13 @@ module F =
           | Left => l
           | Right => r
           };
-        Some(ProofHacks.replace_exp_id(e |> DHExp.rep_id, exp, with_exp));
+        Some(
+          Occurrence.replace_by_id(
+            e |> DHExp.rep_id,
+            exp,
+            Exp.replace_all_ids(with_exp),
+          ),
+        );
       }
       |> Calc.to_option;
     (

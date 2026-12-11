@@ -952,10 +952,11 @@ and Stepper: {
                   inject(
                     AddAxiomStep(
                       "reflexivity",
-                      ProofHacks.exp_idx(
+                      Occurrence.index(
                         from_exp,
                         model.expr |> Calc.get_saved_exc(~print="expr"),
-                      ),
+                      )
+                      |> OptUtil.get_or_fail("StepperBase: step not in goal"),
                       from_exp,
                       Direction.Right,
                       "Reflexive(==)",
@@ -1007,10 +1008,13 @@ and Stepper: {
                         inject(
                           AddAxiomStep(
                             "reflexivity",
-                            ProofHacks.exp_idx(
+                            Occurrence.index(
                               from_exp,
                               model.expr |> Calc.get_saved_exc(~print="expr"),
-                            ),
+                            )
+                            |> OptUtil.get_or_fail(
+                                 "StepperBase: step not in goal",
+                               ),
                             from_exp,
                             Direction.Right,
                             "Reflexive(==)",

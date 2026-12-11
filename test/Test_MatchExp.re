@@ -10,7 +10,6 @@ let parse_exp = (s: string) => {
 let match_check_terms =
     (
       ~info_map=Language.Statics.Map.empty,
-      ~alphas=[],
       ~ctx_in=[],
       ~name,
       exp_r',
@@ -39,7 +38,6 @@ let match_check_terms =
     expected,
     Language.MatchExp.match_exp(
       ~info_map,
-      ~alphas,
       ~exp_env=Language.Environment.empty,
       ~exp_r_ctx=ctx_in,
       exp_r',
@@ -47,11 +45,9 @@ let match_check_terms =
     ),
   );
 
-let match_check =
-    (~info_map=?, ~alphas=?, ~ctx_in=?, exp_r, exp, expected, ()) =>
+let match_check = (~info_map=?, ~ctx_in=?, exp_r, exp, expected, ()) =>
   match_check_terms(
     ~info_map?,
-    ~alphas?,
     ~ctx_in?,
     ~name=exp_r ++ " against " ++ exp,
     parse_exp(exp_r),
@@ -146,6 +142,47 @@ let tests = [
           "fun v -> (y, v)",
           Some([("x", (hole_typ, Some(var("y"))))]),
         ),
+      ),
+      test_case(
+        "A rule variable doesn't capture a variable the rule binds",
+        `Quick,
+        match_check(
+          ~ctx_in=[("x", (hole_typ, None))],
+          "fun u -> x",
+          "fun v -> v + 1",
+          None,
+        ),
+      ),
+      test_case(
+        "_ is alpha-equivalent to an unused variable",
+        `Quick,
+        () => {
+          match_check("fun _ -> 1", "fun x -> 1", Some([]), ());
+          match_check("fun x -> 1", "fun _ -> 1", Some([]), ());
+        },
+      ),
+      test_case(
+        "_ isn't alpha-equivalent to a used variable",
+        `Quick,
+        () => {
+          match_check("fun _ -> 1", "fun x -> x", None, ());
+          match_check("fun x -> x", "fun _ -> 1", None, ());
+        },
+      ),
+      test_case(
+        "A free name doesn't equal the variable opposite _",
+        `Quick,
+        () => {
+          match_check("fun _ -> x", "fun x -> x", None, ());
+          match_check("fun x -> x", "fun _ -> x", None, ());
+          match_check(
+            ~ctx_in=[("x", (hole_typ, None))],
+            "fun _ -> x",
+            "fun x -> x",
+            None,
+            (),
+          );
+        },
       ),
       test_case(
         "Let alpha equivalence",
@@ -289,6 +326,122 @@ let tests = [
             "case z | -0.0 => y | _ => 0 end",
             None,
             (),
+          );
+        },
+      ),
+    ],
+  ),
+];
+
+/* `$e` matches any expression and `$v` any value, and occurrences are
+ * independent, as in stepper filters. */
+let pattern_check = (~env=Language.Environment.empty, pat, exp, expected, ()) =>
+  check(
+    Alcotest.bool,
+    pat ++ " matches " ++ exp,
+    expected,
+    Language.MatchExp.matches_pattern(~env, parse_exp(pat), parse_exp(exp)),
+  );
+
+let nth_pattern_check = (pat, n, goal, expected: option(string), ()) =>
+  check(
+    Alcotest.bool,
+    pat ++ " #" ++ string_of_int(n) ++ " in " ++ goal,
+    true,
+    Option.equal(
+      Language.Exp.fast_equal,
+      Language.Occurrence.nth_pattern(parse_exp(pat), n, parse_exp(goal)),
+      Option.map(~f=parse_exp, expected),
+    ),
+  );
+
+let pattern_tests = [
+  (
+    "Selector wildcards",
+    [
+      test_case(
+        "$e matches a literal",
+        `Quick,
+        pattern_check("$e", "1", true),
+      ),
+      test_case(
+        "$e is non-linear: sides need not agree",
+        `Quick,
+        pattern_check("$e == $e", "1 == 2", true),
+      ),
+      test_case(
+        "$e still respects the surrounding structure",
+        `Quick,
+        pattern_check("$e == $e", "1 + 2", false),
+      ),
+      test_case(
+        "$v matches a value",
+        `Quick,
+        pattern_check("$v + $v", "1 + 2", true),
+      ),
+      test_case(
+        "$v rejects a non-value operand",
+        `Quick,
+        pattern_check("$v + $v", "(1 + 2) + 4", false),
+      ),
+      test_case(
+        "$e accepts where $v rejects",
+        `Quick,
+        pattern_check("$e + $e", "(1 + 2) + 4", true),
+      ),
+      test_case(
+        "A ground pattern matches only itself",
+        `Quick,
+        () => {
+          pattern_check("1 + 2", "1 + 2", true, ());
+          pattern_check("1 + 2", "1 + 3", false, ());
+        },
+      ),
+      /* Matching ignores parentheses, so the outermost matching node is
+       * the parenthesized one, as for `Occurrence.nth`. */
+      test_case(
+        "nth_pattern counts matches left to right",
+        `Quick,
+        () => {
+          let goal = "(1 + 2) + (3 + 4)";
+          nth_pattern_check("$v + $v", 0, goal, Some("(1 + 2)"), ());
+          nth_pattern_check("$v + $v", 1, goal, Some("(3 + 4)"), ());
+          nth_pattern_check("$v + $v", 2, goal, None, ());
+        },
+      ),
+      test_case(
+        "nth_pattern takes the outermost match first",
+        `Quick,
+        nth_pattern_check(
+          "$e + $e",
+          0,
+          "(1 + 2) + (3 + 4)",
+          Some("(1 + 2) + (3 + 4)"),
+        ),
+      ),
+      test_case(
+        "nth_target agrees with nth on a wildcard-free selector",
+        `Quick,
+        () => {
+          let goal = parse_exp("(1 + 2) + (1 + 2) == 6");
+          List.iter(
+            ~f=
+              ((selector, n)) =>
+                check(
+                  Alcotest.bool,
+                  selector ++ " #" ++ string_of_int(n),
+                  true,
+                  Option.equal(
+                    Language.Exp.fast_equal,
+                    Language.Occurrence.nth(parse_exp(selector), n, goal),
+                    Language.Occurrence.nth_target(
+                      parse_exp(selector),
+                      n,
+                      goal,
+                    ),
+                  ),
+                ),
+            [("1 + 2", 0), ("1 + 2", 1), ("9 + 9", 0)],
           );
         },
       ),

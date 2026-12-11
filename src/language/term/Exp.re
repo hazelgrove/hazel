@@ -565,6 +565,13 @@ let is_deferral = (e: t) => {
   };
 };
 
+let is_wildcard = (e: t) => {
+  switch (e.term) {
+  | Wildcard(_) => true
+  | _ => false
+  };
+};
+
 let wildcard_token: Grammar.wildcard => string =
   fun
   | AnyExp => "$e"
