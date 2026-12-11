@@ -80,13 +80,6 @@ let is_definition_form = (t: t): bool =>
   | _ => false
   };
 
-/* binder prefix forms: fun/fix/typfun/poly/forall/rec */
-let is_prefix_arrow_form = (t: t): bool =>
-  switch (label(t)) {
-  | [_, "->"] => true
-  | _ => false
-  };
-
 /* Shards that introduce the "body" determining a form's value:
  * a tile missing one of these has a hole-like value (body not yet
  * typed). "->" is deliberately excluded. Expects a single-shard
@@ -130,6 +123,15 @@ let shapes = (t: t) => {
 let has_concave_left_nib = (t: t): bool =>
   switch (mold(t).nibs) {
   | ({shape: Concave(_), _}, _) => true
+  | _ => false
+  };
+
+/* binder prefix forms: fun/fix/typfun/poly/forall/rec, and the forms that
+ * wrap the rest of a proof (forall x =>). A rule also ends in `=>`, but
+ * has a left operand. */
+let is_prefix_arrow_form = (t: t): bool =>
+  switch (label(t) |> List.rev) {
+  | ["->" | "=>", _, ..._] => !has_concave_left_nib(t)
   | _ => false
   };
 

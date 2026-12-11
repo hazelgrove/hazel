@@ -123,6 +123,12 @@ open AST
 %token FORALL
 %token THEOREM
 %token PROOF
+%token REWRITE
+%token REWRITELEFT
+%token WITH
+%token AT
+%token INDEX
+%token DO
 
 
 
@@ -135,6 +141,12 @@ open AST
 %nonassoc BINDER_BODY
 %right SUM_TYP
 %nonassoc IF_EXP
+
+/* The proof prefix form `forall p =>` binds at Precedence.fun_, which is
+   looser than the proof-sequence `;` (Precedence.semi) — so
+   `forall p => a; b` puts the whole sequence in the body, matching the
+   segment parser. */
+%nonassoc PROOF_PRE
 
 /* Flat sequences - tighter than structural forms */
 %right SEMI_COLON
@@ -267,6 +279,12 @@ binExp:
 name:
     | i = IDENT { i }
     | PROOF { "proof" }
+    | REWRITE { "rewrite" }
+    | REWRITELEFT { "rewriteleft" }
+    | WITH { "with" }
+    | AT { "at" }
+    | INDEX { "index" }
+    | DO { "do" }
 
 label:
     | l = name { l }
@@ -498,6 +516,14 @@ proof:
     | QUESTION { EmptyHoleProof }
     | pf1 = proof; SEMI_COLON; pf2 = proof { ProofSeq(pf1, pf2) }
     | OPEN_PAREN; pf = proof; CLOSE_PAREN { ParenProof(pf) }
+    | FORALL; p = pat; EQUAL_ARROW; pf = proof { ProofForall(p, pf) } %prec PROOF_PRE
+    | REWRITE; eq = exp; END { ProofAxiom(eq) }
+    | REWRITELEFT; eq = exp; END { ProofAxiomRev(eq) }
+    | REWRITE; eq = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; END { ProofAxiomWith(eq, v, i) }
+    | REWRITELEFT; eq = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; END { ProofAxiomRevWith(eq, v, i) }
+    | x = IDENT { if String.equal x "step" then ProofEval else failwith ("Parse error: not a proof step: " ^ x) }
+    | AT; sel = exp; DO; pf = proof; END { ProofFocus(None, sel, pf) }
+    | AT; sel = exp; INDEX; n = INT; DO; pf = proof; END { ProofFocus(Some(Bigint.to_int_exn n), sel, pf) }
 
 
 %inline ifExp:

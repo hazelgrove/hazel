@@ -724,10 +724,29 @@ and Proof: {
 } = {
   open IndicatedG.Proof;
   let rec of_menhir_ast = (pf: AST.proof): IndicatedG.proof => {
+    let inst = (v, i) => (Exp.of_menhir_ast(v), Exp.of_menhir_ast(i));
+    let axiom = (direction, ~instantiation=?, eq) =>
+      axiom_step(
+        ~direction,
+        ~equality=Exp.of_menhir_ast(eq),
+        ~instantiation,
+        (),
+      );
     switch (pf) {
     | EmptyHoleProof => empty_hole()
     | ProofSeq(p1, p2) => seq(of_menhir_ast(p1), of_menhir_ast(p2))
     | ParenProof(p) => parens(of_menhir_ast(p))
+    | ProofForall(p, body) =>
+      forall(Pat.of_menhir_ast(p), of_menhir_ast(body))
+    | ProofAxiom(eq) => axiom(Util.Direction.Right, eq)
+    | ProofAxiomRev(eq) => axiom(Util.Direction.Left, eq)
+    | ProofAxiomWith(eq, v, i) =>
+      axiom(Util.Direction.Right, ~instantiation=inst(v, i), eq)
+    | ProofAxiomRevWith(eq, v, i) =>
+      axiom(Util.Direction.Left, ~instantiation=inst(v, i), eq)
+    | ProofEval => eval_step()
+    | ProofFocus(index, selector, body) =>
+      focus(~index, Exp.of_menhir_ast(selector), of_menhir_ast(body))
     };
   };
 
@@ -740,6 +759,26 @@ and Proof: {
     | MultiHole(_) => EmptyHoleProof
     | Seq(p1, p2) => ProofSeq(of_core(p1), of_core(p2))
     | Parens(p) => ParenProof(of_core(p))
+    | Forall(p, body) => ProofForall(Pat.of_core(p), of_core(body))
+    | AxiomStep({direction, equality, instantiation}) =>
+      /* `rewrite` applies the equality left-to-right, `rewriteleft`
+         right-to-left; a `with` clause picks the -With variants. */
+      let eq = Exp.of_core(equality);
+      switch (direction, instantiation) {
+      | (Right, None) => AST.ProofAxiom(eq)
+      | (Left, None) => AST.ProofAxiomRev(eq)
+      | (Right, Some((v, i))) =>
+        AST.ProofAxiomWith(eq, Exp.of_core(v), Exp.of_core(i))
+      | (Left, Some((v, i))) =>
+        AST.ProofAxiomRevWith(eq, Exp.of_core(v), Exp.of_core(i))
+      };
+    | EvalStep => ProofEval
+    | Focus({index, selector, body}) =>
+      ProofFocus(
+        Option.map(~f=Language.Annotated.term_of, index),
+        Exp.of_core(selector),
+        of_core(body),
+      )
     };
   };
 }

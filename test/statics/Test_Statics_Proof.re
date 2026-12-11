@@ -36,6 +36,16 @@ let expects_no_mark = (name: string, source: string, pred: Mark.t => bool) =>
     },
   );
 
+let is_free_hyp =
+  fun
+  | Mark.FreeHypothesis(_) => true
+  | _ => false;
+
+let is_axiom_slot_error =
+  fun
+  | Mark.AxiomSlotNotHypothesis(_) => true
+  | _ => false;
+
 let is_free_var =
   fun
   | Mark.Free(_) => true
@@ -46,9 +56,113 @@ let is_expectation_mismatch =
   | Mark.ExpectationMismatch(_) => true
   | _ => false;
 
+let is_redundant =
+  fun
+  | Mark.Redundant => true
+  | _ => false;
+
+let is_inexhaustive =
+  fun
+  | Mark.InexhaustiveMatch(_) => true
+  | _ => false;
+
+/* Hovering `name` in the program: its info has no marks and
+   its scope has `name` as a fact. */
+let cites_fact_in_scope = (name: string, source: string) =>
+  test_case(
+    "hovering `" ++ name ++ "` resolves it as a fact in scope",
+    `Quick,
+    () => {
+      let m = statics(parse_exp(source));
+      let hovered =
+        Id.Map.fold(
+          (_, info: Info.t, found) =>
+            switch (found, info) {
+            | (None, InfoExp({user_term: {term: Var(x), _}, _} as e))
+                when String.equal(x, name) =>
+              Some(e)
+            | _ => found
+            },
+          m,
+          None,
+        );
+      switch (hovered) {
+      | None => Alcotest.fail("no `" ++ name ++ "` in the program")
+      | Some(e) =>
+        Alcotest.(check(list(string)))(
+          "no marks",
+          [],
+          List.map(~f=Mark.show, e.marks),
+        );
+        Alcotest.check(
+          bool,
+          "a fact in scope",
+          true,
+          Option.is_some(Ctx.lookup_theorem(e.ctx, name)),
+        );
+      };
+    },
+  );
+
+/* A list split, `induction` or `cases`, whose cons case cites `fact`. */
+let snoc_citing = (~split="induction", fact) =>
+  {|theorem t = forall xs: [Int] -> forall x: Int -> xs @ [x] == xs @ [x] proof |}
+  ++ split
+  ++ {| xs | [] => ? | y :: rest => at rest @ [x] do rewrite |}
+  ++ fact
+  ++ {| end end end in t|};
+
 let tests = (
   "Statics.Proof",
   [
+    /* Built-in axiom `refl` is a hypothesis, so an axiom step
+       referring to it should not produce a FreeHypothesis mark. */
+    expects_no_mark(
+      "rewrite refl is a known hypothesis",
+      {|theorem t = true proof at 1 do rewrite refl end end in t|},
+      is_free_hyp,
+    ),
+    /* A completely unknown name in the axiom equality slot should
+       trigger FreeHypothesis. */
+    expects_mark(
+      "rewrite bogus is a free hypothesis",
+      {|theorem t = true proof at 1 do rewrite bogus end end in t|},
+      is_free_hyp,
+    ),
+    /* `forall x => ...`: `x` should be visible as a variable,
+       not as a hypothesis. */
+    expects_no_mark(
+      "forall binds a variable visible in body",
+      {|theorem t = true proof forall x => at x do rewrite refl end end in 0|},
+      is_free_var,
+    ),
+    /* The theorem introduces the goal's outer `forall`-bound variables
+       into the proof scope, so referencing `x` in the proof of
+       `forall x -> x == x` is not a free variable. */
+    expects_no_mark(
+      "theorem goal forall var is visible in proof",
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
+      is_free_var,
+    ),
+    /* Covering both list constructors is exhaustive (no mark). */
+    expects_no_mark(
+      "induction covering [] and :: is exhaustive",
+      {|theorem t = forall xs -> xs == xs proof induction xs | [] => ? | y :: ys => ? end in t|},
+      is_inexhaustive,
+    ),
+    /* `assume` introduces a hypothesis citable in its body: an axiom step
+       naming the hypothesis (`h`) is not a free hypothesis. */
+    expects_no_mark(
+      "assume body sees the hypothesis",
+      {|theorem t = 1 == 1 proof assume h = 2 == 2 => at 2 do rewrite h end end in t|},
+      is_free_hyp,
+    ),
+    /* ...and a boolean assumption is not. */
+    expects_no_mark(
+      "bool assumption has no type error",
+      {|theorem t = 1 == 1 proof assume h = 2 == 2 => ? in t|},
+      is_expectation_mismatch,
+    ),
     /* --- Implication ------------------------------------------------- */
     /* `==>` types Bool × Bool → Bool: boolean operands are fine... */
     expects_no_mark(
@@ -62,7 +176,9 @@ let tests = (
       {|theorem t = 5 ==> true proof ? in t|},
       is_expectation_mismatch,
     ),
-    /* --- Proofs are not values --------------------------------------- */
+    /* --- Proofs are not values ---------------------------------------
+       Theorems, axioms and hypotheses live in their own context
+       namespace, like type aliases. */
     /* (a) A theorem name is not a value, so naming it in expression
        position is a free variable. */
     expects_mark(
@@ -75,6 +191,77 @@ let tests = (
     expects_no_mark(
       "let-bound name and theorem name do not collide",
       {|let t = 5 in theorem t = true proof ? in t|},
+      is_free_var,
+    ),
+    /* (c) ...and a later `let` of the same name doesn't hide the theorem
+       from a `rewrite` slot, which looks the name up in the theorem
+       namespace. */
+    expects_no_mark(
+      "citation finds a theorem shadowed by a later value binding",
+      {|theorem lem = 1 == 1 proof ? in let lem = 5 in theorem g = true proof at 1 do rewrite lem end end in lem|},
+      is_free_hyp,
+    ),
+    /* (d) Hypotheses are invisible to expressions for the same reason:
+       an `assume`'s hypothesis is citable in a proof but is not a
+       variable of the program. */
+    expects_mark(
+      "an assume hypothesis is not an expression variable",
+      {|theorem t = 1 == 1 proof assume h = 2 == 2 => ? in h|},
+      is_free_var,
+    ),
+    /* --- Hypothesis naming, at edit time ------------------------------
+       The statics installs a fact's name in the theorem namespace, so a
+       citation of it resolves while the user types, not only when the
+       checker runs. */
+    expects_no_mark(
+      "an assume's name is a known hypothesis at edit time",
+      {|theorem t = forall n -> n == n proof assume h = n == 1 => at n do rewrite h end end in t|},
+      is_free_hyp,
+    ),
+    /* `alias` re-binds an in-scope fact under a second name, and the
+       body sees it. */
+    expects_no_mark(
+      "an alias name is a known hypothesis at edit time",
+      {|theorem t = forall n -> n == n proof assume hn = n == 1 => alias h = hn => at n do rewrite h end end in t|},
+      is_free_hyp,
+    ),
+    /* --- The facts a split's case installs ---------------------------
+       A case body sees what `ProofCheck.check_split` gives it: in an
+       `induction`, an `ih_<var>` per recursive position, and in a
+       `cases`, the case equation. */
+    expects_no_mark(
+      "`ih_rest` is in scope in a recursive case",
+      snoc_citing("ih_rest"),
+      is_free_hyp,
+    ),
+    expects_no_mark(
+      "`case_eq` is in scope in a `cases` case",
+      snoc_citing(~split="cases", "case_eq"),
+      is_free_hyp,
+    ),
+    /* An induction case is about a fresh value in the scrutinee's place,
+       so a fact about the scrutinee is out of scope there. */
+    expects_no_mark(
+      "a `cases` case can cite a fact about the scrutinee",
+      {|theorem t = forall xs: [Int] -> xs == [] ==> xs == xs proof assume h = xs == [] => cases xs | [] => at xs do rewrite h end end | y :: rest => ? end in t|},
+      is_free_hyp,
+    ),
+    expects_no_mark(
+      "an `induction` case can cite a fact that doesn't mention the scrutinee",
+      {|theorem t = forall xs: [Int] -> forall n: Int -> n == 1 ==> xs == xs proof assume h = n == 1 => induction xs | [] => at n do rewrite h end end | y :: rest => ? end in t|},
+      is_free_hyp,
+    ),
+    /* --- Other forms that extend a body's scope ---------------------- */
+    expects_no_mark(
+      "a `have` body sees the hypothesis",
+      {|theorem t = 1 == 1 proof have h = 2 == 2 proof ? => at 1 do rewrite h end end in t|},
+      is_free_hyp,
+    ),
+    /* `x` is bound by the goal's `fun x ->` around the focused `x + 0`,
+       which the checker brings into the focus body's scope. */
+    expects_mark(
+      "a focus body's binder names don't escape it",
+      {|theorem t = (fun x -> x + 0) == (fun x -> x) proof at x + 0 do algebra x end end; algebra x in 0|},
       is_free_var,
     ),
   ],

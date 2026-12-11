@@ -1739,12 +1739,25 @@ and mpat_term: unsorted => TermBase.MPat.term = {
 }
 
 and proof = unsorted => {
-  let term = proof_term(unsorted);
+  let (term, inner_ids) = proof_term(unsorted);
   let lexeme = take_lexeme();
-  return(p => Proof(p), ~lexeme, ids(unsorted), term);
+  /* Own tile ids first, then absorbed child ids. */
+  let ids = ids(unsorted) @ inner_ids;
+  return(p => Proof(p), ~lexeme, ids, term);
 }
-and proof_term: unsorted => Proof.term = {
+/* Also returns the ids absorbed from a child, as exp_term does: `at n`
+   absorbs its literal's tile id. */
+and proof_term: unsorted => (Proof.term, list(Id.t)) = {
+  let ret = (term: Proof.term) => (term, []);
   let hole = unsorted => Proof.hole(kids_of_unsorted(unsorted));
+  let axiom = (~instantiation=?, direction, equality: Exp.t) =>
+    ret(
+      AxiomStep({
+        equality,
+        direction,
+        instantiation,
+      }),
+    );
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -1752,23 +1765,83 @@ and proof_term: unsorted => Proof.term = {
       switch (tile) {
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
-        hole(tm);
-      | (F(Compound(Parens)), [Proof(body)]) => Parens(body)
+        ret(hole(tm));
+      | (F(Compound(Parens)), [Proof(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
         /* Cross-sort parens (see the exp case) */
-        Parens(IdTagged.mk_internal([Id.mk()], Proof.hole([kid])))
+        ret(Parens(IdTagged.mk_internal([Id.mk()], Proof.hole([kid]))))
+      | (F(Compound(ProofAxiom)), [Exp(equality)]) =>
+        axiom(Right, equality)
+      | (F(Compound(ProofAxiomRev)), [Exp(equality)]) =>
+        axiom(Left, equality)
+      | (
+          F(Compound(ProofAxiomWith)),
+          [Exp(equality), Exp(var), Exp(inst)],
+        ) =>
+        axiom(~instantiation=(var, inst), Right, equality)
+      | (
+          F(Compound(ProofAxiomRevWith)),
+          [Exp(equality), Exp(var), Exp(inst)],
+        ) =>
+        axiom(~instantiation=(var, inst), Left, equality)
+      | (F(Compound(ProofEval)), []) => ret(EvalStep)
+      | (F(Compound(ProofFocus)), [Exp(selector), Proof(body)]) =>
+        ret(
+          Focus({
+            index: None,
+            selector,
+            body,
+          }),
+        )
+      /* The occurrence keeps its literal's annotation, so it prints back
+         with its id and whitespace, and the focus absorbs the literal's
+         tile id. Anything but a literal of 0 or more makes the focus a
+         hole. */
+      | (
+          F(Compound(ProofFocusAt)),
+          [Exp(selector), Exp(index), Proof(body)],
+        ) =>
+        let n =
+          switch (index.term) {
+          | Atom(Int(n)) => Bigint.to_int(n)
+          | _ => None
+          };
+        switch (n) {
+        | Some(n) when n >= 0 =>
+          let ids = index.annotation.ids;
+          adopted_ids := ids @ adopted_ids^;
+          (
+            Focus({
+              index:
+                Some({
+                  term: n,
+                  annotation: index.annotation,
+                }),
+              selector,
+              body,
+            }),
+            ids,
+          );
+        | _ => ret(hole(tm))
+        };
       | (F(Tok(t)), []) when t != " " && !Token.is_explicit_hole(t) =>
-        Invalid(t)
-      | _ => hole(tm)
+        ret(Invalid(t))
+      | _ => ret(hole(tm))
       }
-    | _ => hole(tm)
+    | _ => ret(hole(tm))
+    }
+  | Pre(tiles, Proof(body)) as tm =>
+    switch (tiles) {
+    | ([(_id, (F(Compound(ProofForall)), [Pat(p)]))], []) =>
+      ret(Forall(p, body))
+    | _ => ret(hole(tm))
     }
   | Bin(Proof(p1), tiles, Proof(p2)) as tm =>
     switch (tiles) {
-    | ([(_id, (F(Compound(CellJoin)), []))], []) => Seq(p1, p2)
-    | _ => hole(tm)
+    | ([(_id, (F(Compound(CellJoin)), []))], []) => ret(Seq(p1, p2))
+    | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => hole(tm);
+  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 
 and rul = (unsorted): Rul.t => {

@@ -317,13 +317,75 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
-  /* A theorem's statement, a proposition, and its proof. */
+  /* A theorem's statement, a proposition, and its proof. The proof can't
+     cite the theorem it proves, but sees the variables bound by the
+     statement's outer `forall`s, so a proof of `forall x -> P` reasons
+     about an arbitrary `x`. */
   let theorem_to_info_map = (stmt: Exp.t, proof: Proof.t, m: Map.t) => {
     let (stmt_info, stmt_elab, m) =
       go(~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, stmt, m);
+    /* Walks the binders the `Forall` rule does, threading the map so the
+       binder patterns keep their info entries. */
+    let rec proof_ctx_of_goal = (ctx, goal: Exp.t, m): (Ctx.t, Exp.t, Map.t) =>
+      switch (goal |> Exp.term_of) {
+      /* Look through parens, as `ProofCheck.peel_stmt_binders` does.
+         Stopping at the paren would leave the inner binder free in the
+         proof. */
+      | Parens(e1) => proof_ctx_of_goal(ctx, e1, m)
+      | Forall(fp, fbody) =>
+        /* Only the binder's ctx is needed. The statement's own walk has
+           already recorded the binder, with the uses the statement makes;
+           recording it again here, with no uses, would mark it unused. */
+        let (fp', _, _) =
+          upat_to_info_map(
+            ~is_synswitch=false,
+            ~ctx,
+            ~co_ctx=CoCtx.empty,
+            ~ancestors=ancestors_inclusive,
+            ~probe_ids,
+            fp,
+            m,
+          );
+        proof_ctx_of_goal(fp'.ctx, fbody, m);
+      | _ => (ctx, goal, m)
+      };
+    let (proof_ctx, goal, m) = proof_ctx_of_goal(ctx, stmt, m);
     let (proof_elab, m) =
-      proof_to_info_map(~ctx, ~ancestors=ancestors_inclusive, proof, m);
-    (stmt_info, stmt_elab, proof_elab, m);
+      proof_to_info_map(
+        ~ctx=proof_ctx,
+        ~goal,
+        ~ancestors=ancestors_inclusive,
+        proof,
+        m,
+      );
+    /* The proof's free variables: the uses of variables bound outside
+       it, by the binder they have at the theorem. A proof's binders and
+       the placeholders for the names of the facts it cites are other
+       binders. Evaluation reuses a node only if its free variables are
+       unchanged, and checking the proof reads these. */
+    let proof_co_ctx = {
+      let uses = ref([]);
+      let _: Proof.t =
+        Proof.map_term(
+          ~f_exp=
+            (continue, e) => {
+              switch (e.term, Id.Map.find_opt(IdTagged.rep_id(e), m)) {
+              | (Var(x), Some(InfoExp(info))) =>
+                switch (Ctx.lookup_var(info.ctx, x), Ctx.lookup_var(ctx, x)) {
+                | (Some(at_use), Some(at_theorem))
+                    when phys_equal(at_use, at_theorem) =>
+                  uses := [info.co_ctx, ...uses^]
+                | _ => ()
+                }
+              | _ => ()
+              };
+              continue(e);
+            },
+          proof,
+        );
+      CoCtx.union(uses^);
+    };
+    (stmt_info, stmt_elab, proof_elab, proof_co_ctx, m);
   };
   /* Analyze an expression in label position. Adds info for the label
      directly (like TupLabel does for its children) and returns
@@ -703,9 +765,13 @@ and uexp_to_info_map =
           m,
         )
       };
-    | Var(("$e" | "$v") as name) when is_in_filter =>
-      /* Inside a filter, the meta-variables `$e` and `$v` stand for any
-         expression/value, so we synthesize to `?` without consulting the ctx. */
+    | Var(name) when is_in_filter && MetaVar.is_meta_name(name) =>
+      /* Inside a pattern (a stepper filter, or a proof focus's
+         selector), a metavariable stands for any expression/value, so
+         we synthesize to `?` without consulting the ctx. Returning an
+         empty co_ctx is what keeps it from reading as a free variable.
+         `MetaVar` owns the naming convention: `$e`, `$v`, and the named
+         `$x` used by proof-step patterns. */
       add(
         ~elab_term=Var(name) |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -2321,11 +2387,19 @@ and uexp_to_info_map =
       );
     | Theorem({term: Var(x), _} as p, e1, pf, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (e1', e1_elab, pf_elab, m) = theorem_to_info_map(e1, pf, m);
+      let (e1', e1_elab, pf_elab, pf_co_ctx, m) =
+        theorem_to_info_map(e1, pf, m);
       /* `theorem t = ...` binds `t` in the theorem namespace only. The
          pattern is walked for its info, but nothing it binds reaches the
          body's variable context, so `t` in expression position is free
-         (or names some value `t`). */
+         (or names some value `t`).
+
+         The fact records the elaborated statement: citing the theorem
+         splices its right-hand side into goals, which are elaborated, and
+         `Equality.ignoring_ascriptions` doesn't equate the unelaborated
+         `Constructor(c, None)` with the goal's
+         `Constructor(c, Some(Some(ty)))`. An `eval ... at` target written
+         after such a rewrite would not be found. */
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
       let body_ctx =
@@ -2334,7 +2408,7 @@ and uexp_to_info_map =
           {
             name: x,
             id: IdTagged.rep_id(p),
-            prop: e1_elab,
+            prop: Some(e1_elab),
           },
         );
       let (e2, e2_elab, m) = go(~ctx=body_ctx, ~ana, e2, m);
@@ -2353,7 +2427,14 @@ and uexp_to_info_map =
         ~marks=[],
         /* No `CoCtx.mk(ctx, p.ctx, ...)`: the theorem pattern binds no
            variable, so the body's uses are not closed off here. */
-        ~co_ctx=CoCtx.union([p'.co_ctx, e1'.co_ctx, e2.co_ctx, pat_typ_refs]),
+        ~co_ctx=
+          CoCtx.union([
+            p'.co_ctx,
+            e1'.co_ctx,
+            pf_co_ctx,
+            e2.co_ctx,
+            pat_typ_refs,
+          ]),
         ~probe_targets=
           SubexpProbeTargets.union_all([
             p.probe_targets,
@@ -2364,7 +2445,8 @@ and uexp_to_info_map =
       );
     | Theorem(p, e1, pf, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (e1', e1_elab, pf_elab, m) = theorem_to_info_map(e1, pf, m);
+      let (e1', e1_elab, pf_elab, pf_co_ctx, m) =
+        theorem_to_info_map(e1, pf, m);
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
@@ -2385,6 +2467,7 @@ and uexp_to_info_map =
           CoCtx.union([
             p'.co_ctx,
             e1'.co_ctx,
+            pf_co_ctx,
             CoCtx.mk(ctx, p.ctx, e2.co_ctx),
             pat_typ_refs,
           ]),
@@ -4456,11 +4539,13 @@ and mpat_to_info_map =
 /* Only the statics of the expressions inside a proof, such as type errors and
    inexhaustive patterns. Whether a step's rule applies is not checked here. */
 and proof_to_info_map =
-    (~ctx, ~ancestors, p_term: Proof.t, m: Map.t): (Proof.t, Map.t) => {
+    (~ctx, ~ancestors, ~goal: option(Exp.t)=?, p_term: Proof.t, m: Map.t)
+    : (Proof.t, Map.t) => {
   let ancestors_inclusive = [IdTagged.rep_id(p_term), ...ancestors];
   /* Record this node's info, and rebuild it around its elaborated parts.
-     The ids and annotation are kept. */
-  let add = (term: Proof.term, m: Map.t): (Proof.t, Map.t) => {
+     The ids and annotation are kept, so the proof map (keyed by id) and
+     the checker stay in sync. */
+  let add = (~marks=[], term: Proof.term, m: Map.t): (Proof.t, Map.t) => {
     let info =
       Info.InfoProof({
         id: IdTagged.rep_id(p_term),
@@ -4469,7 +4554,7 @@ and proof_to_info_map =
         sort: Proof,
         ctx,
         ancestors,
-        marks: [],
+        marks,
       });
     (
       {
@@ -4479,8 +4564,152 @@ and proof_to_info_map =
       add_info(IdTagged.ids(p_term), info, m),
     );
   };
-  let go = (p: Proof.t, m: Map.t): (Proof.t, Map.t) =>
-    proof_to_info_map(~ctx, ~ancestors=ancestors_inclusive, p, m);
+  /* `goal` is what the proof proves, where the statics can tell: a
+     theorem's statement past its outer binders, and the parts of it
+     that `forall` peels. Only the
+     types of its binders are read from it (see `Forall`). */
+  let go = (~ctx=ctx, ~goal=?, p: Proof.t, m: Map.t): (Proof.t, Map.t) =>
+    proof_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~goal?, p, m);
+  /* Every expression in a proof is inside a theorem, where the
+     non-computable forms (`forall`, function `==`) are legal. */
+  let go_exp = (~ctx=ctx, ~ana=?, ~is_in_filter=?, e: Exp.t, m: Map.t) =>
+    uexp_to_info_map(
+      ~ctx,
+      ~ana?,
+      ~is_in_filter?,
+      ~in_theorem=true,
+      ~ancestors=ancestors_inclusive,
+      e,
+      m,
+    );
+  let go_pat = (~co_ctx=CoCtx.empty, ~ana=?, p: Pat.t, m: Map.t) =>
+    upat_to_info_map(
+      ~is_synswitch=false,
+      ~ctx,
+      ~co_ctx,
+      ~ana?,
+      ~ancestors=ancestors_inclusive,
+      p,
+      m,
+    );
+  /* A proof's binders (`forall x =>`) name parts of the goal, which
+     steps reach through the goal (`at $e do`) as often as by name, so
+     they count as used. */
+  let go_binder = (~ana=?, p: Pat.t, m: Map.t) =>
+    go_pat(~co_ctx=CoCtx.of_bindings(Pat.bindings(p)), ~ana?, p, m);
+  /* `ctx` with `name` bound to a placeholder variable, for walking a name
+     that isn't a program variable without marking it `Free`. */
+  let with_placeholder = (~ctx=ctx, name: Var.t): Ctx.t =>
+    Ctx.extend(
+      ctx,
+      VarEntry({
+        name,
+        id: Id.invalid,
+        typ: Unknown(Internal) |> Typ.temp,
+        custom_statics: None,
+      }),
+    );
+  let rec unwrap_head = (e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Parens(inner)
+    | Projector(_, inner) => unwrap_head(inner)
+    | _ => e
+    };
+  /* A slot that cites a fact, when it holds a bare name `h`. The name
+     belongs to the theorem namespace, so it is walked as a placeholder if
+     a fact has it, and is marked `FreeHypothesis` if not. Returns the
+     cited fact. None when the slot isn't a bare name. */
+  let go_fact_name =
+      (e: Exp.t, m: Map.t)
+      : option((option(Ctx.theorem_entry), Exp.t, Map.t)) => {
+    let head = unwrap_head(e);
+    switch (head.term) {
+    | Var(name) =>
+      let fact = Ctx.lookup_theorem(ctx, name);
+      let (_, e, m) =
+        switch (fact) {
+        | Some(_) => go_exp(~ctx=with_placeholder(name), e, m)
+        | None => go_exp(e, m)
+        };
+      let m =
+        switch (fact, Id.Map.find_opt(IdTagged.rep_id(head), m)) {
+        | (None, Some(InfoExp(info))) =>
+          let marks =
+            List.map(
+              ~f=
+                fun
+                | Mark.Free(_) => Mark.FreeHypothesis(name)
+                | mark => mark,
+              info.marks,
+            );
+          add_info(
+            [IdTagged.rep_id(head)],
+            InfoExp({
+              ...info,
+              marks,
+            }),
+            m,
+          );
+        | _ => m
+        };
+      Some((fact, e, m));
+    | _ => None
+    };
+  };
+  /* `with <var> = <exp>`, where `<var>` names a binder of the proposition
+     `prop` being cited, not a program variable, so it is walked as a
+     placeholder; the checker reports an unknown binder
+     (`ProofMark.UnknownInstantiationVar`). `<exp>` analyzes against the
+     binder's type when `prop` ascribes one, and otherwise synthesizes: a
+     missing ascription is not an error here, since the checker decides
+     whether the citation makes sense. */
+  let go_binder_instantiation =
+      (~prop: option(Exp.t), instantiation: option((Exp.t, Exp.t)), m) => {
+    /* The ascribed type of the binder `x` among `prop`'s outer `forall`
+       binders. */
+    let rec binder_typ_in_pat = (x: Var.t, pat: Pat.t): option(Typ.t) =>
+      switch (pat.term) {
+      | Parens(p1) => binder_typ_in_pat(x, p1)
+      | Asc(p1, ty) =>
+        switch (p1.term) {
+        | Var(y) when String.equal(y, x) => Some(ty)
+        | Parens(_) => binder_typ_in_pat(x, p1)
+        | _ => None
+        }
+      | _ => None
+      };
+    let rec binder_typ_in_prop = (x: Var.t, prop: Exp.t): option(Typ.t) =>
+      switch (prop.term) {
+      | Parens(e1) => binder_typ_in_prop(x, e1)
+      | Forall(pat, body) =>
+        switch (binder_typ_in_pat(x, pat)) {
+        | Some(_) as found => found
+        | None => binder_typ_in_prop(x, body)
+        }
+      | _ => None
+      };
+    switch (instantiation) {
+    | None => (None, m)
+    | Some((var, inst)) =>
+      let binder =
+        switch (unwrap_head(var).term) {
+        | Var(name) => Some(name)
+        | _ => None
+        };
+      let (_, var, m) =
+        switch (binder) {
+        | Some(name) => go_exp(~ctx=with_placeholder(name), var, m)
+        | None => go_exp(var, m)
+        };
+      let ana =
+        switch (binder, prop) {
+        | (Some(x), Some(prop)) => binder_typ_in_prop(x, prop)
+        | _ => None
+        };
+      let (_, inst, m) = go_exp(~ana?, inst, m);
+      (Some((var, inst)), m);
+    };
+  };
   switch (p_term.term) {
   | Invalid(_)
   | EmptyHole => add(p_term.term, m)
@@ -4494,13 +4723,157 @@ and proof_to_info_map =
   | Parens(p) =>
     let (p, m) = go(p, m);
     add(Parens(p), m);
+  | AxiomStep({direction, equality, instantiation}) =>
+    /* The equality slot names a fact; it can't be an arbitrary
+       expression. */
+    let (cited, equality_elab, m) =
+      switch (go_fact_name(equality, m)) {
+      | Some(walked) => walked
+      | None =>
+        let (info, elab, m) = go_exp(equality, m);
+        let info = {
+          ...info,
+          marks: [
+            Mark.AxiomSlotNotHypothesis(Exp(equality)),
+            ...info.marks,
+          ],
+        };
+        (
+          None,
+          elab,
+          add_info([IdTagged.rep_id(equality)], InfoExp(info), m),
+        );
+      };
+    let (instantiation, m) =
+      go_binder_instantiation(
+        ~prop=Option.bind(cited, ~f=(fact: Ctx.theorem_entry) => fact.prop),
+        instantiation,
+        m,
+      );
+    add(
+      AxiomStep({
+        direction,
+        equality: equality_elab,
+        instantiation,
+      }),
+      m,
+    );
+  | EvalStep => add(EvalStep, m)
+  | Focus({index, selector, body}) =>
+    /* The selector is a pattern over the goal. Its `$e`/`$v`/`$x`
+       metavariables (`MetaVar`) must not read as free variables, which
+       `is_in_filter` gives any metavariable-bearing pattern. It may also
+       name variables the goal binds (`x` under a `fun x ->`), which the
+       ctx doesn't have, so a name the ctx lacks is walked as a
+       placeholder; a selector that matches nothing is the checker's to
+       report. The body is walked with those names too, since the checker
+       binds the goal's binders around the target in it. A binder the
+       selector doesn't name stays unknown here. */
+    let names = ref([]);
+    let _: Exp.t =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term) {
+            | Var(x)
+                when
+                  Option.is_none(Ctx.lookup_var(ctx, x))
+                  && !MetaVar.is_meta_name(x) =>
+              names := [x, ...names^]
+            | _ => ()
+            };
+            continue(e);
+          },
+        selector,
+      );
+    let selector_ctx =
+      List.fold_left(
+        ~f=(ctx, name) => with_placeholder(~ctx, name),
+        ~init=ctx,
+        names^,
+      );
+    let (_, selector, m) =
+      go_exp(~ctx=selector_ctx, ~is_in_filter=true, selector, m);
+    let (body, m) = go(~ctx=selector_ctx, body, m);
+    add(
+      Focus({
+        index,
+        selector,
+        body,
+      }),
+      m,
+    );
+  | Forall(pat, body) =>
+    /* The binders enter the variable namespace, at the type of the
+       goal's binder when the goal is known, as the checker binds them
+       (`ProofCheck.check_forall`). That binder's type was recorded when
+       the statement was walked. Without it the binder is `Unknown`. */
+    let rec peel = (g: Exp.t) =>
+      switch (Exp.term_of(g)) {
+      | Parens(inner) => peel(inner)
+      | Forall(gp, inner) => Some((gp, inner))
+      | _ => None
+      };
+    let peeled = Option.bind(goal, ~f=peel);
+    let ana =
+      Option.bind(peeled, ~f=((gp, _)) =>
+        Map.lookup_pat(IdTagged.rep_id(gp), m)
+        |> Option.map(~f=(info: Info.pat) => info.ty)
+      );
+    let (pat_info, pat, m) = go_binder(~ana?, pat, m);
+    let (body, m) =
+      go(~ctx=pat_info.ctx, ~goal=?Option.map(~f=snd, peeled), body, m);
+    add(Forall(pat, body), m);
   };
 };
+
+/* The built-in axioms every program can cite. Their statements are rules
+   in `NewAxioms.axioms`, hence `prop: None`. The names are copied rather than
+   read from there because `Axioms` depends on this module (through
+   `ProofCtx` and `ProofRule`); keep the two in sync. */
+let initial_theorems: list(Ctx.theorem_entry) =
+  [
+    "refl",
+    "impl_def",
+    "and_comm",
+    "or_comm",
+    "and_assoc",
+    "or_assoc",
+    "demorgan_and",
+    "demorgan_or",
+    "and_true",
+    "and_false",
+    "or_true",
+    "or_false",
+    "not_not",
+    "impl_true",
+    "true_impl",
+    "false_impl",
+    /* Closure lemmas. */
+    "nonzero_mul",
+    "nonzero_of_pos",
+    "nonzero_of_neg",
+    "pos_mul",
+    "pos_add",
+    "pow_pos",
+    /* Nat. */
+    "nat_succ_ne_zero",
+    "nat_add_sub",
+  ]
+  |> List.map(~f=name =>
+       Ctx.{
+         name,
+         id: Id.mk_str(name),
+         prop: None,
+       }
+     );
 
 let mk =
   Core.Memo.general(
     ~cache_size_bound=1000,
     ((ana, ctx, e, probe_ids, in_theorem)) => {
+      let ctx =
+        List.fold_left(~f=Ctx.extend_theorem, ~init=ctx, initial_theorems);
       let (_, elab, m) =
         uexp_to_info_map(
           ~ana,

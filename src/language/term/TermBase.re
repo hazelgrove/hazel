@@ -1337,6 +1337,10 @@ and Proof: {
         ~f_proof=continue,
         x,
       ) => {
+    let exp_map_term =
+      Exp.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    let pat_map_term =
+      Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
     let any_map_term =
       Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
     let proof_map_term =
@@ -1358,6 +1362,24 @@ and Proof: {
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | Seq(p1, p2) => Seq(proof_map_term(p1), proof_map_term(p2))
         | Parens(p) => Parens(proof_map_term(p))
+        | AxiomStep({direction, equality, instantiation}) =>
+          AxiomStep({
+            direction,
+            equality: exp_map_term(equality),
+            instantiation:
+              Option.map(
+                ~f=((v, i)) => (exp_map_term(v), exp_map_term(i)),
+                instantiation,
+              ),
+          })
+        | EvalStep => EvalStep
+        | Focus({index, selector, body}) =>
+          Focus({
+            index,
+            selector: exp_map_term(selector),
+            body: proof_map_term(body),
+          })
+        | Forall(x, body) => Forall(pat_map_term(x), proof_map_term(body))
         },
     };
     x |> f_proof(rec_call);

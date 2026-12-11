@@ -157,7 +157,15 @@ type example_id =
   | ModuleKeyword1
   | ModuleKeywordDecl1
   /* Prover forms */
-  | ProofSeq1;
+  | ProofSeq1
+  | ProofAxiom1
+  | ProofAxiomWith1
+  | ProofAxiomRev1
+  | ProofAxiomRevWith1
+  | ProofRewrite1
+  | ProofEval1
+  | ProofFocus1
+  | ProofForall1;
 
 /* No deriving: nothing serializes an `example`, `form` or `group`. Only the id
    enums need serializers, because `ExplainThisModel.t` is what `Store`
@@ -311,7 +319,13 @@ type form_id =
   | ProofEmptyHole
   | ProofMultiHole
   | ProofInvalid
-  | ProofSeqStep;
+  | ProofSeqStep
+  | ProofAxiomStep
+  | ProofAxiomRevStep
+  | ProofRewriteStep
+  | ProofEvalStep
+  | ProofFocusStep
+  | ProofForallStep;
 
 type form = {
   id: form_id,

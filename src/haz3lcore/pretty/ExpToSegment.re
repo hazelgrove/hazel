@@ -371,6 +371,23 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Sig(_) => Precedence.min
   };
 
+/* Only the wrapping forms, whose body extends to the end of the enclosing
+   proof, and `;` can be broken by a following tile. Every other proof is a
+   leaf or closed by `end`. */
+let external_precedence_proof = (p: Proof.t) =>
+  switch (Annotated.term_of(p)) {
+  | EmptyHole
+  | Invalid(_)
+  | Parens(_)
+  | AxiomStep(_)
+  | EvalStep
+  | Focus(_) => Precedence.max
+  | Seq(_, _) => Precedence.semi
+  | Forall(_, _) => Precedence.fun_
+  /* Prints as a single `?` (see proof_to_pretty) */
+  | MultiHole(_) => Precedence.max
+  };
+
 /* Conditional parenthesization helpers.
    With Defensive: add parens based on precedence comparison (original behavior).
    With Structural: never add parens here; only explicit Parens nodes in the term are emitted.
@@ -1094,6 +1111,10 @@ and parenthesize_rul =
   };
 }
 
+/* Proof forms are keyword-delimited, but the expressions in their slots
+ * still need defending. Each slot is a bracketed tile child, so `min` is
+ * the right level, except a split's scrutinee, which shares its slot
+ * with the `| p => body` chain and defends at `rule_sep`. */
 and parenthesize_proof =
     (
       ~parenthesization: Settings.parenthesization,
@@ -1102,6 +1123,11 @@ and parenthesize_proof =
       proof: Proof.t,
     )
     : Proof.t => {
+  let go_exp = (~level=Precedence.min, e: Exp.t): Exp.t =>
+    parenthesize(~parenthesization, ~show_ascriptions, ~show_filters, e)
+    |> paren_at(~parenthesization, level);
+  let go_pat = (p: Pat.t): Pat.t =>
+    parenthesize_pat(~parenthesization, ~show_ascriptions, ~show_filters, p);
   let go =
     parenthesize_proof(~parenthesization, ~show_ascriptions, ~show_filters);
   let (term, rewrap: Proof.term => Proof.t) = IdTagged.unwrap(proof);
@@ -1110,7 +1136,42 @@ and parenthesize_proof =
   | Invalid(_)
   | MultiHole(_) => proof
   | Parens(p) => Parens(go(p)) |> rewrap
-  | Seq(p1, p2) => Seq(go(p1), go(p2)) |> rewrap
+  /* `;` is right-associative and a wrapping form's body takes in every
+     step after it, so the left child needs parens when its last step is
+     a wrapping form: bare, `(a; assume h = e => b); c` would read as
+     `a; assume h = e => (b; c)`. Any other left-nested chain prints flat. */
+  | Seq(p1, p2) =>
+    let rec last_step = (p: Proof.t): Proof.t =>
+      switch (Annotated.term_of(p)) {
+      | Seq(_, q) => last_step(q)
+      | _ => p
+      };
+    let p1 = go(p1);
+    let p1 =
+      switch (parenthesization) {
+      | Defensive
+          when external_precedence_proof(last_step(p1)) >= Precedence.fun_ =>
+        Proof.fresh(Parens(p1))
+      | _ => p1
+      };
+    Seq(p1, go(p2)) |> rewrap;
+  | Forall(x, body) => Forall(go_pat(x), go(body)) |> rewrap
+  | AxiomStep({direction, equality, instantiation}) =>
+    AxiomStep({
+      direction,
+      equality: go_exp(equality),
+      instantiation:
+        Option.map(~f=((v, i)) => (go_exp(v), go_exp(i)), instantiation),
+    })
+    |> rewrap
+  | EvalStep => proof
+  | Focus({index, selector, body}) =>
+    Focus({
+      index,
+      selector: go_exp(selector),
+      body: go(body),
+    })
+    |> rewrap
   };
 }
 
@@ -3425,6 +3486,55 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     let+ s1 = go(p1)
     and+ s2 = go(p2);
     wrap(p, s1 @ [mk_form(CellJoin, id, [])] @ s2);
+  | Forall(x, body) =>
+    let+ x = pat_to_pretty(~settings, x)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofForall, id, [x])] @ b);
+  | AxiomStep({direction, equality, instantiation}) =>
+    let+ eq = exp_to_pretty(~settings, equality);
+    let inst: list(Segment.t) =
+      switch (instantiation) {
+      | None => []
+      | Some((v, e)) => [
+          exp_to_pretty(~settings, v),
+          exp_to_pretty(~settings, e),
+        ]
+      };
+    let fam: Form.family =
+      switch (direction, instantiation) {
+      | (Right, None) => ProofAxiom
+      | (Right, Some(_)) => ProofAxiomWith
+      | (Left, None) => ProofAxiomRev
+      | (Left, Some(_)) => ProofAxiomRevWith
+      };
+    wrap(p, [mk_form(fam, id, [eq, ...inst])]);
+  | EvalStep => p_just(wrap(p, [mk_form(ProofEval, id, [])]))
+  | Focus({index, selector, body}) =>
+    let+ sel = exp_to_pretty(~settings, selector)
+    and+ index =
+      switch (index) {
+      | Some({term: n, annotation}) when n > 0 =>
+        let index: Exp.t = {
+          term: Atom(Int(Bigint.of_int(n))),
+          annotation,
+        };
+        Some(exp_to_pretty(~settings, index));
+      | Some(_)
+      | None => None
+      }
+    and+ b = go(body);
+    /* `at` isn't a keyword to the spacing heuristics, which would glue
+       it to a following `(`, so the slot opens with a space unless its
+       stored whitespace already does. */
+    let sel =
+      switch (sel) {
+      | [Secondary(_), ..._] => sel
+      | _ => [Secondary(mk_space(Id.mk())), ...sel]
+      };
+    switch (index) {
+    | None => wrap(p, [mk_form(ProofFocus, id, [sel, b])])
+    | Some(index) => wrap(p, [mk_form(ProofFocusAt, id, [sel, index, b])])
+    };
   };
 }
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {

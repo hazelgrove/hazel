@@ -403,5 +403,15 @@ induction x
 end in t|},
       [],
     ),
+    check_unused(
+      "proof: forall binders",
+      "theorem t = forall (x : Int) -> forall (y : Int) -> x + y == y + x proof forall x => forall z => ? in t",
+      [],
+    ),
+    check_unused(
+      "proof: an ordinary binding still warns",
+      "let y = 1 in theorem t = forall (x : Int) -> x == x proof forall x => ? in t",
+      ["y"],
+    ),
   ],
 );

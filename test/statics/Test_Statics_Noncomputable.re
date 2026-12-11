@@ -94,12 +94,12 @@ let tests = (
     ),
     warns(
       "forall in a theorem statement is quiet",
-      {|theorem t = forall x -> x == x proof ? in 0|},
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
       0,
     ),
     no_errors(
       "forall in a theorem statement is not an error",
-      {|theorem t = forall x -> x == x proof ? in 0|},
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
     ),
     warns(
       "forall after a theorem's `in` warns",
@@ -124,6 +124,11 @@ let tests = (
       "nested theorem: only the outer forall warns",
       {|let p = forall x -> x == x in theorem t = forall y -> y == y proof ? in 0|},
       1,
+    ),
+    warns(
+      "forall inside a proof is quiet",
+      {|theorem t = true proof at (forall x -> x == x) do rewrite refl end end in 0|},
+      0,
     ),
     warns(
       ~statics_of=statics_stepper,
