@@ -15,7 +15,8 @@ type inner = {
 type error =
   | Timeout
   | EvaulatorError(EvaluatorError.t)
-  | UnknownException(string);
+  | UnknownException(string)
+  | StackOverflow;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type pending_phase =
