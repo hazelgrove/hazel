@@ -96,6 +96,30 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "an unfinished theorem is offered as a rule",
+      `Quick,
+      () => {
+        let g =
+          goal(
+            "theorem unfinished = 2 * 2 == 5 proof ? in "
+            ++ "theorem t = (1 + 1) * (2 * 2) == 4 proof ? in t",
+          );
+        let names = List.map(~f=fst, Search.names(g));
+        check(
+          bool,
+          "unfinished named",
+          true,
+          List.mem(names, "unfinished", ~equal=String.equal),
+        );
+        check(
+          bool,
+          "unfinished used",
+          true,
+          found(search(g, "(1 + 1) * 5 == 4")) != None,
+        );
+      },
+    ),
     test_case("a typed negative number is the number a step gives", `Quick, () =>
       check(
         steps,
