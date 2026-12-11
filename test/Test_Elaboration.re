@@ -515,6 +515,28 @@ module PlainTests = {
     ),
     test_case("Let expression", `Quick, let_exp),
     test_case("Consistent if statement", `Quick, consistent_if),
+    /* A `_` outside an application's arguments is a hole, so no rewrite can
+       move a placeholder into an argument slot. */
+    test_case(
+      "A stray deferral elaborates to a hole",
+      `Quick,
+      () => {
+        let found = ref(false);
+        let _ =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e: Language.Exp.t) => {
+                switch (e.term) {
+                | Deferral(_) => found := true
+                | _ => ()
+                };
+                continue(e);
+              },
+            dhexp_of_uexp(Test_Evaluator_Prelude.parse_exp("(_, 1)")),
+          );
+        check(bool, "a deferral in the elaboration", false, found^);
+      },
+    ),
     test_case("An unapplied function", `Quick, unapplied_function),
     test_case("Application of function on free variable", `Quick, ap_fun),
     test_case("Inconsistent case statement", `Quick, inconsistent_case),
