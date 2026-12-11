@@ -44,6 +44,18 @@ let tests = (
         "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)(1, \"hi\")",
       )
     ),
+    /* A deferral's arguments are unlabeled, so labeled ones do not fill it */
+    test_case("Labeled arguments to a deferral are indeterminate", `Quick, () =>
+      switch (
+        parse_and_evaluate(
+          "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, b=_)(a=10, b=3)",
+        ).
+          term
+      ) {
+      | Ap(_, {term: DeferredAp(_), _}, _) => ()
+      | _ => fail("the deferred application was applied")
+      }
+    ),
     test_case(
       "Automatic label insertion in pattern for labeled tuple", `Quick, () =>
       parse_and_evaluate_test(

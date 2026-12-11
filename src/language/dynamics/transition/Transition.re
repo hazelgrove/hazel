@@ -899,23 +899,37 @@ module Transition = (EV: EV_MODE) => {
               [filled, ...fill(deferred, args)];
             | ([entry, ...deferred], _) => [entry, ...fill(deferred, args)]
             };
-          let new_args = fill(d4s, args);
-          Step({
-            expr:
-              ap(
-                Forward,
-                d3,
-                switch (new_args) {
-                | [Unlabeled(d)] => d
-                | _ => tuple_entries(new_args)
-                },
-              ),
-            /* record a call frame (carries fn_def_id) so a probe on a
-               partial-app call still gets args/step-into/jump-to-def */
-            side_effects: [RecordStackFrame(fn_name, Some(d2'), fn_def_id)],
-            kind: DeferredAp,
-            is_value: false,
-          });
+          /* A deferral's arguments are unlabeled, as statics types them; a
+             labeled argument fills no deferral */
+          let unlabeled = arg =>
+            switch (TupleEntry.label_status(arg)) {
+            | NoLabel => true
+            | Named(_)
+            | UnknownLabel => false
+            };
+          if (List.for_all(~f=unlabeled, args)) {
+            let new_args = fill(d4s, args);
+            Step({
+              expr:
+                ap(
+                  Forward,
+                  d3,
+                  switch (new_args) {
+                  | [Unlabeled(d)] => d
+                  | _ => tuple_entries(new_args)
+                  },
+                ),
+              /* record a call frame (carries fn_def_id) so a probe on a
+                 partial-app call still gets args/step-into/jump-to-def */
+              side_effects: [
+                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+              ],
+              kind: DeferredAp,
+              is_value: false,
+            });
+          } else {
+            Indet;
+          };
         };
       };
     | Deferral(_) =>
