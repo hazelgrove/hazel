@@ -411,6 +411,37 @@ let tests = (
         );
       },
     ),
+    /* Evaluation binds a module item's value as a ModVal under the
+       module's name. */
+    test_case(
+      "An evaluated module item prints as a module item",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let inner = Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
+        let m =
+          Exp.module_([
+            Language.Mod.fresh(ModVal("N", inner)),
+            Language.Mod.fresh(ModVal("y", Exp.int(2))),
+          ]);
+        let printed = print_seg(exp_to_segment(m));
+        check(
+          string,
+          "printed",
+          {|{ module N = { let x = 1 }; let y = 2 }|},
+          printed,
+        );
+        check(
+          bool,
+          "parses as a module item",
+          true,
+          switch (Parser.to_term(printed, ~root=Exp)) {
+          | Some({term: Module([{term: ModuleMod(_), _}, _]), _}) => true
+          | _ => false
+          },
+        );
+      },
+    ),
     test_case("Unit type", `Quick, () => {
       check(
         string,
