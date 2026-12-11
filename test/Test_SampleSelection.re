@@ -923,6 +923,7 @@ let three_level_tests = [
       let mid_data: Sample.Capture.t = {
         probe_id: Id.invalid,
         call_stack: [m1, f_frame],
+        frame: None,
         time: 0.,
         seq: 0,
         step_start: 0,
@@ -952,6 +953,7 @@ let three_level_tests = [
       let top_data: Sample.Capture.t = {
         probe_id: Id.invalid,
         call_stack: [f_frame],
+        frame: None,
         time: 0.,
         seq: 0,
         step_start: 0,

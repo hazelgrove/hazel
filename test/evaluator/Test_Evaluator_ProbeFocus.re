@@ -248,6 +248,17 @@ let fact_let = {|let fact = fun x ->
 in
 fact(4)|};
 
+/* fact_let called on 1: fact(1) runs rows 4 and 5, fact(0) row 2 */
+let fact_let_1 = {|let fact = fun x ->
+  case x
+  | 0 => 1
+  | _ =>
+    let rest = fact(x - 1) in
+    x * rest
+  end
+in
+fact(1)|};
+
 /* The stack focus bar's click on its i-th entry from the outer end. */
 let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
   Haz3lcore.SampleFocusPerform.set_index(z, i);
@@ -369,6 +380,43 @@ let tests = (
         shows(ed, z, 5, "24");
       },
     ),
+    test_case(
+      "Recursion: clicking the recursive call's line shows no line of the deeper call",
+      `Quick,
+      () => {
+        let ed = load(fact_let);
+        /* x's 1: fact(1), which takes the _ branch */
+        let z = click(ed, ed.z, 0, 3);
+        shows(ed, z, 2, "⊖");
+        /* the call line's 1, fact(1)'s call fact(0): fact's lines stay on
+           fact(1), so the 0 branch, which only fact(0) runs, shows ⊖ */
+        let z = click(ed, z, 4, 0);
+        shows(ed, z, 4, "1");
+        shows(ed, z, 0, "1");
+        shows(ed, z, 5, "1");
+        shows(ed, z, 2, "⊖");
+      },
+    ),
+    test_case(
+      "Recursion: clicking the outer call shows one call of the function, probed lines disjoint",
+      `Quick,
+      () => {
+      /* fact(1)'s lines (rows 4 and 5, or none) and fact(0)'s (row 2)
+         do not overlap */
+      List.iter(
+        ~f=
+          unprobed_rows => {
+            let ed = load(~unprobed_rows, fact_let_1);
+            let z = click(ed, ed.z, 8, 0);
+            shows(ed, z, 8, "1");
+            shows(ed, z, 2, "⊖");
+            if (!List.mem(unprobed_rows, 5, ~equal=Int.equal)) {
+              shows(ed, z, 5, "1");
+            };
+          },
+        [[0, 1, 6], [0, 1, 4, 5, 6]],
+      )
+    }),
     test_case(
       "Editing a line that shows a sample leaves an enclosing-call focus alone",
       `Quick,

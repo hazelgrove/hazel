@@ -590,7 +590,8 @@ module Debug = {
 let pin_call = (ctx: probe_ctx) =>
   switch (ctx.ap_id, Dynamics.Info.is_in(ctx.dynamics)) {
   | (Some(ap_id), Some(sample)) =>
-    let call_stack = CallStack.extend(ap_id, sample.call_stack);
+    let call_stack =
+      CallStack.extend(~callee=sample.frame, ap_id, sample.call_stack);
     ctx.parent(Probe(Pin(call_stack, ap_id)));
   | _ => Effect.Ignore
   };
@@ -987,7 +988,10 @@ let env_val =
 let show_pin = (ctx: probe_ctx, sample: Sample.t) => {
   switch (ctx.ap_id, ctx.dynamics.sample_focus.pinned_stack) {
   | (Some(ap_id), Some(pinned_stack)) =>
-    CallStack.equal(pinned_stack, CallStack.extend(ap_id, sample.call_stack))
+    CallStack.equal(
+      pinned_stack,
+      CallStack.extend(~callee=sample.frame, ap_id, sample.call_stack),
+    )
   | _ => false
   };
 };

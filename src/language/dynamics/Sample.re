@@ -446,7 +446,7 @@ module Focus = {
 
   let cur_call = (ap_id: option(Id.t), sample: sample): option(CallStack.t) => {
     let* ap_id = ap_id;
-    Some(CallStack.extend(ap_id, sample.call_stack));
+    Some(CallStack.extend(~callee=sample.frame, ap_id, sample.call_stack));
   };
 
   /* Returns Some(ap_id) only when cursor is on an application with a variable
@@ -475,7 +475,7 @@ module Focus = {
       },
       is_below_indicated_call: {
         let* cur_ap = cursor.indicated_call;
-        is_below(CallStack.extend(cur_ap, cursor_stack), this);
+        is_below(CallStack.extend(~callee=None, cur_ap, cursor_stack), this);
       },
     };
   };
@@ -1050,9 +1050,9 @@ module Selection = {
    * (where identical frame IDs make all depths mutual suffixes).
    *
    * Fallback tiers:
-   *   2.  Direct callee of indicated call (step-into).
-   *   3.  Below the sightline: the coordinated choice (~below); or, for
-   *       PerLine callers, any related sample.
+   *   2.  Below the sightline: the coordinated choice (~below); or, for
+   *       PerLine callers, the direct callee of the indicated call
+   *       (step-into), then any related sample.
    */
   let rec most_aligned_index =
           (
@@ -1252,28 +1252,31 @@ module Selection = {
         switch (find(rel => rel.is_call_cursor)) {
         | Some(_) as result => result
         | None =>
-          switch (
-            find(rel =>
-              Option.equal(Int.equal, rel.is_below_indicated_call, Some(0))
-            )
-          ) {
-          | Some(_) as result => result
-          | None =>
-            switch (below) {
-            | Coordinated(_) =>
-              switch (coordinated_pick) {
-              | Some(_) as result => result
-              | None =>
-                /* the top level's empty stack, which the suffix scans
-                   skip; off the path (below it, in another branch, or
-                   shadowed by a deeper call), only the coordinated
-                   choice decides */
-                List.findi(samples, ~f=(_, s: t) =>
-                  List.is_empty(s.call_stack)
-                )
-                |> Option.map(~f=fst)
-              }
-            | PerLine =>
+          switch (below) {
+          | Coordinated(_) =>
+            /* No step-into tier: a clicked call is on the path already,
+               unless the path cut it as a recursive call of a function
+               shown where you are, and then its lines must not show. */
+            switch (coordinated_pick) {
+            | Some(_) as result => result
+            | None =>
+              /* the top level's empty stack, which the suffix scans
+                 skip; off the path (below it, in another branch, or
+                 shadowed by a deeper call), only the coordinated
+                 choice decides */
+              List.findi(samples, ~f=(_, s: t) =>
+                List.is_empty(s.call_stack)
+              )
+              |> Option.map(~f=fst)
+            }
+          | PerLine =>
+            switch (
+              find(rel =>
+                Option.equal(Int.equal, rel.is_below_indicated_call, Some(0))
+              )
+            ) {
+            | Some(_) as result => result
+            | None =>
               let indirect =
                 find(rel => Option.is_some(rel.is_below_indicated_call));
               Option.is_none(indirect) ? find(Focus.is_related) : indirect;
@@ -1377,6 +1380,8 @@ module Capture = {
     time: float,
     seq: int,
     call_stack: CallStack.t,
+    /* the clicked call site's call, when the sample has one */
+    frame: option(CallStack.frame),
     step_start: int,
     step_end: int,
   };
@@ -1387,6 +1392,7 @@ let capture_of_sample = (sample: t): Capture.t => {
   time: sample.time,
   seq: sample.seq,
   call_stack: sample.call_stack,
+  frame: sample.frame,
   step_start: sample.step_start,
   step_end: sample.step_end,
 };
