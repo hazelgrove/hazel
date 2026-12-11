@@ -80,10 +80,7 @@ let mk_diff =
       | None =>
         switch (CachedStatics.for_zipper(~settings, z, old_statics)) {
         | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
-        | _ =>
-          Util.PerfTimer.time("diff-statics", () =>
-            CompositionGo.Public.mk_statics(z)
-          )
+        | _ => CompositionGo.Public.mk_statics(z)
         }
       };
     switch (
@@ -166,14 +163,12 @@ let execute_one_tool_call =
   | Action(action) =>
     switch (
       try(
-        Util.PerfTimer.time("tool/handler", () =>
-          ToolCallHandler.update(
-            ~settings,
-            action,
-            model,
-            cell_editor.editor,
-            chat_id,
-          )
+        ToolCallHandler.update(
+          ~settings,
+          action,
+          model,
+          cell_editor.editor,
+          chat_id,
         )
       ) {
       | Failure(msg) as exn =>
@@ -195,24 +190,20 @@ let execute_one_tool_call =
         ++ tool_call.name
         ++ " tool call was successful and has been applied to the model.";
       let (before_text, after_text) =
-        Util.PerfTimer.time("tool/snapshots", () =>
-          mk_segment_snapshots(
-            ~old_editor=cell_editor.editor.editor,
-            ~new_editor=editor.editor,
-            action,
-          )
+        mk_segment_snapshots(
+          ~old_editor=cell_editor.editor.editor,
+          ~new_editor=editor.editor,
+          action,
         );
       let diff_result =
         try(
           Ok(
-            Util.PerfTimer.time("tool/diff", () =>
-              mk_diff(
-                ~settings=settings.core,
-                ~old_editor=cell_editor.editor.editor,
-                ~old_statics=cell_editor.editor.statics,
-                ~new_editor=editor.editor,
-                action,
-              )
+            mk_diff(
+              ~settings=settings.core,
+              ~old_editor=cell_editor.editor.editor,
+              ~old_statics=cell_editor.editor.statics,
+              ~new_editor=editor.editor,
+              action,
             ),
           )
         ) {
