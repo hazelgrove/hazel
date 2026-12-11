@@ -324,13 +324,35 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
+/* Split a quoted token (string, comment, label) around the char being
+ * inserted at idx, whenever that splits the token: a char it cannot hold
+ * (e.g. a linebreak) or a quote wrapped around a selection (wrap_quote).
+ * The left half gets its closing delimiter and the right half is
+ * reopened, unless all that is left of it is the closing delimiter. */
+let split_quoted = (t: Token.t, idx: int): (Token.t, option(Token.t)) => {
+  let (l, r) = Token.split_nth(t, idx);
+  let delim = fst(Token.split_nth(t, 1));
+  (l ++ delim, String.equal(r, delim) ? None : Some(delim ++ r));
+};
+
 /* Split creates three tokens; two from splitting the existing one,
  * and a new single-character token (or grout) in the middle. */
 let split =
     (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
     : option(t) => {
   let insert_shard = insert_shard(~root);
-  let (l, r) = Token.split_nth(t, idx);
+  let (l, r) =
+    if (Token.is_string_or_comment(t)) {
+      split_quoted(t, idx);
+    } else {
+      let (l, r) = Token.split_nth(t, idx);
+      (l, Some(r));
+    };
+  let insert_r = (z: t): t =>
+    switch (r) {
+    | Some(r) => insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r, z)
+    | None => z
+    };
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
   let z =
@@ -338,13 +360,10 @@ let split =
      * possible theft of trailing delimiters; see Issue #1907.
      * Otherwise however we want to process these ltr as the
      * rightwards may be a trailing delim of the leftwards. */
-    Form.Expansion.is_leading(l) && Form.Expansion.is_leading(r)
-      ? z
-        |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r)
-        |> insert_shard(~auto_indent, ~id, ~d=Left, l)
-      : z
-        |> insert_shard(~auto_indent, ~id, ~d=Left, l)
-        |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+    Form.Expansion.is_leading(l)
+    && Option.exists(r, ~f=Form.Expansion.is_leading)
+      ? z |> insert_r |> insert_shard(~auto_indent, ~id, ~d=Left, l)
+      : z |> insert_shard(~auto_indent, ~id, ~d=Left, l) |> insert_r;
   let z =
     switch (
       String.equal(Token.space, char)
