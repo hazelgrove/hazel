@@ -3095,19 +3095,13 @@ and uexp_to_info_map =
           items,
         )
         |> fst;
-      let position: Id.Map.t(int) =
-        List.mapi(~f=(i, item) => (Mod.rep_id(item), i), items)
-        |> Id.Map.of_alist_exn;
-      let export = (~item: Mod.t, ctx, ty) => {
+      /* [index] is the item's position among [items]. */
+      let export = (~index: int, ctx, ty) => {
         let before =
-          switch (Id.Map.find(position, Mod.rep_id(item))) {
-          | Some(i) =>
-            List.filter_map(
-              ~f=((name, j)) => j < i ? Some(name) : None,
-              last_declared,
-            )
-          | None => []
-          };
+          List.filter_map(
+            ~f=((name, j)) => j < index ? Some(name) : None,
+            last_declared,
+          );
         Typ.normalize(
           ~expand=
             n => List.exists(~f=String.equal(TyVar.written(n)), declared),
@@ -3172,6 +3166,7 @@ and uexp_to_info_map =
       let binding_item =
           (
             ~ctx,
+            ~index: int,
             ~member: (Var.t, Typ.t) => Sig.t,
             ~go_rest,
             item: Mod.t,
@@ -3227,7 +3222,7 @@ and uexp_to_info_map =
           |> List.filter_map(~f=x =>
                Ctx.lookup_var(b.ctx_scope, x)
                |> Option.map(~f=(entry: Ctx.var_entry) =>
-                    member(x, export(~item, b.ctx_scope, entry.typ))
+                    member(x, export(~index, b.ctx_scope, entry.typ))
                   )
              );
         let m =
@@ -3257,7 +3252,7 @@ and uexp_to_info_map =
         );
       };
       let rec go_items =
-              (~ctx, items: list(Mod.t), m): (checked_items, Map.t) =>
+              (~ctx, ~index, items: list(Mod.t), m): (checked_items, Map.t) =>
         switch (items) {
         | [] => (
             {
@@ -3271,7 +3266,8 @@ and uexp_to_info_map =
             m,
           )
         | [item, ...rest] =>
-          let go_rest = (~ctx, m) => go_items(~ctx, rest, m);
+          let go_rest = (~ctx, m) =>
+            go_items(~ctx, ~index=index + 1, rest, m);
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           switch (item.term) {
           | ModLet(p, def) =>
@@ -3279,6 +3275,7 @@ and uexp_to_info_map =
             let (f, c, m) =
               binding_item(
                 ~ctx,
+                ~index,
                 ~member=(x, ty) => Sig.item_of_member(Val(x, ty)),
                 ~go_rest,
                 item,
@@ -3292,6 +3289,7 @@ and uexp_to_info_map =
             let (f, c, m) =
               binding_item(
                 ~ctx,
+                ~index,
                 ~member=Sig.module_item,
                 ~go_rest,
                 item,
@@ -3361,7 +3359,7 @@ and uexp_to_info_map =
                 ...c,
                 members: [
                   Sig.item_of_member(
-                    TypeManifest(label, export(~item, ctx, a.ty_def)),
+                    TypeManifest(label, export(~index, ctx, a.ty_def)),
                   ),
                   ...c.members,
                 ],
@@ -3436,7 +3434,7 @@ and uexp_to_info_map =
                   ...c,
                   members: [
                     Sig.item_of_member(
-                      Val(x, export(~item, ctx, e.elab_syn_ty)),
+                      Val(x, export(~index, ctx, e.elab_syn_ty)),
                     ),
                     ...c.members,
                   ],
@@ -3505,7 +3503,7 @@ and uexp_to_info_map =
             );
           };
         };
-      let (c, m) = go_items(~ctx, items, m);
+      let (c, m) = go_items(~ctx, ~index=0, items, m);
       let have_items = ModuleHelpers.exports(c.members);
       let (sig_items, marks, fits_without_marked) =
         switch (ana_items) {

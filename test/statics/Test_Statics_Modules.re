@@ -3768,6 +3768,36 @@ let test_sig_annotation_not_captured_by_module_item =
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
 
+/* Statics also runs on terms built in code, whose items may share ids. */
+let test_module_items_sharing_an_id =
+  Alcotest.test_case(
+    "Module items sharing an id are typed without a crash",
+    `Quick,
+    () => {
+      let exp = parse_exp("{ let x = 1; let y = true }");
+      let shared: Language.Exp.t =
+        switch (exp.term) {
+        | Module([first, second]) => {
+            ...exp,
+            term:
+              Module([
+                first,
+                {
+                  ...second,
+                  annotation: first.annotation,
+                },
+              ]),
+          }
+        | _ => Alcotest.fail("Expected a module of two items")
+        };
+      Alcotest.(check(bool))(
+        "typed",
+        true,
+        Option.is_some(type_of(shared)),
+      );
+    },
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -4081,5 +4111,6 @@ let tests = (
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
+    test_module_items_sharing_an_id,
   ],
 );
