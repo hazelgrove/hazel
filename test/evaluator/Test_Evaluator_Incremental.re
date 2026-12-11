@@ -2003,6 +2003,67 @@ let test_binder_ascription_edit_invalidates_uses = () =>
     ~expected="true",
   );
 
+/* The converse: an ascription that did not change must not defeat reuse.
+ * Editing an unrelated literal keeps the use of the ascribed binder cached. */
+let test_unchanged_ascription_still_reuses = () => {
+  let exp1 = parse_exp("let y = 1 in let z : Int = y in let _ = 55 in z");
+  let exp2 = replace_int_lit(~from=55, ~to_=77, exp1);
+  let z_use_id = {
+    let found = ref(None);
+    let f_exp = (continue, e: Exp.t): Exp.t => {
+      switch (e.term) {
+      | Var("z") => found := Some(Exp.rep_id(e))
+      | _ => ()
+      };
+      continue(e);
+    };
+    let _ = TermBase.Exp.map_term(~f_exp, exp1);
+    switch (found^) {
+    | Some(id) => id
+    | None => failwith("could not locate the use of `z`")
+    };
+  };
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r_fresh, _, _) = eval_incr(exp2);
+  let (r_incr, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "Seeded run agrees with a fresh run", r_fresh, r_incr);
+  check(
+    bool,
+    "Use of the unchanged ascribed binder is reused",
+    true,
+    directly_reused(z_use_id, plan2),
+  );
+};
+
+/* Equality of provenance paths compares ascribed types structurally: ids and
+ * parentheses do not matter, the type itself does. */
+let test_ascribed_projection_equality = () => {
+  let ty = (src: string): Typ.t =>
+    switch (parse_exp("let _ : " ++ src ++ " = 1 in 1").term) {
+    | Let({term: Asc(_, t), _}, _, _) => t
+    | _ => failwith("expected an ascribed let")
+    };
+  let eq = (a, b) =>
+    IncrEval.equal_projection(Ascribed(ty(a)), Ascribed(ty(b)));
+  check(bool, "same type, different ids", true, eq("Int", "Int"));
+  check(
+    bool,
+    "extra parens are ignored",
+    true,
+    eq("(Int, Int)", "((Int), Int)"),
+  );
+  check(bool, "different type", false, eq("Int", "Bool"));
+};
+
+/* Pattern-level ascriptions (here on a tuple pattern) are covered too. */
+let test_pattern_ascription_edit_invalidates_uses = () =>
+  check_typ_edit_matches_fresh(
+    ~src="let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a",
+    ~from=Int,
+    ~to_=Bool,
+    ~expected="true",
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -2238,6 +2299,21 @@ let tests = (
       "ASCRIPTION: editing a binder's ascription invalidates its uses",
       `Quick,
       test_binder_ascription_edit_invalidates_uses,
+    ),
+    test_case(
+      "ASCRIPTION: an unchanged ascription still reuses its uses",
+      `Quick,
+      test_unchanged_ascription_still_reuses,
+    ),
+    test_case(
+      "ASCRIPTION: ascribed projections compare structurally",
+      `Quick,
+      test_ascribed_projection_equality,
+    ),
+    test_case(
+      "ASCRIPTION: editing a pattern ascription invalidates its uses",
+      `Quick,
+      test_pattern_ascription_edit_invalidates_uses,
     ),
   ],
 );

@@ -169,6 +169,9 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
 /* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
+/* Only `Ascribed` carries a type, which needs structural comparison (ignoring
+ * ids and parens). The remaining projections hold plain ints, strings and
+ * options, so polymorphic equality is exact for them. */
 let equal_projection = (a: projection, b: projection): bool =>
   switch (a, b) {
   | (Ascribed(t1), Ascribed(t2)) => Typ.fast_equal(t1, t2)
