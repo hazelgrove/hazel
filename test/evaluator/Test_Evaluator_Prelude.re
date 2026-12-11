@@ -220,3 +220,21 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
     );
   };
 };
+
+/* Printed with function bodies and ascriptions shown. */
+let printed_with_ascriptions = (exp: Language.Exp.t): string =>
+  Haz3lcore.ExpToSegment.(
+    exp_to_segment(
+      ~settings={
+        ...
+          Settings.of_core(
+            ~inline=true,
+            ~fold_fn_bodies=`NoFold,
+            Language.CoreSettings.off,
+          ),
+        show_ascriptions: true,
+      },
+      exp,
+    )
+  )
+  |> EditingPrelude.print_seg;
