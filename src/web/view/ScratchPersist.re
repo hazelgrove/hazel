@@ -731,6 +731,33 @@ let reconcile_names =
     | [] => List.filter(n => List.mem(n, meta.names), default_names)
     | known => known
     };
+  /* (Matthew, 2026-12-11: "we don't want the 'Aside' slides anymore")
+     A default since dropped from Slides.re, or renamed there, leaves the
+     deck too: offered once as a default, it is not the user's own slide,
+     and kept it showed beside its new name ("Pinball, State Aside" next
+     to "Pinball, Foreign State"). A user-added slide was never a
+     default, so it stays. */
+  let retired = n => List.mem(n, known) && !List.mem(n, default_names);
+  let meta =
+    if (List.exists(retired, meta.names)) {
+      let names = List.filter(n => !retired(n), meta.names);
+      let current =
+        switch (
+          Option.bind(List.nth_opt(meta.names, meta.current), n =>
+            index_of(n, names)
+          )
+        ) {
+        | Some(i) => i
+        | None => min(meta.current, max(List.length(names) - 1, 0))
+        };
+      {
+        ...meta,
+        names,
+        current,
+      };
+    } else {
+      meta;
+    };
   let pending = List.filter(n => !List.mem(n, known), default_names);
   if (pending == []) {
     {
