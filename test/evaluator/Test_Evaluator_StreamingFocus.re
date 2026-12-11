@@ -4,8 +4,9 @@ open Test_Evaluator_Prelude;
 
 /* Probe upkeep while an evaluation streams. The worker evaluates in slices,
  * and until the last one each probe's samples stop wherever the evaluator
- * has got to. Pins and the sample focus are judged on the finished result
- * only (ProbeFocus.editor_effects ~progress). These replay a real yielding
+ * has got to. Pins are judged on the finished result only, and the sample
+ * focus on a finished or stopped one (a timeout or failure;
+ * ProbeFocus.editor_effects ~progress). These replay a real yielding
  * evaluation slice by slice, materialized as EvalResult does. */
 
 type streamed = {

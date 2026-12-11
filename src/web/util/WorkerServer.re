@@ -303,9 +303,8 @@ module StreamPacing = {
     Float.(now < pacing.due)
       ? ([], pacing) : post_all(~now, [drain()], pacing);
 
-  /* An item finished; its updates are held with the rest. After the last
-     the Result follows at once, and it carries the state of every item that
-     succeeded, so only failed items' updates still need posting. */
+  /* An item finished; its updates are held with the rest. The last item's
+     Result follows at once, so nothing is posted for it here. */
   let finished =
       (~now: float, ~last: bool, held: held('update), pacing: t('update))
       : (list((key, 'update)), t('update)) => {
@@ -313,21 +312,18 @@ module StreamPacing = {
       ...pacing,
       held: [held, ...pacing.held],
     };
-    if (last) {
-      (
-        List.rev(pacing.held)
-        |> List.filter_map(~f=h => h.failed ? Some((h.key, h.update)) : None),
-        {
-          ...pacing,
-          held: [],
-        },
-      );
-    } else if (Float.(now < pacing.due)) {
+    if (last || Float.(now < pacing.due)) {
       ([], pacing);
     } else {
       post_all(~now, [], pacing);
     };
   };
+
+  /* Before the Result: it carries the state of every item that succeeded,
+     so only failed items' held updates still need posting. */
+  let flush_failed = (pacing: t('update)): list((key, 'update)) =>
+    List.rev(pacing.held)
+    |> List.filter_map(~f=h => h.failed ? Some((h.key, h.update)) : None);
 };
 
 type running = {
@@ -572,6 +568,11 @@ let rec evaluate_next_batch_item =
       ...model,
       runtime: Idle,
     };
+    post_stream_updates(
+      model,
+      request_id,
+      StreamPacing.flush_failed(pacing),
+    );
     post_batch_result(model, request_id, completed);
     model;
   | [(key, req_value), ...remaining] =>

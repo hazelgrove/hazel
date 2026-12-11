@@ -636,7 +636,7 @@ let pacing_tests = [
   ),
   /* The Result carries a successful item's state, not a failed one's. */
   test_case(
-    "After the last item only failed items' updates are posted",
+    "Before the Result only failed items' updates are posted",
     `Quick,
     () => {
       let p = Pacing.start(~now=0.);
@@ -649,17 +649,49 @@ let pacing_tests = [
         );
       let (_, p) =
         Pacing.finished(~now=200., ~last=false, held("b", "2"), p);
-      let (posts, _) =
-        Pacing.finished(~now=300., ~last=true, held("c", "3"), p);
-      check(list(string), "last succeeded", ["a:1"], posted(posts));
-      let (posts, _) =
+      let (posts, p_succeeded) =
+        Pacing.finished(~now=600., ~last=true, held("c", "3"), p);
+      check(list(string), "the last item posts nothing", [], posted(posts));
+      check(
+        list(string),
+        "last succeeded",
+        ["a:1"],
+        posted(Pacing.flush_failed(p_succeeded)),
+      );
+      let (_, p_failed) =
         Pacing.finished(
-          ~now=300.,
+          ~now=600.,
           ~last=true,
           held(~failed=true, "c", "3"),
           p,
         );
-      check(list(string), "last failed", ["a:1", "c:3"], posted(posts));
+      check(
+        list(string),
+        "last failed",
+        ["a:1", "c:3"],
+        posted(Pacing.flush_failed(p_failed)),
+      );
+    },
+  ),
+  /* A last item that fails as it starts never streams, so it is never
+     `finished`; the earlier failed item's updates are still posted. */
+  test_case(
+    "A last item failing at start still posts held failed updates",
+    `Quick,
+    () => {
+      let (_, p) =
+        Pacing.finished(
+          ~now=100.,
+          ~last=false,
+          held(~failed=true, "a", "1"),
+          Pacing.start(~now=0.),
+        );
+      check(
+        list(string),
+        "held",
+        ["a:1"],
+        posted(Pacing.flush_failed(p)),
+      );
     },
   ),
   /* The step limit ends the item right after a yield that may have
@@ -672,7 +704,7 @@ let pacing_tests = [
       let (posts, p) =
         Pacing.yielded(~now=600., ~drain=() => ("a", "1"), p);
       check(list(string), "the yield posts", ["a:1"], posted(posts));
-      let (posts, _) =
+      let (_, p) =
         Pacing.finished(
           ~now=650.,
           ~last=true,
@@ -683,7 +715,7 @@ let pacing_tests = [
         list(string),
         "the timeout posts the rest",
         ["a:2"],
-        posted(posts),
+        posted(Pacing.flush_failed(p)),
       );
     },
   ),
