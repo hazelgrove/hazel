@@ -105,7 +105,7 @@ let mk: unit => t = {
         ++ byte[h lsr 20 land 0xff]
         ++ tail;
     };
-    Uuidm.unsafe_of_bytes(byte[l land 0xff] ++ suffix^);
+    Uuidm.unsafe_of_binary_string(byte[l land 0xff] ++ suffix^);
   };
 };
 let namespace_uuid =
@@ -126,9 +126,15 @@ let derive = (~salt: string, x: t): t =>
    already compiles to a string compare, so this is for clarity, not
    speed.) */
 let compare: (t, t) => int = (a, b) =>
-  String.compare(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
+  String.compare(
+    Uuidm.unsafe_to_binary_string(a),
+    Uuidm.unsafe_to_binary_string(b),
+  );
 let equal: (t, t) => bool = (a, b) =>
-  String.equal(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
+  String.equal(
+    Uuidm.unsafe_to_binary_string(a),
+    Uuidm.unsafe_to_binary_string(b),
+  );
 let to_string: (~upper: bool=?, t) => string = Uuidm.to_string;
 let of_string: (~pos: int=?, string) => option(t) = Uuidm.of_string;
 

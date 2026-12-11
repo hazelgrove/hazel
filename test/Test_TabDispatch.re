@@ -442,7 +442,7 @@ let fuzz_tab =
   QCheck.Test.make(
     ~name="editor-action fuzz: Tab is faithful and drawn, at every caret",
     ~count=30,
-    QCheck.(list_of_size(Gen.int_range(10, 40), int_bound(1000000))),
+    QCheck.(list_size(Gen.int_range(10, 40), int_bound(1000000))),
     ns => {
       let z =
         List.fold_left(

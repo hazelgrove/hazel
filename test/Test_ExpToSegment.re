@@ -1695,7 +1695,7 @@ let arb_perturbed_fixpoint =
     ~count=50,
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 5),
-      QCheck.small_nat,
+      QCheck.nat_small,
     ),
     ((exp, seed)) => {
       let text =

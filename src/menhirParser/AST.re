@@ -208,7 +208,7 @@ let nonascii_name_chars = [
 /* Usually empty, so most generated names stay ASCII and shrink well. */
 let nonascii_name_suffix: QCheck.Gen.t(string) =
   QCheck.Gen.(
-    frequency([(4, pure("")), (1, oneofl(nonascii_name_chars))])
+    oneof_weighted([(4, pure("")), (1, oneof_list(nonascii_name_chars))])
   );
 
 /**
@@ -258,9 +258,9 @@ let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
     } else {
       /* Non-ASCII names are single graphemes, so like the single-character
        * ASCII ones they cannot be a prefix of a keyword. */
-      frequency([
+      oneof_weighted([
         (4, string_size(~gen=char_range('a', 'z'), int_range(1, 1))),
-        (1, oneofl(nonascii_name_chars)),
+        (1, oneof_list(nonascii_name_chars)),
       ]);
     }
   );
@@ -295,7 +295,10 @@ let gen_sized_array = (n: int): QCheck.Gen.t(array(int)) =>
 let gen_non_singleton_array = (n: int): QCheck.Gen.t(array(int)) =>
   QCheck.Gen.(
     let* list_size =
-      frequency([(1, pure(0)), (n, n <= 1 ? pure(0) : int_range(2, n))]);
+      oneof_weighted([
+        (1, pure(0)),
+        (n, n <= 1 ? pure(0) : int_range(2, n)),
+      ]);
 
     switch (list_size) {
     | 0 => pure([||])
@@ -374,9 +377,9 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   let gen_tpat = gen_tpat(~minimal_idents);
   let leaf =
     oneof([
-      map(x => Atom(Int(x |> Bigint.of_int)), small_int),
+      map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
       map(x => Atom(String(x)), gen_string_literal),
-      map(x => Atom(Float(x)), QCheck.pos_float.gen), // Floats are positive because we use UnOp minus
+      map(x => Atom(Float(x)), QCheck.float_pos.gen), // Floats are positive because we use UnOp minus
       map(x => Var(x), gen_ident),
       map(x => Atom(Bool(x)), bool),
       pure(EmptyHole),
@@ -394,13 +397,13 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
           {
             let* sizes = gen_sized_array(n);
             let+ exps =
-              flatten_a(Array.map(~f=(n: int) => self(n), sizes));
+              flatten_array(Array.map(~f=(n: int) => self(n), sizes));
             ListExp(Array.to_list(exps));
           },
           {
             let* sizes = gen_non_singleton_array(n);
             let+ exps =
-              flatten_a(
+              flatten_array(
                 Array.map(
                   ~f=
                     (n: int) =>
@@ -467,13 +470,16 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             };
             let* e = self((n - 1) / 2);
             let* sizes = gen_sized_array((n - 1) / 2);
-            let+ cases = flatten_a(Array.map(~f=case, sizes));
+            let+ cases = flatten_array(Array.map(~f=case, sizes));
             CaseExp(e, Array.to_list(cases));
           },
           {
             let* e1 = self((n - 1) / 2);
             let+ e2 =
-              frequency([(5, self((n - 1) / 2)), (1, return(Deferral))]);
+              oneof_weighted([
+                (5, self((n - 1) / 2)),
+                (1, return(Deferral)),
+              ]);
             ApExp(e1, e2);
           },
           {
@@ -525,7 +531,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             let* name = gen_ident;
             let* sizes = gen_sized_array((n - 1) / 2);
             let* items =
-              flatten_a(
+              flatten_array(
                 Array.map(
                   ~f=
                     (size: int) =>
@@ -595,7 +601,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
             {
               let* sizes = gen_non_singleton_array(n - 1);
               let+ typs =
-                flatten_a(
+                flatten_array(
                   Array.map(
                     ~f=
                       (size: int) =>
@@ -638,11 +644,11 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
             {
               let* sizes = gen_non_empty_array(n - 1);
               let+ sumterms =
-                flatten_a(
+                flatten_array(
                   Array.map(
                     ~f=
                       (n: int) => {
-                        frequency([
+                        oneof_weighted([
                           (1, return(BadEntry(UnknownType(EmptyHole)))),
                           (
                             5,
@@ -697,8 +703,8 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
           oneof([
             return(WildPat),
             return(EmptyHolePat),
-            map(x => AtomPat(Int(x |> Bigint.of_int)), small_int),
-            map(x => AtomPat(Float(x)), QCheck.pos_float.gen),
+            map(x => AtomPat(Int(x |> Bigint.of_int)), nat_small),
+            map(x => AtomPat(Float(x)), QCheck.float_pos.gen),
             map(x => VarPat(x), gen_ident),
             map(x => AtomPat(String(x)), gen_string_literal),
             map(x => AtomPat(Bool(x)), bool),
@@ -720,7 +726,7 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
             {
               let* sizes = gen_non_singleton_array(n - 1);
               let+ pats =
-                flatten_a(
+                flatten_array(
                   Array.map(
                     ~f=
                       (n: int) =>
@@ -740,7 +746,9 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
             {
               let* sizes = gen_sized_array(n - 1);
               let+ pats =
-                flatten_a(Array.map(~f=(size: int) => self(size), sizes));
+                flatten_array(
+                  Array.map(~f=(size: int) => self(size), sizes),
+                );
               ListPat(Array.to_list(pats));
             },
             {
