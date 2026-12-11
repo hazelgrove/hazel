@@ -92,7 +92,7 @@ module Update = {
     };
 
   /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport, sidebar) rather than the snapshot's: a snapshot from before
+     viewport, sidebar and its filter) rather than the snapshot's: a snapshot from before
      the first font measurement, or before a zoom, holds stale metrics, and
      sidebar changes are not undo steps (Settings.Update). The culling
      range belongs to the live editor, so it is kept only when the restored
@@ -111,6 +111,7 @@ module Update = {
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
     && phys_equal(f.settings.sidebar, g.settings.sidebar)
+    && String.equal(f.settings_filter, g.settings_filter)
       ? state
       : {
         ...state,
@@ -119,6 +120,7 @@ module Update = {
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
           visible_rows,
+          settings_filter: f.settings_filter,
           settings: {
             ...g.settings,
             sidebar: f.settings.sidebar,

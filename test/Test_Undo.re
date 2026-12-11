@@ -422,7 +422,7 @@ let tests = (
       })
     ),
     test_case(
-      "the sidebar is not an undo step and undo leaves it as it is",
+      "the sidebar and its filter are not undo steps and undo leaves them",
       `Quick,
       () => {
         let sidebar = (m: History.Model.t) =>
@@ -431,6 +431,7 @@ let tests = (
         let panel: SidebarModel.Settings.panel =
           Poly.equal(sidebar(m1).panel, Probes) ? Problems : Probes;
         let m2 = apply(m1, Globals(Set(Sidebar(SwitchPanel(panel)))));
+        let m2 = apply(m2, Globals(SetSettingsFilter("line")));
         check(int, "no entry for the sidebar", 1, undo_len(m2));
         let m3 = apply(m2, undo);
         check(int, "undo reverted the edit", 0, undo_len(m3));
@@ -439,6 +440,12 @@ let tests = (
           "the sidebar stays as it was before undo",
           true,
           phys_equal(sidebar(m3), sidebar(m2)),
+        );
+        check(
+          string,
+          "the filter stays as it was before undo",
+          "line",
+          m3.current.globals.settings_filter,
         );
       },
     ),
