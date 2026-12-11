@@ -122,7 +122,10 @@ module Structural = {
   type t =
     | Update(target, path, code)
     | Delete(target, path)
-    | Insert(insert_target, path, code);
+    | Insert(insert_target, path, code)
+    | AddTest(code)
+    | UpdateTest(string, code)
+    | DeleteTest(string);
 };
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
