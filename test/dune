@@ -18,6 +18,7 @@
 
 (rule
  (alias runtest)
+ (deps ../src/web/www/style/projectors/proj-fold.css)
  (action
   (setenv
    IDB_STUB
@@ -29,6 +30,7 @@
 
 (rule
  (alias test-quick)
+ (deps ../src/web/www/style/projectors/proj-fold.css)
  (action
   (setenv
    IDB_STUB
