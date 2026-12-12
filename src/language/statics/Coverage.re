@@ -78,11 +78,15 @@ module Ctr = {
   // Names here should not be anotherwise valid sum type constructor names.
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
-  /* Keyed by `Atom.float_bits`, as `Atom.same` compares floats.
-     `float_of_ctr` inverts it. */
-  let of_float_bits = bits => mk(Int64.to_string(bits), 0);
+  /* Keyed by `Atom.float_bits`, as `Atom.same` compares floats. The "f"
+     keeps float keys apart from int keys: 0.0 has bits 0. `float_of_ctr`
+     inverts it. */
+  let of_float_bits = bits => mk("f" ++ Int64.to_string(bits), 0);
   let of_float = x => of_float_bits(Atom.float_bits(x));
-  let float_of_ctr = ctr => Int64.float_of_bits(Int64.of_string(ctr.ctr));
+  let float_of_ctr = ctr =>
+    Int64.float_of_bits(
+      Int64.of_string(String.chop_prefix_exn(ctr.ctr, ~prefix="f")),
+    );
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);
   let nil_ctr = mk("nil", 0);
