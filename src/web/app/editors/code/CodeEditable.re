@@ -21,26 +21,6 @@ module Update = {
 
   exception CantReset;
 
-  /* A browser prompt, like the one for renaming a scratchpad: asks again,
-     saying why, until the name is one Rename.go accepts or the user
-     cancels. */
-  let rec prompt_new_name =
-          (~error: option(string)=?, ~root, z: Zipper.t, default: string)
-          : option(string) =>
-    switch (
-      JsUtil.prompt(
-        Option.value_map(error, ~default="", ~f=e => e ++ "\n") ++ "Rename to:",
-        default,
-      )
-    ) {
-    | None => None
-    | Some(name) =>
-      switch (Rename.go(~root, name, z)) {
-      | Ok(_) => Some(name)
-      | Error(error) => prompt_new_name(~error, ~root, z, name)
-      }
-    };
-
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) =>
@@ -115,14 +95,36 @@ module Update = {
 
       perform(action, model);
     | PromptRename =>
-      let z = model.editor.state.zipper;
-      let root = model.editor.root;
+      /* A browser prompt, like the one for renaming a scratchpad. A refused
+         rename asks again, saying why, until Rename.go accepts the name or
+         the user cancels; performing it is the validation, so each attempt
+         costs one rename. */
+      let rec attempt = (~error: option(string)=?, default: string) =>
+        switch (
+          JsUtil.prompt(
+            Option.value_map(error, ~default="", ~f=e => e ++ "\n")
+            ++ "Rename to:",
+            default,
+          )
+        ) {
+        | None => model |> Updated.return_quiet
+        | Some(name) =>
+          switch (perform(Rename(name), model)) {
+          | updated => updated
+          | exception (Action.Failure.Exception(CantRename(error))) =>
+            attempt(~error, name)
+          }
+        };
       switch (
-        Rename.current_name(~root, z)
-        |> Option.bind(~f=prompt_new_name(~root, z))
+        Rename.current_name(
+          ~root=model.editor.root,
+          model.editor.state.zipper,
+        )
       ) {
-      | Some(name) => perform(Rename(name), model)
-      | None => model |> Updated.return_quiet
+      | Ok(old_name) => attempt(old_name)
+      | Error(error) =>
+        JsUtil.alert(error);
+        model |> Updated.return_quiet;
       };
     | DebugConsole(key) =>
       DebugConsole.print(~settings, model, key);

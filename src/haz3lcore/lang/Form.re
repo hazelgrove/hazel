@@ -685,6 +685,17 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
     c;
   };
 
+/* The classes of free-text token t as an atom of mold m: Var and IntLit
+ * share a mold, so this, not the mold, tells a variable from a literal,
+ * a constructor or a wildcard in the same position. */
+let atomic_classes = (t: Token.t, m: Mold.t): list(atomic_form) =>
+  List.filter_map(
+    ~f=
+      ((a, (pred, molds))) =>
+        pred(t) && List.mem(molds, m, ~equal=Mold.equal) ? Some(a) : None,
+    atomic_defs,
+  );
+
 /* label => (family, mold) pairs in candidate order: same_label_rank
  * first (stable, so ties keep declaration order), memoized. */
 let compound_defs: Label.t => list((family, Mold.t)) = {

@@ -101,6 +101,9 @@ let confirm = message => {
   Js.to_bool(Dom_html.window##confirm(Js.string(message)));
 };
 
+let alert = (message: string): unit =>
+  Dom_html.window##alert(Js.string(message));
+
 /* Where keyboard focus rests when nothing more specific holds it: incr_dom
    makes the app root focusable, so page-level key handlers still see keys. */
 let focus_page = () =>

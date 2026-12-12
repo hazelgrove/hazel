@@ -10,12 +10,16 @@ open Util;
 
    A rename is refused rather than applied when it would not be a pure
    rename:
-   - the new name must be a single atom of the same kind at each
-     occurrence's position (so not a keyword, literal or operator);
+   - the new name must be a single atom of the same classes as the old one
+     at each occurrence's position (Form.atomic_classes), so a variable
+     stays a variable rather than becoming a keyword, literal, constructor,
+     wildcard or operator;
    - every occurrence must be an editable tile spelled with the old name;
    - after the rename every term must resolve to the same binding site as
      before, so the new name neither captures other references nor is
-     captured by an inner binder. */
+     captured by an inner binder;
+   - the rename must not make any term erroneous, e.g. a type alias named
+     after a base type. */
 
 let statics = (~root: Sort.t, z: Zipper.t): Language.Statics.Map.t =>
   fst(
@@ -27,8 +31,19 @@ let statics = (~root: Sort.t, z: Zipper.t): Language.Statics.Map.t =>
   );
 
 /* The binding site each term resolves to */
-let binding_sites = (~root: Sort.t, z: Zipper.t): Id.Map.t(Id.t) =>
-  Id.Map.filter_map(statics(~root, z), ~f=Language.Info.get_binding_site);
+let binding_sites = (info_map: Language.Statics.Map.t): Id.Map.t(Id.t) =>
+  Id.Map.filter_map(info_map, ~f=Language.Info.get_binding_site);
+
+/* Whether some term is erroneous in after but not in before */
+let adds_errors =
+    (~before: Language.Statics.Map.t, after: Language.Statics.Map.t): bool =>
+  Id.Map.existsi(after, ~f=(~key, ~data) =>
+    Language.Info.is_error(data)
+    && !(
+         Id.Map.find(before, key)
+         |> Option.value_map(~default=false, ~f=Language.Info.is_error)
+       )
+  );
 
 /* The tiles (outside projectors) whose ids are in ids */
 let tiles_of = (ids: Id.Set.t, z: Zipper.t): list(Tile.t) => {
@@ -50,10 +65,11 @@ let tiles_of = (ids: Id.Set.t, z: Zipper.t): list(Tile.t) => {
   found^;
 };
 
-/* The occurrences of the name at the caret, and that name */
+/* The occurrences of the name at the caret, and that name, given z's
+   statics */
 let occurrences =
-    (~root: Sort.t, z: Zipper.t): Result.t((Id.Set.t, Token.t), string) => {
-  let info_map = statics(~root, z);
+    (info_map: Language.Statics.Map.t, z: Zipper.t)
+    : Result.t((Id.Set.t, Token.t), string) => {
   let ids =
     switch (Indicated.ci_of(z, info_map)) {
     | Some(ci) =>
@@ -64,7 +80,7 @@ let occurrences =
   switch (List.map(~f=Tile.single_token, tiles)) {
   | _ when Id.Set.is_empty(ids) =>
     Error("There is no bound name at the caret to rename.")
-  | _ when List.length(tiles) != Core.Set.Tree.length(ids) =>
+  | _ when List.length(tiles) != Id.Set.length(ids) =>
     Error("Some occurrences of this name are hidden (e.g. folded).")
   | [Some(name), ...rest]
       when List.for_all(rest, ~f=Option.equal(String.equal, Some(name))) =>
@@ -73,19 +89,25 @@ let occurrences =
   };
 };
 
-/* The name a rename at the caret would replace, if any */
-let current_name = (~root: Sort.t, z: Zipper.t): option(Token.t) =>
-  occurrences(~root, z) |> Result.ok |> Option.map(~f=snd);
+/* The name a rename at the caret would replace, or why there is none */
+let current_name = (~root: Sort.t, z: Zipper.t): Result.t(Token.t, string) =>
+  occurrences(statics(~root, z), z) |> Result.map(~f=snd);
 
-/* The new spelling of tile t, when name is an atom of t's own kind there.
-   Delimiters of compound forms (let, in, fun, ...) classify as atoms on
-   their own but would misparse in context. */
-let relabel = (name: Token.t, t: Tile.t): option(Tile.t) => {
+/* The new spelling of tile t, spelled old_name, when name is an atom of the
+   same classes there. Delimiters of compound forms (let, in, fun, ...)
+   classify as atoms on their own but would misparse in context. */
+let relabel = (~old_name: Token.t, name: Token.t, t: Tile.t): option(Tile.t) => {
   let (form, sort) = Form.classify_label(t.sort, [name]);
+  let mold = Tile.mold(t);
   !List.mem(Form.delims, name, ~equal=String.equal)
   && Form.equal(form, Tok(name))
   && Sort.equal(sort, t.sort)
-  && Mold.equal(Form.mold_of(form, sort), Tile.mold(t))
+  && Mold.equal(Form.mold_of(form, sort), mold)
+  && List.equal(
+       Form.equal_atomic_form,
+       Form.atomic_classes(name, mold),
+       Form.atomic_classes(old_name, mold),
+     )
     ? Some({
         ...t,
         form,
@@ -116,44 +138,53 @@ let fix_caret = (ids: Id.Set.t, name: Token.t, z: Zipper.t): Zipper.t => {
 let go =
     (~root: Sort.t, name: Token.t, z: Zipper.t): Result.t(Zipper.t, string) => {
   open Result.Let_syntax;
-  let%bind (ids, old_name) = occurrences(~root, z);
-  let invalid = ref(false);
-  let renamed =
-    ZipperBase.MapPiece.go(
-      p =>
-        switch (p) {
-        | Tile(t) when Id.Set.mem(ids, t.id) =>
-          switch (relabel(name, t)) {
-          | Some(t) => [Tile(t)]
-          | None =>
-            invalid := true;
-            [p];
-          }
-        | Tile(_)
-        | Grout(_)
-        | Projector(_)
-        | Secondary(_) => [p]
-        },
-      z,
-    );
+  let info_map = statics(~root, z);
+  let%bind (ids, old_name) = occurrences(info_map, z);
+  let not_valid = () => Error("\"" ++ name ++ "\" is not a valid name here.");
   if (String.equal(name, old_name)) {
     Ok(z);
-  } else if (invalid^) {
-    Error("\"" ++ name ++ "\" is not a valid name here.");
-  } else if (!
-               Id.Map.equal(
-                 Id.equal,
-                 binding_sites(~root, z),
-                 binding_sites(~root, renamed),
-               )) {
-    Error(
-      "Renaming \""
-      ++ old_name
-      ++ "\" to \""
-      ++ name
-      ++ "\" would change what some name refers to.",
-    );
   } else {
-    Ok(fix_caret(ids, name, renamed));
+    let invalid = ref(false);
+    let renamed =
+      ZipperBase.MapPiece.go(
+        p =>
+          switch (p) {
+          | Tile(t) when Id.Set.mem(ids, t.id) =>
+            switch (relabel(~old_name, name, t)) {
+            | Some(t) => [Tile(t)]
+            | None =>
+              invalid := true;
+              [p];
+            }
+          | Tile(_)
+          | Grout(_)
+          | Projector(_)
+          | Secondary(_) => [p]
+          },
+        z,
+      );
+    if (invalid^) {
+      not_valid();
+    } else {
+      let renamed_map = statics(~root, renamed);
+      if (!
+            Id.Map.equal(
+              Id.equal,
+              binding_sites(info_map),
+              binding_sites(renamed_map),
+            )) {
+        Error(
+          "Renaming \""
+          ++ old_name
+          ++ "\" to \""
+          ++ name
+          ++ "\" would change what some name refers to.",
+        );
+      } else if (adds_errors(~before=info_map, renamed_map)) {
+        not_valid();
+      } else {
+        Ok(fix_caret(ids, name, renamed));
+      };
+    };
   };
 };

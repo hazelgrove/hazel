@@ -32,6 +32,17 @@ let refuses = (~name, init, new_name) =>
     }
   );
 
+/* Refused because new_name is not a name of the old one's kind there */
+let invalid_name = (~name, init, new_name) =>
+  test_case(name, `Quick, () =>
+    check(
+      result,
+      name,
+      Error(CantRename("\"" ++ new_name ++ "\" is not a valid name here.")),
+      rename(init, new_name),
+    )
+  );
+
 let tests = (
   "Rename",
   [
@@ -101,13 +112,95 @@ let tests = (
       "x",
       "let x = 1 in ¦x",
     ),
+    renames(
+      ~name="recursive function",
+      "let ¦f = fun n -> if n == 0 then 0 else f(n - 1) in f(3)",
+      "g",
+      "let ¦g = fun n -> if n == 0 then 0 else g(n - 1) in g(3)",
+    ),
+    renames(
+      ~name="constructor from a case pattern",
+      "type T = A(Int) + B in case A(1) | ¦A(n) => n | B => 0 end",
+      "C",
+      "type T = C(Int) + B in case C(1) | ¦C(n) => n | B => 0 end",
+    ),
+    renames(
+      ~name="type alias from an annotation",
+      "type T = Int in let x : ¦T = 1 in x",
+      "U",
+      "type U = Int in let x : ¦U = 1 in x",
+    ),
+    renames(
+      ~name="typfun type variable",
+      "typfun ¦a -> fun (x : a) -> x",
+      "b",
+      "typfun ¦b -> fun (x : b) -> x",
+    ),
+    renames(
+      ~name="poly type variable from the binder",
+      "let f : poly ¦a -> a -> a = typfun a -> fun x -> x in f",
+      "b",
+      "let f : poly ¦b -> b -> b = typfun a -> fun x -> x in f",
+    ),
+    renames(
+      ~name="poly type variable from a reference",
+      "let f : poly a -> ¦a -> a = typfun a -> fun x -> x in f",
+      "b",
+      "let f : poly b -> ¦b -> b = typfun a -> fun x -> x in f",
+    ),
+    renames(
+      ~name="variable bound by a forall proposition",
+      "forall ¦n -> n == n",
+      "m",
+      "forall ¦m -> m == m",
+    ),
     refuses(~name="free variable", "let x = 1 in ¦y", "z"),
-    refuses(~name="not a name", "let x = 1 in ¦x + 2", "1"),
-    refuses(~name="keyword", "let x = 1 in ¦x", "let"),
-    refuses(~name="delimiter", "let x = 1 in ¦x", "then"),
-    refuses(~name="two tokens", "let x = 1 in ¦x", "a b"),
-    refuses(~name="empty", "let x = 1 in ¦x", ""),
-    refuses(~name="variable to constructor", "let x = 1 in ¦x", "X"),
+    invalid_name(~name="not a name", "let x = 1 in ¦x + 2", "1"),
+    invalid_name(~name="keyword", "let x = 1 in ¦x", "let"),
+    invalid_name(~name="delimiter", "let x = 1 in ¦x", "then"),
+    invalid_name(~name="two tokens", "let x = 1 in ¦x", "a b"),
+    invalid_name(~name="empty", "let x = 1 in ¦x", ""),
+    invalid_name(~name="variable to constructor", "let x = 1 in ¦x", "X"),
+    invalid_name(
+      ~name="variable to a bool literal",
+      "let x = 1 in ¦x",
+      "true",
+    ),
+    invalid_name(
+      ~name="type alias to a base type from a reference",
+      "type T = Int in let x : ¦T = 1 in x",
+      "Int",
+    ),
+    invalid_name(
+      ~name="unused binder to a bool literal",
+      "let ¦x = 1 in 2",
+      "true",
+    ),
+    invalid_name(
+      ~name="unused binder to a constructor",
+      "let ¦x = 1 in 2",
+      "X",
+    ),
+    invalid_name(
+      ~name="unused binder to a wildcard",
+      "let ¦x = 1 in 2",
+      "_",
+    ),
+    invalid_name(
+      ~name="unused parameter to an int literal",
+      "fun ¦x -> 2",
+      "3",
+    ),
+    invalid_name(
+      ~name="type alias to a base type",
+      "type ¦T = Int in 1",
+      "Int",
+    ),
+    invalid_name(
+      ~name="constructor to a variable",
+      "type T = ¦A + B in A",
+      "a",
+    ),
     refuses(
       ~name="new name captures an inner reference",
       "let ¦x = 1 in let y = 2 in x + y",
@@ -117,6 +210,30 @@ let tests = (
       ~name="new name captures an outer reference",
       "let x = 1 in let ¦y = 2 in x + y",
       "x",
+    ),
+    /* A folded reference is not a tile the rename can relabel, so renaming
+       only the visible occurrences would change the program's meaning. */
+    test_case(
+      "an occurrence is hidden in a fold",
+      `Quick,
+      () => {
+        let folded =
+          Test_Editing.perform(
+            Test_Editing.parse_zipper("let x = 1 in §x + 1¦"),
+            [Test_Editing.fold, Move(Start)] @ Test_Editing.mv_r(4),
+          );
+        check(
+          result,
+          "refused",
+          Error(
+            CantRename(
+              "Some occurrences of this name are hidden (e.g. folded).",
+            ),
+          ),
+          Test_Editing.perform_one(Rename("y"), folded)
+          |> Result.map(~f=Test_Editing.printer),
+        );
+      },
     ),
   ],
 );
