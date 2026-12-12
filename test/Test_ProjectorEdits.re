@@ -25,13 +25,16 @@ let parse = text =>
 let read = (z, idx) => {
   let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let id = List.nth_exn(parsed.projector_list, idx);
-  (id, CardProj.SyntaxTerm.get(info(Id.Map.find(id, parsed.projectors))));
+  (
+    id,
+    CardProj.SyntaxTerm.get(info(Id.Map.find_exn(parsed.projectors, id))),
+  );
 };
 
 let edit_card = (~idx, z, update) => {
   let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let id = List.nth_exn(parsed.projector_list, idx);
-  let before_info = info(Id.Map.find(id, parsed.projectors));
+  let before_info = info(Id.Map.find_exn(parsed.projectors, id));
   let expected =
     CardProj.update(CardProj.SyntaxTerm.get(before_info), update);
   let seg =
@@ -72,9 +75,7 @@ let resyntax_case = (name, kind, source, inner, expected) =>
     () => {
       let z = parse(source);
       let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-      let refractor_list =
-        List.map(~f=fst, z.refractors.manuals)
-        @ List.map(~f=fst, Id.Map.to_list(z.refractors.multis.ephemerals));
+      let refractor_list = ProjectorPerform.refractor_list(z);
       let syntax = Zipper.unselect_and_zip(parse(inner));
       let seg =
         ProjectorInfo.utility.lift_syntax(~inline=false, Fun.id, syntax)
@@ -115,7 +116,7 @@ let probe_edit_case = (name, source, put, expected) =>
       let z = parse(source);
       let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
       let refractors =
-        z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+        z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
       let (id, entry) = List.hd_exn(refractors);
       let syntax = CachedSyntax.refractor_syntax_piece(id, parsed.term_data);
       let seg =
