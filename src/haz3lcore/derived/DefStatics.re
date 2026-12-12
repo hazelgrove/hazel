@@ -1248,10 +1248,11 @@ let names_meet = (~ana_items: list(Sig.t), items: list(Mod.t)): bool => {
   && SSet.equal(types, SSet.of_list(Sig.type_names(want)));
 };
 
-/* where a module literal is bound: a top-level item binding [pat], or a
-   member of the module [level] */
+/* where a module literal is bound: a top-level item, given as its
+   binding rebuilt around a definition and a body, or a member of the
+   module [level] */
 type binding_site =
-  | Top(Pat.t)
+  | Top((Exp.t, Exp.t) => Exp.term)
   | Member(member_level, Mod.t);
 
 /* the binding [node] makes, compared across versions: its binder, and a
@@ -1348,17 +1349,10 @@ let surrogate =
     let body_hole = Exp.fresh(EmptyHole);
     let (hollow, map, elab, scaffold) =
       switch (site) {
-      | Top(bind_pat) =>
-        let hollow_term: Exp.term =
-          switch (node.term) {
-          | ModuleExp(mp, _, _) => ModuleExp(mp, sur_def, body_hole)
-          | Let(_) => Let(bind_pat, sur_def, body_hole)
-          /* module_literal_members makes a top site of these only */
-          | _ => failwith("DefStatics.surrogate: top item not a binding")
-          };
+      | Top(rebuild) =>
         let hollow = {
           ...node,
-          term: hollow_term,
+          term: rebuild(sur_def, body_hole),
         };
         let (map, elab) =
           Statics.mk_unmemoized(~probe_ids, settings, ctx_in, hollow);
@@ -1570,7 +1564,7 @@ let rec calc_item =
     }
   | _ =>
     switch (module_literal_members(~ctx=ctx_in, node)) {
-    | Some((bind_pat, def, members, ana_items)) =>
+    | Some((rebuild, def, members, ana_items)) =>
       calc_module_item(
         ~settings,
         ~probe_ids,
@@ -1579,7 +1573,7 @@ let rec calc_item =
         ~dirty_vars,
         ~dirty_tnames,
         ~ctx_in,
-        ~site=Top(bind_pat),
+        ~site=Top(rebuild),
         ~def,
         ~members,
         ~ana_items,
@@ -1817,18 +1811,27 @@ and calc_member =
    ascribed with a signature whose members it defines (and against whose
    items the members are checked, as the whole check does). one missing
    or extra is reported on the module, as the whole check does: such an
-   item is analyzed whole */
+   item is analyzed whole. with the binding rebuilt around a given
+   definition and body (the surrogate's), as split_body's rebuild */
 and module_literal_members =
     (~ctx: Ctx.t, node: Exp.t)
-    : option((Pat.t, Exp.t, list(Mod.t), option(list(Sig.t)))) => {
-  let literal = (p, def: Exp.t) =>
+    : option(
+        (
+          (Exp.t, Exp.t) => Exp.term,
+          Exp.t,
+          list(Mod.t),
+          option(list(Sig.t)),
+        ),
+      ) => {
+  let literal = (rebuild, p, def: Exp.t) =>
     Option.map(
-      ((members, ana_items)) => (p, def, members, ana_items),
+      ((members, ana_items)) => (rebuild, def, members, ana_items),
       bound_literal(~ctx, ~expected=None, p, def),
     );
   switch (node.term) {
-  | Let(p, def, _) => literal(p, def)
-  | ModuleExp(mp, def, _) => literal(MPat.to_pat(mp), def)
+  | Let(p, def, _) => literal((d, b): Exp.term => Let(p, d, b), p, def)
+  | ModuleExp(mp, def, _) =>
+    literal((d, b): Exp.term => ModuleExp(mp, d, b), MPat.to_pat(mp), def)
   | _ => None
   };
 }
