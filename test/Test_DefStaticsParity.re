@@ -336,6 +336,22 @@ let mod_root_items = () => {
   check(int, "5 mod items", 5, List.length(ds.items));
 };
 
+/* `theorem` and `use` aren't split (DefStatics.split_body): each holds
+   the rest of the program as one item */
+let unsplit_forms_end_the_chain = () =>
+  List.iter(
+    ((what, form)) => {
+      let src = "let a = 1 in\n" ++ form ++ " in\nlet b = 2 in\nb";
+      let ds =
+        DefStatics.calc(
+          ~settings,
+          MakeTerm.Incr.term_of(CorpusUtil.seg_of(src)),
+        );
+      check(int, what ++ ": the rest is one item", 2, List.length(ds.items));
+    },
+    [("theorem", "theorem t = 1"), ("use", "use Float")],
+  );
+
 /* the spine root's elab_term is the whole suffix: incremental eval reuses
    a node whose elab_term is unchanged, so a hollow root would hide edits */
 let spine_elab_is_whole_suffix = () => {
@@ -1186,6 +1202,11 @@ let tests = (
       items_leave_binders_unflagged,
     ),
     test_case("a module root's items", `Quick, mod_root_items),
+    test_case(
+      "theorem and use end the item chain",
+      `Quick,
+      unsplit_forms_end_the_chain,
+    ),
     test_case(
       "spine elab_term is the whole suffix",
       `Quick,

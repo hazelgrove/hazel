@@ -1179,8 +1179,7 @@ let unclosed_format = () => {
 /* the code view and decorations of an editor at [z] */
 let render = (~root: Sort.t, z: Zipper.t): unit => {
   let globals = Web.Globals.Model.init();
-  let statics =
-    CachedStatics.init_compositional(~settings, ~stitch=Fun.id, ~root, z);
+  let statics = ModHarness.statics_of(~settings, ~root, z);
   let model =
     Web.CodeWithStatics.Model.mk(~statics, Editor.Model.mk(~root, z));
   ignore(Web.CodeWithStatics.View.view(~globals, model));
@@ -1393,7 +1392,7 @@ let tests = (
           "a member typed below a module whose `}` isn't typed, dedented: "
           ++ name,
           `Quick,
-          outer_member(c),
+          ModHarness.under_both(outer_member(c)),
         ),
       outer_member_cases,
     )

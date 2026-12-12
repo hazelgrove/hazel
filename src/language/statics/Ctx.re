@@ -41,7 +41,9 @@ type entry =
   | LivelitEntry(LivelitCtx.raw_livelit);
 
 /* newest-first entries plus a size, so added_bindings/subtract_prefix
-   are O(diff) rather than paying List.length */
+   are O(diff) rather than paying List.length. [size] must be the
+   entries' length: build one with of_entries, extend or prepend_entries,
+   never as a record literal */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred

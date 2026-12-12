@@ -2969,9 +2969,9 @@ let module_tests = [
   ),
 ];
 
-/* Cmd+D [n] times from ¦ in [init] at [root], with the editor's
-   (compositional) statics, which give members no statics parent: the
-   selection, or why the last press failed */
+/* Cmd+D [n] times from ¦ in [init] at [root], with the statics
+   ModHarness.statics_of computes: the selection, or why the last press
+   failed */
 let select_term = (~root, ~n, init: string): string => {
   let (before, after) =
     switch (StringUtil.plain_split(init, caret_char)) {
@@ -2979,13 +2979,7 @@ let select_term = (~root, ~n, init: string): string => {
     | _ => Alcotest.fail("one caret: " ++ init)
     };
   let z = Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after));
-  let statics =
-    CachedStatics.init_compositional(
-      ~settings=default_settings,
-      ~stitch=Fun.id,
-      ~root,
-      z,
-    );
+  let statics = ModHarness.statics_of(~settings=default_settings, ~root, z);
   let go = (z: Zipper.t, a: Action.t) =>
     Perform.go(
       ~settings=default_settings,
@@ -3015,21 +3009,26 @@ let select_term = (~root, ~n, init: string): string => {
   };
 };
 
-let cmd_d = (~root, ~name, ~n, ~init, ~goal) =>
-  test_case(name, `Quick, () =>
-    check(string, name, goal, select_term(~root, ~n, init))
-  );
-
 let counter = (~root) =>
   "module Counter = {\n  let start = 0;\n  let next = ¦start + 1;\n  let after = next + 1\n}"
   ++ (root == Sort.Mod ? ";\n" : " in\n")
   ++ "Counter.after";
 
-/* a member grows to its module, as a definition grows to its body */
+/* a member grows to its module, as a definition grows to its body; the
+   same under per-item (Scratch) and whole-program statics */
+let cmd_d = (~root, ~name, ~n, ~init, ~goal) =>
+  test_case(
+    name,
+    `Quick,
+    ModHarness.under_both(() =>
+      check(string, name, goal, select_term(~root, ~n, init))
+    ),
+  );
+
 let module_select_tests = [
   cmd_d(
     ~root=Exp,
-    ~name="Module Cmd+D (editor statics): member to its module",
+    ~name="Module Cmd+D: member to its module",
     ~n=4,
     ~init=counter(~root=Exp),
     ~goal=
@@ -3037,7 +3036,7 @@ let module_select_tests = [
   ),
   cmd_d(
     ~root=Exp,
-    ~name="Module Cmd+D (editor statics): module to its definition",
+    ~name="Module Cmd+D: module to its definition",
     ~n=5,
     ~init=counter(~root=Exp),
     ~goal=

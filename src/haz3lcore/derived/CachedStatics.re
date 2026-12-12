@@ -286,7 +286,10 @@ let init_compositional_term =
 
 /* [shared]: the editor's parse cache, whose item parses stand in for
    parsing the same pieces again; [source]: [z]'s semantic source as the
-   pieces it parsed (CachedSyntax.semantic_source) */
+   pieces it parsed (CachedSyntax.semantic_source).
+   whole programs only: unlike [init], there is no outer [~ctx], [~ana]
+   or [is_dynamic_term] (the analysis starts from DefStatics.ctx0), so an
+   editor analyzed in a context (exercises, results) must use [init] */
 let init_compositional =
     (
       ~settings: CoreSettings.t,

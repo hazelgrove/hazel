@@ -76,10 +76,3 @@ let elements = (t: t('a)): list('a) => {
 
 let equal = (a: t('a), b: t('a)): bool =>
   a.hash == b.hash && (same_shape(a, b) || elements(a) == elements(b));
-
-let rec mem = (x: 'a, t: t('a)): bool =>
-  switch (t.node) {
-  | Empty => false
-  | Leaf(y) => x == y
-  | Branch(a, b) => mem(x, a) || mem(x, b)
-  };
