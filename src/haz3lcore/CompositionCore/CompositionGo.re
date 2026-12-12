@@ -307,7 +307,10 @@ module Local = {
       switch (p) {
       | Secondary({content: Whitespace(s), _}) =>
         String.equal(s, Token.linebreak)
-      | _ => false
+      | Secondary({content: Comment(_), _})
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => false
       };
     let rec spans_lines = (seg: Segment.t): bool =>
       List.exists(seg, ~f=(p: Piece.t) =>
@@ -321,7 +324,9 @@ module Local = {
     let is_binding_tile = (p: Piece.t): bool =>
       switch (p) {
       | Tile(t) => Tile.ends_with_in(t)
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
       };
     let linebreak = () =>
       Piece.Secondary({
@@ -479,12 +484,17 @@ module Local = {
     let is_semi = (p: Piece.t): bool =>
       switch (p) {
       | Tile(t) => Tile.is_semi(t)
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
       };
     let is_space = (p: Piece.t): bool =>
       switch (p) {
       | Secondary({content: Whitespace(w), _}) => w != Token.linebreak
-      | _ => false
+      | Secondary({content: Comment(_), _})
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => false
       };
     let is_ws = (p: Piece.t): bool => is_space(p) || is_linebreak(p);
     let is_mod_body = (t: Tile.t): bool =>
@@ -726,16 +736,12 @@ module Local = {
                  }
                )
            );
-      let gap = k =>
-        switch (List.Assoc.find(copies, k, ~equal=Int.equal)) {
-        | Some(g) => g
-        | None => gaps[k]
-        };
+      /* joins are never adjacent, so their copied gaps are disjoint */
+      let copies_at = Int.Map.of_alist_exn(copies);
+      let gap = k => Option.value(Map.find(copies_at, k), ~default=gaps[k]);
       let keep =
         joins
-        |> List.filter(~f=((_, k)) =>
-             is_old(k) || List.Assoc.mem(copies, k, ~equal=Int.equal)
-           )
+        |> List.filter(~f=((_, k)) => is_old(k) || Map.mem(copies_at, k))
         |> List.concat_map(~f=((_, k)) => gap(k - 1) @ gap(k))
         |> ids;
       List.for_all(copies, ~f=((k, g)) => phys_equal(g, gaps[k]))

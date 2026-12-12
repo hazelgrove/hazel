@@ -104,7 +104,10 @@ let restore =
               ...t,
               children,
             });
-      | _ => p
+      /* leaves; a projector's syntax is not recursed into */
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
       }
     };
   let next = seg(after);
