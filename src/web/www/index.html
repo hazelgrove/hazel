@@ -38,7 +38,8 @@
          browser without them it loads and then silently misbehaves (broken
          layout, menus drawn under proofs). So detect the features themselves
          (never the user agent) and show a dismissible banner if any is
-         missing. The dismissal is remembered in localStorage.
+         missing. Dismissing stores the advice text in localStorage, so the
+         banner comes back if the advice changes (i.e. the minimums rise).
 
          MINIMUM BROWSERS live here, in one place: when we start relying on a
          newer feature, add its test to `needs` and update `advice`.
@@ -88,7 +89,7 @@
         }
         if (supported) return;
         try {
-          if (localStorage.getItem(key)) return;
+          if (localStorage.getItem(key) === advice) return;
         } catch (e) {}
         document.addEventListener("DOMContentLoaded", function () {
           var banner = document.createElement("div");
@@ -106,7 +107,7 @@
           button.style.cssText = "font:inherit;cursor:pointer;";
           button.addEventListener("click", function () {
             try {
-              localStorage.setItem(key, "1");
+              localStorage.setItem(key, advice);
             } catch (e) {}
             banner.remove();
           });

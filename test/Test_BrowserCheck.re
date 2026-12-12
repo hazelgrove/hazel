@@ -251,6 +251,20 @@ let dismiss_removes_and_is_remembered = () => {
   check(int, "no banner once dismissed", 0, again.shown);
 };
 
+/* A dismissal of different advice (an older minimum) must not hide the
+   banner when the browser fails the current checks. */
+let stale_dismissal_shows_banner = () =>
+  check(
+    int,
+    "banner despite an outdated dismissal",
+    1,
+    banners({
+      ...modern,
+      popover: false,
+      dismissed: Some("1"),
+    }),
+  );
+
 let tests = [
   (
     "BrowserCheck",
@@ -272,6 +286,11 @@ let tests = [
         "dismiss removes and persists",
         `Quick,
         dismiss_removes_and_is_remembered,
+      ),
+      test_case(
+        "outdated dismissal: banner",
+        `Quick,
+        stale_dismissal_shows_banner,
       ),
     ],
   ),
