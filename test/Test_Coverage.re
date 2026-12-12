@@ -372,6 +372,27 @@ let empty_case_recursive_all_args =
     ],
   );
 
+// Not an empty case: the inexhaustive witness for a recursive product must
+// also be a tuple, not a `tuple(...)` constructor application.
+let recursive_product_witness =
+  has_errors(
+    "Recursive product: witness is a tuple",
+    "let x : rec T -> (Int, T) = ? in {{{case x | (0, _) => 1 end}}}",
+    [
+      Marks([
+        InexhaustiveMatch(
+          FTemp.Typ.unknown(Internal),
+          [],
+          Grammar.Pat(
+            IdTagged.FreshGrammar.Pat.(
+              tuple([big_int(Bigint.of_int(1)), wild()])
+            ),
+          ),
+        ),
+      ]),
+    ],
+  );
+
 let empty_case_recursive_nullary =
   empty_case_witness(
     "Recursive type with nullary constructor",
@@ -1478,6 +1499,7 @@ let tests = (
     empty_case_sum_arg_witness,
     empty_case_recursive_all_args,
     empty_case_recursive_nullary,
+    recursive_product_witness,
     list_inexhaustive_nil,
     list_inexhaustive_cons,
     list_inexhaustive_cons_long,

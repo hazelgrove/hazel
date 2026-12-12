@@ -300,7 +300,7 @@ module UnseenPatternList: UnseenPatternList = {
   };
 
   /* Appends any Ctr to the beginning of the unseen pattern list*/
-  let cons_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) => {
+  let rec cons_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) => {
     let pat_list = unseen_pattern.pat;
     let cons_pat_t = (pat, unseen_pattern) =>
       cons_pat_t(pat, unseen_pattern);
@@ -310,8 +310,13 @@ module UnseenPatternList: UnseenPatternList = {
     // also resolves an edge case with ctr/col_type mismatch
     | _ when Ctr.compare(ctr, Ctr.default_ctr) == 0 =>
       cons_pat_t(wild(), unseen_pattern)
-    | Sum(_)
+    // ctrs of a recursive type are those of its unrolling (all_ctrs_of_typ)
     | Rec(_) =>
+      switch (Typ.unroll(col_type)) {
+      | Some(col_type) => cons_ctr(ctr, col_type, unseen_pattern)
+      | None => cons_pat_t(wild(), unseen_pattern)
+      }
+    | Sum(_) =>
       let pat_ctr = constructor(ctr.ctr, None);
       if (Ctr.num_args_of(ctr) == 0) {
         cons_pat_t(pat_ctr, unseen_pattern);
@@ -483,20 +488,25 @@ module UnseenPatternList: UnseenPatternList = {
   /* Takes a type appends it to the start of the list. The list
      may receive additional modifications outside of just the type
      being appended. This behavior is type dependent*/
-  let cons_from_type =
-      (
-        seen_in_col: Seen.t,
-        col_type: Typ.t,
-        col_ctr: Ctr.t,
-        unseen_pattern: t,
-      )
-      : t => {
+  let rec cons_from_type =
+          (
+            seen_in_col: Seen.t,
+            col_type: Typ.t,
+            col_ctr: Ctr.t,
+            unseen_pattern: t,
+          )
+          : t => {
     let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
     let pat_list = unseen_pattern.pat;
 
     switch (col_type.term) {
-    | Sum(_)
     | Rec(_) =>
+      switch (Typ.unroll(col_type)) {
+      | Some(col_type) =>
+        cons_from_type(seen_in_col, col_type, col_ctr, unseen_pattern)
+      | None => cons_wild(unseen_pattern)
+      }
+    | Sum(_) =>
       switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(unseen_pattern)
@@ -594,13 +604,19 @@ module UnseenPatternList: UnseenPatternList = {
     };
   };
 
-  let cons_type_default = (col_type: Typ.t, col_ctr: Ctr.t, unseen_pattern: t) => {
+  let rec cons_type_default =
+          (col_type: Typ.t, col_ctr: Ctr.t, unseen_pattern: t) => {
     let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
     let pat_list = unseen_pattern.pat;
 
     switch (col_type.term) {
-    | Sum(_)
     | Rec(_) =>
+      switch (Typ.unroll(col_type)) {
+      | Some(col_type) =>
+        cons_type_default(col_type, col_ctr, unseen_pattern)
+      | None => cons_wild(unseen_pattern)
+      }
+    | Sum(_) =>
       switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(unseen_pattern)
