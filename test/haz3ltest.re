@@ -154,7 +154,8 @@ let (suite, exit_with_test_status) =
     @ [Test_TheoremNamespace.tests]
     @ [Test_PolymorphicTheorems.tests]
     @ [Test_CheckedProofs.tests]
-    @ [Test_AlgebraSteps.tests],
+    @ [Test_AlgebraSteps.tests]
+    @ [Test_AdventOfProof.tests],
   );
 Junit.to_file(Junit.make([suite]), "junit_tests.xml");
 Bisect.Runtime.write_coverage_data();

@@ -1,0 +1,213 @@
+# ADVENT OF PROOF 2026, Q1: ENCRYPTION #
+# Problem by Selin Basaran, University of Edinburgh, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# The one-time pad XORs an n-bit message with an n-bit key. A bit #
+# vector of length n is a list of bits, with the lengths stated as #
+# hypotheses. #
+
+type Bit = + I + O in
+let bnot = fun b -> case b | I => O | O => I end in
+# XOR of two bits, and bitwise XOR of two bit vectors. #
+let bxor = fun (a, b) -> case a | O => b | I => bnot(b) end in
+let xor = fun (u, v) ->
+  case u
+  | [] => []
+  | x :: us => case v | [] => [] | y :: vs => bxor(x, y) :: xor(us, vs) end
+  end
+in
+
+# Encrypt a message m with a key k, and decrypt a ciphertext c. #
+let enc = fun (k, m) -> xor(k, m) in
+let dec = fun (k, c) -> xor(k, c) in
+
+# Lemmas #
+
+theorem bxor_cancel = forall x: Bit -> forall y: Bit -> bxor(x, bxor(x, y)) == y proof
+  cases x
+  | I => cases y
+    | I => at bxor(I, I) do step end; at bnot(I) do step end; at bxor(I, O) do step end; at bnot(O) do step end; step
+    | O => at bxor(I, O) do step end; at bnot(O) do step end; at bxor(I, I) do step end; at bnot(I) do step end; step
+    end
+  | O => at bxor(O, y) do step end; at bxor(O, y) do step end; rewrite refl end
+  end
+in
+
+theorem bxor_comm = forall x: Bit -> forall y: Bit -> bxor(x, y) == bxor(y, x) proof
+  cases x
+  | I => cases y
+    | I => rewrite refl end
+    | O => at bxor(I, O) do step end; at bnot(O) do step end; at bxor(O, I) do step end; step
+    end
+  | O => cases y
+    | I => at bxor(O, I) do step end; at bxor(I, O) do step end; at bnot(O) do step end; step
+    | O => rewrite refl end
+    end
+  end
+in
+
+theorem bnot_bnot = forall x: Bit -> bnot(bnot(x)) == x proof
+  cases x
+  | I => at bnot(I) do step end; at bnot(O) do step end; step
+  | O => at bnot(O) do step end; at bnot(I) do step end; step
+  end
+in
+
+theorem bxor_reuse = forall x: Bit -> forall a: Bit -> forall b: Bit -> bxor(bxor(x, a), bxor(x, b)) == bxor(a, b) proof
+  cases x
+  | I =>
+    at bxor(I, a) do step end; at bxor(I, b) do step end;
+    cases a
+    | I => at bnot(I) do step end; at bxor(O, bnot(b)) do step end; at bxor(I, b) do step end; rewrite refl end
+    | O => at bnot(O) do step end; at bxor(I, bnot(b)) do step end; at bnot(bnot(b)) do rewrite bnot_bnot end end; at bxor(O, b) do step end; rewrite refl end
+    end
+  | O => at bxor(O, a) do step end; at bxor(O, b) do step end; rewrite refl end
+  end
+in
+
+theorem len_nonneg = forall xs: [Bit] -> length(xs) >= 0 proof
+  induction xs
+  | [] => at length([]) do step end; step
+  | y :: t => at length(y :: t) do step end; revert ih_t => algebra true end
+  end
+in
+
+theorem nil_cons = forall y: Bit -> forall t: [Bit] -> (length([]) == length(y :: t)) == false proof
+  have nn = length(t) >= 0 proof rewrite len_nonneg end =>
+  at length([]) do step end; at length(y :: t) do step end; revert nn => algebra true end
+in
+
+theorem cons_nil = forall y: Bit -> forall t: [Bit] -> (length(y :: t) == length([])) == false proof
+  have nn = length(t) >= 0 proof rewrite len_nonneg end =>
+  at length([]) do step end; at length(y :: t) do step end; revert nn => algebra true end
+in
+
+theorem xor_comm = forall u: [Bit] -> forall v: [Bit] -> xor(u, v) == xor(v, u) proof
+  generalize v =>
+  induction u
+  | [] => forall v => cases v
+    | [] => rewrite refl end
+    | y :: vs => at xor([], y :: vs) do step end; at xor(y :: vs, []) do step end; step
+    end
+  | x :: t => forall v => cases v
+    | [] => at xor(x :: t, []) do step end; at xor([], x :: t) do step end; step
+    | y :: vs =>
+      at xor(x :: t, y :: vs) do step end; at xor(y :: vs, x :: t) do step end;
+      at bxor(x, y) do rewrite bxor_comm end end;
+      at xor(t, vs) do rewrite ih_t end end;
+      rewrite refl end
+    end
+  end
+in
+
+theorem xor_cancel = forall k: [Bit] -> forall m: [Bit] -> length(k) == length(m) ==> xor(k, xor(k, m)) == m proof
+  generalize m =>
+  induction k
+  | [] => forall m => cases m
+    | [] => at xor([], []) do step end; at xor([], []) do step end; at [] == [] do step end; rewrite impl_true end
+    | y :: vs => at length([]) == length(y :: vs) do rewrite nil_cons end end; rewrite false_impl end
+    end
+  | x :: t => forall m => cases m
+    | [] => at length(x :: t) == length([]) do rewrite cons_nil end end; rewrite false_impl end
+    | y :: vs =>
+      assume h = length(x :: t) == length(y :: vs) =>
+      have hl = length(t) == length(vs) proof
+        revert h => at length(x :: t) do step end; at length(y :: vs) do step end; algebra true end
+      =>
+      at xor(x :: t, y :: vs) do step end;
+      at xor(x :: t, bxor(x, y) :: xor(t, vs)) do step end;
+      at bxor(x, bxor(x, y)) do rewrite bxor_cancel end end;
+      at xor(t, xor(t, vs)) do rewrite ih_t end end;
+      rewrite refl end
+    end
+  end
+in
+
+theorem xor_cancel_right = forall k: [Bit] -> forall m: [Bit] -> length(k) == length(m) ==> xor(xor(m, k), k) == m proof
+  assume h = length(k) == length(m) =>
+  at xor(m, k) do rewrite xor_comm end end;
+  at xor(xor(k, m), k) do rewrite xor_comm end end;
+  at xor(k, xor(k, m)) do rewrite xor_cancel end end;
+  rewrite refl end
+in
+
+theorem xor_reuse = forall k: [Bit] -> forall m1: [Bit] -> forall m2: [Bit] ->
+  length(k) == length(m1) ==> length(k) == length(m2) ==> xor(xor(k, m1), xor(k, m2)) == xor(m1, m2) proof
+  generalize m2 => generalize m1 =>
+  induction k
+  | [] => forall m1 => forall m2 => cases m1
+    | [] => cases m2
+      | [] => at xor([], []) do step end; at xor([], []) do step end; at xor([], []) do step end; at xor([], []) do step end;
+        at [] == [] do step end; at length([]) == length([]) ==> true do rewrite impl_true end end; rewrite impl_true end
+      | b :: r2 => at length([]) == length(b :: r2) do rewrite nil_cons end end; at false ==> xor(xor([], []), xor([], b :: r2)) == xor([], b :: r2) do rewrite false_impl end end; rewrite impl_true end
+      end
+    | a :: r1 => at length([]) == length(a :: r1) do rewrite nil_cons end end; rewrite false_impl end
+    end
+  | x :: t => forall m1 => forall m2 => cases m1
+    | [] => at length(x :: t) == length([]) do rewrite cons_nil end end; rewrite false_impl end
+    | a :: r1 => cases m2
+      | [] => at length(x :: t) == length([]) do rewrite cons_nil end end; at false ==> xor(xor(x :: t, a :: r1), xor(x :: t, [])) == xor(a :: r1, []) do rewrite false_impl end end; rewrite impl_true end
+      | b :: r2 =>
+        assume h1 = length(x :: t) == length(a :: r1) =>
+        assume h2 = length(x :: t) == length(b :: r2) =>
+        have l1 = length(t) == length(r1) proof
+          revert h1 => at length(x :: t) do step end; at length(a :: r1) do step end; algebra true end
+        =>
+        have l2 = length(t) == length(r2) proof
+          revert h2 => at length(x :: t) do step end; at length(b :: r2) do step end; algebra true end
+        =>
+        at xor(x :: t, a :: r1) do step end;
+        at xor(x :: t, b :: r2) do step end;
+        at xor(bxor(x, a) :: xor(t, r1), bxor(x, b) :: xor(t, r2)) do step end;
+        at bxor(bxor(x, a), bxor(x, b)) do rewrite bxor_reuse end end;
+        at xor(xor(t, r1), xor(t, r2)) do rewrite ih_t end end;
+        at xor(a :: r1, b :: r2) do step end;
+        rewrite refl end
+      end
+    end
+  end
+in
+
+# Challenges #
+
+# Decrypting an encrypted message recovers the message. #
+theorem otp_correct = forall k: [Bit] -> forall m: [Bit] -> length(k) == length(m) ==> dec(k, enc(k, m)) == m proof
+  assume h = length(k) == length(m) =>
+  at enc(k, m) do step end;
+  at dec(k, xor(k, m)) do step end;
+  at xor(k, xor(k, m)) do rewrite xor_cancel end end;
+  rewrite refl end
+in
+
+# Reusing a key leaks information: XORing two ciphertexts gives the #
+# XOR of their messages. #
+theorem otp_reused_key = forall k: [Bit] -> forall m1: [Bit] -> forall m2: [Bit] ->
+  length(k) == length(m1) ==> length(k) == length(m2) ==> xor(enc(k, m1), enc(k, m2)) == xor(m1, m2) proof
+  assume h1 = length(k) == length(m1) =>
+  assume h2 = length(k) == length(m2) =>
+  at enc(k, m1) do step end;
+  at enc(k, m2) do step end;
+  at xor(xor(k, m1), xor(k, m2)) do rewrite xor_reuse end end;
+  rewrite refl end
+in
+
+# Perfect secrecy: exactly one key maps m to c. That key is #
+# xor(c, m), so the existence half names it. #
+theorem otp_key_exists = forall m: [Bit] -> forall c: [Bit] -> length(m) == length(c) ==> enc(xor(c, m), m) == c proof
+  assume h = length(m) == length(c) =>
+  at enc(xor(c, m), m) do step end;
+  at xor(xor(c, m), m) do rewrite xor_cancel_right end end;
+  rewrite refl end
+in
+
+theorem otp_key_unique = forall m: [Bit] -> forall c: [Bit] -> forall k: [Bit] ->
+  length(k) == length(m) ==> enc(k, m) == c ==> k == xor(c, m) proof
+  assume hk = length(k) == length(m) =>
+  assume h = enc(k, m) == c =>
+  have hm = length(m) == length(k) proof revert hk => algebra true end =>
+  at c do rewriteleft h end end;
+  at enc(k, m) do step end;
+  at xor(xor(k, m), m) do rewrite xor_cancel_right end end;
+  rewrite refl end
+in
+dec([I, O, I, I], enc([I, O, I, I], [O, O, I, O]))
