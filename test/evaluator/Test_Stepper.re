@@ -15,6 +15,90 @@ let tests = (
   "Evaluator.Stepper",
   [
     test_case(
+      "Keep the first ten failures and latest failure per test",
+      `Quick,
+      () => {
+        let calls =
+          List.init(25, ~f=i => Printf.sprintf("check(%d); ", i + 1))
+          |> String.concat(~sep="");
+        let program =
+          parse_exp(
+            "let check = fun x -> test x == 0 end in "
+            ++ calls
+            ++ {|check(0); hint "Other" test false end; test true end; ()|},
+          )
+          |> elaborate;
+        let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, program);
+        let snapshots = EvaluatorState.get_failed_runs(state);
+        let reports = EvaluatorState.get_tests(state);
+        let runs_for = id =>
+          Option.value_exn(Util.Id.Map.find(snapshots, id));
+        switch (reports) {
+        | [(id, reports), (hinted, _), (passing, _)] =>
+          let runs = runs_for(id);
+          let values = snapshot_runs =>
+            List.map(snapshot_runs, ~f=({env, _}: EvaluatorState.failed_run) =>
+              Environment.lookup(env, "x")
+            );
+          let expected = List.init(10, ~f=i => i + 1) @ [25];
+          check(
+            list(option(dhexp_typ)),
+            "each failure keeps its invocation's bindings",
+            List.map(expected, ~f=n =>
+              Some(IdTagged.FreshGrammar.Exp.int(n))
+            ),
+            values(runs),
+          );
+          check(
+            int,
+            "ordinary run reports remain complete",
+            26,
+            List.length(reports),
+          );
+          check(
+            option(dhexp_typ),
+            "a hinted failure keeps its predicate",
+            Some(parse_exp("false")),
+            List.hd(runs_for(hinted))
+            |> Option.map(~f=(run: EvaluatorState.failed_run) =>
+                 run.predicate
+               ),
+          );
+          check(
+            bool,
+            "passing tests have no snapshots",
+            true,
+            Option.is_none(Util.Id.Map.find(snapshots, passing)),
+          );
+          let segment = segment_runs => {
+            ...EvaluatorState.empty,
+            failed_runs:
+              Util.Id.Map.set(Util.Id.Map.empty, ~key=id, ~data=segment_runs),
+          };
+          let latest = List.last_exn(runs);
+          let later_runs = List.init(11, ~f=_ => latest);
+          let merged =
+            EvaluatorState.append(
+              segment(List.take(runs, 10)),
+              segment(later_runs),
+            )
+            |> EvaluatorState.get_failed_runs;
+          check(
+            list(option(dhexp_typ)),
+            "append keeps earlier failures and the latest from a summarized segment",
+            List.map(expected, ~f=n =>
+              Some(IdTagged.FreshGrammar.Exp.int(n))
+            ),
+            values(Option.value_exn(Util.Id.Map.find(merged, id))),
+          );
+        | _ =>
+          fail(
+            "Expected a repeated test, a hinted failure and a passing test",
+          )
+        };
+      },
+    ),
+    test_case(
       "Replay follows ascription and fixpoint visibility",
       `Quick,
       () => {
