@@ -2,9 +2,101 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+let failed_predicate = source => {
+  let program = parse_exp(source) |> elaborate;
+  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, program);
+  switch (EvaluatorState.get_tests(state)) {
+  | [(_, [{status: Fail, replay_predicate: Some(predicate), _}])] => predicate
+  | _ => fail("Expected one recorded failure")
+  };
+};
+
 let tests = (
   "Evaluator.Stepper",
   [
+    test_case(
+      "Replay follows ascription and fixpoint visibility",
+      `Quick,
+      () => {
+        let settings = CoreSettings.on;
+        let check_visible = (source, evaluation) => {
+          let predicate = failed_predicate(source);
+          let trace = settings =>
+            switch (EvaluatorStep.replay_failed_test(~settings, predicate)) {
+            | Some(steps) => steps
+            | None => fail("Expected a replay: " ++ source)
+            };
+          let steps = trace(settings);
+          List.iter(steps, ~f=exp =>
+            switch (
+              EvaluatorStep.get_status(~settings, exp, Environment.empty)
+            ) {
+            | AutoStep(_) =>
+              fail("Replay stopped on a hidden step: " ++ source)
+            | AvailableSteps(_) => ()
+            }
+          );
+          check(
+            dhexp_typ,
+            "ends at failure",
+            parse_exp("false"),
+            List.last_exn(steps),
+          );
+          let expanded =
+            trace({
+              ...settings,
+              evaluation,
+            });
+          check(
+            bool,
+            "showing internal steps expands the replay",
+            true,
+            List.length(expanded) > List.length(steps),
+          );
+        };
+        check_visible(
+          "let f : Int -> Int = fun x -> x + 1 in test f(2) == 4 end",
+          {
+            ...settings.evaluation,
+            show_ascription_steps: true,
+          },
+        );
+        check_visible(
+          "let f = fun n -> if n == 0 then 0 else 1 + f(n - 1) in test f(2) == 1 end",
+          {
+            ...settings.evaluation,
+            show_fixpoints: true,
+          },
+        );
+      },
+    ),
+    test_case(
+      "Hidden parentheses still count toward the replay budget",
+      `Quick,
+      () => {
+        let predicate = failed_predicate("test (1 + 2) == 4 end");
+        check(
+          option(list(dhexp_typ)),
+          "no stop for removing parentheses",
+          Some(List.map(~f=parse_exp, ["1 + 2 == 4", "3 == 4", "false"])),
+          EvaluatorStep.replay_failed_test(
+            ~settings=CoreSettings.on,
+            ~step_limit=3,
+            predicate,
+          ),
+        );
+        check(
+          option(list(dhexp_typ)),
+          "three reductions required",
+          None,
+          EvaluatorStep.replay_failed_test(
+            ~settings=CoreSettings.on,
+            ~step_limit=2,
+            predicate,
+          ),
+        );
+      },
+    ),
     test_case(
       "Replay a hinted test without losing its hint",
       `Quick,
@@ -25,7 +117,10 @@ let tests = (
             option(list(dhexp_typ)),
             "replay shows the failing comparison",
             Some(List.map(~f=parse_exp, ["4 + 1 == 3", "5 == 3", "false"])),
-            EvaluatorStep.replay_failed_test(predicate),
+            EvaluatorStep.replay_failed_test(
+              ~settings=CoreSettings.on,
+              predicate,
+            ),
           );
         | _ => fail("Expected one recorded hinted failure")
         };
@@ -44,13 +139,21 @@ let tests = (
             option(list(dhexp_typ)),
             "the trace retains the failing comparison",
             Some(List.map(~f=parse_exp, ["4 + 1 == 3", "5 == 3", "false"])),
-            EvaluatorStep.replay_failed_test(~step_limit=2, predicate),
+            EvaluatorStep.replay_failed_test(
+              ~settings=CoreSettings.on,
+              ~step_limit=2,
+              predicate,
+            ),
           );
           check(
             option(list(dhexp_typ)),
             "a partial trace does not explain the failure",
             None,
-            EvaluatorStep.replay_failed_test(~step_limit=1, predicate),
+            EvaluatorStep.replay_failed_test(
+              ~settings=CoreSettings.on,
+              ~step_limit=1,
+              predicate,
+            ),
           );
         | _ => fail("Expected one recorded failure")
         };
@@ -65,6 +168,7 @@ let tests = (
           "literal false needs no reductions",
           Some([parse_exp("false")]),
           EvaluatorStep.replay_failed_test(
+            ~settings=CoreSettings.on,
             ~step_limit=0,
             parse_exp("false"),
           ),
@@ -73,7 +177,10 @@ let tests = (
           option(list(dhexp_typ)),
           "true is not a failure",
           None,
-          EvaluatorStep.replay_failed_test(parse_exp("true")),
+          EvaluatorStep.replay_failed_test(
+            ~settings=CoreSettings.on,
+            parse_exp("true"),
+          ),
         );
       },
     ),
@@ -88,7 +195,10 @@ let tests = (
           option(list(dhexp_typ)),
           "a trace that gets stuck at a hole is unavailable",
           None,
-          EvaluatorStep.replay_failed_test(predicate),
+          EvaluatorStep.replay_failed_test(
+            ~settings=CoreSettings.on,
+            predicate,
+          ),
         );
       },
     ),

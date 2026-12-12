@@ -217,7 +217,8 @@ module Update = {
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
-  let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
+  let update =
+      (~settings: Settings.t, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
     | (InspectFailedTest(selection), _) =>
       let test_replay =
@@ -232,7 +233,9 @@ module Update = {
             List.find(~f=((number, _)) => number == run, test.runs);
           let replay =
             report.replay_predicate
-            |> Option.bind(~f=EvaluatorStep.replay_failed_test)
+            |> Option.bind(
+                 ~f=EvaluatorStep.replay_failed_test(~settings=settings.core),
+               )
             |> Option.map(~f=expressions => {
                  let steps = Array.of_list(expressions);
                  TestView.{
