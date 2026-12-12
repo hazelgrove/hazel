@@ -199,12 +199,20 @@ let type_exports_alias_type =
   | _ => Some(type_exports_type(exports))
   };
 
+/* Which kind of item defines a type export. A `type` item is also opened
+   after the module; a nested module's name stays qualified (`M.Inner.T`),
+   so it cannot shadow an outer module of the same name. */
+type type_def_item =
+  | TypeItem
+  | ModuleItem;
+
 /* A module's type exports in order, each with the id of the item that
    defines it (the `type` or nested `module` name), for binding sites.
    A name defined twice exports only its later definition, so `M.T`, the
    opened `T` and the opened constructors all agree on it. */
 let rec collect_type_defs =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Id.t, Typ.t)) =>
+        (ctx: Ctx.t, items: list(Mod.t))
+        : list((Var.t, Id.t, Typ.t, type_def_item)) =>
   items
   |> List.fold(
        ~f=
@@ -212,12 +220,13 @@ let rec collect_type_defs =
            switch (item.term) {
            | ModType(tpat, typ) =>
              switch (tpat.term) {
-             | Var(name) =>
+             /* As with a top-level `type`, a base type can't be redefined */
+             | Var(name) when !Ctx.is_base_typ(name) =>
                let (resolved, alias_ty) =
                  switch (Typ.recursive_def(name, typ)) {
                  | Typ.Recursive(ty_rec) => (ty_rec, ty_rec)
                  | Typ.Plain =>
-                   let locals = List.map(~f=((n, _, _)) => n, acc);
+                   let locals = List.map(~f=((n, _, _, _)) => n, acc);
                    (
                      Typ.normalize(
                        ~expand=n => List.mem(locals, n, ~equal=String.equal),
@@ -229,7 +238,11 @@ let rec collect_type_defs =
                  };
                let ctx =
                  Ctx.extend_alias(ctx, name, TPat.rep_id(tpat), alias_ty);
-               (ctx, [(name, TPat.rep_id(tpat), resolved), ...acc]);
+               (
+                 ctx,
+                 [(name, TPat.rep_id(tpat), resolved, TypeItem), ...acc],
+               );
+             | Var(_)
              | Invalid(_)
              | EmptyHole
              | MultiHole(_) => (ctx, acc)
@@ -239,22 +252,71 @@ let rec collect_type_defs =
                switch (Exp.strip_wrappers(def).term) {
                | Module(inner_items) =>
                  collect_type_defs(ctx, inner_items)
-                 |> List.map(~f=((n, _, ty)) => (n, ty))
+                 |> List.map(~f=((n, _, ty, _)) => (n, ty))
                  |> type_exports_alias_type
                | Var(rhs)
                | Constructor(rhs, _) =>
                  switch (Ctx.lookup_tvar(ctx, rhs)) {
                  | Some(Singleton(exports_ty)) => Some(exports_ty)
-                 | _ => None
+                 | Some(Abstract)
+                 | None => None
                  }
-               | _ => None
+               | Invalid(_)
+               | EmptyHole
+               | MultiHole(_)
+               | DynamicErrorHole(_)
+               | Deferral(_)
+               | Undefined
+               | Atom(_)
+               | DrvQuote(_)
+               | ListLit(_)
+               | Fun(_)
+               | TypFun(_)
+               | Tuple(_)
+               | Label(_)
+               | ExplicitNonlabel
+               | TupLabel(_)
+               | Dot(_)
+               | LivelitName(_)
+               | Let(_)
+               | Theorem(_)
+               | ProofObject(_)
+               | Forall(_)
+               | FixF(_)
+               | TyAlias(_)
+               | Use(_)
+               | Ap(_)
+               | TypAp(_)
+               | DeferredAp(_)
+               | If(_)
+               | Seq(_)
+               | Test(_)
+               | HintedTest(_)
+               | Filter(_)
+               | Closure(_)
+               | Parens(_)
+               | Projector(_)
+               | Cons(_)
+               | ListConcat(_)
+               | UnOp(_)
+               | BinOp(_)
+               | BuiltinFun(_)
+               | Match(_)
+               | TupleExtension(_)
+               | Asc(_)
+               | ModuleExp(_) => None
                };
              switch (mpat_names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
                let ctx =
                  Ctx.extend_alias(ctx, name, MPat.rep_id(mp), exports_ty);
-               (ctx, [(name, MPat.rep_id(mp), exports_ty), ...acc]);
-             | _ => (ctx, acc)
+               (
+                 ctx,
+                 [(name, MPat.rep_id(mp), exports_ty, ModuleItem), ...acc],
+               );
+             | ([], _)
+             | ([_, _, ..._], _)
+             | ([_], None) => (ctx, acc)
              };
            | ModLet(_)
            | ModExp(_)
@@ -266,7 +328,7 @@ let rec collect_type_defs =
      )
   |> snd
   /* Latest first: keep the first occurrence of each name, reversing back. */
-  |> List.fold(~init=([], []), ~f=((seen, kept), (name, _, _) as def) =>
+  |> List.fold(~init=([], []), ~f=((seen, kept), (name, _, _, _) as def) =>
        List.mem(seen, name, ~equal=String.equal)
          ? (seen, kept) : ([name, ...seen], [def, ...kept])
      )
@@ -274,7 +336,7 @@ let rec collect_type_defs =
 
 let collect_type_exports =
     (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
-  collect_type_defs(ctx, items) |> List.map(~f=((n, _, ty)) => (n, ty));
+  collect_type_defs(ctx, items) |> List.map(~f=((n, _, ty, _)) => (n, ty));
 
 /* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
    would be read by FunctionSugar.detect as a RETURN-type annotation. */
