@@ -581,5 +581,34 @@ let tests = (
         };
       },
     ),
+    test_case(
+      "a long type the panel shows is laid out over several lines",
+      `Quick,
+      () => {
+        /* the definition printed beside an alias's binder: a type the
+           panel draws itself, not an alias expansion under one */
+        let long_def = "type R = (first = String, age = Int, last = String, shape = (Float, Float, Float)) in 1";
+        let binder_info =
+          find(infos(long_def), ~f=info =>
+            switch (info) {
+            | InfoTPat({message: Some(TPatOk(Alias("R", _))), _}) => true
+            | _ => false
+            }
+          );
+        let broken =
+          at_window_width(480, () =>
+            Web.CursorInspector.expanded_view(
+              ~globals=panel_globals(~expanded=true, ()),
+              caret_on(Some(binder_info)),
+            )
+          )
+          |> with_class("code-box-container")
+          |> List.hd_exn
+          |> raw_text
+          |> String.strip
+          |> String.mem(_, '\n');
+        check(bool, "the definition is broken over lines", true, broken);
+      },
+    ),
   ],
 );
