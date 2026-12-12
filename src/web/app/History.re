@@ -98,11 +98,11 @@ module Update = {
     };
 
   /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport, sidebar and its filter) rather than the snapshot's: a snapshot from before
-     the first font measurement, or before a zoom, holds stale metrics, and
-     sidebar changes are not undo steps (Settings.Update). The culling
-     range belongs to the live editor, so it is kept only when the restored
-     state shows the same editor; otherwise it is reset to None for
+     viewport, sidebar and its filter) rather than the snapshot's: a snapshot
+     from before the first font measurement, or before a zoom, holds stale
+     metrics, and sidebar changes are not undo steps (Settings.Update). The
+     culling range belongs to the live editor, so it is kept only when the
+     restored state shows the same editor; otherwise it is reset to None for
      Main.seed_visible_rows to re-measure, as Page.update_model does on a
      slide or mode switch. */
   let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
