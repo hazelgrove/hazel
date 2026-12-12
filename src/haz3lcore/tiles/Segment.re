@@ -984,6 +984,17 @@ let rec reassemble = (seg: t): t =>
  *
  * Call reassemble after to combine the newly-matched shards. */
 
+let is_multishard_orphan = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) => !Tile.is_complete(t) && List.length(t.shards) > 1
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
+/* Whether presplit_orphans would change anything. */
+let has_multishard_orphan = List.exists(~f=is_multishard_orphan);
+
 /* Split multi-shard orphan tiles into individual singleton shards,
  * extracting children as flat segments between them. This allows
  * the main rescan to handle each shard independently for matching.
@@ -994,8 +1005,7 @@ let presplit_orphans = (seg: t): t =>
   |> List.concat_map(
        ~f=
          fun
-         | Piece.Tile(t)
-             when !Tile.is_complete(t) && List.length(t.shards) > 1 => {
+         | Piece.Tile(t) as p when is_multishard_orphan(p) => {
              let rec interleave = (shards, children) =>
                switch (shards) {
                | [] => []
@@ -1024,19 +1034,24 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
-let rescan = (seg: t): t => {
-  let has_incomplete =
-    List.exists(
-      ~f=
-        p =>
-          switch (p) {
-          | Piece.Tile(t) => !Tile.is_complete(t)
-          | _ => false
-          },
-      seg,
-    );
-  if (!has_incomplete) {
-    seg;
+let has_incomplete =
+  List.exists(
+    ~f=
+      fun
+      | Piece.Tile(t) => !Tile.is_complete(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
+  );
+
+/* Also says whether any piece came out different, so a caller can skip
+   comparing the whole segment. A conversion can hand back a piece equal
+   to the one it replaces (an orphan shard already carrying its
+   ancestor's id), so the flag compares that one piece. */
+let rescan_changed = (seg: t): (t, bool) => {
+  let changed = ref(false);
+  if (!has_incomplete(seg)) {
+    (seg, false);
   } else {
     /* Walk left-to-right with a STACK of expectation frames.
      * Each incomplete tile pushes a new frame with its missing shards.
@@ -1086,6 +1101,9 @@ let rescan = (seg: t): t => {
             | Some(target_shard) when shard_idx(target_shard) > max_idx =>
               let idx = shard_idx(target_shard);
               let converted = Piece.Tile(target_shard);
+              if (converted != hd) {
+                changed := true;
+              };
               let entries =
                 List.filter(~f=((k, _)) => !String.equal(k, tok), entries);
               /* If this frame is exhausted, pop to previous frame */
@@ -1115,7 +1133,8 @@ let rescan = (seg: t): t => {
           };
         }
       };
-    go(seg);
+    let seg = go(seg);
+    (seg, changed^);
   };
 };
 
