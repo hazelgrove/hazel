@@ -260,11 +260,12 @@ let tests = (
     ),
     /* f0 = fun _ -> 0, and f(k+1) = fun _ -> fk as a closure over the
        environment that binds fk. Each inserted value is normalised once,
-       so this is linear in the chain's length. Normalising each value
-       twice, once to list its free names and again to insert it, took
-       time exponential in the length. */
+       so this takes time polynomial in the chain's length. Normalising
+       each value twice, once to list its free names and again to insert
+       it, took time exponential in the length (a regression hangs this
+       test rather than failing it). */
     test_case(
-      "a chain of closures is normalised in linear time",
+      "a chain of closures is normalised without blowing up",
       `Quick,
       () => {
         let depth = 40;
@@ -286,6 +287,47 @@ let tests = (
           named,
           "f" ++ Int.to_string(depth),
           expected(depth),
+          Substitution.in_exp(chain(depth), Exp.var(name(depth))),
+        );
+      },
+    ),
+    /* As above, but f1 = fun f0 -> f0 and f(k+2) = fun (f(k+1), fk) ->
+       (f(k+1), fk): each body shadows the names its environment binds, so
+       no value from the environment is inserted. Normalising the values of
+       shadowed names anyway took time exponential in the chain's length. */
+    test_case(
+      "values of names a binder shadows are not normalised",
+      `Quick,
+      () => {
+        let depth = 40;
+        let name = k => "f" ++ Int.to_string(k);
+        let names = k => k == 1 ? [name(0)] : [name(k - 1), name(k - 2)];
+        let pat = (~prime, k) => {
+          let p = x => Pat.var(prime ? x ++ "'" : x);
+          k == 1 ? p(name(0)) : Pat.tuple(List.map(~f=p, names(k)));
+        };
+        let body = (~prime, k) => {
+          let v = x => Exp.var(prime ? x ++ "'" : x);
+          k == 1 ? v(name(0)) : Exp.tuple(List.map(~f=v, names(k)));
+        };
+        let fun_ = (~prime, k) =>
+          Exp.fn(pat(~prime, k), body(~prime, k), None, None);
+        let rec chain = k =>
+          k == 0
+            ? Environment.of_list([
+                (name(0), Exp.fn(Pat.wild(), Exp.int(0), None, None)),
+              ])
+            : {
+              let env = chain(k - 1);
+              Environment.extend(
+                env,
+                (name(k), Exp.closure(env, fun_(~prime=false, k))),
+              );
+            };
+        check(
+          named,
+          "f" ++ Int.to_string(depth),
+          fun_(~prime=true, depth),
           Substitution.in_exp(chain(depth), Exp.var(name(depth))),
         );
       },

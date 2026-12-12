@@ -27,41 +27,27 @@
     environment (#3019).
  */
 
-/* Every name `e` uses as a variable, free or bound (binders that are
- * never used aren't listed). */
-let var_names = (e: Exp.t): list(Var.t) => {
-  let found = ref([]);
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=
-        (cont, e) => {
-          switch (Exp.term_of(e)) {
-          | Var(x) => found := [x, ...found^]
-          | _ => ()
-          };
-          cont(e);
-        },
-      e,
-    );
-  List.dedup_and_sort(~compare=String.compare, found^);
-};
-
 /* The names a renamed binder must not take, besides those the environment
- * lists: the ones free in the expression. Only worked out once a binder is
- * renamed. */
-type avoid = Lazy.t(list(Var.t));
+ * lists: the ones free in the expression. */
+type avoid = list(Var.t);
 
-let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
-  go(lazy(Exp.free_vars(exp)), prepare(env, exp), exp)
+let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
+  let free = Exp.free_vars(exp);
+  go(free, prepare(env, free), exp);
+}
 
-/* `env` ready for `go`: each value it puts in `exp` is normalised once,
- * here, so `go` inserts it as it is, and each name v free in such a value
- * is listed as v ↦ v, unless `env` already lists it. Normalising a value
- * again at each insertion would take time exponential in the depth of a
- * chain of closures. */
-and prepare = (env: Environment.t(Exp.t), exp: Exp.t) => {
+/* `env` ready for `go` on an expression whose free names are `free`: each
+ * value it puts in the expression is normalised once, here, so `go`
+ * inserts it as it is, and each name v free in such a value is listed as
+ * v ↦ v, unless `env` already lists it. Normalising a value again at each
+ * insertion would take time exponential in the depth of a chain of
+ * closures. Only free names are looked up: `go` never inserts the value of
+ * a name a binder in the expression shadows, so normalising it would be
+ * wasted, and exponential again when such values shadow names in turn.
+ * (`Exp.free_vars` can list a bound name as free, which only costs time.) */
+and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
-    List.filter_map(var_names(exp), ~f=y =>
+    List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
       | Some({term: Var(x), _}) when String.equal(x, y) => None
       | Some(v) => Some((y, in_exp(Environment.empty, v)))
@@ -193,7 +179,7 @@ and in_pat =
       (env_acc |> Environment.extend(_, (x, Exp.fresh(Var(x)))), p);
     } else {
       let rec fresh = x =>
-        listed(x) || List.mem(Lazy.force(avoid), x, ~equal=String.equal)
+        listed(x) || List.mem(avoid, x, ~equal=String.equal)
           ? fresh(Var.next_name(x)) : x;
       let x' = fresh(Var.next_name(x));
       (
