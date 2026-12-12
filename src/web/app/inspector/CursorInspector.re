@@ -204,24 +204,22 @@ let type_text = (typ: Typ.t): string =>
 let alias_expansion = (~globals: Globals.t, typ: Typ.t): list(Node.t) =>
   switch (expansion_ctx^) {
   | Some(ctx) when globals.settings.inspector_expanded =>
-    switch (Typ.normalize(ctx, typ)) {
-    | expanded =>
-      let shown = type_text(expanded);
-      shown == type_text(typ)
-      || List.mem(expansions_shown^, shown, ~equal=String.equal)
-        ? []
-        : {
-          expansions_shown := [shown, ...expansions_shown^];
-          [
-            div(
-              ~attrs=[clss(["ci-alias-expansion"])],
-              [text("="), print_type(~globals, expanded)],
-            ),
-          ];
-        };
-    /* normalize fails after 1000 nested expansions */
-    | exception (Failure(_)) => []
-    }
+    /* normalize does not raise: past 1000 nested expansions it gives the
+       type back unexpanded */
+    let expanded = Typ.normalize(ctx, typ);
+    let shown = type_text(expanded);
+    shown == type_text(typ)
+    || List.mem(expansions_shown^, shown, ~equal=String.equal)
+      ? []
+      : {
+        expansions_shown := [shown, ...expansions_shown^];
+        [
+          div(
+            ~attrs=[clss(["ci-alias-expansion"])],
+            [text("="), print_type(~globals, expanded)],
+          ),
+        ];
+      };
   | Some(_)
   | None => []
   };
@@ -1269,24 +1267,27 @@ let tpat_view =
   };
 };
 
-let view_of_info = (~globals, ci): list(Node.t) => {
-  let wrapper = status_view => [term_view(~globals, ci), status_view];
+/* What the inspector says of the item: its types, and what is wrong. The
+   bar puts it after the header (view_of_info); the panel shows it alone. */
+let status_of_info = (~globals, ci: Info.t): Node.t =>
   switch (ci) {
-  | Secondary(_) => wrapper(div([]))
-  | InfoMod({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoSig({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoExp({cls, message, _} as ie) =>
-    wrapper(exp_view(~globals, cls, message, ie))
-  | InfoPat({cls, message, _} as ip) =>
-    wrapper(pat_view(~globals, cls, message, ip))
+  | Secondary(_) => div([])
+  | InfoMod({cls, _}) => div_ok([text(cls |> Cls.show)])
+  | InfoSig({cls, _}) => div_ok([text(cls |> Cls.show)])
+  | InfoMPat({cls, _}) => div_ok([text(cls |> Cls.show)])
+  | InfoExp({cls, message, _} as ie) => exp_view(~globals, cls, message, ie)
+  | InfoPat({cls, message, _} as ip) => pat_view(~globals, cls, message, ip)
   | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
-    wrapper(typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
+    typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
   | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
-    wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
-  | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
+    tpat_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
+  | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
   };
-};
+
+let view_of_info = (~globals, ci): list(Node.t) => [
+  term_view(~globals, ci),
+  status_of_info(~globals, ci),
+];
 
 let inspector_view = (~globals: Globals.t, ci): Node.t =>
   div(
@@ -1412,32 +1413,51 @@ let panel_height: ref(option(int)) = ref(Stdlib.Option.none);
 let resize_grip = (): Node.t => {
   open Js_of_ocaml;
   let bottom = ref(0.);
-  let rec handle_mousemove = event => {
-    let y: float = Js.Unsafe.coerce(event)##.clientY;
+  /* the document's listeners while a drag lasts */
+  let listeners: ref(list(Dom_html.event_listener_id)) = ref([]);
+  let stop_listening = () => {
+    List.iter(listeners^, ~f=Dom_html.removeEventListener);
+    listeners := [];
+  };
+  let handle_mousemove = (event: Js.t(Dom_html.mouseEvent)) => {
+    let y = float_of_int(event##.clientY);
     let h =
       max(60, min(int_of_float(bottom^ -. y), int_of_float(bottom^)));
     panel_height := Some(h);
     switch (JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) =>
-      Js.Unsafe.coerce(elem)##.style##.height :=
-        Js.string(string_of_int(h) ++ "px")
+      elem##.style##.height := Js.string(string_of_int(h) ++ "px")
     | None => ()
     };
-  }
-  and handle_mouseup = _ => {
-    let doc = Js.Unsafe.coerce(Dom_html.document);
-    let _ = doc##removeEventListener("mousemove", handle_mousemove);
-    let _ = doc##removeEventListener("mouseup", handle_mouseup);
-    ();
+    Js._true;
+  };
+  let handle_mouseup = _ => {
+    stop_listening();
+    Js._true;
   };
   let handle_mousedown = _ => {
     switch (JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) => bottom :=  elem##getBoundingClientRect##.bottom
     | None => ()
     };
-    let doc = Js.Unsafe.coerce(Dom_html.document);
-    let _ = doc##addEventListener("mousemove", handle_mousemove);
-    let _ = doc##addEventListener("mouseup", handle_mouseup);
+    /* a drag whose mouseup was missed (released outside the window) has
+       left its listeners: one drag listens at a time */
+    stop_listening();
+    listeners :=
+      [
+        Dom_html.addEventListener(
+          Dom_html.document,
+          Dom_html.Event.mousemove,
+          Dom_html.handler(handle_mousemove),
+          Js._false,
+        ),
+        Dom_html.addEventListener(
+          Dom_html.document,
+          Dom_html.Event.mouseup,
+          Dom_html.handler(handle_mouseup),
+          Js._false,
+        ),
+      ];
     /* no text selection while dragging */
     Effect.Prevent_default;
   };
@@ -1475,11 +1495,7 @@ let expanded_view =
       let status =
         Fun.protect(
           ~finally=() => expansion_ctx := None,
-          () =>
-            switch (view_of_info(~globals, ci)) {
-            | [_term, status] => [status]
-            | parts => parts
-            },
+          () => status_of_info(~globals, ci),
         );
       let height =
         switch (panel_height^) {
@@ -1490,7 +1506,10 @@ let expanded_view =
         };
       div(
         ~attrs=[Attr.id("ci-expanded"), clss(["ci-expanded"]), ...height],
-        [resize_grip(), div(~attrs=[clss(["ci-expanded-body"])], status)],
+        [
+          resize_grip(),
+          div(~attrs=[clss(["ci-expanded-body"])], [status]),
+        ],
       );
     }
   };

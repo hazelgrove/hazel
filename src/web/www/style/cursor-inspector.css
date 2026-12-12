@@ -347,7 +347,7 @@
 #page>.context-inspector {
   position: absolute;
   z-index: var(--context-inspector-z);
-  bottom: 2em;
+  bottom: var(--bottom-bar-height);
   min-width: 10em;
   max-height: 11.15em;
   overflow: auto;
@@ -432,7 +432,7 @@
   z-index: var(--context-inspector-z);
   left: 0;
   right: 0;
-  bottom: 2em;
+  bottom: var(--bottom-bar-height);
   /* as tall as what it shows, up to this, until its top edge is dragged
      (which sets a height, any up to the window's top) */
   max-height: 40vh;
