@@ -449,9 +449,7 @@ let scroll_vertically_into_view_ancestors =
 let scroll_container_cache: ref(option(Js.t(Dom_html.element))) =
   ref(None);
 let connected = (el: Js.t(Dom_html.element)): bool =>
-  try(Js.to_bool(Js.Unsafe.get(el, "isConnected"))) {
-  | _ => false
-  };
+  Js.to_bool(Js.Unsafe.get(el, "isConnected"));
 let find_scroll_container_cached =
     (element: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) => {
   let valid = (el: Js.t(Dom_html.element)): bool =>

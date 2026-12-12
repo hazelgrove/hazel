@@ -1,9 +1,9 @@
-/* caret reveal without forced layout while typing. the caret's row is
+/* Caret reveal without forced layout while typing. The caret's row is
    model data (CaretDec publishes (row, row_height) at render); only the
    editor's origin in its scroll container and the scroll state need the
-   DOM. a reveal after a pause reads them into mirrors; reveals
-   within a burst are arithmetic plus a scrollTop write. a
-   throttled rAF check re-reads ground truth and heals drift */
+   DOM. A reveal after a pause reads them into mirrors; reveals within a
+   burst are arithmetic plus a scrollTop write. A throttled rAF check
+   re-reads ground truth and heals drift. */
 
 open Js_of_ocaml;
 

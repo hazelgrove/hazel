@@ -13,11 +13,10 @@ open Virtual_dom.Vdom;
    come from the rendered DOM, read once a display first shows and again
    when AfterLayout's observer reports its size changed, and positions are
    patched before paint. The pass is solved PER code container, each
-   against its own line ends —
-   CodeWithStatics writes them onto the container as `data-row-ends` (via
-   `row_ends_attr`) from that editor's Measured, so multi-cell views
-   (exercises, derivations, instructor tutorials) never read another
-   cell's rows or collide across cells. The base render position
+   against its own line ends — CodeWithStatics writes them onto the
+   container as `data-row-ends` (via `row_ends_attr`) from that editor's
+   Measured, so multi-cell views (exercises, derivations, instructor
+   tutorials) never read another cell's rows or collide across cells. The base render position
    (ProjectorView.offside_base) is reproduced as the single-row floor, so
    nothing moves unless staggering demands it. */
 
@@ -199,6 +198,8 @@ let solve =
 
 let place = ((el: Js.t(Dom_html.element), left: string)): unit => {
   let left = Js.string(left);
+  /* JS strings: `!==` is JS's strict inequality, which compares primitive
+     strings by value */
   if (el##.style##.left !== left) {
     el##.style##.left := left;
   };
@@ -239,6 +240,11 @@ let measure = (els: list(Js.t(Dom_html.element))): Util.AfterLayout.write => {
 
 let watcher = lazy(Util.AfterLayout.watcher(measure));
 
+/* new displays awaiting the scheduled measure: at most one is queued, so
+   a hidden tab, where after_display still runs (Incr_dom's setTimeout
+   fallback) but no layout pass does, doesn't pile up reads */
+let unmeasured: ref(list(Js.t(Dom_html.element))) = ref([]);
+
 let update = (~font_metrics: FontMetrics.t): unit => {
   metrics := font_metrics;
   sizes :=
@@ -253,11 +259,22 @@ let update = (~font_metrics: FontMetrics.t): unit => {
     );
   parsed := List.filter(((c, _, _)) => Util.JsUtil.connected(c), parsed^);
   /* new displays: watched for size changes from now, and measured once
-     the browser has laid them out */
+     the browser has laid them out. The observer reports a newly watched
+     element too, so most are read twice in that pass; the scheduled read
+     is for the 0×0 ones, which it doesn't report and which would
+     otherwise keep their container unplaced */
   switch (place_all()) {
   | [] => ()
   | els =>
     List.iter(Util.AfterLayout.watch(Lazy.force(watcher)), els);
-    Util.AfterLayout.schedule(() => measure(els));
+    let queued = unmeasured^;
+    unmeasured := List.filter(el => !List.memq(el, queued), els) @ queued;
+    if (queued == []) {
+      Util.AfterLayout.schedule(() => {
+        let els = unmeasured^;
+        unmeasured := [];
+        measure(els);
+      });
+    };
   };
 };
