@@ -172,8 +172,8 @@ module Model = {
   };
 
   /* [m]'s slides with the incremental caches of [from]'s editors for the
-     same slides (CellEditor.Model.with_caches_of), showing their statics
-     and runs until the typing debounce analyzes [m]'s programs */
+     same slides (CellEditor.Model.with_caches_of) and their statics and
+     runs until [m]'s programs are analyzed and re-evaluated */
   let with_caches_of = (~from: t, m: t): t => {
     let editor_of = name =>
       List.find_map(

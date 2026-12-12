@@ -62,9 +62,10 @@ module Model = {
     },
   };
 
-  /* [model] showing [from]'s statics and run until it's analyzed, as
-     after a keystroke: an undone or redone program waits for the typing
-     debounce. Its persisted result (stepper, theorems) stays its own.
+  /* [model] with [from]'s statics and run until it's analyzed: an undone
+     or redone program is analyzed at once (History.restore_now) and shows
+     [from]'s run until it re-evaluates, as after a keystroke. Its
+     persisted result (stepper, theorems) stays its own.
      Each field named, so a new one is placed here */
   let with_statics_of = (~from: t, model: t): t => {
     editor: {

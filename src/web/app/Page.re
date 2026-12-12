@@ -65,8 +65,8 @@ module Store = {
 
 /* undo and redo restore programs; their editors' incremental caches stay,
    which hit for what the step didn't change (snapshots drop theirs:
-   History.compact), and so do their statics and runs, shown until the
-   typing debounce analyzes the restored program */
+   History.compact), and so do their statics and runs, which the restored
+   program's own replace at once (History.restore_now) */
 let carry_over = (~from: Model.t, m: Model.t): Model.t => {
   let carry = (a, b) => ScratchMode.Model.with_caches_of(~from=a, b);
   switch (from.editors, m.editors) {

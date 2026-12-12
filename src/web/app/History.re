@@ -8,8 +8,11 @@ let capped_undo_stack_size = 250;
    would pin memory per edit; restore rebuilds them from the zipper:
    syntax via the mark_old dummy, incrementally with the live editors'
    parse and measure caches (Page.carry_over), which hit for every piece
-   the step didn't change. Statics and results are the live ones until
-   the typing debounce analyzes and re-evaluates, as after a keystroke */
+   the step didn't change. An undo or redo is one discrete edit, so it is
+   analyzed at once rather than after the typing debounce (restore_now):
+   the live statics it carries are never shown for the restored program,
+   and the result is the live one only until re-evaluation, as after a
+   keystroke */
 let dummy_syntax =
   lazy(
     Haz3lcore.CachedSyntax.mark_old(
@@ -68,6 +71,14 @@ let compact = (m: Page.Model.t): Page.Model.t => {
     },
 };
 
+/* undo and redo restore a whole program in one step: analyze it now, as
+   a projector commit is, rather than after the typing debounce, so the
+   carried-over statics (Page.carry_over) never show for it */
+let restore_now = (m: Page.Model.t): Page.Model.t => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  m;
+};
+
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type state = Page.Model.t;
@@ -118,10 +129,10 @@ module Update = {
         model |> Updated.raise_invalid_action;
       | [x, ...rest] => {
           ...x,
-          /* its analysis waits for the debounce (Page.carry_over) */
           is_edit: true,
           model: {
-            current: Page.carry_over(~from=model.current, x.model),
+            current:
+              Page.carry_over(~from=model.current, x.model) |> restore_now,
             undo_stack: rest,
             redo_stack: [
               {
@@ -142,7 +153,8 @@ module Update = {
           ...x,
           is_edit: true,
           model: {
-            current: Page.carry_over(~from=model.current, x.model),
+            current:
+              Page.carry_over(~from=model.current, x.model) |> restore_now,
             undo_stack: [
               {
                 ...x,
