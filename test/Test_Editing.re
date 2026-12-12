@@ -4045,6 +4045,11 @@ let char_selection_tests = [
       @ [Select(Resize(Local(Left, ByToken)))],
     ~goal={|foo ¦~hel§lo|},
   ),
+  test(
+    ~name="Select by token left from an Inner caret with empty selection",
+    ~acts=mk({|foo hel¦lo|}) @ [Select(Resize(Local(Left, ByToken)))],
+    ~goal={|foo ~¦hello§|},
+  ),
   /* C. Grow then shrink (round-trip) */
   test(
     ~name="Grow right 2 then shrink left 2 returns to start",
