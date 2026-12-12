@@ -53,6 +53,13 @@ let marked_shown = (name, program, ~show, expected) =>
 /* The marked nodes of any sort have the messages `expected`, in any order. */
 let marks_anywhere = marked_shown(~show=message_of);
 
+/* The marked nodes, each shown as its sort and message, are `expected`, in
+   any order. */
+let marks_by_sort =
+  marked_shown(~show=(info: Info.t) =>
+    Sort.show(Info.sort_of(info)) ++ ": " ++ message_of(info)
+  );
+
 /* Exactly one node of any sort is marked, and its message is `message`. */
 let one_mark_anywhere = (name, program, message) =>
   marks_anywhere(name, program, [message]);
@@ -673,31 +680,31 @@ let tests = (
       "let f : poly b -> poly a -> (b, a) = (? : poly a -> poly b -> (a, Int)) in f",
       "Expecting type b but got inconsistent type Int",
     ),
-    marks_anywhere(
+    marks_by_sort(
       "A polymorphic type whose binder is named after a base type is marked whole",
       "let f : poly a -> a = (? : poly Int -> Int) in f",
       [
-        "Can't shadow type Int",
-        "Expecting type poly a -> a but got inconsistent type poly Int -> Int",
+        "TPat: Can't shadow type Int",
+        "Typ: Expecting type poly a -> a but got inconsistent type poly Int -> Int",
       ],
     ),
-    marks_anywhere(
+    marks_by_sort(
       "An expected polymorphic type whose binder names a base type steps into its body under the written binder",
       "let f : poly Int -> Int = (? : poly a -> a) in f",
       [
-        "Can't shadow type Int",
-        "Expecting type Int but got inconsistent type a",
+        "TPat: Can't shadow type Int",
+        "Typ: Expecting type Int but got inconsistent type a",
       ],
     ),
-    marks_anywhere(
+    marks_by_sort(
       "A base-type binder renamed under another of that name is still marked whole",
       "let x : poly Int -> Bool = (? : poly Int -> proof_of let f : poly a -> a = (? : poly Int -> Int) in true end) in x",
       [
-        "Can't shadow type Int",
-        "Can't shadow type Int",
-        "Can't shadow type Int",
-        "Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f = (?) in\ntrue end",
-        "Expecting type poly a -> a but got inconsistent type poly Int -> Int",
+        "TPat: Can't shadow type Int",
+        "TPat: Can't shadow type Int",
+        "TPat: Can't shadow type Int",
+        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f = (?) in\ntrue end",
+        "Typ: Expecting type poly a -> a but got inconsistent type poly Int -> Int",
       ],
     ),
     one_mark_on_typ(
@@ -802,44 +809,44 @@ let tests = (
       "let f : poly a -> poly b -> (Int, (a, Bool)) = (? : poly ? -> poly a -> (Int, (a, String))) in f",
       "Expecting type poly a -> (poly b -> (Int, (a, Bool))) but got inconsistent type poly ? -> (poly a -> (Int, (a, String)))",
     ),
-    marks_anywhere(
+    marks_by_sort(
       "An expected inner base-type binder under a ? binder does not rename the written binder to a base type",
       "let f : poly a -> poly Int -> (a, Int) = (? : poly ? -> poly a -> (?, [a])) in f",
       [
-        "Can't shadow type Int",
-        "Expecting type poly a -> (poly Int -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, [a]))",
+        "TPat: Can't shadow type Int",
+        "Typ: Expecting type poly a -> (poly Int -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, [a]))",
       ],
     ),
-    marks_anywhere(
+    marks_by_sort(
       "An expected inner base-type binder with a compound misfit under a ? binder is marked whole",
       "let f : poly a -> poly Int -> (a, (Int, Bool)) = (? : poly ? -> poly a -> (?, (a, String))) in f",
       [
-        "Can't shadow type Int",
-        "Expecting type poly a -> (poly Int -> (a, (Int, Bool))) but got inconsistent type poly ? -> (poly a -> (?, (a, String)))",
+        "TPat: Can't shadow type Int",
+        "Typ: Expecting type poly a -> (poly Int -> (a, (Int, Bool))) but got inconsistent type poly ? -> (poly a -> (?, (a, String)))",
       ],
     ),
-    marks_anywhere(
+    marks_by_sort(
       "A sum with a repeated constructor is marked whole",
       "let x : (A + B(Int)) = (? : (A + A + B(String))) in x",
       [
-        "Constructor A already used in this sum",
-        "Expecting type + A + B(Int) but got inconsistent type + A + A+ B(String)",
+        "Typ: Constructor A already used in this sum",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + A+ B(String)",
       ],
     ),
-    marks_anywhere(
+    marks_by_sort(
       "A sum with an entry that is not a constructor is marked whole",
       "let x : (A + B(Int)) = (? : (A + B(String) + Int)) in x",
       [
-        "Expected a constructor, found type Int",
-        "Expecting type + A + B(Int) but got inconsistent type + A + B(String)+ Int",
+        "Typ: Expected a constructor, found type Int",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String)+ Int",
       ],
     ),
-    marks_anywhere(
+    marks_by_sort(
       "A recursive type whose binder is named after a base type is marked whole",
       "let x : rec u -> u = (? : rec Int -> Int) in x",
       [
-        "Can't shadow type Int",
-        "Expecting type rec u -> u but got inconsistent type rec Int -> Int",
+        "TPat: Can't shadow type Int",
+        "Typ: Expecting type rec u -> u but got inconsistent type rec Int -> Int",
       ],
     ),
     one_mark_on_typ(
