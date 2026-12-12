@@ -249,7 +249,7 @@ module StoreConfig =
   });
 
 /* Each slide's agent conversation lives on its own key, in the layout
-   Scratch uses (`config:<persistence key>:agent`), rather than inside
+   Scratch uses (see [AgentPersist]) (`config:<persistence key>:agent`), rather than inside
    StoreConfig: that blob is rewritten on every autosave, and a long
    conversation is far too large to serialize that often. */
 module AgentStore = {
@@ -258,7 +258,7 @@ module AgentStore = {
   let save_current = (model: Model.t): unit => {
     let (config_type, {agent, _}: Model.slide) =
       Model.get_current_slide(model);
-    ScratchMode.Persist.save_agent_if_changed(
+    AgentPersist.save_if_changed(
       prefix,
       Model.persistence_key(config_type),
       agent,
@@ -274,10 +274,7 @@ module AgentStore = {
             (
               config_type,
               switch (
-                ScratchMode.Persist.load_agent(
-                  prefix,
-                  Model.persistence_key(config_type),
-                )
+                AgentPersist.load(prefix, Model.persistence_key(config_type))
               ) {
               | Some(agent) => {
                   ...slide,
