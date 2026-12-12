@@ -328,8 +328,9 @@ let update_maps_after_binding =
 /* The incremental cache works only outside calls: no entry is recorded,
    reused, or used to update the reuse map inside a function call. Every
    site that depends on this rule asks this predicate (reuse_check below;
-   Evaluator's eval_1 for body_reuse_map and eval_4_reuse's shortcut), so
-   changing the rule here changes it everywhere. */
+   Evaluator's eval_1 for body_reuse_map, eval_4_reuse's shortcut and
+   eval_5_state_merge's isolated state for entries to record and replay),
+   so changing the rule here changes it everywhere. */
 let caches_here = (call_stack: CallStack.t): bool =>
   List.is_empty(call_stack);
 

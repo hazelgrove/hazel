@@ -101,7 +101,8 @@ let cold_test = () => {
   check(dhexp_typ, "the program's value", parse_exp("6085"), result);
   /* 206,834 steps on 2026-10-12; 96,438 on 2026-11-03, once a value
      already done no longer bounces through the trampoline and a bind
-     that only passes a value through is skipped */
+     that only passes a value through is skipped; 96,444 on 2026-12-12,
+     after merging dev */
   within_budget("cold run", ~budget=106_000, steps);
 };
 

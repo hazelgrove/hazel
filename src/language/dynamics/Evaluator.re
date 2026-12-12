@@ -459,10 +459,12 @@ let rec evaluate =
       };
     };
 
-  // [PERF] We collect separate states for top-level expressions so we can replay those states.
+  /* [PERF] Where the incremental cache works, each expression collects
+     its own state, which eval_4_reuse records in its entry and a reuse
+     replays; inside a call the caller's state is shared. */
   let eval_5_state_merge =
       (~call_stack: CallStack.t, ~delegations, ~state, ~expr_id, env, exp) =>
-    if (List.is_empty(call_stack)) {
+    if (IncrEval.caches_here(call_stack)) {
       let inner_state =
         ref(EvaluatorState.empty_at(parent_state^.step_count));
       let.trampoline final_value =
