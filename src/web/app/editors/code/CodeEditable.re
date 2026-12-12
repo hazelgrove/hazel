@@ -529,6 +529,12 @@ module View = {
     );
   };
 
+  /* ~lines defaults to false here, unlike CellEditor.View.view (which
+     defaults to true and so honours the Line Numbers setting for every
+     program cell): this raw editor is also used directly for inline program
+     fragments (the stepper's rewrite, scrutinee and pattern editors, and
+     evaluation/stepper results via CodeSelectable), which should not show
+     line numbers, so program cells opt in via CellEditor. */
   let view =
       (
         ~globals: Globals.t,
