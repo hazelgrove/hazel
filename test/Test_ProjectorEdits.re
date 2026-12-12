@@ -64,9 +64,7 @@ let case_ = (~idx=0, name, source, updates) =>
 
 /* Re-set a projector's syntax to its own lifted-and-lowered syntax, as the
    Table/CSV operations do (lift_syntax ~inline=false appends a trailing
-   newline that SetSyntax must trim). Refractors take the other branch of
-   SetSyntax, which drops a paren layer, wraps the new syntax in one, and
-   re-registers (so the refractor's contents gain a paren layer). */
+   newline that SetSyntax must trim). */
 let resyntax_case = (name, kind, source, inner, expected) =>
   test_case(
     name,
@@ -96,6 +94,49 @@ let resyntax_case = (name, kind, source, inner, expected) =>
       check(
         string,
         "program text after SetSyntax",
+        expected,
+        PersistentZipper.to_string(z'),
+      );
+    },
+  );
+
+/* Pick a card in a probe's card renderer: the one production caller of
+   refractor SetSyntax. Build the probe's info as RefractorView.mk_data does, put
+   the card with CardRenderer.put (~inline=true), and route it through the
+   refractor branch of SetSyntax. A tuple-valued probe must keep its parens
+   in the renderer's syntax, or put has no term to lift. */
+let probe_card_case = (name, source, card, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = parse(source);
+      let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+      let refractors =
+        z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      let (id, entry) = List.hd_exn(refractors);
+      let syntax = CachedSyntax.refractor_syntax_piece(id, parsed.term_data);
+      let seg =
+        CardRenderer.put(
+          info(Refractors.to_projector(syntax, id, entry)),
+          card,
+        )
+        |> Option.value_exn;
+      let z' =
+        ProjectorPerform.go(
+          parsed.term_data,
+          SetSyntax(0, Probe, seg),
+          z,
+          parsed.projector_list,
+          List.map(~f=fst, refractors),
+          ~elaborated=parsed.term,
+          ~root=Exp,
+        )
+        |> Result.ok
+        |> Option.value_exn;
+      check(
+        string,
+        "program text after picking a card",
         expected,
         PersistentZipper.to_string(z'),
       );
@@ -146,12 +187,11 @@ let tests = (
       "[]",
       "let rows = ^^csv([]) in rows",
     ),
-    resyntax_case(
-      "probe refractor SetSyntax",
-      Probe,
-      "^^probe(1 + 2)",
-      "1 + 2",
-      "^^probe((1 + 2))",
+    probe_card_case(
+      "probe card renderer pick",
+      "^^probe((Spades, Jack))",
+      (Hearts, Four),
+      "^^probe((Hearts, Four))",
     ),
   ],
 );
