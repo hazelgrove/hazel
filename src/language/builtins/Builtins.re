@@ -56,6 +56,22 @@ exception HazelFnNotRecursiveFunction(Var.t);
    not in the scope of whoever calls it (a user's `let drop = ...` must not
    change what `slice` does). Left open, the FixF would be closed over the
    call-site environment when it is looked up. */
+/* Close each Hazel-defined builtin over `env` extended with those before it. */
+let close_hazel_fns =
+    (env: Environment.t(Exp.t), fns: list(hazel_fn)): Environment.t(Exp.t) =>
+  List.fold_left(
+    fns,
+    ~init=env,
+    ~f=(env, {name, imp, _}: hazel_fn) => {
+      let (term, rewrap) = Exp.unwrap(imp);
+      switch (term) {
+      | FixF(p, body, None) =>
+        Environment.extend(env, (name, FixF(p, body, Some(env)) |> rewrap))
+      | _ => raise(HazelFnNotRecursiveFunction(name))
+      };
+    },
+  );
+
 let env_init: Environment.t(Exp.t) = {
   let primitives =
     builtins
@@ -68,18 +84,7 @@ let env_init: Environment.t(Exp.t) = {
        )
     |> List.map(~f=imp_of_builtin)
     |> List.fold_left(~f=Environment.extend, ~init=Environment.empty);
-  List.fold_left(
-    hazel_fns,
-    ~init=primitives,
-    ~f=(env, {name, imp, _}: hazel_fn) => {
-      let (term, rewrap) = Exp.unwrap(imp);
-      switch (term) {
-      | FixF(p, body, None) =>
-        Environment.extend(env, (name, FixF(p, body, Some(env)) |> rewrap))
-      | _ => raise(HazelFnNotRecursiveFunction(name))
-      };
-    },
-  );
+  close_hazel_fns(primitives, hazel_fns);
 };
 
 let closure_env: Environment.t(Exp.t) = env_init;
