@@ -851,12 +851,10 @@ let expand_arrow_fits_one_column = () => {
     row_height: 20.,
     col_width: 9.,
   };
-  Alcotest.(check(bool))(
-    "arrow base is no wider than one column",
-    true,
-    Float.(
-      2. *. ET.expand_arrow_half_width(font_metrics) <= font_metrics.col_width
-    ),
+  Alcotest.(check(string))(
+    "arrow base is exactly one column wide",
+    "position: absolute; top: 20.000000px; border-left-width: 4.500000px; border-right-width: 4.500000px; border-top-width: 4.500000px;",
+    ET.expand_arrow_style(font_metrics),
   );
 };
 

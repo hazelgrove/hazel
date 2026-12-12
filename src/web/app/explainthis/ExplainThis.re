@@ -325,19 +325,23 @@ let mk_explanation =
   );
 };
 
+/* Shared by the specificity menu and the expand arrow: both sit just
+   below the pattern. */
+let below_pattern_pos = (font_metrics: FontMetrics.t): string =>
+  sprintf("position: absolute; top: %fpx;", font_metrics.row_height);
+
 /* The expand arrow is a CSS triangle whose base is one character cell
    wide, so it never extends past a single-character pattern like `x`. */
-let expand_arrow_half_width = (font_metrics: FontMetrics.t): float =>
-  font_metrics.col_width /. 2.;
-
-let expand_arrow_style = (font_metrics: FontMetrics.t): string =>
+let expand_arrow_style = (font_metrics: FontMetrics.t): string => {
+  let half = font_metrics.col_width /. 2.;
   sprintf(
-    "position: absolute; top: %fpx; border-left-width: %fpx; border-right-width: %fpx; border-top-width: %fpx;",
-    font_metrics.row_height,
-    expand_arrow_half_width(font_metrics),
-    expand_arrow_half_width(font_metrics),
-    expand_arrow_half_width(font_metrics),
+    "%s border-left-width: %fpx; border-right-width: %fpx; border-top-width: %fpx;",
+    below_pattern_pos(font_metrics),
+    half,
+    half,
+    half,
   );
+};
 
 let expander_deco =
     (
@@ -367,8 +371,7 @@ let expander_deco =
           col: 0,
         }
       };
-    let specificity_pos =
-      sprintf("position: absolute; top: %fpx;", font_metrics.row_height);
+    let specificity_pos = below_pattern_pos(font_metrics);
 
     let specificity_style =
       Attr.create(
