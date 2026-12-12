@@ -489,10 +489,11 @@ module Update = {
     };
   };
 
-  /* Entering Tutorial opens its task reference panel. Leaving Tutorial while
-     on TaskReference (which only exists in Tutorial) closes the sidebar
-     instead of falling back to another panel; any other panel the user
-     explicitly chose stays as it was. */
+  /* One rule for every mode switch: first normalize away panels the target
+     mode lacks (TaskReference outside Tutorial), then, only if no panel is
+     showing, open the target mode's default panel. A panel the user has
+     visible is never replaced, so entering Tutorial opens TaskReference only
+     when the sidebar is closed. */
   let sidebar_on_mode_change =
       (
         ~from_mode: Editors.Model.mode,
@@ -503,16 +504,18 @@ module Update = {
     if (Editors.Model.equal_mode(from_mode, to_mode)) {
       sidebar;
     } else {
-      switch (to_mode) {
-      | Tutorial => {
-          ...sidebar,
-          panel: TaskReference,
-          show: true,
-        }
-      | Scratch
-      | Documentation
-      | Exercises
-      | Config => Model.normalize_sidebar_for_mode(~mode=to_mode, sidebar)
+      let s = Model.normalize_sidebar_for_mode(~mode=to_mode, sidebar);
+      if (s.show) {
+        s;
+      } else {
+        let d = Model.default_settings_for_mode(to_mode).sidebar;
+        d.show
+          ? {
+            ...s,
+            panel: d.panel,
+            show: true,
+          }
+          : s;
       };
     };
 

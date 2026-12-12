@@ -322,9 +322,13 @@ let mode_transitions = () => {
     after_probes.panel,
   );
 
-  /* Entering Tutorial opens TaskReference even from closed or already-TaskReference state */
+  /* Entering Tutorial opens TaskReference only when no panel is showing */
+  let probes_closed = {
+    ...probes_open,
+    show: false,
+  };
   List.iter(
-    [Settings.Model.init.sidebar, probes_open, task_ref_open],
+    [Settings.Model.init.sidebar, probes_closed, task_ref_open],
     ~f=before => {
       let after =
         Page.Update.sidebar_on_mode_change(
@@ -337,6 +341,36 @@ let mode_transitions = () => {
         panel_testable,
         "entering Tutorial selects TaskReference",
         TaskReference,
+        after.panel,
+      );
+    },
+  );
+
+  /* Entering Tutorial never replaces a panel the user has open */
+  let settings_open = {
+    ...Settings.Model.init.sidebar,
+    panel: Settings,
+    show: true,
+  };
+  List.iter(
+    [probes_open, settings_open],
+    ~f=before => {
+      let after =
+        Page.Update.sidebar_on_mode_change(
+          ~from_mode=Scratch,
+          ~to_mode=Tutorial,
+          before,
+        );
+      check(
+        bool,
+        "entering Tutorial keeps open sidebar open",
+        true,
+        after.show,
+      );
+      check(
+        panel_testable,
+        "entering Tutorial keeps the open panel",
+        before.panel,
         after.panel,
       );
     },
@@ -664,6 +698,20 @@ let page_store_load_and_mode_switches = () => {
       "ShowConfig keeps Settings panel",
       Settings,
       config_with_settings.globals.settings.sidebar.panel,
+    );
+    let tutorial_from_config =
+      page_update(Editors(SwitchMode(Tutorial)), config_with_settings);
+    check(
+      bool,
+      "Config -> Tutorial keeps explicitly open Settings sidebar",
+      true,
+      tutorial_from_config.globals.settings.sidebar.show,
+    );
+    check(
+      panel_testable,
+      "Config -> Tutorial keeps Settings panel",
+      Settings,
+      tutorial_from_config.globals.settings.sidebar.panel,
     );
 
     /* 6. Page.Store.load normalizes saved Tutorial TaskReference when loading Scratch */
