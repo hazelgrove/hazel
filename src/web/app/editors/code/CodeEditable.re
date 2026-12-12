@@ -284,6 +284,21 @@ module Selection = {
     };
   };
 
+  /* Editor bindings win; the debug console only gets the Shift+F-keys
+     that no binding claims, so a new Shift+F-key binding needs no
+     exception here */
+  let key_fallback = (k: Key.t): option(Update.t) =>
+    switch (Keyboard.handle_key_event(k)) {
+    | Some(a) => Some(Update.Perform(a))
+    | None =>
+      switch (k) {
+      | {key: D(key), shift: Down, meta: Up, ctrl: Up, alt: Up, _}
+          when Keyboard.is_f_key(key) =>
+        Some(Update.DebugConsole(key))
+      | _ => None
+      }
+    };
+
   let handle_key_event =
       (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
     fun
@@ -347,20 +362,7 @@ module Selection = {
     /* Shift+F10 opens context menu (VS Code convention) */
     | {key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _} =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
-    | {
-        key: D(key),
-        sys: Mac | PC,
-        shift: Down,
-        meta: Up,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-        /* Shift+F12 is Go to Next Use */
-        when Keyboard.is_f_key(key) && key != "F12" =>
-      Some(Update.DebugConsole(key))
-    | k =>
-      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
+    | k => key_fallback(k);
 
   let handle_key_event = (~selection, model: Model.t, key: Key.t) =>
     /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled

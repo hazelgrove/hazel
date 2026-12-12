@@ -6584,6 +6584,39 @@ let goto_uses_tests = [
       );
     },
   ),
+  /* The editor's key dispatch: a binding wins over the debug console,
+     which only gets the Shift+F-keys no binding claims */
+  test_case(
+    "editor keys: Shift+F12 is bound, other Shift+F-keys go to the debug console",
+    `Quick,
+    () => {
+      let key = (k, shift) =>
+        Web.CodeEditable.Selection.key_fallback({
+          key: Key.D(k),
+          code: k,
+          sys: Key.PC,
+          shift,
+          meta: Key.Up,
+          ctrl: Key.Up,
+          alt: Key.Up,
+        })
+        |> Option.map(~f=Web.CodeEditable.Update.show);
+      let some = u => Some(Web.CodeEditable.Update.show(u));
+      check(
+        option(string),
+        "Shift+F12",
+        some(Perform(Move(Goal(CycleUsesOfIndicatedBinding)))),
+        key("F12", Key.Down),
+      );
+      check(
+        option(string),
+        "Shift+F11",
+        some(DebugConsole("F11")),
+        key("F11", Key.Down),
+      );
+      check(option(string), "F5", None, key("F5", Key.Up));
+    },
+  ),
   /* With a selection: the move unselects to the focus, then goes from
      there; if there is nowhere to go it still unselects (no Cant_move),
      as Goto definition does */
