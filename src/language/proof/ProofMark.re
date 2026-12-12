@@ -21,7 +21,7 @@ type t =
   | MalformedEqualityName
   /* Axiom: the named equality rule is not in scope. */
   | UnknownEquality(string)
-  /* Axiom: the cited theorem mentions variables the
+  /* Axiom / revert / alias: the cited theorem mentions variables the
    * program has rebound since it was stated (`rebound`), so it is about
    * their earlier bindings. */
   | CitesCaptured({
@@ -38,14 +38,17 @@ type t =
    * of its binders unassigned, so the rewrite would bring them into the
    * goal free. */
   | UnderdeterminedInstantiation({equality: string})
-  /* Axiom: a `with <var> = <exp>` clause named something that is not a
-   * binder of the cited rule. The goal passes through, as with the other
-   * citation marks.
+  /* Axiom / revert: a `with <var> = <exp>` clause named something that
+   * is not a binder of the cited rule (axiom) or of the reverted fact
+   * (revert). The goal passes through, as with the other citation marks.
    * `var` is the offending name, or "?" for a non-variable slot. */
   | UnknownInstantiationVar({
       equality: string,
       var: string,
     })
+  /* Revert: a `with` clause was supplied but the in-scope fact has no
+   * `forall` to eliminate. */
+  | RevertFactNotQuantified({var: string})
   /* Focus: the goal has no match of `selector` at `index`, counting
    * matches from 0, left to right. */
   | PatternNotFound({
@@ -57,9 +60,17 @@ type t =
   | NothingToStep
   /* Forall: incoming goal isn't a `forall`/`fun`-binder. */
   | ExpectedForallGoal
+  /* Assume: incoming goal isn't `<assumption> ==> ...`. */
+  | ExpectedImplicationGoal({assumption: Exp.t})
   /* Forall: the name the binder gives the variable is also free in the
    * goal it would be put around, so it would capture that use. */
-  | BinderCaptures({var: string});
+  | BinderCaptures({var: string})
+  /* Generalize: the argument isn't a bare in-scope variable (a peeled
+   * binder that can be re-quantified). */
+  | MalformedGeneralize
+  /* Revert: no in-scope fact matches the reverted expression. Less
+   * urgent than a broken axiom citation. */
+  | UnknownFactReverted;
 
 let compare = (a: t, b: t): int =>
   Int.compare(Variants.to_rank(a), Variants.to_rank(b));

@@ -158,6 +158,20 @@ let tests = (
       )
     ),
     test_case(
+      "a theorem is citable while its names keep their meaning", `Quick, () =>
+      List.iter(
+        citations,
+        ~f=citation => {
+          let (pm, proof) =
+            run_named(
+              "u",
+              t_about_f ++ citing_t(~k=1, ~goal="true", citation),
+            );
+          check_proven(citation, pm, proof);
+        },
+      )
+    ),
+    test_case(
       "a theorem about a name the program has rebound can't be cited",
       `Quick,
       () =>
@@ -182,6 +196,71 @@ let tests = (
           };
         },
       )
+    ),
+    test_case(
+      "citing a theorem about a rebound name is marked with that name",
+      `Quick,
+      () => {
+        let captured =
+          ProofMark.CitesCaptured({
+            theorem: "t",
+            rebound: ["f"],
+          });
+        List.iter(
+          [
+            "at f(1) do rewrite t end end",
+            "revert t => ?",
+            "alias h = t => ?",
+            "revert f(1) == 2 => ?",
+          ],
+          ~f=proof => {
+            let (pm, p) =
+              run_named(
+                "u",
+                t_about_f
+                ++ f_rebound
+                ++ "theorem u = f(1) == 2 proof "
+                ++ proof
+                ++ " in u",
+              );
+            Alcotest.check(
+              Alcotest.bool,
+              proof ++ " is marked\n" ++ dump(pm, p),
+              true,
+              has_mark_kind(pm, p, Poly.equal(captured)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "the mark lists every rebound name the theorem mentions, and no other",
+      `Quick,
+      () => {
+        let (pm, p) =
+          run_named(
+            "u",
+            "let f = fun x: Int -> x in let g = fun x: Int -> x in let k = 0 in "
+            ++ "theorem t = f(1) == g(1) proof ? in "
+            ++ "let g = fun x: Int -> x + 1 in let k = 1 in let f = fun x: Int -> x + 2 in "
+            ++ "theorem u = false proof revert t => ? in u",
+          );
+        Alcotest.check(
+          Alcotest.bool,
+          "marked\n" ++ dump(pm, p),
+          true,
+          has_mark_kind(
+            pm,
+            p,
+            Poly.equal(
+              ProofMark.CitesCaptured({
+                theorem: "t",
+                rebound: ["f", "g"],
+              }),
+            ),
+          ),
+        );
+      },
     ),
     test_case(
       "the message names the theorem and the rebound variables",

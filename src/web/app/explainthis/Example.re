@@ -102,12 +102,18 @@ let mk_theorem = mk_tile(Theorem, Exp);
 let mk_forall = mk_tile(Forall, Exp);
 let proof_seq = () => mk_monotile(CellJoin, Proof);
 let mk_proof_forall = mk_tile(ProofForall, Proof);
+let mk_assume = mk_tile(ProofAssumeNamed, Proof);
+let mk_generalize = mk_tile(ProofGeneralize, Proof);
+let mk_revert = mk_tile(ProofRevert, Proof);
+let mk_revert_with = mk_tile(ProofRevertWith, Proof);
 let mk_axiom = mk_tile(ProofAxiom, Proof);
 let mk_axiom_with = mk_tile(ProofAxiomWith, Proof);
 let mk_axiom_rev = mk_tile(ProofAxiomRev, Proof);
 let mk_axiom_rev_with = mk_tile(ProofAxiomRevWith, Proof);
 let mk_eval_step = mk_tile(ProofEval, Proof);
 let mk_focus = mk_tile(ProofFocus, Proof);
+let mk_have = mk_tile(ProofHaveNamed, Proof);
+let mk_alias = mk_tile(ProofAlias, Proof);
 let linebreak = () => Piece.Secondary(Secondary.mk_newline(Id.mk()));
 let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
 
