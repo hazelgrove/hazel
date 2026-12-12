@@ -138,14 +138,15 @@ module Model = {
                       spec: RuleSpec.of_spec(rule),
                     }),
                 }
-              | _ => res
+              | None => res
               }
             )
           | _ => res
           }
         )
       );
-    | _ => None
+    | Prelude
+    | Setup => None
     };
   };
 
