@@ -226,15 +226,18 @@ let status_view =
     )
   | ResultOk(_) =>
     switch (test_results) {
-    | Some({total, passing, _}) when total > 0 && total == passing =>
-      div(
-        ~attrs=[Attr.class_("checkmark-container")],
-        [div(~attrs=[Attr.class_("checkmark")], [text("🤩")])],
-      )
-    | Some({total, _}) when total > 0 =>
-      div(~attrs=[Attr.class_("checkmark-grey")], [text("🤔")])
-    | Some(_)
     | None => div([])
+    | Some({total, passing, _}) =>
+      if (total == 0) {
+        div([]);
+      } else if (passing == total) {
+        div(
+          ~attrs=[Attr.class_("checkmark-container")],
+          [div(~attrs=[Attr.class_("checkmark")], [text("🤩")])],
+        );
+      } else {
+        div(~attrs=[Attr.class_("checkmark-grey")], [text("🤔")]);
+      }
     }
   };
 
