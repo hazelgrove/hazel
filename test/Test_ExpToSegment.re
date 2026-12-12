@@ -1403,7 +1403,7 @@ let result_display_test =
     `Quick,
     () => {
       /* Mirror the browser result pipeline: evaluate, replace_all_ids (as
-         evaluate_and_limit does), print with of_core display settings. */
+         Evaluator.Limited.evaluate does), print with of_core display settings. */
       let display = (e: Language.Exp.t) =>
         print_seg(
           PrettySegment.prettify(

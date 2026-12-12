@@ -42,7 +42,7 @@ commented. Forks get the check but not the comment.
 ### What it measures
 
 **Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
-evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
+evaluator's trampoline takes (`Evaluator.evaluate_counting_trampoline_steps_limited`, the
 count the budgets use) on a cold run of every program in `hazel-programs/` and
 of `bench/eval-bench.hz`, after statics and elaboration
 (`StandaloneProgram.prepare`, as the CLI and the budgets set programs up).

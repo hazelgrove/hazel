@@ -394,7 +394,7 @@ def render_work(work, lines, full, harness):
     tpct = 100.0 * (th - tb) / tb if tb else 0.0
     lines.append(
         f"Steps the evaluator's trampoline takes on a cold run "
-        f"(`Evaluator.evaluate_counting_work_limited`), over {work['compared']} programs "
+        f"(`Evaluator.evaluate_counting_trampoline_steps_limited`), over {work['compared']} programs "
         f"(`hazel-programs/` and `bench/eval-bench.hz`). Deterministic: any "
         f"difference is a real one. Significant: a change of at least "
         f"{WORK_PCT:g}% and {WORK_MIN_STEPS} steps.")

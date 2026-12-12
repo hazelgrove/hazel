@@ -1,16 +1,5 @@
 // INVARIANT: this evaluate function should never return an expression with closures.
 
-type yielding_evaluation;
-
-type yielding_result =
-  | EvaluationCompleted((Exp.t, EvaluatorState.t))
-  | EvaluationYielded(yielding_evaluation);
-
-[@deriving (show({with_path: false}), sexp, yojson)]
-type limited_result =
-  | LimitedCompleted((Exp.t, EvaluatorState.t))
-  | StepLimitExceeded;
-
 let evaluate:
   (
     ~prev: EvaluatorState.incr_eval=?,
@@ -23,7 +12,7 @@ let evaluate:
 /* evaluate, also returning the work done: the steps the trampoline
    actually took, a reused result counting as one. Unlike the state's
    step_count, it drops when results are reused. For Test_PerfBudgets. */
-let evaluate_counting_work:
+let evaluate_counting_trampoline_steps:
   (
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
@@ -32,11 +21,11 @@ let evaluate_counting_work:
   ) =>
   ((Exp.t, EvaluatorState.t), int);
 
-/* evaluate_counting_work under a step limit: None if the program has not
-   finished after step_limit steps. One evaluation both guards against a
-   program that diverges and counts the work of one that does not
-   (bench/perf_work.re). */
-let evaluate_counting_work_limited:
+/* evaluate_counting_trampoline_steps under a step limit: None if the
+   program has not finished after step_limit steps. One evaluation both
+   guards against a program that diverges and counts the work of one that
+   does not (bench/perf_work.re). */
+let evaluate_counting_trampoline_steps_limited:
   (
     ~step_limit: int,
     ~prev: EvaluatorState.incr_eval=?,
@@ -46,33 +35,46 @@ let evaluate_counting_work_limited:
   ) =>
   option(((Exp.t, EvaluatorState.t), int));
 
-let evaluate_and_limit:
-  (
-    ~step_limit: int,
-    ~prev: EvaluatorState.incr_eval=?,
-    ~eval_info: EvalInfo.t=?,
-    ~env: Environment.t(Exp.t),
-    ~reuse_map: IncrEval.reuse_map=?,
-    ~outbox: ref(IncrEval.outbox(EvaluatorState.t))=?,
-    Exp.t
-  ) =>
-  limited_result;
+module Limited: {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type result =
+    | LimitedCompleted((Exp.t, EvaluatorState.t))
+    | StepLimitExceeded;
 
-let start_yielding_evaluation:
-  (
-    ~prev: EvaluatorState.incr_eval=?,
-    ~eval_info: EvalInfo.t=?,
-    ~env: Environment.t(Exp.t),
-    ~reuse_map: IncrEval.reuse_map=?,
-    ~reuse_stream: IncrEval.t(EvaluatorState.t)=?,
-    Exp.t
-  ) =>
-  yielding_evaluation;
+  let evaluate:
+    (
+      ~step_limit: int,
+      ~prev: EvaluatorState.incr_eval=?,
+      ~eval_info: EvalInfo.t=?,
+      ~env: Environment.t(Exp.t),
+      ~reuse_map: IncrEval.reuse_map=?,
+      ~outbox: ref(IncrEval.outbox(EvaluatorState.t))=?,
+      Exp.t
+    ) =>
+    result;
+};
 
-let run_yielding_slice:
-  (~step_budget: int, yielding_evaluation) => yielding_result;
+module Yielding: {
+  type t;
 
-let yielding_step_count: yielding_evaluation => int;
+  let step_count: t => int;
 
-let drain_streaming_outbox:
-  yielding_evaluation => IncrEval.outbox(EvaluatorState.t);
+  let drain_outbox: t => IncrEval.outbox(EvaluatorState.t);
+
+  type result =
+    | EvaluationCompleted((Exp.t, EvaluatorState.t))
+    | EvaluationYielded(t);
+
+  let start:
+    (
+      ~prev: EvaluatorState.incr_eval=?,
+      ~eval_info: EvalInfo.t=?,
+      ~env: Environment.t(Exp.t),
+      ~reuse_map: IncrEval.reuse_map=?,
+      ~reuse_stream: IncrEval.t(EvaluatorState.t)=?,
+      Exp.t
+    ) =>
+    t;
+
+  let run_slice: (~step_budget: int, t) => result;
+};
