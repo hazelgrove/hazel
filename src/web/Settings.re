@@ -548,7 +548,13 @@ module Update = {
       }
     )
     |> Updated.return(
-         ~scroll=Never,
+         /* opening or closing the cursor inspector's panel resizes the
+            editor: a caret that was in view stays in view */
+         ~scroll=
+           switch (action) {
+           | InspectorExpanded => IfCaretVisible
+           | _ => Never
+           },
          ~historic=
            switch (action) {
            | Evaluation(ShowSettings) => false

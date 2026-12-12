@@ -122,7 +122,8 @@ type t =
   | ToggleShowStepperFilters
   | ToggleShowHiddenSteps
   | ToggleShowSidebar
-  | ToggleShowDocsFeedback;
+  | ToggleShowDocsFeedback
+  | ToggleInspectorExpanded;
 
 type action_meta = {
   label: string,
@@ -457,6 +458,12 @@ let meta = (a: t): action_meta =>
       label: "Toggle Show Docs Feedback",
       section: Settings,
       mdIcon: "tune",
+      default_binding: Unbound,
+    }
+  | ToggleInspectorExpanded => {
+      label: "Toggle Full Types in Inspector",
+      section: Settings,
+      mdIcon: "unfold_more",
       default_binding: Unbound,
     }
   };

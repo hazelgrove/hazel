@@ -1472,8 +1472,11 @@ let resize_grip = (): Node.t => {
     };
     Js._true;
   };
+  /* the drag has resized the editor above the panel: keep the caret in
+     view */
   let handle_mouseup = _ => {
     stop_listening();
+    JsUtil.scroll_cursor_into_view_if_needed();
     Js._true;
   };
   let handle_mousedown = _ => {

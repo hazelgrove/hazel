@@ -32,6 +32,20 @@ let every_action_reachable = () => {
   );
 };
 
+/* The cursor inspector's full view opens from the palette, or a key the
+   user binds on the config slide, like every other settings toggle. */
+let inspector_expanded_listed = () =>
+  check(
+    bool,
+    "ToggleInspectorExpanded is a Settings action",
+    true,
+    List.mem(
+      A.in_section(Settings),
+      A.ToggleInspectorExpanded,
+      ~equal=Poly.equal,
+    ),
+  );
+
 let tests = [
   (
     "ShortcutAction",
@@ -41,6 +55,11 @@ let tests = [
         "all_sections reaches every action",
         `Quick,
         every_action_reachable,
+      ),
+      test_case(
+        "the inspector's full view is a settings toggle",
+        `Quick,
+        inspector_expanded_listed,
       ),
     ],
   ),

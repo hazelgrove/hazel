@@ -685,6 +685,10 @@ module Selection = {
            ToggleShowDocsFeedback,
          ),
          of_shortcut(
+           ~action=inject(Globals(Set(InspectorExpanded))),
+           ToggleInspectorExpanded,
+         ),
+         of_shortcut(
            ~action=inject(Globals(Set(CompletionDisplay(Quiver)))),
            CompletionDisplayQuiver,
          ),
