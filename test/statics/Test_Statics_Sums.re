@@ -7,6 +7,48 @@ let tests = (
   "Statics.Sums",
   [
     Alcotest.test_case(
+      "bare constructors in nested patterns; nullary not marked",
+      `Quick,
+      () => {
+        let missing = code =>
+          code
+          |> parse_exp
+          |> statics
+          |> errors
+          |> List.concat_map(~f=snd)
+          |> List.dedup_and_sort(~compare=Poly.compare)
+          |> List.filter(
+               ~f=
+                 fun
+                 | Language.Mark.ConstructorMissingArg(_) => true
+                 | _ => false,
+             );
+        let x = [Language.Mark.ConstructorMissingArg("X")];
+        let check = (name, code, expected) =>
+          Alcotest.(check(bool))(
+            name,
+            true,
+            List.equal(Poly.equal, missing(code), expected),
+          );
+        check(
+          "paren",
+          "type T = +X(Int)+Y in case (Y : T) | (X) => 1 | Y => 2 end",
+          x,
+        );
+        check(
+          "tuple",
+          "type T = +X(Int)+Y in case ((Y, 1) : (T, Int)) | (X, _) => 1 | _ => 2 end",
+          x,
+        );
+        check("fun", "type T = +X(Int)+Y in fun X -> 1", x);
+        check(
+          "nullary",
+          "type T = +X(Int)+Y in case (Y : T) | (X)(n) => n | Y => 2 end",
+          [],
+        );
+      },
+    ),
+    Alcotest.test_case(
       "constructor missing its argument in a let pattern",
       `Quick,
       () => {
