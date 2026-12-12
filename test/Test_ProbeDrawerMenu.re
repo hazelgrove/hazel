@@ -30,6 +30,11 @@ let probe_sample = (): (Statics.Info.t, Sample.t) => {
   };
 };
 
+/* Records `a` when the effect runs (not when it is built), so the
+   recorded order is the order the actions are dispatched in. */
+let record = (log, a) =>
+  Ui_effect.of_sync_fun(() => log := [a, ...log^], ());
+
 /* A drawer whose table view is active, recording the actions it asks for. */
 let mk_ctx = (~locals, ~parents): ProbeProj.probe_ctx => {
   let (statics, sample) = probe_sample();
@@ -53,14 +58,8 @@ let mk_ctx = (~locals, ~parents): ProbeProj.probe_ctx => {
     settings: ProbeProj.Settings.s^,
     dynamics,
     utility: info.utility,
-    parent: a => {
-      parents := [a, ...parents^];
-      Ui_effect.Ignore;
-    },
-    local: a => {
-      locals := [a, ...locals^];
-      Ui_effect.Ignore;
-    },
+    parent: record(parents),
+    local: record(locals),
     sort: Exp,
     active_renderer_id: Some("table"),
     auto_rich_ready: false,
@@ -103,14 +102,14 @@ let fake_target =
     |])
   );
 
-let right_click = (~ctrl=false, node) =>
+let pointerdown = (~button, ~alt=false, ~ctrl=false, node) =>
   H.trigger(
     node,
     ~event_name="onpointerdown",
     ~extra_fields=
       Js_of_ocaml.Js.Unsafe.[
-        ("button", inject(2)),
-        ("altKey", inject(Js_of_ocaml.Js._false)),
+        ("button", inject(button)),
+        ("altKey", inject(Js_of_ocaml.Js.bool(alt))),
         ("ctrlKey", inject(Js_of_ocaml.Js.bool(ctrl))),
         ("metaKey", inject(Js_of_ocaml.Js._false)),
         ("clientX", inject(130)),
@@ -120,6 +119,13 @@ let right_click = (~ctrl=false, node) =>
         ("preventDefault", inject(Js_of_ocaml.Js.wrap_callback(() => ()))),
       ],
   );
+
+let right_click = (~ctrl=false, node) => pointerdown(~button=2, ~ctrl, node);
+
+let toggles_dropdown = (ctx: ProbeProj.probe_ctx, locals) => {
+  let did = ProbeProj.dropdown_id(List.hd_exn(ctx.dynamics.samples));
+  List.exists(locals^, ~f=a => Poly.equal(a, ProbeProj.ToggleDropdown(did)));
+};
 
 let tests = (
   "ProbeDrawerMenu",
@@ -133,14 +139,11 @@ let tests = (
           let parents = ref([]);
           let ctx = mk_ctx(~locals, ~parents);
           right_click(rich_view(ctx));
-          let did = ProbeProj.dropdown_id(List.hd_exn(ctx.dynamics.samples));
           check(
             bool,
             "toggles this sample's dropdown",
             true,
-            List.exists(locals^, ~f=a =>
-              Poly.equal(a, ProbeProj.ToggleDropdown(did))
-            ),
+            toggles_dropdown(ctx, locals),
           );
           check(
             bool,
@@ -149,6 +152,41 @@ let tests = (
             List.exists(parents^, ~f=a =>
               Poly.equal(a, ProjectorBase.FocusById(ctx.id))
             ),
+          );
+        },
+      )
+    ),
+    test_case("Alt + left-click on a rich drawer opens the menu", `Quick, () =>
+      with_open_dropdown(
+        None,
+        () => {
+          let locals = ref([]);
+          let parents = ref([]);
+          let ctx = mk_ctx(~locals, ~parents);
+          pointerdown(~button=0, ~alt=true, rich_view(ctx));
+          check(
+            bool,
+            "toggles this sample's dropdown",
+            true,
+            toggles_dropdown(ctx, locals),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A plain left-click is left to the rich view's own handlers", `Quick, () =>
+      with_open_dropdown(
+        None,
+        () => {
+          let locals = ref([]);
+          let parents = ref([]);
+          let ctx = mk_ctx(~locals, ~parents);
+          pointerdown(~button=0, rich_view(ctx));
+          check(
+            int,
+            "no actions",
+            0,
+            List.length(locals^) + List.length(parents^),
           );
         },
       )
@@ -214,6 +252,34 @@ let tests = (
                 check(bool, "offers Hide table", true, has("Hide table"));
               },
             );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Hide closes the menu before toggling the rich view",
+      `Quick,
+      () => {
+        let locals = ref([]);
+        let parents = ref([]);
+        let ctx = mk_ctx(~locals, ~parents);
+        let did = ProbeProj.dropdown_id(List.hd_exn(ctx.dynamics.samples));
+        with_open_dropdown(Some(did), () =>
+          pointerdown(
+            ~button=0,
+            H.select_first_exn(
+              rich_view(ctx),
+              ~selector=".sample-context-menu .rich-probe-action",
+            ),
+          )
+        );
+        check(
+          bool,
+          "SetDropdown(None), then ToggleModal",
+          true,
+          switch (List.rev(locals^)) {
+          | [SetDropdown(None), ToggleModal(_)] => true
+          | _ => false
           },
         );
       },
