@@ -230,16 +230,19 @@ let type_text = (typ: Typ.t): string =>
 
 /* In the full view, a type that names an alias also shows what it stands
    for: each alias replaced by its definition, and the aliases in that, and
-   so on (Typ.normalize). A recursive alias stops at its own name, which
-   its definition's `rec` binds. The expansion is printed as the type is,
+   so on (Typ.normalize). A recursive alias stops at its own name. The
+   expansion is printed as the type is,
    so its variables link to their binders and carry the same tags. */
 let alias_expansion =
     (~globals: Globals.t, ~ctx: Ctx.t, typ: Typ.t): list(Node.t) =>
   switch (expansion_ctx^) {
   | Some(expansion_ctx) when globals.settings.inspector_expanded =>
-    /* normalize does not raise: past 1000 nested expansions it gives the
-       type back unexpanded */
-    let expanded = Typ.normalize(expansion_ctx, typ);
+    /* only aliases expand: a variable that names no alias here, such as
+       a recursive alias's own name in its definition, stays as written
+       rather than becoming a hole. normalize does not raise: past 1000
+       nested expansions it gives the type back unexpanded. */
+    let expanded =
+      Typ.normalize(~expand=Ctx.is_alias(expansion_ctx), expansion_ctx, typ);
     let shown = type_text(expanded);
     shown == type_text(typ)
     || List.mem(expansions_shown^, shown, ~equal=String.equal)

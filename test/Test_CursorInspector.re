@@ -626,5 +626,36 @@ let tests = (
         check(int, "the shadowed T is tagged", 1, List.length(tags));
       },
     ),
+    test_case(
+      "a recursive alias's binder shows no expansion of its own name",
+      `Quick,
+      () => {
+        let binder_info =
+          find(infos("type Tree = Leaf + Node(Tree, Tree) in 0"), ~f=info =>
+            switch (info) {
+            | InfoTPat({message: Some(TPatOk(Alias("Tree", _))), _}) =>
+              true
+            | _ => false
+            }
+          );
+        let panel =
+          Web.CursorInspector.expanded_view(
+            ~globals=panel_globals(~expanded=true, ()),
+            caret_on(Some(binder_info)),
+          );
+        check(
+          int,
+          "no expansion",
+          0,
+          List.length(with_class("ci-alias-expansion", panel)),
+        );
+        check(
+          bool,
+          "no hole",
+          false,
+          String.mem(raw_text(H.unsafe_convert_exn(panel)), '?'),
+        );
+      },
+    ),
   ],
 );
