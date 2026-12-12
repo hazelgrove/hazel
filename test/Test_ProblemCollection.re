@@ -3,38 +3,34 @@ open Poly;
 
 module ProblemCollection = Haz3lcore.ProblemCollection;
 
-let from_string =
-    (s: string)
-    : option(
-        (ProblemCollection.problem_context, list(ProblemCollection.problem)),
-      ) =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => None
-  | Some(z) =>
-    let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-    let statics =
-      Haz3lcore.CachedStatics.init(
-        ~settings=Language.CoreSettings.on,
-        ~is_dynamic_term=false,
-        ~stitch=Fn.id,
-        ~root=Exp,
-        editor.state.zipper,
-      );
-    let ctx =
-      ProblemCollection.make_problem_context(
-        ~display_warnings=true,
-        ~statics,
-        ~syntax=editor.syntax,
-      );
-    let problems = ProblemCollection.collect_all_problems(ctx);
-    Some((ctx, problems));
+let editor_of_src = (src: string) =>
+  switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+  | Some(z) => Haz3lcore.Editor.Model.mk(z, ~root=Exp)
+  | None => fail("Failed to parse: " ++ src)
   };
 
-let from_string_exn = (s: string) =>
-  switch (from_string(s)) {
-  | Some(result) => result
-  | None => fail("Failed to parse: " ++ s)
-  };
+let statics_of_editor = (editor: Haz3lcore.Editor.Model.t) =>
+  Haz3lcore.CachedStatics.init(
+    ~settings=Language.CoreSettings.on,
+    ~is_dynamic_term=false,
+    ~stitch=Fn.id,
+    ~root=Exp,
+    editor.state.zipper,
+  );
+
+let from_string_exn =
+    (s: string)
+    : (ProblemCollection.problem_context, list(ProblemCollection.problem)) => {
+  let editor = editor_of_src(s);
+  let statics = statics_of_editor(editor);
+  let ctx =
+    ProblemCollection.make_problem_context(
+      ~display_warnings=true,
+      ~statics,
+      ~syntax=editor.syntax,
+    );
+  (ctx, ProblemCollection.collect_all_problems(ctx));
+};
 
 let count_by_category = (cat: ProblemCollection.problem_category, problems) =>
   List.length(
@@ -142,24 +138,14 @@ let trailing_var_after_let = () => {
 
 /* ---------- Helpers for source/collection tests ---------- */
 
-let source_from_string = (s: string): ProblemCollection.editor_source =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => fail("Failed to parse: " ++ s)
-  | Some(z) =>
-    let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-    let statics =
-      Haz3lcore.CachedStatics.init(
-        ~settings=Language.CoreSettings.on,
-        ~is_dynamic_term=false,
-        ~stitch=Fn.id,
-        ~root=Exp,
-        editor.state.zipper,
-      );
-    {
-      statics,
-      syntax: editor.syntax,
-    };
+let source_from_string = (s: string): ProblemCollection.editor_source => {
+  let editor = editor_of_src(s);
+  let statics = statics_of_editor(editor);
+  {
+    statics,
+    syntax: editor.syntax,
   };
+};
 
 let total_count =
     (counts: list((ProblemCollection.problem_category, int))): int =>
@@ -227,20 +213,8 @@ let nearest_measured_id_inside_fold = () => {
 2 +
 3 +
 4) in a|};
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      editor.state.zipper,
-    );
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
   let ctx =
     ProblemCollection.make_problem_context(
       ~display_warnings=true,
@@ -315,20 +289,8 @@ let static_error_inside_fold = () => {
 /* The parentheses directly around a marked tuple are drawn with its mark. */
 let tuple_mark_drawn_over_parens = () => {
   let src = "let p : (Int, Int) = (1, 2, 3) in p";
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      editor.state.zipper,
-    );
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
   let exp =
     Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
   let found = ref(None);
@@ -376,20 +338,8 @@ let tuple_mark_drawn_over_parens = () => {
 /* An error inside a fold, directly or inside a fold it folds, is shown at
    a projector the editor draws: the one ProjectorView marks with it. */
 let error_inside_fold_located_at_projector = (src: string, ()) => {
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      editor.state.zipper,
-    );
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
   switch (statics.error_ids) {
   | [error] =>
     let shown =
@@ -415,24 +365,11 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
   };
 };
 
-let editor_of_src = (src: string) =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-  | Some(z) => Haz3lcore.Editor.Model.mk(z, ~root=Exp)
-  | None => fail("Failed to parse: " ++ src)
-  };
-
 /* The error ids of [src], split by whether they are measured, with the
    nodes Arms.Errors draws for an id under the given settings. */
 let error_arms = (src: string) => {
   let editor = editor_of_src(src);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      editor.state.zipper,
-    );
+  let statics = statics_of_editor(editor);
   let (measured_ids, unmeasured_ids) =
     List.partition_tf(statics.error_ids, ~f=id =>
       Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) != None
