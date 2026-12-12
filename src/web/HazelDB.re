@@ -63,9 +63,36 @@ let cache: ref(Util.Maps.StringMap.t(string)) =
 let committed: ref(Util.Maps.StringMap.t(string)) =
   ref(Util.Maps.StringMap.empty);
 
-let on_commit = (st: IDBStore.store, f: unit => unit): unit =>
+/* Writes queued but not yet committed or aborted, by key, and clears.
+   Until a key has none, `committed` may not be what the database will end
+   up holding. */
+let pending: ref(Util.Maps.StringMap.t(int)) =
+  ref(Util.Maps.StringMap.empty);
+let pending_clears = ref(0);
+
+let pend = (key: string, d: int): unit =>
+  pending :=
+    Util.Maps.StringMap.change(
+      pending^,
+      key,
+      ~f=n => {
+        let n = Option.value(n, ~default=0) + d;
+        n > 0 ? Some(n) : None;
+      },
+    );
+
+let settled = (key: string): bool =>
+  pending_clears^ == 0 && !Util.Maps.StringMap.mem(pending^, key);
+
+/* `committed` runs once the transaction commits; `aborted` if it fails. */
+let on_settle =
+    (st: IDBStore.store, ~aborted: unit => unit, committed: unit => unit)
+    : unit => {
   st##.transaction##.oncomplete :=
-    Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => f()));
+    Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => committed()));
+  st##.transaction##.onabort :=
+    Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => aborted()));
+};
 
 /* Set by clear_all, which every caller follows with a reload: a later
    save (the autosave alarm, the page-leave flush) would undo the reset. */
@@ -146,11 +173,13 @@ let journal_drop = (key: string): unit =>
   };
 
 /* A write of `key` committed: rebase its journal entry, if any, onto the
-   new value, or drop it once the database holds the journaled value. */
+   new value, or drop it once the database holds the journaled value and no
+   later write or clear can still replace it. */
 let kv_committed = (key: string, value: string): unit => {
+  pend(key, -1);
   committed := Util.Maps.StringMap.set(committed^, ~key, ~data=value);
   switch (Util.Maps.StringMap.find(journaled^, key)) {
-  | Some(v) when String.equal(v, value) => journal_drop(key)
+  | Some(v) when String.equal(v, value) && settled(key) => journal_drop(key)
   | Some(v) => journal_set(key, v)
   | None => ()
   };
@@ -159,6 +188,7 @@ let kv_committed = (key: string, value: string): unit => {
 /* A clear committed: entries journaled since it began were based on the
    values it removed, so rebase them onto the empty store. */
 let kv_cleared = (): unit => {
+  decr(pending_clears);
   committed := Util.Maps.StringMap.empty;
   Util.Maps.StringMap.iteri(journaled^, ~f=(~key, ~data) =>
     journal_set(key, data)
@@ -179,7 +209,7 @@ let kv_save = (key: string, value: string): unit =>
       );
     /* Committed, with no other write pending: nothing to journal, and an
        entry from an earlier leave would replay an undone edit. */
-    if (same(committed) && same(cache)) {
+    if (same(committed) && same(cache) && settled(key)) {
       journal_drop(key);
     } else {
       journal_set(key, value);
@@ -187,9 +217,14 @@ let kv_save = (key: string, value: string): unit =>
   } else {
     cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
     journal_drop(key);
+    pend(key, 1);
     with_db(db => {
       let st = kv_store(db);
-      on_commit(st, () => kv_committed(key, value));
+      on_settle(
+        st,
+        ~aborted=() => pend(key, -1),
+        () => kv_committed(key, value),
+      );
       IDBStore.put(~key, ~callback=_ => (), st, value);
     });
   };
@@ -207,8 +242,10 @@ let journal_items = ls =>
   |> List.filter_map(~f=k => Option.map(k, ~f=Js_of_ocaml.Js.to_string))
   |> List.filter(~f=String.is_prefix(~prefix=journal_prefix));
 
-/* Moves a previous page's journal into the cache and the database, skipping
-   entries whose base the database no longer holds. */
+/* Moves a previous page's journal into the cache and the database, dropping
+   entries whose base the database no longer holds. A replayed entry stays in
+   localStorage until its write commits (kv_committed drops it), so a reload
+   during startup, before the page-leave flush is set up, doesn't lose it. */
 let recover_journal = (): unit =>
   switch (local_storage()) {
   | None => ()
@@ -222,12 +259,13 @@ let recover_journal = (): unit =>
          Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), entry =>
            switch (String.lsplit2(Js_of_ocaml.Js.to_string(entry), ~on='\n')) {
            | Some((entry_base, value)) when String.equal(entry_base, base) =>
-             kv_save(key, value)
+             kv_save(key, value);
+             /* Kept, with the same base, until the write commits */
+             journal_set(key, value);
            | Some(_)
-           | None => ()
+           | None => ls##removeItem(jk)
            }
          );
-         ls##removeItem(jk);
        });
   };
 
@@ -243,10 +281,11 @@ let kv_clear = (~callback=() => (), ()): unit => {
   );
   journaled := Util.Maps.StringMap.empty;
   cache := Util.Maps.StringMap.empty;
+  incr(pending_clears);
   let error = _ => print_endline("ERROR: HazelDB.kv_clear");
   with_db(db => {
     let st = kv_store(db);
-    on_commit(st, kv_cleared);
+    on_settle(st, ~aborted=() => decr(pending_clears), kv_cleared);
     IDBStore.clear(~error, ~callback, st);
   });
 };

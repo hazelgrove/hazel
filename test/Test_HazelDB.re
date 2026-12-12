@@ -129,6 +129,7 @@ let journal_tests = [
       set_item("hazel-unsaved:SENTINEL", "legacy-unscoped");
       HazelDB.recover_journal();
       check(option(string), "own", Some("ours"), HazelDB.kv_get("mine"));
+      HazelDB.kv_committed("mine", "ours");
       check(
         option(string),
         "consumed",
@@ -272,6 +273,92 @@ let journal_tests = [
     },
   ),
   test_case(
+    "an entry is kept while a later write of its key is pending",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("overlap", "v1");
+      HazelDB.kv_save("overlap", "v2");
+      HazelDB.kv_save("overlap", "v3");
+      /* the user reverts to v2 and leaves */
+      HazelDB.kv_journal(() => HazelDB.kv_save("overlap", "v2"));
+      HazelDB.kv_committed("overlap", "v2");
+      HazelDB.kv_committed("overlap", "v3");
+      /* next load: the database holds v3 */
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "replayed",
+        Some("v2"),
+        HazelDB.kv_get("overlap"),
+      );
+    },
+  ),
+  test_case(
+    "a value whose pending writes round-trip is journaled",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("round-trip", "v1");
+      HazelDB.kv_save("round-trip", "v2");
+      HazelDB.kv_save("round-trip", "v1");
+      HazelDB.kv_journal(() => HazelDB.kv_save("round-trip", "v1"));
+      /* v2 commits; the write of v1 is lost */
+      HazelDB.kv_committed("round-trip", "v2");
+      check(
+        option(string),
+        "to replay over v2",
+        Some(HazelDB.journal_entry(~base=Some("v2"), "v1")),
+        get_item(HazelDB.journal_prefix ++ "round-trip"),
+      );
+    },
+  ),
+  test_case(
+    "a value saved again just after a pending clear is journaled",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("re-saved", "v1");
+      /* as in Editors.Store.reset */
+      HazelDB.kv_clear();
+      HazelDB.kv_save("re-saved", "v1");
+      HazelDB.kv_journal(() => HazelDB.kv_save("re-saved", "v1"));
+      /* the clear commits; the write of v1 is lost */
+      HazelDB.kv_cleared();
+      check(
+        option(string),
+        "to replay into the empty store",
+        Some(HazelDB.journal_entry(~base=None, "v1")),
+        get_item(HazelDB.journal_prefix ++ "re-saved"),
+      );
+    },
+  ),
+  test_case(
+    "a replayed entry is kept until its write commits",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("recovered", "v1");
+      HazelDB.kv_journal(() => HazelDB.kv_save("recovered", "v2"));
+      let entry = get_item(HazelDB.journal_prefix ++ "recovered");
+      HazelDB.recover_journal();
+      /* a reload now would replay it again */
+      check(
+        option(string),
+        "kept",
+        entry,
+        get_item(HazelDB.journal_prefix ++ "recovered"),
+      );
+      HazelDB.kv_committed("recovered", "v2");
+      check(
+        option(string),
+        "dropped once committed",
+        None,
+        get_item(HazelDB.journal_prefix ++ "recovered"),
+      );
+    },
+  ),
+  test_case(
     "clearing the store drops pending journal entries",
     `Quick,
     () => {
@@ -283,6 +370,7 @@ let journal_tests = [
         HazelDB.journal_entry(~base=None, "v1"),
       );
       HazelDB.kv_clear();
+      HazelDB.kv_cleared();
       HazelDB.recover_journal();
       check(option(string), "own", None, HazelDB.kv_get("reset"));
       check(option(string), "other tab's", None, HazelDB.kv_get("other"));
@@ -407,7 +495,11 @@ let journal_tests = [
       HazelDB.clear_all();
       let (cached, journaled) =
         Fun.protect(
-          ~finally=() => HazelDB.saves_suspended := false,
+          ~finally=
+            () => {
+              HazelDB.saves_suspended := false;
+              HazelDB.kv_cleared();
+            },
           () => {
             HazelDB.kv_save("cleared", "v1");
             HazelDB.kv_journal(() => HazelDB.kv_save("cleared", "v2"));
