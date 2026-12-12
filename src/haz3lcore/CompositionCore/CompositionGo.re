@@ -606,13 +606,16 @@ module Local = {
         };
       /* Relies on the first arm: the caller only reaches here when the next
          member token is a `;`, so the general arm stops there rather than
-         walking on to a later `;`. */
-      let rec drop_join_after = ps =>
+         walking on to a later `;`. A comment before the `;` stays, and then
+         so does the whitespace after it, which now ends the comment's line
+         rather than gluing it to the next member. */
+      let rec drop_join_after = (~kept_comment=false, ps) =>
         switch (ps) {
         | [] => []
-        | [p, ...rest] when is_semi(p) => drop_ws(rest)
-        | [p, ...rest] when is_ws(p) => drop_join_after(rest)
-        | [p, ...rest] => [p, ...drop_join_after(rest)]
+        | [p, ...rest] when is_semi(p) =>
+          kept_comment ? rest : drop_ws(rest)
+        | [p, ...rest] when is_ws(p) => drop_join_after(~kept_comment, rest)
+        | [p, ...rest] => [p, ...drop_join_after(~kept_comment=true, rest)]
         };
       /* rev: the pieces before the hole, nearest first */
       let drop_join_before = rev =>

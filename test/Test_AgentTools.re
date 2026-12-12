@@ -5868,15 +5868,13 @@ let module_member_tests = (
             ),
           ],
         );
-        /* KNOWN LIMITATION (review bug 3, not a regression; dev is worse): a
-           comment before a deleted member's `;` ends up flush against the
-           next member */
+        /* a comment before a deleted member's `;` keeps its own line */
         check_edits(
           "module M = {\n  let x = 1;\n  let y = 2 # c #;\n  let w = 3\n} in\nM.x",
           [
             (
               Delete(BindingClause, "M/y"),
-              "module M = {\n  let x = 1;\n  # c #let w = 3\n} in\nM.x",
+              "module M = {\n  let x = 1;\n  # c #\n  let w = 3\n} in\nM.x",
             ),
           ],
         );
