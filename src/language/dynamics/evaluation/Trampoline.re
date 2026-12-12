@@ -46,12 +46,12 @@ let run = t => run(t, Finished);
 
 module Yielding = {
   /* The int is the cumulative step count across all slices so far; it feeds
-   * Evaluator.yielding_step_count (total-step runaway backstop). */
+   * Evaluator.Yielding.step_count (total-step runaway backstop). */
   type continuation('a) =
     | Continuation(t('b), callstack('b, 'a), int): continuation('a);
 
   /* A finished slice carries the run's total step count, across all its
-     slices: the work done, which Evaluator.evaluate_counting_work reports. */
+     slices: the work done, which Evaluator.evaluate_counting_trampoline_steps reports. */
   type slice('a) =
     | SliceDone('a, int)
     | SliceYielded(continuation('a));

@@ -60,7 +60,7 @@ let work_or_raise = (~step_limit: int, path: string): outcome =>
       );
     /* Under a limit, so a program that diverges cannot hang the report. */
     switch (
-      Evaluator.evaluate_counting_work_limited(
+      Evaluator.evaluate_counting_trampoline_steps_limited(
         ~step_limit,
         ~eval_info,
         ~env=Builtins.env_init,
