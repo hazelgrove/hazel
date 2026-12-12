@@ -79,6 +79,8 @@ module State = {
     opened_at: 0.0,
   };
 
+  let is_open = (s: t('e)): bool => Option.is_some(s.owner);
+
   let clear = (s: t('e)): unit => {
     s.owner = None;
     s.on_close = None;
@@ -116,23 +118,27 @@ module State = {
    * listener lets go at once rather than waiting for the owner to render
    * closed, as the owner may render under another key or not at all; if
    * the menu stays open, its next sync activates it again. A menu that has
-   * left the DOM is dropped without its close effect. */
-  let close = (s: t('e), ~now: float, ~menu_in_dom: bool): option('e) =>
+   * left the DOM is dropped without its close effect. `now` and
+   * `menu_in_dom` are thunks, read only while a menu is open, so idle
+   * clicks and keys don't scan the document. */
+  let close =
+      (s: t('e), ~now: unit => float, ~menu_in_dom: unit => bool)
+      : option('e) =>
     switch (s.on_close) {
     | None => None
-    | Some(_) when Float.(now -. s.opened_at <= grace_ms) => None
+    | Some(_) when Float.(now() -. s.opened_at <= grace_ms) => None
     | Some(on_close) =>
       clear(s);
-      menu_in_dom ? Some(on_close()) : None;
+      menu_in_dom() ? Some(on_close()) : None;
     };
 
   /* A key press: the open menu's effect for it, if it handles the key. A
    * menu that has left the DOM (its owner unmounted while open) is dropped
    * and the key passes through. */
-  let key = (s: t('e), ~menu_in_dom: bool, key: string): option('e) =>
+  let key = (s: t('e), ~menu_in_dom: unit => bool, key: string): option('e) =>
     switch (s.on_key) {
     | None => None
-    | Some(_) when !menu_in_dom =>
+    | Some(_) when !menu_in_dom() =>
       clear(s);
       None;
     | Some(handle) => handle(key)
@@ -170,7 +176,7 @@ module Make = (C: Config) => {
     );
 
   let execute_close = () =>
-    switch (State.close(state, ~now=now(), ~menu_in_dom=menu_in_dom())) {
+    switch (State.close(state, ~now, ~menu_in_dom)) {
     | Some(effect) => Effect.Expert.handle(effect)
     | None => ()
     };
@@ -230,14 +236,14 @@ module Make = (C: Config) => {
            * as a menu trigger (the ⋮ button), are handled by the menu
            * itself — skip the close-on-outside path so the trigger can
            * implement open/close as a toggle. */
-          let owned_by_menu =
+          let owned_by_menu = () =>
             switch (target) {
             | Some(elem) =>
               has_ancestor_with_class(elem, C.menu_class)
               || has_ancestor_with_class(elem, "menu-trigger")
             | None => false
             };
-          if (!owned_by_menu) {
+          if (State.is_open(state) && !owned_by_menu()) {
             execute_close();
           };
         });
@@ -254,9 +260,7 @@ module Make = (C: Config) => {
             switch (evt##.key |> Js.Optdef.to_option) {
             | None => ()
             | Some(k) =>
-              switch (
-                State.key(state, ~menu_in_dom=menu_in_dom(), Js.to_string(k))
-              ) {
+              switch (State.key(state, ~menu_in_dom, Js.to_string(k))) {
               | Some(effect) =>
                 Dom.preventDefault(evt);
                 Dom_html.stopPropagation(evt);

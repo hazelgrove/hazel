@@ -255,7 +255,11 @@ let state_tests = [
         effect,
         "click outside closes",
         Some("close"),
-        Util.MenuListener.State.close(s, ~now=100.0, ~menu_in_dom=true),
+        Util.MenuListener.State.close(
+          s,
+          ~now=() => 100.0,
+          ~menu_in_dom=() => true,
+        ),
       );
       check_transition(
         "renders as One",
@@ -268,7 +272,7 @@ let state_tests = [
         effect,
         "Enter passes through",
         None,
-        Util.MenuListener.State.key(s, ~menu_in_dom=false, "Enter"),
+        Util.MenuListener.State.key(s, ~menu_in_dom=() => false, "Enter"),
       );
     },
   ),
@@ -281,14 +285,14 @@ let state_tests = [
         effect,
         "menu gone",
         None,
-        Util.MenuListener.State.key(s, ~menu_in_dom=false, "Enter"),
+        Util.MenuListener.State.key(s, ~menu_in_dom=() => false, "Enter"),
       );
       check(option(string), "no owner", None, s.owner);
       check(
         effect,
         "a later menu-shaped element doesn't revive it",
         None,
-        Util.MenuListener.State.key(s, ~menu_in_dom=true, "Enter"),
+        Util.MenuListener.State.key(s, ~menu_in_dom=() => true, "Enter"),
       );
     },
   ),
@@ -301,13 +305,17 @@ let state_tests = [
         effect,
         "within grace",
         None,
-        Util.MenuListener.State.close(s, ~now=10.0, ~menu_in_dom=true),
+        Util.MenuListener.State.close(
+          s,
+          ~now=() => 10.0,
+          ~menu_in_dom=() => true,
+        ),
       );
       check(
         effect,
         "still handles keys",
         Some("drop"),
-        Util.MenuListener.State.key(s, ~menu_in_dom=true, "Enter"),
+        Util.MenuListener.State.key(s, ~menu_in_dom=() => true, "Enter"),
       );
     },
   ),
@@ -320,9 +328,33 @@ let state_tests = [
         effect,
         "no close effect",
         None,
-        Util.MenuListener.State.close(s, ~now=100.0, ~menu_in_dom=false),
+        Util.MenuListener.State.close(
+          s,
+          ~now=() => 100.0,
+          ~menu_in_dom=() => false,
+        ),
       );
       check(option(string), "no owner", None, s.owner);
+    },
+  ),
+  test_case(
+    "menu listener: with no menu open, clicks and keys don't look for one",
+    `Quick,
+    () => {
+      let s = Util.MenuListener.State.create();
+      let looked = () => failwith("looked for a menu");
+      check(
+        effect,
+        "click",
+        None,
+        Util.MenuListener.State.close(s, ~now=looked, ~menu_in_dom=looked),
+      );
+      check(
+        effect,
+        "key",
+        None,
+        Util.MenuListener.State.key(s, ~menu_in_dom=looked, "Enter"),
+      );
     },
   ),
 ];
