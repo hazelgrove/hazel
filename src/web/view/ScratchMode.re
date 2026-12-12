@@ -1169,7 +1169,32 @@ module Selection = {
     switch (selection, scratchpad.kind) {
     | (Drv(sel), Drv(m)) =>
       DerivationExerciseMode.Selection.get_derivation_info(~selection=sel, m)
-    | _ => None
+    | (Cell(_) | TextBox, Code(_) | Drv(_))
+    | (Drv(_), Code(_)) => None
+    };
+  };
+
+  /* The cell a fresh visit to the current scratchpad selects: the code
+     editor, or a derivation pad's Setup cell (its first cell). */
+  let default_selection = (model: Model.t): t => {
+    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    switch (scratchpad.kind) {
+    | Code(_) => Cell(MainEditor)
+    | Drv(_) => Drv(InCell(DerivationExercise.Setup, MainEditor))
+    };
+  };
+
+  /* Whether [selection] can point into the current scratchpad: a code
+     cell selection reaches no editor on a derivation pad, and vice versa
+     (e.g. after switching pads). */
+  let fits = (selection: t, model: Model.t): bool => {
+    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    switch (selection, scratchpad.kind) {
+    | (Cell(_), Code(_))
+    | (Drv(_), Drv(_))
+    | (TextBox, Code(_) | Drv(_)) => true
+    | (Cell(_), Drv(_))
+    | (Drv(_), Code(_)) => false
     };
   };
 };
