@@ -183,28 +183,14 @@ let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
   | _ => []
   };
 
-let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
-  let deduped =
-    List.fold_right(
-      ~f=
-        ((name, ty), (seen, acc)) =>
-          if (List.mem(seen, name, ~equal=String.equal)) {
-            (seen, acc);
-          } else {
-            ([name, ...seen], [(name, ty), ...acc]);
-          },
-      ~init=([], []),
-      exports,
-    )
-    |> snd;
+let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t =>
   Prod(
-    deduped
+    exports
     |> List.map(~f=((name, ty)) =>
          TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp
        ),
   )
   |> Typ.temp;
-};
 
 let type_exports_alias_type =
     (exports: list((Var.t, Typ.t))): option(Typ.t) =>
@@ -214,7 +200,9 @@ let type_exports_alias_type =
   };
 
 /* A module's type exports in order, each with the id of the item that
-   defines it (the `type` or nested `module` name), for binding sites. */
+   defines it (the `type` or nested `module` name), for binding sites.
+   A name defined twice exports only its later definition, so `M.T`, the
+   opened `T` and the opened constructors all agree on it. */
 let rec collect_type_defs =
         (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Id.t, Typ.t)) =>
   items
@@ -277,7 +265,12 @@ let rec collect_type_defs =
        ~init=(ctx, []),
      )
   |> snd
-  |> List.rev;
+  /* Latest first: keep the first occurrence of each name, reversing back. */
+  |> List.fold(~init=([], []), ~f=((seen, kept), (name, _, _) as def) =>
+       List.mem(seen, name, ~equal=String.equal)
+         ? (seen, kept) : ([name, ...seen], [def, ...kept])
+     )
+  |> snd;
 
 let collect_type_exports =
     (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>

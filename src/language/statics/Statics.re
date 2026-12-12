@@ -2163,8 +2163,9 @@ and uexp_to_info_map =
               | None => p_ana_ctx
               };
             /* Also open the module's types by their own names, with a sum's
-               constructors, as if defined here. In order, so a later
-               definition of a name shadows an earlier one, as `M.T` does. */
+               constructors, as if defined here. `defs` holds only the later
+               definition of a name defined twice, so a shadowed sum's
+               constructors stay inside the module, as with `M.T`. */
             List.fold_left(
               defs,
               ~init=p_ana_ctx,

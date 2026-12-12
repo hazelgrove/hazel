@@ -633,6 +633,21 @@ let test_module_sum_redefined_qualified_agrees =
     Some(int()),
   );
 
+/* The earlier definition's constructors do not come out with it */
+let test_error_module_sum_redefined_ctr_hidden =
+  inconsistent_typecheck(
+    "A module's type defined twice: the earlier one's constructors stay inside",
+    {|module M = { type T = + A; type T = + B } in let f = fun (t : T) -> case t | B => 1 end in f(A)|}
+    |> parse_exp,
+  );
+
+let test_error_module_sum_redefined_as_alias_ctr_hidden =
+  inconsistent_typecheck(
+    "A module's sum redefined as Int: its constructors stay inside",
+    {|module M = { type T = + A; type T = Int } in let x = A in x + 1|}
+    |> parse_exp,
+  );
+
 /* ===== QUALIFIED TYPE ACCESS: ALIASING TESTS (Phase 1b) ===== */
 
 /* Variable aliasing */
@@ -849,6 +864,8 @@ let tests = (
     test_module_sum_redefined_later_wins,
     test_error_module_sum_redefined_not_exhaustive,
     test_module_sum_redefined_qualified_agrees,
+    test_error_module_sum_redefined_ctr_hidden,
+    test_error_module_sum_redefined_as_alias_ctr_hidden,
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_var_alias,
     test_qualified_type_module_alias,
