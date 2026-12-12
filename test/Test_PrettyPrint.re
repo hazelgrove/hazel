@@ -33,29 +33,35 @@ let format =
   };
 };
 
+/* Prettify a segment, check the result is a Format fixpoint, and print it.
+   Pretty output must be a fixpoint of Format: prettify defers linebreak
+   indentation to Indentation.level_map, the editor's single indentation
+   authority */
+let format_pieces =
+    (~width=80, ~settings=PrettySegment.default_settings, segment: Segment.t)
+    : string => {
+  let pretty = PrettySegment.prettify(~width, ~settings, segment);
+  let refixed = {
+    let map = Indentation.level_map(pretty);
+    Indentation.fix_indentation_in_segment(map, pretty);
+  };
+  check(
+    string,
+    "prettify output is Format-fixpoint",
+    Printer.of_segment(~holes="?", pretty),
+    Printer.of_segment(~holes="?", refixed),
+  );
+  Printer.of_segment(~holes="?", pretty)
+  |> Util.StringUtil.trim_trailing_whitespace;
+};
+
 /* Segment-path formatter: preserves comments (like the CLI does).
    Uses Parser.to_segment instead of Parser.to_term. */
 let format_seg =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
     : string => {
   switch (Parser.to_segment(input, ~root=Exp)) {
-  | Some(segment) =>
-    let pretty = PrettySegment.prettify(~width, ~settings, segment);
-    /* Pretty output must be a fixpoint of Format: prettify defers
-       linebreak indentation to Indentation.level_map, the editor's
-       single indentation authority */
-    let refixed = {
-      let map = Indentation.level_map(pretty);
-      Indentation.fix_indentation_in_segment(map, pretty);
-    };
-    check(
-      string,
-      "prettify output is Format-fixpoint",
-      Printer.of_segment(~holes="?", pretty),
-      Printer.of_segment(~holes="?", refixed),
-    );
-    Printer.of_segment(~holes="?", pretty)
-    |> Util.StringUtil.trim_trailing_whitespace;
+  | Some(segment) => format_pieces(~width, ~settings, segment)
   | None => failwith("Failed to parse: " ++ input)
   };
 };
@@ -1532,14 +1538,7 @@ let incomplete_drv_tile_test = (~name, ~sort, ~form, ~child, ~rest, ~expected) =
         | _ => failwith("mk_form did not build a tile")
         };
       let rest = String.is_empty(rest) ? [] : parse(rest);
-      let pretty = PrettySegment.prettify([Tile(tile), ...rest]);
-      check(
-        string,
-        name,
-        expected,
-        Printer.of_segment(~holes="?", pretty)
-        |> Util.StringUtil.trim_trailing_whitespace,
-      );
+      check(string, name, expected, format_pieces([Tile(tile), ...rest]));
     },
   );
 
