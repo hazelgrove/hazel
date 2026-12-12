@@ -311,7 +311,10 @@ let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
 /* overflow auto or scroll, with content past its height. Content past
    the height alone isn't enough: a box with visible overflow reports it
    without scrolling (a code container does, by decorations below its
-   last row). A pixel's overflow is rounding */
+   last row). A pixel's overflow is rounding. One rule for every caller of
+   find_scroll_container: caret_in_view, code_viewport_geometry (culling),
+   CaretReveal and scroll_vertically_into_view_ancestors (probe samples)
+   all ask which box the user scrolls */
 let scrolls_vertically = (el: Js.t(Dom_html.element)): bool => {
   let overflow = el##.scrollHeight - el##.clientHeight;
   overflow > 1
