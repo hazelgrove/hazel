@@ -633,21 +633,16 @@ let test_setting_off_sync_evaluation_ignores_cache = (): test_case(_) =>
         entries:
           Id.Map.change(incr1.entries, fib_id, ~f=Option.map(~f=poison)),
       };
-      let eval = (~incremental) => {
-        let (_, req) = request(~prev=poisoned, ~incremental, exp2);
+      let eval = (~prev=IncrEval.empty, ~incremental=true, ()) => {
+        let (_, req) = request(~prev, ~incremental, exp2);
         switch (WorkerServer.evaluate_sync(req)) {
         | Ok((result, _)) => DHExp.show(result)
         | Error(_) => fail("evaluation failed")
         };
       };
-      let on = eval(~incremental=true);
-      let off = eval(~incremental=false);
-      let (_, req_clean) = request(exp2);
-      let clean =
-        switch (WorkerServer.evaluate_sync(req_clean)) {
-        | Ok((result, _)) => DHExp.show(result)
-        | Error(_) => fail("evaluation failed")
-        };
+      let on = eval(~prev=poisoned, ());
+      let off = eval(~prev=poisoned, ~incremental=false, ());
+      let clean = eval();
       check(
         bool,
         "with the setting on, the poisoned entry is replayed",
