@@ -1305,20 +1305,6 @@ let ^world = {
   # the ground's colours, the rules' own (World.ground) #
   let colours : [Int] = [ground(0).color, ground(1).color, ground(2).color, ground(3).color, ground(4).color, ground(5).color, ground(6).color, ground(7).color, ground(8).color, ground(9).color];
   let colour_of : Int -> Float = fun k -> float_of_int(nth_i(colours, md(k, 16)));
-  # a column's tiles from row r0 to r1, drawn: open tiles show the sky (or, under the land, the dug earth's back wall) #
-  let col_ops : ([Float], [Int], Int, Int, Int, Int) -> [Float] = fun (buf, ts, r, r1, c, s) ->
-    case ts
-    | [] => buf
-    | t :: rest =>
-      if r > r1 then buf else
-      let x = float_of_int(c) *. u in
-      let y = float_of_int(r) *. u in
-      let b = (if md(t, 16) == 0 || fix_of(t) > 0 then fix_ops((if r > s && fix_of(t) == 0 then rect(fill(buf, 0., 4007199.), 0., x, y, u +. 0.5, u +. 0.5) else buf), fix_of(t), x, y)
-        else (let b1 = rect(fill(buf, 0., colour_of(t)), 0., x, y, u +. 0.5, u +. 0.5) in
-          let b2 = (if r == s && md(t, 16) == 1 then rect(fill(b1, 0., 5149753.), 0., x, y, u +. 0.5, u *. 0.22) else b1) in
-          if gem_of(t) > 0 then gem_ops(b2, gem_of(t), x +. u *. 0.5, y +. u *. 0.5) else b2)) in
-      col_ops(b, rest, r + 1, r1, c, s)
-    end;
   # a fixture in its tile: a ladder (two rails, three rungs), a platform (a plank across the tile's top), a stair (two steps), a rope bridge (planks under two ropes) #
   let wood : Float = 9071402.;
   let fix_ops : ([Float], Int, Float, Float) -> [Float] = fun (buf, f, x, y) ->
@@ -1342,6 +1328,20 @@ let ^world = {
     let b = mv(b, 0., x, y -. z) in let b = ln(b, 0., x +. z *. 0.85, y) in let b = ln(b, 0., x, y +. z) in let b = ln(b, 0., x -. z *. 0.85, y) in
     let b = w1(w1(b, 0., 9.), 0., 10.) in
     rect(fill(b, 0., 16777215.), 0., x -. z *. 0.3, y -. z *. 0.5, z *. 0.3, z *. 0.3);
+  # a column's tiles from row r0 to r1, drawn: open tiles show the sky (or, under the land, the dug earth's back wall) #
+  let col_ops : ([Float], [Int], Int, Int, Int, Int) -> [Float] = fun (buf, ts, r, r1, c, s) ->
+    case ts
+    | [] => buf
+    | t :: rest =>
+      if r > r1 then buf else
+      let x = float_of_int(c) *. u in
+      let y = float_of_int(r) *. u in
+      let b = (if md(t, 16) == 0 || fix_of(t) > 0 then fix_ops((if r > s && fix_of(t) == 0 then rect(fill(buf, 0., 4007199.), 0., x, y, u +. 0.5, u +. 0.5) else buf), fix_of(t), x, y)
+        else (let b1 = rect(fill(buf, 0., colour_of(t)), 0., x, y, u +. 0.5, u +. 0.5) in
+          let b2 = (if r == s && md(t, 16) == 1 then rect(fill(b1, 0., 5149753.), 0., x, y, u +. 0.5, u *. 0.22) else b1) in
+          if gem_of(t) > 0 then gem_ops(b2, gem_of(t), x +. u *. 0.5, y +. u *. 0.5) else b2)) in
+      col_ops(b, rest, r + 1, r1, c, s)
+    end;
   # a boulder: a grey stone with a lighter patch, trembling while it wobbles #
   let rocks_ops : ([Float], [Rock], Float) -> [Float] = fun (buf, rs, now) ->
     case rs
