@@ -1292,26 +1292,23 @@ let sample_context_sections =
 };
 
 let sample_context_menu =
-    (~show_env, ~drawer, ctx: probe_ctx, view_seg, sample: Sample.t)
-    : list(Node.t) => {
+    (~show_env, ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) => {
   let (has_env, has_call, nodes) =
     sample_context_sections(ctx, view_seg, sample);
-  /* In drawer mode `.below-wrapper`'s overflow would clip the menu, so promote it to a FloatingElement (position:fixed, tracked to its anchor). */
-  let floating = drawer && show_env;
-  let float_attrs =
-    floating
-      ? [
-        Attr.create("data-float-anchor-class", "sample"),
-        Attr.create("data-float-anchor-edge", "bottom"),
-        Attr.create("data-float-local-top", "0"),
-        Attr.create("data-float-local-left", "3"),
-        /* Start hidden; update_all() positions + reveals after measuring. */
-        Attr.create(
-          "style",
-          "position: fixed; visibility: hidden; top: 0; left: 0;",
-        ),
-      ]
-      : [];
+  /* A FloatingElement (position: fixed, tracked to its sample), as the
+   * boxes around a sample clip vertically: the box a cell's code scrolls
+   * in (cell.css) and, in drawer mode, `.below-wrapper`. */
+  let float_attrs = [
+    Attr.create("data-float-anchor-class", "sample"),
+    Attr.create("data-float-anchor-edge", "bottom"),
+    Attr.create("data-float-local-top", "0"),
+    Attr.create("data-float-local-left", "3"),
+    /* Start hidden; update_all() positions + reveals after measuring. */
+    Attr.create(
+      "style",
+      "position: fixed; visibility: hidden; top: 0; left: 0;",
+    ),
+  ];
   switch (nodes) {
   | [] => []
   | _ => [
@@ -1319,8 +1316,7 @@ let sample_context_menu =
         ~attrs=
           [
             Attr.classes(
-              ["sample-context-menu"]
-              @ (floating ? ["floating-fixed"] : [])
+              ["sample-context-menu", "floating-fixed"]
               @ (has_env || has_call ? [] : ["no-env"])
               @ (show_env ? ["dropdown-active"] : []),
             ),
@@ -1393,14 +1389,7 @@ let sample_view =
     @ pin_view(ctx, sample)
     @ (
       render_dropdown
-        ? sample_context_menu(
-            ~show_env,
-            ~drawer=display == Block,
-            ctx,
-            view_seg,
-            sample,
-          )
-        : []
+        ? sample_context_menu(~show_env, ctx, view_seg, sample) : []
     ),
   );
 };
