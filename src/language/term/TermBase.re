@@ -1436,6 +1436,8 @@ and Proof: {
       Exp.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
     let pat_map_term =
       Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    let hyp_map_term =
+      Hyp.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any);
     let any_map_term =
       Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
     let proof_map_term =
@@ -1475,6 +1477,17 @@ and Proof: {
             body: proof_map_term(body),
           })
         | Forall(x, body) => Forall(pat_map_term(x), proof_map_term(body))
+        | Assume(e, name, body) =>
+          Assume(exp_map_term(e), hyp_map_term(name), proof_map_term(body))
+        | Alias(x, e, body) =>
+          Alias(hyp_map_term(x), exp_map_term(e), proof_map_term(body))
+        | Have(e, name, sub, body) =>
+          Have(
+            exp_map_term(e),
+            hyp_map_term(name),
+            proof_map_term(sub),
+            proof_map_term(body),
+          )
         },
     };
     x |> f_proof(rec_call);

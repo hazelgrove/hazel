@@ -12,6 +12,7 @@ module Status = {
   let of_proof = (pm: ProofMap.t, proof: Proof.t): t =>
     switch (ProofMap.full_status_of_proof(pm, proof)) {
     | Proven => Proven
+    | ProvenModulo(_)
     | Incomplete => Incomplete
     };
 

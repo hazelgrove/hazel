@@ -744,6 +744,25 @@ and Proof: {
     | ParenProof(p) => parens(of_menhir_ast(p))
     | ProofForall(p, body) =>
       forall(Pat.of_menhir_ast(p), of_menhir_ast(body))
+    | ProofAssumeNamed(x, e, body) =>
+      assume(
+        Hyp.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofAlias(x, e, body) =>
+      alias(
+        Hyp.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofHaveNamed(x, e, sub, body) =>
+      have(
+        ~name=Hyp.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(sub),
+        of_menhir_ast(body),
+      )
     | ProofAxiom(eq) => axiom(Util.Direction.Right, eq)
     | ProofAxiomRev(eq) => axiom(Util.Direction.Left, eq)
     | ProofAxiomWith(eq, v, i) =>
@@ -766,6 +785,17 @@ and Proof: {
     | Seq(p1, p2) => ProofSeq(of_core(p1), of_core(p2))
     | Parens(p) => ParenProof(of_core(p))
     | Forall(p, body) => ProofForall(Pat.of_core(p), of_core(body))
+    | Assume(e, x, body) =>
+      ProofAssumeNamed(Hyp.of_core(x), Exp.of_core(e), of_core(body))
+    | Alias(x, e, body) =>
+      ProofAlias(Hyp.of_core(x), Exp.of_core(e), of_core(body))
+    | Have(e, x, sub, body) =>
+      ProofHaveNamed(
+        Hyp.of_core(x),
+        Exp.of_core(e),
+        of_core(sub),
+        of_core(body),
+      )
     | AxiomStep({direction, equality, instantiation}) =>
       /* `rewrite` applies the equality left-to-right, `rewriteleft`
          right-to-left; a `with` clause picks the -With variants. */
