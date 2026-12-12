@@ -263,13 +263,13 @@ module Held = {
 
   let clear = () => Stdlib.Hashtbl.reset(table);
 
-  let find = (~doc: string="", key: key): Language.EvaluatorState.incr_eval =>
+  let find = (~doc: string, key: key): Language.EvaluatorState.incr_eval =>
     Stdlib.Hashtbl.find_opt(table, (doc, key))
     |> Option.value(~default=Language.IncrEval.empty);
 
   /* Keeps a finished run's cache and returns the response without it. */
   let keep =
-      (~doc: string="", key: key, response: Response.value): Response.value =>
+      (~doc: string, key: key, response: Response.value): Response.value =>
     switch (response) {
     | Ok((result, state)) =>
       if (Stdlib.Hashtbl.length(table) >= max_keys

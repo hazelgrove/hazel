@@ -264,7 +264,7 @@ let supersede =
   | None => (batch, callbacks)
   | Some(prev) =>
     /* Invariant: a key is absent from [batch] only because its inputs did not
-       change, so the old request's expr/prev for it are still current. A
+       change, so the old request's value for it is still current. A
        caller that omits a cell for any other reason (say, after an edit)
        would get the stale value evaluated and delivered as if fresh. */
     let carried =
