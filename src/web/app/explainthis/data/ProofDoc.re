@@ -6,7 +6,7 @@ open Example;
 /* ExplainThis documentation for the Proof sort — the prover's step forms.
  *
  * House rule for this file: every message names the facts the step brings
- * into scope and says whether the
+ * into scope (`assume`'s and `have`'s) and says whether the
  * step adds a side condition, in the words the Prover slides use, because
  * that is what a user sitting on the step needs to write the next one. */
 
@@ -81,7 +81,7 @@ let axiom = (~name_id: Id.t): Simple.t => {
     abstract: ([mk_axiom([slot(nm)])], [(Piece.id(nm), name_id)]),
     explanation:
       sprintf(
-        "Uses the [*fact*](%s) — a theorem or a builtin rule — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A fact that is a proposition `P` rather than an equation reads as `P == true`, so it rewrites `P` to `true`. A name means the nearest fact with that name. A rule with `==>` conditions adds them as side conditions of this step. Add `with x = e` when matching can't determine one of the rule's variables.",
+        "Uses the [*fact*](%s) — a theorem, a builtin rule, or a fact in scope such as an `assume`'s or a `have`'s — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A fact that is a proposition `P` rather than an equation reads as `P == true`, so it rewrites `P` to `true`. A name means the nearest fact with that name; `alias` reaches one that a nearer fact hides. A rule with `==>` conditions adds them as side conditions of this step. Add `with x = e` when matching can't determine one of the rule's variables.",
         name_id |> Id.to_string,
       ),
     examples: [
@@ -122,7 +122,7 @@ let axiom_with = (~name_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t): Simple.t => {
         sub_id: ProofAxiomWith1,
         term:
           mk_example(
-            "let f = fun x -> x + 1 in\ntheorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof ? in\ntheorem g = f(2) == 3 proof at f(2) do rewrite lem with n = 1 end end; step in 0",
+            "let f = fun x -> x + 1 in\ntheorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof assume h = n == 1 => at f(2) do step end; at 2 + 1 do step end; step in\ntheorem g = f(2) == 3 proof at f(2) do rewrite lem with n = 1 end end; step in 0",
           ),
         message: "`lem`'s variable `n` appears only in its condition, so matching `f(2)` can't determine it, and without `with` the step is refused. `with n = 1` sets it; the condition `1 == 1` is this step's side condition, which evaluation closes.",
       },
@@ -179,7 +179,7 @@ let axiomrev_with = (~name_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t): Simple.t =>
         sub_id: ProofAxiomRevWith1,
         term:
           mk_example(
-            "let f = fun x -> x + 1 in\ntheorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof ? in\ntheorem g = 3 == f(2) proof at 3 do rewriteleft lem with n = 1 end end; rewrite refl end in 0",
+            "let f = fun x -> x + 1 in\ntheorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof assume h = n == 1 => at f(2) do step end; at 2 + 1 do step end; step in\ntheorem g = 3 == f(2) proof at 3 do rewriteleft lem with n = 1 end end; rewrite refl end in 0",
           ),
         message: "Right to left, `lem` turns the `3` into `f(2)`, so the two sides are equal. `lem`'s `n` appears in neither side, so `with n = 1` is what lets it apply; its condition `1 == 1` is this step's side condition.",
       },
@@ -247,7 +247,7 @@ let forall_step = (~pat_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Names the [*variable*](%s) of a `forall` goal; the [*rest of the proof*](%s) proves the body for it, an unknown value. A theorem's outer `forall`s are named for you, so this is for a `forall` a later goal starts with.",
+        "Names the [*variable*](%s) of a `forall` goal; the [*rest of the proof*](%s) proves the body for it, an unknown value. A theorem's outer `forall`s are named for you, so this is for a `forall` a later goal starts with, such as after `assume`.",
         pat_id |> Id.to_string,
         body_id |> Id.to_string,
       ),
@@ -256,9 +256,120 @@ let forall_step = (~pat_id: Id.t, ~body_id: Id.t): Simple.t => {
         sub_id: ProofForall1,
         term:
           mk_example(
-            "theorem t = if true then (forall x: Int -> x == x) else false proof step; forall x => rewrite refl end in 0",
+            "theorem t = true ==> (forall x: Int -> x == x) proof assume h = true => forall x => rewrite refl end in 0",
           ),
-        message: "`step` leaves the goal `forall x: Int -> x == x`; `forall x` names its variable, and `refl` closes `x == x`.",
+        message: "`assume h = true` leaves the goal `forall x: Int -> x == x`; `forall x` names its variable, and `refl` closes `x == x`.",
+      },
+    ],
+  };
+};
+
+let assume = (~name_id: Id.t, ~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (nm, e, bd) = (pat("h"), exp("e"), proof_body());
+  {
+    group_id: ProofAssumeStep,
+    form_id: ProofAssumeStep,
+    abstract: (
+      [mk_assume([slot(nm), slot(e)]), space(), bd],
+      [
+        (Piece.id(nm), name_id),
+        (Piece.id(e), exp_id),
+        (Piece.id(bd), body_id),
+      ],
+    ),
+    explanation:
+      sprintf(
+        "On a goal `P ==> Q` whose `P` is the [*proposition*](%s), removes `P` from the goal and makes it a fact, under the [*name*](%s), for the [*rest of the proof*](%s), which proves `Q`. On any other goal the step is refused; `have` adds a fact to any goal. A nested `assume` with the same name hides this one: give it another name to keep both available. The name is only for the proof: it names a fact, not a value.",
+        exp_id |> Id.to_string,
+        name_id |> Id.to_string,
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofAssume1,
+        term:
+          mk_example(
+            "theorem t = forall x: Int -> forall y: Int -> x == 1 ==> y == 2 ==> x + y == 3 proof assume hx = x == 1 => assume hy = y == 2 => at x do rewrite hx end end; at y do rewrite hy end end; at 1 + 2 do step end; step in 0",
+          ),
+        message: "Each `assume` takes the goal's `P` as a fact: `hx` is `x == 1` and `hy` is `y == 2`. They rewrite `x` and `y`, and stepping closes `1 + 2 == 3`.",
+      },
+    ],
+  };
+};
+
+// Have
+
+let have =
+    (~name_id: Id.t, ~exp_id: Id.t, ~sub_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (nm, e, sub, bd) = (
+    pat("h"),
+    exp("e"),
+    proof("subproof"),
+    proof_body(),
+  );
+  {
+    group_id: ProofHaveStep,
+    form_id: ProofHaveStep,
+    abstract: (
+      [mk_have([slot(nm), slot(e), slot(sub)]), space(), bd],
+      [
+        (Piece.id(nm), name_id),
+        (Piece.id(e), exp_id),
+        (Piece.id(sub), sub_id),
+        (Piece.id(bd), body_id),
+      ],
+    ),
+    explanation:
+      sprintf(
+        "Proves the [*proposition*](%s) in the [*subproof*](%s) and makes it a fact, under the [*name*](%s), for the [*rest of the proof*](%s). It works on any goal. While the subproof is unfinished, the proposition is a side condition instead, and the theorem isn't proven until it is closed. A nested `have` or `assume` with the same name hides this one: give it another name to keep both available. The name is only for the proof: it names a fact, not a value.",
+        exp_id |> Id.to_string,
+        sub_id |> Id.to_string,
+        name_id |> Id.to_string,
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofHave1,
+        term:
+          mk_example(
+            "theorem t = forall z: Int -> z > 0 ==> z * z != 0 proof assume pos = z > 0 => have nz = z != 0 proof rewrite nonzero_of_pos end => rewrite nonzero_mul end in 0",
+          ),
+        message: "The subproof derives `z != 0` from the assumption with the builtin rule `nonzero_of_pos`, and the rest of the proof can use it as `nz`. That fact closes both side conditions `z != 0` of `rewrite nonzero_mul`.",
+      },
+    ],
+  };
+};
+
+// Hypothesis naming: `alias`
+
+let alias = (~name_id: Id.t, ~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (nm, e, bd) = (pat("h"), exp("fact"), proof_body());
+  {
+    group_id: ProofAliasStep,
+    form_id: ProofAliasStep,
+    abstract: (
+      [mk_alias([slot(nm), slot(e)]), space(), bd],
+      [
+        (Piece.id(nm), name_id),
+        (Piece.id(e), exp_id),
+        (Piece.id(bd), body_id),
+      ],
+    ),
+    explanation:
+      sprintf(
+        "Gives a fact in scope a second [*name*](%s) for the [*rest of the proof*](%s). The [*fact*](%s) is given by name, or written out. Nothing else changes: no side condition, and the goal stays the same. Its use is to keep a fact available when a later step will hide its name: alias an `assume`'s fact before another `assume` of the same name. Writing the proposition out is the only way to reach a fact that is already hidden.",
+        name_id |> Id.to_string,
+        body_id |> Id.to_string,
+        exp_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofAlias1,
+        term:
+          mk_example(
+            "theorem t = forall x: Int -> forall y: Int -> x == 1 ==> y == 2 ==> x + y == 3 proof assume h = x == 1 => alias hx = h => assume h = y == 2 => at x do rewrite hx end end; at y do rewrite h end end; at 1 + 2 do step end; step in 0",
+          ),
+        message: "The second `assume` reuses the name `h` and hides the first. Aliasing the first as `hx` beforehand keeps it available.",
       },
     ],
   };
@@ -291,4 +402,23 @@ let rec single = (p: Proof.t): Simple.t =>
     focus(~selector_id=Exp.rep_id(selector), ~body_id=Proof.rep_id(body))
   | Forall(pat, body) =>
     forall_step(~pat_id=Pat.rep_id(pat), ~body_id=Proof.rep_id(body))
+  | Assume(e, h, body) =>
+    assume(
+      ~name_id=Pat.rep_id(h),
+      ~exp_id=Exp.rep_id(e),
+      ~body_id=Proof.rep_id(body),
+    )
+  | Alias(h, e, body) =>
+    alias(
+      ~name_id=Pat.rep_id(h),
+      ~exp_id=Exp.rep_id(e),
+      ~body_id=Proof.rep_id(body),
+    )
+  | Have(e, h, sub, body) =>
+    have(
+      ~name_id=Pat.rep_id(h),
+      ~exp_id=Exp.rep_id(e),
+      ~sub_id=Proof.rep_id(sub),
+      ~body_id=Proof.rep_id(body),
+    )
   };

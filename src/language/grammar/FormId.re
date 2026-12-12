@@ -143,13 +143,16 @@ type family =
   /* Proof steps. Typing a leading delimiter expands to the first family
      whose label starts with it, so each plain step comes before the
      variants that share its leading token (`rewrite` before
-     `rewrite ... with`). */
+     `rewrite ... with`). `assume` and `have` have only their named forms. */
   | ProofForall
   | ProofAxiom
   | ProofAxiomWith
   | ProofAxiomRev
   | ProofAxiomRevWith
   | ProofEval
+  | ProofHaveNamed
+  | ProofAssumeNamed
+  | ProofAlias
   | ProofFocus
   | ProofFocusAt;
 
@@ -273,6 +276,9 @@ let label_of_family: family => Label.t =
   | ProofAxiomRev => ["rewriteleft", "end"]
   | ProofAxiomRevWith => ["rewriteleft", "with", "=", "end"]
   | ProofEval => ["step"]
+  | ProofHaveNamed => ["have", "=", "proof", "=>"]
+  | ProofAssumeNamed => ["assume", "=", "=>"]
+  | ProofAlias => ["alias", "=", "=>"]
   | ProofFocus => ["at", "do", "end"]
   | ProofFocusAt => ["at", "index", "do", "end"];
 

@@ -4565,8 +4565,8 @@ and proof_to_info_map =
     );
   };
   /* `goal` is what the proof proves, where the statics can tell: a
-     theorem's statement past its outer binders, and the parts of it
-     that `forall` peels. Only the
+     theorem's statement past its outer binders, a `have`'s statement,
+     and the parts of these that `forall` and `assume` peel. Only the
      types of its binders are read from it (see `Forall`). */
   let go = (~ctx=ctx, ~goal=?, p: Proof.t, m: Map.t): (Proof.t, Map.t) =>
     proof_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~goal?, p, m);
@@ -4592,11 +4592,37 @@ and proof_to_info_map =
       p,
       m,
     );
-  /* A proof's binders (`forall x =>`) name parts of the goal, which
-     steps reach through the goal (`at $e do`) as often as by name, so
-     they count as used. */
+  /* A proof's binders (case patterns, `forall x =>`) name
+     parts of the goal, which steps reach through the goal (`at $e do`)
+     as often as by name, so they count as used. Fact names
+     (`assume h = P`, `alias`) bind in the theorem namespace, not the variable one, so no
+     unused-variable warning applies to them either. */
   let go_binder = (~ana=?, p: Pat.t, m: Map.t) =>
     go_pat(~co_ctx=CoCtx.of_bindings(Pat.bindings(p)), ~ana?, p, m);
+  let go_prop = (e: Exp.t, m: Map.t): (Exp.t, Map.t) => {
+    let (_, e, m) = go_exp(~ana=Atom(Bool) |> Typ.temp, e, m);
+    (e, m);
+  };
+  /* The fact name a pattern gives (`assume h = P`, `have h = P`), read
+     through `Pat.bound_vars` as the checker reads it, so a name wrapped in
+     `Parens`/`Asc` still resolves. The pattern is walked with
+     `go_binder` for its info, but its ctx is discarded: like a theorem's
+     name, a fact's name binds in the theorem namespace, not the variable
+     one. */
+  let fact_name = (x: Pat.t): option(Var.t) =>
+    switch (Pat.bound_vars(x)) {
+    | [h] => Some(h)
+    | _ => None
+    };
+  let with_fact = (~ctx=ctx, name: Var.t, ~id: Id.t, prop: Exp.t): Ctx.t =>
+    Ctx.extend_theorem(
+      ctx,
+      {
+        name,
+        id,
+        prop: Some(prop),
+      },
+    );
   /* `ctx` with `name` bound to a placeholder variable, for walking a name
      that isn't a program variable without marking it `Free`. */
   let with_placeholder = (~ctx=ctx, name: Var.t): Ctx.t =>
@@ -4824,6 +4850,63 @@ and proof_to_info_map =
     let (body, m) =
       go(~ctx=pat_info.ctx, ~goal=?Option.map(~f=snd, peeled), body, m);
     add(Forall(pat, body), m);
+  | Assume(e, name, body) =>
+    let (e_elab, m) = go_prop(e, m);
+    let (_, name, m) = go_binder(name, m);
+    /* The body can cite the assumption under its name; a nested `assume`
+       of the same name shadows the outer one. Only the theorem namespace
+       is extended: an assumption is not a value. A name that isn't a
+       single variable (a hole while editing) binds nothing. */
+    let body_ctx =
+      switch (fact_name(name)) {
+      | Some(h) => with_fact(h, ~id=IdTagged.rep_id(p_term), e)
+      | None => ctx
+      };
+    let rec consequent = (g: Exp.t) =>
+      switch (Exp.term_of(g)) {
+      | Parens(inner) => consequent(inner)
+      | BinOp(Bool(Implies), _, b) => Some(b)
+      | _ => None
+      };
+    let (body, m) =
+      go(~ctx=body_ctx, ~goal=?Option.bind(goal, ~f=consequent), body, m);
+    add(Assume(e_elab, name, body), m);
+  | Alias(x, e, body) =>
+    /* `alias <name> = <fact> => <body>` names a fact already in scope,
+       given by name or as a proposition (the checker matches it against
+       the facts in scope). The body sees the fact under <name>, with the
+       statement as written, or, for a name, that fact's statement. */
+    let (_, x_elab, m) = go_binder(x, m);
+    let (e_elab, aliased, m) =
+      switch (go_fact_name(e, m)) {
+      | Some((Some({prop: Some(prop), _}), e, m)) => (e, prop, m)
+      | Some((_, e, m)) => (e, e, m)
+      | None =>
+        let (e, m) = go_prop(e, m);
+        (e, e, m);
+      };
+    let body_ctx =
+      switch (fact_name(x_elab)) {
+      | Some(h) => with_fact(h, ~id=IdTagged.rep_id(x), aliased)
+      | None => ctx
+      };
+    let (body, m) = go(~ctx=body_ctx, body, m);
+    add(Alias(x_elab, e_elab, body), m);
+  | Have(e, name, sub, body) =>
+    /* `have <name> = <exp> proof <subproof> => <body>`. The subproof
+       proves `<exp>`, so it is checked without it in scope; the body can
+       cite it under its name. A name that isn't a single variable (a hole
+       while editing) binds nothing, as for `assume`. */
+    let (e_elab, m) = go_prop(e, m);
+    let (_, name, m) = go_binder(name, m);
+    let (sub, m) = go(~goal=e, sub, m);
+    let body_ctx =
+      switch (fact_name(name)) {
+      | Some(h) => with_fact(h, ~id=IdTagged.rep_id(p_term), e)
+      | None => ctx
+      };
+    let (body, m) = go(~ctx=body_ctx, ~goal?, body, m);
+    add(Have(e_elab, name, sub, body), m);
   };
 };
 

@@ -1834,6 +1834,20 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_id, (F(Compound(ProofForall)), [Pat(p)]))], []) =>
       ret(Forall(p, body))
+    | ([(_id, (F(Compound(ProofAssumeNamed)), [Pat(x), Exp(e)]))], []) =>
+      ret(Assume(e, x, body))
+    | ([(_id, (F(Compound(ProofAlias)), [Pat(x), Exp(e)]))], []) =>
+      ret(Alias(x, e, body))
+    | (
+        [
+          (
+            _id,
+            (F(Compound(ProofHaveNamed)), [Pat(x), Exp(e), Proof(sub)]),
+          ),
+        ],
+        [],
+      ) =>
+      ret(Have(e, x, sub, body))
     | _ => ret(hole(tm))
     }
   | Bin(Proof(p1), tiles, Proof(p2)) as tm =>

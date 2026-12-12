@@ -242,6 +242,29 @@ let tests = (
       },
     ),
     test_case(
+      "a fact rewrites where it applies, in either direction",
+      `Quick,
+      () => {
+        let g =
+          goal(
+            ~inside=true,
+            "theorem t = forall x -> x == 1 ==> x + 0 == 1 proof assume h = x == 1 => ? in t",
+          );
+        check(
+          steps,
+          "forward",
+          Some(["at x do rewrite h end end"]),
+          found(search(g, "1 + 0 == 1")),
+        );
+        check(
+          steps,
+          "backward",
+          Some(["at 1 do rewriteleft h end end"]),
+          found(search(g, "x + 0 == x")),
+        );
+      },
+    ),
+    test_case(
       "a rule that only wraps a part, as `rewriteleft not_not` turns b into !!b, isn't tried",
       `Quick,
       () =>
@@ -338,6 +361,73 @@ let tests = (
         | Searching
         | NotFound => ()
         };
+      },
+    ),
+    test_case(
+      "a rule named in full lists each of its uses, in each direction, with the goal it gives",
+      `Quick,
+      () => {
+        let g =
+          goal(
+            ~inside=true,
+            "theorem t = forall x -> x == 1 ==> x + 0 == 1 proof assume h = x == 1 => ? in t",
+          );
+        let suggestions =
+          Search.Suggestions.run(
+            ~continue_=() => true,
+            g,
+            Search.Suggestions.start(~rule=Some("h"), ~at=None),
+          );
+        check(
+          list(pair(string, string)),
+          "uses",
+          [
+            ("at x do rewrite h end end", "1 + 0 == 1"),
+            ("at 1 do rewriteleft h end end", "x + 0 == x"),
+          ],
+          List.map(
+            ~f=
+              (use: Search.Suggestions.suggestion) =>
+                (written(use.step), Test_ProofMap.print_exp(use.result)),
+            suggestions.found,
+          ),
+        );
+        check(
+          bool,
+          "listed",
+          true,
+          List.length(
+            Search.items(g, ~typed_name=Some("h"), Some(suggestions)),
+          )
+          == 2,
+        );
+      },
+    ),
+    test_case(
+      "typing the start of a name lists the names in scope it completes to",
+      `Quick,
+      () => {
+        let g =
+          goal(
+            ~inside=true,
+            "theorem t = forall x -> x == 1 ==> x + 0 == 1 proof assume hone = x == 1 => ? in t",
+          );
+        let completions = start =>
+          Search.items(g, ~typed_name=Some(start), None)
+          |> List.filter_map(~f=(item: Search.item) =>
+               switch (item) {
+               | Complete(name) => Some(name)
+               | Use(_)
+               | Reach(_) => None
+               }
+             );
+        check(list(string), "ho", ["hone"], completions("ho"));
+        check(
+          list(string),
+          "the axioms too",
+          ["nonzero_of_neg", "nonzero_of_pos", "nonzero_mul", "not_not"],
+          completions("no"),
+        );
       },
     ),
     test_case(

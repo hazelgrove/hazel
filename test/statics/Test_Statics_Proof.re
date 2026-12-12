@@ -157,6 +157,13 @@ let tests = (
       {|theorem t = 1 == 1 proof assume h = 2 == 2 => at 2 do rewrite h end end in t|},
       is_free_hyp,
     ),
+    /* The assumption analyzes against Bool: a non-bool assumption is a
+       static type error. */
+    expects_mark(
+      "non-bool assumption flags a type error",
+      {|theorem t = 1 == 1 proof assume h = 5 => ? in t|},
+      is_expectation_mismatch,
+    ),
     /* ...and a boolean assumption is not. */
     expects_no_mark(
       "bool assumption has no type error",
@@ -225,6 +232,21 @@ let tests = (
       {|theorem t = forall n -> n == n proof assume hn = n == 1 => alias h = hn => at n do rewrite h end end in t|},
       is_free_hyp,
     ),
+    /* The alias's fact slot is a fact reference, not a program variable:
+       a bare name there must not read as free. (The body is `0`, not
+       `t`: a theorem's own name is free in expression position, as
+       tested above, and would mask this.) */
+    expects_no_mark(
+      "an alias's fact slot resolves a hypothesis name",
+      {|theorem t = forall n -> n == n proof assume hn = n == 1 => alias h = hn => ? in 0|},
+      is_free_var,
+    ),
+    /* ...and aliasing a name that is not a fact does mark. */
+    expects_mark(
+      "aliasing an unknown name marks at edit time",
+      {|theorem t = forall n -> n == n proof alias h = nosuchfact => ? in t|},
+      is_free_hyp,
+    ),
     /* --- The facts a split's case installs ---------------------------
        A case body sees what `ProofCheck.check_split` gives it: in an
        `induction`, an `ih_<var>` per recursive position, and in a
@@ -255,6 +277,12 @@ let tests = (
     expects_no_mark(
       "a `have` body sees the hypothesis",
       {|theorem t = 1 == 1 proof have h = 2 == 2 proof ? => at 1 do rewrite h end end in t|},
+      is_free_hyp,
+    ),
+    /* The subproof proves the `have`; it can't cite it. */
+    expects_mark(
+      "a `have` subproof doesn't see the hypothesis",
+      {|theorem t = 1 == 1 proof have h = 2 == 2 proof at 2 do rewrite h end end => ? in t|},
       is_free_hyp,
     ),
     /* `x` is bound by the goal's `fun x ->` around the focused `x + 0`,

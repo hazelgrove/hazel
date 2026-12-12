@@ -195,5 +195,15 @@ let tests = (
       `Quick,
       test_status_proven_and_incomplete,
     ),
+    test_case(
+      "a Remote discharge has its covering fact",
+      `Quick,
+      test_remote_fact_is_the_covering_fact,
+    ),
+    test_case(
+      "an obligation's goal is as written",
+      `Quick,
+      test_goal_is_as_written,
+    ),
   ],
 );

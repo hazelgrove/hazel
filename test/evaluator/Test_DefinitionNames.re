@@ -179,5 +179,15 @@ let tests = (
         "theorem bad = forall t: Int -> (theorem t = true proof ? in t) == 0 ==> forall t: Int -> (theorem t = true proof ? in t) == 0 proof assume h = (theorem t = true proof ? in t) == 0 => forall t => at theorem t = true proof ? in t do rewrite h end end; step in bad",
       )
     ),
+    Alcotest.test_case(
+      "have: an inner fact about a rebound name stays an obligation",
+      `Quick,
+      () =>
+      check_status(
+        ~theorem="bad",
+        "ProvenModulo",
+        "theorem bad = forall x: Int -> x == 0 ==> (forall x: Int -> x == 0) proof assume hx = x == 0 => forall x => have h = x == 0 proof ? => at x do rewrite h end end; step in bad",
+      )
+    ),
   ],
 );

@@ -187,6 +187,22 @@ and proof_term('a) =
       body: proof_t('a),
     })
   | Forall(pat_t('a), proof_t('a))
+  /* `assume <name> = <exp> => <proof>`: with goal `<exp> ==> G`,
+   * hypothesize `<exp>` as the fact <name> and prove `G`. The hypothesis
+   * shadows an enclosing one of the same name. */
+  | Assume(exp_t('a), pat_t('a), proof_t('a))
+  /* `alias <name> = <fact> => <proof>`: name a fact already in scope.
+   * Resolves <fact> by name, or by spelling out the proposition, and
+   * makes the same proposition citable as <name> in the sub-proof. It assumes nothing new and leaves the goal alone; it lets
+   * a fact stay citable after a hypothesis of the same name shadows it.
+   * An unresolvable <fact> is marked `UnknownFactReverted`, and a theorem
+   * about a variable rebound since it was stated `CitesCaptured`. */
+  | Alias(pat_t('a), exp_t('a), proof_t('a))
+  /* `have <name> = <exp> proof <subproof> => <body>`: forward
+   * reasoning, i.e. `assume` with a proof attached. The subproof's goal
+   * is <exp>, and <body> can cite <exp> as <name>. Until the subproof
+   * closes, the `have` carries the obligation for <exp>. */
+  | Have(exp_t('a), pat_t('a), proof_t('a), proof_t('a))
 and proof_t('a) = Annotated.t(proof_term('a), 'a)
 and stepper_filter_kind_t('a) =
   | Filter(filter('a))
@@ -400,6 +416,10 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
             body: proof(body),
           })
         | Forall(x, body) => Forall(pat(x), proof(body))
+        | Assume(e, name, body) => Assume(exp(e), pat(name), proof(body))
+        | Alias(x, e, body) => Alias(pat(x), exp(e), proof(body))
+        | Have(e, name, sub, body) =>
+          Have(exp(e), pat(name), proof(sub), proof(body))
         },
       annotation,
     };
@@ -1224,6 +1244,18 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let forall = (~ann=?, x, body): proof_t(DefaultAnnotation.t) => {
       term: Forall(x, body),
+      annotation: default_annotation(ann),
+    };
+    let assume = (~ann=?, name, e, body): proof_t(DefaultAnnotation.t) => {
+      term: Assume(e, name, body),
+      annotation: default_annotation(ann),
+    };
+    let alias = (~ann=?, x, e, body): proof_t(DefaultAnnotation.t) => {
+      term: Alias(x, e, body),
+      annotation: default_annotation(ann),
+    };
+    let have = (~ann=?, ~name, e, sub, body): proof_t(DefaultAnnotation.t) => {
+      term: Have(e, name, sub, body),
       annotation: default_annotation(ann),
     };
   };

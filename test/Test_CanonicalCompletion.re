@@ -1902,7 +1902,7 @@ let clippable_guard_tests = {
            (Form.symbolic_delim_prefixes = `-`, `=`), which mold at all
            four sorts. All four also count the proof's one-token `step`,
            which as a bare word takes the atomic molds. */
-        "Exp 68/94 | Pat 10/94 | Typ 15/94 | TPat 5/94 | Rul 1/94",
+        "Exp 68/97 | Pat 10/97 | Typ 15/97 | TPat 5/97 | Rul 1/97",
         table,
       )
     ),

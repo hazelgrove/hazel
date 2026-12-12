@@ -27,7 +27,7 @@ type kind =
    * list is nonempty (DomainConditions). */
   | Definedness
   /* A cited rule's assumption, `A` of `A ==> …`, as the match
-   * instantiated it. */
+   * instantiated it; or a premise of `have`'s cut rule. */
   | Premise;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
