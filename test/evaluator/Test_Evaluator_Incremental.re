@@ -2021,27 +2021,23 @@ let parse_completed = (src: string): Exp.t =>
   };
 
 /* Clear the masks of the first node that has any (`~only_first`) or of
- * every node, simulating typing the missing closer(s). */
+ * every node, of every sort, simulating typing the missing closer(s). */
 let clear_masks = (~only_first: bool, e: Exp.t): Exp.t => {
   let cleared = ref(false);
-  Exp.map_term(
-    ~f_exp=
-      (continue, t: Exp.t) =>
-        if (!List.is_empty(t.annotation.incomplete)
-            && !(only_first && cleared^)) {
-          cleared := true;
-          continue({
-            ...t,
-            annotation: {
-              ...t.annotation,
-              incomplete: [],
-            },
-          });
-        } else {
-          continue(t);
+  let f = (continue, t: IdTagged.t(_)) =>
+    if (!List.is_empty(t.annotation.incomplete) && !(only_first && cleared^)) {
+      cleared := true;
+      continue({
+        ...t,
+        annotation: {
+          ...t.annotation,
+          incomplete: [],
         },
-    e,
-  );
+      });
+    } else {
+      continue(t);
+    };
+  Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, e);
 };
 
 /* Typing the `)` of `Water(5` completes the existing tile: structure,
@@ -2077,6 +2073,76 @@ let completion_edit_test =
         "completed program is re-evaluated",
         false,
         directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
+/* Typing the `)` of a parenthesis the reuse check unwraps (it ignores
+ * parentheses) completes the tile all the same: the masks on the Parens
+ * node of an expression, a type or a pattern must still be compared.
+ * Where the elaboration keeps the parenthesis (`kept`), the program is
+ * re-evaluated; where it drops it (a cast to Int is erased), the result
+ * cannot show it and reuse is right. Either way reuse agrees with the
+ * trace check on the elaborations. */
+let paren_completion_edit_test =
+  test_case(
+    "completing a parenthesis invalidates reuse",
+    `Quick,
+    () => {
+      let has_masks = (e: Exp.t) =>
+        !Id.Map.is_empty(ExpToSegment.collect_shard_masks(Exp(e)));
+      List.iter(
+        ~f=
+          ((src, kept)) => {
+            let exp1 = parse_completed(src);
+            let exp2 = clear_masks(~only_first=false, exp1);
+            check(
+              bool,
+              src ++ ": source carries a mask",
+              true,
+              has_masks(exp1),
+            );
+            check(
+              bool,
+              src ++ ": the trace check sees the edit",
+              false,
+              Exp.fast_equal_with_annotations(exp1, exp2),
+            );
+            check(
+              bool,
+              src ++ ": the one-walk check sees the edit",
+              false,
+              Exp.fast_equal_hashed_with_annotations(exp1, exp2),
+            );
+            let (_, elab1) = statics_and_elab(exp1);
+            let (_, elab2) = statics_and_elab(exp2);
+            check(
+              bool,
+              src ++ ": the elaboration keeps the edit",
+              kept,
+              !Exp.fast_equal_with_annotations(elab1, elab2),
+            );
+            let (_, _, incr1) = eval_incr(exp1);
+            check(
+              bool,
+              src ++ ": completed program is re-evaluated",
+              kept,
+              !
+                directly_reused(
+                  Exp.rep_id(elab1),
+                  reuse_plan(~prev=incr1, exp2),
+                ),
+            );
+          },
+        [
+          ("let y = (5 in y", true),
+          ("let y = (1 + ? in y", true),
+          ("let f = fun x -> (x + 1 in f", true),
+          ("1 : (Int", false),
+          ("let y = 1 : (Int in y", false),
+          ("let y = ? : (Int in y", false),
+          ("let (a = 1 in a", true),
+        ],
       );
     },
   );
@@ -2124,6 +2190,7 @@ let tests = (
     one_walk_corners_test,
     slider_new_ids_test,
     completion_edit_test,
+    paren_completion_edit_test,
     partial_completion_edit_test,
     test_case(
       "Top-level cast call: incremental reuse preserves result",
