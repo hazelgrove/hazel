@@ -265,6 +265,7 @@ let core_mark_err_view =
     | DotOperatorRequiresTuple
     | TupleExtensionRequiresTuples
     | LabelNotFound(_)
+    | AmbiguousConstructor(_)
     | BadOperator(_)
     | BadLivelitModel(_)
     | BadTheorem(_)
@@ -755,6 +756,13 @@ let exp_mark_err_view =
       label_view(name),
       text(" not found in tuple's labels: "),
       ...List.map(~f=label_view, labels),
+    ])
+  | AmbiguousConstructor(ctr, owners) =>
+    div_err([
+      text(
+        "Constructor " ++ ctr ++ " is in more than one of the module's types: ",
+      ),
+      text(String.concat(~sep=", ", owners)),
     ])
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
   | BadTheorem(typ) =>

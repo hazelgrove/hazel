@@ -133,6 +133,12 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | BadTheorem(typ) =>
     prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
   | LabelNotFound(_, _) => "Label not found"
+  | AmbiguousConstructor(ctr, owners) =>
+    prn(
+      "Constructor %s is in more than one of the module's types: %s",
+      ctr,
+      String.concat(~sep=", ", owners),
+    )
   | IsLivelitName({name, _}) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None => "Livelit unbound and not found"

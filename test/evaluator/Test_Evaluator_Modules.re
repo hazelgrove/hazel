@@ -92,22 +92,33 @@ let test_module_keyword_capitalized =
     )
   });
 
-/* A module's sum constructors, used and matched outside it */
+/* A module's sum constructors, qualified, built and matched outside it */
 let test_module_sum_constructors_outside =
-  test_case("A module's sum constructors, outside it", `Quick, () => {
+  test_case("A module's qualified sum constructors, outside it", `Quick, () => {
     parse_and_evaluate_test(
       "1",
-      {|module Common = { type Dir = + N + E + S + W; let opp = fun d : Dir -> case d | N => S | S => N | E => W | W => E end } in case Common.opp(N) | S => 1 | _ => 0 end|},
+      {|module Common = { type Dir = + N + E + S + W; let opp = fun d : Dir -> case d | N => S | S => N | E => W | W => E end } in case Common.opp(Common.N) | S => 1 | _ => 0 end|},
+    )
+  });
+
+/* ...compared, in a synthetic position */
+let test_module_sum_constructors_compared =
+  test_case("A module's qualified sum constructors, compared", `Quick, () => {
+    parse_and_evaluate_test(
+      "false",
+      {|module Common = { type Dir = + N + E + S + W } in let n = Common.N in n == Common.S|},
     )
   });
 
 /* ...with a payload, through another module */
 let test_module_sum_payload_in_another_module =
   test_case(
-    "A module's sum constructor with a payload, in another module", `Quick, () => {
+    "A module's qualified sum constructor with a payload, in another module",
+    `Quick,
+    () => {
     parse_and_evaluate_test(
       "4",
-      {|module Common = { type Out = + Auto + ToRoom(Int) } in module Castle = { let room = fun o : Out -> case o | ToRoom(r) => r + 1 | Auto => 0 end } in Castle.room(ToRoom(3))|},
+      {|module Common = { type Out = + Auto + ToRoom(Int) } in module Castle = { let room = fun (o : Common.Out) -> case o | ToRoom(r) => r + 1 | Auto => 0 end } in Castle.room(Common.ToRoom(3))|},
     )
   });
 
@@ -168,6 +179,7 @@ let tests = (
     test_module_keyword_capitalized,
     test_module_keyword_in_mod,
     test_module_sum_constructors_outside,
+    test_module_sum_constructors_compared,
     test_module_sum_payload_in_another_module,
     test_nested_module_keyword,
     test_module_keyword_annotated,

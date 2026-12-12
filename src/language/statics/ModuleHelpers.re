@@ -213,10 +213,8 @@ let type_exports_alias_type =
   | _ => Some(type_exports_type(exports))
   };
 
-/* A module's type exports in order, each with the id of the item that
-   defines it (the `type` or nested `module` name), for binding sites. */
-let rec collect_type_defs =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Id.t, Typ.t)) =>
+let rec collect_type_exports =
+        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
   items
   |> List.fold(
        ~f=
@@ -229,7 +227,7 @@ let rec collect_type_defs =
                  switch (Typ.recursive_def(name, typ)) {
                  | Typ.Recursive(ty_rec) => (ty_rec, ty_rec)
                  | Typ.Plain =>
-                   let locals = List.map(~f=((n, _, _)) => n, acc);
+                   let locals = List.map(~f=fst, acc);
                    (
                      Typ.normalize(
                        ~expand=n => List.mem(locals, n, ~equal=String.equal),
@@ -241,7 +239,7 @@ let rec collect_type_defs =
                  };
                let ctx =
                  Ctx.extend_alias(ctx, name, TPat.rep_id(tpat), alias_ty);
-               (ctx, [(name, TPat.rep_id(tpat), resolved), ...acc]);
+               (ctx, [(name, resolved), ...acc]);
              | Invalid(_)
              | EmptyHole
              | MultiHole(_) => (ctx, acc)
@@ -250,8 +248,7 @@ let rec collect_type_defs =
              let rhs_exports_ty =
                switch (Exp.strip_wrappers(def).term) {
                | Module(inner_items) =>
-                 collect_type_defs(ctx, inner_items)
-                 |> List.map(~f=((n, _, ty)) => (n, ty))
+                 collect_type_exports(ctx, inner_items)
                  |> type_exports_alias_type
                | Var(rhs)
                | Constructor(rhs, _) =>
@@ -265,7 +262,7 @@ let rec collect_type_defs =
              | ([name], Some(exports_ty)) =>
                let ctx =
                  Ctx.extend_alias(ctx, name, MPat.rep_id(mp), exports_ty);
-               (ctx, [(name, MPat.rep_id(mp), exports_ty), ...acc]);
+               (ctx, [(name, exports_ty), ...acc]);
              | _ => (ctx, acc)
              };
            | ModLet(_)
@@ -279,9 +276,63 @@ let rec collect_type_defs =
   |> snd
   |> List.rev;
 
-let collect_type_exports =
-    (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
-  collect_type_defs(ctx, items) |> List.map(~f=((n, _, ty)) => (n, ty));
+/* The type path of a module expression whose types are in scope: a module
+   name `M` (bound as a value and as the alias of its type exports), or
+   `P.N` for a module N nested in a module path P. */
+let rec module_type_path = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
+  switch (e.term) {
+  | Parens(e) => module_type_path(ctx, e)
+  | Var(name)
+  | Constructor(name, _) =>
+    switch (Ctx.newest_var_or_ctr(ctx, name), Ctx.lookup_tvar(ctx, name)) {
+    | (Some(`Var(_)), Some(Singleton(_))) => Some(Var(name) |> Typ.temp)
+    | _ => None
+    }
+  | Dot(e1, {term: Label(name), _}) =>
+    module_type_path(ctx, e1)
+    |> Option.map(~f=path =>
+         ProdProjection(path, Label(name) |> Typ.temp) |> Typ.temp
+       )
+  | _ => None
+  };
+
+type qualified_ctr =
+  /* The constructor's type: the member `P.T` that declares it, or an
+     arrow from its payload to `P.T` */
+  | Owner(Typ.t)
+  /* Declared by more than one of the module's sum type members */
+  | Ambiguous(list(Var.t))
+  | NoOwner;
+
+/* A qualified constructor `P.C`: the unique sum type member of the module
+   at path P that declares C. */
+let find_ctr_owner =
+    (ctx: Ctx.t, path: Typ.t, ctr: Constructor.t): qualified_ctr => {
+  let members =
+    switch (Typ.term_of(Typ.weak_head_normalize(ctx, path))) {
+    | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
+    | _ => []
+    };
+  let owners =
+    List.filter_map(members, ~f=((tname, ty)) =>
+      switch (Typ.get_sum_constructors(ctx, ty)) {
+      | Some(sm) =>
+        ConstructorMap.get_entry(ctr, sm)
+        |> Option.map(~f=entry => (tname, entry))
+      | None => None
+      }
+    );
+  switch (owners) {
+  | [] => NoOwner
+  | [(tname, entry)] =>
+    let owner = ProdProjection(path, Label(tname) |> Typ.temp) |> Typ.temp;
+    switch (entry) {
+    | None => Owner(owner)
+    | Some(ty_in) => Owner(Arrow(ty_in, owner) |> Typ.temp)
+    };
+  | _ => Ambiguous(List.map(~f=fst, owners))
+  };
+};
 
 /* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
    would be read by FunctionSugar.detect as a RETURN-type annotation. */

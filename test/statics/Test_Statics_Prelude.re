@@ -53,6 +53,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
     | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
       String.equal(l1, l2) && ls1 == ls2
+    | (AmbiguousConstructor(c1, ts1), AmbiguousConstructor(c2, ts2)) =>
+      String.equal(c1, c2) && ts1 == ts2
     | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) =>
       String.equal(l1, l2)
     | (

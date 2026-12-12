@@ -549,30 +549,32 @@ let test_error_qualified_type_unknown =
     {|module M = { type T = Int } in let x : M.U = 5 in x|} |> parse_exp,
   );
 
-/* ===== A MODULE'S SUM TYPES, USED OUTSIDE IT ===== */
-/* A module's type definitions are in scope after it by their own names, and
-   a sum's constructors with them, beside the qualified M.T. The examples are
-   the vocabulary of Messed Up Dress Up's game scripts, whose rules are
-   modules sharing a Common one. */
+/* ===== QUALIFIED CONSTRUCTORS: A MODULE'S SUMS, USED OUTSIDE IT ===== */
+/* A module's constructors are reached like its values and types, through the
+   module: `M.C` has the type `M.T` of the sum type member T that declares C.
+   Where a sum type is expected, the bare constructor works as before. Nothing
+   is opened into scope after the module. The examples are the vocabulary of
+   Messed Up Dress Up's game scripts, whose rules are modules sharing a Common
+   one. */
 
 /* A constructor built (in a synthetic position) and matched outside the
    module that declares it */
 let test_module_sum_constructors_outside =
   fully_consistent_typecheck(
     "A module's sum constructors, outside it",
-    {|module Common = { type Dir = + N + E + S + W; let opp = fun d : Dir -> case d | N => S | S => N | E => W | W => E end } in let n = N in case Common.opp(n) | S => 1 | _ => 0 end|},
+    {|module Common = { type Dir = + N + E + S + W; let opp = fun d : Dir -> case d | N => S | S => N | E => W | W => E end } in let n = Common.N in case Common.opp(n) | S => 1 | _ => 0 end|},
     Some(int()),
   );
 
-/* The sum's own name, unqualified, in an annotation outside the module */
-let test_module_sum_name_outside =
+/* M.C synthesizes the qualified type M.T */
+let test_module_sum_qualified_ctr_type =
   fully_consistent_typecheck(
-    "A module's sum type by its own name, outside it",
-    {|module Common = { type Side = + L + R } in let up = fun (s : Side) -> case s | L => true | R => false end in up(L)|},
-    Some(bool()),
+    "A qualified constructor has the module's qualified sum type",
+    {|module Common = { type Dir = + N + E + S + W } in Common.N|},
+    Some(prod_projection(var("Common"), label("Dir"))),
   );
 
-/* ...and qualified, as before */
+/* The sum's qualified name, with bare constructors where it is expected */
 let test_module_sum_qualified_name =
   fully_consistent_typecheck(
     "A module's sum type qualified, with its constructors",
@@ -584,7 +586,7 @@ let test_module_sum_qualified_name =
 let test_module_sum_payload =
   fully_consistent_typecheck(
     "A module's sum constructor with a payload, outside it",
-    {|module Common = { type Out = + Auto + Nowhere + ToRoom(Int) } in case ToRoom(3) | ToRoom(r) => r + 1 | _ => 0 end|},
+    {|module Common = { type Out = + Auto + Nowhere + ToRoom(Int) } in case Common.ToRoom(3) | ToRoom(r) => r + 1 | _ => 0 end|},
     Some(int()),
   );
 
@@ -592,45 +594,83 @@ let test_module_sum_payload =
 let test_module_sum_in_another_module =
   fully_consistent_typecheck(
     "A module's sum constructors in another module",
-    {|module Common = { type Dir = + N + E + S + W } in module World = { let north = fun d : Dir -> d == N } in World.north(E)|},
+    {|module Common = { type Dir = + N + E + S + W } in module World = { let north = fun (d : Common.Dir) -> d == Common.N } in World.north(Common.E)|},
     Some(bool()),
   );
 
-/* Not before the module */
-let test_error_module_sum_before =
-  inconsistent_typecheck(
-    "A module's constructor is not in scope before it",
-    {|let x = N in module Common = { type Dir = + N + E } in x|} |> parse_exp,
-  );
-
-/* A match on an opened sum is checked for exhaustiveness */
-let test_error_module_sum_not_exhaustive =
-  inconsistent_typecheck(
-    "A match on a module's sum, outside it, is checked for exhaustiveness",
-    {|module M = { type T = + A + B } in case A | A => 1 end|} |> parse_exp,
-  );
-
-/* A type name defined twice in one module: the later definition is the one
-   opened, as with M.T */
-let test_module_sum_redefined_later_wins =
+/* A module nested in another, by its path */
+let test_module_sum_nested_path =
   fully_consistent_typecheck(
-    "A module's type defined twice: the later one comes out",
-    {|module M = { type T = + A; type T = + B } in let f = fun (t : T) -> case t | B => 1 end in f(B)|},
+    "A nested module's sum constructor, by its path",
+    {|module Outer = { module Inner = { type T = + Z + Q } } in let x = Outer.Inner.Z in case x | Z => 1 | Q => 2 end|},
     Some(int()),
   );
 
-let test_error_module_sum_redefined_not_exhaustive =
+/* Nothing is opened: a nested module's name does not shadow an outer
+   module of the same name */
+let test_module_nested_name_not_opened =
+  fully_consistent_typecheck(
+    "A nested module's name is not opened after its parent",
+    {|module Inner = { type T = + Z } in module Outer = { module Inner = { type T = + A } } in let x : Inner.T = Z in case x | Z => 1 end|},
+    Some(int()),
+  );
+
+/* Nothing is opened: a bare constructor in a synthetic position */
+let test_error_module_sum_bare_ctr =
   inconsistent_typecheck(
-    "A module's type defined twice: the earlier one's match is not exhaustive",
-    {|module M = { type T = + A; type T = + B } in let f = fun (t : T) -> case t | A => 1 end in f(B)|}
+    "A module's constructor is not in scope bare after it",
+    {|module Common = { type Dir = + N + E } in let x = N in x|} |> parse_exp,
+  );
+
+/* Nothing is opened: the sum's bare name */
+let test_error_module_sum_bare_name =
+  inconsistent_typecheck(
+    "A module's sum type is not in scope by its bare name after it",
+    {|module Common = { type Side = + L + R } in let up = fun (s : Side) -> true in up(Common.L)|}
     |> parse_exp,
   );
 
-let test_module_sum_redefined_qualified_agrees =
+/* A match on a qualified constructor is checked for exhaustiveness */
+let test_error_module_sum_not_exhaustive =
+  inconsistent_typecheck(
+    "A match on a module's sum, outside it, is checked for exhaustiveness",
+    {|module M = { type T = + A + B } in case M.A | A => 1 end|} |> parse_exp,
+  );
+
+/* A constructor declared by two of the module's sum types is ambiguous */
+let test_error_module_sum_ambiguous_ctr =
+  Alcotest.test_case(
+    "A constructor in two of a module's sums is ambiguous",
+    `Quick,
+    () => {
+      let s =
+        statics(
+          {|module M = { type T = + A; type U = + A + B } in M.A|} |> parse_exp,
+        );
+      let marks = errors(s) |> List.concat_map(~f=snd);
+      Alcotest.(check(bool))(
+        "AmbiguousConstructor(A, [T, U])",
+        true,
+        List.exists(marks, ~f=m =>
+          equal_mark(m, AmbiguousConstructor("A", ["T", "U"]))
+        ),
+      );
+    },
+  );
+
+/* A type name defined twice in one module: the later definition is M.T, and
+   its constructors are the ones M.C finds */
+let test_module_sum_redefined_later_wins =
   fully_consistent_typecheck(
-    "A module's type defined twice: T and M.T agree",
-    {|module M = { type T = + A; type T = + B } in let x : M.T = B in let y : T = x in 1|},
+    "A module's type defined twice: the later one comes out",
+    {|module M = { type T = + A; type T = + B } in let f = fun (t : M.T) -> case t | B => 1 end in f(M.B)|},
     Some(int()),
+  );
+
+let test_error_module_sum_redefined_earlier_ctr =
+  inconsistent_typecheck(
+    "A module's type defined twice: the earlier one's constructor is not found",
+    {|module M = { type T = + A; type T = + B } in M.A|} |> parse_exp,
   );
 
 /* ===== QUALIFIED TYPE ACCESS: ALIASING TESTS (Phase 1b) ===== */
@@ -838,17 +878,20 @@ let tests = (
     test_qualified_type_lowercase,
     test_qualified_type_shadowing,
     test_error_qualified_type_unknown,
-    /* A module's sum types, used outside it */
+    /* Qualified constructors: a module's sums, used outside it */
     test_module_sum_constructors_outside,
-    test_module_sum_name_outside,
+    test_module_sum_qualified_ctr_type,
     test_module_sum_qualified_name,
     test_module_sum_payload,
     test_module_sum_in_another_module,
-    test_error_module_sum_before,
+    test_module_sum_nested_path,
+    test_module_nested_name_not_opened,
+    test_error_module_sum_bare_ctr,
+    test_error_module_sum_bare_name,
     test_error_module_sum_not_exhaustive,
+    test_error_module_sum_ambiguous_ctr,
     test_module_sum_redefined_later_wins,
-    test_error_module_sum_redefined_not_exhaustive,
-    test_module_sum_redefined_qualified_agrees,
+    test_error_module_sum_redefined_earlier_ctr,
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_var_alias,
     test_qualified_type_module_alias,

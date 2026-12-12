@@ -93,19 +93,19 @@ module M = {
 } in
 let bad : M.Fake = 1 in
 
-# 12. A module's types, and a sum's constructors, are in scope after it #
+# 12. A module's constructors, qualified like its values and types #
 module Compass = {
   type Dir = + North + East + South + West
 } in
-let start = North in
-let turn = fun (d : Dir) ->
+let start = Compass.North in
+let turn = fun (d : Compass.Dir) ->
   case d
-  | North => East
-  | East => South
-  | South => West
-  | West => North
+  | North => Compass.East
+  | East => Compass.South
+  | South => Compass.West
+  | West => Compass.North
   end in
-let next : Compass.Dir = turn(start) in
+let next = turn(start) in
 
 
 # C. MODULE SIGNATURES #
@@ -186,9 +186,9 @@ module M : {} = {let x = 1} in
 
 # 24. Limitation: type declarations in signatures are ignored #
 module M : {
-  type Num = Int;
-  let x : Num;
-  let y : Num
+  type T = Int;
+  let x : T;
+  let y : T
 } = {
   let x = 4;
   let y = true

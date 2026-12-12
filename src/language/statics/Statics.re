@@ -1405,15 +1405,48 @@ and uexp_to_info_map =
               m,
             )
           | None =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-              ~marks=[LabelNotFound(name, labels)],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
-              m,
-            )
+            /* Not a value: a qualified constructor `M.C` of one of the
+               module's sum types, typed as that member `M.T`. It
+               elaborates to the bare constructor. */
+            let qualified: ModuleHelpers.qualified_ctr =
+              switch (ModuleHelpers.module_type_path(ctx, e1)) {
+              | Some(path) => ModuleHelpers.find_ctr_owner(ctx, path, name)
+              | None => NoOwner
+              };
+            switch (qualified) {
+            | Owner(ctr_ty) =>
+              add(
+                ~elab_term=
+                  Constructor(name, Some(Some(Typ.normalize(ctx, ctr_ty))))
+                  |> rewrap,
+                ~elab_syn_ty=ctr_ty,
+                ~marks=[],
+                ~dot_labels=available_labels,
+                ~co_ctx=dot_co_ctx,
+                ~probe_targets=dot_probe_targets,
+                m,
+              )
+            | Ambiguous(owners) =>
+              add(
+                ~elab_term=dot_elab,
+                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                ~marks=[AmbiguousConstructor(name, owners)],
+                ~dot_labels=available_labels,
+                ~co_ctx=dot_co_ctx,
+                ~probe_targets=dot_probe_targets,
+                m,
+              )
+            | NoOwner =>
+              add(
+                ~elab_term=dot_elab,
+                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                ~marks=[LabelNotFound(name, labels)],
+                ~dot_labels=available_labels,
+                ~co_ctx=dot_co_ctx,
+                ~probe_targets=dot_probe_targets,
+                m,
+              )
+            };
           };
         | EmptyHole =>
           add(
@@ -2154,28 +2187,14 @@ and uexp_to_info_map =
         | Some(items) =>
           switch (ModuleHelpers.single_bound_var(p)) {
           | Some(name) =>
-            let defs = ModuleHelpers.collect_type_defs(ctx, items);
-            let exports = List.map(defs, ~f=((n, _, ty)) => (n, ty));
-            let p_ana_ctx =
-              switch (ModuleHelpers.type_exports_alias_type(exports)) {
-              | Some(exports_ty) =>
-                Ctx.extend_alias(p_ana_ctx, name, Pat.rep_id(p), exports_ty)
-              | None => p_ana_ctx
-              };
-            /* Also open the module's types by their own names, with a sum's
-               constructors, as if defined here. In order, so a later
-               definition of a name shadows an earlier one, as `M.T` does. */
-            List.fold_left(
-              defs,
-              ~init=p_ana_ctx,
-              ~f=(ctx, (tname, id, ty)) => {
-                let ctx = Ctx.extend_alias(ctx, tname, id, ty);
-                switch (Typ.get_sum_constructors(ctx, ty)) {
-                | Some(sm) => Ctx.add_ctrs(ctx, tname, sm)
-                | None => ctx
-                };
-              },
-            );
+            let exports_ty =
+              ModuleHelpers.collect_type_exports(ctx, items)
+              |> ModuleHelpers.type_exports_alias_type;
+            switch (exports_ty) {
+            | Some(exports_ty) =>
+              Ctx.extend_alias(p_ana_ctx, name, Pat.rep_id(p), exports_ty)
+            | None => p_ana_ctx
+            };
           | None => p_ana_ctx
           }
         | None =>
