@@ -80,7 +80,8 @@ module Ctr = {
   let of_sint = n => mk(string_of_int(n), 0);
   /* Keyed by `Atom.float_bits`, as `Atom.same` compares floats.
      `float_of_ctr` inverts it. */
-  let of_float = x => mk(Int64.to_string(Atom.float_bits(x)), 0);
+  let of_float_bits = bits => mk(Int64.to_string(bits), 0);
+  let of_float = x => of_float_bits(Atom.float_bits(x));
   let float_of_ctr = ctr => Int64.float_of_bits(Int64.of_string(ctr.ctr));
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);
@@ -953,7 +954,7 @@ module Submatrices = {
                )
             |> update_ctrs_with_truth(
                  ctr_set_of_list(
-                   elt => {Ctr.of_float(Int64.float_of_bits(elt))},
+                   Ctr.of_float_bits,
                    Set.to_list(seen_floats),
                  ),
                )
