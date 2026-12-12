@@ -170,15 +170,23 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
 let equal_projection = (a: projection, b: projection): bool =>
-  switch (a, b) {
-  | (Ascribed(t1), Ascribed(t2)) => Typ.fast_equal(t1, t2)
-  | (Ascribed(_), _) => false
-  | (
-      TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
-      TupleLabel(_),
-      _,
-    ) =>
-    Poly.equal(a, b)
+  switch (a) {
+  | Ascribed(t1) =>
+    switch (b) {
+    | Ascribed(t2) => Typ.fast_equal(t1, t2)
+    | TupleIndex(_)
+    | ListIndex(_)
+    | ConsHead
+    | ConsTail
+    | ConstructorArg(_)
+    | TupleLabel(_) => false
+    }
+  | TupleIndex(_)
+  | ListIndex(_)
+  | ConsHead
+  | ConsTail
+  | ConstructorArg(_)
+  | TupleLabel(_) => Poly.equal(a, b)
   };
 
 let equal_provenance = (a: provenance, b: provenance): bool =>
