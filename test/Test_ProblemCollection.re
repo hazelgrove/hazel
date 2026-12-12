@@ -415,15 +415,16 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
   };
 };
 
-/* an error inside a fold has no measurements */
-let error_arms_inside_fold = () => {
-  let src = "let g = ^^fold(f) in 1";
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+let editor_of_src = (src: string) =>
+  switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+  | Some(z) => Haz3lcore.Editor.Model.mk(z, ~root=Exp)
+  | None => fail("Failed to parse: " ++ src)
+  };
+
+/* The error ids of [src], split by whether they are measured, with the
+   nodes Arms.Errors draws for an id under the given settings. */
+let error_arms = (src: string) => {
+  let editor = editor_of_src(src);
   let statics =
     Haz3lcore.CachedStatics.init(
       ~settings=Language.CoreSettings.on,
@@ -432,77 +433,103 @@ let error_arms_inside_fold = () => {
       ~root=Exp,
       editor.state.zipper,
     );
-  check(
-    bool,
-    "an error id is not measured",
-    true,
-    List.exists(statics.error_ids, ~f=id =>
-      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) == None
-    ),
-  );
-  /* every unmeasured error id draws nothing: the wrapper div is empty */
-  let unmeasured_ids =
-    List.filter(statics.error_ids, ~f=id =>
-      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) == None
+  let (measured_ids, unmeasured_ids) =
+    List.partition_tf(statics.error_ids, ~f=id =>
+      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) != None
     );
-  let arms = (~is_warning, ~simple_indication) =>
-    List.map(unmeasured_ids, ~f=id =>
-      Web.Arms.Errors.nodes_of_id(
-        ~is_warning,
-        ~simple_indication,
-        ~font_metrics=Web.FontMetrics.init,
-        ~syntax=editor.syntax,
-        ~completion=Web.Arms.lazy_completion(editor.state.zipper),
-        id,
-      )
+  let nodes = (~is_warning, ~simple_indication, id) =>
+    Web.Arms.Errors.nodes_of_id(
+      ~is_warning,
+      ~simple_indication,
+      ~font_metrics=Web.FontMetrics.init,
+      ~syntax=editor.syntax,
+      ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+      id,
     );
+  (measured_ids, unmeasured_ids, nodes);
+};
+
+/* Check [f] under every error colour and indication style. */
+let each_error_style = f =>
   List.iter([false, true], ~f=is_warning =>
     List.iter([false, true], ~f=simple_indication =>
-      List.iter(arms(~is_warning, ~simple_indication), ~f=nodes =>
-        check(
-          int,
-          "an unmeasured error draws no nodes",
-          0,
-          List.length(nodes),
-        )
+      f(~is_warning, ~simple_indication)
+    )
+  );
+
+/* a measured error draws an arm (the control for the test below) */
+let error_arms_measured = () => {
+  let (measured_ids, _, nodes) = error_arms("let g = f in 1");
+  check(bool, "a measured error id", true, measured_ids != []);
+  each_error_style((~is_warning, ~simple_indication) =>
+    List.iter(measured_ids, ~f=id =>
+      check(
+        bool,
+        "a measured error draws nodes",
+        true,
+        nodes(~is_warning, ~simple_indication, id) != [],
       )
     )
   );
 };
 
-/* a module's semicolon inside a fold has no measurements either */
-let semi_arm_inside_fold = () => {
-  let src = "let a = ^^fold(module M = {let x = 1; let y = 2} in 1) in a";
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+/* an error inside a fold has no measurements */
+let error_arms_inside_fold = () => {
+  let (_, unmeasured_ids, nodes) = error_arms("let g = ^^fold(f) in 1");
+  check(bool, "an error id is not measured", true, unmeasured_ids != []);
+  each_error_style((~is_warning, ~simple_indication) =>
+    List.iter(unmeasured_ids, ~f=id =>
+      check(
+        int,
+        "an unmeasured error draws no nodes",
+        0,
+        List.length(nodes(~is_warning, ~simple_indication, id)),
+      )
+    )
+  );
+};
+
+/* The nodes Arms.term draws for each semicolon tile of [src]. */
+let semi_arms = (src: string) => {
+  let editor = editor_of_src(src);
   let semis =
     Haz3lcore.Id.Map.data(editor.syntax.term_data)
     |> List.filter_map(~f=(d: Haz3lcore.TermData.data) =>
          switch (d.root_piece) {
-         | Tile(t) when Haz3lcore.Tile.is_semi(t) => Some(t)
-         | _ => None
+         | Tile(t) => Haz3lcore.Tile.is_semi(t) ? Some(t) : None
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => None
          }
        );
   check(bool, "a semicolon term", true, semis != []);
-  List.iter(semis, ~f=t =>
+  List.map(semis, ~f=t =>
+    Web.Arms.term(
+      ~syntax=editor.syntax,
+      ~font_metrics=Web.FontMetrics.init,
+      t,
+    )
+  );
+};
+
+/* a module's semicolon draws its shard (the control for the test below) */
+let semi_arm_measured = () =>
+  List.iter(semi_arms("module M = {let x = 1; let y = 2} in 1"), ~f=nodes =>
+    check(bool, "a measured semicolon draws nodes", true, nodes != [])
+  );
+
+/* a module's semicolon inside a fold has no measurements either */
+let semi_arm_inside_fold = () =>
+  List.iter(
+    semi_arms("let a = ^^fold(module M = {let x = 1; let y = 2} in 1) in a"),
+    ~f=nodes =>
     check(
       int,
       "an unmeasured semicolon draws no nodes",
       0,
-      List.length(
-        Web.Arms.term(
-          ~syntax=editor.syntax,
-          ~font_metrics=Web.FontMetrics.init,
-          t,
-        ),
-      ),
+      List.length(nodes),
     )
   );
-};
 
 /* ---------- ProblemCollection.make tests ---------- */
 
@@ -876,10 +903,16 @@ let nearest_measured_id_cases = [
     ),
   ),
   test_case(
+    "a measured error draws an arm, with or without Simple Indication",
+    `Quick,
+    error_arms_measured,
+  ),
+  test_case(
     "an error inside a fold draws no arm, with or without Simple Indication",
     `Quick,
     error_arms_inside_fold,
   ),
+  test_case("a measured module semicolon draws", `Quick, semi_arm_measured),
   test_case(
     "a module semicolon inside a fold draws no arm",
     `Quick,

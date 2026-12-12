@@ -56,7 +56,8 @@ let min_col = (~first: Point.t, ~last: Point.t, ~rows: Rows.t): int =>
 let apply_clip = (clip: option(Point.t), r: Point.t): Point.t =>
   switch (clip) {
   | Some(c) when Point.compare(c, r) < 0 => c
-  | _ => r
+  | Some(_)
+  | None => r
   };
 
 let m_horizontal = (~hx, ~first: Point.t, ~last: Point.t): path => [
@@ -373,7 +374,7 @@ let term =
         (l, r),
         ~attr?,
       );
-    | _ => []
+    | None => []
     };
   };
 };
@@ -583,29 +584,6 @@ module Errors = {
       }
     };
 
-  let of_id =
-      (
-        ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
-        ~is_warning=false,
-        ~simple_indication=false,
-        ~font_metrics: FontMetrics.t,
-        ~syntax: CachedSyntax.t,
-        ~completion: Lazy.t(CanonicalCompletion.completion_result),
-        id: Id.t,
-      ) =>
-    div_c(
-      is_warning ? "warnings-piece" : "errors-piece",
-      nodes_of_id(
-        ~refine_sort,
-        ~is_warning,
-        ~simple_indication,
-        ~font_metrics,
-        ~syntax,
-        ~completion,
-        id,
-      ),
-    );
-
   let of_ids =
       (
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
@@ -618,17 +596,19 @@ module Errors = {
       ) =>
     div_c(
       is_warning ? "warnings" : "errors",
-      List.map(
-        ~f=
-          of_id(
+      List.map(error_ids, ~f=id =>
+        div_c(
+          is_warning ? "warnings-piece" : "errors-piece",
+          nodes_of_id(
             ~refine_sort,
             ~is_warning,
             ~simple_indication,
             ~font_metrics,
             ~syntax,
             ~completion,
+            id,
           ),
-        error_ids,
+        )
       ),
     );
 };
@@ -682,14 +662,17 @@ module Indicated = {
         z: Zipper.t,
       )
       : list(Node.t) =>
-    switch (Indicated.for_decoration(z)) {
-    | _ when z.selection.content != [] => []
-    | Some({piece: Tile(t) as p, _}) =>
-      let clip_right = completion_clip(~syntax, ~completion, t);
-      of_piece(~refine_sort, ~font_metrics, ~syntax, ~clip_right, p);
-    | Some({piece: p, _}) =>
-      of_piece(~refine_sort, ~font_metrics, ~syntax, p)
-    | _ => []
+    if (z.selection.content != []) {
+      [];
+    } else {
+      switch (Indicated.for_decoration(z)) {
+      | Some({piece: Tile(t) as p, _}) =>
+        let clip_right = completion_clip(~syntax, ~completion, t);
+        of_piece(~refine_sort, ~font_metrics, ~syntax, ~clip_right, p);
+      | Some({piece: p, _}) =>
+        of_piece(~refine_sort, ~font_metrics, ~syntax, p)
+      | None => []
+      };
     };
 
   /* Simplified indication: just the bare term arm (no shard backing), in the
@@ -702,26 +685,32 @@ module Indicated = {
         z: Zipper.t,
       )
       : list(Node.t) =>
-    switch (Indicated.for_decoration(z)) {
-    | _ when z.selection.content != [] => []
-    | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
-      let rep_id =
-        Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
-      switch (
-        term_range(~syntax, p),
-        TermData.root_piece(rep_id, syntax.term_data),
-      ) {
-      | (Some(range), Some(root)) =>
-        let sort = refine_sort(rep_id, Piece.sort(root) |> fst);
-        simple_arm(
-          ~font_metrics,
-          ~rows=syntax.measured.rows,
-          ~path_cls=["child-line", Sort.class_of(sort)],
-          range,
-        );
-      | _ => []
+    if (z.selection.content != []) {
+      [];
+    } else {
+      switch (Indicated.for_decoration(z)) {
+      | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
+        let rep_id =
+          Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
+        switch (
+          term_range(~syntax, p),
+          TermData.root_piece(rep_id, syntax.term_data),
+        ) {
+        | (Some(range), Some(root)) =>
+          let sort = refine_sort(rep_id, Piece.sort(root) |> fst);
+          simple_arm(
+            ~font_metrics,
+            ~rows=syntax.measured.rows,
+            ~path_cls=["child-line", Sort.class_of(sort)],
+            range,
+          );
+        | (Some(_), None)
+        | (None, Some(_))
+        | (None, None) => []
+        };
+      | Some(_)
+      | None => []
       };
-    | _ => []
     };
 
   let term =
@@ -794,7 +783,7 @@ module Refractors = {
           ],
           range,
         );
-      | _ => []
+      | None => []
       }
     | None => []
     };
