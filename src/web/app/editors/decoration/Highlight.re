@@ -364,9 +364,9 @@ let bbox_of = (rows: list(row_data)): option(bbox) =>
   | [first, ...rest] =>
     let row_bounds = (row: row_data) => {
       let l_tip_x =
-        left_x(row) -. Stdlib.abs_float(ShardDec.caret_run(row.left_tip));
+        left_x(row) -. Float.abs(ShardDec.caret_run(row.left_tip));
       let r_tip_x =
-        right_x(row) +. Stdlib.abs_float(ShardDec.caret_run(row.right_tip));
+        right_x(row) +. Float.abs(ShardDec.caret_run(row.right_tip));
       (Float.min(left_x(row), l_tip_x), Float.max(right_x(row), r_tip_x));
     };
     let (l0, r0) = row_bounds(first);

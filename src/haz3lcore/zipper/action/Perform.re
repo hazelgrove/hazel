@@ -408,19 +408,20 @@ let rec go =
     Move.go(
       ~statics=statics.info_map,
       ~problem_ids=
-        Stdlib.Seq.append(
+        Sequence.append(
           /* A mark on syntax a projector folds away is reached at the
              projector. */
-          Stdlib.Seq.filter_map(
-            ErrorSites.located(
-              ~info_map=statics.info_map,
-              ~measured=syntax.measured,
-            ),
-            Stdlib.List.to_seq(statics.error_ids @ statics.warning_ids),
+          Sequence.filter_map(
+            Sequence.of_list(statics.error_ids @ statics.warning_ids),
+            ~f=
+              ErrorSites.located(
+                ~info_map=statics.info_map,
+                ~measured=syntax.measured,
+              ),
           ),
-          Stdlib.Seq.filter_map(
-            (g: Grout.t) => g.shape == Convex ? Some(g.id) : None,
-            Stdlib.List.to_seq(Segment.holes(syntax.segment)),
+          Sequence.filter_map(
+            Sequence.of_list(Segment.holes(syntax.segment)), ~f=(g: Grout.t) =>
+            g.shape == Convex ? Some(g.id) : None
           ),
         ),
       ~col_target=Option.value(col_target, ~default=0),

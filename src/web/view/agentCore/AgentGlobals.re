@@ -102,7 +102,7 @@ let default_context_meter_max_tokens = 100_000;
 let effective_context_meter_limit = (raw_context_length: int): int => {
   let scaled = float_of_int(raw_context_length) *. 0.8;
   let rounded =
-    max(1000, int_of_float(Stdlib.floor(scaled /. 1000.0)) * 1000);
+    max(1000, int_of_float(Float.round_down(scaled /. 1000.0)) * 1000);
   min(default_context_meter_max_tokens, rounded);
 };
 

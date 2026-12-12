@@ -220,7 +220,7 @@ let paths =
     let shards = shards_of_tiles(tiles);
     assert(shards != []);
     let path_cls = ["child-line", Sort.class_of(sort)] @ line_clss;
-    let hx = Stdlib.abs_float(ShardDec.offset_of(fst(rep_tips(tiles))));
+    let hx = Float.abs(ShardDec.offset_of(fst(rep_tips(tiles))));
     let min_col = min_col(~first, ~last, ~rows);
     let shard_rows = Shards.split_by_row(shards);
     List.concat([
@@ -486,7 +486,7 @@ let simple_arm =
       (first, last): (Point.t, Point.t),
     )
     : list(Node.t) => {
-  let hx = Stdlib.abs_float(ShardDec.offset_of(Some(Left))); // always left-convex
+  let hx = Float.abs(ShardDec.offset_of(Some(Left))); // always left-convex
   let min_col = min_col(~first, ~last, ~rows);
   switch (l_path(~flip=true, ~hx, ~min_col, ~first, ~last)) {
   | Some((orig, path)) => [

@@ -54,7 +54,7 @@ let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
     | Atom(Int(n))
-        when String.equal(Bigint.to_string(n), Stdlib.string_of_int(from)) =>
+        when String.equal(Bigint.to_string(n), Int.to_string(from)) =>
       let new_term: Exp.term = Atom(Int(Bigint.of_int(to_)));
       {
         annotation: Option.value(~default=e.annotation, to_id),
@@ -86,10 +86,7 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
           when
             switch (def.term) {
             | Atom(Int(n)) =>
-              String.equal(
-                Bigint.to_string(n),
-                Stdlib.string_of_int(rhs_val),
-              )
+              String.equal(Bigint.to_string(n), Int.to_string(rhs_val))
             | _ => false
             } =>
         go(body)
