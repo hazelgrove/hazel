@@ -792,7 +792,54 @@ let malformed_example_messages = (_info_map, d: ET.doc): list(string) =>
     )
   );
 
+/* `example_explanation_view` (the part of `example_view` beside the example
+   editor, which needs a DOM) puts the feedback widget after the markdown
+   contents. */
+let explanation_shape = (~feedback) => {
+  let contents =
+    H.unsafe_convert_exn(
+      ET.example_explanation_view(
+        ~globals,
+        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+        ~feedback,
+        "Applies `f` to each element.",
+      ),
+    );
+  (
+    List.length(
+      H.select(
+        contents,
+        ~selector=".explanation > .explanation-contents .code",
+      ),
+    ),
+    List.length(H.select(contents, ~selector=".explanation > .feedback")),
+  );
+};
+
 let example_markdown_cases = [
+  Alcotest.test_case(
+    "example explanation renders message then optional feedback",
+    `Quick,
+    () => {
+      let feedback_widget =
+        Virtual_dom.Vdom.Node.div(
+          ~attrs=[Util.WebUtil.clss(["feedback"])],
+          [],
+        );
+      Alcotest.check(
+        Alcotest.(pair(int, int)),
+        "no feedback",
+        (1, 0),
+        explanation_shape(~feedback=[]),
+      );
+      Alcotest.check(
+        Alcotest.(pair(int, int)),
+        "feedback",
+        (1, 1),
+        explanation_shape(~feedback=[feedback_widget]),
+      );
+    },
+  ),
   Alcotest.test_case("example messages render as markdown", `Quick, () =>
     Alcotest.check(
       Alcotest.list(Alcotest.string),
