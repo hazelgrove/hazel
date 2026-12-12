@@ -332,7 +332,8 @@ theorem gauss = forall n: Nat -> 2 * sum(n) == n * (n + 1) proof
   induction n
   | 0 =>
     at sum(0) do step end;
-    at 2 * 0 == 0 * (0 + 1) do algebra 0 == 0 end end;
+    at 2 * 0 do algebra 0 end end;
+    at 0 * (0 + 1) do algebra 0 end end;
     rewrite refl end
   | m + 1 =>
     at sum(m + 1) do step end;
@@ -365,11 +366,13 @@ theorem gauss = forall n: Nat -> 2 * sum(n) == n * (n + 1) proof
   induction n
   | 0 =>
     at sum(0) do step end;
-    at 2 * 0 == 0 * (0 + 1) do algebra 0 == 0 end end;
+    at 2 * 0 do algebra 0 end end;
+    at 0 * (0 + 1) do algebra 0 end end;
     rewrite refl end
   | 1 =>
     at sum(1) do step end;
-    at 2 * 1 == 1 * (1 + 1) do algebra 2 == 2 end end;
+    at 2 * 1 do algebra 2 end end;
+    at 1 * (1 + 1) do algebra 2 end end;
     rewrite refl end
   | m + 1 + 1 =>
     at sum(m + 1 + 1) do step end;
