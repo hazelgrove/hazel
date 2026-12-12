@@ -25,6 +25,8 @@ folk = open(f"{EX}/world/rules/Folk.hz").read().rstrip()
 if not folk.endswith(";"): folk += ";"
 bird = open(f"{EX}/world/rules/Bird.hz").read().rstrip().replace("let step :", "let bird_step :", 1).replace("let swim :", "let bird_swim :", 1)
 if not bird.endswith(";"): bird += ";"
+fly = open(f"{EX}/world/rules/Fly.hz").read().rstrip().replace("let step :", "let fly_step :", 1)
+if not fly.endswith(";"): fly += ";"
 boulder = open(f"{EX}/world/rules/Boulder.hz").read().rstrip().replace("let step :", "let boulder_step :", 1)
 if not boulder.endswith(";"): boulder += ";"
 gnome = subprocess.run([sys.executable, os.path.join(HERE, "make_ops.py"), "Gnome"], capture_output=True, text=True, check=True).stdout.rstrip()
@@ -40,7 +42,7 @@ let wh : Int = 208;
 type Model = (play = Play, keys = Keys, camx = Float, camy = Float, clock = Float, last = Float, moving = Bool);
 type Action = + Tick(Float) + KeyDown(String) + KeyUp(String);
 type Expansion = (x = Float, y = Float, gems = Float, hearts = Float);
-let no_keys : Keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false);
+let no_keys : Keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false);
 let init = Pure((play = Waiting, keys = no_keys, camx = 0., camy = 0., clock = 0., last = 0., moving = false));
 # ---- the land, as the page makes it (landJS, world/make/Ground.hz land): each column's surface row and layers by the plan, a straight line between its points #
 let nth_i : ([Int], Int) -> Int = fun (xs, i) -> case xs | [] => 0 | x :: rest => if i <= 0 then x else nth_i(rest, i - 1) end;
@@ -190,6 +192,11 @@ let near_row : (Land, [Rock], Int, Int) -> Int = fun (l, rs, cx, r) -> seen(l, r
 let near_of : (Land, [Rock], Gnome) -> Near = fun (l, rs, g) ->
   let cx = g.x / 1000 in let cy = (g.y - 1) / 1000 in
   (cx = cx, cy = cy, r0 = near_row(l, rs, cx, cy - 3), r1 = near_row(l, rs, cx, cy - 2), r2 = near_row(l, rs, cx, cy - 1), r3 = near_row(l, rs, cx, cy), r4 = near_row(l, rs, cx, cy + 1));
+# the carpet's window: the gnome's, and two columns more each side (e0 to e4: columns cx - 2 and cx + 2, 512 apart), as the page's nearWide #
+let near_wide : (Land, [Rock], Gnome) -> (cx = Int, cy = Int, r0 = Int, r1 = Int, r2 = Int, r3 = Int, r4 = Int, e0 = Int, e1 = Int, e2 = Int, e3 = Int, e4 = Int) = fun (l, rs, g) ->
+  let n = near_of(l, rs, g) in
+  let e = fun r -> seen(l, rs, n.cx - 2, r) + seen(l, rs, n.cx + 2, r) * 512 in
+  (cx = n.cx, cy = n.cy, r0 = n.r0, r1 = n.r1, r2 = n.r2, r3 = n.r3, r4 = n.r4, e0 = e(n.cy - 3), e1 = e(n.cy - 2), e2 = e(n.cy - 1), e3 = e(n.cy), e4 = e(n.cy + 1));
 let pad_of : Keys -> Pad = fun k -> (dx = (if k.right then 1 else 0) - (if k.left then 1 else 0), up = k.up, down = k.down, jump = k.jump, dig = k.dig, dash = k.dash);
 # the gnome at the start, as the page puts it: at column 12 and a half, its feet on the land #
 let start_gnome : Land -> Gnome = fun l ->
@@ -201,7 +208,7 @@ let new_game : Int -> Game = fun seed ->
   let (l2, rs) = all_rocks(l1, places_of(p.places, 45), []) in
   let (l3, ts, bs, hs) = all_greats(l2, cat(places_of(p.places, 30), places_of(p.places, 31)), [], [], []) in
   let ts2 = plain_trees(l3, places_of(p.places, 50), ts) in
-  (land = l3, g = start_gnome(l3), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000., trees = ts2, boughs = bs, houses = hs,
+  (carpet = (on = false, vx = 0, vy = 0, face = 1), land = l3, g = start_gnome(l3), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000., trees = ts2, boughs = bs, houses = hs,
    folk = folk_of(hs, bs, 0, []), birds = birds_of(l3, ts2, 0, []), perches = perches_of(ts2, 0, []), seed = 12345., frame = 0);
 # the boulders' step (the rules', Boulder.hz): each sees whether the tile under it is open (no ground, no other boulder), the one under that, and the gnome's middle; one falling on the gnome hits it #
 let open_at : (Land, [Rock], Int, Int) -> Bool = fun (l, rs, c, r) -> mat_of(tile_at(l, c, r)) == 0 && !rock_at(rs, c, r);
@@ -239,7 +246,15 @@ let birds_step : (Land, [Bird], [Perch], Float, Float, Int, Int, [Bird]) -> [Bir
   end;
 # one step of the world: the gnome's (the rules'), the tile it dug (a gem in it found), the boulders; a boulder's hit costs a heart (none again for 1.5 s), and with none left the gnome wakes up back home #
 let world_step : (Game, Keys, Float) -> Game = fun (w, k, now) ->
-  let g2 = step(w.g, near_of(w.land, w.rocks, w.g), pad_of(k)) in
+  # R: the carpet out (where there is room: the tile at the gnome's middle open) or rolled up, as the page's carpetToggle #
+  let g0 = w.g in
+  let room = mat_of(tile_at(w.land, g0.x / 1000, (g0.y - 500) / 1000)) == 0 in
+  let c0 = (if k.ride then (if w.carpet.on then (on = false, vx = 0, vy = 0, face = w.carpet.face) else if room then (on = true, vx = 0, vy = 0, face = (if g0.face < 0 then 0 - 1 else 1)) else w.carpet) else w.carpet) in
+  let lift = k.ride && c0.on && !w.carpet.on && (g0.ground || g0.climb) in
+  let g1 = (if lift then (x = g0.x, y = g0.y - 350, vx = 0, vy = 0, face = g0.face, ground = false, climb = false, swim = false, under = false, air = g0.air, gear = g0.gear, tool = g0.tool, kit = g0.kit, dc = 0 - 1, dr = 0 - 1, dt = 0, ev = 0) else g0) in
+  let fl = (if c0.on then fly_step(g1, near_wide(w.land, w.rocks, g1), (dx = (if k.right then 1 else 0) - (if k.left then 1 else 0), up = k.up, down = k.down, jump = false, dig = false, dash = k.dash), (vx = c0.vx, vy = c0.vy, face = c0.face)) else (gnome = g1, carpet = (vx = 0, vy = 0, face = c0.face))) in
+  let carpet = (on = c0.on, vx = fl.carpet.vx, vy = fl.carpet.vy, face = fl.carpet.face) in
+  let g2 = (if c0.on then fl.gnome else step(g1, near_of(w.land, w.rocks, g1), pad_of(k))) in
   let dug = g2.ev == 1 in
   let gem = (if dug then gem_of(tile_at(w.land, w.g.dc, w.g.dr)) else 0) in
   let l2 = (if dug then dig_tile(w.land, w.g.dc, w.g.dr) else w.land) in
@@ -249,8 +264,8 @@ let world_step : (Game, Keys, Float) -> Game = fun (w, k, now) ->
   let gx = float_of_int(g2.x) /. 1000. in let gy = float_of_int(g2.y) /. 1000. -. 0.5 in
   let (fs, s2) = folk_step(w.folk, gx, w.seed, []) in
   let bs = birds_step(l2, w.birds, w.perches, gx, gy, w.frame, 0, []) in
-  if hearts <= 0 then (land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s2, frame = w.frame + 1)
-  else (land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s2, frame = w.frame + 1);
+  if hearts <= 0 then (carpet = (on = false, vx = 0, vy = 0, face = 1), land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s2, frame = w.frame + 1)
+  else (carpet = carpet, land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s2, frame = w.frame + 1);
 # ---- the view: a window on the world, the camera easing after the gnome #
 let u : Float = 28.;
 let vw : Float = 952.;
@@ -399,6 +414,21 @@ let birds_ops : ([Float], [Bird], Float, Float, Float) -> [Float] = fun (buf, bs
     let bb = (if b.mode == 2 then el(bb, 0., x -. fx *. u *. 0.02, y -. u *. 0.1 +. sin(now /. 50.) *. u *. 0.08, u *. 0.16, u *. 0.06, body, 0.) else bb) in
     birds_ops(bb, rest, x0, x1, now)
   end;
+# the magic carpet under the gnome's feet: a red rug with a gold border and tassels, rippling #
+let carpet_ops : ([Float], Gnome, Float) -> [Float] = fun (buf, g, now) ->
+  let x = float_of_int(g.x) /. 1000. *. u in
+  let y = float_of_int(g.y) /. 1000. *. u in
+  let wd = u *. 1.7 in
+  let wave = fun k -> sin(now /. 120. +. k) *. u *. 0.06 in
+  let b = fill(buf, 0., 12597547.) in
+  let b = mv(b, 0., x -. wd *. 0.5, y +. wave(0.)) in
+  let b = ln(b, 0., x, y +. wave(1.5)) in let b = ln(b, 0., x +. wd *. 0.5, y +. wave(3.)) in
+  let b = ln(b, 0., x +. wd *. 0.5, y +. u *. 0.16 +. wave(3.)) in let b = ln(b, 0., x, y +. u *. 0.16 +. wave(1.5)) in
+  let b = ln(b, 0., x -. wd *. 0.5, y +. u *. 0.16 +. wave(0.)) in
+  let b = w1(w1(b, 0., 9.), 0., 10.) in
+  let b = rect(fill(b, 0., 16766720.), 0., x -. wd *. 0.42, y +. u *. 0.06 +. wave(1.5), wd *. 0.84, u *. 0.04) in
+  let b = rect(b, 0., x -. wd *. 0.56, y +. u *. 0.03 +. wave(0.), u *. 0.07, u *. 0.1) in
+  rect(b, 0., x +. wd *. 0.49, y +. u *. 0.03 +. wave(3.), u *. 0.07, u *. 0.1);
 let drop_i : ([Int], Int) -> [Int] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_i(rest, n - 1) end);
 let drop_c : ([[Int]], Int) -> [[Int]] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_c(rest, n - 1) end);
 let cols_ops : ([Float], [[Int]], [Int], Int, Int, Int, Int) -> [Float] = fun (buf, cs, tops, c, c1, r0, r1) ->
@@ -434,6 +464,7 @@ let world_ops : (Game, Model) -> [Float] = fun (w, m) ->
   let b = rocks_ops(b, w.rocks, m.clock) in
   let b = folk_ops(b, w.folk, m.camx, m.camx +. vw, m.clock) in
   let b = birds_ops(b, w.birds, m.camx, m.camx +. vw, m.clock) in
+  let b = (if w.carpet.on then carpet_ops(b, g, m.clock) else b) in
   let b = gnome(gnome_args(g, m.clock, m.moving), look, b, 0.) in
   w1(b, 0., 16.);
 let layer = fun ops : [Float] ->
@@ -449,7 +480,7 @@ let tick1 : (Model, Float) -> Model = fun (m, now) ->
     let w2 = world_step(w, m.keys, now) in
     let g2 = w2.g in
     let k = m.keys in
-    let k2 = (left = k.left, right = k.right, up = k.up, down = k.down, dig = k.dig, dash = k.dash, jump = false) in
+    let k2 = (left = k.left, right = k.right, up = k.up, down = k.down, dig = k.dig, dash = k.dash, jump = false, ride = false) in
     (play = Playing(w2), keys = k2,
      camx = m.camx +. (cam_goal_x(g2) -. m.camx) *. 0.12, camy = m.camy +. (cam_goal_y(g2) -. m.camy) *. 0.12,
      clock = now, last = m.last, moving = g2.vx > 10 || g2.vx < 0 - 10)
@@ -464,13 +495,16 @@ let ticks : (Model, Float) -> Model = fun (m, now) ->
   if n <. 1. then m else with_last(run_ticks(m, now, (if n >. 4. then 4. else n)), m.last +. n *. step_ms);
 # the keys, as the game has them: arrows or WASD, Z up too, X dig, Shift dash #
 let key_set : (Keys, String, Bool) -> Keys = fun (k, key, on) ->
-  if key == "ArrowLeft" || key == "a" then (left = on, right = k.right, up = k.up, down = k.down, dig = k.dig, dash = k.dash, jump = k.jump)
-  else if key == "ArrowRight" || key == "d" then (left = k.left, right = on, up = k.up, down = k.down, dig = k.dig, dash = k.dash, jump = k.jump)
-  else if key == "ArrowUp" || key == "w" || key == "z" then (left = k.left, right = k.right, up = on, down = k.down, dig = k.dig, dash = k.dash, jump = k.jump || (on && !k.up))
-  else if key == "ArrowDown" || key == "s" then (left = k.left, right = k.right, up = k.up, down = on, dig = k.dig, dash = k.dash, jump = k.jump)
-  else if key == "x" then (left = k.left, right = k.right, up = k.up, down = k.down, dig = on, dash = k.dash, jump = k.jump)
-  else if key == "Shift" then (left = k.left, right = k.right, up = k.up, down = k.down, dig = k.dig, dash = on, jump = k.jump)
-  else k;
+  let l = (if key == "ArrowLeft" || key == "a" then on else k.left) in
+  let r = (if key == "ArrowRight" || key == "d" then on else k.right) in
+  let isup = key == "ArrowUp" || key == "w" || key == "z" in
+  let up = (if isup then on else k.up) in
+  let dn = (if key == "ArrowDown" || key == "s" then on else k.down) in
+  let dg = (if key == "x" then on else k.dig) in
+  let ds = (if key == "Shift" then on else k.dash) in
+  # R (or E): the carpet out or rolled up, once a press #
+  let rd = k.ride || (on && (key == "r" || key == "e")) in
+  (left = l, right = r, up = up, down = dn, dig = dg, dash = ds, jump = k.jump || (isup && on && !k.up), ride = rd);
 let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
 let update = fun m : Model -> fun a : Action ->
   case a
@@ -480,7 +514,7 @@ let update = fun m : Model -> fun a : Action ->
   end;
 let hearts_text : Int -> String = fun n -> if n <= 0 then "" else "❤️" ++ hearts_text(n - 1);
 let view = fun m : Model -> Pure(
-  Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows (or WASD) to run, climb and jump, X to dig, Shift to dash"),
+  Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows (or WASD) to run, climb and jump, X to dig, Shift to dash, R for the magic carpet"),
             Attr.style([("font-family", "system-ui, sans-serif"), ("outline", "none")]),
             Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
             Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))], [
@@ -497,15 +531,15 @@ let shape = Block(140, 36)
 head = ("# Gnome World (^ticket(1018)): Gnome world's rules as a livelit, its model #\n"
         "# foreign. Level 1's land from the world's plan, the gnome's step by the #\n"
         "# rules, digging, gems and falling boulders, a camera that scrolls after it #\n"
-        "# Click the world, then: arrows or WASD, X to dig, Shift to dash #\n")
+        "# Click the world, then: arrows or WASD, X to dig, Shift to dash, R the carpet #\n")
 use = ("# The game, its model foreign, under this key #\n"
        "let foreign = fun (key : String, snapshot) -> snapshot in\n"
        "let world = ^^livelit(^world(foreign(\"b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018\", "
-       "(play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false)))) in\nworld\n")
+       "(play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false)))) in\nworld\n")
 outer_types = ("# The world's tiles kept in columns, each column its 208 tiles top down, so a dig makes one column again; and each column's surface row #\n"
   "type Land = (cols = [[Int]], top = [Int]) in\n"
   "# The keys held, and whether up was pressed since the last step (a jump) #\n"
-  "type Keys = (left = Bool, right = Bool, up = Bool, down = Bool, dig = Bool, dash = Bool, jump = Bool) in\n"
+  "type Keys = (left = Bool, right = Bool, up = Bool, down = Bool, dig = Bool, dash = Bool, jump = Bool, ride = Bool) in\n"
   "# A boulder, as the rules step it (Boulder.hz): its tile, how far it has fallen into the next, its wobble, whether it falls #\n"
   "type Rock = (c = Int, r = Int, oy = Float, wob = Int, falling = Bool) in\n"
   "# The game: the land, the gnome, the boulders, the gems found and how many there are, the hearts and when the gnome was last hurt #\n"
@@ -521,9 +555,11 @@ outer_types = ("# The world's tiles kept in columns, each column its 208 tiles t
   "type Bird = (jay = Bool, x = Float, y = Float, mode = Int, face = Int, wait = Int, peck = Int, home = Float, hashome = Bool, perch = Int, hop = (on = Bool, x0 = Float, x1 = Float, t = Float), fly = (x0 = Float, y0 = Float, x1 = Float, y1 = Float, t = Float, dur = Float, next = Int)) in\n"
   "# A perch: its number, where it is (tiles) #\n"
   "type Perch = (i = Int, x = Float, y = Float) in\n"
-  "type Game = (land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in\n"
+  "# The magic carpet (N's, the gnome has it from the start): whether it is out, its speed across and up or down, the way it faces #\n"
+  "type Carpet = (on = Bool, vx = Int, vy = Int, face = Int) in\n"
+  "type Game = (carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in\n"
   "# A world waiting to be made at its first step, or being played #\n"
   "type Play = + Waiting + Playing(Game) in\n")
-out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + indent(world) + "\n" + indent(boulder) + "\n" + indent(folk) + "\n" + indent(bird) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + use)
+out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + indent(world) + "\n" + indent(boulder) + "\n" + indent(fly) + "\n" + indent(folk) + "\n" + indent(bird) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + use)
 open(sys.argv[1], "w").write(out)
 print(len(out.split("\n")), "lines")
