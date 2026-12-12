@@ -71,10 +71,6 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
       ? Option.is_some(Form.Expansion.try_get(sort, t))
       : !List.is_empty(Form.remold_candidates([t], sort));
 
-  /* Arms, in order: `;` in Mod/Sig keeps the parent sort; otherwise the local
-     sort if it admits the token; in a Mod context the token may instead fall
-     back to Exp, since bare expressions are valid module items (this mirrors
-     remold_mod, which also falls back to Exp); else the parent sort. */
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
   if (String.equal(t, ";")
       && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
