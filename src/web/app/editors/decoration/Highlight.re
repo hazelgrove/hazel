@@ -724,7 +724,8 @@ let color =
       ~clss,
       segment,
     )
-  | _ => []
+  | Some(_)
+  | None => []
   };
 };
 
