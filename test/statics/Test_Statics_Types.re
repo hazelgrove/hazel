@@ -468,6 +468,32 @@ let derive_typ_tests = [
       );
     },
   ),
+  test_case(
+    "Projection from a non-product reports the operand",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let int = Atom(Int) |> Typ.temp;
+      let ty = ProdProjection(int, Label("x") |> Typ.temp) |> Typ.temp;
+      let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
+      check(
+        typ_status_testable,
+        "The bad product is Int",
+        (
+          [],
+          Some(
+            Message.TypeUnderdetermined(
+              Message.ProdProjectionBadArgs({
+                product: Some(int),
+                label: None,
+              }),
+            ),
+          ),
+        ),
+        status,
+      );
+    },
+  ),
 ];
 
 let warned = item => Some(Warnings([item]));
@@ -1238,6 +1264,89 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       "A constructor argument checks against a recursive alias through its unrolling",
       "type T = (T, Int) in type L = + C(T) in let v : L = C(?, 2) in 0",
       Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A field is projected from a recursive alias through its unrolling",
+      "type R = (x=Int, next=R) in let r : R = (x=1, next=?) in r.next.next.x",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A recursive alias is extended through its unrolling",
+      "type R = (x=Int, next=R) in let r : R = (x=1, next=?) in (r ... (y=2)).y + r.x",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A type-level projection reads a field of a recursive alias",
+      "type R = (x=Int, next=R) in let k : R.next.x = 3 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A type-level extension extends a recursive alias",
+      "type R = (x=Int, next=R) in let e : R ... (y=Int) = (x=1, next=?, y=2) in e.y + e.next.x",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A singleton recursive alias checks its own values and projects through its unrolling",
+      "type S = (next=S) in let s : S = (next=?) in let t : S = s in let u : S = t.next.next in 0",
+      Some(FTemp.Typ.int()),
+    ),
+    /* A field whose type needs its own has no type: whnf catches the cycle
+       and gives Unknown, rather than a projection that normalize and meet
+       would re-normalize forever. */
+    fully_consistent_typecheck(
+      "A self-projecting field annotates a let without looping",
+      "type T = (a = T.a, b = Int) in let k : T.a = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A self-projecting field annotates a parameter without looping",
+      "type T = (a = T.a, b = Int) in (fun (k : T.a) -> 0)(1)",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A self-projecting field is projected from a value without looping",
+      "type T = (a = T.a, b = Int) in let f = fun (t : T) -> t.a + 1 in f(?)",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A self-projecting field beside a recursive one does not loop",
+      "type T = (a = T, b = T.b) in let k : T.b = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    /* Through an extension the field needs itself twice, so fuel alone
+       would branch at every unrolling and never finish. */
+    fully_consistent_typecheck(
+      "A field extending its own projection does not loop",
+      "type T = (a = (T.a ... T.a), b = Int) in 0",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A field extending its own projection annotates a let without looping",
+      "type T = (a = (T.a ... T.a), b = Int) in let k : T.a = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    /* The inner extension has no type, so as an operand it is marked as
+       not a product. */
+    reports_errors(
+      1,
+      "A field nesting extensions of its own projection does not loop",
+      "type T = (a = (T.a ... (T.a ... T.a)), b = Int) in let k : T.a = 1 in k + 1",
+    ),
+    fully_consistent_typecheck(
+      "Fields extending each other's projections do not loop",
+      "type T = (a = (T.b ... T.b), b = (T.a ... T.a)) in let k : T.a = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A field extends another field's projection twice",
+      "type T = (a = (T.b ... T.b), b = (c=Int)) in let k : T.a = (c=1) in k.c + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    inconsistent_typecheck(
+      "A recursive alias projected or extended from itself is marked and does not loop",
+      parse_exp(
+        "type T = T.x in type U = U ... (y=Int) in let a : T = 1 in let b : U = 2 in 3",
+      ),
     ),
     test_case(
       "Type parse failure",

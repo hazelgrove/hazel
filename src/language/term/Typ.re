@@ -1447,7 +1447,8 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
-let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
+let rec weak_head_normalize =
+        (~rec_counter=0, ~projecting=[], ctx: Ctx.t, ty: t): t => {
   switch (term_of(ty)) {
   /* Out of fuel the type comes back unreduced. Statics binds aliases so
      they form no cycles: an alias's definition is resolved where it is
@@ -1458,23 +1459,71 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | _ when rec_counter > 1000 => ty
   | Parens(t)
   | Projector(_, t) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
+    weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, t)
   | Var(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
-    | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+    | Some(ty) =>
+      weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty)
     | None => ty
     }
   | TupLabel({term: ExplicitNonlabel, _}, ty) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+    weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty)
   | ProdProjection(ty, label) =>
     let (_, rewrap) = unwrap(ty);
 
+    let operand =
+      weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty);
     let normalized_ty =
-      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty);
+      head_of_whnf(~rec_counter=rec_counter + 1, ~projecting, ctx, operand);
 
+    /* The projected field is normalized too, so the result is never a
+       projection or extension: callers such as normalize and meet
+       re-normalize those with fresh fuel. projecting holds the fields
+       being normalized, so a field whose type needs its own, like a in
+       rec T -> (a = T.a) or rec T -> (a = (T.a ... T.a)), is caught at
+       once and has no type. Fuel alone would bound only the depth, and
+       the second would branch at every unrolling. */
     (
       switch (normalized_ty.term, label.term) {
-      | (Prod(tys), Label(l)) => project_type(tys, l)
+      | (Prod(_), Label(l))
+          when
+            List.exists(projecting, ~f=((operand', l')) =>
+              String.equal(l, l') && fast_equal(operand, operand')
+            ) =>
+        None
+      | (Prod(tys), Label(l)) =>
+        project_type(tys, l)
+        |> Option.map(
+             ~f=
+               weak_head_normalize(
+                 ~rec_counter=rec_counter + 1,
+                 ~projecting=[(operand, l), ...projecting],
+                 ctx,
+               ),
+           )
+        |> Option.bind(~f=ty =>
+             switch (term_of(ty)) {
+             | ProdProjection(_)
+             | ProdExtension(_) => None
+             | Unknown(_)
+             | Atom(_)
+             | DrvQuoteTy(_)
+             | Var(_)
+             | List(_)
+             | Arrow(_)
+             | Sum(_)
+             | Prod(_)
+             | Rec(_)
+             | ExplicitNonlabel
+             | Label(_)
+             | TupLabel(_)
+             | Parens(_)
+             | Projector(_)
+             | Poly(_)
+             | ProofOf(_)
+             | Sig(_) => Some(ty)
+             }
+           )
       | _ => None // It would be better to do this via a more direct error recovery mechanism in statics
       }
     )
@@ -1492,8 +1541,11 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | ProdExtension(t1, t2) =>
     let (_, rewrap) = unwrap(ty);
 
-    let t1 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t1);
-    let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
+    let head = ty =>
+      weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty)
+      |> head_of_whnf(~rec_counter=rec_counter + 1, ~projecting, ctx);
+    let t1 = head(t1);
+    let t2 = head(t2);
     switch (t1.term, t2.term) {
     | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
     | _ =>
@@ -1502,7 +1554,42 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     };
   | _ => ty
   };
-};
+}
+/* Unroll a type already in weak head normal form, so that a recursive
+   type's shape is its unrolling's. A non-contractive type has no unrolling
+   and stays a Rec, which has no shape. */
+and head_of_whnf = (~rec_counter=0, ~projecting=[], ctx: Ctx.t, ty: t): t =>
+  switch (term_of(ty)) {
+  | Rec(_) =>
+    switch (unroll(ty)) {
+    | Some(ty) =>
+      weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty)
+    | None => ty
+    }
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ty
+  };
+
+/* Weak head normal form with a recursive type unrolled: the shape a type
+   is expected to have, for the sites that read one off it. */
+let head = (ctx: Ctx.t, ty: t): t =>
+  head_of_whnf(ctx, weak_head_normalize(ctx, ty));
 
 /* The field a signature's `let` item declares: `let x : T` gives
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
