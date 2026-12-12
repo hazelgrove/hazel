@@ -397,7 +397,13 @@ let merge_or_noop = (z: t, ~root): t =>
       | (Some(Tile(lt)), Some(Tile(rt)))
           when lt.id == rt.id && Tile.arity(lt) > 1 =>
         Some(lt.id)
-      | _ => None
+      | (Some(Tile(_)), Some(Tile(_))) => None
+      | (
+          None | Some(Grout(_) | Secondary(_) | Projector(_)),
+          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
+        )
+      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
+        None
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
