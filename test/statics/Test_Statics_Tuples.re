@@ -39,6 +39,11 @@ module ShapeMessages = {
       "Missing label b; expecting labels a, b",
     ),
     tuple_message(
+      "A tuple is not told a label is missing when the type has a label hole",
+      "(a=1, c=2, d=3) : (?=?, b=Int)",
+      "Expecting a tuple of 2 elements but got 3 elements",
+    ),
+    tuple_message(
       "A tuple with no labels is not told the labels it is missing",
       {|("a", 1, true) : (name=String, age=Int)|},
       "Expecting a tuple of 2 elements but got 3 elements",
