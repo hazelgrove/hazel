@@ -51,6 +51,16 @@ let rec holds = (x: string, e: Language.Exp.t): bool =>
 let printed = (e: Language.Exp.t): int =>
   String.length(Language.Exp.show(e));
 
+/* The text of a value JS cannot take ({hazel: ...}) */
+let hazel = (v: Js.Unsafe.any): string =>
+  Js.to_string(Js.Unsafe.coerce(Js.Unsafe.get(v, "hazel")));
+
+let contains = (s: string, sub: string): bool =>
+  switch (Str.search_forward(Str.regexp_string(sub), s, 0)) {
+  | _ => true
+  | exception Not_found => false
+  };
+
 /* A function holding a list of n it built, called with k */
 let holding = n =>
   Printf.sprintf(
@@ -307,6 +317,44 @@ let tests = (
           passes(call(hold, [num(10000.)])),
         );
       },
+    ),
+    /* A stuck form under a closure (a case on a hole, after a call) reads
+       as {hazel: ...} with what it captured written in: to_js finishes it
+       under its environment, as evaluate did before ^ticket(547) */
+    test_case(
+      "a stuck form a call returns reads with what it captured",
+      `Quick,
+      () => {
+        let f = "fun x -> let a = x in case ? | 1 => a | _ => 3 end";
+        check(
+          bool,
+          "a closure binding a",
+          true,
+          holds(
+            "a",
+            HazelLibCore.apply(evaluated(f), HazelLibCore.of_js(num(42.))),
+          ),
+        );
+        let text = hazel(call(value(f), [num(42.)]));
+        check(bool, "42 written in", true, contains(text, "Int 42"));
+        check(bool, "no a left", false, contains(text, "Var \"a\""));
+      },
+    ),
+    /* and its text, finished as evaluate finishes, is the same on every
+       run: no source whitespace and no ids from the run */
+    test_case("a value JS cannot take reads the same on every run", `Quick, () =>
+      List.iter(
+        text => {
+          let once = hazel(value(text));
+          check(string, text ++ ", twice", once, hazel(value(text)));
+          check(bool, text ++ ", no ids", false, contains(once, "Id.v"));
+        },
+        [
+          "let a = 5 in a + ?",
+          "1 / 0",
+          "let a = 5 in case ? | 1 => a | _ => 3 end",
+        ],
+      )
     ),
     test_case(
       "several arguments go to Hazel as a tuple",
