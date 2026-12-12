@@ -688,22 +688,49 @@ let test_stale_update_result_dropped = () => {
 };
 
 /* `calculate` re-evaluates the current cells and falls back to a blank cell
-   where the old model has none, instead of raising. */
+   where the old model has none, instead of raising. `MapEditor` already
+   rebuilds `cells` to match `editors`, so pair the larger model's editors
+   with the shrunk model's cells to get a real shape mismatch. Dynamics are
+   off so no Web Worker is spawned under Node. */
 let test_calculate_after_del_abbr = () => {
-  let (settings, _, _, shrunk) = stale_models();
+  let (settings, _, model, shrunk) = stale_models();
+  let stale = {
+    ...shrunk,
+    editors: model.editors,
+  };
+  let goal = Web.DerivationExercise.Trees(2, Value);
+  check(
+    bool,
+    "the stale cells lack the goal's tree",
+    false,
+    Option.is_some(
+      Web.DerivationExercise.get_stitched_opt(goal, stale.cells),
+    ),
+  );
   let calculated =
     Web.DerivationExerciseMode.Update.calculate(
-      ~settings=settings.core,
+      ~settings={
+        ...settings.core,
+        dynamics: false,
+      },
       ~autoprobe_mode=AutoProbe.Off,
       ~is_edited=true,
       ~schedule_action=_ => (),
-      shrunk,
+      stale,
     );
   check(
     int,
-    "one tree per remaining abbreviation plus the goal",
-    List.length(shrunk.cells.trees),
+    "one tree per editor tree",
+    List.length(model.cells.trees),
     List.length(calculated.cells.trees),
+  );
+  check(
+    bool,
+    "the missing cell is filled in",
+    true,
+    Option.is_some(
+      Web.DerivationExercise.get_stitched_opt(goal, calculated.cells),
+    ),
   );
 };
 
