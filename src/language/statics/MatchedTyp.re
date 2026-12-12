@@ -6,8 +6,7 @@
 
 open Typ;
 
-let head_of_whnf = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  Typ.head_of_whnf(ctx, ty);
+let head_of_whnf = Typ.head_of_whnf;
 
 let head = Typ.head;
 
