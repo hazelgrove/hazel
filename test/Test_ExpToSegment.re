@@ -221,6 +221,38 @@ let tests = (
       | _ => Alcotest.fail("Failed to parse the function")
       }
     ),
+    test_case(
+      "A function the printer parenthesizes prints its parameter type",
+      `Quick,
+      () =>
+      switch (
+        Parser.to_term("fun x -> x", ~root=Exp),
+        Parser.to_term("f(1)", ~root=Exp),
+      ) {
+      | (
+          Some({term: Fun(p, body, _, name), _} as f),
+          Some({term: Ap(dir, _, arg), _} as ap),
+        ) =>
+        /* An applied function, as the stepper shows it: the printer wraps
+           the Fun in parentheses and folds its parameter type into p. */
+        let f: Exp.t = {
+          ...f,
+          term: Fun(p, body, Some(Typ.fresh(Atom(Atom.Int))), name),
+        };
+        check(
+          string,
+          "application",
+          "(fun x:(Int) -> x)(1)",
+          print_seg(
+            exp_to_segment({
+              ...ap,
+              term: Ap(dir, f, arg),
+            }),
+          ),
+        );
+      | _ => Alcotest.fail("Failed to parse the function or application")
+      }
+    ),
     test_case("Parenthesizing a function twice is stable", `Quick, () =>
       switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
       | Some(
