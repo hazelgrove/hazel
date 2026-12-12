@@ -1551,7 +1551,7 @@ module SecondaryCollection = {
                   ~f=
                     (acc, child_seg) =>
                       collect_from_seg(levels, child_seg, acc),
-                  ~init=Id.Map.add(id, (before, after), acc^),
+                  ~init=Id.Map.set(acc^, ~key=id, ~data=(before, after)),
                   children,
                 )
             | Piece.Projector({id, syntax, _}) =>
@@ -1561,10 +1561,10 @@ module SecondaryCollection = {
                 collect_from_seg(
                   levels,
                   inner_seg,
-                  Id.Map.add(id, (before, after), acc^),
+                  Id.Map.set(acc^, ~key=id, ~data=(before, after)),
                 );
             | Piece.Grout({id, _}) =>
-              acc := Id.Map.add(id, (before, after), acc^)
+              acc := Id.Map.set(acc^, ~key=id, ~data=(before, after))
             | Piece.Secondary(_) => ()
             };
           },
@@ -1630,7 +1630,7 @@ module SecondaryCollection = {
       switch (root_indices) {
       | [first_idx, ..._] =>
         switch (piece_id(arr, first_idx)) {
-        | Some(id) => Id.Map.add(id, (before, after), acc)
+        | Some(id) => Id.Map.set(acc, ~key=id, ~data=(before, after))
         | None => acc
         }
       | [] => acc

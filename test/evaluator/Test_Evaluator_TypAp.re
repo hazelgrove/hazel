@@ -1,6 +1,14 @@
 open Alcotest;
 open Test_Evaluator_Prelude;
 
+/* The program stepped to a value by substitution, as the stepper runs it. */
+let steps_to = (expected: string, program: string) =>
+  switch (full_small_step_reduction(elaborate(parse_exp(program)))) {
+  | LimitedCompleted((result, _)) =>
+    check(dhexp_typ, program, parse_exp(expected), result)
+  | StepLimitExceeded => fail("step limit exceeded: " ++ program)
+  };
+
 let tests = (
   "Evaluator.TypAp",
   [
@@ -19,7 +27,7 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
       )
     ),
     /* Test_Statics_Polymorphism pins the type this result has to agree with. */
-    /* The binder is numbered by statics since `y` is in scope (Typ.unshadow). */
+    /* The binder is another variable than the alias, though written alike. */
     test_case(
       "typfun binder shadows a type alias, so the body keeps `y` (#1717)",
       `Quick,
@@ -28,11 +36,8 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         "type y = Int in typfun y -> (? : y)",
         Language.IdTagged.FreshGrammar.(
           Exp.typ_fun(
-            Language.TPat.rename(TyVar_Util.renamed("y", 1), TPat.var("y")),
-            Exp.asc(
-              Exp.empty_hole(),
-              Language.Typ.temp(Var(TyVar_Util.renamed("y", 1))),
-            ),
+            TPat.var("y"),
+            Exp.asc(Exp.empty_hole(), Typ.var("y")),
             None,
           )
         ),
@@ -78,6 +83,73 @@ f@<Bool>(3)|},
           ),
         );
       },
+    ),
+    /* The closure's `T` was the alias, which elaboration replaces by its
+       definition, so the closure mentions `Int` and the binder named `T`
+       prints as written rather than renamed apart from it. */
+    test_case(
+      "a result's closure over an alias names its definition, not the alias",
+      `Quick,
+      () =>
+      check(
+        string,
+        "printed",
+        "typfun T -> (fun (x:((Int))):(Int) -> x, (?:T))",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
+          ),
+        ),
+      )
+    ),
+    /* Both aliases are bound outside the result, which names each by its
+       definition: printed by name, both would read `T` (#2971), and printed
+       apart by number, the second `T`, Bool, was `T1`, the name of the
+       String alias. */
+    test_case(
+      "a result names each alias bound outside it by its definition",
+      `Quick,
+      () =>
+      check(
+        string,
+        "printed",
+        "(fun (x:((Int))):(Int) -> x, fun (y:((Bool))):(Bool) -> y)",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|type T1 = String in
+type T = Int in
+let f = fun (x : T) -> x in
+type T = Bool in
+let g = fun (y : T) -> y in
+(f, g)|},
+          ),
+        ),
+      )
+    ),
+    /* Elaboration makes a type name nothing binds the unknown type
+       (Typ.normalize, through Ctx.lookup_alias), so no elaborated term
+       holds the name for a type function variable to capture. Captured,
+       each `1` below would be cast to Bool. */
+    test_case(
+      "an unbound type argument is not captured by a type function variable of its name",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "1",
+        {|(typfun A -> typfun T -> fun y -> (y : A))@<T>@<Bool>(1)|},
+      )
+    ),
+    test_case(
+      "an unbound name in an ascription is not captured by a type function its function is substituted into",
+      `Quick,
+      () =>
+      steps_to("1", {|let f = fun y -> (y : T) in (typfun T -> f(1))@<Bool>|})
+    ),
+    test_case(
+      "an unbound name in a pattern annotation is not captured by a type function its function is substituted into",
+      `Quick,
+      () =>
+      steps_to("1", {|let f = fun (y : T) -> y in (typfun T -> f(1))@<Bool>|})
     ),
   ],
 );

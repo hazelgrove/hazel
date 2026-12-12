@@ -2673,8 +2673,25 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
                ]
                @ e,
              );
+           /* An evaluated binding (dynamics only) displays as the item it
+              came from: `module X = e` for a module name, as `let X = e`
+              would bind a constructor pattern, else `let x = e`. */
+           | ModVal(x, e) when Token.is_ctr(x) =>
+             let mp_seg = mpat_to_seg(~settings, MPat.fresh(Var(x)));
+             let+ e = go(e);
+             wrap_item(
+               item,
+               [
+                 mk_form(
+                   ~sort=Sort.Mod,
+                   ModuleMod,
+                   item |> Mod.rep_id,
+                   [mp_seg],
+                 ),
+               ]
+               @ e,
+             );
            | ModVal(x, e) =>
-             /* An evaluated binding (dynamics only) displays as `let x = e`. */
              let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
              and+ e = go(e);
              wrap_item(
@@ -3409,6 +3426,14 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
       item,
       [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
     );
+  /* As in the Module case of exp_to_pretty. */
+  | ModVal(x, e) when Token.is_ctr(x) =>
+    let mp_seg = mpat_to_seg(~settings, MPat.fresh(Var(x)));
+    let+ e = exp_to_pretty(~settings, e);
+    wrap_item(
+      item,
+      [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
+    );
   | ModVal(x, e) =>
     let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
     and+ e = exp_to_pretty(~settings, e);
@@ -3612,7 +3637,7 @@ let collect_shard_masks =
   let acc = ref(Id.Map.empty);
   let record = (ann: IdTagged.IdTag.t) =>
     List.iter(
-      ~f=((id, mask)) => acc := Id.Map.add(id, mask, acc^),
+      ~f=((id, mask)) => acc := Id.Map.set(acc^, ~key=id, ~data=mask),
       ann.incomplete,
     );
   let f = (continue, t: IdTagged.t(_)) => {
@@ -3650,7 +3675,7 @@ let rec strip_synthesized_shards =
            | ([x, ...xs'], [y, ...ys']) =>
              x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
            };
-         switch (Id.Map.find_opt(t.id, masks)) {
+         switch (Id.Map.find(masks, t.id)) {
          | Some({present: [], _}) =>
            /* Fully synthetic tile (e.g. the case/end wrapped around an
               orphaned rule chain): drop it, splice out all children */
@@ -3751,42 +3776,6 @@ let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
   Id.Map.is_empty(masks) ? seg : seg |> strip_synthesized_shards(masks);
 };
 
-/* Types built from source repeat ids -- statics puts one alias body in every position that mentions the
-   alias, and Typ.replace_temp only rewrites the Id.invalid sentinel -- and a
-   repeat prints as two tiles that uniquify_repeated_tiles below then tells apart
-   by minting an id no type holds, leaving that tile unnameable. Returns,
-   with the type, the id each id it minted replaces. */
-let uniquify_typ_ids = (ty: Typ.t): (Typ.t, Id.Map.t(Id.t)) => {
-  let seen = ref(Id.Set.empty);
-  let replaced = ref(Id.Map.empty);
-  let distinct = id => {
-    let distinct =
-      if (Id.Set.mem(id, seen^)) {
-        let fresh = Id.mk();
-        replaced := Id.Map.add(fresh, id, replaced^);
-        fresh;
-      } else {
-        id;
-      };
-    seen := Id.Set.add(distinct, seen^);
-    distinct;
-  };
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (cont, node) =>
-      cont({
-        ...node,
-        annotation: {
-          ...node.annotation,
-          ids: List.map(~f=distinct, node.annotation.ids),
-        },
-      });
-  let ty = Typ.map_term(~f_typ=f, ~f_tpat=f, ty);
-  (ty, replaced^);
-};
-
 /* Display segments must never contain two tile pieces claiming the same
    (id, shard): Segment.reassemble (run by PrettySegment.format during
    drawer layout, and by editor init on result views) groups tile pieces
@@ -3836,6 +3825,7 @@ let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
   let exp =
     exp
+    |> Exp.written_apart
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
          ~already_paren,
@@ -3853,6 +3843,7 @@ let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let any =
     any
+    |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,
          ~already_paren,

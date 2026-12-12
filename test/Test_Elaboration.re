@@ -1,13 +1,11 @@
 open Alcotest;
 open Language;
-open Poly;
 
 /*Create a testable type for dhexp which requires
   an equal function (dhexp_eq) and a print function (dhexp_print) */
-let dhexp_typ =
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
-    // This is syntactic with ignore_wrappers=true
+let dhexp_typ = {
+  // This is syntactic with ignore_wrappers=true
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -16,8 +14,13 @@ let dhexp_typ =
         ignore_unknown_provenance: true,
       })
     ).
-      exp,
+      exp;
+  /* Expectations are written in plain names, and statics names each type
+     binding by its site, so elaborations are compared as written. */
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 
 let dhexp_of_uexp = u => {
   let (_, elab) =
@@ -119,6 +122,17 @@ module PlainTests = {
     | None => Alcotest.fail("Failed to parse expression: " ++ s)
     };
   };
+
+  let statics_info = source => {
+    let (info, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Int)),
+        parse_exp(source),
+      );
+    Id.Map.data(info);
+  };
+
   let u1: Exp.t = Exp.int(8);
   let single_integer = () =>
     alco_check("Integer literal 8", u1, dhexp_of_uexp(u1));
@@ -189,8 +203,8 @@ module PlainTests = {
       match(
         bin_op(Poly(Equals), int(4), int(3)),
         [
-          (Pat.bool(true), asc(int(24), Typ.unknown(SynSwitch))),
-          (Pat.bool(false), asc(bool(false), Typ.unknown(SynSwitch))),
+          (Pat.bool(true), asc(int(24), Typ.unknown(Internal))),
+          (Pat.bool(false), asc(bool(false), Typ.unknown(Internal))),
         ],
       )
     );
@@ -494,21 +508,27 @@ module PlainTests = {
     test_case("Inconsistent let ascription", `Quick, () =>
       alco_check(
         {|let x : String = 4  in x|},
-        Exp.(let_(Pat.(asc(var("x"), Typ.string())), int(4), var("x"))),
+        Exp.(
+          let_(
+            Pat.(asc(var("x"), Typ.string())),
+            asc(int(4), Typ.string()),
+            var("x"),
+          )
+        ),
         dhexp_of_uexp(parse_exp({|let x : String = 4 in x|})),
       )
     ),
     test_case("Inconsistent list ascription", `Quick, () =>
       alco_check(
         {|[1,2,3] : [String]|},
-        parse_exp({|[1,2,3] : [String]|}),
+        parse_exp({|[1 : String, 2 : String, 3 : String] : [String]|}),
         dhexp_of_uexp(parse_exp({|[1,2,3] : [String]|})),
       )
     ),
     test_case("Inlines type aliases", `Quick, () =>
       alco_check(
         {|type T = [String] in [1,2,3] : T|},
-        parse_exp({|[1,2,3] : [String]|}),
+        parse_exp({|[1 : String, 2 : String, 3 : String] : [String]|}),
         dhexp_of_uexp(parse_exp({|type T = [String] in [1,2,3] : T|})),
       )
     ),
@@ -530,6 +550,87 @@ module PlainTests = {
       singleton_labeled_tuple_elaborates_labels,
     ),
     test_case("Singleton labeled tuple", `Quick, singleton_labeled_tuple),
+    test_case("Recursive singleton labeled tuples accept holes", `Quick, () => {
+      List.iter(
+        [
+          "let m : rec T -> (x = T) = ? in 1",
+          "type T = (x = T) in let m : T = ? in m",
+          "let m : rec T -> (x = T) = (x = ?) in m",
+        ],
+        ~f=source =>
+        check(
+          bool,
+          source,
+          false,
+          statics_info(source) |> List.exists(~f=Info.is_error),
+        )
+      )
+    }),
+    test_case(
+      "Recursive singleton labeled tuples report type mismatches", `Quick, () => {
+      List.iter(
+        [
+          "let m : rec T -> (x = T) = 1 in 1",
+          "type T = (x = T) in let m : T = (x = 1) in m",
+        ],
+        ~f=source =>
+        check(
+          bool,
+          source,
+          true,
+          statics_info(source)
+          |> List.concat_map(~f=Info.marks_of)
+          |> List.exists(
+               ~f=
+                 fun
+                 | Mark.ExpectationMismatch(_) => true
+                 | _ => false,
+             ),
+        )
+      )
+    }),
+    test_case(
+      "Implicit outer tuple wrapping survives an inner recursive cycle",
+      `Quick,
+      () =>
+      switch (
+        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
+          term
+      ) {
+      | Let(_, def, _) =>
+        alco_check(
+          "the definition keeps its outer label around the hole",
+          Exp.(tuple([tup_label(label("a"), empty_hole())])),
+          def,
+        )
+      | _ => fail("expected an elaborated let")
+      }
+    ),
+    test_case(
+      "Only wrappers inside a multi-step recursive cycle are discarded",
+      `Quick,
+      () => {
+        let cases =
+          Exp.[
+            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
+            (
+              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+              tuple([
+                tup_label(
+                  label("a"),
+                  tuple([tup_label(label("b"), empty_hole())]),
+                ),
+              ]),
+            ),
+          ];
+        List.iter(cases, ~f=((source, expected)) =>
+          switch (dhexp_of_uexp(parse_exp(source)).term) {
+          | Let(_, def, _) => alco_check(source, expected, def)
+          | _ => fail("expected an elaborated let: " ++ source)
+          }
+        );
+      },
+    ),
     test_case(
       "Singleton labeled tuple analysis adds label",
       `Quick,
@@ -775,10 +876,15 @@ in 1|},
         dhexp_of_uexp(parse_exp({|{ let x = 1; let y = true }|})),
       )
     ),
-    test_case("Module type items are dropped by elaboration", `Quick, () =>
+    test_case("Module type items are retained by elaboration", `Quick, () =>
       alco_check(
         {|{ type T = Int; let x = 1 }|},
-        Exp.(module_([Mod.mod_let(Pat.var("x"), int(1))])),
+        Exp.(
+          module_([
+            Mod.mod_type(TPat.var("T"), Typ.int()),
+            Mod.mod_let(Pat.var("x"), int(1)),
+          ])
+        ),
         dhexp_of_uexp(parse_exp({|{ type T = Int; let x = 1 }|})),
       )
     ),
@@ -906,21 +1012,9 @@ in 1|},
         exp => {
         switch (dhexp_of_uexp(exp)) {
         | _ => true
-        | exception (Failure(msg) as e) =>
-          switch (msg) {
-          | _
-              when
-                List.exists(
-                  ~f=(==)(msg),
-                  [
-                    "normalize exceeded 1000 recursive calls", // https://github.com/hazelgrove/hazel/issues/1627
-                    "weak_head_normalize exceeded 1000 recursive calls",
-                  ],
-                ) =>
-            print_endline("Known failure: " ++ Exn.to_string(e));
-            true;
-          | _ => raise(e)
-          }
+        /* normalize no longer throws at its cap (#1627), so no failure is
+           known: let any through. */
+        | exception (Failure(_) as e) => raise(e)
         | exception e =>
           print_endline("Skipping statics: " ++ Exn.to_string(e));
           true;
@@ -964,7 +1058,7 @@ module MenhirElaborationTests = {
   //Menhir test for a binary operation
   let bin_op_uexp: Exp.t = Exp.(bin_op(Int(Plus), bool(false), var("y")));
 
-  let bin_op_str = "false + y";
+  let bin_op_str = "(false : Int) + y";
 
   let bin_op_menhir = () =>
     alco_check_menhir(
@@ -1084,7 +1178,7 @@ module MenhirElaborationTests = {
   let undef_menhir = () =>
     alco_check_menhir("Undef test (menhir)", undef_str, undef_uexp);
 
-  let test_str = "test 1 end";
+  let test_str = "test (1 : Bool) end";
   let test_uexp: Exp.t = Exp.(test(int(1)));
   let test_menhir = () =>
     alco_check_menhir("Test failed (menhir)", test_str, test_uexp);

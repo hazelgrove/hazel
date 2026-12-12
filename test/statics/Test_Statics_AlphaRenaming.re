@@ -33,7 +33,8 @@ open Test_Statics_Prelude;
    one side only. A constructor no binding has is read against the type
    it is analyzed at.
 
-   Not generated: signatures, and patterns other than names. */
+   Signatures use fixed member labels outside the binder-name pools.
+   Not generated: patterns other than names. */
 
 type side =
   | Left
@@ -59,6 +60,7 @@ type typ =
   | Var(names)
   /* `m.P.T`: a type member of a module, through its module members. */
   | Path(names, list(string))
+  | Signature(typ)
   | Arrow(typ, typ)
   | Poly(names, typ)
   | Rec(names, typ)
@@ -136,6 +138,20 @@ module Print = {
           ProdProjection(t, TypVar(l))
         ),
       )
+    | Signature(t) =>
+      Sig([
+        SigItemType(VarTPat("Element"), typ(side, t)),
+        SigItemLet(AscPat(VarPat("p"), TypVar("Element"))),
+        SigItemModule(
+          AscPat(
+            VarPat("Q"),
+            Sig([
+              SigItemType(VarTPat("Inner"), TypVar("Element")),
+              SigItemLet(AscPat(VarPat("q"), TypVar("Inner"))),
+            ]),
+          ),
+        ),
+      ])
     | Arrow(t1, t2) => ParenTyp(ArrowType(typ(side, t1), typ(side, t2)))
     | Poly(a, t) =>
       ParenTyp(PolyType(VarTPat(on(side, a)), typ(side, t)))
@@ -461,6 +477,7 @@ let rec ctrs_of = (scope, t: typ): list(string) => {
       | Var(_)
       | Path(_)
       | Arrow(_)
+      | Signature(_)
       | Poly(_) => []
       };
     body(t);
@@ -479,6 +496,7 @@ let rec ctrs_of = (scope, t: typ): list(string) => {
   | Int
   | Bool
   | Arrow(_)
+  | Signature(_)
   | Poly(_) => []
   };
 };
@@ -511,7 +529,10 @@ let rec typ = (counter, scope, fuel, rs): typ => {
   let leaves = [some(leaf), var, var, path, path, free];
   pick(
     rs,
-    fuel <= 1 ? leaves : leaves @ [arrow, arrow, poly, rec_, sum],
+    fuel <= 1
+      ? leaves
+      : leaves
+        @ [arrow, arrow, poly, rec_, sum, some(rs => Signature(sub(rs)))],
     ~leaf,
   );
 }
@@ -747,6 +768,7 @@ module Shrink = {
       of_list([Int, t1, t2])
       <+> (typ(t1) >|= (t1 => Arrow(t1, t2)))
       <+> (typ(t2) >|= (t2 => Arrow(t1, t2)))
+    | Signature(t) => return(Int) <+> (typ(t) >|= (t => Signature(t)))
     | Poly(a, t) => return(Int) <+> (typ(t) >|= (t => Poly(a, t)))
     | Rec(a, t) => return(Int) <+> (typ(t) >|= (t => Rec(a, t)))
     | Sum(vs) => return(Int) <+> (arguments(vs) >|= (vs => Sum(vs)))
@@ -788,6 +810,7 @@ module Shrink = {
             | Bool
             | Arrow(_)
             | Poly(_)
+            | Signature(_)
             | Rec(_) => true
             },
           typ(t),
@@ -861,13 +884,11 @@ module Shrink = {
    term it is on, in a canonical order. */
 let errors = (e: Exp.t): list(string) =>
   Id.Map.fold(
-    (_, info: Info.t, acc) =>
-      List.map(Info.marks_of(info), ~f=mark =>
-        Cls.show(Info.cls_of(info)) ++ ": " ++ Mark.Variants.to_name(mark)
-      )
-      @ acc,
-    statics(e),
-    [],
+    statics(e), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    List.map(Info.marks_of(info), ~f=mark =>
+      Cls.show(Info.cls_of(info)) ++ ": " ++ Mark.Variants.to_name(mark)
+    )
+    @ acc
   )
   |> List.sort(~compare=String.compare);
 
@@ -895,7 +916,42 @@ let qcheck_renaming_keeps_errors =
     )
   );
 
+/* A signature alias and a module value can use the same spelling. The
+   first path names the type binder; the later path names the value binder.
+   Exercise this explicitly: the general path generator tracks module values. */
+let signature_root_renaming =
+  Alcotest.test_case(
+    "renaming a path root shared by signature and module binders",
+    `Quick,
+    () => {
+      let source = name =>
+        "type "
+        ++ name
+        ++ " = {type Element = Int} in "
+        ++ "let first : "
+        ++ name
+        ++ ".Element = 1 in "
+        ++ "module "
+        ++ name
+        ++ " = {type Element = Bool} in "
+        ++ "let second : "
+        ++ name
+        ++ ".Element = true in (first, second)";
+      List.iter(["m", "n", "M"], ~f=name => {
+        Alcotest.check(
+          Alcotest.list(Alcotest.string),
+          "both paths keep their meanings",
+          [],
+          errors(parse_exp(source(name))),
+        )
+      });
+    },
+  );
+
 let tests = (
   "Statics.AlphaRenaming",
-  [QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors)],
+  [
+    signature_root_renaming,
+    QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
+  ],
 );

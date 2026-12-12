@@ -4,14 +4,11 @@ open Test_Statics_Prelude;
 
 /* Extract the set of variable names that have UnusedVar warnings */
 let unused_warnings = (s: Statics.Map.t): list(string) =>
-  Id.Map.fold(
-    (_id, info: Info.t, acc) =>
-      switch (Info.warnings_of(info)) {
-      | [Pat(UnusedVar(name))] => [name, ...acc]
-      | _ => acc
-      },
-    s,
-    [],
+  Id.Map.fold(s, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+    switch (Info.warnings_of(info)) {
+    | [Pat(UnusedVar(name))] => [name, ...acc]
+    | _ => acc
+    }
   )
   |> List.sort(~compare=String.compare);
 
@@ -32,15 +29,15 @@ let check_unused = (name, input, expected_unused) =>
 let theorem_binder = (input, name): Info.pat => {
   let found =
     Id.Map.fold(
-      (_id, info: Info.t, acc) =>
-        switch (info) {
-        | InfoPat({user_term: {term: Var(n), _}, _} as p)
-            when String.equal(n, name) =>
-          Some(p)
-        | _ => acc
-        },
       statics(parse_exp(input)),
-      None,
+      ~init=None,
+      ~f=(~key as _id, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoPat({user_term: {term: Var(n), _}, _} as p)
+          when String.equal(n, name) =>
+        Some(p)
+      | _ => acc
+      }
     );
   switch (found) {
   | Some(p) => p
@@ -214,6 +211,32 @@ let tests = (
     check_unused(
       "let: underscore-prefixed pattern suppresses warning",
       "let _x = 1 in 2",
+      [],
+    ),
+    /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+       LET: RECURSION
+       A let of a function is recursive: the definition's
+       uses of the let's own name are to itself, not to an
+       outer binding of that name.
+       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+    check_unused(
+      "let rec: shadowed outer binding is unused",
+      "let go = 1 in let go = fun i -> if i == 0 then 0 else go(i - 1) in go(3)",
+      ["go"],
+    ),
+    check_unused(
+      "let rec: shadowed outer binding is unused (function sugar)",
+      "let f = 5 in let f(n) = if n == 0 then 0 else f(n - 1) in f(2)",
+      ["f"],
+    ),
+    check_unused(
+      "let rec: outer binding read by a recursive function is used",
+      "let go = 1 in let f = fun i -> if i == 0 then go else f(i - 1) in f(3)",
+      [],
+    ),
+    check_unused(
+      "let: non-recursive shadowing reads the outer binding",
+      "let x = 1 in let x = x + 1 in x",
       [],
     ),
     /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

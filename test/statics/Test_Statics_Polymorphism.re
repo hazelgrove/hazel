@@ -129,31 +129,27 @@ let y : Int = id@<Color> in y|};
         let map = statics(parse_exp({|let f : poly a -> a -> a = ? in f|}));
         let binders =
           Language.Id.Map.fold(
-            (id, info, acc) =>
-              switch (info) {
-              | Language.Info.InfoTPat({user_term: {term: Var(a), _}, _})
-                  when String.equal(Language.TyVar.written(a), "a") => [
-                  id,
-                  ...acc,
-                ]
-              | _ => acc
-              },
-            map,
-            [],
+            map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Language.Info.InfoTPat({user_term: {term: Var(a), _}, _})
+                when String.equal(Language.TyVar.written(a), "a") => [
+                id,
+                ...acc,
+              ]
+            | _ => acc
+            }
           );
         let sites =
           Language.Id.Map.fold(
-            (_, info, acc) =>
-              switch (info) {
-              | Language.Info.InfoTyp({user_term: {term: Var(a), _}, _})
-                  when String.equal(Language.TyVar.written(a), "a") => [
-                  Language.Info.get_binding_site(info),
-                  ...acc,
-                ]
-              | _ => acc
-              },
-            map,
-            [],
+            map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+            switch (info) {
+            | Language.Info.InfoTyp({user_term: {term: Var(a), _}, _})
+                when String.equal(Language.TyVar.written(a), "a") => [
+                Language.Info.get_binding_site(info),
+                ...acc,
+              ]
+            | _ => acc
+            }
           );
         check(Alcotest.int, "two uses", 2, List.length(sites));
         check(

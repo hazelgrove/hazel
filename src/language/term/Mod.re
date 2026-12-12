@@ -13,6 +13,7 @@ include TermBase.Mod;
 
 let fast_equal = Equality.syntactic.mod_;
 let equal = fast_equal;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.mod_;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 
@@ -142,12 +143,12 @@ let with_def = (item: t, d: TermBase.Exp.t): t =>
   | MultiHole(_) => item
   };
 
-/* Split at the first item that is not yet an evaluated binding. */
+/* Type declarations are inert; split at the first pending value item. */
 let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
   let rec go = (prefix: list(t), items: list(t)) =>
     switch (items) {
     | [] => (List.rev(prefix), None)
-    | [{term: ModVal(_, _), _} as item, ...rest] =>
+    | [{term: ModVal(_, _) | ModType(_, _), _} as item, ...rest] =>
       go([item, ...prefix], rest)
     | [item, ...rest] => (List.rev(prefix), Some((item, rest)))
     };
@@ -183,10 +184,17 @@ let with_modval_defs =
   go(items, defs);
 };
 
-/* The bindings of a module value: None while any item is still pending. */
+/* The value bindings of a module: ignore retained type declarations and
+   return None while any value item is still pending. */
 let value_bindings =
     (items: list(t)): option(list((Var.t, TermBase.Exp.t))) =>
   items
+  |> List.filter(~f=(item: t) =>
+       switch (item.term) {
+       | ModType(_, _) => false
+       | _ => true
+       }
+     )
   |> List.map(~f=(item: t) =>
        switch (item.term) {
        | ModVal(x, d) => Some((x, d))

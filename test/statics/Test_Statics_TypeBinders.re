@@ -8,10 +8,17 @@ open Test_Statics_Prelude;
 /* The (rec binder, alias binder) id pairs the alias [name] has in the
    contexts statics recorded for [code]. */
 let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
-  let x = TyVar.of_written(name);
   Id.Map.fold(
-    (_, info: Info.t, pairs) => {
+    statics(parse_exp(code)),
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, pairs) => {
       let ctx = Info.ctx_of(info);
+      /* the binding the written name means in ctx */
+      let x =
+        Typ.var_of(
+          Typ.resolve_vars(ctx, Var(TyVar.of_written(name)) |> Typ.temp),
+        )
+        |> Option.value(~default=TyVar.of_written(name));
       switch (Ctx.lookup_alias(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
       | (Some({term: Rec(tp, _), _}), Some(id)) => [
           (TPat.rep_id(tp), id),
@@ -20,24 +27,22 @@ let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
       | _ => pairs
       };
     },
-    statics(parse_exp(code)),
-    [],
   );
 };
 
 /* The names statics marks as unbound in [code]. */
 let unbound_names = (code: string): list(string) =>
   Id.Map.fold(
-    (_, info: Info.t, names) =>
-      List.filter_map(Info.marks_of(info), ~f=mark =>
-        switch (mark) {
-        | Mark.TypFreeTypeVariable(name) => Some(name)
-        | _ => None
-        }
-      )
-      @ names,
     statics(parse_exp(code)),
-    [],
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, names) =>
+    List.filter_map(Info.marks_of(info), ~f=mark =>
+      switch (mark) {
+      | Mark.TypFreeTypeVariable(name) => Some(name)
+      | _ => None
+      }
+    )
+    @ names
   );
 
 let tests = (

@@ -18,7 +18,7 @@ let marks_of = (source): list(Language.Mark.t) =>
 /* The marks on the nodes satisfying [pred]; fails if no node does. */
 let marks_at = (source, pred: Language.Info.t => bool): list(Language.Mark.t) =>
   switch (
-    Language.Id.Map.bindings(statics(parse_exp(source)))
+    Language.Id.Map.to_alist(statics(parse_exp(source)))
     |> List.filter(~f=((_, info)) => pred(info))
   ) {
   | [] => Alcotest.fail("No node matches the predicate in " ++ source)
@@ -34,7 +34,7 @@ let marks_at = (source, pred: Language.Info.t => bool): list(Language.Mark.t) =>
 let exp_infos_at =
     (source, pred: Language.Info.t => bool): list(Language.Info.exp) =>
   switch (
-    Language.Id.Map.bindings(statics(parse_exp(source)))
+    Language.Id.Map.to_alist(statics(parse_exp(source)))
     |> List.filter_map(~f=((_, info: Language.Info.t)) =>
          switch (info) {
          | InfoExp(e) when pred(info) => Some(e)
@@ -128,7 +128,7 @@ let test_member_label_is_the_member =
       let label =
         exp_infos_at(src, is_label("x"))
         |> List.for_all(~f=(info: Language.Info.exp) =>
-             switch (info.cls, Language.Typ.term_of(info.ty)) {
+             switch (info.cls, Language.Typ.term_of(info.elab_syn_ty)) {
              | (Exp(ModuleMember), Atom(Int)) => true
              | _ => false
              }
@@ -217,7 +217,7 @@ let test_tuple_label_at_element_type =
       let label_type = src =>
         exp_infos_at(src, is_label("x"))
         |> List.map(~f=(info: Language.Info.exp) =>
-             Language.Typ.term_of(info.ty)
+             Language.Typ.term_of(info.elab_syn_ty)
            );
       Alcotest.(check(bool))(
         "tuple",
@@ -271,7 +271,7 @@ let test_type_member_as_value_dot_not_missing =
     `Quick,
     () => {
       let messages =
-        Language.Id.Map.bindings(
+        Language.Id.Map.to_alist(
           statics(parse_exp({|let m = { type T = Int } in m.T|})),
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
@@ -374,21 +374,15 @@ let path_root_binding_site = (program: string, root: string): option(string) => 
   let map = statics(parse_exp(program));
   let root_infos =
     Language.Id.Map.fold(
-      (_, info: Language.Info.t, acc) =>
-        switch (info) {
-        | InfoTyp({
-            user_term: {term: Var(x), _},
-            expects: ProductExpected,
-            _,
-          })
-            when String.equal(Language.TyVar.written(x), root) => [
-            info,
-            ...acc,
-          ]
-        | _ => acc
-        },
-      map,
-      [],
+      map, ~init=[], ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+      switch (info) {
+      | InfoTyp({user_term: {term: Var(x), _}, expects: ProductExpected, _})
+          when String.equal(Language.TyVar.written(x), root) => [
+          info,
+          ...acc,
+        ]
+      | _ => acc
+      }
     );
   switch (root_infos) {
   | [info] =>
@@ -496,11 +490,10 @@ let test_hole_signature_declares_module_members =
     {|let m : { ? } = { let x = 1 } in m|},
   );
 
-/* A hole in a type member's definition could be what the signature
-   declares, so the definition is not compared. */
-let test_type_member_with_hole_is_not_compared =
+/* A signature hole can supply the members the expected type declares. */
+let test_type_member_with_hole_is_consistent =
   no_marks_test(
-    "A type member defined with a hole item is not compared to its signature",
+    "A type member defined with a hole item is consistent with its signature",
     {|let m : { type S = { let x : Int; let y : Int } } = { type S = { let x : Int; ? } } in m|},
   );
 
@@ -733,7 +726,7 @@ let test_bare_item_parent_is_the_module =
       let exp = parse_exp({|{ let y = 1; y + 1 }|});
       let s = statics(exp);
       let parent_of_sum =
-        Language.Id.Map.bindings(s)
+        Language.Id.Map.to_alist(s)
         |> List.find_map(~f=((id, info: Language.Info.t)) =>
              switch (info) {
              | InfoExp({user_term: {term: BinOp(_), _}, _}) =>
@@ -765,7 +758,7 @@ let test_bare_item_in_a_hole_is_its_expression =
       Alcotest.(check(bool))(
         "an expression info at the expression's id",
         true,
-        switch (Language.Id.Map.find_opt(Language.Exp.rep_id(e), s)) {
+        switch (Language.Id.Map.find(s, Language.Exp.rep_id(e))) {
         | Some(InfoExp(_)) => true
         | _ => false
         },
@@ -780,12 +773,12 @@ let test_item_scope_references_are_variables =
     () => {
       let s = statics(parse_exp({|{ let x = 1; let y = x }|}));
       let is_var_ref = (entry: Language.CoCtx.entry) =>
-        switch (Language.Id.Map.find_opt(entry.id, s)) {
+        switch (Language.Id.Map.find(s, entry.id)) {
         | Some(InfoExp({user_term: {term: Var(_), _}, _})) => true
         | _ => false
         };
       let refs =
-        Language.Id.Map.bindings(s)
+        Language.Id.Map.to_alist(s)
         |> List.concat_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoMod({scope_co_ctx, _}) =>
@@ -1070,9 +1063,7 @@ let test_item_infos_are_module_items =
           List.filter_map(
             ~f=
               (item: Language.Mod.t) =>
-                switch (
-                  Language.Id.Map.find_opt(Language.Mod.rep_id(item), s)
-                ) {
+                switch (Language.Id.Map.find(s, Language.Mod.rep_id(item))) {
                 | Some(InfoMod({cls, _})) => Some(cls)
                 | _ => None
                 },
@@ -1207,6 +1198,81 @@ let test_missing_member_mark =
     fun
     | Language.Mark.ModuleMissingMembers(["y"]) => true
     | _ => false,
+  );
+
+/* A member whose pattern takes no type from the signature, like a
+   constructor pattern's, is checked only by the module as a whole: its
+   mismatch is reported there beside any missing or extra members. */
+let mismatch_beside_test = (name, source, other: Language.Mark.t => bool) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let marks = marks_of(source);
+      Alcotest.(check(bool))(
+        "other mark",
+        true,
+        List.exists(~f=other, marks),
+      );
+      Alcotest.(check(bool))(
+        "mismatch mark",
+        true,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ExpectationMismatch(_) => true
+            | _ => false,
+          marks,
+        ),
+      );
+    },
+  );
+
+let test_unchecked_member_mismatch_beside_extra =
+  mismatch_beside_test(
+    "A constructor-pattern member that does not fit is reported beside an extra member",
+    {|type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true|},
+    fun
+    | Language.Mark.ModuleExtraMembers(["z"]) => true
+    | _ => false,
+  );
+
+let test_unchecked_member_mismatch_beside_missing =
+  mismatch_beside_test(
+    "A constructor-pattern member that does not fit is reported beside a missing member",
+    {|type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m.x && true|},
+    fun
+    | Language.Mark.ModuleMissingMembers(["y"]) => true
+    | _ => false,
+  );
+
+let test_conflicting_list_member_mismatch_beside_extra =
+  mismatch_beside_test(
+    "A list-pattern member the signature types differently is reported beside an extra member",
+    {|let m : { let a : Int; let b : Bool } = { let [a, b] = [1, 2]; let z = 3 } in m.b && true|},
+    fun
+    | Language.Mark.ModuleExtraMembers(["z"]) => true
+    | _ => false,
+  );
+
+let test_unchecked_member_fits_beside_extra =
+  Alcotest.test_case(
+    "A constructor-pattern member that fits leaves only the extra member reported",
+    `Quick,
+    () =>
+    Alcotest.(check(bool))(
+      "only extra-member marks",
+      true,
+      List.for_all(
+        ~f=
+          fun
+          | Language.Mark.ModuleExtraMembers(["z"]) => true
+          | _ => false,
+        marks_of(
+          {|type T = + A(Bool) in let m : { let x : Bool } = { let A(x) = A(true); let z = 2 } in m.x && true|},
+        ),
+      ),
+    )
   );
 
 let test_type_member_mismatch_mark =
@@ -1592,7 +1658,7 @@ let test_annotation_types_are_the_annotations_closed =
 let f : poly a -> (a, { type U = a; let u : U }) -> a = ? in f|};
       let s = statics(parse_exp(src));
       let not_closed =
-        Language.Id.Map.bindings(s)
+        Language.Id.Map.to_alist(s)
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoTyp({user_term, ty, ctx, _})
@@ -1960,7 +2026,7 @@ let test_typfun_binder_info_consistent =
     `Quick,
     () => {
       let infos =
-        Language.Id.Map.bindings(
+        Language.Id.Map.to_alist(
           statics(parse_exp(typfun_binder_source("X"))),
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
@@ -2099,6 +2165,34 @@ let test_later_module_shadows_alias_in_path =
     {|type Point = (x = Int) in module Point = { type T = Int } in let p : Point.T = 1 in p|},
   );
 
+/* A binder inside a type is named apart only from the context it is
+   written in, so a module bound later can share its name. Under the binder
+   a path rooted at that name still reaches the module: X is Int below. */
+let test_module_bound_after_poly_binder_roots_paths_under_it =
+  reports_errors(
+    1,
+    "A module bound after a poly binder of its name roots its type paths under that binder",
+    {|let id : poly M -> M -> M = typfun M -> fun x -> x in
+module M = { type T = Int } in type X = M.T in
+(id : poly M -> M -> X)@<Bool>(true) + 1|},
+  );
+
+let test_module_bound_after_rec_binder_roots_paths_under_it =
+  reports_errors(
+    1,
+    "A module bound after a rec binder of its name roots its type paths under that binder",
+    {|fun (f : (rec M -> (M, M)) -> Int) ->
+module M = { type T = Int } in type X = M.T in (f : (rec M -> (X, M)) -> Int)|},
+  );
+
+let test_module_bound_after_rec_binder_is_still_its_definition =
+  reports_errors(
+    0,
+    "A module bound after a rec binder of its name is still its definition under that binder",
+    {|fun (f : (rec M -> (Int, M)) -> Int) ->
+module M = { type T = Int } in type X = M.T in (f : (rec M -> (X, M)) -> Int)|},
+  );
+
 let test_member_before_type_member_means_outer =
   no_marks_test(
     "A member declared before the signature's type member means the outer one",
@@ -2197,7 +2291,7 @@ let f = fun (x : M.P.U) -> x in f|};
         | _ => None
         };
       switch (
-        Language.Id.Map.bindings(statics(parse_exp(src)))
+        Language.Id.Map.to_alist(statics(parse_exp(src)))
         |> List.find_map(~f=((_, info)) => message_of_path_to("P", info))
       ) {
       | Some(Some(Language.Message.TypOk(ModulePath({signature, _})))) =>
@@ -2307,6 +2401,63 @@ let test_type_member_matches_through_alias =
         {|type B = Int in let m : { type A = [B] } = { type A = [Int] } in m|},
       ],
     )
+  );
+
+let test_type_member_consistency =
+  Alcotest.test_case(
+    "Type members use consistency through aliases, binders, recursion and holes",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("type A = Int in ", "poly a -> a -> A", "poly b -> b -> Int"),
+        (
+          "type A = Int in ",
+          "rec a -> + Nil + Cons(A, a)",
+          "rec b -> + Nil + Cons(Int, b)",
+        ),
+        (
+          "type L = rec a -> + Nil + Cons(Int, a) in ",
+          "L",
+          "+ Nil + Cons(Int, L)",
+        ),
+        ("", "rec a -> Int", "Int"),
+        ("type A = ? in ", "A", "Int"),
+        ("", "?", "Int"),
+      ],
+      ~f=((prefix, left, right)) =>
+      List.iter(
+        [(left, right), (right, left)],
+        ~f=((expected, actual)) => {
+          let source =
+            prefix
+            ++ "module M : {type T = "
+            ++ expected
+            ++ "} = {type T = "
+            ++ actual
+            ++ "} in M";
+          Alcotest.(check(int))(source, 0, List.length(marks_of(source)));
+        },
+      )
+    )
+  );
+
+let test_type_member_inconsistent_despite_hole =
+  single_mark_test(
+    "An inconsistent type member with a hole is marked on its definition",
+    {|module M : {type T = (Int, Bool)} = {type T = (Bool, ?)} in M|},
+    fun
+    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | _ => false,
+  );
+
+let test_type_member_inconsistent_under_renamed_binder =
+  single_mark_test(
+    "Renamed type member binders do not excuse inconsistent alias bodies",
+    {|type A = Bool in module M : {type T = poly a -> a -> A} = {type T = poly b -> b -> Int} in M|},
+    fun
+    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | _ => false,
   );
 
 let test_type_member_matches_reordered_signature =
@@ -2480,13 +2631,11 @@ let test_annotated_member_checked_alongside_type_member =
 /* ===== UNANNOTATED COMPONENTS ===== */
 
 /* The signature says nothing about `b`, so its slot in the expectation is a
-   SynSwitch that the definition should fill with Int; a failed meet on `a`
-   drops it instead, and the use of `b` goes unchecked. Skipped until
-   https://github.com/hazelgrove/hazel/issues/2742 is fixed on dev, and
-   fails once it is. */
+   SynSwitch that the definition fills with Int even though `a` mismatches
+   (#2742), so the use of `b` is checked against String. */
 let test_unannotated_component_keeps_definition_type =
   Alcotest.test_case(
-    "An unannotated component keeps its definition's type when a sibling mismatches (#2742, skipped)",
+    "An unannotated component keeps its definition's type when a sibling mismatches (#2742)",
     `Quick,
     () => {
       let src = {|module M : { let a : Int; let s : String } = { let (a, b) = (true, 1); let s = b } in M|};
@@ -2494,8 +2643,11 @@ let test_unannotated_component_keeps_definition_type =
         fun
         | InfoExp({user_term: {term: Var("b"), _}, _}) => true
         | _ => false;
-      List.exists(~f=is_atom_vs(String, Int), marks_at(src, is_b))
-        ? Alcotest.fail("#2742 is fixed: drop the skip") : Alcotest.skip();
+      Alcotest.(check(bool))(
+        "b is Int against String",
+        true,
+        List.exists(~f=is_atom_vs(String, Int), marks_at(src, is_b)),
+      );
     },
   );
 
@@ -2591,6 +2743,8 @@ let test_evaluated_module_binding_recloses_earlier_members =
     },
   );
 
+/* The extra member `T` settles the module on its signature, so the body's
+   own type is its syn type. */
 let test_outer_alias_member_exported_expanded =
   Alcotest.test_case(
     "A member typed at an outer alias is exported expanded beside the body's own type of that name",
@@ -2601,11 +2755,11 @@ let test_outer_alias_member_exported_expanded =
           "type T = Bool in module M : { let x : T } = { type T = Int; let x = 1 } in M.x && true",
         );
       let body_ty =
-        Language.Id.Map.bindings(statics(exp))
+        Language.Id.Map.to_alist(statics(exp))
         |> List.find_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoExp({user_term: {term: Module(_), _}, elab_syn_ty, _}) =>
-               Some(elab_syn_ty)
+             | InfoExp({user_term: {term: Module(_), _}, syn_ty, _}) =>
+               Some(syn_ty)
              | _ => None
              }
            );
@@ -2673,6 +2827,41 @@ let t' = { type u = Int } in
     Some(bool()),
   );
 
+/* A module with no type items binds no type path, so its name leaves the
+   renamed alias in place. Scope renaming stopped at any module-defining
+   let or module and read [t] as the first alias (AI review of #2732, B1). */
+let test_renamed_alias_survives_let_bound_module_without_types =
+  fully_consistent_typecheck(
+    "A renamed alias keeps its meaning past a let-bound module with no type items of its name",
+    {|type t = Int in
+type t = Bool in
+let t = { let v = 1 } in
+(true : t)|},
+    Some(bool()),
+  );
+
+let test_renamed_alias_survives_module_without_types =
+  fully_consistent_typecheck(
+    "A renamed alias keeps its meaning past a module with no type items of its name",
+    {|type N = Int in
+type N = Bool in
+module N = { let v = 1 } in
+(true : N)|},
+    Some(bool()),
+  );
+
+/* A module-defining let inside module braces roots [m.T] at itself, not at
+   the renamed alias [m] (AI review of #2732, B2). */
+let test_module_item_let_bound_module_roots_paths =
+  fully_consistent_typecheck(
+    "A let-bound module inside module braces roots later paths past a renamed alias",
+    {|type m = Int in
+type m = Bool in
+module M = { let m = { type T = String }; let y : m.T = "a" } in
+string_length(M.y)|},
+    Some(int()),
+  );
+
 /* A path root names the newest type or value of its name, so where a value
    of the renamed name is bound, which may be a module, its paths are left
    alone; a bare type of that name still means the renamed alias. */
@@ -2735,27 +2924,27 @@ let not_a_name = (m: Language.Mark.t) =>
 let marked_sig_item = (source): option(Language.Sig.t) => {
   let items =
     Language.Id.Map.fold(
-      (_, info: Language.Info.t, acc) =>
-        switch (info) {
-        | InfoSig({user_term, marks: [_, ..._], _})
-            when
-              !
-                List.exists(
-                  ~f=
-                    (i: Language.Sig.t) =>
-                      Language.Id.equal(
-                        Language.Sig.rep_id(i),
-                        Language.Sig.rep_id(user_term),
-                      ),
-                  acc,
-                ) => [
-            user_term,
-            ...acc,
-          ]
-        | _ => acc
-        },
       statics(parse_exp(source)),
-      [],
+      ~init=[],
+      ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+      switch (info) {
+      | InfoSig({user_term, marks: [_, ..._], _})
+          when
+            !
+              List.exists(
+                ~f=
+                  (i: Language.Sig.t) =>
+                    Language.Id.equal(
+                      Language.Sig.rep_id(i),
+                      Language.Sig.rep_id(user_term),
+                    ),
+                acc,
+              ) => [
+          user_term,
+          ...acc,
+        ]
+      | _ => acc
+      }
     );
   switch (items) {
   | [item] => Some(item)
@@ -2961,7 +3150,7 @@ let test_renamed_type_item_is_member_by_name =
    into its scope. */
 let test_module_shadowing_module_keeps_expected_type =
   reports_errors(
-    3,
+    1,
     "An expected type naming a module keeps its meaning under a module shadowing it",
     {|module B = { type T = Int } in
 let x : B.T = (module B = { type T = Bool } in true) in
@@ -2970,7 +3159,7 @@ let x : B.T = (module B = { type T = Bool } in true) in
 
 let test_value_shadowing_module_keeps_expected_type =
   reports_errors(
-    3,
+    1,
     "An expected type naming a module keeps its meaning under a value shadowing it",
     {|let m = { type T = Int } in
 let x : m.T = (let m = { type T = Bool } in true) in
@@ -2979,7 +3168,7 @@ x|},
 
 let test_module_type_escaping_its_scope =
   reports_errors(
-    4,
+    1,
     "A module's type escaping its scope is not read as the module it shadows",
     {|module B = { type T = Int } in
 let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
@@ -3075,7 +3264,7 @@ let f = fun (s : { type A = Bool; let y : A; let w : { type A = Int; let v : A }
 let typ_infos_at =
     (source, pred: Language.Info.typ => bool): list(Language.Info.typ) =>
   switch (
-    Language.Id.Map.bindings(statics(parse_exp(source)))
+    Language.Id.Map.to_alist(statics(parse_exp(source)))
     |> List.filter_map(~f=((_, info: Language.Info.t)) =>
          switch (info) {
          | InfoTyp(t) when pred(t) => Some(t)
@@ -3247,7 +3436,7 @@ let test_sig_items_carry_their_members =
     `Quick,
     () => {
       let members =
-        Language.Id.Map.bindings(
+        Language.Id.Map.to_alist(
           statics(
             parse_exp(
               {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
@@ -3313,6 +3502,105 @@ y|},
     Some(bool()),
   );
 
+/* A module's name is bound as a value only, never as a type alias too, so
+   it takes over no type of its name, and a type naming one module is not
+   read against another. */
+
+/* [x]'s [N] is the type variable, not the module [N] bound after it, so
+   the ascription is a mismatch. It is marked twice: once on [x] and once on
+   the copy lifted into the singleton labeled tuple (a known #2849 gap). */
+let test_module_shadowing_tvar_keeps_variable_types =
+  reports_errors(
+    2,
+    "A module shadowing an abstract type variable leaves the types of earlier variables",
+    {|typfun N -> fun (x : N) -> module N = { type U = Int } in (x : (U = Int))|},
+  );
+
+/* The expected [B.T] names the outer [B], Int, not the inner one, Bool, so
+   the inner [B.T] leaving its module's scope does not fit it. */
+let test_ascription_under_shadowing_module_keeps_expected_type =
+  reports_errors(
+    1,
+    "A module shadowing a module leaves an expected type naming the outer one",
+    {|module B = { type T = Int } in
+let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
+x|},
+  );
+
+/* [P.A]'s [B] is [M]'s item, Int, not the later alias [B], Bool. */
+let test_nested_module_type_keeps_enclosing_item =
+  fully_consistent_typecheck(
+    "A nested module's type naming an item of its enclosing module is not captured by a later alias",
+    {|module M = { type B = Int; module P = { type A = B } } in
+type B = Bool in
+let z : M.P.A = 1 in
+z + 1|},
+    Some(int()),
+  );
+
+/* [L]'s [A] is [M]'s item, Int, not the later alias [A], Bool. */
+let test_module_recursive_type_keeps_earlier_item =
+  reports_errors(
+    0,
+    "A module's recursive type naming an earlier item of the module is not captured by a later alias",
+    {|module M = { type A = Int; type L = Nil + Cons(A, L) } in
+type A = Bool in
+let l : M.L = Cons(1, Nil) in
+l|},
+  );
+
+/* [x] is bound as a value, so the ascription's [x] is an unbound type: a
+   let whose definition is a variable aliases no type of that variable's
+   name. */
+let test_let_of_variable_is_not_a_type_alias =
+  reports_errors(
+    1,
+    "A let whose definition is a variable does not alias a type of that name", // https://github.com/hazelgrove/hazel/issues/2956
+    {|let y = 1 in type y = Bool in let x = y in (true : x)|},
+  );
+
+/* With [y] bound as a type twice, [x] is still bound as a value only, so
+   the ascription's [x] is an unbound type: it aliases neither the [y] in
+   scope, Bool, nor the shadowed one, Int. One error either way, so this
+   checks which error, not how many. */
+let test_let_of_variable_aliases_shadowed_type =
+  Alcotest.test_case(
+    "A let whose definition is a variable does not alias a shadowed type of that name",
+    `Quick,
+    () =>
+    Alcotest.check(
+      testable_issue,
+      "marks",
+      Marks([TypFreeTypeVariable("x")]),
+      Marks(
+        {|let y = 1 in type y = Int in type y = Bool in let x = y in (true : x)|}
+        |> parse_exp
+        |> statics
+        |> errors
+        |> List.concat_map(~f=snd),
+      ),
+    )
+  );
+
+/* [M]'s signature names the [T] in scope, Bool, where it is written, so
+   [M] matches it. */
+let test_module_sig_rechecked_unresolved =
+  fully_consistent_typecheck(
+    "A module's signature names the type in scope where it is written",
+    {|type T = Int in type T = Bool in module M : { let x : T } = { let x = true } in !M.x|},
+    Some(bool()),
+  );
+
+/* The signature's [T] is the outer one, Int, not the module's own [T],
+   Bool, so [x] matches it: only the item the signature does not declare
+   is reported, on the two nodes that report it with no outer [T] either. */
+let test_sig_annotation_not_captured_by_module_item =
+  reports_errors(
+    2,
+    "A signature annotation's type is not captured by the module's own type item",
+    {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -3365,6 +3653,10 @@ let tests = (
     test_extra_member_mark,
     test_extra_type_member_mark,
     test_missing_member_mark,
+    test_unchecked_member_mismatch_beside_extra,
+    test_unchecked_member_mismatch_beside_missing,
+    test_conflicting_list_member_mismatch_beside_extra,
+    test_unchecked_member_fits_beside_extra,
     test_type_member_mismatch_mark,
     test_type_member_mismatch_on_the_definition,
     test_type_member_mismatch_with_right_definition,
@@ -3511,6 +3803,9 @@ let tests = (
     test_recursive_sig_type_member,
     test_alias_cycle_through_path,
     test_later_module_shadows_alias_in_path,
+    test_module_bound_after_poly_binder_roots_paths_under_it,
+    test_module_bound_after_rec_binder_roots_paths_under_it,
+    test_module_bound_after_rec_binder_is_still_its_definition,
     test_member_before_type_member_means_outer,
     test_member_before_type_member_mismatch,
     test_nested_member_keeps_outer_meaning,
@@ -3536,6 +3831,9 @@ let tests = (
     test_type_member_behind_same_named_value_continues_path,
     test_type_member_matches_through_alias,
     test_type_member_matches_reordered_signature,
+    test_type_member_consistency,
+    test_type_member_inconsistent_despite_hole,
+    test_type_member_inconsistent_under_renamed_binder,
     test_self_mentioning_sig_alias,
     test_type_argument_path_not_captured_by_sub_module,
     test_sub_module_path_does_not_collide_with_type,
@@ -3549,7 +3847,7 @@ let tests = (
     test_signature_literal_in_use_path,
     test_hole_signature_declares_type_member,
     test_hole_signature_declares_module_members,
-    test_type_member_with_hole_is_not_compared,
+    test_type_member_with_hole_is_consistent,
     test_path_continues_through_tuple_type_member,
     test_path_continues_through_unascribed_sub_module,
     test_path_continues_through_unknown_member,
@@ -3558,6 +3856,9 @@ let tests = (
     test_renamed_alias_leaves_let_bound_module,
     test_renamed_alias_leaves_let_bound_module_alias,
     test_renamed_alias_avoids_let_bound_module_name,
+    test_renamed_alias_survives_let_bound_module_without_types,
+    test_renamed_alias_survives_module_without_types,
+    test_module_item_let_bound_module_roots_paths,
     test_renamed_alias_leaves_module_parameter_paths,
     test_renamed_alias_leaves_signature_member_paths,
     test_renamed_alias_leaves_module_member_paths,
@@ -3591,5 +3892,13 @@ let tests = (
     test_module_type_item_names_renamed_alias,
     test_module_type_item_unbound_name_not_captured,
     test_sig_item_names_its_own_type_member,
+    test_module_shadowing_tvar_keeps_variable_types,
+    test_ascription_under_shadowing_module_keeps_expected_type,
+    test_nested_module_type_keeps_enclosing_item,
+    test_module_recursive_type_keeps_earlier_item,
+    test_let_of_variable_is_not_a_type_alias,
+    test_let_of_variable_aliases_shadowed_type,
+    test_module_sig_rechecked_unresolved,
+    test_sig_annotation_not_captured_by_module_item,
   ],
 );

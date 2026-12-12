@@ -3,10 +3,11 @@ open Language;
 
 module UG = Grammar.UnitGrammar;
 
+/* Expectations are written in plain names, and statics names each type
+   binding by its site, so results are compared as written. */
 let testable_exp =
-    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
+    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) => {
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -19,8 +20,11 @@ let testable_exp =
         ignore_constructor_types,
       })
     ).
-      exp,
+      exp;
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 let evaluate = unevaluated => {
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, unevaluated);
   result;
@@ -57,14 +61,17 @@ let targets_of_zipper =
   /* Extract probe IDs directly from zipper's refractors.
    * Map values to unit since we only need the IDs as keys. */
   let probe_ids =
-    Id.Map.union(
-      (_, _, _) => Some(),
-      Id.Map.map(_ => (), Id.Map.of_list(z.refractors.manuals)),
-      Id.Map.map(_ => (), z.refractors.multis.ephemerals),
+    Id.Map.merge_skewed(
+      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+      ~combine=(~key as _, _, _) =>
+      ()
     );
   /* Build targets from probe_ids, computing refs for each */
   Id.Map.fold(
-    (id, (), acc) => {
+    probe_ids,
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as (), acc) => {
       let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
         | Some(_) => Statics.Map.refs_in(info_map, id)
@@ -75,10 +82,8 @@ let targets_of_zipper =
           }
         };
       let spec: Sample.capture_spec = {refs: refs};
-      Id.Map.add(id, spec, acc);
+      Id.Map.set(acc, ~key=id, ~data=spec);
     },
-    probe_ids,
-    Id.Map.empty,
   );
 };
 
@@ -106,8 +111,10 @@ let elaborate = u => {
 
 let elaborated_type = (info_map: Statics.Map.t, exp: Exp.t): Typ.t =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ana, ty, ctx, _}) =>
-    Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp
+  | Some({ana, elab_syn_ty, ctx, _}) =>
+    Typ.match_synswitch(ana, elab_syn_ty)
+    |> Typ.normalize(ctx)
+    |> Typ.all_ids_temp
   | None =>
     Alcotest.fail(
       "Preservation check failed: No type information found for expression",
@@ -217,3 +224,21 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
     );
   };
 };
+
+/* Printed with function bodies and ascriptions shown. */
+let printed_with_ascriptions = (exp: Language.Exp.t): string =>
+  Haz3lcore.ExpToSegment.(
+    exp_to_segment(
+      ~settings={
+        ...
+          Settings.of_core(
+            ~inline=true,
+            ~fold_fn_bodies=`NoFold,
+            Language.CoreSettings.off,
+          ),
+        show_ascriptions: true,
+      },
+      exp,
+    )
+  )
+  |> EditingPrelude.print_seg;

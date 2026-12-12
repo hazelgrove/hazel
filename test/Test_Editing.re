@@ -74,24 +74,26 @@ let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
   derived;
 };
 
+let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
+  Perform.go(
+    ~settings,
+    ~statics=Lazy.force(derive(~settings, z).statics),
+    ~syntax=CachedSyntax.init(z),
+    a,
+    {
+      zipper: z,
+      col_target: None,
+    },
+    ~root=Exp,
+  );
+
 let perform =
     (~settings=default_settings, zip: Zipper.t, actions: list(Action.t))
-    : Zipper.t => {
-  let perform = (a: Action.t, z: Zipper.t) =>
-    Perform.go(
-      ~settings,
-      ~statics=Lazy.force(derive(~settings, z).statics),
-      ~syntax=CachedSyntax.init(z),
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
+    : Zipper.t =>
   List.fold_left(
     ~f=
       (z: Zipper.t, a: Action.t) =>
-        switch (perform(a, z, ~root=Exp)) {
+        switch (perform_one(~settings, a, z)) {
         | Ok(z) =>
           /* Term construction must be total on every reachable editor state
            * (statics/display consume it after every action). Checking here
@@ -116,7 +118,6 @@ let perform =
     ~init=zip,
     actions,
   );
-};
 
 let string_to_ltr_actions = (s: string): list(Action.t) =>
   s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
@@ -245,19 +246,6 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
   };
 };
 
-/* Printer that includes indentation. mk_zipper produces Points in
- * Measured space (which includes indentation), so round-trip tests
- * must use a printer that also includes indentation for consistency. */
-let printer_indented = (z: Zipper.t): string =>
-  Printer.of_zipper(
-    ~holes=convex_char,
-    ~concave_holes=concave_char,
-    ~caret=caret_char,
-    ~selection_anchor=selection_char,
-    ~indent=" ",
-    z,
-  );
-
 let test = (~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
     check(
@@ -353,10 +341,15 @@ let test_copy = (~name, ~z: Zipper.t, ~expected: string): test_case(_) =>
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, ~indent="", z);
+      let actual = Printer.selected_text(~holes=convex_char, z);
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
+
+/* What Cmd+C writes to the clipboard: CodeEditable.copy_selection's
+ * Printer call, trimmed the same way. */
+let copied_text = (z: Zipper.t): string =>
+  Printer.selected_text(~refractors=z.refractors.manuals, z);
 
 let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -1652,20 +1645,14 @@ let move_tests = [
 ];
 
 let selection_tests = [
-  /* mk_zipper round-trip tests. Use printer_indented because Points
-   * from Measured include indentation columns. */
+  /* mk_zipper round-trip tests. */
   test_case(
     "mk_zipper: single-line anchor left",
     `Quick,
     () => {
       let z = mk_zipper({|let x = §1 in¦ x|});
       let goal = {|let x = §1 in¦ x|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1674,12 +1661,7 @@ let selection_tests = [
     () => {
       let z = mk_zipper({|let x = ¦1 in§ x|});
       let goal = {|let x = ¦1 in§ x|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1692,12 +1674,7 @@ x + y|});
       let goal = {|let x = 1 in
 §let y = 2 in¦
 x + y|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1708,7 +1685,7 @@ x + y|};
 §fun b ->
 if c then d ¦else e
 else f|});
-      let result = printer_indented(z);
+      let result = printer(z);
       /* Check selection was created (has both markers) */
       let has_anchor =
         List.exists(
@@ -3321,6 +3298,22 @@ let segment_cache_tests = [
     ~paste_text="bar",
     ~expect=`Miss,
   ),
+  test_case(
+    "Cache hit: paste over a selection whose edges would merge",
+    `Quick,
+    () => {
+      /* Cmd+A, Cmd+C, Cmd+V: the selected `foo` is replaced, not a
+         neighbor, so the copy pastes back as its segment */
+      let z = perform(Zipper.init(), mk("foo¦") @ [Select(All)]);
+      Parser.set_segment_cache(Parser.to_segment("foo", ~root=Exp), "foo");
+      check(
+        bool,
+        "hit",
+        true,
+        Option.is_some(Parser.try_segment_paste("foo", z, ~root=Exp)),
+      );
+    },
+  ),
   segment_cache_test(
     ~name="Cache miss: inner caret",
     ~setup="fo¦o",
@@ -4213,11 +4206,7 @@ let cross_boundary_paste_tests = [
         |> perform(Zipper.init());
       let z = perform(z, sel_r_token(6));
       let clipboard =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+        Printer.of_segment(~holes=convex_char, z.selection.content);
       let z = perform(z, [Cut, Paste(clipboard)]);
       let seg = Zipper.unselect_and_zip(z);
       let inc = Segment.incomplete_tiles(seg);
@@ -4622,6 +4611,118 @@ let char_selection_tests = [
     ~z=mk_zipper({|"§a¦😀"|}),
     ~expected="a",
   ),
+  /* Indentation is real space pieces: printing adds nothing on top. */
+  test_case(
+    "Copy multi-line selection keeps its indentation",
+    `Quick,
+    () => {
+      let text = "let x =\n  1\nin x";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        text,
+        copied_text(parse_zipper("§" ++ text ++ "¦")),
+      );
+    },
+  ),
+  test_case(
+    "Copy nested multi-line selection keeps its indentation",
+    `Quick,
+    () => {
+      let text = "let x =\n  let y =\n    1\n  in y\nin x";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        text,
+        copied_text(parse_zipper("§" ++ text ++ "¦")),
+      );
+    },
+  ),
+  test_case(
+    "Copy selection starting mid-line keeps later lines' indentation",
+    `Quick,
+    () => {
+      let before = "let x =\n  let y =\n    ";
+      let selected = "1\n  in y\nin x";
+      let after = "";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy multi-line tuple keeps its indentation",
+    `Quick,
+    () => {
+      let before = "let t = ";
+      let selected = "(\n  1,\n  2\n)";
+      let after = " in t";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy multi-line module keeps its indentation",
+    `Quick,
+    () => {
+      let before = "let m = ";
+      let selected = "{\n  let x = 1;\n  let y = 2\n}";
+      let after = " in m";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy selection through a module starting mid-line",
+    `Quick,
+    () => {
+      let before = "let m = {\n  let x = ";
+      let selected = "1;\n  let y = 2\n} in m";
+      let after = "";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Probe text keeps the program's indentation",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("let x =\n  ¦1\nin x"),
+          [Probe(ToggleManual)],
+        );
+      check(
+        testable(Fmt.string, String.equal),
+        "probe text",
+        "let x =\n  ⟦1⟧     ≡ ∅\nin x",
+        ProbeText.of_zipper(~probe_map=Language.Sample.Map.empty, z),
+      );
+    },
+  ),
   /* P. Cut and paste with char-level selections */
   test_case(
     "Cut and paste partial keyword (via Cut)",
@@ -4655,6 +4756,205 @@ let char_selection_tests = [
     },
   ),
 ];
+
+/* Paste over a selection (#2707). A paste replaces exactly the selected
+   text, whichever path it takes: the segment cache (a matching copy), the
+   FastParse splice, the typing-parser splice, or char-by-char typing.
+   A char-level selection (an edge inside a token) must keep the token's
+   unselected characters; a whole-piece selection's own edge tokens are
+   not neighbors the pasted text can merge with. */
+
+/* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
+   cached as a segment when nothing was trimmed */
+let copy_selection = (z: Zipper.t): string => {
+  let segment = z.selection.content;
+  let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
+  let str = Zipper.trim_selected_text(z, full);
+  if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
+    Parser.set_segment_cache(Some(segment), str);
+  };
+  str;
+};
+
+/* Paste [text] after [acts], with the segment cache cold, or warm with
+   [text] (as when it was just copied); the cache is set inside the test
+   so other tests' copies cannot interfere. */
+let paste_test = (~cache, ~name, ~acts, ~text, ~goal): test_case(_) =>
+  test_case(
+    name ++ (cache ? " (warm cache)" : " (cold cache)"),
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), acts);
+      if (cache) {
+        Parser.set_segment_cache(Parser.to_segment(text, ~root=Exp), text);
+      } else {
+        Parser.segment_cache := None;
+      };
+      check(
+        testable(Fmt.string, String.equal),
+        name,
+        goal,
+        perform(z, [Paste(text)]) |> printer,
+      );
+    },
+  );
+
+let paste_both = (~name, ~acts, ~text, ~goal): list(test_case(_)) => [
+  paste_test(~cache=false, ~name, ~acts, ~text, ~goal),
+  paste_test(~cache=true, ~name, ~acts, ~text, ~goal),
+];
+
+let crop_plotter_select_all_copy_paste = () => {
+  let lesson =
+    List.find_exn(Web.TutorialText.all, ~f=(spec: Web.Tutorial.spec) =>
+      String.is_suffix(~suffix="Task - Crop Plotter", spec.title)
+    );
+  let z0 = lesson.your_impl;
+  let z1 = perform(z0, [Select(All)]);
+  let clipboard = copy_selection(z1);
+  let z2 = perform(z1, [Paste(StringUtil.trim_leading(clipboard))]);
+  /* Paste re-indents the pasted region (known: it also re-indents the
+     `update` case arms, out of scope for #2707, see #2708), so compare
+     the lines' content rather than the exact text */
+  let lines = z =>
+    MarkerParse.to_text(z)
+    |> String.split(~on='\n')
+    |> List.map(~f=String.strip);
+  let set_col = "let setCol(grove: Grove, col: Col, plant: Plant): Grove =";
+  let rec after = (l: string) =>
+    fun
+    | [x, y, ..._] when String.equal(x, l) => Some(y)
+    | [_, ...rest] => after(l, rest)
+    | [] => None;
+  check(
+    option(string),
+    "the setCol stub's hole stays on its own line",
+    Some("¿"),
+    after(set_col, lines(z2)),
+  );
+  check(list(string), "same lines", lines(z0), lines(z2));
+};
+
+/* boundary_merges on a char-level selection: Perform normalizes first, so
+   this guard is only reachable by calling it directly */
+let boundary_merges_char_selection = () => {
+  let z = perform(Zipper.init(), mk({|foo¦bar|}) @ sel_r(3));
+  check(bool, "char selection merges", true, Parser.boundary_merges("1", z));
+  check(
+    bool,
+    "whole-piece selection does not",
+    false,
+    Parser.boundary_merges(
+      "1 +",
+      perform(Zipper.init(), mk({|x = ¦foo + bar|}) @ sel_r(3)),
+    ),
+  );
+};
+
+let paste_over_selection_tests =
+  [
+    test_case(
+      "Crop Plotter: select all, copy, paste keeps the program",
+      `Quick,
+      crop_plotter_select_all_copy_paste,
+    ),
+    test_case(
+      "boundary_merges treats a char selection as a merge",
+      `Quick,
+      boundary_merges_char_selection,
+    ),
+  ]
+  /* Char-level selections: the unselected rest of the word survives */
+  @ paste_both(
+      ~name="Paste over the end of a word",
+      ~acts=mk({|foo¦bar|}) @ sel_r(3),
+      ~text="qux",
+      ~goal={|fooqux¦|},
+    )
+  @ paste_both(
+      ~name="Paste over the start of a word",
+      ~acts=mk({|foo¦bar|}) @ sel_l(3),
+      ~text="qux",
+      ~goal={|qux¦bar|},
+    )
+  @ paste_both(
+      ~name="Paste over the end of a bound word",
+      ~acts=mk({|let foobar = 1 in foo¦bar|}) @ sel_r(3),
+      ~text="baz",
+      ~goal={|let foobar = 1 in foobaz¦|},
+    )
+  @ paste_both(
+      ~name="Paste over the middle of a word",
+      ~acts=mk({|fo¦obar|}) @ sel_r(2),
+      ~text="x",
+      ~goal={|fox¦ar|},
+    )
+  @ paste_both(
+      ~name="Paste over part of a string literal's text",
+      ~acts=mk({|"he¦llo"|}) @ sel_r(2),
+      ~text="x",
+      ~goal={|"hex¦o"|},
+    )
+  @ paste_both(
+      ~name="Paste non-merging text over a selection from inside a word",
+      ~acts=mk({|foob¦ar + baz|}) @ sel_r(8),
+      ~text="(1 + 2)",
+      ~goal={|foob(1 + 2)¦|},
+    )
+  /* Selection starting inside a keyword shard */
+  @ paste_both(
+      ~name="Paste over a selection starting inside a keyword",
+      ~acts=mk({|le¦t x = 1 in x|}) @ sel_r(4),
+      ~text="y",
+      ~goal={|ley¦= 1 in x|},
+    )
+  /* Clipboards the splice path rejects (unbalanced) or that span lines,
+     pasted over a char-level selection */
+  @ paste_both(
+      ~name="Paste unbalanced text over a char selection",
+      ~acts=mk({|foo¦bar + 1|}) @ sel_r(3),
+      ~text="(1 +",
+      ~goal={|foo(1 +¦? + 1|},
+    )
+  @ paste_both(
+      ~name="Paste multi-line text over a char selection",
+      ~acts=mk({|foo¦bar + 1|}) @ sel_r(3),
+      ~text="1 +\n2",
+      ~goal="foo1 +\n2¦ + 1",
+    )
+  /* No selection */
+  @ paste_both(
+      ~name="Paste with no selection",
+      ~acts=mk({|1 + ¦|}),
+      ~text="2 * 3",
+      ~goal={|1 + 2 * 3¦|},
+    )
+  @ paste_both(
+      ~name="Paste with no selection merging into the word on the left",
+      ~acts=mk({|foo¦|}),
+      ~text="bar",
+      ~goal={|foobar¦|},
+    )
+  /* Whole-word selections: the selection's edge words are replaced, not
+     merged with */
+  @ paste_both(
+      ~name="Paste over a whole word",
+      ~acts=mk({|let x = ¦foo + bar in x|}) @ sel_r(3),
+      ~text="baz",
+      ~goal={|let x = baz¦ + bar in x|},
+    )
+  @ paste_both(
+      ~name="Paste over whole words spanning an operator",
+      ~acts=mk({|let x = ¦foo + bar in x|}) @ sel_r(9),
+      ~text="qux",
+      ~goal={|let x = qux¦ in x|},
+    )
+  @ paste_both(
+      ~name="Select all, paste the same word back",
+      ~acts=mk({|foo¦|}) @ [Select(All)],
+      ~text="foo",
+      ~goal={|foo¦|},
+    );
 
 /* Regression tests for Inner-caret/multi-shard interactions: shift-
  * arrow extension and plain-arrow break-out from positions inside the
@@ -4968,12 +5268,7 @@ let test_cut_paste =
     () => {
       let z = mk_zipper(init);
       /* Get the selected text (what would go to clipboard) */
-      let full =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+      let full = Printer.of_segment(~holes=convex_char, z.selection.content);
       let clipboard = Zipper.trim_selected_text(z, full);
       /* Cut then paste */
       let z = perform(z, [Cut, Paste(clipboard)]);
@@ -5127,12 +5422,7 @@ let cross_boundary_tests = [
     `Quick,
     () => {
       let z = mk_zipper({|let §comparison = (0¦ == 0) in comparison|});
-      let full =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+      let full = Printer.of_segment(~holes=convex_char, z.selection.content);
       let clipboard = Zipper.trim_selected_text(z, full);
       let z = perform(z, [Cut, Paste(clipboard)]);
       /* Zip the whole thing and check for incomplete tiles anywhere */
@@ -6277,7 +6567,60 @@ let delim_prefix_class_tests = [
   ),
 ];
 
+let fold = Action.Project(SetIndicated(Specific(Fold)));
+
+let has_fold = (z: Zipper.t): bool =>
+  List.exists(
+    ~f=
+      (p: Piece.t) =>
+        switch (p) {
+        | Projector(pr) => Poly.equal(pr.kind, Fold)
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_) => false
+        },
+    Zipper.unselect_and_zip(z),
+  );
+
+let fold_tests = [
+  /* A projector stands for a whole term, and a header has no body for
+     the `in` to take. */
+  test_case(
+    "A let header without its body doesn't fold",
+    `Quick,
+    () => {
+      let z = parse_zipper("let x = 1 in\n§let y = 2 in¦\nx + y");
+      check(
+        bool,
+        "fold refused",
+        true,
+        switch (perform_one(fold, z)) {
+        | Error(Cant_project) => true
+        | Ok(_)
+        | Error(_) => false
+        },
+      );
+    },
+  ),
+  test_case(
+    "A whole selected term folds",
+    `Quick,
+    () => {
+      let z = parse_zipper("let x = 1 in\nlet y = 2 in\n§x + y¦");
+      check(bool, "folded", true, has_fold(perform(z, [fold])));
+    },
+  ),
+  test_case(
+    "The let at the caret folds",
+    `Quick,
+    () => {
+      let z = parse_zipper("let x = 1 in\n¦let y = 2 in\nx + y");
+      check(bool, "folded", true, has_fold(perform(z, [fold])));
+    },
+  ),
+];
 let tests = [
+  ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),
   ("Editing.DragToZeroWidth", drag_to_zero_width_tests),
@@ -6311,6 +6654,7 @@ let tests = [
   ("Editing.IncompleteListDump", incomplete_list_dump_tests),
   ("Editing.CrossBoundaryPaste", cross_boundary_paste_tests),
   ("Editing.CharSelection", char_selection_tests),
+  ("Editing.PasteOverSelection", paste_over_selection_tests),
   ("Editing.MultiDelimSelectionBugs", multi_delim_selection_bug_tests),
   ("Editing.MultiDelimBackpackBugs", multi_delim_backpack_tests),
   ("Editing.CrossBoundary", cross_boundary_tests),
