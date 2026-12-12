@@ -76,6 +76,7 @@ let (suite, exit_with_test_status) =
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_Unboxing.tests]
     @ Test_ProblemCollection.tests
+    @ [Test_FailedTestReplay.tests]
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
     @ Test_Introduce.tests

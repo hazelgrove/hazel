@@ -657,6 +657,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [
           RecordTest({
             exp: d,
+            predicate: d'',
             status: result,
             hint: "No hint available.",
           }),
@@ -683,6 +684,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [
           RecordTest({
             exp: d,
+            predicate: d'',
             status: result,
             hint: h,
           }),

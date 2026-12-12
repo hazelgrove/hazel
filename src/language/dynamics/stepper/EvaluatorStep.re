@@ -436,6 +436,30 @@ let take_step = (step: EvalObj.t) => {
   next_expr;
 };
 
+let replay_failed_test = (~settings, ~step_limit=100, predicate: Exp.t) => {
+  let rec replay = (remaining, previous, exp) => {
+    let advance = (step, previous) =>
+      switch (take_step(step)) {
+      | Some(next) => replay(remaining - 1, previous, next)
+      | None => None
+      | exception (EvaluatorError.Exception(_)) => None
+      };
+    switch (get_status(~settings, exp, Environment.empty)) {
+    | AvailableSteps([]) =>
+      switch (Unboxing.unbox(Atom(Bool), exp)) {
+      | Matches(false) => Some(List.rev([exp, ...previous]))
+      | Matches(true)
+      | DoesNotMatch
+      | IndetMatch => None
+      }
+    | _ when remaining <= 0 => None
+    | AutoStep(step) => advance(step, previous)
+    | AvailableSteps([step, ..._]) => advance(step, [exp, ...previous])
+    };
+  };
+  replay(step_limit, [], Exp.replace_all_ids(predicate));
+};
+
 let refresh_step =
     (
       ~settings: CoreSettings.t,

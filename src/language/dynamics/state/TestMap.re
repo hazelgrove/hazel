@@ -6,6 +6,9 @@ type instance_report = {
   exp: DHExp.t,
   status: TestStatus.t,
   hint: string,
+  /* The original condition with this failed invocation's bindings. */
+  [@default None]
+  replay_predicate: option(DHExp.t),
 };
 
 let get_status: instance_report => TestStatus.t = report => report.status;

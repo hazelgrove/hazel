@@ -227,6 +227,7 @@ module View = {
         ~caption: option(Node.t)=?,
         ~result_kind=?,
         ~locked=false,
+        ~replay_in_sidebar=false,
         ~lines=false,
         /* opt out for cells that are not the viewport-culling scope */
         ~cull=true,
@@ -261,6 +262,7 @@ module View = {
         },
         ~result_kind?,
         ~locked,
+        ~replay_in_sidebar,
         model.result,
       );
     div(

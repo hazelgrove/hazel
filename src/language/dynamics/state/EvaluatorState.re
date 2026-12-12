@@ -46,7 +46,12 @@ type t = {
 and incr_eval = IncrEval.t(t);
 
 type effect =
-  | RecordTest(TestMap.instance_report)
+  | RecordTest({
+      exp: DHExp.t,
+      predicate: DHExp.t,
+      status: TestStatus.t,
+      hint: string,
+    })
   | RecordStackFrame(option(string), option(DHExp.t), option(Id.t)) /* (fn_name, arg_value, fn_def_id) */
   /* A pattern was matched against a value during evaluation. Carries the
    * pat and rhs so the incremental evaluator can decide which body-scoped
@@ -200,15 +205,6 @@ let update =
       (env: Environment.t(Exp.t), d: DHExp.t): Sample.Env.elided_value =>
     Sample.Env.elide(env, d);
 
-  let add_test = (state: t, instance_report: TestMap.instance_report) => {
-    ...state,
-    tests:
-      TestMap.extend(
-        (DHExp.rep_id(instance_report.exp), instance_report),
-        state.tests,
-      ),
-  };
-
   let add_theorem = ({theorems, _} as es, id, name, env, goal) => {
     {
       ...es,
@@ -250,10 +246,28 @@ let update =
             | None => state
             };
           (CallStack.add_entry(call_stack, frame), state);
-        | RecordTest(instance_report) => (
+        | RecordTest({exp, predicate, status, hint}) =>
+          let replay_predicate =
+            switch (status) {
+            | Fail => Some(Substitution.in_exp(env, predicate))
+            | Pass
+            | Indet => None
+            };
+          let report: TestMap.instance_report = {
+            exp,
+            status,
+            hint,
+            replay_predicate,
+          };
+          let tests =
+            TestMap.extend((DHExp.rep_id(exp), report), state.tests);
+          (
             call_stack,
-            add_test(state, instance_report),
-          )
+            {
+              ...state,
+              tests,
+            },
+          );
         | RecordPatMatch({samples: sample_closures, _}) =>
           /* Pattern probes are recorded at the current step, then we
            * increment to ensure patterns don't share step boundaries
