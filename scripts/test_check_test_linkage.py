@@ -30,6 +30,18 @@ class LinkageTests(unittest.TestCase):
     def test_block_comment_ignored(self):
         self.assertEqual(unlinked({'haz3ltest.re': '/* Orphan */ 1;', 'Orphan.re': ''}), ['Orphan.re'])
 
+    def test_nested_block_comment_ignored(self):
+        self.assertEqual(unlinked({'haz3ltest.re': '/* a /* b */ Orphan */ 1;', 'Orphan.re': ''}), ['Orphan.re'])
+
+    def test_code_after_nested_block_comment_counts(self):
+        self.assertEqual(unlinked({'haz3ltest.re': '/* a /* b */ c */ Orphan.x;', 'Orphan.re': ''}), [])
+
+    def test_unterminated_block_comment_runs_to_end(self):
+        self.assertEqual(unlinked({'haz3ltest.re': '/* a /* b */ Orphan.x;', 'Orphan.re': ''}), ['Orphan.re'])
+
+    def test_comment_opener_in_line_comment_or_string_ignored(self):
+        self.assertEqual(unlinked({'haz3ltest.re': '// /*\n"/*"; Orphan.x;', 'Orphan.re': ''}), [])
+
     def test_line_comment_ignored(self):
         self.assertEqual(unlinked({'haz3ltest.re': '1; // see Orphan\n2;', 'Orphan.re': ''}), ['Orphan.re'])
 

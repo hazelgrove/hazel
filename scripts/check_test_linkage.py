@@ -8,8 +8,8 @@ errors and all -- yet its tests never run, and nothing says so (issue #2329).
 
 This walks the references from haz3ltest.re, the way the linker does, and
 reports every module it never reaches. A reference is the module's name as a
-token outside comments (/* */ and //) and string literals, which is what
-ocamldep counts too.
+token outside comments (/* */, which nest, and //) and string literals,
+which is what ocamldep counts too.
 
 Run by the runtest and test-quick aliases (see test/dune), with test/ as the
 working directory; or by hand: python3 scripts/check_test_linkage.py test
@@ -18,17 +18,43 @@ import os, re, sys
 
 ENTRY = 'haz3ltest'
 
-# Block comments, char literals (so '"' opens no string), the two string
-# syntaxes ("..." with escapes, and {id|...|id}), then // line comments. The
-# line comment goes last so a "//" inside a string stays part of the string.
+# Where non-code starts: a block comment opener, char literals (so '"' opens
+# no string), the two string syntaxes ("..." with escapes, and {id|...|id}),
+# then // line comments. The line comment goes last so a "//" inside a string
+# stays part of the string.
 NON_CODE = re.compile(
-    r'/\*.*?\*/'
+    r'/\*'
     r"|'(?:\\.|[^'\\])'"
     r'|"(?:\\.|[^"\\])*"'
     r'|\{([a-z_]*)\|.*?\|\1\}'
     r'|//[^\n]*',
     re.DOTALL,
 )
+# Block comments nest, as in Reason: /* a /* b */ c */ is one comment.
+COMMENT_DELIM = re.compile(r'/\*|\*/')
+
+
+def strip_non_code(text):
+    """Blank out comments and string literals, leaving only code."""
+    out, i = [], 0
+    while m := NON_CODE.search(text, i):
+        out.append(text[i : m.start()])
+        end = m.end()
+        if m.group() == '/*':
+            depth = 1
+            for d in COMMENT_DELIM.finditer(text, end):
+                depth += 1 if d.group() == '/*' else -1
+                end = d.end()
+                if depth == 0:
+                    break
+            else:
+                end = len(text)  # unterminated: runs to the end of the file
+        out.append(' ')
+        i = end
+    out.append(text[i:])
+    return ''.join(out)
+
+
 MODULE_TOKEN = re.compile(r'\b[A-Z][A-Za-z0-9_\']*\b')
 
 
@@ -51,7 +77,7 @@ def modules(root):
 
 def references(path, names):
     with open(path, encoding='utf-8') as f:
-        code = NON_CODE.sub(' ', f.read())
+        code = strip_non_code(f.read())
     return set(MODULE_TOKEN.findall(code)) & names
 
 
