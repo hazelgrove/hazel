@@ -994,6 +994,29 @@ let binding_sites = (m: Statics.Map.t, ids_of: Info.t => list(Id.t)) =>
   |> List.map(~f=Info.get_binding_site)
   |> List.dedup_and_sort(~compare=Option.compare(Id.compare));
 
+/* The ids of the labels [name] projected by a Dot (M.x, p.a) or a type
+   path (M.T). */
+let projected_labels = (name, info: Info.t): list(Id.t) =>
+  switch (info) {
+  | InfoExp({
+      user_term: {term: Dot(_, {term: Label(l), _} as label), _},
+      _,
+    })
+      when String.equal(l, name) => [
+      Exp.rep_id(label),
+    ]
+  | InfoTyp({
+      user_term: {term: ProdProjection(_, {term: Label(l), _} as label), _},
+      _,
+    })
+      when String.equal(l, name) => [
+      Typ.rep_id(label),
+    ]
+  | _ => []
+  };
+
+let testable_site = Alcotest.(list(option(testable(Id.pp, Id.equal))));
+
 /* The member [name] of a module path (the x in M.x, the T in M.T) goes to
    where the module binds it: the binding a reference to [name] inside the
    module resolves to. */
@@ -1003,27 +1026,7 @@ let member_goes_to_definition = (title, program, name) =>
     `Quick,
     () => {
       let m = program |> parse_exp |> statics;
-      let members =
-        binding_sites(m, (info: Info.t) =>
-          switch (info) {
-          | InfoExp({
-              user_term: {term: Dot(_, {term: Label(l), _} as label), _},
-              _,
-            })
-              when String.equal(l, name) => [
-              Exp.rep_id(label),
-            ]
-          | InfoTyp({
-              user_term:
-                {term: ProdProjection(_, {term: Label(l), _} as label), _},
-              _,
-            })
-              when String.equal(l, name) => [
-              Typ.rep_id(label),
-            ]
-          | _ => []
-          }
-        );
+      let members = binding_sites(m, projected_labels(name));
       let inner_references =
         binding_sites(m, (info: Info.t) =>
           switch (info) {
@@ -1043,7 +1046,8 @@ let member_goes_to_definition = (title, program, name) =>
         );
       switch (inner_references) {
       | [Some(_)] =>
-        Alcotest.(check(list(option(Alcotest.testable(Id.pp, Id.equal)))))(
+        Alcotest.check(
+          testable_site,
           "member's binding site",
           inner_references,
           members,
@@ -1114,6 +1118,13 @@ let test_goto_def_nested_type_path =
     "Go to definition: a nested module in a type path (M.P in M.P.S)",
     {|module M = { module P = { type S = Int }; let y : P.S = 1 } in let x : M.P.S = 5 in x|},
     "P",
+  );
+
+let test_goto_def_destructured_member =
+  member_goes_to_definition(
+    "Go to definition: a destructured member (M.a, let (a, b) = ...)",
+    {|module M = { let (a, b) = (1, 2); let c = a } in M.a + 1|},
+    "a",
   );
 
 let tests = (
@@ -1244,5 +1255,6 @@ let tests = (
     test_goto_def_nested_module_member,
     test_goto_def_type_member,
     test_goto_def_nested_type_path,
+    test_goto_def_destructured_member,
   ],
 );
