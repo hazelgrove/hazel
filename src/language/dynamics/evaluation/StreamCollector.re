@@ -74,9 +74,8 @@ let collect_stream_state =
 /* incremental collector: the merged state depends only on the outermost
    completed regions (an entry's slice subsumes its subtree's entries)
    plus the in-flight partial, so index the elab once (DFS enter/exit)
-   and fold only the frontier of outermost entries per chunk. in-flight
-   goes last: mid-run it follows every completed region, as outer spine
-   entries complete only at the end */
+   and fold only the frontier of outermost entries per chunk, placing
+   the in-flight partial where the walk reads it (see [collect]) */
 module Inc = {
   type t = {
     inc_elab: DHExp.t, /* identity key: new elab = new evaluation */
@@ -197,31 +196,49 @@ module Inc = {
       Some(inc),
     );
 
+  /* the walk stops at whichever it reaches first, a completed entry or
+     the in-flight node, so in-flight inside a completed region is never
+     read, and the completed regions inside in-flight are read through it
+     (its state already carries them): it takes the first one's position,
+     as a covering entry does in [absorb], or goes last */
   let collect =
       (inc: t, stream: IncrEval.outbox(EvaluatorState.t)): EvaluatorState.t => {
-    let state =
-      List.fold_left(
-        (acc, (_, _, _, entry: IncrEval.entry(EvaluatorState.t))) =>
-          EvaluatorState.append(acc, EvaluatorState.rebase(entry.state)),
-        EvaluatorState.empty,
+    let completed =
+      List.map(
+        ((_, _, _, entry: IncrEval.entry(EvaluatorState.t))) => entry.state,
         inc.frontier,
       );
-    switch (stream.current) {
-    | Some({id, state: cur})
-        when
-          !Id.equal(id, Id.invalid)
-          && !
-               List.exists(
-                 ((_, fe, fx, _)) =>
-                   switch (Id.Map.find_opt(id, inc.enter)) {
-                   | Some(en) => fe <= en && en <= fx
-                   | None => false
-                   },
-                 inc.frontier,
-               ) =>
-      EvaluatorState.append(state, EvaluatorState.rebase(cur))
-    | _ => state
-    };
+    let states =
+      switch (stream.current) {
+      | Some({id, state: cur}) when !Id.equal(id, Id.invalid) =>
+        switch (Id.Map.find_opt(id, inc.enter)) {
+        | None => completed @ [cur]
+        | Some(en) =>
+          let ex = Id.Map.find(id, inc.exit_);
+          let inside = ((_, fe, fx, _)) => fe <= en && en <= fx;
+          let encloses = ((_, fe, fx, _)) => en <= fe && fx <= ex;
+          let rec place = (placed, l) =>
+            switch (l) {
+            | [] => placed ? [] : [cur]
+            | [hd, ...tl] when encloses(hd) =>
+              placed ? place(true, tl) : [cur, ...place(true, tl)]
+            | [(_, _, _, entry: IncrEval.entry(EvaluatorState.t)), ...tl] => [
+                entry.state,
+                ...place(placed, tl),
+              ]
+            };
+          List.exists(inside, inc.frontier)
+            ? completed : place(false, inc.frontier);
+        }
+      | Some(_)
+      | None => completed
+      };
+    List.fold_left(
+      (acc, state) =>
+        EvaluatorState.append(acc, EvaluatorState.rebase(state)),
+      EvaluatorState.empty,
+      states,
+    );
   };
 };
 
