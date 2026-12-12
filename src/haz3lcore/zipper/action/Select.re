@@ -604,10 +604,11 @@ let current_term =
     let* id = current_term_id(z);
     switch (TermData.extreme_ids(id, term_data)) {
     | Some((lid, rid)) when Id.equal(lid, rid) =>
-      /* Term bounded by a single tile (parens, brackets, etc.).
-       * shard_range's direct path would select it as a one-tile run,
-       * but its walk fallback steps into the tile and never sees it
-       * whole, so select the tile itself. */
+      /* Term bounded by a single tile (parens, brackets, a literal,
+       * etc.): select that tile. Only a shortcut: shard_range's direct
+       * path yields the same one-tile run, and so does its walk fallback
+       * from any caret at or right of the tile's left edge, inside it
+       * included (see Test_Move's single-tile test). */
       tile(lid, z)
     | _ =>
       let* (l, r) = TermData.extremes_shards(id, term_data);

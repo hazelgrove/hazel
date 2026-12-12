@@ -265,9 +265,73 @@ let slides_ranges_agree = (dir, ()) => {
   );
 };
 
+/* A term bounded by a single tile: Select.tile is shard_range's direct
+   result from every caret. The walk fallback selects it whole too, from
+   every caret at or right of the tile's left edge (inside it included):
+   once the walk finds the tile, it finds it from every later caret. */
+let single_tile_terms = () => {
+  let text = "let f = fun x -> (x + [1, (2)]) in f(3)";
+  switch (PersistentZipper.parse_text(~source="single", ~root=Exp, text)) {
+  | None => fail("failed to parse")
+  | Some(z0) =>
+    let term_data = MakeTerm.from_zip_for_sem(z0, ~root=Exp).term_data;
+    let targets =
+      Id.Map.bindings(term_data)
+      |> List.filter_map(~f=((id, _)) =>
+           switch (TermData.extreme_ids(id, term_data)) {
+           | Some((lid, rid)) when Id.equal(lid, rid) =>
+             Option.map(TermData.extremes_shards(id, term_data), ~f=lr =>
+               (lid, lr)
+             )
+           | _ => None
+           }
+         );
+    let rec carets = (acc, z) =>
+      switch (Move.local(ByToken, Right, z)) {
+      | Some(z') => carets([z', ...acc], z')
+      | None => List.rev(acc)
+      };
+    let z_start = Zipper.caret_to_start(z0);
+    List.iter(
+      targets,
+      ~f=((lid, (l, r))) => {
+        let found = ref(false);
+        List.iter(
+          carets([z_start], z_start),
+          ~f=z => {
+            let whole = Select.tile(lid, z);
+            if (Option.is_none(whole)) {
+              fail("Select.tile missed the tile");
+            };
+            if (!Poly.equal(Select.shard_range(l, r, z), whole)) {
+              fail("direct range differs from Select.tile");
+            };
+            switch (Select.shard_range_by_walking(l, r, z)) {
+            | None when found^ => fail("walk lost the tile further right")
+            | None => ()
+            | Some(_) as w =>
+              found := true;
+              if (!Poly.equal(w, whole)) {
+                fail("walked range differs from Select.tile");
+              };
+            };
+          },
+        );
+        check(bool, "the walk finds it from the end", true, found^);
+      },
+    );
+    check(bool, "some targets", true, List.length(targets) > 3);
+  };
+};
+
 let tests = (
   "Move.JumpToId",
   [
+    test_case(
+      "single-tile terms: Select.tile is the range",
+      `Quick,
+      single_tile_terms,
+    ),
     test_case(
       "reference slides: direct jump is the walk",
       `Slow,
