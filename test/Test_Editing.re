@@ -1784,6 +1784,85 @@ else f|});
     ~acts=mk({|(1, 2,¦ 3, 4)|}) @ [Action.Select(All)] @ mv_r_token(1),
     ~goal={|(1, 2, 3, 4)¦|},
   ),
+  /* P8 coverage: extremes + select-all behavior locks (conversion
+     to structural placement must preserve all of these) */
+  test(
+    ~name="Move(Start) from mid multiline buffer",
+    ~acts=mk({|let a = 1 in
+let b = ¦2 in
+a + b|}) @ [Action.Move(Start)],
+    ~goal={|¦let a = 1 in
+let b = 2 in
+a + b|},
+  ),
+  test(
+    ~name="Move(End) from mid multiline buffer",
+    ~acts=mk({|let a = ¦1 in
+let b = 2 in
+a + b|}) @ [Action.Move(End)],
+    ~goal={|let a = 1 in
+let b = 2 in
+a + b¦|},
+  ),
+  test(
+    ~name="Move(Start) with active selection collapses to top",
+    ~acts=
+      mk({|(1, 2,¦ 3, 4)|})
+      @ [Action.Select(Resize(Local(Right, ByToken)))]
+      @ [Action.Move(Start)],
+    ~goal={|¦(1, 2, 3, 4)|},
+  ),
+  test(
+    ~name="Move(End) then insert appends",
+    ~acts=
+      mk({|let a = ¦1 in a|}) @ [Action.Move(End)] @ [Action.Insert("2")],
+    ~goal={|let a = 1 in a2¦|},
+  ),
+  test(
+    ~name="Select(All) then typing replaces the buffer",
+    ~acts=mk({|1 +¦ 2|}) @ [Action.Select(All)] @ [Action.Insert("9")],
+    ~goal={|9¦|},
+  ),
+  test(
+    ~name="Select(All) on a single token",
+    ~acts=mk({|¦word|}) @ [Action.Select(All)] @ mv_r_token(1),
+    ~goal={|word¦|},
+  ),
+  /* differential: structural extremes vs the token walk
+     they replaced (P8) — equivalence on a large buffer */
+  Alcotest.test_case(
+    "P8: structural extremes match the walk (large buffer)",
+    `Quick,
+    () => {
+      let big =
+        List.init(150, ~f=i =>
+          "let x" ++ string_of_int(i) ++ " = " ++ string_of_int(i) ++ " in"
+        )
+        |> String.concat(~sep="\n")
+        |> (defs => defs ++ "\n¦0");
+      let mid = parse_zipper(big);
+      let walk_left = z =>
+        Zipper.do_to_extreme(Move.local(ByToken, Left), z);
+      let walk_right = z =>
+        Zipper.do_to_extreme(Move.local(ByToken, Right), z);
+      let walk_all = z =>
+        z |> walk_left |> Zipper.do_to_extreme(Select.local(Direction.Right));
+      let same = (name, walked, direct) =>
+        Alcotest.(check(bool))(name, true, Poly.equal(walked, direct));
+      same("to_start", walk_left(mid), Move.to_start(mid));
+      same("to_end", walk_right(mid), Move.to_end(mid));
+      same("select-all", walk_all(mid), Select.all(mid));
+    },
+  ),
+  test(
+    ~name="Select(All) twice is stable",
+    ~acts=
+      mk({|1 ¦+ 2|})
+      @ [Action.Select(All)]
+      @ [Action.Select(All)]
+      @ mv_l_token(1),
+    ~goal={|¦1 + 2|},
+  ),
   test(
     ~name="Move extreme left with multiline selection",
     ~acts=
