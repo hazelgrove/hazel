@@ -194,23 +194,30 @@ let sole_hole_cases = [
    had Grout. The text round-trip cannot see this (the tile prints as
    `¿` too), so check the structure: the projector's syntax holds Grout
    and no marker tile is left anywhere. */
-let projector_hole_case = (~name, text) =>
+let projector_hole_case =
+    (~name, ~implicit_hole=MarkerParse.default_implicit_hole, text) =>
   test_case(
     name,
     `Quick,
     () => {
-      let rec pieces = (p: Piece.t): list(Piece.t) =>
-        switch (p) {
-        | Tile(t) => [
-            p,
-            ...List.concat_map(List.concat(t.children), ~f=pieces),
-          ]
-        | Projector(pr) => [p, ...pieces(pr.syntax)]
-        | Grout(_)
-        | Secondary(_) => [p]
+      let z =
+        switch (MarkerParse.of_text(~implicit_hole, ~root=Exp, text)) {
+        | Some(z) => z
+        | None => Alcotest.fail("of_text returned None on: " ++ text)
         };
-      let all =
-        Zipper.zip(parse_or_fail(text)) |> List.concat_map(~f=pieces);
+      /* Base.map_piece is the only piece traversal that descends into
+         projector syntax; collect every piece visited. */
+      let seen = ref([]);
+      let _ =
+        Zipper.zip(z)
+        |> List.map(
+             ~f=
+               Base.map_piece(~f_piece=(rec_call, p) => {
+                 seen := [p, ...seen^];
+                 rec_call(p);
+               }),
+           );
+      let all = seen^;
       let is_projector: Piece.t => bool =
         fun
         | Projector(_) => true
@@ -220,7 +227,7 @@ let projector_hole_case = (~name, text) =>
       let is_marker_tile: Piece.t => bool =
         fun
         | Tile(t) =>
-          Tile.has_label(t, [MarkerParse.default_implicit_hole])
+          Tile.has_label(t, [implicit_hole])
           || Tile.has_label(t, [Token.concave_hole_marker])
         | Projector(_)
         | Grout(_)
@@ -249,6 +256,12 @@ let projector_hole_cases = [
   projector_hole_case(
     ~name="concave hole inside projector syntax",
     "^^fold((1 ⧖ 2))",
+  ),
+  /* a caller-configured marker (CLI --implicit-hole) swaps too */
+  projector_hole_case(
+    ~name="custom marker inside projector syntax",
+    ~implicit_hole="_?_",
+    "^^fold([1, _?_])",
   ),
 ];
 
