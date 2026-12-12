@@ -250,15 +250,26 @@ let config_model = () =>
     CM.StoreConfig.default(),
   );
 
-let agent_update = (action: Web.Agent.Update.Action.t, model: CM.Model.t) =>
+let update = (action: CM.Update.t, model: CM.Model.t) =>
   CM.Update.update(
     ~schedule_action=_ => (),
     ~schedule_global=_ => (),
     ~settings=Web.Settings.Model.init,
-    AgentAction(action),
+    action,
     model,
   ).
     model;
+
+/* An agent action from the current slide's panel, as AgentView routes it */
+let agent_update = (action: Web.Agent.Update.Action.t, model: CM.Model.t) =>
+  update(
+    AgentAction(CM.Model.get_current_config_type(model), action),
+    model,
+  );
+
+let chat_title = (agent: Web.Agent.Model.t): string =>
+  Web.ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system).
+    title;
 
 let agent_available_in_config = () => {
   let model = config_model();
@@ -335,6 +346,44 @@ let agent_is_per_slide = () => {
   );
 };
 
+/* Agent replies arrive asynchronously. One that arrives after you switched
+   slides still belongs to the slide that asked: it used to land on the
+   current slide instead, raising "Chat not found" for chat-addressed
+   replies (dropping the reply and leaving the asking agent waiting). */
+let agent_reply_follows_its_slide = () => {
+  let model = config_model();
+  let (asker, slide) = CM.Model.get_current_slide(model);
+  let chat = slide.agent.chat_system.current;
+  let switched = update(SwitchConfig(1 - model.current), model);
+  let (other, _) = CM.Model.get_current_slide(switched);
+  let replied =
+    update(
+      AgentAction(asker, HandleChatNamingResponse("Greener comments", chat)),
+      switched,
+    );
+  check(
+    string,
+    "the reply lands on the slide that asked",
+    "Greener comments",
+    chat_title(CM.Model.get_slide(asker, replied).agent),
+  );
+  check(
+    bool,
+    "the current slide's agent is untouched",
+    true,
+    phys_equal(
+      CM.Model.get_slide(other, replied).agent,
+      CM.Model.get_slide(other, switched).agent,
+    ),
+  );
+  check(
+    int,
+    "the current slide stays current",
+    switched.current,
+    replied.current,
+  );
+};
+
 let tests = [
   (
     "ConfigurationMode.default_source",
@@ -398,6 +447,11 @@ let tests = [
         "agent edits land in the config editor",
         `Quick,
         agent_edits_land_in_config_editor,
+      ),
+      test_case(
+        "agent reply follows its slide",
+        `Quick,
+        agent_reply_follows_its_slide,
       ),
       test_case(
         "each config slide has its own agent",

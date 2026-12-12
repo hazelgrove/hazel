@@ -45,12 +45,12 @@ let availability = (editors: Editors.Model.t): availability =>
     | Drv(_) => Excluded(Derivation)
     }
   | Config(m) =>
-    let (_, {editor, agent}: ConfigurationMode.Model.slide) =
+    let (config_type, {editor, agent}: ConfigurationMode.Model.slide) =
       ConfigurationMode.Model.get_current_slide(m);
     Available({
       agent,
       editor,
-      action: a => Configuration(AgentAction(a)),
+      action: a => Configuration(AgentAction(config_type, a)),
     });
   | Tutorial(_) => Excluded(Tutorial)
   | Exercises(_) => Excluded(Exercises)

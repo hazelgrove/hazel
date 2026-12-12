@@ -57,6 +57,19 @@ module Model = {
     };
   };
 
+  /* A slide by its config type, which, unlike its position, an action
+     scheduled now still names correctly when it arrives later. */
+  let get_slide = (config_type: config_type, model: t): slide =>
+    List.Assoc.find_exn(~equal=Poly.equal, model.configs, config_type);
+
+  let put_slide = (config_type: config_type, slide: slide, model: t): t => {
+    ...model,
+    configs:
+      List.map(model.configs, ~f=((ct, s)) =>
+        (ct, Poly.equal(ct, config_type) ? slide : s)
+      ),
+  };
+
   let put_current_editor = (editor: CellEditor.Model.t, model: t): t => {
     let (_, slide) = get_current_slide(model);
     put_current_slide(
@@ -255,15 +268,17 @@ module StoreConfig =
 module AgentStore = {
   let prefix = "config";
 
-  let save_current = (model: Model.t): unit => {
-    let (config_type, {agent, _}: Model.slide) =
-      Model.get_current_slide(model);
-    AgentPersist.save_if_changed(
-      prefix,
-      Model.persistence_key(config_type),
-      agent,
+  /* Every slide, not just the current one: a reply can land on a slide
+     you switched away from (see [Update.AgentAction]). The change gate
+     makes an untouched slide's save free. */
+  let save = (model: Model.t): unit =>
+    List.iter(model.configs, ~f=((config_type, {agent, _}: Model.slide)) =>
+      AgentPersist.save_if_changed(
+        prefix,
+        Model.persistence_key(config_type),
+        agent,
+      )
     );
-  };
 
   let load = (model: Model.t): Model.t => {
     ...model,
@@ -463,7 +478,9 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
-    | AgentAction(Agent.Update.Action.t)
+    /* Routed by slide rather than to the current one: agent replies arrive
+       asynchronously, possibly after you switched slides. */
+    | AgentAction(Model.config_type, Agent.Update.Action.t)
     | SwitchConfig(int)
     | ResetCurrent
     | RefreshStatics;
@@ -490,15 +507,15 @@ module Update = {
       let (_, ed) = Model.get_current_config(model);
       let* new_ed = CellEditor.Update.update(~settings, a, ed);
       Model.put_current_editor(new_ed, model);
-    | AgentAction(a) =>
-      let (_, {editor, agent}: Model.slide) =
-        Model.get_current_slide(model);
+    | AgentAction(config_type, a) =>
+      let {editor, agent}: Model.slide = Model.get_slide(config_type, model);
       let (agent, updated_editor) =
         Agent.Update.update(a, agent, editor, settings, a =>
-          schedule_action(AgentAction(a))
+          schedule_action(AgentAction(config_type, a))
         );
       let* editor = updated_editor;
-      Model.put_current_slide(
+      Model.put_slide(
+        config_type,
         {
           editor,
           agent,

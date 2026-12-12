@@ -207,7 +207,7 @@ module Store = {
     | Model.Config(m) =>
       StoreMode.save(Config);
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
-      ConfigurationMode.AgentStore.save_current(m);
+      ConfigurationMode.AgentStore.save(m);
     };
   };
 
