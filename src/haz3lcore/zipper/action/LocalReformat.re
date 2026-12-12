@@ -283,7 +283,7 @@ let rec completed_rule_lines =
         here @ here',
         List.concat(nested) @ nested',
         Tile.is_complete(t)
-        && List.for_all(kids_settled, ~f=s => s)
+        && List.for_all(kids_settled, ~f=Fn.id)
         && settled',
       );
     | [_, ...rest] => scan(None, rest)

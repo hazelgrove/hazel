@@ -118,6 +118,51 @@ let reformat_tests = [
     },
   ),
   test_case(
+    "typed rule keeps its indent when a nested tile is incomplete",
+    `Quick,
+    () => {
+      /* the case is closed, but the `let` inside `f(...)` is not: the
+         segment is unsettled at depth, so the rule is left alone */
+      let got =
+        Test_Editing.perform(
+          ~settings,
+          Test_Editing.parse_with_caret(
+            "case x\n| A =>\n  f(let y = 1)\n| C =>\n  3¦\n# todo #\nend",
+          ),
+          type_all("\n| B =>\n2"),
+        )
+        |> text_of;
+      check(
+        string,
+        "rule stays at body level",
+        "case x\n| A =>\n  f(let y = 1)\n| C =>\n  3\n  | B =>\n  2\n# todo #\nend",
+        got,
+      );
+    },
+  ),
+  test_case(
+    "typed rule moves to arm level when nested tiles are complete",
+    `Quick,
+    () => {
+      /* same as above with the nested `let` completed */
+      let got =
+        Test_Editing.perform(
+          ~settings,
+          Test_Editing.parse_with_caret(
+            "case x\n| A =>\n  f(let y = 1 in y)\n| C =>\n  3¦\n# todo #\nend",
+          ),
+          type_all("\n| B =>\n2"),
+        )
+        |> text_of;
+      check(
+        string,
+        "rule at arm level",
+        "case x\n| A =>\n  f(let y = 1 in y)\n| C =>\n  3\n| B =>\n  2\n# todo #\nend",
+        got,
+      );
+    },
+  ),
+  test_case(
     "typed rule keeps its indent with auto_reindent off",
     `Quick,
     () => {
