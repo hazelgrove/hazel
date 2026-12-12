@@ -1,3 +1,9 @@
+/* This file still uses virtual_dom's deprecated Effect.Prevent_default.
+   Replacing it with the event's preventDefault method needs a browser check
+   per handler (Prevent_default stops the rest of an effect chain), so the
+   deprecation alert is off here until that migration. */
+[@alert "-deprecated"];
+
 open Js_of_ocaml;
 open Haz3lcore;
 open Virtual_dom.Vdom;
