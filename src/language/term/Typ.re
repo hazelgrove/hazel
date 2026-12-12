@@ -1447,7 +1447,8 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
-let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
+let rec weak_head_normalize =
+        (~rec_counter=0, ~projecting=[], ctx: Ctx.t, ty: t): t => {
   switch (term_of(ty)) {
   /* Out of fuel the type comes back unreduced. Statics binds aliases so
      they form no cycles: an alias's definition is resolved where it is
@@ -1458,31 +1459,48 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | _ when rec_counter > 1000 => ty
   | Parens(t)
   | Projector(_, t) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
+    weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, t)
   | Var(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
-    | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+    | Some(ty) =>
+      weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty)
     | None => ty
     }
   | TupLabel({term: ExplicitNonlabel, _}, ty) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+    weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty)
   | ProdProjection(ty, label) =>
     let (_, rewrap) = unwrap(ty);
 
-    let whnf = weak_head_normalize(~rec_counter=rec_counter + 1, ctx);
+    let operand =
+      weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty);
     let normalized_ty =
-      whnf(ty) |> head_of_whnf(~rec_counter=rec_counter + 1, ctx);
+      head_of_whnf(~rec_counter=rec_counter + 1, ~projecting, ctx, operand);
 
-    /* The projected field is normalized too, with the fuel left, so the
-       result is never a projection or extension: callers such as normalize
-       and meet re-normalize those with fresh fuel. A field that only
-       projects itself, like a in rec T -> (a = T.a), runs out of fuel and
-       has no type. */
+    /* The projected field is normalized too, so the result is never a
+       projection or extension: callers such as normalize and meet
+       re-normalize those with fresh fuel. projecting holds the fields
+       being normalized, so a field whose type needs its own, like a in
+       rec T -> (a = T.a) or rec T -> (a = (T.a ... T.a)), is caught at
+       once and has no type. Fuel alone would bound only the depth, and
+       the second would branch at every unrolling. */
     (
       switch (normalized_ty.term, label.term) {
+      | (Prod(_), Label(l))
+          when
+            List.exists(projecting, ~f=((operand', l')) =>
+              String.equal(l, l') && fast_equal(operand, operand')
+            ) =>
+        None
       | (Prod(tys), Label(l)) =>
         project_type(tys, l)
-        |> Option.map(~f=whnf)
+        |> Option.map(
+             ~f=
+               weak_head_normalize(
+                 ~rec_counter=rec_counter + 1,
+                 ~projecting=[(operand, l), ...projecting],
+                 ctx,
+               ),
+           )
         |> Option.bind(~f=ty =>
              switch (term_of(ty)) {
              | ProdProjection(_)
@@ -1524,8 +1542,8 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     let (_, rewrap) = unwrap(ty);
 
     let head = ty =>
-      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
-      |> head_of_whnf(~rec_counter=rec_counter + 1, ctx);
+      weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty)
+      |> head_of_whnf(~rec_counter=rec_counter + 1, ~projecting, ctx);
     let t1 = head(t1);
     let t2 = head(t2);
     switch (t1.term, t2.term) {
@@ -1540,11 +1558,12 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
 /* Unroll a type already in weak head normal form, so that a recursive
    type's shape is its unrolling's. A non-contractive type has no unrolling
    and stays a Rec, which has no shape. */
-and head_of_whnf = (~rec_counter=0, ctx: Ctx.t, ty: t): t =>
+and head_of_whnf = (~rec_counter=0, ~projecting=[], ctx: Ctx.t, ty: t): t =>
   switch (term_of(ty)) {
   | Rec(_) =>
     switch (unroll(ty)) {
-    | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+    | Some(ty) =>
+      weak_head_normalize(~rec_counter=rec_counter + 1, ~projecting, ctx, ty)
     | None => ty
     }
   | Unknown(_)

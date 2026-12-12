@@ -1290,9 +1290,9 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       "type S = (next=S) in let s : S = (next=?) in let t : S = s in let u : S = t.next.next in 0",
       Some(FTemp.Typ.int()),
     ),
-    /* A field that only projects itself has no type: whnf runs out of fuel
-       on it and gives Unknown, rather than a projection that normalize and
-       meet would re-normalize forever. */
+    /* A field whose type needs its own has no type: whnf catches the cycle
+       and gives Unknown, rather than a projection that normalize and meet
+       would re-normalize forever. */
     fully_consistent_typecheck(
       "A self-projecting field annotates a let without looping",
       "type T = (a = T.a, b = Int) in let k : T.a = 1 in k + 1",
@@ -1311,6 +1311,35 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     fully_consistent_typecheck(
       "A self-projecting field beside a recursive one does not loop",
       "type T = (a = T, b = T.b) in let k : T.b = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    /* Through an extension the field needs itself twice, so fuel alone
+       would branch at every unrolling and never finish. */
+    fully_consistent_typecheck(
+      "A field extending its own projection does not loop",
+      "type T = (a = (T.a ... T.a), b = Int) in 0",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A field extending its own projection annotates a let without looping",
+      "type T = (a = (T.a ... T.a), b = Int) in let k : T.a = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    /* The inner extension has no type, so as an operand it is marked as
+       not a product. */
+    reports_errors(
+      1,
+      "A field nesting extensions of its own projection does not loop",
+      "type T = (a = (T.a ... (T.a ... T.a)), b = Int) in let k : T.a = 1 in k + 1",
+    ),
+    fully_consistent_typecheck(
+      "Fields extending each other's projections do not loop",
+      "type T = (a = (T.b ... T.b), b = (T.a ... T.a)) in let k : T.a = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A field extends another field's projection twice",
+      "type T = (a = (T.b ... T.b), b = (c=Int)) in let k : T.a = (c=1) in k.c + 1",
       Some(FTemp.Typ.int()),
     ),
     inconsistent_typecheck(

@@ -255,11 +255,15 @@ let product_extension: (list(t), list(t)) => term;
 let remove_duplicate_labels:
   (~duplicate_labels: list(string), list(t)) => list(t);
 
-let weak_head_normalize: (~rec_counter: int=?, Ctx.t, t) => t;
+/* ~projecting is internal: the (operand, label) projections whose fields
+   are being normalized, so a field whose type needs its own is caught. */
+let weak_head_normalize:
+  (~rec_counter: int=?, ~projecting: list((t, string))=?, Ctx.t, t) => t;
 
 /* Unroll a type already in weak head normal form, so that a recursive
    type's shape is its unrolling's. A non-contractive type stays a Rec. */
-let head_of_whnf: (~rec_counter: int=?, Ctx.t, t) => t;
+let head_of_whnf:
+  (~rec_counter: int=?, ~projecting: list((t, string))=?, Ctx.t, t) => t;
 
 /* Weak head normal form with a recursive type unrolled: the shape a type
    is expected to have, for the sites that read one off it. */
