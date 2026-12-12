@@ -425,8 +425,9 @@ let check_incremental_against_fresh_after_edit =
   };
 };
 
-/* Stuck results are compared too: a stuck result keeps its residual
-   environment, which incremental reuse must reproduce. */
+/* Stuck results are compared too (formerly disabled, then restricted to
+   values, for #2457): a stuck result keeps its residual environment, which
+   incremental reuse must reproduce. */
 let qcheck_incremental_matches_fresh_after_edit =
   QCheck.Test.make(
     ~name="Incremental eval agrees with fresh eval after a literal edit",

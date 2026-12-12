@@ -1952,14 +1952,23 @@ let partial_completion_edit_test =
  * variables are unchanged, so the second run reuses its cached value. That
  * value must carry its environment: replayed without it, the enclosing
  * `Closure` has nothing to add and the application is stuck forever. */
-let test_reuse_keeps_function_env = () => {
-  let exp1 = parse_exp("(let a = 1 in let b = 2 in fun x -> a + x)(5)");
+let check_reuse_keeps_env = (src: string) => {
+  let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=2, ~to_=3, exp1);
   let (_, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (fresh, _, _) = eval_incr(exp2);
   check(bool, "second run reused entries", true, has_reuse(plan2));
-  check(dhexp_typ, "reused function still applies", parse_exp("6"), r2);
+  check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
 };
+
+let test_reuse_keeps_function_env = () =>
+  check_reuse_keeps_env("let a = 1 in let b = 2 in fun x -> a + x");
+
+/* The same for a type function, which is likewise left unwrapped under a
+ * `Closure`. */
+let test_reuse_keeps_type_function_env = () =>
+  check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
 
 let tests = (
   "Evaluator.Incremental",
@@ -2186,6 +2195,11 @@ let tests = (
       "Reuse keeps a function value's environment",
       `Quick,
       test_reuse_keeps_function_env,
+    ),
+    test_case(
+      "Reused type function value keeps its environment (#2462)",
+      `Quick,
+      test_reuse_keeps_type_function_env,
     ),
   ],
 );
