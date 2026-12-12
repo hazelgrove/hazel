@@ -131,8 +131,10 @@ let test_status_proven_and_incomplete = () => {
  * recorded bindings: an open closed circle's justification names it. */
 let test_remote_fact_is_the_covering_fact = () => {
   let (pm, proof) =
-    run(
-      {|theorem t = forall y -> y != 0 ==> 8 / y == 8 / y proof assume h = y != 0 => at 8 / y == 8 / y do rewrite refl end end in t|},
+    Test_ProofMap.Harness.run_named(
+      "t",
+      gt
+      ++ {|theorem t = forall y: Int -> y > 1 ==> y + 0 == y proof assume h = y > 1 => at y + 0 do rewrite gt end end; rewrite refl end in t|},
     );
   let obs = ProofMap.obligations_of_proof(pm, proof);
   List.iter(
@@ -141,7 +143,7 @@ let test_remote_fact_is_the_covering_fact = () => {
         switch (ob.discharge, Obligation.remote_fact(ob)) {
         | (Remote(_), Some((name, fact))) =>
           str_check("the hypothesis that covers it", "h", name);
-          check_exp("the fact's statement", "y != 0", fact);
+          check_exp("the fact's statement", "y > 1", fact);
         | (Remote(_), None) =>
           Alcotest.fail("no covering fact recovered for a Remote discharge")
         | (Evaluated | Pending, fact) =>
@@ -190,6 +192,16 @@ let tests = (
       "obligation-free and hole proofs are Proven / Incomplete",
       `Quick,
       test_status_proven_and_incomplete,
+    ),
+    test_case(
+      "a Remote discharge has its covering fact",
+      `Quick,
+      test_remote_fact_is_the_covering_fact,
+    ),
+    test_case(
+      "an obligation's goal is as written",
+      `Quick,
+      test_goal_is_as_written,
     ),
   ],
 );

@@ -777,8 +777,8 @@
 
 /* Prover: a step's block ------------------------------------------------
  *
- * A step with goals of its own (a form's body) or with side conditions
- * shown open draws a block in place of
+ * A step with goals of its own (a form's body, have's
+ * sub-proof) or with side conditions shown open draws a block in place of
  * the line to the next row: a C open to the right, with the step's
  * lozenge on its top edge, in the column the other lozenges use. Each
  * section is a C: a bar naming what it adds, over a light slot holding
@@ -874,12 +874,24 @@
   font-size: 0.85em;
 }
 
+/* A bar under a block's slot, closing the block: a `have`'s foot, the
+ * fact the goal below is proved with. It mirrors the bar over the slot,
+ * the block's own bottom padding standing in for its top one. */
+.step-arm-bar.step-arm-foot {
+  padding-top: 0.3em;
+  padding-bottom: 0;
+}
+
 .step-arm-keyword {
   font-weight: 700;
 }
 
 .step-arm-word {
   white-space: nowrap;
+}
+
+.step-arm-punct {
+  margin-left: -0.4em;
 }
 
 /* The code in a bar is the code font at the size goals use, against the

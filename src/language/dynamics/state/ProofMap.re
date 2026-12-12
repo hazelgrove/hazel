@@ -15,7 +15,7 @@ type entry = {
   auto_outgoing: list((Exp.t, string)),
   outgoing: option(Exp.t),
   marks: list(ProofMark.t),
-  /* Obligations incurred by this step (e.g. a cited rule's premises),
+  /* Obligations incurred by this step (e.g. an `assume`'s hypothesis),
    * with their discharge provenance. Empty for most steps. */
   obligations: list(Obligation.t),
   /* The scope the checker checked this step in: the variables and facts
@@ -50,7 +50,8 @@ let error_ids = (pm: t): list(Id.t) =>
  * produced proof map into the accumulated state. */
 let union = (a: t, b: t): t => Id.Map.union((_id, _l, r) => Some(r), a, b);
 
-/* No entry in the proof's subtree carries a mark. The checker passes the goal through a failed step unchanged
+/* No entry in the proof's subtree carries a mark, a `have`'s subproof
+ * included. The checker passes the goal through a failed step unchanged
  * (`ProofCheck.check`), so a `true` outgoing goal alone doesn't mean the
  * proof holds. */
 let rec proof_is_clean = (pm: t, proof: Proof.t): bool =>
@@ -65,12 +66,36 @@ let outgoing_is = (b: bool, pm: t, proof: Proof.t): bool =>
   | None => false
   };
 
+/* The body of every `assume` that steps to `true` reaches `true`. An
+ * `assume` of the goal's antecedent steps to `true` before its body is
+ * finished. */
+let rec cases_closed = (pm: t, proof: Proof.t): bool =>
+  (
+    switch (proof.term) {
+    | Assume(_, _, body) =>
+      !outgoing_is(true, pm, proof) || outgoing_is(true, pm, body)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Seq(_)
+    | Parens(_)
+    | AxiomStep(_)
+    | EvalStep
+    | Focus(_)
+    | Forall(_)
+    | Alias(_)
+    | Have(_) => true
+    }
+  )
+  && List.for_all(~f=cases_closed(pm), Proof.children(proof));
+
 /* UI status derived from a proof map for a given proof term:
  * - `Some(true)` (proven) iff the proof's outgoing expression is the
- *   literal `true` and no step in the proof is broken.
+ *   literal `true`, no step in the proof is broken and every `assume`
+ *   body reaches `true`.
  * - `Some(false)` (disproven) iff the proof's outgoing expression is the
  *   literal `false` and no step in the proof is broken.
- * - `None` otherwise — incomplete proofs (holes),
+ * - `None` otherwise — incomplete proofs (holes, open `assume` bodies),
  *   broken steps (marks in the subtree), or any other non-boolean
  *   outgoing. A
  *   concrete-but-incorrect proof is not a disproof.
@@ -78,7 +103,7 @@ let outgoing_is = (b: bool, pm: t, proof: Proof.t): bool =>
  * Mirrors the stepper's expression-validity convention
  * (`true` / `false` / unknown). */
 let status_of_proof = (pm: t, proof: Proof.t): option(bool) =>
-  if (!proof_is_clean(pm, proof)) {
+  if (!proof_is_clean(pm, proof) || !cases_closed(pm, proof)) {
     None;
   } else if (outgoing_is(true, pm, proof)) {
     Some(true);

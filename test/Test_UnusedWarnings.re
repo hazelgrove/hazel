@@ -409,6 +409,11 @@ end in t|},
       [],
     ),
     check_unused(
+      "proof: fact names",
+      "theorem t = forall (x : Int) -> x == 1 ==> x == 1 proof forall x => assume h = x == 1 => alias k = h => ? in t",
+      [],
+    ),
+    check_unused(
       "proof: an ordinary binding still warns",
       "let y = 1 in theorem t = forall (x : Int) -> x == x proof forall x => ? in t",
       ["y"],

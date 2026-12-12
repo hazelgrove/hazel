@@ -311,6 +311,14 @@ let rows_of: family => list(row) =
   | ProofAxiomRev => [mk_op_c(L, Proof, [Exp])]
   | ProofAxiomRevWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]
   | ProofEval => [mk_op_c(L, Proof, [])]
+  /* The naming forms put the fact's name first, as `alias` does:
+     `have <name> = <exp> proof <subproof> => <body>`,
+     `assume <name> = <exp> => <body>`. Every `have` and `assume` names
+     its fact; there are no unnamed forms. */
+  | ProofHaveNamed => [mk_pre_c(L, P.fun_, Proof, [Pat, Exp, Proof])]
+  | ProofAssumeNamed => [mk_pre_c(L, P.fun_, Proof, [Pat, Exp])]
+  /* `alias <name> = <fact> => <proof>` */
+  | ProofAlias => [mk_pre_c(L, P.fun_, Proof, [Pat, Exp])]
   | ProofFocus => [mk_op_c(L, Proof, [Exp, Proof])]
   /* `at <selector> index <n> do <proof> end`, the match with index <n>,
      counting from 0. */

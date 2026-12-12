@@ -657,7 +657,10 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
     | Parens(_)
     | EvalStep
     | AxiomStep(_)
-    | Forall(_) => step
+    | Forall(_)
+    | Assume(_)
+    | Have(_)
+    | Alias(_) => step
     };
   let (_, written) =
     List.fold_left(
@@ -732,7 +735,10 @@ module Bridge = {
     | Invalid(_)
     | MultiHole(_)
     | Seq(_)
-    | Forall(_) => false
+    | Forall(_)
+    | Assume(_)
+    | Have(_)
+    | Alias(_) => false
     };
 
   /* What writing `steps` at `row`, whose goal is `goal`, writes: the steps
