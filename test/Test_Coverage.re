@@ -570,6 +570,23 @@ let floats_signed_zero_redundant =
     true,
   );
 
+/* In a later column, 0.0 and -0.0 key different submatrices. */
+let floats_signed_zeros_tuple =
+  has_redundant_arm(
+    "Floats: (-0.0, true) is a different arm from (0.0, true)",
+    "let x : (Float, Bool) = ? in case x | (0.0, true) => 1 | (-0.0, true) => 2 | _ => 3 end",
+    false,
+  );
+
+/* Coverage keys a later column by bits too, not by a 12-digit
+   `string_of_float`. */
+let floats_twelve_digits_tuple =
+  has_redundant_arm(
+    "Floats: floats that agree to 12 digits are different arms",
+    "let x : (Float, Bool) = ? in case x | (_, true) => 1 | (1.0000000000001, false) => 2 | (1.0000000000002, false) => 3 | _ => 4 end",
+    false,
+  );
+
 let floats_non_exhaustive =
   has_errors(
     "Floats: Non-Exhaustive",
@@ -1355,6 +1372,8 @@ let tests = (
     floats_exhaustive,
     floats_signed_zeros,
     floats_signed_zero_redundant,
+    floats_signed_zeros_tuple,
+    floats_twelve_digits_tuple,
     floats_non_exhaustive,
     floats_tuple_non_exhaustive,
     floats_redundant,
