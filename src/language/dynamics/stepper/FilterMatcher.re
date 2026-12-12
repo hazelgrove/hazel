@@ -2,7 +2,7 @@
    Filter/closure/presentation wrappers are transparent to matching. */
 let rec is_constructor_head = (exp: Exp.t): bool =>
   switch (exp.term) {
-  | Constructor(name, _) => !String.is_prefix(name, ~prefix="$")
+  | Constructor(_, _) => true
   | Filter(_, body)
   | Closure(_, body)
   | Parens(body)
