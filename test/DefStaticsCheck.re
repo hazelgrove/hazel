@@ -1,8 +1,15 @@
 open Haz3lcore;
 open Language;
 
-/* how two infos for one id differ, if they do: type ([types]),
-   elaboration, class, runtime free variables, probe targets */
+/* how two infos for one id differ, if they do: type and expected type
+   ([types]), elaboration, class, runtime free variables, probe targets.
+   not compared yet, where per-item infos still differ from whole-program
+   ones: [warnings] (a top-level binder's unused warning is decided by
+   DefStatics.own_unused, not on its info), [ty]/[elab_syn_ty] at spine
+   roots (the hollow item's: [types] is off there), [ctx] (a reused item
+   keeps entries for names it doesn't use), the full [co_ctx] (a root's
+   holds the body hole; a top-level binder's, none of the uses below),
+   [scope_co_ctx], and [marks] beyond the error ids divergences compares */
 let sorted = xs => List.sort_uniq(compare, xs);
 let runtime = co =>
   sorted(List.filter(IncrEval.is_runtime_dependency, CoCtx.names(co)));
@@ -12,6 +19,13 @@ let differ = (~types, a: Info.t, b: Info.t): option(string) =>
     if (types && !Typ.fast_equal(a.ty, b.ty)) {
       Some(
         "type " ++ Typ.pretty_print(a.ty) ++ " / " ++ Typ.pretty_print(b.ty),
+      );
+    } else if (types && !Typ.fast_equal(a.ana, b.ana)) {
+      Some(
+        "expected type "
+        ++ Typ.pretty_print(a.ana)
+        ++ " / "
+        ++ Typ.pretty_print(b.ana),
       );
     } else if (!Exp.fast_equal(a.elab_term, b.elab_term)
                || Exp.lexeme_trace(a.elab_term)
@@ -37,14 +51,23 @@ let differ = (~types, a: Info.t, b: Info.t): option(string) =>
       None;
     }
   | (InfoPat(a), InfoPat(b)) =>
-    !types || Typ.fast_equal(a.ty, b.ty)
-      ? None
-      : Some(
-          "pattern type "
-          ++ Typ.pretty_print(a.ty)
-          ++ " / "
-          ++ Typ.pretty_print(b.ty),
-        )
+    if (types && !Typ.fast_equal(a.ty, b.ty)) {
+      Some(
+        "pattern type "
+        ++ Typ.pretty_print(a.ty)
+        ++ " / "
+        ++ Typ.pretty_print(b.ty),
+      );
+    } else if (types && !Typ.fast_equal(a.ana, b.ana)) {
+      Some(
+        "pattern expected type "
+        ++ Typ.pretty_print(a.ana)
+        ++ " / "
+        ++ Typ.pretty_print(b.ana),
+      );
+    } else {
+      None;
+    }
   | _ => Info.sort_of(a) == Info.sort_of(b) ? None : Some("sort")
   };
 
