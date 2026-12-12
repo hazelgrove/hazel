@@ -2,6 +2,10 @@ open BuiltinsUtil;
 
 /* Built-in functions for Hazel. */
 
+/* Builtins defined as Hazel terms, in declaration order: each may refer to
+   the primitive builtins and to those declared before it, like a prelude. */
+let hazel_fns: list(hazel_fn) = BuiltinsList.builtins @ BuiltinsADT.builtins;
+
 let builtins =
   List.map(~f=fn_builtin, BuiltinsBase.misc_fns)
   @ List.map(~f=fn_builtin, BuiltinsBase.string_fns)
@@ -9,8 +13,7 @@ let builtins =
   @ List.map(~f=of_atom_builtin, Atom.converter_builtins)
   @ List.map(~f=fn_builtin, BuiltinsADT.ord_builtins)
   @ List.map(~f=of_atom_builtin, Operators.builtins)
-  @ List.map(~f=hazel_fn_builtin, BuiltinsList.builtins)
-  @ List.map(~f=hazel_fn_builtin, BuiltinsADT.builtins)
+  @ List.map(~f=hazel_fn_builtin, hazel_fns)
   @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
   @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
   @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
@@ -46,9 +49,37 @@ let ctx_init: option(Operators.mode) => Ctx.t =
 
 let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 
-let env_init: Environment.t(Exp.t) =
-  builtins
-  |> List.map(~f=imp_of_builtin)
-  |> List.fold_left(~f=Environment.extend, ~init=Environment.empty);
+exception HazelFnNotRecursiveFunction(Var.t);
+
+/* A Hazel-defined builtin is closed over the environment of the builtins
+   declared before it, so the builtin names in its body resolve there and
+   not in the scope of whoever calls it (a user's `let drop = ...` must not
+   change what `slice` does). Left open, the FixF would be closed over the
+   call-site environment when it is looked up. */
+let env_init: Environment.t(Exp.t) = {
+  let primitives =
+    builtins
+    |> List.filter(
+         ~f=
+           fun
+           | Const(_)
+           | Fn(_) => true
+           | HazelFn(_) => false,
+       )
+    |> List.map(~f=imp_of_builtin)
+    |> List.fold_left(~f=Environment.extend, ~init=Environment.empty);
+  List.fold_left(
+    hazel_fns,
+    ~init=primitives,
+    ~f=(env, {name, imp, _}: hazel_fn) => {
+      let (term, rewrap) = Exp.unwrap(imp);
+      switch (term) {
+      | FixF(p, body, None) =>
+        Environment.extend(env, (name, FixF(p, body, Some(env)) |> rewrap))
+      | _ => raise(HazelFnNotRecursiveFunction(name))
+      };
+    },
+  );
+};
 
 let closure_env: Environment.t(Exp.t) = env_init;
