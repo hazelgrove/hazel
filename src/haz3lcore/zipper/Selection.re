@@ -54,7 +54,7 @@ let mk_buffer = buffer =>
 let is_buffer: t => bool =
   fun
   | {mode: Buffer(_), _} => true
-  | _ => false;
+  | {mode: Normal, _} => false;
 
 let non_empty_parsed_buffer: t => bool =
   fun
@@ -65,7 +65,7 @@ let buffer_cls: t => string =
   fun
   | {mode: Buffer(Unparsed), _} => "buffer-unparsed"
   | {mode: Buffer(Parsed), _} => "buffer-parsed"
-  | _ => "not-buffer";
+  | {mode: Normal, _} => "not-buffer";
 
 let selection_ids = (sel: t): list(Id.t) => Segment.ids(sel.content);
 

@@ -268,7 +268,8 @@ let clear_unparsed_buffer = (z: t) =>
       ...z,
       selection: Selection.empty,
     }
-  | _ => z
+  | Buffer(Parsed)
+  | Normal => z
   };
 
 let unselect = (~erase_buffer=false, z: t): t => {
