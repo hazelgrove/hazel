@@ -1951,7 +1951,8 @@ let partial_completion_edit_test =
  * `Closure`. Editing `b` invalidates the lets but not the `fun`, whose free
  * variables are unchanged, so the second run reuses its cached value. That
  * value must carry its environment: replayed without it, the enclosing
- * `Closure` has nothing to add and the application is stuck forever. */
+ * `Closure` has nothing to add and the result diverges from a fresh run
+ * (the value is left without its bindings and evaluation gets stuck). */
 let check_reuse_keeps_env = (src: string) => {
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=2, ~to_=3, exp1);
