@@ -52,23 +52,29 @@ let var_names = (e: Exp.t): list(Var.t) => {
 type avoid = Lazy.t(list(Var.t));
 
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
-  go(lazy(Exp.free_vars(exp)), list_free_names(env, exp), exp)
+  go(lazy(Exp.free_vars(exp)), prepare(env, exp), exp)
 
-/* `env` with v ↦ v for each name v free in a value it puts in `exp`,
- * unless `env` already lists it. */
-and list_free_names = (env: Environment.t(Exp.t), exp: Exp.t) =>
-  List.concat_map(var_names(exp), ~f=y =>
-    switch (Environment.lookup(env, y)) {
-    | Some({term: Var(x), _}) when String.equal(x, y) => []
-    | Some(v) => Exp.free_vars(in_exp(Environment.empty, v))
-    | None => []
-    }
-  )
+/* `env` ready for `go`: each value it puts in `exp` is normalised once,
+ * here, so `go` inserts it as it is, and each name v free in such a value
+ * is listed as v ↦ v, unless `env` already lists it. Normalising a value
+ * again at each insertion would take time exponential in the depth of a
+ * chain of closures. */
+and prepare = (env: Environment.t(Exp.t), exp: Exp.t) => {
+  let inserted =
+    List.filter_map(var_names(exp), ~f=y =>
+      switch (Environment.lookup(env, y)) {
+      | Some({term: Var(x), _}) when String.equal(x, y) => None
+      | Some(v) => Some((y, in_exp(Environment.empty, v)))
+      | None => None
+      }
+    );
+  List.concat_map(inserted, ~f=((_, v)) => Exp.free_vars(v))
   |> List.filter(~f=x => Option.is_none(Environment.lookup(env, x)))
   |> List.dedup_and_sort(~compare=String.compare)
-  |> List.fold(~init=env, ~f=(env, x) =>
+  |> List.fold(~init=Environment.add_bindings(env, inserted), ~f=(env, x) =>
        Environment.extend(env, (x, Exp.fresh(Var(x))))
-     )
+     );
+}
 
 and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
   Exp.map_term(
@@ -77,11 +83,12 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
       (cont, e) => {
         let (term, rewrap) = Exp.unwrap(e);
         switch (term) {
-        // Variables: lookup if bound
+        // Variables: lookup if bound. `prepare` (or `in_pat`, for a
+        // binder) has already normalised the value.
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({term: Var(y), _}) when String.equal(y, x) => e
-          | Some(e) => e |> Exp.replace_all_ids |> in_exp(Environment.empty)
+          | Some(e) => Exp.replace_all_ids(e)
           | None => e
           }
 

@@ -258,5 +258,37 @@ let tests = (
         );
       },
     ),
+    /* f0 = fun _ -> 0, and f(k+1) = fun _ -> fk as a closure over the
+       environment that binds fk. Each inserted value is normalised once,
+       so this is linear in the chain's length. Normalising each value
+       twice, once to list its free names and again to insert it, took
+       time exponential in the length. */
+    test_case(
+      "a chain of closures is normalised in linear time",
+      `Quick,
+      () => {
+        let depth = 40;
+        let name = k => "f" ++ Int.to_string(k);
+        let fun_ = body => Exp.fn(Pat.wild(), body, None, None);
+        let rec chain = k =>
+          k == 0
+            ? Environment.of_list([(name(0), fun_(Exp.int(0)))])
+            : {
+              let env = chain(k - 1);
+              Environment.extend(
+                env,
+                (name(k), Exp.closure(env, fun_(Exp.var(name(k - 1))))),
+              );
+            };
+        let rec expected = k =>
+          k == 0 ? fun_(Exp.int(0)) : fun_(expected(k - 1));
+        check(
+          named,
+          "f" ++ Int.to_string(depth),
+          expected(depth),
+          Substitution.in_exp(chain(depth), Exp.var(name(depth))),
+        );
+      },
+    ),
   ],
 );
