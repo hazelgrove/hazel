@@ -54,7 +54,7 @@ let view =
     let key = Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
     switch (key) {
     | Some("Enter") =>
-      // Blur the input after submission
+      // Blur the input; its blur handler submits the key
       Js.Opt.iter(
         Dom_html.document##getElementById(Js.string("agent-api-key-input")),
         el => {
