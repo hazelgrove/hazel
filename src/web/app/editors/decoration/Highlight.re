@@ -401,6 +401,7 @@ let svg_of_group =
       ~font_metrics: FontMetrics.t,
       ~clss: list(string),
       ~sweep: bool=false,
+      ~attrs: list(Attr.t)=[],
       rows: list(row_data),
     )
     : option(Node.t) =>
@@ -479,6 +480,7 @@ let svg_of_group =
             sprintf("%f 0 %f %d", 0.0, width_f, height),
           ),
           Attr.create("preserveAspectRatio", "none"),
+          ...attrs,
         ],
         [SvgUtil.Path.view(~attrs=[], path_cmds)] @ active_sweep,
       ),
@@ -593,6 +595,7 @@ let of_segment =
       ~shape_init: ShardDec.tip,
       ~clss: list(string),
       ~sweep: bool=false,
+      ~attrs: list(Attr.t)=[],
       segment: Segment.t,
     )
     : list(Node.t) => {
@@ -600,7 +603,10 @@ let of_segment =
     rows_of_segment(~trim_ws, ~measured, ~shape_map, ~shape_init, segment)
     |> List.map(~f=((m, tips)) => row_data_of(m, tips));
   let groups = group_consecutive(rows);
-  List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep), groups);
+  List.filter_map(
+    ~f=svg_of_group(~font_metrics, ~clss, ~sweep, ~attrs),
+    groups,
+  );
 };
 
 let selection =
@@ -701,6 +707,7 @@ let color =
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~sweep: bool=false,
+      ~attrs: list(Attr.t)=[],
       clss: list(string),
       id: Id.t,
     ) =>
@@ -713,15 +720,19 @@ let color =
       ~shape_init=Some(Convex),
       ~clss,
       ~sweep,
+      ~attrs,
       segment,
     )
   | None => []
   };
 
+/* `attrs` gives extra attributes (e.g. mouse handlers) for the decoration
+   of each highlighted term. */
 let colors =
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: CachedSyntax.t,
+      ~attrs: Id.t => list(Attr.t)=_ => [],
       color_highlights: option(ColorSteps.colorMap),
     ) =>
   div_c(
@@ -729,7 +740,13 @@ let colors =
     List.concat_map(
       ~f=
         ((id, c)) =>
-          color(~syntax, ~font_metrics, ["highlight-code-" ++ c], id),
+          color(
+            ~syntax,
+            ~font_metrics,
+            ~attrs=attrs(id),
+            ["highlight-code-" ++ c],
+            id,
+          ),
       switch (color_highlights) {
       | Some(colorMap) => ColorSteps.to_list(colorMap)
       | _ => []
