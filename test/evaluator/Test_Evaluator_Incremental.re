@@ -45,6 +45,14 @@ let eval_incr =
   (result, state, state.incr_eval);
 };
 
+/* Whether `e` is the int literal `n`. */
+let is_int_lit = (n: int, e: Exp.t): bool =>
+  switch (e.term) {
+  | Atom(Int(m)) =>
+    String.equal(Bigint.to_string(m), Stdlib.string_of_int(n))
+  | _ => false
+  };
+
 /* Replace Atom(Int(from)) with Atom(Int(to_)) everywhere in `exp`,
  * preserving the IdTagged annotation on every node (including on the
  * edited leaf itself — only the payload integer changes, the id stays).
@@ -53,8 +61,7 @@ let eval_incr =
 let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
-    | Atom(Int(n))
-        when String.equal(Bigint.to_string(n), Stdlib.string_of_int(from)) =>
+    | Atom(Int(_)) when is_int_lit(from, e) =>
       let new_term: Exp.term = Atom(Int(Bigint.of_int(to_)));
       {
         annotation: Option.value(~default=e.annotation, to_id),
@@ -82,17 +89,7 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
   let rec go = (e: Exp.t): Exp.t => {
     let f_exp = (continue, e: Exp.t): Exp.t =>
       switch (e.term) {
-      | Let(_, def, body)
-          when
-            switch (def.term) {
-            | Atom(Int(n)) =>
-              String.equal(
-                Bigint.to_string(n),
-                Stdlib.string_of_int(rhs_val),
-              )
-            | _ => false
-            } =>
-        go(body)
+      | Let(_, def, body) when is_int_lit(rhs_val, def) => go(body)
       | _ => continue(e)
       };
     TermBase.Exp.map_term(~f_exp, e);
@@ -113,6 +110,37 @@ let replace_typ_atom = (~from: Atom.cls, ~to_: Atom.cls, exp: Exp.t): Exp.t => {
     };
   TermBase.Exp.map_term(~f_typ, exp);
 };
+
+/* The id of the last node of `exp` (in map_term's walk order) satisfying
+ * `pred`; fails the test, naming `what`, if there is none. */
+let find_exp_id = (~what: string, pred: Exp.t => bool, exp: Exp.t): Id.t => {
+  let found = ref(None);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    if (pred(e)) {
+      found := Some(Exp.rep_id(e));
+    };
+    continue(e);
+  };
+  let _ = TermBase.Exp.map_term(~f_exp, exp);
+  switch (found^) {
+  | Some(id) => id
+  | None => failwith("could not locate " ++ what)
+  };
+};
+
+/* Whether `e` is the variable `x`. */
+let is_var = (x: string, e: Exp.t): bool =>
+  switch (e.term) {
+  | Var(y) => String.equal(x, y)
+  | _ => false
+  };
+
+/* Whether `e` is an application whose argument satisfies `arg_pred`. */
+let is_ap_to = (arg_pred: Exp.t => bool, e: Exp.t): bool =>
+  switch (e.term) {
+  | Ap(_, _, arg) => arg_pred(arg)
+  | _ => false
+  };
 
 /* A non-empty incremental map after a run of a non-trivial program. */
 let test_populates_entries = () => {
@@ -633,26 +661,8 @@ in
     true,
     !Exp.fast_equal(exp1, exp2),
   );
-  let f20_id = {
-    let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      switch (e.term) {
-      | Ap(_, _, arg) =>
-        switch (arg.term) {
-        | Atom(Int(n)) when String.equal(Bigint.to_string(n), "20") =>
-          found := Some(Exp.rep_id(e))
-        | _ => ()
-        }
-      | _ => ()
-      };
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
-    switch (found^) {
-    | Some(id) => id
-    | None => failwith("could not locate `f(20)` Ap node")
-    };
-  };
+  let f20_id =
+    find_exp_id(~what="`f(20)` Ap node", is_ap_to(is_int_lit(20)), exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   check(dhexp_typ, "Run 2 result is unchanged after 6 -> 4", r1, r2);
@@ -1392,26 +1402,8 @@ f(8)|};
    * The recursive call inside f's body is `f(n - 1)`, which has a BinOp
    * argument, not an Atom — so filtering on Atom(Int(8)) uniquely picks
    * the top-level Ap. */
-  let f8_id = {
-    let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      switch (e.term) {
-      | Ap(_, _, arg) =>
-        switch (arg.term) {
-        | Atom(Int(n)) when String.equal(Bigint.to_string(n), "8") =>
-          found := Some(Exp.rep_id(e))
-        | _ => ()
-        }
-      | _ => ()
-      };
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
-    switch (found^) {
-    | Some(id) => id
-    | None => failwith("could not locate `f(8)` Ap node")
-    };
-  };
+  let f8_id =
+    find_exp_id(~what="`f(8)` Ap node", is_ap_to(is_int_lit(8)), exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: f(8) = 1", parse_exp("1"), r1);
@@ -1456,29 +1448,16 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   let exp3 = replace_int_lit(~from=3, ~to_=4, exp2);
   /* Locate the `1 + 2` BinOp id — uniquely identified by both operands
    * being Atom(Int) literals 1 and 2. */
-  let plus_1_2_id = {
-    let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      switch (e.term) {
-      | BinOp(_, lhs, rhs) =>
-        switch (lhs.term, rhs.term) {
-        | (Atom(Int(a)), Atom(Int(b)))
-            when
-              String.equal(Bigint.to_string(a), "1")
-              && String.equal(Bigint.to_string(b), "2") =>
-          found := Some(Exp.rep_id(e))
-        | _ => ()
-        }
-      | _ => ()
-      };
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
-    switch (found^) {
-    | Some(id) => id
-    | None => failwith("could not locate `1 + 2` BinOp")
-    };
-  };
+  let plus_1_2_id =
+    find_exp_id(
+      ~what="`1 + 2` BinOp",
+      e =>
+        switch (e.term) {
+        | BinOp(_, lhs, rhs) => is_int_lit(1, lhs) && is_int_lit(2, rhs)
+        | _ => false
+        },
+      exp1,
+    );
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   let (r3, _, _, plan3) = eval_incr_with_plan(~prev=incr2, exp3);
@@ -1539,21 +1518,7 @@ let test_outer_edit_does_not_dirty_inner_shadowed_use = () => {
   let exp2 = replace_int_lit(~from=5, ~to_=6, exp1);
   /* Locate the body `x` Var node — uniquely identifiable as the only
    * Exp.Var("x") in the source (the let pats are Pats, not Exps). */
-  let body_x_id = {
-    let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      switch (e.term) {
-      | Var("x") => found := Some(Exp.rep_id(e))
-      | _ => ()
-      };
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
-    switch (found^) {
-    | Some(id) => id
-    | None => failwith("could not locate body `x` Var node")
-    };
-  };
+  let body_x_id = find_exp_id(~what="body `x` Var node", is_var("x"), exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "Run 1: inner x=4 wins, x = 4", parse_exp("4"), r1);
@@ -1616,27 +1581,16 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
   );
   /* Locate the body `x + 1` BinOp id — its lhs is Var("x") and rhs is
    * Atom(Int(1)). */
-  let body_id = {
-    let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      switch (e.term) {
-      | BinOp(_, lhs, rhs) =>
-        switch (lhs.term, rhs.term) {
-        | (Var("x"), Atom(Int(n)))
-            when String.equal(Bigint.to_string(n), "1") =>
-          found := Some(Exp.rep_id(e))
-        | _ => ()
-        }
-      | _ => ()
-      };
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, exp_with_hole);
-    switch (found^) {
-    | Some(id) => id
-    | None => failwith("could not locate body `x + 1` BinOp node")
-    };
-  };
+  let body_id =
+    find_exp_id(
+      ~what="body `x + 1` BinOp node",
+      e =>
+        switch (e.term) {
+        | BinOp(_, lhs, rhs) => is_var("x", lhs) && is_int_lit(1, rhs)
+        | _ => false
+        },
+      exp_with_hole,
+    );
   let (r1, _, incr1) = eval_incr(exp_without_hole);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp_with_hole);
   print_endline("DIAG r1 = " ++ Exp.show(r1));
@@ -1768,25 +1722,17 @@ n|};
     !Exp.fast_equal(exp1, exp2),
   );
   /* Locate the `string_length("hello")` Ap by its string-literal argument. */
-  let builtin_ap_id = {
-    let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      switch (e.term) {
-      | Ap(_, _, arg) =>
+  let builtin_ap_id =
+    find_exp_id(
+      ~what="`string_length(\"hello\")` Ap node",
+      is_ap_to(arg =>
         switch (arg.term) {
-        | Atom(String("hello")) => found := Some(Exp.rep_id(e))
-        | _ => ()
+        | Atom(String("hello")) => true
+        | _ => false
         }
-      | _ => ()
-      };
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
-    switch (found^) {
-    | Some(id) => id
-    | None => failwith("could not locate `string_length(\"hello\")` Ap node")
-    };
-  };
+      ),
+      exp1,
+    );
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   check(
@@ -2008,21 +1954,7 @@ let test_binder_ascription_edit_invalidates_uses = () =>
 let test_unchanged_ascription_still_reuses = () => {
   let exp1 = parse_exp("let y = 1 in let z : Int = y in let _ = 55 in z");
   let exp2 = replace_int_lit(~from=55, ~to_=77, exp1);
-  let z_use_id = {
-    let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      switch (e.term) {
-      | Var("z") => found := Some(Exp.rep_id(e))
-      | _ => ()
-      };
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
-    switch (found^) {
-    | Some(id) => id
-    | None => failwith("could not locate the use of `z`")
-    };
-  };
+  let z_use_id = find_exp_id(~what="the use of `z`", is_var("z"), exp1);
   let (_, _, incr1) = eval_incr(exp1);
   let (r_fresh, _, _) = eval_incr(exp2);
   let (r_incr, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
