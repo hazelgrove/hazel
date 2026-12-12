@@ -646,18 +646,14 @@ let tests =
           parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term
         ) {
         | Let({term: Asc(_, {term: Sig(Open(items)), _}), _}, _, _) =>
+          /* the stray `let y : Int` stays out of the first item, though
+             the Sig-sorted skel splits it into two multiholes */
           check(
             Alcotest.(list(string)),
-            "the first let is an item of its own",
-            ["SigLet"],
-            List.map(~f=sig_form, items) |> List.take(_, 1),
-          );
-          check(
-            Alcotest.bool,
-            "the second let is not inside it",
-            true,
-            List.length(items) > 1,
-          );
+            "item forms",
+            ["SigLet", "MultiHole", "MultiHole"],
+            List.map(~f=sig_form, items),
+          )
         | _ => Alcotest.fail("expected a let ascribed a signature")
         }
       ),
