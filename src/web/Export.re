@@ -64,23 +64,25 @@ let export_all = (~settings, ~instructor_mode, ~log) => {
   mk_all(~core_settings=settings, ~instructor_mode, ~log) |> yojson_of_all;
 };
 
+let parse_all = (data: string): all =>
+  try(data |> Yojson.Safe.from_string |> all_of_yojson) {
+  | _ =>
+    let all_public = data |> Yojson.Safe.from_string |> all_public_of_yojson;
+    {
+      settings: all_public.settings,
+      scratch: all_public.scratch,
+      documentation: "",
+      configuration: "",
+      exercise: all_public.exercise,
+      tutorial: all_public.tutorial,
+      log: all_public.log,
+      explainThisModel: "",
+    };
+  };
+
 let import_all =
     (~import_log: string => unit, data, ~exercise_specs, ~tutorial_specs) => {
-  let all =
-    try(data |> Yojson.Safe.from_string |> all_of_yojson) {
-    | _ =>
-      let all_public = data |> Yojson.Safe.from_string |> all_public_of_yojson;
-      {
-        settings: all_public.settings,
-        scratch: all_public.scratch,
-        documentation: "",
-        configuration: "",
-        exercise: all_public.exercise,
-        tutorial: all_public.tutorial,
-        log: all_public.log,
-        explainThisModel: "",
-      };
-    };
+  let all = parse_all(data);
   Settings.Store.import(all.settings);
   let settings = Settings.Store.load();
   ExplainThisModel.Store.import(all.explainThisModel);
@@ -107,21 +109,4 @@ let import_all =
   import_log(all.log);
 };
 
-let import_just_log = (data: string) => {
-  let all =
-    try(data |> Yojson.Safe.from_string |> all_of_yojson) {
-    | _ =>
-      let all_public = data |> Yojson.Safe.from_string |> all_public_of_yojson;
-      {
-        settings: all_public.settings,
-        scratch: all_public.scratch,
-        documentation: "",
-        configuration: "",
-        exercise: all_public.exercise,
-        tutorial: all_public.tutorial,
-        log: all_public.log,
-        explainThisModel: "",
-      };
-    };
-  all.log;
-};
+let import_just_log = (data: string) => parse_all(data).log;
