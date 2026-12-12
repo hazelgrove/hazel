@@ -161,7 +161,8 @@ let of_text = (~rel: string, text: string): Exercise.t => {
              k,
              v,
            )
-         | _ =>
+         | Some(_)
+         | None =>
            fail(
              "@"
              ++ name_of(m)
@@ -283,7 +284,11 @@ let of_text = (~rel: string, text: string): Exercise.t => {
                Sexplib.Sexp.of_string(src) |> SyntaxTest.predicate_of_sexp
              ) {
              | predicate => (s.arg, predicate)
-             | exception _ =>
+             /* Sexp.of_string raises Parse_error or Failure;
+                predicate_of_sexp raises Of_sexp_error. */
+             | exception (Sexplib.Sexp.Parse_error(_))
+             | exception (Failure(_))
+             | exception (Sexplib.Conv.Of_sexp_error(_)) =>
                fail(
                  "@syntax "
                  ++ s.arg

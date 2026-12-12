@@ -243,7 +243,9 @@ let loading_tests =
 
 let fails_to_load = (src: string): bool =>
   switch (ExerciseText.of_text(~rel="t.hzt", src)) {
-  | _ => false
+  | Code(_)
+  | Theorem(_)
+  | Derivation(_) => false
   | exception (Failure(_)) => true
   };
 
@@ -483,6 +485,38 @@ let format_tests = [
         true,
         fails_to_load(
           "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\nIsRecursive f\n",
+        ),
+      );
+      check(
+        bool,
+        "unparseable predicate",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n)\n",
+        ),
+      );
+      check(
+        bool,
+        "incomplete predicate",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n(IsRecursive f\n",
+        ),
+      );
+      check(
+        bool,
+        "unknown predicate",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n(IsFast f)\n",
+        ),
+      );
+      check(
+        bool,
+        "non key=value @flags token",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests\n",
         ),
       );
       check(
