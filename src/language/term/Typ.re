@@ -315,6 +315,18 @@ let match_tup_label = ty => {
   };
 };
 
+/* Where the field labeled `name` among a product's `fields` is declared,
+   when its label records it: a module's type labels each member with the
+   id of the binding that defines it (see ModuleHelpers). */
+let label_site = (fields: list(t), name: string): option(Id.t) => {
+  let* field = LabeledTuple.find_label(match_tup_label, fields, name);
+  switch (term_of(strip_wrappers(field))) {
+  | TupLabel(label, _) when !Id.equal(rep_id(label), Id.invalid) =>
+    Some(rep_id(label))
+  | _ => None
+  };
+};
+
 let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
   switch (term_of(ty)) {
   | Unknown(_)

@@ -58,7 +58,8 @@ type exp = {
   label_inference: option(label_inference(exp)), /* Label inference information for the tuple */
   inferred_label: option(LabeledTuple.label), /* Inferred label for an expression within the tuple */
   label_sort: bool, /* When in the position of a label */
-  dot_labels: list(string) /* Available labels when in dot-access position */
+  dot_labels: list(string), /* Available labels when in dot-access position */
+  label_site: option(Id.t) /* In dot-access position, where the label is declared (Typ.label_site) */
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -93,6 +94,7 @@ type typ = {
   marks: list(Mark.t),
   message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
   warnings: list(Warning.list_item),
+  label_site: option(Id.t) /* In a type path's label position, where the label is declared (Typ.label_site) */
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -396,6 +398,9 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
+  /* The member in a module path (M.x, M.T) */
+  | InfoExp({label_site: Some(id), _})
+  | InfoTyp({label_site: Some(id), _}) => Some(id)
   | _ => None
   };
 };

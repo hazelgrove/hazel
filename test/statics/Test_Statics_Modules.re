@@ -980,6 +980,142 @@ let test_sig_annotation_not_captured_by_module_item =
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
 
+/* ===== GO TO DEFINITION ON MODULE PATHS (#2252) ===== */
+
+open Language;
+
+/* Binding sites (Info.get_binding_site, which go to definition follows) of
+   the infos at the ids `ids_of` picks out, deduplicated. */
+let binding_sites = (m: Statics.Map.t, ids_of: Info.t => list(Id.t)) =>
+  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+    ids_of(info) @ acc
+  )
+  |> List.filter_map(~f=id => Statics.Map.lookup(id, m))
+  |> List.map(~f=Info.get_binding_site)
+  |> List.dedup_and_sort(~compare=Option.compare(Id.compare));
+
+/* The member [name] of a module path (the x in M.x, the T in M.T) goes to
+   where the module binds it: the binding a reference to [name] inside the
+   module resolves to. */
+let member_goes_to_definition = (title, program, name) =>
+  Alcotest.test_case(
+    title,
+    `Quick,
+    () => {
+      let m = program |> parse_exp |> statics;
+      let members =
+        binding_sites(m, (info: Info.t) =>
+          switch (info) {
+          | InfoExp({
+              user_term: {term: Dot(_, {term: Label(l), _} as label), _},
+              _,
+            })
+              when String.equal(l, name) => [
+              Exp.rep_id(label),
+            ]
+          | InfoTyp({
+              user_term:
+                {term: ProdProjection(_, {term: Label(l), _} as label), _},
+              _,
+            })
+              when String.equal(l, name) => [
+              Typ.rep_id(label),
+            ]
+          | _ => []
+          }
+        );
+      let inner_references =
+        binding_sites(m, (info: Info.t) =>
+          switch (info) {
+          | InfoExp({
+              user_term: {term: Var(n) | Constructor(n, _), _} as e,
+              _,
+            })
+              when String.equal(n, name) => [
+              Exp.rep_id(e),
+            ]
+          | InfoTyp({user_term: {term: Var(n), _} as t, _})
+              when String.equal(TyVar.written(n), name) => [
+              Typ.rep_id(t),
+            ]
+          | _ => []
+          }
+        );
+      switch (inner_references) {
+      | [Some(_)] =>
+        Alcotest.(check(list(option(Alcotest.testable(Id.pp, Id.equal)))))(
+          "member's binding site",
+          inner_references,
+          members,
+        )
+      | _ => Alcotest.fail("expected one resolved reference to " ++ name)
+      };
+    },
+  );
+
+let test_goto_def_value_member =
+  member_goes_to_definition(
+    "Go to definition: a value member (M.x)",
+    {|module M = { let x = 1; let y = x } in M.x + 1|},
+    "x",
+  );
+
+let test_goto_def_function_member =
+  member_goes_to_definition(
+    "Go to definition: a function member (M.f)",
+    {|module M = { let f(a) = a; let g = f } in M.f(1)|},
+    "f",
+  );
+
+let test_goto_def_shadowed_member =
+  member_goes_to_definition(
+    "Go to definition: a shadowed member goes to its last binding",
+    {|module M = { let x = 1; let x = true; let y = x } in M.x|},
+    "x",
+  );
+
+let test_goto_def_member_through_module_alias =
+  member_goes_to_definition(
+    "Go to definition: a member through a module alias (N.x, N = M)",
+    {|module M = { let x = 1; let y = x } in module N = M in N.x|},
+    "x",
+  );
+
+let test_goto_def_member_through_variable_alias =
+  member_goes_to_definition(
+    "Go to definition: a member through a variable alias (n.x, n = M)",
+    {|module M = { let x = 1; let y = x } in let n = M in n.x|},
+    "x",
+  );
+
+let test_goto_def_type_member_through_alias =
+  member_goes_to_definition(
+    "Go to definition: a type member through a module alias (N.T, N = M)",
+    {|module M = { type T = Int; let y : T = 1 } in module N = M in let z : N.T = 6 in z|},
+    "T",
+  );
+
+let test_goto_def_nested_module_member =
+  member_goes_to_definition(
+    "Go to definition: a nested module member (M.N in M.N.z)",
+    {|module M = { module N = { let z = 1 }; let w = N.z } in M.N.z + 1|},
+    "N",
+  );
+
+let test_goto_def_type_member =
+  member_goes_to_definition(
+    "Go to definition: a type member (M.T)",
+    {|module M = { type T = Int; let y : T = 1 } in let z : M.T = 6 in z|},
+    "T",
+  );
+
+let test_goto_def_nested_type_path =
+  member_goes_to_definition(
+    "Go to definition: a nested module in a type path (M.P in M.P.S)",
+    {|module M = { module P = { type S = Int }; let y : P.S = 1 } in let x : M.P.S = 5 in x|},
+    "P",
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -1099,5 +1235,14 @@ let tests = (
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
+    test_goto_def_value_member,
+    test_goto_def_function_member,
+    test_goto_def_shadowed_member,
+    test_goto_def_member_through_module_alias,
+    test_goto_def_member_through_variable_alias,
+    test_goto_def_type_member_through_alias,
+    test_goto_def_nested_module_member,
+    test_goto_def_type_member,
+    test_goto_def_nested_type_path,
   ],
 );

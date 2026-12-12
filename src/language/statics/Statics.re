@@ -222,6 +222,7 @@ and uexp_to_info_map =
         ~inferred_label: option(string)=None,
         ~label_sort=false,
         ~dot_labels: list(string)=[],
+        ~label_site: option(Id.t)=None,
         /* Whether a mismatch with ana is marked on this node. False where
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
@@ -285,6 +286,7 @@ and uexp_to_info_map =
       inferred_label,
       label_sort,
       dot_labels,
+      label_site,
     };
     (info, elab_term, add_info(IdTagged.ids(user_term), InfoExp(info), m));
   };
@@ -1493,16 +1495,15 @@ and uexp_to_info_map =
         | _ => ty
         };
       };
-      let available_labels = {
-        let ty = whnf_dot(info_e1.elab_syn_ty);
-        switch (ty.term) {
-        | Prod(ts) =>
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-        | List({term: Prod(ts), _}) =>
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
+      let available_fields =
+        switch (whnf_dot(info_e1.elab_syn_ty).term) {
+        | Prod(ts)
+        | List({term: Prod(ts), _}) => ts
         | _ => []
         };
-      };
+      let available_labels =
+        List.filter_map(~f=Typ.match_tup_label, available_fields)
+        |> List.map(~f=fst);
 
       /* Analyze label child, then patch with label_sort, dot_labels,
          and correct self (Label produces UnexpectedLabelSort by default,
@@ -1523,6 +1524,7 @@ and uexp_to_info_map =
             ~label_inference=None,
             ~inferred_label=None,
             ~dot_labels=available_labels,
+            ~label_site=Typ.label_site(available_fields, name),
             ~label_sort=true,
             ~warnings=[],
             m,
@@ -4195,6 +4197,7 @@ and resolved_utyp_to_info_map =
       expects,
       warnings,
       user_term: utyp,
+      label_site: None,
     };
     (info, add_info(ids, InfoTyp(info), m));
   };
@@ -4251,18 +4254,34 @@ and resolved_utyp_to_info_map =
           |> snd;
     add(m);
   | ProdProjection(t, label) =>
-    let labels =
+    let fields =
       switch (Typ.weak_head_normalize(ctx, t).term) {
-      | Prod(ts) =>
-        Some(
-          List.filter_map(
-            ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
-            ts,
-          ),
-        )
+      | Prod(ts) => Some(ts)
       | _ => None
       };
-    let m = go(~expects=LabelProjectionExpected(labels), label, m) |> snd;
+    let labels =
+      Option.map(fields, ~f=ts =>
+        List.filter_map(
+          ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
+          ts,
+        )
+      );
+    let (label_info, m) =
+      go(~expects=LabelProjectionExpected(labels), label, m);
+    /* The label names a member of the product, e.g. T in M.T */
+    let m =
+      switch (fields, label.term) {
+      | (Some(ts), Label(name)) =>
+        add_info(
+          IdTagged.ids(label),
+          InfoTyp({
+            ...label_info,
+            label_site: Typ.label_site(ts, name),
+          }),
+          m,
+        )
+      | _ => m
+      };
     let m = go(~expects=ProductExpected, t, m) |> snd;
     add(~expects=TypeExpected, m);
   | ProdExtension(t1, t2) =>
@@ -4281,6 +4300,7 @@ and resolved_utyp_to_info_map =
       expects,
       user_term: utyp,
       warnings: [],
+      label_site: None,
     };
     (info, add_info(ids, InfoTyp(info), m));
   | TupLabel({term: ExplicitNonlabel, _} as label, t) =>
@@ -4295,6 +4315,7 @@ and resolved_utyp_to_info_map =
       expects,
       user_term: utyp,
       warnings: [],
+      label_site: None,
     };
 
     let m = add_info(label.annotation.ids, InfoTyp(label_info), m);
