@@ -1371,7 +1371,7 @@ let stepper_justification: step_kind => string =
   fun
   | LetBind([]) => "substitution"
   | LetBind([x]) => "substitution for " ++ x
-  | LetBind(_) => "substitution for ..." // names listed on hover
+  | LetBind([_, _, ..._]) => "substitution for ..." // names listed on hover
   | TheoremBind => "theorem substitution"
   | RecordTheorem => "record theorem"
   | Seq => "sequence"
