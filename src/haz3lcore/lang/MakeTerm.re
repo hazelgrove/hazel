@@ -231,9 +231,10 @@ let kids_of_unsorted =
 let map: ref(TermMap.t) = ref(Id.Map.empty);
 
 let term_data: ref(TermData.t) = ref(Id.Map.empty);
-let record_term_data = (sort: Sort.t, seg: Segment.t, skel: Skel.t): unit =>
+let record_term_data =
+    (sort: Sort.t, seg: Segment.t, arr: array(Piece.t), skel: Skel.t): unit =>
   term_data :=
-    Aba.get_as(Aba.map_a(List.nth_exn(seg), Skel.root(skel)))
+    Aba.get_as(Aba.map_a(i => arr[i], Skel.root(skel)))
     |> List.fold_left(
          ~f=
            (map, p) =>
@@ -486,7 +487,18 @@ let is_pat_kid: Any.t => bool =
   | Pat(_) => true
   | _ => false;
 
-let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
+/* ~arr is seg as an array, for constant-time lookup of the pieces of a
+   skeleton's root. Recursion within one segment passes it on rather than
+   rebuild it: List.nth per root, at every level of a deep skeleton (a
+   long let chain), was quadratic in the length of a segment (#2588). */
+let rec go_s =
+        (
+          ~arr: option(array(Piece.t))=?,
+          s: Sort.t,
+          skel: Skel.t,
+          seg: Segment.t,
+        )
+        : Any.t =>
   switch (s) {
   | Drv(drv) =>
     Drv(
@@ -494,26 +506,31 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
       | Jdmt
       | Ctx
       | Prop
-      | Exp => Exp(drv_exp(unsorted(Drv(Exp), skel, seg)))
-      | Pat => Pat(drv_pat(unsorted(Drv(Pat), skel, seg)))
-      | Typ => Typ(drv_typ(unsorted(Drv(Typ), skel, seg)))
-      | TPat => TPat(drv_tpat(unsorted(Drv(TPat), skel, seg)))
+      | Exp => Exp(drv_exp(unsorted(~arr?, Drv(Exp), skel, seg)))
+      | Pat => Pat(drv_pat(unsorted(~arr?, Drv(Pat), skel, seg)))
+      | Typ => Typ(drv_typ(unsorted(~arr?, Drv(Typ), skel, seg)))
+      | TPat => TPat(drv_tpat(unsorted(~arr?, Drv(TPat), skel, seg)))
       },
     )
-  | Pat => Pat(pat(unsorted(Pat, skel, seg)))
-  | TPat => TPat(tpat(unsorted(TPat, skel, seg)))
-  | Typ => Typ(typ(unsorted(Typ, skel, seg)))
-  | Exp => Exp(exp(unsorted(Exp, skel, seg)))
-  | Rul => Rul(rul(unsorted(Rul, skel, seg)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, seg))) /* Phase 1.2: proper module parsing */
-  | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
-  | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
+  | Pat => Pat(pat(unsorted(~arr?, Pat, skel, seg)))
+  | TPat => TPat(tpat(unsorted(~arr?, TPat, skel, seg)))
+  | Typ => Typ(typ(unsorted(~arr?, Typ, skel, seg)))
+  | Exp => Exp(exp(unsorted(~arr?, Exp, skel, seg)))
+  | Rul => Rul(rul(unsorted(~arr?, Rul, skel, seg)))
+  | Mod => Mod(mod_(unsorted(~arr?, Mod, skel, seg))) /* Phase 1.2: proper module parsing */
+  | Sig => Sig(sig_(unsorted(~arr?, Sig, skel, seg)))
+  | MPat => MPat(mpat(unsorted(~arr?, MPat, skel, seg)))
   | Any =>
-    let sort = Segment.sort_of(skel, seg);
+    let arr =
+      switch (arr) {
+      | Some(arr) => arr
+      | None => Array.of_list(seg)
+      };
+    let sort = Piece.sort(arr[Aba.first_a(Skel.root(skel))]) |> fst;
     if (sort == Any) {
-      Exp(exp(unsorted(Exp, skel, seg)));
+      Exp(exp(unsorted(~arr, Exp, skel, seg)));
     } else {
-      go_s(sort, skel, seg);
+      go_s(~arr, sort, skel, seg);
     };
   }
 and drv_exp = unsorted => {
@@ -1772,7 +1789,19 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
+and unsorted =
+    (
+      ~arr: option(array(Piece.t))=?,
+      sort: Sort.t,
+      skel: Skel.t,
+      seg: Segment.t,
+    )
+    : unsorted => {
+  let arr =
+    switch (arr) {
+    | Some(arr) => arr
+    | None => Array.of_list(seg)
+    };
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -1834,10 +1863,10 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
     };
 
   /* Capture term ranges */
-  record_term_data(sort, seg, skel);
+  record_term_data(sort, seg, arr, skel);
 
   let root: Aba.t(Piece.t, Skel.t) =
-    Skel.root(skel) |> Aba.map_a(List.nth_exn(seg));
+    Skel.root(skel) |> Aba.map_a(i => arr[i]);
 
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
@@ -1847,7 +1876,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(s, kid, seg);
+         go_s(~arr, s, kid, seg);
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -1864,9 +1893,10 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
 
   switch (skel) {
   | Op(_) => Op(tiles)
-  | Pre(_, r) => Pre(tiles, go_s(r_sort, r, seg))
-  | Post(l, _) => Post(go_s(l_sort, l, seg), tiles)
-  | Bin(l, _, r) => Bin(go_s(l_sort, l, seg), tiles, go_s(r_sort, r, seg))
+  | Pre(_, r) => Pre(tiles, go_s(~arr, r_sort, r, seg))
+  | Post(l, _) => Post(go_s(~arr, l_sort, l, seg), tiles)
+  | Bin(l, _, r) =>
+    Bin(go_s(~arr, l_sort, l, seg), tiles, go_s(~arr, r_sort, r, seg))
   };
 };
 
