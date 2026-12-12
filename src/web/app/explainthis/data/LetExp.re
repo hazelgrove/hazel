@@ -145,22 +145,49 @@ let let_base_exp_form = [
   linebreak(),
   exp_body,
 ];
-let let_base_exp_explanation =
-    (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): string =>
+let let_base_explanation = (~def_id: Id.t, ~pat_id: Id.t, in_body: string) =>
   sprintf(
     "The [*definition*](%s) is matched against the [*pattern*](%s).",
     Id.to_string(def_id),
     Id.to_string(pat_id),
   )
-  ++ pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id);
-let let_base_exp = (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
+  ++ in_body;
+let let_base_exp_explanation =
+    (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): string =>
+  let_base_explanation(
+    ~def_id,
+    ~pat_id,
+    pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id),
+  );
+/* The least specific level of a function-definition let, `let f(x) = e`: the
+   same generic form, but only the function `f` reaches the body. */
+let let_base_fun_exp_explanation =
+    (~def_id: Id.t, ~pat_id: Id.t, ~x_id: Id.t, ~body_id: Id.t): string =>
+  let_base_explanation(~def_id, ~pat_id, function_in_body(~x_id, ~body_id));
+let let_base_form =
+    (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t, explanation: string): form => {
   id: let_base_exp_id,
   syntactic_form: let_base_exp_form,
   colorings: let_base_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
   expandable_id: Some((Piece.id(p), [pat("p")])),
-  explanation: let_base_exp_explanation(~def_id, ~pat_id, ~body_id),
+  explanation,
   examples: [let_base_ex],
 };
+let let_base_exp = (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form =>
+  let_base_form(
+    ~def_id,
+    ~pat_id,
+    ~body_id,
+    let_base_exp_explanation(~def_id, ~pat_id, ~body_id),
+  );
+let let_base_fun_exp =
+    (~def_id: Id.t, ~pat_id: Id.t, ~x_id: Id.t, ~body_id: Id.t): form =>
+  let_base_form(
+    ~def_id,
+    ~pat_id,
+    ~body_id,
+    let_base_fun_exp_explanation(~def_id, ~pat_id, ~x_id, ~body_id),
+  );
 let p =
   Piece.Grout({
     id: Id.mk(),
@@ -907,7 +934,7 @@ let lets_curried_funap =
   id: LetExp(ApFunc),
   forms: [
     let_curried_funap_exp(~def_id, ~x_id, ~arg_ids, ~body_id),
-    let_base_exp(~def_id, ~pat_id, ~body_id),
+    let_base_fun_exp(~def_id, ~pat_id, ~x_id, ~body_id),
   ],
 };
 
@@ -1094,6 +1121,6 @@ let lets_funap =
   id: LetExp(ApFunc),
   forms: [
     let_funap_exp(~def_id, ~x_id, ~arg_id, ~body_id),
-    let_base_exp(~def_id, ~pat_id, ~body_id),
+    let_base_fun_exp(~def_id, ~pat_id, ~x_id, ~body_id),
   ],
 };

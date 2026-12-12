@@ -1094,13 +1094,27 @@ let decide =
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
-        let basic = group =>
+        let basic_with = (explanation, group) =>
           get_message(
             ~colorings=
               LetExp.let_base_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
-            ~explanation=
-              LetExp.let_base_exp_explanation(~def_id, ~pat_id, ~body_id),
+            ~explanation,
             group,
+          );
+        let basic =
+          basic_with(
+            LetExp.let_base_exp_explanation(~def_id, ~pat_id, ~body_id),
+          );
+        /* A function definition binds only the function in the body, not the
+           variables of its argument patterns. */
+        let basic_fun = (~x_id) =>
+          basic_with(
+            LetExp.let_base_fun_exp_explanation(
+              ~def_id,
+              ~pat_id,
+              ~x_id,
+              ~body_id,
+            ),
           );
         switch (pat.term) {
         /* TODO The coloring for the syntactic form is sometimes wrong when
@@ -1236,22 +1250,30 @@ let decide =
         | Ap(x, arg) =>
           let x_id = IdTagged.rep_id(x);
           let arg_id = IdTagged.rep_id(arg);
-          let lets_ap =
-            switch (Pat.ctr_name(x), curried_spine(pat)) {
-            | (Some(_), _) =>
-              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id)
-            | (None, Some((head, args))) =>
+          switch (Pat.ctr_name(x), curried_spine(pat)) {
+          | (Some(_), _) =>
+            leveled(
+              ~fallback=basic,
+              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id),
+            )
+          | (None, Some((head, args))) =>
+            let x_id = IdTagged.rep_id(head);
+            leveled(
+              ~fallback=basic_fun(~x_id),
               LetExp.lets_curried_funap(
                 ~def_id,
-                ~x_id=IdTagged.rep_id(head),
+                ~x_id,
                 ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
                 ~pat_id,
                 ~body_id,
-              )
-            | (None, None) =>
-              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id)
-            };
-          leveled(~fallback=basic, lets_ap);
+              ),
+            );
+          | (None, None) =>
+            leveled(
+              ~fallback=basic_fun(~x_id),
+              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id),
+            )
+          };
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,

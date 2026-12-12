@@ -1006,6 +1006,43 @@ let let_body_case =
     )
   );
 
+/* A function-definition let `let f(x) = e in body` brings only `f` into scope
+   in the body; `x` is in scope in the definition. So no level of an `ApFunc`
+   let, not even the least specific, may say the pattern's variables reach the
+   body. Every level must instead name the function. */
+let misscoped_function_lets = (info_map, info: Info.t): list(string) =>
+  swept_docs(info)
+  |> List.filter(~f=(d: ET.doc) =>
+       Poly.equal(d.group.id, Web.ExplainThisForm.LetExp(ApFunc))
+       && (
+         String.is_substring(d.explanation, ~substring="Any variables bound")
+         || !String.is_substring(d.explanation, ~substring="The [*function*]")
+       )
+     )
+  |> List.map(~f=(d: ET.doc) =>
+       Web.ExplainThisForm.show_form_id(d.form.id)
+       ++ " misdescribes what "
+       ++ canonical_id(info_map, Info.id_of(info))
+       ++ " binds in its body"
+     );
+
+let function_let_scope_case =
+  Alcotest.test_case(
+    "function lets bind only the function in the body", `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "ApFunc let forms that misdescribe the body's scope",
+      [],
+      corpus
+      |> List.concat_map(~f=((_name, src)) => {
+           let info_map = info_map_of(src);
+           Id.Map.data(info_map)
+           |> List.concat_map(~f=misscoped_function_lets(info_map));
+         })
+      |> List.dedup_and_sort(~compare=Poly.compare),
+    )
+  );
+
 let golden_case = ((name, src)) =>
   Alcotest.test_case(
     name,
@@ -1122,6 +1159,7 @@ let tests = (
     coverage_case,
     pairing_case,
     let_body_case,
+    function_let_scope_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );
