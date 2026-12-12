@@ -2209,6 +2209,7 @@ let slow_game_slides = [
   "pinball-aside.hz",
   "gnome-dig.hz",
   "gnome-dig-aside.hz",
+  "gnome-world.hz",
 ];
 
 /* (^ticket(756)) the slides' own programs, beside the evaluator's tests: every program under hazel-programs (outside
