@@ -1291,6 +1291,21 @@ let owed_prefix = () => {
     true,
     List.mem("~th", lines(paid)),
   );
+  /* only the parent owes: inside parens under an `if` missing its `then`,
+     `th` can't become `then`, so it is an operand on a line of its own */
+  let nested = typed("let c = true in\nif c\n(1\n)\nelse 2", "(1");
+  check(
+    bool,
+    "owed only above the parent: `th` an operand",
+    true,
+    tile_labeled(nested, ["th"]).form == Tok("th"),
+  );
+  check(
+    bool,
+    "owed only above the parent: `th` starts its line",
+    true,
+    List.mem("~th", lines(nested)),
+  );
 };
 
 /* an expression form typed at a member line after a `type` member, which
