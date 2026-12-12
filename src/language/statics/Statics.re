@@ -581,7 +581,7 @@ and uexp_to_info_map =
         |> Typ.temp;
       switch (meet_ty) {
       | None =>
-        let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
+        let syn_no_meet = SynTy.meet_of(List, SynTy.unknown_internal());
         add(
           ~elab_term=ListLit(ds) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
@@ -692,7 +692,7 @@ and uexp_to_info_map =
         |> Typ.temp;
       switch (elem_meet) {
       | None =>
-        let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
+        let syn_no_meet = SynTy.meet_of(List, SynTy.unknown_internal());
         add(
           ~elab_term=ListConcat(e1_elab, e2_elab) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
@@ -3372,7 +3372,7 @@ and upat_to_info_map =
         );
       switch (Typ.meet_all(~empty=unknown, ctx, syn_tys)) {
       | None =>
-        let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
+        let syn_no_meet = SynTy.meet_of(List, SynTy.unknown_internal());
         add(
           ~elab_term=ListLit(ps_elabs) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
