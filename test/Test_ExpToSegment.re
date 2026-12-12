@@ -110,6 +110,37 @@ let tests = (
       }
     ),
     test_case(
+      "Implies defensive parenthesization respects right-associativity",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let right_nested =
+          bin_op(
+            Bool(Implies),
+            var("a"),
+            bin_op(Bool(Implies), var("b"), var("c")),
+          );
+        let left_nested =
+          bin_op(
+            Bool(Implies),
+            bin_op(Bool(Implies), var("a"), var("b")),
+            var("c"),
+          );
+        check(
+          Alcotest.string,
+          "right-nested omits parens",
+          "a ==> b ==> c",
+          print_seg(exp_to_segment(right_nested)),
+        );
+        check(
+          Alcotest.string,
+          "left-nested adds parens",
+          "(a ==> b) ==> c",
+          print_seg(exp_to_segment(left_nested)),
+        );
+      },
+    ),
+    test_case(
       "Literals",
       `Quick,
       () => {
@@ -744,6 +775,11 @@ let roundtrip_tests = (
     roundtrip_test({|Pipeline: simple|}, {|x |> f|}),
     roundtrip_test({|Pipeline: chained|}, {|x |> f |> g|}),
     roundtrip_test({|Pipeline: chained 4 terms|}, {|x |> f |> g |> h|}),
+    /* Material implication (==>) — right-associative, so chained
+       implications round-trip without gaining parens and left-nested
+       implications keep their parens. */
+    roundtrip_test({|Implies: chained|}, {|a ==> b ==> c|}),
+    roundtrip_test({|Implies: left-nested|}, {|(a ==> b) ==> c|}),
     /* Prefix operators */
     roundtrip_test({|Prefix: negation|}, {|-x|}),
     roundtrip_test({|Prefix: negation with space|}, {|- x|}),
