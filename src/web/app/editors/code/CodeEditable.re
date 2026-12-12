@@ -203,7 +203,7 @@ module Selection = {
          ),
          of_shortcut(
            ~action=action(Move(Goal(CycleUsesOfIndicatedBinding))),
-           GoToNextUsage,
+           GoToNextUse,
          ),
          of_shortcut(
            ~action=action(Move(Goal(NextProblem(Left)))),
