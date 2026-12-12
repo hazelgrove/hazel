@@ -1,12 +1,15 @@
 /* The editor's right-click menu: what it offers for the term at the caret
-   (probes, statics, go-to, introduce, select, projectors) and where it opens.
+   (probes, statics, go-to, rename, introduce, select, projectors) and where
+   it opens.
    The menu's state and keyboard behavior are Util.Menu's. */
 
 module Model = Util.Menu;
 
 type command =
   | Perform(Haz3lcore.Action.t)
-  | PasteFromClipboard;
+  | PasteFromClipboard
+  /* Rename asks for the new name first (CodeEditable.PromptRename) */
+  | RenameSymbol;
 
 module WithContext: {
   let update:

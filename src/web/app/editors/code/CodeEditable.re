@@ -658,6 +658,11 @@ module View = {
           paste_from_clipboard(),
           inject(ContextMenu(ContextMenu.Model.Close)),
         ])
+      | RenameSymbol =>
+        Effect.Many([
+          inject(ContextMenu(ContextMenu.Model.Close)),
+          inject(PromptRename),
+        ])
       | Perform(a) => inject(Perform(a))
       };
     /* Sync document-level listeners (click-outside + keyboard) for the
