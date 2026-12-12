@@ -229,7 +229,15 @@ let sort_ids_lexically =
  * splice-local coordinates, so their raw rows are meaningless in (and
  * collide spuriously with) the outer frame. Mirrors RefractorView's
  * chip placement; the one-probe-per-line policy below is about chips
- * sharing a line, so rows must be compared in document coordinates. */
+ * sharing a line, so rows must be compared in document coordinates.
+ *
+ * Consequently, cells laid out on one document row (e.g. the cells of a
+ * table row) share a single chip slot: probing one cell replaces a probe
+ * on a sibling cell. This is deliberate. The root editor draws every
+ * in-splice chip at the row's one offside position
+ * (ProjectorView.offside_wrapper), so keeping both would overlap them.
+ * Allowing several probes per row needs an offside layout that stacks
+ * chips sharing a row; key this function by (splice, row) only then. */
 let chip_row = (~syntax: CachedSyntax.t, id: Id.t): option(int) => {
   let* (_, end_pt) =
     TermData.extreme_measures(
