@@ -305,7 +305,11 @@ sumTyp:
     | PLUS; s = sumEntry; { [s] } %prec SUM_TYP
     | PLUS; s = sumEntry; t = sumTyp { [s] @ t } 
     
-typ:
+(* Every type form except a top-level sum. `self` is the nonterminal
+   for operands on the spine (arrow, hole, extension, projection and
+   binder-body operands), so a sum may appear there only if `self` allows
+   one; delimited operands are always a full `typ`. *)
+%inline typForms(self):
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
     | T_TYP; s = STRING { InvalidTyp(s) }
@@ -314,24 +318,36 @@ typ:
     | UNKNOWN_INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     | UNIT { TupleType([]) }
-    | POLY; a = tpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
+    | POLY; a = tpat; DASH_ARROW; t = self { PolyType(a, t) } %prec BINDER_BODY
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
-    | t1 = typ; DASH_ARROW; t2 = typ { ArrowType(t1, t2) }
-    | t1 = typ; CONCAVE_HOLE; t2 = typ { BinHoleTyp(t1, t2) }
+    | t1 = self; DASH_ARROW; t2 = self { ArrowType(t1, t2) }
+    | t1 = self; CONCAVE_HOLE; t2 = self { BinHoleTyp(t1, t2) }
+    | REC; c=tpat; DASH_ARROW; t = self { RecType(c, t) } %prec BINDER_BODY
+    | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
+    | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(LabelType(l), t)])) }
+    | OPEN_PAREN; WILD; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(ExplicitNonlabel, t)])) }
+    | t1 = self; TUPLE_EXTENSION; t2 = self { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
+    | t1 = self; DOT; t2 = self { ProdProjection(t1, t2) }
+    | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
+
+typ:
+    | t = typForms(typ) { t }
     | s = sumTyp; { SumTyp(s) }
     (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`. The head is a
        sumTerm (a bare constructor is TypVar until the PLUS lookahead
        shifts into this production). *)
     | s1 = sumTerm; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp([s1] @ rest) }
-    | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
-    | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
-    | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
-    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(LabelType(l), t)])) }
-    | OPEN_PAREN; WILD; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(ExplicitNonlabel, t)])) }
-    | t1 = typ; TUPLE_EXTENSION; t2 = typ { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
-    | t1 = typ; DOT; t2 = typ { ProdProjection(t1, t2) }
-    | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
+
+(* The type in an expression ascription `e : T`. MakeTerm reads a `+`
+   at the top of T as the expression's addition, never as a sum, with or
+   without a leading plus (`1 : A + B` is `(1 : A) + B`, `1 : Int -> A + B`
+   is `(1 : Int -> A) + B`), so sums are only allowed here inside
+   delimiters: `1 : (A + B)`. Pattern ascriptions (`let x : A + B = …`)
+   use the full typ, as MakeTerm reads a sum there. *)
+expAscTyp:
+    | t = typForms(expAscTyp) { t }
 
 tupPatEntry:
     | p = pat {p}
@@ -412,6 +428,9 @@ funAscAtom:
    3. 11 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
       head a sum without a leading plus (one per kind of later sum
       entry, base-type keywords included). Shift continues the sum.
+      Expression ascription (`e : T`) is not in this family: its type
+      is expAscTyp, which has no top-level sum, so `+` there is always
+      the expression's addition.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
 funConsPat:
     | p = nonAscriptingPat; { p }
@@ -520,7 +539,7 @@ exp:
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
     | c = CONSTRUCTOR_IDENT; TILDE; t = typ;  { Constructor(c, Some(Some(t))) }
-    | e = exp; COLON; t = typ { Asc(e, t) }
+    | e = exp; COLON; t = expAscTyp { Asc(e, t) }
     | PROJECTOR_INVOKE; OPEN_PAREN; e = exp; CLOSE_PAREN; { e }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }

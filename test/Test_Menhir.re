@@ -564,6 +564,48 @@ let tests =
         "Unknown InternalFoo is not the Unknown Internal type",
         "let x : Unknown InternalFoo = 1 in x",
       ),
+      /* A `+` at the top of an expression ascription's type is the
+         expression's addition in MakeTerm, never a sum: `(1 : A) + B`. */
+      menhir_maketerm_equivalent_test(
+        "constructor ascription before + stays an addition",
+        "1 : A + B",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type sum entry after an ascription stays an addition",
+        "1 : A + Int",
+      ),
+      menhir_maketerm_equivalent_test(
+        "ascription before a chain of + stays an addition",
+        "1 : C + Int + D",
+      ),
+      menhir_maketerm_equivalent_test(
+        "hole ascription before + stays an addition",
+        "1 : ? + A",
+      ),
+      menhir_maketerm_equivalent_test(
+        "arrow ascription before + stays an addition",
+        "1 : Int -> A + B",
+      ),
+      menhir_maketerm_equivalent_test(
+        "ascription in an argument before + stays an addition",
+        "f(1 : A + B)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "parenthesized sum in an ascription is a sum",
+        "1 : (A + B)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "pattern ascription takes a sum",
+        "let x : A + Int = 1 in x",
+      ),
+      menhir_agrees_or_rejects_test(
+        "leading-plus sum in an ascription",
+        "1 : + A + B",
+      ),
+      menhir_agrees_or_rejects_test(
+        "sum before an arrow in an ascription",
+        "1 : A + B -> C",
+      ),
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
          funPat level, which had no ascription production). */
