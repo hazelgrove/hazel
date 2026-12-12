@@ -131,16 +131,23 @@ module M: Projector = {
     };
   };
 
-  /* A click on the glyph cycles the reading, and stops here so it does not
-     also move the caret or select the projector. */
+  /* A click on the glyph cycles the reading. Both click and dblclick stop
+     here: the browser sends click, click, dblclick for a double-click, and the
+     offside's own double-click toggle must not fire a third time. Stopping
+     click keeps the toggle from reaching ancestors' click handlers; whether
+     the caret moves is decided by pointerdown handlers, which this does not
+     touch. */
   let mode_view = (~local, glyph, description) =>
     div(
       ~attrs=[
         Attr.classes(["mode"]),
         Attr.title(description),
+        Attr.create("role", "button"),
+        Attr.create("aria-label", description),
         Attr.on_click(_ =>
           Effect.Many([local(ToggleDisplay), Effect.Stop_propagation])
         ),
+        Attr.on_double_click(_ => Effect.Stop_propagation),
       ],
       [text(glyph)],
     );

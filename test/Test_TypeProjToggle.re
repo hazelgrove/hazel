@@ -10,7 +10,7 @@ module Probe = Haz3lcore.ProjectorBase.Cook(Haz3lcore.TypeProj.M);
 /* Render the probe over `let x : Int = 1 in x` (whose `1` has an expected
    type), and click its mode glyph. Returns the actions the probe sent to
    itself, and whether the click was stopped. */
-let click_glyph = (): (list(string), bool) => {
+let click_glyph = (~double=false, ()): (list(string), bool) => {
   let map = statics(parse_exp("let x : Int = 1 in x"));
   let one =
     info_where(
@@ -57,17 +57,20 @@ let click_glyph = (): (list(string), bool) => {
       core_settings: CoreSettings.on,
     });
   let offside = Option.value_exn(view.offside) |> H.unsafe_convert_exn;
-  H.User_actions.click_on(
-    H.select_first_exn(offside, ~selector=".mode"),
-    ~extra_event_fields=[
-      (
-        "stopPropagation",
-        Js_of_ocaml.Js.Unsafe.inject(
-          Js_of_ocaml.Js.wrap_callback(() => stopped := true),
-        ),
+  let fields = [
+    (
+      "stopPropagation",
+      Js_of_ocaml.Js.Unsafe.inject(
+        Js_of_ocaml.Js.wrap_callback(() => stopped := true),
       ),
-    ],
-  );
+    ),
+  ];
+  let glyph = H.select_first_exn(offside, ~selector=".mode");
+  if (double) {
+    H.trigger(glyph, ~event_name="dblclick", ~extra_fields=fields);
+  } else {
+    H.User_actions.click_on(glyph, ~extra_event_fields=fields);
+  };
   (sent^, stopped^);
 };
 
@@ -81,6 +84,15 @@ let tests = (
         let (sent, stopped) = click_glyph();
         check(list(string), "actions sent", ["ToggleDisplay"], sent);
         check(bool, "click stops at the glyph", true, stopped);
+      },
+    ),
+    test_case(
+      "a double-click on the mode glyph does not reach the offside toggle",
+      `Quick,
+      () => {
+        let (sent, stopped) = click_glyph(~double=true, ());
+        check(list(string), "actions sent", [], sent);
+        check(bool, "dblclick stops at the glyph", true, stopped);
       },
     ),
   ],
