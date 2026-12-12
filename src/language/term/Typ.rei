@@ -144,8 +144,9 @@ let bind_tvar:
 /* Where a type alias's definition is read: ctx with the alias [tp],
    named [name], bound through bind_tvar as an abstract type, since the
    definition may refer to the alias itself. Statics resolves the
-   definition's names here (TyAlias), and the cursor inspector reads the
-   definition here, so the two agree on what each name refers to. */
+   definition's names here (TyAlias, and a module's type items in
+   ModuleHelpers.collect_type_exports), and the cursor inspector reads the
+   definition here, so they agree on what each name refers to. */
 let bind_alias_self:
   (Ctx.t, ~name: TyVar.t, TPat.t) => (Ctx.t, TyVar.t, TPat.t);
 
