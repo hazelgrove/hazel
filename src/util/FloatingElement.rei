@@ -10,8 +10,10 @@
    `data-float-anchor-class` (the ancestor to measure against),
    `data-float-local-top`/`-left` (offset from that ancestor, in pixels) and
    optionally `data-float-anchor-edge="bottom"` to hang off the anchor's
-   bottom rather than its top, and inline `position: fixed; visibility:
-   hidden`. It stays hidden until positioned, so nothing flashes at 0,0. */
+   bottom rather than its top, `data-float-anchor-edge-x="right"` to measure
+   from its right edge rather than its left, and inline `position: fixed;
+   visibility: hidden`. It stays hidden until positioned, so nothing
+   flashes at 0,0. */
 
 /* Position every `.floating-fixed` in the document. Call after each render. */
 let update_all: unit => unit;
