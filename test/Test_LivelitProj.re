@@ -22,7 +22,7 @@ let infos_of_projectors = (source: string) => {
   List.map(
     parsed.projector_list,
     ~f=id => {
-      let p = Id.Map.find(id, parsed.projectors);
+      let p = Id.Map.find_exn(parsed.projectors, id);
       let info =
         ProjectorInfo.mk_info(
           p,
