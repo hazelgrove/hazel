@@ -106,15 +106,30 @@ let pat_def_body_let_exp_coloring_ids =
   [(sf_pat_id, pat_id), (sf_def_id, def_id), (sf_body_id, body_id)];
 };
 /* The body is where the pattern's bindings are in scope, so every form that
-   binds through its pattern ends by pointing there. */
-let pattern_bindings_in_body = (~pat: string, ~body_id: Id.t): string =>
+   binds through its pattern ends by pointing there. The pattern is linked when
+   the form's first sentence links it as a whole, and left plain when that
+   sentence links its parts instead. */
+let pattern_bindings_in_body =
+    (~pat_id: option(Id.t), ~body_id: Id.t): string => {
+  let pattern =
+    switch (pat_id) {
+    | Some(pat_id) => sprintf("[*pattern*](%s)", Id.to_string(pat_id))
+    | None => "*pattern*"
+    };
   sprintf(
     " Any variables bound by the %s can be referenced in the [*body*](%s).",
-    pat,
+    pattern,
     Id.to_string(body_id),
   );
-let linked_pattern = (pat_id: Id.t): string =>
-  sprintf("[*pattern*](%s)", Id.to_string(pat_id));
+};
+/* A function-definition pattern binds only the function name in the body; its
+   arguments are in scope in the definition. */
+let function_in_body = (~x_id: Id.t, ~body_id: Id.t): string =>
+  sprintf(
+    " The [*function*](%s) can be referenced in the [*body*](%s).",
+    Id.to_string(x_id),
+    Id.to_string(body_id),
+  );
 let p = pat("p");
 let exp_def = exp("e_def");
 let exp_body = exp("e_body");
@@ -137,7 +152,7 @@ let let_base_exp_explanation =
     Id.to_string(def_id),
     Id.to_string(pat_id),
   )
-  ++ pattern_bindings_in_body(~pat=linked_pattern(pat_id), ~body_id);
+  ++ pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id);
 let let_base_exp = (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
   id: let_base_exp_id,
   syntactic_form: let_base_exp_form,
@@ -182,7 +197,7 @@ let let_empty_hole_exp = (~pat_id: Id.t, ~def_id: Id.t, ~body_id: Id.t): form =>
       Id.to_string(def_id),
       Id.to_string(pat_id),
     )
-    ++ pattern_bindings_in_body(~pat=linked_pattern(pat_id), ~body_id),
+    ++ pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id),
   examples: [let_base_ex],
 };
 let p = pat("INVALID");
@@ -212,7 +227,7 @@ let let_multi_hole_exp = (~pat_id: Id.t, ~def_id: Id.t, ~body_id: Id.t): form =>
       Id.to_string(def_id),
       Id.to_string(pat_id),
     )
-    ++ pattern_bindings_in_body(~pat=linked_pattern(pat_id), ~body_id),
+    ++ pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id),
   examples: [let_base_ex],
 };
 let exp_def = exp("e_def");
@@ -467,7 +482,7 @@ let let_listlit_exp =
       Id.to_string(pat_id),
       n,
     )
-    ++ pattern_bindings_in_body(~pat=linked_pattern(pat_id), ~body_id),
+    ++ pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id),
   examples: [let_listlit_ex],
 };
 let p = pat("[]");
@@ -539,7 +554,7 @@ let let_cons_exp =
       Id.to_string(hd_id),
       Id.to_string(tl_id),
     )
-    ++ pattern_bindings_in_body(~pat="*pattern*", ~body_id),
+    ++ pattern_bindings_in_body(~pat_id=None, ~body_id),
   examples: [let_cons_hd_ex, let_cons_snd_ex],
 };
 let p = pat("x");
@@ -600,7 +615,7 @@ let let_tuple_exp_explanation =
     Id.to_string(pat_id),
     n,
   )
-  ++ pattern_bindings_in_body(~pat=linked_pattern(pat_id), ~body_id);
+  ++ pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id);
 let let_tuple_exp =
     (~def_id: Id.t, ~pat_id: Id.t, ~n: int, ~body_id: Id.t): form => {
   id: let_tuple_exp_id,
@@ -651,7 +666,7 @@ let let_tuple2_exp =
       Id.to_string(pat1_id),
       Id.to_string(pat2_id),
     )
-    ++ pattern_bindings_in_body(~pat="*pattern*", ~body_id),
+    ++ pattern_bindings_in_body(~pat_id=None, ~body_id),
   examples: [let_tuple2_ex],
 };
 let pat1 = pat("p1");
@@ -726,7 +741,7 @@ let let_tuple3_exp =
       Id.to_string(pat2_id),
       Id.to_string(pat3_id),
     )
-    ++ pattern_bindings_in_body(~pat="*pattern*", ~body_id),
+    ++ pattern_bindings_in_body(~pat_id=None, ~body_id),
   examples: [let_tuple3_ex],
 };
 let p = pat("C");
@@ -797,18 +812,10 @@ let let_conap_exp =
       Id.to_string(x_id),
       Id.to_string(arg_id),
     )
-    ++ pattern_bindings_in_body(~pat="*pattern*", ~body_id),
+    ++ pattern_bindings_in_body(~pat_id=None, ~body_id),
   examples: [let_conap_ex],
 };
 
-/* A function-definition pattern binds only the function name in the body; its
-   arguments are in scope in the definition. */
-let function_in_body = (~x_id: Id.t, ~body_id: Id.t): string =>
-  sprintf(
-    " The [*function*](%s) can be referenced in the [*body*](%s).",
-    Id.to_string(x_id),
-    Id.to_string(body_id),
-  );
 let pat_fun = pat("p_fun");
 let pat_arg = pat("p_arg");
 let exp_def = exp("e_def");
