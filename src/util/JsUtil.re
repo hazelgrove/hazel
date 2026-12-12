@@ -393,8 +393,7 @@ let find_ancestor_with_class =
 
 let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
   if (Float.(delta != 0.)) {
-    let current =
-      float_of_int(int_of_float(Js.to_float(container##.scrollTop)));
+    let current = Js.to_float(container##.scrollTop);
     let target = current +. delta;
     container##.scrollTop := Js.float(target);
   };
@@ -479,7 +478,7 @@ let scroll_cursor_into_view_if_needed = () =>
 let main_scroll_top = (): float =>
   try({
     let main = get_elem_by_id("main");
-    float_of_int(int_of_float(Js.to_float(main##.scrollTop)));
+    Js.to_float(main##.scrollTop);
   }) {
   | Assert_failure(_) => 0.
   };

@@ -413,10 +413,10 @@ let pos_rel_to_target = (e: Js.t(Dom_html.mouseEvent)): option(Point.t) => {
   | None => None
   | Some(text_box) =>
     let x_rel =
-      of_int(int_of_float(Js.to_float(e##.clientX)))
+      Js.to_float(e##.clientX)
       -. Js.to_float(text_box##getBoundingClientRect##.left);
     let y_rel =
-      of_int(int_of_float(Js.to_float(e##.clientY)))
+      Js.to_float(e##.clientY)
       -. Js.to_float(text_box##getBoundingClientRect##.top);
     let row = to_int(y_rel /. row_height);
     let col = to_int(round(x_rel /. col_width));
