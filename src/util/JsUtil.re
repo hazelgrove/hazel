@@ -427,6 +427,20 @@ module CodeScroll = {
       Js.Unsafe.set(scroller, Js.string("scrollLeft"), current +. delta);
     };
 
+  let reveal_delta =
+      (~left: float, ~right: float, ~el_left: float, ~el_right: float): float => {
+    let margin = (right -. left) *. 0.10;
+    let left_gap = el_left -. (left +. margin);
+    let right_gap = el_right -. (right -. margin);
+    if (Float.(left_gap < 0.)) {
+      left_gap;
+    } else if (Float.(right_gap > 0.)) {
+      right_gap;
+    } else {
+      0.;
+    };
+  };
+
   /* Scroll sideways so that el is visible, with a 10% margin. Does nothing
    * for an element outside a code scroller. */
   let scroll_into_view = (el: Js.t(Dom_html.element)): unit =>
@@ -434,15 +448,16 @@ module CodeScroll = {
     | None => ()
     | Some(scroller) =>
       let (left, right) = visible_x(scroller);
-      let margin = (right -. left) *. 0.10;
       let el_rect = el##getBoundingClientRect;
-      let left_gap = el_rect##.left -. (left +. margin);
-      let right_gap = el_rect##.right -. (right -. margin);
-      if (Float.(left_gap < 0.)) {
-        scroll_by(scroller, left_gap);
-      } else if (Float.(right_gap > 0.)) {
-        scroll_by(scroller, right_gap);
-      };
+      scroll_by(
+        scroller,
+        reveal_delta(
+          ~left,
+          ~right,
+          ~el_left=el_rect##.left,
+          ~el_right=el_rect##.right,
+        ),
+      );
     };
 };
 
