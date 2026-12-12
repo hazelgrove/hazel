@@ -42,7 +42,7 @@ const world = Hazel.value(bigList);
 f(world); f(world);              // bigList is not converted again
 ```
 
-A handle holds the converted Hazel tree in memory for as long as JS holds the handle; there is no release, so drop the handle to free it. It is converted without a parameter type, so it is for values already shaped as Hazel wants them (lists, labeled objects, constructors): an array stays a list where a tuple is annotated, and a number stays an `Int` where a `Float` is. A JS function, symbol or bigint has no Hazel value and converts to `()`, as `undefined` does.
+A handle holds the converted Hazel tree in memory for as long as JS holds the handle; there is no release, so drop the handle to free it. It is converted once without a type; a call whose parameter is annotated reads its value at that type, as it would the JS value (an array is a tuple where a tuple is annotated, a whole number a `Float` where a `Float` is), and keeps the result, so the same function given the same handle again does no work. A JS function, symbol or bigint has no Hazel value and converts to `()`, as `undefined` does.
 
 Anything else (a type, a hole) comes back as `{hazel: "<its printing>"}`.
 
