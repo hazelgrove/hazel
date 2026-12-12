@@ -143,7 +143,10 @@ ci-quick:
 # The strict-warning gate (issue #2456): release promotes warnings to errors,
 # and @check reaches test/ -- which no release build covers -- by type-checking
 # without linking, so it costs no second js_of_ocaml build of the test bundle.
+# First, that every stanza uses ppx_fuse_fun: a missing one builds and passes
+# the tests but breaks deep self tail calls under js_of_ocaml.
 ci-check:
+	scripts/check_ppx_fuse_fun.sh
 	dune build @check --profile release
 
 # The weekly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
