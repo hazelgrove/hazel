@@ -2530,7 +2530,9 @@ let derive_insertions =
                 @ weave(rest, chrest);
               };
             weave(t.shards, t.children);
-          | p => [(LPiece(p), Hash_set.mem(orig_ids, Piece.id(p)))]
+          | (Grout(_) | Secondary(_) | Projector(_)) as p => [
+              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+            ]
           },
       sg,
     );
@@ -2543,7 +2545,7 @@ let derive_insertions =
       switch (l) {
       | LPiece(Secondary(_))
       | LPiece(Grout(_)) => None
-      | LPiece(p) => Some(Piece.id(p))
+      | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
       | LShard(t, i) =>
         let os = originals_of(t);
         let qualifies =
