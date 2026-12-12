@@ -87,10 +87,12 @@ let tests = (
             List.find(
               ~f=
                 (step: EvaluatorStep.step) =>
-                  switch (EvaluatorStep.get_step_kind(step)) {
-                  | LetBind(x) => String.equal(x, "x")
-                  | _ => false
-                  },
+                  String.equal(
+                    Transition.stepper_justification(
+                      EvaluatorStep.get_step_kind(step),
+                    ),
+                    Transition.stepper_justification(LetBind("x")),
+                  ),
               steps(exp),
             )
             |> Option.bind(~f=EvaluatorStep.take_step)
