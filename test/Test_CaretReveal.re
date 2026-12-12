@@ -57,11 +57,27 @@ let anchor = () => {
   );
 };
 
+/* the caret node's row attributes: anything missing or malformed is no
+   row, so the reveal does nothing rather than use a stale one */
+let row_attrs = () => {
+  let parse = (row, rh) => CaretReveal.row_of_attrs((row, rh));
+  let t = testable(Fmt.(option(pair(int, float))), (==));
+  check(t, "valid", Some((7, 19.5)), parse(Some("7"), Some("19.5")));
+  check(t, "row 0", Some((0, 20.)), parse(Some("0"), Some("20")));
+  check(t, "missing row", None, parse(None, Some("20")));
+  check(t, "missing height", None, parse(Some("7"), None));
+  check(t, "malformed row", None, parse(Some("seven"), Some("20")));
+  check(t, "malformed height", None, parse(Some("7"), Some("px")));
+  check(t, "negative row", None, parse(Some("-1"), Some("20")));
+  check(t, "zero height", None, parse(Some("7"), Some("0")));
+};
+
 let tests = (
   "CaretReveal",
   [
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("the anchor", `Quick, anchor),
+    test_case("the caret's row attributes", `Quick, row_attrs),
   ],
 );

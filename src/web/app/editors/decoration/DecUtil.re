@@ -132,6 +132,7 @@ let code_svg =
       ~id="",
       ~abs_pos=true,
       ~scale=0.5,
+      ~attr=[],
       paths: list(SvgUtil.Path.cmd),
     ) =>
   // re: scale
@@ -150,6 +151,7 @@ let code_svg =
           : position(~font_metrics, ~height_fudge, ~scale, origin),
         Attr.create("viewBox", Printf.sprintf("0 0 %f %f", scale, scale)),
         Attr.create("preserveAspectRatio", "none"),
-      ],
+      ]
+      @ attr,
     [SvgUtil.Path.view(~attrs=[Attr.classes(path_cls)], paths)],
   );

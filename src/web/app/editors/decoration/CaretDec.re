@@ -32,6 +32,15 @@ let main =
     ~font_metrics,
     ~origin,
     ~id="caret",
+    /* the row this caret is on, for CaretReveal, which reads it off the
+       node it measures instead of the caret's DOM rect */
+    ~attr=[
+      Attr.create(CaretReveal.row_attr, string_of_int(origin.row)),
+      Attr.create(
+        CaretReveal.row_height_attr,
+        Printf.sprintf("%.17g", font_metrics.row_height),
+      ),
+    ],
     ~base_cls=["blink"],
     ~path_cls=["caret-path"],
     /* A smaller scale causes scroll-to-caret issues */
@@ -65,9 +74,6 @@ let view =
   open Haz3lcore;
   let side = side_of(z);
   let origin = Zipper.Caret.point(measured, z);
-  /* CaretReveal reads this instead of the caret's DOM rect (only the
-     selected editor renders a caret) */
-  CaretReveal.publish(~row=origin.row, ~row_height=font_metrics.row_height);
   main(
     ~font_metrics,
     ~profile={

@@ -1,7 +1,8 @@
 /* Caret reveal without forced layout while typing. The caret's row is
-   model data (CaretDec publishes (row, row_height) at render); only the
-   editor's origin in its scroll container and the scroll state need the
-   DOM. A reveal after a pause reads them into mirrors; reveals within a
+   model data, which CaretDec puts on the #caret node it draws
+   (data-row, data-row-height), so the row and the rect come from the same
+   caret; only the editor's origin in its scroll container and the scroll
+   state need the DOM. A reveal after a pause reads them into mirrors; reveals within a
    burst are arithmetic plus a scrollTop write. A throttled rAF check
    re-reads ground truth and heals drift. */
 
@@ -17,7 +18,7 @@ let heal_tolerance_px = 2.;
 type geom = {
   container: Js.t(Dom_html.element),
   /* the caret node the anchor was read against: moving to another
-     editor mints a new caret node, and published rows are
+     editor mints a new caret node, and a caret's row is
      editor-relative, so a burst reveal requires this same node */
   caret_el: Js.t(Dom_html.element),
   /* content-space y of the active editor's row 0 */
@@ -28,9 +29,25 @@ type geom = {
   mutable scroll_top: float,
 };
 
-let published: ref(option((int, float))) = ref(None);
-let publish = (~row: int, ~row_height: float): unit =>
-  published := Some((row, row_height));
+/* the caret's row and row height, as attributes of the caret node */
+let row_attr = "data-row";
+let row_height_attr = "data-row-height";
+let row_of_attrs =
+    ((row, rh): (option(string), option(string))): option((int, float)) =>
+  switch (
+    Option.bind(row, int_of_string_opt),
+    Option.bind(rh, float_of_string_opt),
+  ) {
+  | (Some(row), Some(rh)) when row >= 0 && rh > 0. => Some((row, rh))
+  | _ => None
+  };
+/* getAttribute is not a layout read */
+let read_row = (caret: Js.t(Dom_html.element)): option((int, float)) => {
+  let get = name =>
+    Js.Opt.to_option(caret##getAttribute(Js.string(name)))
+    |> Option.map(Js.to_string);
+  row_of_attrs((get(row_attr), get(row_height_attr)));
+};
 
 let geom: ref(option(geom)) = ref(None);
 let last_reveal_ms: ref(float) = ref(0.);
@@ -139,7 +156,8 @@ let schedule_verify = (): unit =>
         Js.wrap_callback((_: float) => {
           verify_scheduled := false;
           last_verify_ms := now_ms();
-          switch (geom^, published^, JsUtil.get_elem_by_id_opt("caret")) {
+          let caret = JsUtil.get_elem_by_id_opt("caret");
+          switch (geom^, Option.bind(caret, read_row), caret) {
           | (Some(g), Some((row, rh)), Some(caret))
               when
                 caret === g.caret_el
@@ -181,7 +199,8 @@ let schedule_cold = (): unit =>
       Dom_html.window##requestAnimationFrame(
         Js.wrap_callback((_: float) => {
           cold_scheduled := false;
-          switch (published^, JsUtil.get_elem_by_id_opt("caret")) {
+          let caret = JsUtil.get_elem_by_id_opt("caret");
+          switch (Option.bind(caret, read_row), caret) {
           | (None, _)
           | (_, None) => ()
           | (Some((row, rh)), Some(caret)) =>
@@ -262,20 +281,21 @@ let reveal = (): unit => {
   let now = now_ms();
   let burst = now -. last_reveal_ms^ < burst_ms;
   last_reveal_ms := now;
-  switch (published^) {
-  /* no caret rendered yet, so none to reveal */
-  | None => ()
-  | Some((row, rh)) =>
-    /* getElementById is a lookup, not a layout read */
-    let caret_now = JsUtil.get_elem_by_id_opt("caret");
-    switch (geom^, caret_now) {
-    | (Some(g), Some(caret))
+  /* getElementById is a lookup, not a layout read */
+  let caret_now = JsUtil.get_elem_by_id_opt("caret");
+  switch (caret_now, Option.bind(caret_now, read_row)) {
+  /* no caret rendered (or none with a row), so none to reveal */
+  | (None, _)
+  | (_, None) => ()
+  | (Some(caret), Some((row, rh))) =>
+    switch (geom^) {
+    | Some(g)
         when burst && caret === g.caret_el && JsUtil.connected(g.container) =>
       /* synchronous on purpose: under long-task holds the rAF can
          lag behind keystrokes; the write keeps the caret pinned */
       apply(g, decide(g, row, rh));
       schedule_verify();
     | _ => schedule_cold()
-    };
+    }
   };
 };
