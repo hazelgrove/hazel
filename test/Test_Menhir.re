@@ -316,7 +316,7 @@ let concave_marker_equivalent_test = (name: string, actual: string) =>
 let h = "\xe2\xa7\x96";
 let concave_marker_tests = [
   /* Exp: looser than every operator, tighter than `;` and the
-     structural bodies (Precedence.concave_grout = 34) */
+     structural bodies (Precedence.concave_grout = 35) */
   concave_marker_equivalent_test(
     "exp: among operators",
     "1 + 2 " ++ h ++ " 3 * 4",
@@ -324,6 +324,10 @@ let concave_marker_tests = [
   concave_marker_equivalent_test(
     "exp: after ||",
     "true || false " ++ h ++ " true",
+  ),
+  concave_marker_equivalent_test(
+    "exp: after ==>",
+    "false ==> true " ++ h ++ " 1",
   ),
   concave_marker_equivalent_test("exp: seq absorbs", "1; 2 " ++ h ++ " 3"),
   concave_marker_equivalent_test(
