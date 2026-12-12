@@ -578,59 +578,108 @@ let test_pos_after_premise_edits = () => {
   );
 };
 
-/* Each landing position must name an existing cell of the edited model, and
-   nested pops/pushes must follow the cell. */
-let test_pos_after_premise_edits_valid = () => {
+/* A premise-edit fixture whose cells can be told apart: the derivation
+   `root (∧-I) <- mid (∨-I-L) <- leaf (⊃-I)`. Every existing cell carries its
+   own rule, and cells created by an edit carry none, so the rule at a
+   landing position names the cell the selection landed on. */
+let premise_root = Web.DerivationExercise.Trees(0, Value);
+let premise_mid = Web.DerivationExercise.Trees(0, Children(0, Value));
+let premise_leaf =
+  Web.DerivationExercise.Trees(0, Children(0, Children(0, Value)));
+
+let tagged_eds = (): Web.DerivationExercise.eds => {
   open Web.DerivationExercise;
-  let valid = (msg, eds: eds, pos) => {
-    let (i, tp) = get_trees_pos(pos);
-    check(
-      bool,
-      msg,
-      true,
-      i < List.length(eds.trees)
-      && Result.is_ok(
-           try(Ok(ignore(Tree.nth(List.nth_exn(eds.trees, i), tp)))) {
-           | _ => Error()
-           },
-         ),
-    );
-  };
   let eds = eds_of_blank_spec();
-  let root = Trees(0, Value);
-  let eds1 = add_premise(eds, ~pos=root, ~index=0);
-  let eds2 = add_premise(eds1, ~pos=Trees(0, Children(0, Value)), ~index=0);
-  let nested = Trees(0, Children(0, Children(0, Value)));
-  valid(
-    "add_premise lands on the new cell",
-    eds1,
-    pos_after_add_premise(~pos=root, ~index=0),
+  let eds = add_premise(eds, ~pos=premise_root, ~index=0);
+  let eds = add_premise(eds, ~pos=premise_mid, ~index=0);
+  eds
+  |> switch_rule(~pos=premise_root, ~rule=Some(RuleImage.And_I))
+  |> switch_rule(~pos=premise_mid, ~rule=Some(RuleImage.Or_I_L))
+  |> switch_rule(~pos=premise_leaf, ~rule=Some(RuleImage.Implies_I));
+};
+
+/* The rule of the deduction at [pos] in [eds], which names the cell
+   (`Some(None)` for a cell an edit created); `None` when [pos] holds no
+   deduction (it is missing or an abbreviation reference). */
+let landed_on =
+    (eds: Web.DerivationExercise.eds, pos: Web.DerivationExercise.pos)
+    : option(option(RuleImage.t)) => {
+  let (i, tree_pos) = Web.DerivationExercise.get_trees_pos(pos);
+  switch (
+    try(Some(Tree.nth(List.nth_exn(eds.trees, i), tree_pos))) {
+    | _ => None
+    }
+  ) {
+  | Some(Web.DerivationExercise.Abbr.Just({rule, _})) => Some(rule)
+  | Some(Abbr(_))
+  | None => None
+  };
+};
+
+let landing: testable(option(option(RuleImage.t))) =
+  option(option(testable(Fmt.of_to_string(RuleImage.show), (==))));
+
+let created = Some(None);
+let cell = rule => Some(Some(rule));
+
+/* After each premise edit the selection lands on the cell the edit affected:
+   the created cell, the removed premise's parent, or the moved cell. */
+let test_pos_after_premise_edits_land = () => {
+  open Web.DerivationExercise;
+  let eds = tagged_eds();
+  let lands = (msg, expected, ~edit, ~select) =>
+    check(landing, msg, expected, landed_on(edit(eds), select));
+  lands(
+    "add_premise lands on the new cell, not its sibling",
+    created,
+    ~edit=add_premise(~pos=premise_root, ~index=1),
+    ~select=pos_after_add_premise(~pos=premise_root, ~index=1),
   );
-  valid(
-    "nested add_premise lands on the new cell",
-    eds2,
-    pos_after_add_premise(~pos=Trees(0, Children(0, Value)), ~index=0),
+  lands(
+    "nested add_premise lands on the new cell, not the shifted one",
+    created,
+    ~edit=add_premise(~pos=premise_mid, ~index=0),
+    ~select=pos_after_add_premise(~pos=premise_mid, ~index=0),
   );
-  valid(
-    "nested del_premise lands on the parent",
-    del_premise(eds2, ~pos=nested),
-    pos_after_del_premise(eds2, ~pos=nested),
+  lands(
+    "nested del_premise lands on the parent, not the root",
+    cell(RuleImage.Or_I_L),
+    ~edit=del_premise(~pos=premise_leaf),
+    ~select=pos_after_del_premise(eds, ~pos=premise_leaf),
   );
-  valid(
-    "nested pop_premise lands on the new abbr",
-    pop_premise(eds2, ~pos=nested),
-    pos_after_pop_premise(~pos=nested),
+  lands(
+    "nested pop_premise lands on the popped cell",
+    cell(RuleImage.Implies_I),
+    ~edit=pop_premise(~pos=premise_leaf),
+    ~select=pos_after_pop_premise(~pos=premise_leaf),
   );
-  let popped = pop_premise(eds2, ~pos=nested);
-  valid(
+  /* Popping `leaf` puts it in tree 0 and leaves a reference to it in its
+     old place, which is now in tree 1. */
+  let popped = pop_premise(eds, ~pos=premise_leaf);
+  let reference = Trees(1, Children(0, Children(0, Value)));
+  check(
+    landing,
     "push_premise lands on the pushed cell",
-    push_premise(popped, ~pos=Trees(1, Value)),
-    pos_after_push_premise(~pos=Trees(1, Value)),
+    cell(RuleImage.Implies_I),
+    landed_on(
+      push_premise(popped, ~pos=reference),
+      pos_after_push_premise(~pos=reference),
+    ),
   );
-  valid(
-    "add_abbr lands on the new abbr",
-    add_abbr(eds, ~index=1),
-    pos_after_add_abbr(~index=1),
+  check(
+    landing,
+    "del_premise of a top-level abbr lands on the next tree",
+    cell(RuleImage.And_I),
+    landed_on(
+      del_premise(popped, ~pos=Trees(0, Value)),
+      pos_after_del_premise(popped, ~pos=Trees(0, Value)),
+    ),
+  );
+  lands(
+    "add_abbr lands on the new abbr, not the shifted tree",
+    created,
+    ~edit=add_abbr(~index=0),
+    ~select=pos_after_add_abbr(~index=0),
   );
 };
 
@@ -786,9 +835,9 @@ let tests = (
       test_pos_after_premise_edits,
     ),
     test_case(
-      "premise-edit selection lands on existing cells",
+      "premise edits land on the affected cell",
       `Quick,
-      test_pos_after_premise_edits_valid,
+      test_pos_after_premise_edits_land,
     ),
     test_case("add_abbr grows trees", `Quick, test_add_abbr_grows_trees),
     test_case("del_abbr shrinks trees", `Quick, test_del_abbr_shrinks_trees),
