@@ -370,6 +370,87 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Segment.map_deep changing one inner tile keeps everything else",
+      `Quick,
+      () => {
+        let seg = segment_of(program);
+        let find = (lbl, seg) =>
+          switch (
+            find_tile(
+              t => List.equal(String.equal, Tile.label(t), lbl),
+              seg,
+            )
+          ) {
+          | Some(t) => t
+          | None => fail("no tile " ++ String.concat(~sep=" ", lbl))
+          };
+        /* The `2` inside `(2 + 3)`, in the second let's definition. */
+        let two = find(["2"], seg);
+        let three = find(["3"], seg);
+        /* A transform that copies the `2` tile wherever it sits; it
+           returns a fresh list for every segment. */
+        let out =
+          Segment.map_deep(
+            s => List.concat_map(s, ~f=replace_by_copy(two.id)),
+            seg,
+          );
+        check(bool, "the segment changed", false, phys_equal(out, seg));
+        let holds_two = (p: Piece.t) =>
+          Option.is_some(
+            find_tile((t: Tile.t) => Id.equal(t.id, two.id), [p]),
+          );
+        let changed =
+          switch (List.findi(seg, ~f=(_, p) => holds_two(p))) {
+          | Some((i, _)) => i
+          | None => fail("no top-level piece holds the 2")
+          };
+        List.iteri(List.zip_exn(out, seg), ~f=(i, (a, b)) =>
+          check(
+            bool,
+            Printf.sprintf(
+              "top-level piece %d kept iff not the changed one",
+              i,
+            ),
+            i != changed,
+            phys_equal(a, b),
+          )
+        );
+        check(
+          bool,
+          "the 2 is a new object",
+          false,
+          phys_equal(find(["2"], out), two),
+        );
+        check(
+          bool,
+          "its sibling 3 is the same object",
+          true,
+          phys_equal(find(["3"], out), three),
+        );
+        let let_b = find(["let", "=", "in"], [List.nth_exn(seg, changed)]);
+        let let_b' =
+          find(["let", "=", "in"], [List.nth_exn(out, changed)]);
+        check(
+          bool,
+          "the let's pattern child is the same object",
+          true,
+          phys_equal(
+            List.nth_exn(let_b'.children, 0),
+            List.nth_exn(let_b.children, 0),
+          ),
+        );
+        check(
+          bool,
+          "the let's definition child changed",
+          false,
+          phys_equal(
+            List.nth_exn(let_b'.children, 1),
+            List.nth_exn(let_b.children, 1),
+          ),
+        );
+      },
+    ),
   ]
   @ (
     bench_enabled
