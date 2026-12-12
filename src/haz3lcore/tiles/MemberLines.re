@@ -12,18 +12,28 @@
 
 open Util;
 
-let at_members = (sort: Sort.t) => sort == Sort.Mod || sort == Sort.Sig;
+/* a sort whose level is a member list: a module's body, or a
+   signature's */
+let at_members = (sort: Sort.t): bool =>
+  switch (sort) {
+  | Sort.Mod
+  | Sort.Sig => true
+  | Sort.Drv(_)
+  | Sort.Any
+  | Sort.Pat
+  | Sort.Typ
+  | Sort.TPat
+  | Sort.Rul
+  | Sort.Exp
+  | Sort.MPat => false
+  };
 
 /* a form only a member level holds (every mold of its label is Mod or
    Sig sorted) */
 let is_member_label = (label: Label.t): bool =>
   switch (Form.base_molds(label)) {
   | [] => false
-  | molds =>
-    List.for_all(
-      (m: Mold.t) => m.out == Sort.Mod || m.out == Sort.Sig,
-      molds,
-    )
+  | molds => List.for_all((m: Mold.t) => at_members(m.out), molds)
   };
 
 let is_member_head = (p: Piece.t): bool =>

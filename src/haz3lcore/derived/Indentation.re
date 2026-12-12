@@ -220,7 +220,7 @@ let is_module_semi = (p: Piece.t): bool =>
 
 /* a `{`'s member list: a module's members, or a signature's */
 let is_member_body = (t: Tile.t): bool =>
-  List.exists(s => s == Sort.Mod || s == Sort.Sig, Tile.mold(t).in_);
+  List.exists(MemberLines.at_members, Tile.mold(t).in_);
 
 /* Check if piece is convex grout (hole for missing expression/pattern) */
 let is_convex_grout = (p: Piece.t): bool =>

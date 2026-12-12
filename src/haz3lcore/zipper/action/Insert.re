@@ -102,7 +102,7 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
-  if (t == ";" && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
+  if (t == ";" && MemberLines.at_members(parent_sort)) {
     parent_sort;
   } else {
     switch (member_head_sort(t, z, ~root)) {
