@@ -190,7 +190,8 @@ let find_t = (t: Tile.t, map): measurement => {
   };
 };
 /* A splice consumes zero width in its parent's coordinate frame; its
- * intrinsic size comes from [segment_bbox] and the splice's actual on-screen placement is decided by its parent projector's view. */
+ * intrinsic size comes from [segment_bbox] and the splice's actual
+ * on-screen placement is decided by its parent projector's view. */
 let find_splice_placeholder = (s: Base.splice, map): measurement => {
   let origin =
     switch (Id.Map.find_opt(s.id, map.grout)) {
