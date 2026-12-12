@@ -54,6 +54,33 @@ let marks_anywhere = (name, program, expected) =>
 let one_mark_anywhere = (name, program, message) =>
   marks_anywhere(name, program, [message]);
 
+/* Exactly one node is marked, it is a type, and its message is `message`. */
+let one_mark_on_typ = (name, program, message) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let map = statics(parse_exp(program));
+      check(
+        list(string),
+        "marked types' messages",
+        [message],
+        Statics.Map.error_ids(map)
+        |> List.filter_map(~f=id => Statics.Map.lookup(id, map))
+        |> List.map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoTyp(_) =>
+               Haz3lcore.ErrorPrint.string_of_marks(
+                 info,
+                 Info.marks_of(info),
+               )
+             | _ => "not a type: " ++ Sort.show(Info.sort_of(info))
+             }
+           ),
+      );
+    },
+  );
+
 /* No node is marked. */
 let unmarked = (name, program) =>
   test_case(name, `Quick, () =>
@@ -468,19 +495,19 @@ let tests = (
       {|case [1] | [1, "s"] => 0 | _ => 1 end|},
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
+    one_mark_on_typ(
       "An ascription that does not fit is marked on its type",
       {|let x : Int = ("s" : String) in x|},
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
+    one_mark_on_typ(
       "An ascription is marked on the part of its type that does not fit",
       {|let p : (a=Int, b=[Int]) = ((a=1, b=["s"]) : (a=Int, b=[String])) in p|},
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
+    one_mark_on_typ(
       "A pattern's ascription is marked on its type",
-      "let f : Int -> Int = fun (x : String) -> 1 in f(1)",
+      "case 1 | (x : String) => 0 end",
       "Expecting type Int but got inconsistent type String",
     ),
     test_case(
@@ -541,7 +568,7 @@ let tests = (
       "type F = Int -> Int in let f : F = (? : String -> Int) in f",
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
+    one_mark_on_typ(
       "A pattern's ascription with a tuple type is marked on the entry that does not fit",
       "case (1, 2) | ((a, b) : (Int, String)) => a end",
       "Expecting type Int but got inconsistent type String",
