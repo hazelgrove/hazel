@@ -386,8 +386,8 @@ let deactivate = (): unit => {
 
 /* Extract point from mouse event */
 let point_of_mouse_event = (evt: Js.t(Dom_html.mouseEvent)): point => {
-  x: float_of_int(int_of_float(Js.to_float(evt##.clientX))),
-  y: float_of_int(int_of_float(Js.to_float(evt##.clientY))),
+  x: Js.to_float(evt##.clientX),
+  y: Js.to_float(evt##.clientY),
 };
 
 /* Extract rect from DOM element */
