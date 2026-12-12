@@ -79,6 +79,27 @@ let fold_raised_when_expanded =
     )
   );
 
+let hover_above_expanded =
+  with_css(css =>
+    switch (
+      block_after(
+        css,
+        ".projector.fold:has(.hover-view:not(.always-render))",
+      ),
+      block_after(css, ".projector.fold:hover {"),
+    ) {
+    | (Some(expanded), Some(hover)) =>
+      check(
+        bool,
+        "expanded fold sits below the hovered fold",
+        true,
+        contains(expanded, "var(--projector-overlay-z) - 1")
+        && contains(hover, "z-index: var(--projector-overlay-z);"),
+      )
+    | _ => fail("missing expanded or hover fold rule")
+    }
+  );
+
 let tests = (
   "FoldProjectorCss",
   [
@@ -89,5 +110,6 @@ let tests = (
     ),
     test_case("open fold is raised", `Quick, fold_raised_when_open),
     test_case("expanded fold is raised", `Quick, fold_raised_when_expanded),
+    test_case("hovered fold above expanded", `Quick, hover_above_expanded),
   ],
 );
