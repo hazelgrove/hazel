@@ -2,9 +2,15 @@
    class, type and any error. Each sort-specific view renders that
    description for a given info on its own. */
 
+/** What one draw of the status depends on beyond the globals: the panel
+    makes its own; any other caller takes the default, which expands no
+    alias. */
+type render;
+
 let exp_view:
   (
     ~globals: Globals.t,
+    ~render: render=?,
     ~show_type_colon: bool=?,
     Language.Cls.t,
     Language.Message.t,
@@ -15,6 +21,7 @@ let exp_view:
 let pat_view:
   (
     ~globals: Globals.t,
+    ~render: render=?,
     ~show_type_colon: bool=?,
     Language.Cls.t,
     Language.Message.t,
@@ -25,6 +32,7 @@ let pat_view:
 let typ_view:
   (
     ~globals: Globals.t,
+    ~render: render=?,
     ~ctx: Language.Ctx.t,
     Language.Cls.t,
     ~marks: list(Language.Mark.t),
@@ -36,6 +44,7 @@ let typ_view:
 let tpat_view:
   (
     ~globals: Globals.t,
+    ~render: render=?,
     ~ctx: Language.Ctx.t,
     Language.Cls.t,
     ~marks: list(Language.Mark.t),

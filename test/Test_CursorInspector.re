@@ -713,5 +713,41 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "only the panel's own draw expands aliases",
+      `Quick,
+      () => {
+        let globals = panel_globals(~expanded=true, ());
+        let expansions = view =>
+          List.length(with_class("ci-alias-expansion", view));
+        let panel = () =>
+          Web.CursorInspector.expanded_view(
+            ~globals,
+            caret_on(Some(alias_use(long_shape, "P"))),
+          );
+        check(int, "the panel", 1, expansions(panel()));
+        /* each draw has its own record of what it has shown */
+        check(int, "the panel drawn again", 1, expansions(panel()));
+        switch (alias_use(long_shape, "P")) {
+        | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+          check(
+            int,
+            "a type drawn on its own while the panel is open",
+            0,
+            expansions(
+              Web.CursorInspector.typ_view(
+                ~globals,
+                ~ctx,
+                cls,
+                ~marks,
+                ~message,
+                ~warnings,
+              ),
+            ),
+          )
+        | _ => fail("expected a type")
+        };
+      },
+    ),
   ],
 );
