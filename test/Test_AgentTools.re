@@ -5170,6 +5170,46 @@ let whitespace_normalization_tests = (
       },
     ),
     test_case(
+      "a top-level delete next to a comment keeps one space around it",
+      `Quick,
+      () => {
+        check_edits(
+          "let x = 1 in # c # let y = 2 in x",
+          [
+            (Delete(BindingClause, "y"), "let x = 1 in # c # x"),
+            (Delete(BindingClause, "x"), "# c # let y = 2 in x"),
+          ],
+        );
+        check_edits(
+          "let x = 1 in let y = 2 in# c # x",
+          [(Delete(BindingClause, "y"), "let x = 1 in # c # x")],
+        );
+        check_edits(
+          "let x = 1 in # c # let y = 2 in let w = 3 in x",
+          [
+            (Delete(BindingClause, "y"), "let x = 1 in # c # let w = 3 in x"),
+          ],
+        );
+        check_edits(
+          "let x = 1 in let y = 2 in # c # let w = 3 in x",
+          [
+            (Delete(BindingClause, "y"), "let x = 1 in # c # let w = 3 in x"),
+          ],
+        );
+        check_edits(
+          "let x = 1 in\nlet y = 2 in # c #\nx",
+          [(Delete(BindingClause, "y"), "let x = 1 in # c #\nx")],
+        );
+        check_edits(
+          "let x = 1 in\n# c #\nlet y = 2 in\nx",
+          [
+            (Delete(BindingClause, "x"), "# c #\nlet y = 2 in\nx"),
+            (Delete(BindingClause, "y"), "let x = 1 in\n# c #\nx"),
+          ],
+        );
+      },
+    ),
+    test_case(
       "normalization is idempotent across edits",
       `Quick,
       () => {
@@ -5868,15 +5908,24 @@ let module_member_tests = (
             ),
           ],
         );
-        /* KNOWN LIMITATION (review bug 3, not a regression; dev is worse): a
-           comment before a deleted member's `;` ends up flush against the
-           next member */
+        /* a comment before a deleted member's `;` keeps its own line */
         check_edits(
           "module M = {\n  let x = 1;\n  let y = 2 # c #;\n  let w = 3\n} in\nM.x",
           [
             (
               Delete(BindingClause, "M/y"),
-              "module M = {\n  let x = 1;\n  # c #let w = 3\n} in\nM.x",
+              "module M = {\n  let x = 1;\n  # c #\n  let w = 3\n} in\nM.x",
+            ),
+          ],
+        );
+        /* deleting a tight member leaves one `;`, not a `;;` token (the
+           space after `{` is the known limitation below) */
+        check_edits(
+          "module M = {let x = 1;let y = 2;let w = 3} in M.x",
+          [
+            (
+              Delete(BindingClause, "M/y"),
+              "module M = { let x = 1;let w = 3} in M.x",
             ),
           ],
         );

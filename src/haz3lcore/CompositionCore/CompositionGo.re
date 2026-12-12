@@ -604,15 +604,23 @@ module Local = {
         | [p, ...rest] when is_ws(p) => drop_ws(rest)
         | _ => ps
         };
-      /* Relies on the first arm: the caller only reaches here when the next
-         member token is a `;`, so the general arm stops there rather than
-         walking on to a later `;`. */
-      let rec drop_join_after = ps =>
+      /* The caller only reaches here when the next member token is a `;`,
+         so only whitespace and comments come before it. A comment before
+         the `;` stays, and then so does the whitespace after it, which now
+         ends the comment's line rather than gluing it to the next member.
+         Any other token means there is no join to drop: stop there. */
+      let rec drop_join_after = (~kept_comment=false, ps) =>
         switch (ps) {
         | [] => []
-        | [p, ...rest] when is_semi(p) => drop_ws(rest)
-        | [p, ...rest] when is_ws(p) => drop_join_after(rest)
-        | [p, ...rest] => [p, ...drop_join_after(rest)]
+        | [p, ...rest] when is_semi(p) =>
+          kept_comment ? rest : drop_ws(rest)
+        | [Piece.Secondary({content: Whitespace(_), _}), ...rest] =>
+          drop_join_after(~kept_comment, rest)
+        | [Piece.Secondary({content: Comment(_), _}) as p, ...rest] => [
+            p,
+            ...drop_join_after(~kept_comment=true, rest),
+          ]
+        | [Piece.Tile(_) | Piece.Grout(_) | Piece.Projector(_), ..._] => ps
         };
       /* rev: the pieces before the hole, nearest first */
       let drop_join_before = rev =>
@@ -794,6 +802,26 @@ module Local = {
           )
           |> List.rev
         );
+      /* Whitespace touching the surviving gap's whitespace goes; a comment
+         from another gap stays, with the whitespace on its far side */
+      let settle = (j, gap) => {
+        let survives = p => from(p) == Some(j);
+        let rec go = (run, ps) =>
+          switch (ps) {
+          | [p, ...rest] when is_ws(p) => go([p, ...run], rest)
+          | _ =>
+            let run = List.rev(run);
+            let run =
+              List.exists(run, ~f=survives)
+                ? List.filter(run, ~f=survives) : run;
+            switch (ps) {
+            | [] => run
+            | [p, ...rest] => run @ [p, ...go([], rest)]
+            };
+          };
+        let kept = go([], gap);
+        List.length(kept) == List.length(gap) ? gap : kept;
+      };
       let settled =
         inner
         |> List.filter_map(~f=k =>
@@ -801,10 +829,7 @@ module Local = {
              | [] => None
              | os =>
                let j = binding(k) ? List.hd_exn(os) : List.last_exn(os);
-               let (kept, dropped) =
-                 List.partition_tf(gaps[k], ~f=p => from(p) == Some(j));
-               List.for_all(dropped, ~f=is_ws)
-                 ? Some((k, dropped == [] ? gaps[k] : kept)) : None;
+               Some((k, settle(j, gaps[k])));
              }
            );
       let settled_at = Int.Map.of_alist_exn(settled);
@@ -842,7 +867,15 @@ module Local = {
       let fixed_at = Int.Map.of_alist_exn(fixed);
       let gap = k => Option.value(Map.find(fixed_at, k), ~default=gaps[k]);
       let keep = fixed |> List.concat_map(~f=snd) |> ids;
-      let g0' = List.filter(g0, ~f=p => from(p) == None || !is_ws(p));
+      /* a removed first binding's join leaves the program's start, up to
+         the first comment it carried */
+      let rec lead = ps =>
+        switch (ps) {
+        | [p, ...rest] when is_ws(p) =>
+          from(p) == None ? [p, ...lead(rest)] : lead(rest)
+        | _ => ps
+        };
+      let g0' = lead(g0);
       List.for_all(fixed, ~f=((k, g)) => phys_equal(g, gaps[k]))
       && List.length(g0') == List.length(g0)
         ? (seg, keep)
@@ -1321,10 +1354,20 @@ module Local = {
         )
       ) {
       | Some(z') =>
-        switch (Destruct.go(Local(Left, ByChar), z', ~root=Exp)) {
+        /* Delete the selected term and regrout, without the keystroke
+           path's token merge (Destruct.go): a deleted term leaves a hole
+           between its neighbours, never a fused token. In a tight module,
+           `;let y = 2;` would otherwise leave one `;;` token. */
+        Grout.suppressed_space := None;
+        switch (Destruct.destruct(Left, z', ~root=Exp)) {
         | None => Error(Action.Failure.Cant_destruct)
-        | Some(z'') => Ok(z'')
-        }
+        | Some(z'') =>
+          Ok(
+            z''
+            |> Zipper.remold_regrout(Left, ~root=Exp)
+            |> Zipper.rescan_reassemble(Left, ~root=Exp),
+          )
+        };
       | None => Error(Action.Failure.Cant_select)
       };
     };
