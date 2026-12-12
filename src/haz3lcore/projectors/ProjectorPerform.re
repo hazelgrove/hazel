@@ -85,7 +85,11 @@ let rec unsplice_segment = (seg: Base.segment): Base.segment =>
   List.concat_map(
     (p: Base.piece) =>
       switch (p) {
-      | Splice(s) => unsplice_segment(s.content)
+      | Splice(s) =>
+        /* Keep the splice's implicit grouping (see Base.splice_needs_parens) */
+        let content = unsplice_segment(s.content);
+        Base.splice_needs_parens(s.content)
+          ? [Segment.parenthesize(content)] : content;
       | Tile(t) => [
           Tile({
             ...t,

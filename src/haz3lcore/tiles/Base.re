@@ -63,6 +63,30 @@ let unparenthesize = (piece: piece): segment =>
   | _ => [piece]
   };
 
+/* A splice is an implicit group: its content parses as one operand of the
+ * surrounding syntax however loosely it binds (a cell holding `1, 5` is the
+ * tuple `(1, 5)`). Whenever a splice is dissolved into text or into plain
+ * syntax, that grouping must become explicit parentheses, or the program
+ * changes meaning. Parentheses are redundant only when the content, ignoring
+ * whitespace and comments, is a single convex piece. */
+let splice_needs_parens = (content: segment): bool =>
+  switch (
+    List.filter(
+      fun
+      | Secondary(_) => false
+      | _ => true,
+      content,
+    )
+  ) {
+  | [
+      Tile({mold: {nibs: ({shape: Convex, _}, {shape: Convex, _}), _}, _}),
+    ]
+  | [Grout({shape: Convex, _})]
+  | [Projector(_)]
+  | [Splice(_)] => false
+  | _ => true
+  };
+
 let rec segment_to_string =
         (
           ~holes=" ",
@@ -120,14 +144,16 @@ and piece_to_string =
       projector_to_segment(p),
     )
   | Splice(s) =>
-    segment_to_string(
-      ~holes,
-      ~concave_holes,
-      ~refractors,
-      ~refractor_seg_to_seg,
-      ~projector_to_segment,
-      s.content,
-    )
+    let content =
+      segment_to_string(
+        ~holes,
+        ~concave_holes,
+        ~refractors,
+        ~refractor_seg_to_seg,
+        ~projector_to_segment,
+        s.content,
+      );
+    splice_needs_parens(s.content) ? "(" ++ content ++ ")" : content;
   }
 and tile_to_string =
     (
