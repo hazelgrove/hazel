@@ -4,6 +4,9 @@ let collect_stream_state:
 /* collector state threaded between chunks; keyed by elab identity */
 module Inc: {
   type t;
+  /* the two share one index of the elab, i.e. no re-index between them
+     (for tests) */
+  let shares_index: (t, t) => bool;
 };
 
 /* as [collect_stream_state], but O(chunk + frontier) per call; returns

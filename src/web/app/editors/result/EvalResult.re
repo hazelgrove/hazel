@@ -24,6 +24,11 @@ module Model = {
     dynamics: Calc.saved(option(Dynamics.t)),
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
+    /* this editor's incremental stream-collector state, so folding its
+       stream stays O(chunk) however the worker orders editors' runs */
+    stream_inc:
+      [@sexp.opaque] [@yojson.opaque] [@opaque]
+      Calc.saved(option(StreamCollector.Inc.t)),
     pending_eval_ids: list(Id.t),
     /* the pending-eval highlight is for re-evaluation after user edits;
        load-time evals (the whole program pending) show none. load frames
@@ -49,6 +54,7 @@ module Model = {
     dynamics: Calc.Pending,
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
+    stream_inc: Calc.Pending,
     pending_eval_ids: [],
     edited_since_load: false,
     settled: false,
@@ -154,10 +160,6 @@ let prune_for_display = (e: Exp.t): Exp.t =>
 
 module Update = {
   open Updated;
-
-  /* incremental stream-collector state: keyed inside by elab identity,
-     so a new evaluation (new elab) resets it automatically */
-  let stream_inc: ref(option(StreamCollector.Inc.t)) = ref(None);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
@@ -275,6 +277,7 @@ module Update = {
           dynamics,
           streaming_outbox,
           streaming_state,
+          stream_inc,
           pending_eval_ids,
           edited_since_load,
           settled,
@@ -395,6 +398,9 @@ module Update = {
       | OldValue(ProgramResult.ResultFail(_)) => []
       };
 
+    /* the collector state after this call: unchanged unless the stream
+       is folded below */
+    let stream_inc = ref(Calc.get_saved(None, stream_inc));
     let streaming_state =
       streaming_state
       |> {
@@ -539,6 +545,7 @@ module Update = {
       dynamics: dynamics |> Calc.save,
       streaming_outbox: streaming_outbox |> Calc.save,
       streaming_state: streaming_state |> Calc.save,
+      stream_inc: Calc.Calculated(stream_inc^),
       pending_eval_ids,
       edited_since_load: edited_since_load || is_edited && settled,
       settled: Model.settle(settled, Calc.get_value(result)),

@@ -125,6 +125,8 @@ module Inc = {
     };
   };
 
+  let shares_index = (a: t, b: t): bool => a.enter === b.enter;
+
   /* None when the stream names an id the index lacks; the caller then
      falls back to the full walk */
   let absorb =
