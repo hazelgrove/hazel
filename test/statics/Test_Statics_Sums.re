@@ -41,11 +41,8 @@ let tests = (
           x,
         );
         check("fun", "type T = +X(Int)+Y in fun X -> 1", x);
-        check(
-          "nullary",
-          "type T = +X(Int)+Y in case (Y : T) | (X)(n) => n | Y => 2 end",
-          [],
-        );
+        check("nullary fun", "type T = +X(Int)+Y in fun Y -> 1", []);
+        check("nullary let", "type T = +X(Int)+Y in let Y = Y in ?", []);
       },
     ),
     Alcotest.test_case(
