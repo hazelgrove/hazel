@@ -166,7 +166,51 @@ let is_bare_label = (e: Language.Exp.t): bool =>
   switch (Exp.term_of(e)) {
   | Label(_)
   | ExplicitNonlabel => true
-  | _ => false
+  | EmptyHole
+  | Invalid(_)
+  | Atom(_)
+  | DrvQuote(_)
+  | Constructor(_)
+  | Deferral(_)
+  | Var(_)
+  | LivelitName(_)
+  | Undefined
+  | MultiHole(_)
+  | DynamicErrorHole(_, _)
+  | ListLit(_)
+  | Fun(_, _, _, _)
+  | TypFun(_, _, _)
+  | TupLabel(_, _)
+  | Tuple(_)
+  | TupleExtension(_, _)
+  | Dot(_, _)
+  | Let(_, _, _)
+  | Theorem(_, _, _)
+  | ProofObject(_)
+  | Forall(_, _)
+  | FixF(_, _, _)
+  | TyAlias(_, _, _)
+  | Use(_, _)
+  | Ap(_, _, _)
+  | TypAp(_, _)
+  | DeferredAp(_, _)
+  | If(_, _, _)
+  | Seq(_, _)
+  | Test(_)
+  | HintedTest(_, _)
+  | Filter(_, _)
+  | Closure(_, _)
+  | Parens(_)
+  | Projector(_, _)
+  | Cons(_, _)
+  | ListConcat(_, _)
+  | UnOp(_, _)
+  | BinOp(_, _, _)
+  | BuiltinFun(_)
+  | Match(_, _)
+  | Asc(_, _)
+  | Module(_)
+  | ModuleExp(_, _, _) => false
   };
 
 let differing_subs =
