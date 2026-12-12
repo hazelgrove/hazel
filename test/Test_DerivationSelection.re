@@ -114,6 +114,28 @@ let setup_on_fresh_pad = () =>
     selects_an_editor(DerivationExercise.Setup, blank_pad()),
   );
 
+/* Worker results are routed back by position to whatever pad is current,
+   so one requested on the deep pad can land on a fresh pad that has no
+   cell there. It used to raise from DerivationExercise.get_stitched; now
+   it is dropped. */
+let late_result_on_fresh_pad = () => {
+  let m = blank_pad();
+  let updated =
+    DerivationExerciseMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      Editor(
+        premise_of_goal,
+        ResultAction(
+          UpdateResult(Language.ProgramResult.ResultFail(Timeout)),
+        ),
+      ),
+      m,
+    );
+  check(bool, "the pad is unchanged", true, phys_equal(updated.model, m));
+};
+
 let tests = (
   "DerivationSelection",
   [
@@ -138,5 +160,10 @@ let tests = (
       abbreviation_leaf_selects_nothing,
     ),
     test_case("Setup on a fresh pad is selected", `Quick, setup_on_fresh_pad),
+    test_case(
+      "a late worker result on a fresh pad is dropped",
+      `Quick,
+      late_result_on_fresh_pad,
+    ),
   ],
 );

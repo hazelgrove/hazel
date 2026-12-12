@@ -329,12 +329,19 @@ module Update = {
       | None => Updated.return_quiet(model)
       }
     | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
-      let cell = DerivationExercise.get_stitched(pos, model.cells);
-      let* new_cell = CellEditor.Update.update(~settings, action, cell);
-      {
-        ...model,
-        cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
-      };
+      /* Worker results come back by position to whatever derivation is
+         current, so one requested before switching to a smaller pad or
+         exercise, or before a tree-shape edit, may have no cell to land
+         on; it is dropped. */
+      switch (DerivationExercise.find_stitched(pos, model.cells)) {
+      | None => Updated.return_quiet(model)
+      | Some(cell) =>
+        let* new_cell = CellEditor.Update.update(~settings, action, cell);
+        {
+          ...model,
+          cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
+        };
+      }
     | Editor(_, ResultAction(_)) => Updated.return_quiet(model)
     | MapEditor(f) =>
       let editors = model.editors |> f;
