@@ -407,7 +407,10 @@ module CodeScroll = {
   let visible_x = (scroller: Js.t(Dom_html.element)): (float, float) => {
     let rect = scroller##getBoundingClientRect;
     let line_numbers =
-      scroller##querySelector(Js.string(".line-numbers")) |> Js.Opt.to_option;
+      scroller##querySelector(
+        Js.string(":scope > .code-editor > .line-numbers"),
+      )
+      |> Js.Opt.to_option;
     let left =
       switch (line_numbers) {
       | Some(line_numbers) => line_numbers##getBoundingClientRect##.right

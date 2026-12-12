@@ -89,6 +89,10 @@ let tick = () => {
     | Some(f) => f()
     | None => ()
     };
+  } else {
+    /* Reached the end, with the pointer still: stop polling until it
+     * moves again (update restarts the timer). */
+    clear_timer();
   };
 };
 
