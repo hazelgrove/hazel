@@ -260,38 +260,47 @@ let ctx_of: t => Ctx.t =
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
    mapped, and so neither can the whole. InfoDrv holds no ctx. */
+let map_label_inference_ctx =
+    (go: 'a => option('a), li: option(label_inference('a)))
+    : option(option(label_inference('a))) =>
+  switch (li) {
+  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    let+ pre_labeled_info = go(pre_labeled_info);
+    Some(
+      SingletonLabelInference({
+        label,
+        pre_labeled_info,
+      }),
+    );
+  | Some(MultiLabelInference(_))
+  | None => Some(li)
+  };
+
+let rec map_exp_ctx = (f: Ctx.t => option(Ctx.t), i: exp): option(exp) => {
+  let* ctx = f(i.ctx);
+  let+ label_inference =
+    map_label_inference_ctx(map_exp_ctx(f), i.label_inference);
+  {
+    ...i,
+    ctx,
+    label_inference,
+  };
+};
+
+let rec map_pat_ctx = (f: Ctx.t => option(Ctx.t), i: pat): option(pat) => {
+  let* ctx = f(i.ctx);
+  let+ label_inference =
+    map_label_inference_ctx(map_pat_ctx(f), i.label_inference);
+  {
+    ...i,
+    ctx,
+    label_inference,
+  };
+};
+
 let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
-  let label_inference = (go, li) =>
-    switch (li) {
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
-      let+ pre_labeled_info = go(pre_labeled_info);
-      Some(
-        SingletonLabelInference({
-          label,
-          pre_labeled_info,
-        }),
-      );
-    | Some(MultiLabelInference(_))
-    | None => Some(li)
-    };
-  let rec exp = (i: exp): option(exp) => {
-    let* ctx = f(i.ctx);
-    let+ label_inference = label_inference(exp, i.label_inference);
-    {
-      ...i,
-      ctx,
-      label_inference,
-    };
-  };
-  let rec pat = (i: pat): option(pat) => {
-    let* ctx = f(i.ctx);
-    let+ label_inference = label_inference(pat, i.label_inference);
-    {
-      ...i,
-      ctx,
-      label_inference,
-    };
-  };
+  let exp = map_exp_ctx(f);
+  let pat = map_pat_ctx(f);
   switch (info) {
   | InfoDrv(_) => Some(info)
   | InfoExp(i) =>

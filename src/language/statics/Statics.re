@@ -2365,11 +2365,7 @@ and uexp_to_info_map =
               Id.Map.set(m, ~key=id, ~data=info);
             }
           );
-        let+ def_info =
-          switch (Info.map_ctx(retail, InfoExp(def_info))) {
-          | Some(InfoExp(i)) => Some(i)
-          | _ => None
-          };
+        let+ def_info = Info.map_exp_ctx(retail, def_info);
         (def_info, def_elab, m);
       };
       let (def, def_elab, p_ana_ctx, m, ty_p_ana) =
@@ -2408,9 +2404,9 @@ and uexp_to_info_map =
           | Some((def, def_elab, m)) =>
             /* A function that never calls itself: the two passes below
                would re-derive the probe's type and then re-run it in
-               def_ctx (with def_base.elab_syn_ty == def_base2.elab_syn_ty, ana_ty_fn picks
-               p_syn.ty), so the probe, moved into def_ctx, is the final
-               analysis. */
+               def_ctx. Both passes synthesize the same type, so ana_ty_fn
+               picks p_syn.ty, and the probe, moved into def_ctx, is the
+               final analysis. */
             (def, def_elab, def_ctx, m, ty_p_ana)
           | None =>
             let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=p_syn.ty, def, m);

@@ -115,6 +115,81 @@ let builtin_length_inside = (name, code) =>
     },
   );
 
+/* Every info inside a reused definition, and every pre-labeled info a
+   label inference keeps, has its ctx repaired: the binder has its
+   synthesized type at each of them, whatever kind of info it is. The
+   definition binds x, so an info is inside it exactly when x is in its
+   ctx. KINDS pins which kinds of info the program reaches. An expression
+   cannot reach the others: statics records InfoMod only for misplaced
+   module parts, a `module M = ...` overwrites its InfoMPat with the
+   pattern of the let it expands to, and Secondary infos are never in
+   the map. */
+let binder_repaired_everywhere_inside = (name, code, kinds) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let rec infos = (info: Info.t) =>
+        switch (info) {
+        | InfoExp({
+            label_inference:
+              Some(SingletonLabelInference({pre_labeled_info, _})),
+            _,
+          }) => [
+            (info, "exp"),
+            ...infos(InfoExp(pre_labeled_info))
+               |> List.map(~f=((i, _)) => (i, "pre_labeled_info")),
+          ]
+        | InfoPat({
+            label_inference:
+              Some(SingletonLabelInference({pre_labeled_info, _})),
+            _,
+          }) => [
+            (info, "pat"),
+            ...infos(InfoPat(pre_labeled_info))
+               |> List.map(~f=((i, _)) => (i, "pre_labeled_info")),
+          ]
+        | InfoExp(_) => [(info, "exp")]
+        | InfoPat(_) => [(info, "pat")]
+        | InfoTyp(_) => [(info, "typ")]
+        | InfoTPat(_) => [(info, "tpat")]
+        | InfoMod(_) => [(info, "mod")]
+        | InfoSig(_) => [(info, "sig")]
+        | InfoMPat(_) => [(info, "mpat")]
+        | Secondary(_) => [(info, "secondary")]
+        | InfoDrv(_) => []
+        };
+      let inside =
+        statics(parse_exp(code))
+        |> Id.Map.data
+        |> List.concat_map(~f=infos)
+        |> List.filter(~f=((info, _)) =>
+             Option.is_some(Ctx.lookup_var(Info.ctx_of(info), "x"))
+           );
+      let foo_types =
+        List.map(inside, ~f=((info, _)) =>
+          Ctx.lookup_var(Info.ctx_of(info), "foo")
+          |> Option.map(~f=(v: Ctx.var_entry) =>
+               Language.Typ.pretty_print(v.typ)
+             )
+        )
+        |> List.dedup_and_sort(~compare=Option.compare(String.compare));
+      Alcotest.check(
+        Alcotest.list(Alcotest.option(Alcotest.string)),
+        "foo's type at every info inside",
+        [Some("Int -> Int")],
+        foo_types,
+      );
+      Alcotest.check(
+        Alcotest.list(Alcotest.string),
+        "kinds of info inside",
+        kinds,
+        List.map(inside, ~f=snd)
+        |> List.dedup_and_sort(~compare=String.compare),
+      );
+    },
+  );
+
 let fact = {|let fact = fun n -> if n == 0 then 1 else n * fact(n - 1) in fact(5)|};
 
 let tests = (
@@ -212,6 +287,17 @@ let tests = (
     builtin_length_inside(
       "a non-recursive let shadowing a builtin sees the builtin inside",
       "let length : Int = fun x -> ? in 1",
+    ),
+    binder_repaired_everywhere_inside(
+      "inside its definition, every kind of info sees the function's type",
+      {|let foo = fun (x : Int) ->
+          let id = typfun A -> fun (y : A) -> y in
+          module M = { type T = Int; let z : T = x } in
+          let s : { let z : Int } = { let z = x } in
+          let a = (a = x) in
+          case (a = x) | 0 => id@<Int>(M.z) | _ => s.z + a end
+        in foo(1)|},
+      ["exp", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
     ),
   ],
 );
