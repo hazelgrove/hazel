@@ -126,13 +126,17 @@ type t('a) = Annotated.t('a, IdTag.t);
    step count does not, a step that copies a whole value (an ascription
    pushed through a list, before #2679).
 
-   Every node built through the constructors here or through a TermBase
-   `map_term` pass counts (the re-id `Exp.replace_all_ids`,
+   Counted: `fresh`, `fresh_deterministic`, `mk_internal`, `mk`,
+   `with_term` (and so `unwrap`'s rewrap), `fast_copy` and `replace_temp`,
+   and every TermBase `map_term` pass (the re-id `Exp.replace_all_ids`,
    `Substitution.in_exp`, and other walks), since `map_term` rebuilds each
-   node with `with_term`. The one exception is a node built by hand, as a
-   record literal `{term, annotation}` or `{...x, term}` outside this file:
-   a copy written that way is invisible to the budgets. The count is global:
-   read it around one evaluation at a time, not across interleaved ones. */
+   node with `with_term`. Not counted: a node built by hand, as a record
+   literal `{term, annotation}` or `{...x, term}` outside these
+   constructors. That includes `FreshGrammar` below: Grammar.Factory's
+   constructors build records with the uncounted `IdTag.fresh`, and the
+   evaluator uses them (Transition's `bool` and `asc`, for one). A copy
+   written that way is invisible to the budgets. The count is global: read
+   it around one evaluation at a time, not across interleaved ones. */
 let built = ref(0);
 
 /* Create term with fresh id and empty secondary */
