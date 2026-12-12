@@ -21,9 +21,11 @@ let testable_exp =
     ).
       exp,
   );
+/* Results keep their closures; tests read them as closed terms, as the
+   CLI prints them (ClosedResult.close). */
 let evaluate = unevaluated => {
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, unevaluated);
-  result;
+  ClosedResult.close(result);
 };
 let dhexp_typ = testable_exp();
 
@@ -195,6 +197,7 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
 
   let (evaluated, _) =
     Evaluator.evaluate(~env=Builtins.env_init, elaborated);
+  let evaluated = ClosedResult.close(evaluated);
   let (new_statics, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), evaluated);
 

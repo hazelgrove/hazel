@@ -10,6 +10,13 @@
   cursor: default;
 }
 
+/* A folded value in an evaluation result: a click unfolds it in place
+   (ResultDisplay) */
+.projector.fold .fold-closure,
+.result .projector.fold .fold-closure {
+  cursor: pointer;
+}
+
 .projector.fold > svg {
   --shadow: var(--shadow-strong);
   filter: drop-shadow(0.7px 0.7px 0px var(--shadow));

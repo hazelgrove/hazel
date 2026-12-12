@@ -65,10 +65,11 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
     ),
-    /* The closure's `T` is the alias; the binder, renamed apart from it by
-       statics, must not print as `T` too. */
+    /* The closure's `T` is the alias. A result keeps `f` as a closure and
+       prints it bound outside the type function (ClosedResult), so the
+       binder `T` can't capture the alias there. */
     test_case(
-      "a result prints a renamed binder apart from the name it shadows",
+      "a result binds a callee outside a binder that would capture its type",
       `Quick,
       () =>
       check(
@@ -78,7 +79,9 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
           exp_to_segment(
             ~settings=
               Settings.of_core(~inline=true, Language.CoreSettings.off),
-            parse_exp({|typfun T1 -> (fun (x : Int) : T -> x, (? : T1))|}),
+            parse_exp(
+              {|let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
+            ),
           )
         )
         |> EditingPrelude.print_seg,

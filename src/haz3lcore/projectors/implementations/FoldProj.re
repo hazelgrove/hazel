@@ -1,7 +1,5 @@
 open Util;
 open ProjectorBase;
-open Virtual_dom.Vdom;
-open Node;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
@@ -9,12 +7,18 @@ type t = {
   text: string,
   expanded: bool,
   always_render: bool,
+  /* A folded value in an evaluation result, at this path into it (see
+     ResultDisplay): the syntax is a stub, and a click asks the result view
+     to unfold it rather than toggling `expanded`. */
+  [@default None]
+  unfold: option(list(string)),
 };
 
 let default: t = {
   text: "⋱",
   expanded: false,
   always_render: false,
+  unfold: None,
 };
 
 let t_of_sexp = (sexp: Sexplib.Sexp.t): t =>
@@ -23,9 +27,15 @@ let t_of_sexp = (sexp: Sexplib.Sexp.t): t =>
   | t => t
   };
 
+[@deriving (show({with_path: false}), sexp, yojson)]
+type fold = t;
+
+open Virtual_dom.Vdom;
+open Node;
+
 module M: Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type model = t;
+  type model = fold;
   [@deriving (show({with_path: false}), sexp, yojson)]
   type action =
     | Toggle;
@@ -63,41 +73,56 @@ module M: Projector = {
   };
 
   let view =
-      ({model, info, local, view_seg, status, _}: View.args(model, action)) =>
+      (
+        {model, info, local, parent, view_seg, status, _}:
+          View.args(model, action),
+      ) =>
     ProjectorBase.View.mk(
-      if (model.always_render) {
-        /* Always render mode: Use checkbox hack for CSS-only toggle */
-        let checkbox_id = "fold-toggle-" ++ Id.to_string(info.id);
-        label(
-          ~attrs=[
-            Attr.create("for", checkbox_id),
-            Attr.classes(["fold-always-render"]),
-          ],
-          [
-            input(
-              ~attrs=[
-                Attr.create("type", "checkbox"),
-                Attr.id(checkbox_id),
-                Attr.classes(["fold-toggle-checkbox"]),
-                Attr.create("style", "display: none;"),
-              ],
-              (),
-            ),
-            text(model.text),
-            hover_view(view_seg, model, info),
-          ],
-        );
-      } else {
+      switch (model.unfold) {
+      | Some(path) =>
         div(
           ~attrs=[
-            Attr.on_double_click(_ =>
-              Option.is_some(status.indication)
-                ? local(Toggle) : Ui_effect.Ignore
-            ),
+            Attr.classes(["fold-closure"]),
+            Attr.title("Click to unfold"),
+            Attr.on_click(_ => parent(UnfoldClosure(path))),
           ],
-          [text(model.text)]
-          @ (model.expanded ? [hover_view(view_seg, model, info)] : []),
-        );
+          [text(model.text)],
+        )
+      | None =>
+        if (model.always_render) {
+          /* Always render mode: Use checkbox hack for CSS-only toggle */
+          let checkbox_id = "fold-toggle-" ++ Id.to_string(info.id);
+          label(
+            ~attrs=[
+              Attr.create("for", checkbox_id),
+              Attr.classes(["fold-always-render"]),
+            ],
+            [
+              input(
+                ~attrs=[
+                  Attr.create("type", "checkbox"),
+                  Attr.id(checkbox_id),
+                  Attr.classes(["fold-toggle-checkbox"]),
+                  Attr.create("style", "display: none;"),
+                ],
+                (),
+              ),
+              text(model.text),
+              hover_view(view_seg, model, info),
+            ],
+          );
+        } else {
+          div(
+            ~attrs=[
+              Attr.on_double_click(_ =>
+                Option.is_some(status.indication)
+                  ? local(Toggle) : Ui_effect.Ignore
+              ),
+            ],
+            [text(model.text)]
+            @ (model.expanded ? [hover_view(view_seg, model, info)] : []),
+          );
+        }
       },
     );
 };

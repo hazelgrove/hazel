@@ -69,7 +69,8 @@ module Update = {
         SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
         SampleFocus(_) |
         Escape(_) |
-        EscapeToLineEnd(_),
+        EscapeToLineEnd(_) |
+        UnfoldClosure(_),
       )
     | Reparse
     | Buffer(_)

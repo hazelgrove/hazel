@@ -57,15 +57,61 @@ module Env = {
 
   /* Selectively elide dynamic information not currently
    * being used in the live probe UI, for (putative, unbenchmarked)
-   * performance purposes for worker de/serialization */
-  let elide = (env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
-    switch ((d |> DHExp.strip_ascriptions).term) {
+   * performance purposes for worker de/serialization. A kept value keeps
+   * its closures, like a result (see ClosedResult): nothing is substituted
+   * into it. */
+  let elide = (d: DHExp.t): elided_value => {
+    let d = DHExp.strip_ascriptions(d);
+    switch (d.term) {
     | Fun(_)
     | FixF(_)
+    | TypFun(_)
     | Closure(_)
     | BuiltinFun(_) => Opaque
-    | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | TupLabel(_)
+    | TupleExtension(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => Val(d)
     };
+  };
 
   let mk_entry = (env: Environment.t(Exp.t), {name, id, _}: Binding.t) =>
     switch (Environment.lookup(env, name)) {
@@ -77,7 +123,7 @@ module Env = {
         };
       Some({
         binding,
-        value: elide(env, d),
+        value: elide(d),
       });
     | None => None
     };

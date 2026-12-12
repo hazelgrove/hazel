@@ -77,7 +77,10 @@ type project =
   | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Direction.t) /* Pass control to parent editor */
-  | EscapeToLineEnd(int, ProjectorCore.Kind.t); /* Pass control to parent editor, move to end of line */
+  | EscapeToLineEnd(int, ProjectorCore.Kind.t) /* Pass control to parent editor, move to end of line */
+  /* Unfold a folded value in an evaluation result, at this path into it
+     (ResultDisplay). Only a result view acts on it; an editor ignores it. */
+  | UnfoldClosure(list(string));
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type completion_source =
@@ -243,7 +246,8 @@ let is_edit: t => bool =
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)
-    | EscapeToLineEnd(_) => false
+    | EscapeToLineEnd(_)
+    | UnfoldClosure(_) => false
     }
   | Probe(_) => true;
 
@@ -278,7 +282,8 @@ let is_historic: t => bool =
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)
-    | EscapeToLineEnd(_) => false
+    | EscapeToLineEnd(_)
+    | UnfoldClosure(_) => false
     }
   | Probe(_) => true;
 
@@ -321,5 +326,6 @@ let should_animate: t => bool =
     | Focus(_)
     | SampleFocus(_)
     | Escape(_) => true
-    | EscapeToLineEnd(_) => false
+    | EscapeToLineEnd(_)
+    | UnfoldClosure(_) => false
     };

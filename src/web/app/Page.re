@@ -639,10 +639,6 @@ module Selection = {
            ToggleShowElaboration,
          ),
          of_shortcut(
-           ~action=inject(Globals(Set(Evaluation(ShowFnBodies)))),
-           ToggleShowFunctionBodies,
-         ),
-         of_shortcut(
            ~action=inject(Globals(Set(Evaluation(ShowCaseClauses)))),
            ToggleShowCaseClauses,
          ),

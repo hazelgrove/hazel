@@ -1,4 +1,7 @@
-// INVARIANT: this evaluate function should never return an expression with closures.
+/* A result keeps its closures, with their environments shared: nothing
+   is substituted into it. Print or compare it with ClosedResult (a closed
+   term binding each shared entry once); the result view unfolds its
+   closures on request (ResultDisplay). */
 
 type yielding_evaluation;
 

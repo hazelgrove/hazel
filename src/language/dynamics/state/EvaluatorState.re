@@ -197,8 +197,8 @@ let update =
     : (CallStack.t, t) => {
   /* Elide arg value for storage (handles closures, etc.) */
   let elide_arg =
-      (env: Environment.t(Exp.t), d: DHExp.t): Sample.Env.elided_value =>
-    Sample.Env.elide(env, d);
+      (_env: Environment.t(Exp.t), d: DHExp.t): Sample.Env.elided_value =>
+    Sample.Env.elide(d);
 
   let add_test = (state: t, instance_report: TestMap.instance_report) => {
     ...state,

@@ -57,7 +57,6 @@ module Model = {
       selection_chunkiness: false,
       evaluation: {
         show_case_clauses: true,
-        show_fn_bodies: false,
         show_fixpoints: false,
         show_ascription_steps: false,
         show_ascriptions: false,
@@ -138,7 +137,6 @@ module Update = {
     | ForceShowRecord
     | EnableProof
     | ShowCaseClauses
-    | ShowFnBodies
     | ShowAscriptionSteps
     | ShowAscriptions
     | ShowCaseSteps
@@ -287,10 +285,6 @@ module Update = {
           | ShowCaseClauses => {
               ...evaluation,
               show_case_clauses: !evaluation.show_case_clauses,
-            }
-          | ShowFnBodies => {
-              ...evaluation,
-              show_fn_bodies: !evaluation.show_fn_bodies,
             }
           | ShowAscriptionSteps => {
               ...evaluation,

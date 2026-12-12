@@ -1,10 +1,12 @@
 open Util;
 
 module Evaluation = {
+  /* Saved settings may still carry show_fn_bodies, now gone (results fold
+     their closures and unfold them on request, see ResultDisplay). */
   [@deriving (show({with_path: false}), sexp, yojson)]
+  [@sexp.allow_extra_fields]
   type t = {
     show_case_clauses: bool,
-    show_fn_bodies: bool,
     show_fixpoints: bool,
     show_ascription_steps: bool,
     show_ascriptions: bool,
@@ -21,7 +23,6 @@ module Evaluation = {
 
   let init = {
     show_case_clauses: true,
-    show_fn_bodies: false,
     show_fixpoints: false,
     show_ascription_steps: false,
     show_ascriptions: false,

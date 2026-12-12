@@ -48,12 +48,6 @@ let view =
         Evaluation(ShowCaseSteps),
       ),
       setting(
-        "λ",
-        "show function bodies",
-        settings.show_fn_bodies,
-        Evaluation(ShowFnBodies),
-      ),
-      setting(
         "x",
         "show fixpoints",
         settings.show_fixpoints,

@@ -114,7 +114,6 @@ type t =
   | ToggleDebugSidebar
   | ToggleDynamics
   | ToggleShowElaboration
-  | ToggleShowFunctionBodies
   | ToggleShowCaseClauses
   | ToggleShowFixpoints
   | ToggleShowAscriptionSteps
@@ -401,12 +400,6 @@ let meta = (a: t): action_meta =>
     }
   | ToggleShowElaboration => {
       label: "Toggle Show Elaboration",
-      section: Settings,
-      mdIcon: "tune",
-      default_binding: Unbound,
-    }
-  | ToggleShowFunctionBodies => {
-      label: "Toggle Show Function Bodies",
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
