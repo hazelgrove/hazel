@@ -641,6 +641,11 @@ let tests =
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
       full_parser_test(
+        "Unary minus binds tighter than ascription",
+        asc(un_op(Int(Minus), var("x")), Typ.int()),
+        "-x : Int",
+      ),
+      full_parser_test(
         "ListLit",
         list_lit([int(1), int(2), int(3)]),
         "[1, 2, 3]",
