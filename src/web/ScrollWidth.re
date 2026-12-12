@@ -4,7 +4,9 @@
  * editor; any other spans #main, whose effective scrollWidth is published
  * as the `--main-scroll-width` CSS var (JsUtil.update_main_scroll_width).
  * The measures force whole-document layouts (cost scales with probe count),
- * so we gate on `key` and re-measure only when an input changes. */
+ * so we gate on `key` and re-measure only when an input changes. Width
+ * changes that come without a re-render (a sidebar drag, a window resize)
+ * reach us through a ResizeObserver on #main instead. */
 
 open Js_of_ocaml;
 open Haz3lcore;
@@ -57,11 +59,37 @@ type key = (
   int, /* ProbeProj.Settings.version */
   Language.Sample.Focus.t,
   FontMetrics.t,
-  int, /* viewport width */
   option(Globals.VisibleRows.t) /* culling range: changes what renders */,
 );
 
 let last_key: ref(option(key)) = ref(None);
+
+let measure = () => {
+  Util.JsUtil.update_main_scroll_width();
+  fit_code_box_stripes();
+};
+
+/* #main's width follows the window and the sidebar, which
+ * Sidebar.resize_handle drags by setting styles, with no re-render. The
+ * node we observe is kept so a replaced #main is observed afresh. */
+let observed_main: ref(option(Js.t(Dom_html.element))) = ref(None);
+
+let observe_main = () =>
+  Js.Opt.iter(Dom_html.document##getElementById(Js.string("main")), main =>
+    switch (observed_main^) {
+    | Some(observed) when phys_equal(observed, main) => ()
+    | Some(_)
+    | None =>
+      observed_main := Some(main);
+      let observer =
+        Js.Unsafe.new_obj(
+          Js.Unsafe.global##._ResizeObserver,
+          [|Js.Unsafe.inject(Js.wrap_callback(_entries => measure()))|],
+        );
+      Js.Unsafe.meth_call(observer, "observe", [|Js.Unsafe.inject(main)|])
+      |> ignore;
+    }
+  );
 
 let update =
     (
@@ -72,23 +100,21 @@ let update =
       ~visible_rows: option(Globals.VisibleRows.t),
     )
     : unit => {
-  let viewport_w = Dom_html.document##.documentElement##.clientWidth;
+  observe_main();
   let version = ProbeProj.Settings.version^;
   let stale =
     switch (last_key^) {
-    | Some((m, rsm, v, sf, fm, w, vr)) =>
+    | Some((m, rsm, v, sf, fm, vr)) =>
       !phys_equal(m, measured)
       || !phys_equal(rsm, refractor_rows)
       || v != version
       || !Language.Sample.Focus.equal(sf, sample_focus)
       || !FontMetrics.equal(fm, font_metrics)
-      || w != viewport_w
       || !Option.equal(Globals.VisibleRows.equal, vr, visible_rows)
     | None => true
     };
   if (stale) {
-    Util.JsUtil.update_main_scroll_width();
-    fit_code_box_stripes();
+    measure();
     last_key :=
       Some((
         measured,
@@ -96,7 +122,6 @@ let update =
         version,
         sample_focus,
         font_metrics,
-        viewport_w,
         visible_rows,
       ));
   };
