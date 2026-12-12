@@ -683,6 +683,177 @@ let test_pos_after_premise_edits_land = () => {
   );
 };
 
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* Clicks [button] in the derivation view of [eds] and returns the edit it
+   injects and the cell it selects. */
+let click_in_view =
+    (eds: Web.DerivationExercise.eds, ~button: list(H.t) => H.t)
+    : (Web.DerivationExercise.eds, Web.DerivationExercise.pos) => {
+  open Web.DerivationExerciseMode;
+  let settings = {
+    ...Web.Settings.Model.init,
+    instructor_mode: true,
+  };
+  let cells =
+    Web.DerivationExercise.stitch_term(eds)
+    |> Web.DerivationExercise.map_stitched(
+         (_, item: Web.DerivationExercise.TermItem.t) =>
+         Web.CellEditor.Model.mk(item.editor)
+       );
+  let model: Model.t = {
+    spec: Web.DerivationExercise.blank_spec(~title="t", ~module_name="M"),
+    editors: eds,
+    cells,
+    verified_tree: verified_tree(eds, cells),
+    pos: Prelude,
+    editing_flags: Model.editing_flags_false,
+  };
+  let injected = ref([]);
+  let signaled = ref([]);
+  let nodes =
+    View.view(
+      ~globals=Web.Globals.Model.init(~settings, ()),
+      ~signal=
+        e => {
+          signaled := [e, ...signaled^];
+          Ui_effect.Ignore;
+        },
+      ~inject=
+        a => {
+          injected := [a, ...injected^];
+          Ui_effect.Ignore;
+        },
+      ~inject_explainthis=_ => Ui_effect.Ignore,
+      ~selection=None,
+      ~scratch_mode=true,
+      model,
+    );
+  let button = button(List.map(nodes, ~f=H.unsafe_convert_exn));
+  /* Rendering builds (but does not run) effects; keep only the click's. */
+  injected := [];
+  signaled := [];
+  H.User_actions.click_on(button);
+  switch (injected^, signaled^) {
+  | ([MapEditor(edit)], [MakeActive(InCell(pos, MainEditor))]) => (
+      edit(eds),
+      pos,
+    )
+  | _ => fail("a premise edit injects one edit and selects one main editor")
+  };
+};
+
+let rec elements = (node: H.t): list(H.t) =>
+  switch (node) {
+  | Element({children, _}) => [
+      node,
+      ...List.concat_map(children, ~f=elements),
+    ]
+  | Text(_)
+  | Widget => []
+  };
+
+let children_with = (~cls, node: H.t): list(H.t) =>
+  switch (node) {
+  | Element({children, _}) =>
+    List.filter(children, ~f=child => H.has_class(child, ~cls))
+  | Text(_)
+  | Widget => []
+  };
+
+let only = (what: string): (list(H.t) => H.t) =>
+  fun
+  | [node] => node
+  | found => failf("expected one %s, found %d", what, List.length(found));
+
+/* Whether [node] is the label-and-menu of the cell labelled [label]. */
+let is_cell_label = (~label: string, node: H.t): bool =>
+  H.has_class(node, ~cls="deduction-label-wrapper")
+  && List.exists(children_with(~cls="deduction-label", node), ~f=l =>
+       String.equal(String.strip(H.inner_text(l)), label)
+     );
+
+let cell_label = (nodes: list(H.t), ~label: string): H.t =>
+  List.concat_map(nodes, ~f=elements)
+  |> List.filter(~f=is_cell_label(~label))
+  |> only("cell labelled " ++ label);
+
+/* The menu item [tooltip] of the cell labelled [label]. */
+let menu_item = (~label, ~tooltip, nodes) =>
+  cell_label(nodes, ~label)
+  |> children_with(~cls="dropdown")
+  |> only("dropdown")
+  |> children_with(~cls="named-menu-item")
+  |> List.filter(~f=item =>
+       String.is_substring(H.inner_text(item), ~substring=tooltip)
+     )
+  |> only(tooltip);
+
+/* The button adding premise [index] of the cell labelled [label]. */
+let add_premise_button = (~label, ~index, nodes) =>
+  List.concat_map(nodes, ~f=elements)
+  |> List.filter(~f=node =>
+       H.has_class(node, ~cls="deduction-prems-label")
+       && List.exists(
+            children_with(~cls="deduction-label-wrapper", node),
+            ~f=is_cell_label(~label),
+          )
+     )
+  |> only("premises of " ++ label)
+  |> children_with(~cls="deduction-prems")
+  |> only("premise list")
+  |> children_with(~cls="deduction-just-wrapper")
+  |> (wrappers => List.nth_exn(wrappers, index))
+  |> children_with(~cls="add-premise-btn")
+  |> only("add-premise button");
+
+let add_abbr_button = (~index, nodes) =>
+  List.concat_map(nodes, ~f=elements)
+  |> List.filter(~f=H.has_class(~cls="add-abbr-btn"))
+  |> (buttons => List.nth_exn(buttons, index));
+
+/* The view's premise-edit buttons apply their edit and select the cell it
+   affected. */
+let test_premise_edit_buttons_select = () => {
+  let eds = tagged_eds();
+  let lands = (msg, expected, (eds, pos)) =>
+    check(landing, msg, expected, landed_on(eds, pos));
+  lands(
+    "add premise selects the new cell",
+    created,
+    click_in_view(eds, ~button=add_premise_button(~label="∧-I", ~index=1)),
+  );
+  lands(
+    "delete premise selects the parent",
+    cell(RuleImage.Or_I_L),
+    click_in_view(
+      eds,
+      ~button=menu_item(~label="⊃-I", ~tooltip="Delete Premise"),
+    ),
+  );
+  lands(
+    "pop selects the popped cell",
+    cell(RuleImage.Implies_I),
+    click_in_view(
+      eds,
+      ~button=menu_item(~label="⊃-I", ~tooltip="Pop out to Abbr"),
+    ),
+  );
+  lands(
+    "push selects the pushed cell",
+    cell(RuleImage.Implies_I),
+    click_in_view(
+      Web.DerivationExercise.pop_premise(eds, ~pos=premise_leaf),
+      ~button=menu_item(~label="•", ~tooltip="Push back Abbr"),
+    ),
+  );
+  lands(
+    "add abbr selects the new abbr",
+    created,
+    click_in_view(eds, ~button=add_abbr_button(~index=0)),
+  );
+};
+
 let test_del_abbr_shrinks_trees = () => {
   let eds = eds_of_blank_spec();
   let eds' = Web.DerivationExercise.add_abbr(eds, ~index=0);
@@ -838,6 +1009,11 @@ let tests = (
       "premise edits land on the affected cell",
       `Quick,
       test_pos_after_premise_edits_land,
+    ),
+    test_case(
+      "premise-edit buttons select the affected cell",
+      `Quick,
+      test_premise_edit_buttons_select,
     ),
     test_case("add_abbr grows trees", `Quick, test_add_abbr_grows_trees),
     test_case("del_abbr shrinks trees", `Quick, test_del_abbr_shrinks_trees),
