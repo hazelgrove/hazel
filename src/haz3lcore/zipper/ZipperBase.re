@@ -115,7 +115,8 @@ let sibs_with_sel =
 module MapPiece = {
   type updater = Piece.t => Segment.t;
 
-  /* Identity-preserving: a piece, segment or tile with nothing changed
+  /* Identity-preserving: every layer (segment, piece, tile, siblings,
+     ancestor, generation, ancestors, selection, zipper) with nothing changed
      beneath it comes back as the same object. A projector update away from
      the caret (ProjectorPerform.update, through fast_local_seg's general
      case) walks the whole zipper, and rebuilding every tile it passed made
@@ -128,22 +129,36 @@ module MapPiece = {
      interleaved, f(p0), then p0's children, then f(p1), and so on, so an
      updater must not depend on seeing every piece of a segment before any
      recursion into children. */
+
+  /* xs itself when ys (a map over xs) holds the same objects, else ys. */
+  let keep_if_same = (xs: list('a), ys: list('a)): list('a) =>
+    List.for_all2_exn(~f=phys_equal, xs, ys) ? xs : ys;
+
   let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
-    let changed = ref(false);
-    let out =
-      List.concat_map(
-        ~f=
-          p => {
-            let ps = List.map(~f=of_piece(f), f(p));
-            switch (ps) {
-            | [q] when phys_equal(q, p) => ()
-            | _ => changed := true
-            };
-            ps;
-          },
-        seg,
-      );
-    changed^ ? out : seg;
+    let map_rest = rest =>
+      List.concat_map(~f=p => List.map(~f=of_piece(f), f(p)), rest);
+    /* Walk without allocating while nothing changes; on the first change,
+       copy the i untouched pieces before it and map the rest. */
+    let rec scan = (i, rest) =>
+      switch (rest) {
+      | [] => seg
+      | [p, ...tl] =>
+        switch (f(p)) {
+        | [q] when phys_equal(q, p) =>
+          let p' = of_piece(f, p);
+          if (phys_equal(p', p)) {
+            scan(i + 1, tl);
+          } else {
+            let tl' = map_rest(tl);
+            List.take(seg, i) @ [p', ...tl'];
+          };
+        | ps =>
+          let ps' = List.map(~f=of_piece(f), ps);
+          let tl' = map_rest(tl);
+          List.take(seg, i) @ ps' @ tl';
+        }
+      };
+    scan(0, seg);
   }
   and of_piece = (f: updater, piece: Piece.t): Piece.t => {
     switch (piece) {
@@ -156,55 +171,74 @@ module MapPiece = {
     };
   }
   and of_tile = (f: updater, t: Tile.t): Tile.t => {
-    let children = List.map(~f=of_segment(f), t.children);
-    List.for_all2_exn(~f=(a, b) => phys_equal(a, b), children, t.children)
+    let children = of_segments(f, t.children);
+    phys_equal(children, t.children)
       ? t
       : {
         ...t,
         children,
       };
+  }
+  and of_segments = (f: updater, segs: list(Segment.t)): list(Segment.t) =>
+    keep_if_same(segs, List.map(~f=of_segment(f), segs));
+
+  let of_siblings = (f: updater, (l, r) as sibs: Siblings.t): Siblings.t => {
+    let l' = of_segment(f, l);
+    let r' = of_segment(f, r);
+    phys_equal(l', l) && phys_equal(r', r) ? sibs : (l', r');
   };
 
-  let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t => (
-    of_segment(f, fst(sibs)),
-    of_segment(f, snd(sibs)),
-  );
-
   let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
-    {
-      ...ancestor,
-      children: (
-        List.map(~f=of_segment(f), fst(ancestor.children)),
-        List.map(~f=of_segment(f), snd(ancestor.children)),
-      ),
-    };
+    let (l, r) = ancestor.children;
+    let l' = of_segments(f, l);
+    let r' = of_segments(f, r);
+    phys_equal(l', l) && phys_equal(r', r)
+      ? ancestor
+      : {
+        ...ancestor,
+        children: (l', r'),
+      };
   };
 
   let of_generation =
-      (f: updater, generation: Ancestors.generation): Ancestors.generation => (
-    of_ancestor(f, fst(generation)),
-    of_siblings(f, snd(generation)),
-  );
+      (f: updater, (a, sibs) as generation: Ancestors.generation)
+      : Ancestors.generation => {
+    let a' = of_ancestor(f, a);
+    let sibs' = of_siblings(f, sibs);
+    phys_equal(a', a) && phys_equal(sibs', sibs) ? generation : (a', sibs');
+  };
 
   let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    List.map(~f=of_generation(f), ancestors);
+    keep_if_same(ancestors, List.map(~f=of_generation(f), ancestors));
 
   let of_selection = (f: updater, selection: Selection.t): Selection.t => {
-    {
-      ...selection,
-      content: of_segment(f, selection.content),
-    };
+    let content = of_segment(f, selection.content);
+    phys_equal(content, selection.content)
+      ? selection
+      : {
+        ...selection,
+        content,
+      };
   };
 
   /* Maps the updater over all pieces in the zipper
    * (that are not currently unzipped) */
   let go = (f: updater, z: t): t => {
-    ...z,
-    selection: of_selection(f, z.selection),
-    relatives: {
-      ancestors: of_ancestors(f, z.relatives.ancestors),
-      siblings: of_siblings(f, z.relatives.siblings),
-    },
+    let selection = of_selection(f, z.selection);
+    let ancestors = of_ancestors(f, z.relatives.ancestors);
+    let siblings = of_siblings(f, z.relatives.siblings);
+    phys_equal(selection, z.selection)
+    && phys_equal(ancestors, z.relatives.ancestors)
+    && phys_equal(siblings, z.relatives.siblings)
+      ? z
+      : {
+        ...z,
+        selection,
+        relatives: {
+          ancestors,
+          siblings,
+        },
+      };
   };
 
   let sib_has_id = (get, z: t, id: Id.t): bool => {
@@ -220,8 +254,10 @@ module MapPiece = {
 
   let update_left_sib = (f: Piece.t => Segment.t, z: t) => {
     let (l, r) = z.relatives.siblings;
-    let sibs = (List.concat_map(~f, l), List.concat_map(~f, r));
-    put_siblings(sibs, z);
+    switch (ListUtil.split_last_opt(l)) {
+    | Some((l', last)) => put_siblings((l' @ f(last), r), z)
+    | None => z
+    };
   };
 
   let update_right_sib = (f: Piece.t => Segment.t, z: t) => {
@@ -237,9 +273,10 @@ module MapPiece = {
     /* This applies the function to the piece in the zipper having id id, and
      * then replaces the id of the resulting piece with the idea of the old
      * piece, ensuring that the root id remains stable. This function assumes
-     * the cursor is not inside the piece to be updated. This is optimized to
-     * be O(1) when the piece is directly to the left or right of the cursor,
-     * otherwise it is O(|zipper|) */
+     * the cursor is not inside the piece to be updated. When the piece is
+     * directly to the left or right of the cursor there is no deep walk
+     * (shallow O(|siblings|) on the left, since the last left sibling is at
+     * the end of the list); otherwise it is O(|zipper|) */
     if (left_sib_has_id(z, id)) {
       update_left_sib(f, z);
     } else if (right_sib_has_id(z, id)) {

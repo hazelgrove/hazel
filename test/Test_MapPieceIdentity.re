@@ -280,6 +280,107 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "go with the caret inside a tile and no change returns the zipper",
+      `Quick,
+      () => {
+        let z =
+          switch (
+            PersistentZipper.parse_text(~source="t", ~root=Exp, program)
+          ) {
+          | Some(z) => z
+          | None => fail("did not parse")
+          };
+        let seg = Zipper.unselect_and_zip(z);
+        let inner =
+          switch (find_tile(t => List.length(t.children) >= 1, seg)) {
+          | Some(t) =>
+            switch (last_tile(List.hd_exn(t.children))) {
+            | Some(inner) => inner.id
+            | None => fail("no tile in the first child")
+            }
+          | None => fail("no tile with children")
+          };
+        let z =
+          switch (Move.jump_to_side_of_id(Left, z, inner)) {
+          | Some(z) => z
+          | None => fail("could not move the caret")
+          };
+        check(
+          bool,
+          "the caret is inside a tile",
+          false,
+          List.is_empty(z.relatives.ancestors),
+        );
+        check(
+          bool,
+          "same zipper",
+          true,
+          phys_equal(ZipperBase.MapPiece.go(p => [p], z), z),
+        );
+      },
+    ),
+    test_case(
+      "fast_local_seg on the left neighbour touches only that piece",
+      `Quick,
+      () => {
+        let seg = segment_of(program);
+        let k = List.length(seg) / 2;
+        let (l, r) = Siblings.unzip(k, seg);
+        check(
+          bool,
+          "siblings on both sides",
+          true,
+          !List.is_empty(l) && !List.is_empty(r),
+        );
+        let z =
+          switch (
+            PersistentZipper.parse_text(~source="t", ~root=Exp, program)
+          ) {
+          | Some(z) => z
+          | None => fail("did not parse")
+          };
+        let z = {
+          ...z,
+          relatives: {
+            ancestors: [],
+            siblings: (l, r),
+          },
+        };
+        let last = List.last_exn(l);
+        let calls = ref(0);
+        let f = p => {
+          incr(calls);
+          phys_equal(p, last)
+            ? [Piece.Secondary(Secondary.mk_space(Id.mk()))] : [p];
+        };
+        let z' = ZipperBase.MapPiece.fast_local_seg(f, Piece.id(last), z);
+        check(int, "the updater ran once", 1, calls^);
+        let (l', r') = z'.relatives.siblings;
+        check(
+          bool,
+          "right siblings are the same object",
+          true,
+          phys_equal(r', r),
+        );
+        check(
+          bool,
+          "left siblings before it are the same objects",
+          true,
+          List.for_all2_exn(
+            List.drop_last_exn(l'),
+            List.drop_last_exn(l),
+            ~f=phys_equal,
+          ),
+        );
+        check(
+          bool,
+          "the left neighbour changed",
+          false,
+          phys_equal(List.last_exn(l'), last),
+        );
+      },
+    ),
   ]
   @ (
     bench_enabled
