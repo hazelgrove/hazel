@@ -254,11 +254,14 @@ let slides_ranges_agree = (dir, ()) => {
          acc + ranges_agree(name, text)
        );
   check(bool, "some targets", true, checked > 0);
+  /* ranges_agree calls shard_range twice per target (from the start and
+     from the end), and whether it takes the direct path doesn't depend on
+     the caret, so this asks that over half the targets go direct. */
   check(
     bool,
     "direct path taken",
     true,
-    (Select.direct_ranges^ - before) * 2 > checked,
+    Select.direct_ranges^ - before > checked,
   );
 };
 

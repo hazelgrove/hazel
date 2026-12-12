@@ -604,8 +604,10 @@ let current_term =
     let* id = current_term_id(z);
     switch (TermData.extreme_ids(id, term_data)) {
     | Some((lid, rid)) when Id.equal(lid, rid) =>
-      /* Term bounded by a single tile (parens, brackets, etc.);
-       * shard_range can't handle same-tile extremes after reassembly */
+      /* Term bounded by a single tile (parens, brackets, etc.).
+       * shard_range's direct path would select it as a one-tile run,
+       * but its walk fallback steps into the tile and never sees it
+       * whole, so select the tile itself. */
       tile(lid, z)
     | _ =>
       let* (l, r) = TermData.extremes_shards(id, term_data);
