@@ -206,7 +206,13 @@ let refine_sort_from_mold =
 let class_of: t => string =
   fun
   | InfoDrv(drv) => DrvInfo.sort_of(drv) |> DrvSort.class_of
-  | _ as i => sort_of(i) |> Sort.show;
+  | (
+      InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_)
+    ) as i =>
+    sort_of(i) |> Sort.show;
 
 let cls_of: t => Cls.t =
   fun
@@ -301,7 +307,14 @@ let marks_of: t => list(Mark.t) =
 let is_error = (ci: t): bool =>
   switch (ci) {
   | InfoDrv(drv) => DrvInfo.is_error(drv)
-  | _ => !List.is_empty(marks_of(ci))
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | Secondary(_) => !List.is_empty(marks_of(ci))
   };
 
 let warnings_of: t => list(Warning.list_item) =

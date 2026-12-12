@@ -142,5 +142,12 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
         | _ => false,
       marks,
     )
-  | _ => false
+  /* No other sort's statics emits BadToken, IsMulti or TypParseFailure. */
+  | Drv(_)
+  | Any
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | MPat => false
   };

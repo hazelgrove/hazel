@@ -30,7 +30,12 @@ module Constraint = {
     fun
     | Truth => true
     | Tuple(cs) => List.for_all(~f=is_irrefutable, cs)
-    | _ => false;
+    | Hole(_)
+    | BigInt(_)
+    | SInt(_)
+    | Float(_)
+    | String(_)
+    | Ap(_) => false;
 };
 
 module Ctr = {
