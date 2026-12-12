@@ -5,7 +5,7 @@ open Util;
  * previous run. Function bodies are a "deferred boundary": ids inside a closure
  * body are never cached (so calling a function twice re-runs the body). */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type projection =
   | TupleIndex(int, int)
   | ListIndex(int, int)
@@ -15,12 +15,12 @@ type projection =
   | TupleLabel(option(string))
   | Ascribed;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
   | Clean
   | Dirty;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance = {
   source: Id.t,
   path: list(projection),
@@ -30,12 +30,12 @@ type provenance = {
 /* StringMap rather than VarMap: remove_pat_bindings runs at every binder
  * over a map seeded with the whole builtins env, so lookups/removals must
  * not walk an assoc list. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type reuse_map = Maps.StringMap.t(provenance);
 
 let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_elab: Exp.t,
   prev_reuse_map: reuse_map,
@@ -44,20 +44,20 @@ type entry('state) = {
   state: 'state,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Id.Map.t(entry('state)),
   /* Steps of the evaluation that produced this cache. */
   steps: int,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type current('state) = {
   id: Id.t,
   state: 'state,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type outbox('state) = {
   completed: t('state),
   current: option(current('state)),

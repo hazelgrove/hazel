@@ -28,26 +28,26 @@ open Util;
  * - syntax is dummy (refractors don't replace syntax, they overlay)
  * When the full Base.projector is needed (for rendering), use to_projector */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type entry = {
   kind: ProjectorCore.Kind.t,
   model: string,
 };
 
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = Id.Map.t(entry);
 };
 
 module RefractorList = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list((Id.t, entry));
 };
 
 /* Groups multi-probe related state together.
  * - ids: Set-like map (Id.Map.t(unit)) of multi-probe IDs
  * - ephemerals: Projector instances for rendering multi probes */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type multi_state = {
   ids: Id.Map.t(unit),
   suppressed: Id.Map.t(unit),
@@ -60,7 +60,7 @@ let empty_multi_state = {
   ephemerals: Id.Map.empty,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   manuals: RefractorList.t,
   multis: multi_state,

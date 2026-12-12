@@ -8,7 +8,7 @@ open Util;
   e.g. tail recursive function or variable usage.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_result = {
   results: list(bool),
   percentage: float,
@@ -534,7 +534,7 @@ let check = (uexp: Exp.t, predicates: list(Exp.t => bool)): syntax_result => {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type predicate =
   | VarApplied(string)
   | IsRecursive(string)

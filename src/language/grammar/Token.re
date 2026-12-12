@@ -1,10 +1,10 @@
 open Util;
 
 // make an enum
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type bad_token_cls =
   | Other
   | BadInt;
@@ -364,12 +364,11 @@ let const_mono_delims =
   @ bools
   @ [undefined, wild, empty_list, empty_tuple, empty_module, empty_string];
 
-let bad_token_cls: string => bad_token_cls =
-  t =>
-    switch () {
-    | _ when is_bad_int(t) => BadInt
-    | _ => Other
-    };
+let bad_token_cls: string => bad_token_cls = t =>
+  switch () {
+  | _ when is_bad_int(t) => BadInt
+  | _ => Other
+  };
 
 /* Explicit hole syntax */
 

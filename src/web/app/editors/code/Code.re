@@ -18,6 +18,7 @@ let is_ref = (token: string, sort: Sort.t) =>
    curried version cached only its partial application on the token. */
 let of_delim' =
   Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=10000,
     (
       (
@@ -215,7 +216,7 @@ let view =
             switch (classes(t.id), extras(t.id)) {
             | ([], None) => nodes
             | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
-            | (clss, Some({attrs, after})) => [
+            | (clss, Some({ attrs, after })) => [
                 span(~attrs=[Attr.classes(clss), ...attrs], nodes @ after),
               ]
             };

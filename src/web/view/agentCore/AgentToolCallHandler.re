@@ -3,10 +3,10 @@ open Haz3lcore;
 open AgentResult;
 open AgentModel;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action = CompositionActions.action;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type result =
   | Success(Model.t, Updated.t(CellEditor.Model.t))
   | Failure(string);

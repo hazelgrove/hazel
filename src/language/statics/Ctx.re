@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type custom_statics =
   | ToLvs
   | ProjectLabels
@@ -9,12 +9,12 @@ type custom_statics =
   | GroupByLabel
   | SelectLabels;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | Singleton(TermBase.typ_t)
   | Abstract;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   name: Var.t,
   id: Id.t,
@@ -22,7 +22,7 @@ type var_entry = {
   custom_statics: option(custom_statics),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
   name: TyVar.t,
   id: Id.t,
@@ -33,14 +33,14 @@ type node_or_list =
   | Node(Virtual_dom.Vdom.Node.t)
   | List(list(Virtual_dom.Vdom.Node.t));
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry),
@@ -102,10 +102,10 @@ let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
 
 let get_id: entry => Id.t =
   fun
-  | VarEntry({id, _})
-  | ConstructorEntry({id, _})
-  | TVarEntry({id, _}) => id
-  | LivelitEntry({name, _}) => Id.mk_str(name);
+  | VarEntry({ id, _ })
+  | ConstructorEntry({ id, _ })
+  | TVarEntry({ id, _ }) => id
+  | LivelitEntry({ name, _ }) => Id.mk_str(name);
 
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   List.find_map(
@@ -255,17 +255,17 @@ let filter_shadowed = (ctx: t): t => {
          ~f=
            ((ctx, term_set, typ_set), entry) => {
              switch (entry) {
-             | VarEntry({name, _})
-             | ConstructorEntry({name, _}) =>
+             | VarEntry({ name, _ })
+             | ConstructorEntry({ name, _ }) =>
                Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], Set.add(term_set, name), typ_set)
-             | TVarEntry({name, _}) =>
+             | TVarEntry({ name, _ }) =>
                let written = TyVar.written(name);
                Set.mem(typ_set, written)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], term_set, Set.add(typ_set, written));
-             | LivelitEntry({name, _}) =>
+             | LivelitEntry({ name, _ }) =>
                Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], Set.add(term_set, name), typ_set)
@@ -285,10 +285,10 @@ let filter_stepper_filter_variables = (ctx: t): t => {
            (ctx, entry) => {
              let name =
                switch (entry) {
-               | VarEntry({name, _})
-               | ConstructorEntry({name, _})
-               | LivelitEntry({name, _}) => name
-               | TVarEntry({name, _}) => TyVar.written(name)
+               | VarEntry({ name, _ })
+               | ConstructorEntry({ name, _ })
+               | LivelitEntry({ name, _ }) => name
+               | TVarEntry({ name, _ }) => TyVar.written(name)
                };
              String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx];
            },
@@ -315,7 +315,7 @@ let empty_post_elaboration = {
 /* The binding (binding site id and name) of `name` in `ctx` */
 let binding_of = (ctx: t, name: Var.t): Binding.t =>
   switch (lookup_var(ctx, name)) {
-  | Some({id, _}) => {
+  | Some({ id, _ }) => {
       id,
       name,
     }

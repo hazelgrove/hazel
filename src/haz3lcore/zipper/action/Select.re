@@ -404,7 +404,7 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  * rules and the scrutinee, but we want to consider it to be
  * the whole case expression. */
 let current_term_id = (z: t): option(Id.t) => {
-  let* {piece: p, relation: rel, _} = Indicated.for_decoration(z);
+  let* { piece: p, relation: rel, _ } = Indicated.for_decoration(z);
   switch (p) {
   | Secondary(_) => None
   | Grout(_)
@@ -413,16 +413,16 @@ let current_term_id = (z: t): option(Id.t) => {
     switch (t.form, Zipper.parent(z)) {
     | (
         Form.Compound(Comma),
-        Some(Tile({form: Form.Compound(ListLit | Parens | Ap), id, _})),
+        Some(Tile({ form: Form.Compound(ListLit | Parens | Ap), id, _ })),
       ) =>
       Some(id)
     | (
         Form.Compound(Rule),
-        Some(Tile({form: Form.Compound(Case), id, _})),
+        Some(Tile({ form: Form.Compound(Case), id, _ })),
       )
         when rel == Sibling =>
       Some(id)
-    | (Form.Compound(Rule), Some(Tile({form: Form.Compound(Rule), _})))
+    | (Form.Compound(Rule), Some(Tile({ form: Form.Compound(Rule), _ })))
         when rel == Parent =>
       switch (z.relatives.ancestors) {
       | [_, (gp, _), ..._] => Some(gp.id)
@@ -482,7 +482,7 @@ let containing_rule = (z: t): option(t) => {
   let rule_or_end_of_seg_to_right =
     fun
     | (_, None) => true
-    | (_, Some(Piece.Tile({form: Form.Compound(Rule), _}))) => true
+    | (_, Some(Piece.Tile({ form: Form.Compound(Rule), _ }))) => true
     | _ => false;
   let grow_right_until_case_or_rule = z =>
     Zipper.do_until_piece(grow_left_by_piece, rule_or_end_of_seg_to_right, z);
@@ -549,12 +549,12 @@ let current_term =
       ~case_rules: bool,
       z: t,
     ) => {
-  let* {piece: p, _} = Indicated.for_decoration(z);
+  let* { piece: p, _ } = Indicated.for_decoration(z);
   switch (p) {
-  | Tile({form: Form.Compound(Let | TypeAlias | ModuleExp), _})
+  | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
       when defs_exclude_bodies =>
     current_tile(z)
-  | Tile({form: Form.Compound(Rule), _}) when case_rules =>
+  | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
   | _ =>
     let* id = current_term_id(z);
@@ -637,11 +637,11 @@ let containing_secondary_run = (z: t): option(t) => {
  * although technically this is not the case */
 let indicated_token = (z: t) =>
   switch (Indicated.for_index(z)) {
-  | Some({piece: Secondary(_), _}) =>
+  | Some({ piece: Secondary(_), _ }) =>
     /* If there is secondary on both sides, select the
      * largest contiguous run of non-linebreak secondary */
     containing_secondary_run(z)
-  | Some({side: Left, _}) when z.caret == Outer =>
+  | Some({ side: Left, _ }) when z.caret == Outer =>
     /* If we're on the far right side of a non-secondary piece, we
      * still prefer to select it over secondary to the right */
     let* z = Move.local(ByToken, Left, z);
@@ -658,7 +658,7 @@ let def_body_indicated =
     Language.Statics.Map.ancestors_of(id, info_map) |> ListUtil.hd_opt;
   let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
   switch (ci_parent) {
-  | {user_term: {term: Let(_, _, body) | TyAlias(_, _, body), _}, _} =>
+  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
     let body_id = Language.IdTagged.rep_id(body);
     id == body_id ? Some(body_id) : None;
   | _ => None
@@ -670,7 +670,7 @@ let def_body_indicated =
 let parent_is_rule = (z: t, info_map): option(Id.t) => {
   let is_case_or_rule = (p: Piece.t) =>
     switch (p) {
-    | Tile({form: Form.Compound(Case | Rule), _}) => true
+    | Tile({ form: Form.Compound(Case | Rule), _ }) => true
     | _ => false
     };
   let move_left_until_case_or_rule =
@@ -682,9 +682,9 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
     );
   let is_inside_rule = (z: t) => {
     let* z = move_left_until_case_or_rule(z);
-    let* {piece: p, _} = Indicated.for_decoration(z);
+    let* { piece: p, _ } = Indicated.for_decoration(z);
     switch (p) {
-    | Tile({form: Form.Compound(Rule), id, _}) => Some(id)
+    | Tile({ form: Form.Compound(Rule), id, _ }) => Some(id)
     | _ => None
     };
   };
@@ -712,7 +712,7 @@ let parent_term_id = (z: t, info_map) => {
 
 let is_rule_tile =
   fun
-  | Piece.Tile({form: Form.Compound(Rule), _}) => true
+  | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
   | _ => false;
 
 /* Check if id has a module item cls (ModLet, ModType, etc.).
@@ -753,7 +753,7 @@ let is_def_body = (from_id, parent_id, info_map) =>
     false
   | Some(
       Language.Statics.Info.InfoExp({
-        user_term: {term: Let(_, _, body) | TyAlias(_, _, body), _},
+        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
         _,
       }),
     ) =>

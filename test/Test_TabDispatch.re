@@ -442,7 +442,7 @@ let fuzz_tab =
   QCheck.Test.make(
     ~name="editor-action fuzz: Tab is faithful and drawn, at every caret",
     ~count=30,
-    QCheck.(list_of_size(Gen.int_range(10, 40), int_bound(1000000))),
+    QCheck.(list_size(Gen.int_range(10, 40), int_bound(1000000))),
     ns => {
       let z =
         List.fold_left(
@@ -565,16 +565,8 @@ let padding_tests =
     /* ¿ is an existing implicit hole; ? is an explicit hole. Both sides
        must agree even when the right hole is on the next line. */
     padding_case("if true then¦\n", " ? else", "if true then ? else¦\n?"),
-    padding_case(
-      "if true then ¿ ¦\n¿",
-      "else",
-      "if true then ? else¦\n?",
-    ),
-    padding_case(
-      "if true then ¿¦\n",
-      " else ?",
-      "if true then ? else ¦?\n",
-    ),
+    padding_case("if true then ¿ ¦\n¿", "else", "if true then ? else¦\n?"),
+    padding_case("if true then ¿¦\n", " else ?", "if true then ? else ¦?\n"),
     padding_case("let x = 1¦\n¿", " in", "let x = 1 in¦\n?"),
     padding_case("let x = 1¦\n?", " in", "let x = 1 in¦\n?"),
     padding_case("let x = 1¦ ?", " in", "let x = 1 in¦ ?"),

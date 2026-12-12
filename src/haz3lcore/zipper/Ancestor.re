@@ -3,10 +3,10 @@ open Poly;
 
 exception Empty_shard_affix;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step = int;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   [@equal (_, _) => true]
   id: Id.t,
@@ -32,7 +32,7 @@ let nibs = (a: t) => {
   (l, r);
 };
 
-let zip = (child: Segment.t, {id, form, sort, shards, children}: t): Tile.t => {
+let zip = (child: Segment.t, { id, form, sort, shards, children }: t): Tile.t => {
   id,
   form,
   sort,
@@ -57,7 +57,7 @@ let sort = (a: t): Sort.t => {
 };
 
 let disassemble =
-    ({id, form, sort, shards, children: (kids_l, kids_r)}: t): Siblings.t => {
+    ({ id, form, sort, shards, children: (kids_l, kids_r) }: t): Siblings.t => {
   let (shards_l, shards_r) =
     shards
     |> TupleUtil.map2(Tile.split_shards(id, form, sort))

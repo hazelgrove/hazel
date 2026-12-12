@@ -188,12 +188,12 @@ let for_index = indicated(~no_ws=false, ~ign=Piece.is_secondary);
 let shard_index = (z: ZipperBase.t): option(int) =>
   switch (for_decoration(z)) {
   | None => None
-  | Some({piece: p, side, relation}) =>
+  | Some({ piece: p, side, relation }) =>
     switch (relation) {
     | Parent =>
       switch (Ancestors.parent(z.relatives.ancestors)) {
       | None => failwith("indicated_shard_index impossible")
-      | Some({children: (before, _), _}) =>
+      | Some({ children: (before, _), _ }) =>
         let before = List.length(before);
         switch (Siblings.neighbors(z.relatives.siblings)) {
         | (_, None) => Some(before + 1)
@@ -217,13 +217,13 @@ let shard_index = (z: ZipperBase.t): option(int) =>
 let direction = (z: ZipperBase.t): option(Direction.t) =>
   switch (for_index(z)) {
   | None => None
-  | Some({side, _}) => Some(side)
+  | Some({ side, _ }) => Some(side)
   };
 
 let index = (z: ZipperBase.t): option(Id.t) =>
   switch (for_index(z)) {
   | None => None
-  | Some({piece, _}) => Some(Piece.id(piece))
+  | Some({ piece, _ }) => Some(Piece.id(piece))
   };
 
 let ci_of =
@@ -234,7 +234,7 @@ let ci_of =
    * create a 'virtual' info map entry for the secondary notation,
    * borrowing semantic context from a nearby 'proxy' term. */
   switch (for_decoration(z)) {
-  | Some({piece, _}) => Id.Map.find(info_map, Piece.id(piece))
+  | Some({ piece, _ }) => Id.Map.find(info_map, Piece.id(piece))
   | None =>
     let sibs = ZipperBase.sibs_with_sel(z);
     let* cls =
@@ -274,7 +274,7 @@ let presented_ci =
   switch (ci_of(z, info_map)) {
   | Some(
       InfoExp({
-        user_term: {term: Parens({term: Tuple(_), _} as tuple), _},
+        user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
         _,
       }),
     ) =>

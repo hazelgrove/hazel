@@ -1,7 +1,7 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
 SERVER="http://0.0.0.0:8000/"
 
-.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean setup-zarith install-hooks
+.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
 
 all: dev
 
@@ -11,24 +11,23 @@ install-hooks:
 		echo "Installed git hooks (core.hooksPath -> scripts/git-hooks)."; \
 	fi
 
-# Install native BigInt runtime for zarith_stubs_js to fix WebWorker postMessage serialization.
-# The vendored runtime.js uses native JS BigInt (from zarith_stubs_js v0.17.0) which survives
-# structured clone, unlike the BigInteger.js library used in older versions.
-setup-zarith:
-	@echo "Installing native BigInt zarith runtime..."
-	@cp vendor/zarith_native_bigint_runtime.js "$${OPAM_SWITCH_PREFIX:-$$(opam var prefix)}/lib/zarith_stubs_js/runtime.js"
-
+# The OCaml dependencies come from opam.ocaml.org plus two repositories that
+# scripts/opam-repos.sh selects for the current switch: Jane Street's (for the
+# v0.18 preview packages) and opam-overlay/ in this repository. LC_ALL=C:
+# incremental's build runs sed over non-UTF-8 sources, which macOS sed rejects
+# in a UTF-8 locale.
 deps: install-hooks
-	opam repo add archive git+https://github.com/ocaml/opam-repository-archive
+	scripts/opam-repos.sh
 	opam update
-	opam install ./hazel.opam.locked --deps-only --with-test --with-doc
+	LC_ALL=C opam install ./hazel.opam.locked --deps-only --with-test --with-doc
 	npm install
-	$(MAKE) setup-zarith
 
 change-deps:
+	scripts/opam-repos.sh
 	opam update
+	opam install dune  # a new switch has only the compiler; no-op otherwise
 	dune build hazel.opam
-	opam install ./hazel.opam --deps-only --with-test --with-doc
+	LC_ALL=C opam install ./hazel.opam --deps-only --with-test --with-doc
 	opam lock .
 	sed -i'.old' '/host-/d' hazel.opam.locked  # remove host- lines which are arch-specific. Not using -i '' because of portability issues https://stackoverflow.com/questions/4247068/sed-command-with-i-option-failing-on-mac-but-works-on-linux
 
@@ -40,7 +39,7 @@ setup-student:
 	cp src/web/exercises/settings/ExerciseSettings_student.re src/web/exercises/settings/ExerciseSettings.re
 	cp src/web/exercises/settings/TutorialSettings_student.re src/web/exercises/settings/TutorialSettings.re
 
-dev-helper: setup-zarith
+dev-helper:
 	dune fmt --auto-promote || true
 	dune build @ocaml-index @src/fmt --auto-promote src --profile dev
 
@@ -59,16 +58,16 @@ rei:
 	@test -n "$(FILE)" || (echo "usage: make rei FILE=src/util/Tree.re" && exit 1)
 	@scripts/gen_rei.sh $(FILE)
 
-watch: setup-instructor setup-zarith
+watch: setup-instructor
 	dune build @ocaml-index @src/fmt --auto-promote src --profile dev --watch
 
-watch-release: setup-instructor setup-zarith
+watch-release: setup-instructor
 	dune build @src/fmt --auto-promote src --profile release --watch
 
-release: setup-instructor setup-zarith
+release: setup-instructor
 	dune build @src/fmt --auto-promote src --profile release
 
-release-student: setup-student setup-zarith
+release-student: setup-student
 	dune build @src/fmt --auto-promote src --profile dev # Uses dev profile for performance reasons. It may be worth it to retest since the ocaml upgrade
 
 echo-html-dir:
@@ -134,18 +133,21 @@ dead-code-summary:
 # No `dune build --profile dev` first: dev is the lax profile (`-warn-error -A`,
 # see the (env) stanzas in src/*/dune), so it caught nothing the release build
 # misses, and runtest builds its own dependencies.
-ci: setup-zarith
+ci:
 	dune runtest --force
 
 # alcotest's -q filter, which skips the Slow-tagged QCheck tests that dominate
 # the suite's runtime. Instrumented: Fast checks uploads this run's coverage.
-ci-quick: setup-zarith
+ci-quick:
 	dune build @test-quick --profile dev --instrument-with bisect_ppx --force
 
 # The strict-warning gate (issue #2456): release promotes warnings to errors,
 # and @check reaches test/ -- which no release build covers -- by type-checking
 # without linking, so it costs no second js_of_ocaml build of the test bundle.
+# First, that every stanza uses ppx_fuse_fun: a missing one builds and passes
+# the tests but breaks deep self tail calls under js_of_ocaml.
 ci-check:
+	scripts/check_ppx_fuse_fun.sh
 	dune build @check --profile release
 
 # The weekly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
@@ -157,7 +159,7 @@ ci-check:
 # --force because the runtest alias is otherwise cached, and dune does not track
 # QCHECK_* as a dependency of the rule (there is no (env_var) in test/dune), so
 # an env-only change would be a no-op against a cached result.
-ci-extended: setup-zarith
+ci-extended:
 	QCHECK_LONG=1 dune runtest --force
 
 generate-coverage-html:
@@ -165,7 +167,7 @@ generate-coverage-html:
 
 # Browser-session coverage (docs/browser-coverage.md): an instrumented dev build
 # with a download-coverage button on the sidebar rail; serve it with `make serve`.
-coverage-web: setup-instructor setup-zarith
+coverage-web: setup-instructor
 	HAZEL_WEB_COVERAGE=1 dune build @src/fmt --auto-promote src --profile dev --instrument-with bisect_ppx
 
 # COVERAGE_DIR is the folder the session's .coverage files were saved to.

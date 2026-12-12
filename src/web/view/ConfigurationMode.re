@@ -8,18 +8,18 @@ open Util;
    and each has a side effect after evaluation */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type config_type =
     | ColorScheme
     | Shortcuts;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     configs: list((config_type, CellEditor.Model.t)),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (
     int,
     list((string, option(CellEditor.Model.persistent))),
@@ -188,7 +188,7 @@ module Model = {
 
 module StoreConfig =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Configuration;
     let default = () => (
@@ -241,7 +241,7 @@ let colors_source = ((_, slides): Model.persistent): PersistentZipper.t =>
       ~equal=String.equal,
     )
   ) {
-  | Some(Some({editor: {zipper, _}, _}: CellEditor.Model.persistent)) => zipper
+  | Some(Some({ editor: { zipper, _ }, _ }: CellEditor.Model.persistent)) => zipper
   | Some(None)
   | None => ColorConfiguration.source
   };
@@ -378,7 +378,7 @@ let perform_side_effect =
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
     | SwitchConfig(int)
@@ -397,7 +397,9 @@ module Update = {
     switch (action) {
     | CellAction(a) =>
       switch (a) {
-      | CellEditor.Update.ResultAction(UpdateResult(ResultOk({result, _}))) =>
+      | CellEditor.Update.ResultAction(
+          UpdateResult(ResultOk({ result, _ })),
+        ) =>
         let (config_type, _) = Model.get_current_config(model);
         perform_side_effect(~schedule_global, model, config_type, result);
       // Continue with normal cell update
@@ -525,7 +527,7 @@ module Update = {
 module Selection = {
   open Cursor;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(CellEditor.Selection.t)
     | TextBox;

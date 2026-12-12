@@ -552,82 +552,81 @@ let tests = (
               Haz3lcore.ExpToSegment.collect_shard_masks(any),
             );
 
-        let check_completion_gate:
-          'a.
-          (
-            ~label: string,
-            ~blind_eq: ('a, 'a) => bool,
-            ~aware_eq: ('a, 'a) => bool,
-            ~to_any: 'a => Language.Any.t,
-            ~incomplete_1: 'a,
-            ~incomplete_2: 'a,
-            ~completed: 'a
-          ) =>
-          unit
-         =
-          (
-            ~label,
-            ~blind_eq,
-            ~aware_eq,
-            ~to_any,
-            ~incomplete_1,
-            ~incomplete_2,
-            ~completed,
-          ) => {
-            check(
-              bool,
-              label ++ ": incomplete carries a mask",
-              true,
-              has_masks(to_any(incomplete_1)),
-            );
-            check(
-              bool,
-              label ++ ": completed has no mask",
-              false,
-              has_masks(to_any(completed)),
-            );
-            check(
-              bool,
-              label ++ ": annotation-blind fast_equal misses completion",
-              true,
-              blind_eq(incomplete_1, completed),
-            );
-            check(
-              bool,
-              label ++ ": annotation-aware equality detects completion",
-              false,
-              aware_eq(incomplete_1, completed),
-            );
-            check(
-              bool,
-              label ++ ": unchanged incomplete term still compares equal",
-              true,
-              aware_eq(incomplete_1, incomplete_2),
-            );
-            check(
-              bool,
-              label ++ ": unchanged completed term still compares equal",
-              true,
-              aware_eq(completed, completed),
-            );
-            let saved = Util.Calc.Calculated(incomplete_1);
-            check(
-              bool,
-              label ++ ": Calc.set reuses unchanged term",
-              false,
-              Util.Calc.is_new(
-                Util.Calc.set(~eq=aware_eq, incomplete_2, saved),
-              ),
-            );
-            check(
-              bool,
-              label ++ ": Calc.set invalidates on tile completion",
-              true,
-              Util.Calc.is_new(
-                Util.Calc.set(~eq=aware_eq, completed, saved),
-              ),
-            );
-          };
+        let check_completion_gate
+            :
+                'a.
+                (
+                  ~label: string,
+                  ~blind_eq: ('a, 'a) => bool,
+                  ~aware_eq: ('a, 'a) => bool,
+                  ~to_any: 'a => Language.Any.t,
+                  ~incomplete_1: 'a,
+                  ~incomplete_2: 'a,
+                  ~completed: 'a
+                ) =>
+                unit
+               =
+            (
+              ~label,
+              ~blind_eq,
+              ~aware_eq,
+              ~to_any,
+              ~incomplete_1,
+              ~incomplete_2,
+              ~completed,
+            ) => {
+          check(
+            bool,
+            label ++ ": incomplete carries a mask",
+            true,
+            has_masks(to_any(incomplete_1)),
+          );
+          check(
+            bool,
+            label ++ ": completed has no mask",
+            false,
+            has_masks(to_any(completed)),
+          );
+          check(
+            bool,
+            label ++ ": annotation-blind fast_equal misses completion",
+            true,
+            blind_eq(incomplete_1, completed),
+          );
+          check(
+            bool,
+            label ++ ": annotation-aware equality detects completion",
+            false,
+            aware_eq(incomplete_1, completed),
+          );
+          check(
+            bool,
+            label ++ ": unchanged incomplete term still compares equal",
+            true,
+            aware_eq(incomplete_1, incomplete_2),
+          );
+          check(
+            bool,
+            label ++ ": unchanged completed term still compares equal",
+            true,
+            aware_eq(completed, completed),
+          );
+          let saved = Util.Calc.Calculated(incomplete_1);
+          check(
+            bool,
+            label ++ ": Calc.set reuses unchanged term",
+            false,
+            Util.Calc.is_new(
+              Util.Calc.set(~eq=aware_eq, incomplete_2, saved),
+            ),
+          );
+          check(
+            bool,
+            label ++ ": Calc.set invalidates on tile completion",
+            true,
+            Util.Calc.is_new(Util.Calc.set(~eq=aware_eq, completed, saved)),
+          );
+        };
 
         let first_typ = (e: Language.Exp.t): Language.Typ.t => {
           let found = ref(None);

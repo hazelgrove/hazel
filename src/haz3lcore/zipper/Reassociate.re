@@ -79,7 +79,7 @@ let rec local_missing_tokens_segment =
      );
 
 let request_of_relatives =
-    ({siblings: (pre, suf), ancestors}: Relatives.t): option(request) => {
+    ({ siblings: (pre, suf), ancestors }: Relatives.t): option(request) => {
   let left =
     local_missing_tokens_segment(~side=Left, pre)
     @ tokens_of_shards(Ancestors.local_missing_shards(ancestors));

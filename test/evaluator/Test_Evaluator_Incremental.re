@@ -298,7 +298,7 @@ let check_probe_samples_survive_edit =
   switch (Parser.to_zipper(~root=Exp, src)) {
   | None => failwith(parse_fail)
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map1, _) = statics_and_elab(term);
     let targets1 = targets_of_zipper(z, info_map1);
     let (_, state1) = eval_with_targets(~term, ~targets=targets1, ());
@@ -1121,7 +1121,7 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
       /* The tuple does not fit the pattern, so it is ascribed with it. */
       switch (rhs.term) {
       | Tuple(elts)
-      | Asc({term: Tuple(elts), _}, _) => elts
+      | Asc({ term: Tuple(elts), _ }, _) => elts
       | _ => []
       }
     | _ => []

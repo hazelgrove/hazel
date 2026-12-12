@@ -38,9 +38,9 @@ let uncommented_text = (seg: Segment.t): string =>
   |> List.map(
        ~f=
          fun
-         | Piece.Secondary({content: Language.Secondary.Comment(text), _}) =>
+         | Piece.Secondary({ content: Language.Secondary.Comment(text), _ }) =>
            String.sub(text, ~pos=1, ~len=String.length(text) - 2)
-         | Piece.Secondary({content: Whitespace(ws), _}) => ws
+         | Piece.Secondary({ content: Whitespace(ws), _ }) => ws
          | _ => "",
      )
   |> String.concat(~sep="");

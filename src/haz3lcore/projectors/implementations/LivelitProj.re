@@ -4,9 +4,9 @@ open ProjectorBase;
 open Language;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let get_model = (info: info) =>
@@ -14,7 +14,7 @@ module M: Projector = {
     | Some(
         InfoExp({
           user_term:
-            {term: Ap(_dir, {term: LivelitName(llname), _}, model), _},
+            { term: Ap(_dir, { term: LivelitName(llname), _ }, model), _ },
           _,
         }),
       ) =>
@@ -24,9 +24,9 @@ module M: Projector = {
 
   let init = (any: Language.Any.t) =>
     switch (any) {
-    | Exp({term: Ap(_dir, {term: LivelitName(_), _}, _), _})
+    | Exp({ term: Ap(_dir, { term: LivelitName(_), _ }, _), _ })
     | Exp({
-        term: Parens({term: Ap(_dir, {term: LivelitName(_), _}, _), _}),
+        term: Parens({ term: Ap(_dir, { term: LivelitName(_), _ }, _), _ }),
         _,
       }) =>
       Some()
@@ -53,7 +53,7 @@ module M: Projector = {
       (updated_model_term: TermBase.Exp.t, start_term: TermBase.Any.t)
       : TermBase.Any.t =>
     switch (start_term) {
-    | Exp({term: Ap(Forward, name, _model), _} as rest) =>
+    | Exp({ term: Ap(Forward, name, _model), _ } as rest) =>
       Exp({
         ...rest,
         term: Ap(Forward, name, updated_model_term),
@@ -80,7 +80,7 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) => {
+  let view = ({ info, parent, _ }: View.args(model, action)) => {
     let ctx =
       switch (info.statics) {
       | Some(InfoExp(exp)) => exp.ctx

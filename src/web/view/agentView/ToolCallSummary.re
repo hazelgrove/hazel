@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type category =
   | Edit
   | Read
@@ -10,7 +10,7 @@ type category =
   | Statics
   | Workbench;
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type t = {
   category,
   signifier: option(string),

@@ -29,11 +29,13 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
     );
   let div_name = div(~attrs=[clss(["name"])]);
   switch (entry) {
-  | VarEntry({name, typ, _})
-  | ConstructorEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ })
+  | ConstructorEntry({ name, typ, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code"]),
       ],
       [
@@ -42,10 +44,12 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         view_type(typ),
       ],
     )
-  | TVarEntry({name, kind, _}) =>
+  | TVarEntry({ name, kind, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code"]),
       ],
       [
@@ -54,10 +58,12 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         Kind.view(~globals, kind),
       ],
     )
-  | LivelitEntry({name, expansion_t, _}) =>
+  | LivelitEntry({ name, expansion_t, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code", "livelit-entry"]),
       ],
       [

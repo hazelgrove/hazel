@@ -38,11 +38,10 @@ let ctx_entries =
       BuiltinsColorScheme.type_aliases,
     );
 
-let ctx_init: option(Operators.mode) => Ctx.t =
-  use_mode => {
-    use_mode,
-    entries: ctx_entries,
-  };
+let ctx_init: option(Operators.mode) => Ctx.t = use_mode => {
+  use_mode,
+  entries: ctx_entries,
+};
 
 let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 

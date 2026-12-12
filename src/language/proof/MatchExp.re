@@ -2,7 +2,7 @@ open Util;
 open OptUtil.Syntax;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type match_ctx = list((string, (Typ.t, option(Exp.t))));
 
 let match_ctx_has = (ctx: match_ctx, name: string): bool =>
@@ -59,7 +59,7 @@ let rec match_exp =
     /* The term fits the variable's type if both its type and what it is
        expected to be are consistent with it. */
     switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-    | Some({elab_syn_ty, ana, _})
+    | Some({ elab_syn_ty, ana, _ })
         when
           !Typ.is_consistent(Ctx.empty, elab_syn_ty, typ)
           || !Typ.is_consistent(Ctx.empty, ana, typ) =>
@@ -252,9 +252,9 @@ let rec match_exp =
   | (ExplicitNonlabel, ExplicitNonlabel) => Some(ctx)
   | (TupLabel(l1, e1), TupLabel(l2, e2)) when l1 == l2 =>
     match_exp(alphas, ctx, e1, e2)
-  | (TupLabel({term: ExplicitNonlabel, _}, e1), _) =>
+  | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _) =>
     match_exp(alphas, ctx, e1, exp)
-  | (_, TupLabel({term: ExplicitNonlabel, _}, e2)) =>
+  | (_, TupLabel({ term: ExplicitNonlabel, _ }, e2)) =>
     match_exp(alphas, ctx, exp_r, e2)
   | (TupLabel(_, _), _) => None
   | (ExplicitNonlabel, _) => None
@@ -343,9 +343,9 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (Ap(_, _), _) => None
   | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some([])
   | (Label(_), _) => None
-  | (TupLabel({term: ExplicitNonlabel, _}, pat_r), _) =>
+  | (TupLabel({ term: ExplicitNonlabel, _ }, pat_r), _) =>
     match_pat(pat_r, pat)
-  | (_, TupLabel({term: ExplicitNonlabel, _}, pat)) =>
+  | (_, TupLabel({ term: ExplicitNonlabel, _ }, pat)) =>
     match_pat(pat_r, pat)
   | (ExplicitNonlabel, _) =>
     raise(

@@ -64,7 +64,8 @@ jobs:
 
       # Strict warnings over src and test/. dune's release profile promotes them
       # to errors; @check type-checks both trees without linking, so this costs
-      # no js_of_ocaml build (issue #2456).
+      # no js_of_ocaml build (issue #2456). Also checks that every dune stanza
+      # uses ppx_fuse_fun.
       - name: Check warnings
         run: |
           export DUNE_CACHE=enabled

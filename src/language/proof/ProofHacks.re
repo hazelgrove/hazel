@@ -74,11 +74,10 @@ let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
 
 let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   let term = exp |> Exp.term_of;
-  let rewrap: Pat.term => Pat.t =
-    term => {
-      term,
-      annotation: exp.annotation,
-    };
+  let rewrap: Pat.term => Pat.t = term => {
+    term,
+    annotation: exp.annotation,
+  };
   switch (term) {
   | Invalid(x) => rewrap(Invalid(x))
   | EmptyHole => rewrap(EmptyHole)
@@ -133,11 +132,10 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
 
 let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   let term = pat |> Pat.term_of;
-  let rewrap: Exp.term => Exp.t =
-    term => {
-      term,
-      annotation: pat.annotation,
-    };
+  let rewrap: Exp.term => Exp.t = term => {
+    term,
+    annotation: pat.annotation,
+  };
   switch (term) {
   | Invalid(x) => rewrap(Invalid(x))
   | EmptyHole => rewrap(EmptyHole)
@@ -198,7 +196,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
           "dhpat_extend_ctx ExplicitNonlabel shouldn't show up since they should only show up in in tuplabels below",
         ),
       )
-    | TupLabel({term: ExplicitNonlabel, _}, dhpat) =>
+    | TupLabel({ term: ExplicitNonlabel, _ }, dhpat) =>
       dhpat_var_entry(dhpat, ty)
     | TupLabel(_, dp1) =>
       switch (ty'.term) {
@@ -350,7 +348,7 @@ let rec replace_exp =
   let uses_blacklist_var = (exp: Exp.t, blacklist_vars) => {
     let coctx =
       switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-      | Some({co_ctx, _}) => co_ctx
+      | Some({ co_ctx, _ }) => co_ctx
       | None => CoCtx.empty
       };
     CoCtx.has_any(coctx, blacklist_vars);
