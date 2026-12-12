@@ -407,6 +407,17 @@ let left_by_standard = (src: string): list(string) => {
 };
 
 let closing_goals = [
+  test_case(
+    "a builtin Boolean law needs nothing of its instantiation", `Quick, () =>
+    check(
+      bool,
+      "proven",
+      true,
+      proven(
+        "theorem t = forall z : Int -> 8 / z > 0 || true proof rewrite or_true end in t",
+      ),
+    )
+  ),
   test_case("standard closes a goal the routine shows", `Quick, () =>
     check(
       bool,
