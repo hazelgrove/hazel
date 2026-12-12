@@ -1968,8 +1968,9 @@ let rec match_synswitch = (t1: t, t2: t) => {
       ConstructorMap.match_synswitch(match_synswitch, equal, sm1, sm2);
     Sum(sm') |> rewrap1;
   | (Sum(_), _) => t1
-  // HACK[Matt]: The only possible poly is `Poly Syn -> Syn`
-  | (Poly(_), Poly(_)) => t2
+  /* The only poly with a SynSwitch hole is the synthetic one, whose whole
+     body is the hole (see TypAp); any other is fully written. */
+  | (Poly(_, {term: Unknown(SynSwitch), _}), Poly(_)) => t2
   | (Poly(_), _) => t1
   | (Sig(_), _) => t1
   };

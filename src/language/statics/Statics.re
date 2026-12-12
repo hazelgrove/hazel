@@ -250,13 +250,15 @@ and uexp_to_info_map =
     let cls = Cls.Exp(Exp.cls_of_term(uexp.term));
     /* The rule's elab syn type, unless it fails ana (marked here): then ana,
        so the failure goes no further up, and the elaboration is ascribed
-       with it so it still synthesizes its elab syn type on its own. A
-       synthetic ana, such as a function position's, leaves the rule's type
-       as it is. */
+       with it so it still synthesizes its elab syn type on its own. The
+       parts ana leaves to synthesis (its SynSwitch holes) are taken from the
+       rule's type, as when the two meet. A synthetic ana, such as a function
+       position's, leaves the rule's type as it is. */
     let (elab_syn_ty, elab_term) =
       switch (mismatch) {
       | Some(_) when !Typ.is_syn_plus(ana) =>
-        let settled = ana_skip_explicit_nonlabel(ana);
+        let settled =
+          Typ.match_synswitch(ana_skip_explicit_nonlabel(ana), elab_syn_ty);
         (settled, ascribe(ctx, elab_term, elab_syn_ty, Some(settled)));
       | _ => (elab_syn_ty, elab_term)
       };
