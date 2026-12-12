@@ -318,6 +318,91 @@ let tests = (
         );
       },
     ),
+    /* ^ticket(551): a handle carries a value converted once */
+    test_case(
+      "a handle stands for its value, in a call and in a tuple of arguments",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        let len =
+          value(
+            "let len = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in len",
+          );
+        check(string, "len of the handle", "3", json(call(len, [h])));
+        check(string, "again", "3", json(call(len, [h])));
+        let f =
+          value("fun (xs, i) -> case xs | [] => i | x :: _ => x + i end");
+        check(
+          string,
+          "with a number beside it",
+          "42",
+          json(call(f, [h, num(37.)])),
+        );
+        let obj = as_js("{\"x\":1,\"y\":2}");
+        check(
+          string,
+          "an object without the key is converted as before",
+          "3",
+          json(
+            call(value("fun r : (x = Int, y = Int) -> r.x + r.y"), [obj]),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a handle nests in an object or array, in a handle, and in a typed parameter",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        let first =
+          value(
+            "fun r : (xs = [Int], n = Int) -> case r.xs | x :: _ => x + r.n end",
+          );
+        let o = HazelLibCore.js_object([("xs", h), ("n", num(1.))]);
+        check(string, "in an object", "6", json(call(first, [o])));
+        let head = value("fun xs -> case xs | [] => 0 | x :: _ => x end");
+        let h2 = HazelLibCore.handle_of(h);
+        check(string, "a handle of a handle", "5", json(call(head, [h2])));
+        let hr = HazelLibCore.handle_of(as_js("{\"x\":1,\"y\":2}"));
+        check(
+          string,
+          "a labeled record to a typed parameter",
+          "3",
+          json(
+            call(value("fun r : (x = Int, y = Int) -> r.x + r.y"), [hr]),
+          ),
+        );
+        check(
+          string,
+          "a function is ()",
+          "null",
+          json(
+            call(
+              value("fun u -> u"),
+              [
+                HazelLibCore.handle_of(
+                  Js.Unsafe.js_expr("(function () { return 1; })"),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an object that only resembles a handle is converted as an object",
+      `Quick,
+      () => {
+        let f =
+          value("fun r : (hazelValue = Int, y = Int) -> r.hazelValue + r.y");
+        check(
+          string,
+          "a near-miss key",
+          "3",
+          json(call(f, [as_js("{\"hazelValue\":1,\"y\":2}")])),
+        );
+      },
+    ),
     /* A stuck form under a closure (a case on a hole, after a call) reads
        as {hazel: ...} with what it captured written in: to_js finishes it
        under its environment, as evaluate did before ^ticket(547) */

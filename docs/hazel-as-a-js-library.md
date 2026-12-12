@@ -35,6 +35,15 @@ const rule = Hazel.run(`
 rule({tag: "Pull", value: 2})   // {tag: "Flip", value: [2, {tag: "Done"}]}
 ```
 
+`Hazel.value(x)` converts a JS value to a Hazel value once and returns a handle, which a call takes in the value's place: as an argument, in a tuple of arguments, or inside an array or object argument. A page whose world changes rarely converts it once instead of at every call:
+
+```js
+const world = Hazel.value(bigList);
+f(world); f(world);              // bigList is not converted again
+```
+
+A handle holds the converted Hazel tree in memory for as long as JS holds the handle; there is no release, so drop the handle to free it. It is converted without a parameter type, so it is for values already shaped as Hazel wants them (lists, labeled objects, constructors): an array stays a list where a tuple is annotated, and a number stays an `Int` where a `Float` is. A JS function, symbol or bigint has no Hazel value and converts to `()`, as `undefined` does.
+
 Anything else (a type, a hole) comes back as `{hazel: "<its printing>"}`.
 
 A constructor from the page has no type of its own, so Hazel checks it where a parameter is annotated (`fun e : Event -> ...`). An applied one is checked whole, tag and payload: `{tag: "Pull", value: "x"}` against `+ Pull(Int)`, or a tag the type does not have, `{tag: "Bogus", value: 3}`, stays stuck at the parameter and the call returns `{hazel: ...}`. One with no value is not checked at all: `{tag: "Bogus"}` gets through, even a parameter annotated `Int`, and a `case` then gives it to a wildcard rule if it has one, or stays stuck. With no annotation, a `case` matches constructors by name.
