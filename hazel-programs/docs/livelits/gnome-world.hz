@@ -1626,6 +1626,35 @@ let ^world = {
     let b = (if w.carpet.on then carpet_ops(b, g, m.clock) else b) in
     let b = gnome(gnome_args(g, m.clock, m.moving), look, b, 0.) in
     w1(b, 0., 16.);
+  # ---- the minimap (the page's, top right): the whole world 224 by 52, a pixel four tiles; the land's outline, the gems still in the ground, the window the view shows, the gnome #
+  let mw : Float = 224.;
+  let mh : Float = 52.;
+  let mm_land : ([Float], [Int], Int) -> [Float] = fun (buf, tops, c) ->
+    case tops
+    | [] => buf
+    | t :: rest =>
+      if md(c, 4) != 0 then mm_land(buf, rest, c + 1) else
+      mm_land(ln(buf, 0., float_of_int(c) /. 4., float_of_int(t) /. 4.), rest, c + 1)
+    end;
+  let mm_col : ([Float], [Int], Int, Int) -> [Float] = fun (buf, ts, c, r) ->
+    case ts | [] => buf | t :: rest => mm_col((if gem_of(t) > 0 then rect(buf, 0., float_of_int(c) /. 4. -. 0.5, float_of_int(r) /. 4. -. 0.5, 1.5, 1.5) else buf), rest, c, r + 1) end;
+  let mm_gems : ([Float], [[Int]], Int) -> [Float] = fun (buf, cs, c) ->
+    case cs
+    | [] => buf
+    | col :: rest => mm_gems(mm_col(buf, col, c, 0), rest, c + 1)
+    end;
+  let minimap_ops : (Game, Model) -> [Float] = fun (w, m) ->
+    let b = rect(fill([], 0., 9418751.), 0., 0., 0., mw, mh) in
+    let b = fill(b, 0., 7029815.) in
+    let b = mv(b, 0., 0., mh) in
+    let b = mm_land(b, w.land.top, 0) in
+    let b = ln(ln(b, 0., mw, mh), 0., 0., mh) in
+    let b = w1(w1(b, 0., 9.), 0., 10.) in
+    let b = mm_gems(fill(b, 0., 16766720.), w.land.cols, 0) in
+    let b = w1(line(b, 0., 16777215., 1.), 0., 6.) in
+    let b = w5(b, 0., 47., m.camx /. u /. 4., m.camy /. u /. 4., vw /. u /. 4., vh /. u /. 4.) in
+    let b = w1(b, 0., 11.) in
+    rect(fill(b, 0., 15680580.), 0., float_of_int(w.g.x) /. 4000. -. 1.5, float_of_int(w.g.y) /. 4000. -. 3., 3., 3.);
   let layer = fun ops : [Float] ->
     Html.node("hazel-canvas", [Attr.create("width", "952"), Attr.create("height", "560"), Attr.style([("display", "block")]), Attr.ops_rev(ops)], []);
   # ---- the clock: a world step for each 1/60 s of the wall clock, at most 4 a frame #
@@ -1679,8 +1708,11 @@ let ^world = {
               Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))], [
       (case m.play
        | Waiting => Html.div([Attr.style([("width", "952px"), ("height", "560px"), ("background", "#8fb7ff")])], [Html.text("Gnome World: making level 1")])
-       | Playing(w) => Html.div([], [layer(world_ops(w, m)),
-           Html.div([Attr.style([("padding", "4px 2px"), ("font-size", "15px")])], [Html.text("💎 " ++ string_of_int(w.found) ++ " / " ++ string_of_int(w.total) ++ "    " ++ hearts_text(w.hearts))])])
+       | Playing(w) => Html.div([Attr.style([("position", "relative"), ("width", "952px"), ("height", "560px")])], [layer(world_ops(w, m)),
+           Html.div([Attr.style([("position", "absolute"), ("left", "10px"), ("top", "8px"), ("padding", "4px 10px"), ("border-radius", "8px"), ("background", "rgba(255,255,255,0.78)"), ("font-size", "16px"), ("font-weight", "600")])],
+             [Html.text("💎 " ++ string_of_int(w.found) ++ " / " ++ string_of_int(w.total) ++ "   " ++ hearts_text(w.hearts) ++ (if w.carpet.on then "   🧞" else ""))]),
+           Html.div([Attr.style([("position", "absolute"), ("right", "10px"), ("top", "8px"), ("border", "2px solid rgba(255,255,255,0.85)"), ("border-radius", "4px"), ("line-height", "0")])],
+             [Html.node("hazel-canvas", [Attr.create("width", "224"), Attr.create("height", "52"), Attr.style([("display", "block")]), Attr.ops_rev(minimap_ops(w, m))], [])])])
        end)
     ]));
   let expand = Functional(fun m : Model -> case m.play | Waiting => (x = 0., y = 0., gems = 0., hearts = 5.) | Playing(w) => (x = float_of_int(w.g.x) /. 1000., y = float_of_int(w.g.y) /. 1000., gems = float_of_int(w.found), hearts = float_of_int(w.hearts)) end);
