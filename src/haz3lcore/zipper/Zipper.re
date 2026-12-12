@@ -1210,7 +1210,8 @@ let selection_trim_offsets =
           ? k : Token.realign_offset(~before=tok, ~after=printed_tok, k),
         Unicode.length(printed_tok),
       ));
-    | _ => None
+    | (None, _)
+    | (_, None) => None
     };
   let (left, right) = char_selection_offsets(z);
   (
