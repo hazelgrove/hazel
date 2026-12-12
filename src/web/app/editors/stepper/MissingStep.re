@@ -6,6 +6,16 @@ open Haz3lcore;
 open Poly;
 
 module Model = {
+  /* What the user wrote in an open box: the axioms filter or the rewrite
+     editor's text. Everything else is derived and rebuilt by calculate.
+     Declared before open_box, which reuses these constructor names, so
+     unqualified uses elsewhere still mean open_box. */
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type persistent =
+    | NoneOpen
+    | AxiomsOpen(string)
+    | RewritesOpen(CodeEditable.Model.persistent);
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type open_box =
     | AxiomsOpen(AxiomsBox.Model.t)
@@ -41,12 +51,33 @@ module Model = {
     open_box: NoneOpen,
     cached_env: Calc.Pending,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type persistent = unit;
 
-  let persist = (_: t): persistent => ();
+  let persist = (model: t): persistent =>
+    switch (model.open_box) {
+    | NoneOpen => NoneOpen
+    | AxiomsOpen(axioms) => AxiomsOpen(Calc.get_value(axioms.filter))
+    | RewritesOpen({editor, _}) =>
+      RewritesOpen(CodeEditable.Model.persist(editor))
+    };
 
-  let unpersist = (_: persistent): t => init;
+  let unpersist = (p: persistent): t => {
+    ...init,
+    open_box:
+      switch (p) {
+      | NoneOpen => NoneOpen
+      | AxiomsOpen(filter) =>
+        AxiomsOpen({
+          ...AxiomsBox.Model.init,
+          filter: Calc.NewValue(filter),
+        })
+      | RewritesOpen(editor) =>
+        RewritesOpen({
+          editor: CodeEditable.Model.unpersist(editor),
+          cached_exp: Calc.Pending,
+          cached_result: None,
+        })
+      },
+  };
 };
 
 module Update = {

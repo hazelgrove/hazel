@@ -297,6 +297,13 @@ let tests = (
         let sample_thm: Theorems.Model.theorem = {
           ...Theorems.Model.theorem_init("rev_rev"),
           ctx: Util.Calc.Calculated(Language.Ctx.empty),
+          stepper_view: {
+            cached_elab_subst: Util.Calc.Pending,
+            root: {
+              ...StepperBase.init_step,
+              expr: Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
+            },
+          },
         };
         let exercises =
           List.map(ExerciseSettings.exercises, ~f=spec =>
@@ -452,6 +459,17 @@ let tests = (
                                Option.value_exn(preserved).ctx,
                              ),
                            ),
+                      );
+                      check(
+                        bool,
+                        "Theorem stepper step caches are cleared on drop_results",
+                        true,
+                        Option.is_none(
+                          Util.Calc.get_saved_opt(
+                            Option.value_exn(preserved).stepper_view.root.
+                              expr,
+                          ),
+                        ),
                       );
                     };
                   },
@@ -673,7 +691,11 @@ let tests = (
         let stepper: StepperView.Model.t = {
           cached_elab_subst:
             Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
-          root: StepperBase.init_step,
+          root: {
+            ...StepperBase.init_step,
+            expr: Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
+            editor_info_map: Util.Calc.Calculated(Language.Id.Map.empty),
+          },
         };
         let model: EvalResult.Model.t = {
           ...EvalResult.Model.init,
@@ -688,7 +710,18 @@ let tests = (
             bool,
             "stepper steps kept",
             true,
-            phys_equal(s.root, stepper.root),
+            Poly.equal(
+              StepperView.Model.persist(s),
+              StepperView.Model.persist(stepper),
+            ),
+          );
+          check(
+            bool,
+            "stepper step caches cleared",
+            true,
+            Poly.equal(s.root.expr, Util.Calc.Pending)
+            && Poly.equal(s.root.editor, Util.Calc.Pending)
+            && Poly.equal(s.root.editor_info_map, Util.Calc.Pending),
           );
           check(
             bool,
@@ -710,6 +743,84 @@ let tests = (
           true,
           List.is_empty(dropped.pending_eval_ids),
         );
+      },
+    ),
+    test_case(
+      "dropping results keeps an open rewrite box and axioms filter",
+      `Quick,
+      () => {
+        let with_box = (open_box: MissingStep.Model.open_box) =>
+          EvalResult.Model.drop_results({
+            ...EvalResult.Model.init,
+            display:
+              Stepper({
+                cached_elab_subst: Util.Calc.Pending,
+                root: {
+                  ...StepperBase.init_step,
+                  step_kind:
+                    MissingStep({
+                      ...MissingStep.Model.init,
+                      open_box,
+                    }),
+                },
+              }),
+          });
+        let box_of = (m: EvalResult.Model.t): MissingStep.Model.open_box =>
+          switch (m.display) {
+          | Stepper({root: {step_kind: MissingStep(ms), _}, _}) =>
+            ms.open_box
+          | _ => fail("expected a stepper with a missing step")
+          };
+        let zipper =
+          switch (Haz3lcore.Parser.to_zipper(~root=Exp, "1 + 2")) {
+          | Some(z) => z
+          | None => fail("failed to parse")
+          };
+        let rewrite =
+          CodeEditable.Model.mk(
+            Haz3lcore.Editor.Model.mk(zipper, ~root=Exp),
+          );
+        switch (
+          box_of(
+            with_box(
+              RewritesOpen({
+                editor: rewrite,
+                cached_exp: Util.Calc.Pending,
+                cached_result: Some(true),
+              }),
+            ),
+          )
+        ) {
+        | RewritesOpen({editor, _}) =>
+          check(
+            string,
+            "the rewrite editor keeps its text",
+            CodeEditable.Model.to_string(rewrite),
+            CodeEditable.Model.to_string(editor),
+          )
+        | AxiomsOpen(_)
+        | NoneOpen => fail("the rewrite box was closed")
+        };
+        switch (
+          box_of(
+            with_box(
+              AxiomsOpen({
+                ...AxiomsBox.Model.init,
+                filter: Util.Calc.NewValue("refl"),
+              }),
+            ),
+          )
+        ) {
+        | AxiomsOpen(axioms) =>
+          check(
+            string,
+            "the axioms box keeps its filter",
+            "refl",
+            Util.Calc.get_value(axioms.filter),
+          )
+        | RewritesOpen(_)
+        | NoneOpen => fail("the axioms box was closed")
+        };
       },
     ),
     test_case(
