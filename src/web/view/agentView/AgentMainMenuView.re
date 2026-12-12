@@ -24,7 +24,7 @@ let view =
     };
   };
 
-  // API Key submit button action
+  // API Key submit action (on blur, including after Enter)
   let submit_api_key = _ => {
     let api_key_input =
       Js.Opt.case(
@@ -49,7 +49,7 @@ let view =
     };
   };
 
-  // API Key keydown handler (submit on Enter)
+  // API Key keydown handler (Enter blurs the input, which submits it)
   let handle_api_key_keydown = event => {
     let key = Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
     switch (key) {
@@ -62,7 +62,7 @@ let view =
           ();
         },
       );
-      submit_api_key();
+      Effect.Ignore;
     | _ => Effect.Ignore
     };
   };
@@ -117,19 +117,6 @@ let view =
     ]);
   };
 
-  // Current selected LLM info
-  let (current_llm_name, current_llm_pricing) =
-    switch (agent_globals.active_llm) {
-    | Some(llm) =>
-      let prompt = format_price_per_million(llm.pricing.prompt);
-      let completion = format_price_per_million(llm.pricing.completion);
-      (
-        llm.name,
-        "Prompt: " ++ prompt ++ " /M, Completion: " ++ completion ++ " /M",
-      );
-    | None => ("None selected", "Pricing: N/A")
-    };
-
   div(
     ~attrs=[clss(["agent-main-menu"])],
     [
@@ -171,6 +158,7 @@ let view =
                     ])
                   }),
                   Attr.on_keydown(handle_api_key_keydown),
+                  Attr.on_blur(submit_api_key),
                   Attr.on_copy(_ => Effect.Stop_propagation),
                   Attr.on_paste(_ => Effect.Stop_propagation),
                   Attr.on_cut(_ => Effect.Stop_propagation),
@@ -183,14 +171,6 @@ let view =
                   ),
                 ],
                 (),
-              ),
-              div(
-                ~attrs=[
-                  clss(["named-menu-item"]),
-                  Attr.on_click(submit_api_key),
-                  Attr.create("data-testid", "update-api-key-btn"),
-                ],
-                [button(None, _ => Effect.Ignore), div([text("Enter")])],
               ),
             ],
           ),
@@ -462,23 +442,6 @@ let view =
               );
             };
           },
-          div(
-            ~attrs=[clss(["llm-current"])],
-            [
-              div(
-                ~attrs=[clss(["llm-current-label"])],
-                [text("Current model")],
-              ),
-              div(
-                ~attrs=[clss(["llm-current-name"])],
-                [text(current_llm_name)],
-              ),
-              div(
-                ~attrs=[clss(["llm-current-pricing"])],
-                [text(current_llm_pricing)],
-              ),
-            ],
-          ),
         ],
       ),
       // Confirm Settings Button
