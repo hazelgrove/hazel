@@ -29,9 +29,8 @@ module Model = {
        load-time evals (the whole program pending) show none. load frames
        also claim is_edited, so an edit counts only once a result exists */
     edited_since_load: bool,
-    /* the last finished run (Some(None): it ran, Some(Some(e)): it
-       failed), which the status line keeps while the next one runs */
-    settled: option(option(ProgramResult.error)),
+    /* a run has finished (ok or failed), so an edit is a re-evaluation */
+    settled: bool,
     display,
     theorems: Theorems.Model.t,
   };
@@ -52,22 +51,16 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
     edited_since_load: false,
-    settled: None,
+    settled: false,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
 
-  /* what a run's result leaves for the status line: a finished run
-     replaces the last one, a pending one keeps it */
-  let settle =
-      (
-        settled: option(option(ProgramResult.error)),
-        r: ProgramResult.t('a),
-      )
-      : option(option(ProgramResult.error)) =>
+  /* a finished run settles the model; a pending one leaves it as is */
+  let settle = (settled: bool, r: ProgramResult.t('a)): bool =>
     switch (r) {
-    | ResultOk(_) => Some(None)
-    | ResultFail(err) => Some(Some(err))
+    | ResultOk(_)
+    | ResultFail(_) => true
     | ResultPending(_) => settled
     };
 
@@ -123,7 +116,10 @@ module Model = {
      announces a FRESH evaluation, which is the right signal for work that
      should happen once per evaluation; anything that has to track the value
      itself must read it here instead, because a model restored by undo
-     carries a result no `UpdateResult` will ever be sent for. */
+     carries a result no `UpdateResult` will ever be sent for.
+     The value is the one the worker shipped, which may be pruned: closure
+     environments emptied, and parts past `WorkerServer.value_ship_budget`
+     nodes elided as holes (`TermPrune.has_elision` tells). */
   let get_value = (model: t): option(Exp.t) =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultOk({result, _}) => Some(result)
@@ -538,7 +534,7 @@ module Update = {
       streaming_outbox: streaming_outbox |> Calc.save,
       streaming_state: streaming_state |> Calc.save,
       pending_eval_ids,
-      edited_since_load: edited_since_load || is_edited && settled != None,
+      edited_since_load: edited_since_load || is_edited && settled,
       settled: Model.settle(settled, Calc.get_value(result)),
       display,
       theorems,
@@ -615,16 +611,6 @@ module View = {
     | ResultOk(_) => ["ok"]
     | ResultFail(_) => ["fail"];
 
-  /* a spinner while it runs, then the mark */
-  let status_view = (result: ProgramResult.t('a), mark: string) =>
-    div(
-      ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
-      [
-        div(~attrs=[Attr.classes(["spinner"])], []),
-        div(~attrs=[Attr.classes(["eq"])], [text(mark)]),
-      ],
-    );
-
   let live_eval =
       (
         ~globals: Globals.t,
@@ -690,7 +676,14 @@ module View = {
         ~attrs=[Attr.classes(["cell-item", "cell-result"])],
         exn_view
         @ [
-          status_view(result, "≡"),
+          /* a spinner while it runs, then the mark */
+          div(
+            ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
+            [
+              div(~attrs=[Attr.classes(["spinner"])], []),
+              div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
+            ],
+          ),
           div(
             ~attrs=[Attr.classes(["result", result_status_of(result)])],
             Option.to_list(code_view),
