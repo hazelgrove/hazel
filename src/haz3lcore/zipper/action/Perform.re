@@ -581,12 +581,14 @@ let rec go =
       |> return(Cant_destruct)
     };
   | Insert(char) =>
+    let leading = LeadingDelimiter.snapshot(z);
     LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
       z
       |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
       |> Option.map(~f=maybe_reassoc)
     )
-    |> return(Cant_insert)
+    |> Option.map(~f=LeadingDelimiter.go(~before=leading))
+    |> return(Cant_insert);
   | ApplyCompletion(Next) =>
     switch (
       CompletionQuery.chip_at_caret(z)

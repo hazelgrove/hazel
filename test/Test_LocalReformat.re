@@ -66,12 +66,13 @@ let reformat_tests = [
     "setting off leaves indentation alone",
     `Quick,
     () => {
-      /* enter-indent still fires (it is not this setting), but the
-         continuation line stays un-fixed after the paren completes */
+      /* enter-indent still fires (it is not this setting): it keeps the
+         continuation line inside the open paren. With the setting off,
+         completing the paren does not touch the over-indented `+ 3` */
       let got =
-        Test_Editing.perform(Zipper.init(), type_all("(\n1\n+ 2)"))
+        Test_Editing.perform(Zipper.init(), type_all("(\n1\n+ 2\n  + 3)"))
         |> text_of;
-      check(string, "no fix when disabled", "(\n  1\n+ 2)", got);
+      check(string, "no fix when disabled", "(\n  1\n  + 2\n    + 3)", got);
     },
   ),
   test_case(
@@ -80,12 +81,13 @@ let reformat_tests = [
     () => {
       /* the let never gets its `in`, so the child is unsettled and no
          per-line re-derivation happens: the as-typed indentation — the
-         user's completion signal — is preserved (delta here is 0) */
+         user's completion signal — is preserved (delta here is 0).
+         Enter after `1` stays in the definition (its `in` is pending) */
       let got = run(type_all("(\nlet y =\n1\n3)"));
       check(
         string,
         "unsettled child preserved as typed",
-        "(\n  let y =\n    1\n   3)",
+        "(\n  let y =\n    1\n     3)",
         got,
       );
     },
