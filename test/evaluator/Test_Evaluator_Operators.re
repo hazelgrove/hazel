@@ -118,6 +118,10 @@ let tests = (
         /* Nested with other bool ops at the documented precedences:
            (a || b) ==> (c && d). */
         parse_and_evaluate_test("false", "false || true ==> true && false");
+        /* Right-associative: false ==> (false ==> false) is true,
+           whereas (false ==> false) ==> false is false. */
+        parse_and_evaluate_test("true", "false ==> false ==> false");
+        parse_and_evaluate_test("false", "(false ==> false) ==> false");
       },
     ),
   ],

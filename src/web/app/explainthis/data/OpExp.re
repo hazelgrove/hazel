@@ -205,7 +205,7 @@ let bool_implies1_ex = {
 let bool_implies2_ex = {
   sub_id: ImpliesTrue,
   term: mk_example("false ==> false"),
-  message: "The left operand evaluates to false, so the right operand is not evaluated. The whole expression evaluates to true.",
+  message: "The left operand is false, so the right operand is not evaluated. The whole expression evaluates to true.",
 };
 let bool_or1_ex = {
   sub_id: OrFalse,
