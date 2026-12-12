@@ -20,6 +20,12 @@ page.on("pageerror", (e) => logs.push("pageerror: " + String(e.message || e).sli
 // callers' chain (top 40 each) in the log
 const cdp = process.env.PROFILE ? await page.createCDPSession() : null;
 if (cdp) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 5000 }); await cdp.send("Profiler.start"); }
+// (run 48997077115: the main thread idle 81% of a 600 s load; the evaluation runs in a worker) each worker's profile too
+const workerProfiles = [];
+if (cdp) page.on("workercreated", async (w) => {
+  try { const c = w.client; await c.send("Profiler.enable"); await c.send("Profiler.setSamplingInterval", { interval: 5000 });
+        await c.send("Profiler.start"); workerProfiles.push({ url: w.url(), c }); } catch (e) { console.log("worker profile:", e.message); }
+});
 const t0 = Date.now();
 await page.goto(`${base}/?slide=${slug}&fresh=1`, { waitUntil: "domcontentloaded", timeout: 120000 });
 const state = async (label) => {
@@ -38,8 +44,7 @@ const state = async (label) => {
 try { await page.waitForFunction(() => !document.querySelector(".loading") && document.querySelector(".user-livelit"), { polling: 500, timeout: 600000 }); }
 catch (e) { console.log("no livelit:", e.message); }
 if (cdp) {
-  const { profile } = await cdp.send("Profiler.stop");
-  fs.writeFileSync(path.join(out, `${slug}-load.cpuprofile`), JSON.stringify(profile));
+  const summarize = (profile, label) => {
   const byId = new Map(profile.nodes.map((n) => [n.id, n]));
   const parent = new Map();
   for (const n of profile.nodes) for (const c of n.children || []) parent.set(c, n.id);
@@ -54,7 +59,17 @@ if (cdp) {
   }
   const all = [...dt.values()].reduce((a, b) => a + b, 0);
   const top = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, us]) => `  ${(us / 1e6).toFixed(1).padStart(7)} s ${(100 * us / all).toFixed(1).padStart(5)}%  ${k}`).join("\n");
-  console.log(`profile of the load: ${(all / 1e6).toFixed(1)} s sampled\nself time:\n${top(self)}\ntotal time (function and what it calls):\n${top(total)}`);
+  console.log(`profile of the load, ${label}: ${(all / 1e6).toFixed(1)} s sampled\nself time:\n${top(self)}\ntotal time (function and what it calls):\n${top(total)}`);
+  };
+  const { profile } = await cdp.send("Profiler.stop");
+  fs.writeFileSync(path.join(out, `${slug}-load.cpuprofile`), JSON.stringify(profile));
+  summarize(profile, "main thread");
+  let wi = 0;
+  for (const { url, c } of workerProfiles) {
+    try { const { profile: wp } = await c.send("Profiler.stop"); wi++;
+          fs.writeFileSync(path.join(out, `${slug}-load-worker${wi}.cpuprofile`), JSON.stringify(wp));
+          summarize(wp, `worker ${wi} ${url.split("/").pop()}`); } catch (e) { console.log("worker profile stop:", e.message); }
+  }
 }
 await new Promise((r) => setTimeout(r, 8000));
 await state("loaded");
