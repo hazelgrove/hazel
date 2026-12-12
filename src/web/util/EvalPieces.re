@@ -18,7 +18,9 @@ type key =
   | Node(Id.t) /* a module value's node, by the module's id */
   | Whole(Id.t); /* a program in one piece, by its term's id */
 
-/* a piece's content hash: its bytes under two seeds, and their length */
+/* a piece's content hash: its bytes under two seeds, and their length
+   (about 60 bits). a collision is not detected: the worker would take
+   the piece it holds for the colliding one and evaluate that */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type hash = (int, int, int);
 
@@ -239,7 +241,10 @@ let assemble =
                     switch (e.elab) {
                     | Value => value
                     | Inline(x) => x
-                    | _ => raise(Malformed("a node entry of an item's term"))
+                    | Graft
+                    | Own
+                    | Nested =>
+                      raise(Malformed("a node entry of an item's term"))
                     },
                   co_ctx: e.co_ctx,
                   probe_targets: e.probe_targets,
@@ -250,7 +255,10 @@ let assemble =
             entries,
           ),
         );
-      | _ => raise(Malformed("a module's node piece holds no node"))
+      | Item(_)
+      | Roots(_)
+      | Targets(_)
+      | Whole(_) => raise(Malformed("a module's node piece holds no node"))
       }
     };
   /* bottom up, as DefStatics sums a chain: the top item's graft, and the
@@ -262,7 +270,10 @@ let assemble =
           let it =
             switch (get(n.slot)) {
             | Item(it) => it
-            | _ => raise(Malformed("an item's piece holds no item"))
+            | Roots(_)
+            | Targets(_)
+            | Node(_)
+            | Whole(_) => raise(Malformed("an item's piece holds no item"))
             };
           let (own, nested, binding, map) =
             switch (n.members) {
@@ -296,7 +307,11 @@ let assemble =
           let id =
             switch (n.slot.key) {
             | Item(id) => id
-            | _ => raise(Malformed("an item's key is no item's"))
+            | Roots(_)
+            | TopRoots(_)
+            | Targets(_)
+            | Node(_)
+            | Whole(_) => raise(Malformed("an item's key is no item's"))
             };
           (
             Some(graft),
@@ -323,7 +338,10 @@ let assemble =
           map,
           per_item,
         )
-      | _ => raise(Malformed("a chain's roots piece holds no roots"))
+      | Item(_)
+      | Targets(_)
+      | Node(_)
+      | Whole(_) => raise(Malformed("a chain's roots piece holds no roots"))
       };
     switch (top) {
     | Some(top) => (top, bindings, map)
@@ -335,14 +353,20 @@ let assemble =
   | ([], Whole(s)) =>
     switch (get(s)) {
     | Whole(expr, info) => Ok((expr, info))
-    | _ => raise(Malformed("a whole program's piece holds no program"))
+    | Item(_)
+    | Roots(_)
+    | Targets(_)
+    | Node(_) => raise(Malformed("a whole program's piece holds no program"))
     }
   | ([], Pieces({chain, finish, targets})) =>
     let (top, bindings, statics) = compose(chain, Id.Map.empty);
     let targets =
       switch (get(targets)) {
       | Targets(t) => t
-      | _ => raise(Malformed("a targets piece holds no targets"))
+      | Item(_)
+      | Roots(_)
+      | Node(_)
+      | Whole(_) => raise(Malformed("a targets piece holds no targets"))
       };
     let (program, statics) = finish_with(finish, top, bindings, statics);
     Ok((
