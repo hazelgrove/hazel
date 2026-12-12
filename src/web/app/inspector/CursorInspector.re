@@ -1239,22 +1239,24 @@ let tpat_view =
       )
     /* The bar names the alias; the full view also prints what it is an
        alias for, laid out like any type there. The definition is read
-       where the alias is bound as an abstract type, as statics resolves
-       its names (TyAlias): a recursive alias's own name links to its
-       binder and is not expanded. */
+       where statics resolves its names (Typ.bind_alias_self), with the
+       alias bound as an abstract type: a recursive alias's own name links
+       to its binder and is not expanded. */
     | Some(TPatOk(Alias(name, def))) =>
       warn_or_ok_view(
         ~globals,
         warnings,
         globals.settings.inspector_expanded
           ? {
-            let (ctx_def, _, _) =
-              Typ.bind_tvar(
-                ctx,
-                ~name=TyVar.of_written(name),
-                binder,
-                Abstract,
-              );
+            let ctx_def =
+              switch (TPat.tyvar_of_utpat(binder)) {
+              | Some(name) =>
+                let (ctx_def, _, _) =
+                  Typ.bind_alias_self(ctx, ~name, binder);
+                ctx_def;
+              /* Unreached: statics gives Alias only for a named binder. */
+              | None => ctx
+              };
             [
               ContextInspector.alias_view(name),
               text("="),

@@ -2599,7 +2599,7 @@ and uexp_to_info_map =
       | Var(written) when !Ctx.is_base_typ(written) =>
         /* The definition may refer to the alias itself. */
         let (ctx_self, name, bound) =
-          Typ.bind_tvar(ctx, ~name=written, typat, Abstract);
+          Typ.bind_alias_self(ctx, ~name=written, typat);
         let def_written = Typ.resolve_vars(ctx_self, utyp);
         /* Desugar Sig types so that type aliases like `type T = {let x : Int}`
            store Prod([TupLabel(...)]) rather than Sig([...]) in the context.
