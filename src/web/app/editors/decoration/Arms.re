@@ -625,7 +625,7 @@ module Indicated = {
               tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
             },
             [
-              p.syntax |> Piece.sort |> fst |> Sort.to_string,
+              p.syntax |> Piece.sort |> fst |> Sort.class_of,
               "caret",
               "indicated",
             ],
@@ -757,7 +757,7 @@ module Refractors = {
           ~path_cls=[
             "child-line",
             cls ++ " " ++ kind_cls,
-            Sort.to_string(sort),
+            Sort.class_of(sort),
           ],
           range,
         );

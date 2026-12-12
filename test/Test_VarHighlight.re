@@ -547,9 +547,78 @@ let test_ctr_pat_in_case =
     },
   );
 
+/* The classes sorts.css binds --sort-* for. A highlight's class must be one
+   of these, or it gets no sort color. */
+let sort_classes_bound = [
+  "Any",
+  "Exp",
+  "Pat",
+  "Typ",
+  "TPat",
+  "Rul",
+  "Drv",
+  "Mod",
+  "Sig",
+  "MPat",
+];
+
+let every_sort: list(Sort.t) =
+  List.map(~f=s => Sort.Drv(s), DrvSort.all)
+  @ [Any, Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat];
+
+/* The info a comment or whitespace gets from its neighbour, of sort [sort]. */
+let secondary_of_sort = (sort: Sort.t): Info.t =>
+  Secondary({
+    id: Id.mk(),
+    cls: Secondary(Comment),
+    sort,
+    ctx: Ctx.empty,
+  });
+
+/* Regression: the highlight's class came from Sort.to_string, which names Drv
+   sorts ALFAExp, DrvPat, ..., classes sorts.css doesn't bind. Info.class_of,
+   for its part, used Sort.show on a comment's borrowed Drv sort (Drv(Exp)). */
+let test_sort_class_is_bound =
+  test_case("Highlight's sort class is one sorts.css binds", `Quick, () =>
+    List.iter(
+      ~f=
+        sort => {
+          let classes =
+            Web.VarHighlight.sort_classes(Some(secondary_of_sort(sort)));
+          check(
+            list(string),
+            "class of " ++ Sort.show(sort),
+            [Sort.class_of(sort)],
+            classes,
+          );
+          List.iter(
+            ~f=
+              cls =>
+                check(
+                  bool,
+                  cls ++ " is bound in sorts.css",
+                  true,
+                  List.mem(sort_classes_bound, cls, ~equal=String.equal),
+                ),
+            classes,
+          );
+        },
+      every_sort,
+    )
+  );
+
+/* Regression: an id statics doesn't know was classed Any, which sorts.css
+   colors as an error. It should get no sort color. */
+let test_unknown_id_has_no_sort_class =
+  test_case("Highlight of an unknown id has no sort class", `Quick, () =>
+    check(list(string), "no class", [], Web.VarHighlight.sort_classes(None))
+  );
+
 let tests = (
   "VarHighlight",
   [
+    test_sort_class_is_bound,
+    test_unknown_id_has_no_sort_class,
     test_let_ref_to_binding,
     test_let_binding_to_refs,
     test_fun_param,
