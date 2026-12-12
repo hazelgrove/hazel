@@ -474,13 +474,8 @@ let evaluate =
   (value, completed(state^));
 };
 
-/* evaluate, also returning the work it did: the steps its trampoline
-   actually took. A reused result costs the one step that fetches it. That
-   is not EvaluatorState's step_count, which counts a reused subtree's
-   steps again, to keep probe samples' step bounds in line: step_count is
-   the same with or without reuse, and this is not. Deterministic for a
-   given program and cache, so tests can hold it to a budget
-   (Test_PerfBudgets) where a time would vary with the machine. */
+/* evaluate_counting_trampoline_steps under a step limit: None if the
+   program has not finished after step_limit steps (bench/perf_work.re). */
 let evaluate_counting_trampoline_steps_limited =
     (
       ~step_limit: int,
@@ -511,6 +506,13 @@ let evaluate_counting_trampoline_steps_limited =
   };
 };
 
+/* evaluate, also returning the work it did: the steps its trampoline
+   actually took. A reused result costs the one step that fetches it. That
+   is not EvaluatorState's step_count, which counts a reused subtree's
+   steps again, to keep probe samples' step bounds in line: step_count is
+   the same with or without reuse, and this is not. Deterministic for a
+   given program and cache, so tests can hold it to a budget
+   (Test_PerfBudgets) where a time would vary with the machine. */
 let evaluate_counting_trampoline_steps =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
