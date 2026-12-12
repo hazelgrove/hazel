@@ -179,11 +179,6 @@ let expansion_ctx: ref(option(Ctx.t)) = ref(Stdlib.Option.none);
    showing twice ("Picture is equal to [Shape]") shows once */
 let expansions_shown: ref(list(string)) = ref([]);
 
-/* The bar's toggle while the bar is drawn: the first type the bar prints
-   takes it, so it sits beside the type it shows whole. `view` puts it at
-   the bar's end when no type took it. */
-let bar_toggle: ref(option(Node.t)) = ref(Stdlib.Option.none);
-
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in), printed as
    the bar or the panel prints. Each type variable the program binds is a
@@ -265,17 +260,10 @@ let alias_expansion =
 let view_type =
     (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
   let box = print_type(~globals, ~ctx, ~together?, typ);
-  let box =
-    switch (alias_expansion(~globals, ~ctx, typ)) {
-    | [] => box
-    | expansion =>
-      div(~attrs=[clss(["ci-type-expanded"])], [box, ...expansion])
-    };
-  switch (bar_toggle^) {
-  | Some(toggle) =>
-    bar_toggle := None;
-    div(~attrs=[clss(["ci-type-with-expand"])], [box, toggle]);
-  | None => box
+  switch (alias_expansion(~globals, ~ctx, typ)) {
+  | [] => box
+  | expansion =>
+    div(~attrs=[clss(["ci-type-expanded"])], [box, ...expansion])
   };
 };
 
@@ -1293,7 +1281,10 @@ let view_of_info = (~globals, ci): list(Node.t) => [
   status_of_info(~globals, ci),
 ];
 
-let inspector_view = (~globals: Globals.t, ci): Node.t =>
+/* The bar's inspector: the header and the status, and last the panel's
+   toggle, which follows what the bar inspects (the panel shows that same
+   status whole). */
+let inspector_view = (~globals: Globals.t, ~toggle: Node.t, ci): Node.t =>
   div(
     ~attrs=[
       Attr.id("cursor-inspector"),
@@ -1304,12 +1295,13 @@ let inspector_view = (~globals: Globals.t, ci): Node.t =>
               ? warnc : okc,
       ]),
     ],
-    view_of_info(~globals, ci),
+    view_of_info(~globals, ci) @ [toggle],
   );
 
 let projector_error_inspector =
     (
       ~globals: Globals.t,
+      ~toggle: Node.t,
       ci: Language.Info.t,
       err: Haz3lcore.ProjectorBase.error,
     ) =>
@@ -1318,6 +1310,7 @@ let projector_error_inspector =
     [
       term_view(~globals, ~force_error=true, ci),
       div_err([text(err.message)]),
+      toggle,
     ],
   );
 
@@ -1349,7 +1342,6 @@ let expand_toggle = (~globals: Globals.t): Node.t => {
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let toggle = expand_toggle(~globals);
-  bar_toggle := Some(toggle);
   /* the bar prints on one line, however the panel prints */
   let globals = {
     ...globals,
@@ -1358,23 +1350,16 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
       inspector_expanded: false,
     },
   };
-  /* children are built first, so a type among them has taken the toggle;
-     if none did, it goes at the bar's end */
-  let bar_view = children => {
-    let rest =
-      switch (bar_toggle^) {
-      | Some(toggle) =>
-        bar_toggle := None;
-        [toggle];
-      | None => []
-      };
-    div(~attrs=[Attr.id("bottom-bar")], children @ rest);
-  };
-  let err_view = err =>
+  let bar_view = children => div(~attrs=[Attr.id("bottom-bar")], children);
+  let err_view = (~toggle, err) =>
     bar_view([
       div(
         ~attrs=[Attr.id("cursor-inspector"), clss(["no-info"])],
-        [div(~attrs=[clss(["icon"])], [Icons.magnify]), text(err)],
+        [
+          div(~attrs=[clss(["icon"])], [Icons.magnify]),
+          text(err),
+          toggle,
+        ],
       ),
     ]);
   /* Look up projector error for the indicated piece */
@@ -1387,23 +1372,18 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
       }
     | _ => None
     };
-  let bar =
-    switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
-    | _ when !globals.settings.core.statics => div_empty
-    | None => err_view("Whitespace or Comment")
-    | Some(ci) =>
-      /* Show projector error instead of normal status,
-       * unless there's a statics error (which takes priority) */
-      switch (projector_err) {
-      | Some((_, err)) when !Info.is_error(ci) =>
-        bar_view([projector_error_inspector(~globals, ci, err)])
-      | _ => bar_view([inspector_view(~globals, ci)])
-      }
-    };
-  /* with statics off no bar_view ran, so the toggle is still set: clear it,
-     or the next type printed elsewhere would take it */
-  bar_toggle := Stdlib.Option.none;
-  bar;
+  switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+  | _ when !globals.settings.core.statics => div_empty
+  | None => err_view(~toggle, "Whitespace or Comment")
+  | Some(ci) =>
+    /* Show projector error instead of normal status,
+     * unless there's a statics error (which takes priority) */
+    switch (projector_err) {
+    | Some((_, err)) when !Info.is_error(ci) =>
+      bar_view([projector_error_inspector(~globals, ~toggle, ci, err)])
+    | _ => bar_view([inspector_view(~globals, ~toggle, ci)])
+    }
+  };
 };
 
 /* The panel's height once its top edge has been dragged, in pixels. Until
@@ -1497,7 +1477,6 @@ let expanded_view =
     | Some(ci) =>
       /* the status -- the types, and what is wrong -- not the header,
          which the bar still shows */
-      bar_toggle := None;
       expansion_ctx := Some(Info.ctx_of(ci));
       expansions_shown := [];
       let status =

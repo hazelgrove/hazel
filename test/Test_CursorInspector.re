@@ -537,33 +537,59 @@ let tests = (
       },
     ),
     test_case(
-      "the bar's toggle is drawn in the bar and nowhere else",
+      "the bar's toggle is the inspector's last child, and nowhere else",
       `Quick,
       () => {
         let toggles = view => List.length(with_class("ci-expand", view));
-        check(
-          int,
-          "at the end of a bar that prints no type",
-          1,
-          toggles(
-            Web.CursorInspector.view(
-              ~globals=panel_globals(~expanded=false, ()),
-              caret_on(None),
-            ),
-          ),
-        );
-        /* with statics off the bar is not drawn, so nothing takes the
-           toggle; a type drawn next, elsewhere, must not */
-        let _: Virtual_dom.Vdom.Node.t =
+        let last_is_toggle = view =>
+          switch (
+            H.select_first_exn(
+              H.unsafe_convert_exn(view),
+              ~selector="#cursor-inspector",
+            )
+          ) {
+          | Element({children, _}) =>
+            switch (List.last(children)) {
+            | Some(last) => H.has_class(last, ~cls="ci-expand")
+            | None => false
+            }
+          | Text(_)
+          | Widget => false
+          };
+        let bar = info =>
           Web.CursorInspector.view(
-            ~globals=panel_globals(~expanded=false, ~statics=false, ()),
-            caret_on(None),
+            ~globals=panel_globals(~expanded=false, ()),
+            caret_on(info),
           );
+        let exp = (code, ~f) =>
+          Some(
+            find(infos(code), ~f=info =>
+              switch (info) {
+              | InfoExp(_) => f(info)
+              | _ => false
+              }
+            ),
+          );
+        List.iter(
+          [
+            ("nothing inspected", None),
+            ("a typed term", exp("1", ~f=_ => true)),
+            ("a hole", exp("?", ~f=_ => true)),
+            (
+              "an error with two types",
+              exp("let x : Bool = 1 in x", ~f=Info.is_error),
+            ),
+          ],
+          ~f=((what, info)) => {
+            check(int, what ++ ": one toggle", 1, toggles(bar(info)));
+            check(bool, what ++ ": last", true, last_is_toggle(bar(info)));
+          },
+        );
         switch (alias_use(long_shape, "P")) {
         | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
           check(
             int,
-            "in a type drawn after",
+            "a type drawn on its own, as the problems sidebar does",
             0,
             toggles(
               Web.CursorInspector.typ_view(
