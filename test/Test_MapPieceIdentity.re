@@ -1,9 +1,6 @@
-/* ZipperBase.MapPiece keeps the pieces it does not change as the same
-   objects. A projector update away from the caret maps over the whole
-   zipper (ProjectorPerform.update, through fast_local_seg's general case);
-   rebuilding every tile it passed made the whole program new objects, both
-   a full copy and a new program to every layer downstream that keys on
-   piece identity (Segment.ptr_eq). */
+/* ZipperBase.MapPiece (and Segment.map_deep) keep the pieces they do not
+   change as the same objects, so layers keyed on piece identity
+   (Segment.ptr_eq) see only what changed. */
 open Alcotest;
 open Haz3lcore;
 
@@ -44,7 +41,10 @@ let replace_by_copy = (id: Id.t, p: Piece.t): Segment.t =>
         id: t.id,
       }),
     ]
-  | p => [p]
+  | Tile(_)
+  | Grout(_)
+  | Projector(_)
+  | Secondary(_) => [p]
   };
 
 /* The first tile satisfying pred, depth-first, innermost first. */
@@ -63,6 +63,65 @@ let rec find_tile = (pred: Tile.t => bool, seg: Segment.t): option(Tile.t) =>
   );
 
 let program = "let a = 1 in\nlet b = (2 + 3) * a in\nlet c = [a, b] in\nc";
+
+/* A zipper over a flat segment with the caret between l and r, and a
+   projector inserted at index at of l @ r. */
+let zipper_with_projector =
+    (~at: int, ~split: int): (ZipperBase.t, Id.t, Segment.t) => {
+  let z =
+    switch (PersistentZipper.parse_text(~source="t", ~root=Exp, "1")) {
+    | Some(z) => z
+    | None => fail("did not parse")
+    };
+  let pieces = segment_of("10 + 20 + 30 + 40");
+  let pr =
+    ProjectorCore.mk(ProjectorCore.Kind.Fold, List.hd_exn(pieces), "");
+  let all =
+    List.take(pieces, at) @ [Piece.Projector(pr)] @ List.drop(pieces, at);
+  let z = {
+    ...z,
+    relatives: {
+      ancestors: [],
+      siblings: (List.take(all, split), List.drop(all, split)),
+    },
+  };
+  (z, pr.id, all);
+};
+
+/* ProjectorPerform.update on the projector at `at`: every other piece is
+   kept, only the projector changes. */
+let check_projector_update = (~at: int, ~split: int) => {
+  let (z, id, all) = zipper_with_projector(~at, ~split);
+  let z' =
+    ProjectorPerform.update(
+      pr =>
+        {
+          ...pr,
+          model: "changed",
+        },
+      id,
+      z,
+    );
+  let (l', r') = z'.relatives.siblings;
+  let out = l' @ r';
+  check(int, "same length", List.length(all), List.length(out));
+  List.iteri(List.zip_exn(out, all), ~f=(i, (a, b)) =>
+    switch (a) {
+    | Projector(pr) when Id.equal(pr.id, id) =>
+      check(string, "the projector is updated", "changed", pr.model)
+    | Projector(_)
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_) =>
+      check(
+        bool,
+        Printf.sprintf("piece %d is the same object", i),
+        true,
+        phys_equal(a, b),
+      )
+    }
+  );
+};
 
 let bench_enabled =
   Option.equal(String.equal, Sys.getenv("HAZEL_BENCH"), Some("1"));
@@ -277,6 +336,37 @@ let tests = (
                snd(z''.relatives.siblings),
                snd(z.relatives.siblings),
              ),
+        );
+      },
+    ),
+    test_case(
+      "ProjectorPerform.update away from the caret keeps every other piece",
+      `Quick,
+      () =>
+      check_projector_update(~at=1, ~split=5)
+    ),
+    test_case(
+      "ProjectorPerform.update on the left neighbour keeps every other piece",
+      `Quick,
+      () =>
+      check_projector_update(~at=4, ~split=5)
+    ),
+    test_case(
+      "ProjectorPerform.update on the right neighbour keeps every other piece",
+      `Quick,
+      () =>
+      check_projector_update(~at=5, ~split=5)
+    ),
+    test_case(
+      "Segment.map_deep with an identity transform returns the segment",
+      `Quick,
+      () => {
+        let seg = segment_of(program);
+        check(
+          bool,
+          "same object",
+          true,
+          phys_equal(Segment.map_deep(s => s, seg), seg),
         );
       },
     ),
