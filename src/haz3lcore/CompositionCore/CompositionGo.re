@@ -1148,6 +1148,52 @@ module Local = {
       | None => Error(Action.Failure.Cant_select)
       };
     };
+
+    /* Wrap the term at [target_id] in [wrappers] (outermost first), keeping
+       each projector's kind and model. A projector that no longer applies to
+       the new syntax is skipped, as its own init would refuse it. */
+    let reapply_projectors =
+        (
+          wrappers: list(Grammar.projector_data),
+          target_id: Id.t,
+          z: Zipper.t,
+        )
+        : Zipper.t =>
+      switch (wrappers) {
+      | [] => z
+      | [_, ..._] =>
+        switch (
+          Select.term(
+            ~defs_exclude_bodies=false,
+            ~case_rules=false,
+            CachedSyntax.init(z).term_data,
+            target_id,
+            z,
+          )
+        ) {
+        | None => z
+        | Some(z_sel) =>
+          let wrap =
+              ({kind, model}: Grammar.projector_data, seg: Segment.t)
+              : Segment.t => {
+            let (module P) = ProjectorInit.to_module(kind);
+            switch (Option.bind(MakeTerm.for_projection(seg), ~f=P.init)) {
+            | Some(_) => [
+                Projector(
+                  ProjectorCore.mk(kind, Segment.parenthesize(seg), model),
+                ),
+              ]
+            | None => seg
+            };
+          };
+          let focus = z_sel.selection.focus;
+          let seg =
+            List.fold_right(~f=wrap, ~init=z_sel.selection.content, wrappers);
+          z_sel
+          |> Zipper.replace_selection(focus, seg)
+          |> Zipper.directional_unselect(focus);
+        }
+      };
   };
 
   let edit_dispatch =
@@ -1413,7 +1459,21 @@ module Local = {
                     ),
                   );
                 } else {
-                  Ok(final_z);
+                  /* Projectors on the binder (e.g. a fold) are the user's
+                     view of it, not part of its name: keep them on the new
+                     binder unless the new code brings its own. */
+                  let wrappers =
+                    switch (new_pat) {
+                    | InfoPat({user_term: {term: Projector(_), _}, _}) => []
+                    | _ => GeneralTreeUtils.projector_wrappers_of_pat(old_pat)
+                    };
+                  Ok(
+                    PerformUtils.reapply_projectors(
+                      wrappers,
+                      new_target_id,
+                      final_z,
+                    ),
+                  );
                 };
               };
             };

@@ -746,7 +746,7 @@ let update_pattern_tests = (
       },
     ),
     test_case(
-      "update_pattern on a folded binder renames its use sites",
+      "update_pattern on a folded binder keeps the fold and renames its use sites",
       `Quick,
       () => {
         let result =
@@ -754,7 +754,11 @@ let update_pattern_tests = (
             "let ^^fold(a) = 1 in a + 1",
             Update(Pattern, "a", "x"),
           );
-        check_rendered("update_pat_folded", "let x = 1 in x + 1", result);
+        check_rendered(
+          "update_pat_folded",
+          "let ^^fold(x) = 1 in x + 1",
+          result,
+        );
       },
     ),
     test_case(

@@ -395,6 +395,34 @@ let get_refs_to_after_pattern_edit =
   };
 };
 
+/** The projectors wrapping a pattern at its root, outermost first. */
+let projector_wrappers_of_pat = (curr: Info.t): list(Grammar.projector_data) => {
+  let rec go = (pat: Pat.t) =>
+    switch (pat.term) {
+    | Projector(data, pat) => [data, ...go(pat)]
+    | Var(_)
+    | Ap(_)
+    | TupLabel(_)
+    | Cons(_)
+    | Parens(_)
+    | Asc(_)
+    | ListLit(_)
+    | Tuple(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | Constructor(_)
+    | Label(_)
+    | ExplicitNonlabel => []
+    };
+  switch (curr) {
+  | InfoPat({user_term, _}) => go(user_term)
+  | _ => []
+  };
+};
+
 let get_var_names_from_pat = (curr: Info.t): list(string) => {
   switch (curr) {
   | InfoPat({user_term: term, _}) => var_names_of_pat(term)
