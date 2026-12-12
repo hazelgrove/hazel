@@ -746,18 +746,44 @@ def top_names(t):
         m = re.match(r"let (\w+)", l)
         if m: names.add(m.group(1))
     return names
-rules_mod = "\n".join(x for x in (world, boulder, fly, folk, bird) if x.strip())
-R, O, G = top_names(rules_mod), top_names(gnome), top_names(GLUE)
-assert not (R & O) and not (G & (R | O)), ("a name in two places", R & O, G & (R | O))
-def qualify(t):
-    # a call of a module's function (name followed by "("), not after a dot; and the one module value the glue reads, styles
-    t = re.sub(r"(?<![.\w])(" + "|".join(sorted(R, key=len, reverse=True)) + r")(?=\s*\()", r"Rules.\1", t)
-    t = re.sub(r"(?<![.\w])(" + "|".join(sorted(O, key=len, reverse=True)) + r")(?=\s*\()", r"Ops.\1", t)
-    return re.sub(r"(?<![.\w])styles\b", "Rules.styles", t)
-glue_q = qualify(GLUE)
-out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n"
-       + "  module Rules = {\n" + indent(indent(rules_mod)) + "\n  };\n"
-       + "  module Ops = {\n" + indent(indent(gnome)) + "\n  };\n"
-       + indent(glue_q) + "\n} in\n\n" + use)
+# (^ticket(1023), the load: 64% of a 230 s load was parsing the slide's text, each piece inserted re-forming the whole
+# module around it, remold_mod alone 27%) GNOME_MODULES picks the layout: "split" (default) one module per rules file,
+# each small; "two" the Rules and Ops of 6727f32; "none" no modules, every member in the livelit's chain (Firefox's stack
+# overflowed on that)
+LAYOUT = os.environ.get("GNOME_MODULES", "split")
+named = [("World", world), ("Boulder", boulder), ("Fly", fly), ("Folk", folk), ("Bird", bird), ("Ops", gnome)]
+if LAYOUT == "two":
+    named = [("Rules", "\n".join(x for _, x in named[:5] if x.strip())), ("Ops", gnome)]
+named = [(m, t) for m, t in named if t.strip()]
+owner = {}
+for m, t in named:
+    for n in top_names(t):
+        assert n not in owner, ("a name in two modules", n, owner[n], m)
+        owner[n] = m
+assert not (top_names(GLUE) & set(owner)), ("a glue name also in a module", top_names(GLUE) & set(owner))
+def qualify(t, inside=None):
+    # (Hazel's comments run from # to the next # or the line's end) only the code between them is qualified
+    parts = re.split(r"(#[^#\n]*#?)", t)
+    return "".join(p if p.startswith("#") else qualify_code(p, inside) for p in parts)
+def qualify_code(t, inside=None):
+    # a call of another module's function (name followed by "("), not after a dot; and the one module value read
+    # outside its module, styles
+    others = {n: m for n, m in owner.items() if m != inside}
+    if others:
+        t = re.sub(r"(?<![.\w])(" + "|".join(sorted(others, key=len, reverse=True)) + r")(?=\s*\()",
+                   lambda mm: others[mm.group(1)] + "." + mm.group(1), t)
+    if "styles" in others:
+        t = re.sub(r"(?<![.\w])styles\b", others["styles"] + ".styles", t)
+    return t
+order = [m for m, _ in named]
+for i, (m, t) in enumerate(named):
+    later = {owner[x] for x in re.findall(r"\b(\w+)\s*\(", re.sub(r"#[^#\n]*#?", "", t)) if owner.get(x) not in (None, m)} - set(order[:i])
+    assert not later, ("module", m, "calls into modules below it", later)
+if LAYOUT == "none":
+    body = "".join(indent(t) + "\n" for _, t in named) + indent(GLUE)
+else:
+    body = "".join("  module " + m + " = {\n" + indent(indent(qualify(t, m))) + "\n  };\n" for m, t in named) + indent(qualify(GLUE))
+out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + body + "\n} in\n\n" + use)
+print("layout", LAYOUT, [(m, len(t.split("\n"))) for m, t in named], file=sys.stderr)
 open(sys.argv[1], "w").write(out)
 print(len(out.split("\n")), "lines")
