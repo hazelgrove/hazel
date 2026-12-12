@@ -218,15 +218,19 @@ let go =
     | None => Error(Cant_project)
     | Some(id) =>
       Util.AgentPulse.projector_commit := true;
-      /* Strip trailing whitespace/newlines before parenthesizing,
-       * as lift_syntax(~inline=false) may append trailing newlines */
+      /* Trim padding added by lift_syntax(~inline=false), then wrap.
+       * Only refractors (which sit on ordinary source syntax, with no
+       * storage wrapper) drop an existing paren layer first. A syntax
+       * projector's stored syntax gets an extra wrapper that mk_info
+       * removes, so its value keeps its own parens: stripping a card
+       * tuple's here would leave its next view a bare comma sequence. */
+      let is_refractor = ProjectorCore.Kind.is_refractor(kind);
       let trimmed_seg =
-        seg
-        |> Segment.unparenthesize
+        (is_refractor ? Segment.unparenthesize(seg) : seg)
         |> Segment.trim_secondary(Right)
         |> Segment.trim_secondary(Left);
       let parenthesized_piece = Segment.parenthesize(trimmed_seg);
-      if (ProjectorCore.Kind.is_refractor(kind)) {
+      if (is_refractor) {
         let parenthesized_seg = [parenthesized_piece];
         let manual_model =
           List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
