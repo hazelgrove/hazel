@@ -106,6 +106,14 @@ let abbreviation_leaf_selects_nothing = () => {
 };
 
 /* Prelude and Setup are on every pad. */
+let prelude_on_fresh_pad = () =>
+  check(
+    bool,
+    "the Prelude cell is selected",
+    true,
+    selects_an_editor(DerivationExercise.Prelude, blank_pad()),
+  );
+
 let setup_on_fresh_pad = () =>
   check(
     bool,
@@ -158,6 +166,11 @@ let tests = (
       "an abbreviation leaf selects nothing",
       `Quick,
       abbreviation_leaf_selects_nothing,
+    ),
+    test_case(
+      "Prelude on a fresh pad is selected",
+      `Quick,
+      prelude_on_fresh_pad,
     ),
     test_case("Setup on a fresh pad is selected", `Quick, setup_on_fresh_pad),
     test_case(
