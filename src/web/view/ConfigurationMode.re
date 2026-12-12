@@ -476,7 +476,19 @@ module Update = {
     let queue_worker =
       Some(
         (req_value: WorkerServer.Request.value) => {
-          worker_request := worker_request^ @ [("", req_value)]
+          /* each configuration slide its own document, so the worker keeps
+             a cache for each (#2606 review) */
+          worker_request :=
+            worker_request^
+            @ [
+              (
+                "",
+                {
+                  ...req_value,
+                  doc: "config:" ++ string_of_int(model.current),
+                },
+              ),
+            ]
         },
       );
     let new_ed =
