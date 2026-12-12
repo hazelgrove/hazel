@@ -1879,6 +1879,18 @@ else f|});
     ~goal="1 +\n¦?",
   ),
   test_from_parse(
+    ~name="End from inside a line's last token goes to its end",
+    ~init="x +\nfo¦o",
+    ~acts=[Action.Move(Line(Right))],
+    ~goal="x +\nfoo¦",
+  ),
+  test_from_parse(
+    ~name="End from inside a line's first token goes to its end",
+    ~init="le¦t x = 1 in x",
+    ~acts=[Action.Move(Line(Right))],
+    ~goal="let x = 1 in x¦",
+  ),
+  test_from_parse(
     ~name="End from the start of a whitespace-only line goes to its end",
     ~init="x +\n¦    \n  y",
     ~acts=[Action.Move(Line(Right))],
