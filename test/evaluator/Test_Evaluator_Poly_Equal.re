@@ -103,6 +103,10 @@ let tests = (
         let evaluates_to = (expected, src) =>
           evaluation_test(src, bool(expected), elaborate(parse_exp(src)));
         evaluates_to(true, "nan == nan");
+        evaluates_to(true, "0.0 /. 0.0 == nan");
+        evaluates_to(true, "-nan == nan");
+        evaluates_to(false, "0.0 !=. -0.0");
+        evaluates_to(true, "nan !=. nan");
         evaluates_to(false, "0.0 == -0.0");
         evaluates_to(true, "-0.0 == -0.0");
         evaluates_to(false, "[0.0] == [-0.0]");
