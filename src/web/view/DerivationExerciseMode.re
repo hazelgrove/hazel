@@ -122,32 +122,29 @@ module Model = {
     let eds = model.editors;
     switch (pos) {
     | Trees(i, pos) =>
-      try({
-        let tree = List.nth_exn(trees, i);
-        let res = Tree.nth(tree, pos);
-        let tree = List.nth_exn(eds.trees, i);
-        let ed = Tree.nth(tree, pos);
-        switch (ed, res) {
-        | (Just({rule: Some(rule), _}), {rule: None, _}) =>
-          Language.(
-            switch (RuleImage.to_rule(eds.rule_set, rule)) {
-            | Some(rule) =>
-              Some({
-                ...res,
-                rule:
-                  Some({
-                    rule,
-                    spec: RuleSpec.of_spec(rule),
-                  }),
-              })
-            | _ => Some(res)
-            }
-          )
-        | _ => Some(res)
-        };
-      }) {
-      | _ => None
-      }
+      let nth_of = (trees, i) =>
+        Option.bind(List.nth(trees, i), ~f=Tree.nth_opt(_, pos));
+      Option.bind(nth_of(trees, i), ~f=res =>
+        Option.map(nth_of(eds.trees, i), ~f=ed =>
+          switch (ed, res) {
+          | (Just({rule: Some(rule), _}), {rule: None, _}) =>
+            Language.(
+              switch (RuleImage.to_rule(eds.rule_set, rule)) {
+              | Some(rule) => {
+                  ...res,
+                  rule:
+                    Some({
+                      rule,
+                      spec: RuleSpec.of_spec(rule),
+                    }),
+                }
+              | _ => res
+              }
+            )
+          | _ => res
+          }
+        )
+      );
     | _ => None
     };
   };

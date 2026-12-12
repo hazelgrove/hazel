@@ -640,6 +640,100 @@ let test_stale_selection_cursor_info = () => {
   );
 };
 
+/* A model with two abbreviations, and the same model after deleting one. */
+let stale_models = () => {
+  module Mode = Web.DerivationExerciseMode;
+  let settings = Web.Settings.Model.init;
+  let update = (action, model) =>
+    Mode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      action,
+      model,
+    ).
+      model;
+  let model =
+    Web.DerivationExercise.blank_spec(~title="t", ~module_name="M")
+    |> Mode.Model.of_spec(~settings, ~instructor_mode=false)
+    |> update(MapEditor(Web.DerivationExercise.add_abbr(~index=0)))
+    |> update(MapEditor(Web.DerivationExercise.add_abbr(~index=0)));
+  let shrunk =
+    update(MapEditor(Web.DerivationExercise.del_abbr(~index=0)), model);
+  (settings, update, model, shrunk);
+};
+
+/* An `UpdateResult` computed before a tree-shape edit may name a cell that no
+   longer exists; it is dropped rather than raising. */
+let test_stale_update_result_dropped = () => {
+  let (_, update, model, shrunk) = stale_models();
+  let goal = Web.DerivationExercise.Trees(2, Value);
+  let action =
+    Web.DerivationExerciseMode.Update.Editor(
+      goal,
+      ResultAction(UpdateResult(ResultFail(Timeout))),
+    );
+  check(
+    bool,
+    "result for a live cell is applied",
+    false,
+    phys_equal(update(action, model), model),
+  );
+  check(
+    bool,
+    "result for a vanished cell leaves the model untouched",
+    true,
+    phys_equal(update(action, shrunk), shrunk),
+  );
+};
+
+/* `calculate` re-evaluates the current cells and falls back to a blank cell
+   where the old model has none, instead of raising. */
+let test_calculate_after_del_abbr = () => {
+  let (settings, _, _, shrunk) = stale_models();
+  let calculated =
+    Web.DerivationExerciseMode.Update.calculate(
+      ~settings=settings.core,
+      ~autoprobe_mode=AutoProbe.Off,
+      ~is_edited=true,
+      ~schedule_action=_ => (),
+      shrunk,
+    );
+  check(
+    int,
+    "one tree per remaining abbreviation plus the goal",
+    List.length(shrunk.cells.trees),
+    List.length(calculated.cells.trees),
+  );
+};
+
+/* `Tree.nth_opt` is total: `None` for a path the tree does not have. */
+let test_tree_nth_opt = () => {
+  let t = Tree.(Node(1, [Node(2, []), Node(3, [Node(4, [])])]));
+  let nth = pos => Tree.nth_opt(t, pos);
+  check(option(int), "root", Some(1), nth(Value));
+  check(option(int), "child", Some(2), nth(Children(0, Value)));
+  check(
+    option(int),
+    "grandchild",
+    Some(4),
+    nth(Children(1, Children(0, Value))),
+  );
+  check(
+    option(int),
+    "child index too large",
+    None,
+    nth(Children(2, Value)),
+  );
+  check(option(int), "negative index", None, nth(Children(-1, Value)));
+  check(
+    option(int),
+    "path runs past a leaf",
+    None,
+    nth(Children(0, Children(0, Value))),
+  );
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
@@ -738,5 +832,16 @@ let tests = (
       `Quick,
       test_stale_selection_cursor_info,
     ),
+    test_case(
+      "stale UpdateResult is dropped",
+      `Quick,
+      test_stale_update_result_dropped,
+    ),
+    test_case(
+      "calculate after del_abbr",
+      `Quick,
+      test_calculate_after_del_abbr,
+    ),
+    test_case("Tree.nth_opt is total", `Quick, test_tree_nth_opt),
   ],
 );
