@@ -116,7 +116,8 @@ let is_mod_seq = is_nary(Any.is_mod, is_semi_form);
 let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
 
 /* a term the parse makes itself (a singleton labeled tuple, a cross-sort
-   hole, a stray module or signature item) gets an id derived from the
+   hole, a stray module or signature item, a derivation's quote or the
+   Falsity and empty context its [not] and unary entail desugar to) gets an id derived from the
    piece it wraps, not a fresh one, so two parses of the same pieces agree.
    Every caller passes the wrapped term's ids, which hold its tile's id; the
    fresh id for [] only costs determinism, not correctness */
@@ -711,9 +712,24 @@ and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t)) = {
   | Pre(([(_id, t)], []), Drv(Exp(r))) as tm =>
     switch (t) {
     | (F(Compound(UnaryMinus)), []) => ret(Neg(r))
-    | (F(Compound(Not)), []) => ret(Impl(r, Falsity |> Drv.Exp.fresh))
+    | (F(Compound(Not)), []) =>
+      ret(
+        Impl(
+          r,
+          derived(~salt="drv-not-falsity", ids(tm), Falsity: Drv.Exp.term),
+        ),
+      )
     | (F(Compound(UnaryEntail)), []) =>
-      ret(Entail(Ctx([]) |> Drv.Exp.fresh, r))
+      ret(
+        Entail(
+          derived(
+            ~salt="drv-unary-entail-ctx",
+            ids(tm),
+            Ctx([]): Drv.Exp.term,
+          ),
+          r,
+        ),
+      )
     | (F(Compound(If)), [Drv(Exp(cond)), Drv(Exp(conseq))]) =>
       ret(If(cond, conseq, r))
     | (F(Compound(Let)), [Drv(Pat(pat)), Drv(Exp(def))]) =>
@@ -865,7 +881,7 @@ and exp = unsorted => {
     let (term, inner_ids) = drv_exp_term(unsorted);
     let ids = ids(unsorted) @ inner_ids;
     let exp = return(e => Drv(Exp(e)), ids, term);
-    Grammar.DrvQuote(Exp(exp), Jdmt) |> IdTagged.fresh;
+    derived(~salt="drv-quote", ids, Grammar.DrvQuote(Exp(exp), Jdmt));
   | _ =>
     let ids = ids(unsorted) @ inner_ids;
     let e: TermBase.exp_t = return(e => Exp(e), ~lexeme, ids, term);

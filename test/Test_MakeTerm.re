@@ -41,6 +41,12 @@ let parses_agree = (s: string) =>
   |> Option.value_exn(~message="Failed to parse: " ++ s)
   |> segment_parses_agree;
 
+/* As [parses_agree], on derivation syntax */
+let drv_parses_agree = (s: string) =>
+  Haz3lcore.Parser.to_segment(~root=Drv(Exp), s)
+  |> Option.value_exn(~message="Failed to parse: " ++ s)
+  |> segment_parses_agree;
+
 /* As [parses_agree], on the completed segment of a typed edit state:
    only edit states reach some cross-sort tiles */
 let typed_parses_agree = (s: string) => {
@@ -624,6 +630,14 @@ let tests =
       ),
       test_case("Two parses agree: a projector", `Quick, () =>
         parses_agree({|let b = ^^check(true) in (x=^^check(false))|})
+      ),
+      /* derivation syntax read at Exp: the DrvQuote wrapper, the Falsity
+         a [not] desugars to, and a unary entail's empty context */
+      test_case("Two parses agree: a derivation's not", `Quick, () =>
+        drv_parses_agree({|[] |- !A|})
+      ),
+      test_case("Two parses agree: a unary entail", `Quick, () =>
+        drv_parses_agree({||- A /\ B|})
       ),
       /* Regression: a `case`…`end` or `|`…`=>` asked for at a sort with
        * no row of its own (Mod — an agent-inserted module member parsed
