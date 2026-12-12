@@ -232,7 +232,9 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{expr, eval_info_map, prev, _} = req_value;
+  let Request.{expr, eval_info_map, prev, incremental} = req_value;
+  /* the setting off forces from scratch: drop the previous cache */
+  let prev = incremental ? prev : Language.IncrEval.empty;
   switch (
     Language.Evaluator.evaluate(
       ~prev,

@@ -612,6 +612,57 @@ let test_setting_off_forces_from_scratch = (): test_case(_) =>
     },
   );
 
+/* evaluate_sync (the main-thread path) honors the setting too: a poisoned
+ * cache entry for fib(19) is replayed when on, and ignored when off. */
+let test_setting_off_sync_evaluation_ignores_cache = (): test_case(_) =>
+  test_case(
+    "evaluate_sync with the setting off ignores the previous cache",
+    `Quick,
+    () => {
+      let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
+      let (_, incr1) = run(exp1);
+      let exp2 = set_addend(2, exp1);
+      let (_, req2) = request(~prev=incr1, exp2);
+      let fib_id = fib_19_id(req2.expr);
+      let poison = (entry: IncrEval.entry(_)) => {
+        ...entry,
+        value: Exp.fresh(Atom(Int(Bigint.of_int(-1)))),
+      };
+      let poisoned = {
+        ...incr1,
+        entries:
+          Id.Map.change(incr1.entries, fib_id, ~f=Option.map(~f=poison)),
+      };
+      let eval = (~incremental) => {
+        let (_, req) = request(~prev=poisoned, ~incremental, exp2);
+        switch (WorkerServer.evaluate_sync(req)) {
+        | Ok((result, _)) => DHExp.show(result)
+        | Error(_) => fail("evaluation failed")
+        };
+      };
+      let on = eval(~incremental=true);
+      let off = eval(~incremental=false);
+      let (_, req_clean) = request(exp2);
+      let clean =
+        switch (WorkerServer.evaluate_sync(req_clean)) {
+        | Ok((result, _)) => DHExp.show(result)
+        | Error(_) => fail("evaluation failed")
+        };
+      check(
+        bool,
+        "with the setting on, the poisoned entry is replayed",
+        false,
+        String.equal(on, clean),
+      );
+      check(
+        string,
+        "with the setting off, the result is from scratch",
+        clean,
+        off,
+      );
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -629,6 +680,7 @@ let tests = [
       test_expensive_small_program_reuses(),
       test_cheap_small_program_skips_prepass(),
       test_setting_off_forces_from_scratch(),
+      test_setting_off_sync_evaluation_ignores_cache(),
     ],
   ),
   (
