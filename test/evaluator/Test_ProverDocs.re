@@ -67,7 +67,7 @@ let slide = (file, expected: list((string, string))) =>
     },
   );
 
-/* `rewrite or_true` at `8 / z > 0` incurs `z != 0`: open in
+/* `rewrite self_sub` at `8 / z` incurs `z != 0`: open in
  * `div_open`, and discharged by the fact `nz` in `div_ok`. */
 let test_division_conditions = () => {
   let (state, _, elab) =
@@ -149,7 +149,11 @@ let tests = (
     slide("prover-induction.hz", [("app_nil", "proven")]),
     slide(
       "prover-side-conditions.hz",
-      [("div_open", "incomplete · 1 open"), ("div_ok", "proven")],
+      [
+        ("self_sub", "proven"),
+        ("div_open", "incomplete · 1 open"),
+        ("div_ok", "proven"),
+      ],
     ),
     slide(
       "prover-standardness.hz",

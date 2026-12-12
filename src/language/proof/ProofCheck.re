@@ -636,16 +636,15 @@ module Axiom = {
     let* (out, conditions, instantiations) =
       apply(~statics, ~ctx, ~direction, ~equality, ~instantiation, goal);
     let cited = Ctx.lookup_theorem(SemanticCtx.get_ctx(ctx), equality);
-    let is_refl =
+    let holds_at_every_term =
       switch (cited) {
       | Some({prop: Some(_), _}) => false
       | Some({prop: None, _})
-      | None => String.equal(equality, "refl")
+      | None =>
+        List.mem(Axioms.hold_at_every_term, equality, ~equal=String.equal)
       };
-    /* The built-in `refl` holds at every term, so it needs nothing of
-     * its instantiation. */
     let (domain_conditions, standardness) =
-      is_refl
+      holds_at_every_term
         ? ([], []) : Gate.standard(~ctx, List.map(~f=snd, instantiations));
     /* A condition that is both a premise and a domain condition is shown
      * once, as the premise the rule states. */

@@ -2797,7 +2797,7 @@ module Structure = {
           "a division the instantiation brings in",
           ["Definedness"],
           kinds_at(
-            "theorem t = forall z: Int -> 8 / z > 0 || true proof rewrite or_true end in t",
+            "theorem t = forall z: Int -> !!(8 / z) proof rewrite standard end in t",
             first,
           ),
         );
