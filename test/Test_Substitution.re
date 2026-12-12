@@ -178,5 +178,58 @@ let tests = (
       "case y | x => (x, y) end",
       "case x | x' => (x', x) end",
     ),
+    /* A theorem's name scopes over its body, not its statement. */
+    test_case(
+      "a theorem's binder is renamed, its statement is outside it",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("y", Exp.var("x"))]);
+        let expr =
+          Exp.theorem(
+            Pat.var("x"),
+            Exp.var("y"),
+            Exp.tuple([Exp.var("x"), Exp.var("y")]),
+          );
+        let expected =
+          Exp.theorem(
+            Pat.var("x'"),
+            Exp.var("x"),
+            Exp.tuple([Exp.var("x'"), Exp.var("x")]),
+          );
+        check(
+          named,
+          "y -> x in theorem x = y in (x, y)",
+          expected,
+          Substitution.in_exp(env, expr),
+        );
+      },
+    ),
+    /* A FixF's own environment is substituted in, and its binder is
+       renamed away from a name free in a value from that environment. */
+    test_case(
+      "a fixpoint's binder avoids a name from its own environment",
+      `Quick,
+      () => {
+        let fix_env = Environment.of_list([("a", Exp.var("f"))]);
+        let expr =
+          Exp.fix_f(
+            Pat.var("f"),
+            Exp.tuple([Exp.var("f"), Exp.var("a")]),
+            Some(fix_env),
+          );
+        let expected =
+          Exp.fix_f(
+            Pat.var("f'"),
+            Exp.tuple([Exp.var("f'"), Exp.var("f")]),
+            None,
+          );
+        check(
+          named,
+          "fix f [a -> f]. (f, a)",
+          expected,
+          Substitution.in_exp(Environment.empty, expr),
+        );
+      },
+    ),
   ],
 );
