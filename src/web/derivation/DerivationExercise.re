@@ -421,18 +421,25 @@ let map_stitched = (f: (pos, 'a) => 'b, s: stitched('a)): stitched('b) => {
     |> List.mapi(~f=i => Tree.mapi(pos => Option.map(~f=f(Trees(i, pos))))),
 };
 
-let get_stitched = (pos, s: stitched('a)): 'a =>
+/* The cell at [pos], or [None] when [s] has no cell there: the tree index
+   or path leads past [s.trees] (a selection left over from a bigger
+   derivation, or from before a tree-shape edit), or [pos] is an
+   abbreviation leaf, which has no cell of its own. */
+let find_stitched = (pos, s: stitched('a)): option('a) =>
   switch (pos) {
-  | Prelude => s.prelude
-  | Setup => s.setup
+  | Prelude => Some(s.prelude)
+  | Setup => Some(s.setup)
   | Trees(i, pos) =>
-    s.trees
-    |> List.nth_exn(_, i)
-    |> Tree.nth(_, pos)
-    |> OptUtil.value_exn(
-         ~none=Invalid_argument("DerivationExercise.get_stitched"),
-       )
+    List.nth(s.trees, i)
+    |> Option.bind(~f=tree => Tree.nth_opt(tree, pos))
+    |> Option.join
   };
+
+let get_stitched = (pos, s: stitched('a)): 'a =>
+  find_stitched(pos, s)
+  |> OptUtil.value_exn(
+       ~none=Invalid_argument("DerivationExercise.get_stitched"),
+     );
 
 let put_stitched = (pos, s: stitched('a), x: 'a): stitched('a) =>
   switch (pos) {

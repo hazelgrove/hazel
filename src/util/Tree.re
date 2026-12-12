@@ -34,11 +34,18 @@ let rec farthest_cond = (f, Node(_, c)) =>
 
 let value = (Node(v, _)) => v;
 
-// @raise `Invalid_argument` if pos not exists in the tree
-let rec nth_node = (Node(v, c)) =>
+let rec nth_node_opt = (Node(_, c) as t) =>
   fun
-  | Value => Node(v, c)
-  | Children(i, pos) => pos |> nth_node(List.nth_exn(c, i));
+  | Value => Some(t)
+  | Children(i, pos) =>
+    Option.bind(List.nth(c, i), ~f=child => nth_node_opt(child, pos));
+
+let nth_opt = (t, pos) => nth_node_opt(t, pos) |> Option.map(~f=value);
+
+// @raise `Invalid_argument` if pos not exists in the tree
+let nth_node = (t, pos) =>
+  nth_node_opt(t, pos)
+  |> OptUtil.value_exn(~none=Invalid_argument("Tree.nth_node"));
 
 // @raise `Invalid_argument` if pos not exists in the tree
 let nth = (t, pos) => nth_node(t, pos) |> value;

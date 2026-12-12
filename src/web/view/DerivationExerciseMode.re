@@ -122,33 +122,30 @@ module Model = {
     let eds = model.editors;
     switch (pos) {
     | Trees(i, pos) =>
-      try({
-        let tree = List.nth_exn(trees, i);
-        let res = Tree.nth(tree, pos);
-        let tree = List.nth_exn(eds.trees, i);
-        let ed = Tree.nth(tree, pos);
-        switch (ed, res) {
-        | (Just({rule: Some(rule), _}), {rule: None, _}) =>
-          Language.(
-            switch (RuleImage.to_rule(eds.rule_set, rule)) {
-            | Some(rule) =>
-              Some({
-                ...res,
-                rule:
-                  Some({
-                    rule,
-                    spec: RuleSpec.of_spec(rule),
-                  }),
-              })
-            | _ => Some(res)
-            }
-          )
-        | _ => Some(res)
-        };
-      }) {
-      | _ => None
-      }
-    | _ => None
+      let at = trees =>
+        List.nth(trees, i) |> Option.bind(~f=tree => Tree.nth_opt(tree, pos));
+      switch (at(eds.trees), at(trees)) {
+      | (Some(Just({rule: Some(rule), _})), Some({rule: None, _} as res)) =>
+        Language.(
+          switch (RuleImage.to_rule(eds.rule_set, rule)) {
+          | Some(rule) =>
+            Some({
+              ...res,
+              rule:
+                Some({
+                  rule,
+                  spec: RuleSpec.of_spec(rule),
+                }),
+            })
+          | None => Some(res)
+          }
+        )
+      | (Some(Just(_) | Abbr(_)), Some(res)) => Some(res)
+      | (None, _)
+      | (_, None) => None
+      };
+    | Prelude
+    | Setup => None
     };
   };
 
@@ -329,12 +326,19 @@ module Update = {
       | None => Updated.return_quiet(model)
       }
     | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
-      let cell = DerivationExercise.get_stitched(pos, model.cells);
-      let* new_cell = CellEditor.Update.update(~settings, action, cell);
-      {
-        ...model,
-        cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
-      };
+      /* Worker results come back by position to whatever derivation is
+         current, so one requested before switching to a smaller pad or
+         exercise, or before a tree-shape edit, may have no cell to land
+         on; it is dropped. */
+      switch (DerivationExercise.find_stitched(pos, model.cells)) {
+      | None => Updated.return_quiet(model)
+      | Some(cell) =>
+        let* new_cell = CellEditor.Update.update(~settings, action, cell);
+        {
+          ...model,
+          cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
+        };
+      }
     | Editor(_, ResultAction(_)) => Updated.return_quiet(model)
     | MapEditor(f) =>
       let editors = model.editors |> f;
@@ -385,9 +389,8 @@ module Update = {
       DerivationExercise.map_stitched(
         (pos, {term, editor}: DerivationExercise.TermItem.t) => {
           (
-            try({
-              let cell = DerivationExercise.get_stitched(pos, model.cells);
-              {
+            switch (DerivationExercise.find_stitched(pos, model.cells)) {
+            | Some(cell) => {
                 editor: {
                   editor,
                   statics: cell.editor.statics,
@@ -395,10 +398,8 @@ module Update = {
                   context_menu: cell.editor.context_menu,
                 },
                 result: cell.result,
-              };
-            }) {
-            | Invalid_argument(_)
-            | Stdlib.Not_found =>
+              }
+            | None =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
               |> DerivationExercise.zipper_of_code(~root)
@@ -538,14 +539,20 @@ module Selection = {
     switch (selection) {
     | TextBox => empty
     | InCell(pos, s) =>
-      let cell_editor = DerivationExercise.get_stitched(pos, model.cells);
-      let+ a =
-        CellEditor.Selection.get_cursor_info(
-          ~inject=a => inject(Editor(pos, a)),
-          ~selection=s,
-          cell_editor,
-        );
-      Update.Editor(pos, a);
+      /* The selection outlives the derivation it was made in: switching to
+         a smaller pad or exercise, or a tree-shape edit, can leave it on a
+         cell this one doesn't have, and then it selects no editor. */
+      switch (DerivationExercise.find_stitched(pos, model.cells)) {
+      | None => empty
+      | Some(cell_editor) =>
+        let+ a =
+          CellEditor.Selection.get_cursor_info(
+            ~inject=a => inject(Editor(pos, a)),
+            ~selection=s,
+            cell_editor,
+          );
+        Update.Editor(pos, a);
+      }
     };
   };
 
