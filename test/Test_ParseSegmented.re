@@ -165,23 +165,26 @@ let corpus_root =
     ["hazel-programs", "../../../hazel-programs"],
   );
 /* Every padding of every program is a few thousand parses, minutes of
-   them: so CI sweeps three programs of 800 to 1,100 bytes, and
-   HAZEL_SPLIT_SWEEP=all sweeps every program under sweep_cap bytes. */
+   them: so the extended run sweeps three programs of 800 to 1,100 bytes,
+   and HAZEL_SPLIT_SWEEP=all sweeps every program under sweep_cap bytes. */
 let sweep_default = [
   "example-programs-dot-product.hz",
   "table-api-utilities-select.hz",
   "errors-using-tables-midfinal.hz",
 ];
+let split_sweep = Sys.getenv("HAZEL_SPLIT_SWEEP");
+/* As in QCheck_alcotest, only "1" and "true" turn on the long run. */
+let long_run =
+  switch (Sys.getenv("QCHECK_LONG")) {
+  | Some("1" | "true") => true
+  | Some(_)
+  | None => false
+  };
 let sweep_files =
   switch (corpus_root) {
   | None => []
   | Some(root) =>
-    let all =
-      Option.equal(
-        String.equal,
-        Sys.getenv("HAZEL_SPLIT_SWEEP"),
-        Some("all"),
-      );
+    let all = Option.equal(String.equal, split_sweep, Some("all"));
     hz_files(root)
     |> List.filter(~f=f =>
          if (all) {
@@ -244,11 +247,12 @@ let sweep = () => {
 
 let tests = (
   "Parser.Segmented",
-  /* The sweep takes about 44 s, so it runs in the extended run only
-     (QCHECK_LONG, make ci-extended), not on every push; the fallback-shaped
-     and split cases below cover the known regressions on every push. */
+  /* The sweep takes about 44 s, so it runs only in the extended run
+     (QCHECK_LONG, make ci-extended) or when asked for with
+     HAZEL_SPLIT_SWEEP, not on every push; the fallback-shaped and split
+     cases below cover the known regressions on every push. */
   (
-    Option.is_some(Stdlib.Sys.getenv_opt("QCHECK_LONG"))
+    long_run || Option.is_some(split_sweep)
       ? [test_case("every split position of the corpus", `Slow, sweep)] : []
   )
   @ List.map(~f=fallback_case, fallback_shaped)
