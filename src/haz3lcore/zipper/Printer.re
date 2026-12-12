@@ -78,15 +78,28 @@ let of_segment =
 
 /* The selection as it goes on the clipboard. A multiline comment on its
    first row moves to the clipboard's frame, where that row starts at
-   column 0, so its continuation rows keep their place relative to `#`. */
+   column 0, so its continuation rows keep their place relative to `#`.
+   A comment the selection only partly covers is copied as the text shown,
+   which the trim offsets index, so it stays where it is. */
 let copied_segment = (z: Zipper.t): Segment.t => {
   let content = z.selection.content;
-  Id.Map.is_empty(Indentation.comment_columns(content))
-    ? content
-    : Indentation.follow_comments(
-        ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
-        content,
+  switch (content) {
+  | [] => content
+  | [first, ..._]
+      when !Id.Map.is_empty(Indentation.comment_columns(content)) =>
+    let (l, r) = Zipper.selection_trim_offsets(z);
+    let partial =
+      (l > 0 ? [Piece.id(first)] : [])
+      @ (r > 0 ? [Piece.id(ListUtil.last(content))] : []);
+    let before =
+      List.fold_left(
+        partial,
+        ~init=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
+        ~f=Id.Map.remove,
       );
+    Indentation.follow_comments(~before, content);
+  | _ => content
+  };
 };
 
 let selected_text = (~holes=" ", ~refractors=[], z: Zipper.t): string => {

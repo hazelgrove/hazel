@@ -681,6 +681,35 @@ let tests = (
       Parser.set_segment_cache(None, "");
       check(string, "segment paste", expected, printed(pasted));
     }),
+    run("copying part of an indented comment copies the text shown", () => {
+      let source = "let y = 1 in\n    # a\n      bc\n    d #\ny";
+      let z = at(source, 2, 4);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 3,
+              col: 7,
+            },
+          z,
+        )
+        |> Option.value_exn;
+      check(string, "clipboard", "  bc\n    d #", Printer.selected_text(z));
+      let z = at(source, 1, 4);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 2,
+              col: 8,
+            },
+          z,
+        )
+        |> Option.value_exn;
+      check(string, "from the #", "# a\n      bc", Printer.selected_text(z));
+    }),
     run("Cmd+/ on a mixed row ending inside a comment stays valid", () => {
       /* the line selection stops at the comment's internal linebreak */
       List.iter(
