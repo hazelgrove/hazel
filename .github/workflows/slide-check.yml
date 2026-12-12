@@ -24,6 +24,14 @@ jobs:
           export DUNE_CACHE=enabled
           sed -i 's/(flags (:standard)))))/(flags (:standard --pretty --debuginfo)))))/' src/web/dune
           dune build src --profile release
+      - name: The game slides' static errors, and how long their type check takes (^ticket(1023))
+        run: |
+          export DUNE_CACHE=enabled
+          dune build src/CLI/cli.bc.js --profile release
+          for f in gnome-world gnome-dig; do
+            echo "== $f"
+            /usr/bin/time -f "$f: %e s, %M KB" node --stack-size=65500 -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js analyze hazel-programs/docs/livelits/$f.hz 2>&1 | head -80 || true
+          done
       - name: Serve the build
         run: |
           nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
