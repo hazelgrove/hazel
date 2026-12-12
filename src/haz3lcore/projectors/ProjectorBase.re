@@ -175,7 +175,7 @@ module View = {
   /* Intrinsic bounding box size of a splice's content, in the splice's
    * own coordinate frame. */
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type splice_size = Id.t => Util.Point.t;
+  type splice_size = Id.t => Util.Size.t;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type args('model, 'action) = {

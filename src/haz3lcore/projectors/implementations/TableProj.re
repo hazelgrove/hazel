@@ -139,26 +139,26 @@ module M: Projector = {
    * size around their sub-editor content, other cells around their
    * abbreviated value text. Shared by [placeholder] and [splice_rows]
    * so reserved space and reported splice positions agree. */
-  let cell_size = (splices, splice_size: View.splice_size, e: Exp.t): Point.t =>
+  let cell_size = (splices, splice_size: View.splice_size, e: Exp.t): Size.t =>
     switch (cell_splice_id(splices, e)) {
     | Some(id) =>
       let size = splice_size(id);
-      Point.{
-        row: max(1, size.row + 1),
+      Size.{
+        height: max(1, size.height),
         /* Room for the sub-editor's horizontal cell margin. */
-        col: size.col + 2,
+        width: size.width + 2,
       };
     | None =>
-      Point.{
-        row: 1,
-        col:
+      Size.{
+        height: 1,
+        width:
           Abbreviate.abbreviate_exp(~available=max_column_length, e) |> snd,
       }
     };
-  let row_heights_of = (sizes: list(list(Point.t))): list(int) =>
+  let row_heights_of = (sizes: list(list(Size.t))): list(int) =>
     List.map(
       row =>
-        row |> List.map((p: Point.t) => p.row) |> List.fold_left(max, 1),
+        row |> List.map((s: Size.t) => s.height) |> List.fold_left(max, 1),
       sizes,
     );
   /* Beyond this row count the table switches to scrolled mode with
@@ -206,7 +206,9 @@ module M: Projector = {
       let widest_row_chars =
         sizes
         |> List.map(row =>
-             row |> List.map((p: Point.t) => p.col) |> List.fold_left((+), 0)
+             row
+             |> List.map((s: Size.t) => s.width)
+             |> List.fold_left((+), 0)
            )
         |> List.fold_left(max, 0, _);
       let content_chars = max(header_row_chars, widest_row_chars);

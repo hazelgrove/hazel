@@ -153,7 +153,7 @@ module ShapeMapSemantics = {
         proj_map,
       );
     let process_one = (id, p: Base.projector, (shapes, layouts, errors)) => {
-      let splice_size = (sid: Id.t): Util.Point.t =>
+      let splice_size = (sid: Id.t): Util.Size.t =>
         switch (
           List.find_opt(
             (s: Base.splice) => Id.equal(s.id, sid),
@@ -161,7 +161,7 @@ module ShapeMapSemantics = {
           )
         ) {
         | Some(s) => Measured.segment_bbox(~shape_map=shapes, s.content)
-        | None => Util.Point.zero
+        | None => Util.Size.zero
         };
       let (shape, splice_rows, err) =
         from_semantics(

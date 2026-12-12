@@ -56,7 +56,7 @@ module Shards = {
  * in the top-level [t] maps with their splice-local coordinates (piece
  * ids are globally unique so this does not collide with outer pieces). */
 [@deriving (show({with_path: false}), sexp, yojson)]
-type splice_info = {size: Point.t};
+type splice_info = {size: Size.t};
 
 type t = {
   tiles: Id.Map.t(Shards.t),
@@ -518,9 +518,9 @@ let of_segment_inner =
      * rows map has each linebreak-terminated line's end column; the
      * final line has no linebreak, so [last.col] covers it. */
     let size =
-      Point.{
-        row: last.row,
-        col:
+      Size.{
+        height: last.row + 1,
+        width:
           List.fold_left(
             (acc, (_, shape: Rows.shape)) => max(acc, shape.max_col),
             last.col,
@@ -584,34 +584,27 @@ let start_row_width = (measurement: measurement, measured: t): int =>
   | Some(row) => row.max_col
   };
 
-/* Compute the bounding box of a segment measured from the origin (0,0).
- * Returns a Point.t where row is the number of linebreaks and col is
- * the max column reached on the last row. Useful for computing splice
- * sizes independently of the parent segment's layout.
+/* Compute the bounding box of a segment measured from the origin (0,0):
+ * its height is the number of rows it spans (1 for single-line or empty
+ * content) and its width is the widest of ALL rows, not the last row's
+ * — a multi-line segment ending in a short line is still as wide as its
+ * longest line. Useful for computing splice sizes independently of the
+ * parent segment's layout.
  *
  * [shape_map] supplies placeholder shapes for projectors inside the
  * segment; without it, nested projectors measure as if inline. */
 let segment_bbox =
-    (~shape_map=ProjectorCore.Shape.Map.empty, seg: Segment.t): Point.t => {
+    (~shape_map=ProjectorCore.Shape.Map.empty, seg: Segment.t): Size.t => {
   let m = of_segment_inner(Id.Map.empty, false, seg, shape_map, Id.Map.empty);
   let rows = m.rows |> Rows.bindings;
-  switch (rows) {
-  | [] => Point.zero
-  | _ =>
-    /* Bounding box: the widest of ALL rows, not the last row's width —
-     * a multi-line segment ending in a short line is still as wide as
-     * its longest line. */
-    let max_row = List.fold_left((r, (k, _)) => max(r, k), 0, rows);
-    let col =
+  {
+    height: 1 + List.fold_left((r, (k, _)) => max(r, k), 0, rows),
+    width:
       List.fold_left(
         (acc, (_, shape: Rows.shape)) => max(acc, shape.max_col),
         0,
         rows,
-      );
-    {
-      row: max_row,
-      col,
-    };
+      ),
   };
 };
 
@@ -620,7 +613,7 @@ let segment_bbox =
  * intended to be used before the full Measured map is computed, e.g.
  * when projectors need splice sizes at placeholder-time to size the
  * shape they leave for themselves in the base editor. */
-let rec splice_sizes = (seg: Segment.t): Id.Map.t(Point.t) =>
+let rec splice_sizes = (seg: Segment.t): Id.Map.t(Size.t) =>
   List.fold_left(
     (acc, p: Piece.t) =>
       switch (p) {
@@ -644,8 +637,8 @@ let rec splice_sizes = (seg: Segment.t): Id.Map.t(Point.t) =>
     seg,
   );
 
-let splice_size_of = (sizes: Id.Map.t(Point.t), id: Id.t): Point.t =>
+let splice_size_of = (sizes: Id.Map.t(Size.t), id: Id.t): Size.t =>
   switch (Id.Map.find_opt(id, sizes)) {
-  | Some(p) => p
-  | None => Point.zero
+  | Some(size) => size
+  | None => Size.zero
   };

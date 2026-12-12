@@ -5961,8 +5961,8 @@ let table_splice_tests = [
       let bbox = Measured.segment_bbox(s.content);
       Alcotest.(check(pair(int, int)))(
         "segment_bbox spans the widest line",
-        (1, 5),
-        (bbox.row, bbox.col),
+        (2, 5),
+        (bbox.height, bbox.width),
       );
       let syntax = CachedSyntax.init(z);
       switch (
@@ -5972,8 +5972,8 @@ let table_splice_tests = [
       | Some({size}) =>
         Alcotest.(check(pair(int, int)))(
           "merged splice info spans the widest line",
-          (1, 5),
-          (size.row, size.col),
+          (2, 5),
+          (size.height, size.width),
         )
       };
     },

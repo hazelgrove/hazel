@@ -551,7 +551,7 @@ let mk_view =
         render_splice(~projector_idx=idx, ~splice_idx, splice);
       };
     let splice_size_map = Measured.splice_sizes(p.syntax);
-    let splice_size = (id: Id.t): Util.Point.t =>
+    let splice_size = (id: Id.t): Util.Size.t =>
       Measured.splice_size_of(splice_size_map, id);
     let view =
       P.view({
