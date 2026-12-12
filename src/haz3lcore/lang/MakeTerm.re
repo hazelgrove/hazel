@@ -1439,19 +1439,12 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
             term: Splice(e),
             annotation: IdTagged.IdTag.mk([id], get_secondary([id])),
           })
-        | Grammar.Pat(p) =>
-          Grammar.Pat({
-            term: Splice(p),
-            annotation: IdTagged.IdTag.mk([id], get_secondary([id])),
-          })
-        | Grammar.Typ(t) =>
-          Grammar.Typ({
-            term: Splice(t),
-            annotation: IdTagged.IdTag.mk([id], get_secondary([id])),
-          })
-        /* Only Exp, Pat and Typ have a Splice term constructor. Content of
-         * any other sort passes through unwrapped, so the splice id gets no
-         * term of its own. Nothing creates such splices yet. */
+        /* Splices are Exp-only: only Exp has a Splice term constructor.
+         * Content of any other sort passes through unwrapped, so the splice
+         * id gets no term of its own. Nothing creates such splices; add a
+         * constructor for a sort once something does. */
+        | Grammar.Pat(_)
+        | Grammar.Typ(_)
         | Grammar.TPat(_)
         | Grammar.Rul(_)
         | Grammar.Drv(_)

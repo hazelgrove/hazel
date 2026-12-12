@@ -555,7 +555,6 @@ and Typ: {
     /* Same as DrvQuote in the Exp case: no menhir syntax for Drv types. */
     | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
     | Projector(_, t) => of_core(t)
-    | Splice(t) => of_core(t)
     | Sig(items) => Sig(List.map(SigItem.of_core, items))
     };
   };
@@ -632,7 +631,6 @@ and Pat: {
     | ExplicitNonlabel => ExplicitNonlabel
     | TupLabel(p1, p2) => TupLabelPat(of_core(p1), of_core(p2))
     | Projector(_, p) => of_core(p)
-    | Splice(p) => of_core(p)
     };
   };
 }

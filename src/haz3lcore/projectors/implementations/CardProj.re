@@ -105,7 +105,6 @@ module SyntaxTerm = {
       | Tuple(_) => p
       | _ => strip_wraps_pat(inner)
       }
-    | Splice(inner) => strip_wraps_pat(inner)
     | _ => p
     };
   };

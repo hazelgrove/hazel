@@ -94,7 +94,6 @@ and pat_term('a) =
   | TupLabel(pat_t('a), pat_t('a))
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
-  | Splice(pat_t('a))
   | Ap(pat_t('a), pat_t('a))
   | Asc(pat_t('a), typ_t('a))
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
@@ -112,7 +111,6 @@ and typ_term('a) =
   | TupLabel(typ_t('a), typ_t('a))
   | Parens(typ_t('a))
   | Projector(projector_data, typ_t('a))
-  | Splice(typ_t('a))
   | Rec(tpat_t('a), typ_t('a))
   | Poly(tpat_t('a), typ_t('a))
   | ProofOf(exp_t('a))
@@ -348,7 +346,6 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) =
           TupLabel(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
         | Parens(p) => Parens(map_pat_annotation(f, p))
         | Projector(data, p) => Projector(data, map_pat_annotation(f, p))
-        | Splice(p) => Splice(map_pat_annotation(f, p))
         | Ap(p1, p2) =>
           Ap(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
         | Asc(p, t) =>
@@ -373,7 +370,6 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) =
           Arrow(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
         | Parens(t) => Parens(map_typ_annotation(f, t))
         | Projector(data, t) => Projector(data, map_typ_annotation(f, t))
-        | Splice(t) => Splice(map_typ_annotation(f, t))
         | Rec(tp, t) =>
           Rec(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
         | Poly(tp, t) =>

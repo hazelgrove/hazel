@@ -31,8 +31,7 @@ let rec find_var_upat = (name: string, upat: Pat.t): bool => {
   | Tuple(l) =>
     List.fold_left((acc, up) => {acc || find_var_upat(name, up)}, false, l)
   | Parens(up)
-  | Projector(_, up)
-  | Splice(up) => find_var_upat(name, up)
+  | Projector(_, up) => find_var_upat(name, up)
   | Ap(up1, up2) => find_var_upat(name, up1) || find_var_upat(name, up2)
   | Asc(up, _) => find_var_upat(name, up)
   };
@@ -49,11 +48,9 @@ let rec find_in_let =
         (name: string, upat: Pat.t, def: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   switch (upat.term, def.term) {
   | (Parens(up), Parens(ue))
-  | (Projector(_, up), Projector(_, ue))
-  | (Splice(up), Splice(ue)) => find_in_let(name, up, ue, l)
+  | (Projector(_, up), Projector(_, ue)) => find_in_let(name, up, ue, l)
   | (Parens(up), _)
-  | (Projector(_, up), _)
-  | (Splice(up), _) => find_in_let(name, up, def, l)
+  | (Projector(_, up), _) => find_in_let(name, up, def, l)
   | (_, Parens(ue))
   | (_, Projector(_, ue))
   | (_, Splice(ue)) => find_in_let(name, upat, ue, l)
@@ -194,7 +191,6 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
     )
   | Parens(up)
   | Projector(_, up)
-  | Splice(up)
   | TupLabel(_, up) => var_mention_upat(name, up)
   | Ap(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)

@@ -404,7 +404,6 @@ let example_view =
 let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
   switch (pat.term) {
   | Parens(p)
-  | Splice(p)
   | Asc(p, _) => bypass_parens_and_annot_pat(p)
   | _ => pat
   };
@@ -412,8 +411,7 @@ let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
 
 let rec bypass_parens_pat = (pat: Pat.t) => {
   switch (pat.term) {
-  | Parens(p)
-  | Splice(p) => bypass_parens_pat(p)
+  | Parens(p) => bypass_parens_pat(p)
   | _ => pat
   };
 };
@@ -428,8 +426,7 @@ let rec bypass_parens_exp = (exp: Exp.t) => {
 
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
-  | Parens(t)
-  | Splice(t) => bypass_parens_typ(t)
+  | Parens(t) => bypass_parens_typ(t)
   | _ => typ
   };
 };
@@ -1373,7 +1370,6 @@ let get_doc =
         | Label(_)
         | ExplicitNonlabel
         | Projector(_)
-        | Splice(_)
         | Asc(_) => default // Shouldn't get hit?
         };
       | Label(name) =>
@@ -1972,7 +1968,6 @@ let get_doc =
         | Invalid(_) => default // Shouldn't get hit
         | Parens(_)
         | Projector(_)
-        | Splice(_)
         | Asc(_) => default // Shouldn't get hit?
         };
       | Theorem(pat, thm, body) =>
@@ -2707,8 +2702,7 @@ let get_doc =
       );
     | Invalid(_) => simple("Not a valid pattern")
     | Parens(_)
-    | Projector(_)
-    | Splice(_) =>
+    | Projector(_) =>
       // Shouldn't be hit?
       default
     }
@@ -2948,8 +2942,7 @@ let get_doc =
     | ProdExtension(_)
     | Parens(_)
     | Sig(_) => message_single(SigTyp.single)
-    | Projector(_)
-    | Splice(_) => default
+    | Projector(_) => default
     | DrvQuoteTy(Jdmt) =>
       simple(
         "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",

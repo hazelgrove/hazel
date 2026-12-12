@@ -1,6 +1,7 @@
 /* Splice terms are transparent wrappers, like Parens and Projector. These
  * tests check that helpers which look through Projector also look through
- * Splice. */
+ * Splice, and that splices stay Exp-only: content of any other sort parses
+ * with no Splice term around it. */
 open Alcotest;
 open Language;
 open Haz3lcore;
@@ -8,8 +9,6 @@ open Haz3lcore;
 module F = IdTagged.FreshGrammar;
 
 let exp_splice = (e: Exp.t): Exp.t => (Splice(e): Exp.term) |> Exp.temp;
-let pat_splice = (p: Pat.t): Pat.t => (Splice(p): Pat.term) |> Pat.fresh;
-let typ_splice = (t: Typ.t): Typ.t => (Splice(t): Typ.term) |> Typ.temp;
 
 let tests = (
   "SpliceWrappers",
@@ -42,65 +41,36 @@ let tests = (
       | Error(msg) => fail("yojson_to_exp failed: " ++ msg)
       }
     ),
-    test_case("Typ.is_arrow_like looks through a splice", `Quick, () =>
-      check(
-        bool,
-        "spliced arrow",
-        true,
-        Typ.is_arrow_like(
-          typ_splice(F.Typ.arrow(F.Typ.int(), F.Typ.int())),
-        ),
-      )
-    ),
-    test_case("Typ.weak_head_normalize removes a splice", `Quick, () =>
-      check(
-        string,
-        "normalized cls",
-        Typ.show_cls(Typ.cls_of_term(F.Typ.int().term)),
-        Typ.show_cls(
-          Typ.cls_of_term(
-            Typ.weak_head_normalize(
-              Builtins.ctx_init(None),
-              typ_splice(F.Typ.int()),
-            ).
-              term,
-          ),
-        ),
-      )
-    ),
     test_case(
-      "Pat and Typ cls_of_term look through a splice, like Exp",
+      "a splice in pattern position parses as its bare pattern",
       `Quick,
       () => {
-        check(
-          string,
-          "pat",
-          Pat.show_cls(Pat.cls_of_term(F.Pat.var("x").term)),
-          Pat.show_cls(Pat.cls_of_term(pat_splice(F.Pat.var("x")).term)),
-        );
-        check(
-          string,
-          "typ",
-          Typ.show_cls(Typ.cls_of_term(F.Typ.int().term)),
-          Typ.show_cls(Typ.cls_of_term(typ_splice(F.Typ.int()).term)),
-        );
-      },
-    ),
-    test_case(
-      "ModuleHelpers.pat_for_bound_name looks through a splice",
-      `Quick,
-      () => {
-        let found =
-          ModuleHelpers.pat_for_bound_name(
-            "x",
-            F.Pat.tuple([pat_splice(F.Pat.var("x")), F.Pat.var("y")]),
-          );
+        let seg =
+          switch (Parser.to_segment("let x = 1 in x", ~root=Sort.Exp)) {
+          | Some(seg) => seg
+          | None => fail("parse failed")
+          };
+        let splice_pattern = (p: Piece.t): Piece.t =>
+          switch (p) {
+          | Tile({children: [pat, ...rest], _} as t) =>
+            Tile({
+              ...t,
+              children: [[Piece.mk_splice(pat)], ...rest],
+            })
+          | p => p
+          };
+        let seg = List.map(splice_pattern, seg);
         check(
           bool,
-          "finds the var under the splice",
+          "pattern is the bare var",
           true,
-          switch (found.term) {
-          | Var("x") => true
+          switch (
+            Exp.term_of(
+              MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Sort.Exp).
+                term,
+            )
+          ) {
+          | Let({term: Var("x"), _}, _, _) => true
           | _ => false
           },
         );

@@ -508,8 +508,6 @@ let equality =
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
     | (Projector(_, x), _) when ignore_parens => pat'(x, p2)
     | (_, Projector(_, x)) when ignore_parens => pat'(p1, x)
-    | (Splice(x), _) when ignore_parens => pat'(x, p2)
-    | (_, Splice(x)) when ignore_parens => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
 
@@ -518,8 +516,6 @@ let equality =
     | (Parens(_), _) => None
     | (Projector(d1, x), Projector(d2, y)) when d1 == d2 => pat'(x, y)
     | (Projector(_), _) => None
-    | (Splice(x), Splice(y)) => pat'(x, y)
-    | (Splice(_), _) => None
     | (Asc(x, t1), Asc(y, t2)) =>
       if (typ'(t1, t2)) {
         pat'(x, y);
@@ -620,8 +616,6 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_parens => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_parens => typ'(t1, x)
-    | (Splice(x), _) when ignore_parens => typ'(x, t2)
-    | (_, Splice(x)) when ignore_parens => typ'(t1, x)
     | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
@@ -634,9 +628,6 @@ let equality =
     | (Parens(_), _) => false
     | (Projector(d1, x), Projector(d2, y)) => d1 == d2 && typ'(x, y)
     | (Projector(_), _) => false
-    | (Splice(x), Splice(y)) => typ'(x, y)
-    | (Splice(_), _) => false
-
     // Forms with type binders
     | (Rec(tp1, t1), Rec(tp2, t2)) =>
       switch (tpat'(tp1, tp2)) {
