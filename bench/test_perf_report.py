@@ -39,13 +39,39 @@ def failed(kind="crash"):
     return {"status": "failed", "failure": f}
 
 
-def report(work, timings):
+def incr_program(name, scratch_ms, incr_ms, incr_steps=100, reused=50,
+                 scratch_steps=1000):
+    """A measured program, as bench/perf_incr.re writes it."""
+    return {"program": name, "status": "ok", "literal": "1 -> 2",
+            "statics": 10, "prev_steps": scratch_steps,
+            "scratch_steps": scratch_steps, "incr_steps": incr_steps,
+            "reused_entries": 3, "reused_nodes": reused,
+            "scratch_ms": list(scratch_ms), "incr_ms": list(incr_ms),
+            "pass_ms": [x / 4 for x in incr_ms]}
+
+
+def incr_side(*rounds_of_programs):
+    """An incremental side, pooled as incr_sides pools it, from each
+    round's programs."""
+    side = {"status": "ok", "programs": {}, "rounds": 0, "round_medians": []}
+    for programs in rounds_of_programs:
+        pr.add_incr_round(side, programs)
+    return side
+
+
+NO_INCR = {"available": False, "significant": False,
+           "base": {"status": "unbuilt"}, "head": {"status": "unbuilt"}}
+
+
+def report(work, timings, incr=NO_INCR):
     harness = {"used": "head", "own": True}
     return {"base_label": "abc1234", "head_label": "def5678",
             "harness": {"work": dict(harness, key="work"),
+                        "incr": dict(harness, key="incr"),
                         "time": dict(harness, key="time")},
-            "work": work, "timings": timings,
-            "significant": work["significant"] or timings["significant"]}
+            "work": work, "timings": timings, "incr": incr,
+            "significant": (work["significant"] or timings["significant"]
+                            or incr["significant"])}
 
 
 class CompareWork(unittest.TestCase):
@@ -195,6 +221,115 @@ class CompareTimings(unittest.TestCase):
         rep = report(pr.compare_work(work_side(a=1), work_side(a=1)), t)
         self.assertEqual(pr.summary(rep),
                          ["the head's timing harness timed out where the base's ran"])
+
+
+class CompareIncr(unittest.TestCase):
+    def test_same_counts_not_significant(self):
+        base = incr_side([incr_program("a.hz", [10.0], [5.0])])
+        head = incr_side([incr_program("a.hz", [10.0], [20.0])])
+        i = pr.compare_incr(base, head)
+        # a time alone, with fewer than TIME_MIN_ROUNDS rounds, is not
+        self.assertFalse(i["significant"])
+        row = i["programs"][0]
+        self.assertTrue(row["newly_slower"])
+        self.assertFalse(row["counts_changed"])
+
+    def test_incremental_steps_up_significant(self):
+        base = incr_side([incr_program("a.hz", [10.0], [5.0], incr_steps=100)])
+        head = incr_side([incr_program("a.hz", [10.0], [5.0], incr_steps=900)])
+        i = pr.compare_incr(base, head)
+        self.assertTrue(i["significant"])
+        rep = report(pr.compare_work(work_side(a=1), work_side(a=1)),
+                     pr.compare_timings(time_side({}), time_side({}), 5, 5), i)
+        self.assertEqual(pr.summary(rep),
+                         ["incremental re-evaluation (1 program)"])
+
+    def test_reuse_change_shown_not_flagged(self):
+        base = incr_side([incr_program("a.hz", [10.0], [5.0], reused=50)])
+        head = incr_side([incr_program("a.hz", [10.0], [5.0], reused=40)])
+        i = pr.compare_incr(base, head)
+        self.assertTrue(i["programs"][0]["counts_changed"])
+        self.assertEqual(i["programs"][0]["reused_delta"], -10)
+        self.assertFalse(i["significant"])
+
+    def test_aggregates(self):
+        progs = [incr_program("a.hz", [10.0], [5.0]),     # 0.5x
+                 incr_program("b.hz", [10.0], [10.5]),    # 1.05x: not slower
+                 incr_program("c.hz", [10.0], [30.0])]    # 3x: slower
+        i = pr.compare_incr(incr_side(progs), incr_side(progs))
+        agg = i["aggregate"]["head"]
+        self.assertEqual(agg["programs"], 3)
+        self.assertEqual(agg["slower"], 1)
+        self.assertAlmostEqual(agg["ratio"], 1.05)
+        self.assertAlmostEqual(agg["total_ratio"], 45.5 / 30)
+        self.assertAlmostEqual(agg["pass_share"], 0.25)
+
+    def test_samples_pooled_over_rounds(self):
+        side = incr_side([incr_program("a.hz", [10.0], [5.0])],
+                         [incr_program("a.hz", [12.0, 14.0], [7.0, 9.0])])
+        self.assertEqual(side["programs"]["a.hz"]["incr_ms"], [5.0, 7.0, 9.0])
+        stats = pr.incr_stats(side["programs"]["a.hz"])
+        self.assertEqual((stats["scratch_ms"], stats["incr_ms"]), (12.0, 7.0))
+
+    def test_aggregate_ratio_flagged_with_enough_rounds(self):
+        rounds = 5
+        base = incr_side(*[[incr_program("a.hz", [10.0], [5.0])]] * rounds)
+        head = incr_side(*[[incr_program("a.hz", [10.0], [8.0])]] * rounds)
+        i = pr.compare_incr(base, head)
+        self.assertTrue(i["ratio_significant"])
+        self.assertTrue(i["significant"])
+        few = pr.compare_incr(incr_side([incr_program("a.hz", [10.0], [5.0])]),
+                              incr_side([incr_program("a.hz", [10.0], [8.0])]))
+        self.assertFalse(few["ratio_significant"])
+
+    def test_measured_on_base_only(self):
+        base = incr_side([incr_program("a.hz", [10.0], [5.0])])
+        head = incr_side([{"program": "a.hz", "status": "error: Failure"}])
+        i = pr.compare_incr(base, head)
+        self.assertTrue(i["significant"])
+
+    def test_skipped_on_both(self):
+        side = incr_side([incr_program("a.hz", [10.0], [5.0]),
+                          {"program": "b.hz", "status": "no-literal"}])
+        i = pr.compare_incr(side, side)
+        self.assertEqual(i["skipped"], {"no-literal": ["b.hz"]})
+        self.assertEqual(len(i["programs"]), 1)
+
+    def test_head_harness_failing(self):
+        base = incr_side([incr_program("a.hz", [10.0], [5.0])])
+        i = pr.compare_incr(base, failed())
+        self.assertTrue(i["significant"])
+        rep = report(pr.compare_work(work_side(a=1), work_side(a=1)),
+                     pr.compare_timings(time_side({}), time_side({}), 5, 5), i)
+        self.assertEqual(pr.summary(rep),
+                         ["the head's incremental harness crashed where the base's ran"])
+
+    def test_render(self):
+        base = incr_side([incr_program("a.hz", [10.0], [5.0]),
+                          incr_program("b.hz", [10.0], [30.0], incr_steps=100)])
+        head = incr_side([incr_program("a.hz", [10.0], [15.0]),
+                          incr_program("b.hz", [10.0], [30.0], incr_steps=200)])
+        rep = report(pr.compare_work(work_side(a=1), work_side(a=1)),
+                     pr.compare_timings(time_side({}), time_side({}), 5, 5),
+                     pr.compare_incr(base, head))
+        full, comment = pr.render(rep), pr.render(rep, full=False)
+        self.assertIn("### Incremental re-evaluation", full)
+        self.assertIn("| Programs where incremental is slower | 1 | 2 | +1 | |",
+                      full)
+        self.assertIn("| `b.hz` | 100; 50 | 200; 50 | +100 | +100.0% | +0 | ⚠️ |",
+                      full)
+        # crossing the line is in the job summary only
+        self.assertIn("crossed the line", full)
+        self.assertNotIn("crossed the line", comment)
+        self.assertIn("<summary>All programs</summary>", full)
+
+    def test_unavailable(self):
+        i = pr.compare_incr(incr_side([incr_program("a.hz", [1.0], [1.0])]),
+                            {"status": "unbuilt"})
+        rep = report(pr.compare_work(work_side(a=1), work_side(a=1)),
+                     pr.compare_timings(time_side({}), time_side({}), 5, 5), i)
+        self.assertIn("Incremental measurements unavailable: the harness did "
+                      "not build on the head.", pr.render(rep))
 
 
 class Rendering(unittest.TestCase):
