@@ -31,13 +31,40 @@ let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
     default;
   };
 
-/* a watched element's watcher, as its index, in a WeakMap so a removed
-   element can go */
+/* a watched element's watchers, as their indices, in a WeakMap so a
+   removed element can go. Each watcher registers and removes only its own
+   interest: several may watch one element */
 let ids = lazy(Js.Unsafe.new_obj(Js.Unsafe.global##._WeakMap, [||]));
-let id_of = (el: Js.t(Dom_html.element)): option(int) =>
-  Js.Optdef.to_option(
-    Js.Unsafe.meth_call(Lazy.force(ids), "get", [|Js.Unsafe.inject(el)|]),
+let watchers_of = (el: Js.t(Dom_html.element)): list(int) =>
+  Option.value(
+    ~default=[],
+    Js.Optdef.to_option(
+      Js.Unsafe.meth_call(
+        Lazy.force(ids),
+        "get",
+        [|Js.Unsafe.inject(el)|],
+      ),
+    ),
   );
+let set_watchers = (el: Js.t(Dom_html.element), ws: list(int)): unit =>
+  switch (ws) {
+  | [] =>
+    ignore(
+      Js.Unsafe.meth_call(
+        Lazy.force(ids),
+        "delete",
+        [|Js.Unsafe.inject(el)|],
+      ),
+    )
+  | _ =>
+    ignore(
+      Js.Unsafe.meth_call(
+        Lazy.force(ids),
+        "set",
+        [|Js.Unsafe.inject(el), Js.Unsafe.inject(ws)|],
+      ),
+    )
+  };
 
 let pass =
     (
@@ -51,11 +78,13 @@ let pass =
       Js.array_get(entries, i),
       e => {
         let el: Js.t(Dom_html.element) = Js.Unsafe.coerce(e##.target);
-        switch (id_of(el)) {
-        | Some(w) when w < Array.length(changed) =>
-          changed[w] = [el, ...changed[w]]
-        | _ => ()
-        };
+        List.iter(
+          w =>
+            if (w < Array.length(changed)) {
+              changed[w] = [el, ...changed[w]];
+            },
+          watchers_of(el),
+        );
       },
     );
   };
@@ -107,28 +136,31 @@ let watcher = (f: watcher): int => {
   Array.length(watchers^) - 1;
 };
 
-let watch = (w: int, el: Js.t(Dom_html.element)): unit =>
-  if (id_of(el) == None) {
-    ignore(
-      Js.Unsafe.meth_call(
-        Lazy.force(ids),
-        "set",
-        [|Js.Unsafe.inject(el), Js.Unsafe.inject(w)|],
-      ),
-    );
+/* adds [w] to [el]'s watchers. Observing afresh reports the element, so
+   the new watcher gets its first report; any others already watching it
+   get one too, and just read it again */
+let watch = (w: int, el: Js.t(Dom_html.element)): unit => {
+  let ws = watchers_of(el);
+  if (!List.mem(w, ws)) {
+    set_watchers(el, [w, ...ws]);
+    let o = get();
+    if (ws != []) {
+      o##unobserve(el);
+    };
     let options = ResizeObserver.empty_resize_observer_options();
     options##.box := Js.string("border-box");
-    get()##observe_withOptions(el, options);
+    o##observe_withOptions(el, options);
   };
+};
 
-let unwatch = (el: Js.t(Dom_html.element)): unit =>
-  if (id_of(el) != None) {
-    ignore(
-      Js.Unsafe.meth_call(
-        Lazy.force(ids),
-        "delete",
-        [|Js.Unsafe.inject(el)|],
-      ),
-    );
-    get()##unobserve(el);
+/* removes [w] from [el]'s watchers; the last one out stops observing it */
+let unwatch = (w: int, el: Js.t(Dom_html.element)): unit => {
+  let ws = watchers_of(el);
+  if (List.mem(w, ws)) {
+    let rest = List.filter(w' => w' != w, ws);
+    set_watchers(el, rest);
+    if (rest == []) {
+      get()##unobserve(el);
+    };
   };
+};
