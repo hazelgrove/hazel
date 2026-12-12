@@ -309,6 +309,15 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
 let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
   Js.Unsafe.coerce(element);
 
+/* The computed `overflow-x` / `overflow-y` of el. */
+let computed_overflow = (el: Js.t(Dom_html.element), axis: string): string =>
+  Js.Unsafe.get(Dom_html.window##getComputedStyle(el), "overflow" ++ axis)
+  |> Js.to_string;
+
+/* The nearest ancestor that overflows vertically and that the user can
+ * scroll that way. Overflow alone isn't enough: an `overflow: visible` or
+ * `clip` element reports the scrollHeight of what spills out of it, and
+ * nobody scrolls an `overflow-y: hidden` one (a cell's code box). */
 let rec find_scroll_container_node =
         (node: Js.t(Dom.node)): option(Js.t(Dom_html.element)) =>
   switch (Js.Opt.to_option(node##.parentNode)) {
@@ -318,7 +327,15 @@ let rec find_scroll_container_node =
     | Some(parent_element) =>
       let scroll_height = parent_element##.scrollHeight;
       let client_height = parent_element##.clientHeight;
-      if (scroll_height - client_height > 1) {
+      if (scroll_height
+          - client_height > 1
+          && (
+            switch (computed_overflow(parent_element, "Y")) {
+            | "auto"
+            | "scroll" => true
+            | _ => false
+            }
+          )) {
         Some(parent_element);
       } else {
         find_scroll_container_node(parent_node);
