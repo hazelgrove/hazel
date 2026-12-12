@@ -88,7 +88,7 @@ let renderer_of_model_string = (model: string): option(string) =>
 [@deriving (show({with_path: false}), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
-  | ToggleModal(option(packed_model))
+  | ToggleRenderer(option(packed_model))
   | RendererAction(packed_action)
   | ToggleWindowMode
   | ToggleAutoRich
@@ -1034,7 +1034,7 @@ let rich_probe_action =
         =>
           Effect.Many([
             Effect.Stop_propagation,
-            ctx.local(ToggleModal(r.init_model(ctx.sort, sample.value))),
+            ctx.local(ToggleRenderer(r.init_model(ctx.sort, sample.value))),
           ])
         ),
     ],
@@ -2178,7 +2178,7 @@ let rich_drawer_view =
             ~attrs=[
               Attr.classes(["rich-drawer-close"]),
               Attr.title("Close"),
-              Attr.on_click(_ => local(ToggleModal(None))),
+              Attr.on_click(_ => local(ToggleRenderer(None))),
             ],
             [text("×")],
           ),
@@ -2335,7 +2335,7 @@ module M: Projector = {
       Settings.reset_mode();
       SampleLength.reset();
       model;
-    | ToggleModal(pm) =>
+    | ToggleRenderer(pm) =>
       /* activation: content taller than the inline cap opens the
          drawer (chevron / Cmd+ArrowUp toggles back) */
       let activate = () => {
