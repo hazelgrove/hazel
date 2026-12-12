@@ -232,7 +232,19 @@ let alias_use = (code: string, name: string): Info.t =>
     }
   );
 
-/* An alias whose expansion is too long for the panel's narrowest width */
+/* [f]'s result with the window [px] pixels wide, as the panel measures
+   it. Node has no window width of its own; the test runtime's window is
+   its global object (idb_stub.js). */
+let at_window_width = (px: int, f: unit => 'a): 'a => {
+  open Js_of_ocaml;
+  let key = Js.string("innerWidth");
+  let before = Js.Unsafe.get(Dom_html.window, key);
+  Js.Unsafe.set(Dom_html.window, key, px);
+  Exn.protect(~f, ~finally=() => Js.Unsafe.set(Dom_html.window, key, before));
+};
+
+/* An alias whose 62-column expansion fits a wide panel but not a narrow
+   one */
 let long_shape = "type Shape = Circle(Float) + Rect(Float, Float) + Tri(Float, Float, Float) in type P = [Shape] in let p : P = [] in p";
 
 /* A second `Foo` alias, which statics renames apart from the first. */
@@ -483,19 +495,31 @@ let tests = (
       "a long expansion is laid out over several lines in the panel",
       `Quick,
       () => {
-        let expansion =
-          Web.CursorInspector.expanded_view(
-            ~globals=panel_globals(~expanded=true, ()),
-            caret_on(Some(alias_use(long_shape, "P"))),
+        /* at the default 10px columns, 480px is 37 columns and 1100px is
+           99, both above the panel's 30-column floor */
+        let broken = px =>
+          at_window_width(px, () =>
+            Web.CursorInspector.expanded_view(
+              ~globals=panel_globals(~expanded=true, ()),
+              caret_on(Some(alias_use(long_shape, "P"))),
+            )
           )
           |> with_class("ci-alias-expansion")
           |> List.hd_exn
-          |> raw_text;
+          |> raw_text
+          |> String.strip
+          |> String.mem(_, '\n');
         check(
           bool,
-          "broken over lines",
+          "a narrow panel breaks it over lines",
           true,
-          String.mem(String.strip(expansion), '\n'),
+          broken(480),
+        );
+        check(
+          bool,
+          "a wide panel leaves it on one line",
+          false,
+          broken(1100),
         );
         check(
           bool,
