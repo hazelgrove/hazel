@@ -53,12 +53,19 @@ let speed = (~lo: float, ~hi: float, pos: float): float => {
   };
 };
 
+/* Zero once #main has no further to scroll that way, so a drag held still
+ * near its edge at the top or bottom doesn't keep the timer going. */
 let compute_delta_y = (client_y: float): float =>
   switch (JsUtil.get_elem_by_id_opt("main")) {
   | None => 0.0
   | Some(container) =>
     let rect = container##getBoundingClientRect;
-    speed(~lo=rect##.top, ~hi=rect##.bottom, client_y);
+    let delta = speed(~lo=rect##.top, ~hi=rect##.bottom, client_y);
+    let scroll_top = container##.scrollTop;
+    /* less a pixel: scrollTop is truncated from a sub-pixel position */
+    let scroll_max = container##.scrollHeight - container##.clientHeight - 1;
+    let can_scroll = delta < 0.0 ? scroll_top > 0 : scroll_top < scroll_max;
+    can_scroll ? delta : 0.0;
   };
 
 /* Zero once the code has no further to scroll that way: most code fits
