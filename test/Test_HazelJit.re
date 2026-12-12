@@ -2202,6 +2202,15 @@ let sint_tests = [
   ),
 ];
 
+/* (the game slides of ^ticket(994): each runs its game's definitions in the interpreter for many minutes, and with them
+   in the sweep the full tests ran past their 100 minutes; the games are checked as pages by the deck's checks) */
+let slow_game_slides = [
+  "pinball.hz",
+  "pinball-aside.hz",
+  "gnome-dig.hz",
+  "gnome-dig-aside.hz",
+];
+
 /* (^ticket(756)) the slides' own programs, beside the evaluator's tests: every program under hazel-programs (outside
    mega/), parsed as the evaluator's tests parse; one with a static error stays with the interpreter (^ticket(760)), as
    does one hazel-jit does not compile; the rest are run both ways and their values compared as the sweep compares
@@ -2245,7 +2254,14 @@ let slides_sweep = () => {
           ),
         );
       };
-      switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+      let t_slide = now();
+      let is_game =
+        List.exists(g => Filename.basename(path) == g, slow_game_slides);
+      switch (is_game ? None : Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+      | None when is_game =>
+        count(
+          "a game slide, left out: its interpreter run takes many minutes (CI runs 48871929448, 48891222585)",
+        )
       | exception _ => incr(not_parsed)
       | None => incr(not_parsed)
       | Some(term) =>
@@ -2339,6 +2355,10 @@ let slides_sweep = () => {
             };
           };
         };
+      };
+      let slide_s = (now() -. t_slide) /. 1000.;
+      if (slide_s > 30.) {
+        trail(Printf.sprintf("slides: %s took %.0f s", path, slide_s));
       };
     },
     programs,
