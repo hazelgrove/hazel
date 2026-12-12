@@ -22,7 +22,7 @@ let perform =
     Perform.go(
       ~settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root=Exp, z),
       ~root=Exp,
       a,
       {

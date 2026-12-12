@@ -78,7 +78,11 @@ let carry_over = (~from: Model.t, m: Model.t): Model.t => {
       ...m,
       editors: Documentation(carry(a, b)),
     }
-  | _ => m
+  /* a mode switch: no live editors for [m]'s slides */
+  | (Scratch(_) | Documentation(_), _) => m
+  /* not compacted (History.compact): snapshots keep their own syntax and
+     statics */
+  | (Tutorial(_) | Exercises(_) | Config(_), _) => m
   };
 };
 

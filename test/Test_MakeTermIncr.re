@@ -38,6 +38,13 @@ let check_parity = (name: string, seg: Segment.t): MakeTerm.Incr.cache => {
   let incr_r = MakeTerm.Incr.go_incr(~cache, seg);
   check(int, name ++ ":no fallback", fb, MakeTerm.Incr.fell_back^);
   records_agree(name, MakeTerm.go(seg), incr_r);
+  /* the editor's syntax reads Read, which divides as Written does but
+     where an unfinished member meets its member line (Test_ModRoot): here,
+     go's record too */
+  let read_r =
+    MakeTerm.Incr.go_incr(~ends=Read, ~cache=MakeTerm.Incr.mk_cache(), seg);
+  check(int, name ++ ":Read no fallback", fb, MakeTerm.Incr.fell_back^);
+  records_agree(name ++ ":Read", MakeTerm.go(seg), read_r);
   cache;
 };
 
@@ -213,6 +220,14 @@ let member_edit = ((needle, repl), ()) => {
   );
   check(int, needle ++ ": no fallback", fb, MakeTerm.Incr.fell_back^);
   records_agree(needle ++ " edited", MakeTerm.go(edited), r);
+  /* so does a Read parse from a warm cache */
+  let read_cache = MakeTerm.Incr.mk_cache();
+  ignore(MakeTerm.Incr.go_incr(~ends=Read, ~cache=read_cache, seg));
+  records_agree(
+    needle ++ " edited, Read",
+    MakeTerm.go(edited),
+    MakeTerm.Incr.go_incr(~ends=Read, ~cache=read_cache, edited),
+  );
   /* the statics path parses nothing after it */
   MakeTerm.Incr.last := None;
   MakeTerm.Incr.term_cache := None;
@@ -227,6 +242,45 @@ let member_edit = ((needle, repl), ()) => {
     MakeTerm.go(renewed),
     MakeTerm.Incr.go_incr(~cache, renewed),
   );
+};
+
+/* a Drv-rooted editor's syntax (CachedSyntax takes sorted_syntax_data for
+   roots other than Exp and Mod): each tile's term is at the root's sort,
+   and a segment without a skel has no terms rather than raising */
+let drv_root = () => {
+  let root = Sort.Drv(Exp);
+  switch (Parser.to_segment(~root, "[] |- A /\\ B")) {
+  | None => fail("unparseable derivation")
+  | Some(seg) =>
+    let (terms, term_data, _, _) = MakeTerm.sorted_syntax_data(~root, seg);
+    List.iter(
+      (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          check(
+            bool,
+            String.concat(" ", Tile.label(t)) ++ ": a derivation term",
+            true,
+            switch (Id.Map.find_opt(t.id, terms)) {
+            | Some(Drv(_)) => true
+            | _ => false
+            },
+          );
+          check(
+            bool,
+            String.concat(" ", Tile.label(t)) ++ ": term data",
+            true,
+            Id.Map.mem(t.id, term_data),
+          );
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => ()
+        },
+      seg,
+    );
+  };
+  let (terms, _, _, _) = MakeTerm.sorted_syntax_data(~root, []);
+  check(bool, "no skel: no terms", true, Id.Map.is_empty(terms));
 };
 
 let tests = (
@@ -248,6 +302,7 @@ let tests = (
     /* Mega 2k and 4k repeat its shapes */
     test_case("mega-1k parity", `Quick, corpus_case("mega-1k.hz")),
     test_case("independent of the previous parse", `Quick, independent),
+    test_case("a Drv root parses at its sort", `Quick, drv_root),
     /* a member level of only trivia is one slice, with no item */
     test_case(
       "empty module bodies",

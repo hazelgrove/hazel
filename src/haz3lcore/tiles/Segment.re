@@ -1598,7 +1598,11 @@ and same_program_piece = (x: Piece.t, y: Piece.t): bool =>
       && List.for_all2(same_program, s.children, t.children)
     | (Grout(g), Grout(h)) => g == h
     | (Secondary(w), Secondary(v)) => w == v
-    | _ => false
+    /* conservative: a projector that isn't the same object counts as
+       changed */
+    | (Projector(_), Projector(_)) => false
+    /* different kinds of piece */
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
     }
   );
 

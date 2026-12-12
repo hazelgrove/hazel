@@ -115,7 +115,7 @@ let mk_refractor_rows =
 /* [segment]: [z]'s zip, when the caller has it */
 let mk =
     (
-      ~root=Sort.Exp,
+      ~root: Sort.t,
       ~m_cache=Measured.Incr.mk_cache(),
       ~t_cache=MakeTerm.Incr.mk_cache(),
       ~segment=?,
@@ -183,7 +183,7 @@ let mk =
   };
 };
 
-let init = (~root=Sort.Exp, ~m_cache=?, ~t_cache=?, z: Zipper.t) =>
+let init = (~root: Sort.t, ~m_cache=?, ~t_cache=?, z: Zipper.t) =>
   mk(
     ~root,
     ~m_cache?,
@@ -281,7 +281,7 @@ let elaborated_phys_eq =
  * [segment]: [z]'s zip, when the caller has it */
 let calculate =
     (
-      ~root=Sort.Exp,
+      ~root: Sort.t,
       ~segment=?,
       z: Zipper.t,
       info_map,

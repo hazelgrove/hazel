@@ -2184,6 +2184,19 @@ module Incr = {
   let analyzed: ref(int) = ref(0); /* observability for tests */
   /* per-item parses that gave up for a whole parse; parity tests assert 0 */
   let fell_back = ref(0);
+  /* a give-up the whole parse stands in for: a division that doesn't
+     recompose (Recompose) or an item that won't parse alone (a Failure:
+     this module's, or Skel.mk's). Said on the console; any other
+     exception is a bug, and raises */
+  let fall_back = (where: string, exn: exn): unit => {
+    incr(fell_back);
+    print_endline(
+      "WARN: MakeTerm.Incr."
+      ++ where
+      ++ " fell back to a whole parse: "
+      ++ Printexc.to_string(exn),
+    );
+  };
 
   /* [attempt] on an item's pieces; if they're nonconvex (the item's body
      operand was the next item), on them plus a convex grout standing in,
@@ -2226,7 +2239,13 @@ module Incr = {
             exp(unsorted(Exp, skel, ps))
           ),
         )
-      | exception _ => None
+      /* nonconvex: Skel.mk raises, or fails in split_kids when a chain is
+         short of operands (an item without its body) */
+      | exception (
+                    Skel.Nonconvex_segment | Skel.Input_contains_secondary |
+                    Failure(_)
+                  ) =>
+        None
       };
     switch (with_body_grout(attempt, pieces)) {
     | Some(r) => r
@@ -2276,7 +2295,13 @@ module Incr = {
           | _ => None
           }
         )
-      | exception _ => None
+      /* nonconvex: Skel.mk raises, or fails in split_kids when a chain is
+         short of operands (an item without its body) */
+      | exception (
+                    Skel.Nonconvex_segment | Skel.Input_contains_secondary |
+                    Failure(_)
+                  ) =>
+        None
       };
     /* derived from the separator, so two parses of the same pieces agree */
     let (pieces, head) =
@@ -2489,17 +2514,20 @@ module Incr = {
     let operand = (t: Tile.t) =>
       switch (t.form) {
       | Tok(_) => Tile.shapes(t) == (Convex, Convex)
-      | _ => false
+      | TokInfix(_)
+      | Compound(_) => false
       };
     p === q
     || (
       switch (p, q) {
       | (Grout(g), Grout(h)) => g.shape == h.shape
+      /* a projector is a convex operand whatever its kind
+         (ProjectorCore.shapes) */
       | (Projector(_), Projector(_)) => true
       | (Tile(s), Tile(t)) =>
         s.shards == t.shards
         && (s.form == t.form && s.sort == t.sort || operand(s) && operand(t))
-      | _ => false
+      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
       }
     );
   };
@@ -3014,8 +3042,8 @@ module Incr = {
           }
         ) {
         | r => Some(r)
-        | exception _ =>
-          incr(fell_back);
+        | exception ((Recompose | Failure(_)) as exn) =>
+          fall_back("parse_whole", exn);
           None;
         };
       };
@@ -3228,8 +3256,8 @@ module Incr = {
       }
     ) {
     | r => Some(r)
-    | exception _ =>
-      incr(fell_back);
+    | exception ((Recompose | Failure(_)) as exn) =>
+      fall_back("parse_chain", exn);
       None;
     }
 
@@ -3302,8 +3330,8 @@ module Incr = {
           term_cache := Some((root, ends, entries));
           compose(~root, entries);
         }) {
-        | _ =>
-          incr(fell_back);
+        | (Recompose | Failure(_)) as exn =>
+          fall_back("term_of_root", exn);
           (
             switch (root == Sort.Mod, Id.Map.is_empty(masks)) {
             | (true, true) => go_mod_root(seg)
@@ -3423,8 +3451,8 @@ module Incr = {
       : t =>
     switch (go_incr'(~ends, ~root, ~cache, seg)) {
     | r => r
-    | exception _ =>
-      incr(fell_back);
+    | exception ((Recompose | Failure(_)) as exn) =>
+      fall_back("go_incr", exn);
       root == Sort.Mod ? go_mod_root(seg) : go(seg);
     };
 };
@@ -3491,13 +3519,23 @@ let from_zip_for_sem_with_completion =
   Core.Memo.general(~cache_size_bound=8, from_zip_for_sem_with_completion);
 
 /* syntax data for a non-Exp-rooted editor, parsed at its own sort (the
-   Exp-rooted [go] would flag every token sort-inconsistent); go_s also
+   Exp-rooted [go] would flag every token sort-inconsistent), its skel too
+   (a Mod/Sig root reads a concave grout as a missing `;`); go_s also
    records the root term's ids in [map] */
 let sorted_syntax_data_memo =
   Core.Memo.general(~cache_size_bound=8, ((root: Sort.t, seg: Segment.t)) =>
     fresh(seg, () =>
-      switch (skel_of(~sort=Exp, seg)) {
-      | exception _ => (TermMap.empty, Id.Map.empty, Id.Map.empty, [])
+      switch (skel_of(~sort=root, seg)) {
+      /* no skel (a nonconvex segment): no terms */
+      | exception (
+                    Skel.Nonconvex_segment | Skel.Input_contains_secondary |
+                    Failure(_)
+                  ) => (
+          TermMap.empty,
+          Id.Map.empty,
+          Id.Map.empty,
+          [],
+        )
       | skel =>
         ignore(go_s(root, skel, seg));
         consolidate_adopted();

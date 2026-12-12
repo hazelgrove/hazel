@@ -115,7 +115,8 @@ let token_eq = (a: token, b: token): bool =>
       && t.sort == u.sort
       && t.shards == u.shards
     )
-  | _ => false
+  | (Whole(_), Shard(_))
+  | (Shard(_), Whole(_)) => false
   };
 
 let rec tokens_eq = (a: list(token), b: list(token)): bool =>
@@ -788,7 +789,7 @@ let start_row_width = (measurement: measurement, measured: t): int =>
   | Some(row) => row.max_col
   };
 
-/* the layout's chunks (plans/hierarchical-spans.md §4.3): items' line
+/* the layout's chunks: items' line
    slots (ItemSpans, Read), merged where items share a line, with the trivia
    between slots a chunk of its own. A module literal whose members start
    on their own lines splits into a head, its members' chunks and a foot;

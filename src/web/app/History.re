@@ -14,6 +14,7 @@ let dummy_syntax =
   lazy(
     Haz3lcore.CachedSyntax.mark_old(
       Haz3lcore.CachedSyntax.init(
+        ~root=Exp,
         Haz3lcore.Zipper.unzip(
           ~direction=Left,
           [

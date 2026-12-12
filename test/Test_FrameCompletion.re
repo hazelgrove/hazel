@@ -50,7 +50,7 @@ let zips_agree_case =
               ? Perform.go(
                   ~settings,
                   ~statics=CachedStatics.empty,
-                  ~syntax=CachedSyntax.init(z),
+                  ~syntax=CachedSyntax.init(~root=Exp, z),
                   ~root=Exp,
                   Move(Local(Right, ByChar)),
                   {

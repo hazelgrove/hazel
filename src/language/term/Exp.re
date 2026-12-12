@@ -688,7 +688,47 @@ let graft_spine =
         spine(b) |> Option.map(b => re(ModuleExp(mp, d, b)))
       | Filter(f, b) => spine(b) |> Option.map(b => re(Filter(f, b)))
       | Parens(b) => spine(b) |> Option.map(b => re(Parens(b)))
-      | _ => None
+      /* not a spine form: no body continues the program. Listed so that
+         a new body-carrying form is placed here, not missed */
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | Label(_)
+      | ExplicitNonlabel
+      | TupLabel(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Test(_)
+      | HintedTest(_)
+      | Closure(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_) => None
       };
     };
   spine(e);

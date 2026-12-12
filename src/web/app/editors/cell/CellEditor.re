@@ -64,7 +64,8 @@ module Model = {
 
   /* [model] showing [from]'s statics and run until it's analyzed, as
      after a keystroke: an undone or redone program waits for the typing
-     debounce. Its persisted result (stepper, theorems) stays its own */
+     debounce. Its persisted result (stepper, theorems) stays its own.
+     Each field named, so a new one is placed here */
   let with_statics_of = (~from: t, model: t): t => {
     editor: {
       ...model.editor,
@@ -72,7 +73,16 @@ module Model = {
       dynamics: from.editor.dynamics,
     },
     result: {
-      ...from.result,
+      cached_settings: from.result.cached_settings,
+      elab: from.result.elab,
+      cached_targets: from.result.cached_targets,
+      result: from.result.result,
+      dynamics: from.result.dynamics,
+      incr_eval: from.result.incr_eval,
+      predicted_reuse: from.result.predicted_reuse,
+      streaming_outbox: from.result.streaming_outbox,
+      streaming_state: from.result.streaming_state,
+      pending_eval_ids: from.result.pending_eval_ids,
       display: model.result.display,
       theorems: model.result.theorems,
     },
