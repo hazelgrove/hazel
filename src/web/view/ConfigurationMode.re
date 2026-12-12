@@ -110,8 +110,7 @@ module Model = {
              projection instead, and store nothing for an untouched slide
              so a later change to the default is picked up. */
           let default_text =
-            default_source(config_type)
-            |> ((z: PersistentZipper.t) => z.backup_text)
+            default_source(config_type).backup_text
             |> StringUtil.strip_final_newline;
           let unchanged =
             String.equal(
