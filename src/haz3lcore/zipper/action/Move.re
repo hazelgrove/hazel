@@ -481,7 +481,13 @@ let move_dispatch =
       d: Action.move,
       z: t,
     )
-    : option(t) =>
+    : option(t) => {
+  /* Each use goal differs only in which Uses function picks the target */
+  let jump_to_use = find => {
+    let* ci = Indicated.ci_of(z, statics);
+    let* use = find(~order=Uses.order(z), statics, ci);
+    jump_to_id_indicated(z, use);
+  };
   switch (d) {
   | Local(d, chunk) => local(chunk, d, z)
   | Start => Some(to_start(z))
@@ -496,19 +502,11 @@ let move_dispatch =
     let* ci = Indicated.ci_of(z, statics);
     let* binding_id = Language.Info.get_binding_site(ci);
     jump_to_id_indicated(z, binding_id);
-  | Goal(FirstUseOfIndicatedBinding) =>
-    let* ci = Indicated.ci_of(z, statics);
-    let* use = Uses.first(~order=Uses.order(z), statics, ci);
-    jump_to_id_indicated(z, use);
-  | Goal(CycleUsesOfIndicatedBinding) =>
-    let* ci = Indicated.ci_of(z, statics);
-    let* use = Uses.cycle(~order=Uses.order(z), statics, ci);
-    jump_to_id_indicated(z, use);
-  | Goal(NextUseOfIndicatedVar) =>
-    let* ci = Indicated.ci_of(z, statics);
-    let* use = Uses.next(~order=Uses.order(z), statics, ci);
-    jump_to_id_indicated(z, use);
+  | Goal(FirstUseOfIndicatedBinding) => jump_to_use(Uses.first)
+  | Goal(NextUseOfIndicatedVar) => jump_to_use(Uses.next)
+  | Goal(CycleUsesOfIndicatedBinding) => jump_to_use(Uses.cycle)
   };
+};
 
 let pre_unselect = (a: Action.move, z: t): t => {
   let d =
