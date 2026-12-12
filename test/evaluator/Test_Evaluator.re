@@ -36,6 +36,8 @@ let tests =
     Test_Obligations.tests,
     Test_BoolFacts.tests,
     Test_Instantiation.tests,
+    Test_Have.tests,
+    Test_FloatEquality.tests,
     Test_Focus.tests,
     Test_FullBeta.tests,
   ];
