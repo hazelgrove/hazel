@@ -49,7 +49,10 @@ let date_now = () => {
 
 let timestamp = () => Js.to_float(date_now()##valueOf);
 
-let precise_timestamp = () => Js.Unsafe.global##.performance##now()##valueOf;
+/* Js.to_float, not a bare Unsafe read: under wasm_of_ocaml a JS number is
+   not an OCaml float. */
+let precise_timestamp = (): float =>
+  Js.to_float(Js.Unsafe.global##.performance##now());
 
 let print_timestamp = (ts: float): string => {
   let date =

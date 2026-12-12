@@ -203,6 +203,22 @@ build just leaves the PR link off), but it's also handy for working with PRs
   [opam-overlay/README.md](opam-overlay/README.md)). None of Hazel's
   dependencies need OpenSSL.
 
+- Optionally, to build the evaluator worker with wasm_of_ocaml as well (the
+  page uses it when its URL has `?wasm`), install `cmake` and `ninja` and run:
+
+  ```sh
+  make deps-wasm
+  dune build @src/web/www/wasm-worker --profile release
+  ```
+
+  `make deps-wasm` builds Binaryen from source (opam's `binaryen-bin`). If
+  that fails (version 119 does not link with GCC 16), put a prebuilt
+  [Binaryen release](https://github.com/WebAssembly/binaryen/releases) on
+  your `PATH` instead and run
+  `opam install --assume-depexts wasm_of_ocaml-compiler`. Binaryen has to
+  stay on `PATH` when you build, because wasm_of_ocaml runs `wasm-opt` and
+  `wasm-merge`.
+
 ## Build and Run Hazel
 
 You can now go back to 

@@ -1,7 +1,7 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
 SERVER="http://0.0.0.0:8000/"
 
-.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
+.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks deps-wasm
 
 all: dev
 
@@ -21,6 +21,17 @@ deps: install-hooks
 	opam update
 	LC_ALL=C opam install ./hazel.opam.locked --deps-only --with-test --with-doc
 	npm install
+
+# Optional: wasm_of_ocaml, for `dune build @src/web/www/wasm-worker` (the
+# evaluator worker as Wasm, which the page uses with `?wasm` in its URL) and
+# bench/speed. binaryen-bin builds Binaryen into the switch and needs cmake and
+# ninja on PATH; --assume-depexts stops opam asking for a system binaryen.
+# binaryen-bin goes first: conf-binaryen looks for wasm-opt, and fails if both
+# are built in the same opam run. If binaryen-bin fails to build, see INSTALL.md
+# for using a prebuilt Binaryen instead.
+deps-wasm:
+	opam install --assume-depexts binaryen-bin
+	opam install --assume-depexts wasm_of_ocaml-compiler
 
 change-deps:
 	scripts/opam-repos.sh

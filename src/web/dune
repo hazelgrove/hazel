@@ -117,6 +117,7 @@
  (instrumentation
   (backend bisect_ppx))
  (libraries core workerServer)
+ ; The wasm_of_ocaml build is in src/wasmWorker (#1131).
  (modes js)
  (preprocess
   (pps ppx_fuse_fun js_of_ocaml-ppx)))
