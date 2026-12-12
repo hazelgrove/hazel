@@ -53,10 +53,6 @@ module CodeScroll: {
 };
 let caret_in_view: unit => bool;
 let scroll_cursor_into_view_if_needed: unit => unit;
-/** Scrolls the element into view in each scrolling ancestor, vertically
- * only. */
-let scroll_vertically_into_view_ancestors:
-  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
 let main_scroll_top: unit => float;
 let set_main_scroll_top: float => unit;
 module Fragment: {
