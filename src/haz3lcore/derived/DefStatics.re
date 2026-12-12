@@ -15,6 +15,7 @@ module SMap = Map.Make(String);
 type item = {
   d_id: Id.t, /* the item's rep id (the outline id domain) */
   d_node: Exp.t,
+  /* the context its infos read, as of their analysis or rebase */
   d_ctx_in: Ctx.t,
   d_map: Statics.Map.t,
   d_error_ids: list(Id.t),
@@ -464,6 +465,100 @@ let shadow_filter = (exports: list(Ctx.entry), dirty: list(string)) => {
 let depends = (free: list(string), dirty: list(string)): bool =>
   dirty != []
   && (List.mem("*", free) || List.exists(v => List.mem(v, free), dirty));
+
+/* [it] read over [ctx] where it was read over [old]: each context it
+   holds (its infos', its members', its nest's and memo's) is the entries
+   it adds to [old], which it shares as its tail, now over [ctx]. None
+   where one doesn't extend [old] so */
+let rebase_item = (~old: Ctx.t, ~ctx: Ctx.t, it: item): option(item) => {
+  /* contexts are shared: one rebase per context, in a row */
+  let last = ref((old, ctx));
+  let rb = (c: Ctx.t): Ctx.t =>
+    if (c === fst(last^)) {
+      snd(last^);
+    } else if (c === old) {
+      ctx;
+    } else {
+      switch (Util.ListUtil.split_n_opt(c.size - old.size, c.entries)) {
+      | Some((added, rest)) when rest === old.entries =>
+        let r =
+          Ctx.prepend_entries(
+            {
+              ...ctx,
+              use_mode: c.use_mode,
+            },
+            added,
+          );
+        last := (c, r);
+        r;
+      | Some(_)
+      | None => raise(Exit)
+      };
+    };
+  let info = (i: Info.t): Info.t =>
+    switch (i) {
+    | InfoDrv(_) => i
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | Secondary(_) => Info.with_ctx(rb(Info.ctx_of(i)), i)
+    };
+  let map = Id.Map.map(info);
+  /* an item is rebased once, wherever the nest holds it */
+  let seen: ref(list((item, item))) = ref([]);
+  let rec item = (it: item): item =>
+    switch (List.assq_opt(it, seen^)) {
+    | Some(r) => r
+    | None =>
+      let ctx_in = rb(it.d_ctx_in);
+      let r = {
+        ...it,
+        d_ctx_in: ctx_in,
+        /* its exports re-chained, as a reuse does */
+        d_ctx_out: Ctx.prepend_entries(ctx_in, it.d_exports),
+        d_map: map(it.d_map),
+        d_members: List.map(item, it.d_members),
+        d_nest: Option.map(nest, it.d_nest),
+      };
+      seen := [(it, r), ...seen^];
+      r;
+    }
+  and nest = (n: nest): nest => {
+    n_sums:
+      List.map(
+        (s: sum) =>
+          {
+            ...s,
+            s_item: item(s.s_item),
+            s_overlay: List.map(((id, i)) => (id, info(i)), s.s_overlay),
+          },
+        n.n_sums,
+      ),
+    n_wrap: map(n.n_wrap),
+    n_memo:
+      Option.map(
+        (m: memo) =>
+          {
+            ...m,
+            m_sur: {
+              ...m.m_sur,
+              u_ctx: rb(m.m_sur.u_ctx),
+              u_map: map(m.m_sur.u_map),
+              u_ctx_out: rb(m.m_sur.u_ctx_out),
+            },
+          },
+        n.n_memo,
+      ),
+  };
+  switch (item(it)) {
+  | r => Some(r)
+  | exception Exit => None
+  };
+};
 
 /* whether [q] uses a dirty name, on either side: a capitalized name may
    resolve to a module or a constructor, an annotation's module ref reads
@@ -2510,24 +2605,44 @@ and calc_chain =
           && !probe_dirty(q)
         | None => false
         };
-      switch (clean, prev_it) {
-      | (true, Some(q)) =>
-        let (it, ctx_out) =
-          ctx === q.d_ctx_in
-            ? (q, q.d_ctx_out)
-            /* upstream changed only names this item doesn't use:
-               re-chain its exports without re-running statics */
-            : {
-              let ctx_out = Ctx.prepend_entries(ctx, q.d_exports);
-              (
-                {
-                  ...q,
-                  d_ctx_in: ctx,
-                  d_ctx_out: ctx_out,
-                },
-                ctx_out,
-              );
-            };
+      /* a clean item is reused as is. if upstream changed names it doesn't
+         use, its exports are re-chained and its infos' contexts rebased
+         onto the new one, without re-running statics, so Γ and TyDi read
+         the program as it is (a nest's too). an item whose contexts
+         don't extend its old one is recomputed instead. with no dirty
+         names, [ctx] binds what the old one did (the walk's invariant):
+         only the exports are re-chained, and d_ctx_in stays the context
+         its infos read */
+      let reused =
+        switch (clean, prev_it) {
+        | (true, Some(q)) when ctx === q.d_ctx_in => Some((q, None))
+        | (true, Some(q)) when dirty_vars == [] && dirty_tnames == [] =>
+          Some((
+            {
+              ...q,
+              d_ctx_out: Ctx.prepend_entries(ctx, q.d_exports),
+            },
+            None,
+          ))
+        | (true, Some(q)) =>
+          Option.map(
+            r => (r, Some(q.d_map)),
+            rebase_item(~old=q.d_ctx_in, ~ctx, q),
+          )
+        | (true, None)
+        | (false, _) => None
+        };
+      switch (reused) {
+      | Some((it, rebased_from)) =>
+        let ctx_out = it.d_ctx_out;
+        let changes =
+          switch (rebased_from) {
+          | Some(old) => [
+              (it.d_id, Whole(old, Some(it.d_map))),
+              ...changes,
+            ]
+          | None => changes
+          };
         let incoming = shadow_filter(it.d_exports, dirty_vars);
         let incoming_t = tshadow(it.d_exports, dirty_tnames);
         go(
@@ -2544,7 +2659,7 @@ and calc_chain =
           [it, ...acc],
           changes,
         );
-      | _ =>
+      | None =>
         let (it, touched) =
           calc_item(
             ~settings,
@@ -2676,8 +2791,7 @@ let chain_root = (~prev: option(t), e: Exp.t) => {
 
 /* INVARIANT down the walk: [ctx] differs from the previous run's only at
    dirty names. a clean item (same head, d_free/d_tfree avoid the dirty
-   sets) is reused; its map may keep stale ctx entries for dirty names it
-   doesn't use, sound for typing though its Γ display can lag */
+   sets) is reused, its infos' contexts rebased onto the new [ctx] */
 let calc =
     (~settings, ~prev: option(t)=?, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
   last_analyzed := 0;

@@ -238,6 +238,52 @@ let ctx_of: t => Ctx.t =
   | InfoMPat({ctx, _})
   | Secondary({ctx, _}) => ctx;
 
+/* [info] with its typing context [ctx] */
+let with_ctx = (ctx: Ctx.t, info: t): t =>
+  switch (info) {
+  | InfoDrv(_) => info
+  | InfoExp(i) =>
+    InfoExp({
+      ...i,
+      ctx,
+    })
+  | InfoPat(i) =>
+    InfoPat({
+      ...i,
+      ctx,
+    })
+  | InfoTyp(i) =>
+    InfoTyp({
+      ...i,
+      ctx,
+    })
+  | InfoTPat(i) =>
+    InfoTPat({
+      ...i,
+      ctx,
+    })
+  | InfoMod(i) =>
+    InfoMod({
+      ...i,
+      ctx,
+    })
+  | InfoSig(i) =>
+    InfoSig({
+      ...i,
+      ctx,
+    })
+  | InfoMPat(i) =>
+    InfoMPat({
+      ...i,
+      ctx,
+    })
+  | Secondary(i) =>
+    Secondary({
+      ...i,
+      ctx,
+    })
+  };
+
 /* the ancestors [info] records: all of them from a whole-program
    analysis, but under DefStatics only those up to its item's root (whose
    own are its parent in the item chain). [ancestors] has them all */

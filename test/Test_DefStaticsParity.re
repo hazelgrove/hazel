@@ -753,6 +753,27 @@ let small = [
 
 /* a type edit re-analyzes only the items whose types mention it */
 let type_deps = [
+  /* a reused item's context is the program's: a rename above it reaches
+     its Γ (and TyDi) without re-analyzing it */
+  test_case(
+    "a rename reaches the context of the items below",
+    `Quick,
+    script(
+      "let x = 1 in\nlet y = ? in\ny",
+      [
+        token("x", "xyz") |> analyzed(1),
+        token("xyz", "x") |> analyzed(1),
+      ],
+    ),
+  ),
+  test_case(
+    "a type rename reaches the context of the items below",
+    `Quick,
+    script(
+      "type T = Int in\nlet y = ? in\ny",
+      [token("T", "U") |> analyzed(1), token("U", "T") |> analyzed(1)],
+    ),
+  ),
   /* a spine root's type is its suffix's, an alias's definition
      substituted for its name, as the whole program's */
   test_case(

@@ -3,14 +3,13 @@ open Language;
 
 /* how two infos for one id differ, if they do: type and expected type,
    elaboration, class, runtime free variables, probe targets, warnings,
-   the names in co_ctx ([co]; "$hole" aside, which a hollow item's
-   scaffolding leaves in roots and members), and for every sort the
-   kinds of its marks. not compared yet, where per-item infos still
-   differ from whole-program ones: [ctx] (a reused item keeps entries
-   for names it doesn't use), the co_ctx of a module member's binders
-   (which the member chain does not overlay; [co] is off inside a module
-   literal), [scope_co_ctx], and the marks' contents (types, ids) beyond
-   their kinds */
+   the names its context binds, the names in co_ctx ([co]; "$hole"
+   aside, which a hollow item's scaffolding leaves in roots and members),
+   and for every sort the kinds of its marks. not compared, where
+   per-item infos still differ from whole-program ones: the co_ctx of a
+   module member's binders (which the member chain does not overlay;
+   [co] is off inside a module literal), [scope_co_ctx], and the marks'
+   contents (types, ids) beyond their kinds */
 let sorted = xs => List.sort_uniq(compare, xs);
 let runtime = co =>
   sorted(List.filter(IncrEval.is_runtime_dependency, CoCtx.names(co)));
@@ -105,6 +104,20 @@ let co_names = (i: Info.t): list(string) =>
   | InfoMPat(_) => []
   };
 
+/* the names an info's context binds, newest first */
+let ctx_names = (i: Info.t): list(string) =>
+  switch (i) {
+  | InfoDrv(_) => []
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | Secondary(_) => List.map(DefStatics.entry_name, Info.ctx_of(i).entries)
+  };
+
 let differ = (~co=true, a: Info.t, b: Info.t): option(string) =>
   switch (differ_parts(a, b)) {
   | Some(d) => Some(d)
@@ -114,6 +127,14 @@ let differ = (~co=true, a: Info.t, b: Info.t): option(string) =>
       ++ String.concat(" ", warnings(a))
       ++ "] / ["
       ++ String.concat(" ", warnings(b))
+      ++ "]",
+    )
+  | None when ctx_names(a) != ctx_names(b) =>
+    Some(
+      "context ["
+      ++ String.concat(" ", ctx_names(a))
+      ++ "] / ["
+      ++ String.concat(" ", ctx_names(b))
       ++ "]",
     )
   | None when co && co_names(a) != co_names(b) =>
