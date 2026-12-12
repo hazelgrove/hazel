@@ -4,8 +4,10 @@ open Zipper;
 open Poly;
 
 let local = (d: Direction.t, z: t): option(t) =>
-  if (z.caret == Outer) {
-    Zipper.select(d, z);
+  if (z.caret == Outer || !Selection.is_empty(z.selection)) {
+    /* With a non-empty selection the caret is the selection's, so
+     * `move(Right)` below would collapse it; just extend. */
+    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
   } else if (d == Left) {
     z
     |> Zipper.Caret.set(Outer)
