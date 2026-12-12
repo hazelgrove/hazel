@@ -211,6 +211,18 @@ let corpus = [
   ("let-listlit", "let [a, b] = [1, 2] in a"),
   ("let-conap", "type T = None + Some(Int) in let Some(a) = Some(2) in a"),
   ("let-curried-ap", "let add(x)(y) = x + y in add(3)(4)"),
+  /* Patterns that bind nothing: holes, literals, `()`, `[]` and nullary
+     constructors. Each has its own let group, and each of those must still link
+     the body at every level. */
+  ("let-emptyhole", "let ? = 1 in 2"),
+  ("let-multihole", "let 1 2 = 1 in 2"),
+  ("let-int", "let 1 = 1 in 2"),
+  ("let-float", "let 1.5 = 1.5 in 2"),
+  ("let-bool", "let true = true in 2"),
+  ("let-string", "let \"a\" = \"a\" in 2"),
+  ("let-triv", "let () = () in 2"),
+  ("let-listnil", "let [] = [] in 2"),
+  ("let-ctr", "type T = A + B in let A = A in 2"),
   ("binop-plus", "1 + 2"),
   ("ascription", "1 : Int"),
   ("if", "if true then 1 else 2"),
@@ -446,6 +458,85 @@ x => VarExp colorings=[]
 x => VarPat colorings=[]
 y => VarExp colorings=[]
 y => VarPat colorings=[]|},
+  ),
+  (
+    "let-emptyhole",
+    {|1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+? => EmptyHolePat colorings=[]
+let ? = 1 in 2 => (LetExp Base) colorings=[1,2,?]
+let ? = 1 in 2 => (LetExp EmptyHole) colorings=[1,2,?]|},
+  ),
+  (
+    "let-multihole",
+    {|1  2 => MultiHolePat colorings=[]
+1 => IntExp colorings=[]
+1 => IntPat colorings=[]
+2 => IntExp colorings=[]
+2 => IntPat colorings=[]
+let (1  2) = 1 in 2 => (LetExp Base) colorings=[1,1  2,2]
+let (1  2) = 1 in 2 => (LetExp MultiHole) colorings=[1,1  2,2]|},
+  ),
+  (
+    "let-int",
+    {|1 => IntExp colorings=[]
+1 => IntPat colorings=[]
+2 => IntExp colorings=[]
+let 1 = 1 in 2 => (LetExp Base) colorings=[1,1,2]
+let 1 = 1 in 2 => (LetExp Int) colorings=[1,1,2]|},
+  ),
+  (
+    "let-float",
+    {|1.5 => FloatExp colorings=[]
+1.5 => FloatPat colorings=[]
+2 => IntExp colorings=[]
+let 1.5 = 1.5 in 2 => (LetExp Base) colorings=[1.5,1.5,2]
+let 1.5 = 1.5 in 2 => (LetExp Float) colorings=[1.5,1.5,2]|},
+  ),
+  (
+    "let-bool",
+    {|2 => IntExp colorings=[]
+let true = true in 2 => (LetExp Base) colorings=[2,true,true]
+let true = true in 2 => (LetExp Bool) colorings=[2,true,true]
+true => BoolExp colorings=[]
+true => BoolPat colorings=[]|},
+  ),
+  (
+    "let-string",
+    {|"a" => StrPat colorings=[]
+"a" => StringExp colorings=[]
+2 => IntExp colorings=[]
+let "a" = "a" in 2 => (LetExp Base) colorings=["a","a",2]
+let "a" = "a" in 2 => (LetExp String) colorings=["a","a",2]|},
+  ),
+  (
+    "let-triv",
+    {|() => TrivPat colorings=[]
+() => TupleExp colorings=[]
+2 => IntExp colorings=[]
+let () = () in 2 => (LetExp Base) colorings=[(),(),2]
+let () = () in 2 => (LetExp Triv) colorings=[(),(),2]|},
+  ),
+  (
+    "let-listnil",
+    {|2 => IntExp colorings=[]
+[] => ListExp colorings=[]
+[] => ListNilPat colorings=[]
+let [] = [] in 2 => (LetExp Base) colorings=[2,[],[]]
+let [] = [] in 2 => (LetExp ListNil) colorings=[2,[],[]]|},
+  ),
+  (
+    "let-ctr",
+    {|2 => IntExp colorings=[]
+A + B => LabelledSumTyp colorings=[]
+A => CtrExp colorings=[]
+A => CtrPat colorings=[]
+A => SumTypNullaryConstructorDef colorings=[]
+B => SumTypNullaryConstructorDef colorings=[]
+T => VarTPat colorings=[]
+let A = A in 2 => (LetExp Base) colorings=[2,A,A]
+let A = A in 2 => (LetExp Ctr) colorings=[2,A,A]
+type T = (A + B) in let A = A in 2 => TyAliasExp colorings=[A + B,T]|},
   ),
   (
     "binop-plus",
@@ -719,8 +810,17 @@ let expected_groups = [
   "(FunctionExp Wild)",
   "(LetExp ApCons)",
   "(LetExp ApFunc)",
+  "(LetExp Bool)",
+  "(LetExp Ctr)",
+  "(LetExp EmptyHole)",
+  "(LetExp Float)",
+  "(LetExp Int)",
   "(LetExp ListCons)",
   "(LetExp ListLit)",
+  "(LetExp ListNil)",
+  "(LetExp MultiHole)",
+  "(LetExp String)",
+  "(LetExp Triv)",
   "(LetExp Tuple)",
   "(LetExp Tuple2)",
   "(LetExp Tuple3)",
@@ -733,6 +833,7 @@ let expected_groups = [
   "ArrowTyp",
   "AscExp",
   "BoolExp",
+  "BoolPat",
   "BoolTyp",
   "CaseExp",
   "ConApExp",
@@ -744,6 +845,9 @@ let expected_groups = [
   "DeferralExp",
   "DeferredApExp",
   "DotExp",
+  "EmptyHolePat",
+  "FloatExp",
+  "FloatPat",
   "FunApExp",
   "IfExp",
   "IntExp",
@@ -756,10 +860,15 @@ let expected_groups = [
   "ListConcatExp",
   "ListExp",
   "ListLitPat",
+  "ListNilPat",
+  "MultiHolePat",
   "PipelineExp",
   "SeqExp",
+  "StrPat",
+  "StringExp",
   "SumTypNullaryConstructorDef",
   "TestExp",
+  "TrivPat",
   "Tuple2Exp",
   "Tuple2Pat",
   "Tuple3Exp",
@@ -783,11 +892,13 @@ let expected_groups = [
    - SInt/Nat binary operators: Operators.op_bin has these arms and form_id
      admits the groups, but OpExp defines no docs for them, so they fall through
      to "No docs available".
-   - SIntPat: MakeTerm only ever builds Atom(Int) literal patterns from surface
-     syntax, so the SInt pattern doc appears unreachable from the editor. */
+   - SIntPat and (LetExp SInt): MakeTerm only ever builds Atom(Int) literal
+     patterns from surface syntax, so the SInt pattern doc, and the let group
+     dispatched on an SInt pattern, appear unreachable from the editor. */
 let known_unreachable = [
   "(BinOpExp (SInt Plus))",
   "(BinOpExp (Nat Plus))",
+  "(LetExp SInt)",
   "SIntPat",
 ];
 
