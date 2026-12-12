@@ -5,6 +5,10 @@
 ; js_of_ocaml, so e.g. the evaluator's Trampoline.run overflows the stack.
 ; This rewriter fuses directly nested functions back together. Drop it once
 ; Reason parses multi-argument functions as one Pexp_function.
+;
+; Every library, executable and test stanza in src/ and test/ must list it in
+; its (preprocess (pps ...)); `make ci-check` runs scripts/check_ppx_fuse_fun.sh
+; to enforce that. bench/ is the exception (see that script).
 
 (library
  (name ppx_fuse_fun)
