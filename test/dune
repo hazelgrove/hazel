@@ -37,3 +37,31 @@
     TEST_JS
     %{dep:haz3ltest.bc.js}
     (run bash %{dep:run_node.sh} -q)))))
+
+; Every module here compiles, but only those haz3ltest reaches get linked: a
+; test file nobody references would never run (issue #2329).
+
+(rule
+ (alias test-linkage)
+ (deps
+  (glob_files_rec *.re))
+ (action
+  (run python3 %{dep:../scripts/check_test_linkage.py} .)))
+
+; The check's own unit tests. -B keeps __pycache__ out of _build.
+
+(rule
+ (alias test-linkage)
+ (deps ../scripts/check_test_linkage.py)
+ (action
+  (run python3 -B %{dep:../scripts/test_check_test_linkage.py})))
+
+(alias
+ (name runtest)
+ (deps
+  (alias test-linkage)))
+
+(alias
+ (name test-quick)
+ (deps
+  (alias test-linkage)))
