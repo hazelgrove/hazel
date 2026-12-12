@@ -278,6 +278,72 @@ case x
 end|},
   );
 
+/* Regression tests for #2286: a case with no rules should suggest a concrete
+   witness for the scrutinee type, not a wildcard. */
+let empty_case_witness =
+    (
+      name: string,
+      scrutinee_ty: string,
+      witness: Grammar.pat_t(IdTagged.IdTag.t),
+    ) =>
+  has_errors(
+    "Empty case witness: " ++ name,
+    "let x : " ++ scrutinee_ty ++ " = ? in {{{case x end}}}",
+    [
+      Marks([
+        InexhaustiveMatch(
+          FTemp.Typ.unknown(Internal),
+          [],
+          Grammar.Pat(witness),
+        ),
+      ]),
+    ],
+  );
+
+let empty_case_int_witness =
+  empty_case_witness(
+    "Int",
+    "Int",
+    IdTagged.FreshGrammar.Pat.(big_int(Bigint.of_int(0))),
+  );
+
+let empty_case_string_witness =
+  empty_case_witness(
+    "String",
+    "String",
+    IdTagged.FreshGrammar.Pat.(string("")),
+  );
+
+let empty_case_bool_witness =
+  empty_case_witness(
+    "Bool",
+    "Bool",
+    IdTagged.FreshGrammar.Pat.(bool(false)),
+  );
+
+let empty_case_list_witness =
+  empty_case_witness(
+    "List",
+    "[Int]",
+    IdTagged.FreshGrammar.Pat.(list_lit([])),
+  );
+
+let empty_case_sum_witness =
+  empty_case_witness(
+    "Sum",
+    "+A + B",
+    IdTagged.FreshGrammar.Pat.(constructor("A", None)),
+  );
+
+let empty_case_tuple_witness =
+  empty_case_witness(
+    "Tuple",
+    "(Int, Bool)",
+    IdTagged.FreshGrammar.Pat.(
+      tuple([big_int(Bigint.of_int(0)), bool(false)])
+    ),
+  );
+
 let list_inexhaustive_nil =
   has_errors(
     "List: Inexhaustive Nil",
@@ -1358,6 +1424,12 @@ let tests = (
     peanut_3a,
     peanut_3b,
     loooong_list,
+    empty_case_int_witness,
+    empty_case_string_witness,
+    empty_case_bool_witness,
+    empty_case_list_witness,
+    empty_case_sum_witness,
+    empty_case_tuple_witness,
     list_inexhaustive_nil,
     list_inexhaustive_cons,
     list_inexhaustive_cons_long,

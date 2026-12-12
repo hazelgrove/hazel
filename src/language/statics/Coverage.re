@@ -522,8 +522,13 @@ module UnseenPatternList: UnseenPatternList = {
       | Finite(all_ctrs) =>
         let unseen_ctr = find_first_unseen_ctr(seen_in_col, all_ctrs);
         let is_unseen_ctr_nil = Ctr.compare(unseen_ctr, Ctr.nil_ctr) == 0;
-        if (Ctr.compare(col_ctr, Ctr.nil_ctr) == 0) {
-          cons_ctr(unseen_ctr, col_type, cons_wild(unseen_pattern));
+        if (Ctr.compare(col_ctr, Ctr.nil_ctr) == 0 && !is_unseen_ctr_nil) {
+          // only the cons needs a wildcard for its (head, tail) argument
+          cons_ctr(
+            unseen_ctr,
+            col_type,
+            cons_wild(unseen_pattern),
+          );
         } else if (Ctr.num_args_of(col_ctr) > 0 && is_unseen_ctr_nil) {
           // if the unseen ctr is a nil, and the current ctr has args,
           // it's a cons and we need to get rid of those args
@@ -1105,6 +1110,32 @@ module CheckMatrix: CheckMatrix = {
           unseen_pattern: UnseenPatternList.empty,
           redundant_rows: List.init(List.length(m), ~f=i => i),
         }
+      | all_ctrs when List.is_empty(m) =>
+        /* No rows: nothing is covered, so witness the first constructor
+           (with nothing seen) rather than collapsing to a wildcard. */
+        let ctr =
+          switch (all_ctrs) {
+          | Finite(map) => Ctr.Map.min_elt_exn(map) |> fst
+          | Unknown
+          | Infinite => Ctr.default_ctr
+          };
+        let col_tys = Ctr.arity_of(ctr, all_ctrs) @ rem_col_tys;
+        let sub_unseen_pattern =
+          switch (col_tys) {
+          | [] => UnseenPatternList.empty
+          | _ => check_matrix(m, col_tys).unseen_pattern
+          };
+        {
+          is_exhaustive: false,
+          unseen_pattern:
+            UnseenPatternList.cons_from_type(
+              Seen.init,
+              first_col_ty,
+              ctr,
+              sub_unseen_pattern,
+            ),
+          redundant_rows: [],
+        };
       | all_ctrs =>
         let Submatrices.{
           ctrs,
