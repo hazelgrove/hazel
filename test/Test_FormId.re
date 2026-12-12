@@ -422,6 +422,16 @@ let tests = (
     ),
     test_case("same-label candidate order", `Quick, check_same_label_order),
     test_case(
+      "prefix operators that split operator runs are read off the molds",
+      `Quick,
+      () =>
+      Alcotest.(check(list(string)))(
+        "prefix_op_starts",
+        ["!", "+", "-", "|-"],
+        Form.prefix_op_starts,
+      )
+    ),
+    test_case(
       "family uniqueness: (out sort -> mold) is a function; labels agree",
       `Quick,
       check_family_uniqueness,

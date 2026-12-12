@@ -6305,8 +6305,9 @@ let legacy_token_test =
   );
 
 /* Typing a run left to right and right to left (insert, move left,
- * insert) gives the same tokens, for runs without `>`, `@` or `|` (see
- * FormId.is_potential_token for those). */
+ * insert) gives the same tokens, for runs without `>`, `@` or `|`, and
+ * without an operator that has a prefix operator after its first
+ * character, like `++` (see Form.is_potential_token for those). */
 let order_independence_test =
   test_case(
     "runs come apart the same whichever order they're typed in",
@@ -6317,7 +6318,27 @@ let order_independence_test =
       let extend = runs =>
         List.concat_map(runs, ~f=r => List.map(chars, ~f=c => r @ [c]));
       let runs2 = extend(runs1);
-      let runs = runs1 @ runs2 @ extend(runs2);
+      let ops_with_inner_prefix_op =
+        Form.delims
+        |> List.filter(~f=d =>
+             Token.is_potential_operator(d)
+             && List.exists(Form.prefix_op_starts, ~f=op =>
+                  String.is_substring(
+                    String.drop_prefix(d, 1),
+                    ~substring=op,
+                  )
+                )
+           );
+      let runs =
+        runs1
+        @ runs2
+        @ extend(runs2)
+        |> List.filter(~f=run =>
+             !
+               List.exists(ops_with_inner_prefix_op, ~f=op =>
+                 String.is_substring(String.concat(run), ~substring=op)
+               )
+           );
       let typed = acts =>
         mk("a ¦ b") @ acts |> perform(Zipper.init()) |> tokens_of;
       List.iter(
@@ -6474,10 +6495,24 @@ let token_splitting_tests = [
       List.iter(["%", "~", "&", "\\", "≠"], ~f=t =>
         check(bool, t, true, Form.is_potential_token(t))
       );
-      /* separators, a following `-`/`!`, and type application's
+      /* separators, a following prefix operator, and type application's
          brackets split a run */
       List.iter(
-        [":,", "+-", "=-", "--", "!!", ">==", ",,", ";;", ">@<", "@<>"], ~f=t =>
+        [
+          ":,",
+          "+-",
+          "=-",
+          "--",
+          "!!",
+          "=+",
+          "*+",
+          ">==",
+          ",,",
+          ";;",
+          ">@<",
+          "@<>",
+        ],
+        ~f=t =>
         check(bool, t, false, Form.is_potential_token(t))
       );
       /* other unrecognized runs stay one (unknown) token */
@@ -6505,6 +6540,18 @@ let token_splitting_tests = [
     ~goal={|id@<A¦>~5|},
   ),
   order_independence_test,
+  /* `+` is a prefix operator (a sum's first constructor), so like `-` and
+     `!` it splits a run before it, in types and expressions alike */
+  test_tokens(
+    ~name="= then the sum prefix + splits",
+    ~acts=string_to_ltr_actions("type T =+A+B in T"),
+    ~goal=["type", "T", "=", "+", "A", "+", "B", "in", "T"],
+  ),
+  test_tokens(
+    ~name="* then + splits",
+    ~acts=string_to_ltr_actions("1*+2"),
+    ~goal=["1", "*", "+", "2"],
+  ),
   /* Known leftovers, pinned so a change to them is deliberate */
   test_tokens(
     ~name="leftover: => then > depends on typing order",
@@ -6526,14 +6573,23 @@ let token_splitting_tests = [
     ~goal=["map", "@<", "a", ">=", "=", "1"],
   ),
   test_tokens(
+    ~name="leftover: ++ then = depends on typing order",
+    ~acts=
+      mk("a ¦ b")
+      @ List.concat_map(["=", "+", "+"], ~f=c =>
+          [Action.Insert(c), Action.Move(Local(Left, ByChar))]
+        ),
+    ~goal=["a", "+", "+=", "b"],
+  ),
+  test_tokens(
+    ~name="leftover: ++= typed left to right is ++ then =",
+    ~acts=mk("a ¦ b") @ string_to_ltr_actions("++="),
+    ~goal=["a", "++", "=", "b"],
+  ),
+  test_tokens(
     ~name="leftover: |- before an operand reads as the turnstile",
     ~acts=string_to_ltr_actions("case x |-1"),
     ~goal=["case", "x", "|-", "1"],
-  ),
-  test_tokens(
-    ~name="leftover: = then the sum prefix + stays one token",
-    ~acts=string_to_ltr_actions("type T =+A+B in T"),
-    ~goal=["type", "T", "=+", "A", "+", "B", "in", "T"],
   ),
 ];
 
