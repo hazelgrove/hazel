@@ -560,6 +560,10 @@ let tests =
         "top-level then as a variable",
         "let then = 1 in then",
       ),
+      menhir_agrees_or_rejects_test(
+        "Unknown InternalFoo is not the Unknown Internal type",
+        "let x : Unknown InternalFoo = 1 in x",
+      ),
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
          funPat level, which had no ascription production). */

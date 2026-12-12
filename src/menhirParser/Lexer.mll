@@ -188,7 +188,11 @@ rule token =
        types, so `Unknown` and `Internal` on their own are ordinary
        constructors there. Only the two-word type spelling is a keyword
        here; longest match lets each word alone fall through to
-       constructor_ident. *)
+       constructor_ident. Longest match also splits `Unknown InternalFoo`
+       into UNKNOWN_INTERNAL and `Foo`, not two constructors as the
+       editor reads it. The grammar has no production with a constructor
+       right after a type or another constructor, so menhir rejects it
+       under either split and the slow parse handles it. *)
     | "Unknown" whitespace "Internal" { UNKNOWN_INTERNAL }
     (* DHExp Annotations *)
     | "()" { UNIT }
