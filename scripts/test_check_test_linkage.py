@@ -1,4 +1,6 @@
-"""Unit tests for check_test_linkage.py. Run: python3 -m unittest discover -s scripts -p 'test_*.py'"""
+"""Unit tests for check_test_linkage.py, run by test/dune's test-linkage alias (so by
+runtest and test-quick too). By hand: python3 -m unittest discover -s scripts -p 'test_*.py'
+"""
 import os, tempfile, unittest
 
 import check_test_linkage as c

@@ -48,6 +48,14 @@
  (action
   (run python3 %{dep:../scripts/check_test_linkage.py} .)))
 
+; The check's own unit tests. -B keeps __pycache__ out of _build.
+
+(rule
+ (alias test-linkage)
+ (deps ../scripts/check_test_linkage.py)
+ (action
+  (run python3 -B %{dep:../scripts/test_check_test_linkage.py})))
+
 (rule
  (alias runtest)
  (deps
