@@ -1096,8 +1096,12 @@ module CheckMatrix: CheckMatrix = {
       unseen_pattern;
     };
 
+  // Max nesting of constructor arguments in a witness for an empty case.
+  let max_witness_depth = 3;
+
   // We assume col_tys is already normalized.
-  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
+  let rec check_matrix =
+          (~witness_depth=0, m: Matrix.t, col_tys: list(Typ.t)): result => {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1111,19 +1115,32 @@ module CheckMatrix: CheckMatrix = {
           redundant_rows: List.init(List.length(m), ~f=i => i),
         }
       | all_ctrs when List.is_empty(m) =>
-        /* No rows: nothing is covered, so witness the first constructor
-           (with nothing seen) rather than collapsing to a wildcard. */
+        /* No rows: nothing is covered, so witness a constructor (with
+           nothing seen) rather than collapsing to a wildcard. We pick the
+           first constructor in Ctr.Map order, which is "<num_args>~<name>",
+           so nullary constructors are preferred over ones with arguments.
+           Recursive types whose constructors all take arguments would
+           otherwise unfold forever, so argument witnesses nest at most
+           max_witness_depth levels deep before falling back to wildcards. */
         let ctr =
           switch (all_ctrs) {
           | Finite(map) => Ctr.Map.min_elt_exn(map) |> fst
           | Unknown
           | Infinite => Ctr.default_ctr
           };
-        let col_tys = Ctr.arity_of(ctr, all_ctrs) @ rem_col_tys;
+        let ctr_arg_tys = Ctr.arity_of(ctr, all_ctrs);
+        let col_tys = ctr_arg_tys @ rem_col_tys;
         let sub_unseen_pattern =
           switch (col_tys) {
           | [] => UnseenPatternList.empty
-          | _ => check_matrix(m, col_tys).unseen_pattern
+          | _ when witness_depth >= max_witness_depth =>
+            List.fold(col_tys, ~init=UnseenPatternList.empty, ~f=(acc, _) =>
+              UnseenPatternList.cons_wild(acc)
+            )
+          | _ =>
+            let witness_depth =
+              List.is_empty(ctr_arg_tys) ? witness_depth : witness_depth + 1;
+            check_matrix(~witness_depth, m, col_tys).unseen_pattern;
           };
         {
           is_exhaustive: false,

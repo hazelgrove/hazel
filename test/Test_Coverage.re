@@ -335,6 +335,50 @@ let empty_case_sum_witness =
     IdTagged.FreshGrammar.Pat.(constructor("A", None)),
   );
 
+// Nullary constructors sort before ones with arguments (Ctr.Map orders by
+// "<num_args>~<name>"), so B is the witness here, not A(0).
+let empty_case_sum_nullary_first_witness =
+  empty_case_witness(
+    "Sum, nullary constructor preferred",
+    "+A(Int) + B",
+    IdTagged.FreshGrammar.Pat.(constructor("B", None)),
+  );
+
+let empty_case_sum_arg_witness =
+  empty_case_witness(
+    "Sum, constructor with argument",
+    "+A(Int)",
+    IdTagged.FreshGrammar.Pat.(ap(constructor("A", None), wild())),
+  );
+
+// Every constructor takes an argument and the type is recursive: must
+// terminate rather than recursing through the argument type forever.
+let empty_case_recursive_all_args =
+  has_errors(
+    "Empty case witness: recursive type, only constructors with arguments",
+    "let x : rec T -> +Cons(Int, T) = ? in {{{case x end}}}",
+    [
+      Marks([
+        InexhaustiveMatch(
+          FTemp.Typ.unknown(Internal),
+          [],
+          Grammar.Pat(
+            IdTagged.FreshGrammar.Pat.(
+              ap(constructor("Cons", None), wild())
+            ),
+          ),
+        ),
+      ]),
+    ],
+  );
+
+let empty_case_recursive_nullary =
+  empty_case_witness(
+    "Recursive type with nullary constructor",
+    "rec T -> +Nil + Cons(Int, T)",
+    IdTagged.FreshGrammar.Pat.(constructor("Nil", None)),
+  );
+
 let empty_case_tuple_witness =
   empty_case_witness(
     "Tuple",
@@ -1430,6 +1474,10 @@ let tests = (
     empty_case_list_witness,
     empty_case_sum_witness,
     empty_case_tuple_witness,
+    empty_case_sum_nullary_first_witness,
+    empty_case_sum_arg_witness,
+    empty_case_recursive_all_args,
+    empty_case_recursive_nullary,
     list_inexhaustive_nil,
     list_inexhaustive_cons,
     list_inexhaustive_cons_long,
