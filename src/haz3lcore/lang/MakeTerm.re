@@ -2110,22 +2110,22 @@ let for_projection =
         | Drv(_) =>
           switch (drv_exp(unsorted)) {
           | {term: Tuple(_), _} => None
-          | _ => Some(Grammar.Drv(Exp(drv_exp(unsorted))))
+          | e => Some(Grammar.Drv(Exp(e)))
           }
         | Exp =>
           switch (exp(unsorted)) {
           | {term: Tuple(_), _} => None
-          | _ => Some(Grammar.Exp(exp(unsorted)))
+          | e => Some(Grammar.Exp(e))
           }
         | Pat =>
           switch (pat(unsorted)) {
           | {term: Tuple(_), _} => None
-          | _ => Some(Pat(pat(unsorted)))
+          | p => Some(Pat(p))
           }
         | Typ =>
           switch (typ(unsorted)) {
           | {term: Prod(_), _} => None
-          | _ => Some(Typ(typ(unsorted)))
+          | t => Some(Typ(t))
           }
         | TPat => Some(TPat(tpat(unsorted)))
         /* Rul case below prevents returning pseudo-terms
