@@ -308,21 +308,34 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
 let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
   Js.Unsafe.coerce(element);
 
+/* overflow auto or scroll, with content past its height. Content past
+   the height alone isn't enough: a box with visible overflow reports it
+   without scrolling (a code container does, by decorations below its
+   last row). A pixel's overflow is rounding */
+let scrolls_vertically = (el: Js.t(Dom_html.element)): bool => {
+  let overflow = el##.scrollHeight - el##.clientHeight;
+  overflow > 1
+  && {
+    let style =
+      Js.Unsafe.meth_call(
+        Dom_html.window,
+        "getComputedStyle",
+        [|Js.Unsafe.inject(el)|],
+      );
+    let oy = Js.to_string(Js.Unsafe.get(style, "overflowY"));
+    oy == "auto" || oy == "scroll";
+  };
+};
+
 let rec find_scroll_container_node =
         (node: Js.t(Dom.node)): option(Js.t(Dom_html.element)) =>
   switch (Js.Opt.to_option(node##.parentNode)) {
   | None => None
   | Some(parent_node) =>
     switch (Dom_html.CoerceTo.element(parent_node) |> Js.Opt.to_option) {
-    | Some(parent_element) =>
-      let scroll_height = parent_element##.scrollHeight;
-      let client_height = parent_element##.clientHeight;
-      if (scroll_height - client_height > 1) {
-        Some(parent_element);
-      } else {
-        find_scroll_container_node(parent_node);
-      };
-    | None => find_scroll_container_node(parent_node)
+    | Some(parent_element) when scrolls_vertically(parent_element) =>
+      Some(parent_element)
+    | _ => find_scroll_container_node(parent_node)
     }
   };
 
@@ -429,6 +442,32 @@ let scroll_vertically_into_view_ancestors =
   go(element_to_node(el));
 };
 
+/* find_scroll_container reads scrollHeight/clientHeight up the parent
+   chain, forcing layout on dirty frames after every action; reuse the
+   found container while it is connected, still an ancestor and still
+   scrolls */
+let scroll_container_cache: ref(option(Js.t(Dom_html.element))) =
+  ref(None);
+let connected = (el: Js.t(Dom_html.element)): bool =>
+  Js.to_bool(Js.Unsafe.get(el, "isConnected"));
+let find_scroll_container_cached =
+    (element: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) => {
+  let valid = (el: Js.t(Dom_html.element)): bool =>
+    connected(el)
+    /* the caret may move to an editor in another scroll container */
+    && Js.to_bool(
+         Js.Unsafe.meth_call(el, "contains", [|Js.Unsafe.inject(element)|]),
+       )
+    && scrolls_vertically(el);
+  switch (scroll_container_cache^) {
+  | Some(el) when valid(el) => Some(el)
+  | _ =>
+    let found = find_scroll_container(element);
+    scroll_container_cache := found;
+    found;
+  };
+};
+
 /* Whether any of the caret shows in its scroll container, or in the
  * viewport if it has none. Read before a re-render, this is what the user
  * sees now, not what the coming layout will show. */
@@ -445,23 +484,6 @@ let caret_in_view = (): bool =>
       | None => (0., float_of_int(Dom_html.window##.innerHeight))
       };
     rect##.bottom > top && rect##.top < bottom;
-  };
-
-let scroll_cursor_into_view_if_needed = () =>
-  try({
-    let caret_elem = get_elem_by_id("caret");
-    switch (find_scroll_container(caret_elem)) {
-    | Some(container) => scroll_vertically_into_view(container, caret_elem)
-    | None =>
-      caret_elem##scrollIntoView(
-        Js.Unsafe.obj([|
-          ("block", Js.Unsafe.inject(Js.string("nearest"))),
-          ("inline", Js.Unsafe.inject(Js.string("nearest"))),
-        |]),
-      )
-    };
-  }) {
-  | Assert_failure(_) => ()
   };
 
 /* main editor container scrollTop (read/write) — tutorial per-slide scroll memory */
@@ -533,21 +555,15 @@ let delay = (delay: float, callback: unit => unit) => {
   ();
 };
 
-/* Publish #main's content width as `--main-scroll-width` (read by the cell
- * width rule). Two passes: reset the var first so the cell's own prior width
- * doesn't inflate the measurement, force layout, then read scrollWidth. */
-let update_main_scroll_width = () =>
-  Js.Opt.iter(
-    Dom_html.document##getElementById(Js.string("main")),
-    main => {
-      set_css_custom_property("--main-scroll-width", "max-content");
-      let _: int = Js.Unsafe.get(main, "offsetWidth");
-      let sw: int = Js.Unsafe.get(main, "scrollWidth");
-      set_css_custom_property(
-        "--main-scroll-width",
-        string_of_int(sw) ++ "px",
-      );
-    },
+/* a live collection: the browser keeps it, so asking again costs nothing
+   while the DOM under [el] is unchanged */
+let by_class =
+    (el: Js.t(Dom_html.element), cls: string)
+    : Js.t(Dom.nodeList(Dom_html.element)) =>
+  Js.Unsafe.meth_call(
+    el,
+    "getElementsByClassName",
+    [|Js.Unsafe.inject(Js.string(cls))|],
   );
 
 /* Scroll compensation for sample focus bar:
