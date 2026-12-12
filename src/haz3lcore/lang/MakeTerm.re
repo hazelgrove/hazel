@@ -121,15 +121,10 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
    Every caller passes the wrapped term's ids, which hold its tile's id; the
    fresh id for [] only costs determinism, not correctness */
 let derived = (~salt: string, ids: list(Id.t), term: 'a): IdTagged.t('a) =>
-  IdTagged.mk_internal(
-    [
-      switch (ids) {
-      | [id, ..._] => Id.derive(~salt, id)
-      | [] => Id.mk()
-      },
-    ],
-    term,
-  );
+  switch (ids) {
+  | [id, ..._] => IdTagged.derived(~salt, id, term)
+  | [] => IdTagged.fresh(term)
+  };
 
 /* Flatten a module term into a list of module items.
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
