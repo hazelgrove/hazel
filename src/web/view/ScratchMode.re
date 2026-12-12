@@ -241,6 +241,49 @@ module Persist = {
   let last_agent_save_ts: Stdlib.Hashtbl.t(string, float) =
     Stdlib.Hashtbl.create(8);
 
+  let save_agent_if_changed =
+      (prefix: string, name: string, agent: Agent.Model.t): unit => {
+    let agent_key_str = prefix ++ ":" ++ name;
+    /* the agent model changes on every streamed chunk, so a physical
+       equality gate saved (and serialized, several MB) many times a
+       second while the model spoke; gate on the fields that persist */
+    let unchanged =
+      switch (Stdlib.Hashtbl.find_opt(last_saved_agent, agent_key_str)) {
+      | Some(prev) =>
+        let prev: Agent.Model.t = prev;
+        phys_equal(prev, agent)
+        || phys_equal(prev.chat_system, agent.chat_system)
+        && phys_equal(prev.prompting, agent.prompting)
+        && Option.equal(
+             Int.equal,
+             prev.active_timeline_node,
+             agent.active_timeline_node,
+           )
+        && Option.equal(
+             Id.equal,
+             prev.awaiting_response,
+             agent.awaiting_response,
+           );
+      | None => false
+      };
+    /* while the agent works (tools landing every few hundred ms) one save
+       per 10 s is enough; the final save comes when it goes idle */
+    let busy =
+      Option.is_some(agent.awaiting_response)
+      || Option.is_some(agent.pending_dispatch_send);
+    let now = JsUtil.timestamp();
+    let recently =
+      switch (Stdlib.Hashtbl.find_opt(last_agent_save_ts, agent_key_str)) {
+      | Some(t) => Float.(now -. t < 10000.)
+      | None => false
+      };
+    if (!unchanged && !(busy && recently)) {
+      save_agent(prefix, name, Agent.Persistent.persist(agent));
+      Stdlib.Hashtbl.replace(last_saved_agent, agent_key_str, agent);
+      Stdlib.Hashtbl.replace(last_agent_save_ts, agent_key_str, now);
+    };
+  };
+
   let save_current = (prefix: string, model: Model.t): unit => {
     let names = Model.scratchpad_names(model);
     save_meta(
@@ -268,45 +311,7 @@ module Persist = {
           }),
         )
       };
-      let agent_key_str = prefix ++ ":" ++ sp.name;
-      /* the agent model changes on every streamed chunk, so a physical
-         equality gate saved (and serialized, several MB) many times a
-         second while the model spoke; gate on the fields that persist */
-      let unchanged =
-        switch (Stdlib.Hashtbl.find_opt(last_saved_agent, agent_key_str)) {
-        | Some(prev) =>
-          let prev: Agent.Model.t = prev;
-          phys_equal(prev, agent)
-          || phys_equal(prev.chat_system, agent.chat_system)
-          && phys_equal(prev.prompting, agent.prompting)
-          && Option.equal(
-               Int.equal,
-               prev.active_timeline_node,
-               agent.active_timeline_node,
-             )
-          && Option.equal(
-               Id.equal,
-               prev.awaiting_response,
-               agent.awaiting_response,
-             );
-        | None => false
-        };
-      /* while the agent works (tools landing every few hundred ms) one save
-         per 10 s is enough; the final save comes when it goes idle */
-      let busy =
-        Option.is_some(agent.awaiting_response)
-        || Option.is_some(agent.pending_dispatch_send);
-      let now = JsUtil.timestamp();
-      let recently =
-        switch (Stdlib.Hashtbl.find_opt(last_agent_save_ts, agent_key_str)) {
-        | Some(t) => Float.(now -. t < 10000.)
-        | None => false
-        };
-      if (!unchanged && !(busy && recently)) {
-        save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
-        Stdlib.Hashtbl.replace(last_saved_agent, agent_key_str, agent);
-        Stdlib.Hashtbl.replace(last_agent_save_ts, agent_key_str, now);
-      };
+      save_agent_if_changed(prefix, sp.name, agent);
     | (false, Drv(_)) =>
       switch (Scratchpad.persist(sp).kind) {
       | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)

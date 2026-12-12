@@ -160,7 +160,8 @@ module Store = {
 
   let load_config = (~settings) =>
     ConfigurationMode.StoreConfig.load()
-    |> ConfigurationMode.Model.unpersist(~settings);
+    |> ConfigurationMode.Model.unpersist(~settings)
+    |> ConfigurationMode.AgentStore.load;
 
   let load = (~settings, ~instructor_mode) => {
     let has_share_params =
@@ -206,6 +207,7 @@ module Store = {
     | Model.Config(m) =>
       StoreMode.save(Config);
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
+      ConfigurationMode.AgentStore.save_current(m);
     };
   };
 

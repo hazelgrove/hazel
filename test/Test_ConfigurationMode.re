@@ -238,6 +238,103 @@ let value_read_back_matches_the_event = () => {
   );
 };
 
+/* ── The coding agent works on config slides ──────────────────────────
+
+   Configuration mode used to fall through to the agent panel's "not
+   available here" placeholder, together with Tutorial and Exercises. Config
+   slides are plain cell editors, like Scratch code slides, so the agent runs
+   there: each slide has its own agent, and its edits land in that slide. */
+let config_model = () =>
+  CM.Model.unpersist(
+    ~settings=Language.CoreSettings.on,
+    CM.StoreConfig.default(),
+  );
+
+let agent_update = (action: Web.Agent.Update.Action.t, model: CM.Model.t) =>
+  CM.Update.update(
+    ~schedule_action=_ => (),
+    ~schedule_global=_ => (),
+    ~settings=Web.Settings.Model.init,
+    AgentAction(action),
+    model,
+  ).
+    model;
+
+let agent_available_in_config = () => {
+  let model = config_model();
+  let (_, slide) = CM.Model.get_current_slide(model);
+  check(
+    bool,
+    "the panel targets the current config slide's editor and agent",
+    true,
+    switch (Web.AgentView.availability(Config(model))) {
+    | Available({editor, agent, _}) =>
+      phys_equal(editor, slide.editor) && phys_equal(agent, slide.agent)
+    | Excluded(_) => false
+    },
+  );
+};
+
+let agent_excluded_on_derivation_slides = () => {
+  let drv =
+    Web.ScratchMode.Scratchpad.blank_drv(
+      ~settings=Language.CoreSettings.on,
+      "Derivation 1",
+    );
+  check(
+    bool,
+    "a derivation slide is a named exclusion",
+    true,
+    switch (
+      Web.AgentView.availability(
+        Scratch({
+          current: 0,
+          scratchpads: [drv],
+        }),
+      )
+    ) {
+    | Excluded(Derivation) => true
+    | Excluded(Tutorial | Exercises)
+    | Available(_) => false
+    },
+  );
+};
+
+let agent_edits_land_in_config_editor = () => {
+  let model = config_model();
+  let segment =
+    switch (Parser.to_zipper(~root=Exp, "1 + 2")) {
+    | Some(z) => Zipper.zip(z)
+    | None => fail("could not parse the replacement program")
+    };
+  let model' = agent_update(LoadSegmentIntoEditor(segment), model);
+  check(
+    string,
+    "the agent's program replaces the current config slide's",
+    "1 + 2",
+    CM.Model.get_current_config(model')
+    |> snd
+    |> Web.CellEditor.Model.to_string,
+  );
+};
+
+let agent_is_per_slide = () => {
+  let model = config_model();
+  let disabled = (slide: CM.Model.slide) =>
+    List.mem(
+      slide.agent.prompting.disabled_tool_names,
+      "insert_after",
+      ~equal=String.equal,
+    );
+  let model' = agent_update(SetToolEnabled("insert_after", false), model);
+  check(
+    list(bool),
+    "only the current slide's agent changes",
+    List.mapi(~f=(i, _) => i == model.current, model.configs),
+    List.map(~f=((_, slide)) => disabled(slide), model'.configs),
+  );
+};
+
 let tests = [
   (
     "ConfigurationMode.default_source",
@@ -281,6 +378,31 @@ let tests = [
         "value read back matches the event",
         `Quick,
         value_read_back_matches_the_event,
+      ),
+    ],
+  ),
+  (
+    "ConfigurationMode.agent",
+    [
+      test_case(
+        "agent is available in Configuration",
+        `Quick,
+        agent_available_in_config,
+      ),
+      test_case(
+        "agent is excluded on derivation slides",
+        `Quick,
+        agent_excluded_on_derivation_slides,
+      ),
+      test_case(
+        "agent edits land in the config editor",
+        `Quick,
+        agent_edits_land_in_config_editor,
+      ),
+      test_case(
+        "each config slide has its own agent",
+        `Quick,
+        agent_is_per_slide,
       ),
     ],
   ),
