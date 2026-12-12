@@ -77,15 +77,19 @@ let occurrences =
     | None => Id.Set.empty
     };
   let tiles = tiles_of(ids, z);
-  switch (List.map(~f=Tile.single_token, tiles)) {
-  | _ when Id.Set.is_empty(ids) =>
-    Error("There is no bound name at the caret to rename.")
-  | _ when List.length(tiles) != Id.Set.length(ids) =>
-    Error("Some occurrences of this name are hidden (e.g. folded).")
-  | [Some(name), ...rest]
-      when List.for_all(rest, ~f=Option.equal(String.equal, Some(name))) =>
-    Ok((ids, name))
-  | _ => Error("Not every occurrence of this name is spelled the same.")
+  if (Id.Set.is_empty(ids)) {
+    Error("There is no bound name at the caret to rename.");
+  } else if (List.length(tiles) != Id.Set.length(ids)) {
+    Error("Some occurrences of this name are hidden (e.g. folded).");
+  } else {
+    switch (List.map(~f=Tile.single_token, tiles)) {
+    | [Some(name), ...rest]
+        when List.for_all(rest, ~f=Option.equal(String.equal, Some(name))) =>
+      Ok((ids, name))
+    | [Some(_), ..._]
+    | [None, ..._]
+    | [] => Error("Not every occurrence of this name is spelled the same.")
+    };
   };
 };
 
