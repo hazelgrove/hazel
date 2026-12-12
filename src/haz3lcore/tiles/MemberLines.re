@@ -35,7 +35,8 @@ let is_member_head = (p: Piece.t): bool =>
 /* ---- line levels ---- */
 
 /* the member level of a module whose `{` is on a line at [level]: where
-   Enter indents the module's own-line members */
+   Enter indents the module's own-line members. Indentation places members
+   here too, so the two read one step */
 let member_level = (level: int): int => level + 2;
 
 /* the spaces from [arr]'s piece [j] on */

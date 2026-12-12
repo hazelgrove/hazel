@@ -1058,6 +1058,19 @@ m.x|},
 } in
 m.x|},
   ),
+  test_indent(
+    ~name="Signature members stay at member level",
+    ~init={|type S = {
+type t =
+Int;
+let g : t
+} in 1|},
+    ~goal={|type S = {
+  type t =
+    Int;
+  let g : t
+} in 1|},
+  ),
 ];
 
 /* === Indentation UX: skip-movement, backspace-join, indent commands

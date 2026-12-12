@@ -176,14 +176,15 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Module members: `;`-separated ModLets have no `in` to exempt them from
-   the incrementor rule, so without a reset each member's body indent
-   compounds diagonally. A linebreak after a module semicolon returns to
-   member level (one step inside the braces). The Exp `;` (Seq) shares the
-   label but not the sort, and keeps its level as before. */
+/* Module and signature members: `;`-separated members have no `in` to
+   exempt them from the incrementor rule, so without a reset each member's
+   body indent compounds diagonally. A linebreak after a member semicolon
+   returns to member level (MemberLines.member_level, which completion's
+   member lines read too). The Exp `;` (Seq) shares the label but not the
+   sort, and keeps its level as before. */
 let is_module_semi = (p: Piece.t): bool =>
   switch (p) {
-  | Tile(t) when Tile.is_semi(t) => Tile.mold(t).out == Sort.Mod
+  | Tile(t) when Tile.is_semi(t) => MemberLines.at_members(Tile.mold(t).out)
   | _ => false
   };
 
@@ -247,7 +248,8 @@ let rec go =
             | (Some(prev), _) when Piece.is_comma(prev) => base + 2
             /* module members: reset to member level, one step inside
                the braces (their `;` has no `in` to exempt it) */
-            | (Some(prev), _) when is_module_semi(prev) => base + 2
+            | (Some(prev), _) when is_module_semi(prev) =>
+              MemberLines.member_level(base)
             /* Incomplete case rules (just `|`) shouldn't increment.
              * An incomplete `|` is Concave on right, so would match
              * is_incrementor without this check. */
