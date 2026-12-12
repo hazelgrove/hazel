@@ -12,7 +12,8 @@ let stitched_results =
     |> Calc.get_saved_opt
     |> (
       fun
-      | Some(ProgramResult.ResultOk(r)) => Some(r.result)
+      | Some(ProgramResult.ResultOk(r)) =>
+        Some(ClosedResult.close(r.result))
       | Some(ResultFail(_))
       | Some(ResultPending(_))
       | None => None

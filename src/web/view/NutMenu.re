@@ -120,12 +120,6 @@ let value_display = (~globals: Globals.t): section => {
     s_name: "Value display",
     s_rows: [
       toggle(
-        "Functions",
-        s.show_fn_bodies,
-        Evaluation(ShowFnBodies),
-        "Show function bodies in evaluated results",
-      ),
-      toggle(
         "Cases",
         s.show_case_clauses,
         Evaluation(ShowCaseClauses),

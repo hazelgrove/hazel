@@ -9,7 +9,8 @@ type t('a) =
       id: Id.t,
       binding: binding('a),
       prev_env: t('a),
-      cached_search_tree: Maps.StringMap.t('a),
+      /* Each name's innermost binding, with that binding's id */
+      cached_search_tree: Maps.StringMap.t((Id.t, 'a)),
     });
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -33,7 +34,7 @@ let extend = (type a, ~id=Id.mk(), env: t(a), (v: Var.t, x: a)): t(a) => {
         | E(e) => e.cached_search_tree
         },
         ~key=v,
-        ~data=x,
+        ~data=(id, x),
       ),
   });
 };
@@ -104,6 +105,21 @@ let equal = _ => id_equal;
 
 let empty = Empty;
 
+/* An environment's innermost binding, with its id */
+let innermost = (env: t('a)): option((Id.t, binding('a))) =>
+  switch (env) {
+  | Empty => None
+  | E({id, binding, _}) => Some((id, binding))
+  };
+
+/* The id of an environment's innermost binding, which identifies the
+   environment: bindings are never updated in place. */
+let id = (env: t('a)): option(Id.t) =>
+  switch (env) {
+  | Empty => None
+  | E({id, _}) => Some(id)
+  };
+
 let add_bindings = (type a, env: t(a), bindings: list(binding(a))): t(a) =>
   List.fold_left(~f=extend, ~init=env, bindings);
 
@@ -123,12 +139,18 @@ let rec fold = (f: ((Var.t, 'a), 'b) => 'b, init: 'b, env: t('a)): 'b =>
   | E({binding, prev_env, _}) => fold(f, f(binding, init), prev_env)
   };
 
-let lookup = (env: t('a), v: Var.t): option('a) => {
+/* The innermost binding of v, with its id. Bindings are shared between
+   the environments that extend them, so the id identifies one binding
+   however many closures capture it (see ClosedResult). */
+let lookup_binding = (env: t('a), v: Var.t): option((Id.t, 'a)) => {
   switch (env) {
   | Empty => None
   | E({cached_search_tree, _}) => Maps.StringMap.find(cached_search_tree, v)
   };
 };
+
+let lookup = (env: t('a), v: Var.t): option('a) =>
+  Option.map(lookup_binding(env, v), ~f=snd);
 
 let free_name = (type a, base: Var.t, env: t(a)): Var.t => {
   let rec aux = (name: Var.t): Var.t =>

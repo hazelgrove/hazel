@@ -69,11 +69,10 @@ module Settings = {
     show_ascriptions: settings.evaluation.show_ascriptions,
     fold_case_clauses: !settings.evaluation.show_case_clauses,
     project_tables: settings.evaluation.project_tables,
-    fold_fn_bodies:
-      fold_fn_bodies
-      |> Option.value(
-           ~default=settings.evaluation.show_fn_bodies ? `NoFold : `Fold,
-         ),
+    /* Fold function bodies unless told otherwise. An evaluation result
+       folds its closures itself, lazily (ResultDisplay), and asks for
+       `NoFold; this default is for the stepper's substituted terms. */
+    fold_fn_bodies: fold_fn_bodies |> Option.value(~default=`Fold),
     hide_fixpoints: !settings.evaluation.show_fixpoints,
     show_filters: settings.evaluation.show_stepper_filters,
     show_unknown_as_hole: true,
@@ -1366,6 +1365,7 @@ let fold_fun_if = (condition, f_name: string, pieces, exp) =>
         text: f_name,
         expanded: false,
         always_render: true,
+        unfold: None,
       })
       |> Sexplib.Sexp.to_string;
     [ProjectorInit.init_or_noop_from_str(Fold, syntax, Exp(exp), str)];

@@ -508,8 +508,10 @@ let completed = (state: EvaluatorState.t): EvaluatorState.t => {
   },
 };
 
-let finish = (~env, e: DHExp.t): Exp.t =>
-  e |> Substitution.in_exp(env) |> Exp.replace_all_ids;
+/* A result keeps its closures: nothing is substituted into it, and its
+   environments stay shared (see ClosedResult). `ClosedResult.close` prints
+   it as a closed term; the result view unfolds its closures on request. */
+let finish = (e: DHExp.t): Exp.t => e;
 
 /* Shared setup for all evaluation entry points: run the reuse pass to find
  * reusable cache entries, then build the (unstarted) evaluation trampoline. */
@@ -597,14 +599,12 @@ let evaluate_and_limit =
       result |> Trampoline.Yielding.start,
     )
   ) {
-  | SliceDone(x, _) =>
-    LimitedCompleted((finish(~env, x), completed(state^)))
+  | SliceDone(x, _) => LimitedCompleted((finish(x), completed(state^)))
   | SliceYielded(_) => StepLimitExceeded
   };
 };
 
 type yielding_evaluation = {
-  env: Environment.t(Exp.t),
   state: ref(EvaluatorState.t),
   outbox: ref(IncrEval.outbox(EvaluatorState.t)),
   continuation: Trampoline.Yielding.continuation(DHExp.t),
@@ -636,7 +636,6 @@ let start_yielding_evaluation =
       d,
     );
   {
-    env,
     state,
     outbox,
     continuation: Trampoline.Yielding.start(result),
@@ -656,10 +655,7 @@ let run_yielding_slice =
     Trampoline.Yielding.run_slice(~step_budget, evaluation.continuation)
   ) {
   | SliceDone(x, _) =>
-    EvaluationCompleted((
-      finish(~env=evaluation.env, x),
-      completed(evaluation.state^),
-    ))
+    EvaluationCompleted((finish(x), completed(evaluation.state^)))
   | SliceYielded(continuation) =>
     EvaluationYielded({
       ...evaluation,
@@ -704,8 +700,7 @@ let evaluate_counting_work_limited =
       Trampoline.Yielding.start(result),
     )
   ) {
-  | SliceDone(x, steps) =>
-    Some(((finish(~env, x), completed(state^)), steps))
+  | SliceDone(x, steps) => Some(((finish(x), completed(state^)), steps))
   | SliceYielded(_) => None
   };
 };
@@ -751,6 +746,6 @@ let evaluate =
     );
   /* Must be sequenced before reading `state`: running the trampoline is what
      populates it, and tuple components are evaluated right-to-left. */
-  let value = finish(~env, Trampoline.run(result));
+  let value = finish(Trampoline.run(result));
   (value, completed(state^));
 };

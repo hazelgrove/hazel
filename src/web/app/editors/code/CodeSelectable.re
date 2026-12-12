@@ -13,17 +13,21 @@ module Update = {
     | Move(Action.move)
     | Select(Action.select)
     | Unselect(option(Util.Direction.t))
-    | Copy;
+    | Copy
+    /* A click on a folded result value (see ResultDisplay). The code
+       itself doesn't change: the result view that owns it re-renders. */
+    | UnfoldClosure(list(string));
 
   let update = (~settings, action: t, model: Model.t): Updated.t(Model.t) => {
-    let action': CodeEditable.Update.t =
-      switch (action) {
-      | Move(move) => Perform(Move(move))
-      | Select(select) => Perform(Select(select))
-      | Unselect(dir) => Perform(Unselect(dir))
-      | Copy => Perform(Copy)
-      };
-    CodeEditable.Update.update(~settings, action', model);
+    let perform = (a: Action.t) =>
+      CodeEditable.Update.update(~settings, Perform(a), model);
+    switch (action) {
+    | Move(move) => perform(Move(move))
+    | Select(select) => perform(Select(select))
+    | Unselect(dir) => perform(Unselect(dir))
+    | Copy => perform(Copy)
+    | UnfoldClosure(_) => Updated.return_quiet(model)
+    };
   };
 
   let convert_action: CodeEditable.Update.t => option(t) =
@@ -33,12 +37,19 @@ module Update = {
     | Perform(Select(select)) => Some(Select(select))
     | Perform(Unselect(dir)) => Some(Unselect(dir))
     | Perform(Copy) => Some(Copy)
+    | Perform(Project(UnfoldClosure(path))) => Some(UnfoldClosure(path))
 
     // These actions are not allowed in a CodeSelectable
     | Perform(
         Destruct(_) | Insert(_) | Put_down | Paste(_) | Reparse | Cut |
         Buffer(_) |
-        Project(_) |
+        Project(
+          SampleFocus(_) | SetIndicated(_) | RemoveIndicated | SetSyntax(_) |
+          SetModel(_) |
+          Focus(_) |
+          Escape(_) |
+          EscapeToLineEnd(_),
+        ) |
         Structural(_) |
         Probe(_) |
         Format(_) |

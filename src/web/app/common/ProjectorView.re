@@ -326,6 +326,7 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))
   | SampleFocus(sc) => Project(SampleFocus(sc))
+  | UnfoldClosure(path) => Project(UnfoldClosure(path))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
   };

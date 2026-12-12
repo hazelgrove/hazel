@@ -19,7 +19,7 @@ let evaluate_term = (term: Exp.t): option(Exp.t) => {
        );
   switch (evaluated) {
   | StepLimitExceeded => None
-  | LimitedCompleted((result, _)) => Some(result)
+  | LimitedCompleted((result, _)) => Some(ClosedResult.close(result))
   };
 };
 

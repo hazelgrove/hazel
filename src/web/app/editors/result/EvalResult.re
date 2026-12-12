@@ -31,6 +31,10 @@ module Model = {
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
     display,
+    /* The folded result values the user has unfolded (see ResultDisplay).
+       Kept across evaluations: paths name occurrences by position and
+       name, so they still apply to a result of the same shape. */
+    unfolded: list(Haz3lcore.ResultDisplay.path),
     theorems: Theorems.Model.t,
   };
 
@@ -52,6 +56,7 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
     display: Evaluation(Calc.Pending),
+    unfolded: [],
     theorems: Theorems.Model.init,
   };
 
@@ -79,6 +84,7 @@ module Model = {
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
         display: Stepper(StepperView.Model.unpersist(stepper)),
+        unfolded: [],
         theorems,
       }
     | None => {
@@ -141,6 +147,7 @@ module Update = {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
+    | ToggleUnfold(Haz3lcore.ResultDisplay.path)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
     | UpdateStreamingEval(IncrEval.outbox(EvaluatorState.t))
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
@@ -153,7 +160,9 @@ module Update = {
     switch (action) {
     | UpdateResult(_)
     | UpdateStreamingEval(_)
-    | MergeStreamingEval(_) => true
+    | MergeStreamingEval(_)
+    /* Unfolding a result value only changes how it is shown */
+    | ToggleUnfold(_) => true
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
@@ -192,6 +201,16 @@ module Update = {
         display: Evaluation(Calculated(Some((exp, editor)))),
       };
     | (EvalEditorAction(_), _) => model |> Updated.raise_invalid_action
+    | (ToggleUnfold(path), {display: Evaluation(_), _}) =>
+      {
+        ...model,
+        unfolded: Haz3lcore.ResultDisplay.toggle(model.unfolded, path),
+        /* Render the result again, with this value (un)folded */
+        display: Evaluation(Calc.Pending),
+      }
+      |> Updated.return_quiet(~recalculate=true)
+    | (ToggleUnfold(_), {display: Stepper(_), _}) =>
+      model |> Updated.raise_invalid_action
     | (TheoremsAction(action), _) =>
       let* theorems =
         Theorems.Update.update(~settings, action, model.theorems);
@@ -259,6 +278,7 @@ module Update = {
           streaming_state,
           pending_eval_ids,
           display,
+          unfolded,
           theorems,
         }: Model.t,
       ) => {
@@ -438,14 +458,22 @@ module Update = {
             let.calc settings = settings
             and.calc result = result;
             switch (result) {
-            | ResultOk({result: exp, _}) =>
+            | ResultOk({result, _}) =>
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
-                 so the result editor is rooted at Exp. */
+                 so the result editor is rooted at Exp. The editor shows the
+                 result with its closures folded, except those unfolded
+                 (ResultDisplay), and folds nothing else itself. */
+              let exp = Haz3lcore.ResultDisplay.render(~unfolded, result);
               Some((
                 exp,
-                exp |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
-              ))
+                exp
+                |> CodeSelectable.Model.mk_from_exp(
+                     ~settings,
+                     ~fold_fn_bodies=`NoFold,
+                     ~root=Exp,
+                   ),
+              ));
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join
@@ -514,6 +542,7 @@ module Update = {
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
         display,
+        unfolded,
         theorems,
       }: Model.t
     );
@@ -609,7 +638,12 @@ module View = {
                 | MakeActive => signal(MakeActive(Evaluation())),
               ~edit_mode=
                 EditMode.Editable({
-                  inject: a => inject(EvalEditorAction(a)),
+                  inject:
+                    fun
+                    | CodeSelectable.Update.UnfoldClosure(path) =>
+                      inject(ToggleUnfold(path))
+                    | (Move(_) | Select(_) | Unselect(_) | Copy) as a =>
+                      inject(EvalEditorAction(a)),
                   escape: _ => Ui_effect.Ignore,
                   take_focus: _ => Ui_effect.Ignore,
                   focus: selected ? Some() : None,

@@ -21,7 +21,7 @@ let print =
     let env_init = Language.Builtins.env_init;
     let (result, _) =
       Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
-    result |> Language.DHExp.show |> print;
+    result |> Language.ClosedResult.close |> Language.DHExp.show |> print;
   | "F5" => print("Dynamics disabled, cannot show evaluation.")
   | "F6" =>
     let index = Indicated.index(zipper);

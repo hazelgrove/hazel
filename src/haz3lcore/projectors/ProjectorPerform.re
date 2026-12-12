@@ -398,6 +398,7 @@ let go =
     | None => Error(Cant_project)
     }
   | SampleFocus(a) => Ok(SampleFocusPerform.go(z, a))
+  | UnfoldClosure(_) => Ok(z)
   };
 };
 

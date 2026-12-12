@@ -5,6 +5,7 @@ let statics_and_elab = StandaloneProgram.statics_and_elab;
 
 let elaborate = (exp: Exp.t): Exp.t => snd(statics_and_elab(exp));
 
+/* The result, which keeps its closures: print it with Print.print */
 let evaluate = (exp: Exp.t): Exp.t => {
   let (result, _) =
     Evaluator.evaluate(~env=Builtins.env_init, elaborate(exp));
