@@ -394,12 +394,21 @@ let tests = (
       `Quick,
       () => {
         let f =
-          value("fun r : (hazelValue = Int, y = Int) -> r.hazelValue + r.y");
+          value(
+            "fun r : (__hazelValue = Int, y = Int) -> r.__hazelValue + r.y",
+          );
         check(
           string,
-          "a near-miss key",
+          "an object with a handle's key",
           "3",
-          json(call(f, [as_js("{\"hazelValue\":1,\"y\":2}")])),
+          json(call(f, [as_js("{\"__hazelValue\":1,\"y\":2}")])),
+        );
+        let g = value("fun x -> x");
+        check(
+          string,
+          "a bare __hazelValue is not read as a Hazel value",
+          "{\"__hazelValue\":7}",
+          json(call(g, [as_js("{\"__hazelValue\":7}")])),
         );
       },
     ),

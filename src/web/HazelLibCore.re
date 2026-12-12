@@ -171,8 +171,14 @@ let apply_arg = (f: Exp.t, arg: Exp.t): (Exp.t, EvaluatorState.t) => {
    has_type) holds across calls. */
 let handle_key = "__hazelValue";
 
+/* What makes an object a handle is this mark, a private object only
+   handle_of puts there: an object a user wrote with a __hazelValue key of
+   its own is not one, and is converted as the object it is. */
+let handle_mark: Js.Unsafe.any = Js.Unsafe.obj([||]);
+let handle_mark_key = "__hazelHandle";
+
 let is_handle = (j: Js.Unsafe.any): bool =>
-  Js.to_string(Js.typeof(Js.Unsafe.get(j, handle_key))) != "undefined";
+  Js.Unsafe.equals(Js.Unsafe.get(j, handle_mark_key), handle_mark);
 
 let apply = (f: Exp.t, arg: Exp.t): Exp.t => fst(apply_arg(f, arg));
 
@@ -505,7 +511,10 @@ and constructor_of = (name: string, value: option(Exp.t)): Exp.t => {
 /* Hazel.value(x): x as a Hazel value, converted once, in a handle a call
    can be given in x's place (^ticket(551)) */
 let handle_of = (j: Js.Unsafe.any): Js.Unsafe.any =>
-  js_object([(handle_key, Js.Unsafe.inject(of_js(j)))]);
+  js_object([
+    (handle_mark_key, handle_mark),
+    (handle_key, Js.Unsafe.inject(of_js(j))),
+  ]);
 
 let errors_js = (errs: list(string)): Js.Unsafe.any =>
   js_array(List.map(js_string, errs));
