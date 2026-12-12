@@ -1014,6 +1014,21 @@ let destruct_tests = [
     ~acts=mk({|1 ¦=>> 2|}) @ [Destruct(Local(Right, ByChar))],
     ~goal={|1 ¦>?> 2|},
   ),
+  test(
+    ~name="Backspace inside longer operator re-lexes the remainder",
+    ~acts=mk({|1 =¦>>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 ¦>?>?> 2|},
+  ),
+  test(
+    ~name="Delete mid-operator (inner caret) re-lexes the remainder",
+    ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Right, ByChar))],
+    ~goal={|1 =>¦> 2|},
+  ),
+  test(
+    ~name="Backspace mid-operator (inner caret) re-lexes the remainder",
+    ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 =¦>> 2|},
+  ),
   /* DESTRUCTION: AMPHIBIOUS PREFIX/INFIX OP */
   test(
     ~name="Amphibious Plus Destruct 1",
