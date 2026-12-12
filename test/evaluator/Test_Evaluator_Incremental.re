@@ -1899,11 +1899,11 @@ let one_walk_lexemes_test =
     },
   );
 
-/* Where the one-walk check and the trace check it replaced disagree (and
- * the wrapped literals, where they once did). The corner left is safe: a stricter answer only loses a reuse, and a laxer one
- * pairs (e) with e, which evaluate to the same value (a replayed step count
- * can differ by the parentheses' one step). Pinned so that a change to
- * either check is noticed, and the PR's description kept true. */
+/* Where the one-walk check and the trace check it replaced once disagreed:
+ * wrapped literals under new ids (once stricter), and (e) against e (once
+ * laxer, which reused a stale closure whose body kept its parentheses).
+ * Both checks now agree on every case. Pinned so that a change to either
+ * check is noticed. */
 let one_walk_corners_test =
   test_case(
     "where the one-walk check and the trace check disagree",
@@ -1942,7 +1942,14 @@ let one_walk_corners_test =
           parse("let y = 1 in (y)"),
           parse("let y = 1 in y"),
           false,
-          true,
+          false,
+        ),
+        (
+          "a function body's parentheses deleted",
+          parse("let f = fun x -> (x + 1) in f"),
+          parse("let f = fun x -> x + 1 in f"),
+          false,
+          false,
         ),
       ];
       List.iter(

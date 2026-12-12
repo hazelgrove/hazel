@@ -173,12 +173,12 @@ let equality =
      worker's reuse check asks about every enclosing let). */
   let lex = (a: IdTagged.t(_), b: IdTagged.t(_)): bool =>
     !annotations || IdTagged.equal_display_annotations(a, b);
-  /* A wrapper unwrapped on one side only has no node to be compared with,
-     so it must carry no display annotations at all. */
-  let bare = (a: IdTagged.t(_)): bool =>
-    !annotations
-    || Option.is_none(a.annotation.lexeme)
-    && List.is_empty(a.annotation.incomplete);
+  /* Unwrapping a wrapper on one side only pairs (e) with e. Under
+     ~annotations they differ, as in the trace check
+     (Exp.fast_equal_with_annotations): a closure's body keeps its
+     parentheses, so reusing (x + 1) for x + 1 would leave them in the
+     result. Same-kind wrappers are still unwrapped together. */
+  let one_sided = !annotations;
   let shortcut = (walk, alphas_exp, alphas_typ, a, b): bool =>
     switch (memo) {
     | Some(memo) when identity(alphas_exp, alphas_typ) =>
@@ -206,7 +206,7 @@ let equality =
   /* A node the walk is about to unwrap has its annotations checked by the
      unwrapping arm, not here: two wrappers of the same kind are unwrapped
      together and compared with each other (lex), so completing a `(` is
-     seen; a wrapper on one side only must be bare. Comparing here instead
+     seen; a wrapper on one side only is unwrapped only without ~annotations. Comparing here instead
      would pair a wrapped literal (a parenthesized 1, or a slider's 5) with
      the other side's wrapper, and every enclosing let would lose its
      reuse. These lists match the unwrapping arms at the top of each walk. */
@@ -285,32 +285,32 @@ let equality =
     let mod' = mod_(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
     /* Wrappers when ignored: unwrap, both sides together when they are
-       the same wrapper (comparing their annotations), else one side (which
-       must be bare). These cases must come first. */
+       the same wrapper (comparing their annotations), else one side (only
+       without ~annotations). These cases must come first. */
     | (DynamicErrorHole(x, _), DynamicErrorHole(y, _))
         when ignore_dynamic_errors =>
       lex(e1, e2) && exp'(x, y)
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors =>
-      bare(e1) && exp'(x, e2)
+      one_sided && exp'(x, e2)
     | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors =>
-      bare(e2) && exp'(e1, x)
+      one_sided && exp'(e1, x)
     | (Parens(x), Parens(y)) when ignore_parens => lex(e1, e2) && exp'(x, y)
-    | (Parens(x), _) when ignore_parens => bare(e1) && exp'(x, e2)
-    | (_, Parens(x)) when ignore_parens => bare(e2) && exp'(e1, x)
+    | (Parens(x), _) when ignore_parens => one_sided && exp'(x, e2)
+    | (_, Parens(x)) when ignore_parens => one_sided && exp'(e1, x)
     | (Projector(_, x), Projector(_, y)) when ignore_projectors =>
       lex(e1, e2) && exp'(x, y)
     | (Projector(_, x), _) when ignore_projectors =>
-      bare(e1) && exp'(x, e2)
+      one_sided && exp'(x, e2)
     | (_, Projector(_, x)) when ignore_projectors =>
-      bare(e2) && exp'(e1, x)
+      one_sided && exp'(e1, x)
     | (Asc(x, _), Asc(y, _)) when ignore_ascriptions =>
       lex(e1, e2) && exp'(x, y)
-    | (Asc(x, _), _) when ignore_ascriptions => bare(e1) && exp'(x, e2)
-    | (_, Asc(x, _)) when ignore_ascriptions => bare(e2) && exp'(e1, x)
+    | (Asc(x, _), _) when ignore_ascriptions => one_sided && exp'(x, e2)
+    | (_, Asc(x, _)) when ignore_ascriptions => one_sided && exp'(e1, x)
     | (Filter(_, x), Filter(_, y)) when ignore_filters =>
       lex(e1, e2) && exp'(x, y)
-    | (Filter(_, x), _) when ignore_filters => bare(e1) && exp'(x, e2)
-    | (_, Filter(_, x)) when ignore_filters => bare(e2) && exp'(e1, x)
+    | (Filter(_, x), _) when ignore_filters => one_sided && exp'(x, e2)
+    | (_, Filter(_, x)) when ignore_filters => one_sided && exp'(e1, x)
     | (
         TupLabel({term: ExplicitNonlabel, _}, x),
         TupLabel({term: ExplicitNonlabel, _}, y),
@@ -319,10 +319,10 @@ let equality =
       lex(e1, e2) && exp'(x, y)
     | (TupLabel({term: ExplicitNonlabel, _}, x), _)
         when ignore_explicit_unlabelling =>
-      bare(e1) && exp'(x, e2)
+      one_sided && exp'(x, e2)
     | (_, TupLabel({term: ExplicitNonlabel, _}, x))
         when ignore_explicit_unlabelling =>
-      bare(e2) && exp'(e1, x)
+      one_sided && exp'(e1, x)
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -730,24 +730,24 @@ let equality =
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     /* Wrappers when ignored: unwrap, both sides together when they are
-       the same wrapper (comparing their annotations), else one side (which
-       must be bare). */
+       the same wrapper (comparing their annotations), else one side (only
+       without ~annotations). */
     | (Parens(x), Parens(y)) when ignore_parens =>
       lex(p1, p2) ? pat'(x, y) : None
-    | (Parens(x), _) when ignore_parens => bare(p1) ? pat'(x, p2) : None
-    | (_, Parens(x)) when ignore_parens => bare(p2) ? pat'(p1, x) : None
+    | (Parens(x), _) when ignore_parens => one_sided ? pat'(x, p2) : None
+    | (_, Parens(x)) when ignore_parens => one_sided ? pat'(p1, x) : None
     | (Projector(_, x), Projector(_, y)) when ignore_projectors =>
       lex(p1, p2) ? pat'(x, y) : None
     | (Projector(_, x), _) when ignore_projectors =>
-      bare(p1) ? pat'(x, p2) : None
+      one_sided ? pat'(x, p2) : None
     | (_, Projector(_, x)) when ignore_projectors =>
-      bare(p2) ? pat'(p1, x) : None
+      one_sided ? pat'(p1, x) : None
     | (Asc(x, _), Asc(y, _)) when ignore_ascriptions =>
       lex(p1, p2) ? pat'(x, y) : None
     | (Asc(x, _), _) when ignore_ascriptions =>
-      bare(p1) ? pat'(x, p2) : None
+      one_sided ? pat'(x, p2) : None
     | (_, Asc(x, _)) when ignore_ascriptions =>
-      bare(p2) ? pat'(p1, x) : None
+      one_sided ? pat'(p1, x) : None
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => pat'(x, y)
@@ -903,17 +903,17 @@ let equality =
     let tpat' = tpat;
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
     /* Wrappers when ignored: unwrap, both sides together when they are
-       the same wrapper (comparing their annotations), else one side (which
-       must be bare). */
+       the same wrapper (comparing their annotations), else one side (only
+       without ~annotations). */
     | (Parens(x), Parens(y)) when ignore_parens => lex(t1, t2) && typ'(x, y)
-    | (Parens(x), _) when ignore_parens => bare(t1) && typ'(x, t2)
-    | (_, Parens(x)) when ignore_parens => bare(t2) && typ'(t1, x)
+    | (Parens(x), _) when ignore_parens => one_sided && typ'(x, t2)
+    | (_, Parens(x)) when ignore_parens => one_sided && typ'(t1, x)
     | (Projector(_, x), Projector(_, y)) when ignore_projectors =>
       lex(t1, t2) && typ'(x, y)
     | (Projector(_, x), _) when ignore_projectors =>
-      bare(t1) && typ'(x, t2)
+      one_sided && typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors =>
-      bare(t2) && typ'(t1, x)
+      one_sided && typ'(t1, x)
     | (
         TupLabel({term: ExplicitNonlabel, _}, x),
         TupLabel({term: ExplicitNonlabel, _}, y),
@@ -922,10 +922,10 @@ let equality =
       lex(t1, t2) && typ'(x, y)
     | (TupLabel({term: ExplicitNonlabel, _}, x), _)
         when ignore_explicit_unlabelling =>
-      bare(t1) && typ'(x, t2)
+      one_sided && typ'(x, t2)
     | (_, TupLabel({term: ExplicitNonlabel, _}, x))
         when ignore_explicit_unlabelling =>
-      bare(t2) && typ'(t1, x)
+      one_sided && typ'(t1, x)
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => typ'(x, y)
