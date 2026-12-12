@@ -17,10 +17,7 @@ let ctr_pat_missing_arg = (name, code) =>
           "CtrPatMissingArg(B) reported",
           true,
           List.exists(
-            ~f=
-              fun
-              | Language.Mark.CtrPatMissingArg("B") => true
-              | _ => false,
+            ~f=equal_mark(Language.Mark.CtrPatMissingArg("B")),
             marks,
           ),
         )
@@ -320,6 +317,15 @@ end
       {|
     type T = +A + B(Int) in
     case (A : T) | B => 1 | _ => 2 end
+    |},
+    ),
+    /* An ascription is not an application head, so `(B : Int -> T)` as a
+       bare pattern is still missing its argument. */
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: ascribed head",
+      {|
+    type T = +A + B(Int) in
+    case (A : T) | (B : Int -> T) => 1 | _ => 2 end
     |},
     ),
     fully_consistent_typecheck(
