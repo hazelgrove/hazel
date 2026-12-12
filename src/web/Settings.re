@@ -32,9 +32,15 @@ module Model = {
     /* unused; kept so saved settings parse */
     cap_undo_stack: bool,
     show_row_lines: bool,
-    /* grey re-evaluation-progress backings after edits ("Eval Progress") */
+    /* unused; kept so saved settings parse */
     [@sexp.default false]
     show_incremental_deco: bool,
+    /* grey backing on code pending re-evaluation after edits ("Eval
+       progress"); on by default, as on dev. A new field rather than a new
+       default for show_incremental_deco, so settings saved with that off
+       still get it on */
+    [@sexp.default true]
+    show_pending_eval: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
        ContextualAction label to its resolved hotkey, or None for an action
        the config leaves Unbound. Applied when the command palette is built
@@ -113,6 +119,7 @@ module Model = {
     cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
+    show_pending_eval: true,
     shortcut_overrides: [],
     simple_indication: false,
   };
@@ -521,11 +528,10 @@ module Update = {
           show_row_lines: !settings.show_row_lines,
         }
       | ShowPendingEval =>
-        Language.EvalWorklist.compute_enabled :=
-          !settings.show_incremental_deco;
+        Language.EvalWorklist.compute_enabled := !settings.show_pending_eval;
         {
           ...settings,
-          show_incremental_deco: !settings.show_incremental_deco,
+          show_pending_eval: !settings.show_pending_eval,
         };
       | SetShortcutOverrides(overrides) => {
           ...settings,

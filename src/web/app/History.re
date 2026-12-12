@@ -103,7 +103,7 @@ module Update = {
      back */
   let restore = (m: Page.Model.t) =>
     Language.EvalWorklist.compute_enabled :=
-      m.globals.settings.show_incremental_deco;
+      m.globals.settings.show_pending_eval;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   let update =

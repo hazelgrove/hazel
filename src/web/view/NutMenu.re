@@ -356,7 +356,7 @@ let developer = (~globals: Globals.t): section => {
       ),
       toggle(
         "Eval progress",
-        globals.settings.show_incremental_deco,
+        globals.settings.show_pending_eval,
         ShowPendingEval,
         "Highlight code pending re-evaluation after edits",
       ),
