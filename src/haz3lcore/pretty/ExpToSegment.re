@@ -856,7 +856,24 @@ and parenthesize_pat =
     let t =
       switch (Typ.term_of(t)) {
       | Parens(_) => t
-      | _ => t |> paren_typ_at(Precedence.max)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => t |> paren_typ_at(Precedence.max)
       };
     Asc(parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc), t)
     |> rewrap;
