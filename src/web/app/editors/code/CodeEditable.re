@@ -467,6 +467,19 @@ let incr_eval_overlay = (content: option(Node.t)): list(Node.t) => [
   ),
 ];
 
+/* Decides whether the overlay has content (a prediction exists and the
+   deco is shown or evaluation is pending); the slot is kept either way. */
+let incr_eval_overlay_for =
+    (~predicted_reuse: option('a), ~show: bool, content: 'a => Node.t)
+    : list(Node.t) =>
+  incr_eval_overlay(
+    switch (predicted_reuse, show) {
+    | (Some(predicted_reuse), true) => Some(content(predicted_reuse))
+    | (None, _)
+    | (Some(_), false) => None
+    },
+  );
+
 module View = {
   type event =
     | MakeActive;
@@ -840,29 +853,22 @@ module View = {
     /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
-    let incr_eval_overlay =
-      incr_eval_overlay(
-        switch (
+    let incr_eval_deco =
+      incr_eval_overlay_for(
+        ~predicted_reuse,
+        ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
+        predicted_reuse =>
+        Highlight.incr_eval(
+          ~font_metrics=globals.font_metrics,
+          ~syntax=model.editor.syntax,
+          ~pending_eval_ids,
+          ~show_active_eval,
+          ~show_frozen=globals.settings.show_incremental_deco,
           predicted_reuse,
-          globals.settings.show_incremental_deco || pending_eval_ids != [],
-        ) {
-        | (Some(predicted_reuse), true) =>
-          Some(
-            Highlight.incr_eval(
-              ~font_metrics=globals.font_metrics,
-              ~syntax=model.editor.syntax,
-              ~pending_eval_ids,
-              ~show_active_eval,
-              ~show_frozen=globals.settings.show_incremental_deco,
-              predicted_reuse,
-            ),
-          )
-        | (None, _)
-        | (Some(_), false) => None
-        },
+        )
       );
     let overlays =
-      incr_eval_overlay
+      incr_eval_deco
       @ [Node.div(~attrs=[Attr.classes(["code-deco"])], edit_decos)]
       @ [Node.div(~attrs=[Attr.classes(["overlays"])], overlays)]
       @ projectors

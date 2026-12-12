@@ -26,5 +26,31 @@ let tests = (
         ),
       )
     ),
+    test_case("call site keeps its slot with no prediction", `Quick, () =>
+      check(
+        int,
+        "one overlay node without a prediction",
+        1,
+        List.length(
+          Web.CodeEditable.incr_eval_overlay_for(
+            ~predicted_reuse=None, ~show=true, _ =>
+            Node.div([])
+          ),
+        ),
+      )
+    ),
+    test_case("call site keeps its slot when hidden", `Quick, () =>
+      check(
+        int,
+        "one overlay node when the deco is hidden",
+        1,
+        List.length(
+          Web.CodeEditable.incr_eval_overlay_for(
+            ~predicted_reuse=Some(), ~show=false, _ =>
+            Node.div([])
+          ),
+        ),
+      )
+    ),
   ],
 );
