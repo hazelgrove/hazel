@@ -40,22 +40,61 @@ let script_source = (): string => {
   String.sub(html, ~pos=body_start, ~len=stop - body_start);
 };
 
-/* Stub environment, as JS so the script sees ordinary objects. Returns the
-   banner texts shown, and the localStorage contents afterwards. */
+/* A stubbed browser: which features it has, and what localStorage holds
+   under the dismissal key. [css: false] leaves the CSS global undefined, so
+   the checks that use it throw. */
+type browser = {
+  has: bool,
+  colors: bool,
+  popover: bool,
+  css: bool,
+  dismissed: option(string),
+};
+
+let modern = {
+  has: true,
+  colors: true,
+  popover: true,
+  css: true,
+  dismissed: None,
+};
+
+/* What the script did: banners shown, the first one's text, whether clicking
+   its Dismiss button removed it, and the dismissal key afterwards. */
+type outcome = {
+  shown: int,
+  text: option(string),
+  removed: bool,
+  stored: option(string),
+};
+
+let key = "HAZEL_BROWSER_WARNING_DISMISSED";
+
+/* Stub environment, as JS so the script sees ordinary objects. An unstubbed
+   CSS.supports query throws, so a new check fails the supported-browser test
+   until it is stubbed here. */
 let marker = "/*SCRIPT*/";
 
 let harness =
   {|
   var shown = [];
-  var store = Object.assign({}, initial);
+  var store = {};
+  if (env.dismissed !== null) store[key] = env.dismissed;
   var localStorage = {
     getItem: function (k) { return k in store ? store[k] : null; },
     setItem: function (k, v) { store[k] = v; },
   };
-  var CSS = { supports: function () { return has; } };
-  var HTMLElement = { prototype: popover ? { showPopover: function () {} } : {} };
+  var CSS = env.css ? {
+    supports: function (a) {
+      if (/^selector\(/.test(a)) return env.has;
+      if (a === "color") return env.colors;
+      throw new Error("unstubbed CSS.supports query: " + a);
+    },
+  } : undefined;
+  var HTMLElement = {
+    prototype: env.popover ? { showPopover: function () {} } : {},
+  };
   var listeners = [];
-  var buttons = [];
   var document = {
     addEventListener: function (_, f) { listeners.push(f); },
     createElement: function (tag) {
@@ -75,18 +114,21 @@ let harness =
   ++ {|
   listeners.forEach(function (f) { f(); });
   var banner = shown[0];
-  var out = { shown: shown.length };
+  var out = { shown: shown.length, text: null, removed: false };
   if (banner) {
     out.text = banner.children[0].textContent;
     banner.children[1].click();
     out.removed = !!banner.removed;
   }
-  out.stored = store;
+  out.stored = key in store ? store[key] : null;
   return out;
 |};
 
-/* Runs the script; returns (banners shown, text, dismissal stored). */
-let run = (~has: bool, ~popover: bool, ~dismissed: bool) => {
+let opt_string = (v): option(string) =>
+  Js.Opt.to_option(v) |> Option.map(~f=Js.to_string);
+
+/* Runs the real script in [browser], then clicks Dismiss if a banner shows. */
+let run = (browser: browser): outcome => {
   let full =
     switch (String.substr_index(harness, ~pattern=marker)) {
     | Some(i) =>
@@ -99,68 +141,103 @@ let run = (~has: bool, ~popover: bool, ~dismissed: bool) => {
     Js.Unsafe.new_obj(
       Js.Unsafe.eval_string("Function"),
       [|
-        Js.Unsafe.inject(Js.string("initial")),
-        Js.Unsafe.inject(Js.string("has")),
-        Js.Unsafe.inject(Js.string("popover")),
+        Js.Unsafe.inject(Js.string("env")),
+        Js.Unsafe.inject(Js.string("key")),
         Js.Unsafe.inject(Js.string(full)),
       |],
     );
-  let initial =
-    Js.Unsafe.eval_string(
-      dismissed ? "({HAZEL_BROWSER_WARNING_DISMISSED: '1'})" : "({})",
-    );
+  let env =
+    Js.Unsafe.obj([|
+      ("has", Js.Unsafe.inject(Js.bool(browser.has))),
+      ("colors", Js.Unsafe.inject(Js.bool(browser.colors))),
+      ("popover", Js.Unsafe.inject(Js.bool(browser.popover))),
+      ("css", Js.Unsafe.inject(Js.bool(browser.css))),
+      (
+        "dismissed",
+        Js.Unsafe.inject(
+          Js.Opt.option(Option.map(~f=Js.string, browser.dismissed)),
+        ),
+      ),
+    |]);
   let out =
     Js.Unsafe.fun_call(
       f,
-      [|
-        initial,
-        Js.Unsafe.inject(Js.bool(has)),
-        Js.Unsafe.inject(Js.bool(popover)),
-      |],
+      [|Js.Unsafe.inject(env), Js.Unsafe.inject(Js.string(key))|],
     );
-  let shown: int = Js.Unsafe.get(out, "shown");
-  let stored = {
-    let v =
-      Js.Unsafe.get(
-        Js.Unsafe.get(out, "stored"),
-        "HAZEL_BROWSER_WARNING_DISMISSED",
-      );
-    Js.Optdef.test(v);
+  {
+    shown: Js.Unsafe.get(out, "shown"),
+    text: opt_string(Js.Unsafe.get(out, "text")),
+    removed: Js.to_bool(Js.Unsafe.get(out, "removed")),
+    stored: opt_string(Js.Unsafe.get(out, "stored")),
   };
-  let text =
-    shown > 0 ? Some(Js.to_string(Js.Unsafe.get(out, "text"))) : None;
-  (shown, text, stored);
 };
 
-let supported_shows_nothing = () => {
-  let (shown, _, _) = run(~has=true, ~popover=true, ~dismissed=false);
-  check(int, "no banner on a supported browser", 0, shown);
-};
+/* How many banners the script shows in [browser]. */
+let banners = (browser: browser): int => run(browser).shown;
+
+let supported_shows_nothing = () =>
+  check(int, "no banner on a supported browser", 0, banners(modern));
 
 let missing_has_shows_banner = () => {
-  let (shown, text, _) = run(~has=false, ~popover=true, ~dismissed=false);
-  check(int, "banner without :has()", 1, shown);
+  let out =
+    run({
+      ...modern,
+      has: false,
+    });
+  check(int, "banner without :has()", 1, out.shown);
   check(
     bool,
     "banner names the required browsers",
     true,
-    switch (text) {
+    switch (out.text) {
     | Some(t) => Str.string_match(Str.regexp(".*Safari 17.*"), t, 0)
     | None => false
     },
   );
 };
 
-let missing_popover_shows_banner = () => {
-  let (shown, _, _) = run(~has=true, ~popover=false, ~dismissed=false);
-  check(int, "banner without showPopover", 1, shown);
-};
+let missing_popover_shows_banner = () =>
+  check(
+    int,
+    "banner without showPopover",
+    1,
+    banners({
+      ...modern,
+      popover: false,
+    }),
+  );
 
-let dismissal_is_remembered = () => {
-  let (_, _, stored) = run(~has=false, ~popover=false, ~dismissed=false);
-  check(bool, "clicking dismiss writes localStorage", true, stored);
-  let (shown, _, _) = run(~has=false, ~popover=false, ~dismissed=true);
-  check(int, "no banner once dismissed", 0, shown);
+let throwing_check_shows_banner = () =>
+  check(
+    int,
+    "a check that throws (no CSS global) counts as missing",
+    1,
+    banners({
+      ...modern,
+      css: false,
+    }),
+  );
+
+let dismiss_removes_and_is_remembered = () => {
+  let first =
+    run({
+      ...modern,
+      popover: false,
+    });
+  check(bool, "clicking dismiss removes the banner", true, first.removed);
+  check(
+    bool,
+    "clicking dismiss writes localStorage",
+    true,
+    Option.is_some(first.stored),
+  );
+  let again =
+    run({
+      ...modern,
+      popover: false,
+      dismissed: first.stored,
+    });
+  check(int, "no banner once dismissed", 0, again.shown);
 };
 
 let tests = [
@@ -174,7 +251,12 @@ let tests = [
         `Quick,
         missing_popover_shows_banner,
       ),
-      test_case("dismissal persists", `Quick, dismissal_is_remembered),
+      test_case("check throws: banner", `Quick, throwing_check_shows_banner),
+      test_case(
+        "dismiss removes and persists",
+        `Quick,
+        dismiss_removes_and_is_remembered,
+      ),
     ],
   ),
 ];
