@@ -550,7 +550,48 @@ module Update = {
            | Sidebar(_)
            | Evaluation(ShowSettings)
            | SetAutoprobeQuiet(_) => false
-           | _ => true
+           /* Listed in full so that a new action has to choose */
+           | Evaluation(
+               ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
+               ShowFnBodies |
+               ShowAscriptionSteps |
+               ShowAscriptions |
+               ShowCaseSteps |
+               ShowFixpoints |
+               ShowLookups |
+               ShowFilters |
+               ShowHiddenSteps |
+               ProjectTables,
+             )
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | ProbeAll
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | ExplainThis(_)
+           | DisplayWarnings
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | SampleStickyInPlace
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | CapUndoStack
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SetShortcutOverrides(_)
+           | SimpleIndication => true
            },
        );
   };
