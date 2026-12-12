@@ -1,0 +1,87 @@
+/* The type probe's mode glyph (⇐ ⇒ ⇓) as rendered: a click on it cycles the
+   reading, and stops there rather than also moving the caret. */
+
+open Alcotest;
+open Language;
+open Test_Statics_Prelude;
+module H = Virtual_dom_test_helpers.Node_helpers;
+module Probe = Haz3lcore.ProjectorBase.Cook(Haz3lcore.TypeProj.M);
+
+/* Render the probe over `let x : Int = 1 in x` (whose `1` has an expected
+   type), and click its mode glyph. Returns the actions the probe sent to
+   itself, and whether the click was stopped. */
+let click_glyph = (): (list(string), bool) => {
+  let map = statics(parse_exp("let x : Int = 1 in x"));
+  let one =
+    info_where(
+      map,
+      fun
+      | Atom(Int(_)) => true
+      | _ => false,
+    );
+  let sent = ref([]);
+  let stopped = ref(false);
+  let info: Haz3lcore.ProjectorBase.info = {
+    id: Info.id_of(InfoExp(one)),
+    syntax: [],
+    statics: Some(InfoExp(one)),
+    dynamics: None,
+    elaborated: None,
+    utility: Haz3lcore.ProjectorInfo.utility,
+  };
+  let view =
+    Probe.view({
+      model: Option.value_exn(Probe.init(Exp(one.user_term))),
+      info,
+      local: a => {
+        sent := [a, ...sent^];
+        Ui_effect.Ignore;
+      },
+      parent: _ => Ui_effect.Ignore,
+      view_seg:
+        (
+          ~background as _bg=?,
+          ~classes as _cl=?,
+          ~text_only as _tx=?,
+          _sort,
+          _seg,
+        ) => Virtual_dom.Vdom.Node.none,
+      status: {
+        kind: Statics,
+        sort: Exp,
+        indication: None,
+        selected: false,
+        error: false,
+        warning: false,
+      },
+      core_settings: CoreSettings.on,
+    });
+  let offside = Option.value_exn(view.offside) |> H.unsafe_convert_exn;
+  H.User_actions.click_on(
+    H.select_first_exn(offside, ~selector=".mode"),
+    ~extra_event_fields=[
+      (
+        "stopPropagation",
+        Js_of_ocaml.Js.Unsafe.inject(
+          Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+        ),
+      ),
+    ],
+  );
+  (sent^, stopped^);
+};
+
+let tests = (
+  "TypeProjToggle",
+  [
+    test_case(
+      "a click on the mode glyph toggles the reading",
+      `Quick,
+      () => {
+        let (sent, stopped) = click_glyph();
+        check(list(string), "actions sent", ["ToggleDisplay"], sent);
+        check(bool, "click stops at the glyph", true, stopped);
+      },
+    ),
+  ],
+);

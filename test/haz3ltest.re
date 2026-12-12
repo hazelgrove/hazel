@@ -120,6 +120,7 @@ let (suite, exit_with_test_status) =
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
     @ [Test_CursorInspector.tests]
+    @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests

@@ -131,9 +131,17 @@ module M: Projector = {
     };
   };
 
-  let mode_view = (glyph, description) =>
+  /* A click on the glyph cycles the reading, and stops here so it does not
+     also move the caret or select the projector. */
+  let mode_view = (~local, glyph, description) =>
     div(
-      ~attrs=[Attr.classes(["mode"]), Attr.title(description)],
+      ~attrs=[
+        Attr.classes(["mode"]),
+        Attr.title(description),
+        Attr.on_click(_ =>
+          Effect.Many([local(ToggleDisplay), Effect.Stop_propagation])
+        ),
+      ],
       [text(glyph)],
     );
 
@@ -209,7 +217,7 @@ module M: Projector = {
               let {glyph, description, content} =
                 reading(~samples=samples_of(info), model, statics);
               [
-                mode_view(glyph, description),
+                mode_view(~local, glyph, description),
                 typ_view(
                   content,
                   info.utility,
