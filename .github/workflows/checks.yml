@@ -25,16 +25,17 @@ on:
         default: true
       run-full:
         description: >
-          Run Full tests (including Slow-tagged QCheck tests and Codecov
-          upload). On for merge_group and pushes to dev; off for PRs and other
-          branch pushes to avoid saturating the runner limit.
+          Run Full tests (including Slow-tagged QCheck tests). On for
+          merge_group and pushes to dev; off for PRs and other branch pushes
+          to avoid saturating the runner limit.
         type: boolean
         default: true
       upload-coverage:
         description: >
-          Send the coverage report to Codecov. Off for fork pull requests: they
-          get no secrets, so the upload has no token. The test reports
-          themselves are job summaries and need nothing, so they run either way.
+          Send Fast checks' coverage report to Codecov. Off for fork pull
+          requests: they get no secrets, so the upload has no token. The test
+          reports themselves are job summaries and need nothing, so they run
+          either way.
         type: boolean
         default: true
     secrets:
@@ -89,6 +90,19 @@ jobs:
       - name: Run quick tests
         run: make ci-quick
         timeout-minutes: 20
+
+      # Here and not in `Full tests`, which runs only in the merge queue and on
+      # dev (#3024): a PR gets its coverage report while it is being worked
+      # on. The numbers are the quick suite's, on dev as on every PR, so a PR
+      # is compared against a base measured the same way.
+      # Coverage is informational (codecov.yml), and Fast checks is required:
+      # a Codecov outage or rate limit must not fail the job.
+      - name: Send coverage report to Codecov
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bisect-ppx-report send-to Codecov --verbose
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
       # Results UI, not the gate: the steps above already fail the job.
       - name: Quick Test Report
@@ -154,9 +168,3 @@ jobs:
           # its default, and for the summary default.
           fail-on-empty: false
           list-tests: failed
-
-      - name: Send coverage report to Codecov
-        if: ${{ inputs.upload-coverage }}
-        run: bisect-ppx-report send-to Codecov --verbose
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
