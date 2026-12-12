@@ -156,6 +156,15 @@ let kv_committed = (key: string, value: string): unit => {
   };
 };
 
+/* A clear committed: entries journaled since it began were based on the
+   values it removed, so rebase them onto the empty store. */
+let kv_cleared = (): unit => {
+  committed := Util.Maps.StringMap.empty;
+  Util.Maps.StringMap.iteri(journaled^, ~f=(~key, ~data) =>
+    journal_set(key, data)
+  );
+};
+
 /* === KV operations === */
 
 let kv_save = (key: string, value: string): unit =>
@@ -237,7 +246,7 @@ let kv_clear = (~callback=() => (), ()): unit => {
   let error = _ => print_endline("ERROR: HazelDB.kv_clear");
   with_db(db => {
     let st = kv_store(db);
-    on_commit(st, () => committed := Util.Maps.StringMap.empty);
+    on_commit(st, kv_cleared);
     IDBStore.clear(~error, ~callback, st);
   });
 };

@@ -289,6 +289,25 @@ let journal_tests = [
     },
   ),
   test_case(
+    "an edit journaled while a clear is pending is replayed after it",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("mid-clear", "v1");
+      HazelDB.kv_clear();
+      HazelDB.kv_journal(() => HazelDB.kv_save("mid-clear", "v2"));
+      HazelDB.kv_cleared();
+      /* next load: the database is empty */
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "replayed",
+        Some("v2"),
+        HazelDB.kv_get("mid-clear"),
+      );
+    },
+  ),
+  test_case(
     "a journal write that fails drops the older journaled value",
     `Quick,
     () => {
