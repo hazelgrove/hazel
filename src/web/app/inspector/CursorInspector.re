@@ -1407,17 +1407,21 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
    not in the settings: a drag sets it many times a second. */
 let panel_height: ref(option(int)) = ref(Stdlib.Option.none);
 
+/* The document's listeners while a drag of the panel's top edge lasts.
+   Kept here, not in resize_grip: the panel redraws during and after a
+   drag, and a new grip must still find the listeners an old one added. */
+let grip_listeners: ref(list(Js_of_ocaml.Dom_html.event_listener_id)) =
+  ref([]);
+
 /* The panel's top edge: drag it to make the panel any height, up to the
    top of the window. The drag sets the panel's style directly, as the
    sidebar's resize handle does, and panel_height keeps it for redraws. */
 let resize_grip = (): Node.t => {
   open Js_of_ocaml;
   let bottom = ref(0.);
-  /* the document's listeners while a drag lasts */
-  let listeners: ref(list(Dom_html.event_listener_id)) = ref([]);
   let stop_listening = () => {
-    List.iter(listeners^, ~f=Dom_html.removeEventListener);
-    listeners := [];
+    List.iter(grip_listeners^, ~f=Dom_html.removeEventListener);
+    grip_listeners := [];
   };
   let handle_mousemove = (event: Js.t(Dom_html.mouseEvent)) => {
     let y = float_of_int(event##.clientY);
@@ -1443,7 +1447,7 @@ let resize_grip = (): Node.t => {
     /* a drag whose mouseup was missed (released outside the window) has
        left its listeners: one drag listens at a time */
     stop_listening();
-    listeners :=
+    grip_listeners :=
       [
         Dom_html.addEventListener(
           Dom_html.document,
