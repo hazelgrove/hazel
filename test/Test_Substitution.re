@@ -154,6 +154,33 @@ let tests = (
       "fun y -> fun y' -> (a, b, y)",
       "fun y'' -> fun y''' -> (y, y', y'')",
     ),
+    /* A renamed binder avoids the expression's free names whatever made
+       it rename: an inserted name the environment already lists, a
+       binding it shadows, or an enclosing binder of the same name. */
+    named_case(
+      "a binder renamed for an already-listed name avoids free names",
+      [("a", "x"), ("x", "1")],
+      "fun x -> (x, x', a)",
+      "fun x'' -> (x'', x', x)",
+    ),
+    named_case(
+      "a binder shadowing a binding avoids free names",
+      [("x", "1")],
+      "fun x -> (x, x')",
+      "fun x'' -> (x'', x')",
+    ),
+    named_case(
+      "a binder shadowing an enclosing binder avoids free names",
+      [],
+      "fun x -> fun x -> x'",
+      "fun x -> fun x'' -> x'",
+    ),
+    named_case(
+      "a free name of the expression renames no binder",
+      [("y", "x")],
+      "(z, fun z -> (z, y))",
+      "(z, fun z -> (z, x))",
+    ),
     named_case(
       "every capturing binder of a pattern is renamed",
       [("z", "(x, y)")],
