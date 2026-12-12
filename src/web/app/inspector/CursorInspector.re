@@ -144,8 +144,9 @@ let panel_columns = (globals: Globals.t): int => {
    over lines and indented, so it scrolls down and never across. A layout
    that fails (the prettifier's Failure or Invalid_argument) leaves it on
    one line rather than losing the view; other exceptions, such as running
-   out of stack or memory, are not hidden. */
-let view_segment = (~globals: Globals.t, seg) => {
+   out of stack or memory, are not hidden. Layout keeps each tile's id, so
+   [extras], looked up by tile, still find their tiles. */
+let view_segment = (~extras=?, ~globals: Globals.t, seg) => {
   let seg =
     globals.settings.inspector_expanded
       ? try(
@@ -158,7 +159,7 @@ let view_segment = (~globals: Globals.t, seg) => {
         | Invalid_argument(_) => seg
         }
       : seg;
-  CodeViewable.view_segment(~globals, seg);
+  CodeViewable.view_segment(~extras?, ~globals, seg);
 };
 
 let view_any = (~globals, any: Any.t) =>
@@ -232,7 +233,7 @@ let view_type =
   let tys = Option.value(together, ~default=[typ]);
   let (segment, vars) =
     Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=code_view_settings,
+      ~settings=print_settings(globals),
       ~show=Typ.show_vars_in(~ctx, tys),
       typ,
     );
@@ -258,9 +259,7 @@ let view_type =
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };
-  let box =
-    CodeViewable.view_segment(~extras, ~globals, segment)
-    |> code_box_container;
+  let box = view_segment(~extras, ~globals, segment) |> code_box_container;
   let box =
     switch (alias_expansion(~globals, typ)) {
     | [] => box

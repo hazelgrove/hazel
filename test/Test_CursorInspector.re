@@ -56,12 +56,20 @@ let plain = (text: string): token => {
 
 /* The tokens of the inspector's view of [info], in order. A link's target
    is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
+   the view is also shown inside things that are themselves clicked. In
+   the panel ([expanded]), a type is laid out over lines first. */
+let inspect = (~expanded=false, info: Info.t): list(token) => {
   let injected = ref([]);
   let globals =
     Web.Globals.Model.{
-      ...init(~settings=Web.Settings.Model.init, ()),
+      ...
+        init(
+          ~settings={
+            ...Web.Settings.Model.init,
+            inspector_expanded: expanded,
+          },
+          (),
+        ),
       inject_global: action => {
         injected := [action, ...injected^];
         Ui_effect.Ignore;
@@ -533,6 +541,65 @@ let tests = (
                 caret_on(Some(alias_use(long_shape, "P"))),
               ),
             ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a long type is laid out over lines in the panel, its links kept",
+      `Quick,
+      () => {
+        let infos =
+          infos(
+            "type T = Int in type U = A(T) + B(T, T) + C(T, T, T) + D(T, T, T, T) in 1",
+          );
+        let u =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({message: Some(TPatOk(Alias("U", _))), _}) => true
+            | _ => false
+            }
+          );
+        /* the definition's own box, the first to print D: the expansion
+           of T to Int follows it, in a box of its own */
+        let broken = px =>
+          at_window_width(px, () =>
+            Web.CursorInspector.expanded_view(
+              ~globals=panel_globals(~expanded=true, ()),
+              caret_on(Some(u)),
+            )
+          )
+          |> with_class("code-box-container")
+          |> List.map(~f=raw_text)
+          |> List.find_exn(~f=String.is_substring(~substring="D("))
+          |> String.strip
+          |> String.mem(_, '\n');
+        check(
+          bool,
+          "a narrow panel breaks it over lines",
+          true,
+          broken(480),
+        );
+        check(
+          bool,
+          "a wide panel leaves it on one line",
+          false,
+          broken(1100),
+        );
+        let ts =
+          at_window_width(480, () => inspect(~expanded=true, u))
+          |> List.filter(~f=t => String.equal(t.text, "T"));
+        check(int, "every T is shown", 10, List.length(ts));
+        check(
+          bool,
+          "every T jumps to T's binder",
+          true,
+          List.for_all(ts, ~f=t =>
+            Option.equal(
+              Id.equal,
+              t.jumps_to,
+              Some(binder(infos, "T", ~shadows=false)),
+            )
           ),
         );
       },
