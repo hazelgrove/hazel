@@ -278,6 +278,213 @@ case x
 end|},
   );
 
+/* Regression tests for #2286: a case with no rules should suggest a concrete
+   witness for the scrutinee type, not a wildcard. */
+let empty_case_witness =
+    (
+      name: string,
+      scrutinee_ty: string,
+      witness: Grammar.pat_t(IdTagged.IdTag.t),
+    ) =>
+  has_errors(
+    "Empty case witness: " ++ name,
+    "let x : " ++ scrutinee_ty ++ " = ? in {{{case x end}}}",
+    [
+      Marks([
+        InexhaustiveMatch(
+          FTemp.Typ.unknown(Internal),
+          [],
+          Grammar.Pat(witness),
+        ),
+      ]),
+    ],
+  );
+
+let empty_case_int_witness =
+  empty_case_witness(
+    "Int",
+    "Int",
+    IdTagged.FreshGrammar.Pat.(big_int(Bigint.of_int(0))),
+  );
+
+let empty_case_string_witness =
+  empty_case_witness(
+    "String",
+    "String",
+    IdTagged.FreshGrammar.Pat.(string("")),
+  );
+
+let empty_case_bool_witness =
+  empty_case_witness(
+    "Bool",
+    "Bool",
+    IdTagged.FreshGrammar.Pat.(bool(false)),
+  );
+
+let empty_case_list_witness =
+  empty_case_witness(
+    "List",
+    "[Int]",
+    IdTagged.FreshGrammar.Pat.(list_lit([])),
+  );
+
+let empty_case_sum_witness =
+  empty_case_witness(
+    "Sum",
+    "+A + B",
+    IdTagged.FreshGrammar.Pat.(constructor("A", None)),
+  );
+
+// Nullary constructors sort before ones with arguments (Ctr.Map orders by
+// "<num_args>~<name>"), so B is the witness here, not A(0).
+let empty_case_sum_nullary_first_witness =
+  empty_case_witness(
+    "Sum, nullary constructor preferred",
+    "+A(Int) + B",
+    IdTagged.FreshGrammar.Pat.(constructor("B", None)),
+  );
+
+let empty_case_sum_arg_witness =
+  empty_case_witness(
+    "Sum, constructor with argument",
+    "+A(Int)",
+    IdTagged.FreshGrammar.Pat.(ap(constructor("A", None), wild())),
+  );
+
+// Every constructor takes an argument and the type is recursive: must
+// terminate rather than recursing through the argument type forever.
+let empty_case_recursive_all_args =
+  has_errors(
+    "Empty case witness: recursive type, only constructors with arguments",
+    "let x : rec T -> +Cons(Int, T) = ? in {{{case x end}}}",
+    [
+      Marks([
+        InexhaustiveMatch(
+          FTemp.Typ.unknown(Internal),
+          [],
+          Grammar.Pat(
+            IdTagged.FreshGrammar.Pat.(
+              ap(constructor("Cons", None), wild())
+            ),
+          ),
+        ),
+      ]),
+    ],
+  );
+
+// Sum constructor arguments are witnessed by `_`, also inside tuples, and
+// each tuple element gets its own witness: one element's nesting must not
+// turn its siblings into wildcards.
+let empty_case_tuple_of_sums_witness =
+  empty_case_witness(
+    "Tuple of nested sum and Bool",
+    "(+A(+B(Bool)), Bool)",
+    IdTagged.FreshGrammar.Pat.(
+      tuple([ap(constructor("A", None), wild()), bool(false)])
+    ),
+  );
+
+let empty_case_wide_tuple_of_sums_witness =
+  empty_case_witness(
+    "Wide tuple of sums",
+    "(+A(Int), +A(Int), +A(Int), +A(Int))",
+    IdTagged.FreshGrammar.Pat.(
+      tuple(List.init(4, ~f=_ => ap(constructor("A", None), wild())))
+    ),
+  );
+
+// Only recursive-type unrollings count towards the witness bound, so a
+// deeply nested but non-recursive tuple still gets a fully concrete witness.
+let empty_case_nested_tuple_witness =
+  empty_case_witness(
+    "Deeply nested tuple",
+    "(Int, (Int, (Int, (Int, Bool))))",
+    IdTagged.FreshGrammar.Pat.(
+      tuple([
+        big_int(Bigint.of_int(0)),
+        tuple([
+          big_int(Bigint.of_int(0)),
+          tuple([
+            big_int(Bigint.of_int(0)),
+            tuple([big_int(Bigint.of_int(0)), bool(false)]),
+          ]),
+        ]),
+      ])
+    ),
+  );
+
+// A recursive product has no finite values: the witness unrolls it
+// max_witness_unrolls (3) times, then falls back to `_`. It must be a
+// well-formed tuple, not a `tuple(...)` constructor application.
+let empty_case_recursive_product_witness =
+  empty_case_witness(
+    "Recursive product",
+    "rec T -> (Int, T)",
+    IdTagged.FreshGrammar.Pat.(
+      tuple([
+        big_int(Bigint.of_int(0)),
+        tuple([
+          big_int(Bigint.of_int(0)),
+          tuple([big_int(Bigint.of_int(0)), wild()]),
+        ]),
+      ])
+    ),
+  );
+
+// The unrolling bound is per path: the Bool next to the recursive product
+// still gets a concrete witness, and the tuple keeps its arity.
+let empty_case_recursive_product_sibling_witness =
+  empty_case_witness(
+    "Recursive product with a sibling",
+    "(rec T -> (Bool, T), Bool)",
+    IdTagged.FreshGrammar.Pat.(
+      tuple([
+        tuple([
+          bool(false),
+          tuple([bool(false), tuple([bool(false), wild()])]),
+        ]),
+        bool(false),
+      ])
+    ),
+  );
+
+// Not an empty case: the inexhaustive witness for a recursive product must
+// also be a tuple, not a `tuple(...)` constructor application.
+let recursive_product_witness =
+  has_errors(
+    "Recursive product: witness is a tuple",
+    "let x : rec T -> (Int, T) = ? in {{{case x | (0, _) => 1 end}}}",
+    [
+      Marks([
+        InexhaustiveMatch(
+          FTemp.Typ.unknown(Internal),
+          [],
+          Grammar.Pat(
+            IdTagged.FreshGrammar.Pat.(
+              tuple([big_int(Bigint.of_int(1)), wild()])
+            ),
+          ),
+        ),
+      ]),
+    ],
+  );
+
+let empty_case_recursive_nullary =
+  empty_case_witness(
+    "Recursive type with nullary constructor",
+    "rec T -> +Nil + Cons(Int, T)",
+    IdTagged.FreshGrammar.Pat.(constructor("Nil", None)),
+  );
+
+let empty_case_tuple_witness =
+  empty_case_witness(
+    "Tuple",
+    "(Int, Bool)",
+    IdTagged.FreshGrammar.Pat.(
+      tuple([big_int(Bigint.of_int(0)), bool(false)])
+    ),
+  );
+
 let list_inexhaustive_nil =
   has_errors(
     "List: Inexhaustive Nil",
@@ -1358,6 +1565,22 @@ let tests = (
     peanut_3a,
     peanut_3b,
     loooong_list,
+    empty_case_int_witness,
+    empty_case_string_witness,
+    empty_case_bool_witness,
+    empty_case_list_witness,
+    empty_case_sum_witness,
+    empty_case_tuple_witness,
+    empty_case_sum_nullary_first_witness,
+    empty_case_sum_arg_witness,
+    empty_case_recursive_all_args,
+    empty_case_recursive_nullary,
+    empty_case_tuple_of_sums_witness,
+    empty_case_wide_tuple_of_sums_witness,
+    empty_case_nested_tuple_witness,
+    empty_case_recursive_product_witness,
+    empty_case_recursive_product_sibling_witness,
+    recursive_product_witness,
     list_inexhaustive_nil,
     list_inexhaustive_cons,
     list_inexhaustive_cons_long,
