@@ -212,11 +212,10 @@ let rec evaluate =
     state := new_state;
     update_outbox_current(state^);
 
-    /* Function bodies are not incremental-cache boundaries: we do not record
-     * entries while inside a call stack, and reuse_check also refuses reuse
-     * there. Skip entirely when nothing downstream can consume the map. */
+    /* No incremental cache inside a call (IncrEval.caches_here), so
+     * nothing downstream consumes the map there: skip the update. */
     let body_reuse_map =
-      if (!track_reuse || !List.is_empty(call_stack)) {
+      if (!track_reuse || !IncrEval.caches_here(call_stack)) {
         reuse_map;
       } else {
         ReusePass.update_reuse_map_after_effects(
@@ -377,10 +376,9 @@ let rec evaluate =
         exp: DHExp.t,
       )
       : Trampoline.t(DHExp.t) =>
-    if (!List.is_empty(call_stack)) {
+    if (!IncrEval.caches_here(call_stack)) {
       /* inside a call: reuse_check refuses and no entry is recorded, so
-         the result passes straight through, with no bind. If reuse_check
-         ever allows reuse inside calls, this shortcut must go. */
+         the result passes straight through, with no bind. */
       eval_3_record_probe_sample(
         ~call_stack,
         ~delegations,

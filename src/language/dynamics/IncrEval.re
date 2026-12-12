@@ -325,6 +325,14 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
+/* The incremental cache works only outside calls: no entry is recorded,
+   reused, or used to update the reuse map inside a function call. Every
+   site that depends on this rule asks this predicate (reuse_check below;
+   Evaluator's eval_1 for body_reuse_map and eval_4_reuse's shortcut), so
+   changing the rule here changes it everywhere. */
+let caches_here = (call_stack: CallStack.t): bool =>
+  List.is_empty(call_stack);
+
 let reuse_check =
     (
       ~call_stack: CallStack.t,
@@ -336,11 +344,7 @@ let reuse_check =
     : option(entry('state)) => {
   open OptUtil.Syntax;
 
-  /* No reuse inside a call. Evaluator's eval_4_reuse relies on this: it
-     skips reuse_check (and the bind around it) when the call stack is not
-     empty, so lifting this guard means changing eval_4_reuse too. */
-  let* () =
-    OptUtil.some_if(List.is_empty(call_stack) && !is_empty(prev), ());
+  let* () = OptUtil.some_if(caches_here(call_stack) && !is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
   let* info = EvalInfo.find_opt(id, eval_info);
 
