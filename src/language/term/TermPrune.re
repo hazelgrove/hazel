@@ -4,7 +4,8 @@
    because display statics run on the result, and any other marker
    would show as an error */
 
-/* node count if within [budget], else None; stops descending once over */
+/* node count if within [budget], else None; stops descending once over.
+   a value too deep for the stack is over any budget a display can take */
 let size_within = (budget: int, e: Exp.t): option(int) => {
   let count = ref(0);
   let f = (cont, x: Exp.t) => {
@@ -13,7 +14,7 @@ let size_within = (budget: int, e: Exp.t): option(int) => {
   };
   switch (Exp.map_term(~f_exp=f, e)) {
   | _ => count^ <= budget ? Some(count^) : None
-  | exception _ => None
+  | exception Stack_overflow => None
   };
 };
 
@@ -40,14 +41,18 @@ let has_elision = (e: Exp.t): bool => {
   };
 };
 
-/* returns (pruned, truncated) */
+/* returns (pruned, truncated): truncated just when something was elided.
+   every node kept is charged, so a value over [budget] always loses one */
 let prune = (~budget: int, e: Exp.t): (Exp.t, bool) => {
   let budget = ref(budget);
   let truncated = ref(false);
+  let elide = () => {
+    truncated := true;
+    hole();
+  };
   let rec go = (e: Exp.t): Exp.t =>
     if (budget^ <= 0) {
-      truncated := true;
-      hole();
+      elide();
     } else {
       switch (size_within(budget^, e)) {
       | Some(n) =>
@@ -55,8 +60,7 @@ let prune = (~budget: int, e: Exp.t): (Exp.t, bool) => {
         budget := budget^ - n;
         e;
       | None =>
-        truncated := true;
-        let seq = (elems: list(Exp.t)): (list(Exp.t), bool) => {
+        let seq = (elems: list(Exp.t)): list(Exp.t) => {
           let kept = ref([]);
           let dropped = ref(false);
           List.iter(
@@ -68,7 +72,7 @@ let prune = (~budget: int, e: Exp.t): (Exp.t, bool) => {
               },
             elems,
           );
-          (List.rev(dropped^ ? [hole(), ...kept^] : kept^), dropped^);
+          List.rev(dropped^ ? [elide(), ...kept^] : kept^);
         };
         let re = (term: Exp.term): Exp.t => {
           ...e,
@@ -76,11 +80,11 @@ let prune = (~budget: int, e: Exp.t): (Exp.t, bool) => {
         };
         switch (e.term) {
         | Tuple(fields) =>
-          let (fields, _) = seq(fields);
-          re(Tuple(fields));
+          budget := budget^ - 1;
+          re(Tuple(seq(fields)));
         | ListLit(items) =>
-          let (items, _) = seq(items);
-          re(ListLit(items));
+          budget := budget^ - 1;
+          re(ListLit(seq(items)));
         | TupLabel(l, x) =>
           budget := budget^ - 2;
           re(TupLabel(l, go(x)));
