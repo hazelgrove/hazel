@@ -10,7 +10,7 @@ module Probe = Haz3lcore.ProjectorBase.Cook(Haz3lcore.TypeProj.M);
 /* Render the probe over `let x : Int = 1 in x` (whose `1` has an expected
    type), and click its mode glyph. Returns the actions the probe sent to
    itself, and whether the click was stopped. */
-let click_glyph = (~double=false, ()): (list(string), bool) => {
+let click_glyph = (~double=false, ~key=?, ()): (list(string), bool) => {
   let map = statics(parse_exp("let x : Int = 1 in x"));
   let one =
     info_where(
@@ -66,10 +66,27 @@ let click_glyph = (~double=false, ()): (list(string), bool) => {
     ),
   ];
   let glyph = H.select_first_exn(offside, ~selector=".mode");
-  if (double) {
-    H.trigger(glyph, ~event_name="dblclick", ~extra_fields=fields);
-  } else {
-    H.User_actions.click_on(glyph, ~extra_event_fields=fields);
+  switch (key) {
+  | Some(k) =>
+    let key_fields = [
+      ("key", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k))),
+      ("code", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k))),
+      ("ctrlKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
+      ("shiftKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
+      ("altKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
+      ("metaKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
+    ];
+    H.trigger(
+      glyph,
+      ~event_name="onkeydown",
+      ~extra_fields=fields @ key_fields,
+    );
+  | None =>
+    if (double) {
+      H.trigger(glyph, ~event_name="ondblclick", ~extra_fields=fields);
+    } else {
+      H.User_actions.click_on(glyph, ~extra_event_fields=fields);
+    }
   };
   (sent^, stopped^);
 };
@@ -93,6 +110,26 @@ let tests = (
         let (sent, stopped) = click_glyph(~double=true, ());
         check(list(string), "actions sent", [], sent);
         check(bool, "dblclick stops at the glyph", true, stopped);
+      },
+    ),
+    test_case(
+      "Enter and Space on the focused glyph toggle the reading", `Quick, () =>
+      List.iter(
+        ["Enter", " "],
+        ~f=k => {
+          let (sent, stopped) = click_glyph(~key=k, ());
+          check(list(string), "actions sent", ["ToggleDisplay"], sent);
+          check(bool, "key stops at the glyph", true, stopped);
+        },
+      )
+    ),
+    test_case(
+      "other keys on the glyph do nothing",
+      `Quick,
+      () => {
+        let (sent, stopped) = click_glyph(~key="a", ());
+        check(list(string), "actions sent", [], sent);
+        check(bool, "key not stopped", false, stopped);
       },
     ),
   ],
