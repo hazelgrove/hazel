@@ -551,7 +551,7 @@ let strip_appended_hole = (seg: Segment.t): option(Segment.t) =>
    this; everything else takes of_text below. Error carries the bail
    reason (the most specific note the attempt recorded), so result-based
    callers never read the bail_note ref. */
-let parsed_of_text =
+let parsed_of_text_impl =
     (
       ~materialize: materialize=(_, _) => None,
       ~collect_refractors: bool=false,
@@ -644,6 +644,33 @@ let parsed_of_text =
       };
     };
   };
+};
+
+let parsed_of_text =
+    (
+      ~materialize: materialize=(_, _) => None,
+      ~collect_refractors: bool=false,
+      ~chunk: bool=false,
+      ~root: Sort.t,
+      text: string,
+    )
+    : result(parsed, string) => {
+  let t0 = LoadCounts.now();
+  let r =
+    parsed_of_text_impl(
+      ~materialize,
+      ~collect_refractors,
+      ~chunk,
+      ~root,
+      text,
+    );
+  LoadCounts.record(
+    "parse text",
+    t0,
+    String.length(text),
+    Hashtbl.hash(text),
+  );
+  r;
 };
 
 let of_text =

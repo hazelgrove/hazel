@@ -6153,7 +6153,14 @@ let mk = ((ana, ctx, e, probe_ids) as key) => {
       [(k, r), ...List.filter(((k', _)) => !(k' === k), mk_cache^)];
     r;
   | None =>
+    let t0 = LoadCounts.now();
     let r = mk_impl(key);
+    LoadCounts.record(
+      "statics miss",
+      t0,
+      Id.Map.cardinal(fst(r)),
+      Hashtbl.hash(e),
+    );
     mk_cache := [(key, r), ...ListUtil.take(mk_cache_max - 1, mk_cache^)];
     r;
   };
@@ -6174,5 +6181,11 @@ let statics_gated =
 
 /* bypasses the memo, for callers that cache for themselves: per-item
    calls would churn its small LRU */
-let mk_unmemoized = statics_gated(mk_impl);
+let mk_unmemoized =
+  statics_gated(key => {
+    let t0 = LoadCounts.now();
+    let r = mk_impl(key);
+    LoadCounts.record("statics unmemoized", t0, Id.Map.cardinal(fst(r)), 0);
+    r;
+  });
 let mk = statics_gated(mk);

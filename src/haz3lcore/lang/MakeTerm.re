@@ -3517,13 +3517,21 @@ let semantic_segment =
    an editor's parse cache */
 let semantic_parse =
     (~root: Sort.t, ~shared=?, source: Segment.t): (Segment.t, Exp.t) => {
+  let t0 = LoadCounts.now();
   let (seg, masks) = semantic_segment(~root, source);
-  (seg, Incr.term_of_root(~masks, ~ends=Read, ~root, ~shared?, seg));
+  let r = (seg, Incr.term_of_root(~masks, ~ends=Read, ~root, ~shared?, seg));
+  LoadCounts.record(
+    "term of segment",
+    t0,
+    List.length(source),
+    Hashtbl.hash(source),
+  );
+  r;
 };
 let semantic_term = (~root: Sort.t, ~shared=?, source: Segment.t): Exp.t =>
   snd(semantic_parse(~root, ~shared?, source));
 
-let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
+let from_zip_for_sem_with_completion_impl = (z: Zipper.t, ~root: Sort.t) => {
   /* Semantic terms come from the canonical completion of the visible
    * segment (caret-independent, provenance-recorded), replacing the
    * old caret-sensitive missing-shard dump. A Mod root completes and
@@ -3543,9 +3551,19 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
   );
 };
 
+let from_zip_for_sem_with_completion_counted = (z: Zipper.t, ~root: Sort.t) => {
+  let t0 = LoadCounts.now();
+  let r = from_zip_for_sem_with_completion_impl(z, ~root);
+  LoadCounts.record("term of zipper", t0, 0, Hashtbl.hash(fst(r)));
+  r;
+};
+
 let from_zip_for_sem_with_completion =
   /* small for the same reason as [go]: keys pin zippers */
-  Core.Memo.general(~cache_size_bound=8, from_zip_for_sem_with_completion);
+  Core.Memo.general(
+    ~cache_size_bound=8,
+    from_zip_for_sem_with_completion_counted,
+  );
 
 /* the semantic term of a cell rooted at [root]; [default] if it has no
    skeleton */

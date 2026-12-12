@@ -59,6 +59,17 @@ const where = (name) => {
 };
 const VM = ["js", "gc", "parser", "bytecode compiler", "compiler", "other", "external", "atomics wait", "idle", "logging"];
 
+const summarizeCounts = (list) => {
+  const by = {};
+  for (const e of list) {
+    const k = by[e.kind] || (by[e.kind] = { n: 0, ms: 0, big: [], hashes: {} });
+    k.n++; k.ms += e.ms;
+    if (e.ms >= 20) k.big.push({ t: Math.round(e.t), ms: Math.round(e.ms), size: e.size, hash: e.hash });
+    k.hashes[e.hash] = (k.hashes[e.hash] || 0) + 1;
+  }
+  for (const k of Object.values(by)) { k.ms = Math.round(k.ms); k.repeats = Object.values(k.hashes).filter((x) => x > 1).length; k.distinct = Object.keys(k.hashes).length; delete k.hashes; }
+  return by;
+};
 const results = [];
 for (const slug of slugs) {
   const dir = path.join(out, slug);
@@ -80,13 +91,21 @@ for (const slug of slugs) {
       { polling: 250, timeout: 120000 });
     tReady = Date.now() - t0;
   } catch (e) { console.log(`${slug}: not drawn: ${e.message}`); }
+  // (the profile branch's LoadCounts: each type check that missed Statics' cache, each text parse, each term built)
+  const counts = async () => page.evaluate(() => (globalThis.hazelLoadCounts || []).map((e) => ({ ...e })));
+  let atDraw = null;
+  try { atDraw = await Promise.race([counts(), new Promise((_, j) => setTimeout(() => j(new Error("busy")), 20000))]); } catch (e) { console.log(`${slug}: counts at draw: ${e.message}`); }
   await new Promise((r) => setTimeout(r, AFTER_MS));
+  let atEnd = null;
+  try { atEnd = await Promise.race([counts(), new Promise((_, j) => setTimeout(() => j(new Error("busy")), 20000))]); } catch (e) { console.log(`${slug}: counts at end: ${e.message}`); }
   const tEnd = Date.now() - t0;
   await browser.close().catch(() => {});
   await new Promise((r) => setTimeout(r, 1500));
   // the page's isolate is the log that names hazel.js; a worker's names worker.js
   const logs = fs.readdirSync(dir).filter((f) => f.endsWith(".log")).map((f) => path.join(dir, f));
-  const res = { slug, ready_ms: tReady, end_ms: tEnd, isolates: {} };
+  const res = { slug, ready_ms: tReady, end_ms: tEnd, isolates: {},
+    counts_at_draw: atDraw && summarizeCounts(atDraw), counts_at_end: atEnd && summarizeCounts(atEnd) };
+  fs.writeFileSync(path.join(dir, "counts.json"), JSON.stringify({ atDraw, atEnd }));
   for (const log of logs) {
     const txt = fs.readFileSync(log, "utf8");
     const who = txt.includes("/hazel.js:") ? "page" : txt.includes("/worker.js:") ? "worker" : null;
@@ -133,6 +152,14 @@ for (const slug of slugs) {
   }
   results.push(res);
   console.log(`\n== ${slug}: drawn ${tReady} ms, closed at ${tEnd} ms`);
+  for (const [w, c] of [["at draw", res.counts_at_draw], ["at end", res.counts_at_end]]) {
+    if (!c) continue;
+    console.log(`  counts ${w}:`);
+    for (const [k, v] of Object.entries(c)) {
+      console.log(`    ${k}: ${v.n} calls, ${v.ms} ms, ${v.distinct} distinct, ${v.repeats} repeated`);
+      for (const b of v.big.slice(0, 25)) console.log(`        at ${b.t} ms: ${b.ms} ms, size ${b.size}, hash ${b.hash}`);
+    }
+  }
   for (const [who, r] of Object.entries(res.isolates)) {
     if (r.error) { console.log(`  ${who}: ${r.error}`); continue; }
     for (const w of ["load", "after"]) {
