@@ -155,6 +155,23 @@ let to_point_is_walk = () =>
     check(bool, "body row has a piece", true, starts_on(60));
     check(bool, "comment row has none", false, starts_on(last - 3));
     check(bool, "closing row has none", false, starts_on(last - 4));
+    /* the jump lands on the goal row itself: `let g = (1,` starts a tile
+       whose right side is on the row below */
+    let jumped_row = row =>
+      Move.jump_to_row(~measured, ~row, top) |> Option.map(~f=row_of);
+    check(
+      option(int),
+      "jump to a split row",
+      Some(last - 2),
+      jumped_row(last - 2),
+    );
+    check(option(int), "jump to a body row", Some(60), jumped_row(60));
+    check(
+      option(int),
+      "no jump to a comment row",
+      None,
+      jumped_row(last - 3),
+    );
     let before = Move.direct_jumps^;
     List.iter(
       ~f=

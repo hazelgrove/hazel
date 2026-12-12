@@ -391,6 +391,14 @@ let rec piece_starting_on_row =
     }
   );
 
+/* The caret before the first piece on [row], if a piece starts there: its
+   left side is on [row]; its right may not be. */
+let jump_to_row = (~measured: Measured.t, ~row: int, z: t): option(t) =>
+  switch (piece_starting_on_row(~measured, ~row, Zipper.unselect_and_zip(z))) {
+  | Some(id) => jump_to_side_of_id(Left, z, id)
+  | None => None
+  };
+
 /* a far move goes straight to the first piece on the goal's row, when
    there is one and nothing is selected, then walks along the row */
 let far_rows = 50;
@@ -400,18 +408,7 @@ let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) => {
   let z =
     if (abs(init.row - goal.row) > far_rows
         && Selection.is_empty(z.selection)) {
-      switch (
-        piece_starting_on_row(
-          ~measured,
-          ~row=goal.row,
-          Zipper.unselect_and_zip(z),
-        )
-      ) {
-      | Some(id) =>
-        /* its left side is on the goal's row; its right may not be */
-        jump_to_side_of_id(Left, z, id) |> Option.value(~default=z)
-      | None => z
-      };
+      jump_to_row(~measured, ~row=goal.row, z) |> Option.value(~default=z);
     } else {
       z;
     };
