@@ -3,8 +3,10 @@
    data-row-height), so the row and the rect come from the same caret;
    only the editor's origin in its scroll container and the scroll state
    need the DOM. A reveal after a pause reads them into mirrors; reveals
-   within a burst are arithmetic plus a scrollTop write. A throttled
-   after-layout check re-reads ground truth and heals drift. */
+   within a burst are arithmetic plus a scrollTop write. The mirrors hold
+   while the scroll container's box is unchanged: a change in its height
+   drops them. A throttled after-layout check re-reads ground truth and
+   heals drift. */
 
 open Js_of_ocaml;
 
@@ -85,9 +87,44 @@ let set_scroll_top = (g: geom, v: float): unit => {
   g.scroll_top = float_of_int(g.container##.scrollTop);
 };
 
+/* the burst mirror holds while the container's box does: a change in its
+   height (a window resize, a panel or drawer opening, zoom) drops geom, so
+   the next reveal goes cold and re-anchors from ground truth. Its size is
+   read in the pass, so this costs no layout. Watching reports at once, so
+   an unchanged height keeps geom */
+let watcher =
+  lazy(
+    AfterLayout.watcher(els => {
+      let stale =
+        switch (geom^) {
+        | Some(g) =>
+          List.exists(
+            (el: Js.t(Dom_html.element)) =>
+              el === g.container
+              && {
+                let h =
+                  Js.Optdef.get(el##getBoundingClientRect##.height, _ =>
+                    g.height
+                  );
+                abs_float(h -. g.height) > heal_tolerance_px;
+              },
+            els,
+          )
+        | None => false
+        };
+      () =>
+        if (stale) {
+          geom := None;
+        };
+    })
+  );
+
 /* one handler reading the current geom, on at most one container: a
    listener per cold anchor would leak a handler (and its dead geom) per
-   post-pause action */
+   post-pause action. The container is watched with it. Watched on its
+   content box, which ScrollWidth also watches #main by (an element has one
+   box) and which changes whenever its border box does; watched from inside
+   a pass, its first report comes a frame late, which is harmless here */
 let listened:
   ref(option((Js.t(Dom_html.element), Dom_html.event_listener_id))) =
   ref(None);
@@ -95,7 +132,15 @@ let ensure_scroll_listener = (container: Js.t(Dom_html.element)): unit =>
   switch (listened^) {
   | Some((c, _)) when c === container => ()
   | old =>
-    Option.iter(((_, id)) => Dom_html.removeEventListener(id), old);
+    let w = Lazy.force(watcher);
+    Option.iter(
+      ((c, id)) => {
+        Dom_html.removeEventListener(id);
+        AfterLayout.unwatch(w, c);
+      },
+      old,
+    );
+    AfterLayout.watch(~box=`Content, w, container);
     let id =
       Dom_html.addEventListener(
         container,
@@ -256,26 +301,7 @@ let schedule_cold = (): unit =>
     });
   };
 
-let hooks_registered = ref(false);
-let register_hooks = (): unit =>
-  if (! hooks_registered^) {
-    hooks_registered := true;
-    /* geometry changes wholesale on resize; re-anchor */
-    let on_resize = Js.wrap_callback(_ => geom := None);
-    let _ =
-      Js.Unsafe.meth_call(
-        Dom_html.window,
-        "addEventListener",
-        [|
-          Js.Unsafe.inject(Js.string("resize")),
-          Js.Unsafe.inject(on_resize),
-        |],
-      );
-    ();
-  };
-
 let reveal = (): unit => {
-  register_hooks();
   let now = now_ms();
   let burst = now -. last_reveal_ms^ < burst_ms;
   last_reveal_ms := now;
