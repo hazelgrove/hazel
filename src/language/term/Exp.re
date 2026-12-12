@@ -814,101 +814,97 @@ let written_apart =
     map_term(~f_exp, ~f_typ, ~f_tpat, exp)
   );
 
-/* Does any name in `vs` occur free in `e`?
+/* The names free in `e`, sorted and without duplicates, in one walk.
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
  * body only (a recursive definition is elaborated to a `FixF`, which binds
  * the name itself), and a theorem's name scopes over its body. As in the
- * statics, `Closure(env, body)` looks only at `body`: expanding `env`
- * would inline the whole environment, the blow-up this walk exists to
- * avoid.
+ * statics, `Closure(env, body)` and `FixF(p, body, Some(env))` look only at
+ * the body: expanding `env` would inline the whole environment.
  *
  * Non-binding forms fall through to `map_term`'s generic traversal,
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. Forms whose binders aren't tracked here (type binders,
  * module items) fall through too, which can only report a bound name as
  * free. */
-let occurs_free_any = (vs: list(Var.t), e: t): bool => {
-  let found = ref(false);
+let free_vars = (e: t): list(Var.t) => {
+  let found = ref([]);
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
-    if (! found^) {
-      let under = (bound', es) => List.iter(~f=go(bound'), es);
-      switch (e |> term_of) {
-      | Var(x) =>
-        if (List.mem(vs, x, ~equal=String.equal)
-            && !List.mem(bound, x, ~equal=String.equal)) {
-          found := true;
-        }
-      | Fun(p, body, t, _) =>
-        Option.iter(~f=go_typ(bound), t);
-        go_pat(bound, p);
-        under(Pat.bound_vars(p) @ bound, [body]);
-      | FixF(p, body, _) =>
-        go_pat(bound, p);
-        under(Pat.bound_vars(p) @ bound, [body]);
-      | Let(p, def, body) =>
-        go_pat(bound, p);
-        go(bound, def);
-        under(Pat.bound_vars(p) @ bound, [body]);
-      | Theorem(p, stmt, body) =>
-        go_pat(bound, p);
-        go(bound, stmt);
-        under(Pat.bound_vars(p) @ bound, [body]);
-      | Forall(p, body) =>
-        go_pat(bound, p);
-        under(Pat.bound_vars(p) @ bound, [body]);
-      | Match(scrut, cases) =>
-        go(bound, scrut);
-        List.iter(
-          ~f=
-            ((p, body)) => {
-              go_pat(bound, p);
-              under(Pat.bound_vars(p) @ bound, [body]);
-            },
-          cases,
-        );
-      // Only the body, as above: names in the env's values aren't seen.
-      | Closure(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | DynamicErrorHole(_)
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | DrvQuote(_)
-      | ListLit(_)
-      | Constructor(_)
-      | TypFun(_)
-      | Tuple(_)
-      | Label(_)
-      | ExplicitNonlabel
-      | TupLabel(_)
-      | Dot(_)
-      | LivelitName(_)
-      | ProofObject(_)
-      | TyAlias(_)
-      | Use(_)
-      | Ap(_)
-      | TypAp(_)
-      | DeferredAp(_)
-      | If(_)
-      | Seq(_)
-      | Test(_)
-      | HintedTest(_)
-      | Filter(_)
-      | Parens(_)
-      | Projector(_)
-      | Cons(_)
-      | ListConcat(_)
-      | UnOp(_)
-      | BinOp(_)
-      | BuiltinFun(_)
-      | TupleExtension(_)
-      | Asc(_)
-      | Module(_)
-      | ModuleExp(_) => ignore(cont(e))
-      };
+    let under = (bound', es) => List.iter(~f=go(bound'), es);
+    switch (e |> term_of) {
+    | Var(x) =>
+      if (!List.mem(bound, x, ~equal=String.equal)) {
+        found := [x, ...found^];
+      }
+    | Fun(p, body, t, _) =>
+      Option.iter(~f=go_typ(bound), t);
+      go_pat(bound, p);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | FixF(p, body, _) =>
+      go_pat(bound, p);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Let(p, def, body) =>
+      go_pat(bound, p);
+      go(bound, def);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Theorem(p, stmt, body) =>
+      go_pat(bound, p);
+      go(bound, stmt);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Forall(p, body) =>
+      go_pat(bound, p);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Match(scrut, cases) =>
+      go(bound, scrut);
+      List.iter(
+        ~f=
+          ((p, body)) => {
+            go_pat(bound, p);
+            under(Pat.bound_vars(p) @ bound, [body]);
+          },
+        cases,
+      );
+    // Only the body, as above: names in the env's values aren't seen.
+    | Closure(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | ProofObject(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => ignore(cont(e))
     };
     e;
   }
@@ -916,5 +912,5 @@ let occurs_free_any = (vs: list(Var.t), e: t): bool => {
   and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
   and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
   go([], e);
-  found^;
+  List.dedup_and_sort(~compare=String.compare, found^);
 };

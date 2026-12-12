@@ -21,12 +21,14 @@
  KNOWN LIMITATIONS:
   - A binder is renamed whenever the environment lists its name, even
     when it would capture nothing.
-  - A closure inside the expression itself, rather than in a value put
-    into it, is not looked into when listing names, so a binder above it
-    can capture a name free in its environment (#3019).
+  - A closure, or a FixF carrying an environment, inside the expression
+    itself, rather than in a value put into it, is not looked into when
+    listing names, so a binder above it can capture a name free in its
+    environment (#3019).
  */
 
-/* Every variable named in `e`, free or bound. */
+/* Every name `e` uses as a variable, free or bound (binders that are
+ * never used aren't listed). */
 let var_names = (e: Exp.t): list(Var.t) => {
   let found = ref([]);
   let _: Exp.t =
@@ -44,9 +46,6 @@ let var_names = (e: Exp.t): list(Var.t) => {
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 
-let free_vars = (e: Exp.t): list(Var.t) =>
-  List.filter(var_names(e), ~f=x => Exp.occurs_free_any([x], e));
-
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
   go(list_free_names(env, exp), exp)
 
@@ -58,7 +57,7 @@ and list_free_names = (env: Environment.t(Exp.t), exp: Exp.t) => {
     List.concat_map(var_names(exp), ~f=y =>
       switch (Environment.lookup(env, y)) {
       | Some({term: Var(x), _}) when String.equal(x, y) => []
-      | Some(v) => free_vars(in_exp(Environment.empty, v))
+      | Some(v) => Exp.free_vars(in_exp(Environment.empty, v))
       | None => []
       }
     );
@@ -66,7 +65,7 @@ and list_free_names = (env: Environment.t(Exp.t), exp: Exp.t) => {
   | [] => env
   | names =>
     names
-    @ List.filter(free_vars(exp), ~f=unlisted)
+    @ List.filter(Exp.free_vars(exp), ~f=unlisted)
     |> List.dedup_and_sort(~compare=String.compare)
     |> List.fold(~init=env, ~f=(env, x) =>
          Environment.extend(env, (x, Exp.fresh(Var(x))))
