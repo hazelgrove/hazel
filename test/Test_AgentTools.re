@@ -85,9 +85,9 @@ let run_insert_at_program_boundary =
       /* Mirror AgentToolCallHandler: boundary inserts normalize and
          re-indent like the dispatch path. */
       Ok(
-        CompositionGo.Local.PerformUtils.normalize_top_level(
+        CompositionGo.Local.PerformUtils.materialize_and_normalize(
           ~before=z,
-          CompositionGo.Local.PerformUtils.materialize(~before=z, new_z),
+          new_z,
         )
         |> LocalReformat.go_region(~before_pieces),
       );

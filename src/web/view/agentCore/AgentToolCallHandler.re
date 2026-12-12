@@ -243,9 +243,9 @@ let update =
         );
       } else {
         let final_z =
-          CompositionGo.Local.PerformUtils.normalize_top_level(
+          CompositionGo.Local.PerformUtils.materialize_and_normalize(
             ~before=z,
-            CompositionGo.Local.PerformUtils.materialize(~before=z, new_z),
+            new_z,
           )
           |> LocalReformat.go_region(~before_pieces);
         let new_editor_model = Editor.Model.mk(final_z, ~root=Exp);

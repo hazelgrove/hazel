@@ -777,35 +777,38 @@ module Local = {
       let inner = List.init(max(0, n - 1), ~f=k => k);
       let binding = k =>
         is_binding_tile(toks[k]) && is_binding_tile(toks[k + 1]);
-      let origins = k =>
-        List.fold_left(gaps[k], ~init=[], ~f=(os, p) =>
-          switch (from(p)) {
-          | Some(j) when !List.mem(os, j, ~equal=Int.equal) => os @ [j]
-          | _ => os
-          }
+      /* the old gaps each gap draws from, in order */
+      let origins =
+        Array.map(gaps, ~f=gap =>
+          List.fold_left(gap, ~init=[], ~f=(os, p) =>
+            switch (from(p)) {
+            | Some(j) when !List.mem(os, j, ~equal=Int.equal) => [j, ...os]
+            | _ => os
+            }
+          )
+          |> List.rev
         );
       let settled =
         inner
         |> List.filter_map(~f=k =>
-             switch (origins(k)) {
+             switch (origins[k]) {
              | [] => None
              | os =>
-               let j =
-                 binding(k)
-                   ? List.hd_exn(os) : List.nth_exn(os, List.length(os) - 1);
+               let j = binding(k) ? List.hd_exn(os) : List.last_exn(os);
                let (kept, dropped) =
                  List.partition_tf(gaps[k], ~f=p => from(p) == Some(j));
                List.for_all(dropped, ~f=is_ws)
                  ? Some((k, dropped == [] ? gaps[k] : kept)) : None;
              }
            );
+      let settled_at = Int.Map.of_alist_exn(settled);
       let joins =
         inner |> List.filter(~f=binding) |> List.mapi(~f=(i, k) => (i, k));
       let clean = List.for_all(~f=is_ws);
       let sources =
         joins
         |> List.filter_map(~f=((i, k)) =>
-             switch (List.Assoc.find(settled, k, ~equal=Int.equal)) {
+             switch (Map.find(settled_at, k)) {
              | Some(g) when clean(g) => Some((i, g))
              | _ => None
              }
@@ -819,7 +822,7 @@ module Local = {
       let copies =
         joins
         |> List.filter_map(~f=((i, k)) =>
-             origins(k) == [] && clean(gaps[k])
+             origins[k] == [] && clean(gaps[k])
                ? switch (nearest(i, sources)) {
                  | Some(g) => Some((k, copy_ws(gaps[k], g)))
                  | None when one_line =>
@@ -828,12 +831,10 @@ module Local = {
                  }
                : None
            );
+      /* settled and copied gaps are disjoint: copies have no origins */
       let fixed = settled @ copies;
-      let gap = k =>
-        switch (List.Assoc.find(fixed, k, ~equal=Int.equal)) {
-        | Some(g) => g
-        | None => gaps[k]
-        };
+      let fixed_at = Int.Map.of_alist_exn(fixed);
+      let gap = k => Option.value(Map.find(fixed_at, k), ~default=gaps[k]);
       let keep = fixed |> List.concat_map(~f=snd) |> ids;
       let g0' = List.filter(g0, ~f=p => from(p) == None || !is_ws(p));
       List.for_all(fixed, ~f=((k, g)) => phys_equal(g, gaps[k]))
@@ -850,8 +851,9 @@ module Local = {
       normalize_runs(~before, ~keep, seg);
     };
 
-    let normalize_module_bodies = (~before=[], seg: Segment.t): Segment.t => {
-      let originals = EditIdentity.index(before);
+    /* `originals` indexes the old program (EditIdentity.index). */
+    let normalize_module_bodies =
+        (~originals: Id.Map.t(Piece.t), seg: Segment.t): Segment.t => {
       let rec walk = ps => {
         let next = List.map(ps, ~f=piece);
         Segment.ptr_eq(next, ps) ? ps : next;
@@ -898,10 +900,10 @@ module Local = {
     /* Materialize the edit's completions. The spacing repair skips what
        the edit left unchanged: that text was lexed, so a bare junction
        there (`{let`) is authored, not a glom. `unchanged` compares each
-       piece with its old version, so on a changed spine it is
-       O(size × depth); fine at slide sizes. */
-    let materialize = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
-      let originals = EditIdentity.index(Zipper.unselect_and_zip(before));
+       piece with its old version (`originals` indexes the old program),
+       so on a changed spine it is O(size × depth); fine at slide sizes. */
+    let materialize_against =
+        (~originals: Id.Map.t(Piece.t), z: Zipper.t): Zipper.t => {
       let unchanged = (p: Piece.t) =>
         switch (Id.Map.find(originals, Piece.id(p))) {
         | Some(old) => phys_equal(old, p) || Poly.compare(old, p) == 0
@@ -909,20 +911,28 @@ module Local = {
         };
       Materialize.all(~skip=unchanged, z, ~root=Exp);
     };
+    let materialize = (~before: Zipper.t, z: Zipper.t): Zipper.t =>
+      materialize_against(
+        ~originals=EditIdentity.index(Zipper.unselect_and_zip(before)),
+        z,
+      );
 
-    /* The edit's old program supplies boundary witnesses and sharing.
-       Unchanged subtrees are skipped; only new joins receive formatting.
-       Unchanged results avoid reconstruction; rebuilt results retain overlays. */
-    let normalize_top_level = (~before=?, z: Zipper.t): Zipper.t => {
+    /* Settle an edit from `before` to `z`: materialize its completions,
+       then normalize the top level and module bodies. The old program
+       supplies boundary witnesses and sharing, indexed once for every
+       pass. Unchanged subtrees are skipped; only new joins receive
+       formatting. Unchanged results avoid reconstruction; rebuilt results
+       retain overlays. */
+    let materialize_and_normalize = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+      let old = Zipper.unselect_and_zip(before);
+      let originals = EditIdentity.index(old);
+      let z = materialize_against(~originals, z);
       let after = Zipper.unselect_and_zip(z);
-      let old =
-        Option.map(before, ~f=Zipper.unselect_and_zip)
-        |> Option.value(~default=[]);
       let next =
         after
         |> normalize_top_level_whitespace(~before=old)
-        |> normalize_module_bodies(~before=old)
-        |> EditIdentity.restore(before == None ? after : old, _);
+        |> normalize_module_bodies(~originals)
+        |> EditIdentity.restore(~originals, old, _);
       Segment.ptr_eq(next, after)
         ? z
         : {
@@ -1932,10 +1942,7 @@ module Local = {
         | Ok(new_z) =>
           Ok(
             PerfTimer.time("normalize", () =>
-              PerformUtils.normalize_top_level(
-                ~before=z,
-                PerformUtils.materialize(~before=z, new_z),
-              )
+              PerformUtils.materialize_and_normalize(~before=z, new_z)
             ),
           )
         | Error(e) => Error(e)
