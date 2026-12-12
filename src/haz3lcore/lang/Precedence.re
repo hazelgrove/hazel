@@ -74,6 +74,8 @@ let and_ = 32 |> right_associative;
 // true && _____
 // _____ || false
 let or_ = 33 |> right_associative;
+// false || _____
+// _____ ==> false
 
 // Material implication `==>` (also used in Derivation Mode)
 // A /\ B \/ C ==> D
@@ -81,7 +83,7 @@ let or_ = 33 |> right_associative;
 // a || b ==> c || d parses as (a || b) ==> (c || d);
 // a ==> b ==> c parses as a ==> (b ==> c)
 let impl = 34 |> right_associative;
-// false || _____
+// false ==> _____
 /* Strictly looser than every binary operator (including `impl`), so
    `a ==> b ⧖ c` groups as `(a ==> b) ⧖ c`, matching Parser.mly. */
 let concave_grout = 35;
