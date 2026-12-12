@@ -473,6 +473,8 @@ let rec parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_pat =
     parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_mpat =
+    parenthesize_mpat(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let paren_at = paren_at(~parenthesization);
@@ -752,7 +754,13 @@ let rec parenthesize =
     )
     |> rewrap
   | Module(_) => exp /* Phase 1.2: proper module parenthesization */
-  | ModuleExp(_) => exp
+  | ModuleExp(mp, def, body) =>
+    ModuleExp(
+      parenthesize_mpat(mp),
+      def, // Phase 1.2: proper module parenthesization
+      body,
+    )
+    |> rewrap
   };
 }
 and parenthesize_pat =
@@ -994,6 +1002,47 @@ and parenthesize_typ =
   };
 }
 
+and parenthesize_mpat =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      mpat: MPat.t,
+    )
+    : MPat.t => {
+  let parenthesize_mpat =
+    parenthesize_mpat(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_typ =
+    parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
+  let paren_typ_at = paren_typ_at(~parenthesization);
+  let (term, rewrap: MPat.term => MPat.t) = IdTagged.unwrap(mpat);
+  switch (term) {
+  // Indivisible forms don't change
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole => mpat
+  | MultiHole(xs) =>
+    MultiHole(
+      List.map(
+        ~f=
+          parenthesize_any(
+            ~parenthesization,
+            ~show_ascriptions,
+            ~show_filters,
+          ),
+        xs,
+      ),
+    )
+    |> rewrap
+  // Other forms
+  | Asc(inner, t) =>
+    Asc(
+      parenthesize_mpat(inner),
+      parenthesize_typ(t) |> paren_typ_at(Precedence.asc),
+    )
+    |> rewrap
+  };
+}
 and parenthesize_tpat =
     (
       ~parenthesization: Settings.parenthesization,
@@ -1138,13 +1187,21 @@ and parenthesize_any =
         r,
       ),
     )
-  /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
+  | MPat(mp) =>
+    MPat(
+      parenthesize_mpat(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        mp,
+      ),
+    )
+  /* Parenthesization for Drv, Mod, Sig, and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
   | Mod(_) => any
   | Sig(_) => any
-  | MPat(_) => any
   | Any(_) => any
   };
 

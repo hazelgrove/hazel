@@ -97,6 +97,47 @@ let tests = (
       | _ => Alcotest.fail("Failed to parse the ascription")
       }
     ),
+    test_case(
+      "A module pattern's ascribed type is parenthesized by precedence",
+      `Quick,
+      () => {
+        let src = "module M : (Int -> Int) -> Int = { let x = 1 } in M";
+        switch (Parser.to_term(src, ~root=Exp)) {
+        | Some({term: ModuleExp(mp, def, body), _} as parsed) =>
+          // Strip the parsed parentheses, as a term built in code would lack them
+          let (mp_term: Grammar.mpat_term(_), mp_rewrap) =
+            IdTagged.unwrap(mp);
+          let mp =
+            switch (mp_term) {
+            | Asc(
+                inner,
+                {term: Arrow({term: Parens(dom), _}, cod), _} as t,
+              ) =>
+              mp_rewrap(
+                Asc(
+                  inner,
+                  {
+                    ...t,
+                    term: Arrow(dom, cod),
+                  },
+                ): Grammar.mpat_term(_),
+              )
+            | _ => Alcotest.fail("Unexpected module pattern")
+            };
+          let e: Exp.t = {
+            ...parsed,
+            term: ModuleExp(mp, def, body),
+          };
+          check(
+            string,
+            "module",
+            print_seg(exp_to_segment(parsed)),
+            print_seg(exp_to_segment(e)),
+          );
+        | _ => Alcotest.fail("Failed to parse")
+        };
+      },
+    ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
       switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
       | Some(e) =>
