@@ -1647,8 +1647,8 @@ let ^world = {
       mm_land(ln(buf, 0., float_of_int(c) /. 4., float_of_int(t) /. 4.), rest, c + 1)
     end;
   # a list of drawing put on the buffer in its order (both newest first) #
-  let rev_onto_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | _ => app_f(xs, acc) end;
   let app_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: rest => x :: app_f(rest, acc) end;
+  let rev_onto_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | _ => app_f(xs, acc) end;
   let minimap_ops : (Game, Model) -> [Float] = fun (w, m) ->
     let b = rect(fill([], 0., 9418751.), 0., 0., 0., mw, mh) in
     let b = fill(b, 0., 7029815.) in

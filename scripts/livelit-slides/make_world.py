@@ -565,8 +565,8 @@ let mm_land : ([Float], [Int], Int) -> [Float] = fun (buf, tops, c) ->
     mm_land(ln(buf, 0., float_of_int(c) /. 4., float_of_int(t) /. 4.), rest, c + 1)
   end;
 # a list of drawing put on the buffer in its order (both newest first) #
-let rev_onto_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | _ => app_f(xs, acc) end;
 let app_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: rest => x :: app_f(rest, acc) end;
+let rev_onto_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | _ => app_f(xs, acc) end;
 let minimap_ops : (Game, Model) -> [Float] = fun (w, m) ->
   let b = rect(fill([], 0., 9418751.), 0., 0., 0., mw, mh) in
   let b = fill(b, 0., 7029815.) in
@@ -643,6 +643,23 @@ let expand = Functional(fun m : Model -> case m.play | Waiting => (x = 0., y = 0
 let shape = Block(140, 36)
 '''
 
+# (^ticket(1018)) a livelit's member sees only the members above it, and a use of one defined below is a type error that
+# leaves the slide on its first view (twice on 12-12: gem_ops, app_f): refuse to write such a slide
+import re as _re
+_defs = {}
+_lines = GLUE.split("\n")
+for _i, _l in enumerate(_lines):
+    _m = _re.match(r"let (\w+)\b", _l)
+    if _m and _m.group(1) not in _defs: _defs[_m.group(1)] = _i
+_bad = []
+for _i, _l in enumerate(_lines):
+    _code = _re.sub(r"#[^#]*#?", "", _l)
+    for _w in _re.findall(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", _code):
+        if _w in _defs and _defs[_w] > _i and not _re.match(r"\s+let " + _w + r"\b", _l):
+            # (a local let of the same name, deeper, is not the member)
+            _local = any(_re.match(r"\s+let " + _w + r"\b", _lines[_j]) for _j in range(max(0, _i - 40), _i + 1))
+            if not _local: _bad.append(f"{_w} (used on glue line {_i + 1}, defined on {_defs[_w] + 1})")
+if _bad: sys.exit("make_world.py: used before it is defined: " + ", ".join(sorted(set(_bad))))
 head = ("# Gnome World (^ticket(1018)): Gnome world's rules as a livelit, its model #\n"
         "# foreign. Level 1's land from the world's plan, the gnome's step by the #\n"
         "# rules, digging, gems and falling boulders, a camera that scrolls after it #\n"
