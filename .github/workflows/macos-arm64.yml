@@ -21,11 +21,8 @@ on:
       - dev
   workflow_dispatch:
 
-# Each push to dev is checked on its own, never cancelled by the next one, so
-# a red run always points at the commit that broke it.
-concurrency:
-  group: macos-arm64-${{ github.run_id }}
-  cancel-in-progress: false
+# No `concurrency:` block on purpose: each push to dev is checked on its own and
+# never cancelled by the next one, so a red run points at the commit that broke it.
 
 jobs:
   Build:
