@@ -274,6 +274,29 @@ let splice_tests = [
     },
   ),
   test_case(
+    "padding inside a parenthesized cell value stays outside the cell",
+    `Quick,
+    () => {
+      /* `( x + 1 )` and `(x + 1)` are the same cell: the whitespace (and
+       * any comment) just inside the parentheses goes beside the splice,
+       * as it does for an unparenthesized value. */
+      let src = "[(a=( x + 1 ), b=(f(y) #c# ))]";
+      let spliced = parse_segment_exn(src) |> splice_of_segment_exn;
+      let cells = ["x + 1", "f(y)"];
+      Alcotest.(check(list(string), "cells", cells, splice_texts(spliced)));
+      let printed = seg_text(spliced);
+      let respliced = parse_segment_exn(printed) |> splice_of_segment_exn;
+      Alcotest.(
+        check(
+          list(string),
+          "cells after print and reparse",
+          cells,
+          splice_texts(respliced),
+        )
+      );
+    },
+  ),
+  test_case(
     "empty (hole) cells unsplice and print without parentheses",
     `Quick,
     () => {

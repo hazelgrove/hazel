@@ -106,9 +106,19 @@ let wrap_cell_value = (cell: Base.segment): Base.segment => {
   | []
   | [Splice(_)] => cell
   | [p] =>
-    let inner = Piece.unparenthesize(p);
-    let content = Base.splice_needs_parens(inner) ? inner : core;
-    label_prefix @ lead @ [Piece.mk_splice(content)] @ trail;
+    /* The inside's outer secondary moves out beside the splice, as in
+     * the multi-piece case, so `( x + 1 )` and `(x + 1)` give the same
+     * cell; comments are kept, just outside the cell. */
+    let (ilead, inner, itrail) =
+      split_outer_secondary(Piece.unparenthesize(p));
+    Base.splice_needs_parens(inner)
+      ? label_prefix
+        @ lead
+        @ ilead
+        @ [Piece.mk_splice(inner)]
+        @ itrail
+        @ trail
+      : label_prefix @ lead @ [Piece.mk_splice(core)] @ trail;
   | [_, _, ..._] => label_prefix @ lead @ [Piece.mk_splice(core)] @ trail
   };
 };
