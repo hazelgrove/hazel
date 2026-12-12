@@ -84,6 +84,39 @@ let parse = (s: string): Exp.t =>
   | None => fail("Failed to parse: " ++ s)
   };
 
+/* Unwrap the single-cell messages the fixtures build. The message variants are
+ * matched exhaustively, so a new constructor has to be considered here rather
+ * than slipping past a shape assertion. */
+let batch_of_request = (msg: WorkerServer.ClientMessage.t) => {
+  let WorkerServer.ClientMessage.Evaluate({batch, _}) = msg;
+  batch;
+};
+
+let response_of_message =
+    (msg: WorkerServer.ServerMessage.t): WorkerServer.Response.t =>
+  switch (msg) {
+  | WorkerServer.ServerMessage.Result({response, _}) => response
+  | WorkerServer.ServerMessage.Ack(_)
+  | WorkerServer.ServerMessage.ReusePlan(_)
+  | WorkerServer.ServerMessage.Stream(_)
+  | WorkerServer.ServerMessage.Coverage(_) =>
+    fail("expected a Result message")
+  };
+
+let request_cell = (msg: WorkerServer.ClientMessage.t) =>
+  switch (batch_of_request(msg)) {
+  | [("cell", value)] => value
+  | _ => fail("expected exactly one \"cell\" request")
+  };
+
+let response_cell =
+    (msg: WorkerServer.ServerMessage.t): (Exp.t, EvaluatorState.t) =>
+  switch (response_of_message(msg)) {
+  | [("cell", Ok(result))] => result
+  | [("cell", Error(_))] => fail("\"cell\" evaluated to an error")
+  | _ => fail("expected exactly one \"cell\" response")
+  };
+
 /* Marshal must stay depth-proof: a `Parens`-nesting 20k deep round-trips
  * through structuredClone. Built iteratively so the fixture itself doesn't
  * recurse; compared as marshaled bytes since polymorphic `=` would recurse. */
@@ -117,14 +150,8 @@ let test_isomorphic =
     () => {
       let rt = rt_of_encoding(encoding);
       let e = parse("let x = [1, 2, 3] in x");
-      switch (rt(~clone=true, response_of_exp(e))) {
-      | WorkerServer.ServerMessage.Result({
-          response: [("cell", Ok((e', _))), ..._],
-          _,
-        }) =>
-        check(bool, "decoded equals original", true, Exp.fast_equal(e, e'))
-      | _ => fail("round-trip did not preserve response shape")
-      };
+      let (e', _) = response_cell(rt(~clone=true, response_of_exp(e)));
+      check(bool, "decoded equals original", true, Exp.fast_equal(e, e'));
     },
   );
 
@@ -145,7 +172,11 @@ let test_eval_time_round_trips = (): test_case(_) =>
           true,
           Core.Time_ns.Span.equal(span, eval_time),
         )
-      | _ => fail("round-trip did not preserve response shape")
+      | WorkerServer.ServerMessage.Ack(_)
+      | WorkerServer.ServerMessage.ReusePlan(_)
+      | WorkerServer.ServerMessage.Stream(_)
+      | WorkerServer.ServerMessage.Coverage(_) =>
+        fail("round-trip did not preserve response shape")
       };
     },
   );
@@ -198,6 +229,12 @@ let extract_float_exp = (e: Exp.t): float =>
   | _ => fail("expected Atom(Float(_))")
   };
 
+let extract_parens_exp = (e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Parens(inner) => inner
+  | _ => fail("expected Parens")
+  };
+
 let extract_tuple_exps = (e: Exp.t): list(Exp.t) =>
   switch (e.term) {
   | Tuple(es) => es
@@ -246,14 +283,9 @@ let test_marshal_float_round_trip = (): test_case(_) =>
           let e = Exp.fresh(Atom(Float(f)));
           /* Request direction */
           let req_msg = request_of_exp(e);
-          switch (rt_req(~clone=true, req_msg)) {
-          | WorkerServer.ClientMessage.Evaluate({
-              batch: [("cell", {expr: e', _})],
-              _,
-            }) =>
-            check_float_bits("req " ++ name, f, extract_float_exp(e'))
-          | _ => fail("request round-trip did not preserve shape")
-          };
+          let {expr: e', _}: WorkerServer.Request.value =
+            request_cell(rt_req(~clone=true, req_msg));
+          check_float_bits("req " ++ name, f, extract_float_exp(e'));
           /* Caller's input must remain unmutated after encode */
           check_float_bits(
             "input unmutated after req " ++ name,
@@ -262,14 +294,8 @@ let test_marshal_float_round_trip = (): test_case(_) =>
           );
           /* Response direction */
           let resp_msg = response_of_exp(e);
-          switch (rt_resp(~clone=true, resp_msg)) {
-          | WorkerServer.ServerMessage.Result({
-              response: [("cell", Ok((e', _)))],
-              _,
-            }) =>
-            check_float_bits("resp " ++ name, f, extract_float_exp(e'))
-          | _ => fail("response round-trip did not preserve shape")
-          };
+          let (e', _) = response_cell(rt_resp(~clone=true, resp_msg));
+          check_float_bits("resp " ++ name, f, extract_float_exp(e'));
           check_float_bits(
             "input unmutated after resp " ++ name,
             f,
@@ -292,45 +318,30 @@ let test_marshal_float_round_trip = (): test_case(_) =>
         Exp.fresh(
           Tuple(List.map(mixed, ~f=f => Exp.fresh(Atom(Float(f))))),
         );
-      switch (rt_req(~clone=true, request_of_exp(tuple_exp))) {
-      | WorkerServer.ClientMessage.Evaluate({
-          batch: [("cell", {expr: e', _})],
-          _,
-        }) =>
-        List.iter2_exn(mixed, extract_float_tuple(e'), ~f=(a, b) =>
-          check_float_bits("req mixed", a, b)
-        )
-      | _ => fail("mixed request did not preserve shape")
-      };
-      switch (rt_resp(~clone=true, response_of_exp(tuple_exp))) {
-      | WorkerServer.ServerMessage.Result({
-          response: [("cell", Ok((e', _)))],
-          _,
-        }) =>
-        List.iter2_exn(mixed, extract_float_tuple(e'), ~f=(a, b) =>
-          check_float_bits("resp mixed", a, b)
-        )
-      | _ => fail("mixed response did not preserve shape")
-      };
+      let {expr: e', _}: WorkerServer.Request.value =
+        request_cell(rt_req(~clone=true, request_of_exp(tuple_exp)));
+      List.iter2_exn(mixed, extract_float_tuple(e'), ~f=(a, b) =>
+        check_float_bits("req mixed", a, b)
+      );
+      let (e', _) =
+        response_cell(rt_resp(~clone=true, response_of_exp(tuple_exp)));
+      List.iter2_exn(mixed, extract_float_tuple(e'), ~f=(a, b) =>
+        check_float_bits("resp mixed", a, b)
+      );
       /* Explicitly verify display formatting of -0.0 vs 0.0 after round-trip. */
-      switch (
-        rt_resp(
-          ~clone=true,
-          response_of_exp(Exp.fresh(Atom(Float(-0.0)))),
-        )
-      ) {
-      | WorkerServer.ServerMessage.Result({
-          response: [("cell", Ok(({term: Atom(Float(f)), _}, _)))],
-          _,
-        }) =>
-        check(
-          string,
-          "-0.0 formats with minus sign",
-          "-0.000000",
-          Atom.to_literal(Float(f)),
-        )
-      | _ => fail("expected Atom(Float(-0.0))")
-      };
+      let (e', _) =
+        response_cell(
+          rt_resp(
+            ~clone=true,
+            response_of_exp(Exp.fresh(Atom(Float(-0.0)))),
+          ),
+        );
+      check(
+        string,
+        "-0.0 formats with minus sign",
+        "-0.000000",
+        Atom.to_literal(Float(extract_float_exp(e'))),
+      );
     },
   );
 
@@ -412,30 +423,17 @@ let test_marshal_neg_zero_edge_cases = (): test_case(_) =>
           );
         | _ => fail(label ++ ": expected 2-element Tuple")
         };
-      let WorkerServer.ClientMessage.Evaluate({batch: req_batch, _}) =
-        rt_req(~clone=true, request_of_exp(dag_exp));
-      switch (req_batch) {
-      | [("cell", {expr: e', _})] => check_dag("req DAG", e')
-      | _ => fail("req DAG did not preserve batch shape")
-      };
+      let {expr: e', _}: WorkerServer.Request.value =
+        request_cell(rt_req(~clone=true, request_of_exp(dag_exp)));
+      check_dag("req DAG", e');
       check_float_bits(
         "shared input unmutated after req",
         -0.0,
         extract_float_exp(shared_neg_zero),
       );
-      switch (rt_resp(~clone=true, response_of_exp(dag_exp))) {
-      | WorkerServer.ServerMessage.Result({
-          response: [("cell", Ok((e', _)))],
-          _,
-        }) =>
-        check_dag("resp DAG", e')
-      | WorkerServer.ServerMessage.Result(_)
-      | WorkerServer.ServerMessage.Ack(_)
-      | WorkerServer.ServerMessage.ReusePlan(_)
-      | WorkerServer.ServerMessage.Stream(_)
-      | WorkerServer.ServerMessage.Coverage(_) =>
-        fail("resp DAG did not preserve response shape")
-      };
+      let (e', _) =
+        response_cell(rt_resp(~clone=true, response_of_exp(dag_exp)));
+      check_dag("resp DAG", e');
       check_float_bits(
         "shared input unmutated after resp",
         -0.0,
@@ -539,32 +537,22 @@ let test_marshal_float_in_state_and_program = (): test_case(_) =>
       let rt_resp = rt_of_encoding((module WorkerServer.Active));
       /* Typical program round-trip in both directions */
       let prog = parse("let x = 1.5 +. -0.0 in (x, 0.0, -0.0)");
-      switch (rt_req(~clone=true, request_of_exp(prog))) {
-      | WorkerServer.ClientMessage.Evaluate({
-          batch: [("cell", {expr: prog', _})],
-          _,
-        }) =>
-        check(
-          bool,
-          "req program preserved",
-          true,
-          Exp.fast_equal(prog, prog'),
-        )
-      | _ => fail("request round-trip did not preserve shape")
-      };
-      switch (rt_resp(~clone=true, response_of_exp(prog))) {
-      | WorkerServer.ServerMessage.Result({
-          response: [("cell", Ok((prog', _)))],
-          _,
-        }) =>
-        check(
-          bool,
-          "resp program preserved",
-          true,
-          Exp.fast_equal(prog, prog'),
-        )
-      | _ => fail("response round-trip did not preserve shape")
-      };
+      let {expr: prog', _}: WorkerServer.Request.value =
+        request_cell(rt_req(~clone=true, request_of_exp(prog)));
+      check(
+        bool,
+        "req program preserved",
+        true,
+        Exp.fast_equal(prog, prog'),
+      );
+      let (prog', _) =
+        response_cell(rt_resp(~clone=true, response_of_exp(prog)));
+      check(
+        bool,
+        "resp program preserved",
+        true,
+        Exp.fast_equal(prog, prog'),
+      );
       /* Sample.t carries both a float `time` field and a DHExp `value`. */
       let sid = Id.mk();
       let sample: Sample.t = {
@@ -593,23 +581,17 @@ let test_marshal_float_in_state_and_program = (): test_case(_) =>
           ],
           eval_time,
         });
-      switch (rt_resp(~clone=true, resp)) {
-      | WorkerServer.ServerMessage.Result({
-          response: [("cell", Ok((e', state')))],
-          _,
-        }) =>
-        check_float_bits("result 1e-310", 1e-310, extract_float_exp(e'));
-        switch (Sample.Map.lookup(sid, state'.probes)) {
-        | Some([s']) =>
-          check_float_bits("sample.time -0.0", -0.0, s'.time);
-          check_float_bits(
-            "sample.value -0.0",
-            -0.0,
-            extract_float_exp(s'.value),
-          );
-        | _ => fail("expected one probe sample")
-        };
-      | _ => fail("response round-trip did not preserve shape")
+      let (e', state') = response_cell(rt_resp(~clone=true, resp));
+      check_float_bits("result 1e-310", 1e-310, extract_float_exp(e'));
+      switch (Sample.Map.lookup(sid, state'.probes)) {
+      | Some([s']) =>
+        check_float_bits("sample.time -0.0", -0.0, s'.time);
+        check_float_bits(
+          "sample.value -0.0",
+          -0.0,
+          extract_float_exp(s'.value),
+        );
+      | _ => fail("expected one probe sample")
       };
     },
   );
@@ -625,26 +607,13 @@ let test_marshal_deep_neg_zero = (): test_case(_) =>
         e := Exp.fresh(Parens(e^));
       };
       let rt_resp = rt_of_encoding((module WorkerServer.Active));
-      switch (rt_resp(~clone=true, response_of_exp(e^))) {
-      | WorkerServer.ServerMessage.Result({
-          response: [("cell", Ok((e', _)))],
-          _,
-        }) =>
-        let cur = ref(e');
-        let depth = ref(0);
-        while (switch (cur^.term) {
-               | Parens(inner) =>
-                 cur := inner;
-                 incr(depth);
-                 true;
-               | _ => false
-               }) {
-          ();
-        };
-        check(int, "unwrapped 20k parens", 20000, depth^);
-        check_float_bits("leaf -0.0", -0.0, extract_float_exp(cur^));
-      | _ => fail("deep -0.0 response did not preserve shape")
+      let (e', _) =
+        response_cell(rt_resp(~clone=true, response_of_exp(e^)));
+      let cur = ref(e');
+      for (_ in 1 to 20000) {
+        cur := extract_parens_exp(cur^);
       };
+      check_float_bits("leaf -0.0", -0.0, extract_float_exp(cur^));
     },
   );
 
@@ -1091,11 +1060,7 @@ let test_worker_neg_zero_regression = (): test_case(_) =>
             request_id: 1,
             batch: [("cell", req_val)],
           });
-        let decoded_req_val =
-          switch (rt_req(~clone=true, client_msg)) {
-          | WorkerServer.ClientMessage.Evaluate({batch: [("cell", v)], _}) => v
-          | _ => fail("decoded request did not preserve shape")
-          };
+        let decoded_req_val = request_cell(rt_req(~clone=true, client_msg));
         let eval_res = WorkerServer.evaluate_sync(decoded_req_val);
         let server_msg =
           WorkerServer.ServerMessage.Result({
@@ -1103,16 +1068,9 @@ let test_worker_neg_zero_regression = (): test_case(_) =>
             response: [("cell", eval_res)],
             eval_time,
           });
-        switch (rt_resp(~clone=true, server_msg)) {
-        | WorkerServer.ServerMessage.Result({
-            response: [("cell", Ok((result_exp, _)))],
-            _,
-          }) => (
-            decoded_req_val.expr,
-            result_exp,
-          )
-        | _ => fail("worker evaluation or response decode failed")
-        };
+        let (result_exp, _) =
+          response_cell(rt_resp(~clone=true, server_msg));
+        (decoded_req_val.expr, result_exp);
       };
       /* 1. Evaluating `-0.0` through the worker returns `-0.0`, not `+0.0`. */
       let (_, neg_zero_result) =
