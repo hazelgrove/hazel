@@ -63,6 +63,42 @@ let unparenthesize = (piece: piece): segment =>
   | _ => [piece]
   };
 
+/* A splice is an implicit group: its content parses as one operand of the
+ * surrounding syntax however loosely it binds (a cell holding `1, 5` is the
+ * tuple `(1, 5)`). Whenever a splice is dissolved into text or into plain
+ * syntax, that grouping must become explicit parentheses, or the program
+ * changes meaning. Parentheses are omitted when the content, ignoring
+ * whitespace and comments, is a single convex piece (an operand on its own);
+ * otherwise they are added, even where the slot's precedence would make
+ * them redundant (e.g. `(f(x))`). */
+let splice_needs_parens = (content: segment): bool => {
+  let convex: Nib.Shape.t => bool =
+    fun
+    | Convex => true
+    | Concave(_) => false;
+  let is_operand =
+    fun
+    | Tile({mold: {nibs: (l, r), _}, _}) =>
+      convex(l.shape) && convex(r.shape)
+    | Grout({shape: Convex, _}) => true
+    | Grout({shape: Concave, _}) => false
+    | Projector(_)
+    | Splice(_) => true
+    | Secondary(_) => false;
+  let is_syntax =
+    fun
+    | Secondary(_) => false
+    | Tile(_)
+    | Grout(_)
+    | Projector(_)
+    | Splice(_) => true;
+  switch (List.filter(is_syntax, content)) {
+  | [] => false /* nothing to group; Piece.mk_splice never makes these */
+  | [p] => !is_operand(p)
+  | [_, _, ..._] => true
+  };
+};
+
 let rec segment_to_string =
         (
           ~holes=" ",
@@ -120,14 +156,16 @@ and piece_to_string =
       projector_to_segment(p),
     )
   | Splice(s) =>
-    segment_to_string(
-      ~holes,
-      ~concave_holes,
-      ~refractors,
-      ~refractor_seg_to_seg,
-      ~projector_to_segment,
-      s.content,
-    )
+    let content =
+      segment_to_string(
+        ~holes,
+        ~concave_holes,
+        ~refractors,
+        ~refractor_seg_to_seg,
+        ~projector_to_segment,
+        s.content,
+      );
+    splice_needs_parens(s.content) ? "(" ++ content ++ ")" : content;
   }
 and tile_to_string =
     (

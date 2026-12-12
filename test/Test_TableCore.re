@@ -193,6 +193,87 @@ let splice_tests = [
     },
   ),
   test_case(
+    "a multi-token cell keeps its grouping when printed or unspliced",
+    `Quick,
+    () => {
+      /* A splice groups its content, so a cell edited to `1, 5` is the
+       * single field a=(1, 5). Printing or unsplicing must say so with
+       * parentheses, or the row reparses as a 3-tuple. */
+      let rec set_first_cell = (seg: Segment.t): Segment.t =>
+        List.map(
+          (p: Haz3lcore.Base.piece) =>
+            switch (p) {
+            | Splice(s) when seg_text(s.content) == "1" => (
+                Splice({
+                  ...s,
+                  content: parse_segment_exn("1, 5"),
+                }): Haz3lcore.Base.piece
+              )
+            | Tile(t) =>
+              Tile({
+                ...t,
+                children: List.map(set_first_cell, t.children),
+              })
+            | p => p
+            },
+          seg,
+        );
+      let edited =
+        parse_segment_exn("[(a=1, b=2)]")
+        |> splice_of_segment_exn
+        |> set_first_cell;
+      let expected = "[(a=(1, 5), b=2)]";
+      Alcotest.(check(string, "printed", expected, seg_text(edited)));
+      Alcotest.(
+        check(
+          string,
+          "unspliced",
+          expected,
+          seg_text(ProjectorPerform.unsplice_segment(edited)),
+        )
+      );
+      Alcotest.(
+        check(
+          string,
+          "a single-token cell gets no parentheses",
+          "[(a=1, b=2)]",
+          seg_text(
+            ProjectorPerform.unsplice_segment(
+              splice_of_segment_exn(parse_segment_exn("[(a=1, b=2)]")),
+            ),
+          ),
+        )
+      );
+    },
+  ),
+  test_case(
+    "empty (hole) cells unsplice and print without parentheses",
+    `Quick,
+    () => {
+      /* A fresh row's cells are splices holding a lone convex grout
+       * (Piece.mk_splice); a hole is already an operand, so dissolving
+       * the splice must not wrap it in parentheses. */
+      let spliced =
+        parse_segment_exn("[(a=1, b=2)]") |> splice_of_segment_exn;
+      let with_row =
+        switch (TableCore.insert_row(spliced, ~at=1, ~template=0)) {
+        | Some(seg) => seg
+        | None => Alcotest.fail("insert_row declined")
+        };
+      /* insert_row adds no space after the row comma */
+      let expected = "[(a=1, b=2),(a=?, b=?)]";
+      Alcotest.(check(string, "printed", expected, seg_text(with_row)));
+      Alcotest.(
+        check(
+          string,
+          "unspliced",
+          expected,
+          seg_text(ProjectorPerform.unsplice_segment(with_row)),
+        )
+      );
+    },
+  ),
+  test_case(
     "rename_label rewrites every row and only label prefixes",
     `Quick,
     () => {
