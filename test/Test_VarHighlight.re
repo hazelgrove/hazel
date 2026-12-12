@@ -562,10 +562,6 @@ let sort_classes_bound = [
   "MPat",
 ];
 
-let every_sort: list(Sort.t) =
-  List.map(~f=s => Sort.Drv(s), DrvSort.all)
-  @ [Any, Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat];
-
 /* The info a comment or whitespace gets from its neighbour, of sort [sort]. */
 let secondary_of_sort = (sort: Sort.t): Info.t =>
   Secondary({
@@ -603,7 +599,38 @@ let test_sort_class_is_bound =
             classes,
           );
         },
-      every_sort,
+      Sort.all,
+    )
+  );
+
+/* Regression: a projector wrapper's sort class came from Sort.show, which
+   names Drv sorts Drv(Exp), ..., classes no stylesheet can match. */
+let test_projector_sort_class_is_bound =
+  test_case("Projector's sort class is one sorts.css binds", `Quick, () =>
+    List.iter(
+      ~f=
+        sort => {
+          let classes =
+            Web.ProjectorView.projector_clss({
+              kind: Fold,
+              sort,
+              indication: None,
+              selected: false,
+              error: false,
+              warning: false,
+            });
+          check(
+            bool,
+            "projector of " ++ Sort.show(sort) ++ " has a bound sort class",
+            true,
+            List.exists(
+              ~f=
+                cls => List.mem(sort_classes_bound, cls, ~equal=String.equal),
+              classes,
+            ),
+          );
+        },
+      Sort.all,
     )
   );
 
@@ -618,6 +645,7 @@ let tests = (
   "VarHighlight",
   [
     test_sort_class_is_bound,
+    test_projector_sort_class_is_bound,
     test_unknown_id_has_no_sort_class,
     test_let_ref_to_binding,
     test_let_binding_to_refs,

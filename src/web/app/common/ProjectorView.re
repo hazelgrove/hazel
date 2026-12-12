@@ -267,7 +267,7 @@ let projector_clss =
       ~view_error: bool=false,
       {kind, sort, indication, selected, error, warning}: Model.status,
     ) =>
-  ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
+  ["projector", ProjectorCore.Kind.name(kind), Sort.class_of(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
