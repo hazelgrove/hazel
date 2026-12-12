@@ -190,7 +190,12 @@ let non_name_chars = operator_chars ++ excluded_chars;
 /* UTF-8-aware rather than StringUtil.match: Js_of_ocaml.Regexp is
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
- * containing byte 0xA0. */
+ * containing byte 0xA0.
+ *
+ * The third alternative keeps a negative exponent's `-` inside a number
+ * (`1e-5`, `2.5E-10`) rather than lexing it as subtraction. It requires a
+ * leading digit, so `_1e-1` is still `_1e - 1`, and only digits and
+ * underscores after the `-`, so `1e-x` and `1e-5a` are still subtraction. */
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
@@ -198,7 +203,7 @@ let is_potential_operand =
       ++ non_name_chars
       ++ "]+)$|^([0-9_]+\\.(?:[^"
       ++ non_name_chars
-      ++ {|\^\$]|\.)*)$|},
+      ++ {|\^\$]|\.)*)$|^([0-9][0-9_]*(?:\.[0-9_]*)?[eE]-[0-9_]*)$|},
     ),
   );
 

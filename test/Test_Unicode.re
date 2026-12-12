@@ -310,6 +310,20 @@ let operator_tests = [
     },
   ),
   test_case(
+    "negative exponent prefixes are operands, but only with digits after `-`",
+    `Quick,
+    () => {
+      List.iter(
+        ~f=s => check(bool, s, true, Token.is_potential_operand(s)),
+        ["1e-", "1e-5", "1.e-5", "2.5E-1_0", "1.e-"],
+      );
+      List.iter(
+        ~f=s => check(bool, s, false, Token.is_potential_operand(s)),
+        ["1e-x", "2.5e-n", "1e-5a", "_1e-1"],
+      );
+    },
+  ),
+  test_case(
     "the non-ASCII whitelist is operator, and it is the Drv vocabulary",
     `Quick,
     () => {
