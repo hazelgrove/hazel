@@ -6308,7 +6308,16 @@ let first_ap_rep_id = (z: Zipper.t): option(Id.t) =>
        switch (any) {
        | Language.Grammar.Exp({term: Ap(_, _, _), _} as e) =>
          Some(Language.IdTagged.rep_id(e))
-       | _ => None
+       | Language.Grammar.Exp(_)
+       | Pat(_)
+       | Typ(_)
+       | TPat(_)
+       | Rul(_)
+       | Drv(_)
+       | Mod(_)
+       | Sig(_)
+       | MPat(_)
+       | Any () => None
        }
      );
 
