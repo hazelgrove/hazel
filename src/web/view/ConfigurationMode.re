@@ -191,16 +191,15 @@ module StoreConfig =
     [@deriving (show({with_path: false}), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Configuration;
+    /* Every slide untouched, i.e. None, the same shape `Model.persist`
+       gives an unedited config. Storing the built-in source as Some(..)
+       here would read as an edit wherever this is saved (`reset`, or Export
+       All of a never-visited Configuration followed by Import All), pinning
+       that copy of the default so later changes to it never arrive. */
     let default = () => (
       0,
       List.map(
-        ~f=
-          x =>
-            Model.default_source(x)
-            |> PairUtil.map_snd(
-                 CellEditor.Model.from_persistent_zipper(~root=Exp),
-               )
-            |> PairUtil.map_snd(Option.some),
+        ~f=c => (Model.persistence_key(c), None),
         Model.all_of_config_type,
       ),
     );
@@ -248,11 +247,10 @@ let colors_source = ((_, slides): Model.persistent): PersistentZipper.t =>
 
 /* Keyed on the slide TEXT, plus the contract's variable names.
 
-   Text rather than the persisted slot because the two sides disagree on
-   shape: the store's `default()` carries the built-in source as `Some(..)`
-   while `Model.persist` collapses an untouched slide to `None`. Keying the
-   slot directly makes those hash differently, and since a stale key only
-   means "recompute", the cache would have silently never hit. The contract
+   Text rather than the persisted slot, so a slot holding the built-in text
+   as `Some(..)` (e.g. one stored by an older build) keys the same as an
+   untouched `None`: both paint the same colors, and since a stale key only
+   means "recompute", keying the slot would just miss the cache. The contract
    goes in so a build that adds a variable does not serve a cache that never
    defines it. */
 let theme_key = (persistent: Model.persistent): string =>

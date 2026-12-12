@@ -79,54 +79,132 @@ let derivation_doc_slides_round_trip = () => {
   );
 };
 
-let configuration_round_trips = () => {
-  HazelDB.kv_clear();
-  let (_, slides) = ConfigurationMode.StoreConfig.default();
-  /* an edited config: the Shortcuts slide emptied and made current */
-  let edited = (
-    1,
-    List.map(
-      ~f=
-        ((key, slide)) =>
-          String.equal(
-            key,
-            ConfigurationMode.Model.persistence_key(Shortcuts),
-          )
-            ? (key, None) : (key, slide),
-      slides,
+module CM = ConfigurationMode;
+
+/* Every slide the user has not edited is stored as None, the "follow the
+   built-in default" sentinel. */
+let untouched_slides = ((_, slides): CM.Model.persistent): list(string) =>
+  List.filter_map(
+    ~f=((key, slide)) => Option.is_some(slide) ? Some(key) : None,
+    slides,
+  );
+
+/* A real edit to the Shortcuts slide, made current, normalized through
+   persist the way the store holds it: Shortcuts Some(..), Colors None. */
+let edited_config = (): CM.Model.persistent => {
+  let text = ShortcutConfiguration.source.backup_text;
+  let edited =
+    Str.global_replace(Str.regexp_string("shortcuts"), "my_shortcuts", text);
+  check(
+    bool,
+    "the edit actually changed the source",
+    true,
+    !String.equal(edited, text),
+  );
+  CM.Model.persist(
+    CM.Model.unpersist(
+      ~settings,
+      (
+        1,
+        [
+          (CM.Model.persistence_key(ColorScheme), None),
+          (
+            CM.Model.persistence_key(Shortcuts),
+            Some(
+              CellEditor.Model.from_persistent_zipper(
+                ~root=Exp,
+                Haz3lcore.PersistentZipper.of_slide_text(edited),
+              ),
+            ),
+          ),
+        ],
+      ),
     ),
   );
-  ConfigurationMode.StoreConfig.save(edited);
+};
+
+let configuration_round_trips = () => {
+  HazelDB.kv_clear();
+  let edited = edited_config();
+  check(
+    list(string),
+    "only the edited slide is stored",
+    [CM.Model.persistence_key(Shortcuts)],
+    untouched_slides(edited),
+  );
+  CM.StoreConfig.save(edited);
   let all = export();
   HazelDB.kv_clear();
   import(all);
   check(
     string,
     "configuration survives export + import",
-    ConfigurationMode.StoreConfig.serialize(edited),
-    ConfigurationMode.StoreConfig.export(),
+    CM.StoreConfig.serialize(edited),
+    CM.StoreConfig.export(),
   );
 };
+
+/* A never-visited Configuration must not come back from a round trip as
+   edited slides: that would pin the built-in Colors and Shortcuts as of the
+   export, so later default changes would never reach this user. */
+let untouched_configuration_stays_untouched = () => {
+  HazelDB.kv_clear();
+  let all = export();
+  HazelDB.kv_clear();
+  import(all);
+  check(
+    list(string),
+    "no slide is stored as edited",
+    [],
+    untouched_slides(CM.StoreConfig.load()),
+  );
+};
+
+let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
+  switch (json) {
+  | `Assoc(fields) =>
+    `Assoc(
+      List.filter(
+        ~f=((k, _)) => !String.equal(k, "configuration"),
+        fields,
+      ),
+    )
+  | _ => fail("export is not a JSON object")
+  };
 
 /* exports made before the configuration field existed still import */
 let pre_configuration_export_imports = () => {
   HazelDB.kv_clear();
-  let json =
+  let all =
     export()
     |> Export.yojson_of_all
-    |> (
-      fun
-      | `Assoc(fields) =>
-        `Assoc(
-          List.filter(
-            ~f=((k, _)) => !String.equal(k, "configuration"),
-            fields,
-          ),
-        )
-      | j => j
-    );
-  let all = Export.all_of_yojson(json);
+    |> drop_configuration
+    |> Export.all_of_yojson;
   check(string, "configuration defaults to empty", "", all.configuration);
+};
+
+/* ...and leave the Configuration already stored alone */
+let pre_configuration_import_keeps_configuration = () => {
+  HazelDB.kv_clear();
+  let old_export =
+    export()
+    |> Export.yojson_of_all
+    |> drop_configuration
+    |> Yojson.Safe.to_string;
+  let edited = edited_config();
+  CM.StoreConfig.save(edited);
+  Export.import_all(
+    ~import_log=_ => (),
+    old_export,
+    ~exercise_specs=ExerciseSettings.exercises,
+    ~tutorial_specs=TutorialSettings.lessons,
+  );
+  check(
+    string,
+    "stored configuration is unchanged",
+    CM.StoreConfig.serialize(edited),
+    CM.StoreConfig.export(),
+  );
 };
 
 let tests = (
@@ -148,9 +226,19 @@ let tests = (
       configuration_round_trips,
     ),
     test_case(
+      "an untouched configuration stays untouched after export + import",
+      `Quick,
+      untouched_configuration_stays_untouched,
+    ),
+    test_case(
       "exports without a configuration field still parse",
       `Quick,
       pre_configuration_export_imports,
+    ),
+    test_case(
+      "importing an export without configuration keeps the stored one",
+      `Quick,
+      pre_configuration_import_keeps_configuration,
     ),
   ],
 );
