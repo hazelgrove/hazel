@@ -1215,20 +1215,35 @@ let piece_error_inspector =
     [term_view(~globals, ~force_error=true, ci), div_err(message)],
   );
 
+/* Tokens joined as prose: `a`, `a and b`, `a, b, and c`. The bar lays its
+   items out with a gap, so a comma is kept with its token in one item. */
+let join_and = (tokens: list(string)): list(Node.t) => {
+  let n = List.length(tokens);
+  let item = (i, token) =>
+    i < n - 1 && n > 2
+      ? div(
+          ~attrs=[Attr.create("style", "display: flex")],
+          [code(token), text(",")],
+        )
+      : code(token);
+  List.concat_mapi(tokens, ~f=(i, token) =>
+    i == n - 1 && n > 1 ? [text("and"), item(i, token)] : [item(i, token)]
+  );
+};
+
 /* The syntax error of the indicated piece: the delimiters a tile lacks,
    as in `let x = 1` (no `in`), `case x` (no `end`) or an unmatched `)`.
    Other malformed syntax is marked by statics: grout between operands is
-   a MultiHole, and other grout is an empty hole. */
+   a MultiHole, and other grout is an empty hole. An unmatched `(` says
+   nothing: the parser completes it with a `)` rather than leaving a shard
+   missing. Only a tile can lack delimiters, so this never coincides with
+   a projector error. */
 let syntax_error = (piece: Haz3lcore.Piece.t): option(list(Node.t)) =>
   switch (piece) {
   | Tile(t) =>
     switch (Haz3lcore.Tile.missing_tokens(t)) {
     | [] => None
-    | missing =>
-      Some([
-        text("Missing"),
-        ...ListUtil.join(text(","), List.map(~f=code, missing)),
-      ])
+    | missing => Some([text("Missing"), ...join_and(missing)])
     }
   | Grout(_)
   | Secondary(_)
@@ -1239,12 +1254,6 @@ let syntax_error = (piece: Haz3lcore.Piece.t): option(list(Node.t)) =>
    indicated piece when quiver is on. */
 let implied_hole = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   quiver && !cursor.editor_read_only ? Lazy.force(cursor.implied_hole) : None;
-
-let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
-  switch (implied_hole(~quiver, cursor)) {
-  | Some(_) as info => info
-  | None => cursor.inspected
-  };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);

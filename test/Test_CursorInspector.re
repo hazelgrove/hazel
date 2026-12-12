@@ -178,11 +178,14 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
 /* The text of the bottom bar with the caret at `¦` in [input]. */
-let bar_text = (input: string): string => {
+let bar_text = (~read_only=false, input: string): string => {
   let z = Test_TabDispatch.padding_zipper(input);
   let statics = Test_ImpliedHole.checked(z);
   let cursor = {
     ...Web.Cursor.empty,
+    editor_read_only: read_only,
+    implied_hole:
+      Lazy.from_fun(() => Haz3lcore.ImpliedHole.at_caret(~statics, z)),
     inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
     indicated_piece:
       Haz3lcore.Indicated.for_decoration(z)
@@ -200,12 +203,13 @@ let bar_text = (input: string): string => {
 };
 
 /* The inspector says which delimiters a tile at the caret lacks. */
-let syntax_error_case = (input: string, expected: option(string)) =>
+let syntax_error_case =
+    (~read_only=false, input: string, expected: option(string)) =>
   test_case(
     "syntax error at " ++ String.escaped(input),
     `Quick,
     () => {
-      let text = bar_text(input);
+      let text = bar_text(~read_only, input);
       let says = message => String.is_substring(text, ~substring=message);
       switch (expected) {
       | Some(message) =>
@@ -234,7 +238,15 @@ let tests = (
     syntax_error_case("case¦ x | 1 => 2", Some("Missing end")),
     syntax_error_case("if¦ true then 1", Some("Missing else")),
     syntax_error_case("fun¦ x", Some("Missing ->")),
-    syntax_error_case("l¦et x", Some("Missing = , in")),
+    syntax_error_case("l¦et x", Some("Missing = and in")),
+    /* An implied hole outranks a syntax error, unless the editor is
+       read-only. */
+    syntax_error_case("let x : Int =¦ \nlet y = 2 in y", None),
+    syntax_error_case(
+      ~read_only=true,
+      "let x : Int =¦ \nlet y = 2 in y",
+      Some("Missing in"),
+    ),
     syntax_error_case("l¦et x = 1 in x", None),
     syntax_error_case("(¦1 + 2", None),
     test_case(
