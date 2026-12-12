@@ -3191,17 +3191,33 @@ let complete_items = (~sort, seg: Segment.t): completion_result => {
 
 /* Rendered per frame by every completion-aware decoration (quiver
    chips, arm curtailing) and by tab dispatch: per item, so one edit
-   recompletes one item. The last segment's result is kept: a frame's
-   readers, and re-renders that change no segment, ask for the same one.
-   [root]: the editor's, at which semantics reads the program too, so the
-   chips show the `;`s semantics synthesizes */
-let last_for_editor: ref(option((Segment.t, Sort.t, completion_result))) =
-  ref(None);
-let for_editor = (~root: Sort.t, seg: Segment.t): completion_result =>
-  switch (last_for_editor^) {
-  | Some((last, last_root, r)) when last === seg && last_root == root => r
-  | _ =>
-    let r = complete_items(~sort=root, seg);
-    last_for_editor := Some((seg, root, r));
+   recompletes one item. The most recent segments' results are kept, by
+   identity: a frame's readers, and re-renders that change no segment, ask
+   for the same one, and a page of several editors (exercises, docs) asks
+   for each editor's in turn. [root]: the editor's, at which semantics
+   reads the program too, so the chips show the `;`s semantics
+   synthesizes */
+let for_editor_bound = 64;
+let recent_for_editor: ref(list((Segment.t, Sort.t, completion_result))) =
+  ref([]);
+let for_editor = (~root: Sort.t, seg: Segment.t): completion_result => {
+  let hit = ((s, r, _)) => s === seg && r == root;
+  switch (recent_for_editor^) {
+  | [(_, _, r) as e, ..._] when hit(e) => r
+  | recent =>
+    let r =
+      switch (List.find_opt(hit, recent)) {
+      | Some((_, _, r)) => r
+      | None => complete_items(~sort=root, seg)
+      };
+    recent_for_editor :=
+      [
+        (seg, root, r),
+        ...ListUtil.take(
+             for_editor_bound - 1,
+             List.filter(e => !hit(e), recent),
+           ),
+      ];
     r;
   };
+};

@@ -577,6 +577,35 @@ let sort_keyed_case = () => {
   same("Pat reading again", pat, Pat);
 };
 
+/* for_editor keeps each editor's result on a page of several: asking
+   for one editor's segment, then another's, then the first's again
+   returns the first result itself, without completing again */
+let several_editors = () => {
+  let a = CorpusUtil.seg_of("let x = (1 + 2 in x");
+  let b = CorpusUtil.seg_of("let y = [3 in y");
+  let ra = CanonicalCompletion.for_editor(~root=Exp, a);
+  let rb = CanonicalCompletion.for_editor(~root=Exp, b);
+  check(bool, "editors differ", false, ra === rb);
+  check(
+    bool,
+    "first editor's result kept",
+    true,
+    CanonicalCompletion.for_editor(~root=Exp, a) === ra,
+  );
+  check(
+    bool,
+    "second editor's result kept",
+    true,
+    CanonicalCompletion.for_editor(~root=Exp, b) === rb,
+  );
+  check(
+    bool,
+    "keyed by root",
+    false,
+    CanonicalCompletion.for_editor(~root=Mod, a) === ra,
+  );
+};
+
 /* the per-item caches: a live set past the bound stays cached, and
    superseded versions don't grow the bound */
 let swept_live = () => {
@@ -640,6 +669,7 @@ let tests = (
     )
   @ [
     test_case("memo keyed by sort", `Quick, sort_keyed_case),
+    test_case("for_editor keeps several editors", `Quick, several_editors),
     test_case("a live set past the bound stays cached", `Quick, swept_live),
     test_case("edits don't grow the bound", `Quick, swept_stale),
     /* Mega 2k and 4k repeat its shapes */
