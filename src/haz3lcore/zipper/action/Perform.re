@@ -233,7 +233,8 @@ let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
 
 /* Internal comment lines have no standalone newline pieces. When an indent
    action intersects one, transform both kinds of line and restore the two
-   endpoints by their rendered row and column. Line counts and IDs stay stable. */
+   endpoints by their rendered row and column. Line counts and IDs stay stable.
+   A comment row outside the indented rows moves with its comment's first row. */
 let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   let measured = syntax.measured;
   let focus = Zipper.Caret.point(measured, z);
@@ -284,6 +285,11 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
         let text = Secondary.get_string(w.content);
         let m = Measured.find_w(w, measured);
         let last = List.length(String.split(text, ~on='\n')) - 1;
+        /* Rows not being indented follow their comment's `#`, as they do
+           under Format and paste. Its row was adjusted before this point,
+           since pieces are visited in document order. */
+        let carry =
+          IntMap.find_opt(m.origin.row, deltas^) |> Option.value(~default=0);
         let text =
           Token.map_continuation_indents(
             text,
@@ -294,24 +300,41 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
                 let k = step(n);
                 record(row, k - n);
                 k;
-              } else {
+              } else if (carry == 0 || n == String.length(line) && carry > 0) {
                 n;
+              } else {
+                let k = max(0, n + carry);
+                record(row, k - n);
+                k;
               };
             },
           );
+        let rest = level(rest);
         [
           Piece.Secondary({
             ...w,
             content: Comment(text),
           }),
-          ...level(rest),
+          ...rest,
+        ];
+      | [Piece.Tile(t), ...rest] =>
+        let children =
+          List.fold_left(t.children, ~init=[], ~f=(acc, child) =>
+            [level(child), ...acc]
+          )
+          |> List.rev;
+        let rest = level(rest);
+        [
+          Piece.Tile({
+            ...t,
+            children,
+          }),
+          ...rest,
         ];
       | [p, ...rest] => [p, ...level(rest)]
       };
     let segment = Zipper.unselect_and_zip(z);
-    let segment =
-      (affected(0) ? adjust_run(0, segment) : segment)
-      |> Segment.map_deep(level);
+    let segment = (affected(0) ? adjust_run(0, segment) : segment) |> level;
     let measured =
       Measured.of_segment(segment, syntax.shape_map, syntax.refractor_rows);
     let shift = (p: Point.t): Point.t => {

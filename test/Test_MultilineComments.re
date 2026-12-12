@@ -308,6 +308,22 @@ let tests = (
       check(string, "dedent", text, printed(z));
       check_point(1, 5, z);
     }),
+    run("indent and dedent the first row carries the comment rows", () => {
+      let text = "let x = 1 in\n# a\n  b #\nx";
+      let z = at(text, 1, 0) |> perform(_, [AdjustIndent(Right, Always)]);
+      check(string, "indent", "let x = 1 in\n  # a\n    b #\nx", printed(z));
+      check_point(1, 2, z);
+      let z = perform(z, [AdjustIndent(Left, Always)]);
+      check(string, "dedent", text, printed(z));
+      check_point(1, 0, z);
+    }),
+    run("rows carried by the first row clamp at column 0", () => {
+      let text = " # a\n\nb\n   c # 1";
+      let z = at(text, 0, 1) |> perform(_, [AdjustIndent(Left, Always)]);
+      check(string, "dedent", "# a\n\nb\n  c # 1", printed(z));
+      let z = perform(z, [AdjustIndent(Right, Always)]);
+      check(string, "indent", "  # a\n\n  b\n    c # 1", printed(z));
+    }),
     run("indent a selection across comment and code rows", () => {
       let text = "# a\n  b #\n1";
       let z =
