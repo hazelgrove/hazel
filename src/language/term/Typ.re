@@ -1469,13 +1469,43 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | ProdProjection(ty, label) =>
     let (_, rewrap) = unwrap(ty);
 
+    let whnf = weak_head_normalize(~rec_counter=rec_counter + 1, ctx);
     let normalized_ty =
-      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
-      |> head_of_whnf(~rec_counter=rec_counter + 1, ctx);
+      whnf(ty) |> head_of_whnf(~rec_counter=rec_counter + 1, ctx);
 
+    /* The projected field is normalized too, with the fuel left, so the
+       result is never a projection or extension: callers such as normalize
+       and meet re-normalize those with fresh fuel. A field that only
+       projects itself, like a in rec T -> (a = T.a), runs out of fuel and
+       has no type. */
     (
       switch (normalized_ty.term, label.term) {
-      | (Prod(tys), Label(l)) => project_type(tys, l)
+      | (Prod(tys), Label(l)) =>
+        project_type(tys, l)
+        |> Option.map(~f=whnf)
+        |> Option.bind(~f=ty =>
+             switch (term_of(ty)) {
+             | ProdProjection(_)
+             | ProdExtension(_) => None
+             | Unknown(_)
+             | Atom(_)
+             | DrvQuoteTy(_)
+             | Var(_)
+             | List(_)
+             | Arrow(_)
+             | Sum(_)
+             | Prod(_)
+             | Rec(_)
+             | ExplicitNonlabel
+             | Label(_)
+             | TupLabel(_)
+             | Parens(_)
+             | Projector(_)
+             | Poly(_)
+             | ProofOf(_)
+             | Sig(_) => Some(ty)
+             }
+           )
       | _ => None // It would be better to do this via a more direct error recovery mechanism in statics
       }
     )

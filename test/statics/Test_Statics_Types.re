@@ -1264,6 +1264,29 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       "type S = (next=S) in let s : S = (next=?) in let t : S = s in let u : S = t.next.next in 0",
       Some(FTemp.Typ.int()),
     ),
+    /* A field that only projects itself has no type: whnf runs out of fuel
+       on it and gives Unknown, rather than a projection that normalize and
+       meet would re-normalize forever. */
+    fully_consistent_typecheck(
+      "A self-projecting field annotates a let without looping",
+      "type T = (a = T.a, b = Int) in let k : T.a = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A self-projecting field annotates a parameter without looping",
+      "type T = (a = T.a, b = Int) in (fun (k : T.a) -> 0)(1)",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A self-projecting field is projected from a value without looping",
+      "type T = (a = T.a, b = Int) in let f = fun (t : T) -> t.a + 1 in f(?)",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A self-projecting field beside a recursive one does not loop",
+      "type T = (a = T, b = T.b) in let k : T.b = 1 in k + 1",
+      Some(FTemp.Typ.int()),
+    ),
     inconsistent_typecheck(
       "A recursive alias projected or extended from itself is marked and does not loop",
       parse_exp(
