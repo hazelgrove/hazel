@@ -566,6 +566,52 @@ let tests =
         "4 + 5",
       ),
       full_parser_test(
+        "Implies right-associative",
+        bin_op(
+          Bool(Implies),
+          var("a"),
+          bin_op(Bool(Implies), var("b"), var("c")),
+        ),
+        "a ==> b ==> c",
+      ),
+      full_parser_test(
+        "Implies left-nested",
+        bin_op(
+          Bool(Implies),
+          bin_op(Bool(Implies), var("a"), var("b")),
+          var("c"),
+        ),
+        "(a ==> b) ==> c",
+      ),
+      full_parser_test(
+        "Implies looser than ||",
+        bin_op(
+          Bool(Implies),
+          bin_op(Bool(Or), var("a"), var("b")),
+          bin_op(Bool(Or), var("c"), var("d")),
+        ),
+        "a || b ==> c || d",
+      ),
+      full_parser_test(
+        "Implies looser than ==",
+        bin_op(
+          Bool(Implies),
+          bin_op(Poly(Equals), var("a"), var("b")),
+          bin_op(Poly(Equals), var("c"), var("d")),
+        ),
+        "a == b ==> c == d",
+      ),
+      full_parser_test(
+        "Implies tighter than ; (left)",
+        seq(bin_op(Bool(Implies), var("a"), var("b")), var("c")),
+        "a ==> b; c",
+      ),
+      full_parser_test(
+        "Implies tighter than ; (right)",
+        seq(var("a"), bin_op(Bool(Implies), var("b"), var("c"))),
+        "a; b ==> c",
+      ),
+      full_parser_test(
         "Let",
         let_(Fresh.Pat.var("x"), int(5), var("x")),
         "let x = 5 in x",

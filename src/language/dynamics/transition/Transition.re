@@ -1420,7 +1420,7 @@ let stepper_justification: step_kind => string =
   | BinOp(Poly(Equals | NotEquals)) => "check equality"
   | BinOp(String(Concat)) => "string manipulation"
   | UnOp(Bool(Not))
-  | BinOp(Bool(_)) => "boolean logic"
+  | BinOp(Bool(And | Or | Implies)) => "boolean logic"
   | Conditional(_) => "conditional"
   | ListCons => "list manipulation"
   | ListConcat => "list manipulation"
