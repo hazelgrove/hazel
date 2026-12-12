@@ -153,6 +153,9 @@ module Update = {
         ~statics_mode: StaticsMode.t=Normal,
         ~compositional=false,
         ~ctx=?,
+        /* statics computed by the caller, used instead of an init on
+           recompute frames (a result's, from the value itself) */
+        ~projected: option(CachedStatics.t)=?,
         ~stitch,
         ~dynamics: Language.Dynamics.Map.t,
         ~is_dynamic_term,
@@ -225,7 +228,10 @@ module Update = {
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? switch (projected) {
+          | Some(p) => p
+          | None => do_init(editor)
+          }
         : is_edited
             ? {
               ...statics,

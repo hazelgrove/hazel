@@ -22,13 +22,15 @@ module Model = {
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
-    incr_eval: Calc.saved(EvaluatorState.incr_eval),
-    /* ReusePass prediction for the current/last eval. Feeds the frozen debug
-     * tint; kept after completion so fast evals remain inspectable. */
-    predicted_reuse: EvaluatorState.incr_eval,
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
+    /* the pending-eval highlight is for re-evaluation after user edits;
+       load-time evals (the whole program pending) show none. load frames
+       also claim is_edited, so an edit counts only once a result exists */
+    edited_since_load: bool,
+    /* a run has finished (ok or failed), so an edit is a re-evaluation */
+    settled: bool,
     display,
     theorems: Theorems.Model.t,
   };
@@ -45,14 +47,22 @@ module Model = {
     cached_targets: Calc.Pending,
     result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
     dynamics: Calc.Pending,
-    incr_eval: Calc.Pending,
-    predicted_reuse: IncrEval.empty,
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
+    edited_since_load: false,
+    settled: false,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
+
+  /* a finished run settles the model; a pending one leaves it as is */
+  let settle = (settled: bool, r: ProgramResult.t('a)): bool =>
+    switch (r) {
+    | ResultOk(_)
+    | ResultFail(_) => true
+    | ResultPending(_) => settled
+    };
 
   let persist = (model: t): persistent => {
     stepper:
@@ -64,27 +74,13 @@ module Model = {
   };
 
   let unpersist = (p: persistent): t => {
-    let theorems = Theorems.Model.unpersist(p.theorems);
-    switch (p.stepper) {
-    | Some(stepper) => {
-        cached_settings: Calc.Pending,
-        elab: Calc.Pending,
-        cached_targets: Calc.Pending,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        dynamics: Calc.Pending,
-        incr_eval: Calc.Pending,
-        predicted_reuse: IncrEval.empty,
-        streaming_outbox: Calc.Pending,
-        streaming_state: Calc.Pending,
-        pending_eval_ids: [],
-        display: Stepper(StepperView.Model.unpersist(stepper)),
-        theorems,
-      }
-    | None => {
-        ...init,
-        theorems,
-      }
-    };
+    ...init,
+    display:
+      switch (p.stepper) {
+      | Some(stepper) => Stepper(StepperView.Model.unpersist(stepper))
+      | None => init.display
+      },
+    theorems: Theorems.Model.unpersist(p.theorems),
   };
 
   let probe_results = (model: t): option(Sample.Map.t) =>
@@ -103,9 +99,6 @@ module Model = {
     | None => Dynamics.Map.mk(Sample.Map.empty)
     };
 
-  let predicted_reuse = (model: t): EvaluatorState.incr_eval =>
-    model.predicted_reuse;
-
   let eval_is_pending = (model: t): bool =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultPending(_) => true
@@ -123,7 +116,10 @@ module Model = {
      announces a FRESH evaluation, which is the right signal for work that
      should happen once per evaluation; anything that has to track the value
      itself must read it here instead, because a model restored by undo
-     carries a result no `UpdateResult` will ever be sent for. */
+     carries a result no `UpdateResult` will ever be sent for.
+     The value is the one the worker shipped, which may be pruned: closure
+     environments emptied, and parts past `WorkerServer.value_ship_budget`
+     nodes elided as holes (`TermPrune.has_elision` tells). */
   let get_value = (model: t): option(Exp.t) =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultOk({result, _}) => Some(result)
@@ -132,8 +128,36 @@ module Model = {
     };
 };
 
+/* result values can be giant shared graphs (a module value embeds every
+   member AST) that tree walks unshare. the pruned copy feeds both the
+   display and its statics; the model keeps the shipped value, which the
+   worker may already have pruned */
+let display_budget = 5_000;
+
+let exceeds_display_budget = (e: Exp.t): bool =>
+  TermPrune.size_within(display_budget, e) == None;
+
+/* single-slot memo: the view asks per render, the value is stable */
+let exceeds_memo: Slot.t(Exp.t, bool) = Slot.mk();
+let value_truncated = (e: Exp.t): bool =>
+  Slot.get(exceeds_memo, e, () =>
+    exceeds_display_budget(e) || TermPrune.has_elision(e)
+  );
+
+/* single-slot memo too: a result's display, its statics and the
+   view's statics ask for the same value */
+let prune_memo: Slot.t(Exp.t, Exp.t) = Slot.mk();
+let prune_for_display = (e: Exp.t): Exp.t =>
+  Slot.get(prune_memo, e, () =>
+    TermPrune.prune_noting(~budget=display_budget, ~purpose="display", e)
+  );
+
 module Update = {
   open Updated;
+
+  /* incremental stream-collector state: keyed inside by elab identity,
+     so a new evaluation (new elab) resets it automatically */
+  let stream_inc: ref(option(StreamCollector.Inc.t)) = ref(None);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
@@ -211,12 +235,9 @@ module Update = {
       }
       |> Updated.return_quiet
     | (UpdateStreamingEval(stream), _) =>
-      /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
-       * frozen debug tint; also seed the streaming outbox / pending worklist. */
       {
         ...model,
         result: Calc.NewValue(ProgramResult.evaluating),
-        predicted_reuse: stream.completed,
         streaming_outbox: Calc.Calculated(Some(stream)),
         streaming_state: Calc.Pending,
         pending_eval_ids:
@@ -252,11 +273,11 @@ module Update = {
           cached_targets,
           result,
           dynamics,
-          incr_eval,
-          predicted_reuse,
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          edited_since_load,
+          settled,
           display,
           theorems,
         }: Model.t,
@@ -274,18 +295,17 @@ module Update = {
         cached_targets,
       );
 
-    /* Previous incremental map, if the last evaluation produced one. Pull
-     * from the saved field so it survives intermediate pending states
-     * (during which `result` itself is ResultPending). */
-    let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
-     * entries contain OCaml closures. */
+     * entries contain OCaml closures. Lazy: the projection is O(program)
+     * and most calls (e.g. each stream update) never force it. */
     let eval_info_map =
-      EvalInfo.of_info_map(
-        ~probe_all=Calc.get_value(settings).probe_all,
-        ~targets=Calc.get_value(targets),
-        statics.info_map,
+      lazy(
+        EvalInfo.of_info_map(
+          ~probe_all=Calc.get_value(settings).probe_all,
+          ~targets=Calc.get_value(targets),
+          statics.info_map,
+        )
       );
     let result =
       result
@@ -299,20 +319,29 @@ module Update = {
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
         // Using the webworker:
         | Some(queue_worker) =>
+          /* the worker keeps its own incremental cache; shipping prev
+             would dominate the payload. the program goes in pieces, so
+             only definitions that changed are encoded and posted */
           queue_worker({
-            expr: elab,
-            eval_info_map,
-            prev: prev_incr,
+            program:
+              EvalSplit.program(
+                ~probe_all=settings.probe_all,
+                ~targets=Calc.get_value(targets),
+                statics,
+              ),
+            prev: UseResident,
+            /* highlight off: stream only effect-bearing entries (tests,
+               probes); each streamed chunk costs a main-thread render */
+            stream: Language.EvalWorklist.compute_enabled^ ? Full : Effects,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
           switch (
-            WorkerServer.evaluate_sync({
-              expr: elab,
-              eval_info_map,
-              prev: prev_incr,
-            })
+            WorkerServer.evaluate_sync(
+              ~eval_info=Lazy.force(eval_info_map),
+              elab,
+            )
           ) {
           | Ok((exp, state)) =>
             ProgramResult.ResultOk(
@@ -342,7 +371,9 @@ module Update = {
     let pending_eval_ids =
       switch (result) {
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
-        if (Calc.get_value(settings).dynamics) {
+        if (edited_since_load
+            && EvalWorklist.compute_enabled^
+            && Calc.get_value(settings).dynamics) {
           switch (queue_worker) {
           | Some(_) => EvalWorklist.pending_ids(statics.info_map)
           | None => []
@@ -358,22 +389,6 @@ module Update = {
       | OldValue(ProgramResult.ResultFail(_)) => []
       };
 
-    /* Clear on a fresh eval request; ReusePlan / sync path re-fills it.
-     * Otherwise keep the last prediction so the frozen tint stays useful
-     * after a fast eval completes. */
-    let predicted_reuse =
-      switch (result, queue_worker) {
-      | (NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)), _) => IncrEval.empty
-      | (NewValue(ProgramResult.ResultOk(_)), None) =>
-        ReusePass.reuse_pass(
-          ~prev=prev_incr,
-          ~eval_info=eval_info_map,
-          ~env=Builtins.env_init,
-          Calc.get_value(elab),
-        )
-      | _ => predicted_reuse
-      };
-
     let streaming_state =
       streaming_state
       |> {
@@ -381,8 +396,20 @@ module Update = {
         and.calc streaming_outbox = streaming_outbox;
         switch (streaming_outbox) {
         | Some(streaming_outbox) =>
-          Some(StreamCollector.collect_stream_state(streaming_outbox, elab))
-        | None => None
+          /* incremental: O(chunk) per stream message, not O(program) */
+          let (inc, state) =
+            StreamCollector.collect_stream_state_inc(
+              ~prev=stream_inc^,
+              streaming_outbox,
+              elab,
+            );
+          stream_inc := inc;
+          Some(state);
+        | None =>
+          /* run over: drop the collector state (its frontier pins the
+             finished run's entry slices) */
+          stream_inc := None;
+          None;
         };
       };
 
@@ -410,23 +437,6 @@ module Update = {
         };
       };
 
-    let incr_eval =
-      incr_eval
-      |> {
-        let.calc result = result
-        and.calc streaming_outbox = streaming_outbox;
-        switch (result, streaming_outbox) {
-        | (ProgramResult.ResultPending(_), Some(streaming_outbox)) => {
-            ...streaming_outbox.completed,
-            steps: Calc.get_saved(IncrEval.empty, incr_eval).steps,
-          }
-        | (ProgramResult.ResultPending(_), None) =>
-          incr_eval |> Calc.get_saved(IncrEval.empty)
-        | (ProgramResult.ResultFail(_), _) => IncrEval.empty
-        | (ProgramResult.ResultOk({state, _}), _) => state.incr_eval
-        };
-      };
-
     // Calculate the display
     let display =
       switch (display) {
@@ -443,7 +453,8 @@ module Update = {
                  so the result editor is rooted at Exp. */
               Some((
                 exp,
-                exp |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
+                prune_for_display(exp)
+                |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
               ))
             | ResultFail(_)
             | ResultPending(_) =>
@@ -454,19 +465,33 @@ module Update = {
         ev_calc
         |> Calc.make_new  // TODO[Matt]: Could eventually replace this by keeping track of whether the editor selection has changed
         |> Calc.map_if_new(
-             Option.map(((exp, editor)) =>
+             Option.map(((exp, editor)) => {
+               let display_exp = prune_for_display(exp);
+               let settings = settings |> Calc.get_value;
+               /* statics from the value itself (not its printed text), and
+                  only when it changed: a giant value would tax every edit */
                (
                  exp,
                  CodeSelectable.Update.calculate(
-                   ~settings=settings |> Calc.get_value,
+                   ~settings,
                    ~is_dynamic_term=true,
-                   ~stitch=_ => exp,
+                   ~stitch=_ => display_exp,
+                   ~projected=?
+                     result_changed
+                       ? Some(
+                           Haz3lcore.CachedStatics.init_from_term(
+                             ~settings,
+                             ~is_dynamic_term=true,
+                             display_exp,
+                           ),
+                         )
+                       : None,
                    ~dynamics=Dynamics.Map.empty,
-                   ~is_edited=is_edited || result_changed,
+                   ~is_edited=result_changed,
                    editor,
                  ),
-               )
-             ),
+               );
+             }),
            )
         |> Calc.save
         |> (x => Model.Evaluation(x));
@@ -500,22 +525,21 @@ module Update = {
           |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
         : theorems;
 
-    (
-      {
-        cached_settings: settings |> Calc.save,
-        elab: elab |> Calc.save,
-        cached_targets: targets |> Calc.save,
-        result: result |> Calc.make_old,
-        dynamics: dynamics |> Calc.save,
-        incr_eval: incr_eval |> Calc.save,
-        predicted_reuse,
-        streaming_outbox: streaming_outbox |> Calc.save,
-        streaming_state: streaming_state |> Calc.save,
-        pending_eval_ids,
-        display,
-        theorems,
-      }: Model.t
-    );
+    let model: Model.t = {
+      cached_settings: settings |> Calc.save,
+      elab: elab |> Calc.save,
+      cached_targets: targets |> Calc.save,
+      result: result |> Calc.make_old,
+      dynamics: dynamics |> Calc.save,
+      streaming_outbox: streaming_outbox |> Calc.save,
+      streaming_state: streaming_state |> Calc.save,
+      pending_eval_ids,
+      edited_since_load: edited_since_load || is_edited && settled,
+      settled: Model.settle(settled, Calc.get_value(result)),
+      display,
+      theorems,
+    };
+    model;
   };
 };
 
@@ -595,8 +619,13 @@ module View = {
         ~selected,
         ~locked,
         result: ProgramResult.t(ProgramResult.inner),
-        editor: option(('a, CodeSelectable.Model.t)),
+        editor: option((Exp.t, CodeSelectable.Model.t)),
       ) => {
+    let truncated =
+      switch (editor) {
+      | Some((exp, _)) => value_truncated(exp)
+      | None => false
+      };
     let editor = Option.map(snd, editor);
     let code_view =
       Option.map(
@@ -628,11 +657,26 @@ module View = {
         ]
       | _ => []
       };
+    let truncated_note =
+      truncated
+        ? [
+          div(
+            ~attrs=[
+              Attr.classes(["result-truncated-note"]),
+              Attr.title(
+                "The result is too large to display in full; elided parts are shown as holes.",
+              ),
+            ],
+            [text({js|⚠ large value — display truncated|js})],
+          ),
+        ]
+        : [];
     Node.(
       div(
         ~attrs=[Attr.classes(["cell-item", "cell-result"])],
         exn_view
         @ [
+          /* a spinner while it runs, then the mark */
           div(
             ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
             [
@@ -645,6 +689,7 @@ module View = {
             Option.to_list(code_view),
           ),
         ]
+        @ truncated_note
         @ (
           locked
             ? []

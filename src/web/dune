@@ -22,7 +22,7 @@
 
 (library
  (name workerServer)
- (modules WorkerServer CoverageHook)
+ (modules WorkerServer EvalPieces CoverageHook)
  (wrapped false)
  (instrumentation
   (backend bisect_ppx))
@@ -45,6 +45,7 @@
   \
   Worker
   WorkerServer
+  EvalPieces
   CoverageHook
   Migrate_exercises)
  (libraries

@@ -21,6 +21,8 @@ type latest = {
   request: Request.t,
   callbacks,
   ack_retries: int,
+  /* posted with every piece, after the worker asked */
+  resent: bool,
 };
 
 /* The live worker's latest coverage, and the last from each worker
@@ -60,16 +62,77 @@ let with_latest = (request_id, f) =>
   | None => ()
   };
 
+/* the pieces the worker holds: those of the last request posted to it,
+   as it keeps exactly those. a new worker holds none */
+let held: Hashtbl.t(EvalPieces.hash, unit) = Hashtbl.create(256);
+
+/* what the worker holds once it receives [request] */
+let hold = (request: Request.t): unit => {
+  Hashtbl.reset(held);
+  List.iter(
+    ((_, v: Request.value)) =>
+      List.iter(
+        ((hash, _)) => Hashtbl.replace(held, hash, ()),
+        v.program.pieces,
+      ),
+    request.batch,
+  );
+};
+
+/* [request] as posted: its programs' layouts, and the pieces the worker
+   doesn't hold ([full]: all of them) */
+let posted_of = (~full: bool, request: Request.t): Posted.t => {
+  let seen = Hashtbl.create(64);
+  {
+    request_id: request.request_id,
+    batch:
+      List.map(
+        ((key, v: Request.value)) =>
+          (
+            key,
+            Posted.{
+              layout: v.program.layout,
+              prev: v.prev,
+              stream: v.stream,
+            },
+          ),
+        request.batch,
+      ),
+    pieces:
+      List.concat_map(
+        ((_, v: Request.value)) =>
+          List.filter(
+            ((hash, _)) =>
+              (full || !Hashtbl.mem(held, hash))
+              && !Hashtbl.mem(seen, hash)
+              && {
+                Hashtbl.replace(seen, hash, ());
+                true;
+              },
+            v.program.pieces,
+          ),
+        request.batch,
+      ),
+  };
+};
+
 /* Both directions cross postMessage in the Active encoding, not as live
  * values, to dodge the structured-clone overflow on deep results (#2368;
  * see WorkerServer.Active). Callers still deal in Request.t/Response.t.
  *
  * Encodes once: the Evaluation panel needs the posted byte length, and records
- * the send here so its latency clock starts as close to the post as it can. */
-let post_evaluate = (worker, request: Request.t) => {
-  let encoded = Active.encode_request(ClientMessage.Evaluate(request));
+ * the send here so its latency clock starts as close to the post as it can.
+ * Benchmarking the request-side encodings ([metrics]) happens before, keeping
+ * that (heavy) work outside the latency clock. */
+let post_evaluate = (~full=false, ~metrics=false, worker, request: Request.t) => {
+  let msg = ClientMessage.Evaluate(posted_of(~full, request));
+  if (metrics) {
+    WorkerMetrics.record_request(request.request_id, msg);
+  };
+  let encoded = Active.encode_request(msg);
   EvalMetrics.record_sent(~request, ~encoded);
   worker##postMessage(encoded);
+  hold(request);
 };
 
 let fail_latest = latest => {
@@ -89,7 +152,15 @@ let cancel = (): unit => {
   latest_request := None;
 };
 
-let setup_worker_message_handler = worker => {
+/* Created on first use, not at module init: the test binary links this
+   module (via ScratchMode) under node, where Worker doesn't exist. */
+let worker_ref:
+  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
+  ref(None);
+
+/* recursive: a worker's handler resends the pieces, which restarts the
+   ack timeout, which on expiry restarts the worker with a new handler */
+let rec setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
@@ -104,6 +175,7 @@ let setup_worker_message_handler = worker => {
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
         )
+      | ServerMessage.Resend({request_id}) => with_latest(request_id, resend)
       | ServerMessage.Result(result) as msg =>
         with_latest(
           result.request_id,
@@ -121,64 +193,37 @@ let setup_worker_message_handler = worker => {
       };
       Js._true;
     });
-};
+}
 
-let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
+and init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
   () => {
     let worker = Worker.create(name);
     setup_worker_message_handler(worker);
     worker;
-  };
+  }
 
-/* Created on first use, not at module init: the test binary links this
-   module (via ScratchMode) under node, where Worker doesn't exist. */
-let worker_ref:
-  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
-  ref(None);
-
-let get_worker = () =>
+and get_worker = () =>
   switch (worker_ref.contents) {
   | Some(w) => w
   | None =>
     let w = init_worker();
     worker_ref.contents = Some(w);
     w;
-  };
+  }
 
-let restart_worker = (): unit => {
+and restart_worker = (): unit => {
   EvalMetrics.incr_restarts();
   switch (worker_ref.contents) {
   | Some(w) => w##terminate
   | None => ()
   };
+  Hashtbl.reset(held);
   retired_coverage := worker_coverage();
   live_coverage := None;
   worker_ref.contents = Some(init_worker());
-};
+}
 
-/* Wall-clock cap for the whole request (including ACK wait). On expiry the
- * worker is terminated so a runaway eval cannot keep a core busy after the
- * UI has already shown Timeout. */
-let start_eval_timeout = latest => {
-  clear_timer(eval_timeout_id);
-  eval_timeout_id :=
-    Some(
-      Dom_html.window##setTimeout(
-        Js.wrap_callback(() =>
-          with_latest(
-            latest.request.request_id,
-            latest => {
-              restart_worker();
-              fail_latest(latest);
-            },
-          )
-        ),
-        float_of_int(eval_timeout_ms),
-      ),
-    );
-};
-
-let rec start_ack_timeout = (~cold_start, latest) => {
+and start_ack_timeout = (~cold_start, latest) => {
   clear_timer(ack_timeout_id);
   let duration = cold_start ? ack_cold_start_timeout_ms : ack_timeout_ms;
   ack_timeout_id :=
@@ -204,6 +249,45 @@ let rec start_ack_timeout = (~cold_start, latest) => {
         float_of_int(duration),
       ),
     );
+}
+
+/* the worker asked for every piece of the latest request; asked again
+   after posting every piece: fail it rather than loop */
+and resend = latest =>
+  if (latest.resent) {
+    print_endline("eval worker: pieces missing from a full request");
+    fail_latest(latest);
+  } else {
+    clear_timer(ack_timeout_id);
+    let latest = {
+      ...latest,
+      resent: true,
+    };
+    latest_request := Some(latest);
+    post_evaluate(~full=true, get_worker(), latest.request);
+    start_ack_timeout(~cold_start=false, latest);
+  };
+
+/* Wall-clock cap for the whole request (including ACK wait). On expiry the
+ * worker is terminated so a runaway eval cannot keep a core busy after the
+ * UI has already shown Timeout. */
+let start_eval_timeout = latest => {
+  clear_timer(eval_timeout_id);
+  eval_timeout_id :=
+    Some(
+      Dom_html.window##setTimeout(
+        Js.wrap_callback(() =>
+          with_latest(
+            latest.request.request_id,
+            latest => {
+              restart_worker();
+              fail_latest(latest);
+            },
+          )
+        ),
+        float_of_int(eval_timeout_ms),
+      ),
+    );
 };
 
 let request =
@@ -224,13 +308,6 @@ let request =
       request_id: next_request_id^,
       batch,
     };
-    /* The request id doubles as the metrics row id, so the two panels correlate.
-     * Benchmarking the request-side encodings happens before the post, keeping
-     * that (heavy) work outside the latency clock. */
-    WorkerMetrics.record_request(
-      request.request_id,
-      ClientMessage.Evaluate(request),
-    );
     let latest = {
       request,
       callbacks: {
@@ -240,9 +317,12 @@ let request =
         on_stream,
       },
       ack_retries: 0,
+      resent: false,
     };
     latest_request := Some(latest);
-    post_evaluate(get_worker(), latest.request);
+    /* The request id doubles as the metrics row id, so the two panels
+     * correlate. */
+    post_evaluate(~metrics=true, get_worker(), latest.request);
     start_eval_timeout(latest);
     start_ack_timeout(~cold_start=false, latest);
   };
