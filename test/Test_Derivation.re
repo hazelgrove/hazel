@@ -736,21 +736,27 @@ let test_refresh_statics_forces = () => {
   module M = Web.DerivationExerciseMode;
   let (settings, model) = cell_test_model();
   Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
-  let updated =
-    M.Update.update(
-      ~settings,
-      ~schedule_action=_ => (),
-      RefreshStatics,
-      model,
-    );
-  check(
-    bool,
-    "force_on_next set",
-    true,
-    Web.CodeWithStatics.StaticsDebounce.force_on_next^,
+  /* Reset the global flag even if a check fails, so it can't leak into later
+     tests. */
+  Fun.protect(
+    ~finally=() => Web.CodeWithStatics.StaticsDebounce.force_on_next := false,
+    () => {
+      let updated =
+        M.Update.update(
+          ~settings,
+          ~schedule_action=_ => (),
+          RefreshStatics,
+          model,
+        );
+      check(
+        bool,
+        "force_on_next set",
+        true,
+        Web.CodeWithStatics.StaticsDebounce.force_on_next^,
+      );
+      check(bool, "recalculate requested", true, updated.recalculate);
+    },
   );
-  check(bool, "recalculate requested", true, updated.recalculate);
-  Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
 };
 
 /* ----------------------- test registration ----------------------- */
