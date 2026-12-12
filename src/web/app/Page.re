@@ -198,6 +198,16 @@ module Update = {
         },
       }
       |> Updated.return_quiet(~scroll=IfCaretVisible)
+    /* only a redraw: the inspector's panel lays its types out again */
+    | SetWindowWidth(window_width) =>
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          window_width,
+        },
+      }
+      |> Updated.return_quiet
     | Set(action) =>
       let* settings =
         Settings.Update.update(~action, ~settings=model.globals.settings);

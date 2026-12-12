@@ -116,24 +116,48 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
+/* What one draw of the status depends on beyond the globals, made fresh
+   for each draw and passed down to every type it prints. */
+type render = {
+  /* The context the full view expands aliases in: the inspected term's.
+     None outside the panel, so the bar and the problems sidebar never
+     expand. */
+  expand: option(Ctx.t),
+  /* The expansions this draw has shown, so that one showing twice
+     ("Picture is equal to [Shape]") shows once */
+  shown: ref(list(string)),
+  /* The columns to lay types and terms out to, broken over lines and
+     indented: the panel's width, while the panel draws. None: one line,
+     cut off where it does not fit, as the bar and the problems sidebar
+     print. */
+  layout: option(int),
+};
+
+/* A draw on one line that expands nothing: the bar's, and any other
+   caller's */
+let plain = (): render => {
+  expand: None,
+  shown: ref([]),
+  layout: None,
+};
+
 /* The bar prints on one line, and cuts off what does not fit; the panel
    over it (expanded_view) prints the same things whole, broken over lines
-   and indented, so a big type -- a module's, a livelit's -- can be read.
-   Which one is being drawn is the globals' inspector_expanded: the bar is
-   drawn with it off (see `view`). */
-let print_settings = (globals: Globals.t) =>
-  globals.settings.inspector_expanded
-    ? {
+   and indented, so a big type -- a module's, a livelit's -- can be read. */
+let print_settings = (render: render) =>
+  switch (render.layout) {
+  | Some(_) => {
       ...code_view_settings,
       inline: false,
     }
-    : code_view_settings;
+  | None => code_view_settings
+  };
 
 /* The panel's width in columns of code: the window's, less the panel's
    padding and scrollbar, and a few columns for the words a type follows
    (":", "lifted to"). */
 let panel_columns = (globals: Globals.t): int => {
-  let px = float_of_int(Js_of_ocaml.Dom_html.window##.innerWidth) -. 64.;
+  let px = float_of_int(globals.window_width) -. 64.;
   /* a zero column width (before the font is measured) would divide to
      infinity */
   let col_width = Float.max(1., globals.font_metrics.col_width);
@@ -145,58 +169,42 @@ let panel_columns = (globals: Globals.t): int => {
    that fails (the prettifier's Failure or Invalid_argument) leaves it on
    one line rather than losing the view; other exceptions, such as running
    out of stack or memory, are not hidden. */
-let view_segment = (~extras=?, ~globals: Globals.t, seg) => {
+let view_segment = (~extras=?, ~globals: Globals.t, ~render: render, seg) => {
   let seg =
-    globals.settings.inspector_expanded
-      ? try(
-          Haz3lcore.PrettySegment.prettify(
-            ~width=panel_columns(globals),
-            seg,
-          )
-        ) {
-        | Failure(_)
-        | Invalid_argument(_) => seg
-        }
-      : seg;
+    switch (render.layout) {
+    | Some(width) =>
+      try(Haz3lcore.PrettySegment.prettify(~width, seg)) {
+      | Failure(_)
+      | Invalid_argument(_) => seg
+      }
+    | None => seg
+    };
   CodeViewable.view_segment(~extras?, ~globals, seg);
 };
 
-let view_any = (~globals, any: Any.t) =>
+let view_any = (~globals, ~render, any: Any.t) =>
   any
-  |> Haz3lcore.ExpToSegment.any_to_segment(
-       ~settings=print_settings(globals),
-     )
-  |> view_segment(~globals)
+  |> Haz3lcore.ExpToSegment.any_to_segment(~settings=print_settings(render))
+  |> view_segment(~globals, ~render)
   |> code_box_container;
-
-/* What one draw of the status depends on beyond the globals, made fresh
-   for each draw and passed down to every type it prints. */
-type render = {
-  /* The context the full view expands aliases in: the inspected term's.
-     None outside the panel, so the bar and the problems sidebar never
-     expand. */
-  expand: option(Ctx.t),
-  /* The expansions this draw has shown, so that one showing twice
-     ("Picture is equal to [Shape]") shows once */
-  shown: ref(list(string)),
-};
-
-/* A draw that expands nothing: the bar's, and any other caller's */
-let plain = (): render => {
-  expand: None,
-  shown: ref([]),
-};
 
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in), printed as
    the bar or the panel prints. Each type variable the program binds is a
    link to where it is bound. */
 let print_type =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
+    (
+      ~globals: Globals.t,
+      ~render: render,
+      ~ctx: Ctx.t,
+      ~together=?,
+      typ: Typ.t,
+    )
+    : Node.t => {
   let tys = Option.value(together, ~default=[typ]);
   let (segment, vars) =
     Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=print_settings(globals),
+      ~settings=print_settings(render),
       ~show=Typ.show_vars_in(~ctx, tys),
       typ,
     );
@@ -222,7 +230,7 @@ let print_type =
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };
-  view_segment(~extras, ~globals, segment) |> code_box_container;
+  view_segment(~extras, ~globals, ~render, segment) |> code_box_container;
 };
 
 /* A type on one line, to tell whether expanding its aliases changed it */
@@ -240,7 +248,7 @@ let alias_expansion =
     (~globals: Globals.t, ~render: render, ~ctx: Ctx.t, typ: Typ.t)
     : list(Node.t) =>
   switch (render.expand) {
-  | Some(expansion_ctx) when globals.settings.inspector_expanded =>
+  | Some(expansion_ctx) =>
     /* only aliases expand: a variable that names no alias here, such as
        a recursive alias's own name in its definition, stays as written
        rather than becoming a hole. normalize does not raise: past 1000
@@ -256,11 +264,10 @@ let alias_expansion =
         [
           div(
             ~attrs=[clss(["ci-alias-expansion"])],
-            [text("="), print_type(~globals, ~ctx, expanded)],
+            [text("="), print_type(~globals, ~render, ~ctx, expanded)],
           ),
         ];
       };
-  | Some(_)
   | None => []
   };
 
@@ -275,7 +282,7 @@ let view_type =
       typ: Typ.t,
     )
     : Node.t => {
-  let box = print_type(~globals, ~ctx, ~together?, typ);
+  let box = print_type(~globals, ~render, ~ctx, ~together?, typ);
   switch (alias_expansion(~globals, ~render, ~ctx, typ)) {
   | [] => box
   | expansion =>
@@ -306,7 +313,7 @@ let core_mark_err_view =
       m: Mark.t,
     ) => {
   let view_type = view_type(~globals, ~render, ~ctx);
-  let view_any = view_any(~globals);
+  let view_any = view_any(~globals, ~render);
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
   let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
     switch (syn.term, ana.term) {
@@ -806,7 +813,7 @@ let exp_mark_err_view =
     };
   let inferred_label = info.inferred_label;
   let view_type = view_type(~globals, ~render, ~ctx=info.ctx);
-  let view_any = view_any(~globals);
+  let view_any = view_any(~globals, ~render);
   let ctx = info.ctx;
   let ana = info.ana;
   let common_from_core = () =>
@@ -1272,7 +1279,7 @@ let tpat_view =
       warn_or_ok_view(
         ~globals,
         warnings,
-        globals.settings.inspector_expanded
+        Option.is_some(render.layout)
           ? [ContextInspector.alias_view(name), text("="), view_type(def)]
           : [ContextInspector.alias_view(name)],
       )
@@ -1394,14 +1401,6 @@ let expand_toggle = (~globals: Globals.t): Node.t => {
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let toggle = expand_toggle(~globals);
-  /* the bar prints on one line, however the panel prints */
-  let globals = {
-    ...globals,
-    settings: {
-      ...globals.settings,
-      inspector_expanded: false,
-    },
-  };
   let bar_view = children => div(~attrs=[Attr.id("bottom-bar")], children);
   let err_view = (~toggle, err) =>
     bar_view([
@@ -1534,6 +1533,7 @@ let expanded_view =
       let render = {
         ...plain(),
         expand: Some(Info.ctx_of(ci)),
+        layout: Some(panel_columns(globals)),
       };
       let status = status_of_info(~globals, ~render, ci);
       let height =

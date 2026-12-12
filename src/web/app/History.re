@@ -47,6 +47,7 @@ module Update = {
       )
         ? f.visible_rows : None;
     FontMetrics.equal(f.font_metrics, g.font_metrics)
+    && Int.equal(f.window_width, g.window_width)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
       ? state
@@ -55,6 +56,7 @@ module Update = {
         globals: {
           ...g,
           font_metrics: f.font_metrics,
+          window_width: f.window_width,
           meta_down: f.meta_down,
           visible_rows,
         },

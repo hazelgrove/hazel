@@ -56,6 +56,9 @@ module Action = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | SetFontMetrics(FontMetrics.t)
+    /* The window's inner width in pixels, measured at load and on each
+       resize: what the cursor inspector's panel lays its types out to */
+    | SetWindowWidth(int)
     | Set(Settings.Update.t)
     | SetAgentGlobals(AgentGlobals.Update.action)
     | JumpToTile(Haz3lcore.Id.t) // Perform(Select(Term(Id(id, Left))))
@@ -86,6 +89,8 @@ module Model = {
     settings: Settings.t,
     // State:
     font_metrics: FontMetrics.t,
+    /* the window's inner width in pixels (SetWindowWidth) */
+    window_width: int,
     meta_down: bool,
     visible_rows: option(VisibleRows.t),
     /* the settings panel's filter text; not saved */
@@ -110,9 +115,16 @@ module Model = {
   };
 
   let init =
-      (~settings=Settings.Model.init, ~font_metrics=FontMetrics.init, ()) => {
+      (
+        ~settings=Settings.Model.init,
+        ~font_metrics=FontMetrics.init,
+        /* until Main measures the window */
+        ~window_width=1024,
+        (),
+      ) => {
     settings,
     font_metrics,
+    window_width,
     meta_down: false,
     visible_rows: None,
     settings_filter: "",

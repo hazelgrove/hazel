@@ -177,8 +177,9 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
 let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 
 /* The globals the bar and the panel are drawn with: the panel open or
-   closed, statics on or off. */
-let panel_globals = (~expanded: bool, ~statics=true, ()): Web.Globals.t => {
+   closed, statics on or off, the window [window_width] pixels wide. */
+let panel_globals =
+    (~expanded: bool, ~statics=true, ~window_width=?, ()): Web.Globals.t => {
   let settings = Web.Settings.Model.init;
   Web.Globals.Model.init(
     ~settings={
@@ -189,6 +190,7 @@ let panel_globals = (~expanded: bool, ~statics=true, ()): Web.Globals.t => {
         statics,
       },
     },
+    ~window_width?,
     (),
   );
 };
@@ -221,9 +223,9 @@ let rec raw_text = (node: H.t): string =>
   | Element({children, _}) => String.concat(List.map(children, ~f=raw_text))
   };
 
-/* The panel's view of the alias named [name] where the program uses it */
-let alias_use = (code: string, name: string): Info.t =>
-  find(infos(code), ~f=info =>
+/* The info of the alias named [name] where the program uses it */
+let alias_use_in = (infos: list(Info.t), name: string): Info.t =>
+  find(infos, ~f=info =>
     switch (info) {
     | InfoTyp({message: Some(TypOk(TypeAlias(n, _))), _}) =>
       String.equal(TyVar.written(n), name)
@@ -231,16 +233,9 @@ let alias_use = (code: string, name: string): Info.t =>
     }
   );
 
-/* [f]'s result with the window [px] pixels wide, as the panel measures
-   it. Node has no window width of its own; the test runtime's window is
-   its global object (idb_stub.js). */
-let at_window_width = (px: int, f: unit => 'a): 'a => {
-  open Js_of_ocaml;
-  let key = Js.string("innerWidth");
-  let before = Js.Unsafe.get(Dom_html.window, key);
-  Js.Unsafe.set(Dom_html.window, key, px);
-  Exn.protect(~f, ~finally=() => Js.Unsafe.set(Dom_html.window, key, before));
-};
+/* The panel's view of the alias named [name] where [code] uses it */
+let alias_use = (code: string, name: string): Info.t =>
+  alias_use_in(infos(code), name);
 
 /* An alias whose 62-column expansion fits a wide panel but not a narrow
    one */
@@ -497,11 +492,9 @@ let tests = (
         /* at the default 10px columns, 480px is 37 columns and 1100px is
            99, both above the panel's 30-column floor */
         let broken = px =>
-          at_window_width(px, () =>
-            Web.CursorInspector.expanded_view(
-              ~globals=panel_globals(~expanded=true, ()),
-              caret_on(Some(alias_use(long_shape, "P"))),
-            )
+          Web.CursorInspector.expanded_view(
+            ~globals=panel_globals(~expanded=true, ~window_width=px, ()),
+            caret_on(Some(alias_use(long_shape, "P"))),
           )
           |> with_class("ci-alias-expansion")
           |> List.hd_exn
@@ -621,11 +614,9 @@ let tests = (
             }
           );
         let broken =
-          at_window_width(480, () =>
-            Web.CursorInspector.expanded_view(
-              ~globals=panel_globals(~expanded=true, ()),
-              caret_on(Some(binder_info)),
-            )
+          Web.CursorInspector.expanded_view(
+            ~globals=panel_globals(~expanded=true, ~window_width=480, ()),
+            caret_on(Some(binder_info)),
           )
           |> with_class("code-box-container")
           |> List.hd_exn
@@ -735,6 +726,88 @@ let tests = (
             "a type drawn on its own while the panel is open",
             0,
             expansions(
+              Web.CursorInspector.typ_view(
+                ~globals,
+                ~ctx,
+                cls,
+                ~marks,
+                ~message,
+                ~warnings,
+              ),
+            ),
+          )
+        | _ => fail("expected a type")
+        };
+      },
+    ),
+    test_case(
+      "with the panel open, a type drawn elsewhere stays on one line",
+      `Quick,
+      () => {
+        /* as the problems sidebar draws: the panel's layout and an
+           alias's definition are the panel's own */
+        let globals = panel_globals(~expanded=true, ~window_width=480, ());
+        let infos =
+          infos(
+            "type R = (first = String, age = Int, last = String, shape = (Float, Float, Float)) in let r : R = ? in r",
+          );
+        let one_line = view =>
+          !
+            String.mem(
+              String.strip(raw_text(H.unsafe_convert_exn(view))),
+              '\n',
+            );
+        switch (
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({message: Some(TPatOk(Alias("R", _))), _}) => true
+            | _ => false
+            }
+          )
+        ) {
+        | InfoTPat({cls, marks, message, ctx, warnings, _}) as info =>
+          let view =
+            Web.CursorInspector.tpat_view(
+              ~globals,
+              ~ctx,
+              cls,
+              ~marks,
+              ~message,
+              ~warnings,
+            );
+          check(bool, "the binder: one line", true, one_line(view));
+          check(
+            bool,
+            "the binder: no definition",
+            false,
+            String.mem(raw_text(H.unsafe_convert_exn(view)), '='),
+          );
+          /* the panel itself does show it */
+          check(
+            bool,
+            "the panel shows the definition",
+            true,
+            String.mem(
+              raw_text(
+                H.unsafe_convert_exn(
+                  Web.CursorInspector.expanded_view(
+                    ~globals,
+                    caret_on(Some(info)),
+                  ),
+                ),
+              ),
+              '=',
+            ),
+          );
+        | _ => fail("expected a type binder")
+        };
+        switch (alias_use_in(infos, "R")) {
+        | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+          check(
+            bool,
+            "a type: one line",
+            true,
+            one_line(
               Web.CursorInspector.typ_view(
                 ~globals,
                 ~ctx,

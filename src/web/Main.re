@@ -261,6 +261,24 @@ let start = default_model => {
         ),
       );
     });
+    /* The window's width, for what lays itself out to it (the cursor
+       inspector's panel): now, and on each resize. */
+    let set_window_width = () =>
+      schedule_action(
+        Page.Update.Globals(SetWindowWidth(Dom_html.window##.innerWidth)),
+      );
+    set_window_width();
+    ignore(
+      Dom_html.addEventListener(
+        Dom_html.window,
+        Dom_html.Event.resize,
+        Dom_html.handler(_ => {
+          set_window_width();
+          Js._true;
+        }),
+        Js._false,
+      ),
+    );
     // Sync log count from database
     Log.sync_count();
   };
