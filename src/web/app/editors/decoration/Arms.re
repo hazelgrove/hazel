@@ -328,7 +328,7 @@ let term =
 
   /* Module decoration: semicolons render as lone shards (no arms),
      curly braces render as a pair (arms between braces, excluding semicolons) */
-  let is_module = Language.Any.is_module_or_sig(any_term);
+  let is_module_or_sig = Language.Any.is_module_or_sig(any_term);
   let is_semi = Tile.is_semi(tile);
   let is_not_semi_tile = ((tid, _, _)) =>
     switch (TermData.root_tile(tid, term_data)) {
@@ -336,7 +336,7 @@ let term =
     | None => true
     };
 
-  if (is_module && is_semi) {
+  if (is_module_or_sig && is_semi) {
     let measured_root = {
       open OptUtil.Syntax;
       let* t = TermData.root_tile(tile.id, term_data);
@@ -360,7 +360,8 @@ let term =
     | Some((l, r)) =>
       let r = apply_clip(clip_right, r);
       let tiles = tiles_data(~term_data, ~terms, ~measured, tile);
-      let tiles = is_module ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
+      let tiles =
+        is_module_or_sig ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
       term(
         ~refine_sort,
         ~font_metrics,
