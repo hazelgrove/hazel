@@ -1,5 +1,6 @@
 /* with Effects interest, only stream entries carrying tests, probes or
-   theorems ship; husks (ids + step counts) are dropped */
+   theorems ship, completed or in flight; husks (ids + step counts) are
+   dropped */
 
 open Alcotest;
 open Language;
@@ -32,6 +33,72 @@ let outbox_of = (entries: list((Id.t, IncrEval.entry(EvaluatorState.t)))) =>
 let count = (u: IncrEval.outbox(EvaluatorState.t)) =>
   Id.Map.cardinal(u.completed.entries);
 
+let filter_as =
+    (interest: WorkerServer.Request.stream_interest, u)
+    : IncrEval.outbox(EvaluatorState.t) => {
+  WorkerServer.current_stream_interest := interest;
+  WorkerServer.filter_stream_interest(u);
+};
+
+/* a test inside one long top-level expression: it only ever shows
+   mid-run through the in-flight partial */
+let long_loop = "let fib = fun n -> if n < 2 then n else fib(n - 1) + fib(n - 2) in
+let loop = fun k -> if k == 0 then 0 else (test fib(6) > 0 end; loop(k - 1)) in
+loop(4)";
+
+/* what the client shows after each chunk is the same under either
+   interest: [Effects] drops only what no display reads */
+let effects_shows_what_full_shows = (~step_budget, src) => {
+  let (info_map, elab) =
+    Test_Evaluator_Incremental.statics_and_elab(
+      Test_Evaluator_Prelude.parse_exp(src),
+    );
+  let eval_info = Test_Evaluator_Incremental.eval_info_of_statics(info_map);
+  let shown = (interest, merged, inc, update) => {
+    merged := IncrEval.merge_outbox(filter_as(interest, update), merged^);
+    let (inc', state) =
+      StreamCollector.collect_stream_state_inc(~prev=inc^, merged^, elab);
+    inc := inc';
+    state;
+  };
+  let (full, full_inc) = (ref(IncrEval.empty_outbox), ref(None));
+  let (effects, effects_inc) = (ref(IncrEval.empty_outbox), ref(None));
+  let tested_mid_run = ref(false);
+  let rec drive = ev =>
+    switch (Evaluator.run_yielding_slice(~step_budget, ev)) {
+    | Evaluator.EvaluationYielded(ev) =>
+      let update = Evaluator.drain_streaming_outbox(ev);
+      let f = shown(Full, full, full_inc, update);
+      let e = shown(Effects, effects, effects_inc, update);
+      check(
+        bool,
+        "same tests",
+        true,
+        EvaluatorState.get_tests(f) == EvaluatorState.get_tests(e),
+      );
+      check(
+        bool,
+        "same probes",
+        true,
+        Id.Map.bindings(EvaluatorState.get_probes(f))
+        == Id.Map.bindings(EvaluatorState.get_probes(e)),
+      );
+      if (EvaluatorState.get_tests(e) != []) {
+        tested_mid_run := true;
+      };
+      drive(ev);
+    | Evaluator.EvaluationCompleted(_) => ()
+    };
+  drive(
+    Evaluator.start_yielding_evaluation(
+      ~eval_info,
+      ~env=Builtins.env_init,
+      elab,
+    ),
+  );
+  check(bool, "a test shows mid-run", true, tested_mid_run^);
+};
+
 let tests = [
   (
     "StreamInterests",
@@ -62,6 +129,40 @@ let tests = [
             outbox_of([(Id.mk(), husk)])
             |> WorkerServer.filter_stream_interest;
           check(bool, "empty", true, IncrEval.outbox_is_empty(u));
+        },
+      ),
+      test_case(
+        "Effects interest keeps an in-flight partial with effects",
+        `Quick,
+        () => {
+          let with_current = (state: EvaluatorState.t) => {
+            ...outbox_of([]),
+            current:
+              Some({
+                id: Id.mk(),
+                state,
+              }),
+          };
+          let kept = state =>
+            Option.is_some(filter_as(Effects, with_current(state)).current);
+          check(bool, "test kept", true, kept(with_test.state));
+          check(bool, "husk dropped", false, kept(husk.state));
+        },
+      ),
+      test_case(
+        "Effects shows what Full shows, mid-run",
+        `Quick,
+        () => {
+          effects_shows_what_full_shows(~step_budget=50, long_loop);
+          /* tests completing inside top-level bindings */
+          List.iter(
+            step_budget =>
+              effects_shows_what_full_shows(
+                ~step_budget,
+                Test_StreamCollector.shared_fn,
+              ),
+            [10, 100],
+          );
         },
       ),
       test_case(
