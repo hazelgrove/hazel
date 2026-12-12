@@ -732,9 +732,32 @@ while changed:
             if not keep[mi][pi] and (not names or any(n in need for n in names)):
                 keep[mi][pi] = True; changed = True; need |= words("\n".join(lines))
 kept_mods = ["\n".join("\n".join(lines) for (names, lines), k in zip(ps, ks) if k) for ps, ks in zip(pieces, keep)]
-world, boulder, fly, folk, bird, gnome = [m if m.rstrip().endswith(";") else m.rstrip() + ";" for m in kept_mods]
+world, boulder, fly, folk, bird, gnome = [m.rstrip().rstrip(";") for m in kept_mods]
 dropped = sum(1 for ks in keep for k in ks if not k)
 print(f"pruned {dropped} unreached definitions", file=sys.stderr)
-out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + indent(world) + "\n" + indent(boulder) + "\n" + indent(fly) + "\n" + indent(folk) + "\n" + indent(bird) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + use)
+# (^ticket(1018), Firefox's stack) the rules and the gnome's drawing each a module inside the livelit, Rules and Ops: a
+# module's members nest inside it, but the module is one member of the livelit's chain, so the deepest the type check
+# goes is the chain plus the largest module, not every member of all of them (hazel-jit compiles modules and their dots)
+def top_names(t):
+    names = set()
+    for l in t.split("\n"):
+        m = re.match(r"let \(([^)]*)\)\s*[:=]", l)
+        if m: names |= {n.strip() for n in m.group(1).split(",")}; continue
+        m = re.match(r"let (\w+)", l)
+        if m: names.add(m.group(1))
+    return names
+rules_mod = "\n".join(x for x in (world, boulder, fly, folk, bird) if x.strip())
+R, O, G = top_names(rules_mod), top_names(gnome), top_names(GLUE)
+assert not (R & O) and not (G & (R | O)), ("a name in two places", R & O, G & (R | O))
+def qualify(t):
+    # a call of a module's function (name followed by "("), not after a dot; and the one module value the glue reads, styles
+    t = re.sub(r"(?<![.\w])(" + "|".join(sorted(R, key=len, reverse=True)) + r")(?=\s*\()", r"Rules.\1", t)
+    t = re.sub(r"(?<![.\w])(" + "|".join(sorted(O, key=len, reverse=True)) + r")(?=\s*\()", r"Ops.\1", t)
+    return re.sub(r"(?<![.\w])styles\b", "Rules.styles", t)
+glue_q = qualify(GLUE)
+out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n"
+       + "  module Rules = {\n" + indent(indent(rules_mod)) + "\n  };\n"
+       + "  module Ops = {\n" + indent(indent(gnome)) + "\n  };\n"
+       + indent(glue_q) + "\n} in\n\n" + use)
 open(sys.argv[1], "w").write(out)
 print(len(out.split("\n")), "lines")
