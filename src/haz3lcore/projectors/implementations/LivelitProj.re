@@ -1773,7 +1773,12 @@ module M: Projector = {
         };
       let handles =
         switch (MvuShape.safe_evaluate_open(unsealed(def_elab))) {
-        | Error(_) => []
+        | Error(why) =>
+          /* (^ticket(1018)) said, not silent: a definition the interpreter
+             cannot evaluate here (Gnome World's, in the browser pane) left
+             its use with no ticks and nothing in the console */
+          print_endline("LivelitProj: subs: the definition: " ++ why);
+          [];
         | Ok(record) =>
           switch (MvuShape.record_field_open(record, "subs")) {
           | None => []
