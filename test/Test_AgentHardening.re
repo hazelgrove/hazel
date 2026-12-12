@@ -220,6 +220,46 @@ let tests = (
       },
     ),
     test_case(
+      "placing a probe leaves an unrelated module's tight spacing alone",
+      `Quick,
+      () => {
+        let code = "let q = 1 in\nmodule M = {let x = 1;let y = 2} in M.x";
+        let ce =
+          CellEditor.Model.mk(Editor.Model.mk(~root=Exp, mk_zipper(code)));
+        let agent = Agent.Utils.init();
+        switch (
+          AgentToolCallHandler.update(
+            ~settings=Settings.Model.init,
+            ProbeAction(PlaceProbe(["q"])),
+            agent,
+            ce.editor,
+            agent.chat_system.current,
+          )
+        ) {
+        | Ok((_, editor)) =>
+          check_rendered_exact(
+            "program text",
+            "let q = ^^probe(1) in\nmodule M = {let x = 1;let y = 2} in M.x",
+            render_zipper(editor.editor.state.zipper),
+          )
+        | Error(_) => fail("probe placement failed")
+        };
+      },
+    ),
+    test_case(
+      "an unrelated module's tight spacing survives a definition edit",
+      `Quick,
+      () => {
+        /* materialization's spacing repair skips unchanged syntax */
+        let code = "let q = 1 in\nmodule M = {let x = 1;let y = 2} in M.x";
+        check_rendered_exact(
+          "unrelated tight module",
+          "let q = 5 in\nmodule M = {let x = 1;let y = 2} in M.x",
+          apply_and_render(code, Update(Definition, "q", "5")),
+        );
+      },
+    ),
+    test_case(
       "statics handoff rejects changed tokens with the same IDs",
       `Quick,
       () => {

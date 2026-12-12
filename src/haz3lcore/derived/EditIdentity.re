@@ -82,8 +82,11 @@ let index = (seg: Segment.t): Id.Map.t(Piece.t) => {
   add(Id.Map.empty, seg);
 };
 
-let restore = (before: Segment.t, after: Segment.t): Segment.t => {
-  let originals = index(before);
+/* `originals` must be `index(before)`; callers index once and share it
+   across passes. */
+let restore =
+    (~originals: Id.Map.t(Piece.t), before: Segment.t, after: Segment.t)
+    : Segment.t => {
   let rec seg = ps => {
     let next = List.map(ps, ~f=piece);
     Segment.ptr_eq(ps, next) ? ps : next;
