@@ -10,6 +10,8 @@ module Request = {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
     prev: Language.EvaluatorState.incr_eval,
+    /* the user's incremental-evaluation setting: off forces from scratch */
+    incremental: bool,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -230,7 +232,9 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{expr, eval_info_map, prev, incremental} = req_value;
+  /* the setting off forces from scratch: drop the previous cache */
+  let prev = incremental ? prev : Language.IncrEval.empty;
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -305,9 +309,12 @@ let incremental_min_statics = 2500;
 let incremental_min_prev_steps = 100_000;
 
 let wants_incremental = (req_value: Request.value): bool =>
-  Util.Id.Map.length(req_value.eval_info_map.statics)
-  >= incremental_min_statics
-  || req_value.prev.steps >= incremental_min_prev_steps;
+  req_value.incremental
+  && (
+    Util.Id.Map.length(req_value.eval_info_map.statics)
+    >= incremental_min_statics
+    || req_value.prev.steps >= incremental_min_prev_steps
+  );
 
 /* the reuse plan computed for a batch item, handed to its evaluation so
    the pre-pass runs once per request (keyed by the item's expr identity:
@@ -319,7 +326,7 @@ let planned_reuse:
   ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{expr, eval_info_map, prev, _} = req_value;
   let stream =
     if (!wants_incremental(req_value)) {
       Language.IncrEval.empty;
@@ -366,7 +373,7 @@ let timed_eval: 'a. (unit => 'a) => 'a =
   };
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{expr, eval_info_map, prev, _} = req_value;
   let planned = take_planned_reuse(expr);
   switch (
     Language.Evaluator.start_yielding_evaluation(

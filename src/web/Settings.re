@@ -49,6 +49,7 @@ module Model = {
       assist: true,
       dynamics: true,
       probe_all: false,
+      incremental_eval: true,
       auto_reindent: true,
       format_shortcut: Language.CoreSettings.FormatShortcut.Spaces,
       indentation_ux: true,
@@ -156,6 +157,7 @@ module Update = {
     | Statics
     | Dynamics
     | ProbeAll
+    | IncrementalEval
     | AutoReindent
     | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
     | SelectionChunkiness
@@ -219,6 +221,13 @@ module Update = {
             dynamics: !settings.core.probe_all || settings.core.dynamics,
             statics: !settings.core.probe_all || settings.core.statics,
             probe_all: !settings.core.probe_all,
+          },
+        }
+      | IncrementalEval => {
+          ...settings,
+          core: {
+            ...settings.core,
+            incremental_eval: !settings.core.incremental_eval,
           },
         }
       | AutoReindent => {
@@ -542,7 +551,49 @@ module Update = {
          ~historic=
            switch (action) {
            | Evaluation(ShowSettings) => false
-           | _ => true
+           | Evaluation(
+               ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
+               ShowFnBodies |
+               ShowAscriptionSteps |
+               ShowAscriptions |
+               ShowCaseSteps |
+               ShowFixpoints |
+               ShowLookups |
+               ShowFilters |
+               ShowHiddenSteps |
+               ProjectTables,
+             )
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | ProbeAll
+           | IncrementalEval
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | Sidebar(_)
+           | ExplainThis(_)
+           | DisplayWarnings
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | SampleStickyInPlace
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | CapUndoStack
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SetShortcutOverrides(_)
+           | SimpleIndication => true
            },
        );
   };

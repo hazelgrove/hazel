@@ -161,6 +161,7 @@ let test_supersede_keeps_other_keys = () =>
         expr: parse("1"),
         eval_info_map: EvalInfo.empty,
         prev: IncrEval.empty,
+        incremental: true,
       };
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
@@ -207,6 +208,7 @@ let supersede_value = (): WorkerServer.Request.value => {
   expr: parse("1"),
   eval_info_map: EvalInfo.empty,
   prev: IncrEval.empty,
+  incremental: true,
 };
 
 let logging_callbacks =
@@ -398,7 +400,7 @@ let test_cancel_drops_in_flight = () =>
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
 let request =
-    (~prev=IncrEval.empty, exp: Exp.t)
+    (~prev=IncrEval.empty, ~incremental=true, exp: Exp.t)
     : (WorkerServer.key, WorkerServer.Request.value) => {
   let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
   (
@@ -408,13 +410,14 @@ let request =
       eval_info_map:
         Test_Evaluator_Incremental.eval_info_of_statics(info_map),
       prev,
+      incremental,
     },
   );
 };
 
 /* The worker's reuse plan for a request, and the cache its evaluation leaves. */
-let run = (~prev=?, exp: Exp.t) => {
-  let item = request(~prev?, exp);
+let run = (~prev=?, ~incremental=?, exp: Exp.t) => {
+  let item = request(~prev?, ~incremental?, exp);
   let (_, plan) = WorkerServer.predict_reuse_for_request(item);
   switch (WorkerServer.evaluate_sync(snd(item))) {
   | Ok((_, state)) => (plan, state.incr_eval)
@@ -571,6 +574,90 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
+let test_setting_off_forces_from_scratch = (): test_case(_) =>
+  test_case(
+    "turning incremental evaluation off skips reuse for an expensive program",
+    `Quick,
+    () => {
+      let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
+      let (_, incr1) = run(exp1);
+      let exp2 = set_addend(2, exp1);
+      let (plan_on, _) = run(~prev=incr1, exp2);
+      check(
+        bool,
+        "with the setting on, the expensive program reuses",
+        false,
+        IncrEval.is_empty(plan_on),
+      );
+      let (plan_off, incr_off) = run(~prev=incr1, ~incremental=false, exp2);
+      check(
+        bool,
+        "with the setting off, the worker skips the pre-pass",
+        true,
+        IncrEval.is_empty(plan_off),
+      );
+      let (_, req_off) = request(~prev=incr1, ~incremental=false, exp2);
+      check(
+        bool,
+        "and the request does not want incremental",
+        false,
+        WorkerServer.wants_incremental(req_off),
+      );
+      check(
+        bool,
+        "the from-scratch run still leaves a cache",
+        false,
+        IncrEval.is_empty(incr_off),
+      );
+    },
+  );
+
+/* evaluate_sync (the main-thread path) honors the setting too: a poisoned
+ * cache entry for fib(19) is replayed when on, and ignored when off. */
+let test_setting_off_sync_evaluation_ignores_cache = (): test_case(_) =>
+  test_case(
+    "evaluate_sync with the setting off ignores the previous cache",
+    `Quick,
+    () => {
+      let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
+      let (_, incr1) = run(exp1);
+      let exp2 = set_addend(2, exp1);
+      let (_, req2) = request(~prev=incr1, exp2);
+      let fib_id = fib_19_id(req2.expr);
+      let poison = (entry: IncrEval.entry(_)) => {
+        ...entry,
+        value: Exp.fresh(Atom(Int(Bigint.of_int(-1)))),
+      };
+      let poisoned = {
+        ...incr1,
+        entries:
+          Id.Map.change(incr1.entries, fib_id, ~f=Option.map(~f=poison)),
+      };
+      let eval = (~prev=IncrEval.empty, ~incremental=true, ()) => {
+        let (_, req) = request(~prev, ~incremental, exp2);
+        switch (WorkerServer.evaluate_sync(req)) {
+        | Ok((result, _)) => DHExp.show(result)
+        | Error(_) => fail("evaluation failed")
+        };
+      };
+      let on = eval(~prev=poisoned, ());
+      let off = eval(~prev=poisoned, ~incremental=false, ());
+      let clean = eval();
+      check(
+        bool,
+        "with the setting on, the poisoned entry is replayed",
+        false,
+        String.equal(on, clean),
+      );
+      check(
+        string,
+        "with the setting off, the result is from scratch",
+        clean,
+        off,
+      );
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -587,6 +674,8 @@ let tests = [
     [
       test_expensive_small_program_reuses(),
       test_cheap_small_program_skips_prepass(),
+      test_setting_off_forces_from_scratch(),
+      test_setting_off_sync_evaluation_ignores_cache(),
     ],
   ),
   (

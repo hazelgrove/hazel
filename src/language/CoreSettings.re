@@ -54,6 +54,12 @@ type t = {
   assist: bool,
   dynamics: bool,
   probe_all: bool,
+  /* Reuse the previous evaluation's cache. Off forces every evaluation
+     from scratch. When on, the main-thread path always reuses; the worker
+     additionally reuses only for large or expensive programs (see
+     WorkerServer.wants_incremental). */
+  [@sexp.default true]
+  incremental_eval: bool,
   /* Completion-triggered local re-indentation (experimental) */
   auto_reindent: bool,
   format_shortcut: FormatShortcut.t,
@@ -79,6 +85,7 @@ let off: t = {
   assist: false,
   dynamics: false,
   probe_all: false,
+  incremental_eval: true,
   auto_reindent: false,
   format_shortcut: FormatShortcut.Spaces,
   indentation_ux: false,
@@ -94,6 +101,7 @@ let on: t = {
   assist: true,
   dynamics: true,
   probe_all: false, /* Off by default even in "on" config - opt-in feature */
+  incremental_eval: true,
   auto_reindent: true,
   format_shortcut: FormatShortcut.Spaces,
   indentation_ux: true,
