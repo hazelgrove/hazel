@@ -750,10 +750,14 @@ def top_names(t):
 # module around it, remold_mod alone 27%) GNOME_MODULES picks the layout: "split" (default) one module per rules file,
 # each small; "two" the Rules and Ops of 6727f32; "none" no modules, every member in the livelit's chain (Firefox's stack
 # overflowed on that)
-LAYOUT = os.environ.get("GNOME_MODULES", "split")
+# (12-12, run 49000775340: the CLI's type check of the slide took 402 s with two modules and 778 s with none, against
+# gnome-dig's 3.4 s, because Hazel's fast parser rejected the file and the slow one patched it: the rules files' texts,
+# each with its trailing ";" stripped, were joined by a newline, so one file's last definition ran into the next file's
+# first. Joined by ";" now. "split" also qualified local functions that share a name with another module's: type errors)
+LAYOUT = os.environ.get("GNOME_MODULES", "two")
 named = [("World", world), ("Boulder", boulder), ("Fly", fly), ("Folk", folk), ("Bird", bird), ("Ops", gnome)]
 if LAYOUT == "two":
-    named = [("Rules", "\n".join(x for _, x in named[:5] if x.strip())), ("Ops", gnome)]
+    named = [("Rules", ";\n".join(x for _, x in named[:5] if x.strip())), ("Ops", gnome)]
 named = [(m, t) for m, t in named if t.strip()]
 owner = {}
 for m, t in named:
@@ -780,7 +784,7 @@ for i, (m, t) in enumerate(named):
     later = {owner[x] for x in re.findall(r"\b(\w+)\s*\(", re.sub(r"#[^#\n]*#?", "", t)) if owner.get(x) not in (None, m)} - set(order[:i])
     assert not later, ("module", m, "calls into modules below it", later)
 if LAYOUT == "none":
-    body = "".join(indent(t) + "\n" for _, t in named) + indent(GLUE)
+    body = ";\n".join(indent(t) for _, t in named) + ";\n" + indent(GLUE)
 else:
     body = "".join("  module " + m + " = {\n" + indent(indent(qualify(t, m))) + "\n  };\n" for m, t in named) + indent(qualify(GLUE))
 out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + body + "\n} in\n\n" + use)
