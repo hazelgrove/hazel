@@ -612,16 +612,27 @@ module Update = {
     };
   };
 
-  let encode_scratch_slide = (model: Model.t): unit => {
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
-    JsUtil.QueryParams.set_param("name", scratchpad.name);
+  /* The query params Share writes for a slide, in order. A derivation slide
+     has no shareable text, so it writes none: a `name` with no `share` is
+     not a share link. */
+  let share_params = (scratchpad: Scratchpad.t): list((string, string)) =>
     switch (scratchpad.kind) {
-    | Code({editor, _}) =>
-      let c = editor |> CellEditor.Model.to_string;
-      JsUtil.QueryParams.set_param("share", StringUtil.compress(c));
-    | Drv(_) => ()
+    | Code({editor, _}) => [
+        ("name", scratchpad.name),
+        (
+          "share",
+          editor |> CellEditor.Model.to_string |> StringUtil.compress,
+        ),
+      ]
+    | Drv(_) => []
     };
-  };
+
+  let encode_scratch_slide = (model: Model.t): unit =>
+    List.nth_exn(model.scratchpads, model.current)
+    |> share_params
+    |> List.iter(~f=((name, value)) =>
+         JsUtil.QueryParams.set_param(name, value)
+       );
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
