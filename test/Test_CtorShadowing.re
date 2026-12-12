@@ -57,3 +57,52 @@ let tests = (
     ),
   ],
 );
+
+/* The constructors of a recursive sum are brought into scope by its alias
+   whether or not the body is parenthesized (#1931). */
+let rec_sum_tests = (
+  "Recursive sum constructors",
+  [
+    test_case("constructors of a parenthesized recursive sum", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type L = rec A -> (+ Nil + Cons(Int, A)) in\nlet l : L = Cons(1, Nil) in\nl",
+        ),
+      )
+    ),
+    test_case("constructors of an unparenthesized recursive sum", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type L = rec A -> + Nil + Cons(Int, A) in\nlet l : L = Cons(1, Nil) in\nl",
+        ),
+      )
+    ),
+    test_case("recursive sum whose body is an alias of a sum", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type S = + Nil + Cons(Int, Int) in\ntype L = rec A -> S in\nlet l : L = Cons(1, 2) in\nl",
+        ),
+      )
+    ),
+    test_case(
+      "recursive sum whose body is another recursive alias", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type M = rec B -> + Nil + Cons(Int, B) in\ntype L = rec A -> M in\nlet l : L = Cons(1, Nil) in\nl",
+        ),
+      )
+    ),
+  ],
+);
