@@ -3,8 +3,8 @@ module Js = Js_of_ocaml.Js;
 
 /* index.html carries an inline script that feature-detects the browser and
    shows a dismissible banner when :has(), color-mix() or showPopover is
-   missing (issue 2773). It is plain JS in a page, so run the real script text against stubbed
-   browser globals and look at what it would show. */
+   missing (issue 2773). It is plain JS in a page, so run the real script
+   text against stubbed browser globals and look at what it would show. */
 
 let index_rel = "src/web/www/index.html";
 
