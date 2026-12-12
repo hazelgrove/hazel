@@ -8,6 +8,15 @@ Printexc.register_printer(exn => {
   }
 });
 
+/* alcotest's -q (--quick-tests) runs the quick tests without the per-edit
+   check below; the full suite runs it on every edit */
+let quick = Array.exists(a => a == "-q" || a == "--quick-tests", Sys.argv);
+
+if (!quick) {
+  /* every edit checks sparse normalization against the global pass */
+  NormalizeCheck.install();
+};
+
 /* run_and_report always runs Alcotest with and_exit=false so it can produce a
    report, and hands the exit back as a function. ~and_exit=true makes that
    function exit with the test status rather than raise Test_error. */
@@ -38,8 +47,14 @@ let (suite, exit_with_test_status) =
       Test_MakeTerm.tests,
       Test_Menhir.tests,
       Test_MegaCorpus.tests,
+      Test_MeasuredChunks.tests,
+      Test_ChunkViews.tests,
+      Test_MakeTermIncr.tests,
       Test_ItemSpans.tests,
+      Test_EditLocality.tests,
       Test_AliasProbe.tests,
+      Test_ModRoot.tests,
+      Test_LevelSkels.tests,
       Test_StringUtil.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
@@ -77,6 +92,7 @@ let (suite, exit_with_test_status) =
     @ Test_QuiverDisplay.tests
     @ Test_TabDispatch.tests
     @ Test_ImpliedHole.tests
+    @ Test_FrameCompletion.tests
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_Unboxing.tests]
     @ Test_ProblemCollection.tests

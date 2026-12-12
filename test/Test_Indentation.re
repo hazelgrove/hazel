@@ -1019,7 +1019,7 @@ let enter_at = (~root, ~name, ~init, ~goal): test_case(_) =>
           Perform.go(
             ~settings=default_settings,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root, z),
             ~root,
             a,
             {

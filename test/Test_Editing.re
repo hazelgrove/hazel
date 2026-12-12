@@ -77,7 +77,7 @@ let perform =
     Perform.go(
       ~settings,
       ~statics=Lazy.force(derive(~settings, z).statics),
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root=Exp, z),
       a,
       {
         zipper: z,
@@ -224,8 +224,8 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let z_a = mv_l_char(after_anchor) |> perform(~settings, typed);
     let z_b = mv_l_char(after_focus) |> perform(~settings, typed);
     /* Get caret Points from each */
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     /* Apply PointToPoint: moves to anchor, selects to focus */
@@ -306,8 +306,8 @@ let parse_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let parsed = parse_text(text);
     let z_a = mv_l(after_anchor) |> perform(parsed);
     let z_b = mv_l(after_focus) |> perform(parsed);
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     [Action.Select(PointToPoint((anchor_pt, focus_pt)))]
@@ -2991,7 +2991,7 @@ let select_term = (~root, ~n, init: string): string => {
     Perform.go(
       ~settings=default_settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root, z),
       ~root,
       a,
       {
@@ -6113,7 +6113,10 @@ let grapheme_tests = [
         let m = Printer.measured_no_projectors(seg);
         (
           Zipper.Caret.point(m, z).col,
-          Measured.Rows.find(0, m.rows).max_col,
+          switch (Measured.row_shape(0, m)) {
+          | Some(sh) => sh.max_col
+          | None => 0
+          },
         );
       };
       /* `#a😀b#` is five clusters but six columns */

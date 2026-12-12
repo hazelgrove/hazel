@@ -142,6 +142,63 @@ module Model = {
 
   let scratchpad_names = (model: t): list(string) =>
     List.map((s: Scratchpad.t) => s.name, model.scratchpads);
+
+  /* the current slide's code editor */
+  let current_editor = (model: t): option(CellEditor.Model.t) =>
+    switch (List.nth(model.scratchpads, model.current).kind) {
+    | Code({editor, _}) => Some(editor)
+    | Drv(_) => None
+    };
+
+  let map_code =
+      (f: (string, Scratchpad.code) => Scratchpad.code, model: t): t => {
+    ...model,
+    scratchpads:
+      List.map(
+        (sp: Scratchpad.t) =>
+          switch (sp.kind) {
+          | Code(code) =>
+            let code' = f(sp.name, code);
+            code' === code
+              ? sp
+              : {
+                ...sp,
+                kind: Code(code'),
+              };
+          | Drv(_) => sp
+          },
+        model.scratchpads,
+      ),
+  };
+
+  /* [m]'s slides with the incremental caches of [from]'s editors for the
+     same slides (CellEditor.Model.with_caches_of), showing their statics
+     and runs until the typing debounce analyzes [m]'s programs */
+  let with_caches_of = (~from: t, m: t): t => {
+    let editor_of = name =>
+      List.find_map(
+        (sp: Scratchpad.t) =>
+          switch (sp.kind) {
+          | Code({editor, _}) when sp.name == name => Some(editor)
+          | _ => None
+          },
+        from.scratchpads,
+      );
+    map_code(
+      (name, code) =>
+        switch (editor_of(name)) {
+        | Some(live) => {
+            ...code,
+            editor:
+              code.editor
+              |> CellEditor.Model.with_caches_of(~from=live)
+              |> CellEditor.Model.with_statics_of(~from=live),
+          }
+        | None => code
+        },
+      m,
+    );
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent
