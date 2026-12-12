@@ -294,7 +294,10 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    /* Rounds half away from zero, matching OCaml's Float.round. */
+    /* round, float_min, float_max, and float_clamp deliberately stay on
+       Stdlib.Float (see #2727): round rounds half away from zero (matching
+       Stdlib.Float.round; Core's Float.round rounds halves toward +inf),
+       and Core's Float.min/max differ on signed zeros (-0. vs 0.). */
     name: "round",
     arg: Atom(Float),
     ret: Atom(Float),
