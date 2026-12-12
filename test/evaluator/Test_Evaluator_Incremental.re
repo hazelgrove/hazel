@@ -1906,7 +1906,7 @@ let one_walk_lexemes_test =
  * check is noticed. */
 let one_walk_corners_test =
   test_case(
-    "where the one-walk check and the trace check disagree",
+    "where the one-walk check and the trace check once disagreed",
     `Quick,
     () => {
       let parse = text =>

@@ -206,10 +206,11 @@ let equality =
   /* A node the walk is about to unwrap has its annotations checked by the
      unwrapping arm, not here: two wrappers of the same kind are unwrapped
      together and compared with each other (lex), so completing a `(` is
-     seen; a wrapper on one side only is unwrapped only without ~annotations. Comparing here instead
-     would pair a wrapped literal (a parenthesized 1, or a slider's 5) with
-     the other side's wrapper, and every enclosing let would lose its
-     reuse. These lists match the unwrapping arms at the top of each walk. */
+     seen; a wrapper on one side only is unwrapped only without
+     ~annotations. Comparing here instead would pair a wrapped literal (a
+     parenthesized 1, or a slider's 5) with the other side's wrapper, and
+     every enclosing let would lose its reuse. These lists match the
+     unwrapping arms at the top of each walk. */
   and unwraps_exp = (e: Exp.t): bool =>
     switch (e |> Annotated.term_of) {
     | DynamicErrorHole(_) => ignore_dynamic_errors
