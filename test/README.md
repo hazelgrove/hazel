@@ -119,25 +119,31 @@ build.
 ## Performance Budgets
 
 `evaluator/Test_PerfBudgets.re` (quick suite) fails CI when the evaluator does
-more work than its budget. It counts the steps the evaluator's trampoline
-takes, not time, so a count is the same on every machine and run. It holds:
+more work than its budget. It counts work, not time, so a count is the same on
+every machine and run, in two ways: the steps the evaluator's trampoline takes,
+and the term nodes it builds (`IdTagged.built`: each term made fresh, copied or
+rewrapped), since a step that copies a whole value is one step but many nodes.
+It holds steps and nodes for:
 
 - a cold run of a small benchmark program (recursion, list traversals, case
-  matches), and
+  matches),
 - a re-run after editing a literal nothing else reads, which must reuse the
-  earlier results: it has its own budget and must also stay under 5% of the
-  cold run.
+  earlier results: it has its own budgets and must also stay under 5% of the
+  cold run's steps, and
+- a list of labeled tuples passed repeatedly through a typed parameter
+  (`typed_rows`), which should cross as itself rather than be copied (#2679):
+  a copy costs no extra steps, so only its node budget would catch it.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 
 - **Over budget** means a performance regression. Find it, or, if the extra
-  steps are legitimate (e.g. a semantics change), raise the budget in
+  work is legitimate (e.g. a semantics change), raise the budget in
   `Test_PerfBudgets.re` and give the reason in the commit message.
 - **More than a quarter under budget** also fails, as a stale budget. Lower it
   in the same change (the message suggests a value), so the improvement is
   recorded.
 
-The test log prints each count (`PERF …`). Step counts can't see a step that
+The test log prints each count (`PERF …`). The counts can't see a step that
 got slower, such as extra work inside one step, so time evaluator hot-path
 changes separately (e.g. `hazel bench-eval` before and after).
 

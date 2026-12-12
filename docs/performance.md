@@ -3,9 +3,10 @@
 Two things watch Hazel's performance in CI:
 
 - **The budgets** in `test/evaluator/Test_PerfBudgets.re`, part of the quick
-  suite and so of the required `Fast checks`. They hold the evaluator's step
-  counts on a benchmark program to a ratchet. A count is the same on every run,
-  so it can fail a build without false alarms. **They are the merge gate.** See
+  suite and so of the required `Fast checks`. They hold the evaluator's work on
+  small benchmark programs (the steps it takes and the term nodes it builds) to
+  a ratchet. A count is the same on every run, so it can fail a build without
+  false alarms. **They are the merge gate.** See
   the [test README](../test/README.md#performance-budgets).
 - **The performance report**, below: wider and noisier, and advisory only.
 
