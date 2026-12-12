@@ -1154,7 +1154,8 @@ let h = 3|},
      member stays at the member level Enter gave the line, as after a
      member's `;`; the editor's reindent takes it to the braces (below) */
   test_indent(
-    ~name="Members after a multi-line member stay at member level",
+    ~name=
+      "Members after a multi-line member stay at member level; a typed `}` too, with reindent off",
     ~init={|let m = {
 let f = fun x ->
 x + 1;

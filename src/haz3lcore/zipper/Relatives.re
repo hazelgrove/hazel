@@ -150,6 +150,8 @@ let owed = (ancestors: Ancestors.t): list(Token.t) =>
     switch (ListUtil.last_opt(fst(a.shards)), snd(a.shards)) {
     | (Some(l), [r, ..._]) =>
       Ancestor.label(a) |> List.filteri((i, _) => l < i && i < r)
+    /* no right shard: an ancestor with nothing to its right owes
+       nothing here, by design */
     | _ => []
     }
   | [] => []

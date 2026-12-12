@@ -11,7 +11,9 @@ let is_non_content = (p: Piece.t): bool =>
   switch (p) {
   | Grout({shape: Concave, _}) => true
   | Secondary(s) => Secondary.is_space(s)
-  | _ => false
+  | Grout({shape: Convex, _})
+  | Tile(_)
+  | Projector(_) => false
   };
 
 /* Remove non-contentful items (whitespace and concave grout) */
@@ -94,7 +96,8 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
 /* [seg]'s first incomplete tile, a case rule aside, completed as
    shallow_complete_segment completes it, with the rest of [seg] as is for
    its last child: the walk completes each level's open tile as it reaches
-   the level, so it knows which closers aren't typed */
+   the level, so it knows which closers aren't typed. As there, a tile
+   missing middle shards can get fewer children than its arity's */
 let complete_first = (seg: Segment.t): (Segment.t, option(Id.t)) => {
   let rec go = (acc, seg: Segment.t) =>
     switch (seg) {
@@ -246,16 +249,20 @@ exception Found_indent(int);
 /* The walk consumes the canonical completion's partitioner — the same
    layout-intent reading that decides what the surfaced completion
    absorbs — so indent suggestions agree with the completion about
-   which lines belong to an unclosed construct. Lines with content
-   partition by their actual layout; a contentless line is no evidence
-   (~absorb_empty_lines): the fresh line Enter just made stays inside
-   the open construct, where typing will land. Within a partition the
-   walk keeps its shallow absorb-reading rather than the completed
-   geometry: an owed closer's position is flexible, so it is not a
-   wall for next-line typing. A member list partitions alike, as
-   completion reads each member level: an unfinished member, or an
-   unclosed module, ends at its member line. [line]: the level of
-   [seg]'s first line, when it starts mid-line */
+   which lines belong to an unclosed construct. [line]: the level of
+   [seg]'s first line, when it starts mid-line.
+
+   Lines with content partition by their actual layout; a contentless
+   line is no evidence (~absorb_empty_lines): the fresh line Enter just
+   made stays inside the open construct, where typing will land.
+
+   Within a partition the walk keeps its shallow absorb-reading rather
+   than the completed geometry: an owed closer's position is flexible,
+   so it is not a wall for next-line typing.
+
+   A member list partitions alike, as completion reads each member
+   level: an unfinished member, or an unclosed module, ends at its
+   member line. */
 let partitions = (~line=None, seg: Segment.t): list(Segment.t) =>
   CanonicalCompletion.partition_segment(~absorb_empty_lines=true, ~line, seg)
   |> List.map(fst);
@@ -439,12 +446,14 @@ and walk =
      on a first line begun mid-line */
   let rec read = (acc, line_level, run, ctxs, ps: Segment.t) =>
     switch (ps, ctxs) {
-    | ([p, ...ps], [ctx, ...ctxs]) when !is_non_content(p) =>
-      let lb = Piece.is_linebreak(p);
-      read(step(acc, p, ctx, line_level), lb ? 0 : line_level, lb, ctxs, ps);
-    | ([p, ...ps], _) =>
+    | ([p, ...ps], _) when is_non_content(p) =>
       let run = run && Piece.is_space(p);
       read(acc, run ? line_level + 1 : line_level, run, ctxs, ps);
+    | ([p, ...ps], [ctx, ...ctxs]) =>
+      let lb = Piece.is_linebreak(p);
+      read(step(acc, p, ctx, line_level), lb ? 0 : line_level, lb, ctxs, ps);
+    | ([_, ..._], []) =>
+      failwith("Indentation.walk: a content piece without its context")
     | ([], _) => acc
     };
   let (_, map) =

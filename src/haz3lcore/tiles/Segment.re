@@ -267,7 +267,9 @@ and remold_level = (~shape=?, ~owed: list(Token.t)=[], seg: t, s: Sort.t): t => 
               sort,
             };
         go(Id.Map.add(id, t, pinned));
-      | None => r
+      | None =>
+        /* remold keeps ids, so a prefix at [r]'s top is one at [seg]'s */
+        failwith("Segment.remold_level: fresh-line prefix not in segment")
       }
     | None => r
     };
@@ -321,7 +323,12 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
           if (l
               + 1 == r
               && List.nth(remolded_mold.in_, l) != List.nth(orig_mold.in_, l)) {
-            remold_level(child, List.nth(remolded_mold.in_, l));
+            /* no ~owed: the child's next shard is present, so the
+               parent owes nothing between them */
+            remold_level(
+              child,
+              List.nth(remolded_mold.in_, l),
+            );
           } else {
             child;
           };
