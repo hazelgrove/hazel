@@ -44,7 +44,10 @@ let update_reuse_map_after_effects =
             pat,
             ~reuse_map,
           );
-        | _ => reuse_map
+        | RecordTest(_)
+        | RecordStackFrame(_)
+        | RecordTheorem(_)
+        | RecordPrint(_) => reuse_map
         },
     ~init=reuse_map,
     effects,

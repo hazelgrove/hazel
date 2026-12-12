@@ -90,7 +90,8 @@ let free_variables = (f, m) =>
        ~f=
          fun
          | Variant(_, _, Some(value)) => f(value)
-         | _ => [],
+         | Variant(_, _, None)
+         | BadEntry(_) => [],
      )
   |> List.concat;
 
