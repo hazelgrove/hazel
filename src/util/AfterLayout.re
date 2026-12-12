@@ -14,8 +14,9 @@ open Js_of_ocaml;
 type write = unit => unit;
 type read = unit => write;
 
-/* gets the elements it watches whose border box changed size (each first
-   once watched, unless 0×0); it reads, as part of a pass */
+/* gets the elements it watches whose box (border box unless watched with
+   ~box=`Content) changed size (each first once watched, unless 0×0); it
+   reads, as part of a pass */
 type watcher = list(Js.t(Dom_html.element)) => write;
 
 let pending: ref(list(read)) = ref([]);
@@ -31,23 +32,32 @@ let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
     default;
   };
 
-/* a watched element's watchers, as their indices, in a WeakMap so a
-   removed element can go. Each watcher registers and removes only its own
-   interest: several may watch one element */
+/* the box an element is observed with: one observer, so one box per
+   element, fixed by its first watch */
+type box = [
+  | `Border
+  | `Content
+];
+
+/* a watched element's watchers, as their indices, and its box, in a
+   WeakMap so a removed element can go. Each watcher registers and removes
+   only its own interest: several may watch one element */
+type entry = {
+  box,
+  ws: list(int),
+};
 let ids = lazy(Js.Unsafe.new_obj(Js.Unsafe.global##._WeakMap, [||]));
-let watchers_of = (el: Js.t(Dom_html.element)): list(int) =>
-  Option.value(
-    ~default=[],
-    Js.Optdef.to_option(
-      Js.Unsafe.meth_call(
-        Lazy.force(ids),
-        "get",
-        [|Js.Unsafe.inject(el)|],
-      ),
-    ),
+let entry_of = (el: Js.t(Dom_html.element)): option(entry) =>
+  Js.Optdef.to_option(
+    Js.Unsafe.meth_call(Lazy.force(ids), "get", [|Js.Unsafe.inject(el)|]),
   );
-let set_watchers = (el: Js.t(Dom_html.element), ws: list(int)): unit =>
-  switch (ws) {
+let watchers_of = (el: Js.t(Dom_html.element)): list(int) =>
+  switch (entry_of(el)) {
+  | Some({ws, _}) => ws
+  | None => []
+  };
+let set_entry = (el: Js.t(Dom_html.element), e: entry): unit =>
+  switch (e.ws) {
   | [] =>
     ignore(
       Js.Unsafe.meth_call(
@@ -61,7 +71,7 @@ let set_watchers = (el: Js.t(Dom_html.element), ws: list(int)): unit =>
       Js.Unsafe.meth_call(
         Lazy.force(ids),
         "set",
-        [|Js.Unsafe.inject(el), Js.Unsafe.inject(ws)|],
+        [|Js.Unsafe.inject(el), Js.Unsafe.inject(e)|],
       ),
     )
   };
@@ -138,29 +148,59 @@ let watcher = (f: watcher): int => {
 
 /* adds [w] to [el]'s watchers. Observing afresh reports the element, so
    the new watcher gets its first report; any others already watching it
-   get one too, and just read it again */
-let watch = (w: int, el: Js.t(Dom_html.element)): unit => {
-  let ws = watchers_of(el);
+   get one too, and just read it again. An element already watched keeps
+   its box: asking for another is an error, logged */
+let watch = (~box: box=`Border, w: int, el: Js.t(Dom_html.element)): unit => {
+  let (box, ws) =
+    switch (entry_of(el)) {
+    | None => (box, [])
+    | Some(e) =>
+      if (e.box != box) {
+        Firebug.console##error(
+          Js.string("AfterLayout watch: an element keeps its first box"),
+        );
+      };
+      (e.box, e.ws);
+    };
   if (!List.mem(w, ws)) {
-    set_watchers(el, [w, ...ws]);
+    set_entry(
+      el,
+      {
+        box,
+        ws: [w, ...ws],
+      },
+    );
     let o = get();
     if (ws != []) {
       o##unobserve(el);
     };
     let options = ResizeObserver.empty_resize_observer_options();
-    options##.box := Js.string("border-box");
+    options##.box :=
+      Js.string(
+        switch (box) {
+        | `Border => "border-box"
+        | `Content => "content-box"
+        },
+      );
     o##observe_withOptions(el, options);
   };
 };
 
 /* removes [w] from [el]'s watchers; the last one out stops observing it */
 let unwatch = (w: int, el: Js.t(Dom_html.element)): unit => {
-  let ws = watchers_of(el);
-  if (List.mem(w, ws)) {
-    let rest = List.filter(w' => w' != w, ws);
-    set_watchers(el, rest);
+  switch (entry_of(el)) {
+  | Some(e) when List.mem(w, e.ws) =>
+    let rest = List.filter(w' => w' != w, e.ws);
+    set_entry(
+      el,
+      {
+        ...e,
+        ws: rest,
+      },
+    );
     if (rest == []) {
       get()##unobserve(el);
     };
+  | _ => ()
   };
 };

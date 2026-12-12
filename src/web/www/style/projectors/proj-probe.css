@@ -717,6 +717,8 @@
   pointer-events: auto;
   background-color: var(--surface-raised);
   /* border-box is global, so min-width is the outer width (padding included) */
+  /* --main-scroll-width doesn't inherit (see its @property in cell.css): a
+     new reader must be added to ScrollWidth.set_all */
   min-width: var(--main-scroll-width, 100ch);
   width: max-content;
   margin-left: -1em;

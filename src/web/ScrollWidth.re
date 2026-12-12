@@ -53,37 +53,42 @@ let set_all = (main: Js.t(Dom_html.element), v: string): unit => {
 };
 
 /* #main's content width changes: the viewport, the sidebars, zoom, its
-   scrollbar. A new #main is a change. */
+   scrollbar. A new #main is a change. Watched through AfterLayout on the
+   content box, which a scrollbar appearing shrinks; its width is read in
+   the pass, so a height-only change doesn't count. */
 let width_changes = ref(0);
-let watched:
-  ref(
-    option((Js.t(Dom_html.element), Js.t(ResizeObserver.resizeObserver))),
-  ) =
-  ref(None);
+let last_width = ref(-1);
+let watcher =
+  lazy(
+    Util.AfterLayout.watcher(els => {
+      let changed =
+        List.exists(
+          (el: Js.t(Dom_html.element)) => {
+            let w = el##.clientWidth;
+            w != last_width^
+            && {
+              last_width := w;
+              true;
+            };
+          },
+          els,
+        );
+      () =>
+        if (changed) {
+          incr(width_changes);
+        };
+    })
+  );
+let watched: ref(option(Js.t(Dom_html.element))) = ref(None);
 let watch = (main: Js.t(Dom_html.element)): unit =>
   switch (watched^) {
-  | Some((m, _)) when m === main => ()
+  | Some(m) when m === main => ()
   | old =>
-    Option.iter(((_, o)) => o##disconnect, old);
-    let last = ref(-1.);
-    let o =
-      ResizeObserver.observe(
-        ~node=main,
-        ~f=
-          (entries, _) =>
-            for (i in 0 to entries##.length - 1) {
-              Js.Optdef.iter(Js.array_get(entries, i), e =>
-                Js.Optdef.iter(Js.array_get(e##.contentBoxSize, 0), s =>
-                  if (s##.inlineSize != last^) {
-                    last :=  s##.inlineSize;
-                    incr(width_changes);
-                  }
-                )
-              );
-            },
-        (),
-      );
-    watched := Some((main, o));
+    let w = Lazy.force(watcher);
+    Option.iter(Util.AfterLayout.unwatch(w), old);
+    last_width := (-1);
+    Util.AfterLayout.watch(~box=`Content, w, main);
+    watched := Some(main);
   };
 
 let update =
