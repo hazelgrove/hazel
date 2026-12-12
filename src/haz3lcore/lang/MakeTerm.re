@@ -123,22 +123,7 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
    parses */
 let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
-  | MultiHole(kids) =>
-    kids
-    |> List.map(
-         fun
-         | Grammar.Mod(m) => flatten_mod(m)
-         | Grammar.Exp(e) => [Mod.of_exp(e)]
-         | other => [
-             Mod.of_exp(
-               IdTagged.mk_internal(
-                 [Id.derive(~salt="mod-other", Any.rep_id(other))],
-                 MultiHole([other]): Exp.term,
-               ),
-             ),
-           ],
-       )
-    |> List.flatten
+  | MultiHole(kids) => List.concat_map(mod_items_of_any, kids)
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -146,6 +131,20 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   | ModVal(_, _)
   | EmptyHole
   | Invalid(_) => [m]
+  }
+/* the module items of a term parsed where a module was expected */
+and mod_items_of_any = (a: TermBase.Any.t): list(TermBase.Mod.t) =>
+  switch (a) {
+  | Grammar.Mod(m) => flatten_mod(m)
+  | Grammar.Exp(e) => [Mod.of_exp(e)]
+  | other => [
+      Mod.of_exp(
+        IdTagged.mk_internal(
+          [Id.derive(~salt="mod-other", Any.rep_id(other))],
+          MultiHole([other]): Exp.term,
+        ),
+      ),
+    ]
   };
 
 /* Flatten a signature term into a list of signature items.
@@ -2063,11 +2062,10 @@ let go_mod_root_impl =
     ~masks,
     seg,
     () => {
+      /* a parse that is not a module is wrapped as an item, as
+         flatten_mod wraps a stray child, rather than dropped */
       let items =
-        switch (go_s(Sort.Mod, skel_of(~sort=Mod, seg), seg)) {
-        | Mod(m) => flatten_mod(m)
-        | _ => []
-        };
+        mod_items_of_any(go_s(Sort.Mod, skel_of(~sort=Mod, seg), seg));
       consolidate_adopted();
       let term = wrap_module(items);
       {
