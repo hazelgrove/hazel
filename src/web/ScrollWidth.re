@@ -1,11 +1,55 @@
-/* Publishes #main's effective scrollWidth as the `--main-scroll-width` CSS var
- * (see JsUtil.update_main_scroll_width) so a probe drawer's stripe spans the
- * pane, which the stripe, absolutely positioned inside the code, can't size
- * itself to. The measure forces two whole-document layouts (cost scales with
- * probe count), so we gate on `key` and re-measure only when an input changes. */
+/* Sizes probe drawer stripes (proj-probe.css .below-wrapper), which,
+ * absolutely positioned inside the code, can't size themselves to it. A
+ * stripe in a cell's code box (JsUtil.CodeScroll) spans that box's code
+ * editor; any other spans #main, whose effective scrollWidth is published
+ * as the `--main-scroll-width` CSS var (JsUtil.update_main_scroll_width).
+ * The measures force whole-document layouts (cost scales with probe count),
+ * so we gate on `key` and re-measure only when an input changes. */
 
 open Js_of_ocaml;
 open Haz3lcore;
+
+/* Stretch each stripe in a code box from its left edge to the right edge of
+ * the box's code editor: the box's, or a longer line's. Being absolutely
+ * positioned, a stripe adds nothing to the editor's width, so one pass
+ * measures it; any wider content extends the stripe (width: max-content)
+ * and scrolls in the box. */
+let fit_code_box_stripes = (): unit => {
+  let stripes =
+    Dom_html.document##querySelectorAll(
+      Js.string(
+        "." ++ Util.JsUtil.CodeScroll.class_name ++ " .below-wrapper",
+      ),
+    );
+  for (i in 0 to stripes##.length - 1) {
+    Js.Opt.iter(
+      stripes##item(i),
+      stripe => {
+        let stripe: Js.t(Dom_html.element) = Js.Unsafe.coerce(stripe);
+        let editor =
+          Util.JsUtil.CodeScroll.containing(stripe)
+          |> Option.bind(~f=scroller =>
+               scroller##querySelector(Js.string(":scope > .code-editor"))
+               |> Js.Opt.to_option
+             );
+        switch (editor) {
+        | None => ()
+        | Some(editor) =>
+          let width =
+            editor##getBoundingClientRect##.right
+            -.
+            stripe##getBoundingClientRect##.left;
+          stripe##.style##setProperty(
+            Js.string("min-width"),
+            Js.string(Printf.sprintf("%fpx", width)),
+            Js.undefined,
+          )
+          |> ignore;
+        };
+      },
+    );
+  };
+};
 
 type key = (
   Measured.t,
@@ -44,6 +88,7 @@ let update =
     };
   if (stale) {
     Util.JsUtil.update_main_scroll_width();
+    fit_code_box_stripes();
     last_key :=
       Some((
         measured,
