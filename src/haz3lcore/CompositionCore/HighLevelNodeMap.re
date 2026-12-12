@@ -465,65 +465,84 @@ let init_node = (info: Info.t, path: list(Id.t), node_map: t): t => {
   // 4. Build the children of the node
   node_map;
 };
-let rec build_children =
+/* A binding's own node: add it at path @ [its id] and build its children
+   from the definition (or type). Does not follow the binding's body, so
+   the caller decides where siblings come from. Returns None for anything
+   that is not a binding. */
+let rec add_binding_node =
         (
           candidate: Info.t,
           path: list(Id.t),
           node_map: t,
           info_map: Id.Map.t(Info.t),
         )
-        : t => {
+        : option(t) => {
+  let new_path = path @ [Info.id_of(candidate)];
+  switch (candidate) {
+  | InfoExp({user_term: term, _}) =>
+    switch (Exp.term_of(term)) {
+    | Let(_, def, _)
+    | ModuleExp(_, def, _) =>
+      let node_map = init_node(candidate, new_path, node_map);
+      Some(
+        build_children(
+          Utils.exp_to_info(def, info_map),
+          new_path,
+          node_map,
+          info_map,
+        ),
+      );
+    // It is also useful to add type defintions to the def-structured AST
+    | TyAlias(_, typ, _) =>
+      let node_map = init_node(candidate, new_path, node_map);
+      Some(
+        build_children(
+          Utils.typ_to_info(typ, info_map),
+          new_path,
+          node_map,
+          info_map,
+        ),
+      );
+    | _ => None
+    }
+  | _ => None
+  };
+}
+and build_children =
+    (
+      candidate: Info.t,
+      path: list(Id.t),
+      node_map: t,
+      info_map: Id.Map.t(Info.t),
+    )
+    : t => {
   let exp_to_info = (term: Exp.t): Info.t =>
     Utils.exp_to_info(term, info_map);
-
-  let typ_to_info = (term: Typ.t): Info.t =>
-    Utils.typ_to_info(term, info_map);
 
   switch (candidate) {
   | InfoExp({user_term: term, _}) =>
     switch (Exp.term_of(term)) {
-    | Let(_, def, body) =>
-      // Add this node to the node map
-      let new_path = path @ [Info.id_of(candidate)];
-      let node_map = init_node(candidate, new_path, node_map);
-      // 1. Find children
+    | Let(_, _, body)
+    | TyAlias(_, _, body)
+    | ModuleExp(_, _, body) =>
+      /* The binding and its children at path @ [id]; then its siblings
+         from the body, at the "old" path. */
       let node_map =
-        build_children(exp_to_info(def), new_path, node_map, info_map);
-      // 2. Find siblings
-      // use "old" path for siblings!!
-      build_children(exp_to_info(body), path, node_map, info_map);
-    // It is also useful to add type defintions to the def-structured AST
-    | TyAlias(_, typ, body) =>
-      // Add this node to the node map
-      let new_path = path @ [Info.id_of(candidate)];
-      let node_map = init_node(candidate, new_path, node_map);
-      // 1. Find children (although, not sure if necessary for type defs)
-      let node_map =
-        build_children(typ_to_info(typ), new_path, node_map, info_map);
-      // 2. Find siblings
-      // use "old" path for siblings!!
-      build_children(exp_to_info(body), path, node_map, info_map);
-    | ModuleExp(_, def, body) =>
-      // Add this node to the node map (module M = def in body)
-      let new_path = path @ [Info.id_of(candidate)];
-      let node_map = init_node(candidate, new_path, node_map);
-      // 1. Find children (the module body)
-      let node_map =
-        build_children(exp_to_info(def), new_path, node_map, info_map);
-      // 2. Find siblings (continuation after "in")
+        add_binding_node(candidate, path, node_map, info_map)
+        |> Option.value(~default=node_map);
       build_children(exp_to_info(body), path, node_map, info_map);
     | Module(items) =>
-      /* Module literal: members become nodes at this path (children of the
-         enclosing binding). Statics checks module literals by expansion
-         into nested Let/TyAlias wrappers KEYED BY THE MOD ITEM IDS
-         (ModuleHelpers.lower; reclassify only rewrites cls), so the first
-         named item's wrapper info chains through the remaining members exactly
-         like a top-level binding chain — the Let/TyAlias cases above walk
-         it, making members siblings of one another. Wrapper pat/def ids
-         are the members' real syntax ids, so downstream span selection
-         works unchanged. Expression and hole items get fresh, unkeyed
-         wrappers (their item id keys the inner expression instead), so they
-         can't be the entry; ones after it still appear as "{wild}" nodes. */
+      /* Module literal: its members are its named items (let / type /
+         module), as nodes at this path (children of the enclosing
+         binding), in item order. Expression and hole items are not
+         members and get no node, wherever they sit, the same as
+         expression statements at top level.
+         Statics checks a module literal by expanding it into nested
+         Let/TyAlias wrappers, and a named item's wrapper is keyed by the
+         item's id (ModuleHelpers.wrap_item), so we look each one up and
+         build its node from its definition. We don't walk the wrapper
+         chain itself: expression and hole items get fresh, unkeyed
+         wrappers that would otherwise show up as unstable wild nodes. */
       let is_named = (item: Mod.t) =>
         switch (item.term) {
         | ModLet(_)
@@ -534,15 +553,15 @@ let rec build_children =
         | Invalid(_)
         | MultiHole(_) => false
         };
-      switch (List.find(items, ~f=is_named)) {
-      | None => node_map
-      | Some(first) =>
-        switch (Id.Map.find(info_map, Mod.rep_id(first))) {
+      List.fold_left(
+        List.filter(items, ~f=is_named), ~init=node_map, ~f=(node_map, item) =>
+        switch (Id.Map.find(info_map, Mod.rep_id(item))) {
         | Some(wrapper_info) =>
-          build_children(wrapper_info, path, node_map, info_map)
+          add_binding_node(wrapper_info, path, node_map, info_map)
+          |> Option.value(~default=node_map)
         | None => node_map
         }
-      };
+      );
     | _ =>
       let es = Utils.child_expressions_of_exp(term);
       let es_mapped = List.map(~f=exp_to_info, es);

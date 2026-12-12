@@ -5216,9 +5216,9 @@ let whitespace_normalization_tests = (
    ============================================================ */
 
 /* Module MEMBER operations: paths descend into module literals
-   ("m/x"). The node map chains through the statics expansion
-   (wrapper Let/TyAlias keyed by Mod item ids), so the same eight tools
-   work at member granularity. */
+   ("m/x"). The node map makes a node for each named item, from its
+   statics wrapper (a Let/TyAlias keyed by the Mod item id), so the same
+   eight tools work at member granularity. */
 let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
@@ -5899,6 +5899,50 @@ let module_member_tests = (
               "let q = 1 in\nmodule M = { let x = 5; let y = 2} in M.x",
             ),
           ],
+        );
+      },
+    ),
+    test_case(
+      "only named items are members, wherever unnamed items sit",
+      `Quick,
+      () => {
+        let paths = code =>
+          HighLevelNodeMap.all_path_strings(build_node_map(code));
+        check(
+          list(string),
+          "test items before and between members",
+          ["M", "M/x", "M/y"],
+          paths(
+            "module M = { test 1 == 1 end; let x = 1; test 2 == 2 end; let y = 2 } in M.x",
+          ),
+        );
+        check(
+          list(string),
+          "lets inside an expression item are not members",
+          ["M", "M/x", "M/y"],
+          paths(
+            "module M = { let x = 1; (let a = 1 in a); let y = 2 } in M.x",
+          ),
+        );
+        check(
+          list(string),
+          "a hole item between members",
+          ["M", "M/x", "M/y"],
+          paths("module M = { let x = 1; ?; let y = 2 } in M.x"),
+        );
+        check(
+          list(string),
+          "a user-written wildcard let is still a member",
+          ["M", "M/x", "M/{wild}"],
+          paths("module M = { let x = 1; let _ = 1 } in M.x"),
+        );
+        check(
+          list(string),
+          "type and nested module members",
+          ["M", "M/N", "M/N/z", "M/T", "M/x"],
+          paths(
+            "module M = { 1; type T = Int; module N = { 2; let z = 1 }; let x = N.z } in M.x",
+          ),
         );
       },
     ),
