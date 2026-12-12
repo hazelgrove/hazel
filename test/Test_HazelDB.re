@@ -44,6 +44,20 @@ let fake_storage = () =>
     ),
   );
 
+/* The journal tests share HazelDB's global state, so each starts from a
+   fresh one: a test that fails midway (say between kv_clear and
+   kv_cleared, leaving every key unsettled) can't fail the ones after it. */
+let fresh = () => {
+  fake_storage();
+  HazelDB.cache := Util.Maps.StringMap.empty;
+  HazelDB.committed := Util.Maps.StringMap.empty;
+  HazelDB.pending := Util.Maps.StringMap.empty;
+  HazelDB.pending_clears := 0;
+  HazelDB.journaled := Util.Maps.StringMap.empty;
+  HazelDB.journaling := false;
+  HazelDB.saves_suspended := false;
+};
+
 /* (This test library has no js_of_ocaml ppx, so no `##`.) */
 let storage = () =>
   Js_of_ocaml.Js.Unsafe.get(Js_of_ocaml.Js.Unsafe.global, "localStorage");
@@ -100,7 +114,7 @@ let journal_tests = [
     "journal keys are scoped to this build's database",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       HazelDB.kv_journal(() => HazelDB.kv_save("scoped", "v1"));
       check(
         option(string),
@@ -120,7 +134,7 @@ let journal_tests = [
     "recovery replays only this build's entries",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       set_item(
         HazelDB.journal_prefix ++ "mine",
         HazelDB.journal_entry(~base=None, "ours"),
@@ -160,7 +174,7 @@ let journal_tests = [
     "a journaled edit is replayed over the value it was based on",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("reload", "v1");
       HazelDB.kv_journal(() => HazelDB.kv_save("reload", "v2"));
       /* next load: the database still holds v1 */
@@ -177,7 +191,7 @@ let journal_tests = [
     "a journaled edit is not replayed over another tab's newer save",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("tabs", "v1");
       /* tab A is hidden with an unsaved edit over v1 */
       HazelDB.kv_journal(() => HazelDB.kv_save("tabs", "a"));
@@ -205,7 +219,7 @@ let journal_tests = [
     "an edit journaled after a lost autosave is replayed",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("lost", "v1");
       /* the autosave of v2 never commits */
       HazelDB.kv_save("lost", "v2");
@@ -224,7 +238,7 @@ let journal_tests = [
     "a value whose autosave is pending is journaled",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("pending", "v1");
       HazelDB.kv_save("pending", "v2");
       HazelDB.kv_journal(() => HazelDB.kv_save("pending", "v2"));
@@ -240,7 +254,7 @@ let journal_tests = [
     "an autosave committing after a leave rebases the entry",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("late", "v1");
       HazelDB.kv_save("late", "v2");
       HazelDB.kv_journal(() => HazelDB.kv_save("late", "v3"));
@@ -259,7 +273,7 @@ let journal_tests = [
     "an autosave committing the journaled value drops the entry",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("caught-up", "v1");
       HazelDB.kv_save("caught-up", "v2");
       HazelDB.kv_journal(() => HazelDB.kv_save("caught-up", "v2"));
@@ -276,7 +290,7 @@ let journal_tests = [
     "an entry is kept while a later write of its key is pending",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("overlap", "v1");
       HazelDB.kv_save("overlap", "v2");
       HazelDB.kv_save("overlap", "v3");
@@ -298,7 +312,7 @@ let journal_tests = [
     "a value whose pending writes round-trip is journaled",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("round-trip", "v1");
       HazelDB.kv_save("round-trip", "v2");
       HazelDB.kv_save("round-trip", "v1");
@@ -317,7 +331,7 @@ let journal_tests = [
     "a value saved again just after a pending clear is journaled",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("re-saved", "v1");
       /* as in Editors.Store.reset */
       HazelDB.kv_clear();
@@ -337,7 +351,7 @@ let journal_tests = [
     "a replayed entry is kept until its write commits",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("recovered", "v1");
       HazelDB.kv_journal(() => HazelDB.kv_save("recovered", "v2"));
       let entry = get_item(HazelDB.journal_prefix ++ "recovered");
@@ -362,7 +376,7 @@ let journal_tests = [
     "clearing the store drops pending journal entries",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       HazelDB.kv_journal(() => HazelDB.kv_save("reset", "v1"));
       /* another tab's entry */
       set_item(
@@ -380,7 +394,7 @@ let journal_tests = [
     "an edit journaled while a clear is pending is replayed after it",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("mid-clear", "v1");
       HazelDB.kv_clear();
       HazelDB.kv_journal(() => HazelDB.kv_save("mid-clear", "v2"));
@@ -399,7 +413,7 @@ let journal_tests = [
     "a journal write that fails drops the older journaled value",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       HazelDB.kv_journal(() => HazelDB.kv_save("quota", "old"));
       check(
         option(string),
@@ -422,7 +436,7 @@ let journal_tests = [
     "a normal save drops the key's journal entry",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       HazelDB.kv_journal(() => HazelDB.kv_save("autosaved", "v1"));
       HazelDB.kv_save("autosaved", "v1");
       check(
@@ -437,7 +451,7 @@ let journal_tests = [
     "an unchanged value is not journaled",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("same", "v1");
       HazelDB.kv_journal(() => HazelDB.kv_save("same", "v1"));
       check(
@@ -452,7 +466,7 @@ let journal_tests = [
     "a value reverted before the next autosave drops its entry",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       saved("undo", "v1");
       /* leave with an edit, come back, undo it, leave again */
       HazelDB.kv_journal(() => HazelDB.kv_save("undo", "v2"));
@@ -491,26 +505,17 @@ let journal_tests = [
     "no saves after clear_all, which precedes a reload",
     `Quick,
     () => {
-      fake_storage();
+      fresh();
       HazelDB.clear_all();
-      let (cached, journaled) =
-        Fun.protect(
-          ~finally=
-            () => {
-              HazelDB.saves_suspended := false;
-              HazelDB.kv_cleared();
-            },
-          () => {
-            HazelDB.kv_save("cleared", "v1");
-            HazelDB.kv_journal(() => HazelDB.kv_save("cleared", "v2"));
-            (
-              HazelDB.kv_get("cleared"),
-              get_item(HazelDB.journal_prefix ++ "cleared"),
-            );
-          },
-        );
-      check(option(string), "not saved", None, cached);
-      check(option(string), "not journaled", None, journaled);
+      HazelDB.kv_save("cleared", "v1");
+      HazelDB.kv_journal(() => HazelDB.kv_save("cleared", "v2"));
+      check(option(string), "not saved", None, HazelDB.kv_get("cleared"));
+      check(
+        option(string),
+        "not journaled",
+        None,
+        get_item(HazelDB.journal_prefix ++ "cleared"),
+      );
     },
   ),
 ];

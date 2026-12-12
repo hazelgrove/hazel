@@ -8,8 +8,8 @@
 
    KV operations maintain an in-memory cache so that reads are synchronous.
    The cache is populated at startup via kv_load_all, then kept in sync
-   by kv_save/kv_delete/kv_clear. Callers never interact with the cache
-   directly — they just use kv_save/kv_get/kv_delete. */
+   by kv_save/kv_clear. Callers never interact with the cache
+   directly — they just use kv_save/kv_get/kv_clear. */
 
 open Ezjs_idb;
 
@@ -106,7 +106,8 @@ let saves_suspended = ref(false);
    Entries are scoped to this build's database (db_name, then a space,
    which a git branch name can't contain), so builds of other branches
    sharing this origin's localStorage never replay each other's state.
-   Deletes are not journaled: only saves made since the last autosave.
+   Only saves made since the last autosave are journaled; a clear drops
+   every entry instead (kv_clear).
    Each entry records a digest of the key's last committed value (its
    base), and is replayed only if the database still holds that base:
    another tab of this build may have saved a newer value since. The base
