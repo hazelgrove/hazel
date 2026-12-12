@@ -66,17 +66,7 @@ let one_mark_anywhere = (name, program, message) =>
 
 /* Exactly one node is marked, it is a type, and its message is `message`. */
 let one_mark_on_typ = (name, program, message) =>
-  marked_shown(
-    name,
-    program,
-    ~show=
-      (info: Info.t) =>
-        switch (info) {
-        | InfoTyp(_) => message_of(info)
-        | _ => "not a type: " ++ Sort.show(Info.sort_of(info))
-        },
-    [message],
-  );
+  marks_by_sort(name, program, ["Typ: " ++ message]);
 
 /* No node is marked. */
 let unmarked = (name, program) =>
@@ -994,6 +984,16 @@ let tests = (
       "An entry of a tuple with an invalid label is marked for its label, not as a mismatch",
       "let x : (Int, Int) = (1=1, 2) in x",
       ["Invalid label", "Invalid tuple label", "Invalid tuple label"],
+    ),
+    marks_by_sort(
+      "An entry of a labeled tuple pattern with an invalid label is marked for its label, not as a mismatch",
+      "let (1=x, y) : (a=Int, b=Int) = (a=1, b=2) in y",
+      ["Pat: Invalid label", "Pat: Invalid tuple label"],
+    ),
+    marks_by_sort(
+      "An entry of a labeled tuple with an invalid label is marked for its label, not as a mismatch",
+      "let x : (a=Int, b=Int) = (1=1, b=2) in x",
+      ["Exp: Invalid label", "Exp: Invalid tuple label"],
     ),
     marks_anywhere(
       "A cons pattern with a wrong head is still checked for coverage",

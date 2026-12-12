@@ -1338,6 +1338,8 @@ and uexp_to_info_map =
           ),
         ~syn_ty=syn_tl,
         ~marks=cms_tl,
+        /* A label error already says why it does not fit. */
+        ~mark_mismatch=List.is_empty(cms_tl),
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
         m,
@@ -3508,6 +3510,8 @@ and upat_to_info_map =
           ),
         ~syn_ty=syn_tl,
         ~marks=cms_tl,
+        /* A label error already says why it does not fit. */
+        ~mark_mismatch=List.is_empty(cms_tl),
         ~ctx=p.ctx,
         ~constraint_=Coverage.Constraint.Tuple([p.constraint_]),
         m,
