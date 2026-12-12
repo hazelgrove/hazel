@@ -6584,6 +6584,24 @@ let goto_uses_tests = [
       );
     },
   ),
+  /* With a selection: the move unselects to the focus, then goes from
+     there; if there is nowhere to go it still unselects (no Cant_move),
+     as Goto definition does */
+  test_case(
+    "selection: unselects, then moves from the focus",
+    `Quick,
+    () => {
+      let from_selection = (init, goal) =>
+        check(
+          string,
+          init,
+          "let x = 1 in x + x + " ++ goal,
+          next_use |> perform(parse_zipper(init)) |> printer,
+        );
+      from_selection("let x = 1 in §x + ¦x + x", "¦x");
+      from_selection("let x = 1 in x + x + §x¦", "x¦");
+    },
+  ),
 ];
 
 let fold = Action.Project(SetIndicated(Specific(Fold)));
