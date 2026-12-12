@@ -1495,12 +1495,30 @@ and uexp_to_info_map =
         | _ => ty
         };
       };
-      let available_fields =
-        switch (whnf_dot(info_e1.elab_syn_ty).term) {
-        | Prod(ts)
-        | List({term: Prod(ts), _}) => ts
-        | _ => []
+      /* The fields of a product, or of a list of products */
+      let rec dot_fields = (~in_list=false, ty: Typ.t): list(Typ.t) =>
+        switch (ty.term) {
+        | Prod(ts) => ts
+        | List(elem) => in_list ? [] : dot_fields(~in_list=true, elem)
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | Arrow(_)
+        | Sum(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => []
         };
+      let available_fields = dot_fields(whnf_dot(info_e1.elab_syn_ty));
       let available_labels =
         List.filter_map(~f=Typ.match_tup_label, available_fields)
         |> List.map(~f=fst);
@@ -4269,19 +4287,37 @@ and resolved_utyp_to_info_map =
     let (label_info, m) =
       go(~expects=LabelProjectionExpected(labels), label, m);
     /* The label names a member of the product, e.g. T in M.T */
-    let m =
-      switch (fields, label.term) {
-      | (Some(ts), Label(name)) =>
-        add_info(
-          IdTagged.ids(label),
-          InfoTyp({
-            ...label_info,
-            label_site: Typ.label_site(ts, name),
-          }),
-          m,
-        )
-      | _ => m
+    let label_site =
+      switch (label.term) {
+      | Label(name) => Option.bind(fields, ~f=ts => Typ.label_site(ts, name))
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => None
       };
+    let m =
+      add_info(
+        IdTagged.ids(label),
+        InfoTyp({
+          ...label_info,
+          label_site,
+        }),
+        m,
+      );
     let m = go(~expects=ProductExpected, t, m) |> snd;
     add(~expects=TypeExpected, m);
   | ProdExtension(t1, t2) =>
