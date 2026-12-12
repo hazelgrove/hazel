@@ -18,8 +18,6 @@ let sum_type = (variants: list((string, option(Typ.t)))): Typ.t =>
 let builtin_binder = (name: string): TPat.t =>
   Var(TyVar.of_written(name)) |> TPat.temp;
 
-let meta_type: Typ.t = sum_type([("$e", None), ("$v", None)]);
-
 module Ord = {
   let t: Typ.t = sum_type([("Lt", None), ("Eq", None), ("Gt", None)]);
 
@@ -733,7 +731,6 @@ let type_aliases: list((string, Typ.t)) = [
   ("KeyMod", Shortcut.key_mod_typ),
   ("Shortcut", Shortcut.typ),
   ("ColorValue", Color.typ),
-  ("$Meta", meta_type),
 ];
 
 let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
