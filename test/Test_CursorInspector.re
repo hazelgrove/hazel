@@ -657,5 +657,35 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "an alias's definition in the panel names the types it was written with",
+      `Quick,
+      () => {
+        /* U's T is the second T: the definition must not read as the
+           first, shadowed one */
+        let code = "type T = Int in type T = Bool in type U = [T] in 0";
+        let binder_info =
+          find(infos(code), ~f=info =>
+            switch (info) {
+            | InfoTPat({message: Some(TPatOk(Alias("U", _))), _}) => true
+            | _ => false
+            }
+          );
+        check(
+          int,
+          "no shadow tag",
+          0,
+          List.length(
+            with_class(
+              "binder-tag",
+              Web.CursorInspector.expanded_view(
+                ~globals=panel_globals(~expanded=true, ()),
+                caret_on(Some(binder_info)),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
   ],
 );
