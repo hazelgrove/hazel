@@ -1,6 +1,6 @@
 open Util;
 
-/* A program's items by piece structure alone (plans/hierarchical-spans.md):
+/* A program's items by piece structure alone:
    the one division the per-item layers and the cells share. A level is the
    program's top level, a module literal's member list or a member that is
    a let chain, and on demand a definition's body; its spans are its items,
@@ -102,22 +102,39 @@ let is_comment = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* an `…in` item at an expression level: a definition or a directive */
+/* an `…in` item at an expression level: a definition or a directive.
+   Callers pass only `…in` tiles (Segment.is_in_tile); a form not named
+   here reads by its shape, so a new `… = … in` form is a definition */
 let in_kind = (t: Tile.t): kind =>
-  switch (Tile.label(t)) {
-  | ["let" | "type" | "module" | "theorem", ..._] => Def
-  | _ => Use
+  switch (t.form) {
+  | Compound(Let | Theorem | TypeAlias | ModuleExp) => Def
+  | Compound(Use | FilterHide | FilterEval | FilterPause | FilterDebug) => Use
+  | Compound(_)
+  | Tok(_)
+  | TokInfix(_) => Tile.is_definition_form(t) ? Def : Use
   };
 
 /* what heads a run that is a definition: at an expression level any
-   let/type/module/theorem; at a Mod level a member's `let … =`,
-   `type … =` or `module … =` (an `…in` there opens a statement) */
+   let/type/module/theorem (a member form read there mid-edit included);
+   at a Mod level a member's `let … =`, `type … =` or `module … =` (an
+   `…in` there opens a statement). A form not named at an expression
+   level reads by its shape, as in in_kind. ItemSpans reads only Exp and Mod
+   levels (`build`'s callers); Sig bodies are not divided yet */
 let def_head = (~sort: Sort.t, t: Tile.t): bool =>
-  switch (sort, Tile.label(t)) {
-  | (Mod, ["let" | "type" | "module", "="]) => true
+  switch (sort, t.form) {
+  | (Mod, Compound(ModLet | ModType | ModuleMod)) => true
   | (Mod, _) => false
-  | (_, ["let" | "type" | "module" | "theorem", ..._]) => true
-  | _ => false
+  | (
+      Exp,
+      Compound(
+        Let | Theorem | TypeAlias | ModuleExp | ModLet | ModType | ModuleMod |
+        SigLet |
+        SigModule,
+      ),
+    ) =>
+    true
+  | (Exp, Compound(_) | Tok(_) | TokInfix(_)) => Tile.is_definition_form(t)
+  | (Drv(_) | Any | Pat | Typ | TPat | Rul | Sig | MPat, _) => false
   };
 
 /* the precedence of the operand a piece takes on its right, if any: its
@@ -134,7 +151,9 @@ let right_operand = (p: Piece.t): Precedence.t =>
     } else {
       Precedence.min;
     };
-  | _ => Precedence.max
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => Precedence.max
   };
 
 /* a function body shares its segment with its `fun x ->` head */
@@ -641,7 +660,8 @@ let build =
              chain's first item */
           | (Stmt, _, None) when sort == Sort.Mod && opens_chain(arr, c0, c1) =>
             Id.derive(~salt="chain", Piece.id(arr[f]))
-          | _ => Piece.id(arr[f])
+          | (Def | Use, None, None)
+          | (Stmt | Tail, _, None) => Piece.id(arr[f])
           };
         /* the slot's start: its first line's, with the comment lines
            directly above */
@@ -697,7 +717,8 @@ let build =
             Option.bind(site_at(arr, h, c1), s =>
               Option.map(((_, b: Tile.t)) => b.id, brace_of(arr, s))
             )
-          | _ => None
+          | (Def, None)
+          | (Use | Stmt | Tail, _) => None
           };
         {
           anchor,
@@ -849,7 +870,8 @@ let head = (lv: level, k: int): option((int, Tile.t)) => {
 let site_of = (lv: level, k: int): option(site) =>
   switch (lv.spans[k].kind, head(lv, k)) {
   | (Def, Some((h, _))) => site_at(lv.pieces, h, snd(lv.spans[k].core))
-  | _ => None
+  | (Def, None)
+  | (Use | Stmt | Tail, _) => None
   };
 
 /* the member level of a module literal's members, in a level starting at
@@ -955,7 +977,7 @@ let chain = (lv: level, k: int): option(level) => {
         )
       ),
     );
-  | _ => None
+  | (_, Stmt | Def | Use | Tail) => None
   };
 };
 

@@ -740,6 +740,7 @@ module View = {
         signal(MakeActive),
         globals.font_metrics,
         ~core_settings=globals.settings.core,
+        ~visible?,
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
@@ -752,6 +753,9 @@ module View = {
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
+    /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
+     * evaluation highlights are transient progress feedback, so keep them on
+     * while the worker is running. */
     let incr_eval_overlay =
       switch (
         predicted_reuse,

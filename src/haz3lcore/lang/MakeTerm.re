@@ -123,22 +123,7 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
    parses */
 let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
-  | MultiHole(kids) =>
-    kids
-    |> List.map(
-         fun
-         | Grammar.Mod(m) => flatten_mod(m)
-         | Grammar.Exp(e) => [Mod.of_exp(e)]
-         | other => [
-             Mod.of_exp(
-               IdTagged.mk_internal(
-                 [Id.derive(~salt="mod-other", Any.rep_id(other))],
-                 MultiHole([other]): Exp.term,
-               ),
-             ),
-           ],
-       )
-    |> List.flatten
+  | MultiHole(kids) => List.concat_map(mod_items_of_any, kids)
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -146,6 +131,20 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   | ModVal(_, _)
   | EmptyHole
   | Invalid(_) => [m]
+  }
+/* the module items of a term parsed where a module was expected */
+and mod_items_of_any = (a: TermBase.Any.t): list(TermBase.Mod.t) =>
+  switch (a) {
+  | Grammar.Mod(m) => flatten_mod(m)
+  | Grammar.Exp(e) => [Mod.of_exp(e)]
+  | other => [
+      Mod.of_exp(
+        IdTagged.mk_internal(
+          [Id.derive(~salt="mod-other", Any.rep_id(other))],
+          MultiHole([other]): Exp.term,
+        ),
+      ),
+    ]
   };
 
 /* Flatten a signature term into a list of signature items.
@@ -2042,7 +2041,9 @@ let go =
 
 /* a Mod-rooted editor's Module wrapper: statics/elab reuse and DefStatics'
    per-document slot key on its id, so it is derived from the first item's
-   (stable per document, distinct across documents) */
+   (stable per document, distinct across documents). Every empty Mod-rooted
+   document shares the one fixed id: harmless while CompositionGo is the
+   only Mod-rooted editor */
 let empty_mod_wrap_id: Id.t = Id.mk();
 let wrap_module = (items: list(Mod.t)): Exp.t => {
   let id =
@@ -2061,11 +2062,11 @@ let go_mod_root_impl =
     ~masks,
     seg,
     () => {
+      /* parsed at Mod directly (go_s(Mod, …) always returns a Mod), so
+         there is no non-module root to drop; flatten_mod wraps any
+         stray child as an item */
       let items =
-        switch (go_s(Sort.Mod, skel_of(~sort=Mod, seg), seg)) {
-        | Mod(m) => flatten_mod(m)
-        | _ => []
-        };
+        flatten_mod(mod_(unsorted(Mod, skel_of(~sort=Mod, seg), seg)));
       consolidate_adopted();
       let term = wrap_module(items);
       {
