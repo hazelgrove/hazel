@@ -454,6 +454,19 @@ module Selection = {
   };
 };
 
+/* The incremental-evaluation overlay is the first of the editor's unkeyed
+   overlay siblings. It is rendered even when it has nothing to show: if it
+   came and went with evaluation progress, every sibling after it (including
+   the projectors) would shift position on each edit, the vdom differ would
+   rebuild their DOM, and a control being dragged (e.g. a slider's
+   <input type=range>) would lose its pointer capture mid-drag. */
+let incr_eval_overlay = (content: option(Node.t)): list(Node.t) => [
+  Node.div(
+    ~attrs=[Attr.classes(["code-deco", "incremental-deco"])],
+    Option.to_list(content),
+  ),
+];
+
 module View = {
   type event =
     | MakeActive;
@@ -828,28 +841,26 @@ module View = {
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
     let incr_eval_overlay =
-      switch (
-        predicted_reuse,
-        globals.settings.show_incremental_deco || pending_eval_ids != [],
-      ) {
-      | (Some(predicted_reuse), true) => [
-          Node.div(
-            ~attrs=[Attr.classes(["code-deco", "incremental-deco"])],
-            [
-              Highlight.incr_eval(
-                ~font_metrics=globals.font_metrics,
-                ~syntax=model.editor.syntax,
-                ~pending_eval_ids,
-                ~show_active_eval,
-                ~show_frozen=globals.settings.show_incremental_deco,
-                predicted_reuse,
-              ),
-            ],
-          ),
-        ]
-      | (None, _)
-      | (Some(_), false) => []
-      };
+      incr_eval_overlay(
+        switch (
+          predicted_reuse,
+          globals.settings.show_incremental_deco || pending_eval_ids != [],
+        ) {
+        | (Some(predicted_reuse), true) =>
+          Some(
+            Highlight.incr_eval(
+              ~font_metrics=globals.font_metrics,
+              ~syntax=model.editor.syntax,
+              ~pending_eval_ids,
+              ~show_active_eval,
+              ~show_frozen=globals.settings.show_incremental_deco,
+              predicted_reuse,
+            ),
+          )
+        | (None, _)
+        | (Some(_), false) => None
+        },
+      );
     let overlays =
       incr_eval_overlay
       @ [Node.div(~attrs=[Attr.classes(["code-deco"])], edit_decos)]
