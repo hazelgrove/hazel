@@ -84,7 +84,7 @@ let tests = (
       },
     ),
     test_case(
-      "one tile changed: the pieces before it are kept",
+      "one tile changed: only the piece holding it changes",
       `Quick,
       () => {
         let seg = segment_of(program);
@@ -96,12 +96,6 @@ let tests = (
         let out =
           ZipperBase.MapPiece.of_segment(replace_by_copy(target), seg);
         check(bool, "the segment changed", false, phys_equal(out, seg));
-        check(
-          bool,
-          "the first item's pieces are the same objects",
-          true,
-          phys_equal(List.hd_exn(out), List.hd_exn(seg)),
-        );
         /* Exactly the top-level piece holding the target changed; every
            piece before and after it is the same object. */
         let holds_target = (p: Piece.t) =>
