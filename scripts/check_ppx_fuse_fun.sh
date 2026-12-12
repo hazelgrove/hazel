@@ -17,8 +17,15 @@ set -eu
 cd "$(dirname "$0")/.."
 
 if [ "$#" -eq 0 ]; then
-  set -- $(git ls-files 'src/dune' 'src/**/dune' 'test/dune' 'test/**/dune' \
-    | grep -v '^src/ppx_fuse_fun/')
+  # An assignment, not `set -- $(...)`, so that set -e sees git fail.
+  files="$(git ls-files -- 'src/dune' 'src/**/dune' 'test/dune' 'test/**/dune' \
+    ':(exclude)src/ppx_fuse_fun/')"
+  set -- $files
+fi
+# With no files awk would read stdin and pass without checking anything.
+if [ "$#" -eq 0 ]; then
+  echo "error: no dune files to check" >&2
+  exit 1
 fi
 
 # Reads each file as s-expressions: `;` comments and strings are skipped, and a
@@ -40,13 +47,18 @@ awk '
     while (i <= n) {
       c = substr(line, i, 1)
       if (in_string) {
-        if (c == "\\") i++
-        else if (c == "\"") in_string = 0
+        if (c == "\\") { str = str substr(line, i, 2); i++ }
+        else if (c == "\"") {
+          in_string = 0
+          # A quoted (name "x").
+          if (want == "name" && depth == 2 && name == "") { name = "\"" str "\""; want = "" }
+        }
+        else str = str c
         i++
         continue
       }
       if (c == ";") break
-      if (c == "\"") { in_string = 1; i++; continue }
+      if (c == "\"") { in_string = 1; str = ""; i++; continue }
       if (c == "(") {
         depth++
         if (depth == 1) { start = FNR; head = ""; name = ""; fused = 0; want = "head" }
