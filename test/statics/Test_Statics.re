@@ -5,6 +5,7 @@ let tests =
     Test_Statics_Tuples.tests,
     Test_Statics_Lists.tests,
     Test_Statics_Let.tests,
+    Test_Statics_LongChains.tests,
     Test_Statics_Polymorphism.tests,
     Test_Statics_Sums.tests,
     Test_Statics_Void.tests,
