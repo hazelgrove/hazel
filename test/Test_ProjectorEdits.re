@@ -62,6 +62,46 @@ let case_ = (~idx=0, name, source, updates) =>
     ignore(List.fold(updates, ~init=parse(source), ~f=edit_card(~idx)))
   );
 
+/* Re-set a projector's syntax to its own lifted-and-lowered syntax, as the
+   Table/CSV operations do (lift_syntax ~inline=false appends a trailing
+   newline that SetSyntax must trim). Refractors take the other branch of
+   SetSyntax, which drops a paren layer, wraps the new syntax in one, and
+   re-registers (so the refractor's contents gain a paren layer). */
+let resyntax_case = (name, kind, source, inner, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = parse(source);
+      let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+      let refractor_list =
+        List.map(~f=fst, z.refractors.manuals)
+        @ List.map(~f=fst, Id.Map.to_list(z.refractors.multis.ephemerals));
+      let syntax = Zipper.unselect_and_zip(parse(inner));
+      let seg =
+        ProjectorInfo.utility.lift_syntax(~inline=false, Fun.id, syntax)
+        |> Option.value_exn;
+      let z' =
+        ProjectorPerform.go(
+          parsed.term_data,
+          SetSyntax(0, kind, seg),
+          z,
+          parsed.projector_list,
+          refractor_list,
+          ~elaborated=parsed.term,
+          ~root=Exp,
+        )
+        |> Result.ok
+        |> Option.value_exn;
+      check(
+        string,
+        "program text after SetSyntax",
+        expected,
+        PersistentZipper.to_string(z'),
+      );
+    },
+  );
+
 let tests = (
   "Projector edits",
   [
@@ -98,6 +138,20 @@ let tests = (
       "second of two cards can be changed",
       "(^^card((Spades, Jack)), ^^card((Hearts, Two)))",
       [ReplaceCard((Clubs, Ace)), ReplaceCard((Diamonds, King))],
+    ),
+    resyntax_case(
+      "CSV syntax rewrite (~inline=false)",
+      Csv,
+      "let rows = ^^csv([]) in rows",
+      "[]",
+      "let rows = ^^csv([]) in rows",
+    ),
+    resyntax_case(
+      "probe refractor SetSyntax",
+      Probe,
+      "^^probe(1 + 2)",
+      "1 + 2",
+      "^^probe((1 + 2))",
     ),
   ],
 );
