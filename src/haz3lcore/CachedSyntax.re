@@ -15,6 +15,9 @@ type t = {
    * sub-editor can be handed a `splice` and operate self-sufficiently
    * (the `main_splice` switcheroo in CodeEditable.View.view). */
   splices: Id.Map.t(splice),
+  /* piece id → id of the innermost splice whose frame positions it
+   * (see mk_splice_frames); ids in the root frame are absent. */
+  splice_frames: Id.Map.t(Id.t),
   selection_ids: list(Id.t),
   /* The term-derived data structured below, may differ
    * from the term used for semantics. These terms are identical when
@@ -85,6 +88,45 @@ let mk_splice_map =
        Id.Map.empty,
      );
 
+/* Map each piece id inside a splice to its innermost splice: the frame
+ * whose measured map positions it. Mirrors Measured: a projector's
+ * syntax is not measured except for the splices in it, so its other
+ * pieces belong to no frame. Built once per segment so per-id frame
+ * queries (splice_containing_id, frame_owns_id) need not scan every
+ * splice's measured map. */
+let mk_splice_frames = (segment: Segment.t): Id.Map.t(Id.t) => {
+  let add = (frame: option(Id.t), id: Id.t, acc) =>
+    switch (frame) {
+    | None => acc
+    | Some(sid) => Id.Map.add(id, sid, acc)
+    };
+  let rec go = (frame, acc, seg: Segment.t) =>
+    List.fold_left(piece(frame), acc, seg)
+  and piece = (frame, acc, p: Base.piece) =>
+    switch (p) {
+    | Tile(t) =>
+      List.fold_left(go(frame), add(frame, t.id, acc), t.children)
+    | Grout(g) => add(frame, g.id, acc)
+    | Secondary(w) => add(frame, w.id, acc)
+    | Projector(pr) => in_projector(add(frame, pr.id, acc), pr.syntax)
+    | Splice(s) => go(Some(s.id), acc, s.content)
+    }
+  and in_projector = (acc, seg: Segment.t) =>
+    List.fold_left(
+      (acc, p: Base.piece) =>
+        switch (p) {
+        | Splice(s) => go(Some(s.id), acc, s.content)
+        | Projector(pr) => in_projector(acc, pr.syntax)
+        | Tile(t) => List.fold_left(in_projector, acc, t.children)
+        | Grout(_)
+        | Secondary(_) => acc
+        },
+      acc,
+      seg,
+    );
+  go(None, Id.Map.empty, segment);
+};
+
 let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{term: _, terms, projectors, projector_list, term_data} =
@@ -113,6 +155,7 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
       projector_list: splice_projector_list(segment),
     },
     splices: mk_splice_map(segment, projector_shapes),
+    splice_frames: mk_splice_frames(segment),
     term_data,
     selection_ids: Selection.selection_ids(z.selection),
     terms,
@@ -216,23 +259,10 @@ let splice_opt = (id: Id.t, syntax: t): option(splice) =>
  * position themselves directly from such ids — see doc_row_of_splice
  * for the vertical remap. */
 let splice_containing_id = (id: Id.t, syntax: t): option((Id.t, splice)) => {
-  let candidates =
-    Id.Map.bindings(syntax.splices)
-    |> List.filter(((_, s: splice)) =>
-         Measured.find_by_id_quiet(id, s.measured) != None
-       );
-  /* Splice contents are measured recursively, so an id inside a nested
-   * splice is found in every enclosing splice's map too; the id's own
-   * frame is the innermost candidate — the one containing no other. */
-  List.find_opt(
-    ((_, s: splice)) =>
-      !
-        List.exists(
-          ((sid, _)) => Measured.has_splice_info(sid, s.measured),
-          candidates,
-        ),
-    candidates,
-  );
+  open Util.OptUtil.Syntax;
+  let* sid = Id.Map.find_opt(id, syntax.splice_frames);
+  let+ s = splice_opt(sid, syntax);
+  (sid, s);
 };
 
 /* Whether the frame identified by [frame] (None = the root editor,

@@ -5771,6 +5771,76 @@ let table_splice_tests = [
     },
   ),
   test_case(
+    "splice_containing_id names a piece's innermost frame",
+    `Quick,
+    () => {
+      let z = mk_zipper("[(a=[(c=1), (c=2)], b=3)]¦");
+      let z = perform(z, [Project(SetIndicated(Specific(Table)))]);
+      let outer_ids = splices_of(z) |> List.map((s: Base.splice) => s.id);
+      let z =
+        perform(
+          z,
+          [
+            Move(
+              SplicePoint(
+                List.nth(outer_ids, 0),
+                Point.{
+                  row: 0,
+                  col: 99,
+                },
+              ),
+            ),
+            Project(SetIndicated(Specific(Table))),
+          ],
+        );
+      let syntax = CachedSyntax.init(z);
+      let frame = id =>
+        CachedSyntax.splice_containing_id(id, syntax) |> Option.map(fst);
+      let first_piece = (s: Base.splice) =>
+        switch (s.content) {
+        | [p, ..._] => Piece.id(p)
+        | [] => Alcotest.fail("empty splice")
+        };
+      let splices = splices_of(z);
+      let outer_a =
+        List.find(
+          (s: Base.splice) => s.id == List.nth(outer_ids, 0),
+          splices,
+        );
+      let inner =
+        List.filter(
+          (s: Base.splice) => !List.mem(s.id, outer_ids),
+          splices,
+        );
+      /* Cell a's content is the inner table projector: outer frame. */
+      Alcotest.(check(option(string)))(
+        "inner table sits in outer cell a",
+        Some(Id.to_string(outer_a.id)),
+        frame(first_piece(outer_a)) |> Option.map(Id.to_string),
+      );
+      /* An inner cell's content is in that inner cell, not in cell a. */
+      Alcotest.(check(list(option(string))))(
+        "inner cell contents sit in their own frames",
+        List.map((s: Base.splice) => Some(Id.to_string(s.id)), inner),
+        List.map(
+          s => frame(first_piece(s)) |> Option.map(Id.to_string),
+          inner,
+        ),
+      );
+      /* The outer projector itself is in the root frame. */
+      let root_pr =
+        switch (CachedSyntax.segment(syntax)) {
+        | [p, ..._] => Piece.id(p)
+        | [] => Alcotest.fail("empty segment")
+        };
+      Alcotest.(check(option(string)))(
+        "outer table is in the root frame",
+        None,
+        frame(root_pr) |> Option.map(Id.to_string),
+      );
+    },
+  ),
+  test_case(
     "cells of one table row can each carry a manual probe",
     `Quick,
     () => {
