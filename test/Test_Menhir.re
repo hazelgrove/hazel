@@ -471,6 +471,64 @@ let tests =
       /* Grammar gap fills 2026-08-06: multi-param fun, fun-level type
          ascription (arrow types need parens), single-caret livelits.
          Equivalence against MakeTerm is the contract that matters. */
+      /* Words the lexer reserves (#2453). After a `+` a base-type
+         keyword is a sum entry the editor reads as that builtin type
+         (BadEntry), not a parse error; Unknown and Internal are ordinary
+         constructors except in the two-word `Unknown Internal` spelling;
+         and poly/rec/named_fun/then/end are variables where a variable
+         can start. */
+      menhir_maketerm_equivalent_test(
+        "base-type sum entries",
+        "type V = + Nat + Bool in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "every base type as a sum entry",
+        "type V = + Int + SInt + Nat + Float + Bool + String + Void in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type sum entry after a constructor head",
+        "type V = A + Nat in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type ascription before + stays an addition",
+        "1 : Int + 2",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Void is a constructor in exp and pat",
+        "case Void | Void => 1 end",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Unknown and Internal are ordinary constructors",
+        "type V = + Unknown + Internal in case Unknown | Internal => 1 end",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Unknown is an ordinary type name",
+        "let x : Unknown = 1 in x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "poly is a variable",
+        "let poly = 1 in poly",
+      ),
+      menhir_maketerm_equivalent_test(
+        "rec is a variable",
+        "let rec = 1 in rec",
+      ),
+      menhir_maketerm_equivalent_test(
+        "named_fun is a variable",
+        "let named_fun = 1 in named_fun",
+      ),
+      menhir_maketerm_equivalent_test(
+        "end is a variable",
+        "let end = 1 in end",
+      ),
+      menhir_maketerm_equivalent_test(
+        "then is a variable",
+        "let then = 1 in then",
+      ),
+      menhir_maketerm_equivalent_test(
+        "keyword-named fun parameter",
+        "fun rec -> poly",
+      ),
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
          funPat level, which had no ascription production). */

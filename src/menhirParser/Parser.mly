@@ -109,8 +109,7 @@ open AST
 %token BOOL_TYPE
 %token STRING_TYPE
 %token VOID_TYPE
-%token UNKNOWN
-%token INTERNAL
+%token UNKNOWN_INTERNAL
 
 %token IF
 %token THEN
@@ -247,6 +246,30 @@ binExp:
     | e1 = exp; b = binOp; e2 = exp { BinExp (e1, b, e2) }
     | e1 = exp; CONCAVE_HOLE; e2 = exp { BinHole (e1, e2) }
 
+(* Base-type keywords. MakeTerm reads each as its builtin type in type
+   position, as a BadEntry carrying that type after a `+` in a sum, and as
+   an ordinary constructor of the same name in exp and pat position. *)
+%inline baseTyp:
+    | INT_TYPE { ("Int", IntType) }
+    | SINT_TYPE { ("SInt", SIntType) }
+    | NAT_TYPE { ("Nat", NatType) }
+    | FLOAT_TYPE { ("Float", FloatType) }
+    | BOOL_TYPE { ("Bool", BoolType) }
+    | STRING_TYPE { ("String", StringType) }
+    | VOID_TYPE { ("Void", VoidType) }
+
+(* Words the lexer reserves for forms the editor only knows in other
+   sorts (poly and rec are type binders, named_fun is menhir-only) or
+   only as closing delimiters (then, end). Where a variable can start,
+   the editor reads each as an ordinary variable. *)
+%inline varName:
+    | v = IDENT { v }
+    | POLY { "poly" }
+    | REC { "rec" }
+    | NAMED_FUN { "named_fun" }
+    | THEN { "then" }
+    | END { "end" }
+
 label:
     | l = IDENT { l }
     | l = QUOTED_LABEL { l }
@@ -268,25 +291,25 @@ tupTypeEntry:
     | i = CONSTRUCTOR_IDENT { Variant(i, None) }
     | QUESTION { BadEntry(UnknownType(EmptyHole)) }
 
+(* A sum entry after a `+`. Base-type keywords are only allowed here, not
+   at the head of a sum without a leading plus, where `1 : Int + 2` must
+   stay an addition. *)
+%inline sumEntry:
+    | s = sumTerm { s }
+    | b = baseTyp { BadEntry(snd b) }
 
 // We don't support sum types without the leading plus in the parser syntax
 sumTyp:
-    | PLUS; s = sumTerm; { [s] } %prec SUM_TYP
-    | PLUS; s = sumTerm; t = sumTyp { [s] @ t } 
+    | PLUS; s = sumEntry; { [s] } %prec SUM_TYP
+    | PLUS; s = sumEntry; t = sumTyp { [s] @ t } 
     
 typ:
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
     | T_TYP; s = STRING { InvalidTyp(s) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
-    | VOID_TYPE { VoidType }
-    | UNKNOWN; INTERNAL { UnknownType(Internal) }
+    | b = baseTyp { snd b }
+    | UNKNOWN_INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     | UNIT { TupleType([]) }
     | POLY; a = tpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
@@ -298,10 +321,10 @@ typ:
     (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`. The bare-
        constructor head is spelled out so LR can distinguish it from
        TypVar by the PLUS lookahead. *)
-    | c = CONSTRUCTOR_IDENT; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp([Variant(c, None)] @ rest) }
+    | c = CONSTRUCTOR_IDENT; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp([Variant(c, None)] @ rest) }
     (* General no-lead head (covers Ctor(args) + … ; the bare-ctor head
        above stays explicit so LR distinguishes it from TypVar). *)
-    | s1 = sumTerm; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp([s1] @ rest) }
+    | s1 = sumTerm; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp([s1] @ rest) }
     | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
@@ -335,13 +358,8 @@ nonAscriptingPat:
        (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
        parity, as in exp. *)
-    | INT_TYPE { ConstructorPat("Int", None) }
-    | SINT_TYPE { ConstructorPat("SInt", None) }
-    | NAT_TYPE { ConstructorPat("Nat", None) }
-    | FLOAT_TYPE { ConstructorPat("Float", None) }
-    | BOOL_TYPE { ConstructorPat("Bool", None) }
-    | STRING_TYPE { ConstructorPat("String", None) }
-    | p = IDENT { VarPat(p) }
+    | b = baseTyp { ConstructorPat(fst b, None) }
+    | p = varName { VarPat(p) }
     | i = INT { AtomPat (Int i) }
     | f = FLOAT { AtomPat (Float f) }
     | s = STRING { AtomPat (String s)}
@@ -379,7 +397,7 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 2 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 65 shift/reduce states and 2 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
@@ -392,8 +410,9 @@ funAscAtom:
       a nullary application of what came before. Shift continues the
       inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
       `pat ⧖ pat` productions add one each.
-   3. 4 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
-      head a sum without a leading plus. Shift continues the sum.
+   3. 11 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
+      head a sum without a leading plus (one per kind of later sum
+      entry, base-type keywords included). Shift continues the sum.
    4. One r/r state between the two no-leading-plus sum productions
       (bare-ctor head vs general head): identical semantic actions,
       either wins.
@@ -449,12 +468,7 @@ ascTyp:
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
+    | b = baseTyp { snd b }
     | UNIT { TupleType([]) }
     | QUESTION { UnknownType(EmptyHole) }
     | t = tupleType { t }
@@ -501,16 +515,11 @@ exp:
     | b = binExp { b }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }
-    | v = IDENT { Var v }
+    | v = varName { Var v }
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position
        (HTML's Int/Float/Bool/String nodes) — MakeTerm parity. *)
-    | INT_TYPE { Constructor("Int", None) }
-    | SINT_TYPE { Constructor("SInt", None) }
-    | NAT_TYPE { Constructor("Nat", None) }
-    | FLOAT_TYPE { Constructor("Float", None) }
-    | BOOL_TYPE { Constructor("Bool", None) }
-    | STRING_TYPE { Constructor("String", None) }
+    | b = baseTyp { Constructor(fst b, None) }
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }

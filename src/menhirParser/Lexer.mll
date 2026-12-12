@@ -184,8 +184,12 @@ rule token =
     | "Bool" { BOOL_TYPE }
     | "String" { STRING_TYPE }
     | "Void" { VOID_TYPE }
-    | "Unknown" { UNKNOWN }
-    | "Internal" { INTERNAL }
+    (* The editor has no reserved capitalized names beyond the base
+       types, so `Unknown` and `Internal` on their own are ordinary
+       constructors there. Only the two-word type spelling is a keyword
+       here; longest match lets each word alone fall through to
+       constructor_ident. *)
+    | "Unknown" whitespace "Internal" { UNKNOWN_INTERNAL }
     (* DHExp Annotations *)
     | "()" { UNIT }
     (* Filters *)
