@@ -46,41 +46,84 @@ let structurally_equal: (Exp.t, Exp.t) => bool =
 
    Filters need no special case: `ignore_filters: false` above already
    makes a filter differ from the expression it wraps (hazelgrove/hazel#2332). */
-let wrapped = (exp: Exp.t): option(Exp.t) =>
+[@deriving eq]
+type wrapper_head =
+  | Parens
+  | Projector
+  | Asc
+  | ExplicitNonlabel;
+
+let wrapped = (exp: Exp.t): option((wrapper_head, Exp.t)) =>
   switch (exp |> Exp.term_of) {
-  | Parens(e)
-  | Projector(_, e)
-  | Asc(e, _)
-  | TupLabel({term: ExplicitNonlabel, _}, e) => Some(e)
-  | _ => None
+  | Parens(e) => Some((Parens, e))
+  | Projector(_, e) => Some((Projector, e))
+  | Asc(e, _) => Some((Asc, e))
+  | TupLabel({term: ExplicitNonlabel, _}, e) => Some((ExplicitNonlabel, e))
+  | TupLabel(_, _)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | FilterAction(_)
+  | FilterSelector(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
 
-let is_transparent_wrapper = (exp: Exp.t): bool =>
-  Option.is_some(wrapped(exp));
-
-let same_head = (e1: Exp.t, e2: Exp.t): bool =>
-  switch (e1 |> Exp.term_of, e2 |> Exp.term_of) {
-  | (Parens(_), Parens(_))
-  | (Projector(_), Projector(_))
-  | (Asc(_), Asc(_))
-  | (TupLabel(_), TupLabel(_)) => true
-  | _ => false
-  };
-
-// How many wrappers with `head`'s head constructor are stacked on top of
-// `exp`, looking through the other transparent wrappers.
-let rec head_depth = (head: Exp.t, exp: Exp.t): int =>
+// How many wrappers with `head` are stacked on top of `exp`, looking through
+// the other transparent wrappers.
+let rec head_depth = (head: wrapper_head, exp: Exp.t): int =>
   switch (wrapped(exp)) {
-  | Some(inner) => (same_head(head, exp) ? 1 : 0) + head_depth(head, inner)
+  | Some((h, inner)) =>
+    (equal_wrapper_head(head, h) ? 1 : 0) + head_depth(head, inner)
   | None => 0
   };
 
 let skip_transparent = (target: Exp.t, exp: Exp.t): bool =>
-  is_transparent_wrapper(exp)
-  && (
-    !same_head(exp, target)
-    || head_depth(target, exp) > head_depth(target, target)
-  );
+  switch (wrapped(exp), wrapped(target)) {
+  | (None, _) => false
+  | (Some(_), None) => true
+  | (Some((exp_head, _)), Some((target_head, _))) =>
+    !equal_wrapper_head(exp_head, target_head)
+    || head_depth(target_head, exp) > head_depth(target_head, target)
+  };
 
 // Given an expression e1 that appears in e2, count how many
 // times e1 appears with a different id before e1 in e2.
