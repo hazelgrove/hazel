@@ -1243,12 +1243,11 @@ module Beta = {
   /* A function value as a parameter and a body: a lambda, or a
    * fixpoint unrolled once. Not through a closure: its body's names mean
    * what its environment says, not what the goal's scope does. */
-  let rec lambda = (f: Exp.t): option((Var.t, Exp.t)) =>
+  let rec lambda = (f: Exp.t): option((Pat.t, Exp.t)) =>
     switch (Exp.term_of(f)) {
     | Parens(f)
     | Asc(f, _) => lambda(f)
-    | Fun(p, body, _, _) =>
-      ProofSyntax.pat_to_name(p) |> Option.map(~f=x => (x, body))
+    | Fun(p, body, _, _) => Some((p, body))
     | FixF(p, inner, _) =>
       switch (ProofSyntax.pat_to_name(p)) {
       | Some(self) =>
@@ -1260,16 +1259,20 @@ module Beta = {
     | _ => None
     };
 
-  /* `body` with `arg` for `x`, without capturing a variable of `arg`. */
-  let substitute = (x: Var.t, arg: Exp.t, body: Exp.t): Exp.t =>
-    Substitution.in_exp(Environment.of_bindings([(x, arg)]), body);
+  /* `body` with what `arg` gives the pattern `p`'s variables, without
+   * capturing a variable of `arg`. */
+  let substitute = (p: Pat.t, arg: Exp.t, body: Exp.t): option(Exp.t) =>
+    ProofSyntax.pattern_bindings(p, arg)
+    |> Option.map(~f=bindings =>
+         Substitution.in_exp(Environment.of_bindings(bindings), body)
+       );
 
   /* A body that is a `case` on what was just substituted chooses its
-   * arm now, when it can. */
-  let and_choose = (e: Exp.t): Exp.t =>
+   * arm now, when it can, and so does a `case` that arm is. */
+  let rec and_choose = (e: Exp.t): Exp.t =>
     switch (Exp.term_of(ProofSyntax.unwrap(e))) {
     | Match(scrut, rules) =>
-      choose(scrut, rules) |> Option.value(~default=e)
+      choose(scrut, rules) |> Option.value_map(~default=e, ~f=and_choose)
     | _ => e
     };
 
@@ -1284,14 +1287,13 @@ module Beta = {
           | Some(name) => Definitions.unfold(env, name)
           | None => Some(f)
           };
-        let+ (x, body) = lambda(head);
-        and_choose(substitute(x, arg, body));
+        let* (p, body) = lambda(head);
+        let+ body = substitute(p, arg, body);
+        and_choose(body);
       | Let(p, def, body) =>
         switch (Exp.term_of(ProofSyntax.unwrap(def))) {
         | FixF(_) => None
-        | _ =>
-          let+ x = ProofSyntax.pat_to_name(p);
-          substitute(x, def, body);
+        | _ => substitute(p, def, body)
         }
       | Match(scrut, rules) => choose(scrut, rules)
       | _ => None

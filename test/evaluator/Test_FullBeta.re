@@ -109,6 +109,30 @@ in t|},
       )
     ),
     Alcotest.test_case(
+      "a call with a tuple parameter steps at an argument with no value",
+      `Quick,
+      () =>
+      check_status(
+        "Proven",
+        loop
+        ++ {|let first = fun (a, b) -> a in
+theorem t = first(1, loop(0)) == 1 proof
+  at first(1, loop(0)) do step end; rewrite refl end
+in t|},
+      )
+    ),
+    Alcotest.test_case(
+      "a step chooses the arms of a case on each parameter in turn", `Quick, () =>
+      check_status(
+        "Proven",
+        loop
+        ++ {|let second = fun (u, v) -> case u | [] => 0 | _ :: _ => case v | [] => 0 | y :: _ => y end end in
+theorem t = second([1], [loop(0)]) == loop(0) proof
+  at second([1], [loop(0)]) do step end; rewrite refl end
+in t|},
+      )
+    ),
+    Alcotest.test_case(
       "algebra under a forall in the goal still works", `Quick, () =>
       check_status(
         "Proven",
