@@ -27,5 +27,20 @@ let tests = (
       "use of unannotated variable is checked when a sibling mismatches (#2742)",
       {|let t = (true, 1) in let (a : Int, b) = t in let s : String = b in s|},
     ),
+    synthesizes(
+      "unannotated list element keeps its type when a sibling mismatches (#2742)",
+      {|let t = (true, [1]) in let (a : Int, [b]) = t in b|},
+      Some(int()),
+    ),
+    synthesizes(
+      "unannotated variable under a list pattern keeps its type when a sibling mismatches (#2742)",
+      {|let t = [(true, 1)] in let [(a : Int, b)] = t in b|},
+      Some(int()),
+    ),
+    synthesizes(
+      "a written forall annotation is kept when a sibling mismatches (#2742)",
+      {|let t = (true, typfun b -> (? : b)) in let (a : Int, g : poly c -> Int) = t in g|},
+      Some(poly(TPat.var("c"), int())),
+    ),
   ],
 );
