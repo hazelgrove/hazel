@@ -257,6 +257,88 @@ let ctx_of: t => Ctx.t =
   | InfoMPat({ctx, _})
   | Secondary({ctx, _}) => ctx;
 
+/* Replace every ctx an info holds, including those of the pre-labeled
+   infos kept for label inference. None from F means the info cannot be
+   mapped, and so neither can the whole. InfoDrv holds no ctx. */
+let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
+  let label_inference = (go, li) =>
+    switch (li) {
+    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+      let+ pre_labeled_info = go(pre_labeled_info);
+      Some(
+        SingletonLabelInference({
+          label,
+          pre_labeled_info,
+        }),
+      );
+    | Some(MultiLabelInference(_))
+    | None => Some(li)
+    };
+  let rec exp = (i: exp): option(exp) => {
+    let* ctx = f(i.ctx);
+    let+ label_inference = label_inference(exp, i.label_inference);
+    {
+      ...i,
+      ctx,
+      label_inference,
+    };
+  };
+  let rec pat = (i: pat): option(pat) => {
+    let* ctx = f(i.ctx);
+    let+ label_inference = label_inference(pat, i.label_inference);
+    {
+      ...i,
+      ctx,
+      label_inference,
+    };
+  };
+  switch (info) {
+  | InfoDrv(_) => Some(info)
+  | InfoExp(i) =>
+    let+ i = exp(i);
+    InfoExp(i);
+  | InfoPat(i) =>
+    let+ i = pat(i);
+    InfoPat(i);
+  | InfoTyp(i) =>
+    let+ ctx = f(i.ctx);
+    InfoTyp({
+      ...i,
+      ctx,
+    });
+  | InfoTPat(i) =>
+    let+ ctx = f(i.ctx);
+    InfoTPat({
+      ...i,
+      ctx,
+    });
+  | InfoMod(i) =>
+    let+ ctx = f(i.ctx);
+    InfoMod({
+      ...i,
+      ctx,
+    });
+  | InfoSig(i) =>
+    let+ ctx = f(i.ctx);
+    InfoSig({
+      ...i,
+      ctx,
+    });
+  | InfoMPat(i) =>
+    let+ ctx = f(i.ctx);
+    InfoMPat({
+      ...i,
+      ctx,
+    });
+  | Secondary(i) =>
+    let+ ctx = f(i.ctx);
+    Secondary({
+      ...i,
+      ctx,
+    });
+  };
+};
+
 let ancestors_of: t => ancestors =
   fun
   | InfoDrv(drv) => DrvInfo.ancestors_of(drv)

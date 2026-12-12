@@ -663,6 +663,125 @@ let ci_sort_tests = (
   ],
 );
 
+/* TyDi.suggest(~prefix) skips qualified entries that cannot start with
+   the typed token. It must not change what set_buffer keeps: the
+   suggestions that start with the token, in order. */
+let prefix_pruning_is_exact = code => {
+  let actions = Test_Editing.mk(code);
+  let z = Test_Editing.perform(Zipper.init(), actions);
+  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
+  | (Some(ci), Some(tok)) =>
+    let kept = l =>
+      l
+      |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+           String.is_prefix(content, ~prefix=tok)
+         )
+      |> List.map(~f=({content, _}: TyDiSuggestion.t) => content);
+    let all = kept(TyDi.suggest(ci, z));
+    check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
+    all;
+  | _ => fail("no completion point in " ++ code)
+  };
+};
+
+let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : Int = ma¦";
+
+let prefix_pruning_tests = (
+  "TyDi.PrefixPruning",
+  [
+    test_case("same suggestions kept, with and without", `Quick, () => {
+      List.iter(
+        ~f=code => ignore(prefix_pruning_is_exact(code)),
+        [
+          "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
+          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+          math,
+          "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
+          "let m = { type T = Int; let value = 1 } in m.va¦",
+          "let x : String = St¦",
+          "let x : Int = Str¦",
+          "let x : Bool = Li¦",
+          "let x : [Int] = Li¦",
+          "let x : Int = 12¦",
+        ],
+      )
+    }),
+    /* The control: a qualified suggestion is still offered, so the
+       comparison above covers entries the pruning keeps. */
+    test_case("a module-typed variable still completes", `Quick, () =>
+      check(
+        bool,
+        "some math. suggestion",
+        true,
+        List.exists(
+          ~f=c => String.is_prefix(c, ~prefix="math."),
+          prefix_pruning_is_exact(math),
+        ),
+      )
+    ),
+  ],
+);
+
+/* Typing a recursive call: inside its own definition, a let-bound
+   function is in scope at the definition's synthesized type, so completion
+   offers it applied, `foo(`. A let whose definition does not mention its
+   binder is analyzed once, and the ctxs recorded under the definition must
+   still show the binder at that type and not at the pattern's `?`, which
+   would offer a bare `foo` (a type error after `x +`). */
+let completion_at = (code: string): (list(string), Ctx.t) => {
+  let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
+  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
+  | (Some(ci), Some(tok)) => (
+      TyDi.suggest(ci, z)
+      |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+           String.is_prefix(content, ~prefix=tok)
+         )
+      |> List.map(~f=({content, _}: TyDiSuggestion.t) => content),
+      Info.ctx_of(ci),
+    )
+  | _ => fail("no completion point in " ++ code)
+  };
+};
+
+let recursive_call_test = (~name, ~code) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (suggestions, ctx) = completion_at(code);
+      let offered = s => List.mem(suggestions, s, ~equal=String.equal);
+      check(
+        option(string),
+        "foo's type at the caret",
+        Some("Int -> Int"),
+        Ctx.lookup_var(ctx, "foo")
+        |> Option.map(~f=(v: Ctx.var_entry) => Typ.pretty_print(v.typ)),
+      );
+      check(bool, "offers foo(", true, offered("foo("));
+      check(bool, "does not offer a bare foo", false, offered("foo"));
+    },
+  );
+
+let recursive_call_tests = (
+  "TyDi.RecursiveCall",
+  [
+    recursive_call_test(
+      ~name="let-bound function",
+      ~code="let foo = fun (x : Int) -> x + fo¦ in foo(1)",
+    ),
+    recursive_call_test(
+      ~name="let-bound function in a module",
+      ~code="module M = { let foo = fun (x : Int) -> x + fo¦ } in M.foo(1)",
+    ),
+  ],
+);
+
 /* A type binder that reuses a name in scope is renamed with its scope
    (Typ.unshadow); completion offers the name as written, never the
    renamed one, which would not parse. */
@@ -694,6 +813,8 @@ let tests = [
   type_tests,
   suppression_tests,
   qualified_tests,
+  prefix_pruning_tests,
+  recursive_call_tests,
   base_typ_suppression_tests,
   ci_sort_tests,
 ];
