@@ -257,7 +257,10 @@ module Update = {
             switch (model.editors) {
             | Documentation(m) =>
               Some(List.nth_exn(m.scratchpads, m.current).name)
-            | _ => None
+            | Scratch(_)
+            | Tutorial(_)
+            | Exercises(_)
+            | Config(_) => None
             },
           link,
         );
@@ -271,14 +274,10 @@ module Update = {
         },
       }
       /* not logged: the editor's move is its own logged action, so a replay
-         would move twice, and the log would keep a share's whole text; no
-         recalculation, for a panel (#2583's review) */
-      |> return(
-           ~historic=false,
-           ~scroll=Never,
-           ~logged=false,
-           ~recalculate=false,
-         );
+         would move twice, and the log would keep a share's whole text. An
+         edit, as a Set is, so the panel it opens is saved with the
+         settings. */
+      |> return(~historic=false, ~scroll=Never, ~logged=false);
     | CopyDeepLink({position, text}) =>
       /* A documentation slide has a name to point at. Anywhere else the link
          carries the editor's text, and lands in a new scratchpad. */

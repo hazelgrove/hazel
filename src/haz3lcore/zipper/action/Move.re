@@ -378,27 +378,17 @@ let vertical =
    definition (a livelit's, 700 lines) walked there a character at a time,
    thousands of characters, before the page could show it. */
 let rec piece_starting_on_row =
-        (~measured: Measured.t, ~row: int, seg: list(Piece.t)): option(Id.t) =>
-  Stdlib.List.fold_left(
-    (found, p: Piece.t) =>
-      switch (found, p) {
-      | (Some(_), _)
-      | (None, Secondary(_)) => found
-      | (None, _) =>
-        switch (Measured.find_by_id(Piece.id(p), measured), p) {
-        | (Some(m), _) when m.origin.row == row => Some(Piece.id(p))
-        | (Some(m), Tile(t)) when m.origin.row < row && row <= m.last.row =>
-          Stdlib.List.fold_left(
-            (f, child) =>
-              f == None ? piece_starting_on_row(~measured, ~row, child) : f,
-            None,
-            t.children,
-          )
-        | _ => None
-        }
-      },
-    None,
-    seg,
+        (~measured: Measured.t, ~row: int, seg: Segment.t): option(Id.t) =>
+  List.find_map(seg, ~f=(p: Piece.t) =>
+    switch (p, Measured.find_by_id(Piece.id(p), measured)) {
+    | (Secondary(_), _)
+    | (Tile(_) | Grout(_) | Projector(_), None) => None
+    | (Tile(_) | Grout(_) | Projector(_), Some(m)) when m.origin.row == row =>
+      Some(Piece.id(p))
+    | (Tile(t), Some(m)) when m.origin.row < row && row <= m.last.row =>
+      List.find_map(t.children, ~f=piece_starting_on_row(~measured, ~row))
+    | (Tile(_) | Grout(_) | Projector(_), Some(_)) => None
+    }
   );
 
 /* a far move goes straight to the first piece on the goal's row, when
@@ -418,10 +408,8 @@ let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) => {
         )
       ) {
       | Some(id) =>
-        switch (jump_to_id_indicated(z, id)) {
-        | Some(z') => z'
-        | None => z
-        }
+        /* its left side is on the goal's row; its right may not be */
+        jump_to_side_of_id(Left, z, id) |> Option.value(~default=z)
       | None => z
       };
     } else {
