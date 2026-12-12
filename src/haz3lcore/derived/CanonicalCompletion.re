@@ -2483,7 +2483,9 @@ let derive_insertions =
           Hash_set.add(orig_ids, Piece.id(p));
           switch (p) {
           | Tile(t) => List.iter(~f=collect, t.children)
-          | _ => ()
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => ()
           };
         },
       sg,

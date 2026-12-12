@@ -512,5 +512,42 @@ let tests = (
         all_labels @ corpus_labels,
       )
     ),
+    test_case(
+      "is_infix_delimiter_op_prefix matches every prefix token (incl. duplicates)",
+      `Quick,
+      () => {
+        let all_prefixes =
+          Form.infix_delimiter_ops_prefixes @ Form.symbolic_delim_prefixes;
+        let expected_set = String.Set.of_list(all_prefixes);
+        check(
+          bool,
+          "prefix source list has duplicates (exercises Hash_set.of_list dedup)",
+          true,
+          List.length(all_prefixes) > Set.length(expected_set),
+        );
+        List.iter(
+          ~f=
+            t =>
+              check(
+                bool,
+                "prefix token is a member: " ++ t,
+                true,
+                Form.is_infix_delimiter_op_prefix(t),
+              ),
+          all_prefixes,
+        );
+        List.iter(
+          ~f=
+            t =>
+              check(
+                bool,
+                "token membership agrees with prefix set: " ++ t,
+                Set.mem(expected_set, t),
+                Form.is_infix_delimiter_op_prefix(t),
+              ),
+          ["", "->", "=>", "let", "foo", ...token_corpus],
+        );
+      },
+    ),
   ],
 );
