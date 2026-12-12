@@ -206,7 +206,9 @@ let bar_text = (~read_only=false, input: string): string => {
 let syntax_error_case =
     (~read_only=false, input: string, expected: option(string)) =>
   test_case(
-    "syntax error at " ++ String.escaped(input),
+    (read_only ? "read-only " : "")
+    ++ "syntax error at "
+    ++ String.escaped(input),
     `Quick,
     () => {
       let text = bar_text(~read_only, input);
