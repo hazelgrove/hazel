@@ -44,6 +44,21 @@ class LinkageTests(unittest.TestCase):
     def test_comment_opener_in_line_comment_or_string_ignored(self):
         self.assertEqual(unlinked({'haz3ltest.re': '// /*\n"/*"; Orphan.x;', 'Orphan.re': ''}), [])
 
+    def test_comment_opener_in_string_in_comment_ignored(self):
+        self.assertEqual(unlinked({'haz3ltest.re': '/* "/*" */ Orphan.x;', 'Orphan.re': ''}), [])
+
+    def test_comment_closer_in_string_in_comment_ignored(self):
+        self.assertEqual(unlinked({'haz3ltest.re': '/* "*/" */ Orphan.x; let s = "a";', 'Orphan.re': ''}), [])
+
+    def test_comment_closer_in_string_does_not_end_comment(self):
+        self.assertEqual(unlinked({'haz3ltest.re': '/* "*/" Orphan */ 1;', 'Orphan.re': ''}), ['Orphan.re'])
+
+    def test_comment_closer_in_quoted_string_does_not_end_comment(self):
+        self.assertEqual(unlinked({'haz3ltest.re': '/* {|*/|} Orphan */ 1;', 'Orphan.re': ''}), ['Orphan.re'])
+
+    def test_char_quote_in_comment_does_not_open_string(self):
+        self.assertEqual(unlinked({'haz3ltest.re': "/* '\"' */ Orphan.x; \"a\";", 'Orphan.re': ''}), [])
+
     def test_line_comment_ignored(self):
         self.assertEqual(unlinked({'haz3ltest.re': '1; // see Orphan\n2;', 'Orphan.re': ''}), ['Orphan.re'])
 

@@ -8,8 +8,8 @@ errors and all -- yet its tests never run, and nothing says so (issue #2329).
 
 This walks the references from haz3ltest.re, the way the linker does, and
 reports every module it never reaches. A reference is the module's name as a
-token outside comments (/* */, which nest, and //) and string literals,
-which is what ocamldep counts too.
+token outside comments (/* */, which nest and skip the literals in them, and
+//) and string literals, which is what ocamldep counts too.
 
 Run by the runtest and test-quick aliases (see test/dune), with test/ as the
 working directory; or by hand: python3 scripts/check_test_linkage.py test
@@ -18,20 +18,21 @@ import os, re, sys
 
 ENTRY = 'haz3ltest'
 
-# Where non-code starts: a block comment opener, char literals (so '"' opens
-# no string), the two string syntaxes ("..." with escapes, and {id|...|id}),
-# then // line comments. The line comment goes last so a "//" inside a string
-# stays part of the string.
-NON_CODE = re.compile(
-    r'/\*'
-    r"|'(?:\\.|[^'\\])'"
+# Literals: char literals (so '"' opens no string), then the two string
+# syntaxes ("..." with escapes, and {id|...|id}). One capture group, for \1.
+LITERAL = (
+    r"'(?:\\.|[^'\\])'"
     r'|"(?:\\.|[^"\\])*"'
     r'|\{([a-z_]*)\|.*?\|\1\}'
-    r'|//[^\n]*',
-    re.DOTALL,
 )
-# Block comments nest, as in Reason: /* a /* b */ c */ is one comment.
-COMMENT_DELIM = re.compile(r'/\*|\*/')
+# Where non-code starts: a block comment opener, a literal, then // line
+# comments. The line comment goes last so a "//" inside a string stays part of
+# the string.
+NON_CODE = re.compile(rf'/\*|{LITERAL}|//[^\n]*', re.DOTALL)
+# Inside a block comment: openers and closers, since comments nest as in Reason
+# (/* a /* b */ c */ is one comment), and literals, since Reason's lexer reads
+# those inside comments too (/* "*/" */ is one comment).
+COMMENT_TOKEN = re.compile(rf'/\*|\*/|{LITERAL}', re.DOTALL)
 
 
 def strip_non_code(text):
@@ -42,8 +43,8 @@ def strip_non_code(text):
         end = m.end()
         if m.group() == '/*':
             depth = 1
-            for d in COMMENT_DELIM.finditer(text, end):
-                depth += 1 if d.group() == '/*' else -1
+            for d in COMMENT_TOKEN.finditer(text, end):
+                depth += {'/*': 1, '*/': -1}.get(d.group(), 0)
                 end = d.end()
                 if depth == 0:
                     break
