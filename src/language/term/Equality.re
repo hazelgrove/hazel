@@ -113,14 +113,13 @@ let identity_alphas = (~equal: ('a, 'a) => bool, alphas: Alphas.t('a)): bool =>
    node's elaboration with the cached one. Off when the settings carry
    environments, a free-variable handler or expression wildcards.
    Identical terms are then always equal, even where the walk alone would
-   say not: a NaN float against itself, or a module let whose pattern has
-   a label, hole or projector (pat_names_equal). Such a term is the same
-   term, so that answer is the right one for a reuse check, but the
-   shortcut does not always agree with the walk. */
+   say not: a NaN float against itself. Such a term is the same term, so
+   that answer is the right one for a reuse check, but the shortcut does
+   not always agree with the walk. */
 let equality =
     (
       ~hash_shortcut=false,
-      ~lexemes=false,
+      ~annotations=false,
       {
         type_alpha,
         exp_alpha,
@@ -163,18 +162,17 @@ let equality =
     (!exp_alpha || identity_alphas(~equal=String.equal, alphas_exp))
     && (!type_alpha || identity_alphas(~equal=TyVar.equal, alphas_typ));
   let memo = hash_shortcut ? Some(Util.ValueHash.Pairs.create()) : None;
-  /* ~lexemes: two nodes are also equal only if their lexemes are, at
-     every node of every sort, as Exp.lexeme_trace compares them. Checked
-     here, in the one walk and through its hash shortcut and memo, a
-     comparison of two near-copies that differ only by ids costs one visit
-     per node, instead of a trace of each subterm every time it is asked
-     about (the eval worker's reuse check asks about every enclosing let). */
-  /* (dev's IdTagged.equal_display_annotations, "usable directly inside
-     single-walk equalities") the lexeme and the tile-completion masks, so a
-     completion-only edit invalidates reuse here too, as dev's
-     fast_equal_with_annotations has it */
+  /* ~annotations: two nodes are also equal only if their display
+     annotations are (IdTagged.equal_display_annotations: the lexeme and the
+     tile-completion masks), at every node of every sort, as
+     Exp.fast_equal_with_annotations compares them, so a lexeme-only or
+     completion-only edit tells them apart. Checked here, in the one walk and
+     through its hash shortcut and memo, a comparison of two near-copies
+     that differ only by ids costs one visit per node, instead of an
+     annotation trace of each subterm every time it is asked about (the eval
+     worker's reuse check asks about every enclosing let). */
   let lex = (a: IdTagged.t(_), b: IdTagged.t(_)): bool =>
-    !lexemes || IdTagged.equal_display_annotations(a, b);
+    !annotations || IdTagged.equal_display_annotations(a, b);
   let shortcut = (walk, alphas_exp, alphas_typ, a, b): bool =>
     switch (memo) {
     | Some(memo) when identity(alphas_exp, alphas_typ) =>

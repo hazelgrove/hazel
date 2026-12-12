@@ -1837,8 +1837,8 @@ let lexeme_edit_test =
     },
   );
 
-/* The reuse check compares lexemes in the same walk as structure
- * (Exp.fast_equal_hashed_with_lexemes); it must agree with the trace
+/* The reuse check compares annotations in the same walk as structure
+ * (Exp.fast_equal_hashed_with_annotations); it must agree with the trace
  * comparison it replaced (Exp.fast_equal_with_annotations): equal for the same
  * term with new ids, unequal for a lexeme-only edit or a real change. */
 let one_walk_lexemes_test =
@@ -1891,7 +1891,7 @@ let one_walk_lexemes_test =
               bool,
               name ++ ": the one-walk check",
               expected,
-              Exp.fast_equal_hashed_with_lexemes(e, e2),
+              Exp.fast_equal_hashed_with_annotations(e, e2),
             );
           },
         cases,
@@ -1958,7 +1958,7 @@ let one_walk_corners_test =
               bool,
               name ++ ": the one-walk check",
               one_walk,
-              Exp.fast_equal_hashed_with_lexemes(e1, e2),
+              Exp.fast_equal_hashed_with_annotations(e1, e2),
             );
           },
         cases,

@@ -22,7 +22,7 @@ let elab = text =>
 let copy = (e: Exp.t): Exp.t =>
   Marshal.from_string(Marshal.to_string(e, []), 0);
 
-/* Exp.fast_equal with Equality's hash shortcut but not lexemes: the
+/* Exp.fast_equal with Equality's hash shortcut but not annotations: the
    structural half of the reuse check's comparison, which a hash collision
    or a wrong memo answer would show up in. */
 let fast_equal_hashed =
@@ -189,7 +189,7 @@ let census = () => {
    ignores (parentheses, projectors). */
 let decisions = () => {
   let old_check = (a, b) => Exp.fast_equal_with_annotations(a, b);
-  let new_check = (a, b) => Exp.fast_equal_hashed_with_lexemes(a, b);
+  let new_check = (a, b) => Exp.fast_equal_hashed_with_annotations(a, b);
   let laxer = ref([]);
   let stricter = ref(0);
   let pairs = ref(0);
@@ -367,7 +367,7 @@ let tests = (
         let e = elab(program);
         let c = copy(e);
         let d = relit(~from=3, ~to_=4, copy(e));
-        let same = Exp.fast_equal_hashed_with_lexemes;
+        let same = Exp.fast_equal_hashed_with_annotations;
         check(bool, "a copy", true, same(e, c));
         check(bool, "then an edit, ids kept", false, same(e, d));
         check(bool, "then the copy again", true, same(e, c));
