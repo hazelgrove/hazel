@@ -110,17 +110,13 @@ module TestValidationReport = {
         max_tests: int,
       ) => {
     let score_summary =
-      switch (eval_error) {
-      | Some(err) => [
-          text(EvalResult.View.test_failure_message(~subject="Tests", err)),
-        ]
-      | None =>
-        let score_node =
-          eval_pending
-            ? pending_score_view()
-            : score_view(score_of_percent(percentage(report), max_points));
-        [score_node] @ textual_summary(report);
-      };
+      EvalResult.View.score_summary(
+        ~subject="Tests",
+        ~eval_pending,
+        ~eval_error,
+        ~score=score_of_percent(percentage(report), max_points),
+        ~details=textual_summary(report),
+      );
     CellCommon.report_footer_view([
       div(
         ~attrs=[Attr.classes(["test-summary"])],
@@ -1075,27 +1071,14 @@ module ImplGradingReport = {
         ~max_points: int,
       ) => {
     let score_summary =
-      switch (eval_error) {
-      | Some(err) => [
-          text(
-            EvalResult.View.test_failure_message(
-              ~subject="Hidden tests",
-              err,
-            ),
-          ),
-        ]
-      | None =>
-        let score_node =
-          eval_pending
-            ? pending_score_view()
-            : score_view(
-                score_of_percent(
-                  percentage(report, syntax_report),
-                  max_points,
-                ),
-              );
-        [score_node] @ textual_summary(report);
-      };
+      EvalResult.View.score_summary(
+        ~subject="Hidden tests",
+        ~eval_pending,
+        ~eval_error,
+        ~score=
+          score_of_percent(percentage(report, syntax_report), max_points),
+        ~details=textual_summary(report),
+      );
     let evaluation_failed = Option.is_some(eval_error);
     let subcaption =
       globals.settings.instructor_mode

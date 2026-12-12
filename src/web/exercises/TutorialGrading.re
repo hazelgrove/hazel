@@ -169,22 +169,13 @@ module ImplGradingReport = {
         ~max_points: int,
       ) => {
     let score_summary =
-      switch (eval_error) {
-      | Some(err) => [
-          text(
-            EvalResult.View.test_failure_message(
-              ~subject="Hidden tests",
-              err,
-            ),
-          ),
-        ]
-      | None =>
-        let score_node =
-          eval_pending
-            ? pending_score_view()
-            : score_view(score_of_percent(percentage(report), max_points));
-        [score_node] @ textual_summary(report);
-      };
+      EvalResult.View.score_summary(
+        ~subject="Hidden tests",
+        ~eval_pending,
+        ~eval_error,
+        ~score=score_of_percent(percentage(report), max_points),
+        ~details=textual_summary(report),
+      );
     CellCommon.panel(
       ~classes=["cell-item", "panel", "test-panel"],
       [

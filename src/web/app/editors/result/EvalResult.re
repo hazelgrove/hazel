@@ -604,6 +604,29 @@ module View = {
     };
   };
 
+  let tests_running_message = (~subject) => subject ++ " running…";
+
+  /* The score line of a graded test report: why the tests did not finish,
+     a running marker while they run, or the score and `details` once they
+     have finished. Partial results are never summarised as a grade. */
+  let score_summary =
+      (
+        ~subject,
+        ~eval_pending: bool,
+        ~eval_error: option(ProgramResult.error),
+        ~score: Grading.score,
+        ~details: list(Node.t),
+      )
+      : list(Node.t) =>
+    switch (eval_error) {
+    | Some(err) => [text(test_failure_message(~subject, err))]
+    | None when eval_pending => [
+        Grading.pending_score_view(),
+        text(tests_running_message(~subject)),
+      ]
+    | None => [Grading.score_view(score), ...details]
+    };
+
   let result_status_of: ProgramResult.t('a) => string =
     fun
     | ResultPending(_) => "pending"
@@ -901,7 +924,10 @@ module View = {
               [
                 div(
                   ~attrs=[Attr.class_("test-text")],
-                  [Grading.pending_score_view(), text("Running tests…")],
+                  [
+                    Grading.pending_score_view(),
+                    text(tests_running_message(~subject="Tests")),
+                  ],
                 ),
               ],
             ),
