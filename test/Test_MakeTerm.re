@@ -60,6 +60,7 @@ let typed_parses_agree = (s: string) => {
     result.completed_seg,
   );
 };
+
 /* A `|`…`=>` tile asked for at Mod: Rule has rows only at Rul and
    Drv(Exp), so classify_label stamps (Compound(Rule), Sort.Any). */
 let rule_at_mod = () =>
