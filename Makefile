@@ -25,6 +25,7 @@ deps: install-hooks
 change-deps:
 	scripts/opam-repos.sh
 	opam update
+	opam install dune  # a new switch has only the compiler; no-op otherwise
 	dune build hazel.opam
 	LC_ALL=C opam install ./hazel.opam --deps-only --with-test --with-doc
 	opam lock .

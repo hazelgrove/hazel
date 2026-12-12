@@ -37,12 +37,6 @@ jobs:
           # of MB every run, crowding out the caches that do hit.
           dune-cache: false
 
-      - name: Install dune
-        run: |
-          eval $(opam env)
-          export OPAMYES=1
-          opam install dune
-  
       - name: Set up Git
         run: |
           git config user.name "github-actions[bot]"
