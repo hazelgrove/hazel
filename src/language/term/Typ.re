@@ -319,12 +319,32 @@ let match_tup_label = ty => {
    when its label records it: a module's type labels each member with the
    id of the binding that defines it (see ModuleHelpers). */
 let label_site = (fields: list(t), name: string): option(Id.t) => {
+  let rec site = (field: t): option(Id.t) =>
+    switch (term_of(field)) {
+    | Parens(field)
+    | Projector(_, field) => site(field)
+    | TupLabel(label, _) =>
+      let id = rep_id(label);
+      Id.equal(id, Id.invalid) ? None : Some(id);
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
+    };
   let* field = LabeledTuple.find_label(match_tup_label, fields, name);
-  switch (term_of(strip_wrappers(field))) {
-  | TupLabel(label, _) when !Id.equal(rep_id(label), Id.invalid) =>
-    Some(rep_id(label))
-  | _ => None
-  };
+  site(field);
 };
 
 let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
