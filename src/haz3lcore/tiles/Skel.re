@@ -90,7 +90,14 @@ module Stacks = {
         switch (sort) {
         | Mod
         | Sig => Precedence.mod_seq
-        | _ => Precedence.concave_grout
+        | Drv(_)
+        | Any
+        | Pat
+        | Typ
+        | TPat
+        | Rul
+        | Exp
+        | MPat => Precedence.concave_grout
         };
       (Concave(prec), Concave(prec));
     | _ => Piece.shapes(p) |> OptUtil.get_or_raise(Input_contains_secondary)

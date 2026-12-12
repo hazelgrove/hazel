@@ -75,6 +75,7 @@ let (suite, exit_with_test_status) =
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_Unboxing.tests]
+    @ [Test_ExhaustiveEditorCore.tests]
     @ Test_ProblemCollection.tests
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]

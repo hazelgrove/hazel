@@ -36,14 +36,37 @@ let refractor_model_of_opt =
     (kind: ProjectorCore.Kind.t, opt: string): option(string) =>
   switch (kind) {
   | Probe => ProbeProj.model_string_for_renderer(opt)
-  | _ => None
+  /* Only probes have renderer options. */
+  | Fold
+  | Statics
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Csv
+  | Keybinding
+  | Color => None
   };
 
 let refractor_opt_of_model =
     (kind: ProjectorCore.Kind.t, model: string): option(string) =>
   switch (kind) {
   | Probe => ProbeProj.renderer_of_model_string(model)
-  | _ => None
+  | Fold
+  | Statics
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Csv
+  | Keybinding
+  | Color => None
   };
 
 /* Full-token parse: kind plus the model its option selects (if any).
@@ -175,7 +198,18 @@ let refractor_to_invoke_text =
   | Probe =>
     [Piece.mk_tile((Form.Tok(Token.probe_start), Sort.Any), []), ...seg]
     @ [Piece.mk_tile((Form.Tok(Token.probe_end), Sort.Any), [])]
-  | _ => refractor_to_invoke(kind, seg)
+  | Fold
+  | Statics
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Csv
+  | Keybinding
+  | Color => refractor_to_invoke(kind, seg)
   };
 
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
