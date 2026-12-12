@@ -89,8 +89,6 @@ let semantic = (name, txt) =>
     },
   );
 
-/* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
-   or `{` typed opens its delimited form */
 /* Type `typed` at the ¦ among a module's members and check that no tile is
    misplaced (sort Any) and that a tile labelled `label` was molded with the
    sort its enclosing open form asks for (a rule, for `case`). */
@@ -133,6 +131,8 @@ let open_form_typed_in = (name, typed, label) =>
     },
   );
 
+/* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
+   or `{` typed opens its delimited form */
 let delims_typed_in = (name, marked, typed) =>
   test_case(
     name ++ " (typed in place)",
