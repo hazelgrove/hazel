@@ -88,7 +88,13 @@ let split_at_label_sep =
 /* Wrap the value part of one cell segment in a splice, leaving any
  * `label =` prefix and surrounding secondary outside the splice.
  * Idempotent: an already-spliced value is left as-is, so re-running
- * on spliced syntax (projector re-init) is a no-op. */
+ * on spliced syntax (projector re-init) is a no-op.
+ *
+ * Splicing inverts printing: a splice prints its content in parentheses
+ * exactly when Base.splice_needs_parens holds, so a parenthesized value
+ * whose inside needs them is spliced without them (the splice supplies
+ * the grouping). Otherwise a cell like `x + 1` would gain a pair of
+ * parentheses on every trip through text. */
 let wrap_cell_value = (cell: Base.segment): Base.segment => {
   let (label_prefix, value) =
     switch (split_at_label_sep(cell)) {
@@ -99,7 +105,11 @@ let wrap_cell_value = (cell: Base.segment): Base.segment => {
   switch (core) {
   | []
   | [Splice(_)] => cell
-  | _ => label_prefix @ lead @ [Piece.mk_splice(core)] @ trail
+  | [p] =>
+    let inner = Piece.unparenthesize(p);
+    let content = Base.splice_needs_parens(inner) ? inner : core;
+    label_prefix @ lead @ [Piece.mk_splice(content)] @ trail;
+  | [_, _, ..._] => label_prefix @ lead @ [Piece.mk_splice(core)] @ trail
   };
 };
 

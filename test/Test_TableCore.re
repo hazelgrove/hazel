@@ -247,6 +247,33 @@ let splice_tests = [
     },
   ),
   test_case(
+    "cells survive a trip through text unchanged",
+    `Quick,
+    () => {
+      /* A splice prints `(...)` around content that needs grouping;
+       * splicing the reparsed text must drop exactly those parentheses
+       * (and keep ones the content itself has, like `(z)`), so that
+       * copy/paste, Reparse and slide export don't add a pair per trip. */
+      let src = "[(a=x + 1, b=f(y), d=(z), e= -1, g=(1, 5))]";
+      let spliced = parse_segment_exn(src) |> splice_of_segment_exn;
+      let cells = ["x + 1", "f(y)", "(z)", "-1", "1, 5"];
+      Alcotest.(check(list(string), "cells", cells, splice_texts(spliced)));
+      let printed = seg_text(spliced);
+      let respliced = parse_segment_exn(printed) |> splice_of_segment_exn;
+      Alcotest.(
+        check(
+          list(string),
+          "cells after print and reparse",
+          cells,
+          splice_texts(respliced),
+        )
+      );
+      Alcotest.(
+        check(string, "printed again", printed, seg_text(respliced))
+      );
+    },
+  ),
+  test_case(
     "empty (hole) cells unsplice and print without parentheses",
     `Quick,
     () => {
