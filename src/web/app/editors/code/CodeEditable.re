@@ -96,7 +96,10 @@ module Update = {
              | Project(_)
              | Unselect(_)
              | Structural(_)
-             | Probe(_) => Never
+             | Probe(
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+               ) =>
+               Never
              };
            },
          );
