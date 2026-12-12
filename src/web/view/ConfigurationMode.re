@@ -83,10 +83,10 @@ module Model = {
 
   /* The built-in source for each config slide, used as both the initial
      buffer and the baseline for "has the user changed this?". */
-  let default_source = config_type => {
+  let default_source = (config_type: config_type): PersistentZipper.t => {
     switch (config_type) {
-    | ColorScheme => ("Colors", ColorConfiguration.source)
-    | Shortcuts => ("Shortcuts", ShortcutConfiguration.source)
+    | ColorScheme => ColorConfiguration.source
+    | Shortcuts => ShortcutConfiguration.source
     };
   };
 
@@ -111,7 +111,6 @@ module Model = {
              so a later change to the default is picked up. */
           let default_text =
             default_source(config_type)
-            |> snd
             |> ((z: PersistentZipper.t) => z.backup_text)
             |> StringUtil.strip_final_newline;
           let unchanged =
@@ -143,7 +142,6 @@ module Model = {
         OptUtil.get(
           () =>
             default_source(config_type)
-            |> snd
             |> CellEditor.Model.from_persistent_zipper(~root=Exp),
           m,
         )
@@ -175,7 +173,6 @@ module Model = {
                    (
                      config_type,
                      default_source(config_type)
-                     |> snd
                      |> CellEditor.Model.from_persistent_zipper(~root=Exp)
                      |> CellEditor.Model.unpersist(~settings),
                    )
@@ -420,7 +417,7 @@ module Update = {
       })
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
-      let (_, source) = Model.default_source(config_type);
+      let source = Model.default_source(config_type);
       Updated.return({
         ...model,
         configs:

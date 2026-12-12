@@ -10,7 +10,7 @@ open Haz3lcore;
    cause, since neither shows up in a type-level test. */
 
 let pieces_of = (config_type): Base.segment => {
-  let (_, source) = Web.ConfigurationMode.Model.default_source(config_type);
+  let source = Web.ConfigurationMode.Model.default_source(config_type);
   Zipper.zip(PersistentZipper.unpersist(source, ~root=Exp));
 };
 
