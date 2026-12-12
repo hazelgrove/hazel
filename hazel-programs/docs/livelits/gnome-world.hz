@@ -63,7 +63,11 @@ type Bird = (jay = Bool, x = Float, y = Float, mode = Int, face = Int, wait = In
 type Perch = (i = Int, x = Float, y = Float) in
 # The magic carpet (N's, the gnome has it from the start): whether it is out, its speed across and up or down, the way it faces #
 type Carpet = (on = Bool, vx = Int, vy = Int, face = Int) in
-type Game = (carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in
+# A squirrel, as the rules step it (Folk.squirrel): the point it is at and the one it runs to (in the trees' graph), the one before, how far along, its wait, whether it sits, holds an acorn, is scared or scolds #
+type Squirrel = (at = Float, to = Float, prev = Float, f = Float, wait = Float, sat = Bool, acorn = Bool, scared = Bool, scold = Bool) in
+# The great trees' graph for the squirrels: its points (tiles), and each one's neighbours, both in chunks of 32, as the rules take them #
+type Limbs = (pts = [[(x = Float, y = Float)]], nbs = [[[Float]]]) in
+type Game = (squirrels = [Squirrel], limbgraph = Limbs, carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in
 # A world waiting to be made at its first step, or being played #
 type Play = + Waiting + Playing(Game) in
 
@@ -1123,6 +1127,7 @@ let ^world = {
   # ---- the land, as the page makes it (landJS, world/make/Ground.hz land): each column's surface row and layers by the plan, a straight line between its points #
   let nth_i : ([Int], Int) -> Int = fun (xs, i) -> case xs | [] => 0 | x :: rest => if i <= 0 then x else nth_i(rest, i - 1) end;
   let len_i : [Int] -> Int = fun xs -> case xs | [] => 0 | _ :: rest => 1 + len_i(rest) end;
+  let len_p : [(x = Float, y = Float)] -> Int = fun xs -> case xs | [] => 0 | _ :: rest => 1 + len_p(rest) end;
   let lerp_at : ([Int], Int, Int, Int) -> Int = fun (pts, n, c, step) ->
     let k = float_of_int(c) /. float_of_int(step) in
     let j0 = int_of_float(floor(k)) in
@@ -1261,6 +1266,54 @@ let ^world = {
        birds_of(l, rest, k + 1, (jay = md(k, 2) == 0, x = x, y = float_of_int(nth_i(l.top, c)), mode = 0, face = 1, wait = 30 + md(hash(t.x, k + 1), 90), peck = 0, home = x, hashome = true, perch = 0 - 1,
          hop = (on = false, x0 = x, x1 = x, t = 0.), fly = (x0 = x, y0 = 0., x1 = x, y1 = 0., t = 0., dur = 1., next = 0)) :: acc))
     end;
+  # ---- the squirrels' graph: up each great tree's trunk a point every three rows, out along each limb three points; a squirrel to each great tree #
+  type Edge = (a = Int, b = Int);
+  let trunk_pts : (Trunk, Int, Int, [(x = Float, y = Float)], [Edge]) -> ([(x = Float, y = Float)], [Edge], Int) = fun (t, k, base, ps, es) ->
+    let y = t.foot - 2 - 3 * k in
+    if y < t.foot - t.h + 3 then (ps, es, k) else
+    trunk_pts(t, k + 1, base, (x = float_of_int(t.x) +. 0.5, y = float_of_int(y)) :: ps, if k > 0 then (a = base + k - 1, b = base + k) :: es else es);
+  let limb_pts : (Trunk, [Bough], Int, Int, Int, [(x = Float, y = Float)], [Edge]) -> ([(x = Float, y = Float)], [Edge], Int) = fun (t, bs, base, nk, n, ps, es) ->
+    case bs
+    | [] => (ps, es, n)
+    | b :: rest =>
+      if b.x != t.x then limb_pts(t, rest, base, nk, n, ps, es) else
+      (let j0 = (t.foot - 2 - b.row) / 3 in let j = (if j0 < 0 then 0 else if j0 > nk - 1 then nk - 1 else j0) in
+       let cx = float_of_int(t.x) +. 0.5 in let sd = float_of_int(b.side) in let y = float_of_int(b.row) in
+       let p1 = (x = cx +. sd *. float_of_int(b.half + 1), y = y) in
+       let p2 = (x = cx +. sd *. (float_of_int(b.half) +. float_of_int(b.len) *. 0.5), y = y) in
+       let p3 = (x = cx +. sd *. float_of_int(b.half + b.len), y = y) in
+       limb_pts(t, rest, base, nk, n + 3, p3 :: p2 :: p1 :: ps, (a = base + j, b = n) :: (a = n, b = n + 1) :: (a = n + 1, b = n + 2) :: es))
+    end;
+  let graph_of : ([Trunk], [Bough], Int, [(x = Float, y = Float)], [Edge], [Squirrel]) -> ([(x = Float, y = Float)], [Edge], [Squirrel]) = fun (ts, bs, n, ps, es, qs) ->
+    case ts
+    | [] => (ps, es, qs)
+    | t :: rest =>
+      if !t.great then graph_of(rest, bs, n, ps, es, qs) else
+      (let (ps1, es1, nk) = trunk_pts(t, 0, n, ps, es) in
+       if nk < 2 then graph_of(rest, bs, n + nk, ps1, es1, qs) else
+       (let (ps2, es2, n2) = limb_pts(t, bs, n, nk, n + nk, ps1, es1) in
+        let start = float_of_int(n + 1) in
+        graph_of(rest, bs, n2, ps2, es2, (at = start, to = start, prev = 0. -. 1., f = 0., wait = 60., sat = false, acorn = false, scared = false, scold = false) :: qs)))
+    end;
+  let nbrs_of : ([Edge], Int) -> [Float] = fun (es, i) -> case es | [] => [] | e :: rest => (if e.a == i then float_of_int(e.b) :: nbrs_of(rest, i) else if e.b == i then float_of_int(e.a) :: nbrs_of(rest, i) else nbrs_of(rest, i)) end;
+  let rev_p : ([(x = Float, y = Float)], [(x = Float, y = Float)]) -> [(x = Float, y = Float)] = fun (xs, acc) -> case xs | [] => acc | x :: rest => rev_p(rest, x :: acc) end;
+  let rev_c : ([[(x = Float, y = Float)]], [[(x = Float, y = Float)]]) -> [[(x = Float, y = Float)]] = fun (xs, acc) -> case xs | [] => acc | x :: rest => rev_c(rest, x :: acc) end;
+  let rev_n : ([[Float]], [[Float]]) -> [[Float]] = fun (xs, acc) -> case xs | [] => acc | x :: rest => rev_n(rest, x :: acc) end;
+  let rev_nn : ([[[Float]]], [[[Float]]]) -> [[[Float]]] = fun (xs, acc) -> case xs | [] => acc | x :: rest => rev_nn(rest, x :: acc) end;
+  let chunk_p : ([(x = Float, y = Float)], Int, [(x = Float, y = Float)], [[(x = Float, y = Float)]]) -> [[(x = Float, y = Float)]] = fun (xs, k, cur, acc) ->
+    case xs
+    | [] => (case cur | [] => rev_c(acc, []) | _ => rev_c(rev_p(cur, []) :: acc, []) end)
+    | x :: rest => if k == 32 then chunk_p(rest, 1, [x], rev_p(cur, []) :: acc) else chunk_p(rest, k + 1, x :: cur, acc)
+    end;
+  let nbs_chunks : ([Edge], Int, Int, Int, [[Float]], [[[Float]]]) -> [[[Float]]] = fun (es, i, n, k, cur, acc) ->
+    if i >= n then (let last = (case cur | [] => acc | _ => rev_n(cur, []) :: acc end) in rev_nn(last, []))
+    else if k == 32 then nbs_chunks(es, i + 1, n, 1, [nbrs_of(es, i)], rev_n(cur, []) :: acc)
+    else nbs_chunks(es, i + 1, n, k + 1, nbrs_of(es, i) :: cur, acc);
+  let limbs_graph : ([Trunk], [Bough]) -> (Limbs, [Squirrel]) = fun (ts, bs) ->
+    let (ps, es, qs) = graph_of(ts, bs, 0, [], [], []) in
+    let pts = rev_p(ps, []) in
+    let n = len_p(pts) in
+    ((pts = chunk_p(pts, 0, [], []), nbs = nbs_chunks(es, 0, n, 0, [], [])), qs);
   let rock_at : ([Rock], Int, Int) -> Bool = fun (rs, c, r) -> case rs | [] => false | k :: rest => (k.c == c && k.r == r) || rock_at(rest, c, r) end;
   # ---- the gnome's window, packed as the rules read it (World.tile): five rows, cy - 3 to cy + 1, each three tiles 512 apart #
   let seen : (Land, [Rock], Int, Int) -> Int = fun (l, rs, c, r) -> if rock_at(rs, c, r) then 10 else md(tile_at(l, c, r), 512);
@@ -1284,7 +1337,8 @@ let ^world = {
     let (l2, rs) = all_rocks(l1, places_of(p.places, 45), []) in
     let (l3, ts, bs, hs) = all_greats(l2, cat(places_of(p.places, 30), places_of(p.places, 31)), [], [], []) in
     let ts2 = plain_trees(l3, places_of(p.places, 50), ts) in
-    (carpet = (on = false, vx = 0, vy = 0, face = 1), land = l3, g = start_gnome(l3), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000., trees = ts2, boughs = bs, houses = hs,
+    let (lg, sq) = limbs_graph(ts2, bs) in
+    (squirrels = sq, limbgraph = lg, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l3, g = start_gnome(l3), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000., trees = ts2, boughs = bs, houses = hs,
      folk = folk_of(hs, bs, 0, []), birds = birds_of(l3, ts2, 0, []), perches = perches_of(ts2, 0, []), seed = 12345., frame = 0);
   # the boulders' step (the rules', Boulder.hz): each sees whether the tile under it is open (no ground, no other boulder), the one under that, and the gnome's middle; one falling on the gnome hits it #
   let open_at : (Land, [Rock], Int, Int) -> Bool = fun (l, rs, c, r) -> mat_of(tile_at(l, c, r)) == 0 && !rock_at(rs, c, r);
@@ -1320,6 +1374,13 @@ let ^world = {
        let o = bird_step(b, (x = gx, y = gy), w, r6(fr, k)) in
        birds_step(l, rest, ps, gx, gy, fr, k + 1, o.bird :: acc))
     end;
+  let sq_step : ([Squirrel], Limbs, Float, Float, Float, [Squirrel]) -> ([Squirrel], Float) = fun (qs, lg, gx, gy, s0, acc) ->
+    case qs
+    | [] => (acc, s0)
+    | q :: rest =>
+      let o = squirrel((at = q.at, to = q.to, prev = q.prev, f = q.f, wait = q.wait, sat = q.sat, acorn = q.acorn), lg.pts, lg.nbs, gx, gy, s0) in
+      sq_step(rest, lg, gx, gy, o.s, (at = o.at, to = o.to, prev = o.prev, f = o.f, wait = o.wait, sat = o.sat, acorn = o.acorn, scared = o.scared, scold = o.scold) :: acc)
+    end;
   # one step of the world: the gnome's (the rules'), the tile it dug (a gem in it found), the boulders; a boulder's hit costs a heart (none again for 1.5 s), and with none left the gnome wakes up back home #
   let world_step : (Game, Keys, Float) -> Game = fun (w, k, now) ->
     # R: the carpet out (where there is room: the tile at the gnome's middle open) or rolled up, as the page's carpetToggle #
@@ -1340,8 +1401,9 @@ let ^world = {
     let gx = float_of_int(g2.x) /. 1000. in let gy = float_of_int(g2.y) /. 1000. -. 0.5 in
     let (fs, s2) = folk_step(w.folk, gx, w.seed, []) in
     let bs = birds_step(l2, w.birds, w.perches, gx, gy, w.frame, 0, []) in
-    if hearts <= 0 then (carpet = (on = false, vx = 0, vy = 0, face = 1), land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s2, frame = w.frame + 1)
-    else (carpet = carpet, land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s2, frame = w.frame + 1);
+    let (sqs, s3) = sq_step(w.squirrels, w.limbgraph, gx, gy, s2, []) in
+    if hearts <= 0 then (squirrels = sqs, limbgraph = w.limbgraph, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1)
+    else (squirrels = sqs, limbgraph = w.limbgraph, carpet = carpet, land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1);
   # ---- the view: a window on the world, the camera easing after the gnome #
   let u : Float = 28.;
   let vw : Float = 952.;
@@ -1490,6 +1552,26 @@ let ^world = {
       let bb = (if b.mode == 2 then el(bb, 0., x -. fx *. u *. 0.02, y -. u *. 0.1 +. sin(now /. 50.) *. u *. 0.08, u *. 0.16, u *. 0.06, body, 0.) else bb) in
       birds_ops(bb, rest, x0, x1, now)
     end;
+  # a squirrel: a reddish body and a big curled tail, where it is between its two points #
+  let chunk_at : ([[(x = Float, y = Float)]], Int) -> [(x = Float, y = Float)] = fun (xs, j) -> case xs | [] => [] | x :: rest => if j <= 0 then x else chunk_at(rest, j - 1) end;
+  let point_at : ([(x = Float, y = Float)], Int) -> (x = Float, y = Float) = fun (xs, j) -> case xs | [] => (x = 0., y = 0.) | x :: rest => if j <= 0 then x else point_at(rest, j - 1) end;
+  let pt_of : (Limbs, Float) -> (x = Float, y = Float) = fun (lg, i) ->
+    let k = int_of_float(i) in point_at(chunk_at(lg.pts, k / 32), md(k, 32));
+  let squirrels_ops : ([Float], [Squirrel], Limbs, Float, Float) -> [Float] = fun (buf, qs, lg, x0, x1) ->
+    case qs
+    | [] => buf
+    | q :: rest =>
+      let a = pt_of(lg, q.at) in let b = pt_of(lg, q.to) in
+      let x = (a.x +. (b.x -. a.x) *. q.f) *. u in
+      let y = (a.y +. (b.y -. a.y) *. q.f) *. u -. u *. 0.18 in
+      if x <. x0 -. u || x >. x1 +. u then squirrels_ops(buf, rest, lg, x0, x1) else
+      let fx = (if b.x <. a.x then 0. -. 1. else 1.) in
+      let bb = el(buf, 0., x -. fx *. u *. 0.2, y -. u *. 0.12, u *. 0.15, u *. 0.24, 11032612., 0.) in
+      let bb = el(bb, 0., x, y, u *. 0.18, u *. 0.11, 10506797., 0.) in
+      let bb = el(bb, 0., x +. fx *. u *. 0.16, y -. u *. 0.06, u *. 0.08, u *. 0.08, 10506797., 0.) in
+      let bb = (if q.acorn then el(bb, 0., x +. fx *. u *. 0.24, y, u *. 0.05, u *. 0.06, 9071402., 0.) else bb) in
+      squirrels_ops(bb, rest, lg, x0, x1)
+    end;
   # the magic carpet under the gnome's feet: a red rug with a gold border and tassels, rippling #
   let carpet_ops : ([Float], Gnome, Float) -> [Float] = fun (buf, g, now) ->
     let x = float_of_int(g.x) /. 1000. *. u in
@@ -1540,6 +1622,7 @@ let ^world = {
     let b = rocks_ops(b, w.rocks, m.clock) in
     let b = folk_ops(b, w.folk, m.camx, m.camx +. vw, m.clock) in
     let b = birds_ops(b, w.birds, m.camx, m.camx +. vw, m.clock) in
+    let b = squirrels_ops(b, w.squirrels, w.limbgraph, m.camx, m.camx +. vw) in
     let b = (if w.carpet.on then carpet_ops(b, g, m.clock) else b) in
     let b = gnome(gnome_args(g, m.clock, m.moving), look, b, 0.) in
     w1(b, 0., 16.);
