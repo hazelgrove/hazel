@@ -1358,9 +1358,11 @@ f(2)",
 ];
 
 /* === Incomplete multi-shard tiles (#3052) ===
-   A tile missing trailing shards (e.g. `if true then` without `else`)
-   doesn't match its form's specialized layout, so it takes the generic
-   interleaved layout and must keep the space before what follows. */
+   A tile with children but missing trailing shards (e.g. `if true then`
+   without `else`) doesn't match its form's specialized layout, so
+   build_tile_doc falls back to the generic interleaved layout, which must
+   keep the space before what follows. Only forms with 3+ shards can get
+   here: an incomplete 2-shard tile has no children (see below). */
 let incomplete_tile_tests = [
   test_format_seg(
     ~name="if/then without else",
@@ -1382,9 +1384,57 @@ let incomplete_tile_tests = [
     (),
   ),
   test_format_seg(
+    ~name="if/then without else, comma body",
+    ~input="if c then 1, 2",
+    ~expected="if c then 1, 2",
+    (),
+  ),
+  test_format_seg(
     ~name="let/= without in",
     ~input="let x = 1",
     ~expected="let x = 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="let/= without in, then juxtaposition",
+    ~input="let x = 1 2",
+    ~expected="let x = 1   2",
+    (),
+  ),
+  test_format_seg(
+    ~name="type/= without in",
+    ~input="type T = Int",
+    ~expected="type T = Int",
+    (),
+  ),
+  test_format_seg(
+    ~name="type/= without in, then juxtaposition",
+    ~input="type T = Int 1",
+    ~expected="type T = Int   1",
+    (),
+  ),
+  test_format_seg(
+    ~name="theorem/= without in",
+    ~input="theorem t = 1",
+    ~expected="theorem t = 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="theorem/= without in, then juxtaposition",
+    ~input="theorem t = 1 2",
+    ~expected="theorem t = 1   2",
+    (),
+  ),
+  test_format_seg(
+    ~name="module/= without in",
+    ~input="module M = 1",
+    ~expected="module M = 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="module/= without in, then juxtaposition",
+    ~input="module M = 1 2",
+    ~expected="module M = 1   2",
     (),
   ),
   test_format_seg(
@@ -1402,16 +1452,16 @@ let incomplete_tile_tests = [
 ?|},
     (),
   ),
+];
+
+/* Incomplete 2-shard tiles (`fun x`, `case x`, `(1`, ...) have one shard
+   and no children, so segment_to_doc prints them as plain pieces and never
+   reaches build_tile_doc. These pin that their layout is unaffected. */
+let incomplete_childless_tile_tests = [
   test_format_seg(
     ~name="fun without arrow",
     ~input="fun x",
     ~expected="fun x",
-    (),
-  ),
-  test_format_seg(
-    ~name="fun/-> without body end",
-    ~input="fun x -> 1",
-    ~expected="fun x -> 1",
     (),
   ),
   test_format_seg(
@@ -1421,7 +1471,7 @@ let incomplete_tile_tests = [
     (),
   ),
   test_format_seg(
-    ~name="case/rule without end",
+    ~name="case without end, complete rule",
     ~input="case x | 1 => 2",
     ~expected="case\nx\n| 1 => 2",
     (),
@@ -1430,6 +1480,12 @@ let incomplete_tile_tests = [
     ~name="test without end",
     ~input="test 1",
     ~expected="test 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="if without then",
+    ~input="if c",
+    ~expected="if c",
     (),
   ),
   test_format_seg(~name="unclosed paren", ~input="(1", ~expected="( 1", ()),
@@ -1441,28 +1497,84 @@ let incomplete_tile_tests = [
     (),
   ),
   test_format_seg(
-    ~name="if without then",
-    ~input="if c",
-    ~expected="if c",
-    (),
-  ),
-  test_format_seg(
-    ~name="let with rest",
-    ~input="let x = 1 2",
-    ~expected="let x = 1   2",
-    (),
-  ),
-  test_format_seg(
-    ~name="let/= with trailing in",
-    ~input="let x = 1 in",
-    ~expected="let x = 1 in\n?",
-    (),
-  ),
-  test_format_seg(
-    ~name="type application unclosed",
+    ~name="unclosed application",
     ~input="f(1",
     ~expected="f( 1",
     (),
+  ),
+];
+
+/* Derivation forms with 3 shards (`[e / x]`, `glb(t, t)`) can't be typed
+   from text (`[` and `glb(` parse as a list and an application), so build
+   the complete tile and drop its last shard to get the incomplete one. */
+let incomplete_drv_tile_test = (~name, ~sort, ~form, ~child, ~rest, ~expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let parse = str =>
+        Option.value_exn(Parser.to_segment(str, ~root=sort));
+      let tile =
+        switch (
+          ExpToSegment.mk_form(
+            ~secondary=AutoFormat,
+            ~sort,
+            form,
+            Id.mk(),
+            [parse(child), []],
+          )
+        ) {
+        | Tile(t) => {
+            ...t,
+            shards: [0, 1],
+            children: [List.hd_exn(t.children)],
+          }
+        | _ => failwith("mk_form did not build a tile")
+        };
+      let rest = String.is_empty(rest) ? [] : parse(rest);
+      let pretty = PrettySegment.prettify([Tile(tile), ...rest]);
+      check(
+        string,
+        name,
+        expected,
+        Printer.of_segment(~holes="?", pretty)
+        |> Util.StringUtil.trim_trailing_whitespace,
+      );
+    },
+  );
+
+let incomplete_drv_tile_tests = [
+  incomplete_drv_tile_test(
+    ~name="subst without ]",
+    ~sort=Drv(Exp),
+    ~form=Subst,
+    ~child="1",
+    ~rest="",
+    ~expected="[ 1 /",
+  ),
+  incomplete_drv_tile_test(
+    ~name="subst without ], then juxtaposition",
+    ~sort=Drv(Exp),
+    ~form=Subst,
+    ~child="1",
+    ~rest="x 2",
+    ~expected="[ 1 / x   2",
+  ),
+  incomplete_drv_tile_test(
+    ~name="glb without )",
+    ~sort=Drv(Typ),
+    ~form=Glb,
+    ~child="Int",
+    ~rest="",
+    ~expected="glb( Int ,",
+  ),
+  incomplete_drv_tile_test(
+    ~name="glb without ), then juxtaposition",
+    ~sort=Drv(Typ),
+    ~form=Glb,
+    ~child="Int",
+    ~rest="Bool Int",
+    ~expected="glb( Int , Bool   Int",
   ),
 ];
 
@@ -1486,4 +1598,6 @@ let tests = [
   ("PrettyPrint.Respace", respace_tests),
   ("PrettyPrint.NestedParenBreak", nested_paren_break_tests),
   ("PrettyPrint.IncompleteTiles", incomplete_tile_tests),
+  ("PrettyPrint.IncompleteChildlessTiles", incomplete_childless_tile_tests),
+  ("PrettyPrint.IncompleteDrvTiles", incomplete_drv_tile_tests),
 ];
