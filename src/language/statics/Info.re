@@ -381,12 +381,7 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs */
 let get_binding_site = (info: t): option(Id.t) => {
-  switch (info) {
-  | InfoExp({user_term: {term: Var(name), _}, ctx, _}) =>
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-  | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _})
-  | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
+  let ctr_site = (ctx, name) =>
     switch (Ctx.lookup_ctr(ctx, name)) {
     | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
     | _ =>
@@ -394,14 +389,45 @@ let get_binding_site = (info: t): option(Id.t) => {
          but bind as VarEntry via the Constructor-to-Var fallback */
       let* entry = Ctx.lookup_var(ctx, name);
       Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-    }
+    };
+  switch (info) {
+  | InfoExp({user_term: {term: Var(name), _}, ctx, _}) =>
+    let* entry = Ctx.lookup_var(ctx, name);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+  | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
+    ctr_site(ctx, name)
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
-  /* The member in a module path (M.x, M.T) */
-  | InfoExp({label_site: Some(id), _})
-  | InfoTyp({label_site: Some(id), _}) => Some(id)
-  | _ => None
+  /* The member in a module path (M.x, M.T); None for any other term */
+  | InfoExp({label_site, _})
+  | InfoTyp({label_site, _}) => label_site
+  | InfoPat({user_term: {term, _}, ctx, _}) =>
+    switch (term) {
+    | Constructor(name, _) => ctr_site(ctx, name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_)
+    | Asc(_) => None
+    }
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) => None
   };
 };
 
