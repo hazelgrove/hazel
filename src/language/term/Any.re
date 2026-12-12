@@ -46,6 +46,21 @@ let is_sig: t => option(TermBase.Sig.t) =
   | Sig(s) => Some(s)
   | _ => None;
 
+/* Whether the term is a module or a signature, whose semicolons Arms draws
+   as lone shards. */
+let is_module: t => bool =
+  fun
+  | Exp(e) => Exp.is_module(e)
+  | Typ(t) => Typ.is_sig(t)
+  | Pat(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any () => false;
+
 let rec ids: TermBase.any_t => list(Id.t) =
   fun
   | Exp(tm) => IdTagged.ids(tm)
