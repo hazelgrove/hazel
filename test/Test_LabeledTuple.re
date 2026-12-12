@@ -6,12 +6,7 @@ let test_rearrange = (name, analyzed_types, actual_values, expected_values) =>
     name,
     `Quick,
     () => {
-      let actual =
-        LabeledTuple.rearrange_base(
-          ~show_b=[%derive.show: int],
-          analyzed_types,
-          actual_values,
-        );
+      let actual = LabeledTuple.rearrange_base(analyzed_types, actual_values);
       check(
         list(pair(option(string), int)),
         name,
@@ -113,6 +108,12 @@ let tests = (
       [(Some("a"), 1), (Some("a"), 2)],
       [(Some("a"), 1), (Some("b"), 2)],
     ),
+    test_rearrange(
+      "Label repeated in both lists stays matched by label",
+      [Some("a"), None, Some("a")],
+      [(Some("a"), 1), (Some("a"), 2), (None, 3)],
+      [(Some("a"), 1), (None, 3), (Some("a"), 2)],
+    ),
     test_case(
       "extension: repeated label in e2, last binding wins",
       `Quick,
@@ -210,6 +211,33 @@ let tests = (
           labels,
         );
         check(list(int), "values", [0, 1, 2, 3], List.map(~f=snd, vals));
+      },
+    ),
+    test_case(
+      "rearrange_base scales to large tuples",
+      `Quick,
+      () => {
+        // Reversed labels plus unlabeled fields; cubic time would not finish.
+        let n = 2000;
+        let names = List.init(n, ~f=i => "l" ++ string_of_int(i));
+        let l1 = List.map(~f=x => Some(x), List.rev(names)) @ [None];
+        let l2 =
+          List.mapi(names, ~f=(i, x) => (Some(x), i)) @ [(None, n)];
+        let start = Time_ns.now();
+        let actual = LabeledTuple.rearrange_base(l1, l2);
+        let elapsed = Time_ns.diff(Time_ns.now(), start);
+        check(
+          list(int),
+          "values",
+          List.init(n, ~f=i => n - 1 - i) @ [n],
+          List.map(~f=snd, actual),
+        );
+        check(
+          bool,
+          "finishes in under 5 seconds",
+          true,
+          Time_ns.Span.(elapsed < of_sec(5.)),
+        );
       },
     ),
   ],
