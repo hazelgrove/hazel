@@ -2,8 +2,8 @@ open Alcotest;
 module Js = Js_of_ocaml.Js;
 
 /* index.html carries an inline script that feature-detects the browser and
-   shows a dismissible banner when :has() or showPopover is missing (issue
-   2773). It is plain JS in a page, so run the real script text against stubbed
+   shows a dismissible banner when :has(), color-mix() or showPopover is
+   missing (issue 2773). It is plain JS in a page, so run the real script text against stubbed
    browser globals and look at what it would show. */
 
 let index_rel = "src/web/www/index.html";
@@ -196,6 +196,17 @@ let missing_has_shows_banner = () => {
   );
 };
 
+let missing_colors_shows_banner = () =>
+  check(
+    int,
+    "banner without color-mix()",
+    1,
+    banners({
+      ...modern,
+      colors: false,
+    }),
+  );
+
 let missing_popover_shows_banner = () =>
   check(
     int,
@@ -246,6 +257,11 @@ let tests = [
     [
       test_case("supported browser: silent", `Quick, supported_shows_nothing),
       test_case("no :has(): banner", `Quick, missing_has_shows_banner),
+      test_case(
+        "no color-mix(): banner",
+        `Quick,
+        missing_colors_shows_banner,
+      ),
       test_case(
         "no showPopover: banner",
         `Quick,

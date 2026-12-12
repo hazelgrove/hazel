@@ -42,16 +42,33 @@
 
          MINIMUM BROWSERS live here, in one place: when we start relying on a
          newer feature, add its test to `needs` and update `advice`.
+         Gated (tested in `needs`; the app breaks without them):
            :has()      CSS rules throughout src/web/www/style/
                        (Chrome/Edge 105, Safari 15.4, Firefox 121)
+           oklch() / color-mix()
+                       colours throughout src/web/www/style/, including
+                       theme-generated.css
+                       (Chrome/Edge 111, Safari 16.2, Firefox 113)
            showPopover context menus in the top layer
                        (Chrome/Edge 114, Safari 17, Firefox 125)
+         Not gated (a browser passing the checks may lack them; it degrades):
+           relative colours, oklch(from var(--x) l c h)
+                       some tints in nut-menu.css and
+                       agent/agent-chat-messages.css
+                       (Chrome/Edge 119, Safari 18, Firefox 128)
+           @container style(...)
+                       high-contrast tweaks in stepper.css and
+                       projectors/proj-table.css
+                       (Chrome/Edge 111, Safari 18, not yet Firefox)
          test/Test_BrowserCheck.re runs this script against stubbed browsers. -->
     <script id="browser-check">
       (function () {
         var needs = [
           function () {
             return CSS.supports("selector(:has(*))");
+          },
+          function () {
+            return CSS.supports("color", "color-mix(in oklch, red, blue)");
           },
           function () {
             return "showPopover" in HTMLElement.prototype;
