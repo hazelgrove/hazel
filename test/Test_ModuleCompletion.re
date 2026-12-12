@@ -796,6 +796,90 @@ let member_head_deeper = () => {
   );
 };
 
+/* ---- the member-line rule reads members the editor molded as members:
+   typed into an existing module, as above. Text read whole (loaded or
+   pasted) molds the `let` below an unfinished member as an expression's,
+   inside its open slot, so it is swallowed there, as on dev (typing top
+   to bottom is fixed in #2936; load and paste are a follow-up). Pinned so
+   a change to it is seen ---- */
+
+let unfinished_counter = "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after";
+
+let completed_lines = (~root: Sort.t, seg: Segment.t): list(string) =>
+  Printer.of_segment(
+    ~holes="?",
+    ~concave_holes="~",
+    CanonicalCompletion.complete_items(~sort=root, seg).completed_seg,
+  )
+  |> String.split_on_char('\n')
+  |> List.map(String.trim)
+  |> List.filter(l => l != "");
+
+/* the members below read as a let-in chain in `q`'s definition */
+let swallowed = [
+  "module Counter = {",
+  "let start = 0;",
+  "let q = 1 +",
+  "let next = start + 1;?in",
+  "let after = next + 1in?",
+  "} in",
+  "Counter.after",
+];
+
+let loaded = ((name, seg_of), ()) =>
+  check(
+    list(string),
+    name,
+    swallowed,
+    completed_lines(~root=Exp, seg_of(unfinished_counter)),
+  );
+
+let loaded_cases = [
+  ("read whole", src => CorpusUtil.seg_of(~root=Exp, src)),
+  (
+    "read by the text parser",
+    src => Option.get(CorpusUtil.typed_seg(~root=Exp, src)),
+  ),
+];
+
+/* ---- members indented 4: a member typed on its own line ends at the
+   next member line as at 2. MemberLines.member_level puts a member on the
+   `{` line at the `{` line's indentation + 2, so there a member line at 4
+   reads as past it and continues the member: `let next` and `let after`
+   become a let-in chain inside its open paren. Pinned ---- */
+
+let counter4 = "module Counter = {\n    let start = 0;\n    let next = start + 1;\n    let after = next + 1\n} in\nCounter.after";
+
+let four_space_own_line = () => {
+  let z0 = at_line(~root=Exp, counter4, "    let start = 0;");
+  let z = Util.ListUtil.last(type_line(~root=Exp, z0, "let q = 1 +"));
+  let squash = s => String.concat("", String.split_on_char(' ', s));
+  check(string, "completed", "letq=1+?;", squash(completed_line(z)));
+};
+
+let four_space_brace_line = () => {
+  let root = Sort.Mod;
+  let seg =
+    Option.get(
+      CorpusUtil.typed_seg(
+        ~root,
+        "module M = {let q = (1\n    let next = 1;\n    let after = 2\n};\nM.next",
+      ),
+    );
+  check(
+    list(string),
+    "completed",
+    [
+      "module M = {let q = (1",
+      "~let next = 1;",
+      "let after = 2in?in?)",
+      "};",
+      "M.next",
+    ],
+    completed_lines(~root, seg),
+  );
+};
+
 let tests = (
   "ModuleCompletion",
   List.map(
@@ -834,6 +918,27 @@ let tests = (
       "a module on the outer `{` line, its `}` deleted",
       `Quick,
       brace_nested,
+    ),
+  ]
+  @ List.map(
+      ((name, _) as c) =>
+        test_case(
+          "an unfinished member in loaded text: " ++ name,
+          `Quick,
+          loaded(c),
+        ),
+      loaded_cases,
+    )
+  @ [
+    test_case(
+      "members indented 4: a member on its own line",
+      `Quick,
+      four_space_own_line,
+    ),
+    test_case(
+      "members indented 4: a member on the `{` line",
+      `Quick,
+      four_space_brace_line,
     ),
   ]
   @ List.map(
