@@ -113,5 +113,65 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "to_literal: floats print the shortest literal that reads back exactly",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((f, expected)) =>
+            check(string, expected, expected, Atom.to_literal(Float(f))),
+        [
+          (3.141592653589793, "3.141592653589793"),
+          (0.1, "0.1"),
+          (0.1 +. 0.2, "0.30000000000000004"),
+          (0.0000001, "1e-07"),
+          (123456789.123, "123456789.123"),
+          (1e300, "1e300"),
+          (3., "3."),
+          ((-2.), "-2."),
+          (0., "0."),
+          (Float.infinity, "inf"),
+          (Float.neg_infinity, "-inf"),
+          (Float.nan, "nan"),
+          ((-0.), "-0."),
+          (5e-324, "5e-324"),
+          (1e-310, "1e-310"),
+        ],
+      )
+    ),
+    test_case(
+      "to_literal: float literals re-lex as the same float", `Quick, () =>
+      List.iter(
+        ~f=
+          f => {
+            let lit = Atom.to_literal(Float(f));
+            check(
+              bool,
+              lit ++ " is a float token",
+              true,
+              Token.is_float(lit),
+            );
+            check(
+              bool,
+              lit ++ " reads back exactly",
+              true,
+              Float.equal(Float.of_string(lit), f),
+            );
+          },
+        [
+          3.141592653589793,
+          0.1 +. 0.2,
+          0.0000001,
+          1e-300,
+          1e300,
+          Float.max_finite_value,
+          5e-324,
+          123456789.123,
+          42.,
+          (-1.5),
+        ],
+      )
+    ),
   ],
 );
