@@ -495,17 +495,14 @@ module View = {
     //let has_checkmark = Model.all_tests_passed(model);
     let {user_impl, hidden_tests}: Tutorial.stitched('a) = model.cells;
 
+    /* Results of a run that is still going or that could not finish are
+       partial or stale, so grade only settled ones. */
     let stitched_tests =
       Tutorial.map_stitched(
         (_, cell_editor: CellEditor.Model.t) =>
-          cell_editor.result |> EvalResult.Model.test_results,
+          EvalResult.Model.settled_test_results(cell_editor.result),
         model.cells,
       );
-    let test_count =
-      switch (Tutorial.get_stitched(HiddenTests, stitched_tests)) {
-      | None => 0 /* No test cases */
-      | Some(test_results) => test_results.total
-      };
     let grading_report =
       TutorialGrading.GradingReport.mk(eds, ~stitched_tests);
 
@@ -676,71 +673,12 @@ module View = {
         : div(~attrs=[Attr.class_("done-message")], [text("Done! 🎉")]);
 
     let impl_grading_view =
-      if (test_count > 0) {
-        let checkmark_view =
-          switch (Tutorial.get_stitched(HiddenTests, stitched_tests)) {
-          | Some(test_results) =>
-            let inner_result = hidden_tests.result.result;
-            let result = inner_result |> Util.Calc.get_value;
-            switch (result) {
-            | ResultPending(_) =>
-              div(
-                ~attrs=[Attr.classes(["checkmark-grey", "pending"])],
-                [text("🤔")],
-              )
-            | ResultFail(Timeout) =>
-              div(
-                ~attrs=[Attr.class_("checkmark-container")],
-                [
-                  div(~attrs=[Attr.class_("cross")], [text("✖")]),
-                  div(
-                    ~attrs=[Attr.class_("report-icon")],
-                    [
-                      Widgets.button(Icons.infoIcon, _ =>
-                        inject(Change_report_view)
-                      ),
-                    ],
-                  ),
-                ],
-              )
-            | ResultOk(_) =>
-              if (test_results.total == test_results.passing) {
-                div(
-                  ~attrs=[Attr.class_("checkmark-container")],
-                  [
-                    div(~attrs=[Attr.class_("checkmark")], [text("🤩")]),
-                  ],
-                );
-              } else {
-                div(
-                  ~attrs=[Attr.class_("checkmark-grey")],
-                  [text("🤔")],
-                );
-              }
-            | _ => div([])
-            };
-          | None => div([]) // No test results available yet
-          };
-
-        div([checkmark_view]);
-      } else if (test_count > 1) {
-        TutorialGrading.ImplGradingReport.view(
-          ~signal_jump=
-            id =>
-              inject(
-                Editor(
-                  HiddenTests,
-                  MainEditor(Perform(Move(Goal(TileId(id))))),
-                ),
-              ),
-          ~report=grading_report.impl_grading_report,
-          ~max_points=1,
-        );
-      } else {
-        div(
-          [] // Ensure nothing appears if test_count is 0
-        );
-      };
+      div([
+        TutorialGrading.status_view(
+          Util.Calc.get_value(hidden_tests.result.result),
+          ~test_results=Tutorial.get_stitched(HiddenTests, stitched_tests),
+        ),
+      ]);
     [title_view, prompt_view]
     @ (
       switch (prompt_tasks) {
@@ -776,6 +714,10 @@ module View = {
                 ),
                 eds.show_report
                   ? TutorialGrading.ImplGradingReport.view(
+                      ~eval_pending=
+                        EvalResult.Model.eval_is_pending(hidden_tests.result),
+                      ~eval_error=
+                        EvalResult.Model.eval_error(hidden_tests.result),
                       ~signal_jump=
                         id =>
                           inject(
