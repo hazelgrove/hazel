@@ -9,12 +9,17 @@ import puppeteer from "puppeteer-core";
 const [base, out, slug, plan = "none:3000"] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", headless: true,
-  args: ["--no-sandbox", "--window-size=1500,1000"], protocolTimeout: 180000 });
+  args: ["--no-sandbox", "--window-size=1500,1000"], protocolTimeout: 900000 });
 const page = await browser.newPage();
 await page.setViewport({ width: 1500, height: 1000 });
 const logs = [];
 page.on("console", (m) => { const t = m.text(); if (/livelit|jit|subs|LivelitProj|rror|overflow/i.test(t)) logs.push(`${m.type()}: ${t.slice(0, 400)}`); });
 page.on("pageerror", (e) => logs.push("pageerror: " + String(e.message || e).slice(0, 400)));
+// (PROFILE=1; 12-12: Gnome World took 220 s to load in Chrome, 377 s in Firefox) a CPU profile of the load, from before
+// the navigation until the livelit draws: written whole, and its self time summed by function and by the function's
+// callers' chain (top 40 each) in the log
+const cdp = process.env.PROFILE ? await page.createCDPSession() : null;
+if (cdp) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 5000 }); await cdp.send("Profiler.start"); }
 const t0 = Date.now();
 await page.goto(`${base}/?slide=${slug}&fresh=1`, { waitUntil: "domcontentloaded", timeout: 120000 });
 const state = async (label) => {
@@ -30,8 +35,27 @@ const state = async (label) => {
   if (ll) await ll.screenshot({ path: path.join(out, `${slug}-${label}.png`) }).catch((e) => console.log("shot:", e.message));
   return s;
 };
-try { await page.waitForFunction(() => !document.querySelector(".loading") && document.querySelector(".user-livelit"), { polling: 500, timeout: 120000 }); }
+try { await page.waitForFunction(() => !document.querySelector(".loading") && document.querySelector(".user-livelit"), { polling: 500, timeout: 600000 }); }
 catch (e) { console.log("no livelit:", e.message); }
+if (cdp) {
+  const { profile } = await cdp.send("Profiler.stop");
+  fs.writeFileSync(path.join(out, `${slug}-load.cpuprofile`), JSON.stringify(profile));
+  const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+  const parent = new Map();
+  for (const n of profile.nodes) for (const c of n.children || []) parent.set(c, n.id);
+  const dt = new Map();
+  profile.samples.forEach((id, i) => dt.set(id, (dt.get(id) || 0) + (profile.timeDeltas[i] || 0)));
+  const name = (n) => `${n.callFrame.functionName || "(anon)"} ${(n.callFrame.url || "").split("/").pop()}:${n.callFrame.lineNumber + 1}`;
+  const self = new Map(), total = new Map();
+  for (const [id, us] of dt) {
+    const n = byId.get(id); self.set(name(n), (self.get(name(n)) || 0) + us);
+    const seen = new Set();
+    for (let c = id; c !== undefined; c = parent.get(c)) { const k = name(byId.get(c)); if (!seen.has(k)) { seen.add(k); total.set(k, (total.get(k) || 0) + us); } }
+  }
+  const all = [...dt.values()].reduce((a, b) => a + b, 0);
+  const top = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, us]) => `  ${(us / 1e6).toFixed(1).padStart(7)} s ${(100 * us / all).toFixed(1).padStart(5)}%  ${k}`).join("\n");
+  console.log(`profile of the load: ${(all / 1e6).toFixed(1)} s sampled\nself time:\n${top(self)}\ntotal time (function and what it calls):\n${top(total)}`);
+}
 await new Promise((r) => setTimeout(r, 8000));
 await state("loaded");
 const focus = await page.$(".user-livelit [tabindex='0']");

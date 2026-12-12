@@ -15,13 +15,14 @@ concurrency:
 jobs:
   Check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-hazel-toolchain
-      - name: Build Release
+      - name: Build Release, with names and source lines, so the load's profile names its functions
         run: |
           export DUNE_CACHE=enabled
+          sed -i 's/(flags (:standard)))))/(flags (:standard --pretty --debuginfo)))))/' src/web/dune
           dune build src --profile release
       - name: Serve the build
         run: |
@@ -31,7 +32,7 @@ jobs:
         run: |
           mkdir -p /tmp/sc && cd /tmp/sc && npm init -y > /dev/null && npm i --silent puppeteer-core@23.11.1
           cp $GITHUB_WORKSPACE/scripts/slide_check.mjs /tmp/sc/
-          node /tmp/sc/slide_check.mjs http://localhost:8111 $GITHUB_WORKSPACE/slide-check livelits-gnome-world \
+          PROFILE=1 node /tmp/sc/slide_check.mjs http://localhost:8111 $GITHUB_WORKSPACE/slide-check livelits-gnome-world \
             "none:3000,ArrowRight:2500,ArrowRight:2500,x:1500,ArrowDown:1500,r:200,ArrowUp:1500,ArrowRight:3000,none:2000" 2>&1 | tee $GITHUB_WORKSPACE/slide-check.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
