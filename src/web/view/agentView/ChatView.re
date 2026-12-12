@@ -323,9 +323,8 @@ let view =
                     // is always a chat to return to.
                     let delete_this_chat = _ => {
                       let start_fresh_chat =
-                        List.length(chats_list) > 1
-                          ? []
-                          : [
+                        if (List.length(chats_list) <= 1) {
+                          [
                             agent_inject(
                               Agent.Update.Action.ChatSystemAction(
                                 ChatSystem.Update.Action.NewChat(
@@ -335,6 +334,9 @@ let view =
                               ),
                             ),
                           ];
+                        } else {
+                          [];
+                        };
                       Effect.Many(
                         start_fresh_chat
                         @ [
@@ -366,6 +368,8 @@ let view =
                           ~attrs=[
                             clss(["history-chat-item-delete"]),
                             Attr.title("Delete chat"),
+                            Attr.create("role", "button"),
+                            Attr.create("aria-label", "Delete chat"),
                             Attr.on_click(delete_this_chat),
                           ],
                           [text("×")],

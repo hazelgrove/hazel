@@ -1895,17 +1895,51 @@ let chat_system_tests = {
         let sys = two_chats();
         let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
         let sys' = ChatSystem.Utils.delete_chat(first, sys);
-        let current = sys.current;
-        let sys'' = ChatSystem.Utils.delete_chat(current, sys');
         check_bool(
           "current unchanged when another chat is deleted",
           true,
-          Id.equal(sys'.current, current),
+          Id.equal(sys'.current, sys.current),
         );
+      },
+    ),
+    test_case(
+      "ChatSystem.delete_chat: deleting the last chat leaves current in place",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let sys' = ChatSystem.Utils.delete_chat(first, sys);
+        let sys'' = ChatSystem.Utils.delete_chat(sys.current, sys');
         check_bool(
-          "deleting the last chat leaves current in place",
+          "current stays when nothing remains",
           true,
-          Id.equal(sys''.current, current),
+          Id.equal(sys''.current, sys.current),
+        );
+      },
+    ),
+    test_case(
+      "ChatSystem.update: ChatAction on a deleted chat is a no-op",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let sys' = ChatSystem.Utils.delete_chat(first, sys);
+        let result =
+          ChatSystem.Update.update(
+            ChatSystem.Update.Action.ChatAction(
+              Chat.Update.Action.BranchOff(Id.mk()),
+              first,
+            ),
+            sys',
+          );
+        check_bool(
+          "model unchanged by a late response for a deleted chat",
+          true,
+          switch (result) {
+          | Ok(m) =>
+            Id.Map.length(m.chat_map) == Id.Map.length(sys'.chat_map)
+          | Error(_) => false
+          },
         );
       },
     ),

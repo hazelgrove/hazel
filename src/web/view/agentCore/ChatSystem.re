@@ -226,11 +226,15 @@ module Update = {
         };
       }
     | ChatAction(chat_action, chat_id) =>
-      switch (
-        Chat.Update.update(chat_action, Utils.find_chat(chat_id, model))
-      ) {
-      | Ok(updated_chat) => Ok(Utils.update_chat(updated_chat, model))
-      | Error(error) => Error(error)
+      /* A late response (LLM reply, compaction, naming) may target a chat
+         that was deleted while the request was in flight: drop it. */
+      switch (Id.Map.find(model.chat_map, chat_id)) {
+      | None => Ok(model)
+      | Some(chat) =>
+        switch (Chat.Update.update(chat_action, chat)) {
+        | Ok(updated_chat) => Ok(Utils.update_chat(updated_chat, model))
+        | Error(error) => Error(error)
+        }
       }
     };
   };
