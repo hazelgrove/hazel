@@ -83,5 +83,26 @@ let rec_sum_tests = (
         ),
       )
     ),
+    test_case("recursive sum whose body is an alias of a sum", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type S = + Nil + Cons(Int, Int) in\ntype L = rec A -> S in\nlet l : L = Cons(1, 2) in\nl",
+        ),
+      )
+    ),
+    test_case(
+      "recursive sum whose body is another recursive alias", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type M = rec B -> + Nil + Cons(Int, B) in\ntype L = rec A -> M in\nlet l : L = Cons(1, Nil) in\nl",
+        ),
+      )
+    ),
   ],
 );
