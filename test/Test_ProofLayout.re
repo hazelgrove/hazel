@@ -153,6 +153,35 @@ t|},
     (),
   ),
   layout(
+    ~name="a have's proof is a block, closed by `=>`",
+    ~input=
+      "theorem t = 1 == 1 proof assume h = p => have hq = q proof at q do rewrite h end end; step => rewrite refl end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  assume h = p =>
+    have hq = q proof
+      at q do rewrite h end end;
+      step
+    =>
+      rewrite refl end
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="a have with a one-step proof keeps it on its line",
+    ~input=
+      "theorem t = 1 == 1 proof have hq = q proof step => step; rewrite refl end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  have hq = q proof step =>
+    step;
+    rewrite refl end
+in
+t|},
+    (),
+  ),
+  layout(
     ~name="a citation too long for its line breaks before its keywords",
     ~width=30,
     ~input=

@@ -94,6 +94,11 @@ let tests = (
       test_nonzero_mul_pending_without_binders,
     ),
     test_case(
+      "nonzero_of_pos bridges > 0 to != 0",
+      `Quick,
+      test_nonzero_of_pos_bridge,
+    ),
+    test_case(
       "pos_mul closed antecedents evaluate",
       `Quick,
       test_pos_mul_closed_evaluated,

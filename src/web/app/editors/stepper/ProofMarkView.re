@@ -113,11 +113,17 @@ let message = (~globals, m: ProofMark.t): list(Node.t) => {
       ),
     ]
   | ExpectedForallGoal => [text("Expected a `forall` goal here.")]
+  | ExpectedImplicationGoal({assumption}) => [
+      text("`assume` needs a goal of the form "),
+      view_exp_box(assumption),
+      text(" ==> …. Use `have` to add a fact to any goal."),
+    ]
   | BinderCaptures({var}) => [
       text(
         "`" ++ var ++ "` is already used in the goal. Choose another name.",
       ),
     ]
+  | UnknownFactReverted => [text("No fact in scope matches this.")]
   | UnknownInstantiationVar({equality, var}) => [
       text("`" ++ var ++ "` is not a binder of `" ++ equality ++ "`."),
     ]
