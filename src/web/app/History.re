@@ -56,23 +56,6 @@ let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
     ),
 };
 
-/* Push an entry onto an undo or redo stack. Pushing shifts every older entry
-   down one place, so the one that lands at index entries_with_results drops
-   its results; entries further down already have. The stack is then capped. */
-let push_entry =
-    (entry: Updated.t(Page.Model.t), stack: list(Updated.t(Page.Model.t)))
-    : list(Updated.t(Page.Model.t)) =>
-  [entry, ...stack]
-  |> List.filteri(~f=(i, _) => i < capped_undo_stack_size)
-  |> List.mapi(~f=(i, e: Updated.t(Page.Model.t)) =>
-       i == entries_with_results
-         ? {
-           ...e,
-           model: slim(~drop_results=true, e.model),
-         }
-         : e
-     );
-
 /* Restored entries have no statics: compute them now, not after the typing
    debounce, so types and errors don't blink off. */
 let restore = (m: Page.Model.t): Page.Model.t => {
@@ -85,10 +68,16 @@ module Model = {
   type state = Page.Model.t;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
+  type entry = {
+    state,
+    focus: option(Haz3lcore.FocusEffect.snapshot),
+  };
+
+  [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
     current: state,
-    undo_stack: list(Updated.t(state)),
-    redo_stack: list(Updated.t(state)),
+    undo_stack: list(Updated.t(entry)),
+    redo_stack: list(Updated.t(entry)),
   };
 
   let equal = phys_equal;
@@ -105,6 +94,26 @@ module Model = {
     redo_stack: [],
   };
 };
+
+/* Push an entry onto an undo or redo stack. Pushing shifts every older entry
+   down one place, so the one that lands at index entries_with_results drops
+   its results; entries further down already have. The stack is then capped. */
+let push_entry =
+    (entry: Updated.t(Model.entry), stack: list(Updated.t(Model.entry)))
+    : list(Updated.t(Model.entry)) =>
+  [entry, ...stack]
+  |> List.filteri(~f=(i, _) => i < capped_undo_stack_size)
+  |> List.mapi(~f=(i, e: Updated.t(Model.entry)) =>
+       i == entries_with_results
+         ? {
+           ...e,
+           model: {
+             ...e.model,
+             state: slim(~drop_results=true, e.model.state),
+           },
+         }
+         : e
+     );
 
 module Update = {
   open Updated;
@@ -151,49 +160,64 @@ module Update = {
         action: t,
         model: Model.t,
       )
-      : Updated.t(Model.t) =>
+      : Updated.t(Model.t) => {
+    let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {
       | [] =>
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        Haz3lcore.FocusEffect.restore(x.model.focus);
+        {
           ...x,
           model: {
-            current: restore(keep_environment(~from=model.current, x.model)),
+            current:
+              restore(keep_environment(~from=model.current, x.model.state)),
             undo_stack: rest,
             redo_stack:
               push_entry(
                 {
                   ...x,
-                  model: slim(model.current),
+                  model:
+                    Model.{
+                      state: slim(model.current),
+                      focus,
+                    },
                 },
                 model.redo_stack,
               ),
           },
-        }
+        };
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
       | [] =>
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        Haz3lcore.FocusEffect.restore(x.model.focus);
+        {
           ...x,
           model: {
-            current: restore(keep_environment(~from=model.current, x.model)),
+            current:
+              restore(keep_environment(~from=model.current, x.model.state)),
             undo_stack:
               push_entry(
                 {
                   ...x,
-                  model: slim(model.current),
+                  model:
+                    Model.{
+                      state: slim(model.current),
+                      focus,
+                    },
                 },
                 model.undo_stack,
               ),
             redo_stack: rest,
           },
-        }
+        };
       }
     | action =>
       let current =
@@ -209,7 +233,11 @@ module Update = {
           push_entry(
             {
               ...current,
-              model: slim(model.current),
+              model:
+                Model.{
+                  state: slim(model.current),
+                  focus,
+                },
             },
             model.undo_stack,
           );
@@ -232,6 +260,7 @@ module Update = {
         };
       };
     };
+  };
 
   let calculate =
       (

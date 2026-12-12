@@ -80,7 +80,7 @@ let mark_results = (model: History.Model.t): History.Model.t => {
   ...model,
   current: mark_page_results(model.current),
 };
-let has_results = (e: Updated.t(Page.Model.t)): bool => {
+let has_results = (e: Updated.t(History.Model.entry)): bool => {
   let found = ref(false);
   let _ =
     map_cells(
@@ -90,11 +90,11 @@ let has_results = (e: Updated.t(Page.Model.t)): bool => {
         };
         c;
       },
-      e.model,
+      e.model.state,
     );
   found^;
 };
-let with_results = (stack: list(Updated.t(Page.Model.t))): int =>
+let with_results = (stack: list(Updated.t(History.Model.entry))): int =>
   List.count(stack, ~f=has_results);
 let edits = (m: History.Model.t, n: int): History.Model.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=m, ~f=(m, _) =>
@@ -195,7 +195,7 @@ let tests = (
       () => {
         let m0 = mk_model();
         let m1 = apply(m0, insert("1"));
-        let entry = List.hd_exn(m1.undo_stack).model;
+        let entry = List.hd_exn(m1.undo_stack).model.state;
         check(
           bool,
           "stored syntax is the shared stale placeholder",
@@ -724,7 +724,7 @@ let tests = (
         };
         let t0 = text_of(m0);
         let m1 = apply(m0, insert("1"));
-        let entry = List.hd_exn(m1.undo_stack).model;
+        let entry = List.hd_exn(m1.undo_stack).model.state;
         check(
           bool,
           "derivation undo entry stores stale placeholder",
