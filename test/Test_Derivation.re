@@ -531,6 +531,53 @@ let test_add_abbr_grows_trees = () => {
   );
 };
 
+/* After a premise edit the selection should follow the affected cell. */
+let test_pos_after_premise_edits = () => {
+  open Web.DerivationExercise;
+  let pos_t = Alcotest.testable(Fmt.using(show_pos, Fmt.string), (==));
+  let eds = eds_of_blank_spec();
+  let root = Trees(0, Value);
+  Alcotest.check(
+    pos_t,
+    "add_premise selects the new premise",
+    Trees(0, Children(1, Value)),
+    pos_after_add_premise(~pos=root, ~index=1),
+  );
+  Alcotest.check(
+    pos_t,
+    "add_premise nested selects the new premise",
+    Trees(0, Children(0, Children(2, Value))),
+    pos_after_add_premise(~pos=Trees(0, Children(0, Value)), ~index=2),
+  );
+  Alcotest.check(
+    pos_t,
+    "del_premise selects the parent",
+    Trees(0, Children(1, Value)),
+    pos_after_del_premise(
+      eds,
+      ~pos=Trees(0, Children(1, Children(0, Value))),
+    ),
+  );
+  Alcotest.check(
+    pos_t,
+    "del_premise of a top-level abbr stays in range",
+    Trees(0, Value),
+    pos_after_del_premise(add_abbr(eds, ~index=1), ~pos=Trees(1, Value)),
+  );
+  Alcotest.check(
+    pos_t,
+    "pop_premise selects the new abbr",
+    Trees(0, Value),
+    pos_after_pop_premise(~pos=Trees(0, Children(0, Value))),
+  );
+  Alcotest.check(
+    pos_t,
+    "push_premise selects the pushed cell",
+    Trees(0, Children(0, Value)),
+    pos_after_push_premise(~pos=Trees(0, Children(0, Value))),
+  );
+};
+
 let test_del_abbr_shrinks_trees = () => {
   let eds = eds_of_blank_spec();
   let eds' = Web.DerivationExercise.add_abbr(eds, ~index=0);
@@ -677,6 +724,11 @@ let tests = (
     ),
     /* exercise manipulations */
     test_case("blank_spec defaults", `Quick, test_blank_spec_defaults),
+    test_case(
+      "selection follows premise edits",
+      `Quick,
+      test_pos_after_premise_edits,
+    ),
     test_case("add_abbr grows trees", `Quick, test_add_abbr_grows_trees),
     test_case("del_abbr shrinks trees", `Quick, test_del_abbr_shrinks_trees),
     test_case(
