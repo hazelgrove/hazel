@@ -82,19 +82,19 @@ let or_ = 33 |> right_associative;
 // a ==> b ==> c parses as a ==> (b ==> c)
 let impl = 34 |> right_associative;
 // false || _____
-/* Shares its level with `impl`. `impl`'s right-associativity doesn't
-   affect grout: Skel's tie-break only tells Some(Left) from the rest. */
-let concave_grout = 34;
+/* Strictly looser than every binary operator (including `impl`), so
+   `a ==> b ⧖ c` groups as `(a ==> b) ⧖ c`, matching Parser.mly. */
+let concave_grout = 35;
 
 // ===== SEMICOLON (tightest structural form) =====
 // Sequences naturally extend into bodies of let/fun/if/case
 // _____ ; ()
-let semi = 35 |> right_associative;
+let semi = 36 |> right_associative;
 // () ; _____
 
 // ===== STRUCTURAL FORMS =====
-let if_ = 36;
-let fun_ = 37;
+let if_ = 37;
+let fun_ = 38;
 // fun x -> _____
 
 let lab = 39;
