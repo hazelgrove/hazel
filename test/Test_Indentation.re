@@ -1237,11 +1237,7 @@ let deleted_opener_tests = [
         string,
         "no extra indent",
         "let a = 1)\nin\na",
-        Printer.of_zipper(
-          ~holes=convex_char,
-          ~concave_holes=concave_char,
-          z,
-        ),
+        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
       );
     },
   ),
