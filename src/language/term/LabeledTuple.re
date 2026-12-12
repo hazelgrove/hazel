@@ -80,7 +80,7 @@ let get_duplicate_labels:
  * Labels are optional and should be reordered for all present labels first and then unlabeled fields matched up pairwise.
  * So labeled fields can be reordered and unlabeled ones can't. Also, add labels to the unlabeled.
  */
-let rec rearrange_base:
+let rearrange_base:
   'b.
   (
     ~show_b: 'b => string=?,
@@ -89,71 +89,80 @@ let rec rearrange_base:
   ) =>
   list((option(label), 'b))
  =
-  (~show_b=?, l1: list(option(label)), l2: list((option(label), 'b))) => {
-    let l1_labels = List.filter_map(~f=Fn.id, l1);
-    let l2_labels = List.filter_map(~f=fst, l2);
-    let common_labels = intersect(l1_labels, l2_labels);
-
-    switch (l1, l2) {
-    | ([], _) => l2
-    | (_, []) => []
-    | ([Some(expected_label), ...remaining_expectations], remaining) =>
-      let maybe_found =
-        ListUtil.find_with_rest(
-          ((label, b)) =>
-            Option.some_if(
-              Option.equal(String.equal, label, Some(expected_label)),
-              b,
-            ),
-          remaining,
-        );
-
-      switch (maybe_found) {
-      | Some((found, rest)) =>
-        [(Some(expected_label), found)]
-        @ rearrange_base(~show_b?, remaining_expectations, rest)
-      | None =>
-        let (
-          pre: list((option(label), 'b)),
-          current: option((option(label), 'b)),
-          post: list((option(label), 'b)),
-        ) =
-          ListUtil.split(remaining, ((label: option(label), _)) => {
-            switch (label) {
-            | Some(label) =>
-              !List.mem(common_labels, label, ~equal=String.equal)
-            | None => true
-            }
-          });
-
-        switch (current) {
-        | Some((_existing_label, b)) =>
-          [(Some(expected_label), b)]
-          @ rearrange_base(~show_b?, remaining_expectations, pre @ post)
-        | None => remaining
-        };
-      };
-    | ([None, ...remaining_expectations], remaining) =>
-      // Pick the first one that's not in common labels and then keep the rest in remaining
-      let (
-        pre: list((option(label), 'b)),
-        current: option((option(label), 'b)),
-        post: list((option(label), 'b)),
-      ) =
-        ListUtil.split(remaining, ((label: option(label), _)) => {
+  (
+    ~show_b as _=?,
+    l1: list(option(label)),
+    l2: list((option(label), 'b)),
+  ) => {
+    // The labels shared by both lists, computed once up front and then kept in
+    // sync as labels are matched (see `go`) instead of being recomputed.
+    let initial_common_labels =
+      Set.inter(
+        String.Set.of_list(List.filter_map(~f=Fn.id, l1)),
+        String.Set.of_list(List.filter_map(~f=fst, l2)),
+      );
+    // Takes the first element that is unlabeled or whose label isn't common,
+    // returning it (if any) and the remaining elements in their original order.
+    let take_first_free = (common_labels, remaining) =>
+      ListUtil.find_with_rest(
+        ((label, b)) =>
           switch (label) {
-          | Some(label) =>
-            !List.mem(common_labels, label, ~equal=String.equal)
-          | None => true
+          | Some(label) when Set.mem(common_labels, label) => None
+          | Some(_)
+          | None => Some((label, b))
+          },
+        remaining,
+      );
+    // `acc` holds the rearranged prefix in reverse, so each step is a cons.
+    let rec go = (common_labels, acc, l1, l2) =>
+      switch (l1, l2) {
+      | ([], _) => List.rev_append(acc, l2)
+      | (_, []) => List.rev(acc)
+      | ([Some(expected_label), ...remaining_expectations], remaining) =>
+        let maybe_found =
+          ListUtil.find_with_rest(
+            ((label, b)) =>
+              Option.some_if(
+                Option.equal(String.equal, label, Some(expected_label)),
+                b,
+              ),
+            remaining,
+          );
+        switch (maybe_found) {
+        | Some((found, rest)) =>
+          // A matched label leaves both lists, so it is no longer common.
+          go(
+            Set.remove(common_labels, expected_label),
+            [(Some(expected_label), found), ...acc],
+            remaining_expectations,
+            rest,
+          )
+        | None =>
+          switch (take_first_free(common_labels, remaining)) {
+          | Some(((_existing_label, b), rest)) =>
+            go(
+              common_labels,
+              [(Some(expected_label), b), ...acc],
+              remaining_expectations,
+              rest,
+            )
+          | None => List.rev_append(acc, remaining)
           }
-        });
-      switch (current) {
-      | Some((_existing_label, b)) =>
-        [(None, b)]
-        @ rearrange_base(~show_b?, remaining_expectations, pre @ post)
-      | None => remaining
+        };
+      | ([None, ...remaining_expectations], remaining) =>
+        // Pick the first one that's not in common labels and then keep the rest in remaining
+        switch (take_first_free(common_labels, remaining)) {
+        | Some(((_existing_label, b), rest)) =>
+          go(
+            common_labels,
+            [(None, b), ...acc],
+            remaining_expectations,
+            rest,
+          )
+        | None => List.rev_append(acc, remaining)
+        }
       };
-    };
+    go(initial_common_labels, [], l1, l2);
   };
 
 /**

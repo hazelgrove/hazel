@@ -212,5 +212,32 @@ let tests = (
         check(list(int), "values", [0, 1, 2, 3], List.map(~f=snd, vals));
       },
     ),
+    test_case(
+      "rearrange_base scales to large tuples",
+      `Quick,
+      () => {
+        // Reversed labels plus unlabeled fields; cubic time would not finish.
+        let n = 2000;
+        let names = List.init(n, ~f=i => "l" ++ string_of_int(i));
+        let l1 = List.map(~f=x => Some(x), List.rev(names)) @ [None];
+        let l2 =
+          List.mapi(names, ~f=(i, x) => (Some(x), i)) @ [(None, n)];
+        let start = Time_ns.now();
+        let actual = LabeledTuple.rearrange_base(l1, l2);
+        let elapsed = Time_ns.diff(Time_ns.now(), start);
+        check(
+          list(int),
+          "values",
+          List.init(n, ~f=i => n - 1 - i) @ [n],
+          List.map(~f=snd, actual),
+        );
+        check(
+          bool,
+          "finishes in under 5 seconds",
+          true,
+          Time_ns.Span.(elapsed < of_sec(5.)),
+        );
+      },
+    ),
   ],
 );
