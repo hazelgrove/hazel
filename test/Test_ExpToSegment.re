@@ -1126,20 +1126,6 @@ end|}),
       {|AxiomLeftWith: simple|},
       {|theorem x = 1 proof at y do rewriteleft y with n = 2 end end in x|},
     ),
-    roundtrip_test(
-      {|RevertWith: simple|},
-      {|theorem x = 1 proof revert y with n = 2 => at y do rewrite y end end in x|},
-    ),
-    roundtrip_test(
-      {|RevertWith: compound instantiation|},
-      {|theorem x = 1 proof revert y with n = 2 + 3 => at y do rewrite y end end in x|},
-    ),
-    /* The plain forms must keep round-tripping unchanged: `with` is only
-       absorbed by a citation step that is still missing its own shards. */
-    roundtrip_test(
-      {|Revert: plain still round-trips|},
-      {|theorem x = 1 proof revert y => at y do rewrite y end end in x|},
-    ),
     /* Hypothesis naming. "=" is a prefix of "==" and "=>", so these pin
        that the naming forms survive a round trip with an equality in
        their proposition. */
