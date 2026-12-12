@@ -572,7 +572,11 @@ module View = {
     switch (err) {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
-    | Timeout => "Evaluation timed out"
+    | Timeout =>
+      Printf.sprintf(
+        "Evaluation timed out after %d s",
+        WorkerClient.eval_timeout_ms / 1000,
+      )
     };
 
   let result_status_of: ProgramResult.t('a) => string =
@@ -587,6 +591,37 @@ module View = {
     | ResultPending(Evaluating) => ["pending", "pending-evaluating"]
     | ResultOk(_) => ["ok"]
     | ResultFail(_) => ["fail"];
+
+  /* A failed evaluation has no result to show: just its message, with
+     neither the status block (spinner and ≡) nor the result editor. */
+  let result_bar =
+      (
+        ~code_view: option(Node.t),
+        result: ProgramResult.t(ProgramResult.inner),
+      )
+      : list(Node.t) =>
+    switch (result) {
+    | ResultFail(err) => [
+        div(
+          ~attrs=[Attr.classes(["error-msg"])],
+          [text(error_msg(err))],
+        ),
+      ]
+    | ResultPending(_)
+    | ResultOk(_) => [
+        div(
+          ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
+          [
+            div(~attrs=[Attr.classes(["spinner"])], []),
+            div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
+          ],
+        ),
+        div(
+          ~attrs=[Attr.classes(["result", result_status_of(result)])],
+          Option.to_list(code_view),
+        ),
+      ]
+    };
 
   let live_eval =
       (
@@ -620,33 +655,10 @@ module View = {
             ),
         editor,
       );
-    let exn_view =
-      switch (result) {
-      | ResultFail(err) => [
-          div(
-            ~attrs=[Attr.classes(["error-msg"])],
-            [text(error_msg(err))],
-          ),
-        ]
-      | _ => []
-      };
     Node.(
       div(
         ~attrs=[Attr.classes(["cell-item", "cell-result"])],
-        exn_view
-        @ [
-          div(
-            ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
-            [
-              div(~attrs=[Attr.classes(["spinner"])], []),
-              div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
-            ],
-          ),
-          div(
-            ~attrs=[Attr.classes(["result", result_status_of(result)])],
-            Option.to_list(code_view),
-          ),
-        ]
+        result_bar(~code_view, result)
         @ (
           locked
             ? []
