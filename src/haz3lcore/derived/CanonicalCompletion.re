@@ -119,13 +119,14 @@ let masks_of_records =
   List.fold_left(
     ~f=
       (m, r: shard_record) =>
-        Id.Map.add(
-          r.tile_id,
-          Language.IdTagged.IdTag.{
-            present: r.original_shards,
-            prefixes: r.prefixes,
-          },
+        Id.Map.set(
           m,
+          ~key=r.tile_id,
+          ~data=
+            Language.IdTagged.IdTag.{
+              present: r.original_shards,
+              prefixes: r.prefixes,
+            },
         ),
     ~init=Id.Map.empty,
     records,
@@ -631,8 +632,7 @@ let opener_schedule =
       |> List.mapi(~f=(i, p: Piece.t) => (i, p))
       |> List.filter_map(~f=((i, p)) =>
            switch (p) {
-           | Piece.Tile(t) when Sort.equal(Tile.mold(t).out, Sort.Rul) =>
-             Some(i)
+           | Piece.Tile(t) when Tile.is_case_rule(t) => Some(i)
            | _ => None
            }
          );
@@ -1096,7 +1096,7 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
     Segment.next_content(~skip=Segment.skip_space, sg, 0)
     |> Option.map(~f=snd);
   switch (first_content(rest)) {
-  | Some(Tile(t)) when Sort.equal(Tile.mold(t).out, Sort.Rul) => true
+  | Some(Tile(t)) when Tile.is_case_rule(t) => true
   /* (c) a line opening with a concave-LEFT piece — an infix or
      postfix operator, a comma, a stranded closer shard — requires a
      left operand from the previous line, so it cannot start anything
@@ -1508,7 +1508,7 @@ let place_trailing_shards =
      own `end` (Rul slot) absorbs rules as its content. */
   let is_rule_piece = (p: Piece.t): bool =>
     switch (p) {
-    | Tile(t) => Sort.equal(Tile.mold(t).out, Sort.Rul)
+    | Tile(t) => Tile.is_case_rule(t)
     | _ => false
     };
   let wall_position = (seg: Segment.t, ~from: int): option(int) => {
@@ -1582,7 +1582,7 @@ let place_trailing_shards =
                   clippable_sort(l_nib.sort)
                     ? clip_position(seg, ~from=cursor, l_nib.sort) : None;
                 let wall =
-                  Sort.equal(l_nib.sort, Sort.Rul)
+                  Sort.equal(l_nib.sort, Sort.Rul) || Tile.is_case(t)
                     ? None : wall_position(seg, ~from=cursor);
                 switch (sort_clip, wall) {
                 | (Some(a), Some(b)) => Some(min(a, b))
@@ -1709,7 +1709,7 @@ let place_trailing_shards =
                         /* rules are case-content, never severable:
                            mid-entry `case foo |` keeps its end after
                            the growing rule */
-                        && !Sort.equal(Tile.mold(tt).out, Sort.Rul)
+                        && !Tile.is_case_rule(tt)
                         && (
                           switch (snd(Tile.nibs(tt)).shape) {
                           | Concave(_) => true

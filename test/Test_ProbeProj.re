@@ -38,7 +38,7 @@ let first_call_info = (e: Language.Exp.t): Language.Statics.Info.t => {
       Language.Builtins.ctx_init(Some(Int)),
       e,
     );
-  switch (Id.Map.find_opt(Language.Exp.rep_id(ap), info_map)) {
+  switch (Id.Map.find(info_map, Language.Exp.rep_id(ap))) {
   | Some(info) => info
   | None => fail("no statics for the call")
   };
