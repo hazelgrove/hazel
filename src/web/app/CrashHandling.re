@@ -80,6 +80,7 @@ module Update = {
        builds on the state that crashed. */
     | Globals(
         SetFontMetrics(_) | Set(_) | SetAgentGlobals(_) | JumpToTile(_) |
+        JumpToTileInActiveEditor(_) |
         InitImportAll(_) |
         FinishImportAll(_) |
         ExportForInit |
