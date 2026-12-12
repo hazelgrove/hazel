@@ -3,7 +3,14 @@
 .projector.fold {
   cursor: pointer;
   font-family: var(--code-font);
-  z-index: var(--projector-hover-z);
+}
+
+/* Only the fold showing its hover view is raised, above every other
+   projector and the code text. An unconditional z-index here made all folds
+   tie, so a later fold painted over an earlier fold's open view. */
+.projector.fold:hover,
+.projector.fold:has(.fold-toggle-checkbox:checked) {
+  z-index: var(--projector-overlay-z);
 }
 
 .result .projector.fold {
