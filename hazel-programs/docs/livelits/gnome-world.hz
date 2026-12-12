@@ -81,7 +81,6 @@ let ^world = {
   # a number from 0 to 999 for the seed and k, the same each time #
   let hash : (Int, Int) -> Int = fun (s, k) -> md(next(next(md(s * 7919 + k * 104729 + 17, 2147483647))) / 7, 1000);
   let cat : ([Place], [Place]) -> [Place] = fun (a, b) -> case a | [] => b | x :: rest => x :: cat(rest, b) end;
-  let has : ([Int], Int) -> Bool = fun (l, v) -> case l | [] => false | x :: rest => x == v || has(rest, v) end;
   # ---- The land ---- #
   # the surface's row at column x: 120, less the land's gentle waves, a hill over the village (round column 146), and the hills rising to the east #
   let rise : (Int, Int) -> Int = fun (seed, x) ->
@@ -170,44 +169,6 @@ let ^world = {
                (kind = 4, thick = thick(seed, 10, 40, 40, 0))],
      table = table(0),
      places = cat(rivers, cat(beavers, cat(greats, cat(villages, cat(trees(2), cat(bushes(5), cat(shrooms(3), cat(flowers(1), under)))))))));
-  # ---- The gnomes' houses, deep under the ground ---- #
-  # A village's rooms (which 0, the village: four floors; 1, a hamlet: two): each floor six rows under the one above, its rooms side by side eastward from the stair (columns x0 to x0 + 2, a ladder down from the door), a wall between each; the kitchens, the sitting room and the workshop with a chimney, the hall, the library and the nursery with a light shaft, the dining room, the bedrooms and the bath house with an air shaft #
-  let village : (Int, Int, Int, Int) -> [Room] = fun (x0, top, which, seed) ->
-    let kinds : Int -> [Int] = fun f -> if which == 1 then (if f == 0 then [0, 1, 2] else [9, 3, 11]) else
-      (if f == 0 then [0, 1, 6, 3] else if f == 1 then [10, 5, 2, 12] else if f == 2 then [4, 7, 9, 8] else [11, 2, 3]) in
-    let floors = (if which == 1 then 2 else 4) in
-    let up : Int -> Int = fun k -> if k == 1 || k == 10 || k == 4 then 3 else if k == 0 || k == 5 || k == 12 then 1 else if k == 6 || k == 2 || k == 7 then 2 else 0 in
-    let width : (Int, Int) -> Int = fun (k, i) -> (if k == 0 || k == 3 || k == 9 then 6 else if k == 1 || k == 4 || k == 10 then 9 else 8) + md(hash(seed, k * 7 + i), 3) - 1 in
-    let row : ([Int], Int, Int, Int) -> [Room] = fun (ks, x, y, i) -> case ks | [] => [] | k :: rest => (let w = width(k, i) in (kind = k, x = x, y = y, w = w, h = 4, up = up(k)) :: row(rest, x + w + 1, y, i + 1)) end in
-    let both : ([Room], [Room]) -> [Room] = fun (a, b) -> case a | [] => b | r :: rest => r :: both(rest, b) end in
-    let go : Int -> [Room] = fun f -> if f >= floors then [] else both(row(kinds(f), x0 + 3, top + f * 6, f * 10), go(f + 1)) in
-    go(0);
-  # What stands in a room of each kind, all made without electricity (the page draws each): 1 a bed, 2 a table, 3 a chair, 4 a hearth, 5 a wood stove, 6 a shelf of jars, 7 a barrel, 8 an anvil, 9 bellows, 10 a workbench, 11 a bookcase, 12 a writing desk and candle, 13 a wooden tub, 14 a hand pump, 15 a washstand, 16 a bed of mushrooms, 17 a loom, 18 a spinning wheel, 19 a butter churn, 20 a pendulum clock, 21 a rocking chair, 22 an icebox, 23 a rug, 25 a cradle, 26 a chest, 27 a well with its crank, 28 a fern in a pot, 29 a tapestry, 30 a long table and benches, 31 a stone sink and bucket, 32 a pedal grindstone, 33 a globe, 34 a kettle on its hook, 35 pegs and cloaks, 36 bunk beds; each with its width in tenths of a tile #
-  let stuff : Int -> [Thing] = fun k ->
-    let t : (Int, Int) -> Thing = fun (kind, w) -> (kind = kind, at = 0, w = w) in
-    if k == 0 then [t(35, 9), t(26, 10), t(20, 6), t(28, 5)]
-    else if k == 1 then [t(4, 14), t(34, 6), t(2, 14), t(3, 5), t(31, 10), t(22, 8), t(19, 5), t(6, 10)]
-    else if k == 2 then [t(1, 18), t(15, 7), t(26, 9), t(21, 8), t(29, 8)]
-    else if k == 3 then [t(7, 7), t(7, 7), t(6, 12), t(6, 12), t(26, 9)]
-    else if k == 4 then [t(9, 7), t(4, 12), t(8, 8), t(10, 16), t(32, 8)]
-    else if k == 5 then [t(11, 10), t(12, 12), t(3, 5), t(11, 10), t(33, 5)]
-    else if k == 6 then [t(30, 26), t(20, 6), t(6, 10)]
-    else if k == 7 then [t(5, 10), t(13, 16), t(14, 6), t(15, 7)]
-    else if k == 8 then [t(16, 14), t(16, 14), t(7, 7)]
-    else if k == 9 then [t(27, 14), t(14, 6), t(7, 7), t(31, 10)]
-    else if k == 10 then [t(4, 14), t(21, 8), t(23, 20), t(18, 9), t(29, 8)]
-    else if k == 11 then [t(17, 16), t(18, 9), t(26, 9), t(28, 5)]
-    else [t(25, 9), t(36, 16), t(28, 5), t(29, 8)];
-  # a room's things, as many as fit in its width (w tiles) less a little, spread evenly across it #
-  let furnish : (Int, Int) -> [Thing] = fun (k, w) ->
-    let room = w * 10 - 4 in
-    let fit : ([Thing], Int) -> [Thing] = fun (l, used) -> case l | [] => [] | x :: rest => if used + x.w > room then [] else x :: fit(rest, used + x.w + 2) end in
-    let total : [Thing] -> Int = fun l -> case l | [] => 0 | x :: rest => x.w + total(rest) end in
-    let count : [Thing] -> Int = fun l -> case l | [] => 0 | _ :: rest => 1 + count(rest) end in
-    let these = fit(stuff(k), 0) in
-    let gap = (w * 10 - total(these)) / (count(these) + 1) in
-    let place : ([Thing], Int) -> [Thing] = fun (l, at) -> case l | [] => [] | x :: rest => (kind = x.kind, at = at + gap, w = x.w) :: place(rest, at + gap + x.w) end in
-    place(these, 0);
   # ---- The great trees ---- #
   # A great tree's limbs (kind 30, with ladders; 31, a stair inside its trunk), h tall: the first nine rows up, then every four or five, side to side, up to five rows from its top; seven in ten end in a tree house of one of the sixteen styles, the rest in a bird house or a squirrel's house; on the stair tree, two limbs in three have a rope bridge across to the next one up #
   let limbs : (Int, Int, Int) -> [Limb] = fun (kind, h, seed) ->
@@ -235,75 +196,6 @@ let ^world = {
     (name = "Fern Cabin", latin = "Casula Filicum", roof = 0, walls = 5597999, roofc = 9127187, trim = 16113331, clad = 2, win = 2, more = 4),
     (name = "Birch Bower", latin = "Umbraculum Betulae", roof = 7, walls = 15921126, roofc = 6187837, trim = 3092271, clad = 6, win = 0, more = 8),
     (name = "Toadstool Tower", latin = "Turricula Boleti", roof = 3, walls = 16181192, roofc = 13849600, trim = 6111287, clad = 7, win = 1, more = 3)];
-  # ---- The beavers ---- #
-  # A beaver's step (ten a second): resting in its lodge until it is time, then off to a pile of logs within 36 tiles of its lodge (piles: the columns of the piles with logs on them), or to a fallen tree there still to be cut up (fallen: their columns), or, neither, to the nearest standing tree there (trees: the standing trees' columns); it gnaws it four seconds, and it falls. (Matthew: "when the beavers carry a tree, they should carry one log at a time, from a huge pile that they create"; "let's have the beavers produce logs from the fallen tree in stages, not instantly", "doing DFS ideally") Then it cuts the fallen tree up, a log every two seconds onto a pile beside it (cut: the page takes the next piece of the tree, depth first); when there is nothing left to cut, it drags a log from the pile to its dam (slower), lays it two seconds, and goes back for the next, cutting more if the pile is empty and the tree is not, until both are gone, and then home to rest. Starting to drag a log (job 3, tree its pile's column) takes it from the pile. A tree, a pile or a fallen tree gone before it gets there (another beaver's), and it goes home #
-  let beaver : (Beaver, [Int], [Int], [Int]) -> Beaver = fun (b, trees, piles, fallen) ->
-    let near : ([Int], Int, Int) -> Int = fun (ts, best, bd) -> case ts | [] => best | t :: rest => (let d = absi(t * 100 - b.x) in if absi(t - b.lodge) <= 36 && d < bd then near(rest, t, d) else near(rest, best, bd)) end in
-    let go : (Int, Int) -> Int = fun (to, sp) -> if absi(to - b.x) <= sp then to else if to > b.x then b.x + sp else b.x - sp in
-    let face : Int -> Int = fun to -> if to > b.x then 1 else if to < b.x then 0 - 1 else b.face in
-    let be : (Int, Int, Int, Int, Int, Int, Bool, Bool) -> Beaver = fun (x, f, job, t, tree, felled, laid, cut) -> (x = x, face = f, job = job, t = t, tree = tree, lodge = b.lodge, dam = b.dam, felled = felled, laid = laid, cut = cut) in
-    let none = 0 - 1 in
-    let work : Int -> Bool = fun x -> has(piles, x) || has(fallen, x) in
-    if b.job == 0 then (if b.t > 0 then be(b.x, b.face, 0, b.t - 1, none, none, false, false) else (let pl = (let p1 = near(piles, none, 1000000) in if p1 >= 0 then p1 else near(fallen, none, 1000000)) in if pl >= 0 then be(b.x, face(pl * 100), 6, 0, pl, none, false, false) else (let tr = near(trees, none, 1000000) in if tr >= 0 then be(b.x, face(tr * 100), 1, 0, tr, none, false, false) else be(b.x, b.face, 0, 60, none, none, false, false))))
-    else if b.job == 1 then (if !has(trees, b.tree) then be(b.x, b.face, 5, 0, none, none, false, false) else (let to = b.tree * 100 + (if b.x < b.tree * 100 then 0 - 60 else 60) in if absi(to - b.x) <= 25 then be(to, face(b.tree * 100), 2, 40, b.tree, none, false, false) else be(go(to, 25), face(to), 1, 0, b.tree, none, false, false)))
-    else if b.job == 2 then (if !has(trees, b.tree) then be(b.x, b.face, 5, 0, none, none, false, false) else if b.t > 1 then be(b.x, b.face, 2, b.t - 1, b.tree, none, false, false) else be(b.x, b.face, 7, 20, b.tree, b.tree, false, false))
-    else if b.job == 7 then (if !has(fallen, b.tree) then (if has(piles, b.tree) then be(b.x, b.face, 3, 0, b.tree, none, false, false) else be(b.x, b.face, 5, 0, none, none, false, false))
-      else if b.t > 1 then be(b.x, b.face, 7, b.t - 1, b.tree, none, false, false) else be(b.x, b.face, 7, 20, b.tree, none, false, true))
-    else if b.job == 3 then (let to = b.dam * 100 in if absi(to - b.x) <= 15 then be(to, b.face, 4, 20, b.tree, none, false, false) else be(go(to, 15), face(to), 3, 0, b.tree, none, false, false))
-    else if b.job == 4 then (if b.t > 1 then be(b.x, b.face, 4, b.t - 1, b.tree, none, false, false) else if work(b.tree) then be(b.x, b.face, 6, 0, b.tree, none, true, false) else be(b.x, b.face, 5, 0, none, none, true, false))
-    else if b.job == 6 then (if !work(b.tree) then be(b.x, b.face, 5, 0, none, none, false, false) else (let to = b.tree * 100 + (if b.x < b.tree * 100 then 0 - 50 else 50) in if absi(to - b.x) <= 25 then (if has(piles, b.tree) then be(to, face(b.tree * 100), 3, 0, b.tree, none, false, false) else be(to, face(b.tree * 100), 7, 20, b.tree, none, false, false)) else be(go(to, 25), face(to), 6, 0, b.tree, none, false, false)))
-    else (let to = b.lodge * 100 in if absi(to - b.x) <= 30 then be(to, b.face, 0, 80, none, none, false, false) else be(go(to, 30), face(to), 5, 0, none, none, false, false));
-  # ---- The villagers ---- #
-  # (Matthew: "let's put a lot of gnome NPCs into the world, and give them a chance to say something friendly to the main char when engaged"; "again, use Rien Poortvliet, but add our own imagination of variations for all villiagers") A villager's name (who: a number of its own; kind: 0 a gnome, 1 a gnome wife, 2 a gnome child) and what it says to the gnome (where: 0 in the village, 1 out on the land, 2 up a great tree, 3 by the water; n: how many times it has spoken). (Matthew: "let's create more NPC text, based on new animals and ideas/items"; "let's not have any duplicate messages (no two NPCs say the same thing)") Each place has its own long list of lines, about its life, the animals and plants, the things to find and how the world works; and of the villagers of a place (count of them), the one ranked rank says only its own lines of that list: the rank-th, the (rank + count)-th, and so on, one after another each time it speaks, so that no two villagers say the same thing #
-  let greet : (Int, Int, Int, Int, Int, Int) -> Talk = fun (who, kind, where, n, rank, count) ->
-    let pick : ([String], Int) -> String = fun (xs, i) -> case xs | [] => "" | x :: rest => if i <= 0 then x else pick(rest, i - 1) end in
-    let len : [String] -> Int = fun xs -> case xs | [] => 0 | x :: rest => 1 + len(rest) end in
-    let names = (if kind == 1 then ["Mies", "Fenna", "Lotte", "Sanne", "Griet", "Femke", "Anneke", "Neeltje", "Saar", "Dirkje", "Tilde", "Marijke"]
-      else if kind == 2 then ["Pip", "Tess", "Bram", "Lotje", "Teun", "Fien", "Wiebe", "Roos"]
-      else ["Joost", "Kees", "Wouter", "Hidde", "Rikkert", "Jelle", "Ruud", "Wim", "Brecht", "Ole", "Gerrit", "Tobias", "Klaas", "Evert"]) in
-    let here = (if where == 0 then ["Welcome down! The kettle is always on in the kitchen.", "Mind your cap on the low beams.", "The light shafts bring the sun right down to us. Clever, eh?", "We dug these rooms out of the hill, one tile at a time.", "The chimney draws well today. Can you smell the bread?", "The air shafts keep it fresh down here, even in winter.", "Stay for supper! There is mushroom soup.", "My grandmother carved that table, in her three hundredth year.", "The diving gear hangs in the bath house. Breathe under water as long as you like!", "Looking for the good digger? Try the workshop in the hamlet, past the river.", "Granite will not budge for a plain pick. A good digger, though...", "They say the super digger lies deep in a cave in the limestone.", "With the super digger you could dig to the bottom of the world. Nearly.", "The pumps at the foot of the stair keep the cellars dry. Mostly.", "If a room floods, we go up a floor and wait. Patience is a gnome's friend.", "Count your gems! The number at the top says how many the world holds.", "Find every last gem in the world, and there is a party. I have heard the music!", "Five hearts you have. Mind the falling boulders, and your breath under water.", "Faint, and you wake up at home, gems and all. Lucky us.", "I knit socks for the frogs. They never wear them.", "The bees bring us honey, and we leave them the clover.", "A robin came to the hatch this morning, bold as you like.", "The ducks paddle on the river all day. I could never sit so still.", "The swans on the river are proud. Bow to them, and they may nod back.", "Grandfather says the hawk is a friend, as long as you are not a mouse.", "Lotus seeds make a fine soup. Do not tell the frogs.", "Dragonflies were old when the hills were young.", "We store acorns for the squirrels, for a hard winter.", "The library has a book on every kind of rock. Shale is my favourite.", "Sandstone is gritty, clay is sticky, shale comes in sheets. Learn them well!", "Water stands on clay. That is how the ponds under the hill hold.", "Limestone has caves in it, and the caves have gems.", "The beavers are good neighbours, but they do love to chew.", "My cousin lives up in a tree house. Imagine all those ladders!", "The workshop smells of sawdust and pine pitch.", "Our nursery has a cradle made from a walnut shell.", "The mushroom cellar is dark and damp, just as the mushrooms like it.", "The well room is the coolest room in summer.", "We weave cloth from nettles and dye it with berries.", "In the dining room we all sit together, the big ones and the little.", "Three hundred years I have swept this floor. It is very clean.", "Shh, the little ones are napping.", "Wipe your boots, please. The earth gets everywhere.", "A gnome's beard keeps him warm. A gnome wife's braids, too.", "We write down every gem we ever found. The book is very thick.", "Bring me a lotus flower and I will press it in the big book.", "The stair down from the hill has two hundred rungs. I counted.", "When it rains up top, we hear it in the air shafts. A lovely sound.", "Do not dig through our walls, please. Masonry is for keeping.", "Timber beams hold up the floors. Not even a super digger cuts those.", "The fish in the flooded cellars are very well fed.", "I trade honey with the hamlet across the river.", "My pipe and my chair. What more does a gnome need?", "The children race to the hatch to see the first snow.", "On still nights we hear the frogs croaking, all the way down here.", "Have you met the squirrels in the great trees? Fast as lightning.", "Sparrows steal crumbs from our porch. Cheeky birds.", "The blue jay screams, but it means no harm.", "Our bread rises best by the chimney's warm wall.", "Every room has its own lamp, and every lamp its own name.", "Did you know we live for four hundred years?", "Every gnome needs a good lantern.", "The rooms deepest down stay warm, even when the meadow freezes.", "Take care, and come back soon!"]
-      else if where == 1 then ["Good day to you, neighbour!", "Lovely weather for a walk in the meadow.", "The flowers lean with the wind. Have you noticed?", "Rain soaks down through the soil, slowly, past the roots.", "Careful on the slopes by the creek. Hold down, and you will slide!", "I am off to gather mushrooms. Not the red ones with white spots!", "Dig a little, and you will find stones in the soil.", "The squirrels are shy, but they are our friends.", "The robins pull worms after the rain. Watch them tug!", "Sparrows hop about in little gangs. Step softly, or off they go.", "Butterflies come to the daisies. The monarchs are the boldest.", "That bumblebee is heavier than it looks. Still it flies!", "Look up: a hawk, circling. It has seen you already.", "When the wind gets up, the leaves come off the trees in a swirl.", "The line at the top tells you what is under your boots, and how wet it is.", "Soil is the softest digging. Clay is slow, and shale is slower.", "A boulder in the ground wobbles before it falls. Stand clear!", "The great trees have houses in them, sixteen styles, they say.", "Climb a great tree's ladders, and the world spreads out below you.", "A tree-climbing pack waits in a tree house. Then any tree is a ladder.", "The beavers fell the willows and aspens by the water. Never the oaks.", "My grandson saw a frog jump three times its length. Or thirty.", "Lupines, poppies, bluebells. I name them all as I walk.", "Planks, bridges, ladders: a bit of wood gets a gnome anywhere.", "Stuck in a pit? Build a ladder, my friend, and climb out.", "The roots under our feet hold the whole hill together.", "When it rains, the soil darkens. The blue shows it is full.", "Hello there, friend!", "They say a gnome is stronger than a horse. Well, a small horse.", "The wind blows harder on the hills. Hold on to your cap!", "Bees know every flower in the meadow by name.", "Off on an adventure? Good luck to you!", "Be kind to the animals, and they will be kind to you.", "Have you seen the dragonflies by the river? Jewels with wings."]
-      else if where == 2 then ["What a view from up here!", "Hold the rope when you cross the bridge.", "The ladder sways in the wind. Hold on tight!", "We built our house in the old tree, branch by branch.", "Up here the birds wake us every morning.", "Found the climbing pack yet? Then the whole tree is yours.", "The squirrels live next door. Noisy neighbours!", "A blue jay sits on our railing and scolds us. We scold it back.", "The hawk rests on the very top of this tree some afternoons.", "Sparrows nest under our eaves. We let them.", "When a gale blows, the whole house rocks like a cradle.", "From up here I can see the swans on the river.", "The leaves turn the sunlight green in here.", "Our door was cut from a single slab of bark.", "We have a bird house on the next limb. Always full!", "The stair tree has a staircase inside its trunk. Imagine!", "Walk out along the limb, slowly. It bends, but it holds.", "On a clear day you can count every pond in the valley.", "Robins sing at dawn and at dusk, right outside the window.", "A squirrel stole my acorn cup again. I will get it back.", "We pull water up in a bucket on a rope. Good for the arms!", "The moss on the roof keeps it cool in summer.", "Our house style is very old. Grandmother chose it.", "Don't look down! Or do. It is lovely.", "The jays bury acorns and forget them, and new oaks grow.", "The wind sings in the branches. Listen.", "Up here you hear the frogs from the creek, and the ducks.", "Bridges between the trees, so we can visit without the ground.", "A hawk once took my hat. Brought it back, too, more or less.", "We hang a lantern on every limb for the dark.", "Mind the tree's sway on the ladders. Climb between the gusts.", "Butterflies come up here too, higher than you would think.", "I have lived in this tree since it was a sapling. Well, nearly.", "From our window we watch the beavers at work."]
-      else ["The beavers raise the water with every log they lay.", "Water seeps into the ground beside the river.", "Can you swim? Take a deep breath before you dive.", "The beavers cut a fallen tree up branch by branch, then carry the logs one at a time.", "The willows love to have their feet in the water.", "See how the bank slopes down to the water? Easy walking.", "Frogs sit on the lily pads all day and croak. A fine life.", "Come too close and the frog goes plop, under the water.", "Each lily pad has a long stem down to the mud. Pull it, and it pulls back.", "The lotus flowers open pink in the morning. I come every day to see them.", "Lotus seeds sit in a pod like a pepper pot.", "Dragonflies hover, then dart. You cannot catch them. Don't try.", "A frog can catch a dragonfly with its tongue. Quick as a wink!", "The ducks dip their heads and stick their tails up. Dabbling, it is called.", "The drake has a green head; the hen is brown, to hide on her nest.", "The swans glide as if they had no feet at all. They paddle like mad underneath.", "Don't swim too near the swans. They hiss!", "Reeds and bulrushes grow in the shallows. The bulrush has a brown sausage on top.", "Tape grass waves under the water like green ribbons.", "Under the surface, a whole garden: pondweed, milfoil, tape grass.", "Without the diving gear you float at the top. Hold down to dive.", "Watch your bubbles when you dive. When they are gone, so is your breath.", "The diving gear lets you stay under as long as you like.", "Gems lie under the river bed too. Dig sideways as you swim.", "When the beavers' dam grows, the water rises all along the bank.", "The waves get choppy when the wind blows. White caps, even!", "Mangrove roots, my uncle calls them: the tree roots reaching into the water.", "The stream is cold, even in summer. Brr!", "I fish here, but I always put them back.", "The ducks paddle away from me. I must be very scary.", "Listen: quack, quack. And far off, a swan's honk.", "Lily pads float, but don't stand on one. You are no frog.", "The water in the ground is highest by the river.", "Pebbles at the bottom are smooth as eggs from the water."]) in
-    let size = len(here) in let c = (if count < 1 then 1 else count) in
-    let mine = (if rank < size then (size - 1 - rank) / c + 1 else 0) in
-    let i = (if mine > 0 then rank + c * md(n, mine) else md(rank, size)) in
-    (name = pick(names, md(who * 7 + 3, len(names))), line = pick(here, i));
-  # How high a dam holds its river: the water's own row (natural), a row higher for every three logs, but never over the lower bank (its row, bank) #
-  let water_row : (Int, Int, Int) -> Int = fun (natural, bank, logs) -> (let r = natural - logs / 3 in if r < bank + 1 then bank + 1 else r);
-  # ---- Roots and mycelium, as Gnome dig's scene grows them (dig/rules/Scene.hz), a segment at a time ---- #
-  # directions every 10 degrees: 0 to the right, 9 straight down, 18 to the left (y grows downward); their cosines and sines, in thousandths #
-  let cosines : [Int] = [1000, 985, 940, 866, 766, 643, 500, 342, 174, 0, 0 - 174, 0 - 342, 0 - 500, 0 - 643, 0 - 766, 0 - 866, 0 - 940, 0 - 985, 0 - 1000, 0 - 985, 0 - 940, 0 - 866, 0 - 766, 0 - 643, 0 - 500, 0 - 342, 0 - 174, 0, 174, 342, 500, 643, 766, 866, 940, 985];
-  let cosd : Int -> Int = fun a -> (let nth : ([Int], Int) -> Int = fun (xs, i) -> case xs | [] => 0 | x :: rest => if i <= 0 then x else nth(rest, i - 1) end in nth(cosines, md(md(a, 36) + 36, 36)));
-  # (Matthew, 2026-11-23: "the tree roots have regressed, a lot, from the original gnome dig prototype game") From x, y heading a, segments len long and w wide (these two in hundredths of a hundredth of a tile, so that taking a little off each segment, in whole numbers, does not take off a whole unit), n more of them; the lines onto acc. A root (kind 0) wanders a little, is drawn downward a third of the time, grows thinner and shorter, and 30 segments in 100 put out a side root, 30 to 50 degrees off, thinner; a taproot (kind 2) the same, but drawn downward two times in three, so it goes deep, its side roots ordinary roots; a thread of mycelium (kind 1) wanders more, stays as fine all along, and 30 in 100 branch. Each stops at the world's edges, above the ground it starts from (top) and at the rock at the bottom #
-  let grow : (Int, Int, Int, Int, Int, Int, Int, Int, Int, [Line]) -> [Line] = fun (x, y, a, len, w, n, seed, kind, top, acc) ->
-    if n <= 0 || w < 200 || y > (208 - 4) * 100 || y < top || x < 0 || x > 896 * 100 then acc else
-    let s1 = next(seed) in
-    let wander = (if kind == 1 then md(s1 / 11, 5) - 2 else md(s1 / 11, 3) - 1) in
-    let pull = (if (kind == 0 && md(s1 / 13, 3) == 0) || (kind == 2 && md(s1 / 13, 3) != 0) then (if a < 9 then 1 else if a > 9 then 0 - 1 else 0) else 0) in
-    let a1 = (let b = a + wander + pull in if b < 1 then 1 else if b > 17 then 17 else b) in
-    let x1 = x + cosd(a1) * len / 100000 in let y1 = y + cosd(a1 - 9) * len / 100000 in
-    let line = (x0 = x, y0 = y, x1 = x1, y1 = y1, w = w / 100) in
-    let side = (if md(s1 / 211, 2) == 0 then 1 else 0 - 1) in
-    let acc1 = (if n > 2 && md(s1 / 101, 100) < 30
-                then grow(x1, y1, a1 + side * (3 + md(s1 / 307, 3)), len * 8 / 10, (if kind == 1 then w else w * 6 / 10), n / 2, next(s1 + 7), (if kind == 2 then 0 else kind), top, line :: acc)
-                else line :: acc) in
-    grow(x1, y1, a1, len * (if kind == 1 then 970 else 985) / 1000, (if kind == 1 then w else w * 965 / 1000), n - 1, s1, kind, top, acc1);
-  # A tree's roots, from its foot (x in hundredths of a tile, the row of the ground it stands on), k its size (Gnome dig's trees 80 to 120; a great tree more): a taproot straight down, as deep as it goes, and six side roots spreading out and down from it, 10, 20 and 40 degrees below level either way; as Gnome dig's, but in segments 1.6 times as long and as many fewer, a world having so many more trees #
-  let roots : (Int, Int, Int, Int) -> [Line] = fun (x, row, k, seed) ->
-    let y = row * 100 + 4 in
-    let side : (Int, Int, [Line]) -> [Line] = fun (a, s, l) -> grow(x, y, a, 88 * k, 15 * k, 19, s, 0, y, l) in
-    let s1 = next(seed + x) in
-    let l0 = grow(x, y, 9, 93 * k, 22 * k, 37, s1, 2, y, []) in
-    let l1 = side(1, next(s1 + 1), side(17, next(s1 + 2), l0)) in
-    let l2 = side(2, next(s1 + 3), side(16, next(s1 + 4), l1)) in
-    side(4, next(s1 + 5), side(14, next(s1 + 6), l2));
-  # A mushroom's mycelium: seven fine threads spreading out under it, from straight across to straight down #
-  let threads : (Int, Int, Int) -> [Line] = fun (x, row, seed) ->
-    let y = row * 100 + 8 in
-    let one : (Int, Int, [Line]) -> [Line] = fun (a, s, l) -> grow(x, y, a, 2400, 300, 14, s, 1, y, l) in
-    let s1 = next(seed + x) in
-    one(1, next(s1 + 1), one(4, next(s1 + 2), one(7, next(s1 + 3), one(9, next(s1 + 4), one(11, next(s1 + 5), one(14, next(s1 + 6), one(17, next(s1 + 7), [])))))));
   # ---- The gnome ---- #
   # a tile in the window round the gnome (dc -1 to 1 across, dr -3 to 1 down, from the tile its feet are in), nine bits of it: what is there (0 open, 1 to 7 ground, 8 masonry, 9 timber, 10 a boulder, 11 a platform), 16 its water, 32 whether it can be climbed, and 64 times its shape (0 square, 1 sloping up to the east, 2 sloping up to the west); outside it, open #
   let tile : (Near, Int, Int) -> Int = fun (n, dc, dr) ->
@@ -560,75 +452,6 @@ let ^world = {
             let fw = rv(fwd(opts, []), []) in let from = (case fw | [] => opts | _ => fw end) in let n = count(from, 0) in
             if n == 0 then (at = at, to = at, prev = moved.prev, f = moved.f, wait = wait0, sat = false, acorn = q.acorn, scared = false, scold = false, s = r1.s)
             else (let r2 = rand(r1.s) in (at = at, to = nthi(from, whole(r2.u *. (n))), prev = moved.prev, f = moved.f, wait = wait0, sat = false, acorn = q.acorn, scared = false, scold = false, s = r2.s))))));
-  # ---- An insect near the view (wildStep's insects): a dragonfly darting to a place over the water near its home and hovering, bobbing; a bee or a butterfly wandering, now and then to a flower (flowers: those within its range, each its column and the land's height there), fleeing the gnome, resting on the flower a while; one eaten (gone) back after 900 steps. kind: 0 a dragonfly, 1 a bee, 2 a butterfly #
-  let bug : ((x = Float, y = Float, vx = Float, vy = Float, tx = Float, ty = Float, wait = Float, rest = Float, land = Bool, face = Float, gone = Float, kind = Float, id = Float, hx = Float, hy = Float, hw = Float), Float, Float, Float, [(x = Float, ly = Float)], Float) -> (x = Float, y = Float, vx = Float, vy = Float, tx = Float, ty = Float, wait = Float, rest = Float, land = Bool, face = Float, gone = Float, s = Float) = fun (b, gx, gy, frame, flowers, s0) -> use Float in
-    let same = (x = b.x, y = b.y, vx = b.vx, vy = b.vy, tx = b.tx, ty = b.ty, wait = b.wait, rest = b.rest, land = b.land, face = b.face, gone = b.gone, s = s0) in
-    if b.gone != 0 then (if frame - b.gone > 900 then (x = b.hx, y = b.hy -. 1.5, vx = b.vx, vy = b.vy, tx = b.tx, ty = b.ty, wait = b.wait, rest = b.rest, land = b.land, face = b.face, gone = 0, s = s0) else same)
-    else if b.kind == 0 then
-      (let w = b.wait - 1 in
-       let r = (if w <= 0 then (let r1 = rand(s0) in let r2 = rand(r1.s) in let r3 = rand(r2.s) in (tx = b.hx +. (r1.u -. 0.5) *. 2. *. b.hw, ty = b.hy -. 0.35 -. r2.u *. 1.6, wait = 30 + whole(r3.u *. 90.), s = r3.s)) else (tx = b.tx, ty = b.ty, wait = w, s = s0)) in
-       let bob = sin((frame) /. 7. +. (b.id)) *. 0.004 in
-       let k = (if dist(r.tx -. b.x, r.ty -. b.y) >. 0.05 then 0.12 else 0.) in
-       let x = b.x +. (r.tx -. b.x) *. k in let y = b.y +. ((r.ty -. b.y) *. k +. bob) in
-       (x = x, y = y, vx = b.vx, vy = b.vy, tx = r.tx, ty = r.ty, wait = r.wait, rest = b.rest, land = b.land, face = (if fabs(r.tx -. x) >. 0.05 then (if r.tx >. x then 1 else 0 - 1) else b.face), gone = 0, s = r.s))
-    else if b.rest > 0 then (x = b.x, y = b.y, vx = b.vx, vy = b.vy, tx = b.tx, ty = b.ty, wait = b.wait, rest = b.rest - 1, land = b.land, face = b.face, gone = 0, s = s0)
-    else (let bee = b.kind == 1 in let fast = (if bee then 0.05 else 0.03) in let flee = dist(b.x -. gx, b.y -. gy) <. 1.5 in
-      let w = b.wait - 1 in
-      let nthf : ([(x = Float, ly = Float)], Float) -> (x = Float, ly = Float) = fun (xs, i) -> case xs | [] => (x = 0, ly = 0.) | z :: zs => if i <= 0 then z else nthf(zs, i - 1) end in
-      let count : ([(x = Float, ly = Float)], Float) -> Float = fun (xs, k) -> case xs | [] => k | _ :: zs => count(zs, k + 1) end in
-      let t = (if w > 0 then (wait = w, tx = b.tx, ty = b.ty, land = b.land, s = s0)
-        else (let r1 = rand(s0) in let wait = (if bee then 20 else 50) + whole(r1.u *. 80.) in
-          let pick = (if !flee then (let r2 = rand(r1.s) in (go = r2.u <. (if bee then 0.35 else 0.2), s = r2.s)) else (go = false, s = r1.s)) in
-          if pick.go then
-            (let n = count(flowers, 0) in
-             if n > 0 then (let r3 = rand(pick.s) in let f = nthf(flowers, whole(r3.u *. (n))) in let r4 = rand(r3.s) in
-               (wait = wait, tx = (f.x) +. 0.5 +. (r4.u -. 0.5) *. 0.4, ty = f.ly -. 0.5, land = true, s = r4.s))
-             else (wait = wait, tx = b.tx, ty = b.ty, land = b.land, s = pick.s))
-          else (let r3 = rand(pick.s) in let r4 = rand(r3.s) in (wait = wait, tx = b.hx +. (r3.u -. 0.5) *. 2. *. b.hw, ty = b.hy -. 0.5 -. r4.u *. 2.2, land = false, s = r4.s)))) in
-      let ra = rand(t.s) in let vx1 = b.vx +. (fsign(t.tx -. b.x) *. fast *. 0.12 +. (ra.u -. 0.5) *. 0.01) in
-      let rb = rand(ra.s) in let vy1 = b.vy +. (fsign(t.ty -. b.y) *. fast *. 0.1 +. (rb.u -. 0.5) *. 0.012) in
-      let vx2 = vx1 *. 0.9 in let vy2 = vy1 *. 0.9 in
-      let vx3 = (if flee then vx2 +. fsign(b.x -. gx) *. 0.01 else vx2) in let vy3 = (if flee then vy2 -. 0.006 else vy2) in
-      let x = b.x +. vx3 in let y = b.y +. vy3 in
-      let face = (if fabs(vx3) >. 0.004 then (if vx3 >. 0. then 1 else 0 - 1) else b.face) in
-      if t.land && dist(t.tx -. x, t.ty -. y) <. 0.12 then (let rc = rand(rb.s) in (x = t.tx, y = t.ty, vx = 0., vy = 0., tx = t.tx, ty = t.ty, wait = t.wait, rest = 90 + whole(rc.u *. 200.), land = false, face = face, gone = 0, s = rc.s))
-      else (x = x, y = y, vx = vx3, vy = vy3, tx = t.tx, ty = t.ty, wait = t.wait, rest = b.rest, land = t.land, face = face, gone = 0, s = rb.s));
-  # ---- A hawk (wildStep's hawks): soaring in a wide ring over the land, its centre drifting toward the gnome; after a while, off to the top of the nearest great tree within thirty tiles (calling), resting there, and off again to its ring when its time is up or the gnome comes within three tiles; each flight an eased arc. mode (and next, the mode a flight ends in): 0 soaring, 1 flying, 2 resting. grounds: the land's height at nine columns from c0, round its centre; low, the middle of the view's height; greats, each great tree's column, foot and height. The answer's rest, the great tree it goes to (or -1); call, whether it calls #
-  let angle : (Float, Float) -> Float = fun (y, x) ->
-    # (the page's Math.atan2, as fdlibm works it from atan, without its last correction; the page's twin works it the same way) #
-    if x ==. 0. then (if y >. 0. then pi /. 2. else if y <. 0. then 0. -. pi /. 2. else 0.)
-    else (let z = atan(fabs(y /. x)) in if x >. 0. then (if y <. 0. then 0. -. z else z) else (if y <. 0. then z -. pi else pi -. z));
-  let hawk : ((x = Float, y = Float, cx = Float, a = Float, r = Float, face = Float, wait = Float, mode = Float, x0 = Float, y0 = Float, x1 = Float, y1 = Float, t = Float, dur = Float, next = Float), Float, Float, Float, [Float], Float, [(x = Float, foot = Float, h = Float)], Float) -> (x = Float, y = Float, cx = Float, a = Float, face = Float, wait = Float, mode = Float, x0 = Float, y0 = Float, x1 = Float, y1 = Float, t = Float, dur = Float, next = Float, rest = Float, call = Bool, s = Float) = fun (b, gx, gy, c0, grounds, low, greats, s0) -> use Float in
-    let nthf : ([Float], Float) -> Float = fun (xs, i) -> case xs | [] => 0. | z :: zs => if i <= 0 then z else nthf(zs, i - 1) end in
-    let cx = b.cx +. (gx -. b.cx) *. 0.0015 in
-    let ground = nthf(grounds, whole(cx +. 0.5) - c0) in
-    let fmax : (Float, Float) -> Float = fun (p, q) -> if p >. q then p else q in let fmin : (Float, Float) -> Float = fun (p, q) -> if p <. q then p else q in
-    # (a flight from where it is to x1, y1, ending in next) #
-    let fly : (Float, Float, Float, Float, Float) -> (x0 = Float, y0 = Float, x1 = Float, y1 = Float, t = Float, dur = Float, next = Float, face = Float) = fun (x, y, x1, y1, next) -> (x0 = x, y0 = y, x1 = x1, y1 = y1, t = 0., dur = fmax(30., dist(x1 -. x, y1 -. y) *. 9.), next = next, face = (if x1 >=. x then 1 else 0 - 1)) in
-    if b.mode == 0 then
-      (let a = b.a +. 0.006 in let base = fmin(ground, low) -. 9. in
-       let nx = cx +. cos(a) *. b.r *. 1.6 in let ny = base +. sin(a) *. b.r *. 0.3 in
-       let face = (if nx >=. b.x then 1 else 0 - 1) in let w = b.wait - 1 in
-       if w > 0 then (x = nx, y = ny, cx = cx, a = a, face = face, wait = w, mode = 0, x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, t = b.t, dur = b.dur, next = b.next, rest = 0 - 1, call = false, s = s0)
-       else (let near : ([(x = Float, foot = Float, h = Float)], Float, Float, Float) -> Float = fun (gs, i, best, bd) -> case gs | [] => best | g :: more => (let d = fabs(g.x -. nx) in if d <. 30. && d <. bd then near(more, i + 1, i, d) else near(more, i + 1, best, bd)) end in
-         let nthg : ([(x = Float, foot = Float, h = Float)], Float) -> (x = Float, foot = Float, h = Float) = fun (gs, i) -> case gs | [] => (x = 0., foot = 0., h = 0.) | g :: more => if i <= 0 then g else nthg(more, i - 1) end in
-         let k = near(greats, 0, 0 - 1, 1000000000.) in
-         if k < 0 then (x = nx, y = ny, cx = cx, a = a, face = face, wait = 900, mode = 0, x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, t = b.t, dur = b.dur, next = b.next, rest = 0 - 1, call = false, s = s0)
-         else (let g = nthg(greats, k) in let f = fly(nx, ny, g.x +. 0.5, g.foot -. g.h *. 0.74 -. 0.9, 2) in
-           (x = nx, y = ny, cx = cx, a = a, face = f.face, wait = w, mode = 1, x0 = f.x0, y0 = f.y0, x1 = f.x1, y1 = f.y1, t = f.t, dur = f.dur, next = 2, rest = k, call = true, s = s0))))
-    else if b.mode == 1 then
-      (let ft = b.t +. 1. /. b.dur in let t = fmin(1., ft) in let e = t *. t *. (3. -. 2. *. t) in
-       let arc = sin(pi *. t) *. fmin(2., dist(b.x1 -. b.x0, b.y1 -. b.y0) *. 0.25) in
-       if ft >=. 1. then (let r = (if b.next == 2 then rand(s0) else (u = 0., s = s0)) in
-         (x = b.x1, y = b.y1, cx = cx, a = b.a, face = b.face, wait = (if b.next == 2 then 600 + whole(r.u *. 900.) else b.wait), mode = b.next, x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, t = ft, dur = b.dur, next = b.next, rest = 0 - 1, call = false, s = r.s))
-       else (x = b.x0 +. (b.x1 -. b.x0) *. e, y = b.y0 +. (b.y1 -. b.y0) *. e -. arc, cx = cx, a = b.a, face = b.face, wait = b.wait, mode = 1, x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, t = ft, dur = b.dur, next = b.next, rest = 0 - 1, call = false, s = s0))
-    else
-      (let w = b.wait - 1 in
-       if w <= 0 || dist(b.x -. gx, b.y -. gy) <. 3. then
-         (let r = rand(s0) in let a0 = angle((b.y -. (ground -. 9.)) /. 0.3, (b.x -. cx) /. 1.6) in let a = (if a0 ==. 0. || a0 !=. a0 then 0. else a0) in
-          let f = fly(b.x, b.y, cx +. cos(a) *. b.r *. 1.6, b.y -. 3., 0) in
-          (x = b.x, y = b.y, cx = cx, a = a, face = f.face, wait = 1500 + whole(r.u *. 2000.), mode = 1, x0 = f.x0, y0 = f.y0, x1 = f.x1, y1 = f.y1, t = f.t, dur = f.dur, next = 0, rest = 0 - 1, call = false, s = r.s))
-       else (x = b.x, y = b.y, cx = cx, a = b.a, face = b.face, wait = w, mode = 2, x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, t = b.t, dur = b.dur, next = b.next, rest = 0 - 1, call = false, s = s0));
   # The birds' minds (piece 6 of ^report(64)'s plan, its third part; Gnome world 0.0.143, the page's JavaScript moved into Hazel): a songbird's and a duck's or a swan's, each step, in view. The hawks stay the page's. A songbird (the sparrows, the robins, the jays) is on the ground (mode 0), perched (1), or flying (2). Flying, it goes on along its flight, easing in and out on an arc, and lands as its flight says (next). Perched, it sits where its perch is now (as the wind sways the tree); scared (the gnome within three tiles, a jay's two and a bit) or its wait run out, it flies home to the ground if it has one and the gnome is not near it, or to another perch near it (within seven tiles, twelve if scared, not by the gnome), now and then singing as it goes; its perch gone (the tree felled), it is on the ground. On the ground, scared, it flies up to one of the three perches nearest it; else it goes on along its hop, or pecks, or waits, and its wait run out, pecks a while or hops a little way, back toward its home when it has wandered three tiles from it, never into a river, past the edges, or up or down more than a bit. The bird (b): whether it is a jay, where it is (x, y, in tiles), its mode, the way it faces, how long it waits, how long it pecks, its home (if it has one), its perch (its place among the perches, or -1), its hop (on, from x0 to x1, how far along, t), and its flight (from x0 y0 to x1 y1, how far along, in how many steps, and what it does after). The gnome (g): where it is, half a tile above its feet. What it sees (w): its perch where it is now (ok, or gone), the land under its home, under it, and at the three columns from c0, the world's width, the rivers near it (from x0 to x1), and on a step it may choose a perch, the perches near it, where each is now (else none). Six random numbers from the page's stream (r): a, its wait; b, which perch; c, whether it sings, or pecks; d, how long it pecks; e, f, which way it hops and how far. The answer: the bird, and whether it calls. A duck or a swan (Bird.swim) swims about its river: the gnome near it on the bank or in the water, it makes for the far side, and now and then quacks or honks; else its wait run out, it picks a new place to swim to, a duck now and then dabbling, head down, a while #
   let bird_step : ((jay = Bool, x = Float, y = Float, mode = Int, face = Int, wait = Int, peck = Int, home = Float, hashome = Bool, perch = Int, hop = (on = Bool, x0 = Float, x1 = Float, t = Float), fly = (x0 = Float, y0 = Float, x1 = Float, y1 = Float, t = Float, dur = Float, next = Int)), (x = Float, y = Float), (at = (ok = Bool, x = Float, y = Float), homey = Float, land = Float, c0 = Int, ww = Int, land3 = [Float], rivers = [(x0 = Float, x1 = Float)], perches = [(i = Int, x = Float, y = Float)]), (a = Float, b = Float, c = Float, d = Float, e = Float, f = Float)) -> (bird = (jay = Bool, x = Float, y = Float, mode = Int, face = Int, wait = Int, peck = Int, home = Float, hashome = Bool, perch = Int, hop = (on = Bool, x0 = Float, x1 = Float, t = Float), fly = (x0 = Float, y0 = Float, x1 = Float, y1 = Float, t = Float, dur = Float, next = Int)), call = Bool) = fun (b, g, w, r) ->
     let ab : Float -> Float = fun v -> (if v <. 0. then 0. -. v else v) in
@@ -735,23 +558,6 @@ let ^world = {
                   (bird = bird(b.x, y, 0, (if to >. b.x then 1 else 0 - 1), nw, b.peck, b.home, b.hashome, b.perch, (on = true, x0 = b.x, x1 = to, t = 0.), b.fly), call = false)
                 else
                   (bird = bird(b.x, y, 0, b.face, nw, b.peck, b.home, b.hashome, b.perch, b.hop, b.fly), call = false)))))))))))));
-  let bird_swim : ((swan = Bool, x = Float, tx = Float, face = Int, dab = Int, wait = Int), (x = Float, y = Float, wet = Bool), (x = Float, w = Float, level = Float), (a = Float, b = Float, c = Float, d = Float, e = Float, f = Float)) -> (bird = (swan = Bool, x = Float, tx = Float, face = Int, dab = Int, wait = Int), call = Bool) = fun (b, g, w, r) ->
-    let ab : Float -> Float = fun v -> (if v <. 0. then 0. -. v else v) in
-    let near = ab(b.x -. g.x) <. (if g.wet then 3.5 else 2.2) && g.y >. w.level -. 2.5 in
-    let turn = !near && b.wait - 1 <= 0 in
-    let tx = (if near then (if g.x <. w.x +. w.w /. 2. then w.x +. w.w -. 0.6 else w.x +. 0.6) else (if turn then w.x +. 0.7 +. r.c *. (w.w -. 1.4) else b.tx)) in
-    let dab = (if near then 0 else (if turn && !b.swan && r.d <. 0.35 then 70 + int_of_float(r.e *. 60.) else b.dab)) in
-    let wait = (if near then b.wait else (if turn then 120 + int_of_float(r.b *. 400.) else b.wait - 1)) in
-    let call = (if near then r.a <. 0.02 else turn && r.f <. 0.15) in
-    (if dab > 0 then
-      (bird = (swan = b.swan, x = b.x, tx = tx, face = b.face, dab = dab - 1, wait = wait), call = call)
-    else
-      (let sp = (if near then 0.04 else 0.012) *. (if b.swan then 0.8 else 1.) in
-       let to = tx -. b.x in
-       (if ab(to) >. 0.05 then
-         (bird = (swan = b.swan, x = b.x +. (if to >. 0. then 1. else 0. -. 1.) *. (if sp <. ab(to) then sp else ab(to)), tx = tx, face = (if to >. 0. then 1 else 0 - 1), dab = dab, wait = wait), call = call)
-       else
-         (bird = (swan = b.swan, x = b.x, tx = tx, face = b.face, dab = dab, wait = wait), call = call))));
   # The gnome, facing us, drawn in Hazel (^ticket(908), the twenty-fifth component of Gnome world's drawing ported from JavaScript, 0.0.206; Matthew, 2026-11-30, of the creatures: "Let's do this next, within our limits for 5 hour and week"): the hero, standing or climbing, facing us or with his back to us, as dad, mom, the girl or the boy: the boots stepping (red running shoes, swim flippers), the diving tank, the tunic and belt or the dress and apron, the arms and hands, the lantern lit when it is ready, the braids, pigtails or ponytail, the face with its ears or long hair, sideburns, the beard and its locks, eyes and brows, the mouth or a cheer, the moustache and round nose, the diving mask, the hair curling out under the tall cap, the fringe, the cap with its stripes and brim. As the page's gnome draws him, in its cell of 40 units, call for call. Its look (the hero's colours and marks), what he wears and does, are the page's, handed over with him; so are two things the page draws in the middle of him, its own: the cat tail, behind him (call 58), and the love shooter in his hand (empty for now: only its save, move and restore). Its calls: the shared ones, 27 a rounded rectangle, the transforms as pairs #
   # the buffer's writers (as one binding: a module's top-level definitions nest, and Chrome's stack builds about 70 of them; bundled, the helpers count as two): a number at a time; a number as two 32-bit floats, its nearest and what is left over; negation #
   # the writers, pure (^ticket(998), make_ops.py): each conses its numbers onto the list written so far, newest first; a number as a pair, itself and 0 #

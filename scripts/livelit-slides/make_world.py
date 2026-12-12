@@ -698,6 +698,43 @@ outer_types = ("# The world's tiles kept in columns, each column its 208 tiles t
   "type Game = (mmgems = [Float], squirrels = [Squirrel], limbgraph = Limbs, carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in\n"
   "# A world waiting to be made at its first step, or being played #\n"
   "type Play = + Waiting + Playing(Game) in\n")
+# (^ticket(1018); Matthew's Firefox, 12-12: "Exception during Calculate: Stack overflow") the livelit's members nest,
+# one inside the next, and every member of the rules' modules went in, used or not (beavers, villages, roots, insects,
+# hawks, ducks): only the definitions the slide reaches are kept, found from the glue by the names each one uses
+def chunks_of(text):
+    """a module's top-level pieces: (names it defines, its text with the comments before it)"""
+    out, cur, pending = [], None, []
+    for l in text.rstrip().split("\n"):
+        if l.startswith("#") or l.strip() == "":
+            if cur is not None: out.append(cur); cur = None
+            pending.append(l); continue
+        m = re.match(r"let \(([^)]*)\)\s*:", l) or re.match(r"let \(([^)]*)\)\s*=", l)
+        if m:
+            if cur is not None: out.append(cur)
+            cur = ([n.strip() for n in m.group(1).split(",")], pending + [l]); pending = []; continue
+        m = re.match(r"(?:let|type) (\w+)", l)
+        if m:
+            if cur is not None: out.append(cur)
+            cur = ([m.group(1)], pending + [l]); pending = []; continue
+        if cur is None: cur = ([], pending + [l]); pending = []
+        else: cur[1].append(l)
+    if cur is not None: out.append(cur)
+    return out
+def words(t): return set(re.findall(r"\b[a-z_][A-Za-z0-9_']*\b", re.sub(r"#[^#]*#?", "", t)))
+MODS = [world, boulder, fly, folk, bird, gnome]
+pieces = [chunks_of(m) for m in MODS]
+keep = [[False] * len(ps) for ps in pieces]
+need = words(GLUE); changed = True
+while changed:
+    changed = False
+    for mi, ps in enumerate(pieces):
+        for pi, (names, lines) in enumerate(ps):
+            if not keep[mi][pi] and (not names or any(n in need for n in names)):
+                keep[mi][pi] = True; changed = True; need |= words("\n".join(lines))
+kept_mods = ["\n".join("\n".join(lines) for (names, lines), k in zip(ps, ks) if k) for ps, ks in zip(pieces, keep)]
+world, boulder, fly, folk, bird, gnome = [m if m.rstrip().endswith(";") else m.rstrip() + ";" for m in kept_mods]
+dropped = sum(1 for ks in keep for k in ks if not k)
+print(f"pruned {dropped} unreached definitions", file=sys.stderr)
 out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + indent(world) + "\n" + indent(boulder) + "\n" + indent(fly) + "\n" + indent(folk) + "\n" + indent(bird) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + use)
 open(sys.argv[1], "w").write(out)
 print(len(out.split("\n")), "lines")

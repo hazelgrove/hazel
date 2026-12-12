@@ -41,3 +41,34 @@ jobs:
             slide-check
             slide-check.log
             serve.log
+
+  Firefox:
+    # (Matthew's Firefox, 2026-12-12: "Exception during Calculate: Stack overflow") the game slides in Firefox, its stack
+    # smaller than Chrome's; a build with names and source lines, so an exception's stack names the recursion
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build Release, with names and source lines (--pretty --debuginfo)
+        run: |
+          export DUNE_CACHE=enabled
+          sed -i 's/(flags (:standard)))))/(flags (:standard --pretty --debuginfo)))))/' src/web/dune
+          grep -n "debuginfo" src/web/dune
+          dune build src --profile release
+      - name: Serve the build
+        run: |
+          nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
+          for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
+      - name: The game slides in Firefox
+        run: |
+          firefox --version; geckodriver --version | head -1
+          python3 scripts/slide_check_firefox.py --port 8111 --out ff-check livelits-pinball-foreign-model livelits-gnome-dig-foreign-model livelits-gnome-world 2>&1 | tee ff-check.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: slide-check-firefox
+          path: |
+            ff-check
+            ff-check.log
+            serve.log
