@@ -320,12 +320,9 @@ typ:
     | t1 = typ; DASH_ARROW; t2 = typ { ArrowType(t1, t2) }
     | t1 = typ; CONCAVE_HOLE; t2 = typ { BinHoleTyp(t1, t2) }
     | s = sumTyp; { SumTyp(s) }
-    (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`. The bare-
-       constructor head is spelled out so LR can distinguish it from
-       TypVar by the PLUS lookahead. *)
-    | c = CONSTRUCTOR_IDENT; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp([Variant(c, None)] @ rest) }
-    (* General no-lead head (covers Ctor(args) + … ; the bare-ctor head
-       above stays explicit so LR distinguishes it from TypVar). *)
+    (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`. The head is a
+       sumTerm (a bare constructor is TypVar until the PLUS lookahead
+       shifts into this production). *)
     | s1 = sumTerm; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp([s1] @ rest) }
     | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
@@ -399,8 +396,8 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 65 shift/reduce states and 2 reduce/reduce
-   states, all resolved by menhir's defaults and pinned by the
+(* KNOWN CONFLICT FAMILIES: 65 shift/reduce states and 1 reduce/reduce
+   state, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
       shifts (s/r), and COLON/CONCAVE_HOLE reduce to funConsPat rather
@@ -415,9 +412,6 @@ funAscAtom:
    3. 11 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
       head a sum without a leading plus (one per kind of later sum
       entry, base-type keywords included). Shift continues the sum.
-   4. One r/r state between the two no-leading-plus sum productions
-      (bare-ctor head vs general head): identical semantic actions,
-      either wins.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
 funConsPat:
     | p = nonAscriptingPat; { p }
