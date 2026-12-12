@@ -36,7 +36,8 @@
 }
 
 /* The result's editor holds folded projectors (e.g. <anon fun>), whose shard
-   decorations paint just outside their box; scrolling here would clip them */
+   decorations paint just outside their box; scrolling here would clip them
+   (issue 1996) */
 #explain-this .example .cell-result .cell-item {
   overflow: visible;
 }
