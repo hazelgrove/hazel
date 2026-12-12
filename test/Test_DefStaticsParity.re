@@ -248,6 +248,25 @@ let app_path_reuses_its_slot = () => {
   check(int, "item + 1 member re-analyzed", 2, DefStatics.last_analyzed^);
 };
 
+/* the agent tool path's handoff (CachedStatics.for_zipper) takes a
+   per-item editor's statics, as a whole-program editor's, so a tool call
+   runs no second, whole-program statics pass */
+let agent_path_takes_per_item_statics = () => {
+  let z =
+    Test_TabDispatch.padding_zipper("let x = 1 in\nlet y = x + 1 in\ny¦");
+  let st =
+    CachedStatics.init_compositional(~settings, ~stitch=Fun.id, ~root=Exp, z);
+  check(
+    bool,
+    "for_zipper hits",
+    true,
+    switch (CachedStatics.for_zipper(~settings, z, st)) {
+    | Some(s) => s === st
+    | None => false
+    },
+  );
+};
+
 /* an item never flags its own top-level binders unused (its body hole
    could use them), so top-level unused warnings are unused_binders' */
 let items_leave_binders_unflagged = () => {
@@ -1216,6 +1235,11 @@ let tests = (
       "the app's path reuses its slot",
       `Quick,
       app_path_reuses_its_slot,
+    ),
+    test_case(
+      "the agent tool path takes per-item statics",
+      `Quick,
+      agent_path_takes_per_item_statics,
     ),
     test_case(
       "the slide corpus through calc_auto",
