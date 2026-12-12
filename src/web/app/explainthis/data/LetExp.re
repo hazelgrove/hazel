@@ -874,10 +874,10 @@ let let_funap_exp =
     Some((Piece.id(let_funap_exp_ap), [pat_fun, mk_ap_pat([[pat_arg]])])),
   explanation:
     sprintf(
-      "The only values for the [*definition*](%s) that match the *pattern* are the [*function*](%s) where the *argument* matches the [*argument pattern*](%s).",
-      Id.to_string(def_id),
+      "Defines a [*function*](%s) with [*argument*](%s), whose result is the [*definition*](%s).",
       Id.to_string(x_id),
       Id.to_string(arg_id),
+      Id.to_string(def_id),
     )
     ++ function_in_body(~x_id, ~body_id),
   examples: [let_funap_ex],
