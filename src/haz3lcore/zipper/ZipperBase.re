@@ -115,22 +115,54 @@ let sibs_with_sel =
 module MapPiece = {
   type updater = Piece.t => Segment.t;
 
+  /* Identity-preserving: a piece, segment or tile with nothing changed
+     beneath it comes back as the same object. A projector update away from
+     the caret (ProjectorPerform.update, through fast_local_seg's general
+     case) walks the whole zipper, and rebuilding every tile it passed made
+     the whole program new objects, for the copy and for every layer
+     downstream that keys on piece identity (Segment.ptr_eq).
+
+     Contract for updaters: return [p] itself (the same object) for a piece
+     you leave alone; an equal-but-fresh copy counts as a change, which is
+     safe but loses the sharing. Order: the pass is depth first and
+     interleaved, f(p0), then p0's children, then f(p1), and so on, so an
+     updater must not depend on seeing every piece of a segment before any
+     recursion into children. */
   let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
-    seg |> List.concat_map(~f=p => f(p)) |> List.map(~f=of_piece(f));
+    let changed = ref(false);
+    let out =
+      List.concat_map(
+        ~f=
+          p => {
+            let ps = List.map(~f=of_piece(f), f(p));
+            switch (ps) {
+            | [q] when phys_equal(q, p) => ()
+            | _ => changed := true
+            };
+            ps;
+          },
+        seg,
+      );
+    changed^ ? out : seg;
   }
   and of_piece = (f: updater, piece: Piece.t): Piece.t => {
     switch (piece) {
-    | Tile(t) => Tile(of_tile(f, t))
+    | Tile(t) =>
+      let t' = of_tile(f, t);
+      phys_equal(t', t) ? piece : Tile(t');
     | Grout(_)
     | Projector(_)
     | Secondary(_) => piece
     };
   }
   and of_tile = (f: updater, t: Tile.t): Tile.t => {
-    {
-      ...t,
-      children: List.map(~f=of_segment(f), t.children),
-    };
+    let children = List.map(~f=of_segment(f), t.children);
+    List.for_all2_exn(~f=(a, b) => phys_equal(a, b), children, t.children)
+      ? t
+      : {
+        ...t,
+        children,
+      };
   };
 
   let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t => (
