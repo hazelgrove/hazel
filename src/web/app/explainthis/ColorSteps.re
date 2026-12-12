@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type colorMap = Haz3lcore.Id.Map.t(string);
 
 /*[@deriving sexp]*/

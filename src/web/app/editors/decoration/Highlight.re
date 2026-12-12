@@ -32,7 +32,7 @@ let shard_svg =
 let multiline_shard =
     (
       num_lb: int,
-      {origin, last}: Measured.measurement,
+      { origin, last }: Measured.measurement,
       tips: (option(Nib.Shape.t), option(Nib.Shape.t)),
     ) =>
   List.init(num_lb + 1, ~f=i =>
@@ -116,7 +116,7 @@ let rows_of_segment =
     let next_start_shape =
       switch (Piece.nibs(p)) {
       | None => start_shape
-      | Some((_, {shape, _})) => Some(shape)
+      | Some((_, { shape, _ })) => Some(shape)
       };
     (next_start_shape, shard_data);
   }
@@ -299,7 +299,7 @@ let outline_path =
           x: lx(first),
           y: ty(first),
         }),
-        H({x: rx(first)}),
+        H({ x: rx(first) }),
       ];
 
     let right_side =
@@ -314,7 +314,7 @@ let outline_path =
                if (Float.equal(rx_cur, rx_next)) {
                  [];
                } else {
-                 [SvgUtil.Path.H({x: rx_next})];
+                 [SvgUtil.Path.H({ x: rx_next })];
                };
              } else {
                [];
@@ -323,7 +323,7 @@ let outline_path =
          })
       |> List.concat;
 
-    let bottom = [SvgUtil.Path.H({x: lx(last)})];
+    let bottom = [SvgUtil.Path.H({ x: lx(last) })];
 
     let rows_rev = List.rev(rows);
     let left_side =
@@ -338,7 +338,7 @@ let outline_path =
                if (Float.equal(lx_cur, lx_next)) {
                  [];
                } else {
-                 [SvgUtil.Path.H({x: lx_next})];
+                 [SvgUtil.Path.H({ x: lx_next })];
                };
              } else {
                [];

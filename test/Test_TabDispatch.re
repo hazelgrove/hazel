@@ -565,16 +565,8 @@ let padding_tests =
     /* ¿ is an existing implicit hole; ? is an explicit hole. Both sides
        must agree even when the right hole is on the next line. */
     padding_case("if true then¦\n", " ? else", "if true then ? else¦\n?"),
-    padding_case(
-      "if true then ¿ ¦\n¿",
-      "else",
-      "if true then ? else¦\n?",
-    ),
-    padding_case(
-      "if true then ¿¦\n",
-      " else ?",
-      "if true then ? else ¦?\n",
-    ),
+    padding_case("if true then ¿ ¦\n¿", "else", "if true then ? else¦\n?"),
+    padding_case("if true then ¿¦\n", " else ?", "if true then ? else ¦?\n"),
     padding_case("let x = 1¦\n¿", " in", "let x = 1 in¦\n?"),
     padding_case("let x = 1¦\n?", " in", "let x = 1 in¦\n?"),
     padding_case("let x = 1¦ ?", " in", "let x = 1 in¦ ?"),

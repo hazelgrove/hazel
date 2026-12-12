@@ -130,7 +130,7 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let float_op_of_menhir_ast = (op: AST.op_bin_float): op_bin_float => {
     switch (op) {
     | Plus => Plus
@@ -147,14 +147,14 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let string_op_of_menhir_ast = (op: AST.op_bin_string): op_bin_string => {
     switch (op) {
     | Concat => Concat
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let poly_op_of_menhir_ast = (op: AST.op_bin_poly): op_bin_poly => {
     switch (op) {
     | Equals => Equals
@@ -162,7 +162,7 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let bool_op_of_menhir_ast = (op: AST.op_bin_bool): op_bin_bool => {
     switch (op) {
     | And => And
@@ -170,7 +170,7 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let int_op_of_menhir_ast = (op: AST.op_bin_int): op_bin_num => {
     switch (op) {
     | Plus => Plus
@@ -185,7 +185,7 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let of_menhir_ast = (op: AST.bin_op): op_bin => {
     switch (op) {
     | IntOp(op_int) => Int(int_op_of_menhir_ast(op_int))
@@ -452,7 +452,7 @@ module rec Exp: {
     | HintedTest(e, hint) => HintedTest(of_core(e), of_core(hint))
     | Cons(e1, e2) => Cons(of_core(e1), of_core(e2))
     | ListConcat(e1, e2) => ListConcat(of_core(e1), of_core(e2))
-    | Filter(Filter({pat, act}), body) =>
+    | Filter(Filter({ pat, act }), body) =>
       Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
     | UnOp(op, e) => UnOp(Operators.of_core_op_un(op), of_core(e))

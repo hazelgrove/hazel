@@ -52,9 +52,9 @@ module EvaluatorEVMode: {
   let (let.) = (t1, s) => {
     let.trampoline (x, c) = t1;
     switch (s(x)) {
-    | Step({expr, side_effects, kind, is_value: true}) =>
+    | Step({ expr, side_effects, kind, is_value: true }) =>
       Trampoline.return((Final, side_effects, Some(kind), expr))
-    | Step({expr, side_effects, kind, is_value: false}) =>
+    | Step({ expr, side_effects, kind, is_value: false }) =>
       Trampoline.return((Uneval, side_effects, Some(kind), expr))
     | Constructor
     | Value
@@ -261,7 +261,7 @@ let rec evaluate =
        * as a visible duplicate sample instead of a silent suppression. */
       let delegations =
         switch (Option.map(~f=provenance_of_kind, kind)) {
-        | Some(Administrative({may_delegate: true}))
+        | Some(Administrative({ may_delegate: true }))
             when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => [
             (DHExp.rep_id(exp), call_stack),
             ...delegations,
@@ -495,7 +495,7 @@ let rec evaluate =
   );
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type limited_result =
   | LimitedCompleted((Exp.t, EvaluatorState.t))
   | StepLimitExceeded;

@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), eq)]
+[@deriving (show({ with_path: false }), eq)]
 type t = {
   folders: list(string),
   leaf: string,
@@ -71,7 +71,7 @@ let folder_position = (~current: int, paths: list(t)): folder_position => {
 
 let step_in_folder = (~current: int, ~by: int, paths: list(t)): int => {
   let idxs = folder_indices(~current, paths);
-  let {index_in_folder, folder_size} = folder_position(~current, paths);
+  let { index_in_folder, folder_size } = folder_position(~current, paths);
   let stepped = index_in_folder + by;
   stepped < 0 || stepped >= folder_size
     ? current : List.nth_exn(idxs, stepped);

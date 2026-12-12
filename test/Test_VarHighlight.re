@@ -16,7 +16,8 @@ let find_var_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term: {term: Var(n), _}, _}) when String.equal(n, name) => [
+    | InfoExp({ user_term: { term: Var(n), _ }, _ })
+        when String.equal(n, name) => [
         (id, info),
         ...acc,
       ]
@@ -34,7 +35,7 @@ let find_var_binding =
     | Some(_) => acc
     | None =>
       switch (info) {
-      | InfoPat({user_term: {term: Var(n), _}, _})
+      | InfoPat({ user_term: { term: Var(n), _ }, _ })
           when String.equal(n, name) =>
         Some((id, info))
       | _ => None
@@ -51,7 +52,7 @@ let find_tvar_binding =
     | Some(_) => acc
     | None =>
       switch (info) {
-      | InfoTPat({user_term: {term: Var(n), _}, _})
+      | InfoTPat({ user_term: { term: Var(n), _ }, _ })
           when TyVar.equal(n, TyVar.of_written(name)) =>
         Some((id, info))
       | _ => None
@@ -64,7 +65,7 @@ let find_tvar_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoTyp({user_term: {term: Var(n), _}, _})
+    | InfoTyp({ user_term: { term: Var(n), _ }, _ })
         when TyVar.equal(n, TyVar.of_written(name)) => [
         (id, info),
         ...acc,
@@ -217,7 +218,7 @@ let test_shadowing =
         Id.Map.fold(
           info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
           switch (info) {
-          | InfoPat({user_term: {term: Var("x"), _}, _})
+          | InfoPat({ user_term: { term: Var("x"), _ }, _ })
               when has_id(ids, id) => [
               id,
               ...acc,
@@ -335,12 +336,12 @@ let find_ctr_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term: {term: Constructor(n, _), _}, _})
+    | InfoExp({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
         (id, info),
         ...acc,
       ]
-    | InfoPat({user_term: {term: Constructor(n, _), _}, _})
+    | InfoPat({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
         (id, info),
         ...acc,
@@ -359,7 +360,7 @@ let find_ctr_def =
     | None =>
       switch (info) {
       | InfoTyp({
-          user_term: {term: Var(n), _},
+          user_term: { term: Var(n), _ },
           expects: ConstructorExpected(_, _),
           _,
         })

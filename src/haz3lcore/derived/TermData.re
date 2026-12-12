@@ -1,7 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type data = {
   skel: Skel.t,
   sort: Sort.t,
@@ -9,7 +9,7 @@ type data = {
   root_piece: Piece.t,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Id.Map.t(data);
 
 let empty: t = Id.Map.empty;
@@ -35,7 +35,7 @@ let root_tile = (id: Id.t, data: t): option(Tile.t) =>
 
 let sort = (id: Id.t, data: t): Sort.t =>
   switch (Id.Map.find(data, id)) {
-  | Some({sort, _}) => sort
+  | Some({ sort, _ }) => sort
   | None => Any
   };
 
@@ -44,7 +44,7 @@ let extremes_opt = (id: Id.t, data: t) =>
      to their maketerm hack, otherwise the extreme functions
      could be failwiths instead of options */
   switch (Id.Map.find(data, id)) {
-  | Some({skel, base_seg, _}) =>
+  | Some({ skel, base_seg, _ }) =>
     let (l, r) = Skel.range(skel);
     switch (List.nth_exn(base_seg, l), List.nth_exn(base_seg, r)) {
     | exception _ => None
@@ -80,7 +80,7 @@ let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
 
 /* The segment corresponding to the `id` term */
 let segment = (id: Id.t, data: t): option(Segment.t) => {
-  let+ {base_seg, skel, _} = Id.Map.find(data, id);
+  let+ { base_seg, skel, _ } = Id.Map.find(data, id);
   let (l, r) = Skel.range(skel);
   ListUtil.sublist((l, r + 1), base_seg);
 };

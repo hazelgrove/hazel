@@ -2,10 +2,10 @@ open Util;
 
 /* Specifies which environment bindings to capture for a sample.
  * This could be extended to specify other aspects of capture. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type capture_spec = {refs: Binding.s};
 
-let empty_capture_spec: capture_spec = {refs: []};
+let empty_capture_spec: capture_spec = { refs: [] };
 
 /* Maps expression/pattern IDs to their capture specifications.
  * Presence in this map means "collect a sample when evaluated". */
@@ -37,12 +37,12 @@ module Env = {
    * we refrain from retaining certain large un-educational values,
    * such as closures. Which values are made opaque can be modulated
    * via the below `elide` function */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type elided_value = CallStack.elided_value;
 
   /* A probe environment entry is a variable binding
    * along with its corresponding elided value */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type entry = {
     binding: Binding.t,
     value: elided_value,
@@ -50,7 +50,7 @@ module Env = {
 
   /* A probe environment is a summarized version of the
    * dynamic environment of the probed expression */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list(entry);
 
   let empty = [];
@@ -67,7 +67,7 @@ module Env = {
     | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
     };
 
-  let mk_entry = (env: Environment.t(Exp.t), {name, id, _}: Binding.t) =>
+  let mk_entry = (env: Environment.t(Exp.t), { name, id, _ }: Binding.t) =>
     switch (Environment.lookup(env, name)) {
     | Some(d) =>
       let binding =
@@ -95,12 +95,12 @@ module Env = {
     );
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type origin =
   | Probe
   | Print; /* Print statements for probes study */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   id: int, /* Primary ID (unique-ish) */
   syntax_id: Id.t, /* Syntax ID of probed expression */
@@ -156,13 +156,13 @@ let mk =
   step_end,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;
 
 /* Two orderings: RAW (newest-first; `extend` builds, `lookup`/`fold` reverse
  * on read) and FINALIZED (`finalize` converts once for display). */
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(list(sample));
 
   let empty = Id.Map.empty;
@@ -207,7 +207,7 @@ module Map = {
 
 /* Display mode for probe samples */
 module Window = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
     | Single /* Show one sample aligned with sightline */
     | Many; /* Show multiple samples in a scrollable window */
@@ -287,7 +287,7 @@ module Window = {
  * (drops) when no counterpart exists. Focus stores these alongside the
  * legacy coordinate projections, which derive from them and are slated
  * for deletion once consumers migrate. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type span_ref = {
   probe_id: Id.t,
   stack: CallStack.t,
@@ -321,7 +321,7 @@ module Focus = {
   /* Pending focus state for step-into functionality.
    * When set, the system will focus the matching sample
    * after evaluation completes. */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type pending_focus = {
     probe_id: Id.t, /* The probe we're stepping into */
     target_stack: CallStack.t /* The call stack to match */
@@ -336,7 +336,7 @@ module Focus = {
    * - seq: Sequence number of focused sample (for ordering-based correlation)
    * - step_range: (start, end) step counts of focused sample
    * - pending_focus: After step-into, where to focus when evaluation completes */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     call_stack: CallStack.t,
     index: int,
@@ -439,7 +439,10 @@ module Focus = {
      applications and applications with non-variable functions (e.g. lambdas). */
   let cur_var_ap = (info: Info.t): option(Id.t) =>
     switch (info) {
-    | InfoExp({user_term: {term: Ap(_, {term: Var(_), _}, _), _} as ap, _}) =>
+    | InfoExp({
+        user_term: { term: Ap(_, { term: Var(_), _ }, _), _ } as ap,
+        _,
+      }) =>
       Some(Exp.rep_id(ap))
     | _ => None
     };
@@ -526,7 +529,7 @@ module Selection = {
   };
 
   /* Categorizes why no samples are shown for a probe */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type empty_status =
     | NoSamplesExist /* Probe was never evaluated */
     | HiddenByPin /* Samples exist but filtered by current pin */
@@ -877,7 +880,7 @@ module Cursor = Focus;
    In a submodule to avoid type inference issues with Sample.t
    which has overlapping field names. */
 module Capture = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     probe_id: Id.t, /* the clicked sample's identity (with call_stack) */
     time: float,

@@ -1,13 +1,13 @@
 open Util;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type screen =
     | MainMenu
     | AgentChatInterface;
 
   /** Cycle: Edit → Converse → Plan → Edit. See [[next_session_mode]]. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type session_mode =
     | Converse
     | Edit
@@ -16,7 +16,7 @@ module Model = {
   /* Persisted via yojson/sexp (see Settings). Later-added fields carry
      [@default] so older persisted blobs still deserialize; the four
      undefaulted fields are original. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_screen: screen,
     api_key: option(string),
@@ -135,7 +135,7 @@ let active_supports_reasoning = (model: Model.t): bool => {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetApiKey(string)
     | SetActiveLlm(OpenRouter.AvailableLLMs.Model.llm_info)

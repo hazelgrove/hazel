@@ -32,7 +32,7 @@ jobs:
       - name: Set-up OCaml
         uses: ocaml/setup-ocaml@v3
         with:
-          ocaml-compiler: 5.2.0
+          ocaml-compiler: 5.4.1
           # Keyed on the run id, so never an exact hit, yet it uploads hundreds
           # of MB every run, crowding out the caches that do hit.
           dune-cache: false
@@ -43,14 +43,6 @@ jobs:
           export OPAMYES=1
           opam install dune
   
-      # `make change-deps` does not configure this itself, so it has to happen
-      # here for the lock file to resolve against the archive.
-      - name: Add opam repository archive
-        run: |
-          eval $(opam env)
-          export OPAMYES=1
-          opam repo add archive git+https://github.com/ocaml/opam-repository-archive
-
       - name: Set up Git
         run: |
           git config user.name "github-actions[bot]"

@@ -1,7 +1,7 @@
 name: Setup Hazel Toolchain
 description: >
-  Installs Node, OCaml 5.2.0 and Hazel's opam dependencies from the lock file,
-  then runs setup-zarith for the native BigInt runtime.
+  Installs Node, OCaml 5.4.1 and Hazel's opam dependencies from the lock file,
+  using the opam repositories that scripts/opam-repos.sh selects.
 
 # Two paths. When the cached `_opam` switch was built from this lock file by
 # this recipe (almost every run), it is complete: restoring it and loading the
@@ -34,7 +34,7 @@ runs:
     - name: Compute the switch cache key
       id: opam-key
       shell: bash
-      run: echo "key=${{ runner.os }}-opam-${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml') }}" >> "$GITHUB_OUTPUT"
+      run: echo "key=${{ runner.os }}-opam-5.4.1-${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml') }}" >> "$GITHUB_OUTPUT"
 
     # Exact key, no restore-keys: on a miss nothing is restored, and the path is
     # chosen by whether this restore actually succeeded, not by a lookup. A
@@ -60,7 +60,7 @@ runs:
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
       uses: ocaml/setup-ocaml@v3
       with:
-        ocaml-compiler: 5.2.0
+        ocaml-compiler: 5.4.1
         # Keyed on the run id, so never an exact hit, yet it uploads hundreds of
         # MB every run -- the churn that evicts the _opam entry below. In-run
         # caching is unaffected; DUNE_CACHE handles that.
@@ -73,15 +73,19 @@ runs:
         path: "_opam"
         key: ${{ steps.opam-key.outputs.key }}
         # Warm start from the newest entry: opam install is incremental.
-        restore-keys: ${{ runner.os }}-opam-
+        # The prefix names the compiler, so an older compiler's switch is never
+        # restored over this one.
+        restore-keys: ${{ runner.os }}-opam-5.4.1-
 
-    - name: Add opam repository archive
+    # Jane Street's repository (v0.18 previews) and opam-overlay/, as in
+    # `make deps`.
+    - name: Add Hazel's opam repositories
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         eval $(opam env)
         export OPAMYES=1
-        opam repo add archive git+https://github.com/ocaml/opam-repository-archive
+        scripts/opam-repos.sh
 
     - name: Install dependencies
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
@@ -90,7 +94,7 @@ runs:
         eval $(opam env)
         export OPAMYES=1
         export DUNE_CACHE=enabled
-        opam install . --deps-only --with-test --locked
+        LC_ALL=C opam install . --deps-only --with-test --locked
 
     - name: Clean opam switch
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
@@ -142,7 +146,3 @@ runs:
           || { echo "::error::the switch was built at a different path than $PWD/_opam"; exit 1; }
         cat _opam/.ci-env >> "$GITHUB_ENV"
         echo "$PWD/_opam/bin" >> "$GITHUB_PATH"
-
-    - name: Setup zarith native BigInt runtime
-      shell: bash
-      run: make setup-zarith

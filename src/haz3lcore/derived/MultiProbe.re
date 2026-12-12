@@ -134,7 +134,7 @@ open Poly;
 
 type selection_state = {seen_patterns: list(Id.t)};
 
-let empty_state: selection_state = {seen_patterns: []};
+let empty_state: selection_state = { seen_patterns: [] };
 
 type selection_env = {
   terms: TermMap.t,
@@ -154,51 +154,51 @@ let get_term = (id: Id.t, terms: TermMap.t): option(Language.Any.t) =>
 
 let term_is_hole = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({term: EmptyHole | MultiHole(_), _})
-  | Pat({term: EmptyHole | MultiHole(_), _})
-  | Typ({term: Unknown(Hole(EmptyHole | MultiHole(_))), _})
-  | TPat({term: EmptyHole | MultiHole(_), _}) => true
+  | Exp({ term: EmptyHole | MultiHole(_), _ })
+  | Pat({ term: EmptyHole | MultiHole(_), _ })
+  | Typ({ term: Unknown(Hole(EmptyHole | MultiHole(_))), _ })
+  | TPat({ term: EmptyHole | MultiHole(_), _ }) => true
   | _ => false
   };
 
 let term_is_parens = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({term: Parens(_), _})
-  | Pat({term: Parens(_), _})
-  | Typ({term: Parens(_), _}) => true
+  | Exp({ term: Parens(_), _ })
+  | Pat({ term: Parens(_), _ })
+  | Typ({ term: Parens(_), _ }) => true
   | _ => false
   };
 
 let term_is_tuple = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({term: Tuple(_), _})
-  | Pat({term: Tuple(_), _}) => true
+  | Exp({ term: Tuple(_), _ })
+  | Pat({ term: Tuple(_), _ }) => true
   | _ => false
   };
 
 let term_is_tuplabel = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({term: TupLabel(_, _), _})
-  | Pat({term: TupLabel(_, _), _}) => true
+  | Exp({ term: TupLabel(_, _), _ })
+  | Pat({ term: TupLabel(_, _), _ }) => true
   | _ => false
   };
 
 let term_is_list_literal = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({term: ListLit(_), _})
-  | Pat({term: ListLit(_), _}) => true
+  | Exp({ term: ListLit(_), _ })
+  | Pat({ term: ListLit(_), _ }) => true
   | _ => false
   };
 
 let term_is_if = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({term: If(_, _, _), _}) => true
+  | Exp({ term: If(_, _, _), _ }) => true
   | _ => false
   };
 
 let term_is_let = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({term: Let(_, _, _), _}) => true
+  | Exp({ term: Let(_, _, _), _ }) => true
   | _ => false
   };
 
@@ -210,13 +210,14 @@ let term_is_let = (term: Language.Any.t): bool =>
  * an expression that does have a value. */
 let term_is_mod_declaration = (term: Language.Any.t): bool =>
   switch (term) {
-  | Mod({term: ModLet(_, _) | ModType(_, _) | ModuleMod(_, _), _}) => true
+  | Mod({ term: ModLet(_, _) | ModType(_, _) | ModuleMod(_, _), _ }) =>
+    true
   | _ => false
   };
 
 let let_body_is_hole = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({term: Let(_, _, body), _}) => term_is_hole(Exp(body))
+  | Exp({ term: Let(_, _, body), _ }) => term_is_hole(Exp(body))
   | _ => false
   };
 
@@ -225,7 +226,7 @@ let let_body_is_hole = (term: Language.Any.t): bool =>
    function's place. */
 let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
   switch (Language.Statics.Map.lookup_exp(id, info_map)) {
-  | Some({elab_syn_ty, ana, _}) =>
+  | Some({ elab_syn_ty, ana, _ }) =>
     Language.Typ.is_arrow(elab_syn_ty) || Language.Typ.is_arrow(ana)
   | None =>
     Language.Statics.Map.ty_of(id, info_map)
@@ -657,7 +658,7 @@ let update_state_with_candidate =
   | Some(Pat(pat)) =>
     let binding_ids =
       collect_pattern_binding_ids(Language.Pat.bindings(pat), []);
-    {seen_patterns: binding_ids @ state.seen_patterns};
+    { seen_patterns: binding_ids @ state.seen_patterns };
   | _ => state
   };
 

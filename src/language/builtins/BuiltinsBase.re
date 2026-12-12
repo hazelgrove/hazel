@@ -430,11 +430,10 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp:
       binary((d1, d2) => {
-        let string_of: DHExp.t => option(string) =
-          d => {
-            let-unbox s = (Atom(String), d);
-            Some(s);
-          };
+        let string_of: DHExp.t => option(string) = d => {
+          let-unbox s = (Atom(String), d);
+          Some(s);
+        };
         let-unbox s1 = (Atom(String), d1);
         let-unbox xs = (ListLit, d2);
         let* xs' = List.map(~f=string_of, xs) |> Util.OptUtil.sequence;

@@ -152,10 +152,10 @@ let equality =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-    | (TupLabel({term: ExplicitNonlabel, _}, e1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, e2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, e2))
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
 
@@ -184,7 +184,7 @@ let equality =
             let* env1 = env1;
             let v = Environment.lookup(env1, x);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, x) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, x) => None
             | _ => v
             };
           };
@@ -192,7 +192,7 @@ let equality =
             let* env2 = env2;
             let v = Environment.lookup(env2, y);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, y) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, y) => None
             | _ => v
             };
           };
@@ -649,10 +649,10 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
-    | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, t2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t2))
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
 
@@ -879,7 +879,7 @@ let equality =
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     switch (f1, f2) {
-    | (Filter({pat: pat1, act: act1}), Filter({pat: pat2, act: act2})) =>
+    | (Filter({ pat: pat1, act: act1 }), Filter({ pat: pat2, act: act2 })) =>
       exp'(pat1, pat2) && act1 == act2
     | (Filter(_), _) => false
     | (Residue(_), Residue(_)) => f1 == f2
@@ -1040,13 +1040,13 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
    structural equality. */
 let with_annotations = (eq: equality): equality => {
   let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
-    (wrap, cmp, a, b) =>
-      IdTagged.with_annotation_trace(
-        ~trace=x => annotation_trace(wrap(x)),
-        ~eq=cmp,
-        a,
-        b,
-      );
+      (wrap, cmp, a, b) =>
+    IdTagged.with_annotation_trace(
+      ~trace=x => annotation_trace(wrap(x)),
+      ~eq=cmp,
+      a,
+      b,
+    );
   {
     exp: lift(e => Exp(e), eq.exp),
     pat: lift(p => Pat(p), eq.pat),

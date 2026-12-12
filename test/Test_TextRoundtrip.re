@@ -331,7 +331,7 @@ let deep_concave_count = (seg: Segment.t): int => {
       ~f=
         (n, p: Piece.t) =>
           switch (p) {
-          | Grout({shape: Concave, _}) => n + 1
+          | Grout({ shape: Concave, _ }) => n + 1
           | Tile(t) => n + List.sum((module Int), t.children, ~f=go)
           | _ => n
           },
@@ -364,8 +364,8 @@ let molds = (~keyword_sorts=true, seg: Segment.t): string => {
             let children = List.map(t.children, ~f=c => "[" ++ go(c) ++ "]");
             Some(String.concat(~sep=" ", label @ children) ++ sort);
           }
-        | Grout({shape: Concave, _}) => Some("{op hole}")
-        | Grout({shape: Convex, _}) => Some("{hole}")
+        | Grout({ shape: Concave, _ }) => Some("{op hole}")
+        | Grout({ shape: Convex, _ }) => Some("{hole}")
         | Projector(_) => Some("{projector}")
         | Secondary(_) => None,
     )

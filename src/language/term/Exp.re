@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -74,11 +74,10 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 let fresh: term => t = IdTagged.fresh;
 
 let hole = (tms: list(TermBase.Any.t)): term =>
@@ -269,61 +268,59 @@ let show_cls: cls => string =
   | Module => "Module expression"
   | ModuleExp => "Module definition";
 
-let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
-  e => {
-    switch (e.term) {
-    | Parens(e)
-    | Projector(_, e)
-    | Asc(e, _) => match_tup_label(e)
-    | TupLabel(elab, e') =>
-      switch (strip_wrappers(elab).term) {
-      | Label(name) => Some((name, e'))
-      | _ => None
-      }
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_)
-    | ModuleExp(_) => None
-    };
+let rec match_tup_label: t => option((LabeledTuple.label, t)) = e => {
+  switch (e.term) {
+  | Parens(e)
+  | Projector(_, e)
+  | Asc(e, _) => match_tup_label(e)
+  | TupLabel(elab, e') =>
+    switch (strip_wrappers(elab).term) {
+    | Label(name) => Some((name, e'))
+    | _ => None
+    }
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
 };
 
@@ -335,9 +332,8 @@ let dot_tuple_entry = (e1: t, e2: t): option(t) =>
   | _ => None
   };
 
-let get_label: t => option(LabeledTuple.label) = {
-  e => match_tup_label(e) |> Option.map(~f=fst);
-};
+let get_label: t => option(LabeledTuple.label) = e =>
+  match_tup_label(e) |> Option.map(~f=fst);
 
 // Typfun should be treated as a function here as this is only used to
 // determine when to allow for recursive definitions in a let binding.
@@ -569,23 +565,25 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) =>
-      {
-        ...exp,
-        annotation: {
-          /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
-             so re-idded results still display faithfully. Secondary and
-             shard provenance stay dropped: display of results is
-             AutoFormat and the tile-id references are invalidated. */
-          ...IdTagged.IdTag.mk_internal([Id.mk()]),
-          lexeme: exp.annotation.lexeme,
-        },
-      }
-      |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    {
+      ...exp,
+      annotation: {
+        /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
+           so re-idded results still display faithfully. Secondary and
+           shard provenance stay dropped: display of results is
+           AutoFormat and the tile-id references are invalidated. */
+        ...IdTagged.IdTag.mk_internal([Id.mk()]),
+        lexeme: exp.annotation.lexeme,
+      },
+    }
+    |> continue;
   (
     map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
     Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),

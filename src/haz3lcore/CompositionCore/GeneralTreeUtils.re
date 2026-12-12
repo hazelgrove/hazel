@@ -14,7 +14,7 @@ let subtree_of =
     : Statics.Map.t => {
   let map =
     switch (info) {
-    | InfoExp({user_term: term, _}) =>
+    | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
       | Let(pat, def, body) when Option.is_some(FunctionSugar.detect(pat)) =>
         /* The surface f(args) binder is only a function definition in
@@ -204,7 +204,7 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
         switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
+        | InfoExp({ co_ctx, _ }) => co_ctx
         | _ =>
           raise(
             Failure("Body of let/type alias/module is not an expression"),
@@ -274,7 +274,7 @@ let get_refs_to_after_pattern_edit =
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
         switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
+        | InfoExp({ co_ctx, _ }) => co_ctx
         | _ =>
           raise(
             Failure("Body of let/type alias/module is not an expression"),
@@ -316,7 +316,7 @@ let get_refs_to_after_pattern_edit =
       let head_name = Option.value_exn(sugar_head_name(p_old));
       let def_refs =
         switch (exp_to_info(def)) {
-        | InfoExp({co_ctx, _}) =>
+        | InfoExp({ co_ctx, _ }) =>
           VarMap.filter(
             ((n, _)) => List.mem(old_names, n, ~equal=Poly.equal),
             co_ctx,
@@ -343,7 +343,7 @@ let get_refs_to_after_pattern_edit =
 
 let get_var_names_from_pat = (curr: Info.t): list(string) => {
   switch (curr) {
-  | InfoPat({user_term: term, _}) => var_names_of_pat(term)
+  | InfoPat({ user_term: term, _ }) => var_names_of_pat(term)
   | _ => raise(Failure("Pat is not a pattern"))
   };
 };
@@ -358,12 +358,12 @@ let name_occurs_within =
     List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
     && (
       switch (info) {
-      | InfoExp({user_term, _}) =>
+      | InfoExp({ user_term, _ }) =>
         switch (Exp.term_of(user_term)) {
         | Var(n) => String.equal(n, name)
         | _ => false
         }
-      | InfoPat({user_term, _}) =>
+      | InfoPat({ user_term, _ }) =>
         switch (Pat.term_of(user_term)) {
         | Var(n) => String.equal(n, name)
         | _ => false

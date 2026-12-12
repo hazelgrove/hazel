@@ -58,7 +58,7 @@ let mk = (init: string): list(Action.t) => {
 
 let probed_str = (z: Zipper.t): string => {
   let root_segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
@@ -89,7 +89,7 @@ let auto = (~name, ~input, ~probed) =>
 
 let param_anchor_str = (z: Zipper.t): string => {
   let root_segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
@@ -286,7 +286,7 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     | None => fail("parse: " ++ program)
     };
   let root_segment = Zipper.unselect_and_zip(zipper);
-  let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
@@ -299,7 +299,10 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     Id.Map.fold(info_map, ~init=None, ~f=(~key as _id, ~data as info, acc) =>
       switch (acc, info) {
       | (Some(_), _) => acc
-      | (None, Info.InfoExp({user_term: {term: Ap(_, fexpr, _), _}, _})) =>
+      | (
+          None,
+          Info.InfoExp({ user_term: { term: Ap(_, fexpr, _), _ }, _ }),
+        ) =>
         switch (IdTagged.term_of(fexpr)) {
         | Var(n) when n == fn =>
           switch (Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)) {
@@ -388,7 +391,7 @@ let all_probed_strs = (program: string): list(string) => {
     | None => fail("parse: " ++ program)
     };
   let root_segment = Zipper.unselect_and_zip(zipper);
-  let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);

@@ -142,7 +142,7 @@ let send_llm_request =
   let send_started_at = JsUtil.timestamp();
   let acc = OpenRouter.Utils.StreamAccumulator.create();
   let on_chunk = (chunk: API.Json.t): unit => {
-    let {content_delta, reasoning_delta}: OpenRouter.Utils.StreamAccumulator.delta =
+    let { content_delta, reasoning_delta }: OpenRouter.Utils.StreamAccumulator.delta =
       OpenRouter.Utils.StreamAccumulator.feed(acc, chunk);
     /* Suppress empty deltas (many providers emit role-only or
        keepalive-style chunks). StreamDelta gating by flight_seq still
@@ -184,7 +184,7 @@ let send_llm_request =
       schedule_action(
         Action.HandleLLMResponse(reply, chat_id, main_flight_seq, elapsed_ms),
       );
-    | OpenRouter.Model.Error({message, code}) =>
+    | OpenRouter.Model.Error({ message, code }) =>
       if (is_retryable_api_error(code) && retry_attempt < max_api_retries) {
         schedule_action(Action.RetryApiError(chat_id, retry_attempt));
       } else {
@@ -502,7 +502,11 @@ let stop_agentic_loop =
         (
           {
             ...
-              Utils.append_message(~chat_id=pending_chat_id, cancelled, model),
+              Utils.append_message(
+                ~chat_id=pending_chat_id,
+                cancelled,
+                model,
+              ),
             pending_dispatch_send: None,
           },
           editor |> Updated.return,

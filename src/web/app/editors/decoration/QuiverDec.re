@@ -169,7 +169,7 @@ let delimiter_nodes =
        let apply_attrs =
          switch (on_apply, d.of_shard) {
          | (Some(f), Some((tid, _))) => [
-             Attr.on_pointerdown(evt =>
+             Attr.on_pointerdown_js_of_ocaml(evt =>
                Js_of_ocaml.Js.to_bool(evt##.metaKey)
                || Js_of_ocaml.Js.to_bool(evt##.ctrlKey)
                  ? Effect.Many([
@@ -251,7 +251,7 @@ let flagpole_geometry =
 };
 
 let flagpole_view = (~font_metrics, ~row, ~col, ~caret_form, body) => {
-  let {top, left, width, height}: DecUtil.fdims =
+  let { top, left, width, height }: DecUtil.fdims =
     flagpole_geometry(~font_metrics, ~row, ~col, ~caret_form);
   div(
     ~attrs=[

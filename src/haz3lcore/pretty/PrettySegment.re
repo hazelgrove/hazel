@@ -449,7 +449,7 @@ let is_compound_prefix = (p: Piece.t): bool =>
    a HardBreak before it so it lands on its own line. */
 let is_trailing_hole = (p: Piece.t): bool =>
   switch (p) {
-  | Grout({shape: Convex, _}) => true
+  | Grout({ shape: Convex, _ }) => true
   | Tile(t) when Tile.is_explicit_hole(t) => true
   | _ => false
   };
@@ -511,7 +511,7 @@ let is_right_convex = (p: Piece.t): bool =>
     | (_, Convex) => true
     | _ => false
     }
-  | Grout({shape: Convex, _}) => true
+  | Grout({ shape: Convex, _ }) => true
   | Projector(_) => true
   | _ => false
   };
@@ -636,7 +636,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     switch (content) {
     | [
         Tile(
-          {form: Form.Compound(Parens | Ap | ListLit | ModBody), _} as dt,
+          { form: Form.Compound(Parens | Ap | ListLit | ModBody), _ } as dt,
         ),
       ]
         when s.hanging_delimiters && !List.is_empty(dt.children) =>
@@ -645,7 +645,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       switch (Tile.contained_children(dt)) {
       | [(_, inner_child, _)] =>
         /* Group so the hanging content goes flat when it fits */
-        let {edge, soft_semis} = delimited_breaks(dt, inner_child);
+        let { edge, soft_semis } = delimited_breaks(dt, inner_child);
         let inner =
           child_doc(
             {
@@ -859,7 +859,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Parens | Ap | ListLit | ModBody) =>
     switch (triples) {
     | [(_, content_child, _)] =>
-      let {edge, soft_semis} = delimited_breaks(t, content_child);
+      let { edge, soft_semis } = delimited_breaks(t, content_child);
       let inner =
         child_doc(
           {
@@ -1376,7 +1376,7 @@ and build_infix_chain_doc =
              `... == {` ... `} end`) */
           let hangable =
             switch (actual_operand) {
-            | [Tile({form: Form.Compound(ModBody), children, _})]
+            | [Tile({ form: Form.Compound(ModBody), children, _ })]
                 when !List.is_empty(children) =>
               true
             | _ => false

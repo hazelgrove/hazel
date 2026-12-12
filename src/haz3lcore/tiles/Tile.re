@@ -6,7 +6,7 @@ exception Ambiguous_molds;
 exception Invalid_mold;
 exception Empty_tile;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
 let label = (t: t): Label.t => Form.label_of(t.form);
@@ -129,7 +129,7 @@ let shapes = (t: t) => {
 /* Whole-form left nib (unlike [nibs], ignores which shards are present) */
 let has_concave_left_nib = (t: t): bool =>
   switch (mold(t).nibs) {
-  | ({shape: Concave(_), _}, _) => true
+  | ({ shape: Concave(_), _ }, _) => true
   | _ => false
   };
 
@@ -207,7 +207,7 @@ let effective_label = (t: t): list(string) =>
   List.map(~f=List.nth_exn(label(t)), t.shards);
 
 // postcond: output segment is nonempty
-let disassemble = ({id, form, sort, shards, children}: t): segment => {
+let disassemble = ({ id, form, sort, shards, children }: t): segment => {
   let shards = split_shards(id, form, sort, shards);
   Aba.mk(shards, children)
   |> Aba.join(s => [to_piece(s)], Fn.id)

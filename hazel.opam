@@ -7,25 +7,29 @@ license: "MIT"
 homepage: "https://github.com/hazelgrove/hazel"
 bug-reports: "https://github.com/hazelgrove/hazel/issues"
 depends: [
-  "dune" {>= "3.16"}
-  "ocaml" {>= "5.2.0"}
+  "dune" {>= "3.17"}
+  "ocaml" {>= "5.4.0"}
   "menhir" {>= "2.0"}
   "yojson"
-  "reason" {>= "3.12.0"}
+  "reason" {>= "3.18.0"}
   "ppx_yojson_conv_lib"
   "ppx_yojson_conv"
   "ppx_blob"
   "bisect_ppx"
   "omd" {>= "2.0.0~alpha4"}
   "ezjs_idb"
-  "bonsai"
+  "bonsai" {>= "v0.18~preview"}
+  "bonsai_web" {>= "v0.18~preview"}
+  "virtual_dom" {>= "v0.18~preview"}
+  "js_of_ocaml" {>= "6.4.0"}
   "ppx_deriving"
   "ptmap"
-  "uuidm" {= "0.9.8"}
+  "uuidm" {>= "0.9.10"}
   "unionFind"
-  "ocamlformat"
+  "ocamlformat" {= "0.29.0"}
   "junit_alcotest" {>= "2.2.0" & with-test}
-  "ocaml-lsp-server"
+  "alcotest" {>= "1.10.0" & with-test}
+  "ocaml-lsp-server" {>= "1.26.1"}
   "ocaml-index"
   "qcheck"
   "qcheck-alcotest"
@@ -50,3 +54,9 @@ build: [
   ]
 ]
 dev-repo: "git+https://github.com/hazelgrove/hazel.git"
+# bisect_ppx 2.8.3, the latest release, caps ppxlib < 0.36, and its master does
+# not build against ppxlib's 5.2 AST. Use the branch of the open upstream PR
+# ocaml-ppx/bisect_ppx#448 ("Support ppxlib.0.36.0") until it is released.
+pin-depends: [
+  ["bisect_ppx.2.8.3" "git+https://github.com/patricoferris/bisect_ppx.git#7061d643ff492b0045796357ee6917ded21fb1f0"]
+]

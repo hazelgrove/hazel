@@ -466,7 +466,7 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
               ~f=
                 (g: Exp.t) =>
                   switch (g.term) {
-                  | TupLabel({term: Label(gname), _}, members) =>
+                  | TupLabel({ term: Label(gname), _ }, members) =>
                     colors_of_group(gname, members)
                   | _ => []
                   },

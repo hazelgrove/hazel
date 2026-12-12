@@ -31,21 +31,21 @@ include Language.FormId;
  * information from the grammar. Currently all forms fall into two
  * classes: Either only the leading delimiter triggers expansion,
  * or the leading and trailing delimiters trigger expansion */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type expansion =
   | Non /* Non-expandind: Placeholder for atomic forms */
   | L /* Leading-only: All keyword forms and some special cases */
   | LT; /* Leading and trailing: Used for parethesis-like things */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type expansions = list((Token.t, (Label.t, Direction.t)));
 
 /* Sort-aware expansions include the form's sort for filtering */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sorted_expansions = list((Token.t, Sort.t, Label.t, Direction.t));
 
 /* A label, a mold, and expansion behavior together determine a form. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type def = {
   label: Label.t,
   mold: Mold.t,
@@ -419,7 +419,7 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
  * have real molds that must govern. */
 let symbolic_delim_prefixes: list(Token.t) =
   forms
-  |> List.filter_map(~f=((_, {label, _}: def)) =>
+  |> List.filter_map(~f=((_, { label, _ }: def)) =>
        List.length(label) >= 2 ? List.tl(label) : None
      )
   |> List.concat
@@ -463,7 +463,7 @@ let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
 let amiguous_polymorphs: list(Token.t) = {
   let single_token_labels =
     forms
-    |> List.filter_map(~f=((_, {label, _})) =>
+    |> List.filter_map(~f=((_, { label, _ })) =>
          switch (label) {
          | [token] => Some(token)
          | _ => None
@@ -472,7 +472,7 @@ let amiguous_polymorphs: list(Token.t) = {
     |> Token.sort_uniq;
   let appears_in_other_forms = (target_token: Token.t): bool => {
     forms
-    |> List.exists(~f=((_, {label, _})) =>
+    |> List.exists(~f=((_, { label, _ })) =>
          switch (label) {
          | [token] when String.equal(token, target_token) => false
          | label => List.mem(label, target_token, ~equal=Poly.equal)
@@ -549,7 +549,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
 
 module Expansion = {
   /* Sort-agnostic expansion info (for backward compatibility) */
-  let expanding_of = ({expansion, label, _}: def): option(expansions) =>
+  let expanding_of = ({ expansion, label, _ }: def): option(expansions) =>
     switch (expansion, label) {
     | (L, [hd, ..._]) => Some([(hd, (label, Direction.Left))])
     | (LT, [hd, ..._]) =>
@@ -570,7 +570,7 @@ module Expansion = {
      they produce Exp. This causes issues for forms like | that can follow
      ascribed expressions. See Insert.re for the special case handling. */
   let sorted_expanding_of =
-      ({expansion, label, mold}: def): option(sorted_expansions) => {
+      ({ expansion, label, mold }: def): option(sorted_expansions) => {
     let (l_nib, r_nib) = mold.nibs;
     switch (expansion, label) {
     | (L, [hd, ..._]) => Some([(hd, l_nib.sort, label, Direction.Left)])
@@ -692,7 +692,7 @@ let compound_defs: Label.t => list((family, Mold.t)) = {
     Stdlib.Hashtbl.create(256);
   List.iter(
     ~f=
-      ((fam, {label, mold, _}: def)) => {
+      ((fam, { label, mold, _ }: def)) => {
         let prev = Option.value(Hashtbl.find_opt(tbl, label), ~default=[]);
         Hashtbl.replace(tbl, label, prev @ [(fam, mold)]);
       },

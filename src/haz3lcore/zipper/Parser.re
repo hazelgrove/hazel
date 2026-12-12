@@ -103,7 +103,7 @@ let is_split_point = (c: string, z: Zipper.t): bool =>
 let strip_trailing_grout = (seg: Segment.t): Segment.t => {
   let rec strip_right = (rev_seg: Segment.t): Segment.t =>
     switch (rev_seg) {
-    | [Grout({shape: Convex, _}), ...rest] => rest
+    | [Grout({ shape: Convex, _ }), ...rest] => rest
     | [Secondary(_) as s, ...rest] =>
       switch (strip_right(rest)) {
       | stripped when stripped != rest => [s, ...stripped]
@@ -246,7 +246,7 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({segment, refractors}) =>
+    | Ok({ segment, refractors }) =>
       /* Like Zipper.insert_segment, but regrout with Left so the caret
          lands BEFORE any grout a body-less fragment opens (matching the
          typing path), not after it. */

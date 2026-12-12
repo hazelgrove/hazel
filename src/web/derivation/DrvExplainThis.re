@@ -141,7 +141,7 @@ let label_view = (~label) =>
 
 let premises_view =
     (
-      ~spec as {prems, tests, _}: RuleSpec.t,
+      ~spec as { prems, tests, _ }: RuleSpec.t,
       ~rule,
       ~color_map: ColorSteps.t,
       ~globals,
@@ -211,7 +211,7 @@ let rule_example_view_of_info =
       Attr.class_("drv-explainthis-section"),
     ],
     switch (info.rule) {
-    | Some({spec, rule}) =>
+    | Some({ spec, rule }) =>
       deduction_view(
         ~spec,
         ~rule=Some(RuleImage.to_image(rule)),

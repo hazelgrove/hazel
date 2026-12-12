@@ -94,7 +94,7 @@ module ServerMessage = {
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
  * `Active`), the rest are benchmarked against it (WorkerMetrics). Strings and
  * `all_of_encoding` are ppx-derived — no hand-maintained name lists. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type encoding =
   | Direct
   | Marshal
@@ -160,18 +160,18 @@ module DirectEncoding: ENCODING = {
            return total;
          })|},
     );
-  let size: 'a. 'a => Core.Byte_units.t =
-    x =>
-      Core.Byte_units.of_bytes_int(
-        Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
-      );
+  let size: 'a. 'a => Core.Byte_units.t = x =>
+    Core.Byte_units.of_bytes_int(
+      Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
+    );
   let size_request = (r: request) => size(r);
   let size_response = (r: response) => size(r);
 };
 
 /* jsoo Marshal (iterative → depth-safe) to a flat string clone copies without
  * recursing. The active encoding and the #2368 fix. */
-module MarshalEncoding: ENCODING = {
+module MarshalEncoding:
+  ENCODING with type request = string and type response = string = {
   type request = string;
   type response = string;
   let encode_request = (req: ClientMessage.t): request =>
@@ -230,7 +230,7 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -319,7 +319,7 @@ let planned_reuse:
   ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{ expr, eval_info_map, prev } = req_value;
   let stream =
     if (!wants_incremental(req_value)) {
       Language.IncrEval.empty;
@@ -358,15 +358,14 @@ let take_planned_reuse =
  * against the slice itself. */
 let eval_total = ref(Core.Time_ns.Span.zero);
 
-let timed_eval: 'a. (unit => 'a) => 'a =
-  f => {
-    let (span, x) = TimeUtil.timed(f);
-    eval_total := Core.Time_ns.Span.(eval_total^ + span);
-    x;
-  };
+let timed_eval: 'a. (unit => 'a) => 'a = f => {
+  let (span, x) = TimeUtil.timed(f);
+  eval_total := Core.Time_ns.Span.(eval_total^ + span);
+  x;
+};
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{ expr, eval_info_map, prev } = req_value;
   let planned = take_planned_reuse(expr);
   switch (
     Language.Evaluator.start_yielding_evaluation(
@@ -384,7 +383,7 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
 
 let is_latest = (model, request_id) =>
   switch (model.latest_request) {
-  | Some({request_id: latest_request_id, _}) =>
+  | Some({ request_id: latest_request_id, _ }) =>
     request_id == latest_request_id
   | None => false
   };
@@ -392,8 +391,13 @@ let is_latest = (model, request_id) =>
 /* All worker→client messages cross postMessage in the Active encoding
  * (see ENCODING above): posting the live value graph overflows Chrome's
  * structured clone on deep results (#2368). */
+/* Messages cross postMessage as JS strings, not OCaml strings: under
+   js_of_ocaml those coincide, but a wasm_of_ocaml worker's OCaml strings
+   are Wasm GC arrays, which postMessage cannot clone. */
 let post_message = (msg: ServerMessage.t): unit =>
-  Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
+  Js_of_ocaml.Worker.post_message(
+    Js_of_ocaml.Js.bytestring(Active.encode_response(msg)),
+  );
 
 let post_batch_result = (model, request_id, completed) =>
   if (is_latest(model, request_id)) {
@@ -437,7 +441,7 @@ let flush_stream_update = (model, request_id, key, evaluation) => {
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
 let post_ack = (request: Request.t) =>
-  post_message(ServerMessage.Ack({request_id: request.request_id}));
+  post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
 let post_reuse_plan = (model, request: Request.t) =>
   if (is_latest(model, request.request_id)) {
@@ -452,7 +456,9 @@ let post_reuse_plan = (model, request: Request.t) =>
 /* Dom_html.window is unavailable in a worker, so go through the global
  * object for setTimeout. */
 let schedule_async = callback =>
-  ignore(Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), 0.));
+  ignore(
+    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
+  );
 
 let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
   switch (remaining) {
@@ -493,7 +499,7 @@ and begin_latest_batch = model =>
       ...model,
       runtime: Idle,
     }
-  | Some({request_id, batch}) =>
+  | Some({ request_id, batch }) =>
     evaluate_next_batch_item(model, request_id, [], batch)
   }
 and finish_current_item = (model, running, response) =>
@@ -604,5 +610,8 @@ let install_message_handler = () => {
     });
   };
 
-  Js_of_ocaml.Worker.set_onmessage(on_request);
+  Js_of_ocaml.Worker.set_onmessage(
+    (data: Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string)) =>
+    on_request(Js_of_ocaml.Js.to_bytestring(data))
+  );
 };
