@@ -13,6 +13,8 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | Perform(Action.t)
+    /* Ask for a new name for the binder at the caret, then Rename it */
+    | PromptRename
     | TAB
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
@@ -66,6 +68,7 @@ module Update = {
              | Cut
              | Reparse
              | Introduce
+             | Rename(_)
              | Probe(StepInto(_))
              | Format(_)
              | AdjustIndent(_, _)
@@ -91,6 +94,38 @@ module Update = {
         ? Animation.request([Animation.Actions.move("caret")]) : ();
 
       perform(action, model);
+    | PromptRename =>
+      /* A browser prompt, like the one for renaming a scratchpad. A refused
+         rename asks again, saying why, until Rename.go accepts the name or
+         the user cancels; performing it is the validation, so each attempt
+         costs one rename. */
+      let rec attempt = (~error: option(string)=?, default: string) =>
+        switch (
+          JsUtil.prompt(
+            Option.value_map(error, ~default="", ~f=e => e ++ "\n")
+            ++ "Rename to:",
+            default,
+          )
+        ) {
+        | None => model |> Updated.return_quiet
+        | Some(name) =>
+          switch (perform(Rename(name), model)) {
+          | updated => updated
+          | exception (Action.Failure.Exception(CantRename(error))) =>
+            attempt(~error, name)
+          }
+        };
+      switch (
+        Rename.current_name(
+          ~root=model.editor.root,
+          model.editor.state.zipper,
+        )
+      ) {
+      | Ok(old_name) => attempt(old_name)
+      | Error(error) =>
+        JsUtil.alert(error);
+        model |> Updated.return_quiet;
+      };
     | DebugConsole(key) =>
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;
@@ -231,6 +266,7 @@ module Selection = {
            ReparseCurrentEditor,
          ),
          of_shortcut(~action=action(Introduce), Introduce),
+         of_shortcut(~action=inject(PromptRename), RenameSymbol),
          of_shortcut(~action=action(Format(Indent)), ReIndent),
          of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
          of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
@@ -340,6 +376,9 @@ module Selection = {
     | {key: D("."), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _}
     | {key: D("."), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
+    /* F2 renames the symbol at the caret (VS Code convention) */
+    | {key: D("F2"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+      Some(Update.PromptRename)
     /* Shift+F10 opens context menu (VS Code convention) */
     | {key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _} =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
@@ -618,6 +657,11 @@ module View = {
         Effect.Many([
           paste_from_clipboard(),
           inject(ContextMenu(ContextMenu.Model.Close)),
+        ])
+      | RenameSymbol =>
+        Effect.Many([
+          inject(ContextMenu(ContextMenu.Model.Close)),
+          inject(PromptRename),
         ])
       | Perform(a) => inject(Perform(a))
       };

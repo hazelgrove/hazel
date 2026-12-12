@@ -248,6 +248,9 @@ let rec go =
          Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
        )
     |> return(CantIntroduce)
+  | Rename(name) =>
+    Rename.go(~root, name, z)
+    |> Result.map_error(~f=msg => Action.Failure.CantRename(msg))
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     /* A char-level selection (one starting or ending inside a token) holds

@@ -9,7 +9,7 @@ open Poly;
  *
  * State, rendering, and keyboard handling all live in `Util.Menu`. This
  * file is the editor-specific *contents*: builders for the rows (probe,
- * statics, goto, introduce, select term, projectors) plus caret-anchored
+ * statics, goto, rename, introduce, select term, projectors) plus caret-anchored
  * positioning. Each `*_data` builder returns a `list(Menu.item(command))`
  * for one menu section; `get_sections` assembles them in order. */
 
@@ -66,6 +66,7 @@ let pos_style =
 module Shortcuts = {
   let manual_probe = () => Os.is_mac^ ? "⌘E" : "Ctrl+E";
   let goto_definition = "F12";
+  let rename_symbol = "F2";
   let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
   let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
   let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
@@ -82,7 +83,9 @@ module Shortcuts = {
  * the view layer supplies the text (see CodeEditable.perform_from_menu). */
 type command =
   | Perform(Action.t)
-  | PasteFromClipboard;
+  | PasteFromClipboard
+  /* Rename asks for the new name first (CodeEditable.PromptRename) */
+  | RenameSymbol;
 
 let action_item = (~shortcut=?, ~tooltip=?, ~enabled=true, label, action) =>
   Menu.action_item(
@@ -175,6 +178,22 @@ let jump_to_binding_data =
       ),
     ]
   | _ => []
+  };
+
+/* Offered wherever Rename has occurrences to rename: a binder, or a
+   reference to one, all of whose occurrences are visible. */
+let rename_data =
+    (info_map: Language.Statics.Map.t, z: Zipper.t)
+    : list(Menu.item(command)) =>
+  switch (Rename.occurrences(info_map, z)) {
+  | Ok(_) => [
+      command_item(
+        ~shortcut=Shortcuts.rename_symbol,
+        "Rename Symbol",
+        RenameSymbol,
+      ),
+    ]
+  | Error(_) => []
   };
 
 let introduce_data =
@@ -441,7 +460,7 @@ let get_sections =
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
-    introduce_data(ci),
+    rename_data(info_map, z) @ introduce_data(ci),
     /* Section 4: Probes/Statics (refractors) */
     refractor_actions_data(~ci, info_map, z),
     /* Section 5: Projectors (fold, livelits) */

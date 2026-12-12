@@ -1,0 +1,267 @@
+/* Rename (#1292): renaming the binder at the caret, or the one the
+   reference at the caret resolves to, together with every reference. */
+open Alcotest;
+open Haz3lcore;
+
+/* Perform Rename(name) on init (¦ marks the caret); the printed result
+   (with caret) or the failure. */
+let rename = (init: string, name: string): result(string, Action.Failure.t) =>
+  Test_Editing.perform_one(
+    Rename(name),
+    Test_Editing.parse_with_caret(init),
+  )
+  |> Result.map(~f=Test_Editing.printer);
+
+let result =
+  result(
+    string,
+    testable(Fmt.of_to_string(Action.Failure.show), Action.Failure.equal),
+  );
+
+let renames = (~name, init, new_name, expected) =>
+  test_case(name, `Quick, () =>
+    check(result, name, Ok(expected), rename(init, new_name))
+  );
+
+let refuses = (~name, init, new_name) =>
+  test_case(name, `Quick, () =>
+    switch (rename(init, new_name)) {
+    | Ok(printed) => fail("Expected a refusal, got " ++ printed)
+    | Error(CantRename(_)) => ()
+    | Error(e) => fail("Expected CantRename, got " ++ Action.Failure.show(e))
+    }
+  );
+
+/* Refused because new_name is not a name of the old one's kind there */
+let invalid_name = (~name, init, new_name) =>
+  test_case(name, `Quick, () =>
+    check(
+      result,
+      name,
+      Error(CantRename("\"" ++ new_name ++ "\" is not a valid name here.")),
+      rename(init, new_name),
+    )
+  );
+
+let tests = (
+  "Rename",
+  [
+    renames(
+      ~name="from a reference",
+      "let x = 1 in x + ¦x",
+      "count",
+      "let count = 1 in count + ¦count",
+    ),
+    renames(
+      ~name="from the binder",
+      "let ¦x = 1 in x + x",
+      "y",
+      "let ¦y = 1 in y + y",
+    ),
+    renames(
+      ~name="function parameter",
+      "fun ¦x -> x + 1",
+      "n",
+      "fun ¦n -> n + 1",
+    ),
+    renames(
+      ~name="binder inside a tuple pattern",
+      "let (a, ¦b) = (1, 2) in a + b",
+      "c",
+      "let (a, ¦c) = (1, 2) in a + c",
+    ),
+    renames(
+      ~name="only the indicated binding, not a shadowed one",
+      "let ¦x = 1 in let y = x in let x = 2 in x + y",
+      "z",
+      "let ¦z = 1 in let y = z in let x = 2 in x + y",
+    ),
+    renames(
+      ~name="the inner of two shadowing bindings",
+      "let x = 1 in let x = x + 1 in ¦x",
+      "x2",
+      "let x = 1 in let x2 = x + 1 in ¦x2",
+    ),
+    renames(
+      ~name="shadowing a name the scope does not use",
+      "let y = 1 in let ¦x = 2 in x",
+      "y",
+      "let y = 1 in let ¦y = 2 in y",
+    ),
+    renames(
+      ~name="constructor",
+      "type T = ¦A + B in A",
+      "C",
+      "type T = ¦C + B in C",
+    ),
+    renames(
+      ~name="caret inside a token is kept within the new name",
+      "let abc = 1 in ab¦c",
+      "xy",
+      "let xy = 1 in x¦y",
+    ),
+    renames(
+      ~name="caret inside a token falls back to before it",
+      "let abc = 1 in a¦bc",
+      "z",
+      "let z = 1 in ¦z",
+    ),
+    renames(
+      ~name="same name is a no-op",
+      "let x = 1 in ¦x",
+      "x",
+      "let x = 1 in ¦x",
+    ),
+    renames(
+      ~name="recursive function",
+      "let ¦f = fun n -> if n == 0 then 0 else f(n - 1) in f(3)",
+      "g",
+      "let ¦g = fun n -> if n == 0 then 0 else g(n - 1) in g(3)",
+    ),
+    renames(
+      ~name="constructor from a case pattern",
+      "type T = A(Int) + B in case A(1) | ¦A(n) => n | B => 0 end",
+      "C",
+      "type T = C(Int) + B in case C(1) | ¦C(n) => n | B => 0 end",
+    ),
+    renames(
+      ~name="type alias from an annotation",
+      "type T = Int in let x : ¦T = 1 in x",
+      "U",
+      "type U = Int in let x : ¦U = 1 in x",
+    ),
+    renames(
+      ~name="typfun type variable",
+      "typfun ¦a -> fun (x : a) -> x",
+      "b",
+      "typfun ¦b -> fun (x : b) -> x",
+    ),
+    renames(
+      ~name="poly type variable from the binder",
+      "let f : poly ¦a -> a -> a = typfun a -> fun x -> x in f",
+      "b",
+      "let f : poly ¦b -> b -> b = typfun a -> fun x -> x in f",
+    ),
+    renames(
+      ~name="poly type variable from a reference",
+      "let f : poly a -> ¦a -> a = typfun a -> fun x -> x in f",
+      "b",
+      "let f : poly b -> ¦b -> b = typfun a -> fun x -> x in f",
+    ),
+    renames(
+      ~name="variable bound by a forall proposition",
+      "forall ¦n -> n == n",
+      "m",
+      "forall ¦m -> m == m",
+    ),
+    /* Errors already in the program don't block a rename: only new
+       ones do. */
+    renames(
+      ~name="with an existing type error",
+      "let ¦x = 1 in x + true",
+      "y",
+      "let ¦y = 1 in y + true",
+    ),
+    renames(
+      ~name="with an existing free variable",
+      "let ¦x = 1 in x + zz",
+      "y",
+      "let ¦y = 1 in y + zz",
+    ),
+    renames(
+      ~name="with an existing bad application",
+      "let ¦x = 1 in x(2)",
+      "y",
+      "let ¦y = 1 in y(2)",
+    ),
+    /* The parse/print round trip of a multihole moves the caret to after
+       the token and prints the hole as ~, rename or not. */
+    renames(
+      ~name="with an existing multihole",
+      "let x = 1 in ¦x + 1 2",
+      "y",
+      "let y = 1 in y¦ + 1 ~2",
+    ),
+    refuses(~name="free variable", "let x = 1 in ¦y", "z"),
+    invalid_name(~name="not a name", "let x = 1 in ¦x + 2", "1"),
+    invalid_name(~name="keyword", "let x = 1 in ¦x", "let"),
+    invalid_name(~name="delimiter", "let x = 1 in ¦x", "then"),
+    invalid_name(~name="two tokens", "let x = 1 in ¦x", "a b"),
+    invalid_name(~name="empty", "let x = 1 in ¦x", ""),
+    invalid_name(~name="variable to constructor", "let x = 1 in ¦x", "X"),
+    invalid_name(
+      ~name="variable to a bool literal",
+      "let x = 1 in ¦x",
+      "true",
+    ),
+    invalid_name(
+      ~name="type alias to a base type from a reference",
+      "type T = Int in let x : ¦T = 1 in x",
+      "Int",
+    ),
+    invalid_name(
+      ~name="unused binder to a bool literal",
+      "let ¦x = 1 in 2",
+      "true",
+    ),
+    invalid_name(
+      ~name="unused binder to a constructor",
+      "let ¦x = 1 in 2",
+      "X",
+    ),
+    invalid_name(
+      ~name="unused binder to a wildcard",
+      "let ¦x = 1 in 2",
+      "_",
+    ),
+    invalid_name(
+      ~name="unused parameter to an int literal",
+      "fun ¦x -> 2",
+      "3",
+    ),
+    invalid_name(
+      ~name="type alias to a base type",
+      "type ¦T = Int in 1",
+      "Int",
+    ),
+    invalid_name(
+      ~name="constructor to a variable",
+      "type T = ¦A + B in A",
+      "a",
+    ),
+    refuses(
+      ~name="new name captures an inner reference",
+      "let ¦x = 1 in let y = 2 in x + y",
+      "y",
+    ),
+    refuses(
+      ~name="new name captures an outer reference",
+      "let x = 1 in let ¦y = 2 in x + y",
+      "x",
+    ),
+    /* A folded reference is not a tile the rename can relabel, so renaming
+       only the visible occurrences would change the program's meaning. */
+    test_case(
+      "an occurrence is hidden in a fold",
+      `Quick,
+      () => {
+        let folded =
+          Test_Editing.perform(
+            Test_Editing.parse_zipper("let x = 1 in §x + 1¦"),
+            [Test_Editing.fold, Move(Start)] @ Test_Editing.mv_r(4),
+          );
+        check(
+          result,
+          "refused",
+          Error(
+            CantRename(
+              "Some occurrences of this name are hidden (e.g. folded).",
+            ),
+          ),
+          Test_Editing.perform_one(Rename("y"), folded)
+          |> Result.map(~f=Test_Editing.printer),
+        );
+      },
+    ),
+  ],
+);

@@ -172,6 +172,7 @@ module Set = {
   let is_subset = (s, ~of_) =>
     Core.Set.Tree.is_subset(~comparator=Key.comparator, s, ~of_);
   let is_empty = Core.Set.Tree.is_empty;
+  let length = Core.Set.Tree.length;
   let to_list = Core.Set.Tree.to_list;
 };
 
