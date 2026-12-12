@@ -4,7 +4,7 @@
    globalThis.hazelLoadCounts. */
 open Js_of_ocaml;
 
-let now = (): float => Js.Unsafe.global##.performance##now();
+let now = (): float => Js.Unsafe.js_expr("performance.now()");
 
 let entries: ref(list((string, float, float, int, int))) = ref([]);
 
