@@ -268,7 +268,8 @@ let slides_ranges_agree = (dir, ()) => {
 /* A term bounded by a single tile: Select.tile is shard_range's direct
    result from every caret. The walk fallback selects it whole too, from
    every caret at or right of the tile's left edge (inside it included):
-   once the walk finds the tile, it finds it from every later caret. */
+   the walk first finds the tile with the caret at its left edge, and then
+   finds it from every later caret. */
 let single_tile_terms = () => {
   let text = "let f = fun x -> (x + [1, (2)]) in f(3)";
   switch (PersistentZipper.parse_text(~source="single", ~root=Exp, text)) {
@@ -310,6 +311,13 @@ let single_tile_terms = () => {
             | None when found^ => fail("walk lost the tile further right")
             | None => ()
             | Some(_) as w =>
+              if (! found^) {
+                switch (snd(z.relatives.siblings)) {
+                | [p, ..._] when Id.equal(Piece.id(p), lid) => ()
+                | _ =>
+                  fail("walk first found the tile away from its left edge")
+                };
+              };
               found := true;
               if (!Poly.equal(w, whole)) {
                 fail("walked range differs from Select.tile");
