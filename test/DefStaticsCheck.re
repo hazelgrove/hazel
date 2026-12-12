@@ -3,13 +3,15 @@ open Language;
 
 /* how two infos for one id differ, if they do: type and expected type
    ([types]), elaboration, class, runtime free variables, probe targets,
-   warnings, and for every sort the kinds of its marks. not compared yet,
-   where per-item infos still differ from whole-program ones:
-   [ty]/[elab_syn_ty] at spine roots (the hollow item's: [types] is off
-   there), [ctx] (a reused item keeps entries for names it doesn't use),
-   the full [co_ctx] (a root's holds the body hole; a top-level binder's,
-   none of the uses below), [scope_co_ctx], and the marks' contents
-   (types, ids) beyond their kinds */
+   warnings, the names in co_ctx ([co]; "$hole" aside, which a hollow
+   item's scaffolding leaves in roots and members), and for every sort the kinds of its
+   marks. not compared yet, where per-item infos still differ from
+   whole-program ones: [ty]/[elab_syn_ty] at spine roots (the hollow
+   item's: [types] is off there), [ctx] (a reused item keeps entries for
+   names it doesn't use), the co_ctx of a module member's binders (which
+   the member chain does not overlay; [co] is off inside a module
+   literal), [scope_co_ctx], and the marks' contents (types, ids) beyond
+   their kinds */
 let sorted = xs => List.sort_uniq(compare, xs);
 let runtime = co =>
   sorted(List.filter(IncrEval.is_runtime_dependency, CoCtx.names(co)));
@@ -76,7 +78,7 @@ let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
   | _ => Info.sort_of(a) == Info.sort_of(b) ? None : Some("sort")
   };
 
-/* an info's warnings */
+/* an info's warnings, and the names its co_ctx lists */
 let warnings = (i: Info.t): list(string) =>
   switch (i) {
   | InfoExp({warnings, _})
@@ -90,7 +92,21 @@ let warnings = (i: Info.t): list(string) =>
   | InfoSig(_)
   | InfoMPat(_) => []
   };
-let differ = (~types, a: Info.t, b: Info.t): option(string) =>
+let co_names = (i: Info.t): list(string) =>
+  switch (i) {
+  | InfoExp({co_ctx, _})
+  | InfoPat({co_ctx, _}) =>
+    sorted(List.filter(n => n != "$hole", CoCtx.names(co_ctx)))
+  | InfoDrv(_)
+  | Secondary(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_) => []
+  };
+
+let differ = (~types, ~co=true, a: Info.t, b: Info.t): option(string) =>
   switch (differ_parts(~types, a, b)) {
   | Some(d) => Some(d)
   | None when warnings(a) != warnings(b) =>
@@ -100,6 +116,14 @@ let differ = (~types, a: Info.t, b: Info.t): option(string) =>
       ++ "] / ["
       ++ String.concat(" ", warnings(b))
       ++ "]",
+    )
+  | None when co && co_names(a) != co_names(b) =>
+    Some(
+      "co_ctx {"
+      ++ String.concat(" ", co_names(a))
+      ++ "} / {"
+      ++ String.concat(" ", co_names(b))
+      ++ "}",
     )
   | None =>
     let (ka, kb) = (mark_kinds(a), mark_kinds(b));
@@ -188,6 +212,39 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
     List.iter(id => Hashtbl.replace(own, id, ()), IdTagged.ids(x));
     cont(x);
   };
+  /* the ids inside a module literal: its members' binders keep a
+     co_ctx of their own (see the header) */
+  let in_module = Hashtbl.create(256);
+  let inside = ref(false);
+  let mark = (cont, x) => {
+    if (inside^) {
+      List.iter(id => Hashtbl.replace(in_module, id, ()), IdTagged.ids(x));
+    };
+    cont(x);
+  };
+  let f_exp = (cont, e: Exp.t) =>
+    switch (e.term) {
+    | Module(_) =>
+      let was = inside^;
+      inside := true;
+      let r = mark(cont, e);
+      inside := was;
+      r;
+    | _ => mark(cont, e)
+    };
+  ignore(
+    Exp.map_term(
+      ~f_exp,
+      ~f_pat=mark,
+      ~f_typ=mark,
+      ~f_tpat=mark,
+      ~f_rul=mark,
+      ~f_mod=mark,
+      ~f_sig=mark,
+      ~f_mpat=mark,
+      t.term,
+    ),
+  );
   ignore(
     Exp.map_term(
       ~f_exp=grab,
@@ -319,7 +376,12 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
         | (Some(got), c) =>
           Option.iter(
             d => at(d ++ " vs monolithic"),
-            differ(~types=!Hashtbl.mem(spine, id), m, got),
+            differ(
+              ~types=!Hashtbl.mem(spine, id),
+              ~co=!Hashtbl.mem(in_module, id),
+              m,
+              got,
+            ),
           );
           Option.iter(
             d => at(d ++ " vs monolithic"),

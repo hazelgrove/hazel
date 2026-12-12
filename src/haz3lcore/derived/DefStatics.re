@@ -561,6 +561,22 @@ let remerge =
     List.rev(changes),
   );
 
+/* [co] without the uses [ids] made: scaffolding standing for terms */
+let without_uses = (ids: list(Id.t), co: CoCtx.t): CoCtx.t =>
+  List.filter_map(
+    ((n, es)) =>
+      switch (
+        List.filter(
+          (e: CoCtx.entry) => !List.exists(Id.equal(e.id), ids),
+          es,
+        )
+      ) {
+      | [] => None
+      | es => Some((n, es))
+      },
+    CoCtx.to_list(co),
+  );
+
 /* CoCtx.union([a, b]) in a pass over each, where its name lookups are
    linear: b's names a lacks (newest first), then a's (b's uses after
    their own). [b] is a union's or a filter of one, so its names are
@@ -696,6 +712,77 @@ let unused_overlay =
     unused_names(it, ~used, ~holes),
   );
 
+/* the co_ctx of a top-level item's binder infos, as the whole program
+   has it: their scope's, the items below ([scope_co]; the hollow item's
+   is its body hole's). TyDi reads it for names used but not yet bound.
+   a function definition's wrappers carry its name's
+   (FunctionSugar.add_binder_infos) */
+let binder_overlay = (it: item, ~scope_co: CoCtx.t): Id.Map.t(Info.t) => {
+  let binder =
+    switch (it.d_node.term) {
+    | Let(p, d, _) => Some(fst(FunctionSugar.binding(p, d)))
+    | ModuleExp(mp, _, _) => Some(MPat.to_pat(mp))
+    | _ => None
+    };
+  let patched = (info: Info.pat): Info.pat => {
+    ...info,
+    co_ctx: scope_co,
+  };
+  let ids = ref([]);
+  let f_pat = (cont, p: Pat.t) => {
+    ids := IdTagged.ids(p) @ ids^;
+    cont(p);
+  };
+  /* its own patterns, not those of the signatures it is ascribed */
+  let f_typ = (_, t: Typ.t) => t;
+  Option.iter(p => ignore(Pat.map_term(~f_pat, ~f_typ, p)), binder);
+  let m =
+    List.fold_left(
+      (m, id) =>
+        switch (Id.Map.find_opt(id, it.d_map)) {
+        | Some(Info.InfoPat(info)) =>
+          Id.Map.add(id, Info.InfoPat(patched(info)), m)
+        | _ => m
+        },
+      Id.Map.empty,
+      ids^,
+    );
+  /* the wrappers take their name's co_ctx */
+  List.fold_left(
+    (m, id) =>
+      switch (Id.Map.find_opt(id, m)) {
+      | Some(Info.InfoPat(name)) =>
+        List.fold_left(
+          (m, wid) =>
+            switch (Id.Map.find_opt(wid, it.d_map)) {
+            | Some(Info.InfoPat(w)) =>
+              Id.Map.add(
+                wid,
+                Info.InfoPat({
+                  ...w,
+                  co_ctx: name.co_ctx,
+                }),
+                m,
+              )
+            | _ => m
+            },
+          m,
+          fun_wrapper_ids(it.d_node, id),
+        )
+      | _ => m
+      },
+    m,
+    List.filter_map(
+      fun
+      | Ctx.VarEntry({id, _}) => Some(id)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
+      it.d_exports,
+    ),
+  );
+};
+
 /* [it] summed over the sum below. item statics hollows the continuation,
    so a spine root's info misses later items. the evaluator's reuse
    gating reads a root's elab_term, probe_targets and co_ctx, so each
@@ -767,10 +854,16 @@ let summarize =
     | None => Statics.Map.lookup_exp(it.d_id, it.d_map)
     | Some(_) => None
     };
+  /* without the synthetic body hole's use: scaffolding, not program */
   let raw_co =
     switch (Id.Map.find_opt(it.d_id, it.d_map)) {
     | Some(InfoExp({co_ctx, _}))
-    | Some(InfoMod({co_ctx, _})) => co_ctx
+    | Some(InfoMod({co_ctx, _})) =>
+      Option.fold(
+        ~none=co_ctx,
+        ~some=h => without_uses([h], co_ctx),
+        it.d_hole,
+      )
     | _ => CoCtx.empty
     };
   let s_co =
@@ -816,7 +909,8 @@ let summarize =
         );
       List.fold_left(
         (m, id) => Id.Map.add(id, info, m),
-        Id.Map.empty,
+        Option.is_some(it.d_hole)
+          ? binder_overlay(it, ~scope_co=co) : Id.Map.empty,
         IdTagged.ids(it.d_node),
       );
     | None => Id.Map.empty
@@ -1318,22 +1412,6 @@ let same_binding = (a: Exp.t, b: Exp.t): bool => {
     }
   );
 };
-
-/* [co] without the uses [ids] made: scaffolding standing for terms */
-let without_uses = (ids: list(Id.t), co: CoCtx.t): CoCtx.t =>
-  List.filter_map(
-    ((n, es)) =>
-      switch (
-        List.filter(
-          (e: CoCtx.entry) => !List.exists(Id.equal(e.id), ids),
-          es,
-        )
-      ) {
-      | [] => None
-      | es => Some((n, es))
-      },
-    CoCtx.to_list(co),
-  );
 
 /* the module item's own analysis on a surrogate def (hole : ty), which
    skips the def's co_ctx/probe view of its members, replicated by the
