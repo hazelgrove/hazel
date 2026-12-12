@@ -213,26 +213,22 @@ let tests = (
           ...e,
           term: Fun(p, body, Some(t), name),
         };
-        let parenthesize =
-          ExpToSegment.parenthesize(
-            ~parenthesization=Defensive,
-            ~show_filters=true,
-            ~show_ascriptions=true,
+        /* exp_to_segment parenthesizes once itself, so printing e shows
+           one pass and printing an already parenthesized e shows two. */
+        let one_pass = print_seg(exp_to_segment(e));
+        let two_passes =
+          print_seg(
+            exp_to_segment(
+              ExpToSegment.parenthesize(
+                ~parenthesization=Defensive,
+                ~show_filters=true,
+                ~show_ascriptions=true,
+                e,
+              ),
+            ),
           );
-        let once = parenthesize(e);
-        let twice = parenthesize(once);
-        check(
-          string,
-          "once",
-          "fun x:(Int) -> x",
-          print_seg(exp_to_segment(once)),
-        );
-        check(
-          string,
-          "twice",
-          print_seg(exp_to_segment(once)),
-          print_seg(exp_to_segment(twice)),
-        );
+        check(string, "one pass", "fun x:(Int) -> x", one_pass);
+        check(string, "two passes", one_pass, two_passes);
       | _ => Alcotest.fail("Failed to parse the function")
       }
     ),
