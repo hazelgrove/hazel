@@ -389,6 +389,81 @@ let tests = (
         );
       },
     ),
+    /* a handle is converted with no type, and read at the parameter's type
+       where a call has one, as the JS value would have been (^ticket(736)) */
+    test_case(
+      "a handle is read at a typed parameter as its JS value is",
+      `Quick,
+      () => {
+        let pair = value("fun (m, t) : (Int, Bool) -> if t then m else 0");
+        let h = HazelLibCore.handle_of(as_js("[3, true]"));
+        check(
+          string,
+          "a list as a typed tuple",
+          "3",
+          json(call(pair, [h])),
+        );
+        check(string, "again", "3", json(call(pair, [h])));
+        let inc = value("fun x : Float -> x +. 1.");
+        let five = HazelLibCore.handle_of(num(5.));
+        check(string, "an Int as a Float", "6", json(call(inc, [five])));
+        check(
+          string,
+          "as one of several arguments",
+          "8",
+          json(
+            call(
+              value("fun (a, b) : (Float, Float) -> a +. b"),
+              [five, num(3.)],
+            ),
+          ),
+        );
+        let ps = HazelLibCore.handle_of(as_js("[[1, true], [2, false]]"));
+        check(
+          string,
+          "tuples in a list, inside an object argument",
+          "2",
+          json(
+            call(
+              value(
+                "fun r : (ps = [(Int, Bool)], n = Int) -> case r.ps | (m, t) :: _ => if t then m + r.n else 0 | _ => 0 end",
+              ),
+              [HazelLibCore.js_object([("ps", ps), ("n", num(1.))])],
+            ),
+          ),
+        );
+        let tree =
+          HazelLibCore.handle_of(
+            as_js(
+              "{\"tag\":\"Flip\",\"value\":[2,{\"tag\":\"Flip\",\"value\":[3,{\"tag\":\"Done\"}]}]}",
+            ),
+          );
+        let sum =
+          value(
+            "type Cmd = + Done + Flip(Int, Cmd) in\n"
+            ++ "let sum = fun c : Cmd -> case c | Done => 0 | Flip(l, rest) => l + sum(rest) end in sum",
+          );
+        check(string, "a recursive type", "5", json(call(sum, [tree])));
+        check(
+          string,
+          "with no type, still a list",
+          "[3,true]",
+          json(call(value("fun x -> x"), [h])),
+        );
+        let ty =
+          switch (HazelLibCore.param_type(evaluated("fun x : Float -> x"))) {
+          | Some(ty) => ty
+          | None => fail("no parameter type")
+          };
+        check(
+          bool,
+          "read once a type: the same value at every call",
+          true,
+          HazelLibCore.handle_at(~recs=[], ty, five)
+          === HazelLibCore.handle_at(~recs=[], ty, five),
+        );
+      },
+    ),
     test_case(
       "no key of its own makes an object a handle",
       `Quick,
