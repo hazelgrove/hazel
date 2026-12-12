@@ -13,7 +13,7 @@ let order = (z: Zipper.t): Id.Map.t(int) =>
   Zipper.unselect_and_zip(z)
   |> Segment.ids
   |> List.fold(~init=(0, Id.Map.empty), ~f=((i, m), id) =>
-       (i + 1, Id.Map.mem(id, m) ? m : Id.Map.add(id, i, m))
+       (i + 1, Id.Map.mem(m, id) ? m : Id.Map.set(m, ~key=id, ~data=i))
      )
   |> snd;
 
@@ -26,13 +26,13 @@ let uses_of =
       is_def: Id.t => bool,
     )
     : list((Id.t, Id.t)) =>
-  Id.Map.fold(
-    (id, info, acc) =>
-      /* (each term once: under its own id, not its other pieces') */
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc)
+    /* (each term once: under its own id, not its other pieces') */
+    =>
       Id.equal(id, Language.Info.id_of(info))
         ? switch (
             Language.Info.get_binding_site(info),
-            Id.Map.find_opt(id, order),
+            Id.Map.find(order, id),
           ) {
           | (Some(def), Some(i)) when is_def(def) => [
               (i, (def, id)),
@@ -40,10 +40,8 @@ let uses_of =
             ]
           | (Some(_) | None, Some(_) | None) => acc
           }
-        : acc,
-    info_map,
-    [],
-  )
+        : acc
+    )
   |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
   |> List.map(~f=snd);
 

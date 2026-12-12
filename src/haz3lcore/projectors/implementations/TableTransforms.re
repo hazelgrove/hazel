@@ -58,8 +58,8 @@ let strip_parens =
 
 let get_type_from_info = (info: info): option(Typ.t) =>
   switch (info.statics) {
-  | Some(InfoExp({ty, ctx, _})) =>
-    let ty = Typ.normalize(ctx, ty);
+  | Some(InfoExp({ctx, _} as info)) =>
+    let ty = Typ.normalize(ctx, Statics.refined_by_ana(info));
     Typ.contains_unknown(ty) ? None : Some(ty);
   | _ => None
   };
@@ -68,14 +68,12 @@ let get_dynamic_type = (exp: Exp.t): option(Typ.t) => {
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
   IdTagged.rep_id(exp)
-  |> Id.Map.find_opt(_, info_map)
+  |> Id.Map.find(info_map, _)
   |> Option.bind(
        _,
        ~f=
          fun
-         | InfoExp(e) => {
-             Some(e.ty);
-           }
+         | InfoExp(e) => Some(e.elab_syn_ty)
          | _ => None,
      );
 };

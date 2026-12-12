@@ -150,7 +150,7 @@ type row_context = {
 };
 
 let get_term = (id: Id.t, terms: TermMap.t): option(Language.Any.t) =>
-  Id.Map.find_opt(id, terms);
+  Id.Map.find(terms, id);
 
 let term_is_hole = (term: Language.Any.t): bool =>
   switch (term) {
@@ -220,10 +220,18 @@ let let_body_is_hole = (term: Language.Any.t): bool =>
   | _ => false
   };
 
+/* Whether the term is a function: it synthesizes a function type, or a
+   function is what it is expected to be, as for a `?`-typed term in a
+   function's place. */
 let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
-  Language.Statics.Map.ty_of(id, info_map)
-  |> Option.map(~f=Language.Typ.is_arrow)
-  |> Option.value(~default=false);
+  switch (Language.Statics.Map.lookup_exp(id, info_map)) {
+  | Some({elab_syn_ty, ana, _}) =>
+    Language.Typ.is_arrow(elab_syn_ty) || Language.Typ.is_arrow(ana)
+  | None =>
+    Language.Statics.Map.ty_of(id, info_map)
+    |> Option.map(~f=Language.Typ.is_arrow)
+    |> Option.value(~default=false)
+  };
 
 let term_spans_multiple_rows =
     (id: Id.t, data: TermData.t, measured: Measured.t): bool =>
@@ -645,7 +653,7 @@ let rec collect_pattern_binding_ids =
 let update_state_with_candidate =
     (candidate_id: Id.t, env: selection_env, state: selection_state)
     : selection_state =>
-  switch (Id.Map.find_opt(candidate_id, env.terms)) {
+  switch (Id.Map.find(env.terms, candidate_id)) {
   | Some(Pat(pat)) =>
     let binding_ids =
       collect_pattern_binding_ids(Language.Pat.bindings(pat), []);
@@ -704,7 +712,7 @@ let rec select_rows =
  * but the evaluator stores samples keyed by the rep_id. If we probe a non-rep ID,
  * the sample lookup will fail. This ensures we always use the rep_id. */
 let normalize_to_rep_id = (id: Id.t, terms: TermMap.t): Id.t =>
-  switch (Id.Map.find_opt(id, terms)) {
+  switch (Id.Map.find(terms, id)) {
   | Some(term) => Language.Any.rep_id(term)
   | None => id
   };

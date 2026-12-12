@@ -163,10 +163,11 @@ PR is marked ready for review, and in the merge queue. It calls
 - **Static checks** — formatting and the strict-warning gate (`make ci-check`).
   Skipped on draft PRs and run when a PR is marked ready for review.
 - **Fast checks** — the suite under alcotest's `-q` filter, which skips the
-  `Slow`-tagged cases. Always runs, including on draft PRs.
-- **Full tests** — the full suite including the `Slow` QCheck property tests,
-  plus the Codecov upload. Runs only in the merge queue (`merge_group`) and on
-  `dev` so active feature branches do not saturate the runner limit.
+  `Slow`-tagged cases, plus the Codecov upload of that run's coverage. Always
+  runs, including on draft PRs.
+- **Full tests** — the full suite including the `Slow` QCheck property tests.
+  Runs only in the merge queue (`merge_group`) and on `dev` so active feature
+  branches do not saturate the runner limit.
 
 `Full tests` takes an order of magnitude longer than `Fast checks`, because the
 `Slow`-tagged cases are the large majority of the suite's runtime. If you want
