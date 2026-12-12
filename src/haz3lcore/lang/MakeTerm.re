@@ -2184,10 +2184,13 @@ module Incr = {
   let analyzed: ref(int) = ref(0); /* observability for tests */
   /* per-item parses that gave up for a whole parse; parity tests assert 0 */
   let fell_back = ref(0);
+  /* an item that won't parse alone, or whose parse lost its body hole or
+     separator */
+  exception Unparseable_item(string);
   /* a give-up the whole parse stands in for: a division that doesn't
-     recompose (Recompose) or an item that won't parse alone (a Failure:
-     this module's, or Skel.mk's). Said on the console; any other
-     exception is a bug, and raises */
+     recompose (Recompose) or an item that won't parse alone
+     (Unparseable_item). Said on the console; any other exception is a
+     bug, and raises */
   let fall_back = (where: string, exn: exn): unit => {
     incr(fell_back);
     print_endline(
@@ -2239,12 +2242,9 @@ module Incr = {
             exp(unsorted(Exp, skel, ps))
           ),
         )
-      /* nonconvex: Skel.mk raises, or fails in split_kids when a chain is
-         short of operands (an item without its body) */
-      | exception (
-                    Skel.Nonconvex_segment | Skel.Input_contains_secondary |
-                    Failure(_)
-                  ) =>
+      /* nonconvex: Skel.mk raises, as when a chain is short of operands
+         (an item without its body) */
+      | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
         None
       };
     switch (with_body_grout(attempt, pieces)) {
@@ -2295,12 +2295,9 @@ module Incr = {
           | _ => None
           }
         )
-      /* nonconvex: Skel.mk raises, or fails in split_kids when a chain is
-         short of operands (an item without its body) */
-      | exception (
-                    Skel.Nonconvex_segment | Skel.Input_contains_secondary |
-                    Failure(_)
-                  ) =>
+      /* nonconvex: Skel.mk raises, as when a chain is short of operands
+         (an item without its body) */
+      | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
         None
       };
     /* derived from the separator, so two parses of the same pieces agree */
@@ -2332,7 +2329,7 @@ module Incr = {
       switch (head, items) {
       | ([], _) => items
       | ([h], [m, ...ms]) when stands_in(h, m) => ms
-      | _ => failwith("MakeTerm.Incr: mod item lost its separator")
+      | _ => raise(Unparseable_item("mod item lost its separator"))
       };
     switch (with_body_grout(attempt, pieces)) {
     | Some((items, None)) => (behead(items), head)
@@ -2344,11 +2341,11 @@ module Incr = {
           [hole_id, ...head],
         )
       | Some(_) when cut => (items, [hole_id, ...head])
-      | _ => failwith("MakeTerm.Incr: mod item absorbed its `;`")
+      | _ => raise(Unparseable_item("mod item absorbed its `;`"))
       };
     /* a slice that won't read alone parses whole, never dropping its
        tiles */
-    | None => failwith("MakeTerm.Incr: mod item won't parse alone")
+    | None => raise(Unparseable_item("mod item won't parse alone"))
     };
   };
 
@@ -2392,7 +2389,7 @@ module Incr = {
           ~f_mpat=keep,
           e,
         );
-      found^ ? e : failwith("MakeTerm.Incr: body hole not found");
+      found^ ? e : raise(Unparseable_item("body hole not found"));
     };
     let e =
       switch (graft_spine(~rebuilt, hole_id, acc, e)) {
@@ -2416,7 +2413,7 @@ module Incr = {
         let (term, path) = graft_at(h, below, term);
         on_path(path);
         term;
-      | None => failwith("MakeTerm.Incr: inner item without a body hole")
+      | None => raise(Unparseable_item("inner item without a body hole"))
       };
     };
 
@@ -3042,7 +3039,7 @@ module Incr = {
           }
         ) {
         | r => Some(r)
-        | exception ((Recompose | Failure(_)) as exn) =>
+        | exception ((Recompose | Unparseable_item(_)) as exn) =>
           fall_back("parse_whole", exn);
           None;
         };
@@ -3256,7 +3253,7 @@ module Incr = {
       }
     ) {
     | r => Some(r)
-    | exception ((Recompose | Failure(_)) as exn) =>
+    | exception ((Recompose | Unparseable_item(_)) as exn) =>
       fall_back("parse_chain", exn);
       None;
     }
@@ -3330,7 +3327,7 @@ module Incr = {
           term_cache := Some((root, ends, entries));
           compose(~root, entries);
         }) {
-        | (Recompose | Failure(_)) as exn =>
+        | (Recompose | Unparseable_item(_)) as exn =>
           fall_back("term_of_root", exn);
           (
             switch (root == Sort.Mod, Id.Map.is_empty(masks)) {
@@ -3451,7 +3448,7 @@ module Incr = {
       : t =>
     switch (go_incr'(~ends, ~root, ~cache, seg)) {
     | r => r
-    | exception ((Recompose | Failure(_)) as exn) =>
+    | exception ((Recompose | Unparseable_item(_)) as exn) =>
       fall_back("go_incr", exn);
       root == Sort.Mod ? go_mod_root(seg) : go(seg);
     };
@@ -3527,10 +3524,7 @@ let sorted_syntax_data_memo =
     fresh(seg, () =>
       switch (skel_of(~sort=root, seg)) {
       /* no skel (a nonconvex segment): no terms */
-      | exception (
-                    Skel.Nonconvex_segment | Skel.Input_contains_secondary |
-                    Failure(_)
-                  ) => (
+      | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) => (
           TermMap.empty,
           Id.Map.empty,
           Id.Map.empty,
