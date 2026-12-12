@@ -2148,6 +2148,8 @@ let live_offside_view =
     ~on_close=() => local(SetDropdown(None)),
     (),
   );
+  let view_seg_line = (~text_only, segment) =>
+    view_seg(~background=false, ~text_only, Sort.Exp, segment);
   Node.div(
     ~attrs=[
       Attr.id(Id.cls(id)),
@@ -2164,13 +2166,10 @@ let live_offside_view =
     ],
     switch (empty_status, rich_content) {
     | (Some(status), _) => [empty_status_view(ctx, ~status, local)]
-    | (None, Some((sample, content))) =>
-      let view_seg_line = (~text_only, segment) =>
-        view_seg(~background=false, ~text_only, Sort.Exp, segment);
-      [rich_sample_view(ctx, view_seg_line, local, sample, content)];
+    | (None, Some((sample, content))) => [
+        rich_sample_view(ctx, view_seg_line, local, sample, content),
+      ]
     | (None, None) =>
-      let view_seg_line = (~text_only, segment) =>
-        view_seg(~background=false, ~text_only, Sort.Exp, segment);
       let indicated_sample_id =
         indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
       let sample_view =
@@ -2213,26 +2212,19 @@ let live_offside_view =
   );
 };
 
-/* The sample a rich view renders: the indicated one, else the first
- * selected. */
-let get_current = (~settings, info: info): option(Sample.t) => {
+/* The sample a rich view renders: the one most aligned with the cursor
+ * (the first sample when none is), as in the menu's `Hide …` item. */
+let get_current = (info: info): option(Sample.t) =>
   switch (info.dynamics, info.statics) {
   | (Some(di), Some(statics)) =>
-    let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
-    | Some(sample) => Some(sample)
-    | None =>
-      ListUtil.hd_opt(select_samples(~settings, ~id=info.id, ~ap_id, di))
-    };
+    Dynamics.Info.most_aligned_sample(Sample.Focus.cur_var_ap(statics), di)
   | _ => None
   };
-};
 
 /* The active rich renderer's rendering of the indicated sample's value,
  * if that renderer still applies to it, with that sample. */
 let rich_content =
     (
-      ~settings,
       model: probe_model,
       info: info,
       ~local: action => Ui_effect.t(unit),
@@ -2241,7 +2233,7 @@ let rich_content =
       ~sort,
     )
     : option((Sample.t, Node.t)) =>
-  switch (model.active_renderer, get_current(~settings, info)) {
+  switch (model.active_renderer, get_current(info)) {
   | (Some(pm), Some(sample)) =>
     switch (find(RichProbe.renderer_id_of_model(pm))) {
     | Some(renderer) when renderer.can_handle(sort, sample.value) =>
@@ -2269,7 +2261,6 @@ let rich_drawer_view =
     (
       ~local: action => Ui_effect.t(unit),
       ~overflowing: bool,
-      ~closable: bool=true,
       content: Node.t,
     )
     : Node.t =>
@@ -2277,21 +2268,17 @@ let rich_drawer_view =
     ~attrs=[
       Attr.classes(["rich-drawer"] @ (overflowing ? ["overflowing"] : [])),
     ],
-    (
-      closable
-        ? [
-          div(
-            ~attrs=[
-              Attr.classes(["rich-drawer-close"]),
-              Attr.title("Close"),
-              Attr.on_click(_ => local(ToggleModal(None))),
-            ],
-            [text("×")],
-          ),
-        ]
-        : []
-    )
-    @ [content],
+    [
+      div(
+        ~attrs=[
+          Attr.classes(["rich-drawer-close"]),
+          Attr.title("Close"),
+          Attr.on_click(_ => local(ToggleModal(None))),
+        ],
+        [text("×")],
+      ),
+      content,
+    ],
   );
 
 /* Rows the active rich renderer wants in the drawer, when it applies to
@@ -2304,15 +2291,12 @@ let rich_drawer_rows = (model: probe_model, info: info): option(int) => {
     };
   switch (model.active_renderer) {
   | Some(pm) =>
-    switch (
-      find(RichProbe.renderer_id_of_model(pm)),
-      get_current(~settings=Settings.s^, info),
-    ) {
+    switch (find(RichProbe.renderer_id_of_model(pm)), get_current(info)) {
     | (Some(r), Some(sample)) => r.drawer_rows(sort, sample.value)
     | _ => None
     }
   | None when model.auto_rich =>
-    switch (get_current(~settings=Settings.s^, info)) {
+    switch (get_current(info)) {
     | Some({value: exp, _}) =>
       List.find(renderers, ~f=(r: packed_renderer) =>
         r.auto_applies(sort, exp)
@@ -2493,7 +2477,6 @@ module M: Projector = {
 
   let modal_overlay =
       (
-        ~settings,
         model,
         info,
         ~local: action => Ui_effect.t(unit),
@@ -2502,9 +2485,7 @@ module M: Projector = {
         ~sort,
       )
       : list(Node.t) => {
-    switch (
-      rich_content(~settings, model, info, ~local, ~parent, ~view_seg, ~sort)
-    ) {
+    switch (rich_content(model, info, ~local, ~parent, ~view_seg, ~sort)) {
     | None => []
     | Some((_, content)) => [
         div(
@@ -2515,21 +2496,17 @@ module M: Projector = {
                 Attr.classes(["modal"]),
                 Attr.on_click(_ => Effect.Stop_propagation),
               ],
-              (
-                model.active_renderer != None
-                  ? [
-                    div(
-                      ~attrs=[
-                        Attr.classes(["modal-close-btn"]),
-                        Attr.title("Close"),
-                        Attr.on_click(_ => local(ToggleModal(None))),
-                      ],
-                      [text("×")],
-                    ),
-                  ]
-                  : []
-              )
-              @ [content],
+              [
+                div(
+                  ~attrs=[
+                    Attr.classes(["modal-close-btn"]),
+                    Attr.title("Close"),
+                    Attr.on_click(_ => local(ToggleModal(None))),
+                  ],
+                  [text("×")],
+                ),
+                content,
+              ],
             ),
           ],
         ),
@@ -2590,24 +2567,13 @@ module M: Projector = {
         | None => false
         }
       )
-        ? rich_content(
-            ~settings,
-            model,
-            info,
-            ~local,
-            ~parent,
-            ~view_seg,
-            ~sort,
-          )
+        ? rich_content(model, info, ~local, ~parent, ~view_seg, ~sort)
           |> Option.map(~f=((sample, content)) =>
                (
                  sample,
                  rich_drawer_view(
                    ~local,
                    ~overflowing=drawer_overflow,
-                   /* auto-rich (no explicit renderer) has nothing to close:
-                      dismissal would just re-trigger */
-                   ~closable=model.active_renderer != None,
                    content,
                  ),
                )
