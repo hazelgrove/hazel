@@ -3517,10 +3517,10 @@ let semantic_segment =
    an editor's parse cache */
 let semantic_parse =
     (~root: Sort.t, ~shared=?, source: Segment.t): (Segment.t, Exp.t) => {
-  let t0 = LoadCounts.now();
+  let t0 = Language.LoadCounts.now();
   let (seg, masks) = semantic_segment(~root, source);
   let r = (seg, Incr.term_of_root(~masks, ~ends=Read, ~root, ~shared?, seg));
-  LoadCounts.record(
+  Language.LoadCounts.record(
     "term of segment",
     t0,
     List.length(source),
@@ -3552,9 +3552,9 @@ let from_zip_for_sem_with_completion_impl = (z: Zipper.t, ~root: Sort.t) => {
 };
 
 let from_zip_for_sem_with_completion_counted = (z: Zipper.t, ~root: Sort.t) => {
-  let t0 = LoadCounts.now();
+  let t0 = Language.LoadCounts.now();
   let r = from_zip_for_sem_with_completion_impl(z, ~root);
-  LoadCounts.record("term of zipper", t0, 0, Hashtbl.hash(fst(r)));
+  Language.LoadCounts.record("term of zipper", t0, 0, Hashtbl.hash(fst(r)));
   r;
 };
 

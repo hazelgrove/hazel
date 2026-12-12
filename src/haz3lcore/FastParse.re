@@ -655,7 +655,7 @@ let parsed_of_text =
       text: string,
     )
     : result(parsed, string) => {
-  let t0 = LoadCounts.now();
+  let t0 = Language.LoadCounts.now();
   let r =
     parsed_of_text_impl(
       ~materialize,
@@ -664,7 +664,7 @@ let parsed_of_text =
       ~root,
       text,
     );
-  LoadCounts.record(
+  Language.LoadCounts.record(
     "parse text",
     t0,
     String.length(text),
