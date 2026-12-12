@@ -170,8 +170,12 @@ let apply = (f: Exp.t, arg: Exp.t): Exp.t => {
    has_type) holds across calls. */
 let handle_key = "__hazelValue";
 
+/* Handles made by handle_of, by identity: an object that merely carries a
+   __hazelValue key is not one, and is converted as the object it is */
+let handles: Js.Unsafe.any = Js.Unsafe.js_expr("new WeakSet()");
+
 let is_handle = (j: Js.Unsafe.any): bool =>
-  Js.to_string(Js.typeof(Js.Unsafe.get(j, handle_key))) != "undefined";
+  Js.to_bool(Js.Unsafe.meth_call(handles, "has", [|j|]));
 
 let js_string = (s: string): Js.Unsafe.any =>
   Js.Unsafe.inject(Js.string(s));
@@ -501,8 +505,11 @@ and constructor_of = (name: string, value: option(Exp.t)): Exp.t => {
 
 /* Hazel.value(x): x as a Hazel value, converted once, in a handle a call
    can be given in x's place (^ticket(551)) */
-let handle_of = (j: Js.Unsafe.any): Js.Unsafe.any =>
-  js_object([(handle_key, Js.Unsafe.inject(of_js(j)))]);
+let handle_of = (j: Js.Unsafe.any): Js.Unsafe.any => {
+  let h = js_object([(handle_key, Js.Unsafe.inject(of_js(j)))]);
+  ignore(Js.Unsafe.meth_call(handles, "add", [|h|]));
+  h;
+};
 
 let errors_js = (errs: list(string)): Js.Unsafe.any =>
   js_array(List.map(js_string, errs));

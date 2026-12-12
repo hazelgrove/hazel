@@ -393,13 +393,15 @@ let tests = (
       "an object that only resembles a handle is converted as an object",
       `Quick,
       () => {
-        let f =
-          value("fun r : (hazelValue = Int, y = Int) -> r.hazelValue + r.y");
-        check(
-          string,
-          "a near-miss key",
-          "3",
-          json(call(f, [as_js("{\"hazelValue\":1,\"y\":2}")])),
+        let id = value("fun x -> x");
+        List.iter(
+          ((name, src)) =>
+            check(string, name, src, json(call(id, [as_js(src)]))),
+          [
+            ("a string field", "{\"__hazelValue\":\"x\"}"),
+            ("a number field", "{\"__hazelValue\":7}"),
+            ("a null field", "{\"__hazelValue\":null}"),
+          ],
         );
       },
     ),
