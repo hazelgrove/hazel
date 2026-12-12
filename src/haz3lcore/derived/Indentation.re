@@ -355,6 +355,19 @@ and walk =
            module-rooted editor's top level has no braces */
         | (Some(prev), _) when is_module_semi(prev) =>
           not_top ? MemberLines.member_level(base) : base
+        /* a member starts at member level, after its `;` or at its head
+           (the member-line rule, MemberLines.member_line_sort), so a
+           head after a missing `;` is not read as the body above. At the
+           top, as for `;`, the head is a Mod root's member */
+        | _
+            when
+              (members || !not_top)
+              && Option.fold(
+                   ~none=false,
+                   ~some=MemberLines.is_member_head,
+                   effective_next,
+                 ) =>
+          not_top ? MemberLines.member_level(base) : base
         /* Incomplete case rules (just `|`) shouldn't increment.
          * An incomplete `|` is Concave on right, so would match
          * is_incrementor without this check. */

@@ -919,6 +919,70 @@ let member_head_deeper = () => {
   );
 };
 
+/* ---- a member head typed after a missing `;`, below a member whose body
+   ran through an incrementor (`->`, `let =`): typing starts a member at
+   the member level, and Format keeps it there, reading the member as the
+   tree has it rather than as a continuation of the body above ---- */
+
+/* the text Format(Indent) gives [z] */
+let formatted = (~root: Sort.t, z: Zipper.t): string =>
+  text(perform(~root, z, Format(Indent)));
+
+let member_after_open = ((name, root, src, after, keys, line), ()) => {
+  let z =
+    Util.ListUtil.last(type_line(~root, at_line(~root, src, after), keys));
+  check(
+    bool,
+    name ++ ": typed at the member level",
+    true,
+    List.mem(line, String.split_on_char('\n', text(z))),
+  );
+  check(string, name ++ ": Format keeps it", text(z), formatted(~root, z));
+};
+
+let member_after_open_cases = [
+  (
+    "after `fun x ->`",
+    Sort.Exp,
+    "module M = {\n  let f = fun x ->\n    x + 1\n} in\nM.f(1)",
+    "    x + 1",
+    "let g = 2",
+    "  ~let g = 2",
+  ),
+  (
+    "after `let f =`",
+    Sort.Exp,
+    "module M = {\n  let f =\n    fun x -> x\n} in\nM.f(1)",
+    "    fun x -> x",
+    "let g = 2",
+    "  ~let g = 2",
+  ),
+  (
+    "a `type` member",
+    Sort.Exp,
+    "module M = {\n  let f = fun x ->\n    x + 1\n} in\nM.f(1)",
+    "    x + 1",
+    "type T = Int",
+    "  ~type T = Int",
+  ),
+  (
+    "in a nested module",
+    Sort.Exp,
+    "module M = {\n  module N = {\n    let f = fun x ->\n      x + 1\n  }\n} in\nM.N.f(1)",
+    "      x + 1",
+    "let g = 2",
+    "    ~let g = 2",
+  ),
+  (
+    "at a Mod root",
+    Sort.Mod,
+    "let f = fun x ->\n  x + 1",
+    "  x + 1",
+    "let g = 2",
+    "~let g = 2",
+  ),
+];
+
 /* ---- a module typed whose `}` isn't typed yet: Enter starts each line of
    its body at its member level, nested modules included, so a member
    typed there is its own; completion closes it after its last member, and
@@ -1384,6 +1448,15 @@ let tests = (
     sibling_keys,
   )
   @ [test_case("a new let-chain link", `Quick, chain_link)]
+  @ List.map(
+      ((name, _, _, _, _, _) as c) =>
+        test_case(
+          "a member head after an open member: " ++ name,
+          `Quick,
+          member_after_open(c),
+        ),
+      member_after_open_cases,
+    )
   @ [
     test_case("an owed keyword's prefix reads on", `Quick, owed_prefix),
     test_case(
