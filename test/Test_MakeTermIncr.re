@@ -223,11 +223,13 @@ let member_edit = ((needle, repl), ()) => {
   /* so does a Read parse from a warm cache */
   let read_cache = MakeTerm.Incr.mk_cache();
   ignore(MakeTerm.Incr.go_incr(~ends=Read, ~cache=read_cache, seg));
+  let fb = MakeTerm.Incr.fell_back^;
   records_agree(
     needle ++ " edited, Read",
     MakeTerm.go(edited),
     MakeTerm.Incr.go_incr(~ends=Read, ~cache=read_cache, edited),
   );
+  check(int, needle ++ ": Read no fallback", fb, MakeTerm.Incr.fell_back^);
   /* the statics path parses nothing after it */
   MakeTerm.Incr.last := None;
   MakeTerm.Incr.term_cache := None;
