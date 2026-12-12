@@ -93,7 +93,14 @@ module Update = {
              | AdjustIndent(_, _)
              | ApplyCompletion(_)
              | ToggleLineComment => Always
-             | Project(_)
+             | Project(
+                 SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
+                 SetSyntax(_) |
+                 SetModel(_) |
+                 Focus(_) |
+                 Escape(_) |
+                 EscapeToLineEnd(_),
+               )
              | Unselect(_)
              | Structural(_)
              | Probe(
