@@ -95,9 +95,7 @@ let inspect = (info: Info.t): list(token) => {
     | InfoSig(_)
     | InfoMPat(_)
     | Secondary(_) =>
-      fail(
-        "only the inspector's expression and type views are tested",
-      )
+      fail("only the inspector's expression and type views are tested")
     };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
@@ -366,6 +364,11 @@ let tests = (
           (
             "let f : Int -> ^^fold(String) = fun x -> x in f",
             ["Int", "String"],
+          ),
+          /* ...and in the position of the type found, which comes first. */
+          (
+            "let f : ^^fold(Bool) = true in (f : String)",
+            ["Bool", "String"],
           ),
         ],
         ~f=((code, expected)) =>
