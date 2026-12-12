@@ -21,6 +21,10 @@ world_draw_pre = open(f"{EX}/world/draw/preamble.hz").read().split("\n")
 gtypes = [l for l in world_draw_pre if l.startswith("type GnomeArgs ") or l.startswith("type Look ")]
 world = open(f"{EX}/world/rules/World.hz").read().rstrip()
 if not world.endswith(";"): world += ";"
+folk = open(f"{EX}/world/rules/Folk.hz").read().rstrip()
+if not folk.endswith(";"): folk += ";"
+bird = open(f"{EX}/world/rules/Bird.hz").read().rstrip().replace("let step :", "let bird_step :", 1).replace("let swim :", "let bird_swim :", 1)
+if not bird.endswith(";"): bird += ";"
 boulder = open(f"{EX}/world/rules/Boulder.hz").read().rstrip().replace("let step :", "let boulder_step :", 1)
 if not boulder.endswith(";"): boulder += ";"
 gnome = subprocess.run([sys.executable, os.path.join(HERE, "make_ops.py"), "Gnome"], capture_output=True, text=True, check=True).stdout.rstrip()
@@ -70,16 +74,19 @@ let land_cols : (Plan, Int, [[Int]], [Int]) -> Land = fun (p, c, cols, tops) ->
 let make_land : Plan -> Land = fun p -> land_cols(p, ww - 1, [], []);
 # ---- reading and changing a tile #
 let nth_col : ([[Int]], Int) -> [Int] = fun (cs, i) -> case cs | [] => [] | x :: rest => if i <= 0 then x else nth_col(rest, i - 1) end;
-let tile_at : (Land, Int, Int) -> Int = fun (l, c, r) -> if c < 0 || c >= ww || r >= wh then 7 else if r < 0 then 0 else nth_i(nth_col(l.cols, c), r);
+let tile_at : (Land, Int, Int) -> Int = fun (l, c, r) -> if c < 0 || c >= ww || r >= wh then 8 else if r < 0 then 0 else nth_i(nth_col(l.cols, c), r);
 let set_i : ([Int], Int, Int) -> [Int] = fun (xs, i, v) -> case xs | [] => [] | x :: rest => if i <= 0 then v :: rest else x :: set_i(rest, i - 1, v) end;
 let set_col : ([[Int]], Int, [Int]) -> [[Int]] = fun (cs, i, v) -> case cs | [] => [] | x :: rest => if i <= 0 then v :: rest else x :: set_col(rest, i - 1, v) end;
 let set_tile : (Land, Int, Int, Int) -> Land = fun (l, c, r, v) ->
   if c < 0 || c >= ww || r < 0 || r >= wh then l else
   (cols = set_col(l.cols, c, set_i(nth_col(l.cols, c), r, v)), top = l.top);
-let dig_tile : (Land, Int, Int) -> Land = fun (l, c, r) -> set_tile(l, c, r, 0);
+# a dug tile is open, and climbable, as the page's dug background (the gnome climbs a shaft it dug) #
+let dig_tile : (Land, Int, Int) -> Land = fun (l, c, r) -> set_tile(l, c, r, 32);
 # a tile's ground, and its gem (0 none, 1 to 5 a colour), kept 1024 above the bits the rules read #
 let mat_of : Int -> Int = fun t -> md(t, 16);
-let gem_of : Int -> Int = fun t -> t / 1024;
+let gem_of : Int -> Int = fun t -> md(t / 1024, 8);
+# a tile's fixture, kept 8192 above (as the page's fix): 1 a ladder, 2 a platform, 3 a stair, 4 a rope bridge #
+let fix_of : Int -> Int = fun t -> t / 8192;
 # ground a gnome digs with no digger, as the page's diggable: soil to shale #
 let diggable : (Land, Int, Int) -> Bool = fun (l, c, r) -> let m = mat_of(tile_at(l, c, r)) in m >= 1 && m <= 5;
 let places_of : ([Place], Int) -> [Place] = fun (ps, k) -> case ps | [] => [] | q :: rest => if q.kind == k then q :: places_of(rest, k) else places_of(rest, k) end;
@@ -100,8 +107,81 @@ let all_rocks : (Land, [Place], [Rock]) -> (Land, [Rock]) = fun (l, qs, acc) ->
   | [] => (l, acc)
   | q :: rest =>
     if q.x >= 0 && q.x < ww && q.y > nth_i(l.top, q.x) + 1 && q.y < wh - 5 && diggable(l, q.x, q.y) && diggable(l, q.x, q.y + 1)
-    then all_rocks(set_tile(l, q.x, q.y, 0), rest, (c = q.x, r = q.y, oy = 0., wob = 0 - 1, falling = false) :: acc)
+    then all_rocks(set_tile(l, q.x, q.y, 32), rest, (c = q.x, r = q.y, oy = 0., wob = 0 - 1, falling = false) :: acc)
     else all_rocks(l, rest, acc)
+  end;
+# ---- the great trees (the plan's places of kind 30, and 31 the stair tree), as the page's greatTree makes them: the trunk's ladder (the stair tree's, a stair three wide) up to its highest limb; each limb's platform; a limb with a bridge (where there is room) its rope bridge across to a tall tree of its own, a platform round that one, and a house on it; a house or a bird's or squirrel's house at each limb's end #
+let fix_set : (Land, Int, Int, Int, Bool) -> Land = fun (l, c, r, v, over) ->
+  if c < 0 || c >= ww || r < 0 || r >= wh then l else
+  (let t = tile_at(l, c, r) in if mat_of(t) == 0 && (over || fix_of(t) == 0) then set_tile(l, c, r, v) else l);
+let ladder_rows : (Land, Int, Int, Int, Int) -> Land = fun (l, c, r, r1, v) -> if r >= r1 then l else ladder_rows(fix_set(l, c, r, v, true), c, r + 1, r1, v);
+let span : (Land, Int, Int, Int, Int, Int, Int, Bool) -> Land = fun (l, x, side, k, k1, row, v, over) ->
+  if k > k1 then l else span(fix_set(l, x + side * k, row, v, over), x, side, k + 1, k1, row, v, over);
+let highest : ([Limb], Int) -> Int = fun (ls, m) -> case ls | [] => m | b :: rest => highest(rest, if b.y > m then b.y else m) end;
+let ladder : Int = 32 + 8192;
+let stair : Int = 32 + 8192 * 3;
+let plat : Int = 11 + 8192 * 2;
+let bridge : Int = 11 + 8192 * 4;
+let limbs_make : (Land, Place, Int, Int, [Limb], [Trunk], [Bough], [House]) -> (Land, [Trunk], [Bough], [House]) = fun (l, q, foot, half, ls, ts, bs, hs) ->
+  case ls
+  | [] => (l, ts, bs, hs)
+  | b :: rest =>
+    let row = foot - b.y in
+    let l1 = span(l, q.x, b.side, half, half + b.len, row, plat, false) in
+    let hs1 = (if b.house >= 0 && b.house < 100 then (style = b.house, x = float_of_int(q.x) +. float_of_int(b.side) *. (float_of_int(half + b.len) -. 1.6), row = row, side = b.side, small = false) :: hs
+      else if b.house >= 100 then (style = b.house, x = float_of_int(q.x) +. float_of_int(b.side) *. (float_of_int(half + b.len) -. 0.6), row = row, side = b.side, small = true) :: hs
+      else hs) in
+    let cx = q.x + b.side * (half + b.len + 8) in
+    let bs1 = (x = q.x, row = row, side = b.side, len = b.len, half = half) :: bs in
+    if b.bridge && cx > 3 && cx < ww - 4 then
+      (let l2 = span(l1, q.x, b.side, half + b.len + 1, half + b.len + 6, row, bridge, true) in
+       let l3 = span(l2, cx - 2, 1, 0, 4, row, plat, true) in
+       limbs_make(l3, q, foot, half, rest, (x = cx, foot = nth_i(l.top, cx), h = b.y + 6, half = 0, great = false) :: ts, bs1,
+         (style = md(q.v + b.y, 16), x = float_of_int(cx), row = row, side = b.side, small = false) :: hs1))
+    else limbs_make(l1, q, foot, half, rest, ts, bs1, hs1)
+  end;
+let great_one : (Land, Place, [Trunk], [Bough], [House]) -> (Land, [Trunk], [Bough], [House]) = fun (l, q, ts, bs, hs) ->
+  if q.x < 2 || q.x >= ww - 2 then (l, ts, bs, hs) else
+  (let foot = nth_i(l.top, q.x) in
+   let ls = limbs(q.kind, q.h, q.v) in
+   let half = (if q.kind == 31 then 2 else 1) in
+   let top = foot - highest(ls, 0) - 1 in
+   let l1 = (if q.kind == 31 then ladder_rows(ladder_rows(ladder_rows(l, q.x - 1, top, foot, stair), q.x, top, foot, stair), q.x + 1, top, foot, stair) else ladder_rows(l, q.x, top, foot, ladder)) in
+   limbs_make(l1, q, foot, half, ls, (x = q.x, foot = foot, h = q.h, half = half, great = true) :: ts, bs, hs));
+let all_greats : (Land, [Place], [Trunk], [Bough], [House]) -> (Land, [Trunk], [Bough], [House]) = fun (l, qs, ts, bs, hs) ->
+  case qs | [] => (l, ts, bs, hs) | q :: rest => (let (l2, ts2, bs2, hs2) = great_one(l, q, ts, bs, hs) in all_greats(l2, rest, ts2, bs2, hs2)) end;
+# the plain trees (the plan's places of kind 50), drawn #
+let plain_trees : (Land, [Place], [Trunk]) -> [Trunk] = fun (l, qs, ts) ->
+  case qs | [] => ts | q :: rest => plain_trees(l, rest, if q.x >= 0 && q.x < ww then (x = q.x, foot = nth_i(l.top, q.x), h = q.h, half = 0, great = false) :: ts else ts) end;
+# ---- the villagers: one in each tree house, walking its platform #
+let folk_of : ([House], [Bough], Int, [Folk]) -> [Folk] = fun (hs, bs, k, acc) ->
+  case hs
+  | [] => acc
+  | h :: rest =>
+    if h.small then folk_of(rest, bs, k, acc) else
+    (let a = h.x -. 2.5 in let b = h.x +. 2.5 in
+     folk_of(rest, bs, k + 1, (v = (x = h.x +. 0.5, y = float_of_int(h.row), face = 1., mode = 0., timer = 0., to = h.x, step = 0., busy = false, fresh = true), a = a, b = b, look = k) :: acc))
+  end;
+# ---- the perches: the top of each tree's crown, and a few along it #
+let perches_of : ([Trunk], Int, [Perch]) -> [Perch] = fun (ts, i, acc) ->
+  case ts
+  | [] => acc
+  | t :: rest =>
+    let cx = float_of_int(t.x) +. 0.5 in
+    let top = float_of_int(t.foot - t.h) in
+    let w = (if t.great then 4. else 1.) in
+    perches_of(rest, i + 3, (i = i, x = cx, y = top +. 0.2) :: (i = i + 1, x = cx -. w, y = top +. 0.9) :: (i = i + 2, x = cx +. w, y = top +. 0.9) :: acc)
+  end;
+# ---- the songbirds: a few by each tree, on the ground by it, at home there #
+let birds_of : (Land, [Trunk], Int, [Bird]) -> [Bird] = fun (l, ts, k, acc) ->
+  case ts
+  | [] => acc
+  | t :: rest =>
+    if md(k, 3) != 0 then birds_of(l, rest, k + 1, acc) else
+    (let x = float_of_int(t.x) +. 1.5 +. float_of_int(md(hash(t.x, k), 3)) in
+     let c = int_of_float(floor(x)) in
+     birds_of(l, rest, k + 1, (jay = md(k, 2) == 0, x = x, y = float_of_int(nth_i(l.top, c)), mode = 0, face = 1, wait = 30 + md(hash(t.x, k + 1), 90), peck = 0, home = x, hashome = true, perch = 0 - 1,
+       hop = (on = false, x0 = x, x1 = x, t = 0.), fly = (x0 = x, y0 = 0., x1 = x, y1 = 0., t = 0., dur = 1., next = 0)) :: acc))
   end;
 let rock_at : ([Rock], Int, Int) -> Bool = fun (rs, c, r) -> case rs | [] => false | k :: rest => (k.c == c && k.r == r) || rock_at(rest, c, r) end;
 # ---- the gnome's window, packed as the rules read it (World.tile): five rows, cy - 3 to cy + 1, each three tiles 512 apart #
@@ -119,7 +199,10 @@ let new_game : Int -> Game = fun seed ->
   let l0 = make_land(p) in
   let (l1, n) = all_gems(l0, places_of(p.places, 44), 0) in
   let (l2, rs) = all_rocks(l1, places_of(p.places, 45), []) in
-  (land = l2, g = start_gnome(l2), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000.);
+  let (l3, ts, bs, hs) = all_greats(l2, cat(places_of(p.places, 30), places_of(p.places, 31)), [], [], []) in
+  let ts2 = plain_trees(l3, places_of(p.places, 50), ts) in
+  (land = l3, g = start_gnome(l3), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000., trees = ts2, boughs = bs, houses = hs,
+   folk = folk_of(hs, bs, 0, []), birds = birds_of(l3, ts2, 0, []), perches = perches_of(ts2, 0, []), seed = 12345., frame = 0);
 # the boulders' step (the rules', Boulder.hz): each sees whether the tile under it is open (no ground, no other boulder), the one under that, and the gnome's middle; one falling on the gnome hits it #
 let open_at : (Land, [Rock], Int, Int) -> Bool = fun (l, rs, c, r) -> mat_of(tile_at(l, c, r)) == 0 && !rock_at(rs, c, r);
 let rocks_step : (Land, [Rock], [Rock], Float, Float, [Rock], Bool) -> ([Rock], Bool) = fun (l, all, rs, gx, gy, acc, hit) ->
@@ -128,6 +211,31 @@ let rocks_step : (Land, [Rock], [Rock], Float, Float, [Rock], Bool) -> ([Rock], 
   | b :: rest =>
     let o = boulder_step(b, (below = open_at(l, all, b.c, b.r + 1), below2 = open_at(l, all, b.c, b.r + 2), wet = false, gx = gx, gy = gy)) in
     rocks_step(l, all, rest, gx, gy, o.boulder :: acc, hit || o.hit)
+  end;
+# ---- the creatures' steps, only those near the gnome (forty tiles), as the page steps them only in view #
+let folk_step : ([Folk], Float, Float, [Folk]) -> ([Folk], Float) = fun (fs, gx, s0, acc) ->
+  case fs
+  | [] => (acc, s0)
+  | f :: rest =>
+    if f.v.x -. gx >. 40. || gx -. f.v.x >. 40. then folk_step(rest, gx, s0, f :: acc) else
+    (let o = walk(f.v, f.a, f.b, false, false, 0., [], s0) in
+     folk_step(rest, gx, o.s, (v = (x = o.x, y = o.y, face = o.face, mode = o.mode, timer = o.timer, to = o.to, step = o.step, busy = false, fresh = false), a = f.a, b = f.b, look = f.look) :: acc))
+  end;
+let land_f : (Land, Float) -> Float = fun (l, x) -> let c = int_of_float(floor(x)) in if c < 0 || c >= ww then 0. else float_of_int(nth_i(l.top, c));
+let perch_at : ([Perch], Int) -> (ok = Bool, x = Float, y = Float) = fun (ps, i) -> case ps | [] => (ok = false, x = 0., y = 0.) | p :: rest => if p.i == i then (ok = true, x = p.x, y = p.y) else perch_at(rest, i) end;
+let perches_near : ([Perch], Float, [Perch]) -> [Perch] = fun (ps, x, acc) -> case ps | [] => acc | p :: rest => perches_near(rest, x, if p.x -. x <. 14. && x -. p.x <. 14. then p :: acc else acc) end;
+let r6 : (Int, Int) -> (a = Float, b = Float, c = Float, d = Float, e = Float, f = Float) = fun (fr, k) ->
+  let h = fun j -> float_of_int(hash(fr * 13 + k, j)) /. 1000. in (a = h(1), b = h(2), c = h(3), d = h(4), e = h(5), f = h(6));
+let birds_step : (Land, [Bird], [Perch], Float, Float, Int, Int, [Bird]) -> [Bird] = fun (l, bs, ps, gx, gy, fr, k, acc) ->
+  case bs
+  | [] => acc
+  | b :: rest =>
+    if b.x -. gx >. 40. || gx -. b.x >. 40. then birds_step(l, rest, ps, gx, gy, fr, k + 1, b :: acc) else
+    (let c0 = int_of_float(floor(b.x)) - 1 in
+     let w = (at = perch_at(ps, b.perch), homey = land_f(l, b.home), land = land_f(l, b.x), c0 = c0, ww = ww,
+       land3 = [land_f(l, float_of_int(c0)), land_f(l, float_of_int(c0 + 1)), land_f(l, float_of_int(c0 + 2))], rivers = [], perches = perches_near(ps, b.x, [])) in
+     let o = bird_step(b, (x = gx, y = gy), w, r6(fr, k)) in
+     birds_step(l, rest, ps, gx, gy, fr, k + 1, o.bird :: acc))
   end;
 # one step of the world: the gnome's (the rules'), the tile it dug (a gem in it found), the boulders; a boulder's hit costs a heart (none again for 1.5 s), and with none left the gnome wakes up back home #
 let world_step : (Game, Keys, Float) -> Game = fun (w, k, now) ->
@@ -138,8 +246,11 @@ let world_step : (Game, Keys, Float) -> Game = fun (w, k, now) ->
   let (rs, hit) = rocks_step(l2, w.rocks, w.rocks, float_of_int(g2.x) /. 1000., float_of_int(g2.y) /. 1000. -. 0.5, [], false) in
   let hurt_now = hit && now -. w.hurt >. 1500. in
   let hearts = (if hurt_now then w.hearts - 1 else w.hearts) in
-  if hearts <= 0 then (land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now)
-  else (land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt));
+  let gx = float_of_int(g2.x) /. 1000. in let gy = float_of_int(g2.y) /. 1000. -. 0.5 in
+  let (fs, s2) = folk_step(w.folk, gx, w.seed, []) in
+  let bs = birds_step(l2, w.birds, w.perches, gx, gy, w.frame, 0, []) in
+  if hearts <= 0 then (land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s2, frame = w.frame + 1)
+  else (land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s2, frame = w.frame + 1);
 # ---- the view: a window on the world, the camera easing after the gnome #
 let u : Float = 28.;
 let vw : Float = 952.;
@@ -158,12 +269,27 @@ let col_ops : ([Float], [Int], Int, Int, Int, Int) -> [Float] = fun (buf, ts, r,
     if r > r1 then buf else
     let x = float_of_int(c) *. u in
     let y = float_of_int(r) *. u in
-    let b = (if md(t, 16) == 0 then (if r > s then rect(fill(buf, 0., 4007199.), 0., x, y, u +. 0.5, u +. 0.5) else buf)
+    let b = (if md(t, 16) == 0 || fix_of(t) > 0 then fix_ops((if r > s && fix_of(t) == 0 then rect(fill(buf, 0., 4007199.), 0., x, y, u +. 0.5, u +. 0.5) else buf), fix_of(t), x, y)
       else (let b1 = rect(fill(buf, 0., colour_of(t)), 0., x, y, u +. 0.5, u +. 0.5) in
         let b2 = (if r == s && md(t, 16) == 1 then rect(fill(b1, 0., 5149753.), 0., x, y, u +. 0.5, u *. 0.22) else b1) in
         if gem_of(t) > 0 then gem_ops(b2, gem_of(t), x +. u *. 0.5, y +. u *. 0.5) else b2)) in
     col_ops(b, rest, r + 1, r1, c, s)
   end;
+# a fixture in its tile: a ladder (two rails, three rungs), a platform (a plank across the tile's top), a stair (two steps), a rope bridge (planks under two ropes) #
+let wood : Float = 9071402.;
+let fix_ops : ([Float], Int, Float, Float) -> [Float] = fun (buf, f, x, y) ->
+  if f == 1 then
+    (let b = rect(fill(buf, 0., wood), 0., x +. u *. 0.22, y, u *. 0.1, u +. 0.5) in
+     let b = rect(b, 0., x +. u *. 0.68, y, u *. 0.1, u +. 0.5) in
+     let b = rect(b, 0., x +. u *. 0.22, y +. u *. 0.15, u *. 0.56, u *. 0.08) in
+     let b = rect(b, 0., x +. u *. 0.22, y +. u *. 0.48, u *. 0.56, u *. 0.08) in
+     rect(b, 0., x +. u *. 0.22, y +. u *. 0.81, u *. 0.56, u *. 0.08))
+  else if f == 2 then rect(fill(rect(fill(buf, 0., wood), 0., x, y, u +. 0.5, u *. 0.2), 0., 6045726.), 0., x, y +. u *. 0.17, u +. 0.5, u *. 0.06)
+  else if f == 3 then rect(rect(fill(buf, 0., wood), 0., x, y +. u *. 0.45, u +. 0.5, u *. 0.12), 0., x, y +. u *. 0.92, u +. 0.5, u *. 0.08)
+  else if f == 4 then
+    (let b = rect(fill(buf, 0., 10910808.), 0., x, y +. u *. 0.02, u +. 0.5, u *. 0.14) in
+     rect(fill(b, 0., 13219456.), 0., x, y -. u *. 0.45, u +. 0.5, u *. 0.04))
+  else buf;
 # a gem: a diamond in its colour (the page's GEMS), a white glint #
 let gem_colour : Int -> Float = fun k -> if k == 1 then 15680580. else if k == 2 then 2278750. else if k == 3 then 3900150. else if k == 4 then 11032055. else 16096779.;
 let gem_ops : ([Float], Int, Float, Float) -> [Float] = fun (buf, k, x, y) ->
@@ -182,6 +308,96 @@ let rocks_ops : ([Float], [Rock], Float) -> [Float] = fun (buf, rs, now) ->
     let y = (float_of_int(k.r) +. k.oy +. 0.5) *. u in
     let b = el(buf, 0., x, y, u *. 0.46, u *. 0.44, 7893356., 0.) in
     rocks_ops(el(b, 0., x -. u *. 0.12, y -. u *. 0.12, u *. 0.18, u *. 0.12, 11051678., 0. -. 0.4), rest, now)
+  end;
+# the trees, behind the ground's fixtures: a trunk (a great tree's as wide as its ladder or stair and more), a crown; only those near the window #
+let trunk_ops : ([Float], [Trunk], Float, Float) -> [Float] = fun (buf, ts, x0, x1) ->
+  case ts
+  | [] => buf
+  | t :: rest =>
+    let cx = (float_of_int(t.x) +. 0.5) *. u in
+    if cx <. x0 -. u *. 12. || cx >. x1 +. u *. 12. then trunk_ops(buf, rest, x0, x1) else
+    let wd = (if t.great then (float_of_int(t.half) *. 2. +. 1.6) *. u else u *. 0.55) in
+    let top = float_of_int(t.foot - t.h) *. u in
+    let foot = float_of_int(t.foot) *. u in
+    let b = rect(fill(buf, 0., 7027247.), 0., cx -. wd *. 0.5, top +. u, wd, foot -. top -. u) in
+    let cr = (if t.great then u *. 7. else u *. (1.2 +. float_of_int(t.h) *. 0.18)) in
+    let b = el(b, 0., cx, top +. cr *. 0.4, cr, cr *. 0.75, 3051597., 0.) in
+    trunk_ops(el(b, 0., cx -. cr *. 0.3, top +. cr *. 0.2, cr *. 0.55, cr *. 0.4, 4569658., 0.), rest, x0, x1)
+  end;
+# a great tree's limbs: a bough under each platform, from the trunk out #
+let bough_ops : ([Float], [Bough], Float, Float) -> [Float] = fun (buf, bs, x0, x1) ->
+  case bs
+  | [] => buf
+  | b :: rest =>
+    let cx = (float_of_int(b.x) +. 0.5) *. u in
+    if cx <. x0 -. u *. 30. || cx >. x1 +. u *. 30. then bough_ops(buf, rest, x0, x1) else
+    let len = float_of_int(b.half + b.len) *. u +. u *. 0.5 in
+    let lx = (if b.side > 0 then cx else cx -. len) in
+    bough_ops(rect(fill(buf, 0., 6045726.), 0., lx, float_of_int(b.row) *. u +. u *. 0.18, len, u *. 0.32), rest, x0, x1)
+  end;
+# a tree house on its platform, in its style's colours (the rules' styles): walls, a roof, a door and a window; a bird's or squirrel's house, small, on a post #
+let style_at : ([Style], Int) -> Style = fun (ss, i) -> case ss | [] => (name = "", latin = "", roof = 0, walls = 13421772, roofc = 6697728, trim = 16777215, clad = 0, win = 0, more = 0) | x :: rest => if i <= 0 then x else style_at(rest, i - 1) end;
+let house_ops : ([Float], [House], Float, Float) -> [Float] = fun (buf, hs, x0, x1) ->
+  case hs
+  | [] => buf
+  | h :: rest =>
+    let cx = (h.x +. 0.5) *. u in
+    if cx <. x0 -. u *. 6. || cx >. x1 +. u *. 6. then house_ops(buf, rest, x0, x1) else
+    let base = float_of_int(h.row) *. u in
+    if h.small then
+      (let b = rect(fill(buf, 0., 9071402.), 0., cx -. u *. 0.06, base -. u *. 0.6, u *. 0.12, u *. 0.6) in
+       let b = rect(fill(b, 0., (if h.style == 100 then 12884041. else 10053171.)), 0., cx -. u *. 0.3, base -. u *. 1.15, u *. 0.6, u *. 0.55) in
+       let b = el(b, 0., cx, base -. u *. 0.88, u *. 0.1, u *. 0.1, 2236962., 0.) in
+       house_ops(b, rest, x0, x1))
+    else
+      (let st = style_at(styles, md(h.style, 16)) in
+       let wd = u *. 3. in let ht = u *. 2.2 in
+       let lx = cx -. wd *. 0.5 in let ty = base -. ht in
+       let b = rect(fill(buf, 0., float_of_int(st.walls)), 0., lx, ty, wd, ht) in
+       let b = fill(b, 0., float_of_int(st.roofc)) in
+       let b = mv(b, 0., lx -. u *. 0.3, ty) in let b = ln(b, 0., cx, ty -. u *. 1.3) in let b = ln(b, 0., lx +. wd +. u *. 0.3, ty) in
+       let b = w1(w1(b, 0., 9.), 0., 10.) in
+       let b = rect(fill(b, 0., float_of_int(st.trim)), 0., cx -. u *. 0.32, base -. u *. 1.15, u *. 0.64, u *. 1.15) in
+       let b = rect(fill(b, 0., 4864311.), 0., cx -. u *. 0.24, base -. u *. 1.07, u *. 0.48, u *. 1.07) in
+       let b = rect(fill(b, 0., 16772787.), 0., lx +. u *. 0.3, ty +. u *. 0.45, u *. 0.6, u *. 0.5) in
+       house_ops(b, rest, x0, x1))
+  end;
+# the villagers, Gnome world's gnome in their own colours: a cap, a coat and a beard by their number #
+let caps : [Float] = [13382451., 2263842., 3368601., 10040217., 14251782., 6697830.];
+let coats : [Float] = [3368601., 7829367., 10053222., 3355494., 6710835., 2272841.];
+let nth_f : ([Float], Int) -> Float = fun (xs, i) -> case xs | [] => 0. | x :: rest => if i <= 0 then x else nth_f(rest, i - 1) end;
+let folk_look : Int -> Look = fun k ->
+  (size = 0.92, cap = nth_f(caps, md(k, 6)), capDk = 6697728., brim = 6697728., coat = nth_f(coats, md(k * 5 + 1, 6)), coatDk = 2236962., cuff = 15658734., legFar = 3355443.,
+   hair = 15658734., hair2 = 13421772., hairDk = 10066329., brow = 10066329., nose = 2.6, beard = md(k, 3) != 1, dress = md(k, 3) == 1, apron = 0., braids = md(k, 3) == 1,
+   pigtails = false, ponytail = false, fringe = false, lashes = md(k, 3) == 1, freckles = md(k, 4) == 2, striped = md(k, 5) == 0, stripe = 15658734.);
+let folk_ops : ([Float], [Folk], Float, Float, Float) -> [Float] = fun (buf, fs, x0, x1, now) ->
+  case fs
+  | [] => buf
+  | f :: rest =>
+    let x = f.v.x *. u in
+    if x <. x0 -. u *. 3. || x >. x1 +. u *. 3. then folk_ops(buf, rest, x0, x1, now) else
+    let walking = f.v.mode ==. 1. in
+    let args = (x = x, y = f.v.y *. u -. 0.48 *. u, u = u *. 0.9, d = (if walking then (if f.v.face >. 0. then 1 else 3) else 2),
+      ready = true, moving = walking, now = now +. float_of_int(f.look) *. 377., diving = false, loves = false, lamp = false, cheer = false, swim = false,
+      stroke = false, poseT = 0., hasPose = false, tail = false, wag = 0., shod = false, finned = false, pi = 3.14159) in
+    folk_ops(gnome(args, folk_look(f.look), buf, 0.), rest, x0, x1, now)
+  end;
+# a songbird: a body and a head (a jay blue, a robin brown with a red breast), wings up and down as it flies #
+let birds_ops : ([Float], [Bird], Float, Float, Float) -> [Float] = fun (buf, bs, x0, x1, now) ->
+  case bs
+  | [] => buf
+  | b :: rest =>
+    let x = b.x *. u in
+    let y = b.y *. u -. u *. 0.16 in
+    if x <. x0 -. u || x >. x1 +. u then birds_ops(buf, rest, x0, x1, now) else
+    let body = (if b.jay then 4881355. else 9139029.) in
+    let fx = float_of_int(b.face) in
+    let bb = el(buf, 0., x, y, u *. 0.2, u *. 0.13, body, 0.) in
+    let bb = el(bb, 0., x +. fx *. u *. 0.17, y -. u *. 0.1, u *. 0.09, u *. 0.09, body, 0.) in
+    let bb = (if b.jay then bb else el(bb, 0., x +. fx *. u *. 0.08, y +. u *. 0.02, u *. 0.08, u *. 0.07, 14104139., 0.)) in
+    let bb = rect(fill(bb, 0., 16764006.), 0., x +. fx *. u *. 0.24 -. u *. 0.03, y -. u *. 0.11, u *. 0.07, u *. 0.03) in
+    let bb = (if b.mode == 2 then el(bb, 0., x -. fx *. u *. 0.02, y -. u *. 0.1 +. sin(now /. 50.) *. u *. 0.08, u *. 0.16, u *. 0.06, body, 0.) else bb) in
+    birds_ops(bb, rest, x0, x1, now)
   end;
 let drop_i : ([Int], Int) -> [Int] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_i(rest, n - 1) end);
 let drop_c : ([[Int]], Int) -> [[Int]] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_c(rest, n - 1) end);
@@ -211,8 +427,13 @@ let world_ops : (Game, Model) -> [Float] = fun (w, m) ->
   let b = rect(fill([], 0., 9418751.), 0., 0., 0., vw, vh) in
   let b = w1(b, 0., 14.) in
   let b = move(b, 0., neg(m.camx), neg(m.camy)) in
+  let b = trunk_ops(b, w.trees, m.camx, m.camx +. vw) in
+  let b = bough_ops(b, w.boughs, m.camx, m.camx +. vw) in
   let b = cols_ops(b, drop_c(l.cols, c0), drop_i(l.top, c0), c0, c1, r0, r1i) in
+  let b = house_ops(b, w.houses, m.camx, m.camx +. vw) in
   let b = rocks_ops(b, w.rocks, m.clock) in
+  let b = folk_ops(b, w.folk, m.camx, m.camx +. vw, m.clock) in
+  let b = birds_ops(b, w.birds, m.camx, m.camx +. vw, m.clock) in
   let b = gnome(gnome_args(g, m.clock, m.moving), look, b, 0.) in
   w1(b, 0., 16.);
 let layer = fun ops : [Float] ->
@@ -288,9 +509,21 @@ outer_types = ("# The world's tiles kept in columns, each column its 208 tiles t
   "# A boulder, as the rules step it (Boulder.hz): its tile, how far it has fallen into the next, its wobble, whether it falls #\n"
   "type Rock = (c = Int, r = Int, oy = Float, wob = Int, falling = Bool) in\n"
   "# The game: the land, the gnome, the boulders, the gems found and how many there are, the hearts and when the gnome was last hurt #\n"
-  "type Game = (land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float) in\n"
+  "# A tree house (style 0 to 15, the rules' styles; or small, a bird's or a squirrel's), where it hangs: x across in tiles, the row of its limb's platform, the side it hangs to #\n"
+  "type House = (style = Int, x = Float, row = Int, side = Int, small = Bool) in\n"
+  "# A tree, to draw: its column, the row of its foot, its height in tiles, its trunk's half width (great trees), and whether it is a great tree #\n"
+  "type Trunk = (x = Int, foot = Int, h = Int, half = Int, great = Bool) in\n"
+  "# A great tree's limb, to draw: the tree's column, the platform's row, its side and length #\n"
+  "type Bough = (x = Int, row = Int, side = Int, len = Int, half = Int) in\n"
+  "# Another gnome, a villager of a tree house, as the rules walk it (Folk.walk): where it is (tiles), its mind, the span of its platform (a to b), and its look's number #\n"
+  "type Folk = (v = (x = Float, y = Float, face = Float, mode = Float, timer = Float, to = Float, step = Float, busy = Bool, fresh = Bool), a = Float, b = Float, look = Int) in\n"
+  "# A songbird, as the rules step it (Bird.step) #\n"
+  "type Bird = (jay = Bool, x = Float, y = Float, mode = Int, face = Int, wait = Int, peck = Int, home = Float, hashome = Bool, perch = Int, hop = (on = Bool, x0 = Float, x1 = Float, t = Float), fly = (x0 = Float, y0 = Float, x1 = Float, y1 = Float, t = Float, dur = Float, next = Int)) in\n"
+  "# A perch: its number, where it is (tiles) #\n"
+  "type Perch = (i = Int, x = Float, y = Float) in\n"
+  "type Game = (land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in\n"
   "# A world waiting to be made at its first step, or being played #\n"
   "type Play = + Waiting + Playing(Game) in\n")
-out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + indent(world) + "\n" + indent(boulder) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + use)
+out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + indent(world) + "\n" + indent(boulder) + "\n" + indent(folk) + "\n" + indent(bird) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + use)
 open(sys.argv[1], "w").write(out)
 print(len(out.split("\n")), "lines")
