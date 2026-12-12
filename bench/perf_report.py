@@ -293,7 +293,12 @@ def compare_incr(base, head):
     rounds = min(base["rounds"], head["rounds"])
     ranges = {s: [m for m in side["round_medians"] if m is not None]
               for s, side in (("base", base), ("head", head))}
-    b_med, h_med = agg["base"]["ratio"], agg["head"]["ratio"]
+    # The headline: the median of the rounds' medians, so that it lies in
+    # the range shown beside it and flagged on.
+    for side in ("base", "head"):
+        agg[side]["round_ratio"] = (statistics.median(ranges[side])
+                                    if ranges[side] else None)
+    b_med, h_med = agg["base"]["round_ratio"], agg["head"]["round_ratio"]
     ratio_pct = (100.0 * (h_med - b_med) / b_med
                  if b_med and h_med is not None else None)
     disjoint = bool(ranges["base"] and ranges["head"]) and (
@@ -662,9 +667,9 @@ def render_incr(incr, lines, full, harness):
     flag = "⚠️" if incr["ratio_significant"] else ""
     lines.append("| | Base | Head | Δ | |")
     lines.append("|:--|--:|--:|--:|:-:|")
-    lines.append(f"| Median time ratio (range of round medians) | "
-                 f"{fmt_ratio(b['ratio'])}{rounds_range('base')} | "
-                 f"{fmt_ratio(h['ratio'])}{rounds_range('head')} | "
+    lines.append(f"| Median time ratio (range over rounds) | "
+                 f"{fmt_ratio(b['round_ratio'])}{rounds_range('base')} | "
+                 f"{fmt_ratio(h['round_ratio'])}{rounds_range('head')} | "
                  f"{fmt_pct(incr['ratio_pct'])} | {flag} |")
     lines.append(f"| Programs where incremental is slower | {b['slower']} | "
                  f"{h['slower']} | {h['slower'] - b['slower']:+d} | |")

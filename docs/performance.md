@@ -73,9 +73,12 @@ edited program is then evaluated two ways, as the eval worker would:
   handed the pass's result (`Evaluator.start_yielding_evaluation`'s
   `~reuse_stream`), as `WorkerServer` does.
 
-Statics run afresh, untimed, before each evaluation, as after a real edit,
-so no evaluation sees objects another built and no memo keyed on them
-carries over. Per program it records the wall time of both, the pre-pass's
+Each evaluation gets its own parse of the program (the unedited one and its
+edit sharing ids) and its own statics, untimed: `Statics.mk` is memoized on
+its input, so two evaluations of one parse would share objects, and a memo
+keyed on objects (a hash, a comparison) would carry over from one to the
+next, which the eval worker, whose requests arrive as new objects, never
+sees. Per program it records the wall time of both, the pre-pass's
 share of the incremental time (the reuse checks the evaluation itself makes
 at each node are part of the evaluation, and not separated), and counts
 that do not vary: the steps of each run (as the work counter counts them)
@@ -87,9 +90,9 @@ uses the incremental path only past a size threshold
 (`WorkerServer.wants_incremental`); this measures both paths on every
 program, so that the threshold can be checked against it.
 
-The report shows, a side and over the programs measured on both: the
-median ratio of incremental to from-scratch time (with the range of the
-rounds' medians), how many programs are slower incrementally (by more than
+The report shows, a side: the median ratio of incremental to from-scratch
+time over the programs (the median of each round's, with their range); and
+over the programs measured on both sides, how many programs are slower incrementally (by more than
 `TIME_PCT` percent), the median step ratio, the median share of the
 pre-pass, and the ratio of the summed times; the programs whose counts
 changed; and, in the job summary only, the programs that crossed into or
@@ -103,8 +106,8 @@ moves by more than `TIME_PCT` percent with the two sides' ranges of round
 medians apart. A change in reused nodes is shown, not flagged: it shows up
 in the steps when it matters.
 
-It adds one to two minutes a run on a laptop, so about five minutes to the
-report at the defaults (two rounds a side, three reps).
+A run takes about a minute on a laptop, so it adds three to five minutes to
+the report at the defaults (two rounds a side, three reps).
 
 **Timings** (noisy, `bench/hazel_bench.re`). Wall time of:
 

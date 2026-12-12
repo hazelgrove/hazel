@@ -298,9 +298,9 @@ let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
             go([r, ...acc], spent +. r.scratch_ms +. r.incr_ms);
           };
         let measured = go([], 0.0);
-        /* The steps of the incremental run, untimed: they need the
-           counting evaluation, which runs its own pre-pass. The cache is
-           the last rep's, made from a parse of its own. */
+        /* The steps of the incremental run, untimed, on a parse of their
+           own: they need the counting evaluation, which runs its own
+           pre-pass. */
         let (original, edited) = fresh();
         let (prev, _) = evaluate(~step_limit, original);
         let (_, incr_steps) = evaluate(~step_limit, ~prev, edited);
