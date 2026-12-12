@@ -162,19 +162,28 @@ let qcheck_pattern_equivalence_test =
         open Exp;
         let first = asc(uexp, typ);
         let second = let_(Pat.asc(Pat.var("x"), typ), uexp, var("x"));
+        // The let-bound form only needs a constant number of extra steps over
+        // the ascription, so the second evaluation gets the first's limit plus
+        // a fixed allowance. Anything the first completes within the limit must
+        // then complete here too, so overhead that grew with the value or type
+        // size would show up as a failure. The small limit avoids retaining up
+        // to a million steps of intermediates per case (which pushed the run
+        // toward node's heap limit; #2397).
+        let step_limit = 10000;
+        let let_overhead_steps = 100;
         let elaborated_first = elaborate(first);
         let elaborated_second = elaborate(second);
 
         let evaluated_first =
           Evaluator.evaluate_and_limit(
             ~env=Builtins.env_init,
-            ~step_limit=10000,
+            ~step_limit,
             elaborated_first,
           );
         let evaluated_second =
           Evaluator.evaluate_and_limit(
             ~env=Builtins.env_init,
-            ~step_limit=1000000,
+            ~step_limit=step_limit + let_overhead_steps,
             elaborated_second,
           );
         switch (evaluated_first, evaluated_second) {
