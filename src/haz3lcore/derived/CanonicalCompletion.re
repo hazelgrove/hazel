@@ -765,6 +765,8 @@ let opener_schedule =
           | Some((k, Piece.Tile(o))) when k < idx =>
             let s = Tile.mold(o).out;
             !clippable_sort(s) || span_fits_sort(after, s);
+          /* also covers a non-tile first piece, a first content at or past
+             the closer, and no content at all */
           | _ => true /* no evidence: don't clamp */
           };
         let inner_starts =
