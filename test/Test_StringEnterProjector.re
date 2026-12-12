@@ -63,8 +63,8 @@ let join_roundtrip = (name, source) =>
             check(
               string,
               "source and caret restored",
-              Test_Editing.printer_indented(original),
-              Test_Editing.printer_indented(restored),
+              Test_Editing.printer(original),
+              Test_Editing.printer(restored),
             );
           },
         [(Util.Direction.Left, offset), (Right, offset - 1)],
