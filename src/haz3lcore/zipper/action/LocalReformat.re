@@ -255,34 +255,41 @@ let go_region =
   };
 
 /* Linebreaks starting a line with a just-completed case rule, in a settled
-   segment: Enter indented that line before its `|` was there to read. */
+   segment: Enter indented that line before its `|` was there to read.
+   One pass: also returns whether `seg` is settled (no incomplete tile at
+   any depth), so nesting levels share the work. */
 let rec completed_rule_lines =
-        (completed: Id.Map.t(unit), seg: Segment.t): list(Id.t) => {
-  let settled = lazy(Id.Map.is_empty(incomplete_ids(seg)));
+        (completed: Id.Map.t(unit), seg: Segment.t): (list(Id.t), bool) => {
+  /* (rule lines at this level, rule lines in children, settled) */
   let rec scan = (lb: option(Id.t), seg: Segment.t) =>
     switch (seg) {
-    | [] => []
+    | [] => ([], [], true)
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
       scan(Some(w.id), rest)
     | [Secondary(w), ...rest] when Secondary.is_space(w) => scan(lb, rest)
     | [Tile(t), ...rest] =>
       let here =
         switch (lb) {
-        | Some(id)
-            when
-              Tile.is_case_rule(t)
-              && Id.Map.mem(completed, t.id)
-              && Lazy.force(settled) => [
+        | Some(id) when Tile.is_case_rule(t) && Id.Map.mem(completed, t.id) => [
             id,
           ]
         | _ => []
         };
-      here
-      @ List.concat_map(t.children, ~f=completed_rule_lines(completed))
-      @ scan(None, rest);
+      let (nested, kids_settled) =
+        List.map(t.children, ~f=completed_rule_lines(completed))
+        |> List.unzip;
+      let (here', nested', settled') = scan(None, rest);
+      (
+        here @ here',
+        List.concat(nested) @ nested',
+        Tile.is_complete(t)
+        && List.for_all(kids_settled, ~f=s => s)
+        && settled',
+      );
     | [_, ...rest] => scan(None, rest)
     };
-  scan(None, seg);
+  let (here, nested, settled) = scan(None, seg);
+  ((settled ? here : []) @ nested, settled);
 };
 
 let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
@@ -318,7 +325,7 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
         Id.Map.is_empty(plans)
           ? z : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z);
       let rule_lines =
-        completed_rule_lines(completed, full)
+        fst(completed_rule_lines(completed, full))
         |> List.filter_map(~f=id =>
              Id.Map.find(Lazy.force(indent_map), id)
              |> Option.map(~f=l => (id, l))
