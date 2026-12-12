@@ -398,11 +398,28 @@ let go =
       if (inside_projector(id, z)) {
         /* The caret is inside the projector (e.g. in one of its
          * splices — SetSyntax may be dispatched from a context-menu
-         * action contributed there). The new syntax may not contain
-         * the caret's splice, so rebuild from the root (which resets
-         * the caret) and park the caret at the projector's edge. */
+         * action contributed there). Rebuild from the root (which resets
+         * the caret), then return the caret to the start of the splice
+         * it was in if the new syntax still has it (e.g. the cell a
+         * table row was inserted from), else park it at the
+         * projector's edge. */
+        let splice_id = Zipper.splice_context(z);
         let z = update_from_root(f, id, z);
-        Ok(Option.value(~default=z, Move.jump_to_side_of_id(Right, z, id)));
+        let reentered = {
+          let* splice_id = splice_id;
+          Move.enter_splice_by_id(
+            ~projectors=Segment.projectors(Zipper.unselect_and_zip(z)),
+            ~splice_id,
+            z,
+          );
+        };
+        Ok(
+          switch (reentered) {
+          | Some(z) => z
+          | None =>
+            Option.value(~default=z, Move.jump_to_side_of_id(Right, z, id))
+          },
+        );
       } else {
         Ok(update(f, id, z));
       };

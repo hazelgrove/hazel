@@ -1320,6 +1320,31 @@ let rec direct_splices = (segment: t): list(Base.splice) =>
     segment,
   );
 
+/* All projectors anywhere in the segment, keyed by id: recurses into
+ * tile children, splice contents and nested projector syntax. */
+let rec projectors = (segment: t): Id.Map.t(Base.projector) =>
+  List.fold_left(
+    (acc, p: Piece.t) =>
+      switch (p) {
+      | Piece.Secondary(_)
+      | Grout(_) => acc
+      | Splice(s) =>
+        Id.Map.union((_, _, v) => Some(v), acc, projectors(s.content))
+      | Projector(pr) =>
+        Id.Map.union((_, _, v) => Some(v), acc, projectors(pr.syntax))
+        |> Id.Map.add(pr.id, pr)
+      | Tile(t) =>
+        List.fold_left(
+          (acc, child) =>
+            Id.Map.union((_, _, v) => Some(v), acc, projectors(child)),
+          acc,
+          t.children,
+        )
+      },
+    Id.Map.empty,
+    segment,
+  );
+
 /* Projectors visible in this segment's own frame: those in the segment
  * or inside tile children, but not across splice or projector
  * boundaries (those belong to other frames). */

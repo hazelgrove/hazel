@@ -5597,9 +5597,9 @@ let table_splice_tests = [
       );
       Alcotest.check(
         Alcotest.bool,
-        "caret parked outside the splices",
+        "caret stays in the cell the menu was invoked from",
         true,
-        Zipper.splice_context(z) == None,
+        Zipper.splice_context(z) == Some(List.nth(splice_ids, 0)),
       );
       let z = perform(z, [Project(RemoveIndicated)]);
       Alcotest.check(
@@ -5607,6 +5607,66 @@ let table_splice_tests = [
         "unprojected table with new row",
         "[(a=1, b=2), (a=?, b=?), (a=3, b=4)]¦",
         printer(z),
+      );
+    },
+  ),
+  test_case(
+    "context-menu row delete parks the caret outside the table",
+    `Quick,
+    () => {
+      let z = mk_zipper("[(a=1, b=2), (a=3, b=4)]¦");
+      let z = perform(z, [Project(SetIndicated(Specific(Table)))]);
+      let splice_ids = splices_of(z) |> List.map((s: Base.splice) => s.id);
+      let z =
+        perform(
+          z,
+          [
+            Move(
+              SplicePoint(
+                List.nth(splice_ids, 0),
+                Point.{
+                  row: 0,
+                  col: 1,
+                },
+              ),
+            ),
+          ],
+        );
+      let pr =
+        switch (
+          Zipper.unselect_and_zip(z)
+          |> List.find_map((p: Base.piece) =>
+               switch (p) {
+               | Projector(pr) => Some(pr)
+               | _ => None
+               }
+             )
+        ) {
+        | Some(pr) => pr
+        | None => Alcotest.fail("projector not found")
+        };
+      let seg' =
+        switch (TableCore.remove_row(pr.syntax, ~at=0)) {
+        | Some(seg) => seg
+        | None => Alcotest.fail("remove_row declined")
+        };
+      let z =
+        perform(
+          z,
+          [Project(SetSyntax(0, ProjectorCore.Kind.Table, seg'))],
+        );
+      /* The caret's cell is gone, so it lands beside the table. */
+      Alcotest.check(
+        Alcotest.bool,
+        "caret parked outside the splices",
+        true,
+        Zipper.splice_context(z) == None,
+      );
+      Alcotest.check(
+        Alcotest.int,
+        "splice count after row delete",
+        2,
+        List.length(splices_of(z)),
       );
     },
   ),
