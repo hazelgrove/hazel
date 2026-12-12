@@ -181,6 +181,9 @@ type t =
      one obligation (a tile's missing shards) or all of them */
   | ApplyCompletion(apply_target)
   | Introduce
+  /* Rename the binder at the caret, or the one the reference at the caret
+     resolves to, and every reference to it (Rename.go) */
+  | Rename(string)
   | Probe(probe)
   | Format(format)
   /* indent/dedent the caret's line (or all selected lines) one level */
@@ -201,6 +204,7 @@ module Failure = {
     | CantReparse
     | CantAccept
     | CantIntroduce
+    | CantRename(string)
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
 
@@ -222,6 +226,7 @@ let is_edit: t => bool =
   | Put_down
   | ApplyCompletion(_)
   | Introduce
+  | Rename(_)
   | Buffer(Accept | Clear | Set(_))
   | Format(_)
   | AdjustIndent(_, _)
@@ -263,6 +268,7 @@ let is_historic: t => bool =
   | Put_down
   | ApplyCompletion(_)
   | Introduce
+  | Rename(_)
   | Format(_)
   | AdjustIndent(_, _)
   | Structural(_)
@@ -299,6 +305,7 @@ let should_animate: t => bool =
   | Reparse
   | Insert(_)
   | Introduce
+  | Rename(_)
   | Destruct(_)
   | Put_down
   | ApplyCompletion(_)

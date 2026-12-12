@@ -87,6 +87,7 @@ type t =
   | Statics
   | Livelit
   | Introduce
+  | RenameSymbol
   | ReIndent
   | NormalizeSpacing
   | PrettyPrint
@@ -242,6 +243,12 @@ let meta = (a: t): action_meta =>
       section: Refactoring,
       mdIcon: "bolt",
       default_binding: Bound([Meta], "i"),
+    }
+  | RenameSymbol => {
+      label: "Rename Symbol",
+      section: Refactoring,
+      mdIcon: "drive_file_rename_outline",
+      default_binding: Bound([], "F2"),
     }
   | ReIndent => {
       label: "Re-indent",
