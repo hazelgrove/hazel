@@ -200,28 +200,40 @@ let tests = (
     ),
     test_case("Parenthesizing a function twice is stable", `Quick, () =>
       switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
-      | Some(e) =>
-        let once =
+      | Some(
+          {
+            term:
+              Fun({term: Parens({term: Asc(p, t), _}), _}, body, _, name),
+            _,
+          } as e,
+        ) =>
+        /* Put the parameter type in the Fun's type slot so that
+           parenthesize folds it into the pattern. */
+        let e: Exp.t = {
+          ...e,
+          term: Fun(p, body, Some(t), name),
+        };
+        let parenthesize =
           ExpToSegment.parenthesize(
             ~parenthesization=Defensive,
             ~show_filters=true,
             ~show_ascriptions=true,
-            e,
           );
-        let twice =
-          ExpToSegment.parenthesize(
-            ~parenthesization=Defensive,
-            ~show_filters=true,
-            ~show_ascriptions=true,
-            once,
-          );
+        let once = parenthesize(e);
+        let twice = parenthesize(once);
         check(
           string,
-          "function",
+          "once",
+          "fun x:(Int) -> x",
+          print_seg(exp_to_segment(once)),
+        );
+        check(
+          string,
+          "twice",
           print_seg(exp_to_segment(once)),
           print_seg(exp_to_segment(twice)),
         );
-      | None => Alcotest.fail("Failed to parse")
+      | _ => Alcotest.fail("Failed to parse the function")
       }
     ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
