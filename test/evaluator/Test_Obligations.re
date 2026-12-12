@@ -450,7 +450,7 @@ let test_exits_write_unmarked_proofs = () =>
 let test_prove_here_names_a_fresh_fact = () => {
   let w =
     Test_StepperView.Writing.mk(
-      "theorem t = forall h: Int -> 8 / h == 8 / h proof rewrite refl end in t",
+      "theorem t = forall h: Int -> 8 / h > 0 || true proof rewrite or_true end in t",
     );
   let ob =
     one_pending("prove here", w.f.cell.theorems.proof_map, w.f.theorem.proof);
