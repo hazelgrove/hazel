@@ -327,7 +327,9 @@ textarea {
   display: flex;
   align-items: center;
   background-color: var(--ui-bkg);
-  border-bottom: 0.6px solid var(--border-default);
+  /* A shadow, not a border, so the bar's content box stays the full 2em
+     and children (nut icon, title pill) line up exactly. */
+  box-shadow: 0 0.6px 0 var(--border-default);
 }
 
 #top-bar:hover {
