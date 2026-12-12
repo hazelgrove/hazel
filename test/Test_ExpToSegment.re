@@ -81,6 +81,32 @@ let tests = (
       }
     ),
     test_case(
+      "A pattern ascription's tuple type has a single pair of parentheses",
+      `Quick,
+      () =>
+      switch (Parser.to_term("fun (a, b) -> a", ~root=Exp)) {
+      | Some({term: Grammar.Fun(p, body, _, name), _} as e) =>
+        let tuple_typ =
+          Typ.fresh(
+            Prod([
+              Typ.fresh(Unknown(Hole(EmptyHole))),
+              Typ.fresh(Unknown(Hole(EmptyHole))),
+            ]),
+          );
+        let e = {
+          ...e,
+          term: Grammar.Fun(p, body, Some(tuple_typ), name),
+        };
+        check(
+          string,
+          "pattern",
+          "fun (a, b):(?, ?) -> a",
+          print_seg(exp_to_segment(e)),
+        );
+      | _ => Alcotest.fail("Failed to parse")
+      }
+    ),
+    test_case(
       "A variant's tuple payload is in its application's parentheses",
       `Quick,
       () =>
