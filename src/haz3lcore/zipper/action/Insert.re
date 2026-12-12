@@ -555,32 +555,10 @@ let segment_text = (content: Segment.t): string =>
     content,
   );
 
-/* Text actually covered by the selection. A char-level selection keeps whole
- * pieces in `selection.content`, with the real boundaries recorded as Inner
- * offsets, so trim the unselected head/tail of the boundary tokens. */
-let selected_text = (z: t): string => {
-  let content = z.selection.content;
-  let text = segment_text(content);
-  let (left_offset, right_offset) = Zipper.char_selection_offsets(z);
-  let trim = (n: int, s: string) =>
-    Token.split_nth(s, max(0, min(n, Token.length(s))));
-  let drop_left =
-    switch (left_offset, content) {
-    | (Some(n), [p, ..._]) when Piece.token_of(p) != None => n + 1
-    | _ => 0
-    };
-  let drop_right =
-    switch (right_offset, ListUtil.last_opt(content)) {
-    | (Some(n), Some(p)) =>
-      switch (Piece.token_of(p)) {
-      | Some(tok) => Token.length(tok) - (n + 1)
-      | None => 0
-      }
-    | _ => 0
-    };
-  let text = snd(trim(drop_left, text));
-  fst(trim(Token.length(text) - drop_right, text));
-};
+/* Text actually covered by the selection: a char-level selection keeps whole
+ * boundary pieces in `selection.content`, so trim their unselected parts. */
+let selected_text = (z: t): string =>
+  Zipper.trim_selected_text(z, segment_text(z.selection.content));
 
 /* Check if text is valid for wrapping in the given delimiter.
  * Comments allow linebreaks; strings and labels remain single-line. */
