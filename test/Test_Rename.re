@@ -154,6 +154,34 @@ let tests = (
       "m",
       "forall ¦m -> m == m",
     ),
+    /* Errors already in the program don't block a rename: only new
+       ones do. */
+    renames(
+      ~name="with an existing type error",
+      "let ¦x = 1 in x + true",
+      "y",
+      "let ¦y = 1 in y + true",
+    ),
+    renames(
+      ~name="with an existing free variable",
+      "let ¦x = 1 in x + zz",
+      "y",
+      "let ¦y = 1 in y + zz",
+    ),
+    renames(
+      ~name="with an existing bad application",
+      "let ¦x = 1 in x(2)",
+      "y",
+      "let ¦y = 1 in y(2)",
+    ),
+    /* The parse/print round trip of a multihole moves the caret to after
+       the token and prints the hole as ~, rename or not. */
+    renames(
+      ~name="with an existing multihole",
+      "let x = 1 in ¦x + 1 2",
+      "y",
+      "let y = 1 in y¦ + 1 ~2",
+    ),
     refuses(~name="free variable", "let x = 1 in ¦y", "z"),
     invalid_name(~name="not a name", "let x = 1 in ¦x + 2", "1"),
     invalid_name(~name="keyword", "let x = 1 in ¦x", "let"),
