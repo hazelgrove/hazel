@@ -180,6 +180,36 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
+    let jump_to_tile = id => {
+      let jump =
+        Editors.Selection.jump_to_tile(
+          ~settings=model.globals.settings,
+          id,
+          model.editors,
+        );
+      switch (jump) {
+      | None => model |> Updated.raise_invalid_action
+      | Some((action, selection)) =>
+        let* editors =
+          Editors.Update.update(
+            ~globals,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_global=a => schedule_action(Globals(a)),
+            action,
+            model.editors,
+          );
+        /* The jump moves the model selection to the target cell but not DOM
+           focus (which stays on the clicked sidebar row). Schedule a focus
+           of the now-active cell after render so the editor receives
+           keystrokes and the caret (gated on :focus) shows there. */
+        Haz3lcore.FocusEffect.schedule_cell();
+        {
+          ...model,
+          editors,
+          selection,
+        };
+      };
+    };
     switch (action) {
     /* Measuring the font happens at load, again when web fonts settle (the
        #font-specimen size observer), and on zoom, none of which is the user
@@ -223,16 +253,27 @@ module Update = {
         },
       }
       |> Updated.return(~scroll=Never);
-    | JumpToTile(id) =>
-      let jump =
-        Editors.Selection.jump_to_tile(
-          ~settings=model.globals.settings,
-          id,
+    | JumpToTile(id) => jump_to_tile(id)
+    | JumpToTileInActiveEditor(id) =>
+      let cursor_info =
+        Editors.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=model.selection,
           model.editors,
         );
-      switch (jump) {
-      | None => model |> Updated.raise_invalid_action
-      | Some((action, selection)) =>
+      let move =
+        switch (cursor_info.editor) {
+        | Some(editor)
+            when
+              Option.is_some(
+                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+              ) =>
+          cursor_info.editor_action(Move(Goal(TileId(id))))
+        | _ => None
+        };
+      switch (move) {
+      | None => jump_to_tile(id)
+      | Some(action) =>
         let* editors =
           Editors.Update.update(
             ~globals,
@@ -241,15 +282,11 @@ module Update = {
             action,
             model.editors,
           );
-        /* The jump moves the model selection to the target cell but not DOM
-           focus (which stays on the clicked sidebar row). Schedule a focus
-           of the now-active cell after render so the editor receives
-           keystrokes and the caret (gated on :focus) shows there. */
-        Haz3lcore.FocusEffect.schedule_cell();
+        /* DOM focus stays on the clicked link; return it to the editor */
+        Haz3lcore.FocusEffect.schedule_editor();
         {
           ...model,
           editors,
-          selection,
         };
       };
     | InitImportAll(file) =>
@@ -277,6 +314,18 @@ module Update = {
         },
       }
       |> return_quiet
+    | UpdateDrawerWidth(cols) =>
+      Haz3lcore.ProbeProj.Settings.set_drawer_width(cols);
+      model |> Updated.return_quiet(~recalculate=true);
+    | SetDrawerRows(drawer_rows) =>
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          drawer_rows,
+        },
+      }
+      |> Updated.return_quiet(~recalculate=true)
     | UpdateVisibleRows(visible_rows) =>
       {
         ...model,
@@ -518,6 +567,8 @@ module Update = {
                 dynamics: false,
               },
           ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+          ~tail_probe=model.globals.settings.tail_probe,
+          ~measured_drawers=model.globals.drawer_rows,
           ~schedule_action=a => schedule_action(Editors(a)),
           ~is_edited,
           model.editors,
@@ -941,7 +992,36 @@ module View = {
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
       export_all: Export.export_all,
     };
-    let bottom_bar = CursorInspector.view(~globals, cursor);
+    /* the slide program's dynamics, at the inspector's right end */
+    let dynamics =
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) when globals.settings.core.dynamics =>
+        switch (List.nth(m.scratchpads, m.current)) {
+        | Some({kind: Code({editor, _}), dormant: false, _}) =>
+          let tail = globals.settings.tail_probe;
+          Some(
+            EvalResult.View.dynamics(
+              ~tail,
+              ~stopped=
+                tail
+                && Option.is_some(
+                     EvalResult.Model.stopped(
+                       ~tail=
+                         editor.editor.editor.state.zipper.refractors.
+                           tail_target,
+                       editor.result,
+                     ),
+                   ),
+              ~toggle_tail=inject(Globals(Set(TailProbe))),
+              editor.result,
+            ),
+          );
+        | _ => None
+        }
+      | _ => None
+      };
+    let bottom_bar = CursorInspector.view(~globals, ~dynamics?, cursor);
     let tutorial_reference =
       switch (editors) {
       | Tutorial(t) =>

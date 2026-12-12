@@ -1,11 +1,19 @@
 open Util;
 
 /* Specifies which environment bindings to capture for a sample.
- * This could be extended to specify other aspects of capture. */
+ * [full]: keep function values too, which a stepper needs; otherwise
+ * they are elided as opaque to keep samples small. */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
-type capture_spec = {refs: Binding.s};
+type capture_spec = {
+  refs: Binding.s,
+  [@default false]
+  full: bool,
+};
 
-let empty_capture_spec: capture_spec = {refs: []};
+let empty_capture_spec: capture_spec = {
+  refs: [],
+  full: false,
+};
 
 /* Maps expression/pattern IDs to their capture specifications.
  * Presence in this map means "collect a sample when evaluated". */
@@ -58,16 +66,18 @@ module Env = {
   /* Selectively elide dynamic information not currently
    * being used in the live probe UI, for (putative, unbenchmarked)
    * performance purposes for worker de/serialization */
-  let elide = (env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
+  let elide =
+      (~full=false, env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
     switch ((d |> DHExp.strip_ascriptions).term) {
     | Fun(_)
     | FixF(_)
     | Closure(_)
-    | BuiltinFun(_) => Opaque
+    | BuiltinFun(_) when !full => Opaque
     | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
     };
 
-  let mk_entry = (env: Environment.t(Exp.t), {name, id, _}: Binding.t) =>
+  let mk_entry =
+      (~full=false, env: Environment.t(Exp.t), {name, id, _}: Binding.t) =>
     switch (Environment.lookup(env, name)) {
     | Some(d) =>
       let binding =
@@ -77,13 +87,13 @@ module Env = {
         };
       Some({
         binding,
-        value: elide(env, d),
+        value: elide(~full, env, d),
       });
     | None => None
     };
 
-  let filter = (env: Environment.t(Exp.t), bound_in: Binding.s) =>
-    List.filter_map(~f=mk_entry(env), bound_in);
+  let filter = (~full=false, env: Environment.t(Exp.t), bound_in: Binding.s) =>
+    List.filter_map(~f=mk_entry(~full, env), bound_in);
 
   /* Remove opaque values (like function literals) from environment entries */
   let remove_opaques: list(entry) => list(entry) =
@@ -142,7 +152,7 @@ let mk =
     ),
   syntax_id,
   value,
-  env: Env.filter(env, spec.refs),
+  env: Env.filter(~full=spec.full, env, spec.refs),
   call_stack: stack,
   args,
   frame,
@@ -167,28 +177,22 @@ module Map = {
 
   let empty = Id.Map.empty;
 
-  let lookup = (id, map) =>
-    Id.Map.find_opt(id, map) |> Option.map(~f=List.rev);
+  let lookup = (id, map) => Id.Map.find(map, id) |> Option.map(~f=List.rev);
 
   let fold = (f, map: t, init) =>
-    Id.Map.fold(
-      (id, samples, acc) => f(id, List.rev(samples), acc),
-      map,
-      init,
+    Id.Map.fold(map, ~init, ~f=(~key as id, ~data as samples, acc) =>
+      f(id, List.rev(samples), acc)
     );
 
   let extend = (id, report, map: t) =>
-    Id.Map.update(
-      id,
-      opt =>
-        switch (opt) {
-        | Some(a) => Some([report, ...a])
-        | None => Some([report])
-        },
-      map,
+    Id.Map.change(map, id, ~f=opt =>
+      switch (opt) {
+      | Some(a) => Some([report, ...a])
+      | None => Some([report])
+      }
     );
 
-  let finalize = (map: t): t => Id.Map.map(List.rev, map);
+  let finalize = (map: t): t => Id.Map.map(map, ~f=List.rev);
 
   /* Ascription dominance: a non-empty call_stack sample is dominated by
    * an existing empty call_stack sample for the same syntax_id. Guards
@@ -199,7 +203,7 @@ module Map = {
    * minting path and the batch fold — both go through
    * ObsTrace.fold_step. */
   let dominated = (sample: sample, map: t): bool =>
-    switch (Id.Map.find_opt(sample.syntax_id, map)) {
+    switch (Id.Map.find(map, sample.syntax_id)) {
     | Some(existing) =>
       List.exists(
         ~f=

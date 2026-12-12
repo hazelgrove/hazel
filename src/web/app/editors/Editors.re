@@ -306,57 +306,70 @@ module Update = {
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
-    | (SwitchMode(Scratch), _) =>
-      Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
-      |> return
-    | (SwitchMode(Documentation), _) =>
-      Model.Documentation(
-        Store.load_documentation(~settings=globals.settings.core),
+    | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
+    | (SwitchMode(mode), _) =>
+      WorkerClient.cancel();
+      (
+        switch (mode) {
+        | Scratch =>
+          Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
+        | Documentation =>
+          Model.Documentation(
+            Store.load_documentation(~settings=globals.settings.core),
+          )
+        | Config =>
+          Model.Config(Store.load_config(~settings=globals.settings.core))
+        | Tutorial =>
+          Model.Tutorial(
+            TutorialsMode.Store.load(
+              ~settings=globals.settings.core,
+              ~instructor_mode=globals.settings.instructor_mode,
+            )
+            |> TutorialsMode.Model.unpersist(
+                 ~settings=globals.settings.core,
+                 ~instructor_mode=globals.settings.instructor_mode,
+               ),
+          )
+        | Exercises =>
+          Model.Exercises(
+            ExercisesMode.Store.load(
+              ~settings=globals.settings.core,
+              ~instructor_mode=globals.settings.instructor_mode,
+            )
+            |> ExercisesMode.Model.unpersist(
+                 ~settings=globals.settings,
+                 ~instructor_mode=globals.settings.instructor_mode,
+               ),
+          )
+        }
       )
-      |> return
-    | (SwitchMode(Config), _) =>
-      Model.Config(Store.load_config(~settings=globals.settings.core))
-      |> return
+      |> return;
+    | (ShowConfig(config_type), Config(m)) =>
+      let next = ConfigurationMode.Model.switch_config(config_type, m);
+      if (next.current != m.current) {
+        WorkerClient.cancel();
+      };
+      Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
-      let config =
-        switch (model) {
-        | Config(m) => m
-        | _ => Store.load_config(~settings=globals.settings.core)
-        };
+      WorkerClient.cancel();
+      let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
       |> return;
-    | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
-    | (SwitchMode(Tutorial), _) =>
-      Model.Tutorial(
-        TutorialsMode.Store.load(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-        )
-        |> TutorialsMode.Model.unpersist(
-             ~settings=globals.settings.core,
-             ~instructor_mode=globals.settings.instructor_mode,
-           ),
-      )
-      |> return
-    | (SwitchMode(Exercises), _) =>
-      Model.Exercises(
-        ExercisesMode.Store.load(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-        )
-        |> ExercisesMode.Model.unpersist(
-             ~settings=globals.settings,
-             ~instructor_mode=globals.settings.instructor_mode,
-           ),
-      )
-      |> return
     };
   };
 
   let calculate =
-      (~settings, ~autoprobe_mode, ~is_edited, ~schedule_action, model) => {
+      (
+        ~settings,
+        ~autoprobe_mode,
+        ~measured_drawers=Id.Map.empty,
+        ~tail_probe=false,
+        ~is_edited,
+        ~schedule_action,
+        model,
+      ) => {
     switch (model) {
     | Model.Scratch(m) =>
       Model.Scratch(
@@ -364,6 +377,8 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~measured_drawers,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -374,6 +389,8 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~measured_drawers,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -394,6 +411,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Tutorial(a)),
           ~settings,
           ~autoprobe_mode,
+          ~measured_drawers,
           ~is_edited,
           m,
         ),
@@ -404,6 +422,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Exercises(a)),
           ~settings,
           ~autoprobe_mode,
+          ~measured_drawers,
           ~is_edited,
           m,
         ),

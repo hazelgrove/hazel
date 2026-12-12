@@ -241,7 +241,7 @@ module Selection = {
   let focus_indicated_probe = (model: Model.t): option(Update.t) => {
     let z = model.editor.state.zipper;
     let refractors =
-      z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     switch (Indicated.index(z)) {
     | Some(id) =>
       switch (
@@ -261,7 +261,7 @@ module Selection = {
     let measured = model.editor.syntax.measured;
     let caret_row = Zipper.Caret.point(measured, z).row;
     let refractors =
-      z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     let probe_on_row =
       refractors
       |> (
@@ -542,6 +542,8 @@ module View = {
         ~pending_eval_ids: list(Id.t)=[],
         ~show_active_eval: bool=false,
         ~expand_selection=?,
+        /* what the web layer renders into this editor's drawers */
+        ~drawers=?,
         model: Model.t,
       ) => {
     let selected = EditMode.is_active(edit_mode);
@@ -579,11 +581,7 @@ module View = {
       let z = model.editor.state.zipper;
       let segment = z.selection.content;
       let full =
-        Printer.of_segment(
-          ~indent=" ",
-          ~refractors=z.refractors.manuals,
-          segment,
-        );
+        Printer.of_segment(~refractors=z.refractors.manuals, segment);
       let str = Zipper.trim_selected_text(z, full);
       /* Cache for paste reuse only when nothing was trimmed: a trimmed
          sub-token string must re-parse on paste, not round-trip to the
@@ -701,17 +699,14 @@ module View = {
         ? globals.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
-        ~refractors=
-          Id.Map.union(
-            (_, _, b) => Some(b),
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-          ),
+        ~refractors=CachedSyntax.refractor_entries(zipper.refractors),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
         ~dynamics,
         ~sample_focus=zipper.refractors.sample_focus,
+        ~stepping=zipper.refractors.stepping,
+        ~tail=zipper.refractors.tail_target,
         ~editor_active=selected,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
@@ -725,12 +720,15 @@ module View = {
         ~core_settings=globals.settings.core,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
+        ~term_data=model.editor.syntax.term_data,
+        ~drawers?,
         refractor_data,
         List.map(~f=fst, zipper.refractors.manuals)
         @ List.map(
             ~f=fst,
-            Id.Map.to_list(zipper.refractors.multis.ephemerals),
-          ),
+            Id.Map.to_alist(zipper.refractors.multis.ephemerals),
+          )
+        @ List.map(~f=fst, Id.Map.to_alist(zipper.refractors.proofs)),
       );
     let projectors =
       ProjectorView.all(
@@ -747,6 +745,8 @@ module View = {
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
           ~elaborated=Some(model.statics.elaborated),
+          ~error_ids=model.statics.error_ids,
+          ~warning_ids=model.statics.warning_ids,
         ),
         model.editor.syntax.projector_list,
       );
@@ -982,9 +982,22 @@ module View = {
         Attr.empty;
       } else {
         let z = model.editor.state.zipper;
+        /* a key the editor takes ends a selection made in its drawers,
+           but for Cmd+C, which copies it (below) */
+        let keeps_selection = (key: Key.t) =>
+          switch (key) {
+          | {key: U(_), _}
+          | {key: D("Shift" | "Alt" | "Meta" | "Control" | "CapsLock"), _}
+          | {key: D("c" | "C"), meta: Down, _}
+          | {key: D("c" | "C"), ctrl: Down, _} => true
+          | _ => false
+          };
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
            duplicating this div's tabindex — vdom warns every render */
         Key.listener(~f=key => {
+          if (!keeps_selection(key) && JsUtil.selection_in_focus()) {
+            JsUtil.clear_page_selection();
+          };
           /* 1. Check for arrow key escape at boundaries FIRST.
            *    Keyboard.handle_key_event always returns Some for arrows,
            *    so boundary escape must be checked before delegation. */
@@ -1038,11 +1051,14 @@ module View = {
               alt: Up,
               _,
             } =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
+            /* text selected in a drawer: the browser copies it */
+            JsUtil.selection_in_focus()
+              ? Effect.Stop_propagation
+              : Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
           | {
               key: D("x" | "X"),
               sys: Mac,
@@ -1102,7 +1118,7 @@ module View = {
               ])
             | None => Effect.Ignore
             }
-          }
+          };
         });
       };
     Node.div(

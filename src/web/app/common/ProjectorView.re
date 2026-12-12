@@ -21,6 +21,8 @@ module ViewCache = {
     statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
+    stepping: option(Language.Sample.span_ref),
+    program_value: bool,
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
@@ -36,6 +38,8 @@ module ViewCache = {
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
+        ~stepping,
+        ~program_value,
         ~elaborated,
         ~core_settings,
         ~status,
@@ -48,6 +52,12 @@ module ViewCache = {
           phys_equal(e.statics_map, statics_map)
           && phys_equal(e.dynamics_map, dynamics_map)
           && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
+          && Option.equal(
+               Language.Sample.equal_span_ref,
+               e.stepping,
+               stepping,
+             )
+          && e.program_value == program_value
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
@@ -63,6 +73,8 @@ module ViewCache = {
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
+        ~stepping,
+        ~program_value,
         ~elaborated,
         ~core_settings,
         ~status,
@@ -76,6 +88,8 @@ module ViewCache = {
         statics_map,
         dynamics_map,
         sample_focus,
+        stepping,
+        program_value,
         elaborated,
         core_settings,
         settings_version: ProbeProj.Settings.version^,
@@ -170,18 +184,15 @@ module Model = {
         ~editor_active: bool,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
-        ~info: ProjectorBase.info,
+        ~error: bool,
+        ~warning: bool,
         ~id: Id.t,
         ~sort: Sort.t,
       )
       : status => {
     sort,
-    error:
-      Option.map(~f=Language.Info.is_error, info.statics)
-      |> Option.value(~default=false),
-    warning:
-      Option.map(~f=Language.Info.is_warning, info.statics)
-      |> Option.value(~default=false),
+    error,
+    warning,
     kind: p.kind,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
@@ -197,12 +208,24 @@ module Model = {
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
         ~elaborated: option(Language.Exp.t),
+        ~error_ids: list(Id.t),
+        ~warning_ids: list(Id.t),
       ) => {
     let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    /* Where the editor shows each error and warning. A projector hides its
+       syntax, so a problem anywhere in it, projectors it folds included, is
+       shown at the projector, as next/previous problem finds it. */
+    let shown_at = ids =>
+      List.filter_map(
+        ids,
+        ~f=ErrorSites.located(~info_map=statics, ~measured),
+      );
+    let errors_shown_at = shown_at(error_ids);
+    let warnings_shown_at = shown_at(warning_ids);
     List.filter_map(
       ~f=
         ((id, _)) => {
-          let* p = Id.Map.find_opt(id, projectors);
+          let* p = Id.Map.find(projectors, id);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
             ProjectorInfo.mk_info(
@@ -225,7 +248,8 @@ module Model = {
                 ~editor_active,
                 ~indicated,
                 ~selection_ids,
-                ~info,
+                ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
+                ~warning=List.mem(warnings_shown_at, id, ~equal=Id.equal),
                 ~id,
               ),
             statics_map: statics,
@@ -234,7 +258,7 @@ module Model = {
             elaborated,
           };
         },
-      Id.Map.bindings(projectors),
+      Id.Map.to_alist(projectors),
     );
   };
 };
@@ -370,19 +394,10 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (
-      ~background=false,
-      ~classes=?,
-      ~is_single_line=false,
-      font_metrics,
-      _sort,
-      segment,
-    )
-    : Node.t => {
+    (~background=false, ~classes=?, font_metrics, _sort, segment): Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
-  let measured =
-    Measured.of_segment(~is_single_line, segment, shape_map, Id.Map.empty);
+  let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
   let code =
     Code.view(
       ~classes?,
@@ -428,16 +443,7 @@ let text_code = (segment): Node.t =>
         [
           div(
             ~attrs=[Attr.classes(["token", "Exp"])],
-            [
-              Node.text(
-                Printer.of_segment(
-                  ~holes="?",
-                  ~indent="",
-                  ~is_single_line=true,
-                  segment,
-                ),
-              ),
-            ],
+            [Node.text(Printer.of_segment(~holes="?", segment))],
           ),
         ],
       ),
@@ -447,7 +453,6 @@ let text_code = (segment): Node.t =>
 let flex_code =
     (
       ~font_metrics,
-      ~single_line=false, /* Perf optimization if you promise it's single-line */
       ~background=?,
       ~text_only=false,
       ~classes=?,
@@ -456,14 +461,7 @@ let flex_code =
     ) => {
   text_only
     ? text_code(segment)
-    : simple_code(
-        ~background?,
-        ~classes?,
-        ~is_single_line=single_line,
-        font_metrics,
-        sort,
-        segment,
-      );
+    : simple_code(~background?, ~classes?, font_metrics, sort, segment);
 };
 
 /* Route top-level metadata to the projector view function. */
@@ -472,6 +470,7 @@ let mk_view =
       inject: Action.t => Ui_effect.t(unit),
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
+      ~drawers=View.no_drawers,
       {
         p,
         info,
@@ -491,6 +490,8 @@ let mk_view =
       ~statics_map,
       ~dynamics_map,
       ~sample_focus,
+      ~stepping=info.stepping,
+      ~program_value=info.program_value,
       ~elaborated,
       ~core_settings,
       ~status,
@@ -528,24 +529,16 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_seg:
-          (
-            ~single_line=?,
-            ~background=?,
-            ~classes=?,
-            ~text_only=?,
-            sort,
-            segment,
-          ) =>
+        view_seg: (~background=?, ~classes=?, ~text_only=?, sort, segment) =>
           flex_code(
             ~font_metrics,
-            ~single_line?,
             ~background?,
             ~classes?,
             ~text_only?,
             sort,
             segment,
           ),
+        drawers,
         status,
         core_settings,
       });
@@ -554,6 +547,8 @@ let mk_view =
       ~statics_map,
       ~dynamics_map,
       ~sample_focus,
+      ~stepping=info.stepping,
+      ~program_value=info.program_value,
       ~elaborated,
       ~core_settings,
       ~status,
@@ -571,6 +566,7 @@ let split_views =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
+      ~drawers=View.no_drawers,
       ~skip_inline: bool,
       {p, offside_base, measurement, status, _} as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -585,6 +581,7 @@ let split_views =
       inject,
       font_metrics,
       ~core_settings,
+      ~drawers,
       projector_data,
       projector_list,
     );

@@ -65,6 +65,26 @@ type doc =
  * editor convention (Indentation.re uses +2 per level). */
 let indent_unit: int = 2;
 
+/* How a delimited body breaks: a module or signature body with more than
+   one item puts each item on its own line, each item breaking only when it
+   does not fit; anything else (parens, brackets, a one-item body) inlines
+   when it fits. */
+type delimited_breaks = {
+  edge: doc,
+  soft_semis: bool,
+};
+let delimited_breaks = (t: Tile.t, body: Segment.t): delimited_breaks =>
+  switch (t.form) {
+  | Compound(ModBody) when List.exists(~f=Piece.is_semi, body) => {
+      edge: HardBreak,
+      soft_semis: false,
+    }
+  | _ => {
+      edge: SoftBreak,
+      soft_semis: true,
+    }
+  };
+
 /* Right-associative concatenation of a doc list */
 let rec cats = (docs: list(doc)): doc =>
   switch (docs) {
@@ -233,7 +253,8 @@ let classify_blank_lines = (seg: Segment.t): Id.Map.t(unit) => {
           } else {
             (
               0,
-              newline_count >= 2 ? Id.Map.add(Piece.id(p), (), set) : set,
+              newline_count >= 2
+                ? Id.Map.set(set, ~key=Piece.id(p), ~data=()) : set,
             );
           },
       ~init=(0, Id.Map.empty),
@@ -255,12 +276,12 @@ let reinsert_blank_lines =
         go([p, ...acc], remaining_ids, rest);
       } else {
         let pid = Piece.id(p);
-        if (Id.Map.mem(pid, remaining_ids)) {
+        if (Id.Map.mem(remaining_ids, pid)) {
           /* Insert blank line and remove ID so we don't double-insert
              for other shards of the same decomposed tile */
           go(
             [p, nl(), ...acc],
-            Id.Map.remove(pid, remaining_ids),
+            Id.Map.remove(remaining_ids, pid),
             rest,
           );
         } else {
@@ -292,7 +313,8 @@ let classify_trailing_comments = (seg: Segment.t): Id.Map.t(unit) => {
     | [Piece.Secondary(w), ...rest] when Secondary.is_space(w) =>
       go(acc, same_line, rest)
     | [Piece.Secondary(w) as pc, ...rest] when Secondary.is_comment(w) =>
-      let acc = same_line ? Id.Map.add(Piece.id(pc), (), acc) : acc;
+      let acc =
+        same_line ? Id.Map.set(acc, ~key=Piece.id(pc), ~data=()) : acc;
       go(acc, true, rest);
     | [Piece.Tile(t), ...rest] =>
       let acc =
@@ -315,7 +337,7 @@ let absorb_comments =
   let rec go = (acc, pieces) =>
     switch (pieces) {
     | [p, ...rest]
-        when is_comment(p) && Id.Map.mem(Piece.id(p), absorbable_comments^) =>
+        when is_comment(p) && Id.Map.mem(absorbable_comments^, Piece.id(p)) =>
       go([p, ...acc], rest)
     | _ => (List.rev(acc), pieces)
     };
@@ -622,13 +644,13 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       let close_s = Tile.to_piece(Tile.shard_of(dt, Tile.arity(dt) - 1));
       switch (Tile.contained_children(dt)) {
       | [(_, inner_child, _)] =>
-        /* soft_semis so short brace bodies can inline; Group so the
-           hanging content goes flat when it fits */
+        /* Group so the hanging content goes flat when it fits */
+        let {edge, soft_semis} = delimited_breaks(dt, inner_child);
         let inner =
           child_doc(
             {
               ...s,
-              soft_semis: true,
+              soft_semis,
             },
             inner_child,
           );
@@ -636,8 +658,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           Group(
             cats([
               piece_doc(open_s),
-              Nest(indent_unit, cats([SoftBreak, inner])),
-              SoftBreak,
+              Nest(indent_unit, cats([edge, inner])),
+              edge,
               piece_doc(close_s),
               suffix,
             ]),
@@ -837,11 +859,12 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Parens | Ap | ListLit | ModBody) =>
     switch (triples) {
     | [(_, content_child, _)] =>
+      let {edge, soft_semis} = delimited_breaks(t, content_child);
       let inner =
         child_doc(
           {
             ...s,
-            soft_semis: true,
+            soft_semis,
           },
           content_child,
         );
@@ -852,8 +875,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           Group(
             cats([
               shard(0),
-              Nest(indent_unit, cats([SoftBreak, inner])),
-              SoftBreak,
+              Nest(indent_unit, cats([edge, inner])),
+              edge,
               shard(last_shard_idx),
             ]),
           )
