@@ -70,9 +70,6 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
     expands
       ? Option.is_some(Form.Expansion.try_get(sort, t))
       : !List.is_empty(Form.remold_candidates([t], sort));
-  /* Mod context falls back to Exp since bare expressions are valid module
-     items. This mirrors remold_mod which also falls back to Exp. */
-  let mod_fallback = local_sort == Sort.Mod && admits(Exp);
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
   if (String.equal(t, ";")
@@ -81,8 +78,10 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   } else if (admits(local_sort)) {
     /* Default: local-first with parent fallback */
     local_sort;
-  } else if (mod_fallback) {
+  } else if (local_sort == Sort.Mod && admits(Exp)) {
     Exp;
+       /* Mod context falls back to Exp since bare expressions are valid
+          module items. This mirrors remold_mod which also falls back to Exp. */
   } else {
     parent_sort;
   };
