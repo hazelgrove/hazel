@@ -343,6 +343,25 @@ let tests = (
         check(string, "a wildcard, no argument", "7", json(call(u, [])));
       },
     ),
+    /* the argument is taken as the value it is: the steps of a call do
+       not grow with its size (inline, each node is stepped again) */
+    test_case(
+      "a call's steps do not grow with its argument",
+      `Quick,
+      () => {
+        let f =
+          switch (HazelLibCore.term_of("fun xs : [Int] -> 7")) {
+          | Some(t) => HazelLibCore.evaluate(t)
+          | None => fail("does not parse")
+          };
+        let steps = n => {
+          let items = List.init(n, string_of_int) |> String.concat(",");
+          let arg = HazelLibCore.of_js(as_js("[" ++ items ++ "]"));
+          snd(HazelLibCore.apply_arg(f, arg)).step_count;
+        };
+        check(int, "2 items vs 200", steps(2), steps(200));
+      },
+    ),
     test_case(
       "a lever rule returns a command tree to interpret",
       `Quick,
