@@ -24,12 +24,12 @@ let tests = (
                  | _ => false,
              );
         let x = [Language.Mark.ConstructorMissingArg("X")];
-        let check = (name, code, expected) =>
-          Alcotest.(check(bool))(
-            name,
-            true,
-            List.equal(Poly.equal, missing(code), expected),
+        let marks =
+          Alcotest.(
+            list(testable(Fmt.of_to_string(Language.Mark.show), equal_mark))
           );
+        let check = (name, code, expected) =>
+          Alcotest.check(marks, name, expected, missing(code));
         check(
           "paren",
           "type T = +X(Int)+Y in case (Y : T) | (X) => 1 | Y => 2 end",
