@@ -396,6 +396,7 @@ let bbox_of = (rows: list(row_data)): option(bbox) =>
 /* Fraction of a group's width covered by the active-eval sweep bar. */
 let sweep_width_ratio = 0.45;
 
+/* `attrs`: extra attributes (e.g. mouse handlers) on the resulting svg. */
 let svg_of_group =
     (
       ~font_metrics: FontMetrics.t,
@@ -586,6 +587,7 @@ let clip_char_selection =
 
 /* --- Public API --- */
 
+/* `attrs`: extra attributes (e.g. mouse handlers) on each decoration svg. */
 let of_segment =
     (
       ~trim_ws: bool=false,
@@ -702,6 +704,7 @@ let indicated_refractor =
   );
 };
 
+/* `attrs`: extra attributes (e.g. mouse handlers) on each decoration svg. */
 let color =
     (
       ~syntax: CachedSyntax.t,
