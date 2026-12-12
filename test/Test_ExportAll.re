@@ -81,9 +81,9 @@ let derivation_doc_slides_round_trip = () => {
 
 module CM = ConfigurationMode;
 
-/* Every slide the user has not edited is stored as None, the "follow the
-   built-in default" sentinel. */
-let untouched_slides = ((_, slides): CM.Model.persistent): list(string) =>
+/* The keys of the slides stored as edited (Some(..)); an untouched slide is
+   stored as None, the "follow the built-in default" sentinel. */
+let edited_slides = ((_, slides): CM.Model.persistent): list(string) =>
   List.filter_map(
     ~f=((key, slide)) => Option.is_some(slide) ? Some(key) : None,
     slides,
@@ -130,7 +130,7 @@ let configuration_round_trips = () => {
     list(string),
     "only the edited slide is stored",
     [CM.Model.persistence_key(Shortcuts)],
-    untouched_slides(edited),
+    edited_slides(edited),
   );
   CM.StoreConfig.save(edited);
   let all = export();
@@ -156,7 +156,7 @@ let untouched_configuration_stays_untouched = () => {
     list(string),
     "no slide is stored as edited",
     [],
-    untouched_slides(CM.StoreConfig.load()),
+    edited_slides(CM.StoreConfig.load()),
   );
 };
 
