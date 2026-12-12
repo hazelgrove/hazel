@@ -37,14 +37,33 @@ let rec tokens = (seg: Segment.t): list(string) =>
 let load = (~root: Sort.t, src: string): Zipper.t =>
   Zipper.unzip(CorpusUtil.seg_of(~root, src));
 
-let statics_of = (~root, z: Zipper.t): CachedStatics.t =>
-  CachedStatics.init(
-    ~settings,
-    ~stitch=Fun.id,
-    ~is_dynamic_term=false,
-    ~root,
-    z,
-  );
+/* which statics [statics_of] computes: the editor's per-item statics
+   (Scratch), or whole-program statics (exercises, tutorials) */
+let whole_program = ref(false);
+
+let statics_of = (~settings=settings, ~root, z: Zipper.t): CachedStatics.t =>
+  whole_program^
+    ? CachedStatics.init(
+        ~settings,
+        ~stitch=Fun.id,
+        ~is_dynamic_term=false,
+        ~root,
+        z,
+      )
+    : CachedStatics.init_compositional(
+        ~settings,
+        ~stitch=Fun.id,
+        ~root,
+        ~probe_ids=Id.Map.empty,
+        z,
+      );
+
+/* the test [f] under each statics [statics_of] computes */
+let under_both = (f: unit => unit, ()): unit => {
+  f();
+  whole_program := true;
+  Fun.protect(~finally=() => whole_program := false, f);
+};
 
 /* the text of the edited program, around a point */
 let text_of = (z: Zipper.t): string =>

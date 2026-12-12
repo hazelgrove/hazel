@@ -59,6 +59,10 @@ let binding = (p: Pat.t, def: Exp.t): (Pat.t, Exp.t) =>
   | None => (p, def)
   };
 
+/* the id of the `Fun` [binding] makes for an argument group: its info
+   is the definition's, that group's parameters bound */
+let fun_id = (args: Pat.t): Id.t => Id.next(Pat.rep_id(args));
+
 /* After statics has processed the binding, the info map is missing
    entries for ids that only exist in the shorthand's binder pattern --
    each `Ap` on the spine (`f(x)(y)` has an inner `f(x)` node the caret

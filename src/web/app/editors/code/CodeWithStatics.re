@@ -151,6 +151,7 @@ module Update = {
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
         ~statics_mode: StaticsMode.t=Normal,
+        ~compositional=false,
         ~ctx=?,
         ~stitch,
         ~dynamics: Language.Dynamics.Map.t,
@@ -173,12 +174,14 @@ module Update = {
      * not a stale captured one. A recompute first takes the statics the agent
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
-     * instead of several. */
+     * instead of several. The offer is a monolithic init, so compositional
+     * (per-item) editors compute their own. */
     let do_init = (editor: Editor.t) =>
       switch (
         ctx == None
         && ana == None
         && !is_dynamic_term
+        && !compositional
         && editor.root == Sort.Exp
           ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
       ) {
@@ -186,15 +189,31 @@ module Update = {
       | Some(_)
       | None =>
         PerfMetrics.time_statics(() =>
-          CachedStatics.init(
-            ~settings,
-            ~stitch,
-            ~ctx?,
-            ~ana?,
-            ~is_dynamic_term,
-            ~root=editor.root,
-            editor.state.zipper,
-          )
+          compositional
+            /* whole-program editors: per-item statics re-analyze
+               only dirty items and skip the monolithic recursion
+               (a stack overflow on large programs) */
+            ? CachedStatics.init_compositional(
+                ~settings,
+                ~stitch,
+                ~root=editor.root,
+                ~shared=editor.syntax.t_cache,
+                ~source=?
+                  CachedSyntax.semantic_source(
+                    editor.state.zipper,
+                    editor.syntax,
+                  ),
+                editor.state.zipper,
+              )
+            : CachedStatics.init(
+                ~settings,
+                ~stitch,
+                ~ctx?,
+                ~ana?,
+                ~is_dynamic_term,
+                ~root=editor.root,
+                editor.state.zipper,
+              )
         )
       };
     let needs_refresh =

@@ -4,17 +4,24 @@ Printexc.register_printer(exn => {
   switch (exn) {
   | Language.EvaluatorError.Exception(msg) =>
     Some(Language.EvaluatorError.show(msg))
+  | DefStaticsCheck.Divergence(ds) =>
+    Some("DefStatics diverges: " ++ String.concat("; ", ds))
   | _ => None
   }
 });
 
 /* alcotest's -q (--quick-tests) runs the quick tests without the per-edit
-   check below; the full suite runs it on every edit */
+   checks below; the full suite runs them on every edit. A test whose own
+   assertion is the statics check arms it itself (DefStaticsCheck.armed) */
 let quick = Array.exists(a => a == "-q" || a == "--quick-tests", Sys.argv);
 
 if (!quick) {
   /* every edit checks sparse normalization against the global pass */
   NormalizeCheck.install();
+  /* and statics against a monolithic analysis, except when benchmarking */
+  if (!CorpusUtil.bench_enabled) {
+    DefStaticsCheck.install();
+  };
 };
 
 /* run_and_report always runs Alcotest with and_exit=false so it can produce a
@@ -52,6 +59,9 @@ let (suite, exit_with_test_status) =
       Test_MakeTermIncr.tests,
       Test_ItemSpans.tests,
       Test_EditLocality.tests,
+      Test_DefStaticsParity.tests,
+      Test_DefStaticsDelta.tests,
+      Test_StaticsAncestry.tests,
       Test_AliasProbe.tests,
       Test_ModRoot.tests,
       Test_LevelSkels.tests,
