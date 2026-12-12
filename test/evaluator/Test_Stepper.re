@@ -268,6 +268,25 @@ let tests = (
       },
     ),
     test_case(
+      "empty hole ? is not a filter wildcard",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        check(
+          Alcotest.bool,
+          "? does not match 1 + 2",
+          false,
+          filter_matches(empty_hole(), bin_op(Int(Plus), int(1), int(2))),
+        );
+        check(
+          Alcotest.bool,
+          "? still matches ?",
+          true,
+          filter_matches(empty_hole(), empty_hole()),
+        );
+      },
+    ),
+    test_case(
       "$v matches actual functions and closure values",
       `Quick,
       () => {

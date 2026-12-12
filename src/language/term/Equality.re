@@ -163,7 +163,6 @@ let equality =
     | (FilterSelector(Val), _) when Option.is_some(is_filter_selector_value) =>
       let check_value = Option.value_exn(is_filter_selector_value);
       check_value(Option.value(env2, ~default=Environment.empty), e2);
-    | (EmptyHole, _) when Option.is_some(is_filter_selector_value) => true
     | (FilterSelector(Exp), _) when Option.is_some(is_filter_selector_value) =>
       true
 
