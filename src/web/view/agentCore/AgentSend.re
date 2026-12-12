@@ -339,9 +339,12 @@ let schedule_flush_pending_if_idle_for_chat =
   if (busy_for_send(model_after)) {
     ();
   } else {
-    let chat = ChatSystem.Utils.find_chat(chat_id, model_after.chat_system);
-    if (chat.pending_send_queue != []) {
-      schedule_action(Action.FlushPendingSend(chat_id));
+    /* [chat_id] may name a chat deleted while its request was in flight. */
+    switch (Id.Map.find(model_after.chat_system.chat_map, chat_id)) {
+    | Some(chat) when chat.pending_send_queue != [] =>
+      schedule_action(Action.FlushPendingSend(chat_id))
+    | Some(_)
+    | None => ()
     };
   };
 
@@ -439,6 +442,51 @@ let handle_dispatch_send =
     (model, editor |> Updated.return_quiet)
   };
 
+/** Drop the in-flight main request: abort the stream so the user stops
+    paying for generation, and arm the flight-seq gate so its late reply,
+    error or retry is ignored (the gate also catches any delta that slipped
+    through before [abort] took effect). */
+let cancel_main_request = (model: Model.t): Model.t => {
+  abort_main_stream_handle();
+  Utils.clear_pending_assistant_stream({
+    ...model,
+    awaiting_response: None,
+    last_empty_retry_attempt: None,
+    last_active_task_nudge_attempt: None,
+    pending_ignore_main_reply_seq: Some(model.main_llm_seq),
+  });
+};
+
+/** Drop the in-flight compaction, gating its late reply like
+    [cancel_main_request]. */
+let cancel_compaction = (model: Model.t): Model.t => {
+  AgentCompaction.abort_compaction_stream_handle();
+  {
+    ...model,
+    compaction_in_progress: None,
+    compaction_method_override: None,
+    pending_ignore_compaction_reply_seq: Some(model.compaction_llm_seq),
+  };
+};
+
+/** Cancel everything in flight for [chat_id] before it is deleted, so its
+    late replies, errors and retries are dropped and the remaining chats are
+    not left waiting on it. Unlike Stop, this appends no cancel line: the
+    chat is about to disappear. */
+let cancel_work_for_chat = (chat_id: Id.t, model: Model.t): Model.t => {
+  let is_chat = Option.exists(~f=Id.equal(chat_id));
+  let model =
+    is_chat(model.awaiting_response) ? cancel_main_request(model) : model;
+  let model =
+    is_chat(model.compaction_in_progress) ? cancel_compaction(model) : model;
+  is_chat(model.pending_dispatch_send)
+    ? {
+      ...model,
+      pending_dispatch_send: None,
+    }
+    : model;
+};
+
 let stop_agentic_loop =
     (
       model: Model.t,
@@ -449,10 +497,6 @@ let stop_agentic_loop =
   let (m, e) =
     switch (model.awaiting_response, model.compaction_in_progress) {
     | (Some(awaiting_chat_id), _) =>
-      /* Abort the in-flight XHR so the user stops paying for generation.
-         The seq gate still catches any delta that slipped through before
-         [abort] took effect. */
-      abort_main_stream_handle();
       /* Append cancel immediately so it stays above e.g. a flushed
          queued user message (late HTTP still uses pending_ignore_*). */
       let cancelled =
@@ -460,34 +504,20 @@ let stop_agentic_loop =
           ~content="Agent response cancelled.",
         );
       (
-        Utils.clear_pending_assistant_stream({
-          ...
-            Utils.append_message(~chat_id=awaiting_chat_id, cancelled, model),
-          awaiting_response: None,
-          last_empty_retry_attempt: None,
-          last_active_task_nudge_attempt: None,
-          pending_ignore_main_reply_seq: Some(model.main_llm_seq),
-        }),
+        cancel_main_request(
+          Utils.append_message(~chat_id=awaiting_chat_id, cancelled, model),
+        ),
         editor |> Updated.return,
       );
     | (None, Some(compaction_chat_id)) =>
-      AgentCompaction.abort_compaction_stream_handle();
       let cancelled =
         Message.Utils.mk_response_cancelled_message(
           ~content="Compaction cancelled.",
         );
       (
-        {
-          ...
-            Utils.append_message(
-              ~chat_id=compaction_chat_id,
-              cancelled,
-              model,
-            ),
-          compaction_in_progress: None,
-          compaction_method_override: None,
-          pending_ignore_compaction_reply_seq: Some(model.compaction_llm_seq),
-        },
+        cancel_compaction(
+          Utils.append_message(~chat_id=compaction_chat_id, cancelled, model),
+        ),
         editor |> Updated.return,
       );
     | (None, None) =>
@@ -666,15 +696,9 @@ let do_retry_api_send =
       settings: Settings.t,
       schedule_action: Action.t => unit,
     )
-    : (Model.t, Updated.t(CellEditor.Model.t)) => {
-  let model =
-    Utils.update_context(
-      ~session_mode=settings.agent_globals.session_mode,
-      ~test_results=?EvalResult.Model.test_results(editor.result),
-      model,
-      editor.editor,
-      chat_id,
-    );
+    : (Model.t, Updated.t(CellEditor.Model.t)) =>
+  /* Stopped (or its chat deleted) during the backoff: check before touching
+     the chat, which may no longer exist. */
   if (Option.is_some(model.pending_ignore_main_reply_seq)) {
     (
       {
@@ -685,6 +709,14 @@ let do_retry_api_send =
       editor |> Updated.return,
     );
   } else {
+    let model =
+      Utils.update_context(
+        ~session_mode=settings.agent_globals.session_mode,
+        ~test_results=?EvalResult.Model.test_results(editor.result),
+        model,
+        editor.editor,
+        chat_id,
+      );
     let main_flight_seq = model.main_llm_seq + 1;
     let chat_system = model.chat_system;
     switch (
@@ -740,7 +772,6 @@ let do_retry_api_send =
       );
     };
   };
-};
 
 let retry_empty_response =
     (
