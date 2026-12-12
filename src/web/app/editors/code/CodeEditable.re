@@ -13,19 +13,18 @@ module Model = CodeWithStatics.Model;
  * is a bare caret (no selection) at the buffer's edge on that side. With
  * a selection, the arrow instead collapses it, so it must not escape
  * (e.g. a lone selected projector is at both edges). */
-let escapes_at_boundary = (side: Direction.t, z: Zipper.t): bool =>
+let escapes_at_boundary = (side: Direction.t, z: Zipper.t): bool => {
+  let (l, r) = Siblings.neighbors(z.relatives.siblings);
+  let neighbor =
+    switch (side) {
+    | Left => l
+    | Right => r
+    };
   Selection.is_empty(z.selection)
   && z.caret == Outer
   && z.relatives.ancestors == []
-  && Option.is_none(
-       {
-         let (l, r) = Siblings.neighbors(z.relatives.siblings);
-         switch (side) {
-         | Left => l
-         | Right => r
-         };
-       },
-     );
+  && Option.is_none(neighbor);
+};
 
 module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
