@@ -46,9 +46,11 @@ let is_sig: t => option(TermBase.Sig.t) =
   | Sig(s) => Some(s)
   | _ => None;
 
-/* Whether the term is a module or a signature, whose semicolons Arms draws
-   as lone shards. */
-let is_module: t => bool =
+/* Whether the term is a module expression (Exp Module) or a signature type
+   (Typ Sig), not looking through parens. Unlike is_mod and is_sig, which
+   select the module-item and signature-item sorts, this asks about the
+   braced forms whose items those sorts are. */
+let is_module_or_sig: t => bool =
   fun
   | Exp(e) => Exp.is_module(e)
   | Typ(t) => Typ.is_sig(t)
