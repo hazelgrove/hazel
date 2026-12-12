@@ -716,7 +716,9 @@
 .below-wrapper {
   pointer-events: auto;
   background-color: var(--surface-raised);
-  /* border-box is global, so min-width is the outer width (padding included) */
+  /* border-box is global, so min-width is the outer width (padding
+   * included). In a cell's code box, ScrollWidth sets an inline min-width
+   * spanning the code instead. */
   min-width: var(--main-scroll-width, 100ch);
   width: max-content;
   margin-left: -1em;

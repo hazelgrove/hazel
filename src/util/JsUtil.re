@@ -628,10 +628,10 @@ let delay = (delay: float, callback: unit => unit) => {
   ();
 };
 
-/* Publish #main's content width as `--main-scroll-width` (read by the probe
- * drawer's stripe, proj-probe.css). Two passes: reset the var first so the
- * stripe's own prior width doesn't inflate the measurement, force layout,
- * then read scrollWidth. */
+/* Publish #main's content width as `--main-scroll-width` (read by a probe
+ * drawer's stripe outside a cell's code box, proj-probe.css). Two passes:
+ * reset the var first so the stripe's own prior width doesn't inflate the
+ * measurement, force layout, then read scrollWidth. */
 let update_main_scroll_width = () =>
   Js.Opt.iter(
     Dom_html.document##getElementById(Js.string("main")),
