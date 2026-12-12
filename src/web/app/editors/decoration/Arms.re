@@ -163,7 +163,14 @@ let inner_lines =
          assert(r != []);
          let first = snd(List.hd_exn(l)).origin;
          let last = snd(List.hd_exn(r)).origin;
-         if (last.row > first.row) {
+         /* Shards on consecutive rows that both sit at min_col touch, so
+          * there is no gap for a C-connector to span. */
+         let touching =
+           last.row
+           - first.row == 1
+           && first.col == min_col
+           && last.col == min_col;
+         if (last.row > first.row && !touching) {
            Some((first, m_vertical(~first, ~last, ~min_col, ~hx)));
          } else {
            None;
