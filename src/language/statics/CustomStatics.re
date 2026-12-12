@@ -126,7 +126,10 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
   );
 };
 
-/* Analyze an expression in label position and mark label-sort metadata. */
+/* Analyze an expression in label position and mark label-sort metadata.
+   Returns the slot's elaboration as the enclosing argument tuple records it:
+   a slot that is not a label settles on `?`, the type the tuple records for
+   every label slot, so its elaboration is cast to `?` to synthesize it. */
 let analyze_label_to_info_map =
     (
       module S: ExpressionStatics,
@@ -142,7 +145,7 @@ let analyze_label_to_info_map =
     | _ => None
     };
   let (i, i_elab, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
-  let m =
+  let (i_elab, m) =
     switch (label.term) {
     | Label(name) =>
       /* `uexp_to_info_map` defaults Label(name) to UnexpectedLabelSort with
@@ -152,11 +155,13 @@ let analyze_label_to_info_map =
          shows Label(name) rather than Unknown(Internal). */
       let m = set_marks_exp(m, label, []);
       let m = patch_syn_tys_exp(m, label, Label(name) |> Typ.temp);
-      set_label_sort_exp(m, label, true);
-    | EmptyHole => set_label_sort_exp(m, label, true)
-    | _ =>
-      append_mark_exp(m, label, [BadLabel(Exp(label))])
-      |> set_label_sort_exp(_, label, true)
+      (i_elab, set_label_sort_exp(m, label, true));
+    | EmptyHole => (i_elab, set_label_sort_exp(m, label, true))
+    | _ => (
+        cast_unless_equal(ctx, i_elab, i.elab_syn_ty, unknown),
+        append_mark_exp(m, label, [BadLabel(Exp(label))])
+        |> set_label_sort_exp(_, label, true),
+      )
     };
   (
     lab_name,
@@ -177,11 +182,14 @@ let labels_to_info_map =
       labs: list(Exp.t),
       m: Map.t,
     )
-    : (list(option(string)), Map.t) => {
+    : (list(option(string)), list(Exp.t), Map.t) => {
   List.fold_left(
     ~f=
-      ((labels: list(option(string)), m: Map.t), label) => {
-        let (lab_name, lab_info, _, m) =
+      (
+        (labels: list(option(string)), elabs: list(Exp.t), m: Map.t),
+        label,
+      ) => {
+        let (lab_name, lab_info, lab_elab, m) =
           analyze_label_to_info_map((module S), ~ctx, syn, label, m);
         /* If expected_labels provided and this label isn't in the set,
            patch as InvalidLabel and suppress the label name */
@@ -198,9 +206,9 @@ let labels_to_info_map =
             (None, m);
           | _ => (lab_name, m)
           };
-        (labels @ [lab_name], m);
+        (labels @ [lab_name], elabs @ [lab_elab], m);
       },
-    ~init=([], m),
+    ~init=([], [], m),
     labs,
   );
 };
@@ -250,7 +258,7 @@ let handle_tuple_operation =
         analyze_tuple_argument((module S), ~ctx, m, tup);
 
       let expected_labels = Option.map(~f=extract_labels, labeled_tup_info);
-      let (labels, m) =
+      let (labels, lab_elabs, m) =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
 
       let args_typ =
@@ -274,7 +282,10 @@ let handle_tuple_operation =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
-            elab_term: arg,
+            elab_term: {
+              ...arg,
+              term: Tuple([tup_info.elab_term, ...lab_elabs]),
+            },
             label_inference: None,
             inferred_label: None,
             label_sort: false,
@@ -451,7 +462,7 @@ let group_by_label_statics =
         analyze_table_argument((module S), ~ctx, m, table);
 
       let expected_labels = Option.map(~f=extract_labels, row_info);
-      let (label, _, _, m) =
+      let (label, _, pivot_elab, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, pivot_label, m);
       let m =
         switch (pivot_label.term, expected_labels) {
@@ -477,7 +488,10 @@ let group_by_label_statics =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
-            elab_term: arg,
+            elab_term: {
+              ...arg,
+              term: Tuple([table_info.elab_term, pivot_elab]),
+            },
             label_inference: None,
             inferred_label: None,
             label_sort: false,
@@ -676,7 +690,9 @@ let validate_label_arguments =
       m: Map.t,
     )
     : (list(option(string)), Map.t) => {
-  labels_to_info_map((module S), ~ctx, ~expected_labels?, args, m);
+  let (labels, _, m) =
+    labels_to_info_map((module S), ~ctx, ~expected_labels?, args, m);
+  (labels, m);
 };
 
 let analyze_args_syn =

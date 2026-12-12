@@ -137,8 +137,8 @@ let qcheck_elaboration_preserves_type_disabled =
    number-literal replacement, constructor ADT resolution, label inference --
    agree on both sides.
 
-   Bare labels are skipped: a bare label has no type outside its enclosing
-   product type. */
+   Bare labels, and the bare `_` of an explicit non-label entry, are skipped:
+   neither has a type outside its enclosing product type. */
 type syn_disagreement = {
   sub: Language.Exp.t,
   parent_ty: Typ.t,
@@ -164,7 +164,8 @@ let syn_and_elab_of =
 
 let is_bare_label = (e: Language.Exp.t): bool =>
   switch (Exp.term_of(e)) {
-  | Label(_) => true
+  | Label(_)
+  | ExplicitNonlabel => true
   | _ => false
   };
 
@@ -225,6 +226,34 @@ let qcheck_subexp_synthesis_agrees =
       );
       true;
     },
+  );
+
+/* Programs that once disagreed, checked directly so they stay fixed while
+   the property above is disabled. */
+let subexp_synthesis_agrees_on = src =>
+  Alcotest.test_case(
+    "Sub-expression synthesis agrees with a fresh run: " ++ src, `Quick, () =>
+    check_no_violations(
+      ~violations=differing_subs,
+      ~show=show_syn_disagreement,
+      ~msg=
+        "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+      parse_exp(src),
+    )
+  );
+
+let subexp_synthesis_agrees_cases =
+  List.map(
+    ~f=subexp_synthesis_agrees_on,
+    [
+      "let single = (_=1) in single",
+      "let t : (_=Int) = (_=42) in t",
+      "select_labels((a=1, b=2), 1)",
+      "select_labels((a=1, b=2), a, 1)",
+      "project_labels((a=1, b=2), 1)",
+      "omit_labels((a=1, b=2), 1)",
+      "group_by_label([(a=1, b=\"x\")], 1)",
+    ],
   );
 
 /* Disabled: a negation analyzed against Float keeps an Int `elab_term`, so the
@@ -325,5 +354,6 @@ let tests = (
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
-  ],
+  ]
+  @ subexp_synthesis_agrees_cases,
 );
