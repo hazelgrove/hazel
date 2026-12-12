@@ -16,9 +16,9 @@ open Virtual_dom.Vdom;
    against its own line ends — CodeWithStatics writes them onto the
    container as `data-row-ends` (via `row_ends_attr`) from that editor's
    Measured, so multi-cell views (exercises, derivations, instructor
-   tutorials) never read another cell's rows or collide across cells. The base render position
-   (ProjectorView.offside_base) is reproduced as the single-row floor, so
-   nothing moves unless staggering demands it. */
+   tutorials) never read another cell's rows or collide across cells. The
+   base render position (ProjectorView.offside_base) is reproduced as the
+   single-row floor, so nothing moves unless staggering demands it. */
 
 /* keep in sync with ProjectorView.offside_offset / stack_gap */
 let offside_offset = 4;
@@ -269,12 +269,14 @@ let update = (~font_metrics: FontMetrics.t): unit => {
     List.iter(Util.AfterLayout.watch(Lazy.force(watcher)), els);
     let queued = unmeasured^;
     unmeasured := List.filter(el => !List.memq(el, queued), els) @ queued;
-    if (queued == []) {
+    switch (queued) {
+    | [] =>
       Util.AfterLayout.schedule(() => {
         let els = unmeasured^;
         unmeasured := [];
         measure(els);
-      });
+      })
+    | [_, ..._] => ()
     };
   };
 };
