@@ -509,13 +509,23 @@ let in_context =
           ++ ", so it doesn't hold for every value",
         )
       : Ok(conditions);
-  /* The conditions of a lambda's body, with its parameter `x` given the
-   * argument `arg`. */
-  let instantiate = (x, arg, conditions) =>
+  /* The conditions of a lambda's body, with its parameters given the
+   * arguments in `bindings`. */
+  let instantiate = (bindings, conditions) =>
     List.map(
-      ~f=c => Substitution.in_exp(Environment.of_bindings([(x, arg)]), c),
+      ~f=c => Substitution.in_exp(Environment.of_bindings(bindings), c),
       conditions,
     );
+  let rec irrefutable = (p: Pat.t) =>
+    switch (Pat.term_of(p)) {
+    | Var(_)
+    | Wild => true
+    | Parens(p)
+    | Asc(p, _)
+    | Standard(p, _) => irrefutable(p)
+    | Tuple(ps) => List.for_all(~f=irrefutable, ps)
+    | _ => false
+    };
   /* The rule in `Axioms.standard_primitives` for the partial primitive
    * `e` applies, with the rule's binders and their instantiation. A
    * builtin's name counts only where it still names the builtin. */
@@ -758,7 +768,7 @@ let in_context =
               let* rhs_cs = go(rhs_scope, rhs);
               let rhs_cs =
                 switch (Pat.term_of(unwrapped(p))) {
-                | Var(m) => instantiate(m, scrut, rhs_cs)
+                | Var(m) => instantiate([(m, scrut)], rhs_cs)
                 | _ => rhs_cs
                 };
               let* rhs_cs = lift(names, rhs_cs);
@@ -781,7 +791,7 @@ let in_context =
         let* def_cs = go(scope, def);
         let+ body_cs =
           go(within(scope, [x], pattern_types(p, None)), body);
-        def_cs @ instantiate(x, def, body_cs);
+        def_cs @ instantiate([(x, def)], body_cs);
       | None => Error("a `let` that destructures")
       }
     | Fun(p, body, _, _) =>
@@ -842,13 +852,13 @@ let in_context =
     switch (Exp.term_of(f)) {
     | Parens(f)
     | Asc(f, _) => apply(scope, f, arg)
-    | Fun(p, body, _, _) =>
-      switch (ProofSyntax.pat_to_name(p)) {
-      | Some(x) =>
-        let+ cs = go(within(scope, [x], pattern_types(p, None)), body);
-        instantiate(x, arg, cs);
-      | None => go(scope, f)
-      }
+    | Fun(p, body, _, _) when irrefutable(p) =>
+      let names = Pat.bound_vars(p);
+      let* cs = go(within(scope, names, pattern_types(p, None)), body);
+      switch (ProofSyntax.pattern_bindings(p, arg)) {
+      | Some(bindings) => Ok(instantiate(bindings, cs))
+      | None => lift(names, cs)
+      };
     | BuiltinFun(name) =>
       List.mem(total_builtins, name, ~equal=String.equal)
         ? Ok([]) : Error("the builtin `" ++ name ++ "` may fail here")

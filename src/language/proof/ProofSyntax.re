@@ -33,6 +33,22 @@ let rec pat_to_name = (p: Pat.t): option(Var.t) =>
   | _ => None
   };
 
+/* What each variable of the irrefutable pattern `p` takes when `p`
+ * matches `e`, where `e` spells out the pattern's tuples. */
+let rec pattern_bindings =
+        (p: Pat.t, e: Exp.t): option(list((Var.t, Exp.t))) =>
+  switch (Pat.term_of(p), Exp.term_of(e)) {
+  | (Parens(p) | Asc(p, _) | Standard(p, _), _) => pattern_bindings(p, e)
+  | (_, Parens(e)) => pattern_bindings(p, e)
+  | (Var(x), _) => Some([(x, e)])
+  | (Wild, _) => Some([])
+  | (Tuple(ps), Tuple(es)) when List.length(ps) == List.length(es) =>
+    List.map2_exn(~f=pattern_bindings, ps, es)
+    |> Util.OptUtil.sequence
+    |> Option.map(~f=List.concat)
+  | _ => None
+  };
+
 // Erasing theorems
 
 let strip_theorems = (exp: Exp.t): Exp.t => {
