@@ -34,9 +34,10 @@ To update do the following:
 - Set `OCAML_VERSION=VERSION` in `scripts/opam-repos.sh`. Until then both
   `make deps` and `make change-deps` stop with "Hazel needs OCaml ...".
 
-- `make change-deps`, which installs the newest dependencies that support
-  VERSION and regenerates `hazel.opam.locked` for it. (Not `make deps`: that
-  installs from the lock file, which still pins the old compiler.)
+- `make change-deps`, which installs dune (the new switch has only the
+  compiler) and then the newest dependencies that support VERSION, and
+  regenerates `hazel.opam.locked` for it. (Not `make deps`: that installs from
+  the lock file, which still pins the old compiler.)
 
 - `make repl`
 
