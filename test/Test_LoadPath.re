@@ -163,9 +163,13 @@ let corpus_windows_load_as_typed = () => {
           let len = min(10 + rand(250), String.length(src) - start);
           let w = ref(String.sub(src, ~pos=start, ~len));
           for (_ in 1 to 1 + rand(5)) {
-            let i = rand(String.length(w^));
-            w :=
-              String.sub(w^, ~pos=0, ~len=i) ++ String.drop_prefix(w^, i + 1);
+            /* A window cut short by the end of the file can run out. */
+            if (String.length(w^) > 0) {
+              let i = rand(String.length(w^));
+              w :=
+                String.sub(w^, ~pos=0, ~len=i)
+                ++ String.drop_prefix(w^, i + 1);
+            };
           };
           /* Whole UTF-8 characters only: a cut one would load as junk
              either way. And no strings or quoted labels: after an unclosed

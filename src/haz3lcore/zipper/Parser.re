@@ -125,6 +125,9 @@ let to_zipper =
   let insert = (~regrout, z: Zipper.t, c: string): option(Zipper.t) =>
     /* Disable auto_indent so Parser faithfully reproduces input without adding spaces */
     try(Insert.go(~auto_indent=false, ~regrout, line_ending(c), z, ~root)) {
+    /* Running out of stack or memory is not a parse failure: re-raise, so
+       a regression on large slides fails loudly instead of as a WARN. */
+    | (Stack_overflow | Out_of_memory) as exn => raise(exn)
     | exn =>
       print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
       None;
@@ -203,6 +206,8 @@ let to_segment = (str: string, ~root): option(Segment.t) => {
     /* Disable auto_indent so Parser faithfully reproduces input without
      * adding spaces. Matches to_zipper's behavior. */
     try(Insert.go(~auto_indent=false, line_ending(c), z, ~root)) {
+    /* As in to_zipper: not a parse failure. */
+    | (Stack_overflow | Out_of_memory) as exn => raise(exn)
     | exn =>
       print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
       None;
