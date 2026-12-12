@@ -170,11 +170,11 @@ let view_any = (~globals, any: Any.t) =>
   |> view_segment(~globals)
   |> code_box_container;
 
-/* The context the full view expands aliases in: the inspected term's,
-   set by expanded_view while it draws. view_type has many callers, all
-   drawn inside a view, so the view sets this rather than threading it
-   through; None elsewhere, so the bar never expands. */
-let expansion_ctx: ref(option(Ctx.t)) = ref(Stdlib.Option.none);
+/* Whether the full view is drawing: set by expanded_view while it draws.
+   view_type has many callers, all drawn inside a view, so the view sets
+   this rather than threading it through; false elsewhere, so the bar never
+   expands. */
+let expanding: ref(bool) = ref(false);
 
 /* The expansions the full view has shown while drawing, so that one
    showing twice ("Picture is equal to [Shape]") shows once */
@@ -185,13 +185,6 @@ let expansions_shown: ref(list(string)) = ref([]);
    the bar's end when no type took it. */
 let bar_toggle: ref(option(Node.t)) = ref(Stdlib.Option.none);
 
-let print_type = (~globals, typ: Typ.t) =>
-  typ
-  |> Haz3lcore.TypToSegment.typ_to_segment(
-       ~settings=print_settings(globals),
-     )
-  |> view_segment(~globals);
-
 /* A type on one line, to tell whether expanding its aliases changed it */
 let type_text = (typ: Typ.t): string =>
   typ
@@ -199,42 +192,40 @@ let type_text = (typ: Typ.t): string =>
   |> Haz3lcore.Printer.of_segment(~is_single_line=true);
 
 /* In the full view, a type that names an alias also shows what it stands
-   for: each alias replaced by its definition, and the aliases in that, and
-   so on (Typ.normalize). A recursive alias stops at its own name, which
-   its definition's `rec` binds. */
-let alias_expansion = (~globals: Globals.t, typ: Typ.t): list(Node.t) =>
-  switch (expansion_ctx^) {
-  | Some(ctx) when globals.settings.inspector_expanded =>
+   for, where ctx is in scope: each alias replaced by its definition, and
+   the aliases in that, and so on (Typ.normalize). Only aliases are
+   expanded: a type variable ctx binds otherwise, such as a recursive
+   alias's own name in its definition, or one it does not bind, stays as
+   it is written. None when the expansion reads as the type does, or the
+   view has shown it already. */
+let alias_expansion =
+    (~globals: Globals.t, ~ctx: Ctx.t, typ: Typ.t): option(Typ.t) =>
+  if (expanding^ && globals.settings.inspector_expanded) {
     /* normalize does not raise: past 1000 nested expansions it gives the
        type back unexpanded */
-    let expanded = Typ.normalize(ctx, typ);
+    let expanded = Typ.normalize(~expand=Ctx.is_alias(ctx), ctx, typ);
     let shown = type_text(expanded);
-    shown == type_text(typ)
-    || List.mem(expansions_shown^, shown, ~equal=String.equal)
-      ? []
-      : {
-        expansions_shown := [shown, ...expansions_shown^];
-        [
-          div(
-            ~attrs=[clss(["ci-alias-expansion"])],
-            [text("="), print_type(~globals, expanded)],
-          ),
-        ];
-      };
-  | Some(_)
-  | None => []
+    if (String.equal(shown, type_text(typ))
+        || List.mem(expansions_shown^, shown, ~equal=String.equal)) {
+      None;
+    } else {
+      expansions_shown := [shown, ...expansions_shown^];
+      Some(expanded);
+    };
+  } else {
+    None;
   };
 
-/* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Each type
-   variable the program binds is a link to where it is bound. */
-let view_type =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
-  let tys = Option.value(together, ~default=[typ]);
+/* [typ] as it reads where ctx is in scope, among the types shown with it,
+   [together] (see Typ.show_vars_in). Each type variable the program binds
+   is a link to where it is bound. */
+let view_type_segment =
+    (~globals: Globals.t, ~ctx: Ctx.t, ~together: list(Typ.t), typ: Typ.t)
+    : Node.t => {
   let (segment, vars) =
     Haz3lcore.TypToSegment.typ_to_segment_shown(
       ~settings=print_settings(globals),
-      ~show=Typ.show_vars_in(~ctx, tys),
+      ~show=Typ.show_vars_in(~ctx, together),
       typ,
     );
   /* The click is the link's alone: a type is also shown inside things that
@@ -259,12 +250,33 @@ let view_type =
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };
-  let box = view_segment(~extras, ~globals, segment) |> code_box_container;
+  view_segment(~extras, ~globals, segment);
+};
+
+/* A type as it reads at the cursor among the types shown with it,
+   [together] (by default just itself; see Typ.show_vars_in), and in the
+   full view, what its aliases stand for, which is read with them. */
+let view_type =
+    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
+  let expansion = alias_expansion(~globals, ~ctx, typ);
+  let together =
+    Option.value(together, ~default=[typ]) @ Option.to_list(expansion);
+  let view = view_type_segment(~globals, ~ctx, ~together);
+  let box = view(typ) |> code_box_container;
   let box =
-    switch (alias_expansion(~globals, typ)) {
-    | [] => box
-    | expansion =>
-      div(~attrs=[clss(["ci-type-expanded"])], [box, ...expansion])
+    switch (expansion) {
+    | None => box
+    | Some(expanded) =>
+      div(
+        ~attrs=[clss(["ci-type-expanded"])],
+        [
+          box,
+          div(
+            ~attrs=[clss(["ci-alias-expansion"])],
+            [text("="), view(expanded)],
+          ),
+        ],
+      )
     };
   switch (bar_toggle^) {
   | Some(toggle) =>
@@ -1205,12 +1217,14 @@ let tpat_view =
     (
       ~globals: Globals.t,
       ~ctx: Ctx.t,
+      ~binder: TPat.t,
       _: Cls.t,
       ~marks: list(Mark.t),
       ~message: option(Message.t),
       ~warnings: list(Warning.list_item),
     )
     : Node.t => {
+  let view_type_in = view_type(~globals);
   let view_type = view_type(~globals, ~ctx);
   switch (marks) {
   | [] =>
@@ -1224,13 +1238,29 @@ let tpat_view =
         [ContextInspector.alias_view(name)],
       )
     /* The bar names the alias; the full view also prints what it is an
-       alias for, laid out like any type there. */
+       alias for, laid out like any type there. The definition is read
+       where the alias is bound as an abstract type, as statics resolves
+       its names (TyAlias): a recursive alias's own name links to its
+       binder and is not expanded. */
     | Some(TPatOk(Alias(name, def))) =>
       warn_or_ok_view(
         ~globals,
         warnings,
         globals.settings.inspector_expanded
-          ? [ContextInspector.alias_view(name), text("="), view_type(def)]
+          ? {
+            let (ctx_def, _, _) =
+              Typ.bind_tvar(
+                ctx,
+                ~name=TyVar.of_written(name),
+                binder,
+                Abstract,
+              );
+            [
+              ContextInspector.alias_view(name),
+              text("="),
+              view_type_in(~ctx=ctx_def, def),
+            ];
+          }
           : [ContextInspector.alias_view(name)],
       )
     | Some(Pat(_) | Exp(_) | TypOk(_)) =>
@@ -1278,8 +1308,16 @@ let status_of_info = (~globals, ci: Info.t): Node.t =>
   | InfoPat({cls, message, _} as ip) => pat_view(~globals, cls, message, ip)
   | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
     typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
-  | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
-    tpat_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
+  | InfoTPat({cls, marks, message, ctx, warnings, user_term, _}) =>
+    tpat_view(
+      ~globals,
+      ~ctx,
+      ~binder=user_term,
+      cls,
+      ~marks,
+      ~message,
+      ~warnings,
+    )
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
   };
 
@@ -1493,11 +1531,11 @@ let expanded_view =
       /* the status -- the types, and what is wrong -- not the header,
          which the bar still shows */
       bar_toggle := None;
-      expansion_ctx := Some(Info.ctx_of(ci));
+      expanding := true;
       expansions_shown := [];
       let status =
         Fun.protect(
-          ~finally=() => expansion_ctx := None,
+          ~finally=() => expanding := false,
           () => status_of_info(~globals, ci),
         );
       let height =

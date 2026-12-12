@@ -2611,7 +2611,7 @@ and uexp_to_info_map =
             ~ctx,
             ~ancestors=ancestors_inclusive,
             ~warnings=Warning.type_binding(written, def),
-            ~alias_def=utyp,
+            ~alias_def=def_written,
             typat,
             m,
           )

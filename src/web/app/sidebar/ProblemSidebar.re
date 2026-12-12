@@ -40,7 +40,16 @@ let scroll_active_into_view: Attr.t =
 let jump_to = (~globals: Globals.t, id: Id.t, _) =>
   globals.inject_global(JumpToTile(id));
 
-let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
+/* A row prints on one line, as the bar does: the panel's layout, to the
+   panel's width, is for the panel alone. */
+let problem_status_view = (~globals: Globals.t, ci: Language.Info.t): Node.t => {
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      inspector_expanded: false,
+    },
+  };
   switch (ci) {
   | InfoExp({cls, message, _} as ie) =>
     CursorInspector.exp_view(
@@ -60,10 +69,11 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
     )
   | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
     CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
-  | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+  | InfoTPat({cls, marks, message, ctx, warnings, user_term, _}) =>
     CursorInspector.tpat_view(
       ~globals,
       ~ctx,
+      ~binder=user_term,
       cls,
       ~marks,
       ~message,
@@ -82,6 +92,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
     )
   | Secondary(_) => div([])
   };
+};
 
 let line_num_view =
     (

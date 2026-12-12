@@ -57,7 +57,8 @@ let plain = (text: string): token => {
 /* The tokens of the inspector's view of [info], in order. A link's target
    is read by clicking it, and the click must go no further than the link:
    the view is also shown inside things that are themselves clicked. In
-   the panel ([expanded]), a type is laid out over lines first. */
+   the panel ([expanded]), a type is laid out over lines first, and what
+   its aliases stand for follows it. */
 let inspect = (~expanded=false, info: Info.t): list(token) => {
   let injected = ref([]);
   let globals =
@@ -77,6 +78,14 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
     };
   let view =
     switch (info) {
+    | _ when expanded =>
+      Web.CursorInspector.expanded_view(
+        ~globals,
+        {
+          ...Web.Cursor.empty,
+          info: Some(info),
+        },
+      )
     | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
       Web.CursorInspector.typ_view(
         ~globals,
@@ -86,10 +95,11 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTPat({cls, marks, message, ctx, warnings, user_term, _}) =>
       Web.CursorInspector.tpat_view(
         ~globals,
         ~ctx,
+        ~binder=user_term,
         cls,
         ~marks,
         ~message,
@@ -646,6 +656,153 @@ let tests = (
           )
         | _ => fail("expected a type")
         };
+      },
+    ),
+    test_case(
+      "an alias's definition names the types in scope where it is bound",
+      `Quick,
+      () => {
+        /* U's `T` is the second alias, Bool: not the first, which it
+           shadows */
+        let infos =
+          infos("type T = Int in type T = Bool in type U = [T] in 1");
+        let tokens =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({message: Some(TPatOk(Alias("U", _))), _}) => true
+            | _ => false
+            }
+          )
+          |> inspect(~expanded=true);
+        check(
+          token,
+          "T",
+          {
+            text: "T",
+            jumps_to: Some(binder(infos, "T", ~shadows=true)),
+            tag: None,
+          },
+          List.find_exn(tokens, ~f=t => String.equal(t.text, "T")),
+        );
+        check(
+          list(string),
+          "expanded to the second T",
+          ["Bool"],
+          List.filter_map(tokens, ~f=t =>
+            List.mem(["Int", "Bool"], t.text, ~equal=String.equal)
+              ? Some(t.text) : None
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a recursive alias's definition names the alias, unexpanded",
+      `Quick,
+      () => {
+        let chain_infos = infos("type Chain = End + Link(Chain) in 1");
+        let chain =
+          find(chain_infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({message: Some(TPatOk(Alias("Chain", _))), _}) =>
+              true
+            | _ => false
+            }
+          );
+        check(
+          option(token),
+          "Chain in its definition",
+          Some({
+            text: "Chain",
+            jumps_to: Some(binder(chain_infos, "Chain", ~shadows=false)),
+            tag: None,
+          }),
+          inspect(~expanded=true, chain)
+          |> List.filter(~f=t => String.equal(t.text, "Chain"))
+          |> List.last,
+        );
+        let expansions = info =>
+          with_class(
+            "ci-alias-expansion",
+            Web.CursorInspector.expanded_view(
+              ~globals=panel_globals(~expanded=true, ()),
+              caret_on(Some(info)),
+            ),
+          )
+          |> List.length;
+        check(int, "nothing to expand", 0, expansions(chain));
+        check(
+          int,
+          "an unbound name is not expanded",
+          0,
+          expansions(
+            find(infos("type U = [Missing] in 1"), ~f=info =>
+              switch (info) {
+              | InfoTPat({message: Some(TPatOk(Alias("U", _))), _}) => true
+              | _ => false
+              }
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a type variable in an expansion links to its binding",
+      `Quick,
+      () => {
+        let infos = infos("typfun A -> type P = [A] in fun (x : P) -> x");
+        let p =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({message: Some(TypOk(TypeAlias(n, _))), _}) =>
+              String.equal(TyVar.written(n), "P")
+            | _ => false
+            }
+          );
+        /* `P = [A] is equal to [A]`: the expansion's A, and the
+           definition's */
+        let a = {
+          text: "A",
+          jumps_to: Some(binder(infos, "A", ~shadows=false)),
+          tag: None,
+        };
+        check(
+          list(token),
+          "each A",
+          [a, a],
+          inspect(~expanded=true, p)
+          |> List.filter(~f=t => String.equal(t.text, "A")),
+        );
+      },
+    ),
+    test_case(
+      "the problems sidebar prints a type on one line with the panel open",
+      `Quick,
+      () => {
+        let one =
+          find(
+            infos(
+              "let x : Circle(Float) + Rect(Float, Float) + Tri(Float, Float, Float) = 1 in x",
+            ),
+            ~f=info =>
+            switch (info) {
+            | InfoExp(_) => !List.is_empty(Info.marks_of(info))
+            | _ => false
+            }
+          );
+        check(
+          bool,
+          "on one line",
+          false,
+          at_window_width(480, () =>
+            Web.ProblemSidebar.problem_status_view(
+              ~globals=panel_globals(~expanded=true, ()),
+              one,
+            )
+          )
+          |> H.unsafe_convert_exn
+          |> raw_text
+          |> String.mem(_, '\n'),
+        );
       },
     ),
   ],

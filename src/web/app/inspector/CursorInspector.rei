@@ -37,6 +37,8 @@ let tpat_view:
   (
     ~globals: Globals.t,
     ~ctx: Language.Ctx.t,
+    /* the binder itself: an alias's definition is read where it binds */
+    ~binder: Language.TPat.t,
     Language.Cls.t,
     ~marks: list(Language.Mark.t),
     ~message: option(Language.Message.t),
