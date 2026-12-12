@@ -1,15 +1,14 @@
 open Haz3lcore;
 open Language;
 
-/* how two infos for one id differ, if they do: type and expected type
-   ([types]), elaboration, class, runtime free variables, probe targets,
-   warnings, the names in co_ctx ([co]; "$hole" aside, which a hollow
-   item's scaffolding leaves in roots and members), and for every sort the kinds of its
-   marks. not compared yet, where per-item infos still differ from
-   whole-program ones: [ty]/[elab_syn_ty] at spine roots (the hollow
-   item's: [types] is off there), [ctx] (a reused item keeps entries for
-   names it doesn't use), the co_ctx of a module member's binders (which
-   the member chain does not overlay; [co] is off inside a module
+/* how two infos for one id differ, if they do: type and expected type,
+   elaboration, class, runtime free variables, probe targets, warnings,
+   the names in co_ctx ([co]; "$hole" aside, which a hollow item's
+   scaffolding leaves in roots and members), and for every sort the
+   kinds of its marks. not compared yet, where per-item infos still
+   differ from whole-program ones: [ctx] (a reused item keeps entries
+   for names it doesn't use), the co_ctx of a module member's binders
+   (which the member chain does not overlay; [co] is off inside a module
    literal), [scope_co_ctx], and the marks' contents (types, ids) beyond
    their kinds */
 let sorted = xs => List.sort_uniq(compare, xs);
@@ -20,14 +19,14 @@ let mark_kinds = (i: Info.t): list(string) =>
   Info.marks_of(i)
   |> List.sort(Mark.compare)
   |> List.map(Mark.Variants.to_name);
-let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
+let differ_parts = (a: Info.t, b: Info.t): option(string) =>
   switch (a, b) {
   | (InfoExp(a), InfoExp(b)) =>
-    if (types && !Typ.fast_equal(a.ty, b.ty)) {
+    if (!Typ.fast_equal(a.ty, b.ty)) {
       Some(
         "type " ++ Typ.pretty_print(a.ty) ++ " / " ++ Typ.pretty_print(b.ty),
       );
-    } else if (types && !Typ.fast_equal(a.ana, b.ana)) {
+    } else if (!Typ.fast_equal(a.ana, b.ana)) {
       Some(
         "expected type "
         ++ Typ.pretty_print(a.ana)
@@ -58,14 +57,14 @@ let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
       None;
     }
   | (InfoPat(a), InfoPat(b)) =>
-    if (types && !Typ.fast_equal(a.ty, b.ty)) {
+    if (!Typ.fast_equal(a.ty, b.ty)) {
       Some(
         "pattern type "
         ++ Typ.pretty_print(a.ty)
         ++ " / "
         ++ Typ.pretty_print(b.ty),
       );
-    } else if (types && !Typ.fast_equal(a.ana, b.ana)) {
+    } else if (!Typ.fast_equal(a.ana, b.ana)) {
       Some(
         "pattern expected type "
         ++ Typ.pretty_print(a.ana)
@@ -106,8 +105,8 @@ let co_names = (i: Info.t): list(string) =>
   | InfoMPat(_) => []
   };
 
-let differ = (~types, ~co=true, a: Info.t, b: Info.t): option(string) =>
-  switch (differ_parts(~types, a, b)) {
+let differ = (~co=true, a: Info.t, b: Info.t): option(string) =>
+  switch (differ_parts(a, b)) {
   | Some(d) => Some(d)
   | None when warnings(a) != warnings(b) =>
     Some(
@@ -189,8 +188,7 @@ let place_differs =
 /* how [t] differs from a cold calc and from monolithic statics: error and
    warning ids, and per id the type, elaboration, runtime free variables,
    probe targets and place in the program; from the cold calc, also its
-   items and their exports. spine roots keep their hollow item's type, so
-   their types are compared only against the cold calc */
+   items and their exports */
 let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
   let analyzed = DefStatics.last_analyzed^;
   let cold =
@@ -262,15 +260,6 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
   | Module(_) => Hashtbl.remove(own, Exp.rep_id(t.term))
   | _ => ()
   };
-  let rec roots = items =>
-    List.concat_map(
-      (it: DefStatics.item) =>
-        Option.to_list(Option.map(_ => it.d_id, it.d_hole))
-        @ roots(it.d_members),
-      items,
-    );
-  let spine = Hashtbl.create(64);
-  List.iter(id => Hashtbl.replace(spine, id, ()), roots(t.items));
   let out = ref([]);
   let note = s => out := [s, ...out^];
   let ids = (what, reference, got) => {
@@ -376,12 +365,7 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
         | (Some(got), c) =>
           Option.iter(
             d => at(d ++ " vs monolithic"),
-            differ(
-              ~types=!Hashtbl.mem(spine, id),
-              ~co=!Hashtbl.mem(in_module, id),
-              m,
-              got,
-            ),
+            differ(~co=!Hashtbl.mem(in_module, id), m, got),
           );
           Option.iter(
             d => at(d ++ " vs monolithic"),
@@ -391,10 +375,7 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
           | None => ()
           | Some(None) => at("no cold info")
           | Some(Some(c)) =>
-            Option.iter(
-              d => at(d ++ " vs cold"),
-              differ(~types=true, c, got),
-            );
+            Option.iter(d => at(d ++ " vs cold"), differ(c, got));
             Option.iter(
               d => at(d ++ " vs cold"),
               place_differs(
@@ -444,10 +425,7 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
         (id, g, w) => {
           switch (g, w) {
           | (Some(g), Some(w)) when infos =>
-            Option.iter(
-              d => at(id, d ++ " at " ++ cls(w)),
-              differ(~types=true, w, g),
-            );
+            Option.iter(d => at(id, d ++ " at " ++ cls(w)), differ(w, g));
             if (places) {
               Option.iter(
                 d => at(id, d ++ " at " ++ cls(w)),

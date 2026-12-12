@@ -753,6 +753,24 @@ let small = [
 
 /* a type edit re-analyzes only the items whose types mention it */
 let type_deps = [
+  /* a spine root's type is its suffix's, an alias's definition
+     substituted for its name, as the whole program's */
+  test_case(
+    "a spine root's type escapes its alias",
+    `Quick,
+    script(
+      "type T = Int in\nlet x : T = 1 in\nx",
+      [token(~at=`First, "Int", "Bool"), token(~at=`First, "Bool", "Int")],
+    ),
+  ),
+  test_case(
+    "a spine root's type escapes a recursive alias",
+    `Quick,
+    script(
+      "type L = Nil + Cons(Int, L) in\nlet l : L = Cons(1, Nil) in\nl",
+      [token("1", "2") |> changes_value],
+    ),
+  ),
   test_case(
     "an alias's users",
     `Quick,

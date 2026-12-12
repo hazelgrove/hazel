@@ -46,6 +46,8 @@ and sum = {
   s_wit: SubexpProbeTargets.t,
   s_co: CoCtx.t,
   s_elab: option(Exp.t), /* None on an unexpected elab shape */
+  /* the root's synthesized type over the suffix (a top-level chain's) */
+  s_syn: option(Typ.t),
   s_free: list(string),
   s_tfree: list(string),
   s_holes: bool, /* a real hole at or below */
@@ -802,12 +804,13 @@ let summarize =
     )
     : sum => {
   incr(summed);
-  let (wit, co, elab, free, tfree, holes, errors, warnings, unused) =
+  let (wit, co, elab, syn, free, tfree, holes, errors, warnings, unused) =
     switch (below) {
     | Some(s) => (
         s.s_wit,
         s.s_co,
         s.s_elab,
+        s.s_syn,
         s.s_free,
         s.s_tfree,
         s.s_holes,
@@ -818,6 +821,7 @@ let summarize =
     | None => (
         SubexpProbeTargets.empty,
         CoCtx.empty,
+        None,
         None,
         [],
         [],
@@ -885,6 +889,33 @@ let summarize =
       }
     | _ => it.d_node
     };
+  /* the root's type, as Statics' spine arms give it: the body's, with a
+     type alias's definition substituted for its name (ty_escape). the
+     hollow item's is its body hole's */
+  let s_syn =
+    switch (src, it.d_hole, raw) {
+    | (Some(_), _, _)
+    | (None, _, None) => None
+    | (None, None, Some(raw)) => Some(raw.elab_syn_ty)
+    | (None, Some(_), Some(_)) =>
+      Option.map(
+        ty =>
+          List.fold_left(
+            (ty, e: Ctx.entry) =>
+              switch (e) {
+              | TVarEntry({name, kind: Singleton(def), _}) =>
+                Typ.subst(def, TPat.fresh(Var(name)), ty)
+              | TVarEntry({kind: Abstract, _})
+              | VarEntry(_)
+              | ConstructorEntry(_)
+              | LivelitEntry(_) => ty
+              },
+            ty,
+            it.d_exports,
+          ),
+        syn,
+      )
+    };
   /* at each of the root's ids (a case has several); a tail item's suffix
      is itself */
   let overlay =
@@ -900,6 +931,13 @@ let summarize =
           switch (it.d_hole) {
           | Some(_) => {
               ...raw,
+              elab_syn_ty: Option.value(~default=raw.elab_syn_ty, s_syn),
+              ty:
+                Option.fold(
+                  ~none=raw.ty,
+                  ~some=StaticsBase.fixed_typ(raw.ctx, raw.ana),
+                  s_syn,
+                ),
               elab_term: Option.value(~default=raw.elab_term, s_elab),
               probe_targets: SubexpProbeTargets.union(raw.probe_targets, wit),
               co_ctx: s_co,
@@ -923,6 +961,7 @@ let summarize =
     s_wit: SubexpProbeTargets.union(probes_in(~probe_ids, it), wit),
     s_co,
     s_elab,
+    s_syn,
     s_free:
       List.sort_uniq(
         String.compare,
