@@ -55,6 +55,19 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
           go(0)|},
       )
     ),
+    test_case(
+      "Applying a fixpoint with hole pattern and body (#1962)", `Quick, () =>
+      ignore(parse_and_evaluate({|(fix  -> )()|}))
+    ),
+    test_case(
+      "Stepping a fixpoint with hole pattern and body (#1962)", `Quick, () =>
+      switch (
+        full_small_step_reduction(elaborate(parse_exp({|(fix  -> )()|})))
+      ) {
+      | LimitedCompleted(_) => ()
+      | _ => fail("stepper did not terminate")
+      }
+    ),
     test_case("Fixpoint that evaluates to the correct form", `Quick, () =>
       parse_and_evaluate_test("(1, 2)", {|let x = (1, 2) in fix f -> x|})
     ),
