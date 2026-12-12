@@ -3,7 +3,7 @@ open Util;
 let capped_undo_stack_size = 250;
 
 /* Undo entries are whole page models. Restoring one rebuilds its syntax
-   (marked stale) and statics (forced on undo/redo), so entries drop them.
+   (marked old) and statics (marked stale), so entries drop them.
    The newest few keep their evaluation results, so undoing recent edits
    doesn't re-evaluate; older entries drop those too. */
 let entries_with_results = 8;
@@ -34,16 +34,15 @@ let slim_cell =
     (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
   editor: {
     ...c.editor,
-    statics: Haz3lcore.CachedStatics.empty,
+    statics: Haz3lcore.CachedStatics.stale,
     dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
   },
   result: drop_results ? EvalResult.Model.drop_results(c.result) : c.result,
 };
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.
-   Restoring an entry runs calculate on the active slide/exercise (with
-   forced statics), which rebuilds stale syntax and empty statics from the
-   zippers; non-current slides/exercises keep the placeholder until switched
+   Restoring an entry runs calculate on the active slide/exercise, which
+   rebuilds the old syntax and stale statics from the zippers at once; non-current slides/exercises keep the placeholder until switched
    to, when their switch action triggers calculate (and, for dormant
    scratchpads, Persist.hydrate_current). */
 let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
@@ -72,13 +71,6 @@ let push_entry =
          }
          : e
      );
-
-/* Restored entries have no statics: compute them now, not after the typing
-   debounce, so types and errors don't blink off. */
-let restore = (m: Page.Model.t): Page.Model.t => {
-  CodeWithStatics.StaticsDebounce.force_on_next := true;
-  m;
-};
 
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -161,7 +153,7 @@ module Update = {
       | [x, ...rest] => {
           ...x,
           model: {
-            current: restore(keep_environment(~from=model.current, x.model)),
+            current: keep_environment(~from=model.current, x.model),
             undo_stack: rest,
             redo_stack:
               push_entry(
@@ -182,7 +174,7 @@ module Update = {
       | [x, ...rest] => {
           ...x,
           model: {
-            current: restore(keep_environment(~from=model.current, x.model)),
+            current: keep_environment(~from=model.current, x.model),
             undo_stack:
               push_entry(
                 {

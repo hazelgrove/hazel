@@ -214,11 +214,10 @@ let tests = (
           );
           check(
             bool,
-            "stitched cells have no statics",
+            "stitched cells have stale statics",
             true,
-            phys_equal(
+            Haz3lcore.CachedStatics.is_stale(
               ex.cells.user_impl.editor.statics,
-              Haz3lcore.CachedStatics.empty,
             ),
           );
         | _ => fail("expected one Tutorial exercise")
@@ -292,7 +291,7 @@ let tests = (
           phys_equal(e.syntax, stale);
         let is_slim_cell = (~dropped: bool, c: CellEditor.Model.t) =>
           is_stale_editor(c.editor.editor)
-          && phys_equal(c.editor.statics, Haz3lcore.CachedStatics.empty)
+          && Haz3lcore.CachedStatics.is_stale(c.editor.statics)
           && Bool.equal(List.is_empty(c.result.pending_eval_ids), dropped);
         let thm_id = Haz3lcore.Id.mk();
         let sample_thm: Theorems.Model.theorem = {
@@ -611,10 +610,7 @@ let tests = (
               true,
               List.for_all(all_cells, ~f=c =>
                 phys_equal(c.editor.editor.syntax, stale)
-                && phys_equal(
-                     c.editor.statics,
-                     Haz3lcore.CachedStatics.empty,
-                   )
+                && Haz3lcore.CachedStatics.is_stale(c.editor.statics)
                 && Bool.equal(
                      List.is_empty(c.result.pending_eval_ids),
                      drop_results,
@@ -717,10 +713,14 @@ let tests = (
       },
     ),
     test_case(
-      "a restored derivation exercise takes the forced statics refresh",
+      "a restored derivation exercise rebuilds its stale statics",
       `Quick,
       () => {
         let globals = Globals.Model.init();
+        let settings = {
+          ...globals.settings.core,
+          dynamics: false,
+        };
         let spec =
           List.find_exn(
             ExerciseSettings.exercises,
@@ -733,57 +733,85 @@ let tests = (
           current: 0,
           exercises: [
             ExercisesMode.Model.exercise_of_spec(
-              ~settings=globals.settings.core,
+              ~settings,
               ~instructor_mode=false,
               spec,
             ),
           ],
         };
+        let setup = (m: Editors.Model.t) =>
+          switch (m) {
+          | Exercises({exercises: [Derivation(e)], _}) => e.cells.setup
+          | _ => fail("expected one derivation exercise")
+          };
         let slimmed =
           Editors.Model.map_editors(
             ~editor=History.slim_editor,
             ~cell=History.slim_cell(~drop_results=true),
             Exercises(model),
           );
-        let setup_info_map = (force: bool) => {
-          CodeWithStatics.StaticsDebounce.force_on_next := force;
-          let calculated =
-            switch (slimmed) {
-            | Exercises(m) =>
+        let calculated =
+          switch (slimmed) {
+          | Exercises(m) =>
+            Editors.Model.Exercises(
               ExercisesMode.Update.calculate(
-                ~settings={
-                  ...globals.settings.core,
-                  dynamics: false,
-                },
+                ~settings,
                 ~autoprobe_mode=globals.settings.autoprobe_mode,
                 ~is_edited=false,
                 ~schedule_action=_ => (),
                 m,
-              )
-            | _ => fail("expected Exercises")
-            };
-          check(
-            bool,
-            "the flag is consumed",
-            false,
-            CodeWithStatics.StaticsDebounce.force_on_next^,
-          );
-          switch (calculated.exercises) {
-          | [Derivation(e)] => e.cells.setup.editor.statics.info_map
-          | _ => fail("expected one derivation exercise")
+              ),
+            )
+          | _ => fail("expected Exercises")
           };
-        };
         check(
           bool,
-          "without the flag, an unedited calculate keeps the empty statics",
-          true,
-          Language.Id.Map.is_empty(setup_info_map(false)),
-        );
-        check(
-          bool,
-          "with the flag, statics are rebuilt",
+          "an unedited calculate rebuilds the setup cell's statics",
           false,
-          Language.Id.Map.is_empty(setup_info_map(true)),
+          Language.Id.Map.is_empty(
+            setup(calculated).editor.statics.info_map,
+          ),
+        );
+        let deferred =
+          CellEditor.Update.calculate(
+            ~settings,
+            ~is_edited=true,
+            ~statics_mode=Defer,
+            ~queue_worker=None,
+            ~stitch=Fn.id,
+            setup(slimmed),
+          );
+        check(
+          bool,
+          "so does an edit whose statics the debounce defers",
+          false,
+          Language.Id.Map.is_empty(deferred.editor.statics.info_map),
+        );
+      },
+    ),
+    test_case(
+      "undo and redo request no statics refresh of their own",
+      `Quick,
+      () => {
+        /* Restored entries carry stale statics, which calculate rebuilds on
+           sight; History.update itself leaves the debounce state alone. A
+           typing debounce timer from an earlier test may still be pending,
+           so this checks the force flag rather than pending(). */
+        CodeWithStatics.StaticsDebounce.force_on_next := false;
+        let m = edits(mk_model(), 3);
+        let m = apply(m, undo);
+        check(
+          bool,
+          "no forced refresh after undo",
+          false,
+          CodeWithStatics.StaticsDebounce.force_on_next^,
+        );
+        let _ = apply(m, redo);
+        check(
+          bool,
+          "no forced refresh after redo",
+          false,
+          CodeWithStatics.StaticsDebounce.force_on_next^,
         );
       },
     ),

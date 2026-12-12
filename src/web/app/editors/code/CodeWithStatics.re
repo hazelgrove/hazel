@@ -203,8 +203,11 @@ module Update = {
           )
         )
       };
+    /* Stale statics (an undo entry dropped them) rebuild at once, whatever
+       the debounce says, as CachedSyntax rebuilds syntax marked old. */
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || CachedStatics.is_stale(statics)
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;

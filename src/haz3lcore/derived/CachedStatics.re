@@ -28,6 +28,18 @@ let empty: t = {
   targets: Sample.no_targets,
 };
 
+/* Placeholder for statics that were dropped and must be rebuilt: an undo
+   entry keeps its zipper but not its statics. It has the contents of
+   [empty] but is a separate allocation, so [is_stale] tells it apart by
+   identity and CodeWithStatics.calculate recomputes on sight, the way
+   CachedSyntax rebuilds syntax marked [old]. [empty] itself is what
+   [init] returns when statics are off, so it must not trigger a rebuild. */
+let stale: t = {
+  ...empty,
+  completion: None,
+};
+let is_stale = (s: t): bool => phys_equal(s, stale);
+
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
 /* Predicate for whether a term should be probed when ProbeAll is on.

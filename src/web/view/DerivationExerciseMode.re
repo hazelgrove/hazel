@@ -383,22 +383,11 @@ module Update = {
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
-        ~statics_mode=?,
+        ~statics_mode=StaticsMode.Normal,
         ~schedule_action,
         model: Model.t,
       )
       : Model.t => {
-    let statics_mode =
-      switch (statics_mode) {
-      | Some(mode) => mode
-      | None =>
-        if (CodeWithStatics.StaticsDebounce.force_on_next^) {
-          CodeWithStatics.StaticsDebounce.force_on_next := false;
-          StaticsMode.Force;
-        } else {
-          StaticsMode.Normal;
-        }
-      };
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);
     let queue_worker = (pos, expr) => {
