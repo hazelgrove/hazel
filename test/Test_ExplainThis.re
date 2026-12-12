@@ -846,6 +846,95 @@ let narrow_color_map_tests = [
   ),
 ];
 
+/* Hovering a piece of the syntactic-form diagram (e.g. `e_def` in
+   `let p = e_def in e_body`) highlights the user term it stands for, just as
+   hovering the matching word of the explanation does. Each colored piece of
+   the diagram is entered in turn, and the term it highlights is read off the
+   action it injects. The examples are left out: they embed whole editors,
+   which need a browser to render. */
+let syntax_form_hover_case =
+  Alcotest.test_case(
+    "syntactic form pieces highlight their terms",
+    `Quick,
+    () => {
+      module H = Virtual_dom_test_helpers.Node_helpers;
+      let injected = ref([]);
+      let globals = {
+        ...globals,
+        inject_global: action => {
+          injected := [action, ...injected^];
+          Ui_effect.Ignore;
+        },
+      };
+      let exp =
+        switch (Haz3lcore.Parser.to_term("let x = 1 in x", ~root=Exp)) {
+        | Some(e) => e
+        | None => Alcotest.fail("Failed to parse expression")
+        };
+      let doc =
+        Id.Map.fold(
+          statics(exp),
+          ~init=None,
+          ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (acc, Info.cls_of(info), doc_of(~docs, info)) {
+          | (None, Exp(Let), Some(d)) => Some((info, d))
+          | _ => acc
+          }
+        );
+      switch (doc) {
+      | None => Alcotest.fail("no documentation for the let expression")
+      | Some((info, d)) =>
+        let (syntax_form, _, _) =
+          ET.view_doc(
+            ~globals,
+            ~inject=_ => Ui_effect.Ignore,
+            ~docs,
+            ~info=Some(info),
+            ET.Doc({
+              ...d,
+              form: {
+                ...d.form,
+                examples: [],
+              },
+            }),
+          );
+        let pieces =
+          H.select(
+            H.unsafe_convert_exn(Virtual_dom.Vdom.Node.div(syntax_form)),
+            ~selector="svg[class*=highlight-code-]",
+          );
+        let hovered =
+          pieces
+          |> List.concat_map(~f=piece => {
+               injected := [];
+               H.User_actions.mouseenter(piece);
+               injected^;
+             })
+          |> List.filter_map(~f=(action: Web.Globals.Action.t) =>
+               switch (action) {
+               | Set(ExplainThis(SetHighlight(Hover(id)))) => Some(id)
+               | _ => None
+               }
+             )
+          |> List.dedup_and_sort(~compare=Id.compare);
+        let expected =
+          d.colorings
+          |> List.map(~f=snd)
+          |> List.dedup_and_sort(~compare=Id.compare);
+        Alcotest.(check(bool))(
+          "form has colored pieces",
+          true,
+          !List.is_empty(expected),
+        );
+        Alcotest.(check(list(string)))(
+          "hovered terms",
+          List.map(~f=Id.to_string, expected),
+          List.map(~f=Id.to_string, hovered),
+        );
+      };
+    },
+  );
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -856,6 +945,7 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    syntax_form_hover_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );

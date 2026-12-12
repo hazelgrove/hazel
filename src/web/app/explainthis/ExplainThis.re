@@ -87,6 +87,18 @@ let example_feedback_view =
 let code_node = text =>
   Node.span(~attrs=[clss(["code"])], [Node.text(text)]);
 
+/* Hover and click handlers linking a piece of the explanation to the
+   user term `id`; shared by explanation words and syntactic-form pieces. */
+let link_attrs = (~globals: Globals.t, id: Id.t): list(Attr.t) => [
+  Attr.on_mouseenter(_ =>
+    globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
+  ),
+  Attr.on_mouseleave(_ =>
+    globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
+  ),
+  Attr.on_click(_ => globals.inject_global(JumpToTile(id))),
+];
+
 let highlight =
     (
       ~globals: Globals.t,
@@ -97,16 +109,9 @@ let highlight =
     )
     : (Node.t, ColorSteps.t) => {
   let (c, mapping) = ColorSteps.get_color(id, mapping);
-  let classes = clss(["highlight-" ++ c, "clickable"]);
   let attrs = [
-    classes,
-    Attr.on_mouseenter(_ =>
-      globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
-    ),
-    Attr.on_mouseleave(_ =>
-      globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
-    ),
-    Attr.on_click(_ => globals.inject_global(JumpToTile(id))),
+    clss(["highlight-" ++ c, "clickable"]),
+    ...link_attrs(~globals, id),
   ];
   (Node.span(~attrs, msg), mapping);
 };
@@ -1744,6 +1749,17 @@ let view_doc =
       Highlight.colors(
         ~font_metrics=globals.font_metrics,
         ~syntax=editor.syntax,
+        ~attrs=
+          syntactic_form_id =>
+            switch (
+              List.Assoc.find(colorings, ~equal=Id.equal, syntactic_form_id)
+            ) {
+            | Some(code_id) => [
+                clss(["clickable"]),
+                ...link_attrs(~globals, code_id),
+              ]
+            | None => []
+            },
         highlights,
       ),
     ];
