@@ -2164,9 +2164,14 @@ and uexp_to_info_map =
               };
             /* Also open the module's types by their own names, with a sum's
                constructors, as if defined here. In order, so a later
-               definition of a name shadows an earlier one, as `M.T` does. */
+               definition of a name shadows an earlier one, as `M.T` does.
+               Only its own `type` items: a nested module's name stays
+               qualified (`M.Inner.T`), so it cannot shadow an outer module. */
+            let type_ids = ModuleHelpers.type_item_ids(items);
             List.fold_left(
-              defs,
+              List.filter(defs, ~f=((_, id, _)) =>
+                List.mem(type_ids, id, ~equal=Id.equal)
+              ),
               ~init=p_ana_ctx,
               ~f=(ctx, (tname, id, ty)) => {
                 let ctx = Ctx.extend_alias(ctx, tname, id, ty);

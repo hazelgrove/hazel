@@ -654,14 +654,6 @@ let test_error_nested_module_sum_constructors =
     |> parse_exp,
   );
 
-/* ...but the nested module's name does, as a qualifier for its types */
-let test_nested_module_name_outside =
-  fully_consistent_typecheck(
-    "A nested module's name comes out, for its types",
-    {|module Outer = { module Inner = { type Dir = + N + E } } in let f = fun (d : Inner.Dir) -> 1 in let g = fun (d : Outer.Inner.Dir) -> 2 in 3|},
-    Some(int()),
-  );
-
 /* A module rebound under the same name: M.Dir follows the later module */
 let test_module_rebound_qualified_follows_later =
   fully_consistent_typecheck(
@@ -678,15 +670,6 @@ let test_known_bug_shadowed_sum_name =
   skip_known_bug(
     "An outer sum's constructor passes as a module's sum of the same name",
     {|type Dir = + A + B in module Common = { type Dir = + N + E } in let f = fun (d : Dir) -> case d | N => 1 | E => 2 end in f(A)|},
-  );
-
-/* Known bug, the same family (#2751) through a nested module's name: a module
-   rebound with a different Dir lets a value of the old Dir pass as the new
-   one, and it runs to `N:(S + W)`. */
-let test_known_bug_rebound_nested_module_sum =
-  skip_known_bug(
-    "A rebound module name lets an old sum's value pass as the new one",
-    {|module Outer = { module Inner = { type Dir = + N + E } } in let x : Inner.Dir = N in module Inner = { type Dir = + S + W } in let y : Inner.Dir = x in y|},
   );
 
 /* A match on an opened sum is checked for exhaustiveness */
@@ -716,6 +699,29 @@ let test_module_sum_redefined_qualified_agrees =
   fully_consistent_typecheck(
     "A module's type defined twice: T and M.T agree",
     {|module M = { type T = + A; type T = + B } in let x : M.T = B in let y : T = x in 1|},
+    Some(int()),
+  );
+
+/* A nested module's name is not opened: it would shadow an outer module of
+   the same name in qualified types */
+let test_nested_module_name_does_not_shadow =
+  fully_consistent_typecheck(
+    "A nested module's name does not shadow an outer module",
+    {|module Inner = { type T = + Z } in module Outer = { module Inner = { type T = + A } } in let x : Inner.T = Z in 1|},
+    Some(int()),
+  );
+
+let test_error_nested_module_name_not_opened =
+  inconsistent_typecheck(
+    "A nested module's name is not in scope after the outer module",
+    {|module Outer = { module Inner = { type T = + A } } in let x : Inner.T = A in x|}
+    |> parse_exp,
+  );
+
+let test_nested_module_qualified_after_outer =
+  fully_consistent_typecheck(
+    "A nested module's types, qualified, after the outer module",
+    {|module Outer = { module Inner = { type T = + A } } in let x : Outer.Inner.T = A in 1|},
     Some(int()),
   );
 
@@ -936,14 +942,15 @@ let tests = (
     test_limitation_module_sum_later_constructor_wins,
     test_module_sum_expected_type_picks_constructor,
     test_error_nested_module_sum_constructors,
-    test_nested_module_name_outside,
     test_module_rebound_qualified_follows_later,
     test_known_bug_shadowed_sum_name,
-    test_known_bug_rebound_nested_module_sum,
     test_error_module_sum_not_exhaustive,
     test_module_sum_redefined_later_wins,
     test_error_module_sum_redefined_not_exhaustive,
     test_module_sum_redefined_qualified_agrees,
+    test_nested_module_name_does_not_shadow,
+    test_error_nested_module_name_not_opened,
+    test_nested_module_qualified_after_outer,
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_var_alias,
     test_qualified_type_module_alias,
