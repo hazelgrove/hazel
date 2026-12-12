@@ -1127,6 +1127,99 @@ let test_goto_def_destructured_member =
     "a",
   );
 
+/* A projected label [name] (the a in p.a) goes to the label [name] where
+   the product's type declares it: the one type label of that name in
+   [program] (an annotation or a type alias). */
+let projection_goes_to_type_label = (title, program, name) =>
+  Alcotest.test_case(
+    title,
+    `Quick,
+    () => {
+      let m = program |> parse_exp |> statics;
+      let type_labels =
+        Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoTyp({
+              user_term:
+                {term: TupLabel({term: Label(l), _} as label, _), _},
+              _,
+            })
+              when String.equal(l, name) => [
+              Typ.rep_id(label),
+              ...acc,
+            ]
+          | _ => acc
+          }
+        )
+        |> List.dedup_and_sort(~compare=Id.compare);
+      switch (type_labels) {
+      | [site] =>
+        Alcotest.check(
+          testable_site,
+          "projected label's binding site",
+          [Some(site)],
+          binding_sites(m, projected_labels(name)),
+        )
+      | _ => Alcotest.fail("expected one type label " ++ name)
+      };
+    },
+  );
+
+/* A projected label [name] whose product type does not record where the
+   label is declared has no binding site. */
+let projection_has_no_site = (title, program, name) =>
+  Alcotest.test_case(
+    title,
+    `Quick,
+    () => {
+      let m = program |> parse_exp |> statics;
+      Alcotest.check(
+        testable_site,
+        "projected label's binding site",
+        [None],
+        binding_sites(m, projected_labels(name)),
+      );
+    },
+  );
+
+let test_goto_def_annotated_tuple_label =
+  projection_goes_to_type_label(
+    "Go to definition: an annotated tuple's label (p.a) goes to the annotation",
+    {|let p : (a = Int) = (a = 1) in p.a + 1|},
+    "a",
+  );
+
+let test_goto_def_aliased_tuple_label =
+  projection_goes_to_type_label(
+    "Go to definition: a tuple's label through a type alias (p.a, p : P)",
+    {|type P = (a = Int) in let p : P = (a = 1) in p.a + 1|},
+    "a",
+  );
+
+let test_goto_def_list_column_label =
+  projection_goes_to_type_label(
+    "Go to definition: a list column projection (xs.a) goes to the annotation",
+    {|let xs : [(a = Int)] = [(a = 1)] in xs.a|},
+    "a",
+  );
+
+let test_goto_def_unannotated_tuple_label =
+  projection_has_no_site(
+    "Go to definition: an unannotated tuple's label ((a = 1).a) has no site",
+    {|(a = 1).a + 1|},
+    "a",
+  );
+
+/* A sealed module's type comes from its signature, whose labels record no
+   binding (see PR 3184: whether this should go to the signature or to the
+   implementation is still open). */
+let test_goto_def_sealed_member =
+  projection_has_no_site(
+    "Go to definition: a sealed module's member (M.x) has no site",
+    {|module M : { let x : Int } = { let x = 1 } in M.x + 1|},
+    "x",
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -1256,5 +1349,10 @@ let tests = (
     test_goto_def_type_member,
     test_goto_def_nested_type_path,
     test_goto_def_destructured_member,
+    test_goto_def_annotated_tuple_label,
+    test_goto_def_aliased_tuple_label,
+    test_goto_def_list_column_label,
+    test_goto_def_unannotated_tuple_label,
+    test_goto_def_sealed_member,
   ],
 );
