@@ -126,14 +126,14 @@
 #explain-this .arrow {
   width: 0;
   height: 0;
-  border-left: 6px solid transparent;
-  border-right: 6px solid transparent;
-  border-top: 6px solid var(--explain-this-expander);
+  border-style: solid solid none;
+  border-color: transparent;
+  border-top-color: var(--explain-this-expander);
 }
 
 #explain-this div.expandable-target:hover .arrow,
 #explain-this .arrow:hover {
-  border-top: 6px solid var(--border-strong);
+  border-top-color: var(--border-strong);
 }
 
 #explain-this svg.expandable {

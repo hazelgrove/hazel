@@ -846,6 +846,18 @@ let narrow_color_map_tests = [
   ),
 ];
 
+let expand_arrow_fits_one_column = () => {
+  let font_metrics: Web.FontMetrics.t = {
+    row_height: 20.,
+    col_width: 9.,
+  };
+  Alcotest.(check(string))(
+    "arrow base is exactly one column wide",
+    "position: absolute; top: 20.000000px; border-left-width: 4.500000px; border-right-width: 4.500000px; border-top-width: 4.500000px;",
+    ET.expand_arrow_style(font_metrics),
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -853,6 +865,11 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
+    ),
+    Alcotest.test_case(
+      "expand arrow fits one column",
+      `Quick,
+      expand_arrow_fits_one_column,
     ),
     coverage_case,
     pairing_case,
