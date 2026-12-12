@@ -1937,7 +1937,7 @@ let chat_system_tests = {
           true,
           switch (result) {
           | Ok(m) =>
-            Id.Map.length(m.chat_map) == Id.Map.length(sys'.chat_map)
+            ChatSystem.Model.sexp_of_t(m) == ChatSystem.Model.sexp_of_t(sys')
           | Error(_) => false
           },
         );
