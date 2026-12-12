@@ -812,7 +812,15 @@ let explanation_shape = (~feedback) => {
         ~selector=".explanation > .explanation-contents .code",
       ),
     ),
-    List.length(H.select(contents, ~selector=".explanation > .feedback")),
+    /* Pins the order: the feedback widget must be the last child, right after
+       the markdown contents. */
+    List.length(
+      H.select(
+        contents,
+        ~selector=
+          ".explanation > .explanation-contents:first-child + .feedback:last-child",
+      ),
+    ),
   );
 };
 
