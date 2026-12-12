@@ -649,7 +649,7 @@ let tests = (
         let target =
           Exp.fresh(
             Filter(
-              Residue(1, (FilterAction.Eval, FilterAction.All)),
+              Residue(FilterAction.Eval, 1),
               Exp.fresh(Atom(Int(Bigint.of_int(18)))),
             ),
           );

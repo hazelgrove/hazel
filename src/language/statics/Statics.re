@@ -1781,10 +1781,10 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Filter(Residue(i, act), body) =>
+    | Filter(Residue(act, i), body) =>
       let (body, body_elab, m) = go(~ana, body, m);
       add(
-        ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
+        ~elab_term=Filter(Residue(act, i), body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
         ~syn_ty=body.syn_ty,
         ~marks=[],
