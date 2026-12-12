@@ -12,8 +12,9 @@ module Request = {
   type prev_source =
     | UseResident;
   /* what to stream during this evaluation. only the pending-eval
-     highlight reads effect-free entries, so with it off [Effects] ships
-     just the effect-bearing ones; the completion response is unaffected */
+     highlight reads effect-free completed entries, so with it off
+     [Effects] ships just the effect-bearing ones (completed or in
+     flight); the completion response is unaffected */
   [@deriving (show, sexp, yojson)]
   type stream_interest =
     | Full
@@ -585,23 +586,29 @@ let post_stream_update =
    outbox; completion flushes unconditionally */
 let last_stream_post: ref(float) = ref(0.);
 
-let entry_has_effects =
-    (e: Language.IncrEval.entry(Language.EvaluatorState.t)): bool =>
+let state_has_effects = (state: Language.EvaluatorState.t): bool =>
   Language.EvaluatorState.(
-    e.state.tests != []
-    || !Util.Id.Map.is_empty(e.state.probes)
-    || e.state.theorems != []
+    state.tests != []
+    || !Util.Id.Map.is_empty(state.probes)
+    || state.theorems != []
   );
 
+let entry_has_effects =
+    (e: Language.IncrEval.entry(Language.EvaluatorState.t)): bool =>
+  state_has_effects(e.state);
+
 /* [Effects]: husks (ids + step counts) only feed the pending-eval
-   highlight, which is off; a chunk filtered to empty isn't posted */
+   highlight, which is off; a chunk filtered to empty isn't posted. that
+   holds for the in-flight partial too: one carrying tests or probes is
+   how a long-running item shows them live, so it ships. a dropped one
+   leaves the client on the last that shipped, whose state only holds
+   effects the newer one's view also shows */
 let filter_stream_interest =
     (u: Language.IncrEval.outbox(Language.EvaluatorState.t))
     : Language.IncrEval.outbox(Language.EvaluatorState.t) =>
   switch (current_stream_interest^) {
   | Full => u
-  | Effects =>
-    Language.IncrEval.{
+  | Effects => {
       completed: {
         ...u.completed,
         entries:
@@ -610,7 +617,12 @@ let filter_stream_interest =
             u.completed.entries,
           ),
       },
-      current: None,
+      current:
+        switch (u.current) {
+        | Some({state, _}) as current when state_has_effects(state) => current
+        | Some(_)
+        | None => None
+        },
     }
   };
 
