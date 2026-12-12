@@ -19,9 +19,11 @@ let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
 let as_float = (d: option(DHExp.t)): float =>
   switch (d) {
   | Some(d) =>
-    switch (DHExp.term_of(d)) {
-    | Atom(Float(f)) => f
-    | _ => failwith("expected a Float result, got " ++ DHExp.show(d))
+    switch (Unboxing.unbox(Atom(Float), d)) {
+    | Matches(f) => f
+    | DoesNotMatch
+    | IndetMatch =>
+      failwith("expected a Float result, got " ++ DHExp.show(d))
     }
   | None => failwith("builtin did not reduce")
   };
@@ -112,13 +114,18 @@ let mod_tests = [
     List.iter(
       [0., (-0.)],
       ~f=n => {
-        let d =
-          imp_of("float_mod", Exp.tuple([Exp.float(7.), Exp.float(n)]));
+        let args = Exp.tuple([Exp.float(7.), Exp.float(n)]);
+        let expected =
+          Exp.dynamic_error_hole(
+            Exp.ap(Forward, Exp.builtin_fun("float_mod"), args),
+            DivideByZero,
+          );
         let is_div_by_zero =
-          switch (Option.map(d, ~f=DHExp.term_of)) {
-          | Some(DynamicErrorHole(_, DivideByZero)) => true
-          | _ => false
-          };
+          Option.equal(
+            DHExp.fast_equal,
+            imp_of("float_mod", args),
+            Some(expected),
+          );
         check(bool, Fmt.str("float_mod(7., %g)", n), true, is_div_by_zero);
       },
     )
