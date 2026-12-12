@@ -384,6 +384,40 @@ let agent_reply_follows_its_slide = () => {
   );
 };
 
+/* Conversations persist on their own keys (config:<slide>:agent) and come
+   back on load; the StoreConfig blob, rewritten on every autosave, carries
+   no conversation. */
+let agent_persists_apart_from_config = () => {
+  let title = "Config agent persistence round trip";
+  let model = config_model();
+  let (asker, slide) = CM.Model.get_current_slide(model);
+  let named =
+    agent_update(
+      HandleChatNamingResponse(title, slide.agent.chat_system.current),
+      model,
+    );
+  CM.AgentStore.save(named);
+  CM.StoreConfig.save(CM.Model.persist(named));
+  let reloaded = config_model() |> CM.AgentStore.load;
+  check(
+    string,
+    "the conversation comes back on its slide",
+    title,
+    chat_title(CM.Model.get_slide(asker, reloaded).agent),
+  );
+  check(
+    bool,
+    "the StoreConfig blob does not carry it",
+    false,
+    String.is_substring(
+      CM.StoreConfig.load()
+      |> CM.StoreConfig.sexp_of_t
+      |> Sexplib.Sexp.to_string,
+      ~substring=title,
+    ),
+  );
+};
+
 let tests = [
   (
     "ConfigurationMode.default_source",
@@ -452,6 +486,11 @@ let tests = [
         "agent reply follows its slide",
         `Quick,
         agent_reply_follows_its_slide,
+      ),
+      test_case(
+        "agent persists apart from the config blob",
+        `Quick,
+        agent_persists_apart_from_config,
       ),
       test_case(
         "each config slide has its own agent",
