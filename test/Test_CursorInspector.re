@@ -252,16 +252,25 @@ let tests = (
       },
     ),
     test_case(
-      "a fold that hides one error says so in the singular", `Quick, () =>
-      check(
-        bool,
-        "singular",
-        true,
-        String.is_substring(
-          H.inner_text(bar({|let a = ¦^^fold((1 + "s", 2)) in a|})),
-          ~substring="1 hidden error",
-        ),
-      )
+      "a fold that hides one error says so in the singular",
+      `Quick,
+      () => {
+        let text =
+          H.inner_text(bar({|let a = ¦^^fold((1 + "s", 2)) in a|}));
+        check(
+          bool,
+          "says one",
+          true,
+          String.is_substring(text, ~substring="1 hidden error"),
+        );
+        /* "1 hidden error" is also a substring of the plural. */
+        check(
+          bool,
+          "not in the plural",
+          false,
+          String.is_substring(text, ~substring="hidden errors"),
+        );
+      },
     ),
     test_case(
       "a fold with its own error does not count hidden ones",
