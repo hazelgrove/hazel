@@ -2290,11 +2290,12 @@ module Incr = {
     let attempt = (ps: Segment.t): option(list(Mod.t)) =>
       switch (Segment.skel(ps)) {
       | skel =>
+        /* parsed at Mod directly, as go_mod_root_impl does
+           (go_s(Mod, …) always returns a Mod) */
         fresh(~masks, ~hooks, ~skel, ps, () =>
-          switch (go_s(Sort.Mod, skel_of(~sort=Mod, ps), ps)) {
-          | Mod(m) => Some(flatten_mod(m))
-          | _ => None
-          }
+          Some(
+            flatten_mod(mod_(unsorted(Mod, skel_of(~sort=Mod, ps), ps))),
+          )
         )
       /* nonconvex: Skel.mk raises, or fails in split_kids when a chain is
          short of operands (an item without its body) */
@@ -2327,7 +2328,13 @@ module Incr = {
     let stands_in = (h: Id.t, m: Mod.t) =>
       switch (m.term) {
       | ModExp(e) => List.mem(h, e.annotation.ids)
-      | _ => List.mem(h, m.annotation.ids)
+      | ModLet(_, _)
+      | ModType(_, _)
+      | ModuleMod(_, _)
+      | ModVal(_, _)
+      | MultiHole(_)
+      | EmptyHole
+      | Invalid(_) => List.mem(h, m.annotation.ids)
       };
     let behead = (items: list(Mod.t)) =>
       switch (head, items) {
