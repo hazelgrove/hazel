@@ -98,6 +98,36 @@ let update =
     : ZipperBase.t =>
   ZipperBase.MapPiece.fast_local_seg(update_piece(f, id), id, z);
 
+/* The order refractor actions index into. */
+let refractor_list = (z: ZipperBase.t): list(Id.t) =>
+  List.map(~f=fst, z.refractors.manuals)
+  @ List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals));
+
+/* The model that SetModel(idx, kind, _) would replace, resolved as `go`
+ * resolves it. */
+let model_at =
+    (
+      ~projector_list: list(Id.t),
+      ~projectors: Id.Map.t(Base.projector),
+      z: ZipperBase.t,
+      kind: ProjectorCore.Kind.t,
+      idx: int,
+    )
+    : option(string) =>
+  if (ProjectorCore.Kind.is_refractor(kind)) {
+    let* id = List.nth(refractor_list(z), idx);
+    switch (List.Assoc.find(z.refractors.manuals, ~equal=Id.equal, id)) {
+    | Some(entry) => Some(entry.model)
+    | None =>
+      Id.Map.find(z.refractors.multis.ephemerals, id)
+      |> Option.map(~f=(entry: Refractors.entry) => entry.model)
+    };
+  } else {
+    let* id = List.nth(projector_list, idx);
+    let+ pr = Id.Map.find(projectors, id);
+    pr.model;
+  };
+
 let go =
     (
       term_data: TermData.t,
@@ -161,12 +191,15 @@ let go =
         };
       replace_selection_and_unselect(piece, focus, z);
     | seg =>
-      /* Add projector: migrate refractor from term to projector */
+      /* Add projector: migrate refractor from term to projector. A
+         projector stands for a whole term, so a selection that isn't one,
+         like a `let ... in` header without its body, doesn't project:
+         the code around it would expect the missing part. */
+      let* term_id = seg_root_id(seg);
       let+ piece = init(kind, seg, ~elaborated);
       let z =
-        switch (seg_root_id(seg), piece) {
-        | (Some(term_id), Projector(new_pr)) =>
-          migrate_refractor(term_id, new_pr.id, z)
+        switch (piece) {
+        | Projector(new_pr) => migrate_refractor(term_id, new_pr.id, z)
         | _ => z
         };
       replace_selection_and_unselect(piece, focus, z);
@@ -232,7 +265,7 @@ let go =
         let manual_model =
           List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
           |> Option.map(~f=(pr: Refractors.entry) => pr.model);
-        let is_ephemeral = Id.Map.mem(id, z.refractors.multis.ephemerals);
+        let is_ephemeral = Id.Map.mem(z.refractors.multis.ephemerals, id);
         /* don't unselect/remold here — the normal update cycle handles that */
         let do_replace = () => {
           let* (l, r) = TermData.extremes_shards(id, term_data);

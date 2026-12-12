@@ -173,9 +173,10 @@ let check_family_uniqueness = (): unit =>
 
 /* classify_label is total and label-preserving; it picks the first
    remold candidate when one fits the sort (storing that sort), and
-   otherwise falls back to stored-sort Any with the Any-fallback mold
-   (Parens: op wrapping one child; bin for operator-shaped tokens, op
-   otherwise). It emits TokInfix only where nothing else fits. */
+   otherwise falls back to stored-sort Any with the fallback mold
+   (Parens: op wrapping one child; a multi-token family with rows: one
+   of its own rows; bin for operator-shaped tokens, op otherwise). It
+   emits TokInfix only where nothing else fits. */
 let check_classify = (sort: Sort.t, label: Label.t): unit => {
   let name = case_name(sort, label);
   let (id, stored) = Form.classify_label(sort, label);
@@ -220,21 +221,49 @@ let check_classify = (sort: Sort.t, label: Label.t): unit => {
       | TokInfix(_) => false
       };
     check(bool, "fallback class: " ++ name, true, fallback_ok);
-    let fallback_mold =
-      switch (id, label) {
-      | (Compound(Parens), _) => Mold.mk_op(Sort.Any, [Sort.Any])
-      | (_, [t])
-          when
-            Token.is_potential_operator(t) && !Token.is_potential_operand(t) =>
-        Mold.mk_bin(Precedence.max, Sort.Any, [])
-      | _ => Mold.mk_op(Sort.Any, [])
-      };
-    check(
-      mold_testable,
-      "fallback mold: " ++ name,
-      fallback_mold,
-      Form.mold_of(id, stored),
-    );
+    let mold = Form.mold_of(id, stored);
+    switch (id, label) {
+    | (Compound(Parens), _) =>
+      check(
+        mold_testable,
+        "fallback mold: " ++ name,
+        Mold.mk_op(Sort.Any, [Sort.Any]),
+        mold,
+      )
+    /* A multi-token family always keeps one of its OWN row molds rather
+       than the childless Any fallback (Form.mold_of), so that a tile
+       with children never wears a mold without inner sorts (and a
+       row-less multi-token family fails loudly rather than matching the
+       childless fallback below). */
+    | (Compound(fam), [_, _, ..._]) =>
+      check(
+        bool,
+        "fallback mold is a row of the family: " ++ name,
+        true,
+        List.exists(Form.defs_of(fam), ~f=(def: Form.def) =>
+          Mold.equal(def.mold, mold)
+        ),
+      );
+      check(
+        int,
+        "fallback mold arity: " ++ name,
+        List.length(label) - 1,
+        List.length(mold.in_),
+      );
+    | (Compound(_), [] | [_])
+    | (Tok(_), _)
+    | (TokInfix(_), _) =>
+      let fallback_mold =
+        switch (label) {
+        | [t]
+            when
+              Token.is_potential_operator(t)
+              && !Token.is_potential_operand(t) =>
+          Mold.mk_bin(Precedence.max, Sort.Any, [])
+        | _ => Mold.mk_op(Sort.Any, [])
+        };
+      check(mold_testable, "fallback mold: " ++ name, fallback_mold, mold);
+    };
   };
 };
 
@@ -425,6 +454,237 @@ let tests = (
             ),
         Form.all_of_family,
       )
+    ),
+    test_case(
+      "a rowless multi-token family keeps an own row mold, not a childless one",
+      `Quick,
+      () => {
+        /* Rule has rows only at Rul and Drv(Exp), Case only at Exp and
+           Drv(Exp); classify_label stamps Sort.Any when nothing fits.
+           Such a tile still has children, so its mold must have inner
+           sorts — a childless operand mold made MakeTerm and
+           Segment.remold_tile index past `in_`
+           (Invalid_argument("List.nth_exn ..."), formerly Failure("nth")). */
+        let check_row = (fam: Form.family, sort: Sort.t) => {
+          let name = Form.show_family(fam) ++ " at " ++ Sort.to_string(sort);
+          let mold = Form.mold_of(Form.Compound(fam), sort);
+          check(
+            int,
+            name ++ ": mold arity",
+            List.length(Form.label_of(Form.Compound(fam))) - 1,
+            List.length(mold.in_),
+          );
+          check(
+            bool,
+            name ++ ": mold is a row of the family",
+            true,
+            List.exists(Form.defs_of(fam), ~f=(def: Form.def) =>
+              Mold.equal(def.mold, mold)
+            ),
+          );
+        };
+        check_row(Rule, Sort.Any);
+        check_row(Case, Sort.Mod);
+        check_row(If, Sort.Any);
+        check_row(Let, Sort.Any);
+        /* and it stays in the requested language layer */
+        check(
+          sort_testable,
+          "Rule at Drv(Pat) takes the Drv row",
+          Sort.Drv(Exp),
+          Form.mold_of(Form.Compound(Rule), Sort.Drv(Pat)).out,
+        );
+      },
+    ),
+    test_case(
+      "multi-token fallback stays in requested language layer (never Drv unless Drv requested)",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          fam =>
+            if (fam != Form.Parens
+                && List.length(Form.label_of(Form.Compound(fam))) >= 2) {
+              let defs = Form.defs_of(fam);
+              let first = List.hd_exn(defs);
+              let first_non_drv =
+                List.find(defs, ~f=(d: Form.def) =>
+                  !Sort.is_drv(d.mold.out)
+                );
+              let first_drv =
+                List.find(defs, ~f=(d: Form.def) => Sort.is_drv(d.mold.out));
+              let expected_non_drv =
+                Option.value(first_non_drv, ~default=first).mold;
+              let expected_drv = Option.value(first_drv, ~default=first).mold;
+              let any_mold = Form.mold_of(Form.Compound(fam), Sort.Any);
+              check(
+                mold_testable,
+                Form.show_family(fam) ++ " at Any",
+                expected_non_drv,
+                any_mold,
+              );
+              if (Option.is_some(first_non_drv)) {
+                check(
+                  bool,
+                  Form.show_family(fam) ++ " at Any is non-Drv",
+                  false,
+                  Sort.is_drv(any_mold.out),
+                );
+              };
+              List.iter(
+                ~f=
+                  sort => {
+                    let has_row =
+                      List.exists(defs, ~f=(d: Form.def) =>
+                        Sort.equal(d.mold.out, sort)
+                      );
+                    if (!has_row) {
+                      let expected =
+                        Sort.is_drv(sort) ? expected_drv : expected_non_drv;
+                      check(
+                        mold_testable,
+                        Form.show_family(fam)
+                        ++ " fallback at "
+                        ++ Sort.to_string(sort),
+                        expected,
+                        Form.mold_of(Form.Compound(fam), sort),
+                      );
+                    };
+                  },
+                all_sorts,
+              );
+            },
+        Form.all_of_family,
+      )
+    ),
+    test_case(
+      "mold_of prefers matching row, else first row in layer (If, Let, Ap, Rule pins)",
+      `Quick,
+      () => {
+        /* If and Let declare Drv(Exp) before Exp in rows_of; non-Drv /
+           Sort.Any fallbacks must still select the Exp row (never Drv
+           unless the requested sort is Drv). Ap declares Exp, Pat, Typ,
+           Drv(Exp), Drv(Pat); pinning catches silent changes to child
+           parsing if rows_of is reordered within a layer. */
+        let check_mold = (label, fam, requested, expected_out, expected_in) => {
+          let mold = Form.mold_of(Form.Compound(fam), requested);
+          check(sort_testable, label ++ ": out", expected_out, mold.out);
+          check(
+            list(sort_testable),
+            label ++ ": in_",
+            expected_in,
+            mold.in_,
+          );
+        };
+        check_mold(
+          "If at Exp",
+          Form.If,
+          Sort.Exp,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Drv(Exp)",
+          Form.If,
+          Sort.Drv(Exp),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "If at Any falls back to Exp (non-Drv)",
+          Form.If,
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Pat falls back to Exp (non-Drv)",
+          Form.If,
+          Sort.Pat,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Drv(Pat) falls back to Drv(Exp)",
+          Form.If,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Let at Exp",
+          Form.Let,
+          Sort.Exp,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Drv(Exp)",
+          Form.Let,
+          Sort.Drv(Exp),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Let at Any falls back to Exp (non-Drv)",
+          Form.Let,
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Pat falls back to Exp (non-Drv)",
+          Form.Let,
+          Sort.Pat,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Drv(Pat) falls back to Drv(Exp)",
+          Form.Let,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat), Sort.Drv(Exp)],
+        );
+        check_mold("Ap at Exp", Form.Ap, Sort.Exp, Sort.Exp, [Sort.Exp]);
+        check_mold("Ap at Pat", Form.Ap, Sort.Pat, Sort.Pat, [Sort.Pat]);
+        check_mold("Ap at Typ", Form.Ap, Sort.Typ, Sort.Typ, [Sort.Typ]);
+        check_mold(
+          "Ap at Any falls back to first non-Drv row",
+          Form.Ap,
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Exp],
+        );
+        check_mold(
+          "Ap at Mod falls back to first non-Drv row",
+          Form.Ap,
+          Sort.Mod,
+          Sort.Exp,
+          [Sort.Exp],
+        );
+        check_mold(
+          "Ap at Drv(Typ) falls back to first Drv row",
+          Form.Ap,
+          Sort.Drv(Typ),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Rule at Any falls back to Rul (non-Drv)",
+          Form.Rule,
+          Sort.Any,
+          Sort.Rul,
+          [Sort.Pat],
+        );
+        check_mold(
+          "Rule at Drv(Pat) falls back to Drv(Exp)",
+          Form.Rule,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat)],
+        );
+      },
     ),
     test_case(
       "classify_label on all form labels x all sorts: label-preserving, "

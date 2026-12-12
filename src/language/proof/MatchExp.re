@@ -56,12 +56,13 @@ let rec match_exp =
   | (Var(x), _) when match_ctx_has(ctx, x) && !is_in_alphas_l(alphas, x) =>
     let (typ, assigned_exp) =
       List.Assoc.find_exn(ctx, x, ~equal=String.equal);
-    let exp_typ = Statics.Map.ty_of(Exp.rep_id(exp), info_map);
-    switch (exp_typ) {
-    | Some(exp_typ)
-        when {
-          !Typ.is_consistent(Ctx.empty, exp_typ, typ);
-        } =>
+    /* The term fits the variable's type if both its type and what it is
+       expected to be are consistent with it. */
+    switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
+    | Some({elab_syn_ty, ana, _})
+        when
+          !Typ.is_consistent(Ctx.empty, elab_syn_ty, typ)
+          || !Typ.is_consistent(Ctx.empty, ana, typ) =>
       None
     | _ =>
       switch (assigned_exp) {
