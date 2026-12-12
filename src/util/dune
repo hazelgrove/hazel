@@ -14,6 +14,8 @@
   csv)
  (js_of_ocaml
   (javascript_files basement_stubs.js))
+ (wasm_of_ocaml
+  (wasm_files basement_stubs.wat))
  (instrumentation
   (backend bisect_ppx))
  (preprocess
