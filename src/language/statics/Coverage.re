@@ -75,7 +75,10 @@ module Ctr = {
   // Names here should not be anotherwise valid sum type constructor names.
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
-  let of_float = x => mk(string_of_float(x), 0);
+  /* Keyed by `Atom.float_bits`, as `Atom.same` compares floats.
+     `float_of_ctr` inverts it. */
+  let of_float = x => mk(Int64.to_string(Atom.float_bits(x)), 0);
+  let float_of_ctr = ctr => Int64.float_of_bits(Int64.of_string(ctr.ctr));
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);
   let nil_ctr = mk("nil", 0);
@@ -222,7 +225,7 @@ module Seen = {
   type t = {
     seen_ints: Bigint.Set.t,
     seen_sints: Int.Set.t,
-    seen_floats: Float.Set.t,
+    seen_floats: Int64.Set.t, // by `Atom.float_bits`: -0.0 is not 0.0
     seen_strings: String.Set.t,
     seen_ctrs: Ctr.Set.t,
     seen_all_ctrs: bool,
@@ -234,7 +237,7 @@ module Seen = {
   let init: t = {
     seen_ints: Bigint.Set.empty,
     seen_sints: Int.Set.empty,
-    seen_floats: Float.Set.empty,
+    seen_floats: Int64.Set.empty,
     seen_strings: String.Set.empty,
     seen_ctrs: Ctr.Set.empty,
     seen_all_ctrs: false,
@@ -407,7 +410,7 @@ module UnseenPatternList: UnseenPatternList = {
       )
     | Atom(Float) =>
       cons_pat_t(
-        try(float(float_of_string(ctr.ctr))) {
+        try(float(Ctr.float_of_ctr(ctr))) {
         | _ => wild()
         },
         unseen_pattern,
@@ -558,7 +561,7 @@ module UnseenPatternList: UnseenPatternList = {
       cons_ctr(first_unused_sint(0), col_type, unseen_pattern);
     | Atom(Float) =>
       let rec first_unused_float = n => {
-        Set.mem(seen_in_col.seen_floats, n)
+        Set.mem(seen_in_col.seen_floats, Atom.float_bits(n))
           ? first_unused_float(n +. 1.) : Ctr.of_float(n);
       };
 
@@ -721,10 +724,11 @@ module Submatrices = {
         }
       | [Float(x), ..._] => {
           ...seen,
-          seen_floats: seen.seen_floats |> Set.add(_, x),
+          seen_floats: seen.seen_floats |> Set.add(_, Atom.float_bits(x)),
           first_col_redundant_rows:
             add_redundant_row_if(
-              Set.mem(seen.seen_floats, x) || seen.seen_truth,
+              Set.mem(seen.seen_floats, Atom.float_bits(x))
+              || seen.seen_truth,
               row.idx,
               seen.first_col_redundant_rows,
             ),
@@ -948,7 +952,7 @@ module Submatrices = {
                )
             |> update_ctrs_with_truth(
                  ctr_set_of_list(
-                   elt => {Ctr.of_float(elt)},
+                   elt => {Ctr.of_float(Int64.float_of_bits(elt))},
                    Set.to_list(seen_floats),
                  ),
                )

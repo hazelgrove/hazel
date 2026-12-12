@@ -97,6 +97,49 @@ let tests = (
       },
     ),
     test_case(
+      "== and float patterns compare bits, ==. is IEEE",
+      `Quick,
+      () => {
+        let evaluates_to = (expected, src) =>
+          evaluation_test(src, bool(expected), elaborate(parse_exp(src)));
+        evaluates_to(true, "nan == nan");
+        evaluates_to(false, "0.0 == -0.0");
+        evaluates_to(true, "-0.0 == -0.0");
+        evaluates_to(false, "[0.0] == [-0.0]");
+        evaluates_to(false, "nan ==. nan");
+        evaluates_to(true, "0.0 ==. -0.0");
+        evaluates_to(
+          false,
+          "case 0.0 *. -1.0 | 0.0 => true | _ => false end",
+        );
+        evaluates_to(
+          true,
+          "case 0.0 *. -1.0 | -0.0 => true | _ => false end",
+        );
+        evaluates_to(
+          false,
+          "let nz = -1.0 in case nz | -0.0 => true | _ => false end",
+        );
+      },
+    ),
+    test_case("The stepper matches float patterns by bits", `Quick, () =>
+      List.iter(
+        ~f=
+          ((expected, src)) =>
+            check(
+              step_limited,
+              src,
+              LimitedCompleted((bool(expected), EvaluatorState.empty)),
+              full_small_step_reduction(elaborate(parse_exp(src))),
+            ),
+        [
+          (false, "case 0.0 *. -1.0 | 0.0 => true | _ => false end"),
+          (true, "case 0.0 *. -1.0 | -0.0 => true | _ => false end"),
+          (true, "case 0.0 | 0.0 => true | _ => false end"),
+        ],
+      )
+    ),
+    test_case(
       "Polymorphic Equality Type Inconsistency Dynamics",
       `Quick,
       () => {
