@@ -141,6 +141,10 @@ The test log prints each count (`PERF …`). Step counts can't see a step that
 got slower, such as extra work inside one step, so time evaluator hot-path
 changes separately (e.g. `hazel bench-eval` before and after).
 
+These budgets are the merge gate. Pull requests into `dev` also get the
+advisory **Performance report** check, which covers more programs and times
+the editor and evaluator; see [docs/performance.md](../docs/performance.md).
+
 ## Troubleshooting
 
 - If you encounter build errors, ensure all dependencies are installed:

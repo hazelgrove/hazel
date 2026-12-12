@@ -31,12 +31,7 @@ open Test_Evaluator_Prelude;
 /* Statics.mk now returns the info_map AND the elaborated expression
  * together (Elaborator.re was merged into statics on dev), so we always
  * grab both at once. */
-let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
-  Statics.mk(
-    CoreSettings.on,
-    Builtins.ctx_init(Some(Operators.default_mode)),
-    exp,
-  );
+let statics_and_elab = StandaloneProgram.statics_and_elab;
 
 /* Run the incremental evaluator end-to-end, returning the evaluated Exp.t,
  * final EvaluatorState, and resulting incr_eval map (for test-readability we
@@ -44,13 +39,7 @@ let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
 let eval_incr =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
     : (Exp.t, EvaluatorState.t, EvaluatorState.incr_eval) => {
-  let (info_map, elab) = statics_and_elab(exp);
-  let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=CoreSettings.on.probe_all,
-      ~targets=Id.Map.empty,
-      info_map,
-    );
+  let (elab, eval_info) = StandaloneProgram.prepare(exp);
   let (result, state) =
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   (result, state, state.incr_eval);
@@ -124,12 +113,7 @@ let test_populates_entries = () => {
   );
 };
 
-let eval_info_of_statics = info_map =>
-  EvalInfo.of_info_map(
-    ~probe_all=CoreSettings.on.probe_all,
-    ~targets=Id.Map.empty,
-    info_map,
-  );
+let eval_info_of_statics = StandaloneProgram.eval_info;
 
 let reuse_plan =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
@@ -143,7 +127,18 @@ let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
   !Id.Map.is_empty(ack_incr.entries);
 
 let directly_reused = (id: Id.t, ack_incr: EvaluatorState.incr_eval): bool =>
-  Id.Map.mem(id, ack_incr.entries);
+  Id.Map.mem(ack_incr.entries, id);
+
+/* The definition of the nth (from 0) `let` in a chain of top-level lets. */
+let nth_top_level_rhs = (n, exp: Exp.t): Exp.t => {
+  let rec go = (depth, e: Exp.t) =>
+    switch (e.term) {
+    | Let(_, rhs, _) when depth == n => rhs
+    | Let(_, _, body) => go(depth + 1, body)
+    | _ => failwith("nth_top_level_rhs: fewer top-level lets")
+    };
+  go(0, exp);
+};
 
 let frozen_ids_for =
     (~prev: EvaluatorState.incr_eval, exp: Exp.t): list(Id.t) =>
@@ -189,13 +184,13 @@ let test_streaming_plan_reuses_root_without_descending = () => {
     bool,
     "streaming plan records reusable root",
     true,
-    Id.Map.mem(root_id, stream.entries),
+    Id.Map.mem(stream.entries, root_id),
   );
   check(
     int,
     "streaming plan does not descend under reusable root",
     1,
-    Id.Map.cardinal(stream.entries),
+    Id.Map.length(stream.entries),
   );
 };
 
@@ -213,7 +208,7 @@ let test_streaming_plan_omits_misses_and_keeps_children = () => {
     bool,
     "streaming plan omits root cache miss",
     false,
-    Id.Map.mem(root_id, stream.entries),
+    Id.Map.mem(stream.entries, root_id),
   );
   check(
     bool,
@@ -241,13 +236,13 @@ let test_materialize_stream_state_marks_reused_entries = () => {
     bool,
     "materialized stream preserves root entry",
     true,
-    Id.Map.mem(root_id, state.incr_eval.entries),
+    Id.Map.mem(state.incr_eval.entries, root_id),
   );
   check(
     int,
     "materialized stream preserves entry count",
-    Id.Map.cardinal(stream.entries),
-    Id.Map.cardinal(state.incr_eval.entries),
+    Id.Map.length(stream.entries),
+    Id.Map.length(state.incr_eval.entries),
   );
 };
 
@@ -322,16 +317,15 @@ let check_probe_samples_survive_edit =
     check(
       int,
       count_msg,
-      Id.Map.cardinal(EvaluatorState.get_probes(fresh_state2)),
-      Id.Map.cardinal(EvaluatorState.get_probes(incr_state2)),
+      Id.Map.length(EvaluatorState.get_probes(fresh_state2)),
+      Id.Map.length(EvaluatorState.get_probes(incr_state2)),
     );
     check(
       bool,
       targets_msg,
       true,
-      Id.Map.for_all(
-        (id, _) => Id.Map.mem(id, EvaluatorState.get_probes(incr_state2)),
-        targets2,
+      Id.Map.for_alli(targets2, ~f=(~key as id, ~data as _) =>
+        Id.Map.mem(EvaluatorState.get_probes(incr_state2), id)
       ),
     );
   };
@@ -408,7 +402,7 @@ let test_nested_lets_populate_entries = () => {
   let src = "let x = 1 + 2 in let y = x + 10 in let z = y + 100 in z";
   let exp = parse_exp(src);
   let (_, _, incr) = eval_incr(exp);
-  let entry_count = Id.Map.cardinal(incr.entries);
+  let entry_count = Id.Map.length(incr.entries);
   check(
     bool,
     "At least 4 entries recorded for nested lets",
@@ -959,18 +953,8 @@ let c = {
     true,
     !Exp.fast_equal(exp1, exp2),
   );
-  /* Locate module c's RHS — the third top-level `let` (after fib, a). */
-  let rec find_c_rhs = (depth, e: Exp.t): option(Exp.t) =>
-    switch (e.term) {
-    | Let(_, rhs, _) when depth == 2 => Some(rhs)
-    | Let(_, _, body) => find_c_rhs(depth + 1, body)
-    | _ => None
-    };
-  let c_rhs =
-    switch (find_c_rhs(0, exp1)) {
-    | Some(rhs) => rhs
-    | None => failwith("could not locate module c's RHS module-block")
-    };
+  /* Module c's RHS: the third top-level `let` (after fib, a). */
+  let c_rhs = nth_top_level_rhs(2, exp1);
   /* Pull out the surface ids of the inner ModLet items: `let x = fib(b)`,
    * `let y = fib(b)`, `let z = x + y`. We assert these all end up in the
    * frozen set after the edit. (The first item `let bb = 12` becomes the
@@ -1019,6 +1003,104 @@ let c = {
   );
 };
 
+/* A recursive helper inside a let's definition -- a module with a recursive
+ * member, as every Livelit Playground slide's Drawing library has; a function
+ * with a recursive helper inside -- must not stop the let from being reused.
+ * The helper's FixF binds its name, but the enclosing let's co_ctx kept it,
+ * and with no provenance for it in any reuse map, reuse_check refused the
+ * let, its binding went dirty, and so did everything reading it: on the
+ * Scenes slide every evaluation redid the whole program. */
+let test_module_with_recursive_member_reuses_after_unrelated_edit = () => {
+  let src = {|let lib = {
+  let count : [Int] -> Int =
+    fun xs -> case xs | [] => 0 | _ :: tl => 1 + count(tl) end;
+  let five = count([1, 2, 3, 4, 5])
+} in
+let r = lib.five in
+let knob = 7 in
+r + knob|};
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=7, ~to_=8, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("13"), r2);
+  /* The module elaborates to its items as nested lets, the first item
+     outermost (see test_module_c_inner_ids_in_frozen_set_after_edit_in_
+     module_a), so the module is reused when its first item has a cache
+     entry of its own. */
+  let first_item_id =
+    switch (nth_top_level_rhs(0, exp2).term) {
+    | Module([first, ..._]) => Mod.rep_id(first)
+    | _ => failwith("lib's definition is not a module")
+    };
+  check(
+    bool,
+    "the module, unchanged, is reused",
+    true,
+    directly_reused(first_item_id, plan2),
+  );
+  check(
+    bool,
+    "and so is r, which reads it",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+  );
+};
+
+let test_function_with_inner_recursive_let_reuses_after_unrelated_edit = () => {
+  let src = {|let total = fun n ->
+  let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in
+  go(n) in
+let s = total(10) in
+let knob = 7 in
+s + knob|};
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=7, ~to_=8, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("63"), r2);
+  check(
+    bool,
+    "the function, unchanged, is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
+  );
+  check(
+    bool,
+    "and so is its call, which reads it",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+  );
+};
+
+/* An outer binding with the same name as an inner recursive one: the
+ * name used to stay free in the enclosing let, where it resolved to the
+ * OUTER binding, so editing that binding redid the enclosing let although
+ * it never reads it. */
+let test_inner_recursive_let_does_not_depend_on_shadowed_outer = () => {
+  let src = {|let go = fun i -> 100 in
+let h = (let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in go(3)) in
+let r = h + 1 in
+r + go(0)|};
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=100, ~to_=200, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("207"), r2);
+  check(
+    bool,
+    "h, which does not read the outer go, is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+  );
+  check(
+    bool,
+    "and so is r, which reads h",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(2, exp2)), plan2),
+  );
+};
+
 /* Statics-level invariant: distinct TupLabel siblings of an elaborated
  * Tuple must have distinct rep_ids. The IncrEval cache is keyed by
  * rep_id; if two siblings collide on the same id, the cache silently
@@ -1036,8 +1118,10 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   let rhs_tuple_elts =
     switch (elab.term) {
     | Let(_, rhs, _) =>
+      /* The tuple does not fit the pattern, so it is ascribed with it. */
       switch (rhs.term) {
-      | Tuple(elts) => elts
+      | Tuple(elts)
+      | Asc({term: Tuple(elts), _}, _) => elts
       | _ => []
       }
     | _ => []
@@ -1743,7 +1827,9 @@ let lexeme_edit_test =
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
       let has_lex = (l, e: Exp.t) =>
         List.mem(
-          Exp.lexeme_trace(e),
+          List.map(Exp.annotation_trace(e), ~f=(x: Exp.annotation_entry) =>
+            x.lexeme
+          ),
           Some(l),
           ~equal=Option.equal(String.equal),
         );
@@ -1753,10 +1839,118 @@ let lexeme_edit_test =
     },
   );
 
+let parse_completed = (src: string): Exp.t =>
+  switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
+  | Some(seg) =>
+    let result =
+      CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+    let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+    MakeTerm.go_impl(~masks, result.completed_seg).term;
+  | None => Alcotest.fail("parse failed")
+  };
+
+/* Clear the masks of the first node that has any (`~only_first`) or of
+ * every node, simulating typing the missing closer(s). */
+let clear_masks = (~only_first: bool, e: Exp.t): Exp.t => {
+  let cleared = ref(false);
+  Exp.map_term(
+    ~f_exp=
+      (continue, t: Exp.t) =>
+        if (!List.is_empty(t.annotation.incomplete)
+            && !(only_first && cleared^)) {
+          cleared := true;
+          continue({
+            ...t,
+            annotation: {
+              ...t.annotation,
+              incomplete: [],
+            },
+          });
+        } else {
+          continue(t);
+        },
+    e,
+  );
+};
+
+/* Typing the `)` of `Water(5` completes the existing tile: structure,
+ * ids and lexemes stay the same and only the shard-provenance masks go.
+ * Reuse must notice, or the sample keeps printing `Water(5`. */
+let completion_edit_test =
+  test_case(
+    "completing a tile invalidates reuse",
+    `Quick,
+    () => {
+      let has_masks = (e: Exp.t) =>
+        !Id.Map.is_empty(ExpToSegment.collect_shard_masks(Exp(e)));
+      let exp1 =
+        parse_completed("type W = Water(Int) in let y = Water(5 in y");
+      let exp2 = clear_masks(~only_first=false, exp1);
+      check(bool, "source carries a mask", true, has_masks(exp1));
+      check(
+        bool,
+        "recompute gate sees the edit",
+        false,
+        Exp.fast_equal_with_annotations(exp1, exp2),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(snd(statics_and_elab(exp1)));
+      check(
+        bool,
+        "unchanged program reuses the root",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      check(
+        bool,
+        "completed program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
+/* With several incomplete tiles, completing just one must still be seen. */
+let partial_completion_edit_test =
+  test_case(
+    "completing one of several tiles invalidates reuse",
+    `Quick,
+    () => {
+      let exp1 =
+        parse_completed(
+          "type W = Water(Int) in let y = Water(5 in let z = Water(6 in y",
+        );
+      let exp2 = clear_masks(~only_first=true, exp1);
+      let exp3 = clear_masks(~only_first=false, exp1);
+      check(
+        bool,
+        "one cleared mask is seen",
+        false,
+        Exp.fast_equal_with_annotations(exp1, exp2),
+      );
+      check(
+        bool,
+        "partial and full completion differ",
+        false,
+        Exp.fast_equal_with_annotations(exp2, exp3),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(snd(statics_and_elab(exp1)));
+      check(
+        bool,
+        "partially completed program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
+    completion_edit_test,
+    partial_completion_edit_test,
     test_case(
       "Top-level cast call: incremental reuse preserves result",
       `Quick,
@@ -1926,6 +2120,21 @@ let tests = (
       "SHADOWING: parenthesized recursive Fun — f(8) reuses after unrelated _=55 edit",
       `Quick,
       test_paren_recursive_fun_app_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "RECURSION INSIDE: a module with a recursive member reuses after an unrelated edit",
+      `Quick,
+      test_module_with_recursive_member_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "RECURSION INSIDE: a function with an inner recursive let, and its call, reuse after an unrelated edit",
+      `Quick,
+      test_function_with_inner_recursive_let_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "RECURSION INSIDE: editing a shadowed outer binding does not redo the let around the inner recursive one",
+      `Quick,
+      test_inner_recursive_let_does_not_depend_on_shadowed_outer,
     ),
     test_case(
       "THREE-RUN: leftmost `1+2` reuses on run 3 (1+2+3+4 -> 1+2+3+5 -> 1+2+4+5)",
