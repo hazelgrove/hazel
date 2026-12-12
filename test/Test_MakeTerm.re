@@ -66,6 +66,20 @@ let typed_parses_agree = (s: string) => {
     result.completed_seg,
   );
 };
+/* the ids of the [=] tiles in [seg], in order */
+let rec label_tile_ids = (seg: Haz3lcore.Segment.t): list(Haz3lcore.Id.t) =>
+  seg
+  |> List.concat_map(~f=(p: Haz3lcore.Piece.t) =>
+       switch (p) {
+       | Tile(t) =>
+         (String.equal(Haz3lcore.Tile.token(t, 0), "=") ? [t.id] : [])
+         @ List.concat_map(~f=label_tile_ids, t.children)
+       | Projector(pr) => label_tile_ids([pr.syntax])
+       | Secondary(_)
+       | Grout(_) => []
+       }
+     );
+
 /* A `|`…`=>` tile asked for at Mod: Rule has rows only at Rul and
    Drv(Exp), so classify_label stamps (Compound(Rule), Sort.Any). */
 let rule_at_mod = () =>
@@ -668,6 +682,90 @@ let tests =
             | _ => false
             },
           );
+        },
+      ),
+      /* a bare labeled item's [=] tile builds the TupLabel, which keeps
+         its id in every sort; the singleton wrapper the parse adds gets
+         one derived from it */
+      test_case(
+        "Singleton labeled tuple ids, in exp, pat and typ",
+        `Quick,
+        () => {
+          let seg =
+            Haz3lcore.Parser.to_segment(
+              ~root=Exp,
+              {|let (x=a) : (y=Int) = (z=1) in a|},
+            )
+            |> Option.value_exn(~message="Failed to parse");
+          let (px, ty, ez) =
+            switch (label_tile_ids(seg)) {
+            | [px, ty, ez] => (px, ty, ez)
+            | _ => Alcotest.fail("expected three = tiles")
+            };
+          let id = Haz3lcore.Id.show;
+          let check_ids = (name, ~wrapper, ~label, ~salt, eq) => {
+            check(Alcotest.string, name ++ " label", id(eq), id(label));
+            check(
+              Alcotest.string,
+              name ++ " wrapper",
+              id(Haz3lcore.Id.derive(~salt, eq)),
+              id(wrapper),
+            );
+          };
+          switch (Haz3lcore.MakeTerm.go_impl(seg).term.term) {
+          | Let(
+              {
+                term:
+                  Asc(
+                    {
+                      term:
+                        Parens(
+                          {term: Tuple([{term: TupLabel(_), _} as pl]), _} as pw,
+                        ),
+                      _,
+                    },
+                    {
+                      term:
+                        Parens(
+                          {term: Prod([{term: TupLabel(_), _} as tl]), _} as tw,
+                        ),
+                      _,
+                    },
+                  ),
+                _,
+              },
+              {
+                term:
+                  Parens(
+                    {term: Tuple([{term: TupLabel(_), _} as el]), _} as ew,
+                  ),
+                _,
+              },
+              _,
+            ) =>
+            check_ids(
+              "pat",
+              ~wrapper=Language.Pat.rep_id(pw),
+              ~label=Language.Pat.rep_id(pl),
+              ~salt="tuplabel-pat",
+              px,
+            );
+            check_ids(
+              "typ",
+              ~wrapper=Language.Typ.rep_id(tw),
+              ~label=Language.Typ.rep_id(tl),
+              ~salt="tuplabel-typ",
+              ty,
+            );
+            check_ids(
+              "exp",
+              ~wrapper=Language.Exp.rep_id(ew),
+              ~label=Language.Exp.rep_id(el),
+              ~salt="tuplabel",
+              ez,
+            );
+          | _ => Alcotest.fail("unexpected parse")
+          };
         },
       ),
       /* derivation syntax read at Exp: the DrvQuote wrapper, the Falsity

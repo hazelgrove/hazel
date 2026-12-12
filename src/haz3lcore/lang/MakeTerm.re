@@ -888,10 +888,7 @@ and exp = unsorted => {
     let ids = ids(unsorted) @ inner_ids;
     let e: TermBase.exp_t = return(e => Exp(e), ~lexeme, ids, term);
     switch (term) {
-    | TupLabel(_) =>
-      // The tile id is the id of the tuple not the tuplabel
-      let (e_term, rewrap) = IdTagged.unwrap(e);
-      rewrap(Tuple([derived(~salt="tuplabel", ids, e_term)]): Exp.term);
+    | TupLabel(_) => derived(~salt="tuplabel", ids, Tuple([e]): Exp.term)
     | _ => e
     };
   };
@@ -959,11 +956,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            which expects List.hd = bracket, List.tl = commas. */
         switch (body) {
         | {term: Tuple([{term: TupLabel(_), _}]), _} =>
-          /* Single labeled element: body IS the synthesized singleton
-             wrapper carrying the = tile's id — keep it whole so the
-             printer's singleton-unwrap restores the id (adopting its
-             ids as comma ids would strand them: a one-element list
-             has no commas) */
+          /* Single labeled element: body is the synthesized singleton
+             wrapper, with a derived id; keep it whole (adopting its ids
+             as comma ids would strand them: a one-element list has no
+             commas) */
           ret(ListLit([body]))
         | {term: Tuple([]), _} =>
           /* Unit literal body: [()] is a one-element list of unit, not
@@ -976,22 +972,16 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             ListLit(
               List.map(
                 ~f=
-                  (list_item: Grammar.exp_t(IdTagged.IdTag.t)) => {
-                    let (e, rewrap) = IdTagged.unwrap(list_item);
-                    switch (e) {
+                  (list_item: Grammar.exp_t(IdTagged.IdTag.t)) =>
+                    switch (list_item.term) {
                     | TupLabel(_) =>
-                      rewrap(
-                        Tuple([
-                          derived(
-                            ~salt="tuplabel-item",
-                            list_item.annotation.ids,
-                            e,
-                          ),
-                        ]): TermBase.exp_term,
+                      derived(
+                        ~salt="tuplabel-item",
+                        list_item.annotation.ids,
+                        Tuple([list_item]): TermBase.exp_term,
                       )
                     | _ => list_item
-                    };
-                  },
+                    },
                 es,
               ),
             ),
@@ -1163,10 +1153,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         @ [r]
         |> List.map(~f=(child: Exp.t) => {
              switch (child) {
-             | {term: Tuple([{term: _ as tl, _}]), _} as tup =>
-               // We use the Id for the tuple as the ids for the tuplabels
-               let (_, rewrap) = IdTagged.unwrap(tup);
-               rewrap(tl);
+             | {term: Tuple([{term: TupLabel(_), _} as tl]), _} => tl
              | _ => child
              }
            });

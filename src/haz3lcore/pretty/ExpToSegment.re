@@ -2258,14 +2258,6 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     );
   | Tuple([]) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_tuple))
-  /* MakeTerm puts the = tile's id on the synthesized singleton Tuple
-     (the inner TupLabel is fresh) -- carry it back onto the TupLabel so
-     the reprinted = tile keeps the parse's id, mirroring MakeTerm's own
-     singleton-unwrap convention for comma children. */
-  | Tuple([{term: TupLabel(_), _} as le]) =>
-    let (le_term, _) = IdTagged.unwrap(le);
-    let (_, rewrap_tup) = IdTagged.unwrap(exp);
-    go(rewrap_tup(le_term));
   | Tuple([x, ...xs]) =>
     // TODO: Add optional newlines
     let+ x = go(x)
