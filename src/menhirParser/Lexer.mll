@@ -108,7 +108,7 @@ let comment = '#' [^ '#']* '#'
 
 rule token = 
     parse 
-    | "undef" { UNDEF}
+    | "undefined" { UNDEF }
     | whitespace {token lexbuf }
     | comment as text {
         (* The lexer consumes the whole block at once. Keep diagnostics for
