@@ -70,10 +70,11 @@ let get_duplicate_labels:
   };
 
 /**
- * Assumes all labels are unique.
  * Rearranges all the labels in `l2` to match the order of the labels in `l1`.
  * Labels are optional and should be reordered for all present labels first and then unlabeled fields matched up pairwise.
  * So labeled fields can be reordered and unlabeled ones can't. Also, add labels to the unlabeled.
+ * Labels may repeat in either list: every entry of `l2` is kept, and each
+ * expected label in `l1` takes the first remaining `l2` entry with that label.
  */
 let rearrange_base:
   'b.
@@ -81,27 +82,40 @@ let rearrange_base:
   list((option(label), 'b))
  =
   (l1: list(option(label)), l2: list((option(label), 'b))) => {
-    // The labels shared by both lists, computed once up front and then kept in
-    // sync as labels are matched (see `go`) instead of being recomputed.
-    let initial_common_labels =
-      Set.inter(
-        String.Set.of_list(List.filter_map(~f=Fn.id, l1)),
-        String.Set.of_list(List.filter_map(~f=fst, l2)),
+    // A label is common while it occurs in both the remaining `l1` and the
+    // remaining `l2`. We count each label's occurrences on both sides once up
+    // front and keep the counts in sync (see `go`) instead of recomputing them.
+    let count = labels =>
+      List.fold_left(labels, ~init=String.Map.empty, ~f=(counts, label) =>
+        Map.update(counts, label, ~f=n => Option.value(n, ~default=0) + 1)
       );
+    let decrement = (counts, label) =>
+      Map.change(counts, label, ~f=n =>
+        switch (n) {
+        | Some(n) when n > 1 => Some(n - 1)
+        | Some(_)
+        | None => None
+        }
+      );
+    let is_common = ((l1_counts, l2_counts), label) =>
+      Map.mem(l1_counts, label) && Map.mem(l2_counts, label);
     // Takes the first element that is unlabeled or whose label isn't common,
     // returning it (if any) and the remaining elements in their original order.
-    let take_first_free = (common_labels, remaining) =>
+    let take_first_free = (counts, remaining) =>
       ListUtil.find_with_rest(
         ((label, b)) =>
           switch (label) {
-          | Some(label) when Set.mem(common_labels, label) => None
+          | Some(label) when is_common(counts, label) => None
           | Some(_)
           | None => Some((label, b))
           },
         remaining,
       );
     // `acc` holds the rearranged prefix in reverse, so each step is a cons.
-    let rec go = (common_labels, acc, l1, l2) =>
+    // Only a match can change which labels are common: an unmatched expected
+    // label has no entries left in `l2`, and a free entry's label has none
+    // left in `l1`, so consuming either leaves the common labels unchanged.
+    let rec go = ((l1_counts, l2_counts) as counts, acc, l1, l2) =>
       switch (l1, l2) {
       | ([], _) => List.rev_append(acc, l2)
       | (_, []) => List.rev(acc)
@@ -117,18 +131,20 @@ let rearrange_base:
           );
         switch (maybe_found) {
         | Some((found, rest)) =>
-          // A matched label leaves both lists, so it is no longer common.
           go(
-            Set.remove(common_labels, expected_label),
+            (
+              decrement(l1_counts, expected_label),
+              decrement(l2_counts, expected_label),
+            ),
             [(Some(expected_label), found), ...acc],
             remaining_expectations,
             rest,
           )
         | None =>
-          switch (take_first_free(common_labels, remaining)) {
+          switch (take_first_free(counts, remaining)) {
           | Some(((_existing_label, b), rest)) =>
             go(
-              common_labels,
+              counts,
               [(Some(expected_label), b), ...acc],
               remaining_expectations,
               rest,
@@ -138,18 +154,21 @@ let rearrange_base:
         };
       | ([None, ...remaining_expectations], remaining) =>
         // Pick the first one that's not in common labels and then keep the rest in remaining
-        switch (take_first_free(common_labels, remaining)) {
+        switch (take_first_free(counts, remaining)) {
         | Some(((_existing_label, b), rest)) =>
-          go(
-            common_labels,
-            [(None, b), ...acc],
-            remaining_expectations,
-            rest,
-          )
+          go(counts, [(None, b), ...acc], remaining_expectations, rest)
         | None => List.rev_append(acc, remaining)
         }
       };
-    go(initial_common_labels, [], l1, l2);
+    go(
+      (
+        count(List.filter_map(~f=Fn.id, l1)),
+        count(List.filter_map(~f=fst, l2)),
+      ),
+      [],
+      l1,
+      l2,
+    );
   };
 
 /**

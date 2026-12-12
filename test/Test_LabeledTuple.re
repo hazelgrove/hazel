@@ -108,6 +108,12 @@ let tests = (
       [(Some("a"), 1), (Some("a"), 2)],
       [(Some("a"), 1), (Some("b"), 2)],
     ),
+    test_rearrange(
+      "Label repeated in both lists stays matched by label",
+      [Some("a"), None, Some("a")],
+      [(Some("a"), 1), (Some("a"), 2), (None, 3)],
+      [(Some("a"), 1), (None, 3), (Some("a"), 2)],
+    ),
     test_case(
       "extension: repeated label in e2, last binding wins",
       `Quick,
