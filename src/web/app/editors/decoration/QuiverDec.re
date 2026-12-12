@@ -505,10 +505,6 @@ let view =
       seg: Segment.t,
     )
     : Node.t => {
-  /* reset even when nothing draws: a vanished quiver must not leave
-     stale row claims displacing probe offsides */
-  RowOffsets.reset();
-
   switch (bubbles(~measured, ~font_metrics, ~caret_pos, ~owned, seg)) {
   | [] =>
     /* No completions needed */
