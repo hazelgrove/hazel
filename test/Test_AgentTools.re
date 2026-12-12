@@ -5918,14 +5918,14 @@ let module_member_tests = (
             ),
           ],
         );
-        /* deleting a tight member leaves one `;`, not a `;;` token (the
-           space after `{` is the known limitation below) */
+        /* deleting a tight member leaves one `;`, not a `;;` token, and
+           keeps the other bare junctions */
         check_edits(
           "module M = {let x = 1;let y = 2;let w = 3} in M.x",
           [
             (
               Delete(BindingClause, "M/y"),
-              "module M = { let x = 1;let w = 3} in M.x",
+              "module M = {let x = 1;let w = 3} in M.x",
             ),
           ],
         );
