@@ -705,7 +705,7 @@ let equality =
     | (Unknown(Internal), _) => false
 
     // Other forms: compare.
-    | (Atom(a1), Atom(a2)) => a1 == a2
+    | (Atom(a1), Atom(a2)) => Atom.equal_cls(a1, a2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
     | (Label(_), _) => false

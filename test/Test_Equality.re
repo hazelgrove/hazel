@@ -35,6 +35,28 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Float atoms in patterns compare by bits",
+      `Quick,
+      () => {
+        let eq = (a, b) =>
+          Equality.syntactic.exp(
+            mod_with(Pat.float(a)),
+            mod_with(Pat.float(b)),
+          );
+        check(bool, "0.0 vs 0.0", true, eq(0.0, 0.0));
+        check(bool, "0.0 vs -0.0", false, eq(0.0, -0.0));
+        check(
+          bool,
+          "semantic 0.0 vs -0.0",
+          false,
+          Equality.semantic.exp(
+            mod_with(Pat.float(0.0)),
+            mod_with(Pat.float(-0.0)),
+          ),
+        );
+      },
+    ),
     /* A module item's pattern compares form by form. Each case builds two
        separate terms, so equality cannot come from sharing a value or an id. */
     test_case(
