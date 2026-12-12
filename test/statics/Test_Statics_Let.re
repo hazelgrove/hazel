@@ -149,8 +149,12 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
             ...infos(InfoPat(pre_labeled_info))
                |> List.map(~f=((i, _)) => (i, "pre_labeled_info")),
           ]
-        | InfoExp(_) => [(info, "exp")]
-        | InfoPat(_) => [(info, "pat")]
+        | InfoExp({label_inference: Some(MultiLabelInference(_)) | None, _}) => [
+            (info, "exp"),
+          ]
+        | InfoPat({label_inference: Some(MultiLabelInference(_)) | None, _}) => [
+            (info, "pat"),
+          ]
         | InfoTyp(_) => [(info, "typ")]
         | InfoTPat(_) => [(info, "tpat")]
         | InfoMod(_) => [(info, "mod")]

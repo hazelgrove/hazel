@@ -2356,14 +2356,26 @@ and uexp_to_info_map =
         let retail = Ctx.retail(~from=p_syn.ctx.entries, ~onto=onto.entries);
         let* m =
           Id.Map.fold(
-            m_def, ~init=Some(m), ~f=(~key as id, ~data as info, m) =>
-            switch (m, info) {
-            | (None, _)
-            | (_, Info.InfoDrv(_)) => None
-            | (Some(m), _) =>
-              let+ info = Info.map_ctx(retail, info);
+            m_def,
+            ~init=Some(m),
+            ~f=(~key as id, ~data as info, m) => {
+              let* m = m;
+              let+ info =
+                switch (info) {
+                /* A derivation's quotes look variables up without
+                   recording them in co_ctx, so the probe can't stand in */
+                | Info.InfoDrv(_) => None
+                | InfoExp(_)
+                | InfoPat(_)
+                | InfoTyp(_)
+                | InfoTPat(_)
+                | InfoMod(_)
+                | InfoSig(_)
+                | InfoMPat(_)
+                | Secondary(_) => Info.map_ctx(retail, info)
+                };
               Id.Map.set(m, ~key=id, ~data=info);
-            }
+            },
           );
         let+ def_info = Info.map_exp_ctx(retail, def_info);
         (def_info, def_elab, m);
