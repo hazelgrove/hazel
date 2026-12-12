@@ -2248,9 +2248,11 @@ let rich_content =
         (),
       )
       |> Option.map(~f=content => (sample, content))
-    | _ => None
+    | Some(_)
+    | None => None
     }
-  | _ => None
+  | (Some(_), None)
+  | (None, _) => None
   };
 
 /* Chrome around a rich rendering replacing the drawer's sample view.
@@ -2293,7 +2295,8 @@ let rich_drawer_rows = (model: probe_model, info: info): option(int) => {
   | Some(pm) =>
     switch (find(RichProbe.renderer_id_of_model(pm)), get_current(info)) {
     | (Some(r), Some(sample)) => r.drawer_rows(sort, sample.value)
-    | _ => None
+    | (Some(_), None)
+    | (None, _) => None
     }
   | None when model.auto_rich =>
     switch (get_current(info)) {
