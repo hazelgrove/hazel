@@ -42,40 +42,6 @@ let rec exp_to_rule = (exp: Exp.t): t =>
     }
   };
 
-let rule_to_exp = (rule: t): Exp.t => {
-  let rec _wrap_assumptions = (assumptions: list(Exp.t), body: Exp.t): Exp.t =>
-    switch (assumptions) {
-    | [] => body
-    | [a, ...rs] =>
-      _wrap_assumptions(
-        rs,
-        Exp.fresh(BinOp(Bool(Or), Exp.fresh(UnOp(Bool(Not), a)), body)),
-      )
-    };
-  let rec wrap_foralls = (bindings: list(Ctx.entry), body: Exp.t): Exp.t =>
-    switch (bindings) {
-    | [] => body
-    | [VarEntry({name, typ, _}), ...rs] =>
-      wrap_foralls(
-        rs,
-        Exp.fresh(
-          Forall(Pat.fresh(Asc(Pat.fresh(Var(name)), typ)), body),
-        ),
-      )
-    | [ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_), ...rs] =>
-      wrap_foralls(rs, body)
-    };
-  let body =
-    switch (rule.conclusion) {
-    | Equality(e1, e2) => Exp.fresh(BinOp(Poly(Equals), e1, e2))
-    | Other(e) => e
-    };
-  wrap_foralls(
-    rule.bindings,
-    /*wrap_assumptions(rule.assumptions,*/ body /*)*/,
-  );
-};
-
 let conclusion_exp = (rule: t): Exp.t =>
   switch (rule.conclusion) {
   | Equality(e1, e2) => Exp.fresh(BinOp(Poly(Equals), e1, e2))
