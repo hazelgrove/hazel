@@ -2036,7 +2036,19 @@ let renamed_binder_tests = (
 let operator_hole_operand_tests = {
   let unit = Exp.fresh(Tuple([]));
   let hole = (xs: list(Any.t)) => Exp.fresh(MultiHole(xs));
-  let prints_with_hole_as = (name, expected, exp) =>
+  let var = x => Pat.fresh(Var(x));
+  let int = n => Exp.fresh(Atom(Int(Util.Bigint.of_int(n))));
+  let fun_x = Exp.fresh(Fun(var("x"), Exp.fresh(Var("x")), None, None));
+  /* A hole as MakeTerm builds it for an unknown or stranded operator */
+  let with_op_lexeme = (op, t: IdTagged.t(_)) => {
+    ...t,
+    annotation: {
+      ...t.annotation,
+      lexeme: Some(op),
+    },
+  };
+  let prints_with_hole_as =
+      (~settings=exp_to_segment_settings, name, expected, exp) =>
     test_case(
       name,
       `Quick,
@@ -2046,7 +2058,7 @@ let operator_hole_operand_tests = {
             ~holes="?",
             ~concave_holes=Token.concave_hole_marker,
             ~refractors=[],
-            exp_to_segment(exp),
+            ExpToSegment.exp_to_segment(~settings, exp),
           );
         check(string, "printed", expected, printed);
       },
@@ -2068,10 +2080,71 @@ let operator_hole_operand_tests = {
         hole([Exp(Exp.fresh(Seq(unit, unit))), Exp(unit)]),
       ),
       prints_with_hole_as(
+        "right-hand operand",
+        "3 ⧖(fun x -> x)",
+        hole([Exp(int(3)), Exp(fun_x)]),
+      ),
+      /* Structural mode emits only the parens in the term */
+      prints_with_hole_as(
+        ~settings={
+          ...exp_to_segment_settings,
+          parenthesization: Structural,
+        },
+        "structural",
+        "fun x -> x ⧖3",
+        hole([Exp(fun_x), Exp(int(3))]),
+      ),
+      /* A hole carrying an operator lexeme prints that operator between
+         its operands, so they are parenthesized at its precedence, not
+         at concave grout's: here `*` binds tighter than `::` */
+      prints_with_hole_as(
+        "defined infix op lexeme",
+        "fun ((x:: xs) * y) -> ()",
+        Exp.fresh(
+          Fun(
+            Pat.fresh(
+              MultiHole([
+                Pat(Pat.fresh(Cons(var("x"), var("xs")))),
+                Pat(var("y")),
+              ]),
+            )
+            |> with_op_lexeme("*"),
+            unit,
+            None,
+            None,
+          ),
+        ),
+      ),
+      /* An unknown op is molded at max precedence (Form.unmolded_mold):
+         compound operands are wrapped, atoms are not */
+      prints_with_hole_as(
+        "unknown infix op lexeme",
+        "(1 + 2) @@@ 3",
+        hole([
+          Exp(Exp.fresh(BinOp(Int(Plus), int(1), int(2)))),
+          Exp(int(3)),
+        ])
+        |> with_op_lexeme("@@@"),
+      ),
+      prints_with_hole_as(
+        "stranded prefix op lexeme",
+        "fun (-(x:: xs)) -> ()",
+        Exp.fresh(
+          Fun(
+            Pat.fresh(
+              MultiHole([Pat(Pat.fresh(Cons(var("x"), var("xs"))))]),
+            )
+            |> with_op_lexeme("-"),
+            unit,
+            None,
+            None,
+          ),
+        ),
+      ),
+      prints_with_hole_as(
         "nested pattern hole operand",
         "fun ((x ⧖y) ⧖z) -> ()",
         {
-          let var = x => Pat.fresh(Var(x));
           let pat_hole = (xs: list(Any.t)) => Pat.fresh(MultiHole(xs));
           Exp.fresh(
             Fun(

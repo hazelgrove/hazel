@@ -151,19 +151,42 @@ let op_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
 /* Insertion-time sort context is unrecorded, so approximate: host
    sort, then Exp, then the undefined-token fallbacks. Residual sort
    drift is absorbed by equiv_mod_grout(~mold_sorts=false). */
-let op_tile_with =
-    (~shape_filter, ~fallback: (Form.t, Sort.t), id, sort, op): Piece.t => {
+let op_form_with =
+    (~shape_filter, ~fallback: (Form.t, Sort.t), sort, op): (Form.t, Sort.t) => {
   let cands =
     Form.base_candidates([op])
     |> List.filter(~f=((_, m): (Form.t, Mold.t)) => shape_filter(m));
   let at_sort = srt =>
     List.filter(~f=((_, m): (Form.t, Mold.t)) => m.out == srt, cands);
-  let (form, sort) =
-    switch (at_sort(sort), at_sort(Sort.Exp)) {
-    | ([(f, m), ..._], _)
-    | ([], [(f, m), ..._]) => (f, m.out)
-    | ([], []) => fallback
-    };
+  switch (at_sort(sort), at_sort(Sort.Exp)) {
+  | ([(f, m), ..._], _)
+  | ([], [(f, m), ..._]) => (f, m.out)
+  | ([], []) => fallback
+  };
+};
+
+let op_form = (sort, op): (Form.t, Sort.t) =>
+  op_form_with(
+    ~shape_filter=Mold.is_infix_op,
+    ~fallback=
+      Form.is_infix_delimiter_op_prefix(op)
+        ? (Form.TokInfix(op), sort) : (Form.Tok(op), Sort.Any),
+    sort,
+    op,
+  );
+
+/* Stranded prefix op (the unary - of `? : - ?` on the typ side) */
+let pre_op_form = (sort, op): (Form.t, Sort.t) =>
+  op_form_with(
+    ~shape_filter=Mold.is_prefix_op,
+    /* no (form, sort) spells a fallback PREFIX mold; Tok at Any is
+       the unmolded stand-in */
+    ~fallback=(Form.Tok(op), Sort.Any),
+    sort,
+    op,
+  );
+
+let op_tile_of = (id, (form, sort): (Form.t, Sort.t)): Piece.t =>
   Tile({
     id,
     form,
@@ -171,30 +194,40 @@ let op_tile_with =
     shards: [0],
     children: [],
   });
-};
 
-let op_tile = (id, sort, op): Piece.t =>
-  op_tile_with(
-    ~shape_filter=Mold.is_infix_op,
-    ~fallback=
-      Form.is_infix_delimiter_op_prefix(op)
-        ? (Form.TokInfix(op), sort) : (Form.Tok(op), Sort.Any),
-    id,
-    sort,
-    op,
-  );
+let op_tile = (id, sort, op): Piece.t => op_tile_of(id, op_form(sort, op));
 
-/* Stranded prefix op (the unary - of `? : - ?` on the typ side) */
 let pre_op_tile = (id, sort, op): Piece.t =>
-  op_tile_with(
-    ~shape_filter=Mold.is_prefix_op,
-    /* no (form, sort) spells a fallback PREFIX mold; Tok at Any is
-       the unmolded stand-in */
-    ~fallback=(Form.Tok(op), Sort.Any),
-    id,
-    sort,
-    op,
-  );
+  op_tile_of(id, pre_op_form(sort, op));
+
+/* The precedence at which the i-th operand of a MultiHole is
+   parenthesized: that of the operator printed next to it. A hole
+   carrying an operator lexeme (an unknown infix op, or a defined or
+   prefix op stranded at a foreign sort; see any_to_pretty) prints with
+   that op's tile, so its operands bind at the tile mold's nibs; every
+   other hole prints concave grout (`⧖`) between its operands. */
+let hole_operand_precedence =
+    (ann: IdTagged.IdTag.t, sort: Sort.t, xs: list('a))
+    : (int => Precedence.t) => {
+  /* Atoms sit at Precedence.max and never need parens, so an op molded
+     there (an unknown op, Form.unmolded_mold) or with no operand slot (a
+     fallback mold) wraps every compound operand but no atom */
+  let nib_precedence = (nib: Nib.t): Precedence.t =>
+    switch (nib.shape) {
+    | Concave(p) => Int.max(p, Precedence.max + 1)
+    | Convex => Precedence.max + 1
+    };
+  let nibs = ((form, sort)) => Form.mold_of(form, sort).nibs;
+  switch (op_lexeme(ann), xs) {
+  | (Some(op), [_]) =>
+    let (_, r) = nibs(pre_op_form(sort, op));
+    (_ => nib_precedence(r));
+  | (Some(op), [_, _]) =>
+    let (l, r) = nibs(op_form(sort, op));
+    (i => nib_precedence(i == 0 ? l : r));
+  | _ => (_ => Precedence.concave_grout)
+  };
+};
 
 let quoted_label_lexeme =
     (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string): string =>
@@ -766,6 +799,7 @@ let rec parenthesize =
         ~parenthesization,
         ~show_ascriptions,
         ~show_filters,
+        hole_operand_precedence(exp.annotation, Sort.Exp, xs),
         xs,
       ),
     )
@@ -853,6 +887,7 @@ and parenthesize_pat =
         ~parenthesization,
         ~show_ascriptions,
         ~show_filters,
+        hole_operand_precedence(pat.annotation, Sort.Pat, xs),
         xs,
       ),
     )
@@ -997,6 +1032,7 @@ and parenthesize_typ =
             ~parenthesization,
             ~show_ascriptions,
             ~show_filters,
+            hole_operand_precedence(typ.annotation, Sort.Typ, xs),
             xs,
           ),
         ),
@@ -1029,6 +1065,7 @@ and parenthesize_tpat =
         ~parenthesization,
         ~show_ascriptions,
         ~show_filters,
+        _ => Precedence.concave_grout,
         xs,
       ),
     )
@@ -1080,6 +1117,7 @@ and parenthesize_rul =
         ~parenthesization,
         ~show_ascriptions,
         ~show_filters,
+        _ => Precedence.concave_grout,
         xs,
       ),
     )
@@ -1087,22 +1125,24 @@ and parenthesize_rul =
   };
 }
 
-/* A MultiHole's items are the operands of an operator hole (concave
-   grout, the `⧖` marker), so each is parenthesized like the operand of a
-   binary operator at Precedence.concave_grout. Otherwise e.g. the parens
-   of `(if a then b else c) ⧖ d` are dropped and the text reparses with
-   the hole inside the else branch (#2953). */
+/* A MultiHole's items are the operands of the operator it prints
+   between them (concave grout, the `⧖` marker, or the operator lexeme it
+   carries; see hole_operand_precedence), so each is parenthesized like
+   the operand of a binary operator at that precedence. Otherwise e.g.
+   the parens of `(if a then b else c) ⧖ d` are dropped and the text
+   reparses with the hole inside the else branch (#2953). */
 and parenthesize_hole_items =
     (
       ~parenthesization: Settings.parenthesization,
       ~show_filters: bool,
       ~show_ascriptions: bool,
+      operand_precedence: int => Precedence.t,
       xs: list(Any.t),
     )
     : list(Any.t) =>
-  List.map(xs, ~f=x =>
+  List.mapi(xs, ~f=(i, x) =>
     parenthesize_any(~parenthesization, ~show_ascriptions, ~show_filters, x)
-    |> paren_any_at(~parenthesization, Precedence.concave_grout)
+    |> paren_any_at(~parenthesization, operand_precedence(i))
   )
 and parenthesize_any =
     (
