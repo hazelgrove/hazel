@@ -118,7 +118,10 @@ let replace_token =
 
 let outer = (d: Direction.t, z: t, ~root): option(t) =>
   switch (Zipper.neighbor_token(d, z)) {
-  | Some(t) when Token.length(t) > 1 && !Token.is_string_or_comment(t) =>
+  | None => delete(d, z)
+  | Some(t) when Token.is_string_or_comment(t) =>
+    unwrap_quote(d, t, z, ~root)
+  | Some(t) when Token.length(t) > 1 =>
     let t' = Token.rm_edge(d, t);
     replace_token(
       d,
@@ -127,9 +130,7 @@ let outer = (d: Direction.t, z: t, ~root): option(t) =>
       z,
       ~root,
     );
-  | Some(t) when Token.is_string_or_comment(t) =>
-    unwrap_quote(d, t, z, ~root)
-  | _ => delete(d, z)
+  | Some(_) => delete(d, z)
   };
 
 /* Remove the nth character of the right-neighbor token, caret at the
