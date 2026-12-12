@@ -7,9 +7,12 @@
 
 /* Only the fold showing its hover view is raised, above every other
    projector and the code text. An unconditional z-index here made all folds
-   tie, so a later fold painted over an earlier fold's open view. */
+   tie, so a later fold painted over an earlier fold's open view. The last
+   selector covers a fold expanded by double-click, whose hover view is only
+   rendered while expanded and needs neither :hover nor the checkbox. */
 .projector.fold:hover,
-.projector.fold:has(.fold-toggle-checkbox:checked) {
+.projector.fold:has(.fold-toggle-checkbox:checked),
+.projector.fold:has(.hover-view:not(.always-render)) {
   z-index: var(--projector-overlay-z);
 }
 

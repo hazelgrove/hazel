@@ -38,7 +38,7 @@ let contains = (s, sub) => String.is_substring(s, ~substring=sub);
 let with_css = (f: string => unit, ()) =>
   switch (List.find(candidates, ~f=Stdlib.Sys.file_exists)) {
   | Some(path) => f(read_file(path))
-  | None => () /* sandboxed run: stylesheet unreachable */
+  | None => fail("proj-fold.css not reachable (missing dune dep?)")
   };
 
 let fold_not_always_raised =
@@ -69,6 +69,16 @@ let fold_raised_when_open =
     }
   );
 
+let fold_raised_when_expanded =
+  with_css(css =>
+    check(
+      bool,
+      "double-click expanded fold (hover view without always-render) is raised",
+      true,
+      contains(css, ".projector.fold:has(.hover-view:not(.always-render))"),
+    )
+  );
+
 let tests = (
   "FoldProjectorCss",
   [
@@ -78,5 +88,6 @@ let tests = (
       fold_not_always_raised,
     ),
     test_case("open fold is raised", `Quick, fold_raised_when_open),
+    test_case("expanded fold is raised", `Quick, fold_raised_when_expanded),
   ],
 );
