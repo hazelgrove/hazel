@@ -55,5 +55,23 @@ let tests = (
         ),
       )
     ),
+    test_case("sum constructors named like base types", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type V = + Int(Int) + Bool(Bool) + Nil in\nlet v : V = Int(3) in\ncase v\n| Int(n) => n\n| Bool(_) => 0\n| Nil => 0\nend",
+        ),
+      )
+    ),
+    test_case("bare base-type-named sum constructor", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count("type V = + Int + Nil in\nlet v : V = Int in\nv == Int"),
+      )
+    ),
   ],
 );
