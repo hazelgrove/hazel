@@ -130,7 +130,51 @@ let split_body = (item: Exp.t): option((Exp.t, Exp.t => Exp.term)) =>
   | ModuleExp(mp, d, body) => Some((body, (b => ModuleExp(mp, d, b))))
   | Seq(e, body) => Some((body, (b => Seq(e, b))))
   | Filter(f, body) => Some((body, (b => Filter(f, b))))
-  | _ => None
+  /* these have bodies, but aren't split yet: a `use` changes the use
+     mode for everything below it, not a binding, so the rest of the
+     program stays one item (a speed loss only) */
+  | Theorem(_)
+  | Use(_) => None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => None
   };
 
 /* the top-level item chain; the trailing expression is its own item.
@@ -233,7 +277,9 @@ let var_names = (exports: list(Ctx.entry)): list(string) =>
   List.filter_map(
     fun
     | Ctx.VarEntry({name, _}) => Some(name)
-    | _ => None,
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | LivelitEntry(_) => None,
     exports,
   );
 
@@ -289,7 +335,8 @@ let is_type_entry = (e: Ctx.entry): bool =>
   switch (e) {
   | TVarEntry(_)
   | ConstructorEntry(_) => true
-  | _ => false
+  | VarEntry(_)
+  | LivelitEntry(_) => false
   };
 
 /* type-side names an item depends on: those it writes (types,
@@ -323,9 +370,10 @@ let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
     };
     cont(p);
   };
+  /* a walk too deep for the stack: depend on everything */
   switch (Exp.map_term(~f_typ, ~f_exp, ~f_pat, node)) {
   | _ => ()
-  | exception _ => add(["*"])
+  | exception Stack_overflow => add(["*"])
   };
   /* the synthesized type too: an inconsistent use's [ty] is what was
      expected, and its own type is what goes stale */
@@ -351,7 +399,8 @@ let tshadow = (exports: list(Ctx.entry), dirty: list(string)) => {
       fun
       | Ctx.TVarEntry({name, _}) => Some(name)
       | ConstructorEntry({name, _}) => Some(ctor_key(name))
-      | _ => None,
+      | VarEntry(_)
+      | LivelitEntry(_) => None,
       exports,
     );
   List.filter(n => !List.mem(n, bound), dirty);
@@ -603,7 +652,9 @@ let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
           || String.length(name) > 0
           && name.[0] == '_'
             ? [] : [id, ...fun_wrapper_ids(it.d_node, id)]
-        | _ => [],
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => [],
         it.d_exports,
       );
 
@@ -1008,7 +1059,12 @@ let member_inputs =
               List.concat_map(find(vals), exported),
               later_types,
             )
-          | _ => ([], later_types)
+          | ModType(_)
+          | ModExp(_)
+          | ModVal(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => ([], later_types)
           };
         (
           List.fold_left((s, n) => SSet.add(n, s), rebound, names),
@@ -1142,7 +1198,12 @@ let checked_names =
           switch (m.term) {
           | ModLet(p, def) => Some(fst(FunctionSugar.binding(p, def)))
           | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
-          | _ => None
+          | ModType(_)
+          | ModExp(_)
+          | ModVal(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => None
           };
         switch (binder, Id.Map.find_opt(Mod.rep_id(m), inputs)) {
         | (Some(p), Some(input)) =>
@@ -1291,7 +1352,9 @@ let surrogate =
         let hollow_term: Exp.term =
           switch (node.term) {
           | ModuleExp(mp, _, _) => ModuleExp(mp, sur_def, body_hole)
-          | _ => Let(bind_pat, sur_def, body_hole)
+          | Let(_) => Let(bind_pat, sur_def, body_hole)
+          /* module_literal_members makes a top site of these only */
+          | _ => failwith("DefStatics.surrogate: top item not a binding")
           };
         let hollow = {
           ...node,
@@ -1305,7 +1368,14 @@ let surrogate =
           switch (item.term) {
           | ModuleMod(mp, _) => ModuleMod(mp, sur_def)
           | ModLet(p, _) => ModLet(p, sur_def)
-          | t => t
+          /* member_module makes a member site of these only */
+          | ModType(_)
+          | ModExp(_)
+          | ModVal(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) =>
+            failwith("DefStatics.surrogate: member not a binding")
           };
         let module_ = {
           ...mc.mc_module,
@@ -1779,7 +1849,8 @@ and bound_literal =
     switch (Typ.as_sig(ctx, ty)) {
     | Some(items) => Some(Some(ClosedSig.items(items)))
     | None => None
-    | exception _ => None
+    /* an open signature (Sig.closed): analyzed whole */
+    | exception Sig.OpenSignature => None
     };
   let ana =
     switch (p.term, expected) {
@@ -1878,16 +1949,9 @@ and calc_module_item =
       ~ctx_in,
       nodes,
     );
-  let (sums, chain_map, touched) =
-    step_chain(
-      ~probe_ids,
-      ~container=[rep],
-      ~srcs=List.map(Option.some, members),
-      ~prev=Option.map(n => (n.n_sums, prev_map), prev_nest),
-      items_m,
-      changes,
-    );
-  let top = top_sum(sums);
+  /* a type member defined otherwise than the signature says marks the
+     module's type too, as only the whole check does: the item is
+     analyzed whole, so nothing past the members' chain is built */
   if (Option.is_some(ana_items) && List.exists(type_member_unmet, items_m)) {
     (
       switch (site) {
@@ -1898,6 +1962,16 @@ and calc_module_item =
       None,
     );
   } else {
+    let (sums, chain_map, touched) =
+      step_chain(
+        ~probe_ids,
+        ~container=[rep],
+        ~srcs=List.map(Option.some, members),
+        ~prev=Option.map(n => (n.n_sums, prev_map), prev_nest),
+        items_m,
+        changes,
+      );
+    let top = top_sum(sums);
     let have =
       ModuleHelpers.exports(List.concat_map(it => it.d_sig, items_m));
     let sig_items =
