@@ -187,7 +187,6 @@ let birds_of : (Land, [Trunk], Int, [Bird]) -> [Bird] = fun (l, ts, k, acc) ->
        hop = (on = false, x0 = x, x1 = x, t = 0.), fly = (x0 = x, y0 = 0., x1 = x, y1 = 0., t = 0., dur = 1., next = 0)) :: acc))
   end;
 # ---- the squirrels' graph: up each great tree's trunk a point every three rows, out along each limb three points; a squirrel to each great tree #
-type Edge = (a = Int, b = Int);
 let trunk_pts : (Trunk, Int, Int, [(x = Float, y = Float)], [Edge]) -> ([(x = Float, y = Float)], [Edge], Int) = fun (t, k, base, ps, es) ->
   let y = t.foot - 2 - 3 * k in
   if y < t.foot - t.h + 3 then (ps, es, k) else
@@ -244,7 +243,7 @@ let near_of : (Land, [Rock], Gnome) -> Near = fun (l, rs, g) ->
 # the carpet's window: the gnome's, and two columns more each side (e0 to e4: columns cx - 2 and cx + 2, 512 apart), as the page's nearWide #
 let near_wide : (Land, [Rock], Gnome) -> (cx = Int, cy = Int, r0 = Int, r1 = Int, r2 = Int, r3 = Int, r4 = Int, e0 = Int, e1 = Int, e2 = Int, e3 = Int, e4 = Int) = fun (l, rs, g) ->
   let n = near_of(l, rs, g) in
-  let e = fun r -> seen(l, rs, n.cx - 2, r) + seen(l, rs, n.cx + 2, r) * 512 in
+  let e : Int -> Int = fun r -> seen(l, rs, n.cx - 2, r) + seen(l, rs, n.cx + 2, r) * 512 in
   (cx = n.cx, cy = n.cy, r0 = n.r0, r1 = n.r1, r2 = n.r2, r3 = n.r3, r4 = n.r4, e0 = e(n.cy - 3), e1 = e(n.cy - 2), e2 = e(n.cy - 1), e3 = e(n.cy), e4 = e(n.cy + 1));
 let pad_of : Keys -> Pad = fun k -> (dx = (if k.right then 1 else 0) - (if k.left then 1 else 0), up = k.up, down = k.down, jump = k.jump, dig = k.dig, dash = k.dash);
 # the gnome at the start, as the page puts it: at column 12 and a half, its feet on the land #
@@ -282,7 +281,7 @@ let land_f : (Land, Float) -> Float = fun (l, x) -> let c = int_of_float(floor(x
 let perch_at : ([Perch], Int) -> (ok = Bool, x = Float, y = Float) = fun (ps, i) -> case ps | [] => (ok = false, x = 0., y = 0.) | p :: rest => if p.i == i then (ok = true, x = p.x, y = p.y) else perch_at(rest, i) end;
 let perches_near : ([Perch], Float, [Perch]) -> [Perch] = fun (ps, x, acc) -> case ps | [] => acc | p :: rest => perches_near(rest, x, if p.x -. x <. 14. && x -. p.x <. 14. then p :: acc else acc) end;
 let r6 : (Int, Int) -> (a = Float, b = Float, c = Float, d = Float, e = Float, f = Float) = fun (fr, k) ->
-  let h = fun j -> float_of_int(hash(fr * 13 + k, j)) /. 1000. in (a = h(1), b = h(2), c = h(3), d = h(4), e = h(5), f = h(6));
+  let h : Int -> Float = fun j -> float_of_int(hash(fr * 13 + k, j)) /. 1000. in (a = h(1), b = h(2), c = h(3), d = h(4), e = h(5), f = h(6));
 let birds_step : (Land, [Bird], [Perch], Float, Float, Int, Int, [Bird]) -> [Bird] = fun (l, bs, ps, gx, gy, fr, k, acc) ->
   case bs
   | [] => acc
@@ -497,7 +496,7 @@ let carpet_ops : ([Float], Gnome, Float) -> [Float] = fun (buf, g, now) ->
   let x = float_of_int(g.x) /. 1000. *. u in
   let y = float_of_int(g.y) /. 1000. *. u in
   let wd = u *. 1.7 in
-  let wave = fun k -> sin(now /. 120. +. k) *. u *. 0.06 in
+  let wave : Float -> Float = fun k -> sin(now /. 120. +. k) *. u *. 0.06 in
   let b = fill(buf, 0., 12597547.) in
   let b = mv(b, 0., x -. wd *. 0.5, y +. wave(0.)) in
   let b = ln(b, 0., x, y +. wave(1.5)) in let b = ln(b, 0., x +. wd *. 0.5, y +. wave(3.)) in
@@ -672,6 +671,8 @@ outer_types = ("# The world's tiles kept in columns, each column its 208 tiles t
   "type Squirrel = (at = Float, to = Float, prev = Float, f = Float, wait = Float, sat = Bool, acorn = Bool, scared = Bool, scold = Bool) in\n"
   "# The great trees' graph for the squirrels: its points (tiles), and each one's neighbours, both in chunks of 32, as the rules take them #\n"
   "type Limbs = (pts = [[(x = Float, y = Float)]], nbs = [[[Float]]]) in\n"
+  "# An edge of the squirrels' graph, between two of its points #\n"
+  "type Edge = (a = Int, b = Int) in\n"
   "type Game = (squirrels = [Squirrel], limbgraph = Limbs, carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in\n"
   "# A world waiting to be made at its first step, or being played #\n"
   "type Play = + Waiting + Playing(Game) in\n")
