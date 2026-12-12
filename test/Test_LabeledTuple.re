@@ -6,12 +6,7 @@ let test_rearrange = (name, analyzed_types, actual_values, expected_values) =>
     name,
     `Quick,
     () => {
-      let actual =
-        LabeledTuple.rearrange_base(
-          ~show_b=[%derive.show: int],
-          analyzed_types,
-          actual_values,
-        );
+      let actual = LabeledTuple.rearrange_base(analyzed_types, actual_values);
       check(
         list(pair(option(string), int)),
         name,

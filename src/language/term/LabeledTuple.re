@@ -36,11 +36,6 @@ let separate_and_keep_labels:
     (List.rev(ls), List.rev(ns));
   };
 
-// Keeps the labels in x that exist in y. Maintains the order from x.
-let intersect = (xs: list(label), ys: list(label)) => {
-  List.filter_map(~f=x => List.find(~f=equal_label(x), ys), xs);
-};
-
 // Takes a list of strings and returns a list of duplicates
 // Can also be modified to get unique labels.
 let get_duplicate_labels_base: list(label) => list(label) =
@@ -82,18 +77,10 @@ let get_duplicate_labels:
  */
 let rearrange_base:
   'b.
-  (
-    ~show_b: 'b => string=?,
-    list(option(label)),
-    list((option(label), 'b))
-  ) =>
+  (list(option(label)), list((option(label), 'b))) =>
   list((option(label), 'b))
  =
-  (
-    ~show_b as _=?,
-    l1: list(option(label)),
-    l2: list((option(label), 'b)),
-  ) => {
+  (l1: list(option(label)), l2: list((option(label), 'b))) => {
     // The labels shared by both lists, computed once up front and then kept in
     // sync as labels are matched (see `go`) instead of being recomputed.
     let initial_common_labels =
