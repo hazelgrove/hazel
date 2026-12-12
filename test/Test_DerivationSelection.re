@@ -144,6 +144,99 @@ let late_result_on_fresh_pad = () => {
   check(bool, "the pad is unchanged", true, phys_equal(updated.model, m));
 };
 
+/* get_derivation_info_at reads the verified tree, which Page.calculate
+   refreshes after every update by spawning a worker; the tests refresh it
+   directly instead. */
+let verified = (m: DerivationExerciseMode.Model.t) => {
+  ...m,
+  verified_tree: DerivationExerciseMode.verified_tree(m.editors, m.cells),
+};
+
+let has_info = (pos, m) =>
+  Option.is_some(
+    DerivationExerciseMode.Model.get_derivation_info_at(pos, m),
+  );
+
+/* The goal's premise on the pad it was made on has verification info. */
+let info_on_deep_pad = () =>
+  check(
+    bool,
+    "the premise has info",
+    true,
+    has_info(premise_of_goal, verified(deep_pad())),
+  );
+
+/* The same position on a fresh pad names no node: no info, and no raise. */
+let info_on_fresh_pad = () =>
+  check(
+    bool,
+    "no info",
+    false,
+    has_info(premise_of_goal, verified(blank_pad())),
+  );
+
+/* An abbreviation leaf has no cell, but it is a node of the verified tree,
+   so it has info. */
+let info_on_abbreviation_leaf = () => {
+  let m =
+    blank_pad()
+    |> map_editors(
+         DerivationExercise.add_premise(
+           ~pos=DerivationExercise.Trees(0, Value),
+           ~index=0,
+         ),
+       )
+    |> map_editors(
+         DerivationExercise.pop_premise(
+           ~pos=DerivationExercise.Trees(0, Children(0, Value)),
+         ),
+       )
+    |> verified;
+  check(
+    bool,
+    "the abbreviation leaf has info",
+    true,
+    has_info(DerivationExercise.Trees(1, Children(0, Value)), m),
+  );
+};
+
+/* Prelude and Setup are not derivation nodes. */
+let info_on_prelude_and_setup = () => {
+  let m = verified(blank_pad());
+  check(bool, "no Prelude info", false, has_info(Prelude, m));
+  check(bool, "no Setup info", false, has_info(Setup, m));
+};
+
+/* A rule just chosen in the editor, before the verified tree catches up,
+   is shown with its spec. */
+let info_shows_a_rule_chosen_since_verification = () => {
+  let m = verified(deep_pad());
+  let (image, rule) =
+    List.find_map_exn(Language.RuleImage.all, ~f=image =>
+      Language.RuleImage.to_rule(m.editors.rule_set, image)
+      |> Option.map(~f=rule => (image, rule))
+    );
+  let m = {
+    ...m,
+    editors:
+      DerivationExercise.switch_rule(
+        m.editors,
+        ~pos=premise_of_goal,
+        ~rule=Some(image),
+      ),
+  };
+  check(
+    option(string),
+    "the chosen rule is shown",
+    Some(Language.Rule.show(rule)),
+    DerivationExerciseMode.Model.get_derivation_info_at(premise_of_goal, m)
+    |> Option.bind(~f=(info: DrvGrading.VerifiedTree.info) => info.rule)
+    |> Option.map(~f=(r: DrvGrading.VerifiedTree.rule) =>
+         Language.Rule.show(r.rule)
+       ),
+  );
+};
+
 let tests = (
   "DerivationSelection",
   [
@@ -177,6 +270,27 @@ let tests = (
       "a late worker result on a fresh pad is dropped",
       `Quick,
       late_result_on_fresh_pad,
+    ),
+    test_case("a premise has derivation info", `Quick, info_on_deep_pad),
+    test_case(
+      "a deep position on a fresh pad has no derivation info",
+      `Quick,
+      info_on_fresh_pad,
+    ),
+    test_case(
+      "an abbreviation leaf has derivation info",
+      `Quick,
+      info_on_abbreviation_leaf,
+    ),
+    test_case(
+      "Prelude and Setup have no derivation info",
+      `Quick,
+      info_on_prelude_and_setup,
+    ),
+    test_case(
+      "a rule chosen since verification is shown",
+      `Quick,
+      info_shows_a_rule_chosen_since_verification,
     ),
   ],
 );
