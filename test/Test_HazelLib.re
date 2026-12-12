@@ -340,6 +340,46 @@ let tests = (
       },
     ),
     test_case(
+      "a handle nests in an object or array, in a handle, and in a typed parameter",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        let first =
+          value(
+            "fun r : (xs = [Int], n = Int) -> case r.xs | x :: _ => x + r.n end",
+          );
+        let o = HazelLibCore.js_object([("xs", h), ("n", num(1.))]);
+        check(string, "in an object", "6", json(call(first, [o])));
+        let head = value("fun xs -> case xs | [] => 0 | x :: _ => x end");
+        let h2 = HazelLibCore.handle_of(h);
+        check(string, "a handle of a handle", "5", json(call(head, [h2])));
+        let hr = HazelLibCore.handle_of(as_js("{\"x\":1,\"y\":2}"));
+        check(
+          string,
+          "a labeled record to a typed parameter",
+          "3",
+          json(
+            call(value("fun r : (x = Int, y = Int) -> r.x + r.y"), [hr]),
+          ),
+        );
+        check(
+          string,
+          "a function is ()",
+          "null",
+          json(
+            call(
+              value("fun u -> u"),
+              [
+                HazelLibCore.handle_of(
+                  Js.Unsafe.js_expr("(function () { return 1; })"),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
       "several arguments go to Hazel as a tuple",
       `Quick,
       () => {

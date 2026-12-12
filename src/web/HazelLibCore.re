@@ -282,6 +282,11 @@ and of_js = (j: Js.Unsafe.any): Exp.t => {
   | "undefined" => Exp.fresh(Tuple([]))
   | "object" when Js.Unsafe.equals(j, Js.null) => Exp.fresh(Tuple([]))
   | "object" when is_handle(j) => Js.Unsafe.get(j, handle_key)
+  /* No Hazel value stands for a JS function, symbol or bigint: like
+     undefined, they are () */
+  | "function"
+  | "symbol"
+  | "bigint" => Exp.fresh(Tuple([]))
   | _
       when
         Js.to_bool(
