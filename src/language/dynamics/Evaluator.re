@@ -220,7 +220,7 @@ let rec evaluate =
         reuse_map;
       } else {
         ReusePass.update_reuse_map_after_effects(
-          ~rhs_reused=source_id => Id.Map.mem(source_id, reused_ids),
+          ~rhs_reused=source_id => Id.Map.mem(reused_ids, source_id),
           ~reuse_map,
           effects,
         );
@@ -262,7 +262,7 @@ let rec evaluate =
       let delegations =
         switch (Option.map(~f=provenance_of_kind, kind)) {
         | Some(Administrative({may_delegate: true}))
-            when Id.Map.mem(DHExp.rep_id(exp), eval_info.targets) => [
+            when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => [
             (DHExp.rep_id(exp), call_stack),
             ...delegations,
           ]
@@ -304,7 +304,7 @@ let rec evaluate =
      * heuristically by ascription dominance in Sample.Map.dominated,
      * applied by the trace fold — unifying it needs delegation markers
      * that scope over subtree re-evaluation; deferred.) */
-    switch (Id.Map.find_opt(expr_id, eval_info.targets)) {
+    switch (Id.Map.find(eval_info.targets, expr_id)) {
     | Some(probe)
         when !continues_delegation(expr_id, call_stack, delegations) =>
       /* The probe sample for THIS expression uses the call_stack it was
@@ -553,7 +553,6 @@ let prepare_evaluation =
     IncrEval.is_empty(prev) || !EvalInfo.has_statics(eval_info)
       ? Id.Map.empty
       : Id.Map.map(
-          _ => (),
           (
             switch (reuse_stream) {
             | Some(stream) => stream
@@ -562,6 +561,8 @@ let prepare_evaluation =
             }
           ).
             entries,
+          ~f=_ =>
+          ()
         );
   let result =
     evaluate(
@@ -683,14 +684,15 @@ let yielding_step_count = (evaluation: yielding_evaluation): int => {
    the same with or without reuse, and this is not. Deterministic for a
    given program and cache, so tests can hold it to a budget
    (Test_PerfBudgets) where a time would vary with the machine. */
-let evaluate_counting_work =
+let evaluate_counting_work_limited =
     (
+      ~step_limit: int,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
       d: DHExp.t,
     )
-    : ((Exp.t, EvaluatorState.t), int) => {
+    : option(((Exp.t, EvaluatorState.t), int)) => {
   let (state, result) =
     prepare_evaluation(
       ~prev,
@@ -702,15 +704,37 @@ let evaluate_counting_work =
     );
   switch (
     Trampoline.Yielding.run_slice(
-      ~step_budget=Int.max_value,
+      ~step_budget=step_limit,
       Trampoline.Yielding.start(result),
     )
   ) {
-  | SliceDone(x, steps) => ((finish(~env, x), completed(state^)), steps)
-  /* an unbounded slice runs to the end */
-  | SliceYielded(_) => failwith("evaluate_counting_work: slice yielded")
+  | SliceDone(x, steps) =>
+    Some(((finish(~env, x), completed(state^)), steps))
+  | SliceYielded(_) => None
   };
 };
+
+let evaluate_counting_work =
+    (
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : ((Exp.t, EvaluatorState.t), int) =>
+  switch (
+    evaluate_counting_work_limited(
+      ~step_limit=Int.max_value,
+      ~prev,
+      ~eval_info,
+      ~env,
+      d,
+    )
+  ) {
+  | Some(result) => result
+  /* an unbounded slice runs to the end */
+  | None => failwith("evaluate_counting_work: slice yielded")
+  };
 
 let evaluate =
     (

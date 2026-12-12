@@ -285,12 +285,173 @@ let nearest_measured_id_inside_fold = () => {
   );
 };
 
+/* A static error in syntax a fold projector hides is listed under its own
+   id, and resolves to a position the editor can go to: the projector. */
+let static_error_inside_fold = () => {
+  let (ctx, problems) = from_string_exn({|let a = ^^fold(1 + "s") in a|});
+  let statics =
+    List.filter(
+      ~f=(p: ProblemCollection.problem) => p.category == Static,
+      problems,
+    );
+  check(int, "one static problem", 1, List.length(statics));
+  check(
+    bool,
+    "resolves to a term with a position",
+    true,
+    List.for_all(
+      ~f=
+        (p: ProblemCollection.problem) =>
+          switch (ctx.nearest_measured_id(p.id)) {
+          | Some(id) =>
+            Haz3lcore.Measured.find_opt_by_id(id, ctx.measured) != None
+          | None => false
+          },
+      statics,
+    ),
+  );
+};
+
+/* The parentheses directly around a marked tuple are drawn with its mark. */
+let tuple_mark_drawn_over_parens = () => {
+  let src = "let p : (Int, Int) = (1, 2, 3) in p";
+  let z =
+    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+    | Some(z) => z
+    | None => fail("Failed to parse: " ++ src)
+    };
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  let statics =
+    Haz3lcore.CachedStatics.init(
+      ~settings=Language.CoreSettings.on,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      editor.state.zipper,
+    );
+  let exp =
+    Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
+  let found = ref(None);
+  let _ =
+    Language.Exp.map_term(
+      ~f_exp=
+        (cont, e) => {
+          switch (Language.Exp.term_of(e)) {
+          | Parens({term: Tuple(_), _} as tuple) when found^ == None =>
+            found :=
+              Some((Language.Exp.rep_id(e), Language.Exp.rep_id(tuple)))
+          | _ => ()
+          };
+          cont(e);
+        },
+      exp,
+    );
+  let (parens_id, tuple_id) =
+    switch (found^) {
+    | Some(ids) => ids
+    | None => fail("no parenthesized tuple")
+    };
+  check(
+    list(string),
+    "marked",
+    [Haz3lcore.Id.to_string(tuple_id)],
+    List.map(~f=Haz3lcore.Id.to_string, statics.error_ids),
+  );
+  let drawn =
+    Haz3lcore.ErrorSites.drawn(
+      ~info_map=statics.info_map,
+      ~measured=editor.syntax.measured,
+      statics.error_ids,
+    );
+  check(
+    bool,
+    "drawn on the tuple and its parentheses",
+    true,
+    List.mem(drawn, tuple_id, ~equal=Haz3lcore.Id.equal)
+    && List.mem(drawn, parens_id, ~equal=Haz3lcore.Id.equal)
+    && List.length(drawn) == 2,
+  );
+};
+
+/* An error inside a fold, directly or inside a fold it folds, is shown at
+   a projector the editor draws: the one ProjectorView marks with it. */
+let error_inside_fold_located_at_projector = (src: string, ()) => {
+  let z =
+    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+    | Some(z) => z
+    | None => fail("Failed to parse: " ++ src)
+    };
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  let statics =
+    Haz3lcore.CachedStatics.init(
+      ~settings=Language.CoreSettings.on,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      editor.state.zipper,
+    );
+  switch (statics.error_ids) {
+  | [error] =>
+    let shown =
+      Haz3lcore.ErrorSites.located(
+        ~info_map=statics.info_map,
+        ~measured=editor.syntax.measured,
+        error,
+      );
+    check(
+      bool,
+      "shown at a drawn projector",
+      true,
+      switch (shown) {
+      | Some(id) =>
+        Haz3lcore.Id.Map.mem(editor.syntax.projectors, id)
+        && Haz3lcore.Measured.find_opt_by_id(id, editor.syntax.measured)
+        != None
+      | None => false
+      },
+    );
+  | errors =>
+    fail(Printf.sprintf("expected one error, got %d", List.length(errors)))
+  };
+};
+
 /* ---------- ProblemCollection.make tests ---------- */
 
 let make_empty_inputs = () => {
   let coll = ProblemCollection.make(~display_warnings=true, []);
   check(int, "no groups", 0, List.length(coll.groups));
   check(int, "all aggregated counts zero", 0, total_count(coll.counts));
+};
+
+/* Every static error is listed once, however many share one fold. */
+let make_counts_each_error_in_a_fold = () => {
+  let src =
+    source_from_string(
+      {|let a = ^^fold((1 + "s", 2 + "t")) in a + ^^fold(true)|},
+    );
+  let coll =
+    ProblemCollection.make(
+      ~display_warnings=false,
+      [
+        {
+          label: None,
+          sources: [src],
+        },
+      ],
+    );
+  check(
+    int,
+    "static problems",
+    List.length(src.statics.error_ids),
+    Option.value(
+      List.Assoc.find(
+        coll.counts,
+        ProblemCollection.Static,
+        ~equal=Poly.equal,
+      ),
+      ~default=0,
+    ),
+  );
 };
 
 let make_single_source_single_group = () => {
@@ -484,6 +645,60 @@ let projector_error_collection = () => {
   );
 };
 
+/* ---------- One error, one problem ----------
+
+   Parentheses and projectors around a term with an error are not marked
+   themselves, so however many wrap it, the error is listed once, and it
+   resolves to a position the editor can go to. */
+
+let static_problems = (src: string) => {
+  let (ctx, problems) = from_string_exn(src);
+  (
+    ctx,
+    List.filter(
+      ~f=(p: ProblemCollection.problem) => p.category == Static,
+      problems,
+    ),
+  );
+};
+
+let wrapped_error_listed_once = (src: string, ()) => {
+  let (ctx, statics) = static_problems(src);
+  check(int, "one static problem", 1, List.length(statics));
+  check(
+    bool,
+    "resolves to a term with a position",
+    true,
+    List.for_all(
+      ~f=
+        (p: ProblemCollection.problem) =>
+          switch (ctx.nearest_measured_id(p.id)) {
+          | Some(id) =>
+            Haz3lcore.Measured.find_opt_by_id(id, ctx.measured) != None
+          | None => false
+          },
+      statics,
+    ),
+  );
+};
+
+/* The variable is listed, not the parentheses around it. */
+let parens_list_the_marked_term = () =>
+  switch (static_problems("(y)")) {
+  | (
+      _,
+      [{source: FromInfo(InfoExp({user_term: {term: Var(_), _}, _})), _}],
+    ) =>
+    ()
+  | (_, statics) =>
+    fail(
+      Printf.sprintf(
+        "expected one problem, on the variable; got %d",
+        List.length(statics),
+      ),
+    )
+  };
+
 let collect_cases = [
   test_case("Clean program has no errors", `Quick, clean_program),
   test_case("Juxtaposed literals", `Quick, juxtaposed_literals),
@@ -495,6 +710,41 @@ let collect_cases = [
     "Projector errors surface as problems",
     `Quick,
     projector_error_collection,
+  ),
+  test_case(
+    "Parentheses do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(y)"),
+  ),
+  test_case(
+    "Nested parentheses do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(((y)))"),
+  ),
+  test_case(
+    "Parentheses list the term they enclose",
+    `Quick,
+    parens_list_the_marked_term,
+  ),
+  test_case(
+    "A fold does not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("^^fold(y)"),
+  ),
+  test_case(
+    "A fold over parentheses does not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("^^fold((y))"),
+  ),
+  test_case(
+    "Parentheses over a fold do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(^^fold(y))"),
+  ),
+  test_case(
+    "Parentheses under an annotation do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once({|let x : Int = ((((("s"))))) in x|}),
   ),
 ];
 
@@ -514,10 +764,37 @@ let nearest_measured_id_cases = [
     `Quick,
     nearest_measured_id_inside_fold,
   ),
+  test_case(
+    "A static error inside a fold is listed at the projector",
+    `Quick,
+    static_error_inside_fold,
+  ),
+  test_case(
+    "A tuple's mark is drawn over its parentheses",
+    `Quick,
+    tuple_mark_drawn_over_parens,
+  ),
+  test_case(
+    "An error inside a fold is shown at the projector",
+    `Quick,
+    error_inside_fold_located_at_projector({|let a = ^^fold(1 + "s") in a|}),
+  ),
+  test_case(
+    "An error inside a nested fold is shown at the outer projector",
+    `Quick,
+    error_inside_fold_located_at_projector(
+      {|let a = ^^fold(1 + ^^fold("s")) in a|},
+    ),
+  ),
 ];
 
 let make_cases = [
   test_case("make: empty inputs", `Quick, make_empty_inputs),
+  test_case(
+    "make: counts each error inside one fold",
+    `Quick,
+    make_counts_each_error_in_a_fold,
+  ),
   test_case(
     "make: single source produces single_source group",
     `Quick,

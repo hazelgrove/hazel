@@ -1,0 +1,197 @@
+# An advisory performance report on every ready-for-review pull request into
+# dev: the head against its merge base with dev. What it measures, what counts
+# as significant and when it comments: docs/performance.md. Advisory: it is
+# not, and should not be made, a required check.
+#
+# Three jobs, so that the one running the pull request's code holds no write
+# token. `Performance report` builds and runs PR code with a read-only token.
+# `comment` and `draft` check out only bench/perf_comment.js, from the same
+# commit as this workflow file (so it is no more the PR's code than this file
+# is), read the report's artifact, and manage the one sticky comment; they are
+# skipped for forks (whose pull_request runs get a read-only token anyway).
+name: Performance report
+
+on:
+  pull_request:
+    # edited: only a change of base counts (a stacked PR retargeted to dev);
+    # other edits run nothing. converted_to_draft: the comment is marked out
+    # of date.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+    branches: [dev]
+
+concurrency:
+  # A newer push to the same PR supersedes the run in flight. An edit that
+  # does not change the base runs nothing, so it gets a group of its own
+  # rather than cancel a report in flight.
+  group: perf-report-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-edit-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: Performance report
+    # Drafts are skipped: the report runs again when one is marked ready.
+    if: >-
+      github.event.pull_request.draft == false
+      && (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-latest
+    # Without this, GitHub's 360-min default applies. A harness that hangs is
+    # stopped by bench/perf_report.py's per-run timeout (RUN_TIMEOUT_S); at
+    # most two runs can hang (the head's work counter is not run once the
+    # base's has failed, and timings stop at the first failing round), which
+    # with setup and builds stays inside this.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      # The PR head itself, not the merge commit a pull_request run checks out
+      # by default: the report compares the branch with where it left dev.
+      - name: Checkout the pull request head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # From the same commit as this workflow file (no ref:), matching the
+      # comment jobs: PR branches that predate the report tooling still have
+      # the current scripts, tests, and harness, while PRs that edit bench/
+      # test their own changes. Under _perf, which dune ignores.
+      - name: Checkout the report tooling
+        uses: actions/checkout@v4
+        with:
+          path: _perf/tooling
+          sparse-checkout: bench/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Seconds, before minutes of building: a broken comparison or comment
+      # script fails here rather than misreport.
+      - name: Test the report tooling
+        run: |
+          python3 -m unittest discover -s _perf/tooling/bench -p 'test_*.py'
+          node --test _perf/tooling/bench/test_perf_comment.js
+
+      # From the base commit recorded in the event, not dev's live tip: dev
+      # moving on mid-run (or the PR being merged) must not change what this
+      # run, or a re-run of it, compares against.
+      - name: Find the merge base with dev
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # The compare API answers without a deep clone of either branch.
+        run: |
+          sha=$(gh api "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" --jq .merge_base_commit.sha)
+          echo "Merge base: $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Under _perf, which dune ignores (a leading underscore), so the base is
+      # not mistaken for part of the head's workspace.
+      - name: Checkout the merge base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: _perf/base
+          persist-credentials: false
+
+      # The head's toolchain and lock file serve both builds, so a dependency
+      # bump does not show in the report (docs/performance.md).
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      # Rounds, reps and timeout are bench/perf_report.py's defaults.
+      # DUNE_CACHE lets the second build reuse the first's unchanged modules.
+      # Report scripts (and missing harness files, on PRs that predate them)
+      # come from _perf/tooling/bench so branches behind dev still run.
+      - name: Measure base and head
+        run: |
+          mkdir -p bench
+          cp -p _perf/tooling/bench/perf-compare.sh _perf/tooling/bench/perf_report.py bench/
+          for f in dune perf_work.re hazel_bench.re eval-bench.hz; do
+            [ -f "bench/$f" ] || cp -p "_perf/tooling/bench/$f" "bench/$f"
+          done
+          export DUNE_CACHE=enabled
+          bench/perf-compare.sh --out _perf/report _perf/base
+
+      - name: Write the job summary
+        run: |
+          {
+            echo "## Performance report"
+            echo
+            cat _perf/report/report.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Also when measuring failed, for the build logs. The comment job only
+      # runs after a successful report job, so a partial upload is never
+      # commented on.
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-report
+          path: |
+            _perf/report/report.json
+            _perf/report/report.md
+            _perf/report/comment.md
+            _perf/report/significant
+            _perf/report/build-*.log
+          retention-days: 14
+
+  comment:
+    name: Comment on a significant change
+    needs: report
+    # Fork PRs get a read-only token, so this could not comment anyway.
+    # Compared by name rather than `head.repo.fork == false`, which is also
+    # true when the fork has been deleted (head.repo is null).
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Before the download: checkout empties the workspace.
+      - name: Checkout the comment script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: bench/perf_comment.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download the report
+        uses: actions/download-artifact@v4
+        with:
+          name: perf-report
+          path: perf-report
+
+      - name: Post, update or resolve the comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const comment = require(`${process.env.GITHUB_WORKSPACE}/bench/perf_comment.js`);
+            await comment.run({ github, context, core, reportDir: 'perf-report' });
+
+  draft:
+    name: Mark the comment out of date
+    if: >-
+      github.event.action == 'converted_to_draft'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout the comment script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: bench/perf_comment.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Mark the comment out of date
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const comment = require(`${process.env.GITHUB_WORKSPACE}/bench/perf_comment.js`);
+            await comment.onDraft({ github, context, core });
