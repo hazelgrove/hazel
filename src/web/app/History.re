@@ -1,7 +1,8 @@
 open Util;
 
 /* compacted snapshots still hold zippers, frozen ctxs and master
-   segments: a deep stack runs out of memory on large programs */
+   segments: a deep stack runs out of memory on large programs, so the
+   cap always applies (it was once a setting, off by default) */
 let capped_undo_stack_size = 250;
 
 /* snapshots drop derived caches (syntax, statics, eval states), which
@@ -183,7 +184,6 @@ module Update = {
           },
           ...model.undo_stack,
         ];
-        /* capped even when cap_undo_stack is off */
         let undo_stack =
           List.filteri((i, _) => i < capped_undo_stack_size, new_stack);
         {

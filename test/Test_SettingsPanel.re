@@ -38,7 +38,31 @@ let old_blob = () => {
   );
 };
 
+/* settings saved while the undo cap was a setting carry its retired
+   field: they still load, keeping the rest */
+let retired_field = () => {
+  let saved =
+    switch (
+      Settings.Model.sexp_of_persistent({
+        ...Settings.Model.init,
+        line_numbers: true,
+      })
+    ) {
+    | List(items) =>
+      Sexplib.Sexp.List([
+        List([Atom("cap_undo_stack"), Atom("true")]),
+        ...items,
+      ])
+    | atom => atom
+    };
+  let loaded = Settings.Model.persistent_of_sexp(saved);
+  check(bool, "the rest of the settings kept", true, loaded.line_numbers);
+};
+
 let tests = (
   "SettingsPanel",
-  [test_case("settings saved before the panel load", `Quick, old_blob)],
+  [
+    test_case("settings saved before the panel load", `Quick, old_blob),
+    test_case("settings with a retired field load", `Quick, retired_field),
+  ],
 );

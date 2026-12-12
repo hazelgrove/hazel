@@ -9,7 +9,12 @@ module CompletionDisplay = {
 };
 
 module Model = {
+  /* Extra fields are tolerated so settings saved by an older build, with
+     a since-retired field (cap_undo_stack), still load instead of failing
+     t_of_sexp and resetting every setting. Persistence goes through sexp
+     only (Store.F) */
   [@deriving (show({with_path: false}), sexp, yojson)]
+  [@sexp.allow_extra_fields]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -29,8 +34,6 @@ module Model = {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    /* unused; kept so saved settings parse */
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
@@ -108,7 +111,6 @@ module Model = {
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],
