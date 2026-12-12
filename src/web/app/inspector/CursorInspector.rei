@@ -52,3 +52,10 @@ let view:
     the cursor's. Exported for Test_ImpliedHole. */
 let info_for_view:
   (~quiver: bool, Cursor.cursor('action)) => option(Language.Info.t);
+
+/** The panel over the bar, while the `inspector_expanded` setting is on:
+    what the bar inspects, its types and terms printed whole, on several
+    lines (#2674). Empty otherwise. */
+let expanded_view:
+  (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
+  Virtual_dom.Vdom.Node.t;

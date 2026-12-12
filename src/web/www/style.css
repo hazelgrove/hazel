@@ -96,7 +96,7 @@ select {
   width: 100vw;
   display: grid;
   /* Row 1: top-bar, Row 2: focus-bar, Row 3: main, Row 4: bottom-bar */
-  grid-template: 2em auto minmax(0, 1fr) 2em / 1fr fit-content(18em);
+  grid-template: 2em auto minmax(0, 1fr) var(--bottom-bar-height) / 1fr fit-content(18em);
   background-color: var(--light-page-color);
   color: var(--text-default);
 }

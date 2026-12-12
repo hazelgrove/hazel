@@ -2801,6 +2801,7 @@ and uexp_to_info_map =
             ~ctx,
             ~ancestors=ancestors_inclusive,
             ~warnings=Warning.type_binding(written, def),
+            ~alias_def=utyp,
             typat,
             m,
           )
@@ -4420,7 +4421,14 @@ and resolved_utyp_to_info_map =
   };
 }
 and utpat_to_info_map =
-    (~ctx, ~ancestors, ~warnings=[], utpat: TPat.t, m: Map.t)
+    (
+      ~ctx,
+      ~ancestors,
+      ~warnings=[],
+      ~alias_def: option(Typ.t)=?,
+      utpat: TPat.t,
+      m: Map.t,
+    )
     : (Info.tpat, Map.t) => {
   let ids = IdTagged.ids(utpat);
   let term = IdTagged.term_of(utpat);
@@ -4432,7 +4440,11 @@ and utpat_to_info_map =
         [TPatShadowsType(TyVar.written(name), BaseTyp)],
         None,
       )
-    | Var(name) => ([], Some(Message.Var(TyVar.written(name))))
+    | Var(name) =>
+      switch (alias_def) {
+      | Some(def) => ([], Some(Message.Alias(TyVar.written(name), def)))
+      | None => ([], Some(Message.Var(TyVar.written(name))))
+      }
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };

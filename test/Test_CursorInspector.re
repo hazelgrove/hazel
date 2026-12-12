@@ -153,7 +153,9 @@ let inspect = (info: Info.t): list(token) => {
 let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
   find(infos, ~f=info =>
     switch (info) {
-    | InfoTPat({message: Some(TPatOk(Var(n))), ctx, _})
+    /* a type alias's binder says what it stands for (Alias); any other
+       binder, only its name (Var) */
+    | InfoTPat({message: Some(TPatOk(Var(n) | Alias(n, _))), ctx, _})
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
@@ -173,6 +175,77 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
 
 /* The token an inspector message is about: its first. */
 let subject = (info: Info.t): token => List.hd_exn(inspect(info));
+
+/* The globals the bar and the panel are drawn with: the panel open or
+   closed, statics on or off. */
+let panel_globals = (~expanded: bool, ~statics=true, ()): Web.Globals.t => {
+  let settings = Web.Settings.Model.init;
+  Web.Globals.Model.init(
+    ~settings={
+      ...settings,
+      inspector_expanded: expanded,
+      core: {
+        ...settings.core,
+        statics,
+      },
+    },
+    (),
+  );
+};
+
+/* A caret on [info], or on nothing (whitespace) */
+let caret_on =
+    (info: option(Info.t)): Web.Cursor.cursor(Web.Editors.Update.t) => {
+  ...Web.Cursor.empty,
+  info,
+};
+
+/* The elements of [view] with class [cls], outermost first */
+let with_class = (cls: string, view: Virtual_dom.Vdom.Node.t): list(H.t) => {
+  let rec go = (node: H.t): list(H.t) =>
+    switch (node) {
+    | Text(_)
+    | Widget => []
+    | Element({children, _}) =>
+      (H.has_class(node, ~cls) ? [node] : [])
+      @ List.concat_map(children, ~f=go)
+    };
+  go(H.unsafe_convert_exn(view));
+};
+
+/* All of [node]'s text, as drawn: unlike H.inner_text, its line breaks
+   and indentation kept */
+let rec raw_text = (node: H.t): string =>
+  switch (node) {
+  | Text(s) => s
+  | Widget => ""
+  | Element({children, _}) => String.concat(List.map(children, ~f=raw_text))
+  };
+
+/* The panel's view of the alias named [name] where the program uses it */
+let alias_use = (code: string, name: string): Info.t =>
+  find(infos(code), ~f=info =>
+    switch (info) {
+    | InfoTyp({message: Some(TypOk(TypeAlias(n, _))), _}) =>
+      String.equal(TyVar.written(n), name)
+    | _ => false
+    }
+  );
+
+/* [f]'s result with the window [px] pixels wide, as the panel measures
+   it. Node has no window width of its own; the test runtime's window is
+   its global object (idb_stub.js). */
+let at_window_width = (px: int, f: unit => 'a): 'a => {
+  open Js_of_ocaml;
+  let key = Js.string("innerWidth");
+  let before = Js.Unsafe.get(Dom_html.window, key);
+  Js.Unsafe.set(Dom_html.window, key, px);
+  Exn.protect(~f, ~finally=() => Js.Unsafe.set(Dom_html.window, key, before));
+};
+
+/* An alias whose 62-column expansion fits a wide panel but not a narrow
+   one */
+let long_shape = "type Shape = Circle(Float) + Rect(Float, Float) + Tri(Float, Float, Float) in type P = [Shape] in let p : P = [] in p";
 
 /* A second `Foo` alias, which statics renames apart from the first. */
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
@@ -348,6 +421,164 @@ let tests = (
           )
           |> subject,
         );
+      },
+    ),
+    test_case(
+      "the panel shows what the bar says of the item, not its header",
+      `Quick,
+      () => {
+        let alias =
+          find(infos("type T = Int in 1"), ~f=info =>
+            switch (info) {
+            | InfoTPat({message: Some(TPatOk(Alias("T", _))), _}) => true
+            | _ => false
+            }
+          );
+        let panel =
+          Web.CursorInspector.expanded_view(
+            ~globals=panel_globals(~expanded=true, ()),
+            caret_on(Some(alias)),
+          );
+        check(
+          int,
+          "the bar's header",
+          1,
+          List.length(
+            with_class(
+              "ci-header",
+              Web.CursorInspector.view(
+                ~globals=panel_globals(~expanded=true, ()),
+                caret_on(Some(alias)),
+              ),
+            ),
+          ),
+        );
+        check(
+          int,
+          "no header",
+          0,
+          List.length(with_class("ci-header", panel)),
+        );
+        check(
+          bool,
+          "the alias and its definition",
+          true,
+          String.is_prefix(
+            String.filter(raw_text(H.unsafe_convert_exn(panel)), ~f=c =>
+              !Char.is_whitespace(c)
+            ),
+            ~prefix="T=Int",
+          ),
+        );
+      },
+    ),
+    test_case("an alias's expansion shows once in the panel", `Quick, ()
+      /* `P is equal to [Shape]`: P and [Shape] both expand to the same
+         list of the sum, which the panel prints once */
+      =>
+        check(
+          int,
+          "expansions",
+          1,
+          List.length(
+            with_class(
+              "ci-alias-expansion",
+              Web.CursorInspector.expanded_view(
+                ~globals=panel_globals(~expanded=true, ()),
+                caret_on(Some(alias_use(long_shape, "P"))),
+              ),
+            ),
+          ),
+        )
+      ),
+    test_case(
+      "a long expansion is laid out over several lines in the panel",
+      `Quick,
+      () => {
+        /* at the default 10px columns, 480px is 37 columns and 1100px is
+           99, both above the panel's 30-column floor */
+        let broken = px =>
+          at_window_width(px, () =>
+            Web.CursorInspector.expanded_view(
+              ~globals=panel_globals(~expanded=true, ()),
+              caret_on(Some(alias_use(long_shape, "P"))),
+            )
+          )
+          |> with_class("ci-alias-expansion")
+          |> List.hd_exn
+          |> raw_text
+          |> String.strip
+          |> String.mem(_, '\n');
+        check(
+          bool,
+          "a narrow panel breaks it over lines",
+          true,
+          broken(480),
+        );
+        check(
+          bool,
+          "a wide panel leaves it on one line",
+          false,
+          broken(1100),
+        );
+        check(
+          bool,
+          "closed, the panel is not drawn",
+          true,
+          List.is_empty(
+            with_class(
+              "ci-expanded",
+              Web.CursorInspector.expanded_view(
+                ~globals=panel_globals(~expanded=false, ()),
+                caret_on(Some(alias_use(long_shape, "P"))),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "the bar's toggle is drawn in the bar and nowhere else",
+      `Quick,
+      () => {
+        let toggles = view => List.length(with_class("ci-expand", view));
+        check(
+          int,
+          "at the end of a bar that prints no type",
+          1,
+          toggles(
+            Web.CursorInspector.view(
+              ~globals=panel_globals(~expanded=false, ()),
+              caret_on(None),
+            ),
+          ),
+        );
+        /* with statics off the bar is not drawn, so nothing takes the
+           toggle; a type drawn next, elsewhere, must not */
+        let _: Virtual_dom.Vdom.Node.t =
+          Web.CursorInspector.view(
+            ~globals=panel_globals(~expanded=false, ~statics=false, ()),
+            caret_on(None),
+          );
+        switch (alias_use(long_shape, "P")) {
+        | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+          check(
+            int,
+            "in a type drawn after",
+            0,
+            toggles(
+              Web.CursorInspector.typ_view(
+                ~globals=panel_globals(~expanded=false, ()),
+                ~ctx,
+                cls,
+                ~marks,
+                ~message,
+                ~warnings,
+              ),
+            ),
+          )
+        | _ => fail("expected a type")
+        };
       },
     ),
   ],
