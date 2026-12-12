@@ -1871,6 +1871,45 @@ let chat_system_tests = {
       },
     ),
     test_case(
+      "ChatSystem.delete_chat: deleting the current chat switches to the most recent chat",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let sys =
+          ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
+        let chats = ChatSystem.Utils.chats_to_list(sys);
+        let middle = List.nth_exn(chats, 1);
+        let latest = List.nth_exn(chats, 2);
+        let sys' = ChatSystem.Utils.delete_chat(latest.id, sys);
+        check_bool(
+          "current is the most recent remaining chat",
+          true,
+          Id.equal(sys'.current, middle.id),
+        );
+      },
+    ),
+    test_case(
+      "ChatSystem.delete_chat: deleting another chat keeps the current chat",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let sys' = ChatSystem.Utils.delete_chat(first, sys);
+        let current = sys.current;
+        let sys'' = ChatSystem.Utils.delete_chat(current, sys');
+        check_bool(
+          "current unchanged when another chat is deleted",
+          true,
+          Id.equal(sys'.current, current),
+        );
+        check_bool(
+          "deleting the last chat leaves current in place",
+          true,
+          Id.equal(sys''.current, current),
+        );
+      },
+    ),
+    test_case(
       "ChatSystem.delete_chat: deleting the only chat does not raise",
       `Quick,
       () => {

@@ -60,21 +60,6 @@ module Utils = {
     };
   };
 
-  let delete_chat = (id: Id.t, model: Model.t): Model.t => {
-    let chat_map = Id.Map.remove(model.chat_map, id);
-    {
-      ...model,
-      chat_map,
-      /* Switch to the first remaining chat. Deleting the last chat leaves
-         `current` where it was: there is nothing to switch to. */
-      current:
-        switch (Id.Map.min_elt(chat_map)) {
-        | Some((first, _)) => first
-        | None => model.current
-        },
-    };
-  };
-
   let chats_to_list = (model: Model.t): list(Chat.Model.t) => {
     // Converts the map of chats to a list of chats
     // ordered by the created_at timestamp
@@ -83,6 +68,27 @@ module Utils = {
     |> List.sort(~compare=(a: Chat.Model.t, b: Chat.Model.t) =>
          Float.compare(a.created_at, b.created_at)
        );
+  };
+
+  let delete_chat = (id: Id.t, model: Model.t): Model.t => {
+    let model = {
+      ...model,
+      chat_map: Id.Map.remove(model.chat_map, id),
+    };
+    /* Deleting another chat leaves `current` alone. Deleting the current chat
+       switches to the most recent remaining one, or leaves `current` where it
+       was if there is nothing to switch to. */
+    if (!Id.equal(model.current, id)) {
+      model;
+    } else {
+      switch (List.last(chats_to_list(model))) {
+      | Some(latest) => {
+          ...model,
+          current: latest.id,
+        }
+      | None => model
+      };
+    };
   };
 
   let init = (~system_prompt: string, ~dev_notes: string): Model.t => {
