@@ -679,10 +679,30 @@ let test_push_premise_fresh_ids = () => {
    pieces, and drops a probe whose piece is no longer in the segment. */
 let test_refresh_ids_projector_and_stale_probe = () => {
   let z = Option.value_exn(Parser.to_zipper(~root=Exp, "^^fold(1 + 2) + 3"));
+  check(
+    bool,
+    "the source parses to a projector piece",
+    true,
+    List.exists(Zipper.zip(z), ~f=(p: Piece.t) =>
+      switch (p) {
+      | Projector(_) => true
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_) => false
+      }
+    ),
+  );
   let ids = (z: Zipper.t) =>
     Segment.IDs.all(Zipper.zip(z))
     |> List.dedup_and_sort(~compare=Id.compare);
-  let live = List.hd_exn(ids(z));
+  /* Pre-order position of an id among the segment's pieces; refresh_ids
+     keeps the shape, so a piece and its replacement share a position. */
+  let position = (z: Zipper.t, id) =>
+    List.findi(Segment.IDs.all(Zipper.zip(z)), ~f=(_, id') =>
+      Id.equal(id, id')
+    )
+    |> Option.map(~f=fst);
+  let live = List.last_exn(Segment.IDs.all(Zipper.zip(z)));
   let z =
     z |> Zipper.add_manual(live, Probe) |> Zipper.add_manual(Id.mk(), Probe);
   let z' = Zipper.refresh_ids(z);
@@ -705,12 +725,11 @@ let test_refresh_ids_projector_and_stale_probe = () => {
     List.length(z'.refractors.manuals),
   );
   check(
-    bool,
-    "the kept probe is on a fresh piece",
-    true,
-    List.for_all(z'.refractors.manuals, ~f=((id, _)) =>
-      List.mem(ids(z'), id, ~equal=Id.equal)
-    ),
+    option(int),
+    "the kept probe is on the piece that replaced the probed one",
+    position(z, live),
+    List.hd(z'.refractors.manuals)
+    |> Option.bind(~f=((id, _)) => position(z', id)),
   );
 };
 
