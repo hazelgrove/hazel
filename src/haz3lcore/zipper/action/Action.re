@@ -14,13 +14,17 @@ type goal =
   | Hole(Direction.t)
   | NextProblem(Direction.t)
   | TileId([@equal (_, _) => true] Id.t)
+  /* These are named for what the caret must indicate: a "Var" is a use
+     and a "Binding" a definition, of a variable, constructor or type name
+     alike. Goto definition, from a use: */
   | BindingSiteOfIndicatedVar
   /* From a definition, its first use; from a use, the next use of the
      same definition (Uses: the terms whose binding site it is, in the
      order they appear) */
   | FirstUseOfIndicatedBinding
   | NextUseOfIndicatedVar
-  /* Keyboard version (Shift+F12): first use from a definition, else next
+  /* Keyboard version (Shift+F12): the uses of the indicated definition,
+     or of the indicated use's: first use from a definition, else next
      use, wrapping */
   | CycleUsesOfIndicatedBinding;
 
