@@ -19,6 +19,47 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
+/* Parse [seg] twice: every output, ids included, must agree. Terms the
+   parse builds itself get ids derived from the pieces they wrap. */
+let segment_parses_agree = (~masks=?, seg: Haz3lcore.Segment.t) => {
+  let a = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
+  let b = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
+  check(bool, "term", true, Poly.equal(a.term, b.term));
+  check(bool, "terms", true, Poly.equal(a.terms, b.terms));
+  check(bool, "term_data", true, Poly.equal(a.term_data, b.term_data));
+  check(bool, "projectors", true, Poly.equal(a.projectors, b.projectors));
+  check(
+    bool,
+    "projector_list",
+    true,
+    Poly.equal(a.projector_list, b.projector_list),
+  );
+};
+
+let parses_agree = (s: string) =>
+  Haz3lcore.Parser.to_segment(~root=Exp, s)
+  |> Option.value_exn(~message="Failed to parse: " ++ s)
+  |> segment_parses_agree;
+
+/* As [parses_agree], on the completed segment of a typed edit state:
+   only edit states reach some cross-sort tiles */
+let typed_parses_agree = (s: string) => {
+  let seg =
+    Haz3lcore.Zipper.unselect_and_zip(
+      ~erase_buffer=true,
+      Test_RoundtripFuzz.type_string(s),
+    );
+  let result =
+    Haz3lcore.CanonicalCompletion.complete_segment_deep(
+      ~sort=Haz3lcore.Sort.Exp,
+      seg,
+    );
+  segment_parses_agree(
+    ~masks=
+      Haz3lcore.CanonicalCompletion.masks_of_records(result.shard_records),
+    result.completed_seg,
+  );
+};
 /* A `|`…`=>` tile asked for at Mod: Rule has rows only at Rul and
    Drv(Exp), so classify_label stamps (Compound(Rule), Sort.Any). */
 let rule_at_mod = () =>
@@ -561,6 +602,28 @@ let tests =
             ),
           );
         },
+      ),
+      /* a parse makes the ids of terms it builds itself (a singleton
+         labeled tuple, a cross-sort hole, a pattern label's hole, a stray
+         module or signature item) from the pieces they wrap */
+      test_case("Two parses agree: a stray item in a signature", `Quick, () =>
+        parses_agree({|let s : { let x : Int; (a=1) } = ? in s|})
+      ),
+      test_case("Two parses agree: a stray item in a module", `Quick, () =>
+        parses_agree({|{ let x = 1; Int }|})
+      ),
+      test_case("Two parses agree: labeled tuples and holes", `Quick, () =>
+        parses_agree(
+          "let t = (a=1) in\nlet f = fun (b=x) -> x in\nlet g = fun (1=x) -> x in\nlet ty : (c=Int) = (c=2) in\nlet l : [(e=Int)] = [d=3] in\n(if ? then ? else ?)",
+        )
+      ),
+      /* typ-side postfix parens on a non-type: [1] and the parens' kid
+         each take a cross-sort hole */
+      test_case("Two parses agree: a cross-sort hole", `Quick, () =>
+        typed_parses_agree("?:1(")
+      ),
+      test_case("Two parses agree: a projector", `Quick, () =>
+        parses_agree({|let b = ^^check(true) in (x=^^check(false))|})
       ),
       /* Regression: a `case`…`end` or `|`…`=>` asked for at a sort with
        * no row of its own (Mod — an agent-inserted module member parsed
