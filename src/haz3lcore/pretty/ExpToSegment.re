@@ -471,7 +471,8 @@ let paren_any_at =
   | Exp(e) => Exp(paren_at(~parenthesization, internal_precedence, e))
   | Pat(p) => Pat(paren_pat_at(~parenthesization, internal_precedence, p))
   | Typ(t) => Typ(paren_typ_at(~parenthesization, internal_precedence, t))
-  /* Sorts with no Parens form to wrap in */
+  /* Sorts this pass keeps no precedence table for (external_precedence
+     covers only Exp, Pat and Typ), so their operands are left as is */
   | TPat(_)
   | Rul(_)
   | Drv(_)
