@@ -304,6 +304,7 @@ module Update = {
             expr: elab,
             eval_info_map,
             prev: prev_incr,
+            incremental: settings.incremental_eval,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -313,6 +314,7 @@ module Update = {
               expr: elab,
               eval_info_map,
               prev: prev_incr,
+              incremental: settings.incremental_eval,
             })
           ) {
           | Ok((exp, state)) =>
