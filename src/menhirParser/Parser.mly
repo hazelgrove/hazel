@@ -293,9 +293,10 @@ tupTypeEntry:
     | i = CONSTRUCTOR_IDENT { Variant(i, None) }
     | QUESTION { BadEntry(UnknownType(EmptyHole)) }
 
-(* A sum entry after a `+`. Base-type keywords are only allowed here, not
-   at the head of a sum without a leading plus, where `1 : Int + 2` must
-   stay an addition. *)
+(* A sum entry: a constructor variant, or a base-type keyword the editor
+   reads as that builtin type (a BadEntry). Also the head of a sum without
+   a leading plus; `1 : Int + 2` is still an addition because expression
+   ascription takes expAscTyp, which has no top-level sum. *)
 %inline sumEntry:
     | s = sumTerm { s }
     | b = baseTyp { BadEntry(snd b) }
@@ -335,10 +336,10 @@ sumTyp:
 typ:
     | t = typForms(typ) { t }
     | s = sumTyp; { SumTyp(s) }
-    (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`. The head is a
-       sumTerm (a bare constructor is TypVar until the PLUS lookahead
-       shifts into this production). *)
-    | s1 = sumTerm; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp([s1] @ rest) }
+    (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`, `Nat + Bool`.
+       The head is a sumEntry (a bare constructor or base type is a plain
+       type until the PLUS lookahead shifts into this production). *)
+    | s1 = sumEntry; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp([s1] @ rest) }
 
 (* The type in an expression ascription `e : T`. MakeTerm reads a `+`
    at the top of T as the expression's addition, never as a sum, with or
@@ -412,7 +413,7 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 65 shift/reduce states and 1 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 56 shift/reduce states and 1 reduce/reduce
    state, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
@@ -425,12 +426,13 @@ funAscAtom:
       a nullary application of what came before. Shift continues the
       inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
       `pat ⧖ pat` productions add one each.
-   3. 11 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
-      head a sum without a leading plus (one per kind of later sum
-      entry, base-type keywords included). Shift continues the sum.
-      Expression ascription (`e : T`) is not in this family: its type
-      is expAscTyp, which has no top-level sum, so `+` there is always
-      the expression's addition.
+   3. 2 s/r states on OPEN_PAREN after a constructor ending the type
+      in a pattern `C~T` (`C~A`, `C~Void + A`): `(` could start the
+      constructor's argument type or apply the pattern. Shift continues
+      the type. Expression ascription (`e : T`) and an exp `C~T` are
+      not in this family: their type is expAscTyp, which has no
+      top-level sum, so `+` there is always the expression's
+      addition.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
 funConsPat:
     | p = nonAscriptingPat; { p }
@@ -538,7 +540,8 @@ exp:
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
-    | c = CONSTRUCTOR_IDENT; TILDE; t = typ;  { Constructor(c, Some(Some(t))) }
+    (* Like `e : T`, a `+` after `C~T` in an exp is never a sum. *)
+    | c = CONSTRUCTOR_IDENT; TILDE; t = expAscTyp;  { Constructor(c, Some(Some(t))) }
     | e = exp; COLON; t = expAscTyp { Asc(e, t) }
     | PROJECTOR_INVOKE; OPEN_PAREN; e = exp; CLOSE_PAREN; { e }
     | s = STRING { Atom (String s)}

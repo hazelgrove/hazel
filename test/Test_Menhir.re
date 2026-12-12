@@ -514,6 +514,22 @@ let tests =
         "1 : Int + 2",
       ),
       menhir_maketerm_equivalent_test(
+        "base-type head of a sum without a leading plus",
+        "type V = Nat + Bool in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type head before a constructor",
+        "type V = Int + A in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type sum head in a pattern ascription",
+        "let x : Int + A = 1 in x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "variant with an argument inside a sum without a leading plus",
+        "type T = A + B(Int) + C in 1",
+      ),
+      menhir_maketerm_equivalent_test(
         "Void is a constructor in exp and pat",
         "case Void | Void => 1 end",
       ),
