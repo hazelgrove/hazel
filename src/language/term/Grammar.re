@@ -156,7 +156,7 @@ and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
 and stepper_filter_kind_t('a) =
   | Unresolved(exp_t('a))
   | Filter(filter('a))
-  | Residue(int, FilterAction.t)
+  | Residue(FilterAction.action, int)
 and type_hole('a) =
   | Invalid(string)
   | EmptyHole
@@ -522,7 +522,7 @@ and map_stepper_filter_kind_annotation:
         act: filter.act,
         ids: f(filter.ids),
       })
-    | Residue(i, act) => Residue(i, act)
+    | Residue(act, i) => Residue(act, i)
     };
   }
 
@@ -767,7 +767,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let residue = (~ann=?, ~lvl, ~act, e): exp_t(DefaultAnnotation.t) => {
-      term: Filter(Residue(lvl, act), e),
+      term: Filter(Residue(act, lvl), e),
       annotation: default_annotation(ann),
     };
     let closure = (~ann=?, env, e): exp_t(DefaultAnnotation.t) => {
@@ -1137,8 +1137,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
         ids,
       });
     };
-    let residue = (i, act): stepper_filter_kind_t(DefaultAnnotation.t) => {
-      Residue(i, act);
+    let residue = (act, i): stepper_filter_kind_t(DefaultAnnotation.t) => {
+      Residue(act, i);
     };
   };
 

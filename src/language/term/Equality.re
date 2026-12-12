@@ -909,8 +909,8 @@ let equality =
       ) =>
       exp'(pat1, pat2) && FilterAction.equal(act1, act2)
     | (Filter(_), _) => false
-    | (Residue(idx1, act1), Residue(idx2, act2)) =>
-      idx1 == idx2 && FilterAction.equal(act1, act2)
+    | (Residue(act1, idx1), Residue(act2, idx2)) =>
+      FilterAction.equal_action(act1, act2) && idx1 == idx2
     | (Residue(_), _) => false
     };
   }

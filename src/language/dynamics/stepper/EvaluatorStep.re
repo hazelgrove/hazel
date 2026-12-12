@@ -41,7 +41,7 @@ module EvalObj = {
    priority separate from the level already represented by a residue. */
 module State = {
   type t = {
-    act: FilterAction.t,
+    act: FilterAction.action,
     act_lvl: int,
     ins_lvl: int,
   };
@@ -62,7 +62,7 @@ let bump = ((act, level), (candidate, candidate_level)) =>
    must be recorded. At most one residue is added at this position. */
 let lookup =
     (env, flt: ScopedFilters.t, exp, s: State.t)
-    : (State.t, option((int, FilterAction.t))) => {
+    : (State.t, option((FilterAction.action, int))) => {
   let rec scan = (flt: ScopedFilters.t, level, s: State.t) =>
     switch (flt) {
     | [] => (s, None)
@@ -74,20 +74,21 @@ let lookup =
             ~fenv=definition_env,
             f.pat,
           )) {
-        let (act, act_lvl) = bump((s.act, s.act_lvl), (f.act, level));
+        let (f_act, f_count) = f.act;
+        let (act, act_lvl) = bump((s.act, s.act_lvl), (f_act, level));
         let s = {
           ...s,
           act,
           act_lvl,
         };
-        switch (f.act |> snd) {
+        switch (f_count) {
         | One => scan(rest, level - 1, s)
         | All => (
             {
               ...s,
               ins_lvl: level,
             },
-            Some((level, f.act)),
+            Some((f_act, level)),
           )
         };
       } else {
@@ -99,11 +100,11 @@ let lookup =
 
 /* Coverage, not the winning action, determines whether an existing
    residue remains around its body. Preserve its original syntax ids. */
-let keep = (ins_lvl, (level, act), ids, ctx): EvalCtx.t =>
+let keep = (ins_lvl, (act, level), ids, ctx): EvalCtx.t =>
   level <= ins_lvl
     ? ctx
     : Term({
-        term: Filter(Residue(level, act), ctx),
+        term: Filter(Residue(act, level), ctx),
         ids,
       });
 
@@ -150,10 +151,10 @@ let matches =
       flt: FilterEnvironment.t,
       ctx: EvalCtx.t,
       exp: DHExp.t,
-      act: FilterAction.t,
+      act: FilterAction.action,
       idx: int,
     )
-    : (FilterAction.t, int, EvalCtx.t) => {
+    : (FilterAction.action, int, EvalCtx.t) => {
   let rec walk =
           (env, flt, ctx: EvalCtx.t, exp: DHExp.t, s: State.t)
           : (State.t, EvalCtx.t) => {
@@ -172,7 +173,7 @@ let matches =
            propagated their actions and residues along this path. */
         let act_lvl =
           switch (exp.term) {
-          | Filter(Residue(level, act), _) =>
+          | Filter(Residue(act, level), _) =>
             bump((s.act, s.act_lvl), (act, level)) |> snd
           | Filter(Filter(_) | Unresolved(_), _)
           | Invalid(_)
@@ -227,7 +228,7 @@ let matches =
         (
           {
             ...s,
-            act: (Eval, One),
+            act: Eval,
             act_lvl,
           },
           EvalCtx.Mark,
@@ -250,7 +251,7 @@ let matches =
           let flt = [(flt', env), ...flt];
           let+ ctx = walk(env, flt, ctx, exp, s);
           Filter(Filter(flt'), ctx) |> rewrap;
-        | Filter(Residue(level, act), ctx) =>
+        | Filter(Residue(act, level), ctx) =>
           let (next_act, next_level) =
             bump((s.act, s.act_lvl), (act, level));
           let next: State.t = {
@@ -259,7 +260,7 @@ let matches =
             ins_lvl: max(s.ins_lvl, level),
           };
           let (result, ctx) = walk(env, flt, ctx, exp, next);
-          (result, keep(s.ins_lvl, (level, act), ids, ctx));
+          (result, keep(s.ins_lvl, (act, level), ids, ctx));
         | Seq1(ctx, d2) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           Seq1(ctx, d2) |> rewrap;
@@ -375,9 +376,9 @@ let matches =
     let rctx =
       switch (residue) {
       | None => rctx
-      | Some((level, act)) =>
+      | Some((act, level)) =>
         EvalCtx.Term({
-          term: Filter(Residue(level, act), rctx),
+          term: Filter(Residue(act, level), rctx),
           ids: [Id.mk()],
         })
       };
@@ -402,7 +403,7 @@ let should_hide_eval_obj =
       [],
       x.ctx,
       x.d_loc,
-      (Step, One),
+      Step,
       0,
     );
   let x = {
@@ -410,9 +411,9 @@ let should_hide_eval_obj =
     ctx,
   };
   switch (act) {
-  | (Eval, _) => (Eval, x)
-  | (Step, _) when should_hide_step_kind(~settings, x.knd) => (Eval, x)
-  | (Step, _) => (Step, x)
+  | Eval => (Eval, x)
+  | Step when should_hide_step_kind(~settings, x.knd) => (Eval, x)
+  | Step => (Step, x)
   };
 };
 

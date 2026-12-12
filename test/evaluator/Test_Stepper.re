@@ -140,12 +140,12 @@ let tests = (
           ~f=
             inner_level => {
               let redex = bin_op(Int(Plus), int(1), int(2));
-              let expected = residue(~lvl=2, ~act=(Step, All), int(3));
+              let expected = residue(~lvl=2, ~act=Step, int(3));
               let expression =
                 residue(
                   ~lvl=2,
-                  ~act=(Step, All),
-                  residue(~lvl=inner_level, ~act=(Eval, All), redex),
+                  ~act=Step,
+                  residue(~lvl=inner_level, ~act=Eval, redex),
                 );
               switch (step_status(expression)) {
               | AutoStep(_) =>
@@ -187,11 +187,7 @@ let tests = (
             filter(
               ~pat=whole,
               ~act=(Step, One),
-              bin_op(
-                Int(Plus),
-                residue(~lvl=1, ~act=(Eval, All), redex),
-                int(3),
-              ),
+              bin_op(Int(Plus), residue(~lvl=1, ~act=Eval, redex), int(3)),
             ),
           );
         switch (step_status(expression)) {

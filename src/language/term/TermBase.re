@@ -1262,7 +1262,7 @@ and StepperFilterKind: {
         pat: mapper(pat),
         ids,
       })
-    | Residue(idx, act) => Residue(idx, act)
+    | Residue(act, idx) => Residue(act, idx)
     };
   };
 
@@ -1299,7 +1299,7 @@ and StepperFilterKind: {
           act,
           ids,
         })
-      | Residue(i, a) => Residue(i, a):
+      | Residue(a, i) => Residue(a, i):
         t => t
     );
   };
