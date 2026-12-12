@@ -802,6 +802,26 @@ module Local = {
           )
           |> List.rev
         );
+      /* Whitespace touching the surviving gap's whitespace goes; a comment
+         from another gap stays, with the whitespace on its far side */
+      let settle = (j, gap) => {
+        let survives = p => from(p) == Some(j);
+        let rec go = (run, ps) =>
+          switch (ps) {
+          | [p, ...rest] when is_ws(p) => go([p, ...run], rest)
+          | _ =>
+            let run = List.rev(run);
+            let run =
+              List.exists(run, ~f=survives)
+                ? List.filter(run, ~f=survives) : run;
+            switch (ps) {
+            | [] => run
+            | [p, ...rest] => run @ [p, ...go([], rest)]
+            };
+          };
+        let kept = go([], gap);
+        List.length(kept) == List.length(gap) ? gap : kept;
+      };
       let settled =
         inner
         |> List.filter_map(~f=k =>
@@ -809,10 +829,7 @@ module Local = {
              | [] => None
              | os =>
                let j = binding(k) ? List.hd_exn(os) : List.last_exn(os);
-               let (kept, dropped) =
-                 List.partition_tf(gaps[k], ~f=p => from(p) == Some(j));
-               List.for_all(dropped, ~f=is_ws)
-                 ? Some((k, dropped == [] ? gaps[k] : kept)) : None;
+               Some((k, settle(j, gaps[k])));
              }
            );
       let settled_at = Int.Map.of_alist_exn(settled);
@@ -850,7 +867,15 @@ module Local = {
       let fixed_at = Int.Map.of_alist_exn(fixed);
       let gap = k => Option.value(Map.find(fixed_at, k), ~default=gaps[k]);
       let keep = fixed |> List.concat_map(~f=snd) |> ids;
-      let g0' = List.filter(g0, ~f=p => from(p) == None || !is_ws(p));
+      /* a removed first binding's join leaves the program's start, up to
+         the first comment it carried */
+      let rec lead = ps =>
+        switch (ps) {
+        | [p, ...rest] when is_ws(p) =>
+          from(p) == None ? [p, ...lead(rest)] : lead(rest)
+        | _ => ps
+        };
+      let g0' = lead(g0);
       List.for_all(fixed, ~f=((k, g)) => phys_equal(g, gaps[k]))
       && List.length(g0') == List.length(g0)
         ? (seg, keep)

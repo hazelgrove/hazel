@@ -5170,6 +5170,46 @@ let whitespace_normalization_tests = (
       },
     ),
     test_case(
+      "a top-level delete next to a comment keeps one space around it",
+      `Quick,
+      () => {
+        check_edits(
+          "let x = 1 in # c # let y = 2 in x",
+          [
+            (Delete(BindingClause, "y"), "let x = 1 in # c # x"),
+            (Delete(BindingClause, "x"), "# c # let y = 2 in x"),
+          ],
+        );
+        check_edits(
+          "let x = 1 in let y = 2 in# c # x",
+          [(Delete(BindingClause, "y"), "let x = 1 in # c # x")],
+        );
+        check_edits(
+          "let x = 1 in # c # let y = 2 in let w = 3 in x",
+          [
+            (Delete(BindingClause, "y"), "let x = 1 in # c # let w = 3 in x"),
+          ],
+        );
+        check_edits(
+          "let x = 1 in let y = 2 in # c # let w = 3 in x",
+          [
+            (Delete(BindingClause, "y"), "let x = 1 in # c # let w = 3 in x"),
+          ],
+        );
+        check_edits(
+          "let x = 1 in\nlet y = 2 in # c #\nx",
+          [(Delete(BindingClause, "y"), "let x = 1 in # c #\nx")],
+        );
+        check_edits(
+          "let x = 1 in\n# c #\nlet y = 2 in\nx",
+          [
+            (Delete(BindingClause, "x"), "# c #\nlet y = 2 in\nx"),
+            (Delete(BindingClause, "y"), "let x = 1 in\n# c #\nx"),
+          ],
+        );
+      },
+    ),
+    test_case(
       "normalization is idempotent across edits",
       `Quick,
       () => {
