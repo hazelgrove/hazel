@@ -34,6 +34,71 @@
         }
       } catch (e) {}
     </script>
+    <!-- Browser check: this app relies on a few newer web features, and on a
+         browser without them it loads and then silently misbehaves (broken
+         layout, menus drawn under proofs). So detect the features themselves
+         (never the user agent) and show a dismissible banner if any is
+         missing. The dismissal is remembered in localStorage.
+
+         MINIMUM BROWSERS live here, in one place: when we start relying on a
+         newer feature, add its test to `needs` and update `advice`.
+           :has()      CSS rules throughout src/web/www/style/
+                       (Chrome/Edge 105, Safari 15.4, Firefox 121)
+           showPopover context menus in the top layer
+                       (Chrome/Edge 114, Safari 17, Firefox 125)
+         test/Test_BrowserCheck.re runs this script against stubbed browsers. -->
+    <script id="browser-check">
+      (function () {
+        var needs = [
+          function () {
+            return CSS.supports("selector(:has(*))");
+          },
+          function () {
+            return "showPopover" in HTMLElement.prototype;
+          },
+        ];
+        var advice =
+          "Hazel needs a recent browser: Chrome/Edge 114+, Safari 17+ " +
+          "(iOS 17+), or Firefox 125+. Some things may not display correctly.";
+        var key = "HAZEL_BROWSER_WARNING_DISMISSED";
+        var supported = true;
+        for (var i = 0; i < needs.length; i++) {
+          try {
+            if (!needs[i]()) supported = false;
+          } catch (e) {
+            supported = false;
+          }
+        }
+        if (supported) return;
+        try {
+          if (localStorage.getItem(key)) return;
+        } catch (e) {}
+        document.addEventListener("DOMContentLoaded", function () {
+          var banner = document.createElement("div");
+          banner.setAttribute("role", "alert");
+          banner.style.cssText =
+            "position:fixed;top:0;left:0;right:0;z-index:2147483647;" +
+            "display:flex;align-items:center;gap:1em;padding:0.5em 1em;" +
+            "background:#fff3cd;color:#533f03;font:14px sans-serif;" +
+            "border-bottom:1px solid #e0c36a;";
+          var text = document.createElement("span");
+          text.style.flex = "1";
+          text.textContent = advice;
+          var button = document.createElement("button");
+          button.textContent = "Dismiss";
+          button.style.cssText = "font:inherit;cursor:pointer;";
+          button.addEventListener("click", function () {
+            try {
+              localStorage.setItem(key, "1");
+            } catch (e) {}
+            banner.remove();
+          });
+          banner.appendChild(text);
+          banner.appendChild(button);
+          document.body.appendChild(banner);
+        });
+      })();
+    </script>
     <link rel="icon" type="image/svg" href = "img/hazelnut.svg">
 
   <script type="module" src="bundled.js"></script>
