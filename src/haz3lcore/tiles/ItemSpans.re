@@ -102,22 +102,38 @@ let is_comment = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* an `…in` item at an expression level: a definition or a directive */
+/* an `…in` item at an expression level: a definition or a directive.
+   Callers pass only `…in` tiles (Segment.is_in_tile); a form not named
+   here reads by its shape, so a new `… = … in` form is a definition */
 let in_kind = (t: Tile.t): kind =>
-  switch (Tile.label(t)) {
-  | ["let" | "type" | "module" | "theorem", ..._] => Def
-  | _ => Use
+  switch (t.form) {
+  | Compound(Let | Theorem | TypeAlias | ModuleExp) => Def
+  | Compound(Use | FilterHide | FilterEval | FilterPause | FilterDebug) => Use
+  | Compound(_)
+  | Tok(_)
+  | TokInfix(_) => Tile.is_definition_form(t) ? Def : Use
   };
 
 /* what heads a run that is a definition: at an expression level any
-   let/type/module/theorem; at a Mod level a member's `let … =`,
-   `type … =` or `module … =` (an `…in` there opens a statement) */
+   let/type/module/theorem (a member form read there mid-edit included);
+   at a Mod level a member's `let … =`, `type … =` or `module … =` (an
+   `…in` there opens a statement). ItemSpans reads only Exp and Mod
+   levels (`build`'s callers); Sig bodies are not divided yet */
 let def_head = (~sort: Sort.t, t: Tile.t): bool =>
-  switch (sort, Tile.label(t)) {
-  | (Mod, ["let" | "type" | "module", "="]) => true
+  switch (sort, t.form) {
+  | (Mod, Compound(ModLet | ModType | ModuleMod)) => true
   | (Mod, _) => false
-  | (_, ["let" | "type" | "module" | "theorem", ..._]) => true
-  | _ => false
+  | (
+      Exp,
+      Compound(
+        Let | Theorem | TypeAlias | ModuleExp | ModLet | ModType | ModuleMod |
+        SigLet |
+        SigModule,
+      ),
+    ) =>
+    true
+  | (Exp, _) => false
+  | (Drv(_) | Any | Pat | Typ | TPat | Rul | Sig | MPat, _) => false
   };
 
 /* the precedence of the operand a piece takes on its right, if any: its
