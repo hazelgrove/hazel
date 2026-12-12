@@ -8,6 +8,9 @@ type cls =
   | EvalStep
   | Focus
   | Forall
+  | Assume
+  | Have
+  | Alias
   | Parens;
 
 include TermBase.Proof;
@@ -32,6 +35,9 @@ let rec cls_of_term: Grammar.proof_term('a) => cls =
   | Parens(p) => cls_of_term(p.term)
   | AxiomStep(_) => AxiomStep
   | Forall(_, _) => Forall
+  | Assume(_, _, _) => Assume
+  | Have(_, _, _, _) => Have
+  | Alias(_, _, _) => Alias
   | EvalStep => EvalStep
   | Focus(_) => Focus;
 
@@ -44,6 +50,9 @@ let show_cls: cls => string =
   | Seq => "; (one step, then the next)"
   | AxiomStep => "rewrite"
   | Forall => "forall"
+  | Assume => "assume"
+  | Alias => "alias"
+  | Have => "have"
   | Parens => "Parenthesized proof"
   | EvalStep => "step"
   | Focus => "at";
@@ -70,7 +79,10 @@ let children = (p: t): list(t) =>
   | Seq(p1, p2) => [p1, p2]
   | Focus({body, _})
   | Parens(body)
-  | Forall(_, body) => [body]
+  | Forall(_, body)
+  | Assume(_, _, body)
+  | Alias(_, _, body) => [body]
+  | Have(_, _, sub, body) => [sub, body]
   };
 
 /* Is any step of this proof a hole? Holes in a step's arguments don't
@@ -85,13 +97,16 @@ let rec has_hole = (p: t): bool =>
   | AxiomStep(_)
   | EvalStep
   | Focus(_)
-  | Forall(_) => List.exists(~f=has_hole, children(p))
+  | Forall(_)
+  | Assume(_)
+  | Have(_)
+  | Alias(_) => List.exists(~f=has_hole, children(p))
   };
 
 /* Do the step's own arguments contain a hole? Unlike `has_hole`, this
  * skips nested sub-proofs: the stepper shows a hole in a case body as its
  * own "…" row, but a hole in an argument (a forall binder, a focus's
- * selector) has no other indicator. */
+ * selector, a fact's name) has no other indicator. */
 let rec args_have_hole = (p: t): bool => {
   module M = {
     exception Found_hole;
@@ -144,5 +159,9 @@ let rec args_have_hole = (p: t): bool => {
   | EvalStep => false
   | Focus({selector, _}) => exp(selector)
   | Forall(x, _) => pat(x)
+  | Assume(e, x, _) => exp(e) || pat(x)
+  | Alias(x, e, _) => pat(x) || exp(e)
+  /* A have's subproof is a nested proof and reports its own holes. */
+  | Have(e, x, _, _) => exp(e) || pat(x)
   };
 };

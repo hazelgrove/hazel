@@ -21,7 +21,7 @@ type t =
   | MalformedEqualityName
   /* Axiom: the named equality rule is not in scope. */
   | UnknownEquality(string)
-  /* Axiom: the cited theorem mentions variables the
+  /* Axiom / alias: the cited theorem mentions variables the
    * program has rebound since it was stated (`rebound`), so it is about
    * their earlier bindings. */
   | CitesCaptured({
@@ -57,9 +57,14 @@ type t =
   | NothingToStep
   /* Forall: incoming goal isn't a `forall`/`fun`-binder. */
   | ExpectedForallGoal
+  /* Assume: incoming goal isn't `<assumption> ==> ...`. */
+  | ExpectedImplicationGoal({assumption: Exp.t})
   /* Forall: the name the binder gives the variable is also free in the
    * goal it would be put around, so it would capture that use. */
-  | BinderCaptures({var: string});
+  | BinderCaptures({var: string})
+  /* Alias: no in-scope fact matches the cited expression. Less
+   * urgent than a broken axiom citation. */
+  | UnknownFactReverted;
 
 let compare = (a: t, b: t): int =>
   Int.compare(Variants.to_rank(a), Variants.to_rank(b));

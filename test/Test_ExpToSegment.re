@@ -1039,6 +1039,15 @@ end|}),
       {|Forall: simple|},
       {|theorem x = 1 proof forall y => at y do rewrite y end end in x|},
     ),
+    /* Proof: assume (hypothesized proposition) */
+    roundtrip_test(
+      {|Assume: simple|},
+      {|theorem x = 1 proof assume h = 2 == 2 => at y do rewrite y end end in x|},
+    ),
+    roundtrip_test(
+      {|Assume: nested|},
+      {|theorem x = 1 proof assume h2 = 2 == 2 => assume h3 = 3 == 3 => at y do rewrite y end end in x|},
+    ),
     /* Proof: a focus. The number after `index` keeps its whitespace. */
     roundtrip_test(
       {|Focus: index|},
@@ -1080,6 +1089,43 @@ end|}),
     roundtrip_test(
       {|AxiomLeftWith: simple|},
       {|theorem x = 1 proof at y do rewriteleft y with n = 2 end end in x|},
+    ),
+    roundtrip_test(
+      {|RevertWith: simple|},
+      {|theorem x = 1 proof revert y with n = 2 => at y do rewrite y end end in x|},
+    ),
+    roundtrip_test(
+      {|RevertWith: compound instantiation|},
+      {|theorem x = 1 proof revert y with n = 2 + 3 => at y do rewrite y end end in x|},
+    ),
+    /* The plain forms must keep round-tripping unchanged: `with` is only
+       absorbed by a citation step that is still missing its own shards. */
+    roundtrip_test(
+      {|Revert: plain still round-trips|},
+      {|theorem x = 1 proof revert y => at y do rewrite y end end in x|},
+    ),
+    /* Hypothesis naming. "=" is a prefix of "==" and "=>", so these pin
+       that the naming forms survive a round trip with an equality in
+       their proposition. */
+    roundtrip_test(
+      {|AssumeNamed: names the hypothesis|},
+      {|theorem x = 1 proof assume h = y == 1 => at y do rewrite h end end in x|},
+    ),
+    roundtrip_test(
+      {|HaveNamed: names the fact|},
+      {|theorem x = 1 proof have h = y == 1 proof ? => at y do rewrite h end end in x|},
+    ),
+    roundtrip_test(
+      {|Assume: plain, with an equality in its proposition|},
+      {|theorem x = 1 proof assume h = y == 1 => ? in x|},
+    ),
+    roundtrip_test(
+      {|Alias: retroactive naming|},
+      {|theorem x = 1 proof alias h = hy => at y do rewrite h end end in x|},
+    ),
+    roundtrip_test(
+      {|Alias: fact spelled out as a proposition|},
+      {|theorem x = 1 proof alias h = y == 1 => at y do rewrite h end end in x|},
     ),
     /* Module expressions: empty module roundtrip */
     roundtrip_test({|Module: empty|}, {|{}|}),
@@ -1234,6 +1280,53 @@ let defensive_idempotence_tests = (
     defensive_idempotence_test(
       {|Forall with arrow-type ascription|},
       {|forall f:(Int -> Int) -> f == f|},
+    ),
+    /* The stepper builds left-nested chains. */
+    test_case(
+      {|Left-nested proof chain ending in an assume keeps its scope|},
+      `Quick,
+      () => {
+        let flatten_left = (p: Proof.t): Proof.t =>
+          switch (p.term) {
+          | Seq({term: Parens(inner), _}, rest) => {
+              ...p,
+              term: Seq(inner, rest),
+            }
+          | _ => p
+          };
+        let grouped =
+          Test_Evaluator_Prelude.parse_exp(
+            {|theorem t = 1 == 1 proof (step; assume h = 1 == 1 => ?); step in t|},
+          );
+        let left_nested =
+          grouped
+          |> Exp.map_term(~f_exp=(continue, e) =>
+               switch (e.term) {
+               | Theorem(p, stmt, proof, body) => {
+                   ...e,
+                   term: Theorem(p, stmt, flatten_left(proof), body),
+                 }
+               | _ => continue(e)
+               }
+             );
+        let reread =
+          Test_Evaluator_Prelude.parse_exp(editable_print(left_nested));
+        check(
+          bool,
+          "reads back with parens around the chain",
+          true,
+          Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: false,
+            }).
+              exp
+          )(
+            reread,
+            grouped,
+          ),
+        );
+      },
     ),
     defensive_idempotence_test(
       {|Fun with ascribed pattern|},
@@ -2257,6 +2350,15 @@ let proof_embedded_paren_tests = {
         {|focus selector: plain fun in application head|},
         focus(built_fun_ap(), refl),
         {|theorem t = 1 == 1 proof at (fun x -> 100 / x)(y) do rewrite refl end end in t|},
+      ),
+      proof_paren_test(
+        {|assume hypothesis: fun in application head|},
+        Assume(
+          built_fun_ap(),
+          Pat.fresh(Var("h")),
+          Proof.fresh(EmptyHole),
+        ),
+        {|theorem t = 1 == 1 proof assume h = (fun x -> 100 / x)(y) => ? in t|},
       ),
       /* A built `Seq` whose left arm is a wrapping form: the wrapping
          form's body slot extends rightward (P.fun_ is looser than P.semi),

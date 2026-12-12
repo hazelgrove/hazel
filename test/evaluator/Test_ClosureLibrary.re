@@ -415,9 +415,19 @@ let tests = (
   "Evaluator.ClosureLibrary",
   [
     test_case(
+      "pin: a symbolic comparison does not step",
+      `Quick,
+      test_pin_symbolic_comparison_is_stuck,
+    ),
+    test_case(
       "a nested antecedent in parentheses is introduced",
       `Quick,
       test_parens_nested_antecedent_introduced,
+    ),
+    test_case(
+      "closed instances are fully proven, guards by evaluation",
+      `Quick,
+      test_instances,
     ),
   ],
 );
