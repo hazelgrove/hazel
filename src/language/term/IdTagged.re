@@ -126,13 +126,13 @@ type t('a) = Annotated.t('a, IdTag.t);
    step count does not, a step that copies a whole value (an ascription
    pushed through a list, before #2679).
 
-   Not counted: `mk`, `replace_temp`, and the re-id pass
-   `Exp.replace_all_ids` (the final result in `Evaluator.finish`, and each
-   variable `Substitution.in_exp` substitutes). Nor is a node built by hand,
-   as a record literal `{term, annotation}` or `{...x, term}` outside this
-   file: a copy written that way is invisible to the budgets, so build terms
-   with the constructors here. The count is global: read it around one
-   evaluation at a time, not across interleaved ones. */
+   Every node built through the constructors here or through a TermBase
+   `map_term` pass counts (the re-id `Exp.replace_all_ids`,
+   `Substitution.in_exp`, and other walks), since `map_term` rebuilds each
+   node with `with_term`. The one exception is a node built by hand, as a
+   record literal `{term, annotation}` or `{...x, term}` outside this file:
+   a copy written that way is invisible to the budgets. The count is global:
+   read it around one evaluation at a time, not across interleaved ones. */
 let built = ref(0);
 
 /* Create term with fresh id and empty secondary */
@@ -174,21 +174,25 @@ let mk =
       term: 'a,
     )
     : t('a) => {
-  term,
-  annotation: IdTag.mk(~incomplete, ~lexeme, ids, secondary),
+  incr(built);
+  {
+    term,
+    annotation: IdTag.mk(~incomplete, ~lexeme, ids, secondary),
+  };
 };
 
 let term_of = (x: Annotated.t('a, 'b)) => x.term;
-let unwrap = (x: t('a)) => (
-  x.term,
-  term' => {
-    incr(built);
-    {
-      ...x,
-      term: term',
-    };
-  },
-);
+
+/* Rebuild x around a new term, keeping its annotation. Every map_term
+   pass in TermBase rebuilds its nodes through this, so they count. */
+let with_term = (x: t('a), term': 'b): t('b) => {
+  incr(built);
+  {
+    ...x,
+    term: term',
+  };
+};
+let unwrap = (x: t('a)) => (x.term, term' => with_term(x, term'));
 let rep_id = ({annotation: {ids, _}, _}: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
@@ -218,13 +222,16 @@ let ids = ({annotation: {ids, _}, _}: t('a)) => ids;
 let replace_temp =
     ({term, annotation: {ids, secondary, incomplete, lexeme}}: t('a))
     : t('a) => {
-  term,
-  annotation: {
-    ids: List.equal(Id.equal, ids, [Id.invalid]) ? [Id.mk()] : ids,
-    secondary,
-    incomplete,
-    lexeme,
-  },
+  incr(built);
+  {
+    term,
+    annotation: {
+      ids: List.equal(Id.equal, ids, [Id.invalid]) ? [Id.mk()] : ids,
+      secondary,
+      incomplete,
+      lexeme,
+    },
+  };
 };
 
 module FreshGrammar =

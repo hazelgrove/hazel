@@ -374,9 +374,9 @@ and Exp: {
         ~f_rul,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
-      ...exp,
-      term:
+    let rec_call = ({term, _} as exp: t) =>
+      IdTagged.with_term(
+        exp,
         switch (term) {
         | EmptyHole
         | Invalid(_)
@@ -470,7 +470,7 @@ and Exp: {
             exp_map_term(body),
           )
         },
-    };
+      );
     x |> f_exp(rec_call);
   };
 }
@@ -549,9 +549,9 @@ and Pat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
-      ...exp,
-      term:
+    let rec_call = ({term, _} as exp: t) =>
+      IdTagged.with_term(
+        exp,
         switch (term) {
         | EmptyHole
         | Invalid(_)
@@ -572,7 +572,7 @@ and Pat: {
         | Projector(data, p) => Projector(data, pat_map_term(p))
         | Asc(e, t) => Asc(pat_map_term(e), typ_map_term(t))
         },
-    };
+      );
     x |> f_pat(rec_call);
   };
 }
@@ -667,9 +667,9 @@ and Typ: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
-      ...exp,
-      term:
+    let rec_call = ({term, _} as exp: t) =>
+      IdTagged.with_term(
+        exp,
         switch (term) {
         | Unknown(Hole(EmptyHole))
         | Unknown(Hole(Invalid(_)))
@@ -747,7 +747,7 @@ and Typ: {
             ),
           )
         },
-    };
+      );
     x |> f_typ(rec_call);
   };
 }
@@ -804,16 +804,16 @@ and TPat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
-      ...exp,
-      term:
+    let rec_call = ({term, _} as exp: t) =>
+      IdTagged.with_term(
+        exp,
         switch (term) {
         | EmptyHole
         | Invalid(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         },
-    };
+      );
     x |> f_tpat(rec_call);
   };
 
@@ -898,9 +898,9 @@ and Rul: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
-      ...exp,
-      term:
+    let rec_call = ({term, _} as exp: t) =>
+      IdTagged.with_term(
+        exp,
         switch (term) {
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
@@ -913,7 +913,7 @@ and Rul: {
             ),
           )
         },
-    };
+      );
     x |> f_rul(rec_call);
   };
 }
@@ -1028,9 +1028,9 @@ and Mod: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as m: t) => {
-      ...m,
-      term:
+    let rec_call = ({term, _} as m: t) =>
+      IdTagged.with_term(
+        m,
         switch (term) {
         | EmptyHole
         | Invalid(_) => term
@@ -1040,7 +1040,7 @@ and Mod: {
         | ModExp(e) => ModExp(exp_map_term(e))
         | ModuleMod(mp, e) => ModuleMod(mpat_map_term(mp), exp_map_term(e))
         },
-    };
+      );
     x |> f_mod(rec_call);
   };
 }
@@ -1131,9 +1131,9 @@ and Sig: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as s: t) => {
-      ...s,
-      term:
+    let rec_call = ({term, _} as s: t) =>
+      IdTagged.with_term(
+        s,
         switch (term) {
         | EmptyHole
         | Invalid(_) => term
@@ -1141,7 +1141,7 @@ and Sig: {
         | SigLet(p) => SigLet(pat_map_term(p))
         | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
         },
-    };
+      );
     x |> f_sig(rec_call);
   };
 }
@@ -1210,9 +1210,9 @@ and MPat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec rec_call = ({term, _} as mp: t) => {
-      ...mp,
-      term:
+    let rec rec_call = ({term, _} as mp: t) =>
+      IdTagged.with_term(
+        mp,
         switch (term) {
         | EmptyHole
         | Invalid(_)
@@ -1220,7 +1220,7 @@ and MPat: {
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | Asc(inner, ty) => Asc(f_mpat(rec_call, inner), typ_map_term(ty))
         },
-    };
+      );
     x |> f_mpat(rec_call);
   };
 }

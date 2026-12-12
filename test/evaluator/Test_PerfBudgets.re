@@ -157,15 +157,16 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,464 nodes on 2026-10-16 */
+  /* 17,466 nodes on 2026-12-12, with map_term passes counted */
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_200, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 90 nodes on 2026-10-16 */
+  /* 747 nodes on 2026-12-12: 90 before map_term passes were counted, the
+     rest the incremental cache's walks over the reused result */
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=100,
+    ~budget=820,
     rerun,
   );
 };
@@ -206,8 +207,27 @@ let typed_test = () => {
      the point of the nodes budget above, but a step regression here
      should still fail */
   within_budget("typed rows", ~budget=215_000, steps);
-  /* 21,155 nodes on 2026-10-16, with #2679 */
+  /* 21,157 nodes on 2026-12-12, with #2679 and map_term passes counted */
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
+};
+
+/* The re-id pass builds a fresh copy of every node, through map_term: the
+   counter must see those nodes, or a regression that copies values by
+   re-id or substitution is invisible to the node budgets. */
+let replace_all_ids_test = () => {
+  let exp = parse_exp("[1, 2, 3, 4, 5]");
+  let before = IdTagged.built^;
+  let _ = Exp.replace_all_ids(exp);
+  let built = IdTagged.built^ - before;
+  check(
+    bool,
+    Printf.sprintf(
+      "re-id of a 6-node list counts at least 6 nodes, counted %d",
+      built,
+    ),
+    true,
+    built >= 6,
+  );
 };
 
 /* The performance report's work counter (bench/perf_work.re) counts under
@@ -244,6 +264,11 @@ let tests = (
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Re-id through map_term: nodes counted",
+      `Quick,
+      replace_all_ids_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",
