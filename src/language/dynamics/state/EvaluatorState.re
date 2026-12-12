@@ -18,20 +18,11 @@ open Util;
  most of the work in appending states.
  */
 
-/* Keep the original predicate and its bindings for the drawer stepper. */
-[@deriving (show({with_path: false}), sexp, yojson)]
-type failed_run = {
-  predicate: Exp.t,
-  env: Environment.t(Exp.t),
-};
-
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   initial_step_count: int,
   theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
   tests: TestMap.t,
-  [@default Id.Map.empty]
-  failed_runs: Id.Map.t(list(failed_run)),
   probes: Sample.Map.t,
   /* In-flight observation spans (the trace fold's bracket stack).
    * Pushed at SpanOpen, enriched by CallEnter, popped+minted into
@@ -58,6 +49,7 @@ type effect =
   | RecordTest({
       exp: DHExp.t,
       predicate: DHExp.t,
+      result: DHExp.t,
       status: TestStatus.t,
       hint: string,
     })
@@ -76,7 +68,6 @@ type effect =
 let empty: t = {
   initial_step_count: 0,
   tests: TestMap.empty,
-  failed_runs: Id.Map.empty,
   probes: Sample.Map.empty,
   obs_opens: [],
   obs_trace: [],
@@ -99,16 +90,6 @@ let shift_sample = (delta: int, s: Sample.t): Sample.t => {
   step_end: s.step_end + delta,
 };
 
-/* Lists are in evaluation order. A summarized segment still contains
- * enough runs to preserve the first ten and the latest across appends. */
-let append_failed_runs = (id, runs, recorded) => {
-  let combined = Option.value(Id.Map.find(recorded, id), ~default=[]) @ runs;
-  let kept =
-    List.length(combined) <= 11
-      ? combined : List.take(combined, 10) @ [List.last_exn(combined)];
-  Id.Map.set(recorded, ~key=id, ~data=kept);
-};
-
 /* Merge `ext` into `base`, shifting probe step bounds when the timelines
  * don't line up (base.step_count vs ext.initial_step_count). */
 let append = (base: t, ext: t): t => {
@@ -129,7 +110,11 @@ let append = (base: t, ext: t): t => {
           | Some(l) => l
           | None => []
           };
-        Id.Map.set(acc, ~key=id, ~data=samples @ existing);
+        Id.Map.set(
+          acc,
+          ~key=id,
+          ~data=Sample.Map.cap_failed_runs(samples @ existing),
+        );
       },
     );
   let tests =
@@ -154,11 +139,6 @@ let append = (base: t, ext: t): t => {
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
     probes,
     tests,
-    failed_runs:
-      Id.Map.fold(
-        ext.failed_runs, ~init=base.failed_runs, ~f=(~key, ~data, acc) =>
-        append_failed_runs(key, data, acc)
-      ),
     theorems: ext.theorems @ base.theorems,
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
@@ -203,8 +183,6 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
 };
 
 let get_tests = ({tests, _}) => tests;
-
-let get_failed_runs = ({failed_runs, _}: t) => failed_runs;
 
 let get_probes = ({probes, _}) => probes;
 
@@ -273,39 +251,47 @@ let update =
             | None => state
             };
           (CallStack.add_entry(call_stack, frame), state);
-        | RecordTest({exp, predicate, status, hint}) =>
+        | RecordTest({exp, predicate, result, status, hint}) =>
           let id = DHExp.rep_id(exp);
-          let (replay_predicate, failed_runs) =
-            switch (status) {
-            | Fail => (
-                Some(Substitution.in_exp(env, predicate)),
-                append_failed_runs(
-                  id,
-                  [
-                    {
-                      predicate,
-                      env,
-                    },
-                  ],
-                  state.failed_runs,
-                ),
-              )
-            | Pass
-            | Indet => (None, state.failed_runs)
+          let predicate_id = DHExp.rep_id(predicate);
+          let state =
+            switch (
+              status,
+              Id.Map.find(eval_info.failed_test_targets, predicate_id),
+            ) {
+            | (Fail, Some(spec)) =>
+              let step = state.step_count;
+              let sample =
+                Sample.mk(
+                  ~origin=FailedTest,
+                  ~step_start=step,
+                  ~step_end=step,
+                  predicate_id,
+                  result,
+                  env,
+                  call_stack,
+                  spec,
+                );
+              record_event(state, ObsTrace.Minted(sample));
+            | (Fail, None)
+            | (Pass | Indet, _) => state
             };
           let report: TestMap.instance_report = {
             exp,
             status,
             hint,
-            replay_predicate,
+            replay_predicate:
+              switch (status) {
+              | Fail => Some(Substitution.in_exp(env, predicate))
+              | Pass
+              | Indet => None
+              },
           };
-          let tests = TestMap.extend((id, report), state.tests);
           (
             call_stack,
             {
               ...state,
-              tests,
-              failed_runs,
+              tests: TestMap.extend((id, report), state.tests),
             },
           );
         | RecordPatMatch({samples: sample_closures, _}) =>

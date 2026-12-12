@@ -68,6 +68,7 @@ module Update = {
       (
         ~settings: Calc.t(CoreSettings.t),
         ~ctx: Calc.t(SemanticCtx.t),
+        ~substitutions=Builtins.env_init,
         elab: Calc.t(Exp.t),
         ~ana=Calc.OldValue(Typ.fresh(Unknown(SynSwitch))),
         {cached_elab_subst, root}: Model.t,
@@ -78,7 +79,7 @@ module Update = {
       |> {
         open Calc.Syntax;
         let.calc elab = elab;
-        elab |> Substitution.in_exp(Builtins.env_init) |> Exp.replace_all_ids;
+        elab |> Substitution.in_exp(substitutions) |> Exp.replace_all_ids;
       };
     let (root, _, _) =
       StepperBase.Stepper.calculate(

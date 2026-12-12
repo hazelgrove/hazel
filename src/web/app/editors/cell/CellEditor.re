@@ -154,6 +154,7 @@ module Update = {
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~tail_probe=false,
+        ~test_drawers=true,
         ~proofs=Haz3lcore.AutoProbePerform.NoProofs,
         /* drawers' rows as rendered (Globals.drawer_rows) */
         ~measured_drawers=Id.Map.empty,
@@ -171,6 +172,7 @@ module Update = {
         ~settings,
         ~autoprobe_mode,
         ~tail_probe,
+        ~test_drawers,
         ~proofs,
         ~is_edited,
         ~statics_mode,
@@ -232,6 +234,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~tail_probe,
+          ~test_drawers,
           ~proofs,
           ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
           ~stitch,

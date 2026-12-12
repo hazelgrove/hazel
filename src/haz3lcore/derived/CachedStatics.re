@@ -109,7 +109,10 @@ let compute_targets =
 let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
   Id.Map.merge_skewed(
     Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
-    Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+    Id.Map.filter_map(
+      z.refractors.multis.ephemerals, ~f=(e: Refractors.entry) =>
+      e.test_drawer ? None : Some()
+    ),
     ~combine=(~key as _, _, _) =>
     ()
   );

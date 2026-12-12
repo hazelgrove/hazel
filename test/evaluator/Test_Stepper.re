@@ -15,86 +15,121 @@ let tests = (
   "Evaluator.Stepper",
   [
     test_case(
-      "Keep the first ten failures and latest failure per test",
+      "Failed tests produce bounded predicate probe samples",
       `Quick,
       () => {
         let calls =
           List.init(25, ~f=i => Printf.sprintf("check(%d); ", i + 1))
           |> String.concat(~sep="");
-        let program =
-          parse_exp(
-            "let check = fun x -> test x == 0 end in "
-            ++ calls
-            ++ {|check(0); hint "Other" test false end; test true end; ()|},
-          )
-          |> elaborate;
-        let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, program);
-        let snapshots = EvaluatorState.get_failed_runs(state);
-        let reports = EvaluatorState.get_tests(state);
-        let runs_for = id =>
-          Option.value_exn(Util.Id.Map.find(snapshots, id));
-        switch (reports) {
-        | [(id, reports), (hinted, _), (passing, _)] =>
-          let runs = runs_for(id);
-          let values = snapshot_runs =>
-            List.map(snapshot_runs, ~f=({env, _}: EvaluatorState.failed_run) =>
-              Environment.lookup(env, "x")
-            );
-          let expected = List.init(10, ~f=i => i + 1) @ [25];
+        let (info_map, program) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp(
+              "let unused = 99 in let f = fun x -> x + 1 in "
+              ++ "let check = fun x -> test f(x) == 1 end in "
+              ++ calls
+              ++ {|check(0); hint "Other" test false end; test true end; ()|},
+            ),
+          );
+        let eval_info =
+          EvalInfo.of_info_map(
+            ~probe_all=false,
+            ~targets=Sample.no_targets,
+            info_map,
+          );
+        let (_, state) =
+          Evaluator.evaluate(~env=Builtins.env_init, ~eval_info, program);
+        let probes = EvaluatorState.get_probes(state);
+        let all_samples =
+          Util.Id.Map.to_alist(probes) |> List.concat_map(~f=snd);
+        let predicate_samples =
+          List.filter(all_samples, ~f=(sample: Sample.t) =>
+            List.exists(sample.env, ~f=(entry: Sample.Env.entry) =>
+              String.equal(entry.binding.name, "x")
+            )
+          );
+        let values = samples =>
+          List.map(samples, ~f=(sample: Sample.t) =>
+            List.find_map(sample.env, ~f=(entry: Sample.Env.entry) =>
+              switch (entry.value) {
+              | Val(value) when String.equal(entry.binding.name, "x") =>
+                Some(value)
+              | _ => None
+              }
+            )
+          );
+        let expected =
+          List.init(10, ~f=i => i + 1)
+          @ [25]
+          |> List.map(~f=n => Some(IdTagged.FreshGrammar.Exp.int(n)));
+        switch (predicate_samples) {
+        | [latest, ..._] =>
           check(
             list(option(dhexp_typ)),
-            "each failure keeps its invocation's bindings",
-            List.map(expected, ~f=n =>
-              Some(IdTagged.FreshGrammar.Exp.int(n))
-            ),
-            values(runs),
-          );
-          check(
-            int,
-            "ordinary run reports remain complete",
-            26,
-            List.length(reports),
-          );
-          check(
-            option(dhexp_typ),
-            "a hinted failure keeps its predicate",
-            Some(parse_exp("false")),
-            List.hd(runs_for(hinted))
-            |> Option.map(~f=(run: EvaluatorState.failed_run) =>
-                 run.predicate
-               ),
+            "first ten and latest contain their own bindings",
+            expected,
+            values(List.rev(predicate_samples)),
           );
           check(
             bool,
-            "passing tests have no snapshots",
+            "capture only the predicate's bindings, with functions retained",
             true,
-            Option.is_none(Util.Id.Map.find(snapshots, passing)),
+            List.for_all(predicate_samples, ~f=(sample: Sample.t) =>
+              List.length(sample.env) == 2
+              && List.exists(sample.env, ~f=(entry: Sample.Env.entry) =>
+                   String.equal(entry.binding.name, "f")
+                   && (
+                     switch (entry.value) {
+                     | Val(_) => true
+                     | Opaque => false
+                     }
+                   )
+                 )
+            ),
           );
-          let segment = segment_runs => {
+          check(
+            int,
+            "one additional sample for the hinted failure, none for the passes",
+            12,
+            List.length(all_samples),
+          );
+          check(
+            bool,
+            "all samples record false with a failed test origin",
+            true,
+            List.for_all(all_samples, ~f=(sample: Sample.t) =>
+              Sample.equal_origin(sample.origin, FailedTest)
+              && (
+                switch (sample.value.term) {
+                | Atom(Bool(false)) => true
+                | _ => false
+                }
+              )
+            ),
+          );
+          let segment = samples => {
             ...EvaluatorState.empty,
-            failed_runs:
-              Util.Id.Map.set(Util.Id.Map.empty, ~key=id, ~data=segment_runs),
+            probes:
+              Util.Id.Map.set(
+                Sample.Map.empty,
+                ~key=latest.syntax_id,
+                ~data=samples,
+              ),
           };
-          let latest = List.last_exn(runs);
-          let later_runs = List.init(11, ~f=_ => latest);
+          let base = segment(List.tl_exn(predicate_samples));
+          let ext = segment(List.init(11, ~f=_ => latest));
           let merged =
-            EvaluatorState.append(
-              segment(List.take(runs, 10)),
-              segment(later_runs),
-            )
-            |> EvaluatorState.get_failed_runs;
+            EvaluatorState.append(base, ext) |> EvaluatorState.get_probes;
+          let retained =
+            Option.value_exn(Sample.Map.lookup(latest.syntax_id, merged));
           check(
             list(option(dhexp_typ)),
-            "append keeps earlier failures and the latest from a summarized segment",
-            List.map(expected, ~f=n =>
-              Some(IdTagged.FreshGrammar.Exp.int(n))
-            ),
-            values(Option.value_exn(Util.Id.Map.find(merged, id))),
+            "append keeps early samples from the base and latest from the extension",
+            expected,
+            values(retained),
           );
-        | _ =>
-          fail(
-            "Expected a repeated test, a hinted failure and a passing test",
-          )
+        | [] => fail("Expected probe samples without a manual probe")
         };
       },
     ),

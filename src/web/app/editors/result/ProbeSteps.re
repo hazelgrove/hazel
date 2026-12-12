@@ -1,8 +1,7 @@
 open Util;
 open Language;
 
-/* The stepper a probe drawer shows for one sample: the probed expression,
-   closed over the sample's values, stepped from there. */
+/* The stepper a probe drawer shows for one sample. */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
@@ -10,6 +9,10 @@ type t = {
   /* None until the sample is there with its function values, which a
      sample keeps only while its probe steps */
   exp: option(Exp.t),
+  /* Kept in the stepper's environment so a failed predicate starts with
+     f(2), even when the editor folds the definition of f. */
+  [@default []]
+  functions: list((string, Exp.t)),
   stepper: StepperView.Model.t,
   /* the stepper took an action since it was last calculated */
   dirty: bool,
@@ -22,6 +25,7 @@ type t = {
 let init = (span: Sample.span_ref): t => {
   span,
   exp: None,
+  functions: [],
   stepper: StepperView.Model.init,
   dirty: false,
   focus: None,
@@ -36,13 +40,13 @@ let rec steps = (a: StepperView.Update.t): bool =>
   | _ => true
   };
 
-let closed_exp =
+let step_start =
     (
       ~info_map: Statics.Map.t,
       ~dynamics: Dynamics.Map.t,
       span: Sample.span_ref,
     )
-    : option(Exp.t) => {
+    : option((Exp.t, list((string, Exp.t)))) => {
   open OptUtil.Syntax;
   let* info = Statics.Map.lookup_exp(span.probe_id, info_map);
   let* samples = Dynamics.Map.lookup(span.probe_id, dynamics);
@@ -56,7 +60,28 @@ let closed_exp =
          }
        )
     |> OptUtil.sequence;
-  info.elab_term |> Substitution.in_exp(Environment.of_list(bindings));
+  let failed_predicate =
+    List.exists(samples, ~f=(s: Sample.t) =>
+      Sample.equal_origin(s.origin, FailedTest)
+    );
+  let rec is_function = (exp: Exp.t) =>
+    switch (exp.term) {
+    | Fun(_)
+    | TypFun(_)
+    | FixF(_)
+    | BuiltinFun(_) => true
+    | Asc(inner, _)
+    | Parens(inner) => is_function(inner)
+    | _ => false
+    };
+  let (functions, values) =
+    List.partition_tf(bindings, ~f=((_, d)) =>
+      failed_predicate && is_function(d)
+    );
+  (
+    Substitution.in_exp(Environment.of_list(values), info.elab_term),
+    functions,
+  );
 };
 
 let ctx =
@@ -82,11 +107,17 @@ let calculate =
       | _ => init(span)
       };
     /* a run in progress may lack the sample: keep the last one */
-    let exp =
-      switch (closed_exp(~info_map, ~dynamics, span)) {
-      | Some(e) => Some(e)
-      | None => ps.exp
+    let (exp, functions) =
+      switch (step_start(~info_map, ~dynamics, span)) {
+      | Some((e, fs)) => (Some(e), fs)
+      | None => (ps.exp, ps.functions)
       };
+    let same_functions =
+      List.equal(
+        ((a, x), (b, y)) => String.equal(a, b) && Exp.fast_equal(x, y),
+        functions,
+        ps.functions,
+      );
     let same_exp =
       switch (exp, ps.exp) {
       | (Some(a), Some(b)) => phys_equal(a, b) || Exp.fast_equal(a, b)
@@ -98,7 +129,11 @@ let calculate =
       | Some(p) => !phys_equal(p, ps)
       | None => true
       };
-    if (!fresh && same_exp && !ps.dirty && !Calc.is_new(settings)) {
+    if (!fresh
+        && same_exp
+        && same_functions
+        && !ps.dirty
+        && !Calc.is_new(settings)) {
       prev;
     } else {
       Haz3lcore.ProbeProj.Settings.redraw();
@@ -114,15 +149,33 @@ let calculate =
           | Some(o) when same_exp => o
           | _ => e
           };
+        let ctx =
+          switch (functions, Statics.Map.lookup_exp(span.probe_id, info_map)) {
+          | ([_, ..._], Some(info)) =>
+            SemanticCtx.of_ctx_and_env(
+              info.ctx,
+              Environment.add_bindings(Builtins.closure_env, functions),
+            )
+          | _ => ctx
+          };
         Some({
           ...ps,
           span,
           exp: Some(e),
+          functions,
           stepper:
             StepperView.Update.calculate(
               ~settings,
-              ~ctx=OldValue(ctx),
-              same_exp && !fresh ? OldValue(e) : NewValue(e),
+              ~ctx=same_functions ? OldValue(ctx) : NewValue(ctx),
+              /* Preserve names resolved by the sample context, including
+                 cases where a local function shadows a builtin. */
+              ~substitutions=
+                List.fold_left(
+                  functions, ~init=Builtins.env_init, ~f=(env, (name, _)) =>
+                  Environment.extend(env, (name, Exp.fresh(Var(name))))
+                ),
+              same_exp && same_functions && !fresh
+                ? OldValue(e) : NewValue(e),
               ps.stepper,
             ),
           dirty: false,

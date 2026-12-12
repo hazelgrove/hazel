@@ -35,6 +35,10 @@ open Util;
 type entry = {
   kind: ProjectorCore.Kind.t,
   model: string,
+  /* A display-only probe supplied by a failed test, never a target
+     for another evaluation of the predicate. */
+  [@default false]
+  test_drawer: bool,
 };
 
 module Map = {
@@ -116,7 +120,8 @@ let for_serialization = (refractors: t): t => {
 /* Refractors store a simplified `entry` type in Zipper.Refractor.Map
  * (just kind + model), avoiding redundant id/syntax in serialization.
  * When the full Base.projector is needed for rendering, use `to_projector`. */
-let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
+let mk_entry =
+    (~model=?, ~test_drawer=false, kind: ProjectorCore.Kind.t): entry => {
   let (module P) = ProjectorInit.to_module(kind);
   let model =
     model
@@ -131,6 +136,7 @@ let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
   {
     kind,
     model,
+    test_drawer,
   };
 };
 

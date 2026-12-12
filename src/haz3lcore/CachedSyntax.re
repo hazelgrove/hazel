@@ -140,6 +140,7 @@ let mk_refractor_rows =
       let info =
         ProjectorInfo.mk_info(
           p,
+          ~test_drawer=entry.test_drawer,
           ~sample_focus=z.refractors.sample_focus,
           ~statics=info_map,
           ~dynamics=dyn_map,

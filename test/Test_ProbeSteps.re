@@ -197,15 +197,16 @@ let starts = () => {
   let z = parsed();
   let (info_map, s) = eval(~targets=targets(~full=true, z), z);
   switch (
-    Web.ProbeSteps.closed_exp(
+    Web.ProbeSteps.step_start(
       ~info_map,
       ~dynamics=EvaluatorState.get_probes(s),
       span(z),
     ),
     samples(s),
   ) {
-  | (Some(e), [sample]) =>
-    let (v, _) = Evaluator.evaluate(~env=Builtins.env_init, e);
+  | (Some((e, functions)), [sample]) =>
+    let env = Environment.add_bindings(Builtins.env_init, functions);
+    let (v, _) = Evaluator.evaluate(~env, e);
     check(bool, "the sample's value", true, Exp.fast_equal(v, sample.value));
   | (None, _) => Alcotest.fail("no closed expression")
   | (_, _) => Alcotest.fail("expected one sample")
@@ -221,7 +222,7 @@ let starts = () => {
     bool,
     "an elided sample waits",
     true,
-    Web.ProbeSteps.closed_exp(
+    Web.ProbeSteps.step_start(
       ~info_map,
       ~dynamics=EvaluatorState.get_probes(s),
       span(z),

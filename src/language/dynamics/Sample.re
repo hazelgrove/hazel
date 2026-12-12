@@ -67,17 +67,30 @@ module Env = {
    * being used in the live probe UI, for (putative, unbenchmarked)
    * performance purposes for worker de/serialization */
   let elide =
-      (~full=false, env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
-    switch ((d |> DHExp.strip_ascriptions).term) {
+      (
+        ~full=false,
+        ~preserve_ascriptions=false,
+        env: Environment.t(Exp.t),
+        d: DHExp.t,
+      )
+      : elided_value => {
+    let visible = preserve_ascriptions ? d : DHExp.strip_ascriptions(d);
+    switch (visible.term) {
     | Fun(_)
     | FixF(_)
     | Closure(_)
     | BuiltinFun(_) when !full => Opaque
-    | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
+    | _ => Val(Substitution.in_exp(env, visible))
     };
+  };
 
   let mk_entry =
-      (~full=false, env: Environment.t(Exp.t), {name, id, _}: Binding.t) =>
+      (
+        ~full=false,
+        ~preserve_ascriptions=false,
+        env: Environment.t(Exp.t),
+        {name, id, _}: Binding.t,
+      ) =>
     switch (Environment.lookup(env, name)) {
     | Some(d) =>
       let binding =
@@ -87,13 +100,22 @@ module Env = {
         };
       Some({
         binding,
-        value: elide(~full, env, d),
+        value: elide(~full, ~preserve_ascriptions, env, d),
       });
     | None => None
     };
 
-  let filter = (~full=false, env: Environment.t(Exp.t), bound_in: Binding.s) =>
-    List.filter_map(~f=mk_entry(~full, env), bound_in);
+  let filter =
+      (
+        ~full=false,
+        ~preserve_ascriptions=false,
+        env: Environment.t(Exp.t),
+        bound_in: Binding.s,
+      ) =>
+    List.filter_map(
+      ~f=mk_entry(~full, ~preserve_ascriptions, env),
+      bound_in,
+    );
 
   /* Remove opaque values (like function literals) from environment entries */
   let remove_opaques: list(entry) => list(entry) =
@@ -108,6 +130,7 @@ module Env = {
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type origin =
   | Probe
+  | FailedTest
   | Print; /* Print statements for probes study */
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -121,7 +144,7 @@ type t = {
   frame: option(CallStack.frame),
   time: float, /* Time of evaluation */
   seq: int, /* Sequence number: a count index of each sample taken */
-  origin, /* Is this sample from a probe or a print statement */
+  origin,
   step_start: int, /* Step count when expression began evaluation */
   step_end: int /* Step count when expression finished evaluation */
 };
@@ -152,7 +175,13 @@ let mk =
     ),
   syntax_id,
   value,
-  env: Env.filter(~full=spec.full, env, spec.refs),
+  env:
+    Env.filter(
+      ~full=spec.full,
+      ~preserve_ascriptions=equal_origin(origin, FailedTest),
+      env,
+      spec.refs,
+    ),
   call_stack: stack,
   args,
   frame,
@@ -184,10 +213,39 @@ module Map = {
       f(id, List.rev(samples), acc)
     );
 
+  let max_early_failed_runs = 10;
+
+  /* Raw samples are newest-first. Drop the middle failures without
+   * dropping ordinary probe samples on the same predicate. */
+  let cap_failed_runs = samples => {
+    let failures =
+      List.count(samples, ~f=(s: sample) =>
+        equal_origin(s.origin, FailedTest)
+      );
+    if (failures <= max_early_failed_runs + 1) {
+      samples;
+    } else {
+      let seen = ref(0);
+      List.filter(samples, ~f=(s: sample) =>
+        if (!equal_origin(s.origin, FailedTest)) {
+          true;
+        } else {
+          seen := seen^ + 1;
+          seen^ == 1 || seen^ > failures - max_early_failed_runs;
+        }
+      );
+    };
+  };
+
   let extend = (id, report, map: t) =>
     Id.Map.change(map, id, ~f=opt =>
       switch (opt) {
-      | Some(a) => Some([report, ...a])
+      | Some(a) =>
+        let samples = [report, ...a];
+        Some(
+          equal_origin(report.origin, FailedTest)
+            ? cap_failed_runs(samples) : samples,
+        );
       | None => Some([report])
       }
     );
@@ -208,7 +266,9 @@ module Map = {
       List.exists(
         ~f=
           (s: sample) =>
-            !List.is_empty(sample.call_stack) && List.is_empty(s.call_stack),
+            !equal_origin(s.origin, FailedTest)
+            && !List.is_empty(sample.call_stack)
+            && List.is_empty(s.call_stack),
         existing,
       )
     | None => false

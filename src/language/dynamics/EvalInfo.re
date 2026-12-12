@@ -25,12 +25,16 @@ type entry = {
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
-  targets: Sample.targets /* IDs of expressions/patterns to sample */
+  targets: Sample.targets, /* IDs of expressions/patterns to sample */
+  /* Capture only the predicate's free bindings, including functions. */
+  [@default Id.Map.empty]
+  failed_test_targets: Sample.targets,
 };
 
 let empty: t = {
   statics: Id.Map.empty,
   targets: Sample.no_targets,
+  failed_test_targets: Sample.no_targets,
 };
 
 let find_opt = (id: Id.t, map: t): option(entry) =>
@@ -92,5 +96,23 @@ let of_info_map =
         }
       ),
     targets,
+    failed_test_targets:
+      Id.Map.fold(
+        info_map, ~init=Sample.no_targets, ~f=(~key as _, ~data, acc) =>
+        switch (data) {
+        | Info.InfoExp({
+            elab_term:
+              {term: Test(predicate) | HintedTest(predicate, _), _},
+            _,
+          }) =>
+          let id = Exp.rep_id(predicate);
+          let spec: Sample.capture_spec = {
+            refs: StaticsBase.Map.refs_in(info_map, id),
+            full: true,
+          };
+          Id.Map.set(acc, ~key=id, ~data=spec);
+        | _ => acc
+        }
+      ),
   };
 };

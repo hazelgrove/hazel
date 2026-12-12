@@ -39,7 +39,7 @@ type event =
       arg: CallStack.elided_value,
       stack: CallStack.t,
     }) /* stack BEFORE entering, the enter's identity */
-  /* Point observations (pattern probes, prints) arrive pre-assembled. */
+  /* Point observations (pattern probes, failed tests, prints) arrive pre-assembled. */
   | Minted(Sample.t);
 
 /* An in-flight observation span: pushed at SpanOpen, enriched by a
@@ -64,7 +64,8 @@ let init: fold = {
 };
 
 let add_sample = (probes, sample: Sample.t) =>
-  Sample.Map.dominated(sample, probes)
+  !Sample.equal_origin(sample.origin, FailedTest)
+  && Sample.Map.dominated(sample, probes)
     ? probes : Sample.Map.extend(sample.syntax_id, sample, probes);
 
 /* The single fold transition, used incrementally by

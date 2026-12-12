@@ -1124,7 +1124,8 @@ let sample_primary_actions =
   /* a variable's or pattern's steps are just its value */
   let steps =
     switch (ctx.statics) {
-    | InfoExp({user_term: {term: Var(_), _}, _}) => false
+    | InfoExp({user_term: {term: Var(_), _}, _}) =>
+      Sample.equal_origin(sample.origin, FailedTest)
     | InfoExp(_) => true
     | _ => false
     };
@@ -1448,6 +1449,8 @@ let sample_view =
     ~attrs=[
       Attr.classes(sample_classes),
       Attr.create("data-sample-id", string_of_int(sample.id)),
+      ...Sample.equal_origin(sample.origin, FailedTest)
+           ? [Attr.title("Failed test. Right-click to show steps.")] : [],
     ],
     [
       value_view(

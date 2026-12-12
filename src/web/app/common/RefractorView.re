@@ -140,6 +140,7 @@ let mk_data =
        let info =
          ProjectorInfo.mk_info(
            p,
+           ~test_drawer=entry.test_drawer,
            ~sample_focus,
            ~statics,
            ~dynamics,

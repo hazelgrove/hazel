@@ -191,6 +191,7 @@ module Update = {
         ~autoprobe_mode: AutoProbe.t,
         /* the ⇓ toggle's probe on the program's last expression */
         ~tail_probe=false,
+        ~test_drawers=false,
         /* drawers holding theorems' proofs */
         ~proofs=AutoProbePerform.NoProofs,
         ~is_edited,
@@ -219,6 +220,23 @@ module Update = {
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
+    let zipper =
+      if (!test_drawers
+          || phys_equal(new_dynamics, syntax.shape_dyn_map)
+          && phys_equal(statics.info_map, syntax.shape_info_map)
+          && phys_equal(zipper.refractors.manuals, syntax.cached_manuals)
+          && phys_equal(
+               zipper.refractors.multis.ephemerals,
+               syntax.cached_ephemerals,
+             )) {
+        zipper;
+      } else {
+        ProbePerform.update_test_drawers(
+          ~dynamics=new_dynamics,
+          ~info_map=statics.info_map,
+          zipper,
+        );
+      };
     let syntax =
       PerfTimer.time("editor-syntax", () =>
         CachedSyntax.calculate(

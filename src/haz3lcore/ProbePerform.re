@@ -44,7 +44,8 @@ let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
 
 let has_no_probes = (z: Zipper.t): bool =>
   List.is_empty(z.refractors.manuals)
-  && Id.Map.is_empty(z.refractors.multis.ids);
+  && Id.Map.is_empty(z.refractors.multis.ids)
+  && !Id.Map.exists(z.refractors.multis.ephemerals, ~f=e => e.test_drawer);
 
 let maybe_reset_cursor = (z: Zipper.t): Zipper.t =>
   has_no_probes(z) ? SampleFocusPerform.reset(z) : z;
@@ -237,6 +238,39 @@ let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
     z,
   );
 
+/* A failed predicate has samples even without a user-placed probe.
+   Reconcile those drawers before measuring the editor. Preserve the
+   model across evaluations and let explicit probes own their site. */
+let update_test_drawers =
+    (~dynamics: Dynamics.Map.t, ~info_map: Statics.Map.t, z: Zipper.t) => {
+  let old = z.refractors.multis.ephemerals;
+  let has_failure = samples =>
+    List.exists(samples, ~f=(s: Sample.t) =>
+      Sample.equal_origin(s.origin, FailedTest)
+    );
+  let keep = Id.Map.filter(old, ~f=(e: Refractors.entry) => !e.test_drawer);
+  let next =
+    Id.Map.fold(dynamics, ~init=keep, ~f=(~key as id, ~data as samples, acc) =>
+      if (Id.Map.mem(acc, id)
+          || !has_failure(samples)
+          || !Id.Map.mem(info_map, id)
+          || List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal)) {
+        acc;
+      } else {
+        let entry =
+          switch (Id.Map.find(old, id)) {
+          | Some(e) => e
+          /* Start like an ordinary probe. Only Show steps needs the full row,
+             so failures on the same source line don't cover each other. */
+          | None => Refractors.mk_entry(~test_drawer=true, Probe)
+          };
+        Id.Map.set(acc, ~key=id, ~data=entry);
+      }
+    );
+  Id.Map.equal(Refractors.equal_entry, old, next)
+    ? z : Zipper.update_ephemerals(_ => next, z);
+};
+
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
   let auto_ids =
@@ -295,14 +329,20 @@ let add_ids_from_multi_term =
   let ids =
     ids @ List.filter(tail, ~f=id => !List.mem(ids, id, ~equal=Id.equal));
   let old_ephemerals = z.refractors.multis.ephemerals;
+  let tests =
+    Id.Map.filteri(
+      old_ephemerals, ~f=(~key as id, ~data as e: Refractors.entry) =>
+      e.test_drawer && !List.mem(manual_ids, id, ~equal=Id.equal)
+    );
   /* Preserve surviving ephemeral entries; a fresh mk_entry per id would wipe per-probe state (e.g. drawer_mode). */
   let new_ephemeral_map =
     List.fold_left(
       ~f=
         (map, id) =>
           switch (Id.Map.find(old_ephemerals, id)) {
-          | Some(existing) => Id.Map.set(map, ~key=id, ~data=existing)
-          | None =>
+          | Some(existing) when !existing.test_drawer =>
+            Id.Map.set(map, ~key=id, ~data=existing)
+          | _ =>
             /* the ⇓ probe opens as a drawer */
             let model =
               List.mem(tail, id, ~equal=Id.equal)
@@ -313,7 +353,7 @@ let add_ids_from_multi_term =
               ~data=Refractors.mk_entry(~model?, Probe),
             );
           },
-      ~init=Id.Map.empty,
+      ~init=tests,
       ids,
     );
   /* Keep the previous ephemerals ref when unchanged: a fresh map makes CachedSyntax rebuild Measured (O(program)) every frame (gates on `multis.ephemerals !==`). */
