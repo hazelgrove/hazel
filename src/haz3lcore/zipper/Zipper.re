@@ -869,8 +869,11 @@ let linebreak_on = (d: Direction.t, neighbors: neighbors): bool =>
    left neighbor is the linebreak but the token's start is still ahead. */
 let do_until_linebreak =
     (f: t => option(t), d: Direction.t, z: t): option(t) =>
-  z.caret == Outer && linebreak_on(d, generalized_neighbors(z))
-    ? Some(z) : do_until(f, linebreak_on(d), z);
+  switch (z.caret) {
+  | Outer when linebreak_on(d, generalized_neighbors(z)) => Some(z)
+  | Outer
+  | Inner(_) => do_until(f, linebreak_on(d), z)
+  };
 
 let local_missing_shards = (z: t): list(Tile.t) =>
   Relatives.local_missing_shards(z.relatives);
