@@ -256,7 +256,8 @@ let in_context =
     };
   let rec is_nil = (e: Exp.t) =>
     switch (Exp.term_of(e)) {
-    | Parens(e) => is_nil(e)
+    | Parens(e)
+    | Asc(e, _) => is_nil(e)
     | ListLit([]) => true
     | _ => false
     };

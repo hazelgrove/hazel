@@ -123,6 +123,16 @@ let routine_tests = [
       ),
     )
   ),
+  test_case("a recursive function whose base case is a typed `[]`", `Quick, () =>
+    check(
+      bool,
+      "proven",
+      true,
+      proven(
+        "let zeros = fun xs -> case xs | [] => [] | _ :: t => 0 :: zeros(t) end in theorem t = forall xs : [Int] -> !!zeros(xs) proof rewrite standard end in t",
+      ),
+    )
+  ),
   test_case("a call of a defined lambda with a tuple parameter", `Quick, () =>
     check(
       bool,
