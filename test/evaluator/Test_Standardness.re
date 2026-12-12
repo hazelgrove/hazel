@@ -109,6 +109,31 @@ let routine_tests = [
     "(fun (x : Int) -> 1 / x)(2)",
   ),
   judged(
+    "applied, a tuple parameter's conditions take the argument's parts",
+    Some(["2 != 0"]),
+    "(fun (a, b) -> a / b)(1, 2)",
+  ),
+  test_case("the result type of a lambda with a tuple parameter", `Quick, () =>
+    check(
+      bool,
+      "proven",
+      true,
+      proven(
+        "let second = fun (a, b) -> b in theorem t = forall x : Int -> !!abs(second(true, x)) proof rewrite standard end in t",
+      ),
+    )
+  ),
+  test_case("a call of a defined lambda with a tuple parameter", `Quick, () =>
+    check(
+      bool,
+      "proven",
+      true,
+      proven(
+        "let both = fun (a, b) -> a && b in theorem t = forall x : Bool -> !!both(x, true) proof rewrite standard end in t",
+      ),
+    )
+  ),
+  judged(
     "a structurally recursive function and its application",
     Some([]),
     "let len : [Int] -> Int = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in len([1, 2])",

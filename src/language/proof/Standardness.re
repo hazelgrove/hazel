@@ -427,13 +427,17 @@ let in_context =
         }
       | _ =>
         switch (Option.map(~f=Typ.term_of, type_of(scope, f)), lambda(f)) {
-        | (Some(Arrow(_, cod)), _) => known(cod)
+        | (Some(Arrow(_, cod)), _) when Option.is_some(known(cod)) =>
+          known(cod)
         /* A lambda's result where its parameter has the argument's type. */
         | (_, Some((p, body, _, _))) =>
-          switch (ProofSyntax.pat_to_name(p), type_of(scope, arg)) {
-          | (Some(x), Some(t)) =>
-            type_of(within(scope, [x], [(x, t)]), body)
-          | _ => None
+          switch (type_of(scope, arg)) {
+          | Some(t) =>
+            type_of(
+              within(scope, Pat.bound_vars(p), pattern_types(p, Some(t))),
+              body,
+            )
+          | None => None
           }
         | _ => None
         }
@@ -625,11 +629,11 @@ let in_context =
           ++ ", so it doesn't hold for every value",
         )
       : Ok(conditions);
-  /* The conditions of a lambda's body, with its parameter `x` given the
-   * argument `arg`. */
-  let instantiate = (x, arg, conditions) =>
+  /* The conditions of a lambda's body, with its parameters given the
+   * arguments in `bindings`. */
+  let instantiate = (bindings, conditions) =>
     List.map(
-      ~f=c => Substitution.in_exp(Environment.of_bindings([(x, arg)]), c),
+      ~f=c => Substitution.in_exp(Environment.of_bindings(bindings), c),
       conditions,
     );
   /* Whether `arg` is known to be of the domain of a function of type
@@ -944,7 +948,7 @@ let in_context =
                 let* rhs_cs = go(rhs_scope, rhs);
                 let rhs_cs =
                   switch (Pat.term_of(unwrapped(p))) {
-                  | Var(m) => instantiate(m, scrut, rhs_cs)
+                  | Var(m) => instantiate([(m, scrut)], rhs_cs)
                   | _ => rhs_cs
                   };
                 let* rhs_cs = lift(names, rhs_cs);
@@ -981,7 +985,7 @@ let in_context =
           | (declared, _) => declared
           };
         let+ body_cs = go(within(scope, [x], types), body);
-        def_cs @ instantiate(x, def, body_cs);
+        def_cs @ instantiate([(x, def)], body_cs);
       | None => Error("a `let` that destructures")
       }
     | Fun(p, body, t, _) =>
@@ -1047,20 +1051,21 @@ let in_context =
     switch (Exp.term_of(f)) {
     | Parens(f)
     | Asc(f, _) => apply(scope, f, arg)
-    | Fun(p, body, t, _) =>
-      switch (ProofSyntax.pat_to_name(p)) {
-      | Some(x) =>
-        let at =
-          switch (type_of(scope, arg)) {
-          | Some(_) as at => at
-          | None => domain(p, t)
-          };
-        let+ cs = go(within(scope, [x], pattern_types(p, at)), body);
-        instantiate(x, arg, cs);
-      | None =>
-        fits(scope, type_of(scope, f), arg)
-          ? go(scope, f) : outside_domain("the function")
-      }
+    | Fun(p, body, t, _) when irrefutable(p) =>
+      let names = Pat.bound_vars(p);
+      let at =
+        switch (type_of(scope, arg)) {
+        | Some(_) as at => at
+        | None => domain(p, t)
+        };
+      let* cs = go(within(scope, names, pattern_types(p, at)), body);
+      switch (ProofSyntax.pattern_bindings(p, arg)) {
+      | Some(bindings) => Ok(instantiate(bindings, cs))
+      | None => lift(names, cs)
+      };
+    | Fun(_) =>
+      fits(scope, type_of(scope, f), arg)
+        ? go(scope, f) : outside_domain("the function")
     | BuiltinFun(name) =>
       if (!fits(scope, builtin_type(name), arg)) {
         outside_domain(name);
