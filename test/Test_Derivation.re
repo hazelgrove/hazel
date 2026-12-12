@@ -578,6 +578,62 @@ let test_pos_after_premise_edits = () => {
   );
 };
 
+/* Each landing position must name an existing cell of the edited model, and
+   nested pops/pushes must follow the cell. */
+let test_pos_after_premise_edits_valid = () => {
+  open Web.DerivationExercise;
+  let valid = (msg, eds: eds, pos) => {
+    let (i, tp) = get_trees_pos(pos);
+    check(
+      bool,
+      msg,
+      true,
+      i < List.length(eds.trees)
+      && Result.is_ok(
+           try(Ok(ignore(Tree.nth(List.nth_exn(eds.trees, i), tp)))) {
+           | _ => Error()
+           },
+         ),
+    );
+  };
+  let eds = eds_of_blank_spec();
+  let root = Trees(0, Value);
+  let eds1 = add_premise(eds, ~pos=root, ~index=0);
+  let eds2 = add_premise(eds1, ~pos=Trees(0, Children(0, Value)), ~index=0);
+  let nested = Trees(0, Children(0, Children(0, Value)));
+  valid(
+    "add_premise lands on the new cell",
+    eds1,
+    pos_after_add_premise(~pos=root, ~index=0),
+  );
+  valid(
+    "nested add_premise lands on the new cell",
+    eds2,
+    pos_after_add_premise(~pos=Trees(0, Children(0, Value)), ~index=0),
+  );
+  valid(
+    "nested del_premise lands on the parent",
+    del_premise(eds2, ~pos=nested),
+    pos_after_del_premise(eds2, ~pos=nested),
+  );
+  valid(
+    "nested pop_premise lands on the new abbr",
+    pop_premise(eds2, ~pos=nested),
+    pos_after_pop_premise(~pos=nested),
+  );
+  let popped = pop_premise(eds2, ~pos=nested);
+  valid(
+    "push_premise lands on the pushed cell",
+    push_premise(popped, ~pos=Trees(1, Value)),
+    pos_after_push_premise(~pos=Trees(1, Value)),
+  );
+  valid(
+    "add_abbr lands on the new abbr",
+    add_abbr(eds, ~index=1),
+    pos_after_add_abbr(~index=1),
+  );
+};
+
 let test_del_abbr_shrinks_trees = () => {
   let eds = eds_of_blank_spec();
   let eds' = Web.DerivationExercise.add_abbr(eds, ~index=0);
@@ -728,6 +784,11 @@ let tests = (
       "selection follows premise edits",
       `Quick,
       test_pos_after_premise_edits,
+    ),
+    test_case(
+      "premise-edit selection lands on existing cells",
+      `Quick,
+      test_pos_after_premise_edits_valid,
     ),
     test_case("add_abbr grows trees", `Quick, test_add_abbr_grows_trees),
     test_case("del_abbr shrinks trees", `Quick, test_del_abbr_shrinks_trees),
