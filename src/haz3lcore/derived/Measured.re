@@ -50,21 +50,18 @@ module Shards = {
       };
 };
 
-/* Intrinsic geometric info about a splice. The splice's content is
- * measured in its own coordinate frame (origin = (0,0)); the [size] is
- * the bounding box of that content. Pieces inside the splice are stored
- * in the top-level [t] maps with their splice-local coordinates (piece
- * ids are globally unique so this does not collide with outer pieces). */
-[@deriving (show({with_path: false}), sexp, yojson)]
-type splice_info = {size: Size.t};
-
+/* A splice's content is measured in its own coordinate frame (origin =
+ * (0,0)). Pieces inside the splice are stored in the top-level [t] maps
+ * with their splice-local coordinates (piece ids are globally unique so
+ * this does not collide with outer pieces). A splice's size is not
+ * stored here: [segment_bbox] / [splice_sizes] compute it, so there is
+ * one definition of a splice's bounding box. Which splice frame a piece
+ * belongs to is CachedSyntax.splice_frames. */
 type t = {
   tiles: Id.Map.t(Shards.t),
   grout: Id.Map.t(measurement),
   secondary: Id.Map.t(measurement),
   projectors: Id.Map.t(measurement),
-  /* Intrinsic size and parent info for each splice, keyed by splice id. */
-  splices: Id.Map.t(splice_info),
   rows: Rows.t,
   piece_rows: list(list(Piece.t)) /* NOTE: sublists are reversed */
 };
@@ -74,7 +71,6 @@ let empty = {
   grout: Id.Map.empty,
   secondary: Id.Map.empty,
   projectors: Id.Map.empty,
-  splices: Id.Map.empty,
   rows: Rows.empty,
   piece_rows: [],
 };
@@ -108,11 +104,6 @@ let add_pr = (p: Base.projector, m, map) => {
   projectors: map.projectors |> Id.Map.add(p.id, m),
 };
 
-let add_splice_info = (s: Base.splice, info: splice_info, map) => {
-  ...map,
-  splices: map.splices |> Id.Map.add(s.id, info),
-};
-
 /* Merge the splice-local inner map (measurements of pieces inside a splice)
  * into the top-level map. Splice-local pieces are stored with their local
  * coordinates; because piece ids are globally unique, these do not
@@ -125,7 +116,6 @@ let merge_inner = (inner: t, outer: t): t => {
     grout: join(outer.grout, inner.grout),
     secondary: join(outer.secondary, inner.secondary),
     projectors: join(outer.projectors, inner.projectors),
-    splices: join(outer.splices, inner.splices),
     rows: outer.rows,
     piece_rows: outer.piece_rows,
   };
@@ -199,16 +189,8 @@ let find_t = (t: Tile.t, map): measurement => {
     last: last.last,
   };
 };
-let find_splice_info_opt = (s: Base.splice, map): option(splice_info) =>
-  Id.Map.find_opt(s.id, map.splices);
-
-/* Whether the splice [sid] was measured anywhere within this map's
- * segment (including recursively inside other splices). */
-let has_splice_info = (sid: Id.t, map): bool => Id.Map.mem(sid, map.splices);
-
 /* A splice consumes zero width in its parent's coordinate frame; its
- * intrinsic size is recorded separately in [map.splices] and the splice's
- * actual on-screen placement is decided by its parent projector's view. */
+ * intrinsic size comes from [segment_bbox] and the splice's actual on-screen placement is decided by its parent projector's view. */
 let find_splice_placeholder = (s: Base.splice, map): measurement => {
   let origin =
     switch (Id.Map.find_opt(s.id, map.grout)) {
@@ -499,35 +481,19 @@ let of_segment_inner =
     let seg = size.row == 0 ? [Piece.Projector(pr), ...seg] : [];
     /* Walk the projector's syntax looking for Splice children: measure
      * each splice's content in its own coordinate frame (origin = 0,0),
-     * merge the resulting piece measurements back into the outer map,
-     * and record the splice's intrinsic size. Non-splice pieces inside
+     * and merge the resulting piece measurements back into the outer
+     * map (sizes come from segment_bbox). Non-splice pieces inside
      * the projector are not rendered inline, so they are left unmeasured. */
     let map = measure_splices_in(pr.syntax, map);
     (seg, indent, measure.last, add_pr(pr, measure, map));
   }
   /* Measure a splice's content in its own coordinate frame (origin 0,0).
    * Returns the outer map augmented with the splice's inner piece
-   * measurements and the splice's intrinsic size. */
+   * measurements. */
   and measure_splice = (s: Base.splice, outer: t): t => {
-    let (_, _, last, inner) =
+    let (_, _, _, inner) =
       go(~top_level=false, ([], 0, Point.zero, empty), s.content);
-    let outer = merge_inner(inner, outer);
-    /* The intrinsic size is the content's bounding box: [last] alone
-     * would report the END POINT (the last line's width), understating
-     * multi-line content whose longest line is not its last. The inner
-     * rows map has each linebreak-terminated line's end column; the
-     * final line has no linebreak, so [last.col] covers it. */
-    let size =
-      Size.{
-        height: last.row + 1,
-        width:
-          List.fold_left(
-            (acc, (_, shape: Rows.shape)) => max(acc, shape.max_col),
-            last.col,
-            Rows.bindings(inner.rows),
-          ),
-      };
-    add_splice_info(s, {size: size}, outer);
+    merge_inner(inner, outer);
   }
   /* Scan a projector's syntax for Splice children and measure each.
    * Splices may sit inside tile children (e.g. a list literal whose

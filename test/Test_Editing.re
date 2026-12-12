@@ -6034,18 +6034,16 @@ let table_splice_tests = [
         (2, 5),
         (bbox.height, bbox.width),
       );
-      let syntax = CachedSyntax.init(z);
-      switch (
-        Measured.find_splice_info_opt(s, CachedSyntax.measured(syntax))
-      ) {
-      | None => Alcotest.fail("cell splice not measured in the root map")
-      | Some({size}) =>
-        Alcotest.(check(pair(int, int)))(
-          "merged splice info spans the widest line",
-          (2, 5),
-          (size.height, size.width),
-        )
-      };
+      let size =
+        Measured.splice_size_of(
+          Measured.splice_sizes(Zipper.unselect_and_zip(z)),
+          s.id,
+        );
+      Alcotest.(check(pair(int, int)))(
+        "splice_sizes spans the widest line",
+        (2, 5),
+        (size.height, size.width),
+      );
     },
   ),
 ];
