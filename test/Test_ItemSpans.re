@@ -197,24 +197,23 @@ let check_program = (t: tally, ~name: string, ~root: Sort.t, seg: Segment.t) => 
   };
   let top = S.top(~root, seg);
   walk(top);
-  /* an expression level cuts no worse than top_items: at its cuts only */
-  if (root != Sort.Mod) {
-    let cuts =
-      List.fold_left(
-        ((acc, at), s) =>
-          ([at + List.length(s), ...acc], at + List.length(s)),
-        ([], 0),
-        Segment.top_items(seg),
-      )
-      |> fst;
-    Array.iter(
-      (sp: S.span) =>
-        if (sp.hi < List.length(seg) && !List.mem(sp.hi, cuts)) {
-          t.diffs = [name ++ ": a cut top_items lacks", ...t.diffs];
-        },
-      top.spans,
-    );
-  };
+  /* the top level, Exp or Mod rooted, cuts no worse than top_items: at
+     its cuts only, so each item is a run of completion units */
+  let cuts =
+    List.fold_left(
+      ((acc, at), s) =>
+        ([at + List.length(s), ...acc], at + List.length(s)),
+      ([], 0),
+      Segment.top_items(seg),
+    )
+    |> fst;
+  Array.iter(
+    (sp: S.span) =>
+      if (sp.hi < List.length(seg) && !List.mem(sp.hi, cuts)) {
+        t.diffs = [name ++ ": a cut top_items lacks", ...t.diffs];
+      },
+    top.spans,
+  );
 };
 
 let parse = (~root, src) =>

@@ -1,11 +1,15 @@
 open Util;
 
 /* A program's items by piece structure alone:
-   the one division the per-item layers and the cells share. A level is the
+   the division the per-item layers and the cells share. A level is the
    program's top level, a module literal's member list or a member that is
    a let chain, and on demand a definition's body; its spans are its items,
    whose slices partition it. Split down to definitions, never inside one.
-   Pure: no parse, no statics. Levels are memoized on their pieces. */
+   Pure: no parse, no statics. Levels are memoized on their pieces.
+   Completion cuts finer: its unit is Segment.top_items, a cut at every
+   top-level `…in` and `;`, and every top-level cut here is one of those
+   (Test_ItemSpans, Exp and Mod roots), so an item here is a run of whole
+   completion units. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its

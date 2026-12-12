@@ -1454,8 +1454,9 @@ let is_in_tile = (p: Piece.t): bool =>
   };
 /* top-level item slices: each ends with an `…in` tile or top-level `;`
    (the rest is the tail). Per-item completion's unit
-   (CanonicalCompletion.complete_items). ItemSpans cuts at a subset of
-   these (Test_ItemSpans) */
+   (CanonicalCompletion.complete_items): finer than ItemSpans' items, each
+   of which is a run of these (ItemSpans cuts at a subset of these cuts,
+   Test_ItemSpans), so the other per-item layers cut along whole units */
 let top_items = (seg: t): list(t) => {
   let arr = Array.of_list(seg);
   let len = Array.length(arr);
