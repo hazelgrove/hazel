@@ -25,11 +25,16 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
  * reachable from ExpToSegment via MakeTerm -> ... -> Refractors ->
  * ProjectorInit. ProjectorPerform sits above both and registers the
  * real printer (the same conversion SetTerm uses, reusing splices
- * from the original syntax by id). If unregistered, Term overrides
- * degrade to keeping the selected syntax. */
+ * from the original syntax by id). Using it before registration is a
+ * linking or initialization-order bug, so it fails loudly rather than
+ * silently keeping the selected syntax. */
 let term_printer:
   ref((~original_syntax: Base.segment, Language.Any.t) => Base.segment) =
-  ref((~original_syntax, _term) => original_syntax);
+  ref((~original_syntax as _, _term) =>
+    failwith(
+      "ProjectorInit.term_printer used before ProjectorPerform registered it",
+    )
+  );
 
 /* Resolve an init-returned syntax override against the selected
  * syntax: Term overrides are printed to a segment, Syntax overrides

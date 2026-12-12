@@ -1160,12 +1160,13 @@ let concat_segment =
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
 
-/* Projector-construction hooks, injected by ProjectorInit at module
+/* Projector-construction hooks, registered by ProjectorPerform at module
  * initialization. ExpToSegment needs to construct projectors (folds,
  * tables) while printing, but ProjectorInit needs ExpToSegment to print
  * term-level init overrides, so ExpToSegment cannot depend on
- * ProjectorInit directly. If the hooks are unregistered, projector
- * construction degrades to a no-op (the plain syntax is used). */
+ * ProjectorInit directly. Using the hooks before they are registered is
+ * a linking or initialization-order bug, so it fails loudly rather than
+ * silently printing plain syntax in place of the projector. */
 module ProjectorHooks = {
   type t = {
     init_or_noop: (ProjectorCore.Kind.t, Base.segment, Any.t) => Base.segment,
@@ -1174,16 +1175,17 @@ module ProjectorHooks = {
   };
   let registered: ref(option(t)) = ref(None);
   let register = (hooks: t): unit => registered := Some(hooks);
-  let init_or_noop = (kind, seg, any) =>
+  let get = (): t =>
     switch (registered^) {
-    | Some(hooks) => hooks.init_or_noop(kind, seg, any)
-    | None => seg
+    | Some(hooks) => hooks
+    | None =>
+      failwith(
+        "ExpToSegment.ProjectorHooks used before ProjectorPerform registered them",
+      )
     };
+  let init_or_noop = (kind, seg, any) => get().init_or_noop(kind, seg, any);
   let init_or_noop_from_str = (kind, seg, any, str) =>
-    switch (registered^) {
-    | Some(hooks) => hooks.init_or_noop_from_str(kind, seg, any, str)
-    | None => seg
-    };
+    get().init_or_noop_from_str(kind, seg, any, str);
 };
 
 let fold_if = (condition, pieces) =>
