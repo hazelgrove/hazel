@@ -85,10 +85,8 @@ let append_exp_tests = {
           int,
           "terms in error",
           0,
-          Id.Map.fold(
-            (_, info, n) => Info.is_error(info) ? n + 1 : n,
-            info_map,
-            0,
+          Id.Map.fold(info_map, ~init=0, ~f=(~key as _, ~data as info, n) =>
+            Info.is_error(info) ? n + 1 : n
           ),
         );
       },
