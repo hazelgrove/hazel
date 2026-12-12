@@ -412,6 +412,26 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a handle shows nothing of its Hazel value and cannot be forged",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        check(string, "a handle has no reachable properties", "{}", json(h));
+        let g = value("fun x -> x");
+        let copy =
+          Js.Unsafe.fun_call(
+            Js.Unsafe.js_expr("(h) => Object.assign({}, h)"),
+            [|h|],
+          );
+        check(
+          string,
+          "a copy of a handle is no handle",
+          "null",
+          json(call(g, [copy])),
+        );
+      },
+    ),
     /* A stuck form under a closure (a case on a hole, after a call) reads
        as {hazel: ...} with what it captured written in: to_js finishes it
        under its environment, as evaluate did before ^ticket(547) */

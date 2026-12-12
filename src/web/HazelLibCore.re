@@ -163,22 +163,25 @@ let apply_arg = (f: Exp.t, arg: Exp.t): (Exp.t, EvaluatorState.t) => {
   );
 };
 
-/* A handle (^ticket(551)): a JS object carrying a Hazel value under this
-   key, made by Hazel.value (handle_of). Given to a call, the value it
+/* A handle (^ticket(551)): a JS object standing for a Hazel value,
+   made by Hazel.value (handle_of). Given to a call, the value it
    carries is bound as it is, with no conversion: a world that changes
    rarely is converted once, not at every call, and is the same object at
    every call, so what Hazel remembers about it by identity (#2681's
    has_type) holds across calls. */
-let handle_key = "__hazelValue";
+let handles: Js.Unsafe.any = Js.Unsafe.js_expr("new WeakMap()");
 
-/* What makes an object a handle is this mark, a private object only
-   handle_of puts there: an object a user wrote with a __hazelValue key of
-   its own is not one, and is converted as the object it is. */
-let handle_mark: Js.Unsafe.any = Js.Unsafe.obj([||]);
-let handle_mark_key = "__hazelHandle";
-
+/* What makes an object a handle is its membership in this private
+   WeakMap, which maps it to the value it carries: the handle itself has
+   no properties, so JSON.stringify and spreading show nothing of the Hazel
+   term, and nothing a user can copy makes another object a handle. An
+   object a user wrote with a __hazelValue key of its own is not one, and
+   is converted as the object it is. */
 let is_handle = (j: Js.Unsafe.any): bool =>
-  Js.Unsafe.equals(Js.Unsafe.get(j, handle_mark_key), handle_mark);
+  Js.to_bool(Js.Unsafe.meth_call(handles, "has", [|j|]));
+
+let handle_value = (j: Js.Unsafe.any): Exp.t =>
+  Js.Unsafe.meth_call(handles, "get", [|j|]);
 
 let apply = (f: Exp.t, arg: Exp.t): Exp.t => fst(apply_arg(f, arg));
 
@@ -340,7 +343,7 @@ and of_js = (j: Js.Unsafe.any): Exp.t => {
   | "string" => Exp.fresh(Atom(String(Js.to_string(Js.Unsafe.coerce(j)))))
   | "undefined" => Exp.fresh(Tuple([]))
   | "object" when Js.Unsafe.equals(j, Js.null) => Exp.fresh(Tuple([]))
-  | "object" when is_handle(j) => Js.Unsafe.get(j, handle_key)
+  | "object" when is_handle(j) => handle_value(j)
   /* No Hazel value stands for a JS function, symbol or bigint: like
      undefined, they are () */
   | "function"
@@ -510,11 +513,13 @@ and constructor_of = (name: string, value: option(Exp.t)): Exp.t => {
 
 /* Hazel.value(x): x as a Hazel value, converted once, in a handle a call
    can be given in x's place (^ticket(551)) */
-let handle_of = (j: Js.Unsafe.any): Js.Unsafe.any =>
-  js_object([
-    (handle_mark_key, handle_mark),
-    (handle_key, Js.Unsafe.inject(of_js(j))),
-  ]);
+let handle_of = (j: Js.Unsafe.any): Js.Unsafe.any => {
+  let h = js_object([]);
+  ignore(
+    Js.Unsafe.meth_call(handles, "set", [|h, Js.Unsafe.inject(of_js(j))|]),
+  );
+  h;
+};
 
 let errors_js = (errs: list(string)): Js.Unsafe.any =>
   js_array(List.map(js_string, errs));
