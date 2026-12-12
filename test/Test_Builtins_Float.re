@@ -4,9 +4,9 @@ open IdTagged.FreshGrammar;
 
 /* The float builtins at their edges: NaN, infinities and signed zeros.
    #2727 moved ceil, floor and float_mod onto Core's Float and kept round,
-   float_min and float_max on Stdlib's, so these pin what Hazel computes
-   for the cases where the two libraries (or a careless swap) could
-   differ. */
+   float_min, float_max and float_clamp on Stdlib's, so these pin what
+   Hazel computes for the cases where the two libraries (or a careless
+   swap) could differ. */
 
 let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
   let named = (f: BuiltinsUtil.fn) => String.equal(f.name, name);
@@ -29,6 +29,10 @@ let as_float = (d: option(DHExp.t)): float =>
 let call1 = (name, x) => as_float(imp_of(name, Exp.float(x)));
 let call2 = (name, x, y) =>
   as_float(imp_of(name, Exp.tuple([Exp.float(x), Exp.float(y)])));
+let call3 = (name, x, y, z) =>
+  as_float(
+    imp_of(name, Exp.tuple([Exp.float(x), Exp.float(y), Exp.float(z)])),
+  );
 
 /* Exact equality that tells -0. from 0. and treats every NaN as equal. */
 let exact_float =
@@ -131,6 +135,23 @@ let min_max_tests = [
       ("float_max(-0., 0.)", 0., call2("float_max", -0., 0.)),
       ("float_min(nan, 1.)", nan, call2("float_min", nan, 1.)),
       ("float_max(1., nan)", nan, call2("float_max", 1., nan)),
+    ],
+  ),
+  /* Core's Float.min/max would flip the signed zeros in the first two
+     cases (giving -0. and 0.). */
+  pins(
+    "float_clamp on signed zeros and nan",
+    [
+      ("float_clamp(-0., 0., 1.)", 0., call3("float_clamp", -0., 0., 1.)),
+      (
+        "float_clamp(0., -1., -0.)",
+        (-0.),
+        call3("float_clamp", 0., -1., -0.),
+      ),
+      ("float_clamp(5., 1., 0.)", 1., call3("float_clamp", 5., 1., 0.)),
+      ("float_clamp(-5., 0., 1.)", 0., call3("float_clamp", -5., 0., 1.)),
+      ("float_clamp(nan, 0., 1.)", nan, call3("float_clamp", nan, 0., 1.)),
+      ("float_clamp(0.5, nan, 1.)", nan, call3("float_clamp", 0.5, nan, 1.)),
     ],
   ),
 ];
