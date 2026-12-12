@@ -751,8 +751,9 @@ let tests = (
       check_point(0, 5, z);
     }),
     run("uncommenting juxtaposed rows adds holes, not spaces", () => {
-      /* `a b 1` needs operator holes, which print as spaces; typing or
-         parsing the same text gives the same holes */
+      /* `a b 1` needs operator holes, which print as spaces. Like typing or
+         parsing the same text, the toggle adds holes rather than space
+         pieces, though the holes can sit on either side of a newline */
       let shape = z =>
         Zipper.unselect_and_zip(z)
         |> List.map(~f=(p: Piece.t) =>
