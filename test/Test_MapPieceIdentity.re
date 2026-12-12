@@ -102,36 +102,27 @@ let tests = (
           true,
           phys_equal(List.hd_exn(out), List.hd_exn(seg)),
         );
-        /* The change is in the last item, so every top-level piece before
-           the last `let` is kept. */
-        let kept =
-          List.length(
-            List.filter(
-              ~f=((a, b)) => phys_equal(a, b),
-              List.zip_exn(out, seg),
+        /* Exactly the top-level piece holding the target changed; every
+           piece before and after it is the same object. */
+        let holds_target = (p: Piece.t) =>
+          Option.is_some(
+            find_tile((t: Tile.t) => Id.equal(t.id, target), [p]),
+          );
+        let changed =
+          switch (List.findi(seg, ~f=(_, p) => holds_target(p))) {
+          | Some((i, _)) => i
+          | None => fail("no top-level piece holds the target")
+          };
+        List.iteri(List.zip_exn(out, seg), ~f=(i, (a, b)) =>
+          check(
+            bool,
+            Printf.sprintf(
+              "top-level piece %d kept iff not the changed one",
+              i,
             ),
-          );
-        let last_let_index =
-          List.foldi(seg, ~init=0, ~f=(i, acc, p: Piece.t) =>
-            switch (p) {
-            | Tile(t) when !List.is_empty(t.children) => i
-            | Tile(_)
-            | Grout(_)
-            | Projector(_)
-            | Secondary(_) => acc
-            }
-          );
-        check(
-          bool,
-          "every top-level piece before the changed item is kept",
-          true,
-          kept >= last_let_index,
-        );
-        check(
-          bool,
-          "the changed piece is not kept",
-          true,
-          kept < List.length(seg),
+            i != changed,
+            phys_equal(a, b),
+          )
         );
       },
     ),
@@ -214,12 +205,12 @@ let tests = (
       () => {
         let seg = segment_of("if a + 1 then b + 2 else 3");
         let two_kids = (t: Tile.t) => List.length(t.children) >= 2;
-        let list_tile =
+        let if_tile =
           switch (find_tile(two_kids, seg)) {
           | Some(t) => t
           | None => fail("no tile with two children")
           };
-        let second = List.nth_exn(list_tile.children, 1);
+        let second = List.nth_exn(if_tile.children, 1);
         let target =
           switch (last_tile(second)) {
           | Some(t) => t.id
@@ -228,7 +219,7 @@ let tests = (
         let out =
           ZipperBase.MapPiece.of_segment(replace_by_copy(target), seg);
         check(bool, "the segment changed", false, phys_equal(out, seg));
-        let list_tile' =
+        let if_tile' =
           switch (find_tile(two_kids, out)) {
           | Some(t) => t
           | None => fail("no tile with two children in the output")
@@ -238,8 +229,8 @@ let tests = (
           "the first child is the same object",
           true,
           phys_equal(
-            List.nth_exn(list_tile'.children, 0),
-            List.nth_exn(list_tile.children, 0),
+            List.nth_exn(if_tile'.children, 0),
+            List.nth_exn(if_tile.children, 0),
           ),
         );
         check(
@@ -247,8 +238,8 @@ let tests = (
           "the second child changed",
           false,
           phys_equal(
-            List.nth_exn(list_tile'.children, 1),
-            List.nth_exn(list_tile.children, 1),
+            List.nth_exn(if_tile'.children, 1),
+            List.nth_exn(if_tile.children, 1),
           ),
         );
       },
