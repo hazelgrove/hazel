@@ -55,8 +55,7 @@ let ctxs_of = (name, text): list(Ctx.t) =>
     let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, _) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-    Id.Map.bindings(info_map)
-    |> List.map(~f=((_, info)) => Info.ctx_of(info));
+    Id.Map.data(info_map) |> List.map(~f=Info.ctx_of);
   };
 
 let resolve = path =>

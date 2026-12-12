@@ -63,17 +63,11 @@ let nested_lets_are_fast = (~name=?, what) =>
 let entry_at_hole = (code, name): option(Ctx.var_entry) => {
   let s = statics(parse_exp(code));
   let ctxs =
-    Id.Map.fold(
-      (_, info: Info.t, acc) =>
-        switch (info) {
-        | InfoExp({user_term: {term: EmptyHole, _}, ctx, _}) => [
-            ctx,
-            ...acc,
-          ]
-        | _ => acc
-        },
-      s,
-      [],
+    Id.Map.fold(s, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoExp({user_term: {term: EmptyHole, _}, ctx, _}) => [ctx, ...acc]
+      | _ => acc
+      }
     );
   switch (ctxs) {
   | [ctx, ..._] => Ctx.lookup_var(ctx, name)

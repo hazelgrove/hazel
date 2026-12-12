@@ -46,6 +46,7 @@ let (suite, exit_with_test_status) =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Substitution.tests,
+      Test_TypHash.tests,
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
@@ -126,7 +127,7 @@ let (suite, exit_with_test_status) =
     @ [Test_SettingsPanel.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests],
+    @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
   );
 Junit.to_file(Junit.make([suite]), "junit_tests.xml");
 Bisect.Runtime.write_coverage_data();
