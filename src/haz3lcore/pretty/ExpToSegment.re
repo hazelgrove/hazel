@@ -384,7 +384,10 @@ let external_precedence_proof = (p: Proof.t) =>
   | EvalStep
   | Focus(_) => Precedence.max
   | Seq(_, _) => Precedence.semi
-  | Forall(_, _) => Precedence.fun_
+  | Forall(_, _)
+  | Assume(_, _, _)
+  | Alias(_, _, _)
+  | Have(_, _, _, _) => Precedence.fun_
   /* Prints as a single `?` (see proof_to_pretty) */
   | MultiHole(_) => Precedence.max
   };
@@ -1142,6 +1145,10 @@ and parenthesize_proof =
       };
     Seq(p1, go(p2)) |> rewrap;
   | Forall(x, body) => Forall(go_pat(x), go(body)) |> rewrap
+  | Assume(e, name, body) => Assume(go_exp(e), name, go(body)) |> rewrap
+  | Alias(x, e, body) => Alias(x, go_exp(e), go(body)) |> rewrap
+  | Have(e, name, sub, body) =>
+    Have(go_exp(e), name, go(sub), go(body)) |> rewrap
   | AxiomStep({direction, equality, instantiation}) =>
     AxiomStep({
       direction,
@@ -3498,6 +3505,22 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     let+ x = pat_to_pretty(~settings, x)
     and+ b = go(body);
     wrap(p, [mk_form(ProofForall, id, [x])] @ b);
+  | Assume(e, x, body) =>
+    let+ e = exp_to_pretty(~settings, e)
+    and+ x = hyp_to_pretty(~settings, x)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofAssumeNamed, id, [x, e])] @ b);
+  | Alias(x, e, body) =>
+    let+ x = hyp_to_pretty(~settings, x)
+    and+ e = exp_to_pretty(~settings, e)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofAlias, id, [x, e])] @ b);
+  | Have(e, x, sub, body) =>
+    let+ x = hyp_to_pretty(~settings, x)
+    and+ e = exp_to_pretty(~settings, e)
+    and+ sub = go(sub)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofHaveNamed, id, [x, e, sub])] @ b);
   | AxiomStep({direction, equality, instantiation}) =>
     let+ eq = exp_to_pretty(~settings, equality);
     let inst: list(Segment.t) =
