@@ -536,16 +536,24 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
 };
 
 /* For each linebreak (recursively), remove following spaces and insert
-   the count the indent map assigns. */
+   the count the indent map assigns; a blank line gets none, as its
+   spaces would be trailing whitespace. */
 let fix_leading_indentation =
     (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t => {
   let rec level = (seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => []
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      let indent =
-        Id.Map.find_opt(w.id, indent_map) |> Option.value(~default=0);
       let rest_without_leading_spaces = drop_leading_spaces(rest);
+      let blank =
+        switch (rest_without_leading_spaces) {
+        | [Piece.Secondary(next), ..._] => Secondary.is_linebreak(next)
+        | [Tile(_) | Grout(_) | Projector(_), ..._]
+        | [] => false
+        };
+      let indent =
+        blank
+          ? 0 : Id.Map.find_opt(w.id, indent_map) |> Option.value(~default=0);
       let spaces =
         List.init(indent, _ => Piece.Secondary(Secondary.mk_space(Id.mk())));
       [Piece.Secondary(w), ...spaces] @ level(rest_without_leading_spaces);

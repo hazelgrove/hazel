@@ -1110,6 +1110,22 @@ let module_indentation_tests = [
     ~init="module N = {\n  let a = 1\n¦",
     ~goal="module N = {\n  let a = 1\n\n  ¦",
   ),
+  /* Format leaves a blank line empty: indenting it would leave trailing
+     spaces, before a `}` or between members */
+  reindent_at(
+    ~root=Sort.Exp,
+    ~name="Format: blank lines in a module, one before its `}`",
+    ~init="module M = {\n  let a = 1;\n  \n  let b = 2\n    \n} in\nM.a",
+    ~goal="module M = {\n  let a = 1;\n\n  let b = 2\n\n} in\nM.a",
+  ),
+  reindent_at(
+    ~root=Sort.Mod,
+    ~name="Format: a blank line before a nested module's `}`",
+    ~init=
+      "module Outer = {\nmodule Inner = {\nlet a = 1\n\n};\nlet w = 1\n};\nOuter.w",
+    ~goal=
+      "module Outer = {\n  module Inner = {\n    let a = 1\n\n  };\n  let w = 1\n};\nOuter.w",
+  ),
   /* a member started on the `{` line indents as one on its own line */
   reindent_at(
     ~root=Sort.Mod,
