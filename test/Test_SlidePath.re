@@ -10,7 +10,7 @@ let strings = list(string);
 let folder_position =
   testable(
     Fmt.of_to_string(
-      ({index_in_folder, folder_size}: SlidePath.folder_position) =>
+      ({ index_in_folder, folder_size }: SlidePath.folder_position) =>
       Printf.sprintf("%d of %d", index_in_folder, folder_size)
     ),
     SlidePath.equal_folder_position,
@@ -392,7 +392,7 @@ let traversal_tests = [
             List.iter(
               ~f=
                 name => {
-                  let {index_in_folder, folder_size}: SlidePath.folder_position =
+                  let { index_in_folder, folder_size }: SlidePath.folder_position =
                     position_of(~space, name);
                   check(
                     bool,

@@ -617,7 +617,7 @@ let tests = (
 
         // Verify the proof
         switch (model.step_kind) {
-        | InductionStep({cases, is_exhaustive, validity, _}) =>
+        | InductionStep({ cases, is_exhaustive, validity, _ }) =>
           check(int, "should have 2 cases", 2, List.length(cases));
           check(
             bool,

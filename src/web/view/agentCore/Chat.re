@@ -4,7 +4,7 @@ open Haz3lcore;
 open AgentResult;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type current_view =
     | Messages
     | Workbench
@@ -19,7 +19,7 @@ module Model = {
   // The current thread is made via linearizing the branch denoted by the current head
   // The user can always toggle between branches in this tree via changing the child pointer
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Id.t,
     title: string,
@@ -363,7 +363,7 @@ module Utils = {
 
 module Update = {
   module Action = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t =
       | AppendMessage(Message.Model.t)
       | SwitchBranch(Id.t, Id.t)

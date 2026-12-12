@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -48,8 +48,7 @@ let show_cls: cls => string =
   | Var => "Module name"
   | Asc => "Annotated module name";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};

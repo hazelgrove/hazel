@@ -12,13 +12,13 @@ include Ppx_yojson_conv_lib.Yojson_conv.Primitives;
  * if there are multiple Tab projectors on a line, the
  * total extra linebreaks inserted is the maxium required
  * to accomodate them */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type vertical =
   | Inline
   | Tab(int)
   | Block(int);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   horizontal: int,
   vertical,
@@ -30,11 +30,11 @@ let inline = (width: int): t => {
 };
 let default: t = inline(0);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type shape = t;
 
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(shape);
 
   let empty: t = Id.Map.empty;

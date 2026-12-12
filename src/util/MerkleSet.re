@@ -24,7 +24,7 @@ open Ppx_yojson_conv_lib.Yojson_conv;
  *   - cross-version equality requires construction-shape equality, which
  *     the caller arranges by mirroring traversal order. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node('a) =
   | Empty
   | Leaf('a)

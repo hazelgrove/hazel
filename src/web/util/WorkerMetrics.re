@@ -57,8 +57,8 @@ include Metrics.Make({
 /* structuredClone: the serializer postMessage applies to its argument. */
 let clone_fn =
   Js.Unsafe.pure_js_expr("(function (x) { return structuredClone(x); })");
-let structured_clone: 'a. 'a => 'a =
-  x => Js.Unsafe.fun_call(clone_fn, [|Js.Unsafe.inject(x)|]);
+let structured_clone: 'a. 'a => 'a = x =>
+  Js.Unsafe.fun_call(clone_fn, [|Js.Unsafe.inject(x)|]);
 
 let timed = Util.TimeUtil.timed;
 
@@ -66,45 +66,46 @@ let timed = Util.TimeUtil.timed;
  * stage that completes records its value; the first stage to throw sets `error`
  * and leaves it and later stages None (never a misleading 0). Size is asked of
  * the encoding via `size`. */
-let measure:
-  'w 'a.
-  (
-    ~encoding: WorkerServer.encoding,
-    ~encode: unit => 'w,
-    ~size: 'w => Core.Byte_units.t,
-    ~decode: 'w => 'a
-  ) =>
-  dir_metric
- =
-  (~encoding, ~encode, ~size, ~decode) => {
-    let enc = ref(None)
-    and cln = ref(None)
-    and dec = ref(None)
-    and sz = ref(None);
-    let error =
-      switch (
-        {
-          let (e, encoded) = timed(encode);
-          enc := Some(e);
-          sz := Some(size(encoded));
-          let (c, cloned) = timed(() => structured_clone(encoded));
-          cln := Some(c);
-          let (d, _) = timed(() => decode(cloned));
-          dec := Some(d);
-        }
-      ) {
-      | () => None
-      | exception exn => Some(Exn.to_string(exn))
-      };
-    {
-      encoding,
-      encode: enc^,
-      clone: cln^,
-      decode: dec^,
-      size: sz^,
-      error,
+let measure
+    :
+        'w 'a.
+        (
+          ~encoding: WorkerServer.encoding,
+          ~encode: unit => 'w,
+          ~size: 'w => Core.Byte_units.t,
+          ~decode: 'w => 'a
+        ) =>
+        dir_metric
+       =
+    (~encoding, ~encode, ~size, ~decode) => {
+  let enc = ref(None)
+  and cln = ref(None)
+  and dec = ref(None)
+  and sz = ref(None);
+  let error =
+    switch (
+      {
+        let (e, encoded) = timed(encode);
+        enc := Some(e);
+        sz := Some(size(encoded));
+        let (c, cloned) = timed(() => structured_clone(encoded));
+        cln := Some(c);
+        let (d, _) = timed(() => decode(cloned));
+        dec := Some(d);
+      }
+    ) {
+    | () => None
+    | exception exn => Some(Exn.to_string(exn))
     };
+  {
+    encoding,
+    encode: enc^,
+    clone: cln^,
+    decode: dec^,
+    size: sz^,
+    error,
   };
+};
 
 let record_request = (id: int, msg: WorkerServer.ClientMessage.t): unit =>
   when_enabled(() => {
@@ -122,7 +123,7 @@ let record_request = (id: int, msg: WorkerServer.ClientMessage.t): unit =>
           },
         active_encodings(),
       );
-    let WorkerServer.ClientMessage.Evaluate({batch, _}) = msg;
+    let WorkerServer.ClientMessage.Evaluate({ batch, _ }) = msg;
     push({
       id,
       entries: List.length(batch),

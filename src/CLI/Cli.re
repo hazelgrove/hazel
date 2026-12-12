@@ -193,7 +193,7 @@ let extract_source_text =
     (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
     : option(string) => {
   switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-  | Some({origin, last}) =>
+  | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
       if (origin.row == last.row) {
@@ -229,7 +229,7 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{hint, _}, ..._] when hint != "No hint available." => Some(hint)
+    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
     | _ => None
     };
 
@@ -247,7 +247,7 @@ let format_test_result =
     /* Get line number */
     let location =
       switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-      | Some({origin, _}) => "line " ++ string_of_int(origin.row + 1)
+      | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
       | None => "unknown location"
       };
 

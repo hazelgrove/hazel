@@ -10,7 +10,7 @@ open Poly;
 module Model = CodeWithStatics.Model;
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Perform(Action.t)
     | TAB
@@ -143,7 +143,7 @@ module Selection = {
   open Cursor;
 
   // Editor selection is handled within Editor.t
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
 
   let is_command_palette_open = (): bool => {
@@ -283,10 +283,10 @@ module Selection = {
   let handle_key_event =
       (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
     fun
-    | {key: D("Escape"), _} when is_command_palette_open() =>
+    | { key: D("Escape"), _ } when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
       None
-    | {key: D("Tab"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+    | { key: D("Tab"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _ } =>
       Some(Update.TAB)
     /* Cmd+Enter (Mac) / Ctrl+Enter (PC) focuses indicated probe */
     | {
@@ -298,7 +298,15 @@ module Selection = {
         alt: Up,
         _,
       }
-    | {key: D("Enter"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
+    | {
+        key: D("Enter"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
       switch (focus_indicated_probe(model)) {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
@@ -322,7 +330,7 @@ module Selection = {
       | Some(_) as result => result
       | None => Some(Update.Perform(Move(Line(Right))))
       }
-    | {key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _}
+    | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
         when
           Zipper.linebreak_on(
             Right,
@@ -333,15 +341,15 @@ module Selection = {
       | None => Some(Update.Perform(Move(Line(Right))))
       }
     /* Cmd+/ (Mac) / Ctrl+/ (PC) toggles line comment */
-    | {key: D("/"), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _}
-    | {key: D("/"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
+    | { key: D("/"), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
+    | { key: D("/"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
       Some(Update.Perform(ToggleLineComment))
     /* Cmd+. (Mac) / Ctrl+. (PC) opens context menu - VS Code Quick Fix convention */
-    | {key: D("."), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _}
-    | {key: D("."), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
+    | { key: D("."), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
+    | { key: D("."), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
     /* Shift+F10 opens context menu (VS Code convention) */
-    | {key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _} =>
+    | { key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _ } =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
     | {
         key: D(key),
@@ -548,12 +556,12 @@ module View = {
     let inject =
       switch (edit_mode) {
       | ReadOnly => (_ => Ui_effect.Ignore)
-      | Editable({inject, _}) => inject
+      | Editable({ inject, _ }) => inject
       };
     let escape =
       switch (edit_mode) {
       | ReadOnly => (_ => Ui_effect.Ignore)
-      | Editable({escape, _}) => escape
+      | Editable({ escape, _ }) => escape
       };
     /* Editor-level clipboard helpers: Firefox won't dispatch native
        clipboard events to a focused non-editable element (the editor
@@ -667,7 +675,7 @@ module View = {
                 Node.div(
                   ~attrs=[
                     Attr.classes(["context-menu-backdrop"]),
-                    Attr.on_wheel(_ =>
+                    Attr.on_wheel_js_of_ocaml(_ =>
                       inject(ContextMenu(ContextMenu.Model.Close))
                     ),
                   ],
@@ -837,7 +845,7 @@ module View = {
 
     let move_or_select = (mouse: Pointer.Event.t, pointer_id: int) =>
       switch (mouse) {
-      | {button: Left, shift: Down, _} =>
+      | { button: Left, shift: Down, _ } =>
         /* Shift+click extends (or starts) a selection and arms a
          * drag-resize. Registered without click-counting so a
          * following plain click starts a fresh streak. */
@@ -854,14 +862,14 @@ module View = {
             ),
           ),
         ]);
-      | {button: Left, sys: PC, ctrl: Down, _}
-      | {button: Left, sys: Mac, meta: Down, _} =>
+      | { button: Left, sys: PC, ctrl: Down, _ }
+      | { button: Left, sys: Mac, meta: Down, _ } =>
         Effect.Many([
           signal(MakeActive),
           inject(Perform(Move(Point(loc(mouse), None)))),
           inject(Perform(Move(Goal(BindingSiteOfIndicatedVar)))),
         ])
-      | {button: Right, ctrl, _} when ctrl != Down =>
+      | { button: Right, ctrl, _ } when ctrl != Down =>
         /* Right-click inside the selection keeps it (so the menu's
            Cut/Copy apply to it); outside, move the caret to the click
            location as a plain click would before opening the menu.
@@ -886,7 +894,7 @@ module View = {
           )
           @ [inject(ContextMenu(ContextMenu.Model.Toggle))],
         )
-      | {button: Left, _} =>
+      | { button: Left, _ } =>
         MouseState.pointerdown(loc(mouse));
         DragClass.add(mouse.current_target);
         let click_count = MouseState.count();
@@ -939,7 +947,7 @@ module View = {
           !MouseState.has_left_down_loc()
           && Point.equals(current_loc, MouseState.get_down_loc());
         switch (pointer) {
-        | {button: Left, _}
+        | { button: Left, _ }
             when
               left_button_held
               && MouseState.is_button_down()
@@ -959,6 +967,7 @@ module View = {
                   pixel_loc,
                 );
               Bonsai.Effect.Expert.handle(
+                ~on_exn=raise,
                 inject(
                   Perform(Select(Resize(Point(goal, chunk_override)))),
                 ),
@@ -1123,20 +1132,20 @@ module View = {
            (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
         key_handler_attr,
-        Attr.on_contextmenu(evt =>
+        Attr.on_contextmenu_js_of_ocaml(evt =>
           switch (Pointer.Event.mk(evt)) {
-          | {button: Right, ctrl: Up, _} =>
+          | { button: Right, ctrl: Up, _ } =>
             Effect.Many([Effect.Stop_propagation, Effect.Prevent_default])
           | _ => Effect.Ignore
           }
         ),
-        Attr.on_pointerdown(evt =>
+        Attr.on_pointerdown_js_of_ocaml(evt =>
           move_or_select(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
         ),
-        Attr.on_pointerup(evt =>
+        Attr.on_pointerup_js_of_ocaml(evt =>
           toggle_button(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
         ),
-        Attr.on_mousemove(evt =>
+        Attr.on_mousemove_js_of_ocaml(evt =>
           drag_select_or_hover(Pointer.Event.mk(evt))
         ),
       ],

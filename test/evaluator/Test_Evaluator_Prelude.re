@@ -77,7 +77,7 @@ let targets_of_zipper =
           | None => []
           }
         };
-      let spec: Sample.capture_spec = {refs: refs};
+      let spec: Sample.capture_spec = { refs: refs };
       Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );
@@ -107,7 +107,7 @@ let elaborate = u => {
 
 let elaborated_type = (info_map: Statics.Map.t, exp: Exp.t): Typ.t =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ana, elab_syn_ty, ctx, _}) =>
+  | Some({ ana, elab_syn_ty, ctx, _ }) =>
     Typ.match_synswitch(ana, elab_syn_ty)
     |> Typ.normalize(ctx)
     |> Typ.all_ids_temp

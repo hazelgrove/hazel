@@ -8,7 +8,7 @@
    TODO: `t` is exposed, so nothing stops a caller building one that breaks
    the invariant without `mk`. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('a, 'b) = (list('a), list('b));
 let mk: (list('a), list('b)) => t('a, 'b);
 let first_a: t('a, 'b) => 'a;

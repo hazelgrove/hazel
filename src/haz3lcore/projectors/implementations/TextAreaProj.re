@@ -4,7 +4,7 @@ open ProjectorBase;
 
 let string_of = (any: Language.Any.t): option(string) =>
   switch (any) {
-  | Exp({term: Atom(String(s)), _}) =>
+  | Exp({ term: Atom(String(s)), _ }) =>
     Some(StringUtil.unescape_linebreaks(s))
   | _ => None
   };
@@ -80,25 +80,25 @@ let textarea =
   Node.textarea(
     ~attrs=[
       Attr.id(Id.cls(info.id)),
-      Attr.on_keydown(key_handler(info.id, ~parent)),
-      Attr.on_input((_, str) =>
+      Attr.on_keydown_js_of_ocaml(key_handler(info.id, ~parent)),
+      Attr.on_input_js_of_ocaml((_, str) =>
         Effect.(Many([parent(SetSyntax(str |> put(info)))]))
       ),
       /* Note: adding these handlers below because
        * currently these are handled on page level.
        * unnecesary maybe if we move handling down */
-      Attr.on_copy(_ => Effect.Stop_propagation),
-      Attr.on_cut(_ => Effect.Stop_propagation),
-      Attr.on_paste(_ => Effect.Stop_propagation),
+      Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
       Attr.string_property("value", text),
     ],
     [],
   );
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let init = (any: Language.Any.t) =>
@@ -141,7 +141,7 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) =>
+  let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.div(
         ~attrs=[Attr.classes(["wrapper"])],

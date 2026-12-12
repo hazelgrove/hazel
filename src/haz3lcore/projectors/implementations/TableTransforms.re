@@ -9,7 +9,7 @@ type transform =
 /* Type utilities for column operations */
 let get_column_type_from_ty = (ty: Typ.t, column: string) => {
   switch (ty.term) {
-  | List({term: Prod(tys), _}) =>
+  | List({ term: Prod(tys), _ }) =>
     List.find_map(
       ~f=
         ty => {
@@ -29,7 +29,7 @@ let get_column_type_from_ty = (ty: Typ.t, column: string) => {
 
 let get_columns = (ty: Typ.t): option(list(string)) => {
   switch (ty.term) {
-  | List({term: Prod(tys), _}) =>
+  | List({ term: Prod(tys), _ }) =>
     OptUtil.traverse(
       ty => {
         open OptUtil.Syntax;
@@ -58,7 +58,7 @@ let strip_parens =
 
 let get_type_from_info = (info: info): option(Typ.t) =>
   switch (info.statics) {
-  | Some(InfoExp({ctx, _} as info)) =>
+  | Some(InfoExp({ ctx, _ } as info)) =>
     let ty = Typ.normalize(ctx, Statics.refined_by_ana(info));
     Typ.contains_unknown(ty) ? None : Some(ty);
   | _ => None

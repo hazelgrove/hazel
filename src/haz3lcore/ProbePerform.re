@@ -35,7 +35,7 @@ let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
   z =>
     SampleFocusPerform.update_pinned_call(z, p =>
       switch (p) {
-      | Some([{id: hd_id, _}, ..._] as call_stack) =>
+      | Some([{ id: hd_id, _ }, ..._] as call_stack) =>
         List.mem(ids, hd_id, ~equal=Id.equal) && !has_probe(hd_id, z)
           ? None : Some(call_stack)
       | x => x
@@ -382,8 +382,10 @@ let toggle_multi =
 /* Definition forms (Let/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
 let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   switch (Statics.Map.lookup(id, info_map)) {
-  | Some(InfoExp({user_term: {term: Let(_, _, _), _}, _})) => true
-  | Some(InfoExp({user_term: {term: Test(_) | HintedTest(_, _), _}, _})) =>
+  | Some(InfoExp({ user_term: { term: Let(_, _, _), _ }, _ })) => true
+  | Some(
+      InfoExp({ user_term: { term: Test(_) | HintedTest(_, _), _ }, _ }),
+    ) =>
     true
   | _ => false
   };
@@ -493,7 +495,7 @@ let function_sugar_param_anchors =
       | [] => None
       | [anc_id, ...rest] =>
         switch (Statics.Map.lookup(anc_id, info_map)) {
-        | Some(InfoExp({user_term: {term: Let(pat, def, _), _}, _})) =>
+        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
             switch (FunctionSugar.detect(pat)) {
@@ -530,7 +532,7 @@ let step_into_call_stack =
     let* binding_id =
       switch (ci_ap) {
       | InfoExp({
-          user_term: {term: Ap(_, {term: Var(_), _} as fun_expr, _), _},
+          user_term: { term: Ap(_, { term: Var(_), _ } as fun_expr, _), _ },
           _,
         }) =>
         let* ci_var =
@@ -590,7 +592,10 @@ let step_into_call_stack =
   let (jump_target, _sample_probe_id) =
     switch (param_anchors, ci_body) {
     | ([args_id, ..._], _) => (args_id, body_id)
-    | ([], InfoExp({user_term: {term: Fun(pat, inner_body, _, _), _}, _})) =>
+    | (
+        [],
+        InfoExp({ user_term: { term: Fun(pat, inner_body, _, _), _ }, _ }),
+      ) =>
       let pat_id = IdTagged.rep_id(pat);
       let inner_body_id = IdTagged.rep_id(inner_body);
       (pat_id, inner_body_id);
@@ -688,7 +693,7 @@ let remove_statics_at =
 
 let go =
     (
-      ~statics as {info_map, _}: CachedStatics.t,
+      ~statics as { info_map, _ }: CachedStatics.t,
       ~syntax: CachedSyntax.t,
       a: Action.probe,
       z: Zipper.t,

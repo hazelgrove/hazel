@@ -758,7 +758,7 @@ in x|},
 
 let run_baseline_tests =
   baseline_tests
-  |> List.map(~f=({name, input, expected, _}) =>
+  |> List.map(~f=({ name, input, expected, _ }) =>
        test_case(
          name,
          `Quick,
@@ -772,7 +772,7 @@ let run_baseline_tests =
 
 let run_completion_tests = (tests: list(completion_test)) =>
   tests
-  |> List.map(~f=({name, input, expected, expected_no_sep}) => {
+  |> List.map(~f=({ name, input, expected, expected_no_sep }) => {
        /* Use expected_no_sep if available, otherwise expected */
        let expected_output = Option.value(expected_no_sep, ~default=expected);
        test_case(

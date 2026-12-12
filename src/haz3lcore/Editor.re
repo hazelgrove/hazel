@@ -12,10 +12,10 @@ open Poly;
      2. Editor.Model.mk(~root) propagates this sort to the term builder so
         the initial zipper is constructed with the correct sort. */
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Perform.state;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     root: Sort.t,
     state,
@@ -32,7 +32,7 @@ module Model = {
     syntax: CachedSyntax.init(zipper),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Sort.t,
     zipper: PersistentZipper.t,
@@ -150,7 +150,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        {state, syntax, root}: Model.t,
+        { state, syntax, root }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -191,7 +191,7 @@ module Update = {
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        {syntax, state, root}: Model.t,
+        { syntax, state, root }: Model.t,
       )
       : Model.t => {
     /* 1. Recalculate the autocomplete buffer if necessary.
@@ -276,5 +276,5 @@ module Update = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Model.t;

@@ -23,17 +23,17 @@ open WebUtil;
  * State
  * ============================================================ */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {
   selected_idx: int,
   path: list(string),
 };
 
 /* None = closed; Some({selected_idx, path}) = open. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = option(state);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | Toggle
   | Open
@@ -53,12 +53,12 @@ let is_open = (m: t): bool => Option.is_some(m);
 let path = (m: t): list(string) =>
   switch (m) {
   | None => []
-  | Some({path, _}) => path
+  | Some({ path, _ }) => path
   };
 let selected = (m: t): int =>
   switch (m) {
   | None => 0
-  | Some({selected_idx, _}) => selected_idx
+  | Some({ selected_idx, _ }) => selected_idx
   };
 
 let parent_of_path = (path: list(string)): list(string) =>
@@ -123,12 +123,12 @@ let rec items_at =
       List.find(
         ~f=
           fun
-          | Submenu({label, _}) => String.equal(label, name)
+          | Submenu({ label, _ }) => String.equal(label, name)
           | _ => false,
         items,
       );
     switch (child) {
-    | Some(Submenu({children, _})) => items_at(rest, children)
+    | Some(Submenu({ children, _ })) => items_at(rest, children)
     | _ => items
     };
   };
@@ -155,7 +155,7 @@ type visible_item('a) =
 
 let to_visible = (it: item('a)): visible_item('a) =>
   switch (it) {
-  | Action({label, decoration, tooltip, on_hover, enabled, action}) =>
+  | Action({ label, decoration, tooltip, on_hover, enabled, action }) =>
     VAction({
       label,
       decoration,
@@ -164,7 +164,7 @@ let to_visible = (it: item('a)): visible_item('a) =>
       enabled,
       action,
     })
-  | Submenu({label, tooltip, _}) =>
+  | Submenu({ label, tooltip, _ }) =>
     VSubmenu({
       label,
       tooltip,
@@ -185,7 +185,7 @@ let visible_items =
 let is_visible_selectable = (v: visible_item('a)): bool =>
   switch (v) {
   | VBack => true
-  | VAction({enabled, _}) => enabled
+  | VAction({ enabled, _ }) => enabled
   | VSubmenu(_) => true
   | VDivider => false
   };
@@ -232,7 +232,7 @@ let update = (action: action, model: t): t => {
   | Up =>
     switch (model) {
     | None => None
-    | Some({selected_idx, path}) =>
+    | Some({ selected_idx, path }) =>
       Some({
         selected_idx: max(0, selected_idx - 1),
         path,
@@ -241,7 +241,7 @@ let update = (action: action, model: t): t => {
   | Down =>
     switch (model) {
     | None => None
-    | Some({selected_idx, path}) =>
+    | Some({ selected_idx, path }) =>
       Some({
         selected_idx: selected_idx + 1,
         path,
@@ -260,7 +260,7 @@ let update = (action: action, model: t): t => {
   | SetSelected(i) =>
     switch (model) {
     | None => None
-    | Some({path, _}) =>
+    | Some({ path, _ }) =>
       Some({
         selected_idx: max(0, i),
         path,
@@ -281,7 +281,7 @@ let divider_view = () => Node.div(~attrs=[clss(["menu-divider"])], []);
 /* `on_fire` is invoked at event-firing time, never at render time —
  * critical for callers whose actions carry side-effecting thunks. */
 let pointerdown_attr = (on_fire: unit => Ui_effect.t(unit)) =>
-  Attr.on_pointerdown(_ =>
+  Attr.on_pointerdown_js_of_ocaml(_ =>
     Effect.Many([Effect.Stop_propagation, Effect.Prevent_default, on_fire()])
   );
 
@@ -308,7 +308,7 @@ let row_view =
     };
   let hover_attrs =
     switch (on_hover) {
-    | Some(eff) => [Attr.on_mouseenter(_ => eff)]
+    | Some(eff) => [Attr.on_mouseenter_js_of_ocaml(_ => eff)]
     | None => []
     };
   let children =
@@ -366,7 +366,7 @@ let render =
                 "← Back",
               ),
             )
-          | VAction({label, decoration, tooltip, on_hover, enabled, action}) => (
+          | VAction({ label, decoration, tooltip, on_hover, enabled, action }) => (
               enabled ? sel_idx + 1 : sel_idx,
               row_view(
                 ~item_class,
@@ -382,7 +382,7 @@ let render =
                 label,
               ),
             )
-          | VSubmenu({label, tooltip, submenu_name}) => (
+          | VSubmenu({ label, tooltip, submenu_name }) => (
               sel_idx + 1,
               row_view(
                 ~item_class,
@@ -416,7 +416,7 @@ let handle_key =
     (~items: list(item('a)), key: Key.key, model: t): key_result('a) =>
   switch (model) {
   | None => Unhandled
-  | Some({selected_idx, path}) =>
+  | Some({ selected_idx, path }) =>
     let vs = visible_items(~items, model);
     let n = count_selectable_visible(vs);
     /* Use the clamped index for both selection lookup AND the next
@@ -431,7 +431,7 @@ let handle_key =
       n == 0 ? Unhandled : MenuUpdate(SetSelected(min(n - 1, idx + 1)))
     | Key.D("ArrowRight") =>
       switch (selected_item) {
-      | Some(VSubmenu({submenu_name, _})) =>
+      | Some(VSubmenu({ submenu_name, _ })) =>
         MenuUpdate(EnterSubmenu(submenu_name))
       | _ => Unhandled
       }
@@ -439,11 +439,11 @@ let handle_key =
       List.is_empty(path) ? Unhandled : MenuUpdate(BackSubmenu)
     | Key.D("Enter") =>
       switch (selected_item) {
-      | Some(VAction({enabled: true, action, _})) => RunAction(action)
-      | Some(VSubmenu({submenu_name, _})) =>
+      | Some(VAction({ enabled: true, action, _ })) => RunAction(action)
+      | Some(VSubmenu({ submenu_name, _ })) =>
         MenuUpdate(EnterSubmenu(submenu_name))
       | Some(VBack) => MenuUpdate(BackSubmenu)
-      | Some(VAction({enabled: false, _}))
+      | Some(VAction({ enabled: false, _ }))
       | Some(VDivider)
       | None => MenuUpdate(Close)
       }
@@ -514,10 +514,10 @@ let space_from =
     : available_space => {
   let main = main_viewport_rect();
   {
-    above: anchor_top -. main##.top,
-    below: main##.bottom -. anchor_bot,
-    left: anchor_right -. main##.left,
-    right: main##.right -. anchor_left,
+    above: anchor_top -. Js.to_float(main##.top),
+    below: Js.to_float(main##.bottom) -. anchor_bot,
+    left: anchor_right -. Js.to_float(main##.left),
+    right: Js.to_float(main##.right) -. anchor_left,
   };
 };
 
@@ -534,10 +534,10 @@ let direction_from_elem =
   let rect = elem##getBoundingClientRect;
   let space =
     space_from(
-      ~anchor_top=rect##.top,
-      ~anchor_bot=rect##.bottom,
-      ~anchor_left=rect##.left,
-      ~anchor_right=rect##.right,
+      ~anchor_top=Js.to_float(rect##.top),
+      ~anchor_bot=Js.to_float(rect##.bottom),
+      ~anchor_left=Js.to_float(rect##.left),
+      ~anchor_right=Js.to_float(rect##.right),
     );
   direction_of(~menu_height, ~menu_width, space);
 };

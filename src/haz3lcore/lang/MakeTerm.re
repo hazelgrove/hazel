@@ -21,7 +21,7 @@ open Language;
  * by the Token.is_* guards below, since a tile's stored sort can be
  * stale. Incomplete tiles match no compound arm (too few kids for
  * the arm's kid pattern) and parse as holes. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type head =
   | F(Form.t) /* tile */
   | ProjWrap /* projector: in-effect acts as a convex wrapping form */
@@ -54,11 +54,11 @@ let is_empty_tuple_form: Form.t => bool =
   | Compound(ApEmpty) => true
   | Compound(_) => false;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tile = (Id.t, (head, list(Any.t)));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tiles = Aba.t(tile, Any.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type unsorted =
   | Op(tiles)
   | Pre(tiles, Any.t)
@@ -368,7 +368,7 @@ let to_variant_secondary =
 
 let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
-  | {term: Var(ctr), annotation: {ids, secondary, _}} =>
+  | { term: Var(ctr), annotation: { ids, secondary, _ } } =>
     Variant(
       TyVar.written(ctr),
       {
@@ -388,13 +388,14 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
             MultiHole([
               Typ({
                 term: Var(ctr),
-                annotation: {ids: ids_ctr, secondary: (inner_before, _), _},
+                annotation:
+                  { ids: ids_ctr, secondary: (inner_before, _), _ },
               }),
               Typ(u),
             ]),
           ),
         ),
-      annotation: {ids: ids_ap, secondary: (_, outer_after), _},
+      annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
     } =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping */
@@ -452,17 +453,16 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
   | Sec => false
   };
 
-let root_heads: unsorted => list(head) =
-  tm => {
-    let of_tiles = (tiles: tiles) =>
-      Aba.get_as(tiles) |> List.map(~f=((_, (h, _))) => h);
-    switch (tm) {
-    | Op(tiles)
-    | Pre(tiles, _)
-    | Post(_, tiles)
-    | Bin(_, tiles, _) => of_tiles(tiles)
-    };
+let root_heads: unsorted => list(head) = tm => {
+  let of_tiles = (tiles: tiles) =>
+    Aba.get_as(tiles) |> List.map(~f=((_, (h, _))) => h);
+  switch (tm) {
+  | Op(tiles)
+  | Pre(tiles, _)
+  | Post(_, tiles)
+  | Bin(_, tiles, _) => of_tiles(tiles)
   };
+};
 
 let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
   switch (root_heads(tm)) {
@@ -474,7 +474,7 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
    potential sum-type constructor application) */
 let is_ctr_headed: Any.t => bool =
   fun
-  | Typ({term: Var(name), _}) => Token.is_ctr(TyVar.written(name))
+  | Typ({ term: Var(name), _ }) => Token.is_ctr(TyVar.written(name))
   | _ => false;
 
 let is_exp_kid: Any.t => bool =
@@ -523,8 +523,8 @@ and drv_exp = unsorted => {
 }
 and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t)) = {
   let ret = (tm: Drv.Exp.term) => (tm, []);
-  let hole: unsorted => DrvTermBase.exp_term =
-    unsorted => Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
+  let hole: unsorted => DrvTermBase.exp_term = unsorted =>
+    Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
   | Op(([(_id, t)], [])) as tm =>
     switch (t) {
@@ -656,8 +656,8 @@ and drv_pat = unsorted => {
 }
 and drv_pat_term: unsorted => (Drv.Pat.term, list(Id.t)) = {
   let ret = (tm: Drv.Pat.term) => (tm, []);
-  let hole: unsorted => DrvTermBase.pat_term =
-    unsorted => Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
+  let hole: unsorted => DrvTermBase.pat_term = unsorted =>
+    Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
   | Op(([(_id, (F(Tok(t)), []))], [])) as tm =>
     switch (t) {
@@ -700,8 +700,8 @@ and drv_typ = unsorted => {
 }
 and drv_typ_term: unsorted => (Drv.Typ.term, list(Id.t)) = {
   let ret = (tm: Drv.Typ.term) => (tm, []);
-  let hole: unsorted => DrvTermBase.typ_term =
-    unsorted => Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
+  let hole: unsorted => DrvTermBase.typ_term = unsorted =>
+    Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
   | Op(([(_id, (F(Tok(t)), []))], [])) as tm =>
     switch (t) {
@@ -744,8 +744,8 @@ and drv_tpat = unsorted => {
 }
 and drv_tpat_term: unsorted => (Drv.TPat.term, list(Id.t)) = {
   let ret = (tm: Drv.TPat.term) => (tm, []);
-  let hole: unsorted => DrvTermBase.tpat_term =
-    unsorted => Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
+  let hole: unsorted => DrvTermBase.tpat_term = unsorted =>
+    Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
   | Op(([(_id, (F(Tok(t)), []))], []))
       when
@@ -822,8 +822,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            IMPORTANT: Only absorb for MultiHole (multiple items with semicolons).
            Single items have ModLet/ModType IDs that would conflict with expansion. */
         switch (body) {
-        | {term: EmptyHole, _} => ret(Module([body]))
-        | {annotation: {ids, _}, term: MultiHole(_)} =>
+        | { term: EmptyHole, _ } => ret(Module([body]))
+        | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
           (Module(flatten_mod(body)), ids);
         | _ => ret(Module(flatten_mod(body)))
@@ -845,18 +845,18 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            IMPORTANT: Must align with ExpToSegment.exp_to_pretty ListLit case,
            which expects List.hd = bracket, List.tl = commas. */
         switch (body) {
-        | {term: Tuple([{term: TupLabel(_), _}]), _} =>
+        | { term: Tuple([{ term: TupLabel(_), _ }]), _ } =>
           /* Single labeled element: body IS the synthesized singleton
              wrapper carrying the = tile's id — keep it whole so the
              printer's singleton-unwrap restores the id (adopting its
              ids as comma ids would strand them: a one-element list
              has no commas) */
           ret(ListLit([body]))
-        | {term: Tuple([]), _} =>
+        | { term: Tuple([]), _ } =>
           /* Unit literal body: [()] is a one-element list of unit, not
              an empty element list (#1792) */
           ret(ListLit([body]))
-        | {annotation: {ids, _}, term: Tuple(es)} =>
+        | { annotation: { ids, _ }, term: Tuple(es) } =>
           adopted_ids := ids @ adopted_ids^;
           // Addresses tup_labels in lists like: [l=32, 1]
           (
@@ -883,7 +883,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         ret(ProofObject(proof))
       | (F(Compound(HintedTest)), [Exp(hint), Exp(test)]) =>
         ret(HintedTest(test, hint))
-      | (F(Compound(Case)), [Rul({term, annotation: {ids, _}})]) =>
+      | (F(Compound(Case)), [Rul({ term, annotation: { ids, _ } })]) =>
         /* Match absorption: inner Rules' |/=> IDs become part of Match.
            ID order: [case_end_id] @ rule_ids (outer first, then adopted).
            IMPORTANT: Must align with ExpToSegment.exp_to_pretty Match case,
@@ -1042,7 +1042,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         @ [r]
         |> List.map(~f=(child: Exp.t) => {
              switch (child) {
-             | {term: Tuple([{term: _ as tl, _}]), _} as tup =>
+             | { term: Tuple([{ term: _ as tl, _ }]), _ } as tup =>
                // We use the Id for the tuple as the ids for the tuplabels
                let (_, rewrap) = IdTagged.unwrap(tup);
                rewrap(tl);
@@ -1227,11 +1227,11 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
            IMPORTANT: Must align with ExpToSegment.pat_to_pretty ListLit case,
            which expects List.hd = bracket, List.tl = commas. */
         switch (body) {
-        | {term: Tuple([]), _} =>
+        | { term: Tuple([]), _ } =>
           /* Unit literal body: [()] is a one-element list of unit, not
              an empty element list (#1792) */
           ret(ListLit([body]))
-        | {term: Tuple(ps), annotation: {ids, _}} =>
+        | { term: Tuple(ps), annotation: { ids, _ } } =>
           adopted_ids := ids @ adopted_ids^;
           (ListLit(ps), ids);
         | term => ret(ListLit([term]))
@@ -1286,7 +1286,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         @ [r]
         |> List.map(~f=(child: Pat.t) => {
              switch (child) {
-             | {term: Tuple([{term: TupLabel(_), _} as tl]), _} => tl
+             | { term: Tuple([{ term: TupLabel(_), _ } as tl]), _ } => tl
              | _ => child
              }
            });
@@ -1346,10 +1346,10 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
          literal's ids are adopted, as in ListLit absorption. Non-literal
          operands (`-x`) stay holes carrying the minus as their lexeme. */
       switch (r) {
-      | {term: Atom(Int(n)), annotation: {ids, _}} =>
+      | { term: Atom(Int(n)), annotation: { ids, _ } } =>
         adopted_ids := ids @ adopted_ids^;
         (Atom(Int(Bigint.neg(n))), ids);
-      | {term: Atom(Float(f)), annotation: {ids, _}} =>
+      | { term: Atom(Float(f)), annotation: { ids, _ } } =>
         adopted_ids := ids @ adopted_ids^;
         (Atom(Float(-. f)), ids);
       | _ =>
@@ -1403,8 +1403,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       /* SigBody: parse signature body, similar to ModBody in exp_term */
       switch (body) {
-      | {term: EmptyHole, _} => ret(Sig([]))
-      | {annotation: {ids, _}, term: MultiHole(_)} =>
+      | { term: EmptyHole, _ } => ret(Sig([]))
+      | { annotation: { ids, _ }, term: MultiHole(_) } =>
         adopted_ids := ids @ adopted_ids^;
         (Sig(flatten_sig(body)), ids);
       | _ => ret(Sig(flatten_sig(body)))
@@ -1493,7 +1493,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Poly(tpat, t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
-  | Pre(tiles, Typ({term: Sum(t0), annotation: {ids, _}})) as tm =>
+  | Pre(tiles, Typ({ term: Sum(t0), annotation: { ids, _ } })) as tm =>
     /* Case for leading prefix + preceeding a sum */
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
@@ -1522,7 +1522,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         @ [r]
         |> List.map(~f=(child: Typ.t) => {
              switch (child) {
-             | {term: Prod([{term: TupLabel(_), _} as tl]), _} => tl
+             | { term: Prod([{ term: TupLabel(_), _ } as tl]), _ } => tl
              | _ => child
              }
            });
@@ -1754,7 +1754,7 @@ and rul = (unsorted): Rul.t => {
       ),
   };
   switch (e) {
-  | {term: MultiHole(_), _} =>
+  | { term: MultiHole(_), _ } =>
     switch (unsorted) {
     | Bin(Exp(scrut), tiles, Exp(last_clause)) =>
       switch (is_rules(tiles)) {
@@ -1779,7 +1779,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
     switch (p) {
     | Secondary(_)
     | Grout(_) => []
-    | Projector({id, kind, model, syntax, _} as pr) =>
+    | Projector({ id, kind, model, syntax, _ } as pr) =>
       let _ = log_projector(pr);
       let sort = Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
@@ -1825,7 +1825,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
         | _ => inner
         };
       [wrapped];
-    | Tile({shards, children, _} as t) =>
+    | Tile({ shards, children, _ } as t) =>
       Aba.aba_triples(Aba.mk(shards, children))
       |> List.map(~f=((l, kid, r)) => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
@@ -1937,7 +1937,11 @@ let go_impl =
 };
 
 let go =
-  Core.Memo.general(~cache_size_bound=1000, go_impl(~masks=Id.Map.empty));
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=1000,
+    go_impl(~masks=Id.Map.empty),
+  );
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -1946,7 +1950,10 @@ let for_projection =
    * that no contained sub-segment is non-convex. However, there can still be convex
    * holes, singleton multiholes representing sort errors, non-singleton multiholes
    * representing missing infix operators, and invalid tokens. */
-  Core.Memo.general(~cache_size_bound=1000, (seg: Segment.t) =>
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=1000,
+    (seg: Segment.t) =>
     if (!Segment.deep_tile_complete(seg)) {
       None; /* Returns None if any subsegment contains incomplete tiles */
     } else if (Segment.is_padded(seg)) {
@@ -1960,22 +1967,22 @@ let for_projection =
         switch (sort) {
         | Drv(_) =>
           switch (drv_exp(unsorted)) {
-          | {term: Tuple(_), _} => None
+          | { term: Tuple(_), _ } => None
           | _ => Some(Grammar.Drv(Exp(drv_exp(unsorted))))
           }
         | Exp =>
           switch (exp(unsorted)) {
-          | {term: Tuple(_), _} => None
+          | { term: Tuple(_), _ } => None
           | _ => Some(Grammar.Exp(exp(unsorted)))
           }
         | Pat =>
           switch (pat(unsorted)) {
-          | {term: Tuple(_), _} => None
+          | { term: Tuple(_), _ } => None
           | _ => Some(Pat(pat(unsorted)))
           }
         | Typ =>
           switch (typ(unsorted)) {
-          | {term: Prod(_), _} => None
+          | { term: Prod(_), _ } => None
           | _ => Some(Typ(typ(unsorted)))
           }
         | TPat =>
@@ -1994,7 +2001,7 @@ let for_projection =
          * isolation. */
         | Any =>
           switch (exp(unsorted)) {
-          | {term: Tuple(_), _} => None
+          | { term: Tuple(_), _ } => None
           | e => Some(Grammar.Exp(e))
           }
         };
@@ -2004,7 +2011,7 @@ let for_projection =
 
 /* Retain the exact completion that supplied semantic hole IDs. A separate
    completion run may mint different grout IDs, even for the same source. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
   source: Segment.t,
   completed: Segment.t,
@@ -2023,6 +2030,7 @@ let semantic_source = (z: Zipper.t): Segment.t =>
    across caret moves rather than fresh on each call. */
 let of_semantic_source =
   Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=16,
     (seg: Segment.t) => {
       let result =
@@ -2057,7 +2065,8 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
    hold separate entries with equal results. */
 let from_zip_for_sem_with_completion = {
   let memo =
-    Core.Memo.general(~cache_size_bound=16, ((z, root)) =>
+    Core.Memo.general(
+      ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=16, ((z, root)) =>
       from_zip_for_sem_with_completion(z, ~root)
     );
   (z, ~root) => memo((z, root));

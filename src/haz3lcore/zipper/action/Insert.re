@@ -14,7 +14,7 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
       ~f=
         (p: Piece.t) =>
           switch (p) {
-          | Tile({shards: [0], _} as t) when Tile.is_case(t) => true
+          | Tile({ shards: [0], _ } as t) when Tile.is_case(t) => true
           | _ => false
           },
       z.relatives.siblings |> fst,
@@ -220,7 +220,7 @@ let keep_caret_inside_on_append = (z: t): bool =>
   Option.is_some(Siblings.neighbor(Left, z.relatives.siblings))
   || z.relatives.ancestors != [];
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type appendability = option((Direction.t, Token.t));
 
 /* This papers over an edge case which needs non-local rematching

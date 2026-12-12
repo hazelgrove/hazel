@@ -5,7 +5,7 @@
  */
 
 let structure_share_map: ref(option(Id.Map.t(Sexplib.Sexp.t))) = ref(None);
-let pre_deserialized_map: ref(option(Id.Map.t(Obj.t))) = ref(None);
+let pre_deserialized_map: ref(option(Id.Map.t(Stdlib.Obj.t))) = ref(None);
 
 [@deriving sexp]
 type structure_shared = (Sexplib.Sexp.t, Id.Map.t(Sexplib.Sexp.t));
@@ -36,7 +36,7 @@ let structure_share_t_of_sexp = (t_of_sexp, sexp: Sexplib.Sexp.t): 'a => {
         id,
       )
     ) {
-    | Some(x) => Obj.obj(x)
+    | Some(x) => Stdlib.Obj.obj(x)
     | None =>
       switch (Id.Map.find(m, id)) {
       | Some(t) =>
@@ -44,7 +44,7 @@ let structure_share_t_of_sexp = (t_of_sexp, sexp: Sexplib.Sexp.t): 'a => {
         pre_deserialized_map :=
           Some(
             Id.Map.change(pre_deserialized_map^ |> Option.value_exn, id, ~f=_ =>
-              Some(Obj.repr(v))
+              Some(Stdlib.Obj.repr(v))
             ),
           );
         v;
