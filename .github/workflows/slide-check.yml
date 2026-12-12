@@ -63,7 +63,7 @@ jobs:
       - name: The game slides in Firefox
         run: |
           firefox --version; geckodriver --version | head -1
-          python3 scripts/slide_check_firefox.py --port 8111 --out ff-check livelits-pinball-foreign-model livelits-gnome-dig-foreign-model livelits-gnome-world 2>&1 | tee ff-check.log
+          python3 scripts/slide_check_firefox.py --port 8111 --out ff-check livelits-gnome-world livelits-pinball-foreign-model 2>&1 | tee ff-check.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

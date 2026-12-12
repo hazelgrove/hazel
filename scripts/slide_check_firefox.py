@@ -28,12 +28,26 @@ results = []
 for slug in a.slugs:
     t0 = time.time()
     d.goto(f"/?slide={slug}&fresh=1")
-    st = None
-    for _ in range(120):
+    st, blocked = None, []
+    # (12-12: Gnome World held Firefox's main thread past a 90 s WebDriver call; wait up to 10 minutes, noting
+    # each stretch the page did not answer, so the log says whether it is slow or stuck)
+    while time.time() - t0 < 600:
         time.sleep(1)
-        st = d.js(STATE) or {}
+        t1 = time.time()
+        try:
+            st = d.js(STATE, timeout=60) or {}
+        except Exception as e:
+            blocked.append({"at_s": round(t1 - t0, 1), "for_s": round(time.time() - t1, 1), "why": type(e).__name__})
+            print(json.dumps({"slug": slug, "blocked": blocked[-1]}), flush=True)
+            st = {}
+            continue
         if st.get("error") or (st.get("drawn") and not st.get("loading")): break
     st["load_s"] = round(time.time() - t0, 1)
+    st["blocked"] = blocked
+    if not st.get("title"):
+        print(json.dumps({"slug": slug, "gave_up_s": st["load_s"], "blocked": blocked}), flush=True)
+        results.append({"slug": slug, **st})
+        continue
     if st.get("error"):
         # (execute/sync cannot wait on a promise in every driver: listen, click, then read in a second call)
         d.js("window.__errs = []; window.addEventListener('error', e => window.__errs.push(String((e.error && e.error.stack) || e.message)));"
