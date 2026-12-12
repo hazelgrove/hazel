@@ -27,8 +27,12 @@ return {title: document.title, loading: !!document.querySelector('.loading'), dr
 results = []
 for slug in a.slugs:
     t0 = time.time()
-    d.goto(f"/?slide={slug}&fresh=1")
     st, blocked = None, []
+    try:
+        d.goto(f"/?slide={slug}&fresh=1")
+    except Exception as e:  # (run 48995155593: the navigation itself waited past 90 s for the load event)
+        blocked.append({"at_s": 0, "for_s": round(time.time() - t0, 1), "why": "goto " + type(e).__name__})
+        print(json.dumps({"slug": slug, "blocked": blocked[-1]}), flush=True)
     # (12-12: Gnome World held Firefox's main thread past a 90 s WebDriver call; wait up to 10 minutes, noting
     # each stretch the page did not answer, so the log says whether it is slow or stuck)
     while time.time() - t0 < 600:
