@@ -56,16 +56,12 @@
  (action
   (run python3 -B %{dep:../scripts/test_check_test_linkage.py})))
 
-(rule
- (alias runtest)
+(alias
+ (name runtest)
  (deps
-  (alias test-linkage))
- (action
-  (progn)))
+  (alias test-linkage)))
 
-(rule
- (alias test-quick)
+(alias
+ (name test-quick)
  (deps
-  (alias test-linkage))
- (action
-  (progn)))
+  (alias test-linkage)))
