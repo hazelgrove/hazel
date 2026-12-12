@@ -108,12 +108,8 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
   | NoMeet(wrap, tys) =>
-    let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-    /* Where the expectation admits a term of this shape (always in
-       synthesis, or against an unknown), what is wrong is that the elements
-       disagree with each other; otherwise the term does not fit. */
-    switch (Typ.meet(ctx, ana, syn)) {
-    | Some(_) =>
+    switch (SynTy.no_meet_reason(ctx, ~ana, wrap)) {
+    | Disagree =>
       prn(
         "Expecting %s to have consistent types but got types: %s",
         String.lowercase(Cls.elements_noun(cls)),
@@ -123,12 +119,12 @@ let core_mark_string =
           |> String.concat(~sep=", ");
         },
       )
-    | None =>
+    | Misfit(syn) =>
       switch (ana.term, syn.term) {
       | (Label(_), _) => "Invalid label"
       | _ => expectation(ana, syn)
       }
-    };
+    }
   | ExplicitNonlabel => "(static error)"
   | _ => "(static error)"
   };

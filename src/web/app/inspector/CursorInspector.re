@@ -300,11 +300,8 @@ let core_mark_err_view =
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
     | NoMeet(wrap, tys) =>
-      let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-      /* As in ErrorPrint: where the expectation admits a term of this
-         shape, the elements disagree with each other. */
-      switch (Typ.meet(ctx, ana, syn)) {
-      | Some(_) => [
+      switch (SynTy.no_meet_reason(ctx, ~ana, wrap)) {
+      | Disagree => [
           text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
           ...ListUtil.join(
                text(","),
@@ -314,12 +311,12 @@ let core_mark_err_view =
                },
              ),
         ]
-      | None =>
+      | Misfit(syn) =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
         | _ => expectation_view(~ana, ~syn)
         }
-      };
+      }
     | ExplicitNonlabel => [text("Type error")]
     | Free(_)
     | InexhaustiveMatch(_)
