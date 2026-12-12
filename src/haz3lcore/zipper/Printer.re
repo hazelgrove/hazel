@@ -76,8 +76,21 @@ let of_segment =
   |> add_caret(~caret, ~selection_anchor)
   |> String.concat(~sep="\n");
 
+/* The selection as it goes on the clipboard. A multiline comment on its
+   first row moves to the clipboard's frame, where that row starts at
+   column 0, so its continuation rows keep their place relative to `#`. */
+let copied_segment = (z: Zipper.t): Segment.t => {
+  let content = z.selection.content;
+  Id.Map.is_empty(Indentation.comment_columns(content))
+    ? content
+    : Indentation.follow_comments(
+        ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
+        content,
+      );
+};
+
 let selected_text = (~holes=" ", ~refractors=[], z: Zipper.t): string => {
-  let full = of_segment(~holes, ~refractors, z.selection.content);
+  let full = of_segment(~holes, ~refractors, copied_segment(z));
   Zipper.trim_selected_text(z, full);
 };
 

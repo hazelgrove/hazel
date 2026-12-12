@@ -43,8 +43,13 @@ let of_list = Unicode.of_list;
 let empty = ""; /* This is invalid for view */
 let space = " ";
 let linebreak = "\n";
-let comment_regexp = regexp("^#[^#\n]*#$"); /* Multiline comments not supported */
-let is_comment = t => match(comment_regexp, t) || String.equal(t, "#");
+let comment_regexp = regexp("^#[^#]*#$");
+/* JS regex `$` also matches before a final newline. Do not absorb the
+   newline typed AFTER a closed comment into that comment. */
+let is_comment = t =>
+  String.is_suffix(~suffix="#", t)
+  && match(comment_regexp, t)
+  || String.equal(t, "#");
 let is_comment_delim = t => String.equal(t, "#");
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
@@ -114,6 +119,136 @@ let is_string_or_comment = t =>
   is_string(t) || is_comment(t) || is_quoted_label(t);
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
+
+/* Number of leading ASCII spaces in one line of a token's text. */
+let leading_spaces = (line: string): int => {
+  let n = ref(0);
+  while (n^ < String.length(line) && Char.equal(line.[n^], ' ')) {
+    incr(n);
+  };
+  n^;
+};
+
+/* Re-indent the continuation rows (every line after the first) of a
+   multiline comment: f(i, line) is line i's new count of leading spaces. */
+let map_continuation_indents =
+    (~f: (int, string) => int, text: string): string =>
+  switch (String.split(text, ~on='\n')) {
+  | [] => text
+  | [first, ...rest] =>
+    let rest =
+      List.mapi(
+        rest,
+        ~f=(i, line) => {
+          let n = leading_spaces(line);
+          let k = max(0, f(i + 1, line));
+          k == n
+            ? line
+            : String.make(k, ' ')
+              ++ String.sub(line, ~pos=n, ~len=String.length(line) - n);
+        },
+      );
+    String.concat(~sep="\n", [first, ...rest]);
+  };
+
+/* Continuation rows sit at absolute columns, so when a comment's opening
+   `#` moves by delta they move with it, stopping at column 0. Blank rows
+   are not padded. */
+let shift_continuation_rows = (delta: int, text: string): string =>
+  delta == 0
+    ? text
+    : map_continuation_indents(
+        text,
+        ~f=(_, line) => {
+          let n = leading_spaces(line);
+          n == String.length(line) && delta > 0 ? n : n + delta;
+        },
+      );
+
+/* Where grapheme offset k of `before` lands in `after`, when the two
+   differ only in the leading spaces of their lines. */
+let realign_offset = (~before: string, ~after: string, k: int): int => {
+  let rec go = (acc, k, bs, rest) =>
+    switch (bs, rest) {
+    | ([b, ...bs], [a, ...rest])
+        when k > length(b) && !List.is_empty(rest) =>
+      go(acc + length(a) + 1, k - length(b) - 1, bs, rest)
+    | ([b, ..._], [a, ..._]) =>
+      let (nb, na) = (leading_spaces(b), leading_spaces(a));
+      acc + (k >= nb ? k - nb + na : min(k, na));
+    | _ => acc + k
+    };
+  go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
+};
+
+/* Source indentation is recomputed for code, but leading whitespace inside
+   a comment is content: a continuation row loses only as much as the row
+   its comment opened on, so it keeps its place relative to the `#`. Scan
+   ASCII delimiters without changing UTF-8 bytes; hashes in strings or
+   quoted labels must not open comments. */
+let trim_leading_code_whitespace = (s: string): string => {
+  let s =
+    s
+    |> StringUtil.replace(regexp("\r\n"), _, "\n")
+    |> StringUtil.replace(regexp("\r"), _, "\n");
+  let result = Buffer.create(String.length(s));
+  let quote = ref(None);
+  let escaped = ref(false);
+  let line_start = ref(true);
+  /* columns dropped from the current line, and from the line the open
+     comment started on */
+  let line_cut = ref(0);
+  let comment_cut = ref(0);
+  String.iter(
+    ~f=
+      c =>
+        if (Char.equal(c, '\n')) {
+          Buffer.add_char(result, c);
+          line_start := true;
+          line_cut := 0;
+          if (!Option.equal(Char.equal, quote^, Some('#'))) {
+            quote := None;
+          };
+          escaped := false;
+        } else if (line_start^
+                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))
+                   && (
+                     switch (quote^) {
+                     | None => true
+                     | Some('#') => line_cut^ < comment_cut^
+                     | Some(_) => false
+                     }
+                   )) {
+          incr(line_cut);
+        } else {
+          Buffer.add_char(result, c);
+          line_start := false;
+          switch (quote^) {
+          | Some('#') =>
+            if (Char.equal(c, '#')) {
+              quote := None;
+            }
+          | Some(q) =>
+            if (escaped^) {
+              escaped := false;
+            } else if (Char.equal(c, '\\')) {
+              escaped := true;
+            } else if (Char.equal(c, q)) {
+              quote := None;
+            }
+          | None =>
+            if (Char.equal(c, '#')
+                || Char.equal(c, '"')
+                || Char.equal(c, '`')) {
+              quote := Some(c);
+              comment_cut := line_cut^;
+            }
+          };
+        },
+    s,
+  );
+  Buffer.contents(result);
+};
 
 let true_ = "true";
 let false_ = "false";

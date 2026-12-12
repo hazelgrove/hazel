@@ -70,8 +70,17 @@ module Update = {
              | Format(_)
              | AdjustIndent(_, _)
              | ApplyCompletion(_)
-             | ToggleLineComment => Always
-             | Project(_)
+             | ToggleLineComment
+             /* These change the layout and move the caret */
+             | Project(NewlineInString | JoinTextLines(_)) => Always
+             | Project(
+                 SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
+                 SetSyntax(_) |
+                 SetModel(_) |
+                 Focus(_) |
+                 Escape(_) |
+                 EscapeToLineEnd(_),
+               )
              | Unselect(_)
              | Structural(_)
              | Probe(_) => Never
@@ -288,6 +297,9 @@ module Selection = {
       None
     | {key: D("Tab"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
       Some(Update.TAB)
+    | {key: D("Enter"), meta: Up, ctrl: Up, alt: Up, _}
+        when ProjectorPerform.can_newline_in_string(model.editor.state.zipper) =>
+      Some(Update.Perform(Project(NewlineInString)))
     /* Cmd+Enter (Mac) / Ctrl+Enter (PC) focuses indicated probe */
     | {
         key: D("Enter"),
@@ -577,7 +589,7 @@ module View = {
       };
     let copy_selection = () => {
       let z = model.editor.state.zipper;
-      let segment = z.selection.content;
+      let segment = Printer.copied_segment(z);
       let full =
         Printer.of_segment(~refractors=z.refractors.manuals, segment);
       let str = Zipper.trim_selected_text(z, full);
@@ -598,7 +610,9 @@ module View = {
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         inject(
           Perform(
-            Haz3lcore.Action.Paste(Util.StringUtil.trim_leading(text)),
+            Haz3lcore.Action.Paste(
+              Parser.prepare_clipboard(model.editor.state.zipper, text),
+            ),
           ),
         )
       );
