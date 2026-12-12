@@ -100,12 +100,14 @@ let resyntax_case = (name, kind, source, inner, expected) =>
     },
   );
 
-/* Pick a card in a probe's card renderer: the one production caller of
-   refractor SetSyntax. Build the probe's info as RefractorView.mk_data does, put
-   the card with CardRenderer.put (~inline=true), and route it through the
-   refractor branch of SetSyntax. A tuple-valued probe must keep its parens
-   in the renderer's syntax, or put has no term to lift. */
-let probe_card_case = (name, source, card, expected) =>
+/* Edit a probe through one of its renderers, as a click in the probe's view
+   does. Production refractor SetSyntax callers are the card renderer (a
+   pick, via CardRenderer.put with ~inline=true) and the table renderer (a
+   column operation, via TableTransforms.to_segment with ~inline=false).
+   Build the probe's info as RefractorView.mk_data does, move the caret onto
+   the probe as the click's Focus action does, then route the renderer's
+   segment through the refractor branch of SetSyntax. */
+let probe_edit_case = (name, source, put, expected) =>
   test_case(
     name,
     `Quick,
@@ -117,11 +119,9 @@ let probe_card_case = (name, source, card, expected) =>
       let (id, entry) = List.hd_exn(refractors);
       let syntax = CachedSyntax.refractor_syntax_piece(id, parsed.term_data);
       let seg =
-        CardRenderer.put(
-          info(Refractors.to_projector(syntax, id, entry)),
-          card,
-        )
+        put(info(Refractors.to_projector(syntax, id, entry)))
         |> Option.value_exn;
+      let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
       let z' =
         ProjectorPerform.go(
           parsed.term_data,
@@ -136,11 +136,21 @@ let probe_card_case = (name, source, card, expected) =>
         |> Option.value_exn;
       check(
         string,
-        "program text after picking a card",
+        "program text after the renderer's edit",
         expected,
         PersistentZipper.to_string(z'),
       );
     },
+  );
+
+/* A tuple-valued probe must keep its parens in the renderer's syntax, or
+   put has no term to lift. */
+let probe_card_case = (name, source, card, expected) =>
+  probe_edit_case(
+    name,
+    source,
+    info => CardRenderer.put(info, card),
+    expected,
   );
 
 let tests = (
@@ -192,6 +202,28 @@ let tests = (
       "^^probe((Spades, Jack))",
       (Hearts, Four),
       "^^probe((Hearts, Four))",
+    ),
+    probe_card_case(
+      "probe card renderer pick after a let",
+      "let c = 1 in ^^probe((Spades, Jack))",
+      (Hearts, Four),
+      "let c = 1 in ^^probe((Hearts, Four))",
+    ),
+    probe_card_case(
+      "probe card renderer pick on an operand",
+      "1 + ^^probe(c)",
+      (Hearts, Four),
+      "1 + ^^probe((Hearts, Four))",
+    ),
+    probe_edit_case(
+      "probe table renderer drop column (~inline=false)",
+      "^^probe([(a=1, b=2)])",
+      info =>
+        TableTransforms.to_segment(
+          info,
+          [TableTransforms.drop_column("a")],
+        ),
+      "^^probe(([(a=1, b=2)]\n|> map(_, omit_labels(_, `a`))))",
     ),
   ],
 );
