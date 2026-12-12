@@ -215,7 +215,7 @@ let last_slot_keyed_by_root = () => {
   );
 };
 
-/* ---- corpus scale: mega-mod-1k (build_mega.py compose_mod_root) ---- */
+/* ---- corpus scale: mega-mod-1k ---- */
 
 let corpus = () => {
   let seg = CorpusUtil.mega_seg(~root=Mod, "mega-mod-1k.hz");
