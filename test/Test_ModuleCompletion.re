@@ -1169,6 +1169,129 @@ let unclosed_format = () => {
   check(string, "formatted", text(z), text(formatted));
 };
 
+/* ---- what reads a fresh line's keyword prefix, and the sort a non-member
+   head takes at a member line ---- */
+
+/* each tile of [seg], outermost first, with its children's */
+let rec all_tiles = (seg: Segment.t): list(Tile.t) =>
+  List.concat_map(
+    (p: Piece.t) =>
+      switch (p) {
+      | Tile(t) => [t, ...List.concat_map(all_tiles, t.children)]
+      | _ => []
+      },
+    seg,
+  );
+
+let tile_labeled = (z: Zipper.t, label: Label.t): Tile.t =>
+  switch (
+    List.find_opt(
+      (t: Tile.t) => Tile.label(t) == label,
+      all_tiles(Zipper.unselect_and_zip(z)),
+    )
+  ) {
+  | Some(t) => t
+  | None => fail("no tile " ++ String.concat(" ", label))
+  };
+
+/* a prefix of the keyword its parent still owes (`th` above a missing
+   `then`, before a typed `else`) is not pinned as an operand: it reads
+   on, as the keyword's prefix; with nothing owed, it starts its line */
+let owed_prefix = () => {
+  let root = Sort.Exp;
+  let typed = (src, after) =>
+    Util.ListUtil.last(type_line(~root, at_line(~root, src, after), "th"));
+  let owed = typed("let c = true in\nif c\nelse 2", "if c");
+  check(
+    bool,
+    "owed: `th` is `then`'s prefix",
+    true,
+    tile_labeled(owed, ["th"]).form == TokInfix("th"),
+  );
+  check(
+    list(string),
+    "owed: no line starts after a missing delimiter",
+    [],
+    List.filter(l => String.length(l) > 0 && l.[0] == '~', lines(owed)),
+  );
+  let paid = typed("let c = true in\nif c then 1\nelse 2", "if c then 1");
+  check(
+    bool,
+    "nothing owed: `th` an operand",
+    true,
+    tile_labeled(paid, ["th"]).form == Tok("th"),
+  );
+  check(
+    bool,
+    "nothing owed: `th` starts its line",
+    true,
+    List.mem("~th", lines(paid)),
+  );
+};
+
+/* an expression form typed at a member line after a `type` member, which
+   has no Mod form, is an Exp item of the module, not part of the type */
+let exp_after_type = ((name, keys, label), ()) => {
+  let root = Sort.Exp;
+  let z =
+    Util.ListUtil.last(
+      type_line(
+        ~root,
+        at_line(
+          ~root,
+          "module M = {\n  type T = Int\n} in\nM",
+          "  type T = Int",
+        ),
+        keys,
+      ),
+    );
+  check(
+    bool,
+    name ++ ": Exp",
+    true,
+    tile_labeled(z, label).sort == Sort.Exp,
+  );
+  check(
+    bool,
+    name ++ ": the type ends at its line",
+    true,
+    tile_labeled(z, ["Int"]).sort == Sort.Typ,
+  );
+};
+
+let exp_after_type_cases = [
+  ("`fun`", "fun x -> x", ["fun", "->"]),
+  ("`if`", "if true then 1 else 2", ["if", "then", "else"]),
+];
+
+/* in a module whose `}` isn't typed, each prefix of `type` starts its own
+   line, as at a closed module's member line, and `type` a member */
+let unclosed_keyword_prefix = () => {
+  let root = Sort.Exp;
+  let zs =
+    type_line(
+      ~root,
+      at_line(
+        ~root,
+        "module M = {\n  let a = 1;\n  let b = 2",
+        "  let b = 2",
+      ),
+      "type T = Int",
+    );
+  List.iter(
+    k =>
+      check(
+        bool,
+        Printf.sprintf("%S starts its own line", String.sub("type", 0, k)),
+        true,
+        List.mem("~" ++ String.sub("type", 0, k), lines(List.nth(zs, k))),
+      ),
+    [1, 2, 3],
+  );
+  let t = tile_labeled(Util.ListUtil.last(zs), ["type", "="]);
+  check(bool, "`type` a member", true, t.sort == Sort.Mod);
+};
+
 /* ---- a member typed at the outer level, below the `;`-less member of a
    module whose `}` isn't typed (Enter, then a dedent): the member line
    ends the module, through the grout its missing `;` leaves, so the
@@ -1201,23 +1324,13 @@ let render = (~root: Sort.t, z: Zipper.t): unit => {
   );
 };
 
-let rec tiles = (seg: Segment.t): list(Tile.t) =>
-  List.concat_map(
-    (p: Piece.t) =>
-      switch (p) {
-      | Tile(t) => [t, ...List.concat_map(tiles, t.children)]
-      | _ => []
-      },
-    seg,
-  );
-
 /* [z]'s tiles its syntax lacks */
 let unparsed = (syntax: CachedSyntax.t, z: Zipper.t): list(string) =>
   List.filter_map(
     (t: Tile.t) =>
       Id.Map.mem(t.id, syntax.terms)
         ? None : Some(String.concat(" ", Tile.label(t))),
-    tiles(Zipper.unselect_and_zip(z)),
+    all_tiles(Zipper.unselect_and_zip(z)),
   );
 
 let outer_member_cases = [
@@ -1274,7 +1387,7 @@ let arms_without_term = () => {
   let t =
     List.find(
       (t: Tile.t) => Tile.label(t) == ["next"],
-      tiles(Zipper.unselect_and_zip(z)),
+      all_tiles(Zipper.unselect_and_zip(z)),
     );
   let syntax = {
     ...syntax,
@@ -1338,6 +1451,23 @@ let tests = (
     sibling_keys,
   )
   @ [test_case("a new let-chain link", `Quick, chain_link)]
+  @ [
+    test_case("an owed keyword's prefix reads on", `Quick, owed_prefix),
+    test_case(
+      "a keyword's prefix at a member line: a module whose `}` isn't typed",
+      `Quick,
+      unclosed_keyword_prefix,
+    ),
+  ]
+  @ List.map(
+      ((name, _, _) as c) =>
+        test_case(
+          "an expression after a `type` member: " ++ name,
+          `Quick,
+          exp_after_type(c),
+        ),
+      exp_after_type_cases,
+    )
   @ List.map(
       ((name, _, _, _, _, _, _) as c) =>
         test_case("a member head: " ++ name, `Quick, member_head(c)),
