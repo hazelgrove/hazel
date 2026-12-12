@@ -259,16 +259,18 @@ binExp:
     | VOID_TYPE { ("Void", VoidType) }
 
 (* Words the lexer reserves for forms the editor only knows in other
-   sorts (poly and rec are type binders, named_fun is menhir-only) or
-   only as closing delimiters (then, end). Where a variable can start,
-   the editor reads each as an ordinary variable. *)
+   sorts (poly and rec are type binders, named_fun is menhir-only). Where
+   a variable can start, the editor reads each as an ordinary variable.
+   The closers `then` and `end` are NOT here even though the editor also
+   reads them as variables at the top level: it does so only when no
+   enclosing form is waiting for that closer (`case x | _ => end end` is
+   a match followed by a stray `end`), a context LR(1) cannot see, so
+   menhir rejects them and the slow parse handles them. *)
 %inline varName:
     | v = IDENT { v }
     | POLY { "poly" }
     | REC { "rec" }
     | NAMED_FUN { "named_fun" }
-    | THEN { "then" }
-    | END { "end" }
 
 label:
     | l = IDENT { l }

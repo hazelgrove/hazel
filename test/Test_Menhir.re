@@ -124,6 +124,26 @@ let menhir_maketerm_equivalent_test =
     )
   });
 
+/* The fast-path contract for inputs menhir cannot read as MakeTerm does:
+   menhir must REJECT them (so the caller falls back to the slow parse),
+   never accept them with a different tree. Passes if menhir raises or
+   agrees with MakeTerm. */
+let menhir_agrees_or_rejects_test = (name: string, actual: string) =>
+  test_case(name, `Quick, () =>
+    switch (Interface.parse_program(actual)) {
+    | exception _ => ()
+    | menhir =>
+      alco_check(
+        "Menhir accepted, so it must match MakeTerm",
+        make_term_parse(actual),
+        Grammar.map_exp_annotation(
+          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+          Conversion.Exp.of_menhir_ast(menhir),
+        ),
+      )
+    }
+  );
+
 /**
  * QCheck Test to check the equivalence of the Menhir and MakeTerm parsing.
  * We generate an expression, convert it to the core representation, convert it to a segment,
@@ -475,8 +495,8 @@ let tests =
          keyword is a sum entry the editor reads as that builtin type
          (BadEntry), not a parse error; Unknown and Internal are ordinary
          constructors except in the two-word `Unknown Internal` spelling;
-         and poly/rec/named_fun/then/end are variables where a variable
-         can start. */
+         and poly/rec/named_fun are variables where a variable can
+         start. */
       menhir_maketerm_equivalent_test(
         "base-type sum entries",
         "type V = + Nat + Bool in 1",
@@ -518,16 +538,27 @@ let tests =
         "let named_fun = 1 in named_fun",
       ),
       menhir_maketerm_equivalent_test(
-        "end is a variable",
-        "let end = 1 in end",
-      ),
-      menhir_maketerm_equivalent_test(
-        "then is a variable",
-        "let then = 1 in then",
-      ),
-      menhir_maketerm_equivalent_test(
         "keyword-named fun parameter",
         "fun rec -> poly",
+      ),
+      /* then/end are variables in MakeTerm only where no enclosing form
+         is waiting for that closer, which LR(1) cannot see, so menhir
+         must reject them rather than read a closer as a variable. */
+      menhir_agrees_or_rejects_test(
+        "end closing a case is not a variable",
+        "case x | _ => end end",
+      ),
+      menhir_agrees_or_rejects_test(
+        "then/end closing an if are not variables",
+        "if then then then else end",
+      ),
+      menhir_agrees_or_rejects_test(
+        "top-level end as a variable",
+        "let end = 1 in end",
+      ),
+      menhir_agrees_or_rejects_test(
+        "top-level then as a variable",
+        "let then = 1 in then",
       ),
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
