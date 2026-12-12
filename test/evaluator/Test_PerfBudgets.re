@@ -116,8 +116,11 @@ total + k|},
     rounds,
   );
 
+/* Parsed once, shared by the tests that budget it */
+let benchmark = lazy(parse_exp(program(~rounds=3, ~fib=10)));
+
 let cold_test = () => {
-  let (result, _, steps) = work(parse_exp(program(~rounds=3, ~fib=10)));
+  let (result, _, steps) = work(Lazy.force(benchmark));
   check(dhexp_typ, "the program's value", parse_exp("6085"), result);
   /* 206,834 steps on 2026-10-12 */
   within_budget("cold run", ~budget=227_000, steps);
@@ -129,7 +132,7 @@ let cold_test = () => {
    everything (the woods' 610,670 steps on every change), invisible to
    tests that check only the answer. */
 let edit_test = () => {
-  let exp = parse_exp(program(~rounds=3, ~fib=10));
+  let exp = Lazy.force(benchmark);
   let (_, prev, cold) = work(exp);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (result, _, steps) = work(~prev, edited);
@@ -152,7 +155,7 @@ let edit_test = () => {
 /* The nodes a cold run and a re-run build: what the step budgets above
    count, counted as nodes */
 let nodes_test = () => {
-  let exp = parse_exp(program(~rounds=3, ~fib=10));
+  let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
   /* 17,464 nodes on 2026-10-16 */
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_200, cold);
@@ -238,7 +241,7 @@ let tests = (
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
     test_case(
-      "Typed rows crossing a typed parameter: nodes within budget",
+      "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
     ),
