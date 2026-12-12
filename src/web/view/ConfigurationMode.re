@@ -261,8 +261,8 @@ module StoreConfig =
     );
   });
 
-/* Each slide's agent conversation lives on its own key, in the layout
-   Scratch uses (see [AgentPersist]) (`config:<persistence key>:agent`), rather than inside
+/* Each slide's agent conversation lives on its own key, in the layout of
+   [AgentPersist] (`config:<persistence key>:agent`), rather than inside
    StoreConfig: that blob is rewritten on every autosave, and a long
    conversation is far too large to serialize that often. */
 module AgentStore = {
