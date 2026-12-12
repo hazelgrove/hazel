@@ -111,62 +111,27 @@ module Update = {
           show_report: model.editors.show_report,
         },
       })
-    | Editor(pos, MainEditor(action))
-        when Tutorial.is_editable(pos, ~instructor_mode) =>
-      // Redirect to editors
+    | Editor(pos, MainEditor(action)) =>
       let editor =
         Tutorial.main_editor_of_state(~selection=pos, model.editors);
-      let cell =
-        switch (Tutorial.get_stitched(pos, model.cells)) {
-        | cell_editor => cell_editor
-        | exception (Failure(_)) => CellEditor.Model.mk(editor)
-        };
-      let* new_code_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
-        |> CodeEditable.Update.update(~settings, action);
+      let cell = Tutorial.get_stitched(pos, model.cells);
+      let* new_cell =
+        CellEditor.Update.update(
+          ~settings,
+          ~read_only=!Tutorial.is_editable(pos, ~instructor_mode),
+          MainEditor(action),
+          CellEditor.Model.with_editor(editor, cell),
+        );
       {
         ...model,
         editors:
           Tutorial.put_main_editor(
             ~selection=pos,
             model.editors,
-            new_code_editor.editor,
+            new_cell.editor.editor,
           ),
-        cells:
-          Tutorial.put_stitched(
-            pos,
-            model.cells,
-            {
-              ...cell,
-              editor: new_code_editor,
-            },
-          ),
+        cells: Tutorial.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(pos, MainEditor(action)) =>
-      switch (CodeSelectable.Update.convert_action(action)) {
-      | Some(action) =>
-        let editor =
-          Tutorial.main_editor_of_state(~selection=pos, model.editors);
-        let* new_editor =
-          // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
-          |> CodeSelectable.Update.update(~settings, action);
-        {
-          ...model,
-          editors:
-            Tutorial.put_main_editor(
-              ~selection=pos,
-              model.editors,
-              new_editor.editor,
-            ),
-        };
-      | None => Updated.return_quiet(model)
-      }
     | Editor(pos, ResultAction(result_action) as action)
         when
           Tutorial.is_editable(pos, ~instructor_mode)

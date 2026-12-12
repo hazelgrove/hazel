@@ -196,22 +196,15 @@ module Update = {
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(action) when settings.instructor_mode =>
-      let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.prelude);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          prelude: new_cell,
-        },
-      };
-    | Prelude(MainEditor(action))
-        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
+    | Prelude(ResultAction(_)) when !settings.instructor_mode =>
+      print_endline("Instructor-only action");
+      Updated.return_quiet(model);
+    | Prelude(action) =>
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          MainEditor(action),
+          ~read_only=!settings.instructor_mode,
+          action,
           model.cells.prelude,
         );
       {
@@ -221,9 +214,6 @@ module Update = {
           prelude: new_cell,
         },
       };
-    | Prelude(_) =>
-      print_endline("Instructor-only action");
-      Updated.return_quiet(model);
     | Lemmas(action) =>
       let* new_cell =
         CellEditor.Update.update(~settings, action, model.cells.lemmas);
@@ -234,22 +224,12 @@ module Update = {
           lemmas: new_cell,
         },
       };
-    | Theorem(action) when settings.instructor_mode =>
-      let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.theorem);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          theorem: new_cell,
-        },
-      };
-    | Theorem(MainEditor(action))
-        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
+    | Theorem(action) =>
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          MainEditor(action),
+          ~read_only=!settings.instructor_mode,
+          action,
           model.cells.theorem,
         );
       {
@@ -259,23 +239,6 @@ module Update = {
           theorem: new_cell,
         },
       };
-    | Theorem(ResultAction(action)) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ResultAction(action),
-          model.cells.theorem,
-        );
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          theorem: new_cell,
-        },
-      };
-    | Theorem(MainEditor(_)) =>
-      print_endline("Instructor-only action");
-      Updated.return_quiet(model);
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
