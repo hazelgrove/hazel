@@ -8,6 +8,11 @@ let stop: unit => unit;
 
 let is_active: unit => bool;
 
+/** Pixels per tick to scroll for a pointer at `pos` between the edges `lo`
+    and `hi`: negative toward lo, positive toward hi, zero away from both,
+    and full speed past either. */
+let speed: (~lo: float, ~hi: float, float) => float;
+
 /** Call on every pointer move of the drag, with the code container the drag
     is in. `on_scroll` runs after each scroll step, until the pointer leaves
     the edge or `stop`. */
