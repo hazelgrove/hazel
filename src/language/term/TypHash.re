@@ -12,14 +12,16 @@
    whose Html views are trees of such applications, the answers were 88% of
    a click on a drawing editor in Firefox.
 
-   Three independent 30-bit hashes make the key, about 90 bits: two
-   different types sharing one is negligible at any size, and the price of
-   it would be one wrong cached answer to a question about those two types.
-   Each lane runs its own finalizer after every step, so a difference in
-   any bit of a part reaches every bit of the lane, and two parts that
-   differ the same way cannot cancel. (With a multiply alone, a difference
-   only moved toward the high bits: two of three parts flipped in bit 28 or
-   29 hashed alike.)
+   Three 30-bit lanes make the key, about 90 bits: two different types
+   sharing one is negligible at any size, and the price of it would be one
+   wrong cached answer to a question about those two types. Each lane runs
+   its own finalizer after every step, so a difference in any bit of a part
+   reaches every bit of the lane, and two parts that differ the same way
+   cannot cancel. (With a multiply alone, a difference only moved toward
+   the high bits: two of three parts flipped in bit 28 or 29 hashed alike.)
+   The lanes are independent only above the leaves: a leaf is one int, and
+   all three lanes are derived from it (of_int). Names become leaves by
+   interning (of_string), so source text cannot choose them.
 
    A type holding an expression, a signature or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
@@ -50,21 +52,61 @@ let mix = ((a, b, c): t, (x, y, z): t): t => (
   fin1(b lxor y),
   fin2(c lxor z),
 );
+/* A leaf: all three lanes from one 30-bit int, each lane a bijection of
+   it, so two leaves meet only if their ints do. */
 let of_int = (n: int): t => (
   fin0(n land mask),
   fin1(n lxor 0x2545f491 land mask),
   fin2(n lxor 0x1e3779b9 land mask),
 );
-let of_string = (s: string): t => (
-  Stdlib.Hashtbl.hash(s) land mask,
-  Stdlib.Hashtbl.seeded_hash(7919, s) land mask,
-  Stdlib.Hashtbl.seeded_hash(104729, s) land mask,
-);
+/* (Cyrus's review of #2661: names hashed by Stdlib.Hashtbl.hash, Murmur3's
+   block mix, under three seeds, could be made to collide on purpose, since
+   Murmur3's differentials hold for every seed; a pair of constructor names
+   found in a minute made a failing cast pass) each name is interned: the
+   first time it is seen, a number of its own, from 2^20 up so no tag
+   (n * 1009 + 17, n small) meets one; and the number hashed as an int. Two
+   names hash alike only if they are the same name. */
+let interned: Stdlib.Hashtbl.t(string, int) = Stdlib.Hashtbl.create(256);
+let of_string = (s: string): t =>
+  of_int(
+    switch (Stdlib.Hashtbl.find_opt(interned, s)) {
+    | Some(n) => n
+    | None =>
+      let n = 0x100000 + Stdlib.Hashtbl.length(interned);
+      Stdlib.Hashtbl.add(interned, s, n);
+      n;
+    },
+  );
+module TyVarTbl =
+  Stdlib.Hashtbl.Make({
+    type t = TyVar.t;
+    let equal = TyVar.equal;
+    let hash = (x: TyVar.t) => Stdlib.Hashtbl.hash(TyVar.written(x));
+  });
+let interned_tyvars: TyVarTbl.t(int) = TyVarTbl.create(256);
+let of_tyvar = (x: TyVar.t): t =>
+  of_int(
+    switch (TyVarTbl.find_opt(interned_tyvars, x)) {
+    | Some(n) => n
+    | None =>
+      let n = 0x100000 + TyVarTbl.length(interned_tyvars);
+      TyVarTbl.add(interned_tyvars, x, n);
+      n;
+    },
+  );
 let tag = (n: int): t => of_int(n * 1009 + 17);
 let combine = (n: int, parts: list(t)): t =>
   List.fold(parts, ~init=tag(n), ~f=mix);
 
-/* The WeakMap, made on first use: native builds never evaluate. */
+/* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
+   [hash] gives None and callers compute as if there were no cache. */
+let on_js =
+  switch (Stdlib.Sys.backend_type) {
+  | Other("js_of_ocaml") => true
+  | Native
+  | Bytecode
+  | Other(_) => false
+  };
 let table: Lazy.t(Js.Unsafe.any) =
   lazy(Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]));
 
@@ -89,9 +131,13 @@ let remember = (ty: TermBase.Typ.t, h: option(t)): option(t) => {
 };
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  switch (remembered(ty)) {
-  | Some(h) => h
-  | None => remember(ty, compute(ty))
+  if (!on_js) {
+    None;
+  } else {
+    switch (remembered(ty)) {
+    | Some(h) => h
+    | None => remember(ty, compute(ty))
+    };
   }
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
@@ -103,7 +149,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | Unknown(_) => Some(tag(1))
   | Atom(c) => Some(combine(2, [of_int(Stdlib.Hashtbl.hash(c))]))
   | DrvQuoteTy(s) => Some(combine(3, [of_int(Stdlib.Hashtbl.hash(s))]))
-  | Var(x) => Some(combine(4, [of_string(x)]))
+  | Var(x) => Some(combine(4, [of_tyvar(x)]))
   | List(t) => all(5, [t])
   | Arrow(a, b) => all(6, [a, b])
   | Sum(m) =>
@@ -147,7 +193,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
 }
 and tpat = (p: TermBase.TPat.t): option(t) =>
   switch (p.term) {
-  | Var(x) => Some(combine(21, [of_string(x)]))
+  | Var(x) => Some(combine(21, [of_tyvar(x)]))
   | EmptyHole => Some(tag(22))
   | Invalid(s) => Some(combine(23, [of_string(s)]))
   | MultiHole(_) => None
