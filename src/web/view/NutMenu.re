@@ -346,7 +346,7 @@ let developer = (~globals: Globals.t): section => {
         "Incremental evaluation",
         globals.settings.core.incremental_eval,
         IncrementalEval,
-        "Reuse the previous evaluation of large programs; off evaluates from scratch",
+        "Reuse the previous evaluation; off evaluates from scratch",
       ),
       toggle(
         "Probe all",

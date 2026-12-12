@@ -54,9 +54,10 @@ type t = {
   assist: bool,
   dynamics: bool,
   probe_all: bool,
-  /* Reuse the previous evaluation's cache when a program is large enough
-     to benefit (see WorkerServer.wants_incremental). Off forces every
-     evaluation from scratch. */
+  /* Reuse the previous evaluation's cache. Off forces every evaluation
+     from scratch. When on, the main-thread path always reuses; the worker
+     additionally reuses only for large or expensive programs (see
+     WorkerServer.wants_incremental). */
   [@sexp.default true]
   incremental_eval: bool,
   /* Completion-triggered local re-indentation (experimental) */
