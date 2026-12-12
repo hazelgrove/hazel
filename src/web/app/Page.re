@@ -1082,22 +1082,7 @@ module View = {
     );
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [
-        FontSpecimen.view,
-        /* The two steppers style the same classes differently, so only
-           the one in use has its stylesheet. */
-        Node.create(
-          "link",
-          ~attrs=[
-            Attr.create("rel", "stylesheet"),
-            Attr.href(
-              model.globals.settings.core.evaluation.new_prover
-                ? "style/new-stepper.css" : "style/stepper.css",
-            ),
-          ],
-          [],
-        ),
-      ]
+      [FontSpecimen.view]
       @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };
