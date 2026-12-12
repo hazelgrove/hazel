@@ -1,0 +1,138 @@
+open Alcotest;
+open Language;
+open IdTagged.FreshGrammar;
+
+/* The float builtins at their edges: NaN, infinities and signed zeros.
+   #2727 moved ceil, floor and float_mod onto Core's Float and kept round,
+   float_min and float_max on Stdlib's, so these pin what Hazel computes
+   for the cases where the two libraries (or a careless swap) could
+   differ. */
+
+let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
+  let named = (f: BuiltinsUtil.fn) => String.equal(f.name, name);
+  switch (List.find(~f=named, BuiltinsBase.numeric_fns)) {
+  | Some(f) => f.imp
+  | None => failwith("unknown numeric builtin: " ++ name)
+  };
+};
+
+let as_float = (d: option(DHExp.t)): float =>
+  switch (d) {
+  | Some(d) =>
+    switch (DHExp.term_of(d)) {
+    | Atom(Float(f)) => f
+    | _ => failwith("expected a Float result, got " ++ DHExp.show(d))
+    }
+  | None => failwith("builtin did not reduce")
+  };
+
+let call1 = (name, x) => as_float(imp_of(name, Exp.float(x)));
+let call2 = (name, x, y) =>
+  as_float(imp_of(name, Exp.tuple([Exp.float(x), Exp.float(y)])));
+
+/* Exact equality that tells -0. from 0. and treats every NaN as equal. */
+let exact_float =
+  testable(Fmt.float, (a, b) =>
+    Float.is_nan(a)
+    && Float.is_nan(b)
+    || Int64.equal(Int64.bits_of_float(a), Int64.bits_of_float(b))
+  );
+
+let nan = Float.nan;
+let inf = Float.infinity;
+let neg_inf = Float.neg_infinity;
+
+let pins = (name, cases) =>
+  test_case(name, `Quick, () =>
+    List.iter(cases, ~f=((msg, expected, actual)) =>
+      check(exact_float, msg, expected, actual)
+    )
+  );
+
+let rounding_tests = [
+  pins(
+    "ceil",
+    [
+      ("ceil(1.2)", 2., call1("ceil", 1.2)),
+      ("ceil(-1.2)", (-1.), call1("ceil", -1.2)),
+      ("ceil(-0.5) keeps the sign", (-0.), call1("ceil", -0.5)),
+      ("ceil(nan)", nan, call1("ceil", nan)),
+      ("ceil(infinity)", inf, call1("ceil", inf)),
+      ("ceil(neg_infinity)", neg_inf, call1("ceil", neg_inf)),
+    ],
+  ),
+  pins(
+    "floor",
+    [
+      ("floor(1.8)", 1., call1("floor", 1.8)),
+      ("floor(-0.5)", (-1.), call1("floor", -0.5)),
+      ("floor(0.5)", 0., call1("floor", 0.5)),
+      ("floor(-0.)", (-0.), call1("floor", -0.)),
+      ("floor(nan)", nan, call1("floor", nan)),
+      ("floor(neg_infinity)", neg_inf, call1("floor", neg_inf)),
+    ],
+  ),
+  pins(
+    "round rounds halves away from zero",
+    [
+      ("round(2.5)", 3., call1("round", 2.5)),
+      ("round(-2.5)", (-3.), call1("round", -2.5)),
+      ("round(-0.5)", (-1.), call1("round", -0.5)),
+      ("round(nan)", nan, call1("round", nan)),
+    ],
+  ),
+];
+
+let mod_tests = [
+  pins(
+    "float_mod takes the sign of the dividend",
+    [
+      ("float_mod(7.5, 2.)", 1.5, call2("float_mod", 7.5, 2.)),
+      ("float_mod(-7.5, 2.)", (-1.5), call2("float_mod", -7.5, 2.)),
+      ("float_mod(7.5, -2.)", 1.5, call2("float_mod", 7.5, -2.)),
+    ],
+  ),
+  /* float_mod is fractional(m /. n) *. n, so its non-finite cases follow
+     that formula rather than C's fmod (Stdlib.mod_float gives nan for
+     infinity mod 2. and 7. for 7. mod infinity). */
+  pins(
+    "float_mod with nan and infinities",
+    [
+      ("float_mod(nan, 2.)", nan, call2("float_mod", nan, 2.)),
+      ("float_mod(7., nan)", nan, call2("float_mod", 7., nan)),
+      ("float_mod(infinity, 2.)", 0., call2("float_mod", inf, 2.)),
+      ("float_mod(7., infinity)", nan, call2("float_mod", 7., inf)),
+    ],
+  ),
+  test_case("float_mod by either zero is a divide-by-zero error", `Quick, () =>
+    List.iter(
+      [0., (-0.)],
+      ~f=n => {
+        let d =
+          imp_of("float_mod", Exp.tuple([Exp.float(7.), Exp.float(n)]));
+        let is_div_by_zero =
+          switch (Option.map(d, ~f=DHExp.term_of)) {
+          | Some(DynamicErrorHole(_, DivideByZero)) => true
+          | _ => false
+          };
+        check(bool, Fmt.str("float_mod(7., %g)", n), true, is_div_by_zero);
+      },
+    )
+  ),
+];
+
+let min_max_tests = [
+  pins(
+    "float_min and float_max on signed zeros and nan",
+    [
+      ("float_min(-0., 0.)", (-0.), call2("float_min", -0., 0.)),
+      ("float_min(0., -0.)", (-0.), call2("float_min", 0., -0.)),
+      ("float_max(0., -0.)", 0., call2("float_max", 0., -0.)),
+      ("float_max(-0., 0.)", 0., call2("float_max", -0., 0.)),
+      ("float_min(nan, 1.)", nan, call2("float_min", nan, 1.)),
+      ("float_max(1., nan)", nan, call2("float_max", 1., nan)),
+    ],
+  ),
+];
+
+let tests = ("Builtins.Float", rounding_tests @ mod_tests @ min_max_tests);
