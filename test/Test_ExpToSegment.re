@@ -62,6 +62,19 @@ module TempGrammar =
         lexeme: None,
       };
   });
+let hole_typ = () => Typ.fresh(Unknown(Hole(EmptyHole)));
+
+let check_pat_asc_typ = (typ: Typ.t, expected: string) =>
+  switch (Parser.to_term("fun (a, b) -> a", ~root=Exp)) {
+  | Some({term: Grammar.Fun(p, body, _, name), _} as e) =>
+    let e = {
+      ...e,
+      term: Grammar.Fun(p, body, Some(typ), name),
+    };
+    check(string, "pattern", expected, print_seg(exp_to_segment(e)));
+  | _ => Alcotest.fail("Failed to parse")
+  };
+
 let tests = (
   "ExpToSegment",
   [
@@ -79,6 +92,35 @@ let tests = (
         )
       | None => Alcotest.fail("Failed to parse")
       }
+    ),
+    test_case(
+      "A pattern ascription's tuple type has a single pair of parentheses",
+      `Quick,
+      () =>
+      check_pat_asc_typ(
+        Typ.fresh(Prod([hole_typ(), hole_typ()])),
+        "fun (a, b):(?, ?) -> a",
+      )
+    ),
+    test_case(
+      "A pattern ascription's single-element tuple type has a single pair of parentheses",
+      `Quick,
+      () =>
+      check_pat_asc_typ(
+        Typ.fresh(Prod([hole_typ()])),
+        "fun (a, b):(_=?) -> a",
+      )
+    ),
+    test_case(
+      "A pattern ascription's arrow type with a tuple argument keeps its parentheses",
+      `Quick,
+      () =>
+      check_pat_asc_typ(
+        Typ.fresh(
+          Arrow(Typ.fresh(Prod([hole_typ(), hole_typ()])), hole_typ()),
+        ),
+        "fun (a, b):((?, ?) -> ?) -> a",
+      )
     ),
     test_case(
       "A variant's tuple payload is in its application's parentheses",
