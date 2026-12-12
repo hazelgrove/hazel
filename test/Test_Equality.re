@@ -12,6 +12,29 @@ let label_pat = (l, x) =>
 let tests = (
   "Equality",
   [
+    /* Incremental reuse gates on this equality, so 0.0 and -0.0 (and floats
+       the "%f" serialization would conflate) must stay distinct. */
+    test_case(
+      "Float atoms compare by bits, not by value",
+      `Quick,
+      () => {
+        let eq = (a, b) =>
+          Equality.syntactic.exp(Exp.float(a), Exp.float(b));
+        check(bool, "0.0 vs 0.0", true, eq(0.0, 0.0));
+        check(bool, "0.0 vs -0.0", false, eq(0.0, -0.0));
+        check(bool, "1e-9 vs 2e-9", false, eq(1e-9, 2e-9));
+        check(bool, "nan vs nan", true, eq(Float.nan, Float.nan));
+        check(
+          bool,
+          "fast_equal_with_annotations",
+          false,
+          Equality.syntactic_with_annotations.exp(
+            Exp.float(0.0),
+            Exp.float(-0.0),
+          ),
+        );
+      },
+    ),
     /* A module item's pattern compares form by form. Each case builds two
        separate terms, so equality cannot come from sharing a value or an id. */
     test_case(

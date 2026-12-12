@@ -37,6 +37,27 @@ type t =
   | Bool(bool)
   | String(string);
 
+/* Exact equality, for deciding whether a term is unchanged (e.g. reusing an
+   evaluation result). Unlike the derived `equal`, which compares floats by
+   their "%f" serialization, floats here compare by bits: 0.0 and -0.0, or 1e-9
+   and 2e-9, are different terms. */
+let equal_exact = (a: t, b: t): bool =>
+  switch (a, b) {
+  | (Int(a), Int(b)) => Bigint.equal(a, b)
+  | (Int(_), _) => false
+  | (SInt(a), SInt(b)) => Int.equal(a, b)
+  | (SInt(_), _) => false
+  | (Nat(a), Nat(b)) => Bigint.equal(a, b)
+  | (Nat(_), _) => false
+  | (Float(a), Float(b)) =>
+    Int64.equal(Int64.bits_of_float(a), Int64.bits_of_float(b))
+  | (Float(_), _) => false
+  | (Bool(a), Bool(b)) => Bool.equal(a, b)
+  | (Bool(_), _) => false
+  | (String(a), String(b)) => String.equal(a, b)
+  | (String(_), _) => false
+  };
+
 let cls_of_kind = (type a, kind: kind(a)): cls =>
   switch (kind) {
   | Int => Int
