@@ -70,24 +70,43 @@ let measure = () => {
 };
 
 /* #main's width follows the window and the sidebar, which
- * Sidebar.resize_handle drags by setting styles, with no re-render. The
- * node we observe is kept so a replaced #main is observed afresh. */
-let observed_main: ref(option(Js.t(Dom_html.element))) = ref(None);
+ * Sidebar.resize_handle drags by setting styles, with no re-render. Only
+ * width matters, so height-only resizes are skipped. A replaced #main gets
+ * a fresh observer and the old one is disconnected. */
+let observed_main:
+  ref(
+    option((Js.t(Dom_html.element), Js.t(ResizeObserver.resizeObserver))),
+  ) =
+  ref(None);
+let observed_width: ref(option(float)) = ref(None);
+
+let observe = main => {
+  let on_resize = (entries, _) =>
+    for (i in 0 to entries##.length - 1) {
+      Js.Optdef.iter(
+        Js.array_get(entries, i),
+        entry => {
+          let rect = entry##.contentRect;
+          let width = rect##.right -. rect##.left;
+          if (!Option.equal(Float.equal, observed_width^, Some(width))) {
+            observed_width := Some(width);
+            measure();
+          };
+        },
+      );
+    };
+  let observer = ResizeObserver.observe(~node=main, ~f=on_resize, ());
+  observed_main := Some((main, observer));
+};
 
 let observe_main = () =>
   Js.Opt.iter(Dom_html.document##getElementById(Js.string("main")), main =>
     switch (observed_main^) {
-    | Some(observed) when phys_equal(observed, main) => ()
-    | Some(_)
-    | None =>
-      observed_main := Some(main);
-      let observer =
-        Js.Unsafe.new_obj(
-          Js.Unsafe.global##._ResizeObserver,
-          [|Js.Unsafe.inject(Js.wrap_callback(_entries => measure()))|],
-        );
-      Js.Unsafe.meth_call(observer, "observe", [|Js.Unsafe.inject(main)|])
-      |> ignore;
+    | Some((observed, _)) when phys_equal(observed, main) => ()
+    | Some((_, stale)) =>
+      stale##disconnect;
+      observe(main);
+    | None => observe(main)
     }
   );
 
