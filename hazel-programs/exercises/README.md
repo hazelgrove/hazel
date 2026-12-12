@@ -104,9 +104,12 @@ A file with `@lemmas` or `@theorem` is a **theorem** exercise instead:
 - `module=` is only needed when the module name (the name an instructor
   export is saved under) is not the one the filename gives:
   `oddly-recursive.hzt` is `Ex_OddlyRecursive`.
-- A source that is malformed (no `id=`, an unknown flag, a bad number or
-  predicate) fails when exercises are loaded; the tests load every bundled
-  exercise.
+- Every section other than `@bug` and `@syntax` appears at most once, each
+  `@flags`/`@points` key appears at most once, and numbers are naturals
+  (0 or more).
+- A source that is malformed (no `id=`, an unknown or repeated flag, a
+  repeated section, a bad or negative number, a bad predicate) fails when
+  exercises are loaded; the tests load every bundled exercise.
 
 ## Authoring in the app
 

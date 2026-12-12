@@ -84,6 +84,26 @@ let is_code_only =
   | Theorem
   | Preamble => false;
 
+/* Markers that may appear more than once: one section per hidden bug or
+   syntax test. Every other section appears at most once. */
+let repeatable =
+  fun
+  | Bug
+  | Syntax => true
+  | Title
+  | Flags
+  | Points
+  | Prompt
+  | Prelude
+  | Code
+  | YourTests
+  | Solution
+  | Test
+  | Hints
+  | Lemmas
+  | Theorem
+  | Preamble => false;
+
 let marker_of = (name: string, arg: string): option(marker) =>
   List.find(all_of_marker, ~f=m =>
     !String.is_empty(name)
@@ -153,31 +173,46 @@ let of_text = (~rel: string, text: string): Exercise.t => {
   let lines = m =>
     all(m) |> List.concat_map(~f=(s: HztText.section(marker)) => s.lines);
   let has = m => !List.is_empty(all(m));
-  let settings = (m, ~keys) =>
-    HztText.tokens(lines(m))
-    |> List.map(~f=tok =>
-         switch (HztText.key_value(tok)) {
-         | Some((k, v)) when List.mem(keys, k, ~equal=String.equal) => (
-             k,
-             v,
-           )
-         | _ =>
-           fail(
-             "@"
-             ++ name_of(m)
-             ++ ": expected one of "
-             ++ String.concat(~sep=", ", List.map(keys, ~f=k => k ++ "="))
-             ++ ", got "
-             ++ tok,
-           )
-         }
-       );
+  switch (
+    List.find(all_of_marker, ~f=m =>
+      !repeatable(m) && List.length(all(m)) > 1
+    )
+  ) {
+  | Some(m) => fail("@" ++ name_of(m) ++ " appears more than once")
+  | None => ()
+  };
+  let settings = (m, ~keys) => {
+    let kvs =
+      HztText.tokens(lines(m))
+      |> List.map(~f=tok =>
+           switch (HztText.key_value(tok)) {
+           | Some((k, v)) when List.mem(keys, k, ~equal=String.equal) => (
+               k,
+               v,
+             )
+           | _ =>
+             fail(
+               "@"
+               ++ name_of(m)
+               ++ ": expected one of "
+               ++ String.concat(~sep=", ", List.map(keys, ~f=k => k ++ "="))
+               ++ ", got "
+               ++ tok,
+             )
+           }
+         );
+    switch (List.find_a_dup(List.map(kvs, ~f=fst), ~compare=String.compare)) {
+    | Some(k) => fail("@" ++ name_of(m) ++ ": " ++ k ++ "= given twice")
+    | None => kvs
+    };
+  };
   let int_setting = (kvs, key, ~default) =>
     switch (List.Assoc.find(kvs, key, ~equal=String.equal)) {
     | None => default
     | Some(v) =>
       switch (Int.of_string_opt(v)) {
-      | Some(n) => n
+      | Some(n) when n >= 0 => n
+      | Some(_) => fail(key ++ "=" ++ v ++ " must be 0 or more")
       | None => fail(key ++ "=" ++ v ++ " is not a number")
       }
     };

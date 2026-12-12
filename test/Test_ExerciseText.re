@@ -493,6 +493,56 @@ let format_tests = [
           "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 module=\n",
         ),
       );
+      check(
+        bool,
+        "two @title sections",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@title\nU\n",
+        ),
+      );
+      check(
+        bool,
+        "two @code sections",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@code\n1\n@code\n2\n",
+        ),
+      );
+      check(
+        bool,
+        "a repeated @points key",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nimpl_grading=1 impl_grading=2\n",
+        ),
+      );
+      check(
+        bool,
+        "negative required_tests",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests=-1\n",
+        ),
+      );
+      check(
+        bool,
+        "negative theorem max",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nmax=-5\n@theorem\n¿\n",
+        ),
+      );
+      check(
+        bool,
+        "two @bug and two @syntax sections still load",
+        false,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ "@bug one\n1\n@bug two\n2\n"
+          ++ "@syntax a\n(IsRecursive f)\n@syntax b\n(IsRecursive g)\n",
+        ),
+      );
     },
   ),
   test_case(
