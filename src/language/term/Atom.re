@@ -220,7 +220,7 @@ let float_to_literal = (f: float): string => {
      whole numbers (100. would print as "1e+02"). Denormals carry fewer
      significant bits, so from 15 digits 5e-324 would print as
      4.94065645841247e-324; search them from one digit. */
-  let start = Float.abs(f) < Float.min_positive_normal_value ? 1 : 15;
+  let start = Float.O.(abs(f) < Float.min_positive_normal_value) ? 1 : 15;
   let s =
     String.substr_replace_all(shortest(start), ~pattern="e+", ~with_="e");
   Float.is_finite(f)
