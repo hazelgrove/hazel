@@ -364,18 +364,12 @@ module Update = {
       DerivationExercise.map_stitched(
         (pos, {term, editor}: DerivationExercise.TermItem.t) => {
           (
-            try({
-              let cell = DerivationExercise.get_stitched(pos, model.cells);
-              {
-                editor: {
-                  editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                },
-                result: cell.result,
-              };
-            }) {
+            try(
+              CellEditor.Model.with_editor(
+                editor,
+                DerivationExercise.get_stitched(pos, model.cells),
+              )
+            ) {
             | Invalid_argument(_)
             | Stdlib.Not_found =>
               let root = DerivationExercise.root_of_pos(pos);
