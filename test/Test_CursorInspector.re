@@ -201,17 +201,16 @@ let caret_on =
 };
 
 /* The elements of [view] with class [cls], outermost first */
-let with_class = (cls: string, view: Virtual_dom.Vdom.Node.t): list(H.t) => {
-  let rec go = (node: H.t): list(H.t) =>
-    switch (node) {
-    | Text(_)
-    | Widget => []
-    | Element({children, _}) =>
-      (H.has_class(node, ~cls) ? [node] : [])
-      @ List.concat_map(children, ~f=go)
-    };
-  go(H.unsafe_convert_exn(view));
-};
+let rec with_class_in = (cls: string, node: H.t): list(H.t) =>
+  switch (node) {
+  | Text(_)
+  | Widget => []
+  | Element({children, _}) =>
+    (H.has_class(node, ~cls) ? [node] : [])
+    @ List.concat_map(children, ~f=with_class_in(cls))
+  };
+let with_class = (cls: string, view: Virtual_dom.Vdom.Node.t): list(H.t) =>
+  with_class_in(cls, H.unsafe_convert_exn(view));
 
 /* All of [node]'s text, as drawn: unlike H.inner_text, its line breaks
    and indentation kept */
@@ -608,6 +607,23 @@ let tests = (
           |> String.strip
           |> String.mem(_, '\n');
         check(bool, "the definition is broken over lines", true, broken);
+      },
+    ),
+    test_case(
+      "an alias's expansion links and tags its type variables as the type does",
+      `Quick,
+      () => {
+        /* U stands for [T] with the outer T, which the inner alias T
+           shadows where U is used: the expansion must say so */
+        let code = "typfun T -> (type U = [T] in type T = Bool in let u : U = [] in u)";
+        let tags =
+          Web.CursorInspector.expanded_view(
+            ~globals=panel_globals(~expanded=true, ()),
+            caret_on(Some(alias_use(code, "U"))),
+          )
+          |> with_class("ci-alias-expansion")
+          |> List.concat_map(~f=with_class_in("binder-tag"));
+        check(int, "the shadowed T is tagged", 1, List.length(tags));
       },
     ),
   ],

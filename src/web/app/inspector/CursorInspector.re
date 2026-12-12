@@ -184,50 +184,11 @@ let expansions_shown: ref(list(string)) = ref([]);
    the bar's end when no type took it. */
 let bar_toggle: ref(option(Node.t)) = ref(Stdlib.Option.none);
 
-let print_type = (~globals, typ: Typ.t) =>
-  typ
-  |> Haz3lcore.TypToSegment.typ_to_segment(
-       ~settings=print_settings(globals),
-     )
-  |> view_segment(~globals);
-
-/* A type on one line, to tell whether expanding its aliases changed it */
-let type_text = (typ: Typ.t): string =>
-  typ
-  |> Haz3lcore.TypToSegment.typ_to_segment(~settings=code_view_settings)
-  |> Haz3lcore.Printer.of_segment(~is_single_line=true);
-
-/* In the full view, a type that names an alias also shows what it stands
-   for: each alias replaced by its definition, and the aliases in that, and
-   so on (Typ.normalize). A recursive alias stops at its own name, which
-   its definition's `rec` binds. */
-let alias_expansion = (~globals: Globals.t, typ: Typ.t): list(Node.t) =>
-  switch (expansion_ctx^) {
-  | Some(ctx) when globals.settings.inspector_expanded =>
-    /* normalize does not raise: past 1000 nested expansions it gives the
-       type back unexpanded */
-    let expanded = Typ.normalize(ctx, typ);
-    let shown = type_text(expanded);
-    shown == type_text(typ)
-    || List.mem(expansions_shown^, shown, ~equal=String.equal)
-      ? []
-      : {
-        expansions_shown := [shown, ...expansions_shown^];
-        [
-          div(
-            ~attrs=[clss(["ci-alias-expansion"])],
-            [text("="), print_type(~globals, expanded)],
-          ),
-        ];
-      };
-  | Some(_)
-  | None => []
-  };
-
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Each type
-   variable the program binds is a link to where it is bound. */
-let view_type =
+   [together] (by default just itself; see Typ.show_vars_in), printed as
+   the bar or the panel prints. Each type variable the program binds is a
+   link to where it is bound. */
+let print_type =
     (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
   let tys = Option.value(together, ~default=[typ]);
   let (segment, vars) =
@@ -258,9 +219,51 @@ let view_type =
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };
-  let box = view_segment(~extras, ~globals, segment) |> code_box_container;
+  view_segment(~extras, ~globals, segment) |> code_box_container;
+};
+
+/* A type on one line, to tell whether expanding its aliases changed it */
+let type_text = (typ: Typ.t): string =>
+  typ
+  |> Haz3lcore.TypToSegment.typ_to_segment(~settings=code_view_settings)
+  |> Haz3lcore.Printer.of_segment(~is_single_line=true);
+
+/* In the full view, a type that names an alias also shows what it stands
+   for: each alias replaced by its definition, and the aliases in that, and
+   so on (Typ.normalize). A recursive alias stops at its own name, which
+   its definition's `rec` binds. The expansion is printed as the type is,
+   so its variables link to their binders and carry the same tags. */
+let alias_expansion =
+    (~globals: Globals.t, ~ctx: Ctx.t, typ: Typ.t): list(Node.t) =>
+  switch (expansion_ctx^) {
+  | Some(expansion_ctx) when globals.settings.inspector_expanded =>
+    /* normalize does not raise: past 1000 nested expansions it gives the
+       type back unexpanded */
+    let expanded = Typ.normalize(expansion_ctx, typ);
+    let shown = type_text(expanded);
+    shown == type_text(typ)
+    || List.mem(expansions_shown^, shown, ~equal=String.equal)
+      ? []
+      : {
+        expansions_shown := [shown, ...expansions_shown^];
+        [
+          div(
+            ~attrs=[clss(["ci-alias-expansion"])],
+            [text("="), print_type(~globals, ~ctx, expanded)],
+          ),
+        ];
+      };
+  | Some(_)
+  | None => []
+  };
+
+/* A type as print_type prints it, and in the full view under it what its
+   aliases stand for */
+let view_type =
+    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
+  let box = print_type(~globals, ~ctx, ~together?, typ);
   let box =
-    switch (alias_expansion(~globals, typ)) {
+    switch (alias_expansion(~globals, ~ctx, typ)) {
     | [] => box
     | expansion =>
       div(~attrs=[clss(["ci-type-expanded"])], [box, ...expansion])
