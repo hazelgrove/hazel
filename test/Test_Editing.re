@@ -6297,6 +6297,382 @@ let delim_prefix_class_tests = [
   ),
 ];
 
+/* "Goto first use" (from a definition) and "Goto next use" (from a use):
+   the terms whose "Goto definition" leads to that definition, in the order
+   they appear (Uses) */
+let first_use = [Move(Goal(FirstUseOfIndicatedBinding))];
+let next_use = [Move(Goal(NextUseOfIndicatedVar))];
+
+/* What Uses finds at the caret: the first use, and the next */
+let uses_at = (init: string): (option(Id.t), option(Id.t), Zipper.t) => {
+  let z = parse_with_caret(init);
+  let statics = Lazy.force(derive(~settings=default_settings, z).statics);
+  switch (Indicated.ci_of(z, statics.info_map)) {
+  | None => Alcotest.fail("nothing indicated in: " ++ init)
+  | Some(ci) =>
+    let order = Uses.order(z);
+    (
+      Uses.first(~order, statics.info_map, ci),
+      Uses.next(~order, statics.info_map, ci),
+      z,
+    );
+  };
+};
+
+/* The context menu's go-to items at the caret (ContextMenu.get_all_items,
+   as the editor's menu shows them) */
+let goto_items_at = (init: string): list(string) => {
+  let z = parse_with_caret(init);
+  let statics = Lazy.force(derive(~settings=default_settings, z).statics);
+  Web.ContextMenu.get_all_items(
+    ~info_map=statics.info_map,
+    ~elaborated=statics.elaborated,
+    z,
+  )
+  |> List.filter_map(~f=(item: Menu.item(_)) =>
+       switch (item) {
+       | Action({label, _}) when String.is_prefix(label, ~prefix="Goto") =>
+         Some(label)
+       | _ => None
+       }
+     );
+};
+
+let menu_items = (name, init, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(string),
+      "the menu's go-to items",
+      expected,
+      goto_items_at(init),
+    )
+  );
+
+let cycle_use = [Move(Goal(CycleUsesOfIndicatedBinding))];
+
+let goto_uses_tests = [
+  /* Shift+F12: wraps around */
+  test_from_parse(
+    ~name="cycle: from the definition, the first use",
+    ~init="let ¦x = 1 in x + x",
+    ~acts=cycle_use,
+    ~goal="let x = 1 in ¦x + x",
+  ),
+  test_from_parse(
+    ~name="cycle: from the last use, wraps to the first",
+    ~init="let x = 1 in x + ¦x",
+    ~acts=cycle_use,
+    ~goal="let x = 1 in ¦x + x",
+  ),
+  test_from_parse(
+    ~name="cycle: shadowed, only the same binding's uses",
+    ~init="let x = 1 in\nlet x = x + 1 in\n¦x + x",
+    ~acts=cycle_use,
+    ~goal="let x = 1 in\nlet x = x + 1 in\nx + ¦x",
+  ),
+  test_from_parse(
+    ~name="cycle: shadowed, wraps within the inner binding's uses",
+    ~init="let x = 1 in\nlet x = x + 1 in\n¦x + x",
+    ~acts=cycle_use @ cycle_use,
+    ~goal="let x = 1 in\nlet x = x + 1 in\n¦x + x",
+  ),
+  test_from_parse(
+    ~name="cycle: an only use wraps to itself",
+    ~init="let x = 1 in\n¦x",
+    ~acts=cycle_use,
+    ~goal="let x = 1 in\n¦x",
+  ),
+  test_case(
+    "cycle: an unused definition has nowhere to go",
+    `Quick,
+    () => {
+      let z = parse_with_caret("let ¦x = 1 in 2");
+      let statics =
+        Lazy.force(derive(~settings=default_settings, z).statics);
+      switch (Indicated.ci_of(z, statics.info_map)) {
+      | None => Alcotest.fail("nothing indicated")
+      | Some(ci) =>
+        let order = Uses.order(z);
+        check(
+          bool,
+          "no cycle target",
+          true,
+          Option.is_none(Uses.cycle(~order, statics.info_map, ci)),
+        );
+      };
+    },
+  ),
+  test_from_parse(
+    ~name="first use, from the definition",
+    ~init="let ¦x = 1 in\nlet y = x + 1 in\nx + y + x",
+    ~acts=first_use,
+    ~goal="let x = 1 in\nlet y = ¦x + 1 in\nx + y + x",
+  ),
+  test_from_parse(
+    ~name="first use, on one line",
+    ~init="let ¦x = 1 in x + x + x",
+    ~acts=first_use,
+    ~goal="let x = 1 in ¦x + x + x",
+  ),
+  test_from_parse(
+    ~name="next use, from the first",
+    ~init="let x = 1 in\nlet y = ¦x + 1 in\nx + y + x",
+    ~acts=next_use,
+    ~goal="let x = 1 in\nlet y = x + 1 in\n¦x + y + x",
+  ),
+  test_from_parse(
+    ~name="next use, to the last",
+    ~init="let x = 1 in\nlet y = x + 1 in\n¦x + y + x",
+    ~acts=next_use,
+    ~goal="let x = 1 in\nlet y = x + 1 in\nx + y + ¦x",
+  ),
+  test_from_parse(
+    ~name="first use, then each next use in turn",
+    ~init="let ¦x = 1 in\nlet y = x + 1 in\nx + y + x",
+    ~acts=first_use @ next_use @ next_use,
+    ~goal="let x = 1 in\nlet y = x + 1 in\nx + y + ¦x",
+  ),
+  test_case(
+    "no next use from the last",
+    `Quick,
+    () => {
+      let (_, next, _) =
+        uses_at("let x = 1 in\nlet y = x + 1 in\nx + y + ¦x");
+      check(bool, "no next use", true, Option.is_none(next));
+    },
+  ),
+  test_case(
+    "no first use of an unused definition",
+    `Quick,
+    () => {
+      let (first, _, _) = uses_at("let ¦x = 1 in\n2");
+      check(bool, "no first use", true, Option.is_none(first));
+    },
+  ),
+  test_case(
+    "a use is not a definition: no first use from it",
+    `Quick,
+    () => {
+      let (first, next, _) = uses_at("let x = 1 in\n¦x + x");
+      check(bool, "no first use", true, Option.is_none(first));
+      check(bool, "a next use", true, Option.is_some(next));
+    },
+  ),
+  /* (a let's definition sees the outer x; the body's x is the inner one's) */
+  test_from_parse(
+    ~name="shadowed: the outer definition's only use",
+    ~init="let ¦x = 1 in\nlet x = x + 1 in\nx",
+    ~acts=first_use,
+    ~goal="let x = 1 in\nlet x = ¦x + 1 in\nx",
+  ),
+  test_case(
+    "shadowed: no next use past the inner definition",
+    `Quick,
+    () => {
+      let (_, next, _) = uses_at("let x = 1 in\nlet x = ¦x + 1 in\nx");
+      check(bool, "no next use", true, Option.is_none(next));
+    },
+  ),
+  test_from_parse(
+    ~name="shadowed: the inner definition's use",
+    ~init="let x = 1 in\nlet ¦x = x + 1 in\nx",
+    ~acts=first_use,
+    ~goal="let x = 1 in\nlet x = x + 1 in\n¦x",
+  ),
+  menu_items(
+    "menu: a definition with uses offers its first use",
+    "let ¦x = 1 in x + x + x",
+    ["Goto first use"],
+  ),
+  menu_items(
+    "menu: a use before the last offers its definition and the next use",
+    "let x = 1 in x + ¦x + x",
+    ["Goto definition", "Goto next use"],
+  ),
+  menu_items(
+    "menu: the last use offers its definition only",
+    "let x = 1 in x + x + ¦x",
+    ["Goto definition"],
+  ),
+  menu_items(
+    "menu: an unused definition offers neither",
+    "let ¦x = 1 in 2",
+    [],
+  ),
+  test_from_parse(
+    ~name="a recursive function: its use in itself first, then the body's",
+    ~init="let ¦f = fun n -> if n == 0 then 0 else f(n - 1) in\nf(3)",
+    ~acts=first_use @ next_use,
+    ~goal="let f = fun n -> if n == 0 then 0 else f(n - 1) in\n¦f(3)",
+  ),
+  /* Constructors (definition, expression and pattern uses) and type names */
+  test_from_parse(
+    ~name="constructor: first use, from its definition",
+    ~init="type T = ¦A + B in\nlet v = A in\nv",
+    ~acts=first_use,
+    ~goal="type T = A + B in\nlet v = ¦A in\nv",
+  ),
+  test_from_parse(
+    ~name="constructor: a pattern use follows the expression use",
+    ~init="type T = ¦A + B in\nlet v = A in\ncase v | A => 1 | B => 2 end",
+    ~acts=first_use @ next_use,
+    ~goal="type T = A + B in\nlet v = A in\ncase v | ¦A => 1 | B => 2 end",
+  ),
+  test_from_parse(
+    ~name="constructor: cycle wraps from the pattern use",
+    ~init="type T = A + B in\nlet v = A in\ncase v | ¦A => 1 | B => 2 end",
+    ~acts=cycle_use,
+    ~goal="type T = A + B in\nlet v = ¦A in\ncase v | A => 1 | B => 2 end",
+  ),
+  test_from_parse(
+    ~name="type name: first use, then next use",
+    ~init="type ¦T = A + B in\nlet v : T = A in\nlet w : T = v in\nw",
+    ~acts=first_use @ next_use,
+    ~goal="type T = A + B in\nlet v : T = A in\nlet w : ¦T = v in\nw",
+  ),
+  menu_items(
+    "menu: a constructor's definition offers its first use",
+    "type T = ¦A + B in\nlet v = A in\nv",
+    ["Goto first use"],
+  ),
+  menu_items("menu: a free variable offers nothing", "¦y + 1", []),
+  /* Moves that find nothing fail (Cant_move) rather than moving the caret */
+  test_case(
+    "a free variable and a literal: the moves fail",
+    `Quick,
+    () => {
+      let fails = (init, goal) => {
+        let z = parse_zipper(init);
+        let statics =
+          Lazy.force(derive(~settings=default_settings, z).statics);
+        switch (
+          Perform.go(
+            ~settings=default_settings,
+            ~statics,
+            ~syntax=CachedSyntax.init(z),
+            Move(Goal(goal)),
+            {
+              zipper: z,
+              col_target: None,
+            },
+            ~root=Exp,
+          )
+        ) {
+        | Error(_) => ()
+        | Ok(_) => Alcotest.fail("moved, in: " ++ init)
+        };
+      };
+      fails("¦y + 1", FirstUseOfIndicatedBinding);
+      fails("¦y + 1", NextUseOfIndicatedVar);
+      fails("¦y + 1", CycleUsesOfIndicatedBinding);
+      fails("let x = ¦1 in x", FirstUseOfIndicatedBinding);
+    },
+  ),
+  /* The menu items run the right moves (the label filter above would not
+     notice an item with the wrong action) */
+  test_case(
+    "menu: the items perform first use, next use and definition",
+    `Quick,
+    () => {
+      let run = (init, label) => {
+        let z = parse_with_caret(init);
+        let statics =
+          Lazy.force(derive(~settings=default_settings, z).statics);
+        let acts =
+          Web.ContextMenu.get_all_items(
+            ~info_map=statics.info_map,
+            ~elaborated=statics.elaborated,
+            z,
+          )
+          |> List.filter_map(~f=(item: Menu.item(_)) =>
+               switch (item) {
+               | Action({label: l, action: Web.ContextMenu.Perform(a), _})
+                   when String.equal(l, label) =>
+                 Some(a)
+               | _ => None
+               }
+             );
+        printer(perform(z, acts));
+      };
+      let s = testable(Fmt.string, String.equal);
+      check(
+        s,
+        "first use",
+        "let x = 1 in ¦x + x",
+        run("let ¦x = 1 in x + x", "Goto first use"),
+      );
+      check(
+        s,
+        "next use",
+        "let x = 1 in x + ¦x",
+        run("let x = 1 in ¦x + x", "Goto next use"),
+      );
+      check(
+        s,
+        "definition",
+        "let ¦x = 1 in x + x",
+        run("let x = 1 in x + ¦x", "Goto definition"),
+      );
+    },
+  ),
+  /* The keyboard path: Shift+F12 is Go to Next Use, plain F12 is Go to
+     Definition */
+  test_case(
+    "keyboard: Shift+F12 cycles uses, F12 goes to the definition",
+    `Quick,
+    () => {
+      let f12 = (shift): option(Action.t) =>
+        Web.Keyboard.handle_key_event({
+          key: Key.D("F12"),
+          code: "F12",
+          sys: Key.PC,
+          shift,
+          meta: Key.Up,
+          ctrl: Key.Up,
+          alt: Key.Up,
+        });
+      check(
+        bool,
+        "Shift+F12",
+        true,
+        Option.equal(
+          Action.equal,
+          f12(Key.Down),
+          Some(Move(Goal(CycleUsesOfIndicatedBinding))),
+        ),
+      );
+      check(
+        bool,
+        "F12",
+        true,
+        Option.equal(
+          Action.equal,
+          f12(Key.Up),
+          Some(Move(Goal(BindingSiteOfIndicatedVar))),
+        ),
+      );
+    },
+  ),
+  /* With a selection: the move unselects to the focus, then goes from
+     there; if there is nowhere to go it still unselects (no Cant_move),
+     as Goto definition does */
+  test_case(
+    "selection: unselects, then moves from the focus",
+    `Quick,
+    () => {
+      let from_selection = (init, goal) =>
+        check(
+          string,
+          init,
+          "let x = 1 in x + x + " ++ goal,
+          next_use |> perform(parse_zipper(init)) |> printer,
+        );
+      from_selection("let x = 1 in §x + ¦x + x", "¦x");
+      from_selection("let x = 1 in x + x + §x¦", "x¦");
+    },
+  ),
+];
+
 let fold = Action.Project(SetIndicated(Specific(Fold)));
 
 let has_fold = (z: Zipper.t): bool =>
@@ -6365,6 +6741,7 @@ let tests = [
   ("Editing.CommaIndent", comma_indent_tests),
   ("Editing.InsertInMiddle", insert_in_middle_tests),
   ("Editing.Move", move_tests),
+  ("Editing.GotoUses", goto_uses_tests),
   ("Editing.Selection", selection_tests),
   ("Editing.Rescan", rescan_tests),
   ("Editing.Paste", paste_tests),
