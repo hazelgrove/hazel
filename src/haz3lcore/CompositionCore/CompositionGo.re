@@ -708,10 +708,12 @@ module Local = {
        the nearest old join in the same body. Ties go to the following
        join: insert after X copies X's old join (now after the new member),
        insert before X copies X's join onward, or the one before X when X
-       is last. A comment in an old join is not part of its layout (see
-       layout); a new join holding the edit's own comment is left as
-       written. Returns the ids of the whitespace that must stay verbatim:
-       old joins and copies. */
+       is last. Joins inside the inserted code are new joins too, so the
+       snippet's own whitespace between members is replaced: layout
+       belongs to the document, not the edit. A comment in an old join is
+       not part of its layout (see layout); a new join holding the edit's
+       own comment is left as written. Returns the ids of the whitespace
+       that must stay verbatim: old joins and copies. */
     let copy_joins =
         (~before=[], seg: Segment.t): (Segment.t, Id.Map.t(unit)) => {
       let old = ids(List.filter(before, ~f=is_semi));
@@ -803,10 +805,11 @@ module Local = {
        gap is that join, and the edit's whitespace spliced into it goes. A
        delete merges two old gaps: the one before the removed binding
        stays, or the one touching the body when it was last (a removed
-       first binding takes its join along). A new join copies the layout of
-       the nearest old one; with none, a one-line program joins with a
-       space and a multi-line one gets the blank-line default. Only
-       whitespace is ever dropped. Returns the ids to keep verbatim. */
+       first binding takes its join along). A new join, including one
+       inside the inserted code, copies the layout of the nearest old one;
+       with none, a one-line program joins with a space and a multi-line
+       one gets the blank-line default. Only whitespace is ever dropped.
+       Returns the ids to keep verbatim. */
     let top_level_joins =
         (~before=[], seg: Segment.t): (Segment.t, Id.Map.t(unit)) => {
       /* old secondary → the old gap holding it */

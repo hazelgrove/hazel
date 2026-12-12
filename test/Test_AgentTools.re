@@ -5527,6 +5527,17 @@ let module_member_tests = (
             ),
           ],
         );
+        /* the same at top level: joins inside the agent's code are new
+           joins, so its blank line gives way to the file's layout */
+        check_edits(
+          "let a = 1 in\nlet b = 2 in\na",
+          [
+            (
+              Update(BindingClause, "a", "let c = 3 in\n\nlet d = 4 in"),
+              "let c = 3 in\nlet d = 4 in\nlet b = 2 in\na",
+            ),
+          ],
+        );
       },
     ),
     test_case(
