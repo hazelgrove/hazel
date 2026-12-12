@@ -71,7 +71,10 @@ let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t =>
             id: t.id,
             shape: Concave,
           })
-        | _ => rec_call(p)
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => rec_call(p)
         }
       ),
     seg,
