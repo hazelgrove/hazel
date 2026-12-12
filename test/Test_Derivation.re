@@ -596,6 +596,37 @@ let test_stitch_term_memo_bounded = () => {
   );
 };
 
+/* Regression for #3025: editing a derivation cell must go through the cell's
+   own model. It used to update a fresh, empty `CodeEditable.Model.mk`, so
+   everything but the editor (context menu, and the statics/dynamics that
+   completion and go-to-definition read) was thrown away. */
+let test_edit_updates_cell_model = () => {
+  module M = Web.DerivationExerciseMode;
+  let settings = Web.Settings.Model.init;
+  let model =
+    M.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      Web.DerivationExercise.blank_spec(~title="t", ~module_name="t"),
+    );
+  let pos = Web.DerivationExercise.Prelude;
+  let updated =
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      Editor(pos, MainEditor(ContextMenu(Util.Menu.Open))),
+      model,
+    );
+  let cell = Web.DerivationExercise.get_stitched(pos, updated.model.cells);
+  check(
+    bool,
+    "context menu opened in the cell's model",
+    true,
+    Option.is_some(cell.editor.context_menu),
+  );
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
@@ -688,6 +719,11 @@ let tests = (
       "stitch_term memo is bounded",
       `Quick,
       test_stitch_term_memo_bounded,
+    ),
+    test_case(
+      "edit updates the cell model (#3025)",
+      `Quick,
+      test_edit_updates_cell_model,
     ),
   ],
 );
