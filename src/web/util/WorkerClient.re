@@ -152,11 +152,15 @@ let cancel = (): unit => {
   latest_request := None;
 };
 
-/* the worker asked for every piece of the latest request: set below,
-   where the ack timeout is (the handler is installed before it) */
-let resend: ref(latest => unit) = ref(_ => ());
+/* Created on first use, not at module init: the test binary links this
+   module (via ScratchMode) under node, where Worker doesn't exist. */
+let worker_ref:
+  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
+  ref(None);
 
-let setup_worker_message_handler = worker => {
+/* recursive: a worker's handler resends the pieces, which restarts the
+   ack timeout, which on expiry restarts the worker with a new handler */
+let rec setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
@@ -171,8 +175,7 @@ let setup_worker_message_handler = worker => {
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
         )
-      | ServerMessage.Resend({request_id}) =>
-        with_latest(request_id, latest => resend^(latest))
+      | ServerMessage.Resend({request_id}) => with_latest(request_id, resend)
       | ServerMessage.Result(result) as msg =>
         with_latest(
           result.request_id,
@@ -190,31 +193,25 @@ let setup_worker_message_handler = worker => {
       };
       Js._true;
     });
-};
+}
 
-let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
+and init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
   () => {
     let worker = Worker.create(name);
     setup_worker_message_handler(worker);
     worker;
-  };
+  }
 
-/* Created on first use, not at module init: the test binary links this
-   module (via ScratchMode) under node, where Worker doesn't exist. */
-let worker_ref:
-  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
-  ref(None);
-
-let get_worker = () =>
+and get_worker = () =>
   switch (worker_ref.contents) {
   | Some(w) => w
   | None =>
     let w = init_worker();
     worker_ref.contents = Some(w);
     w;
-  };
+  }
 
-let restart_worker = (): unit => {
+and restart_worker = (): unit => {
   EvalMetrics.incr_restarts();
   switch (worker_ref.contents) {
   | Some(w) => w##terminate
@@ -224,31 +221,9 @@ let restart_worker = (): unit => {
   retired_coverage := worker_coverage();
   live_coverage := None;
   worker_ref.contents = Some(init_worker());
-};
+}
 
-/* Wall-clock cap for the whole request (including ACK wait). On expiry the
- * worker is terminated so a runaway eval cannot keep a core busy after the
- * UI has already shown Timeout. */
-let start_eval_timeout = latest => {
-  clear_timer(eval_timeout_id);
-  eval_timeout_id :=
-    Some(
-      Dom_html.window##setTimeout(
-        Js.wrap_callback(() =>
-          with_latest(
-            latest.request.request_id,
-            latest => {
-              restart_worker();
-              fail_latest(latest);
-            },
-          )
-        ),
-        float_of_int(eval_timeout_ms),
-      ),
-    );
-};
-
-let rec start_ack_timeout = (~cold_start, latest) => {
+and start_ack_timeout = (~cold_start, latest) => {
   clear_timer(ack_timeout_id);
   let duration = cold_start ? ack_cold_start_timeout_ms : ack_timeout_ms;
   ack_timeout_id :=
@@ -274,26 +249,46 @@ let rec start_ack_timeout = (~cold_start, latest) => {
         float_of_int(duration),
       ),
     );
-};
+}
 
-/* asked again after posting every piece: fail it rather than loop */
-resend :=
-  (
-    latest =>
-      if (latest.resent) {
-        print_endline("eval worker: pieces missing from a full request");
-        fail_latest(latest);
-      } else {
-        clear_timer(ack_timeout_id);
-        let latest = {
-          ...latest,
-          resent: true,
-        };
-        latest_request := Some(latest);
-        post_evaluate(~full=true, get_worker(), latest.request);
-        start_ack_timeout(~cold_start=false, latest);
-      }
-  );
+/* the worker asked for every piece of the latest request; asked again
+   after posting every piece: fail it rather than loop */
+and resend = latest =>
+  if (latest.resent) {
+    print_endline("eval worker: pieces missing from a full request");
+    fail_latest(latest);
+  } else {
+    clear_timer(ack_timeout_id);
+    let latest = {
+      ...latest,
+      resent: true,
+    };
+    latest_request := Some(latest);
+    post_evaluate(~full=true, get_worker(), latest.request);
+    start_ack_timeout(~cold_start=false, latest);
+  };
+
+/* Wall-clock cap for the whole request (including ACK wait). On expiry the
+ * worker is terminated so a runaway eval cannot keep a core busy after the
+ * UI has already shown Timeout. */
+let start_eval_timeout = latest => {
+  clear_timer(eval_timeout_id);
+  eval_timeout_id :=
+    Some(
+      Dom_html.window##setTimeout(
+        Js.wrap_callback(() =>
+          with_latest(
+            latest.request.request_id,
+            latest => {
+              restart_worker();
+              fail_latest(latest);
+            },
+          )
+        ),
+        float_of_int(eval_timeout_ms),
+      ),
+    );
+};
 
 let request =
     (
