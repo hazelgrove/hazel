@@ -671,6 +671,22 @@ let test_nested_module_qualified_after_outer =
     Some(int()),
   );
 
+/* A `type` item and a nested `module` with the same name in one module: the
+   later one wins, and only a `type` is opened */
+let test_error_module_type_then_same_named_module =
+  inconsistent_typecheck(
+    "A module's type, then a nested module of the same name: nothing is opened",
+    {|module M = { type Inner = + A; module Inner = { type T = + B } } in let x = A in x|}
+    |> parse_exp,
+  );
+
+let test_module_module_then_same_named_type =
+  fully_consistent_typecheck(
+    "A module's nested module, then a type of the same name: the type is opened",
+    {|module M = { module Inner = { type T = + B }; type Inner = + A } in let x : Inner = A in 1|},
+    Some(int()),
+  );
+
 /* As with a top-level `type`, a base type name is not redefined, so its
    constructors are not opened: `A` is not defined, rather than an `Int`
    inconsistent with `Int` */
@@ -911,6 +927,8 @@ let tests = (
     test_nested_module_name_does_not_shadow,
     test_error_nested_module_name_not_opened,
     test_nested_module_qualified_after_outer,
+    test_error_module_type_then_same_named_module,
+    test_module_module_then_same_named_type,
     test_error_module_base_type_ctrs_not_opened,
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_var_alias,
