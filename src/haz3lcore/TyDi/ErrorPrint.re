@@ -213,7 +213,8 @@ let exp_mark_to_string =
   | TPatShadowsType(_)
   | TPatNotAVar(_) => "(internal)"
   | Redundant
-  | ExpectedConstructor => "(internal)"
+  | ExpectedConstructor
+  | ConstructorMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -240,6 +241,7 @@ let pat_marks_to_string =
       core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
     }
   | [ExpectedConstructor, ..._] => "Expected a constructor"
+  | [ConstructorMissingArg(name), ..._] => name ++ " expects an argument"
   | _ =>
     switch (Mark.highest(marks)) {
     | None => "(static error)"
