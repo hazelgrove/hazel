@@ -307,6 +307,13 @@ module Update = {
           statics.info_map,
         )
       );
+    /* this run seeds the pending-eval worklist: user edits since load,
+       the highlight on, dynamics on. the one predicate decides both the
+       worklist and what the worker streams, so the two can't drift */
+    let wants_progress =
+      edited_since_load
+      && EvalWorklist.compute_enabled^
+      && Calc.get_value(settings).dynamics;
     let result =
       result
       |> {
@@ -330,9 +337,10 @@ module Update = {
                 statics,
               ),
             prev: UseResident,
-            /* highlight off: stream only effect-bearing entries (tests,
-               probes); each streamed chunk costs a main-thread render */
-            stream: Language.EvalWorklist.compute_enabled^ ? Full : Effects,
+            /* no worklist to drain: stream only effect-bearing entries
+               (tests, probes); each streamed chunk costs a main-thread
+               render */
+            stream: wants_progress ? Full : Effects,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -371,9 +379,7 @@ module Update = {
     let pending_eval_ids =
       switch (result) {
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
-        if (edited_since_load
-            && EvalWorklist.compute_enabled^
-            && Calc.get_value(settings).dynamics) {
+        if (wants_progress) {
           switch (queue_worker) {
           | Some(_) => EvalWorklist.pending_ids(statics.info_map)
           | None => []

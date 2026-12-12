@@ -99,10 +99,57 @@ let effects_shows_what_full_shows = (~step_budget, src) => {
   check(bool, "a test shows mid-run", true, tested_mid_run^);
 };
 
+/* the stream interest a queued request carries is this run's worklist
+   demand: Full only after an edit since load, with the highlight on */
+let queued_interest = (~edited_since_load) => {
+  let saved = EvalWorklist.compute_enabled^;
+  EvalWorklist.compute_enabled := true;
+  let ce =
+    Web.CellEditor.Model.mk(
+      Haz3lcore.Editor.Model.mk(
+        ~root=Exp,
+        Test_AgentTools.mk_zipper("let a = 1 in a"),
+      ),
+    );
+  let requests = ref([]);
+  let _: Web.EvalResult.Model.t =
+    Web.EvalResult.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~queue_worker=Some(r => requests := [r, ...requests^]),
+      ~is_edited=true,
+      Web.CodeEditable.Model.get_statics(ce.editor),
+      {
+        ...Web.EvalResult.Model.init,
+        edited_since_load,
+      },
+    );
+  EvalWorklist.compute_enabled := saved;
+  switch (requests^) {
+  | [r] => r.stream
+  | _ => fail("expected one queued request")
+  };
+};
+
 let tests = [
   (
     "StreamInterests",
     [
+      test_case("a load run asks for Effects", `Quick, () =>
+        check(
+          bool,
+          "Effects",
+          true,
+          queued_interest(~edited_since_load=false) == Effects,
+        )
+      ),
+      test_case("a run after an edit asks for Full", `Quick, () =>
+        check(
+          bool,
+          "Full",
+          true,
+          queued_interest(~edited_since_load=true) == Full,
+        )
+      ),
       test_case("husk entries carry no effects", `Quick, () =>
         check(bool, "husk", false, WorkerServer.entry_has_effects(husk))
       ),

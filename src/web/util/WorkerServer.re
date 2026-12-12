@@ -11,10 +11,11 @@ module Request = {
   [@deriving (show, sexp, yojson)]
   type prev_source =
     | UseResident;
-  /* what to stream during this evaluation. only the pending-eval
-     highlight reads effect-free completed entries, so with it off
-     [Effects] ships just the effect-bearing ones (completed or in
-     flight); the completion response is unaffected */
+  /* what to stream during this evaluation: the demand of this run's
+     pending-eval worklist. only that worklist reads effect-free completed
+     entries, so a run that seeds none asks for [Effects], which ships just
+     the effect-bearing ones (completed or in flight); the completion
+     response is unaffected */
   [@deriving (show, sexp, yojson)]
   type stream_interest =
     | Full
