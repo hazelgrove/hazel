@@ -1221,9 +1221,36 @@ let level_map_tests = [
   ),
 ];
 
+/* Issue 1783: a leftover closing delimiter (its opener deleted) must not
+   open a block over the code after it when indentation is recomputed. */
+let deleted_opener_tests = [
+  test_case(
+    "reindent after deleting an opening paren does not indent what follows",
+    `Quick,
+    () => {
+      let z0 =
+        [Action.Paste("let a = (1)\nin\na")] |> perform(Zipper.init());
+      let z =
+        [move_point(~row=0, ~col=9, ()), bsp, Action.Format(Indent)]
+        |> perform(z0);
+      check(
+        string,
+        "no extra indent",
+        "let a = 1)\nin\na",
+        Printer.of_zipper(
+          ~holes=convex_char,
+          ~concave_holes=concave_char,
+          z,
+        ),
+      );
+    },
+  ),
+];
+
 let tests = [
   ("Editing.IndentationLevelMap", level_map_tests),
   ("Editing.Indentation", indentation_tests),
+  ("Editing.Indentation.DeletedOpener", deleted_opener_tests),
   ("Editing.IndentationUX", indent_ux_tests),
   ("Editing.GroutIndent", grout_indent_tests),
   ("Editing.SelectiveReindent", selective_reindent_tests),

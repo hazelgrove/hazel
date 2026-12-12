@@ -70,12 +70,21 @@ let compute_context =
  * swallowing subsequent content as body makes sense, case rules are
  * fundamentally sibling-oriented - they don't nest into each other.
  * Completing an incomplete `|` by swallowing everything after it as
- * body content produces wrong indentation for what should be siblings. */
+ * body content produces wrong indentation for what should be siblings.
+ *
+ * Only tiles that still have their opening shard are completed. A tile
+ * missing its opening shard (e.g. a leftover `)` after its `(` was deleted)
+ * is backwards-incomplete: it does not open a block, so what follows it
+ * must not become its child. */
 let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
   let rec go = (acc, seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => List.rev(acc)
-    | [Tile(t), ...rest] when !Tile.is_complete(t) && !Tile.is_case_rule(t) =>
+    | [Tile(t), ...rest]
+        when
+          !Tile.is_complete(t)
+          && !Tile.is_case_rule(t)
+          && Tile.l_shard(t) == 0 =>
       List.rev([
         Piece.Tile({
           ...t,
