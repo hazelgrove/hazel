@@ -5,10 +5,14 @@
 open Util;
 open Language;
 
-/* Walk ancestors outermost-to-innermost, picking the def of the
- * enclosing Let / first component of a Seq / the bare expression at the cursor
- * (types aren't probeable); fall back to the cursor's own piece. A Test target
- * is rewritten to its body (unwrap_test) to probe the boolean condition. */
+/* Walk ancestors outermost-to-innermost, passing through the bodies of
+ * definition forms (DefForm: let, type, use, theorem, module, filters) and
+ * Seqs, picking the evaluated def of the enclosing definition / first
+ * component of a Seq / the bare expression at the cursor. A cursor anywhere in
+ * a header with nothing evaluated (a type, theorem proposition or filter
+ * pattern) probes nothing. Only when no definition or Seq encloses the cursor
+ * does it fall back to the cursor's own piece. A Test target is rewritten to
+ * its body (unwrap_test) to probe the boolean condition. */
 let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) => {
   open Language;
 
@@ -26,18 +30,22 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
-    | Some(InfoExp({user_term: {term: Let(_, def, _), _}, _})) =>
-      Some(IdTagged.rep_id(def))
     | Some(InfoExp({user_term: {term: Seq(e1, _), _}, _})) =>
       Some(IdTagged.rep_id(e1))
-    | Some(InfoExp({user_term: {term: TyAlias(_), _}, _})) => None
-    | Some(InfoExp({user_term, _})) => Some(IdTagged.rep_id(user_term))
+    | Some(InfoExp({user_term, _})) =>
+      switch (DefForm.parts(user_term)) {
+      | Some({value, _}) => Option.map(~f=IdTagged.rep_id, value)
+      | None => Some(IdTagged.rep_id(user_term))
+      }
     | _ => None
     };
 
-  let find_target = (starting_id: Id.t, ancestors: list(Id.t)): option(Id.t) => {
+  /* None: no enclosing definition or Seq (fall back to the cursor's piece).
+     Some(None): inside a header with nothing to probe. */
+  let find_target =
+      (starting_id: Id.t, ancestors: list(Id.t)): option(option(Id.t)) => {
     let len = List.length(ancestors);
-    let rec walk = (idx: int): option(Id.t) =>
+    let rec walk = (idx: int): option(option(Id.t)) =>
       if (idx < 0) {
         None;
       } else {
@@ -49,27 +57,22 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
             List.nth_exn(ancestors, idx - 1);
           };
         switch (Statics.Map.lookup(anc_id, statics)) {
-        | Some(InfoExp({user_term: {term: Let(_, def, body), _}, _})) =>
-          if (Id.equal(child_id, IdTagged.rep_id(body))) {
-            walk(idx - 1);
-          } else {
-            Some(IdTagged.rep_id(def));
-          }
         | Some(InfoExp({user_term: {term: Seq(e1, e2), _}, _})) =>
           let e1_id = IdTagged.rep_id(e1);
           let e2_id = IdTagged.rep_id(e2);
           if (Id.equal(child_id, e1_id) || Id.equal(child_id, e2_id)) {
             walk(idx - 1);
           } else {
-            Some(e1_id);
+            Some(Some(e1_id));
           };
-        | Some(InfoExp({user_term: {term: TyAlias(_, _, body), _}, _})) =>
-          if (Id.equal(child_id, IdTagged.rep_id(body))) {
-            walk(idx - 1);
-          } else {
-            None;
+        | Some(InfoExp({user_term, _})) =>
+          switch (DefForm.parts(user_term)) {
+          | Some({body, _}) when Id.equal(child_id, IdTagged.rep_id(body)) =>
+            walk(idx - 1)
+          | Some({value, _}) => Some(Option.map(~f=IdTagged.rep_id, value))
+          | None => Some(Some(anc_id))
           }
-        | _ => Some(anc_id)
+        | _ => Some(Some(anc_id))
         };
       };
     walk(len - 1);
@@ -93,7 +96,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
     let ancestors = dedup_adjacent(Info.ancestors_of(info));
     let target =
       switch (find_target(id, ancestors)) {
-      | Some(_) as result => result
+      | Some(result) => result
       | None => probe_for_piece(id)
       };
     Option.map(~f=unwrap_test, target);
