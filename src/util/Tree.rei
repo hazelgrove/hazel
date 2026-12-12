@@ -3,7 +3,7 @@
    child `i` and continues with `p`, `Value` stops at the current node.
 
    Functions taking a `pos` raise when it leads past the tree, except
-   `farthest_cond`, which stops instead. */
+   `farthest_cond`, which stops instead, and `nth_opt`, which gives `None`. */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type p('a) =
@@ -22,6 +22,8 @@ let farthest_cond: ('a => bool, p('a), pos) => pos;
 let value: p('a) => 'a;
 let nth_node: (p('a), pos) => p('a);
 let nth: (p('a), pos) => 'a;
+/** The value at `pos`, or `None` when `pos` leads past the tree. */
+let nth_opt: (p('a), pos) => option('a);
 /** A leaf. */
 let empty: 'a => p('a);
 /** Pre-order. */

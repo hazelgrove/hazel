@@ -43,6 +43,14 @@ let rec nth_node = (Node(v, c)) =>
 // @raise `Invalid_argument` if pos not exists in the tree
 let nth = (t, pos) => nth_node(t, pos) |> value;
 
+let rec nth_node_opt = (Node(_, c) as t) =>
+  fun
+  | Value => Some(t)
+  | Children(i, pos) =>
+    Option.bind(List.nth(c, i), ~f=child => nth_node_opt(child, pos));
+
+let nth_opt = (t, pos) => nth_node_opt(t, pos) |> Option.map(~f=value);
+
 let empty = v => Node(v, []);
 
 let rec flatten = (Node(v, c)) =>
