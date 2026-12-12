@@ -543,6 +543,42 @@ module Local = {
             }
           );
     };
+    /* A join's layout is its line structure: its linebreaks and the
+       indent before the next token. Comments are content, not layout: a
+       comment goes with the spaces on its line, a line holding only a
+       comment goes with its linebreak, and the last line keeps its indent.
+       None when a comment leaves no layout at all (it sat on one line). */
+    let layout = (gap: Segment.t): option(Segment.t) => {
+      let is_comment = (p: Piece.t) =>
+        switch (p) {
+        | Secondary(_) => !is_ws(p)
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => false
+        };
+      let has_comment = List.exists(~f=is_comment);
+      if (!has_comment(gap)) {
+        Some(gap);
+      } else {
+        /* the lines between linebreaks, each with the linebreak before it */
+        let (first, rest) =
+          List.fold_right(gap, ~init=([], []), ~f=(p, (line, lines)) =>
+            is_linebreak(p)
+              ? ([], [(p, line), ...lines]) : ([p, ...line], lines)
+          );
+        let n = List.length(rest);
+        let kept =
+          List.concat_mapi(rest, ~f=(i, (lb, line)) =>
+            switch (i == n - 1, has_comment(line)) {
+            | (_, false) => [lb, ...line]
+            | (true, true) => [lb, ...List.take_while(line, ~f=is_space)]
+            | (false, true) => []
+            }
+          );
+        let laid = (has_comment(first) ? [] : first) @ kept;
+        laid == [] ? None : Some(laid);
+      };
+    };
     let clean_member_separators = (~before=[], seg: Segment.t): Segment.t => {
       let rec next_tok = ps =>
         switch (ps) {
@@ -668,13 +704,14 @@ module Local = {
       |> go(None, _)
       |> trim_space_before_semi;
     };
-    /* A new join (its `;` is not in the old body) copies the whitespace of
+    /* A new join (its `;` is not in the old body) copies the layout of
        the nearest old join in the same body. Ties go to the following
        join: insert after X copies X's old join (now after the new member),
        insert before X copies X's join onward, or the one before X when X
-       is last. Joins holding a comment neither copy nor are copied. Returns
-       the ids of the whitespace that must stay verbatim: old joins and
-       copies. */
+       is last. A comment in an old join is not part of its layout (see
+       layout); a new join holding the edit's own comment is left as
+       written. Returns the ids of the whitespace that must stay verbatim:
+       old joins and copies. */
     let copy_joins =
         (~before=[], seg: Segment.t): (Segment.t, Id.Map.t(unit)) => {
       let old = ids(List.filter(before, ~f=is_semi));
@@ -708,8 +745,19 @@ module Local = {
         | Projector(_) => false
         };
       let sources =
-        List.filter(joins, ~f=((_, k)) =>
-          is_old(k) && clean(k) && !lone_hole(k - 1) && !lone_hole(k + 1)
+        List.filter_map(joins, ~f=((i, k)) =>
+          is_old(k)
+          && Option.is_some(layout(gaps[k - 1] @ gaps[k]))
+          && !lone_hole(k - 1)
+          && !lone_hole(k + 1)
+            ? Some((
+                i,
+                (
+                  Option.value(layout(gaps[k - 1]), ~default=[]),
+                  Option.value(layout(gaps[k]), ~default=[]),
+                ),
+              ))
+            : None
         );
       let copies =
         joins
@@ -719,9 +767,9 @@ module Local = {
                : (
                  switch (nearest(i, sources)) {
                  | None => []
-                 | Some(src) => [
-                     (k - 1, copy_ws(gaps[k - 1], gaps[src - 1])),
-                     (k, copy_ws(gaps[k], gaps[src])),
+                 | Some((pre, post)) => [
+                     (k - 1, copy_ws(gaps[k - 1], pre)),
+                     (k, copy_ws(gaps[k], post)),
                    ]
                  }
                )
@@ -755,10 +803,10 @@ module Local = {
        gap is that join, and the edit's whitespace spliced into it goes. A
        delete merges two old gaps: the one before the removed binding
        stays, or the one touching the body when it was last (a removed
-       first binding takes its join along). A new join copies the nearest
-       old one; with none, a one-line program joins with a space and a
-       multi-line one gets the blank-line default. Only whitespace is ever
-       dropped. Returns the ids to keep verbatim. */
+       first binding takes its join along). A new join copies the layout of
+       the nearest old one; with none, a one-line program joins with a
+       space and a multi-line one gets the blank-line default. Only
+       whitespace is ever dropped. Returns the ids to keep verbatim. */
     let top_level_joins =
         (~before=[], seg: Segment.t): (Segment.t, Id.Map.t(unit)) => {
       /* old secondary → the old gap holding it */
@@ -808,10 +856,9 @@ module Local = {
       let sources =
         joins
         |> List.filter_map(~f=((i, k)) =>
-             switch (Map.find(settled_at, k)) {
-             | Some(g) when clean(g) => Some((i, g))
-             | _ => None
-             }
+             Map.find(settled_at, k)
+             |> Option.bind(~f=layout)
+             |> Option.map(~f=g => (i, g))
            );
       let one_line = before != [] && !spans_lines(before);
       let space = () =>

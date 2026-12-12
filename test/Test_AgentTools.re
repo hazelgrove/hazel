@@ -5903,6 +5903,53 @@ let module_member_tests = (
       },
     ),
     test_case(
+      "a new join copies a commented join's layout, not its comment",
+      `Quick,
+      () => {
+        /* every join holds a same-line comment: the new join takes their
+           line structure (no blank line); the comment rides X's old join */
+        check_edits(
+          "module M = {\n  let x = 1; # a #\n  let y = 2; # b #\n  let w = 3\n} in\nM.x",
+          [
+            (
+              Insert(After, "M/x", "let z = 9"),
+              "module M = {\n  let x = 1;\n  let z = 9; # a #\n  let y = 2; # b #\n  let w = 3\n} in\nM.x",
+            ),
+          ],
+        );
+        /* a comment on its own line is not a blank line */
+        check_edits(
+          "module M = {\n  let x = 1;\n  # about y #\n  let y = 2\n} in\nM.x",
+          [
+            (
+              Insert(After, "M/y", "let z = 9"),
+              "module M = {\n  let x = 1;\n  # about y #\n  let y = 2;\n  let z = 9\n} in\nM.x",
+            ),
+          ],
+        );
+        /* a one-line comment join has no layout: the one-line default */
+        check_edits(
+          "module M = { let x = 1; # a # let y = 2 } in M.x",
+          [
+            (
+              Insert(After, "M/y", "let z = 9"),
+              "module M = { let x = 1; # a # let y = 2; let z = 9 } in M.x",
+            ),
+          ],
+        );
+        /* the same at top level */
+        check_edits(
+          "let x = 1 in # a #\nlet y = 2 in\nx",
+          [
+            (
+              Insert(After, "x", "let z = 9 in"),
+              "let x = 1 in\nlet z = 9 in # a #\nlet y = 2 in\nx",
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
       "only named items are members, wherever unnamed items sit",
       `Quick,
       () => {
