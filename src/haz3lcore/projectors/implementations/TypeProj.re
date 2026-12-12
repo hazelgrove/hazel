@@ -144,6 +144,21 @@ module M: Projector = {
         Attr.title(description),
         Attr.create("role", "button"),
         Attr.create("aria-label", description),
+        Attr.tabindex(0),
+        /* Enter and Space operate a button; stop them reaching the editor's
+           key handling, which would otherwise insert a space. */
+        Attr.on_keydown(evt =>
+          switch (Key.mk(KeyDown, evt).key) {
+          | D("Enter" | " ") =>
+            Effect.Many([
+              local(ToggleDisplay),
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+            ])
+          | D(_)
+          | U(_) => Effect.Ignore
+          }
+        ),
         Attr.on_click(_ =>
           Effect.Many([local(ToggleDisplay), Effect.Stop_propagation])
         ),
