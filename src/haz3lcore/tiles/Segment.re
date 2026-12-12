@@ -1463,8 +1463,9 @@ module SecondaryCollection = {
   type secondary_map = Id.Map.t(secondary_runs);
 
   /* a level as collection read it: its pieces, and its skel (Exp-sorted,
-     as [skel]'s default) when it has one. Keyed by the level's first piece,
-     so the parse after it can take them instead of again */
+     as [skel]'s default) when it has one, so the parse after it can take
+     them instead of again. The level's first piece id buckets it (a
+     projector and its syntax share one) and the segment itself selects it */
   type level = {
     l_seg: t,
     l_arr: array(Piece.t),
@@ -1475,7 +1476,7 @@ module SecondaryCollection = {
   let record = (levels: levels, seg: t, arr: array(Piece.t), skel) =>
     switch (seg) {
     | [p, ..._] =>
-      Stdlib.Hashtbl.replace(
+      Stdlib.Hashtbl.add(
         levels,
         Piece.id(p),
         {

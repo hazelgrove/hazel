@@ -631,6 +631,45 @@ let tests =
       test_case("Two parses agree: a projector", `Quick, () =>
         parses_agree({|let b = ^^check(true) in (x=^^check(false))|})
       ),
+      /* a projector and the first piece of its unparenthesized syntax
+         share an id: the level the projector starts keeps its entry */
+      test_case(
+        "A level starting with a projector is found",
+        `Quick,
+        () => {
+          /* text gives the projector a parens syntax; the editor
+             projects a bare term, sharing the projector's id with it */
+          let seg =
+            switch (
+              Haz3lcore.Parser.to_segment(~root=Exp, {|^^check(true)+1|})
+              |> Option.value_exn(~message="Failed to parse")
+            ) {
+            | [Haz3lcore.Piece.Projector(p), ...rest] =>
+              switch (Haz3lcore.Piece.unparenthesize(p.syntax)) {
+              | [syntax] => [
+                  Haz3lcore.Piece.Projector({
+                    ...p,
+                    id: Haz3lcore.Piece.id(syntax),
+                    syntax,
+                  }),
+                  ...rest,
+                ]
+              | _ => Alcotest.fail("expected one piece in the parens")
+              }
+            | _ => Alcotest.fail("expected a leading projector")
+            };
+          Haz3lcore.MakeTerm.fresh(seg, () => ());
+          check(
+            Alcotest.bool,
+            "level with skel",
+            true,
+            switch (Haz3lcore.MakeTerm.level_of(seg)) {
+            | Some({l_skel: Some(_), _}) => true
+            | _ => false
+            },
+          );
+        },
+      ),
       /* derivation syntax read at Exp: the DrvQuote wrapper, the Falsity
          a [not] desugars to, and a unary entail's empty context */
       test_case("Two parses agree: a derivation's not", `Quick, () =>

@@ -276,19 +276,21 @@ let term_data: ref(TermData.t) = ref(Id.Map.empty);
    replaces it, but [for_projection] parses outside [fresh], reading and
    adding to the last parse's table. Both are safe because [level_of]
    takes an entry only for the very segment ([phys_equal]) it recorded.
-   First-piece ids are not unique across levels: a projector and the first
-   piece of its unparenthesized syntax share an id, so those two levels
-   evict each other and one of them misses; that costs only the reuse */
+   First-piece ids are not unique across levels (a projector and the first
+   piece of its unparenthesized syntax share one), so an id buckets levels
+   and never lets one evict another. A projector's bare syntax is
+   unparenthesized into a new singleton on each read, which misses and
+   adds an entry; [fresh] clears the buckets */
 let levels: ref(Segment.SecondaryCollection.levels) =
   ref(Stdlib.Hashtbl.create(1));
 
 let level_of = (seg: Segment.t): option(Segment.SecondaryCollection.level) =>
   switch (seg) {
   | [p, ..._] =>
-    switch (Stdlib.Hashtbl.find_opt(levels^, Piece.id(p))) {
-    | Some(l) when phys_equal(l.l_seg, seg) => Some(l)
-    | _ => None
-    }
+    Stdlib.Hashtbl.find_all(levels^, Piece.id(p))
+    |> List.find(~f=(l: Segment.SecondaryCollection.level) =>
+         phys_equal(l.l_seg, seg)
+       )
   | [] => None
   };
 
