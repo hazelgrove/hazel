@@ -100,9 +100,12 @@ let standalone_tup_label_syn_type =
     ~malformed_source,
   );
 
-/* Compute expected labels from an analysis type. */
+/* Compute expected labels from an analysis type. None when they are not
+   known: when it is not a tuple type, or one of its labels is a hole, which
+   could be any label. */
 let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
+  | Prod(ts) when List.exists(ts, ~f=Typ.has_label_hole) => None
   | Prod(ts) =>
     Some(
       List.filter_map(
@@ -110,22 +113,42 @@ let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
         ts,
       ),
     )
-  | _ => None
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
   };
 
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
    shapes differ: their sizes and, if the tuple has labels, the labels it is
    missing. A label it should not have is not said here: it is marked on its
    own entry. None when either is not a tuple, or is the empty one, or their
-   sizes agree and no label is missing: the types say more. */
+   sizes agree and no label is missing: the types say more. No label is
+   missing when either type has a label hole, as the hole could be any of
+   them. */
 let shape_mismatch_message =
     (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
   let labels = (ty: Typ.t) =>
     switch (MatchedTyp.head(ctx, ty).term) {
     | Prod([_, ..._] as tys) =>
-      Some(
+      Some((
         List.map(tys, ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst)),
-      )
+        List.exists(tys, ~f=Typ.has_label_hole),
+      ))
     | Prod([])
     | Unknown(_)
     | Atom(_)
@@ -147,13 +170,13 @@ let shape_mismatch_message =
     | Sig(_) => None
     };
   switch (labels(ana), labels(syn)) {
-  | (Some(expected), Some(actual)) =>
+  | (Some((expected, ana_has_hole)), Some((actual, syn_has_hole))) =>
     let expected_names = List.filter_opt(expected);
     let actual_names = List.filter_opt(actual);
     let not_in = (names, name) =>
       !List.mem(names, name, ~equal=String.equal);
     let missing =
-      List.is_empty(actual_names)
+      List.is_empty(actual_names) || ana_has_hole || syn_has_hole
         ? [] : List.filter(expected_names, ~f=not_in(actual_names));
     let size = labels => {
       let n = List.length(labels);
