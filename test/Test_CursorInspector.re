@@ -177,9 +177,79 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 /* A second `Foo` alias, which statics renames apart from the first. */
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
+/* The text of the inspector's view of an expression's [info]. */
+let exp_text = (info: Info.t): string => {
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  switch (info) {
+  | InfoExp({cls, message, _} as ie) =>
+    Web.CursorInspector.exp_view(~globals, cls, message, ie)
+    |> H.unsafe_convert_exn
+    |> H.inner_text
+  | _ => fail("expected an expression")
+  };
+};
+
+/* Asserts the inspector's text for [code]'s first [NoMeet] expression
+   contains [has]. */
+let check_no_meet_text = (code: string, ~has: string) => {
+  let shown =
+    find(infos(code), ~f=info =>
+      List.exists(Info.marks_of(info), ~f=mark =>
+        switch (mark) {
+        | Mark.NoMeet(_) => true
+        | _ => false
+        }
+      )
+    )
+    |> exp_text;
+  check(bool, shown, true, String.is_substring(shown, ~substring=has));
+};
+
 let tests = (
   "CursorInspector",
   [
+    /* https://github.com/hazelgrove/hazel/issues/2265 */
+    test_case("an if against ? shows its branch types", `Quick, () =>
+      check_no_meet_text(
+        "let x : ? = if true then 1 else \"s\" in x",
+        ~has="Branches have inconsistent types:",
+      )
+    ),
+    test_case("a case against ? shows its branch types", `Quick, () =>
+      check_no_meet_text(
+        "let x : ? = case 1 | 1 => 1 | _ => \"s\" end in x",
+        ~has="Branches have inconsistent types:",
+      )
+    ),
+    test_case("a list in synthesis shows its element types", `Quick, () =>
+      check_no_meet_text(
+        "let x = [1, \"s\"] in x",
+        ~has="have inconsistent types:",
+      )
+    ),
+    test_case(
+      "a concatenation in synthesis shows its operand types", `Quick, () =>
+      check_no_meet_text(
+        "let x = [1] @ [\"s\"] in x",
+        ~has="have inconsistent types:",
+      )
+    ),
+    test_case(
+      "an equality of mismatched types shows its operand types", `Quick, () =>
+      check_no_meet_text(
+        "let x = if 1 == \"a\" then 1 else 2 in x",
+        ~has="have inconsistent types:",
+      )
+    ),
+    test_case(
+      "a list that does not fit its expectation is an expectation mismatch",
+      `Quick,
+      () =>
+      check_no_meet_text(
+        "let x : Int = [1, \"s\"] in x",
+        ~has="inconsistent with expected type",
+      )
+    ),
     test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,

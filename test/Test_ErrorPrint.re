@@ -281,4 +281,34 @@ let tests = [
       ),
     ],
   ),
+  /* Branches that do not meet each other, where the expectation does not
+     settle their type, are reported with their types (issue #2265), as in
+     synthesis, never as a bare "(static error)". */
+  (
+    "ErrorPrint branches that disagree",
+    {
+      let branches = "Nature of error: Expecting branches to have consistent types but got types: Int, String";
+      [
+        test_case("if in synthesis lists its branch types", `Quick, () =>
+          check_has("let x = if true then 1 else \"s\" in x", branches)
+        ),
+        test_case("if against ? lists its branch types", `Quick, () =>
+          check_has("let x : ? = if true then 1 else \"s\" in x", branches)
+        ),
+        test_case("case against ? lists its branch types", `Quick, () =>
+          check_has(
+            "let x : (Int, ?) = (1, case 1 | 1 => 1 | _ => \"s\" end) in x",
+            branches,
+          )
+        ),
+        test_case(
+          "if as an argument of type ? lists its branch types", `Quick, () =>
+          check_has(
+            "let f : ? -> Int = fun x -> 1 in f(if true then 1 else \"s\")",
+            branches,
+          )
+        ),
+      ];
+    },
+  ),
 ];
