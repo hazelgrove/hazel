@@ -390,7 +390,7 @@ let tests = (
       },
     ),
     test_case(
-      "an object that only resembles a handle is converted as an object",
+      "no key of its own makes an object a handle",
       `Quick,
       () => {
         let f =
@@ -399,7 +399,7 @@ let tests = (
           );
         check(
           string,
-          "an object with a handle's key",
+          "an object with a __hazelValue key, as handles once had",
           "3",
           json(call(f, [as_js("{\"__hazelValue\":1,\"y\":2}")])),
         );

@@ -174,9 +174,7 @@ let handles: Js.Unsafe.any = Js.Unsafe.js_expr("new WeakMap()");
 /* What makes an object a handle is its membership in this private
    WeakMap, which maps it to the value it carries: the handle itself has
    no properties, so JSON.stringify and spreading show nothing of the Hazel
-   term, and nothing a user can copy makes another object a handle. An
-   object a user wrote with a __hazelValue key of its own is not one, and
-   is converted as the object it is. */
+   term, and no key or copy makes another object a handle. */
 let is_handle = (j: Js.Unsafe.any): bool =>
   Js.to_bool(Js.Unsafe.meth_call(handles, "has", [|j|]));
 
