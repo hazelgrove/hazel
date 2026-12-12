@@ -162,6 +162,8 @@ module Update = {
             ],
           },
         }
+      /* Nothing to undo on this slide (empty, or the top entry is another
+         slide's; see the known limitation) */
       | _ => model |> Updated.return_quiet
       }
     | Globals(Redo) =>
@@ -183,6 +185,8 @@ module Update = {
             redo_stack: rest,
           },
         }
+      /* Nothing to redo on this slide (empty, or the top entry is another
+         slide's; see the known limitation) */
       | _ => model |> Updated.return_quiet
       }
     | action =>
