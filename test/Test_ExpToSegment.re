@@ -198,6 +198,29 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
+    test_case(
+      "An elaborated function with an unknown parameter type prints it",
+      `Quick,
+      () =>
+      switch (Parser.to_term("fun x -> x", ~root=Exp)) {
+      | Some({term: Fun(p, body, _, name), _} as e) =>
+        /* Elaboration always fills the Fun's type slot, with Unknown when
+           the parameter is unannotated; this is the shape the result view
+           prints. */
+        check(
+          string,
+          "function",
+          "fun x:(?) -> x",
+          print_seg(
+            exp_to_segment({
+              ...e,
+              term: Fun(p, body, Some(Typ.fresh(Unknown(Internal))), name),
+            }),
+          ),
+        )
+      | _ => Alcotest.fail("Failed to parse the function")
+      }
+    ),
     test_case("Parenthesizing a function twice is stable", `Quick, () =>
       switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
       | Some(
