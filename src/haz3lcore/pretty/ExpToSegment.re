@@ -2694,7 +2694,40 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
         }),
       ]
       @ typ_seg;
-    | _ => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
+    | Invalid(t) => invalid_to_pretty(mp |> MPat.rep_id, Sort.MPat, t)
+    | EmptyHole =>
+      let id = mp |> MPat.rep_id;
+      switch (hole_lexeme(mp.annotation)) {
+      | Some(tok) => text_to_pretty(id, Sort.MPat, tok)
+      | None => [
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ]
+      };
+    | MultiHole(xs) =>
+      let xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t));
+      /* Like tpat_to_pretty: N elements are separated by N-1 grout pieces
+         whose IDs come from the term. */
+      let num_grouts = max(0, List.length(xs) - 1);
+      let ids = IdTagged.ids(mp) |> PadIds.pad_ids(num_grouts);
+      switch (xs) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(ids, rest, ~f=(id, x) =>
+              [
+                Grout({
+                  id,
+                  shape: Concave,
+                }),
+                ...x,
+              ]
+            ),
+          )
+      };
     };
   wrap(mp, content);
 }

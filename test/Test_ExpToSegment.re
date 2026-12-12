@@ -23,6 +23,42 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
 let exp_to_segment =
   ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
 
+let any_to_segment =
+  ExpToSegment.any_to_segment(~settings=exp_to_segment_settings);
+
+/* Parse a module expression and return its pattern, the printout of the
+   parsed term, and the term with the parsed parentheses stripped from the
+   domain of its pattern's ascribed arrow type (as a term built in code
+   would lack them). */
+let module_pat_parts = (src: string) =>
+  switch (Parser.to_term(src, ~root=Exp)) {
+  | Some({term: ModuleExp(mp, def, body), _} as parsed) =>
+    let (mp_term: Grammar.mpat_term(_), mp_rewrap) = IdTagged.unwrap(mp);
+    let stripped_mp: MPat.t =
+      switch (mp_term) {
+      | Asc(inner, {term: Arrow({term: Parens(dom), _}, cod), _} as t) =>
+        mp_rewrap(
+          Asc(
+            inner,
+            {
+              ...t,
+              term: Arrow(dom, cod),
+            },
+          ): Grammar.mpat_term(_),
+        )
+      | _ => mp
+      };
+    (
+      stripped_mp,
+      print_seg(exp_to_segment(parsed)),
+      {
+        ...parsed,
+        term: ModuleExp(stripped_mp, def, body),
+      }: Exp.t,
+    );
+  | _ => Alcotest.fail("Failed to parse")
+  };
+
 let equivalent_to_make_term = (serialized: string) => {
   switch (
     Parser.to_term(serialized, ~root=Exp),
@@ -101,41 +137,83 @@ let tests = (
       "A module pattern's ascribed type is parenthesized by precedence",
       `Quick,
       () => {
-        let src = "module M : (Int -> Int) -> Int = { let x = 1 } in M";
-        switch (Parser.to_term(src, ~root=Exp)) {
-        | Some({term: ModuleExp(mp, def, body), _} as parsed) =>
-          // Strip the parsed parentheses, as a term built in code would lack them
-          let (mp_term: Grammar.mpat_term(_), mp_rewrap) =
-            IdTagged.unwrap(mp);
-          let mp =
-            switch (mp_term) {
-            | Asc(
-                inner,
-                {term: Arrow({term: Parens(dom), _}, cod), _} as t,
-              ) =>
-              mp_rewrap(
-                Asc(
-                  inner,
-                  {
-                    ...t,
-                    term: Arrow(dom, cod),
-                  },
-                ): Grammar.mpat_term(_),
-              )
-            | _ => Alcotest.fail("Unexpected module pattern")
-            };
-          let e: Exp.t = {
-            ...parsed,
-            term: ModuleExp(mp, def, body),
-          };
-          check(
-            string,
-            "module",
-            print_seg(exp_to_segment(parsed)),
-            print_seg(exp_to_segment(e)),
+        let (mp, parsed_seg, stripped) =
+          module_pat_parts(
+            "module M : (Int -> Int) -> Int = { let x = 1 } in M",
           );
-        | _ => Alcotest.fail("Failed to parse")
-        };
+        check(
+          string,
+          "module",
+          parsed_seg,
+          print_seg(exp_to_segment(stripped)),
+        );
+        check(
+          string,
+          "pattern",
+          "M:(Int -> Int) -> Int",
+          print_seg(any_to_segment(MPat(mp))),
+        );
+      },
+    ),
+    test_case(
+      "Parenthesization reaches module patterns nested in a multihole",
+      `Quick,
+      () => {
+        let (mp, _, _) =
+          module_pat_parts(
+            "module M : (Int -> Int) -> Int = { let x = 1 } in M",
+          );
+        let (_: Grammar.mpat_term(_), rewrap) = IdTagged.unwrap(mp);
+        let mh: MPat.t =
+          rewrap(MultiHole([Grammar.MPat(mp)]): Grammar.mpat_term(_));
+        check(
+          string,
+          "multihole",
+          "M:(Int -> Int) -> Int",
+          print_seg(any_to_segment(MPat(mh))),
+        );
+      },
+    ),
+    test_case(
+      "A module pattern's ascribed type gains no unneeded parentheses",
+      `Quick,
+      () => {
+        let src = "module M:Int -> Int = { let x = 1 } in M";
+        let (_, parsed_seg, stripped) = module_pat_parts(src);
+        check(
+          string,
+          "module",
+          parsed_seg,
+          print_seg(exp_to_segment(stripped)),
+        );
+        check(
+          string,
+          "unchanged",
+          src,
+          print_seg(exp_to_segment(stripped)),
+        );
+      },
+    ),
+    test_case(
+      "A module pattern hole prints as a grout, not a placeholder tile",
+      `Quick,
+      () => {
+        let (mp, _, _) =
+          module_pat_parts("module M : Int = { let x = 1 } in M");
+        let (_: Grammar.mpat_term(_), rewrap) = IdTagged.unwrap(mp);
+        let hole: MPat.t = rewrap(EmptyHole: Grammar.mpat_term(_));
+        check(
+          bool,
+          "grout",
+          true,
+          List.exists(
+            any_to_segment(MPat(hole)),
+            ~f=
+              fun
+              | Piece.Grout(_) => true
+              | _ => false,
+          ),
+        );
       },
     ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
