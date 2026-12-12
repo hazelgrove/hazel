@@ -122,33 +122,30 @@ module Model = {
     let eds = model.editors;
     switch (pos) {
     | Trees(i, pos) =>
-      try({
-        let tree = List.nth_exn(trees, i);
-        let res = Tree.nth(tree, pos);
-        let tree = List.nth_exn(eds.trees, i);
-        let ed = Tree.nth(tree, pos);
-        switch (ed, res) {
-        | (Just({rule: Some(rule), _}), {rule: None, _}) =>
-          Language.(
-            switch (RuleImage.to_rule(eds.rule_set, rule)) {
-            | Some(rule) =>
-              Some({
-                ...res,
-                rule:
-                  Some({
-                    rule,
-                    spec: RuleSpec.of_spec(rule),
-                  }),
-              })
-            | _ => Some(res)
-            }
-          )
-        | _ => Some(res)
-        };
-      }) {
-      | _ => None
-      }
-    | _ => None
+      let at = trees =>
+        List.nth(trees, i) |> Option.bind(~f=tree => Tree.nth_opt(tree, pos));
+      switch (at(eds.trees), at(trees)) {
+      | (Some(Just({rule: Some(rule), _})), Some({rule: None, _} as res)) =>
+        Language.(
+          switch (RuleImage.to_rule(eds.rule_set, rule)) {
+          | Some(rule) =>
+            Some({
+              ...res,
+              rule:
+                Some({
+                  rule,
+                  spec: RuleSpec.of_spec(rule),
+                }),
+            })
+          | None => Some(res)
+          }
+        )
+      | (Some(Just(_) | Abbr(_)), Some(res)) => Some(res)
+      | (None, _)
+      | (_, None) => None
+      };
+    | Prelude
+    | Setup => None
     };
   };
 
@@ -392,9 +389,8 @@ module Update = {
       DerivationExercise.map_stitched(
         (pos, {term, editor}: DerivationExercise.TermItem.t) => {
           (
-            try({
-              let cell = DerivationExercise.get_stitched(pos, model.cells);
-              {
+            switch (DerivationExercise.find_stitched(pos, model.cells)) {
+            | Some(cell) => {
                 editor: {
                   editor,
                   statics: cell.editor.statics,
@@ -402,10 +398,8 @@ module Update = {
                   context_menu: cell.editor.context_menu,
                 },
                 result: cell.result,
-              };
-            }) {
-            | Invalid_argument(_)
-            | Stdlib.Not_found =>
+              }
+            | None =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
               |> DerivationExercise.zipper_of_code(~root)
