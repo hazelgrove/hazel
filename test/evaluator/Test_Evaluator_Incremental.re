@@ -48,8 +48,14 @@ let eval_incr =
 /* Whether `e` is the int literal `n`. */
 let is_int_lit = (n: int, e: Exp.t): bool =>
   switch (e.term) {
-  | Atom(Int(m)) =>
-    String.equal(Bigint.to_string(m), Stdlib.string_of_int(n))
+  | Atom(Int(m)) => Bigint.equal(m, Bigint.of_int(n))
+  | _ => false
+  };
+
+/* Whether `e` is the variable `x`. */
+let is_var = (x: string, e: Exp.t): bool =>
+  switch (e.term) {
+  | Var(y) => String.equal(x, y)
   | _ => false
   };
 
@@ -127,13 +133,6 @@ let find_exp_id = (~what: string, pred: Exp.t => bool, exp: Exp.t): Id.t => {
   | None => failwith("could not locate " ++ what)
   };
 };
-
-/* Whether `e` is the variable `x`. */
-let is_var = (x: string, e: Exp.t): bool =>
-  switch (e.term) {
-  | Var(y) => String.equal(x, y)
-  | _ => false
-  };
 
 /* Whether `e` is an application whose argument satisfies `arg_pred`. */
 let is_ap_to = (arg_pred: Exp.t => bool, e: Exp.t): bool =>
@@ -307,14 +306,10 @@ let replace_first_u_plus_one = (exp: Exp.t): Exp.t => {
       continue(e);
     } else {
       switch (e.term) {
-      | BinOp(Operators.Int(Operators.Plus), lhs, rhs) =>
-        switch (lhs.term, rhs.term) {
-        | (Var("u"), Atom(Int(n)))
-            when String.equal(Bigint.to_string(n), "1") =>
-          changed := true;
-          lhs;
-        | _ => continue(e)
-        }
+      | BinOp(Operators.Int(Operators.Plus), lhs, rhs)
+          when is_var("u", lhs) && is_int_lit(1, rhs) =>
+        changed := true;
+        lhs;
       | _ => continue(e)
       };
     };
