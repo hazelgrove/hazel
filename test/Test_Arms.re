@@ -65,11 +65,57 @@ let test_gap_rows = () =>
     ),
   );
 
+/* Only one side touching min_col: the indentation still leaves a gap. */
+let test_half_touching = () => {
+  check(
+    int,
+    "connector drawn when first is indented and last at min_col",
+    1,
+    vertical_count(
+      ~min_col=0,
+      [[shard_at(~row=0, ~col=2)], [shard_at(~row=1, ~col=0)]],
+    ),
+  );
+  check(
+    int,
+    "connector drawn when first at min_col and last indented",
+    1,
+    vertical_count(
+      ~min_col=0,
+      [[shard_at(~row=0, ~col=0)], [shard_at(~row=1, ~col=2)]],
+    ),
+  );
+};
+
+/* Touching is relative to min_col, not column 0. */
+let test_nonzero_min_col = () => {
+  check(
+    int,
+    "no connector between touching shards at min_col 2",
+    0,
+    vertical_count(
+      ~min_col=2,
+      [[shard_at(~row=0, ~col=2)], [shard_at(~row=1, ~col=2)]],
+    ),
+  );
+  check(
+    int,
+    "connector drawn when shards are right of min_col 2",
+    1,
+    vertical_count(
+      ~min_col=2,
+      [[shard_at(~row=0, ~col=4)], [shard_at(~row=1, ~col=4)]],
+    ),
+  );
+};
+
 let tests = (
   "Arms",
   [
     test_case("touching rows at min_col", `Quick, test_touching_rows),
     test_case("indented lower shard", `Quick, test_indented_rows),
     test_case("multi-row gap at min_col", `Quick, test_gap_rows),
+    test_case("half-touching adjacent rows", `Quick, test_half_touching),
+    test_case("nonzero min_col", `Quick, test_nonzero_min_col),
   ],
 );

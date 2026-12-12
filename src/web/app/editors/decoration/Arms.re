@@ -140,7 +140,8 @@ let l_vertical =
  * the shards divided into lists representing rows. Pairs of shards in the same list,
  * and hence onthe same row, get a horizontal line between them (`m_horizontal`).
  * Pairs of shards that span two lists, and hence rows, get C-shaped vertical paths
- * between them (`m_vertical`))  */
+ * between them (`m_vertical`), except for shards on consecutive rows that both
+ * sit at `min_col`: those touch, so no connector is drawn. */
 let inner_lines =
     (~shard_rows: list(Shards.t), ~hx: float, ~min_col: int)
     : list(positioned_path) => {
