@@ -72,6 +72,7 @@ let (suite, exit_with_test_status) =
     @ Test_CompletionVisualization.tests
     @ Test_QuiverDisplay.tests
     @ Test_TabDispatch.tests
+    @ [Test_ArrowEscape.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_Unboxing.tests]
