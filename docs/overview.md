@@ -38,10 +38,12 @@ Tests live in `test/` (Alcotest; see the [test README](../test/README.md)).
 
 ## `language`: the semantics
 
-Everything here is plain OCaml data and functions without side effects; it
-runs the same in the browser, the worker, the CLI and the tests. (It still
-links `util`, which in turn links `bonsai.web` for its JS helpers, so it is not
-free of JS dependencies.)
+Everything here is plain OCaml data and functions with no I/O, DOM or UI
+effects, so it runs the same in the browser, the worker, the CLI and the
+tests. It is not pure in the strict sense: `Id.mk` draws fresh ids from a
+self-seeded random state, the evaluator threads a mutable `EvaluatorState`,
+and some modules keep memoization caches. It also links `util`, which in turn
+links `bonsai.web` for its JS helpers, so it is not free of JS dependencies.
 
 - **`term/`**: the abstract syntax. `term/Grammar.re` defines the mutually
   recursive term types, parameterized over the annotation each node carries;
