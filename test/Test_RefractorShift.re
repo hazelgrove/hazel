@@ -2,25 +2,30 @@ open Alcotest;
 open Haz3lcore;
 
 /* `above_locus_delta_rows` totals the row growth of probe drawers whose
-   anchor sits above the caret. refractor_rows holds nonzero entries only, so
-   a drawer opening or closing is a key appearing or disappearing. */
+   term ends above the locus row (a drawer follows its term's last row).
+   refractor_rows holds nonzero entries only, so a drawer opening or closing
+   is a key appearing or disappearing. */
 
 let id_a = Id.mk_str("a");
 let id_b = Id.mk_str("b");
 let id_c = Id.mk_str("c");
+let id_d = Id.mk_str("d");
+let id_e = Id.mk_str("e");
 
-/* Anchors at rows 1, 2 and 5, as secondary pieces. */
+/* Terms on rows 1, 2 and 5, and two spanning rows 2-5 and 2-4, as
+   secondary pieces. */
 let measured: Measured.t = {
-  let at = (row): Measured.measurement => {
+  let span = (first, last): Measured.measurement => {
     origin: {
-      row,
+      row: first,
       col: 0,
     },
     last: {
-      row,
+      row: last,
       col: 1,
     },
   };
+  let at = row => span(row, row);
   {
     ...Measured.empty,
     secondary:
@@ -28,26 +33,28 @@ let measured: Measured.t = {
         (id_a, at(1)),
         (id_b, at(2)),
         (id_c, at(5)),
+        (id_d, span(2, 5)),
+        (id_e, span(2, 4)),
       ]),
   };
 };
 
-let delta = (~caret_row, prev, curr) =>
+let delta = (~locus_row, prev, curr) =>
   Web.RefractorShift.above_locus_delta_rows(
     ~prev=Id.Map.of_alist_exn(prev),
     ~curr=Id.Map.of_alist_exn(curr),
     ~measured,
-    ~caret_row,
+    ~locus_row,
   );
 
 let tests = (
   "RefractorShift",
   [
-    test_case("a drawer opening above the caret counts its rows", `Quick, () =>
-      check(int, "delta", 3, delta(~caret_row=3, [], [(id_a, 3)]))
+    test_case("a drawer opening above the locus counts its rows", `Quick, () =>
+      check(int, "delta", 3, delta(~locus_row=3, [], [(id_a, 3)]))
     ),
-    test_case("a drawer closing above the caret counts negatively", `Quick, () =>
-      check(int, "delta", -2, delta(~caret_row=3, [(id_a, 2)], []))
+    test_case("a drawer closing above the locus counts negatively", `Quick, () =>
+      check(int, "delta", -2, delta(~locus_row=3, [(id_a, 2)], []))
     ),
     test_case(
       "a drawer growing or shrinking counts the difference", `Quick, () =>
@@ -56,18 +63,18 @@ let tests = (
         "delta",
         1,
         delta(
-          ~caret_row=3,
+          ~locus_row=3,
           [(id_a, 2), (id_b, 4)],
           [(id_a, 5), (id_b, 2)],
         ),
       )
     ),
-    test_case("drawers at or below the caret row are ignored", `Quick, () =>
+    test_case("drawers at or below the locus row are ignored", `Quick, () =>
       check(
         int,
         "delta",
         0,
-        delta(~caret_row=2, [(id_b, 1)], [(id_b, 4), (id_c, 7)]),
+        delta(~locus_row=2, [(id_b, 1)], [(id_b, 4), (id_c, 7)]),
       )
     ),
     test_case(
@@ -77,11 +84,29 @@ let tests = (
         "delta",
         0,
         delta(
-          ~caret_row=9,
+          ~locus_row=9,
           [(id_a, 2), (Id.mk_str("gone"), 1)],
           [(id_a, 2)],
         ),
       )
+    ),
+    test_case(
+      "the term's last row decides, not its first",
+      `Quick,
+      () => {
+        check(
+          int,
+          "ends on the locus row",
+          0,
+          delta(~locus_row=5, [], [(id_d, 4)]),
+        );
+        check(
+          int,
+          "ends just above",
+          4,
+          delta(~locus_row=5, [], [(id_e, 4)]),
+        );
+      },
     ),
   ],
 );

@@ -82,6 +82,16 @@ let assert_table_shape =
   };
 };
 
+let assert_numeric_columns =
+    (msg: string, expected: list(bool), exp: Language.Exp.t) =>
+  switch (TableCore.parse_table(exp)) {
+  | Some((_headers, rows)) =>
+    Alcotest.(
+      check(list(bool), msg, expected, TableCore.numeric_columns(rows))
+    )
+  | None => Alcotest.fail(msg ++ ": parse_table returned None")
+  };
+
 let tests = (
   "TableCore.parse_table",
   [
@@ -167,6 +177,65 @@ let tests = (
           2,
           exp,
         );
+      },
+    ),
+    test_case(
+      "Numeric columns: number literals, not strings or bools",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, n=Int, x=Float, ok=Bool) in
+              let t : [Row] = [("a", 1, 1.5, true), ("b", 2, 0., false)] in t|},
+          );
+        assert_numeric_columns(
+          "numeric flags",
+          [false, true, true, false],
+          exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: a hole leaves its column unaligned",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, age=Int, score=Int) in
+              let t : [Row] = [
+                ("Alice", 12, ?),
+                ("Bob", 17, 9)
+              ] in t|},
+          );
+        assert_numeric_columns("hole in score", [false, true, false], exp);
+      },
+    ),
+    test_case(
+      "Numeric columns: negative literals",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (a=Int, b=Float, c=Int, d=Int) in
+              let t : [Row] = [(-5, -1.5, -2, 1), (3, 2., 4, 2)] in t|},
+          );
+        assert_numeric_columns(
+          "negative literals",
+          [true, true, true, true],
+          exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: negation of a non-literal is not numeric",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (a=Int, b=Bool) in
+              let t : [Row] = [(-(1 + 2), !true), (3, false)] in t|},
+          );
+        assert_numeric_columns("negated expression", [false, false], exp);
       },
     ),
   ],
