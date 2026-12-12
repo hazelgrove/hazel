@@ -66,6 +66,7 @@ let pos_style =
 module Shortcuts = {
   let manual_probe = () => Os.is_mac^ ? "⌘E" : "Ctrl+E";
   let goto_definition = "F12";
+  let goto_next_use = () => Os.is_mac^ ? "⇧F12" : "Shift+F12";
   let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
   let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
   let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
@@ -177,9 +178,11 @@ let jump_to_binding_data =
   | None => []
   };
 
-/* A definition with uses: its first use. A use before the last of its
-   definition's: the next one. The uses are the terms whose "Goto
-   definition" leads to that definition, in the order they appear. */
+/* Go to Next Use, the Shift+F12 command, as Goto definition is F12's:
+   labelled by where it goes, the next use of the indicated use's
+   definition, else (from a definition, or the last use) the first use.
+   The uses are the terms whose "Goto definition" leads to that
+   definition, in the order they appear. */
 let jump_to_uses_data =
     (
       ~info_map: Language.Statics.Map.t,
@@ -190,15 +193,22 @@ let jump_to_uses_data =
   switch (ci) {
   | None => []
   | Some(ci) =>
-    /* (one scan for both items: this runs on every render and key while
-       the menu is open) */
-    let {first, next, _}: Uses.around =
+    /* (one scan: this runs on every render and key while the menu is
+       open) */
+    let {next, wrap}: Uses.around =
       Uses.around(~order=Uses.order(z), info_map, ci);
-    let item = (found, label, goal) =>
-      Option.is_some(found)
-        ? [action_item(label, Action.Move(Goal(goal)))] : [];
-    item(first, "Goto first use", Action.FirstUseOfIndicatedBinding)
-    @ item(next, "Goto next use", Action.NextUseOfIndicatedVar);
+    let item = label => [
+      action_item(
+        ~shortcut=Shortcuts.goto_next_use(),
+        label,
+        Action.Move(Goal(CycleUsesOfIndicatedBinding)),
+      ),
+    ];
+    switch (next, wrap) {
+    | (Some(_), _) => item("Goto next use")
+    | (None, Some(_)) => item("Goto first use")
+    | (None, None) => []
+    };
   };
 
 let introduce_data =

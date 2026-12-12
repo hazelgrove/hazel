@@ -57,10 +57,10 @@ from mouse position — do not scroll.** Everything else does:
   - Go-to-definition (`Move(Goal(BindingSiteOfIndicatedVar))`) — F12,
     Cmd+click, or context menu. Jumps to wherever the indicated variable
     is bound, which may be hundreds of lines away.
-  - Go-to-first-use / next-use
-    (`Move(Goal(FirstUseOfIndicatedBinding | NextUseOfIndicatedVar |
-    CycleUsesOfIndicatedBinding))`) — context menu, and Shift+F12 for the
-    cycling version. Jump from a definition to its uses, or between uses.
+  - Go-to-next-use (`Move(Goal(CycleUsesOfIndicatedBinding))`) —
+    Shift+F12, or the context menu ("Goto first use" / "Goto next use").
+    Jumps from a definition to its first use, or from a use to the next
+    one, wrapping from the last back to the first.
   - Jump to tile (`Move(Goal(TileId(id)))`) — clicking an error in the
     sidebar, a probe link, or an exercise test result. Jumps to a specific
     syntax node by ID.

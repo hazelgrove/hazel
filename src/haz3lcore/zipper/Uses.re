@@ -1,7 +1,7 @@
 open Util;
 
-/* A definition's uses, for the editor's "Goto first use" (on a
-   definition) and "Goto next use" (on a use): the terms whose binding
+/* A definition's uses, for the editor's Go to Next Use (Shift+F12, and
+   the context menu's "Goto first use" / "Goto next use"): the terms whose binding
    site, as "Goto definition" finds it (Info.get_binding_site), is that
    definition, in the order they appear in the program. So "Goto
    definition" from each use leads back to the definition, and those
@@ -47,13 +47,12 @@ let uses_of =
   |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
   |> List.map(~f=snd);
 
-/* Around the indicated term, from one scan: [first], its own first use
-   (as a definition); [next], the use after it of its definition (none
-   from the last use, or from a term with no binding site); [wrap], the
-   first use of that definition. A term with no binding site is taken to
-   be a definition itself (so a use of nothing finds no uses). */
+/* Around the indicated term, from one scan: [next], the use after it of
+   its definition (none from the last use, or from a term with no binding
+   site); [wrap], the first use of that definition. A term with no
+   binding site is taken to be a definition itself (so a use of nothing
+   finds no uses). */
 type around = {
-  first: option(Id.t),
   next: option(Id.t),
   wrap: option(Id.t),
 };
@@ -63,38 +62,24 @@ let around =
   let here = Language.Info.id_of(ci);
   let site = Language.Info.get_binding_site(ci);
   let def = Option.value(site, ~default=here);
-  let uses =
-    uses_of(~order, info_map, d => Id.equal(d, here) || Id.equal(d, def));
-  let uses_of_def = d =>
-    List.filter_map(uses, ~f=((d', u)) =>
-      Id.equal(d', d) ? Some(u) : None
-    );
+  let uses_of_def =
+    uses_of(~order, info_map, Id.equal(def)) |> List.map(~f=snd);
   let rec after =
     fun
     | [u, v, ..._] when Id.equal(u, here) => Some(v)
     | [_, ...rest] => after(rest)
     | [] => None;
   {
-    first: ListUtil.hd_opt(uses_of_def(here)),
-    next: Option.is_some(site) ? after(uses_of_def(def)) : None,
-    wrap: ListUtil.hd_opt(uses_of_def(def)),
+    next: Option.is_some(site) ? after(uses_of_def) : None,
+    wrap: ListUtil.hd_opt(uses_of_def),
   };
 };
 
-/* The first use of the indicated definition */
-let first = (~order, info_map, ci): option(Id.t) =>
-  around(~order, info_map, ci).first;
-
-/* The use after the indicated one, of the same definition: none from
-   the last */
-let next = (~order, info_map, ci): option(Id.t) =>
-  around(~order, info_map, ci).next;
-
-/* The keyboard's Go to Next Use (Shift+F12): from a definition, its first
-   use; from a use, the next use of the same definition, wrapping from the
-   last back to the first. */
+/* Go to Next Use (Shift+F12 and the context menu): from a definition, its
+   first use; from a use, the next use of the same definition, wrapping
+   from the last back to the first. */
 let cycle = (~order, info_map, ci): option(Id.t) => {
-  let {next, wrap, _} = around(~order, info_map, ci);
+  let {next, wrap} = around(~order, info_map, ci);
   switch (next) {
   | Some(_) => next
   | None => wrap

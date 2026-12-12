@@ -18,14 +18,10 @@ type goal =
      and a "Binding" a definition, of a variable, constructor or type name
      alike. Goto definition, from a use: */
   | BindingSiteOfIndicatedVar
-  /* From a definition, its first use; from a use, the next use of the
-     same definition (Uses: the terms whose binding site it is, in the
-     order they appear) */
-  | FirstUseOfIndicatedBinding
-  | NextUseOfIndicatedVar
-  /* Keyboard version (Shift+F12): the uses of the indicated definition,
-     or of the indicated use's: first use from a definition, else next
-     use, wrapping */
+  /* Go to Next Use (Shift+F12 and the context menu): the uses of the
+     indicated definition, or of the indicated use's (Uses: the terms
+     whose binding site it is, in the order they appear): first use from
+     a definition, else next use, wrapping */
   | CycleUsesOfIndicatedBinding;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
