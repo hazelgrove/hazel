@@ -606,11 +606,12 @@ let test_cancel_drops_in_flight = () =>
   );
 
 /* The cost gate: a request takes the incremental path when its program is
- * large or its previous evaluation was expensive. Uses id-preserving edits —
- * re-parsing would mint fresh ids and nothing could be reused regardless of
- * the gate. */
-
-/* The worker's reuse plan for a request, and the cache its evaluation leaves. */
+ * large or its previous evaluation was expensive. The tests below use
+ * id-preserving edits (`set_addend`): re-parsing would mint fresh ids and
+ * nothing could be reused regardless of the gate.
+ *
+ * `run` returns the worker's reuse plan for a request and the cache its
+ * evaluation leaves. */
 let run = (~prev=IncrEval.empty, exp: Exp.t) => {
   let item = request(exp);
   let (_, plan) = WorkerServer.predict_reuse_for_request(~prev, item);
