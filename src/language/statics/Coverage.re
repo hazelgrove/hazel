@@ -261,6 +261,9 @@ module type UnseenPatternList = {
   /* Adds a wildcard with the given status to the beginning of the list*/
   let cons_wild: t => t;
 
+  /* Concatenates two unseen pattern lists (witnesses for adjacent columns). */
+  let append: (t, t) => t;
+
   /*
    Generate and prepend the new item to the list based on the type of the column.
    */
@@ -457,6 +460,10 @@ module UnseenPatternList: UnseenPatternList = {
   };
 
   let cons_wild = cons_ctr(Ctr.default_ctr, Typ.temp(Unknown(Internal)));
+
+  let append = (unseen_pattern: t, unseen_pattern': t) => {
+    pat: unseen_pattern.pat @ unseen_pattern'.pat,
+  };
 
   let find_first_unseen_ctr = (seen_in_col: Seen.t, all_ctrs: Ctr.Map.t('a)) => {
     seen_in_col.seen_all_ctrs
@@ -1112,12 +1119,84 @@ module CheckMatrix: CheckMatrix = {
       unseen_pattern;
     };
 
-  // Max nesting of constructor arguments in a witness for an empty case.
-  let max_witness_depth = 3;
+  // Max unrollings of a recursive type along any path of an empty witness.
+  let max_witness_unrolls = 3;
+
+  /* Witness for columns that no row covers, e.g. the scrutinee of a case
+     with no rules: nothing is covered, so witness a constructor rather than
+     collapsing to a wildcard. Each column gets its type's least constructor
+     in Ctr.Map order, which is "<num_args>~<name>", so nullary constructors
+     are preferred over ones with arguments. Sum constructor arguments are
+     witnessed by `_` (as in cons_sum), so only products recurse into their
+     elements, each element independently of its siblings. A recursive type
+     can still unfold forever (rec T -> (Int, T) has no finite values), so it
+     is unrolled at most max_witness_unrolls times along a path, then `_`. */
+  let rec empty_witness =
+          (~unrolls=0, col_tys: list(Typ.t)): UnseenPatternList.t =>
+    switch (col_tys) {
+    | [] => UnseenPatternList.empty
+    | [col_ty, ...rem_col_tys] =>
+      UnseenPatternList.append(
+        empty_col_witness(~unrolls, col_ty),
+        empty_witness(~unrolls, rem_col_tys),
+      )
+    }
+  and empty_col_witness = (~unrolls, col_ty: Typ.t): UnseenPatternList.t => {
+    let wild = UnseenPatternList.(cons_wild(empty));
+    let wilds = tys =>
+      List.fold(tys, ~init=UnseenPatternList.empty, ~f=(acc, _) =>
+        UnseenPatternList.cons_wild(acc)
+      );
+    let witness_ctr = arg_witness => {
+      let all_ctrs = Ctr.all_ctrs_of_typ(col_ty);
+      let ctr =
+        switch (all_ctrs) {
+        | Finite(map) => Ctr.Map.min_elt(map) |> Option.map(~f=fst)
+        | Unknown
+        | Infinite => Some(Ctr.default_ctr)
+        };
+      switch (ctr) {
+      | Some(ctr) =>
+        UnseenPatternList.cons_from_type(
+          Seen.init,
+          col_ty,
+          ctr,
+          arg_witness(Ctr.arity_of(ctr, all_ctrs)),
+        )
+      // No constructors (e.g. Void): no value to witness.
+      | None => wild
+      };
+    };
+    switch (col_ty.term) {
+    | Rec(_) when unrolls >= max_witness_unrolls => wild
+    | Rec(_) =>
+      switch (Typ.unroll(col_ty)) {
+      | Some(col_ty) => empty_col_witness(~unrolls=unrolls + 1, col_ty)
+      | None => wild
+      }
+    | Sum(_) => witness_ctr(wilds)
+    | Unknown(_)
+    | Atom(_)
+    | List(_)
+    | Prod(_)
+    | TupLabel(_)
+    | Arrow(_)
+    | Poly(_)
+    | ProofOf(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | Sig(_) => witness_ctr(empty_witness(~unrolls))
+    };
+  };
 
   // We assume col_tys is already normalized.
-  let rec check_matrix =
-          (~witness_depth=0, m: Matrix.t, col_tys: list(Typ.t)): result => {
+  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1130,45 +1209,13 @@ module CheckMatrix: CheckMatrix = {
           unseen_pattern: UnseenPatternList.empty,
           redundant_rows: List.init(List.length(m), ~f=i => i),
         }
-      | all_ctrs when List.is_empty(m) =>
-        /* No rows: nothing is covered, so witness a constructor (with
-           nothing seen) rather than collapsing to a wildcard. We pick the
-           first constructor in Ctr.Map order, which is "<num_args>~<name>",
-           so nullary constructors are preferred over ones with arguments.
-           Recursive types whose constructors all take arguments would
-           otherwise unfold forever, so argument witnesses nest at most
-           max_witness_depth levels deep before falling back to wildcards. */
-        let ctr =
-          switch (all_ctrs) {
-          | Finite(map) => Ctr.Map.min_elt_exn(map) |> fst
-          | Unknown
-          | Infinite => Ctr.default_ctr
-          };
-        let ctr_arg_tys = Ctr.arity_of(ctr, all_ctrs);
-        let col_tys = ctr_arg_tys @ rem_col_tys;
-        let sub_unseen_pattern =
-          switch (col_tys) {
-          | [] => UnseenPatternList.empty
-          | _ when witness_depth >= max_witness_depth =>
-            List.fold(col_tys, ~init=UnseenPatternList.empty, ~f=(acc, _) =>
-              UnseenPatternList.cons_wild(acc)
-            )
-          | _ =>
-            let witness_depth =
-              List.is_empty(ctr_arg_tys) ? witness_depth : witness_depth + 1;
-            check_matrix(~witness_depth, m, col_tys).unseen_pattern;
-          };
-        {
+      | Finite(_)
+      | Unknown
+      | Infinite when List.is_empty(m) => {
           is_exhaustive: false,
-          unseen_pattern:
-            UnseenPatternList.cons_from_type(
-              Seen.init,
-              first_col_ty,
-              ctr,
-              sub_unseen_pattern,
-            ),
+          unseen_pattern: empty_witness(col_tys),
           redundant_rows: [],
-        };
+        }
       | all_ctrs =>
         let Submatrices.{
           ctrs,
