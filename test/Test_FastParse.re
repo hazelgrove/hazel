@@ -308,6 +308,11 @@ let tests = (
         check(int, "members", 1, List.length(members));
       },
     ),
+    parens_typed_in(
+      "a case's scrutinee in parens, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case (a)",
+    ),
     typed_in(
       "a case among a module's members",
       "let m = {\n  let a = 1;\n  ¦\n} in m",
