@@ -238,6 +238,35 @@ let tests = (
     test_case("An invalid module pattern prints its text", `Quick, () =>
       segment_equivalent_to_make_term("module 1x = { let x = 1 } in M")
     ),
+    test_case(
+      "Module and signature multiholes print their kids, not a placeholder",
+      `Quick,
+      () => {
+        let kid = (src): Any.t =>
+          switch (Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => Exp(e)
+          | None => Alcotest.fail("Failed to parse")
+          };
+        let concave_grouts = seg =>
+          List.count(
+            seg,
+            ~f=
+              fun
+              | Piece.Grout({shape: Concave, _}) => true
+              | _ => false,
+          );
+        /* Printed like an expression multihole of the same kids */
+        let kids = [kid("1"), kid("2")];
+        let expected =
+          print_seg(any_to_segment(Exp(Exp.fresh(MultiHole(kids)))));
+        let m_seg = any_to_segment(Mod(Mod.fresh(MultiHole(kids))));
+        check(string, "module text", expected, print_seg(m_seg));
+        check(int, "module grouts", 1, concave_grouts(m_seg));
+        let s_seg = any_to_segment(Sig(Sig.fresh(MultiHole(kids))));
+        check(string, "signature text", expected, print_seg(s_seg));
+        check(int, "signature grouts", 1, concave_grouts(s_seg));
+      },
+    ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
       switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
       | Some(e) =>

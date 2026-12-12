@@ -1389,6 +1389,36 @@ let concat_segment =
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
 
+/* A multihole's N printed kids, separated by N-1 concave grout pieces. The
+   grout IDs come from the term's own IDs (padded as needed), like a tuple's
+   commas, so printing stays a pure function of the term. */
+let multihole_to_segment =
+    (
+      ~concat: (Segment.t, Segment.t) => Segment.t,
+      ids: list(Id.t),
+      kids: list(Segment.t),
+    )
+    : Segment.t =>
+  switch (kids) {
+  | [] => []
+  | [first, ...rest] =>
+    let ids = PadIds.pad_ids(List.length(rest), ids);
+    concat(
+      first,
+      List.concat(
+        List.map2_exn(ids, rest, ~f=(id, kid) =>
+          [
+            Grout({
+              id,
+              shape: Concave,
+            }),
+            ...kid,
+          ]
+        ),
+      ),
+    );
+  };
+
 let fold_if = (condition, pieces) =>
   if (condition) {
     let syntax =
@@ -2114,28 +2144,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | MultiHole(es) =>
     // TODO: Add optional newlines
     let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas.
-       For N elements, we need N-1 grout pieces (one between each pair). */
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(exp) |> PadIds.pad_ids(num_grouts);
-    let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
-    wrap(exp, seg);
+    wrap(exp, multihole_to_segment(~concat=(@), IdTagged.ids(exp), es));
   | Parens({term: Fun(p, e, _, _), _} as inner_exp) =>
     // TODO: Add optional newlines
     let id = inner_exp |> Exp.rep_id;
@@ -2707,27 +2716,9 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
         ]
       };
     | MultiHole(xs) =>
-      let xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t));
-      /* Like tpat_to_pretty: N elements are separated by N-1 grout pieces
-         whose IDs come from the term. */
-      let num_grouts = max(0, List.length(xs) - 1);
-      let ids = IdTagged.ids(mp) |> PadIds.pad_ids(num_grouts);
-      switch (xs) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, x) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...x,
-              ]
-            ),
-          )
-      };
+      xs
+      |> List.map(~f=any_to_pretty(~settings: Settings.t))
+      |> multihole_to_segment(~concat=(@), IdTagged.ids(mp))
     };
   wrap(mp, content);
 }
@@ -2907,27 +2898,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, l @ [op_tile(id, Sort.Pat, op)] @ r);
   | MultiHole(es) =>
     let+ es = es |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas. */
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(pat) |> PadIds.pad_ids(num_grouts);
-    let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
-    wrap(pat, seg);
+    wrap(pat, multihole_to_segment(~concat=(@), IdTagged.ids(pat), es));
   | Ap(p1, {term: Tuple([]), _} as arg)
       when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
     /* C() in patterns — see the exp Ap case */
@@ -3034,27 +3005,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, l @ [op_tile(id, Sort.Typ, op)] @ r);
   | Unknown(Hole(MultiHole(es))) =>
     let+ es = es |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas. */
-    let ids =
-      IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
-    let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
-    wrap(typ, seg);
+    wrap(typ, multihole_to_segment(~concat=(@), IdTagged.ids(typ), es));
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
   | Atom(a) =>
@@ -3336,28 +3287,7 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     wrap(tpat, seg);
   | MultiHole(xs) =>
     let+ xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas.
-       For N elements, we need N-1 grout pieces (one between each pair). */
-    let num_grouts = max(0, List.length(xs) - 1);
-    let ids = IdTagged.ids(tpat) |> PadIds.pad_ids(num_grouts);
-    let seg =
-      switch (xs) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, x) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...x,
-              ]
-            ),
-          )
-      };
-    wrap(tpat, seg);
+    wrap(tpat, multihole_to_segment(~concat=(@), IdTagged.ids(tpat), xs));
   | Var(v) =>
     wrap(
       tpat,
@@ -3405,10 +3335,12 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Mod.rep_id, Sort.Mod, s)),
     )
-  | MultiHole(_) =>
-    p_just(
-      wrap_item(item, text_to_pretty(item |> Mod.rep_id, Sort.Mod, "?")),
-    )
+  | MultiHole(xs) =>
+    let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap_item(
+      item,
+      multihole_to_segment(~concat=(@), IdTagged.ids(item), xs),
+    );
   };
 }
 and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
@@ -3439,10 +3371,12 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Sig.rep_id, Sort.Sig, s)),
     )
-  | MultiHole(_) =>
-    p_just(
-      wrap_item(item, text_to_pretty(item |> Sig.rep_id, Sort.Sig, "?")),
-    )
+  | MultiHole(xs) =>
+    let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap_item(
+      item,
+      multihole_to_segment(~concat=(@), IdTagged.ids(item), xs),
+    );
   };
 }
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
@@ -3479,26 +3413,7 @@ and rul_to_pretty = (~settings: Settings.t, rul: Rul.t): pretty => {
   | Invalid(t) => wrap(rul, invalid_to_pretty(rep_id, Sort.Rul, t))
   | MultiHole(es) =>
     let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(rul) |> PadIds.pad_ids(num_grouts);
-    let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
-    wrap(rul, seg);
+    wrap(rul, multihole_to_segment(~concat=(@), IdTagged.ids(rul), es));
   | Rules(scrut, rules) =>
     /* A case-less rule chain (scrutinee followed by | p => e clauses),
        reachable as a MultiHole kid */
