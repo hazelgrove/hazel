@@ -112,6 +112,78 @@ let tests = [
         match_check("$e", "$v", None),
       ),
       test_case(
+        "Separately parsed identical filters match (ignoring ids)",
+        `Quick,
+        match_check(
+          "debug stop($v) in 1 + 2",
+          "debug stop($v) in 1 + 2",
+          Some([]),
+        ),
+      ),
+      test_case(
+        "Separately elaborated identical filters match (ignoring ids)",
+        `Quick,
+        () => {
+          let elab = s => {
+            let e = parse_exp(s);
+            let (_, elab) =
+              Language.Statics.mk(
+                Language.CoreSettings.on,
+                Language.Builtins.ctx_init(Some(Int)),
+                e,
+              );
+            elab;
+          };
+          let e1 = elab("debug stop($v) in 1 + 2");
+          let e2 = elab("debug stop($v) in 1 + 2");
+          check(
+            Alcotest.bool,
+            "elaborated filters with different ids match",
+            true,
+            Language.MatchExp.match_exp(
+              ~info_map=Language.Statics.Map.empty,
+              ~exp_env=Language.Environment.empty,
+              ~exp_r_ctx=[],
+              e1,
+              e2,
+            )
+            |> Option.is_some,
+          );
+        },
+      ),
+      test_case(
+        "Different filter actions do not match",
+        `Quick,
+        match_check("debug stop($v) in 1", "debug hide($v) in 1", None),
+      ),
+      test_case(
+        "Filter pattern respects enclosing alpha renaming",
+        `Quick,
+        match_check(
+          "fun x -> debug stop(x) in x",
+          "fun y -> debug stop(y) in y",
+          Some([]),
+        ),
+      ),
+      test_case(
+        "Filter pattern rejects free variable colliding with renamed binder",
+        `Quick,
+        match_check(
+          "fun x -> debug stop(x) in x",
+          "fun y -> debug stop(x) in y",
+          None,
+        ),
+      ),
+      test_case(
+        "Nested filter inside filter condition distinguishes actions",
+        `Quick,
+        match_check(
+          "debug stop(debug hide($e) in 1) in 2",
+          "debug stop(debug step($e) in 1) in 2",
+          None,
+        ),
+      ),
+      test_case(
         "Match a variable",
         `Quick,
         match_check(

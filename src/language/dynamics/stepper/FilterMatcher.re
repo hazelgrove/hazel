@@ -8,7 +8,49 @@ let rec is_constructor_head = (exp: Exp.t): bool =>
   | Parens(body)
   | Projector(_, body)
   | Asc(body, _) => is_constructor_head(body)
-  | _ => false
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | FilterAction(_)
+  | FilterSelector(_)
+  | Module(_)
+  | ModuleExp(_) => false
   };
 
 /* Variables remain non-values even when an environment binds them.
@@ -51,9 +93,36 @@ let rec is_filter_value = (env: Environment.t(Exp.t), exp: Exp.t): bool =>
     /* Quoted derivations retain Hazel's administrative normalization check. */
     switch (ValueChecker.check_value(env, exp)) {
     | Value => true
-    | _ => false
+    | Indet
+    | Expr => false
     }
-  | _ => false
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Dot(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => false
   };
 
 let matches_exp = (~denv, d, ~fenv, f) => {
