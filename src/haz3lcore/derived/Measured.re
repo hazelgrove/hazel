@@ -517,17 +517,13 @@ let of_program_memo =
 
 let of_segment =
     (
-      ~indent_level as _: Id.Map.t(int)=Id.Map.empty,
-      ~is_single_line as _: bool=false,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
     )
     : t =>
-  /* Note: ~indent_level and ~is_single_line are accepted for API
-   * compatibility with dev callers (ProjectorView, etc.) but are
-   * ignored here — canonical-completion manages indentation via
-   * real whitespace in the segment, not via an indent_level map. */
+  /* Indentation is real whitespace in the segment, so no indent map
+   * or single-line flag is needed here. */
   of_segment_memo((seg, shape_map, refractor_rows));
 
 let of_program_segment =
