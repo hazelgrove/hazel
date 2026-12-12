@@ -30,6 +30,15 @@ let typed_indent = (~settings, ~name, ~init, ~goal): test_case(_) => {
 
 let test_indent = typed_indent(~settings=default_settings);
 
+/* typed as users type, with the editor's reindent on (the web default) */
+let reindent_on_indent =
+  typed_indent(
+    ~settings={
+      ...default_settings,
+      auto_reindent: true,
+    },
+  );
+
 let slow = ((name, _, f): test_case(_)): test_case(_) => (name, `Slow, f);
 
 /* Test indentation after Format action (Cmd+S).
@@ -1170,7 +1179,7 @@ let h = 3
   let h = 3
   } in m|},
   ),
-  test_indent(
+  reindent_on_indent(
     ~name="Member after a wrapped definition stays at member level",
     ~init={|{
 let x =
@@ -1181,18 +1190,18 @@ let y = 2
   let x =
     1;
   let y = 2
-  }|},
+}|},
   ),
-  test_indent(
+  reindent_on_indent(
     ~name="Module body indents inside braces",
     ~init={|{
 let x = 1
 }|},
     ~goal={|{
   let x = 1
-  }|},
+}|},
   ),
-  test_indent(
+  reindent_on_indent(
     ~name="Module with multiple items indents",
     ~init={|{
 let x = 1;
@@ -1201,9 +1210,9 @@ let y = 2
     ~goal={|{
   let x = 1;
   let y = 2
-  }|},
+}|},
   ),
-  test_indent(
+  reindent_on_indent(
     ~name="Module in let binding indents",
     ~init={|let m = {
 let x = 1;
@@ -1212,9 +1221,9 @@ let y = 2
     ~goal={|let m = {
   let x = 1;
   let y = 2
-  } in 1|},
+} in 1|},
   ),
-  test_indent(
+  reindent_on_indent(
     ~name="Nested module double indents",
     ~init={|{
 let inner = {
@@ -1224,26 +1233,11 @@ let x = 1
     ~goal={|{
   let inner = {
     let x = 1
-    }
-  }|},
+  }
+}|},
   ),
-  test_indent(
-    ~name="Module keyword indents",
-    ~init={|module m = {
-let x = 1
-} in
-m.x|},
-    ~goal={|module m = {
-  let x = 1
-  } in
-m.x|},
-  ),
-  typed_indent(
-    ~settings={
-      ...default_settings,
-      auto_reindent: true,
-    },
-    ~name="With reindent on, a typed `}` goes to the braces",
+  reindent_on_indent(
+    ~name="Module keyword indents; a typed `}` goes to the braces",
     ~init={|module m = {
 let x = 1
 } in
