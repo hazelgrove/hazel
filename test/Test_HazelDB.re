@@ -490,6 +490,7 @@ let journal_tests = [
     "blocked storage turns journaling off instead of raising",
     `Quick,
     () => {
+      fresh();
       blocked_storage();
       Fun.protect(
         ~finally=fake_storage,
@@ -506,15 +507,28 @@ let journal_tests = [
     `Quick,
     () => {
       fresh();
-      HazelDB.clear_all();
-      HazelDB.kv_save("cleared", "v1");
-      HazelDB.kv_journal(() => HazelDB.kv_save("cleared", "v2"));
-      check(option(string), "not saved", None, HazelDB.kv_get("cleared"));
-      check(
-        option(string),
-        "not journaled",
-        None,
-        get_item(HazelDB.journal_prefix ++ "cleared"),
+      /* clear_all suspends saves for good (the page reloads next) and its
+         clear never settles without IndexedDB, so restore a fresh state
+         afterwards for any later suite that saves through HazelDB. */
+      Fun.protect(
+        ~finally=fresh,
+        () => {
+          HazelDB.clear_all();
+          HazelDB.kv_save("cleared", "v1");
+          HazelDB.kv_journal(() => HazelDB.kv_save("cleared", "v2"));
+          check(
+            option(string),
+            "not saved",
+            None,
+            HazelDB.kv_get("cleared"),
+          );
+          check(
+            option(string),
+            "not journaled",
+            None,
+            get_item(HazelDB.journal_prefix ++ "cleared"),
+          );
+        },
       );
     },
   ),
