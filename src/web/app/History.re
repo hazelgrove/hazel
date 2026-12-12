@@ -2,10 +2,11 @@ open Util;
 
 let capped_undo_stack_size = 250;
 
-/* Undo entries are whole page models. Restoring one rebuilds its syntax
-   (marked stale) and statics (forced on undo/redo), so entries drop them.
-   The newest few keep their evaluation results, so undoing recent edits
-   doesn't re-evaluate; older entries drop those too. */
+/* An undo entry is a whole page model (its state) plus the focus to
+   restore. Restoring one rebuilds the state's syntax (marked stale) and
+   statics (forced on undo/redo), so entries drop them. The newest few
+   keep their evaluation results, so undoing recent edits doesn't
+   re-evaluate; older entries drop those too. */
 let entries_with_results = 8;
 
 let stale_syntax =

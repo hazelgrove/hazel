@@ -871,17 +871,10 @@ let tests = (
       },
     ),
     test_case(
-      "the undo stack is capped, whatever the old setting says",
+      "the undo stack is capped",
       `Quick,
       () => {
         let m0 = mk_model();
-        /* the retired developer toggle defaulted to off (uncapped) */
-        check(
-          bool,
-          "stored setting is off",
-          false,
-          m0.current.globals.settings.cap_undo_stack,
-        );
         let m =
           List.fold(
             List.init(History.capped_undo_stack_size + 5, ~f=Fn.id),
