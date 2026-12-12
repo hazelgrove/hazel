@@ -380,6 +380,20 @@ let tests = (
       },
     ),
     test_case(
+      "an object that only resembles a handle is converted as an object",
+      `Quick,
+      () => {
+        let f =
+          value("fun r : (hazelValue = Int, y = Int) -> r.hazelValue + r.y");
+        check(
+          string,
+          "a near-miss key",
+          "3",
+          json(call(f, [as_js("{\"hazelValue\":1,\"y\":2}")])),
+        );
+      },
+    ),
+    test_case(
       "several arguments go to Hazel as a tuple",
       `Quick,
       () => {
