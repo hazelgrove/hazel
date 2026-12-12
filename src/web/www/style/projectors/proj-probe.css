@@ -960,9 +960,10 @@
   display: none;
 }
 
-/* Drawer-mode dropdowns are promoted to position:fixed (FloatingElement)
- * to escape `.below-wrapper`'s overflow clip; the fixed inline style wins
- * over the absolute rule above. Lift above the code it now floats over. */
+/* Dropdowns are promoted to position:fixed (FloatingElement) to escape
+ * the clip of the box a cell's code scrolls in and, in drawer mode,
+ * `.below-wrapper`'s; the fixed inline style wins over the absolute rule
+ * above. Lift above the code it now floats over. */
 .live-offside .sample-context-menu.floating-fixed {
   z-index: var(--context-menu-z);
 }

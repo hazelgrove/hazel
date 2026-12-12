@@ -146,7 +146,13 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
           Float.(base_top + float_of_string(bottom) >= y)
         | _ => true
         };
-      let viewport_left = rect##.left +. local_left;
+      /* `anchor-edge-x: right`: line up with the anchor's right edge. */
+      let base_left =
+        switch (get_data_string(el, "anchor-edge-x")) {
+        | Some("right") => rect##.right
+        | _ => rect##.left
+        };
+      let viewport_left = base_left +. local_left;
       el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
       el##.style##.left := Js.string(sprintf("%fpx", viewport_left));
       el##.style##.visibility := Js.string(visible ? "visible" : "hidden");
