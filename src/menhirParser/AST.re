@@ -168,10 +168,14 @@ let gen_string_literal: QCheck.Gen.t(string) =
  *
  * String payloads stay lexically valid via [@gen ...]. List payloads are
  * overridden because the ppx default can reach ~10k elements and explode
- * recursive terms; they draw from a size budget (gen_ppx_list). */
+ * recursive terms; they draw from a size budget (gen_ppx_list).
+ * The [@gen ...] payloads use names internal to ppx_deriving_qcheck: `n`
+ * (the fuel) and the derived `gen_<t>_sized`. If the ppx renames them, these
+ * stop compiling. */
 
-/* Names for the derived generators. Half are one name and a sixth a second,
- * so binders and their uses often meet; the rest are fresh. */
+/* Names for the derived generators. At least half are one name and a sixth
+ * a second (a fresh name can also be one of them), so binders and their uses
+ * often meet; the rest are fresh. */
 let gen_name = (~first, ~second, fresh: QCheck.Gen.t(string)) =>
   QCheck.Gen.(
     frequency([(3, pure(first)), (1, pure(second)), (2, fresh)])
@@ -226,8 +230,8 @@ let gen_ppx_error: QCheck.Gen.t(string) =
 
 /* Junk tokens MakeTerm classifies as Invalid: single operand-shaped tiles
  * that aren't a real form. Operator-shaped junk (`!!!`) molds as an infix
- * with holes instead. Lexer.invalid_face recognizes exactly this set, so
- * print→parse round-trips. */
+ * with holes instead. The lexer's invalid_face rule (added in #2884) reads
+ * exactly this set as INVALID, so print→parse round-trips. */
 let invalid_token_examples: list(string) = [
   "^o^",
   "^_^",
@@ -1062,28 +1066,18 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
       )
     );
 
-/* Shrinks a string by dropping whole UTF-8 characters, never single bytes. */
-let shrink_utf_8_string: QCheck.Shrink.t(string) =
-  s => {
-    let rec chars = i =>
-      if (i >= Stdlib.String.length(s)) {
-        [];
-      } else {
-        let n =
-          Stdlib.Uchar.utf_decode_length(
-            Stdlib.String.get_utf_8_uchar(s, i),
-          );
-        [Stdlib.String.sub(s, i, n), ...chars(i + n)];
-      };
+/* Shrinks a string by dropping whole grapheme clusters, so a shrink never
+   splits what a user sees as one character (an emoji ZWJ sequence, say). */
+let shrink_string_literal: QCheck.Shrink.t(string) =
+  s =>
     QCheck.Iter.map(
-      Stdlib.String.concat(""),
-      QCheck.Shrink.list(chars(0)),
+      String.concat,
+      QCheck.Shrink.list(Util.Unicode.to_list(s)),
     );
-  };
 
 /* A generated name is a single character (see gen_ident), so the one shrink
    worth trying is the plainest valid name. */
-let shrink_non_empty_string: QCheck.Shrink.t(string) =
+let shrink_ident: QCheck.Shrink.t(string) =
   x => String.equal(x, "x") ? QCheck.Iter.empty : QCheck.Iter.return("x");
 
 let pat_typ_opt = (p: pat): option(typ) =>
@@ -1110,7 +1104,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
               | None => Iter.empty
               }
             | String(s) =>
-              shrink_utf_8_string(s) >|= ((s: string) => Atom(String(s)))
+              shrink_string_literal(s) >|= ((s: string) => Atom(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => Atom(Bool(b)))
             | Nat(n) =>
               if (Bigint.(<)(n, Bigint.of_int(2))) {
@@ -1124,7 +1118,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           )
         | Var(x) =>
           return(TupleExp([]))
-          <+> (shrink_non_empty_string(x) >|= ((x: string) => Var(x))) // TODO This isn't great for vars
+          <+> (shrink_ident(x) >|= ((x: string) => Var(x)))
         | Constructor(_, _) => return(TupleExp([])) // Constructor ident format is preserved; only allow collapse to unit
         | ListExp(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_exp);
@@ -1266,8 +1260,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = Shrink.list(cases, ~shrink=shrink_case);
             return(CaseExp(e, shrunk));
           }
-        | Label(l) =>
-          shrink_non_empty_string(l) >|= ((l: string) => Label(l))
+        | Label(l) => shrink_ident(l) >|= ((l: string) => Label(l))
         | ExplicitNonlabel => Iter.empty
         | TupLabel(e1, e2) =>
           {
@@ -1529,7 +1522,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
               | None => Iter.empty
               }
             | String(s) =>
-              shrink_utf_8_string(s)
+              shrink_string_literal(s)
               >|= ((s: string) => AtomPat(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => AtomPat(Bool(b)))
             | Nat(n) =>
@@ -1544,7 +1537,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
           )
         | VarPat(x) =>
           return(WildPat)
-          <+> (shrink_non_empty_string(x) >|= ((x: string) => VarPat(x)))
+          <+> (shrink_ident(x) >|= ((x: string) => VarPat(x)))
         | ConstructorPat(_) => return(WildPat) // Constructor ident format is preserved; only allow collapse to wild
         | ListPat(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_pat);
@@ -1607,8 +1600,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             let* shrunk = shrink_pat(p2);
             return(TupLabelPat(p1, shrunk));
           }
-        | LabelPat(l) =>
-          shrink_non_empty_string(l) >|= ((l: string) => LabelPat(l))
+        | LabelPat(l) => shrink_ident(l) >|= ((l: string) => LabelPat(l))
         | ExplicitNonlabelPat
         | InvalidPat(_)
         | IndicationPat(_)
@@ -1678,8 +1670,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(ArrowType(t1, shrunk2));
           }
-        | TypVar(x) =>
-          shrink_non_empty_string(x) >|= ((x: string) => TypVar(x))
+        | TypVar(x) => shrink_ident(x) >|= ((x: string) => TypVar(x))
         | PolyType(tpat, t) =>
           return(t)
           <+> {
@@ -1696,8 +1687,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | ProofOfType(e) =>
           let* shrunk = shrink_exp(e);
           return(ProofOfType(shrunk));
-        | LabelType(x) =>
-          shrink_non_empty_string(x) >|= ((x: string) => LabelType(x))
+        | LabelType(x) => shrink_ident(x) >|= ((x: string) => LabelType(x))
         | TupLabelType(t1, t2) =>
           return(t2)
           <+> {

@@ -15,6 +15,8 @@ let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
     };
   };
 
+let label_of = (get_label, e) => Option.map(get_label(e), ~f=fst);
+
 // returns a pair containing a list of option(label) and a list of 'a
 // if 'a is a tuplabel, extracts the label but keeps the tuplabel together
 let separate_and_keep_labels:
@@ -23,18 +25,15 @@ let separate_and_keep_labels:
   (list(option(label)), list('a))
  =
   (get_label, es) => {
-    let results =
+    // Cons onto the front and reverse once: appending to the end is quadratic.
+    let (ls, ns) =
       List.fold_left(
         ~f=
-          ((ls, ns), e) =>
-            switch (get_label(e)) {
-            | Some((s1, _)) => (ls @ [Some(s1)], ns @ [e])
-            | None => (ls @ [None], ns @ [e])
-            },
+          ((ls, ns), e) => ([label_of(get_label, e), ...ls], [e, ...ns]),
         ~init=([], []),
         es,
       );
-    results;
+    (List.rev(ls), List.rev(ns));
   };
 
 // Keeps the labels in x that exist in y. Maintains the order from x.
@@ -46,20 +45,23 @@ let intersect = (xs: list(label), ys: list(label)) => {
 // Can also be modified to get unique labels.
 let get_duplicate_labels_base: list(label) => list(label) =
   labels => {
-    let (duplicates, _seen) =
+    // Duplicates are returned in the order each is first seen again;
+    // sets track membership in O(n log n) while the list preserves order.
+    let (duplicates, _dupe_set, _seen) =
       List.fold_left(
         ~f=
-          ((dupes, seen), label) =>
-            if (List.exists(~f=l => String.equal(label, l), seen)) {
-              List.exists(~f=l => String.equal(label, l), dupes)
-                ? (dupes, seen) : (dupes @ [label], seen);
+          ((dupes, dupe_set, seen), label) =>
+            if (Set.mem(seen, label)) {
+              Set.mem(dupe_set, label)
+                ? (dupes, dupe_set, seen)
+                : ([label, ...dupes], Set.add(dupe_set, label), seen);
             } else {
-              (dupes, seen @ [label]);
+              (dupes, dupe_set, Set.add(seen, label));
             },
-        ~init=([], []),
+        ~init=([], String.Set.empty, String.Set.empty),
         labels,
       );
-    duplicates;
+    List.rev(duplicates);
   };
 
 let get_duplicate_labels:
@@ -67,9 +69,8 @@ let get_duplicate_labels:
   ('a => option((label, 'b)), list('a)) => list(label)
  =
   (get_label, es) => {
-    separate_and_keep_labels(get_label, es)
-    |> fst
-    |> List.filter_map(~f=Fn.id)
+    es
+    |> List.filter_map(~f=label_of(get_label))
     |> get_duplicate_labels_base;
   };
 
@@ -245,16 +246,15 @@ let extension =
     )
     : list((option(label), 'a)) => {
   /* Maintain the order of the labels from e1_entries, but use the values from e2_entries if present */
-  module StringMap = Stdlib.Map.Make(String);
   let e2_map =
     List.fold_left(
       ~f=
         (acc, (lab, d)) =>
           switch (lab) {
-          | Some(l) => StringMap.add(l, d, acc)
+          | Some(l) => Map.set(acc, ~key=l, ~data=d)
           | None => acc
           },
-      ~init=StringMap.empty,
+      ~init=String.Map.empty,
       e2_entries,
     );
 
@@ -264,7 +264,7 @@ let extension =
         ((lab, d1)) =>
           switch (lab) {
           | Some(l) =>
-            switch (StringMap.find_opt(l, e2_map)) {
+            switch (Map.find(e2_map, l)) {
             | Some(d2) => (Some(l), d2)
             | None => (Some(l), d1)
             }

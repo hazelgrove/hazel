@@ -18,9 +18,11 @@ let qcheck_statics_does_not_crash =
 let elab_type_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ana, ty, ctx, _}) =>
+  | Some({ana, elab_syn_ty, ctx, _}) =>
     Some(
-      Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp,
+      Typ.match_synswitch(ana, elab_syn_ty)
+      |> Typ.normalize(ctx)
+      |> Typ.all_ids_temp,
     )
   | None => None
   };
@@ -241,8 +243,8 @@ let elab_user_aliases = (info_map: Statics.Map.t, elab: Exp.t): list(string) => 
     switch (t.term) {
     | Var(x)
         when
-          !List.mem(bound^, x, ~equal=String.equal) && is_user_alias(ctx^, x) =>
-      found := [x, ...found^]
+          !List.mem(bound^, x, ~equal=TyVar.equal) && is_user_alias(ctx^, x) =>
+      found := [TyVar.written(x), ...found^]
     | _ => ()
     };
     let outer = bound^;
@@ -323,14 +325,6 @@ let regression_tests = [
         )
       };
     },
-  ),
-  /* `theorem (_=x)` binds `x` to the proof, as `theorem x` does, both before
-     and after elaboration (which turns the binder into a one-tuple). */
-  Alcotest.test_case(
-    "Elaboration preserves type: theorem (_=x) = true in x", `Quick, () =>
-    check_elaboration_preserves_type_never_skipped(
-      parse_exp("theorem (_=x) = true in x"),
-    )
   ),
 ];
 

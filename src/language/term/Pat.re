@@ -23,6 +23,7 @@ include TermBase.Pat;
 
 let fast_equal = Equality.syntactic.pat;
 let equal = fast_equal;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.pat;
 
 let rep_id = ({annotation: {ids, _}, _}: t) => {
   List.hd_exn(ids);
@@ -164,32 +165,6 @@ let rec is_var = (pat: t): option(Var.t) => {
   | Ap(_) => None
   };
 };
-
-/* The name a `theorem` binds. Parens and an explicit-nonlabel singleton
-   (`(_=x)`, which elaborates to the unlabeled one-tuple `Tuple([x])`) don't
-   change what is bound, so they bind the name too. */
-let rec theorem_binder = (pat: t): option(Var.t) =>
-  switch (pat.term) {
-  | Var(v) => Some(v)
-  | Parens(pat)
-  | TupLabel({term: ExplicitNonlabel, _}, pat)
-  | Tuple([pat]) => theorem_binder(pat)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | ExplicitNonlabel
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
-  | Projector(_)
-  | Ap(_)
-  | Asc(_) => None
-  };
 
 let rec is_tuple_of_vars = (pat: t) =>
   Option.is_some(is_var(pat))

@@ -46,15 +46,12 @@ let show_elab_id_drift =
     );
 
 let elab_roots = (info_map: Statics.Map.t): Id.Map.t(Id.t) =>
-  Id.Map.fold(
-    (info_id, info, acc) =>
-      switch (info) {
-      | Info.InfoExp({elab_term, _}) =>
-        Id.Map.add(info_id, Exp.rep_id(elab_term), acc)
-      | _ => acc
-      },
-    info_map,
-    Id.Map.empty,
+  Id.Map.fold(info_map, ~init=Id.Map.empty, ~f=(~key as info_id, ~data, acc) =>
+    switch (data) {
+    | Info.InfoExp({elab_term, _}) =>
+      Id.Map.set(acc, ~key=info_id, ~data=Exp.rep_id(elab_term))
+    | _ => acc
+    }
   );
 
 /* `Statics.mk` is memoized, so a second call would just return the first
@@ -76,7 +73,15 @@ let elab_ids_drifting =
   let first = elab_roots(first_map);
   let drifted =
     Id.Map.merge(
-      (info_id, first, second) =>
+      first,
+      elab_roots(uncached_info_map(exp)),
+      ~f=(~key as info_id, both) => {
+        let (first, second) =
+          switch (both) {
+          | `Both(a, b) => (Some(a), Some(b))
+          | `Left(a) => (Some(a), None)
+          | `Right(b) => (None, Some(b))
+          };
         Option.equal(Id.equal, first, second)
           ? None
           : Some(
@@ -85,16 +90,14 @@ let elab_ids_drifting =
                 first,
                 second,
               }),
-            ),
-      first,
-      elab_roots(uncached_info_map(exp)),
+            );
+      },
     )
-    |> Id.Map.bindings
-    |> List.map(~f=snd);
+    |> Id.Map.data;
   let no_entry =
-    Id.Map.bindings(first)
+    Id.Map.to_alist(first)
     |> List.filter_map(~f=((info_id, root)) =>
-         Id.Map.mem(root, first_map)
+         Id.Map.mem(first_map, root)
            ? None
            : Some(
                NoEntry({
@@ -148,22 +151,19 @@ let ids_in_typ = (t: Language.Typ.t): list(Id.t) => {
 let elab_nested_ids_drifting =
     (_: Statics.Map.t, exp: Language.Exp.t): list(string) => {
   let all_ids = (m: Statics.Map.t): list(Id.t) =>
-    Id.Map.fold(
-      (_info_id, info, acc) =>
-        List.dedup_and_sort(
-          ~compare=Id.compare,
-          (
-            switch (info) {
-            | Info.InfoExp({elab_term, _}) => ids_in_term(elab_term)
-            | Info.InfoPat({elab_term, _}) => ids_in_pat(elab_term)
-            | Info.InfoTyp({user_term, _}) => ids_in_typ(user_term)
-            | _ => []
-            }
-          )
-          @ acc,
-        ),
-      m,
-      [],
+    Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      List.dedup_and_sort(
+        ~compare=Id.compare,
+        (
+          switch (info) {
+          | Info.InfoExp({elab_term, _}) => ids_in_term(elab_term)
+          | Info.InfoPat({elab_term, _}) => ids_in_pat(elab_term)
+          | Info.InfoTyp({user_term, _}) => ids_in_typ(user_term)
+          | _ => []
+          }
+        )
+        @ acc,
+      )
     );
   let first = all_ids(uncached_info_map(exp));
   let second = all_ids(uncached_info_map(exp));

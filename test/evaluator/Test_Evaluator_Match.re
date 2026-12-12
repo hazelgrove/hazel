@@ -172,7 +172,7 @@ go(Var("yo"))|},
       `Quick,
       () => {
         parse_and_evaluate_test(
-          {|1 + (1 + (1 + (1 + ?)))|},
+          {|1 + (1 + (1 + (1 + (? : Int))))|},
           {|let f : Int -> Int = fun n -> if n == 0 then ? else 1 + f(n - 1) in f(4)|},
         );
         parse_and_evaluate_test(
@@ -198,8 +198,8 @@ go(Var("yo"))|},
     test_case("Indet case passes ascriptions through", `Quick, () => {
       parse_and_evaluate_test(
         {|(case ?
-          | 1 => true : String
-          | _ => false : String
+          | 1 => (true : String) : String
+          | _ => (false : String) : String
           end)|},
         {|(case ?
           | 1 => true

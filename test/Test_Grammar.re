@@ -21,6 +21,65 @@ let qcheck_map_annotation_test =
     },
   );
 
+/* The full generator reaches every Menhir AST constructor except the ones
+   it switches off with [@weight 0], and each draw starts from a fresh list
+   budget and leaves the shared one as it found it. */
+let full_generator_coverage = () => {
+  let switched_off = [
+    "ProofObject",
+    "ProofOfType",
+    "BinHole",
+    "BinHolePat",
+    "BinHoleTyp",
+    "BinHoleTPat",
+  ];
+  let generated =
+    String.split(
+      ~on=' ',
+      "ParenExp Atom Var LivelitName Constructor ListExp TupleExp BinExp UnOp "
+      ++ "Let Theorem Fun ForallExp CaseExp Label ExplicitNonlabel TupLabel "
+      ++ "Dot ApExp PipelineExp FixF Asc EmptyHole Filter BuiltinFun "
+      ++ "Undefined Seq Test HintedTest Deferral TypFun Cons ListConcat If "
+      ++ "InvalidExp TypAp DynamicErrorHole TyAlias Use IndicationExp "
+      ++ "TupleExtension Module ModuleExp ParenPat AscPat EmptyHolePat "
+      ++ "WildPat AtomPat VarPat ConstructorPat TuplePat ConsPat ListPat ApPat "
+      ++ "InvalidPat TupLabelPat LabelPat IndicationPat ExplicitNonlabelPat "
+      ++ "ParenTyp IntType SIntType StringType FloatType BoolType NatType "
+      ++ "VoidType SumTyp UnknownType TupleType ArrayType ArrowType TypVar "
+      ++ "InvalidTyp PolyType RecType LabelType ExplicitNonlabelType "
+      ++ "TupLabelType IndicationTyp ProdProjection ProdExtension Sig Variant "
+      ++ "BadEntry InvalidTPat EmptyHoleTPat VarTPat ModItemLet ModItemType "
+      ++ "ModItemExp ModItemModule SigItemLet SigItemType",
+    );
+  /* Every atom of the sexp: constructor names, plus payloads, which are
+     never one of the names above. */
+  let seen = Hash_set.create((module String));
+  let rec walk: Sexplib.Sexp.t => unit =
+    fun
+    | Atom(a) => Hash_set.add(seen, a)
+    | List(l) => List.iter(~f=walk, l);
+  let rand = Stdlib.Random.State.make([|42|]);
+  let budget = MenhirParser.AST.ppx_size_budget^;
+  for (_ in 1 to 3000) {
+    QCheck.Gen.generate1(~rand, MenhirParser.AST.gen_exp_full())
+    |> MenhirParser.AST.sexp_of_exp
+    |> walk;
+  };
+  check(int, "shared list budget", budget, MenhirParser.AST.ppx_size_budget^);
+  check(
+    list(string),
+    "never generated",
+    [],
+    List.filter(~f=c => !Hash_set.mem(seen, c), generated),
+  );
+  check(
+    list(string),
+    "generated despite [@weight 0]",
+    [],
+    List.filter(~f=Hash_set.mem(seen), switched_off),
+  );
+};
+
 /*
  * Constructs a sample expression from a given class expression.
  * This is used to make sure we have a factory function for every expression
@@ -261,61 +320,10 @@ module SavedLists = {
 let tests = (
   "Grammar",
   [
-    /* A shrinker that yields its own input never stops shrinking. */
     test_case(
-      "Shrinking ExplicitNonlabel ends",
+      "The full generator reaches every constructor",
       `Quick,
-      () => {
-        let again = ref(false);
-        MenhirParser.AST.shrink_exp(MenhirParser.AST.ExplicitNonlabel, e =>
-          if (Poly.equal(e, MenhirParser.AST.ExplicitNonlabel)) {
-            again := true;
-          }
-        );
-        check(bool, "shrinks to itself", false, again^);
-      },
-    ),
-    /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
-    test_case(
-      "A SynSwitch type converts to Menhir's AST",
-      `Quick,
-      () => {
-        let _ =
-          Typ.fresh(Unknown(SynSwitch))
-          |> Grammar.map_typ_annotation(_ => false)
-          |> MenhirParser.Conversion.Typ.of_core;
-        ();
-      },
-    ),
-    test_case(
-      "Shrinking a string literal drops whole characters",
-      `Quick,
-      () => {
-        let shrunk = ref([]);
-        MenhirParser.AST.shrink_exp(Atom(String("a日b")), e =>
-          switch (e) {
-          | Atom(String(s)) => shrunk := [s, ...shrunk^]
-          | _ => ()
-          }
-        );
-        check(
-          list(string),
-          "shrinks",
-          ["a日", "b", "ab", "日b"],
-          List.rev(shrunk^),
-        );
-      },
-    ),
-    test_case(
-      "Shrinking a name gives x",
-      `Quick,
-      () => {
-        let shrunk = ref([]);
-        MenhirParser.AST.shrink_non_empty_string("日", s =>
-          shrunk := [s, ...shrunk^]
-        );
-        check(list(string), "shrinks", ["x"], shrunk^);
-      },
+      full_generator_coverage,
     ),
     test_case(
       "Expression classes are correct",

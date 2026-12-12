@@ -178,7 +178,7 @@ let rec evaluate_trampoline =
         reuse_map;
       } else {
         ReusePass.update_reuse_map_after_effects(
-          ~rhs_reused=source_id => Id.Map.mem(source_id, reused_ids),
+          ~rhs_reused=source_id => Id.Map.mem(reused_ids, source_id),
           ~reuse_map,
           effects,
         );
@@ -226,7 +226,7 @@ let rec evaluate_trampoline =
      * sample (full step range, final value, enter-data attached to the
      * open span by the trace fold). The span keeps the stack it was
      * reached on; a call's frame is pushed in eval_1, for its body. */
-    let is_target = Id.Map.find_opt(expr_id, eval_info.targets);
+    let is_target = Id.Map.find(eval_info.targets, expr_id);
     switch (is_target) {
     | Some(_) =>
       state :=
@@ -418,7 +418,6 @@ let prepare_evaluation =
     IncrEval.is_empty(prev) || !EvalInfo.has_statics(eval_info)
       ? Id.Map.empty
       : Id.Map.map(
-          _ => (),
           (
             switch (reuse_stream) {
             | Some(stream) => stream
@@ -427,6 +426,8 @@ let prepare_evaluation =
             }
           ).
             entries,
+          ~f=_ =>
+          ()
         );
   let result =
     evaluate_trampoline(
@@ -480,14 +481,15 @@ let evaluate =
    the same with or without reuse, and this is not. Deterministic for a
    given program and cache, so tests can hold it to a budget
    (Test_PerfBudgets) where a time would vary with the machine. */
-let evaluate_counting_trampoline_steps =
+let evaluate_counting_trampoline_steps_limited =
     (
+      ~step_limit: int,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
       d: DHExp.t,
     )
-    : ((Exp.t, EvaluatorState.t), int) => {
+    : option(((Exp.t, EvaluatorState.t), int)) => {
   let (state, result) =
     prepare_evaluation(
       ~prev,
@@ -499,16 +501,37 @@ let evaluate_counting_trampoline_steps =
     );
   switch (
     Trampoline.Yielding.run_slice(
-      ~step_budget=Int.max_value,
+      ~step_budget=step_limit,
       Trampoline.Yielding.start(result),
     )
   ) {
-  | SliceDone(x, steps) => ((finish(~env, x), completed(state^)), steps)
-  /* an unbounded slice runs to the end */
-  | SliceYielded(_) =>
-    failwith("evaluate_counting_trampoline_steps: slice yielded")
+  | SliceDone(x, steps) =>
+    Some(((finish(~env, x), completed(state^)), steps))
+  | SliceYielded(_) => None
   };
 };
+
+let evaluate_counting_trampoline_steps =
+    (
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : ((Exp.t, EvaluatorState.t), int) =>
+  switch (
+    evaluate_counting_trampoline_steps_limited(
+      ~step_limit=Int.max_value,
+      ~prev,
+      ~eval_info,
+      ~env,
+      d,
+    )
+  ) {
+  | Some(result) => result
+  /* an unbounded slice runs to the end */
+  | None => failwith("evaluate_counting_trampoline_steps: slice yielded")
+  };
 
 module Limited = {
   [@deriving (show({with_path: false}), sexp, yojson)]

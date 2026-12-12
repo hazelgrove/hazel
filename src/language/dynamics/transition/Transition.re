@@ -496,38 +496,35 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem(dp, e, d1) =>
+    | Theorem({term: Var(n), _} as dp, e, d1) =>
       let. _ = otherwise(env, d);
-      switch (Pat.theorem_binder(dp)) {
-      | Some(n) =>
-        let e' = Substitution.in_exp(env, e);
-        let env' =
-          Environment.extend(env, (n, generated(ProofObject(e'))));
-        let (expr, side_effects) =
-          under_env(
-            env',
-            d1,
-            [
-              RecordTheorem(DHExp.rep_id(d), n, env, e'),
-              RecordPatMatch({
-                pat: dp,
-                rhs: e,
-                samples: [],
-              }),
-            ],
-          );
-        Step({
-          expr,
-          side_effects,
-          kind: TheoremBind,
-          is_value: false,
-        });
-      | None =>
-        // The theorem and body are not requirements, so they still mention
-        // variables from env; keep the closure so they stay resolvable.
-        let.wrap_closure _ = (env, d);
-        Indet;
-      };
+      let e' = Substitution.in_exp(env, e);
+      let env' = Environment.extend(env, (n, generated(ProofObject(e'))));
+      let (expr, side_effects) =
+        under_env(
+          env',
+          d1,
+          [
+            RecordTheorem(DHExp.rep_id(d), n, env, e'),
+            RecordPatMatch({
+              pat: dp,
+              rhs: e,
+              samples: [],
+            }),
+          ],
+        );
+      Step({
+        expr,
+        side_effects,
+        kind: TheoremBind,
+        is_value: false,
+      });
+    | Theorem(_) =>
+      let. _ = otherwise(env, d);
+      // The theorem and body are not requirements, so they still mention
+      // variables from env; keep the closure so they stay resolvable.
+      let.wrap_closure _ = (env, d);
+      Indet;
     | ProofObject(e) =>
       let. _ = otherwise(env, d);
       switch (mode) {
@@ -922,8 +919,9 @@ module Transition = (EV: EV_MODE) => {
             // operator was successful
             generated(Atom(Atom.repack(out_ty, return_value)))
           | Error(error) =>
-            // e.g. divide by zero
-            dynamic_error_hole(UnOp(op, d1) |> rewrap, error)
+            // e.g. divide by zero; d1' is a final value, so the hole's
+            // contents are closed and never run again
+            dynamic_error_hole(UnOp(op, d1') |> rewrap, error)
           };
         Step({
           expr,
@@ -1234,18 +1232,13 @@ module Transition = (EV: EV_MODE) => {
     | EmptyHole
     | Invalid(_) =>
       let. _ = otherwise(env, d);
-      // let.wrap_closure _ = env;  // uncomment for hole closures
       Indet;
-    | DynamicErrorHole(inner, err) =>
-      let. _ = otherwise(env, d => DynamicErrorHole(d, err) |> rewrap)
-      and. inner' =
-        req_final(
-          req(env),
-          d1 => DynamicErrorHole(d1, err) |> wrap_ctx,
-          inner,
-        );
-      /* Wrap the hole, not the child, or the closure drops the hole. */
-      let.wrap_closure _ = (env, DynamicErrorHole(inner', err) |> rewrap);
+    /* A dynamic error is final, like the holes above. Its contents are the
+       operation or call that failed, built from already-computed values,
+       so nothing in it runs again (re-running it would only raise the same
+       error inside the hole). */
+    | DynamicErrorHole(_) =>
+      let. _ = otherwise(env, d);
       Indet;
     | Asc(d', t) =>
       /* The ascribed term is evaluated first, as the program has it, and the
