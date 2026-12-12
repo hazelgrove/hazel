@@ -782,10 +782,9 @@
   position: relative;
 }
 
-/* Zebra rows alternate with the code background color; the inline modal's
- * drop shadow keeps a background-colored last row from blending into the
- * page, but the drawer has no shadow — close the table with a
- * zebra-colored bottom edge instead. */
+/* Zebra rows alternate with the code background color, so a
+ * background-colored last row would blend into the page: close the table
+ * with a zebra-colored bottom edge. */
 .below-wrapper .rich-drawer table.table {
   border-bottom: 1px solid var(--df-zebra-bg);
 }
