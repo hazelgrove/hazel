@@ -35,15 +35,17 @@ let availability = (editors: Editors.Model.t): availability =>
   switch (editors) {
   | Scratch(m)
   | Documentation(m) =>
-    switch (List.nth_exn(m.scratchpads, m.current).kind) {
+    let {id, kind, _}: ScratchMode.Scratchpad.t =
+      List.nth_exn(m.scratchpads, m.current);
+    switch (kind) {
     | Code({editor, agent}) =>
       Available({
         agent,
         editor,
-        action: a => Scratch(AgentAction(a)),
+        action: a => Scratch(AgentAction(id, a)),
       })
     | Drv(_) => Excluded(Derivation)
-    }
+    };
   | Config(m) =>
     let (config_type, {editor, agent}: ConfigurationMode.Model.slide) =
       ConfigurationMode.Model.get_current_slide(m);
