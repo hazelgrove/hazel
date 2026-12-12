@@ -4085,7 +4085,7 @@ and resolved_utyp_to_info_map =
               product:
                 switch (t1.term) {
                 | Prod(_) => None
-                | _ => Some(Typ.weak_head_normalize(ctx, utyp))
+                | _ => Some(t1)
                 },
               label:
                 switch (l.term) {

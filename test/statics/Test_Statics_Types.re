@@ -468,6 +468,32 @@ let derive_typ_tests = [
       );
     },
   ),
+  test_case(
+    "Projection from a non-product reports the operand",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let int = Atom(Int) |> Typ.temp;
+      let ty = ProdProjection(int, Label("x") |> Typ.temp) |> Typ.temp;
+      let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
+      check(
+        typ_status_testable,
+        "The bad product is Int",
+        (
+          [],
+          Some(
+            Message.TypeUnderdetermined(
+              Message.ProdProjectionBadArgs({
+                product: Some(int),
+                label: None,
+              }),
+            ),
+          ),
+        ),
+        status,
+      );
+    },
+  ),
 ];
 
 let warned = item => Some(Warnings([item]));
