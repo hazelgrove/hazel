@@ -1739,6 +1739,13 @@ let composition_view_print_tests = {
           print("let a = ^^fold(1) in a"),
         )
       ),
+      test_case("an operator hole prints as its marker", `Quick, () =>
+        check_rendered(
+          "operator hole as marker",
+          "1 ⧖ 2",
+          print("1 ⧖ 2"),
+        )
+      ),
       test_case("a program prints as written", `Quick, () =>
         check_rendered(
           "multi-binding program",

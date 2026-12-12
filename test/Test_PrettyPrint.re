@@ -1326,7 +1326,8 @@ f(2)",
   ),
 ];
 
-/* a module's members break after each `;`, as definitions do after `in` */
+/* a module or signature body with more than one item puts each item on its
+   own line, as definitions do after `in` */
 let module_body_tests = [
   test_format_seg(
     ~name="A module body breaks after each member",
@@ -1343,11 +1344,13 @@ let module_body_tests = [
     (),
   ),
   test_format_seg(
-    ~name="A signature's members stay on its line",
-    ~input=
-      "module M : {let x : Int; let y : Bool} = {let x = 1; let y = true} in M.x",
-    ~expected=
-      "module M : {let x : Int; let y : Bool} = {\n  let x = 1;\n  let y = true\n} in\nM.x",
+    ~name="A signature puts each item on its own line",
+    ~input={|type S = { let x : Int; let y : Int } in 1|},
+    ~expected={|type S = {
+  let x : Int;
+  let y : Int
+} in
+1|},
     (),
   ),
   test_format_seg(

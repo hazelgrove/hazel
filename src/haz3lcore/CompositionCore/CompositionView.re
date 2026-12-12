@@ -80,6 +80,7 @@ let invoked = (seg: Segment.t): Segment.t =>
 let print_segment = (segment: Segment.t): string =>
   Printer.of_segment(
     ~holes="?",
+    ~concave_holes=Token.concave_hole_marker,
     ~projector_to_segment=Triggers.projector_to_invoke,
     segment,
   );
@@ -93,7 +94,7 @@ let print_measured =
   let text =
     Printer.of_segment(
       ~holes="?",
-      ~concave_holes="~",
+      ~concave_holes=Token.concave_hole_marker,
       ~refractors,
       ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg_text,
       seg,
