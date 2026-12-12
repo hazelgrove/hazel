@@ -97,7 +97,9 @@ let same_for_history = (a: string, b: string): bool => {
   || (
     switch (key(a), key(b)) {
     | (Some(ka), Some(kb)) => String.equal(ka, kb)
-    | _ => false
+    | (Some(_), None)
+    | (None, Some(_))
+    | (None, None) => false
     }
   );
 };
