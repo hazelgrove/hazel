@@ -124,14 +124,21 @@ let fix_caret = (ids: Id.Set.t, name: Token.t, z: Zipper.t): Zipper.t => {
     | [] => Siblings.neighbor(Right, z.relatives.siblings)
     | [_, ..._] => Selection.focus_piece(z.selection)
     };
-  switch (z.caret, indexed) {
-  | (Inner(n), Some(Tile(t))) when Id.Set.mem(ids, t.id) =>
+  let renamed =
+    switch (indexed) {
+    | Some(Tile(t)) => Id.Set.mem(ids, t.id)
+    | Some(Grout(_) | Secondary(_) | Projector(_))
+    | None => false
+    };
+  switch (z.caret) {
+  | Inner(n) when renamed =>
     let last = Unicode.length(name) - 2;
     {
       ...z,
       caret: last < 0 ? Outer : Inner(min(n, last)),
     };
-  | (Inner(_) | Outer, _) => z
+  | Inner(_)
+  | Outer => z
   };
 };
 
