@@ -21,10 +21,13 @@ type watcher = list(Js.t(Dom_html.element)) => write;
 let pending: ref(list(read)) = ref([]);
 let watchers: ref(array(watcher)) = ref([||]);
 
+/* one failing hook mustn't stop the pass: log it as an error, go on */
 let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
   try(f()) {
   | exn =>
-    print_endline("AfterLayout " ++ name ++ ": " ++ Printexc.to_string(exn));
+    Firebug.console##error(
+      Js.string("AfterLayout " ++ name ++ ": " ++ Printexc.to_string(exn)),
+    );
     default;
   };
 
