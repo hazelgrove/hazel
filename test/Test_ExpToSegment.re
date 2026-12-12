@@ -102,7 +102,8 @@ let tests = (
       `Quick,
       ()
       /* Elaboration keeps the written ascription in the pattern and also
-         records the parameter type on the Fun; both print as ascriptions. */
+         records the parameter type on the Fun. Only the pattern's own
+         ascription prints. */
       =>
         switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
         | Some(
@@ -120,7 +121,7 @@ let tests = (
           check(
             string,
             "function",
-            "fun (x:(Int)):(Int) -> x",
+            "fun (x:(Int)) -> x",
             print_seg(
               exp_to_segment({
                 ...e,
@@ -162,8 +163,7 @@ let tests = (
       | _ => Alcotest.fail("Failed to parse the function")
       }
     ),
-    test_case(
-      "A function's parameter type alone prints as one ascription", `Quick, () =>
+    test_case("A function's parameter type slot is not printed", `Quick, () =>
       switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
       | Some(
           {
@@ -175,7 +175,7 @@ let tests = (
         check(
           string,
           "function",
-          "fun x:(Int) -> x",
+          "fun x -> x",
           print_seg(
             exp_to_segment({
               ...e,
@@ -198,17 +198,42 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
+    test_case(
+      "An unascribed parameter with a parameter type slot prints bare",
+      `Quick,
+      () =>
+      switch (Parser.to_term("fun x -> x", ~root=Exp)) {
+      | Some({term: Fun(p, body, _, name), _} as e) =>
+        check(
+          string,
+          "function",
+          "fun x -> x",
+          print_seg(
+            exp_to_segment({
+              ...e,
+              term: Fun(p, body, Some(Typ.fresh(Atom(Int))), name),
+            }),
+          ),
+        )
+      | _ => Alcotest.fail("Failed to parse the function")
+      }
+    ),
     test_case("Parenthesizing a function twice is stable", `Quick, () =>
       switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
       | Some(
           {
             term:
-              Fun({term: Parens({term: Asc(p, t), _}), _}, body, _, name),
+              Fun(
+                {term: Parens({term: Asc(_, t), _}), _} as p,
+                body,
+                _,
+                name,
+              ),
             _,
           } as e,
         ) =>
-        /* Put the parameter type in the Fun's type slot so that
-           parenthesize folds it into the pattern. */
+        /* Give the Fun an elaborated parameter type too, as elaboration
+           does. Neither pass may wrap the pattern's ascription again. */
         let e: Exp.t = {
           ...e,
           term: Fun(p, body, Some(t), name),
@@ -227,7 +252,7 @@ let tests = (
               ),
             ),
           );
-        check(string, "one pass", "fun x:(Int) -> x", one_pass);
+        check(string, "one pass", "fun (x:(Int)) -> x", one_pass);
         check(string, "two passes", one_pass, two_passes);
       | _ => Alcotest.fail("Failed to parse the function")
       }

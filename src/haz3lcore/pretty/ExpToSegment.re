@@ -519,22 +519,15 @@ let rec parenthesize =
     )
     |> rewrap
   | Fun(p, e, typ, n) =>
-    /* The parameter type prints as an ascription on the pattern. Folding
-       it in here, rather than in the printer, parenthesizes the pattern in
-       one pass: parenthesizing is not idempotent, so a second pass over
-       p's own ascriptions would wrap their types again. */
-    let p =
-      switch (typ) {
-      | None => p
-      | Some(t) => Pat.fresh(Asc(p, t |> Exp.replace_all_ids_typ))
-      };
+    /* Fun.typ is elaboration metadata, and the parameter's ascriptions
+       print from p. */
     Fun(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
-      None,
+      typ,
       n,
     )
-    |> rewrap;
+    |> rewrap
   | Forall(p, e) =>
     Forall(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
@@ -2127,7 +2120,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, "^" ++ s))
   | Fun(p, e, _, _) =>
     // TODO: Add optional newlines
-    // The parameter type was folded into p by [parenthesize].
+    // Fun.typ is deliberately not printed: the parameter prints from p.
     let id = exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
