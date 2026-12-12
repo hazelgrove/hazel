@@ -16,13 +16,8 @@ open Util;
    signature's */
 let at_members: Sort.t => bool = Sort.is_member_list;
 
-/* a form only a member level holds (every mold of its label is Mod or
-   Sig sorted) */
-let is_member_label = (label: Label.t): bool =>
-  switch (Form.base_molds(label)) {
-  | [] => false
-  | molds => List.for_all((m: Mold.t) => at_members(m.out), molds)
-  };
+/* a form only a member level holds (a sig's `let` included) */
+let is_member_label: Label.t => bool = Form.is_member_label;
 
 let is_member_head = (p: Piece.t): bool =>
   switch (p) {

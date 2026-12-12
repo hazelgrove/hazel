@@ -210,6 +210,17 @@ let fresh_line_prefix =
   go(false, seg);
 };
 
+/* [t] heads a member of an enclosing member level in [parent_sorts]: a
+   sig's `let` or `module`, whose one-token label also spells a variable.
+   An operand below that level ends before it, as before the member's `;`,
+   and the member level takes it */
+let heads_member_of = (parent_sorts: list(Sort.t), t: Tile.t): bool =>
+  Form.is_member_label(Tile.label(t))
+  && List.exists(
+       ((_, m: Mold.t)) => List.mem(m.out, parent_sorts),
+       Form.compound_defs(Tile.label(t)),
+     );
+
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   switch (s) {
   | Drv(_) => remold_template(s, shape, seg)
@@ -458,6 +469,7 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_typ_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Tile(t) when heads_member_of(parent_sorts, t) => ([], shape, seg)
     | Tile(t) =>
       /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
          handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
@@ -512,6 +524,7 @@ and remold_pat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_pat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Tile(t) when heads_member_of(parent_sorts, t) => ([], shape, seg)
     | Tile(t) =>
       switch (remold_tile(Pat, shape, t)) {
       | None => ([], shape, seg)
@@ -575,6 +588,7 @@ and remold_tpat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_tpat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Tile(t) when heads_member_of(parent_sorts, t) => ([], shape, seg)
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
       | None => ([], shape, seg)
@@ -635,6 +649,7 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_exp_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Tile(t) when heads_member_of(parent_sorts, t) => ([], shape, seg)
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
       | None => ([], shape, seg)
@@ -914,6 +929,7 @@ and remold_mpat_uni =
       let (remolded, shape, rest) =
         remold_mpat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Tile(t) when heads_member_of(parent_sorts, t) => ([], shape, seg)
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
       | None => ([], shape, seg)

@@ -743,6 +743,9 @@ let corpus_sweep = () =>
 
 let counter_unfinished = "module Counter = {\n  let start = 0;\n  let next = (start + 1\n  let after = next + 1\n} in\nCounter.after";
 
+/* a signature's members: `let` and `module` head a member only there */
+let sig_counter = "module M : {\n  let x : Int\n} = {\n  let x = 1\n} in\nM.x";
+
 /* a member head typed (a prefix of a keyword, `t` of `type`, starts a
    member as any variable does): the last state has [synth] shards
    synthesized (an unfinished member's), and the line [marked] holding the
@@ -809,6 +812,24 @@ let member_head_cases = [
     "module N = {}",
     0,
     "~module N = {}",
+  ),
+  (
+    "a sig `let` after the last sig member",
+    Sort.Exp,
+    sig_counter,
+    "  let x : Int",
+    "let y : Int",
+    0,
+    "~let y : Int",
+  ),
+  (
+    "a sig `module` after the last sig member",
+    Sort.Exp,
+    sig_counter,
+    "  let x : Int",
+    "module N : {}",
+    0,
+    "~module N : {}",
   ),
   /* the unfinished member gets its `)` and `;`; z and after are apart by
      the missing `;`'s grout */
