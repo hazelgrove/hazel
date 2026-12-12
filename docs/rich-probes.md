@@ -5,7 +5,7 @@ interactive view (table, card hand, calculator, …) instead of the default
 abbreviated syntax. The system is a thin plug-in layer on top of
 `ProbeProj`: each renderer is a module that knows how to recognize a
 shape of value, hold per-instance UI state, and render itself; the
-projector handles modal stacking, menu integration, focus, and the
+projector handles placement (inline or drawer), menu integration, focus, and the
 elaboration ↔ syntax bridge.
 
 This doc covers what the moving parts are, how to add a new renderer,
@@ -19,7 +19,7 @@ and where to look when something doesn't render.
 | `src/haz3lcore/projectors/implementations/RichProbeRegistry.re` | Registry list + sexp/yojson dispatch for `packed_model` / `packed_action` |
 | `src/haz3lcore/projectors/implementations/TableRenderer.re` | Reference implementation (the gradebook-style table view) |
 | `src/haz3lcore/projectors/implementations/TableRenderer.rei` | Mandatory interface file (see "Why a `.rei`" below) |
-| `src/haz3lcore/projectors/implementations/ProbeProj.re` | Probe projector — owns `active_renderer`, drives `ToggleModal` / `RendererAction`, renders the modal overlay and the sample-context-menu entries |
+| `src/haz3lcore/projectors/implementations/ProbeProj.re` | Probe projector — owns `active_renderer`, drives `ToggleRenderer` / `RendererAction`, renders the view inline in the sample chip or in the drawer, and the sample-context-menu entries |
 
 ## The `RichProbe` module signature
 
@@ -65,18 +65,21 @@ registry. The flow:
    iterates `RichProbeRegistry.renderers`, calls `can_handle` on each
    (which under the hood calls `parse`), and renders a "View as <id>"
    entry for every match.
-2. **Open.** Clicking the entry dispatches `ToggleModal` with a fresh
+2. **Open.** Clicking the entry dispatches `ToggleRenderer` with a fresh
    packed model from `init_model`. `ProbeProj` stores it in
-   `probe_model.active_renderer`.
-3. **Render.** Each draw, `ProbeProj.modal_overlay` finds the renderer
-   by id, calls `render_model`, and wraps the result in a modal
-   (`.modal-backdrop` → `.modal` with a close-X).
+   `probe_model.active_renderer`; content taller than `inline_rows_cap`
+   also turns on drawer mode. Clicking the entry of the open renderer
+   again closes it.
+3. **Render.** Each draw, `ProbeProj` finds the renderer by id and calls
+   `render_model`. A view that fits `inline_rows_cap` renders inside the
+   sample chip; a taller one renders in the drawer below the line
+   (`rich_drawer_view`, with a close-X).
 4. **Inner actions.** Your `~local` callback delivers your renderer's
    `action`; `ProbeProj` wraps it in `RendererAction` and dispatches
    `update_model`, which casts back to your concrete types via the
    registry's `Type.Id.t` witness.
-5. **Close.** Clicking the close-X or pressing Escape dispatches
-   `ToggleModal(None)`.
+5. **Close.** Clicking the drawer's close-X dispatches
+   `ToggleRenderer(None)`.
 
 ## Existential packs and `Type.Id.t`
 
@@ -143,7 +146,7 @@ carry whatever labels the elaborator could infer.
 
 When the probed value changes shape such that `parse` returns `None`,
 `ProbeProj` leaves the existing `model` in place; `render_model`
-returns `None` and the modal effectively disappears. If your
+returns `None` and the rich view effectively disappears. If your
 renderer should *survive* shape changes, keep enough state in `model`
 to render without re-parsing — otherwise the default behavior
 (gracefully disappearing) is usually right.
@@ -153,7 +156,7 @@ to render without re-parsing — otherwise the default behavior
 - **"View as …" entry doesn't appear.** `parse` is returning `None`.
   Add a `print_endline` in `parse` to see what `Exp.t` it's getting
   and check whether the shape matches what you're pattern-matching.
-- **Modal opens empty.** `render_model` returned `None`. Either the
+- **Rich view opens empty.** `render_model` returned `None`. Either the
   type-id cast failed (renderer id mismatch?) or `parse` failed at
   render time because the value shape changed. Same fix as above.
 - **Persisted state didn't restore.** Check the renderer's string id
@@ -168,7 +171,7 @@ to render without re-parsing — otherwise the default behavior
 
 `ProbeProj.re` owns the small surface that knows about rich probes at
 all — search for `rich_probe_items` (the sample-context-menu entries),
-`modal_overlay` (the modal chrome around the renderer's view), and
+`rich_drawer_view` (the drawer chrome around the renderer's view), and
 `active_renderer` (the field in `probe_model` holding the open
 renderer's packed model). The registry pattern is intentionally kept
 thin so `ProbeProj` doesn't depend on any specific renderer.
