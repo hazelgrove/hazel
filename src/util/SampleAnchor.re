@@ -68,12 +68,10 @@ let capture =
   };
 };
 
-/* Bring the indicated sample into a comfort band, minimal motion. Margin
- * adapts to width: small samples get a lookahead preview; one that fits is
- * shown fully; one wider than the viewport aligns its left edge (read from
- * the start). The viewport is that of the sample's code scroller, which is
- * what scrolls a sample sideways. Scrolls directly: smooth scrolling queues
- * badly. */
+/* How far to scroll sideways to bring a sample into a comfort band of the
+ * viewport, with minimal motion. Margin adapts to width: small samples get a
+ * lookahead preview; one that fits is shown fully; one wider than the
+ * viewport aligns its left edge (read from the start). */
 let horizontal_delta =
     (~vp_left: float, ~vp_right: float, ~el_left: float, ~el_right: float)
     : float => {
@@ -93,6 +91,9 @@ let horizontal_delta =
   };
 };
 
+/* Bring the indicated sample into its comfort band (horizontal_delta). The
+ * viewport is that of the sample's code scroller, which is what scrolls a
+ * sample sideways. Scrolls directly: smooth scrolling queues badly. */
 let scroll_horizontally = (el: Js.t(Dom_html.element)): unit =>
   switch (JsUtil.CodeScroll.containing(el)) {
   | None => ()
