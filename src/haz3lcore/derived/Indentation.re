@@ -411,11 +411,13 @@ and walk =
         | None => false
         };
       let last = List.length(t.children) - 1;
+      /* the open tile's last child closes only where this level does */
+      let closes_with_level = closer && !blank_end;
       let child = (j, c) =>
         go(
           ~not_top=true,
           ~members,
-          ~closer=!open_ || j < last || closer && !blank_end,
+          ~closer=!open_ || j < last || closes_with_level,
           ~line,
           ~target_id?,
           level,
