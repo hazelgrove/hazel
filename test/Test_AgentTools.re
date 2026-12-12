@@ -5880,14 +5880,18 @@ let module_member_tests = (
             ),
           ],
         );
-        /* KNOWN LIMITATION (review bug 2, not a regression; same as dev): an
-           edit inside a tight module respaces its old joins */
+        /* an edit inside a tight module keeps its old bare junctions
+           (`{let`, `;let`), and a new join copies the tight `;` */
         check_edits(
           "module M = {let x = 1;let y = 2} in M.x",
           [
             (
               Insert(After, "M/x", "let z = 9"),
-              "module M = { let x = 1; let z = 9; let y = 2} in M.x",
+              "module M = {let x = 1;let z = 9;let y = 2} in M.x",
+            ),
+            (
+              Insert(Before, "M/x", "let z = 9"),
+              "module M = {let z = 9;let x = 1;let y = 2} in M.x",
             ),
           ],
         );
@@ -5896,7 +5900,7 @@ let module_member_tests = (
           [
             (
               Update(Definition, "M/x", "5"),
-              "let q = 1 in\nmodule M = { let x = 5; let y = 2} in M.x",
+              "let q = 1 in\nmodule M = {let x = 5;let y = 2} in M.x",
             ),
           ],
         );

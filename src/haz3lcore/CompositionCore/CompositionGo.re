@@ -903,25 +903,36 @@ module Local = {
       walk(seg);
     };
 
-    /* Materialize the edit's completions. The spacing repair skips what
-       the edit left unchanged: that text was lexed, so a bare junction
-       there (`{let`) is authored, not a glom. `unchanged` compares each
-       piece with its old version (`originals` indexes the old program),
-       so on a changed spine it is O(size × depth); fine at slide sizes. */
+    /* Materialize the edit's completions. The spacing repair leaves alone
+       every bare junction the old program already had: that text was
+       lexed, so a junction like `{let` or `;let` is authored, not a glom,
+       even inside a tile the edit changed. Only junctions the edit made
+       are spaced. `unchanged` skips whole subtrees the edit left as they
+       were (all their junctions are old), keeping their sharing; it
+       compares each piece with its old version (`originals` indexes
+       `old`), so on a changed spine it is O(size × depth); fine at slide
+       sizes. */
     let materialize_against =
-        (~originals: Id.Map.t(Piece.t), z: Zipper.t): Zipper.t => {
+        (~old: Segment.t, ~originals: Id.Map.t(Piece.t), z: Zipper.t)
+        : Zipper.t => {
       let unchanged = (p: Piece.t) =>
         switch (Id.Map.find(originals, Piece.id(p))) {
         | Some(old) => phys_equal(old, p) || Poly.compare(old, p) == 0
         | None => false
         };
-      Materialize.all(~skip=unchanged, z, ~root=Exp);
-    };
-    let materialize = (~before: Zipper.t, z: Zipper.t): Zipper.t =>
-      materialize_against(
-        ~originals=EditIdentity.index(Zipper.unselect_and_zip(before)),
+      let old_junctions =
+        Set.Poly.of_list(SpaceNormalize.bare_junctions(old));
+      Materialize.all(
+        ~skip=unchanged,
+        ~kept=Set.mem(old_junctions),
         z,
+        ~root=Exp,
       );
+    };
+    let materialize = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+      let old = Zipper.unselect_and_zip(before);
+      materialize_against(~old, ~originals=EditIdentity.index(old), z);
+    };
 
     /* Settle an edit from `before` to `z`: materialize its completions,
        then normalize the top level and module bodies. The old program
@@ -932,7 +943,7 @@ module Local = {
     let materialize_and_normalize = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
       let old = Zipper.unselect_and_zip(before);
       let originals = EditIdentity.index(old);
-      let z = materialize_against(~originals, z);
+      let z = materialize_against(~old, ~originals, z);
       let after = Zipper.unselect_and_zip(z);
       let next =
         after
