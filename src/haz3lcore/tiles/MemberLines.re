@@ -14,19 +14,7 @@ open Util;
 
 /* a sort whose level is a member list: a module's body, or a
    signature's */
-let at_members = (sort: Sort.t): bool =>
-  switch (sort) {
-  | Sort.Mod
-  | Sort.Sig => true
-  | Sort.Drv(_)
-  | Sort.Any
-  | Sort.Pat
-  | Sort.Typ
-  | Sort.TPat
-  | Sort.Rul
-  | Sort.Exp
-  | Sort.MPat => false
-  };
+let at_members: Sort.t => bool = Sort.is_member_list;
 
 /* a form only a member level holds (every mold of its label is Mod or
    Sig sorted) */

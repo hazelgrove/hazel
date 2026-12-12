@@ -115,10 +115,10 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
         /* In Mod context, here or the parent's, try Exp since bare
            expressions are valid module items. This mirrors remold_mod
            which also falls back to Exp. */
-        let in_mod =
-          local_sort == Sort.Mod
-          || parent_sort == Sort.Mod
+        let in_parent_mod =
+          parent_sort == Sort.Mod
           && Form.Expansion.try_get(Sort.Mod, t) == None;
+        let in_mod = local_sort == Sort.Mod || in_parent_mod;
         switch (in_mod ? Form.Expansion.try_get(Exp, t) : None) {
         | Some(_) => Exp
         | None => parent_sort
