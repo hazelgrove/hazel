@@ -6,8 +6,8 @@ The most recent version that we use is OCaml 5.4.1.
 If there are known issues with more recent version of OCaml, we will list them here.
 
 - The OCaml version is also named in `scripts/opam-repos.sh` (`OCAML_VERSION`,
-  which `make deps` checks) and in `.github/` (`ocaml-compiler`, and the
-  switch cache key).
+  which `make deps` and `make change-deps` check) and in `.github/` (see the
+  list of places below).
 - Reason 3.18 supports OCaml < 5.6.
 
 ## How to update Hazel to use a new version of ocaml
@@ -31,11 +31,12 @@ To update do the following:
 - `opam switch create VERSION`, where `VERSION` is the most recent OCaml version
   that does not contain a `+` character (e.g., `5.2.0`).
 
-- `make deps`
+- Set `OCAML_VERSION=VERSION` in `scripts/opam-repos.sh`. Until then both
+  `make deps` and `make change-deps` stop with "Hazel needs OCaml ...".
 
-- `opam upgrade`
-
-- `make change-deps`
+- `make change-deps`, which installs the newest dependencies that support
+  VERSION and regenerates `hazel.opam.locked` for it. (Not `make deps`: that
+  installs from the lock file, which still pins the old compiler.)
 
 - `make repl`
 
@@ -45,9 +46,12 @@ To update do the following:
 
 - Test in Firefox and Chrome.
 
-- Update the `ocaml-compiler` version in both places that pin it:
-  `.github/actions/setup-hazel-toolchain/action.yml` (used by `ci.yml` and
-  `deploy.yml`) and `.github/workflows/update_deps.yml`.
+- Update the version everywhere CI names it:
+  - `.github/actions/setup-hazel-toolchain/action.yml` (used by `checks.yml`,
+    `deploy.yml` and the other workflows): the `ocaml-compiler` input, the
+    switch cache key (`...-opam-VERSION-...`), the `restore-keys` prefix
+    (`...-opam-VERSION-`), and the `description`.
+  - `.github/workflows/update_deps.yml`: the `ocaml-compiler` input.
 
   - Push to github and check the `CI` and `Deploy` workflow status
 
