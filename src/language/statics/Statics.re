@@ -4682,42 +4682,42 @@ and mpat_to_info_map =
   };
 };
 
-/* each entry keeps a whole program's info map alive */
-let mk =
-  Core.Memo.general(
-    ~cache_size_bound=8,
-    ((ana, ctx, e, probe_ids)) => {
-      let (_, elab, m) =
-        uexp_to_info_map(
-          ~ana,
-          ~ctx,
-          ~ancestors=[],
-          ~probe_ids,
-          e,
-          Id.Map.empty,
-        );
-      /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
-         Ensure they all resolve to the same info entry for cursor features. */
-      let m_ref = ref(m);
-      let _ =
-        Grammar.map_exp_annotation(
-          ({ids, _}: IdTagged.IdTag.t) => {
-            let info_opt =
-              List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
-            switch (info_opt) {
-            | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
-            | None => ()
-            };
-            ();
-          },
-          e,
-        );
-      (m_ref^, elab);
-    },
-  );
+let mk_impl = ((ana, ctx, e, probe_ids)) => {
+  let (_, elab, m) =
+    uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
+  /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
+     Ensure they all resolve to the same info entry for cursor features. */
+  let m_ref = ref(m);
+  let _ =
+    Grammar.map_exp_annotation(
+      ({ids, _}: IdTagged.IdTag.t) => {
+        let info_opt = List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
+        switch (info_opt) {
+        | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
+        | None => ()
+        };
+        ();
+      },
+      e,
+    );
+  (m_ref^, elab);
+};
 
-let mk =
+/* Two LRU caches, split as Measured splits of_program_memo from
+   of_segment_memo: an editor's whole program (CachedStatics, via
+   mk_program) and everything else (probe samples typed by
+   DynamicTypInfer on each render, proof contexts, table transforms,
+   TyDi forms). Each program entry keeps a whole info map alive, so that
+   cache shares the small whole-program bound with MakeTerm.go and
+   Measured; small callers get their own larger cache so their churn
+   cannot evict an editor's program statics. */
+let mk_program_memo =
+  Core.Memo.general(~cache_size_bound=MemoBounds.program, mk_impl);
+let mk_memo = Core.Memo.general(~cache_size_bound=MemoBounds.small, mk_impl);
+
+let mk_with =
     (
+      memo,
       ~ana=Typ.temp(Unknown(SynSwitch)),
       ~probe_ids=Id.Map.empty,
       core: CoreSettings.t,
@@ -4725,4 +4725,11 @@ let mk =
       exp,
     ) =>
   core.statics
-    ? mk((ana, ctx, exp, probe_ids)) : (Id.Map.empty, Exp.fresh(Tuple([])));
+    ? memo((ana, ctx, exp, probe_ids))
+    : (Id.Map.empty, Exp.fresh(Tuple([])));
+
+/* Statics of an editor's whole program. */
+let mk_program = mk_with(mk_program_memo);
+
+/* Statics of anything else: samples, snippets, proof terms. */
+let mk = mk_with(mk_memo);

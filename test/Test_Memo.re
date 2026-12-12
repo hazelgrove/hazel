@@ -35,6 +35,11 @@ let parse_zipper = (s: string): Zipper.t =>
   | Some(z) => z
   };
 
+/* Fresh ids on every parse, so a term is only equal to itself: reuse the
+   same value where a cache hit is expected. */
+let parse_term = (s: string): Language.Exp.t =>
+  MakeTerm.from_zip_for_sem(parse_zipper(s), ~root=Exp).term;
+
 let of_delim' = (~token="let", ~plurality=3, ~is_complete=true, ()) =>
   Code.of_delim'((
     token,
@@ -213,6 +218,51 @@ let tests = (
           "the oldest program entry was evicted",
           false,
           phys_equal(first, measure(Id.Map.empty)),
+        );
+      },
+    ),
+    test_case(
+      "Statics per program and per small term",
+      `Quick,
+      () => {
+        let term = parse_term("let x = 1 in x + 2");
+        let ctx = Language.Builtins.ctx_init(Some(Int));
+        same("Statics.mk_program", () =>
+          Language.Statics.mk_program(Language.CoreSettings.on, ctx, term)
+        );
+        same("Statics.mk", () =>
+          Language.Statics.mk(Language.CoreSettings.on, ctx, term)
+        );
+      },
+    ),
+    test_case(
+      "Statics program entry survives small-caller churn",
+      `Quick,
+      () => {
+        let ctx = Language.Builtins.ctx_init(Some(Int));
+        let term = parse_term("let x = 1 in x + 2");
+        let program =
+          Language.Statics.mk_program(Language.CoreSettings.on, ctx, term);
+        /* More distinct small terms (e.g. probe samples typed on each
+           render) than the program bound: they must not push the
+           program's statics out. */
+        for (i in 1 to Util.MemoBounds.program + 4) {
+          ignore(
+            Language.Statics.mk(
+              Language.CoreSettings.on,
+              ctx,
+              parse_term(string_of_int(i) ++ " + 1"),
+            ),
+          );
+        };
+        check(
+          bool,
+          "the program's statics still hit",
+          true,
+          phys_equal(
+            program,
+            Language.Statics.mk_program(Language.CoreSettings.on, ctx, term),
+          ),
         );
       },
     ),

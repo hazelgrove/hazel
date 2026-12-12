@@ -1936,10 +1936,14 @@ let go_impl =
   };
 };
 
-/* Small bounds on memos keyed by whole-program values: jsoo has no weak
-   refs, so each entry keeps a superseded program version alive. */
+/* Keyed by whole-program values: jsoo has no weak refs, so each entry keeps
+   a superseded program version alive. Its only caller is CachedSyntax.mk,
+   so it shares the whole-program bound with Measured and Statics. */
 let go =
-  Core.Memo.general(~cache_size_bound=8, go_impl(~masks=Id.Map.empty));
+  Core.Memo.general(
+    ~cache_size_bound=MemoBounds.program,
+    go_impl(~masks=Id.Map.empty),
+  );
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.

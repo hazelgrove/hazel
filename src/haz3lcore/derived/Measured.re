@@ -495,7 +495,7 @@ let of_segment_inner =
    dozens of distinct sample values and snippets on screen at once, so
    a 16-entry cache thrashes every render. 256 keeps typical screens
    warm while bounding memory across long editing sessions. */
-let small_cache_bound = 256;
+let small_cache_bound = MemoBounds.small;
 
 let of_segment_memo =
   Core.Memo.general(
@@ -506,8 +506,9 @@ let of_segment_memo =
 /* Dedicated small bound for whole-program measurements (CachedSyntax):
    holds active editors (e.g. multi-cell exercises) and recent states
    without retaining large maps indefinitely, and is isolated from
-   small-caller churn above. */
-let program_cache_bound = 16;
+   small-caller churn above. Shared with the other whole-program memos
+   (MakeTerm.go, Statics.mk_program). */
+let program_cache_bound = MemoBounds.program;
 
 let of_program_memo =
   Core.Memo.general(

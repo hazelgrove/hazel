@@ -5,6 +5,7 @@ module Direction = Direction;
 module IntMap = IntMap;
 module IntUtil = IntUtil;
 module ListUtil = ListUtil;
+module MemoBounds = MemoBounds;
 module MapUtil = MapUtil;
 module Monads = Monads;
 module OptUtil = OptUtil;
