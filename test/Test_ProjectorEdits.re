@@ -121,7 +121,7 @@ let probe_edit_case = (name, source, put, expected) =>
       let seg =
         put(info(Refractors.to_projector(syntax, id, entry)))
         |> Option.value_exn;
-      let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
+      let z = Move.jump_to_id_indicated(z, id) |> Option.value_exn;
       let z' =
         ProjectorPerform.go(
           parsed.term_data,
