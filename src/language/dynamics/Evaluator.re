@@ -692,8 +692,9 @@ let evaluate =
    instead, so every value the function captured becomes a literal in it,
    evaluated again, part by part, at every call (^report(29)). Unlike
    evaluate's, this result may contain closures. */
-let evaluate_unfinished = (~env, d: DHExp.t): DHExp.t => {
-  let (_, result) =
+let evaluate_unfinished_with_state =
+    (~env, d: DHExp.t): (DHExp.t, EvaluatorState.t) => {
+  let (state, result) =
     prepare_evaluation(
       ~prev=IncrEval.empty,
       ~eval_info=EvalInfo.empty,
@@ -702,5 +703,10 @@ let evaluate_unfinished = (~env, d: DHExp.t): DHExp.t => {
       ~outbox=None,
       d,
     );
-  Trampoline.run(result);
+  /* Sequenced before reading `state`, as in evaluate. */
+  let value = Trampoline.run(result);
+  (value, state^);
 };
+
+let evaluate_unfinished = (~env, d: DHExp.t): DHExp.t =>
+  fst(evaluate_unfinished_with_state(~env, d));

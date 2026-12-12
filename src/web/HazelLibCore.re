@@ -148,19 +148,22 @@ let rec is_function = (e: Exp.t): bool =>
 let js_arg = "%js_arg";
 
 /* A function applied to an argument, as a call from JS applies it
-   (function_of). The argument is bound in the environment and the function
-   applied to its name, not written into the application: an environment's
-   binding is taken as the value it is, where an argument written inline is
-   stepped back into that value node by node, a cost that grows with the
-   argument (^report(25)'s floor). Unfinished, as evaluate: a function the
-   call returns holds what it captured by reference (^ticket(547)). */
-let apply = (f: Exp.t, arg: Exp.t): Exp.t => {
+   (function_of), with the evaluator's state (its step_count is what a test
+   reads). The argument is bound in the environment and the function applied
+   to its name, not written into the application: an environment's binding
+   is taken as the value it is, where an argument written inline is stepped
+   back into that value node by node, a cost that grows with the argument
+   (^report(25)'s floor). Unfinished, as evaluate: a function the call
+   returns holds what it captured by reference (^ticket(547)). */
+let apply_arg = (f: Exp.t, arg: Exp.t): (Exp.t, EvaluatorState.t) => {
   let env = Environment.extend(Builtins.env_init, (js_arg, arg));
-  Evaluator.evaluate_unfinished(
+  Evaluator.evaluate_unfinished_with_state(
     ~env,
     Exp.fresh(Ap(Operators.Forward, f, Exp.fresh(Var(js_arg)))),
   );
 };
+
+let apply = (f: Exp.t, arg: Exp.t): Exp.t => fst(apply_arg(f, arg));
 
 let js_string = (s: string): Js.Unsafe.any =>
   Js.Unsafe.inject(Js.string(s));
