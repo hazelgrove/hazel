@@ -2185,6 +2185,33 @@ let operator_hole_operand_tests = {
           ),
         ),
       ),
+      /* An unknown op in a type: the arrow operand binds looser than
+         `@@@`, so it is wrapped rather than reparsed as
+         `Int -> (Int @@@ Bool)` */
+      prints_with_hole_as(
+        "unknown infix op lexeme in a type",
+        "():((Int -> Int) @@@ Bool)",
+        Exp.fresh(
+          Asc(
+            unit,
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Typ(
+                      Typ.fresh(
+                        Arrow(Typ.fresh(Atom(Int)), Typ.fresh(Atom(Int))),
+                      ),
+                    ),
+                    Typ(Typ.fresh(Atom(Bool))),
+                  ]),
+                ),
+              ),
+            )
+            |> with_op_lexeme("@@@"),
+          ),
+        ),
+      ),
     ],
   );
 };
