@@ -207,6 +207,36 @@ let pre_configuration_import_keeps_configuration = () => {
   );
 };
 
+/* Share writes `name` only together with `share`: a derivation slide has
+   no text to share, so it writes neither. */
+let share_params_need_text = () => {
+  HazelDB.kv_clear();
+  let slides =
+    List.map(
+      ~f=
+        (sp: ScratchMode.Scratchpad.t) =>
+          ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name),
+      Editors.Store.load_documentation(~settings).scratchpads,
+    );
+  let is_drv = (sp: ScratchMode.Scratchpad.t) =>
+    switch (sp.kind) {
+    | Drv(_) => true
+    | Code(_) => false
+    };
+  let drv =
+    List.find_exn(slides, ~f=is_drv) |> ScratchMode.Update.share_params;
+  check(list(pair(string, string)), "derivation slide", [], drv);
+  let code =
+    List.find_exn(slides, ~f=sp => !is_drv(sp))
+    |> ScratchMode.Update.share_params;
+  check(
+    list(string),
+    "code slide",
+    ["name", "share"],
+    List.map(~f=fst, code),
+  );
+};
+
 let tests = (
   "ExportAll",
   [
@@ -239,6 +269,11 @@ let tests = (
       "importing an export without configuration keeps the stored one",
       `Quick,
       pre_configuration_import_keeps_configuration,
+    ),
+    test_case(
+      "Share on a derivation slide writes no query params",
+      `Quick,
+      share_params_need_text,
     ),
   ],
 );
