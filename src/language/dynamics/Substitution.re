@@ -9,18 +9,71 @@
 
  This file defines capture-avoiding substitution of EXPRESSIONS into every sort.
 
- PRECONDITIONS:
-  - The environment should list all free variables (each free variable in the env should just be v ↦ v)
-     - This is most important for variables that are free in entries in the environment itself
+ Binders are renamed by in_pat, which renames every binder whose name the
+ environment lists. So that a binder never captures a name free in a value
+ put under it, in_exp first lists each such name as v ↦ v. When it lists
+ any, it also lists the names free in the expression, so that a renamed
+ binder's new name avoids them.
 
  POSTCONDITIONS:
   - The resulting expression never contains closures (so this can be used to remove closures after evaluation)
 
  KNOWN LIMITATIONS:
-  - Does not handle unbound variables correctly - these could get captured
+  - A binder is renamed whenever the environment lists its name, even
+    when it would capture nothing.
+  - A closure, or a FixF carrying an environment, inside the expression
+    itself, rather than in a value put into it, is not looked into when
+    listing names, so a binder above it can capture a name free in its
+    environment (#3019).
  */
 
+/* Every name `e` uses as a variable, free or bound (binders that are
+ * never used aren't listed). */
+let var_names = (e: Exp.t): list(Var.t) => {
+  let found = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (cont, e) => {
+          switch (Exp.term_of(e)) {
+          | Var(x) => found := [x, ...found^]
+          | _ => ()
+          };
+          cont(e);
+        },
+      e,
+    );
+  List.dedup_and_sort(~compare=String.compare, found^);
+};
+
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
+  go(list_free_names(env, exp), exp)
+
+/* `env` with v ↦ v for each name v free in a value it puts in `exp`, and
+ * then for each name free in `exp`, unless `env` already lists it. */
+and list_free_names = (env: Environment.t(Exp.t), exp: Exp.t) => {
+  let unlisted = x => Option.is_none(Environment.lookup(env, x));
+  let inserted =
+    List.concat_map(var_names(exp), ~f=y =>
+      switch (Environment.lookup(env, y)) {
+      | Some({term: Var(x), _}) when String.equal(x, y) => []
+      | Some(v) => Exp.free_vars(in_exp(Environment.empty, v))
+      | None => []
+      }
+    );
+  switch (List.filter(inserted, ~f=unlisted)) {
+  | [] => env
+  | names =>
+    names
+    @ List.filter(Exp.free_vars(exp), ~f=unlisted)
+    |> List.dedup_and_sort(~compare=String.compare)
+    |> List.fold(~init=env, ~f=(env, x) =>
+         Environment.extend(env, (x, Exp.fresh(Var(x))))
+       )
+  };
+}
+
+and go = (env: Environment.t(Exp.t), exp: Exp.t) =>
   Exp.map_term(
     ~f_typ=_ => in_typ(env),
     ~f_exp=
@@ -37,13 +90,11 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
 
         // Forms with environments: look up in new environment
         | Closure(env, e) => in_exp(env, e)
+        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(env), t);
           let (env', p') = in_pat(env, env, p);
-          Fun(p', in_exp(env', e), t', n) |> rewrap;
-        | FixF(p, e, Some(env)) =>
-          let (env', p') = in_pat(env, env, p);
-          FixF(p', in_exp(env', e), None) |> rewrap;
+          Fun(p', go(env', e), t', n) |> rewrap;
 
         // Cases with binders: remove binder from env
         /* The binder scopes over the body only, so the definition is
@@ -55,26 +106,26 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
            FixF, which binds the name itself. */
         | Let(p, e1, e2) =>
           let (env', p') = in_pat(env, env, p);
-          Let(p', in_exp(env, e1), in_exp(env', e2)) |> rewrap;
+          Let(p', go(env, e1), go(env', e2)) |> rewrap;
         | Match(e, cases) =>
           Match(
-            in_exp(env, e),
+            go(env, e),
             cases
             |> List.map(~f=((p, e)) => {
                  let (env', p') = in_pat(env, env, p);
-                 (p', in_exp(env', e));
+                 (p', go(env', e));
                }),
           )
           |> rewrap
         | FixF(p, e, None) =>
           let (env', p') = in_pat(env, env, p);
-          FixF(p', in_exp(env', e), None) |> rewrap;
+          FixF(p', go(env', e), None) |> rewrap;
         | Theorem(p, e1, e2) =>
           let (env', p') = in_pat(env, env, p);
-          Theorem(p', in_exp(env, e1), in_exp(env', e2)) |> rewrap;
+          Theorem(p', go(env, e1), go(env', e2)) |> rewrap;
         | Forall(pat, e) =>
           let (env', pat') = in_pat(env, env, pat);
-          Forall(pat', in_exp(env', e)) |> rewrap;
+          Forall(pat', go(env', e)) |> rewrap;
 
         // Other cases: recurse
         | Invalid(_)
@@ -206,7 +257,7 @@ and in_pat =
 
 and in_typ = (env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(
-    ~f_exp=_ => in_exp(env),
+    ~f_exp=_ => go(env),
     ~f_pat=
       (_, _) =>
         failwith("patterns should be handled separately in substitution"),
