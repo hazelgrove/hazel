@@ -175,11 +175,6 @@ let shape_affix =
   go((d == Left ? List.rev : Fn.id)(affix), r);
 };
 
-/* The first tile of [seg] holding the placeholder operator mold of a
-   mid-form keyword's proper prefix (`t` of `then`, `te` of `test`) as the
-   first content of its line, where no open form before it, nor [owed],
-   expects that keyword: with its operand form, so it starts something new
-   as any variable there does, rather than continuing the line above. */
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   switch (s) {
   | Drv(_) => remold_template(s, shape, seg)
@@ -1693,8 +1688,7 @@ module SecondaryCollection = {
 
   /* Main entry point: collect outer secondary for all terms in segment.
      [levels] receives every level read on the way */
-  let collect =
-      (~levels: levels=Stdlib.Hashtbl.create(1), seg: t): secondary_map => {
+  let collect = (~levels: levels, seg: t): secondary_map => {
     let arr = Array.of_list(seg);
     switch (skel(seg)) {
     | sk =>
