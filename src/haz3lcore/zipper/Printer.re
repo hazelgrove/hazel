@@ -90,8 +90,9 @@ let copied_segment = (z: Zipper.t): Segment.t => {
 };
 
 let selected_text = (~holes=" ", ~refractors=[], z: Zipper.t): string => {
-  let full = of_segment(~holes, ~refractors, copied_segment(z));
-  Zipper.trim_selected_text(z, full);
+  let printed = copied_segment(z);
+  let full = of_segment(~holes, ~refractors, printed);
+  Zipper.trim_selected_text(~printed, z, full);
 };
 
 /* Use this to pretty-print zippers. See above comments on holes */

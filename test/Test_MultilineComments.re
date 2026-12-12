@@ -665,6 +665,38 @@ let tests = (
       Parser.set_segment_cache(None, "");
       check(string, "segment paste", expected, printed(pasted));
     }),
+    run("copying part of an indented comment trims the shifted rows", () => {
+      /* the clipboard moves the comment's rows left with its `#`, so the
+         selection's inner ends must be found in the shifted text */
+      let source = "x +\n  # a\n  b\n  c #\n  y";
+      let copy = ((row, col), (row', col')) => {
+        let z = at(source, row, col);
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: row',
+              col: col',
+            },
+          ~chunkiness=ByChar,
+          z,
+        )
+        |> Option.value_exn
+        |> Printer.selected_text(~holes="");
+      };
+      check(
+        string,
+        "ends on a continuation row",
+        " a\nb",
+        copy((1, 3), (2, 3)),
+      );
+      check(
+        string,
+        "starts on a continuation row",
+        "b\nc #\n  y",
+        copy((2, 2), (4, 3)),
+      );
+    }),
     run("Cmd+/ on a mixed row ending inside a comment stays valid", () => {
       /* the line selection stops at the comment's internal linebreak */
       List.iter(

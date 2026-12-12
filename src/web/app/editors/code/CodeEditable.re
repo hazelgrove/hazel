@@ -668,7 +668,7 @@ module View = {
       let segment = Printer.copied_segment(z);
       let full =
         Printer.of_segment(~refractors=z.refractors.manuals, segment);
-      let str = Zipper.trim_selected_text(z, full);
+      let str = Zipper.trim_selected_text(~printed=segment, z, full);
       /* Cache for paste reuse only when nothing was trimmed: a trimmed
          sub-token string must re-parse on paste, not round-trip to the
          full segment. */

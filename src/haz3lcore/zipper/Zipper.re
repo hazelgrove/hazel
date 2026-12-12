@@ -1177,72 +1177,64 @@ let multiline_step = (d: Direction.t, z: t): bool => {
 
 /* Compute character offsets to trim from the left and right ends
  * of the printed selection content string. Returns (left_chars_to_skip,
- * right_chars_to_skip). */
-let selection_trim_offsets = (z: t): (int, int) => {
-  let left_trim = (inner_n, content, focus) => {
-    let p =
-      switch ((focus: Direction.t)) {
-      | Right => List.hd_exn(content)
-      | Left => ListUtil.last(content)
-      };
-    let shard = List.hd_exn(Piece.disassemble(p));
-    switch (Piece.token_of(shard)) {
-    | Some(_) => Caret.inner_grapheme_offset(inner_n)
-    | None => 0
-    };
-  };
-  let right_trim = (inner_n, content, focus) => {
-    let p =
-      switch ((focus: Direction.t)) {
-      | Right => ListUtil.last(content)
-      | Left => List.hd_exn(content)
-      };
-    let seg = Piece.disassemble(p);
-    let last_shard = ListUtil.last(seg);
-    switch (Piece.token_of(last_shard)) {
-    | Some(tok) =>
-      let tok_len = Unicode.length(tok);
-      tok_len - Caret.inner_grapheme_offset(inner_n);
-    | None => 0
-    };
-  };
+ * right_chars_to_skip). `printed` is the segment actually printed, when
+ * it differs from selection.content only in its multiline comments' row
+ * indentation (Printer.copied_segment): Inner offsets index the boundary
+ * tokens of selection.content, so they are realigned onto `printed`. */
+let selection_trim_offsets =
+    (~printed: option(Segment.t)=?, z: t): (int, int) => {
   let content = z.selection.content;
-  /* When smart_rounded, the anchor displays at its piece's outer
-   * boundary, so no trim from that side. */
-  let effective_anchor_caret: CaretBase.t =
-    z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
-  switch (z.selection.focus) {
-  | Right => (
-      switch (effective_anchor_caret) {
-      | CaretBase.Inner(n) => left_trim(n, content, Right)
-      | CaretBase.Outer => 0
+  let printed = Option.value(printed, ~default=content);
+  let boundary = (side: Direction.t, seg: Segment.t): option(Token.t) => {
+    let p =
+      switch (side) {
+      | Left => List.hd_exn(seg)
+      | Right => ListUtil.last(seg)
+      };
+    let shards = Piece.disassemble(p);
+    Piece.token_of(
+      switch (side) {
+      | Left => List.hd_exn(shards)
+      | Right => ListUtil.last(shards)
       },
-      switch (z.caret) {
-      | Inner(n) => right_trim(n, content, Right)
-      | Outer => 0
-      },
-    )
-  | Left => (
-      switch (z.caret) {
-      | Inner(n) => left_trim(n, content, Left)
-      | Outer => 0
-      },
-      switch (effective_anchor_caret) {
-      | CaretBase.Inner(n) => right_trim(n, content, Left)
-      | CaretBase.Outer => 0
-      },
-    )
+    );
   };
+  /* Graphemes of the printed boundary token before the Inner(n) caret,
+     and that token's length */
+  let split = (inner_n, side: Direction.t) =>
+    switch (boundary(side, content), boundary(side, printed)) {
+    | (Some(tok), Some(printed_tok)) =>
+      let k = Caret.inner_grapheme_offset(inner_n);
+      Some((
+        String.equal(tok, printed_tok)
+          ? k : Token.realign_offset(~before=tok, ~after=printed_tok, k),
+        Unicode.length(printed_tok),
+      ));
+    | _ => None
+    };
+  let (left, right) = char_selection_offsets(z);
+  (
+    switch (Option.bind(left, ~f=n => split(n, Left))) {
+    | Some((k, _)) => k
+    | None => 0
+    },
+    switch (Option.bind(right, ~f=n => split(n, Right))) {
+    | Some((k, len)) => len - k
+    | None => 0
+    },
+  );
 };
 
 /* Trim a printed selection string to account for char-level
- * boundaries. Takes the full printed text of selection.content
- * and trims characters from both ends as needed. */
-let trim_selected_text = (z: t, full: string): string =>
+ * boundaries. Takes the full printed text of `printed` (default
+ * selection.content; see selection_trim_offsets) and trims characters
+ * from both ends as needed. */
+let trim_selected_text =
+    (~printed: option(Segment.t)=?, z: t, full: string): string =>
   if (Selection.is_empty(z.selection)) {
     "";
   } else {
-    let (l, r) = selection_trim_offsets(z);
+    let (l, r) = selection_trim_offsets(~printed?, z);
     let total = Unicode.length(full);
     let len = total - l - r;
     if (len <= 0) {
