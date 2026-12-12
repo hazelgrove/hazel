@@ -520,7 +520,13 @@ let pre_unselect = (a: Action.move, z: t): t => {
     | End
     | Line(_)
     | Point(_)
-    | Goal(_) => z.selection.focus
+    | Goal(
+        Hole(_) | NextProblem(_) | TileId(_) | BindingSiteOfIndicatedVar |
+        FirstUseOfIndicatedBinding |
+        NextUseOfIndicatedVar |
+        CycleUsesOfIndicatedBinding,
+      ) =>
+      z.selection.focus
     };
   let landing_at_anchor = d != z.selection.focus;
   let target_caret: CaretBase.t =

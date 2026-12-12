@@ -55,8 +55,30 @@ module Update = {
              | Move(Point(_)) => Updated.Never
              | Select(All) => Never
              | Select(Resize(Point(_))) => Never
-             | Move(_)
-             | Select(_)
+             | Move(
+                 Start | End | Line(_) | Local(_) | Vertical(_) |
+                 Goal(
+                   Hole(_) | NextProblem(_) | TileId(_) |
+                   BindingSiteOfIndicatedVar |
+                   FirstUseOfIndicatedBinding |
+                   NextUseOfIndicatedVar |
+                   CycleUsesOfIndicatedBinding,
+                 ),
+               )
+             | Select(
+                 PointToPoint(_) | Smart(_) | Tile(_) | Term(_) | ToggleFocus |
+                 SetFocus(_) |
+                 Resize(
+                   Start | End | Line(_) | Local(_) | Vertical(_) |
+                   Goal(
+                     Hole(_) | NextProblem(_) | TileId(_) |
+                     BindingSiteOfIndicatedVar |
+                     FirstUseOfIndicatedBinding |
+                     NextUseOfIndicatedVar |
+                     CycleUsesOfIndicatedBinding,
+                   ),
+                 ),
+               )
              | Destruct(_)
              | Insert(_)
              | Put_down
