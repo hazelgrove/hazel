@@ -282,6 +282,9 @@ let handle_tuple_operation =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
+            /* Synthetic tuple of the analyzed pieces: it matches a fresh
+               synthesis of the argument, and intentionally differs from the
+               `arg_elab` that the evaluated `Ap` uses. */
             elab_term: {
               ...arg,
               term: Tuple([tup_info.elab_term, ...lab_elabs]),
@@ -488,6 +491,9 @@ let group_by_label_statics =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
+            /* Synthetic tuple of the analyzed pieces: it matches a fresh
+               synthesis of the argument, and intentionally differs from the
+               `arg_elab` that the evaluated `Ap` uses. */
             elab_term: {
               ...arg,
               term: Tuple([table_info.elab_term, pivot_elab]),
