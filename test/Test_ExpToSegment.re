@@ -82,6 +82,24 @@ let equivalent_to_make_term = (serialized: string) => {
   };
 };
 
+/* Like equivalent_to_make_term, but for inputs whose parsed segment does
+   not print back to the input text verbatim (e.g. multiholes, whose grout
+   prints as a space): only the segments are compared. */
+let segment_equivalent_to_make_term = (serialized: string) =>
+  switch (
+    Parser.to_term(serialized, ~root=Exp),
+    Parser.to_segment(serialized, ~root=Exp),
+  ) {
+  | (Some(exp), Some(seg)) =>
+    check(
+      segment,
+      "Make term segments equivalent: " ++ serialized,
+      seg,
+      exp_to_segment(exp),
+    )
+  | _ => Alcotest.fail("Failed to parse term")
+  };
+
 let type_equivalent_to_make_term = (type_serialized: string) => {
   let expr_serialized = "1:" ++ type_serialized;
   equivalent_to_make_term(expr_serialized);
@@ -204,17 +222,21 @@ let tests = (
         let hole: MPat.t = rewrap(EmptyHole: Grammar.mpat_term(_));
         check(
           bool,
-          "grout",
+          "a single convex grout",
           true,
-          List.exists(
-            any_to_segment(MPat(hole)),
-            ~f=
-              fun
-              | Piece.Grout(_) => true
-              | _ => false,
-          ),
+          switch (any_to_segment(MPat(hole))) {
+          | [Piece.Grout({shape: Convex, _})] => true
+          | _ => false
+          },
         );
       },
+    ),
+    test_case(
+      "A module pattern multihole prints its kids between grouts", `Quick, () =>
+      segment_equivalent_to_make_term("module M N = { let x = 1 } in M")
+    ),
+    test_case("An invalid module pattern prints its text", `Quick, () =>
+      segment_equivalent_to_make_term("module 1x = { let x = 1 } in M")
     ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
       switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
