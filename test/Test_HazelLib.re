@@ -305,6 +305,44 @@ let tests = (
         );
       },
     ),
+    /* the argument is bound in a fresh environment per call: one call's
+       argument is not seen by the next, and a function that ignores its
+       argument still returns */
+    test_case(
+      "the same function called twice, and one that ignores its argument",
+      `Quick,
+      () => {
+        let f = value("fun xs : [Int] -> xs");
+        check(
+          string,
+          "first call",
+          "[1,2]",
+          json(call(f, [as_js("[1,2]")])),
+        );
+        check(
+          string,
+          "second call, another argument",
+          "[3]",
+          json(call(f, [as_js("[3]")])),
+        );
+        check(
+          string,
+          "first argument again",
+          "[1,2]",
+          json(call(f, [as_js("[1,2]")])),
+        );
+        let k = value("fun x -> 7");
+        check(string, "ignores 1", "7", json(call(k, [num(1.)])));
+        check(
+          string,
+          "ignores a list",
+          "7",
+          json(call(k, [as_js("[1,2,3]")])),
+        );
+        let u = value("fun _ -> 7");
+        check(string, "a wildcard, no argument", "7", json(call(u, [])));
+      },
+    ),
     test_case(
       "a lever rule returns a command tree to interpret",
       `Quick,
