@@ -72,10 +72,11 @@ let compute_context =
  * Completing an incomplete `|` by swallowing everything after it as
  * body content produces wrong indentation for what should be siblings.
  *
- * Only tiles that still have their opening shard are completed. A tile
- * missing its opening shard (e.g. a leftover `)` after its `(` was deleted)
- * is backwards-incomplete: it does not open a block, so what follows it
- * must not become its child. */
+ * Only tiles that still have their opening shard (first shard 0) are
+ * completed. A tile whose first shard is not its opener (a leftover `)` after
+ * its `(` was deleted, or a leftover middle shard such as `then`, `else` or
+ * `in` after its opener was deleted) is backwards-incomplete: it does not open
+ * a block, so what follows it must not become its child. */
 let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
   let rec go = (acc, seg: Segment.t): Segment.t =>
     switch (seg) {

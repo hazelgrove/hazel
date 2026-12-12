@@ -1221,8 +1221,9 @@ let level_map_tests = [
   ),
 ];
 
-/* Issue 1783: a leftover closing delimiter (its opener deleted) must not
-   open a block over the code after it when indentation is recomputed. */
+/* Issue 1783: a leftover closing delimiter or middle shard (its opener
+   deleted) must not open a block over the code after it when indentation is
+   recomputed. */
 let deleted_opener_tests = [
   test_case(
     "reindent after deleting an opening paren does not indent what follows",
@@ -1237,6 +1238,48 @@ let deleted_opener_tests = [
         string,
         "no extra indent",
         "let a = 1)\nin\na",
+        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
+      );
+    },
+  ),
+  test_case(
+    "reindent after deleting fun does not indent what follows",
+    `Quick,
+    () => {
+      let z0 =
+        [Action.Paste("let go =\nfun x ->\nx\nin\ngo(1)")]
+        |> perform(Zipper.init());
+      let z =
+        [
+          move_point(~row=1, ~col=3, ()),
+          bsp,
+          bsp,
+          bsp,
+          Action.Format(Indent),
+        ]
+        |> perform(z0);
+      check(
+        string,
+        "no extra indent",
+        "let go =\n   x ->\n    x\nin\ngo(1)",
+        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
+      );
+    },
+  ),
+  test_case(
+    "reindent after deleting if does not indent what follows the leftover then/else",
+    `Quick,
+    () => {
+      let z0 =
+        [Action.Paste("let a =\nif true\nthen 1\nelse 2\nin\na")]
+        |> perform(Zipper.init());
+      let z =
+        [move_point(~row=1, ~col=2, ()), bsp, bsp, Action.Format(Indent)]
+        |> perform(z0);
+      check(
+        string,
+        "no extra indent",
+        "let a =\n   true\n  then 1\n  else 2\nin\na",
         Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
       );
     },
