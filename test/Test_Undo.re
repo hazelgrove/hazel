@@ -56,6 +56,89 @@ let text_of = (model: History.Model.t): string =>
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
+/* Pins */
+
+let focus_action = (a: Haz3lcore.Action.sample_focus): Page.Update.t =>
+  Globals(ActiveEditor(Project(SampleFocus(a))));
+/* The stack is never checked against samples during update. */
+let call_stack: Language.CallStack.t = [
+  {
+    id: Haz3lcore.Id.mk(),
+    name: Some("f"),
+    fn_def_id: None,
+  },
+];
+let pin: Page.Update.t = focus_action(TogglePin(call_stack, None));
+let focus_of = (model: History.Model.t): Language.Sample.Focus.t =>
+  Page.Update.get_editor(model.current).editor.state.zipper.refractors.
+    sample_focus;
+let pinned = (model: History.Model.t) =>
+  Option.is_some(focus_of(model).pinned_stack);
+
+/* Probe UI actions */
+
+/* "1" with a manual probe on it; placing one needs statics. */
+let with_probe = (): History.Model.t => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let m =
+    apply(mk_model(), insert("1"))
+    |> History.Update.calculate(
+         ~schedule_action=_ => (),
+         ~is_edited=true,
+         ~dynamics=false,
+       );
+  apply(m, Globals(ActiveEditor(Probe(ToggleManual))));
+};
+let probe_model = (model: History.Model.t): string => {
+  let z = Page.Update.get_editor(model.current).editor.state.zipper;
+  snd(List.hd_exn(z.refractors.manuals)).model;
+};
+/* The first manual probe's model after a probe-local action, as
+ * ProjectorView computes it. */
+let probe_updated =
+    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): string => {
+  let z = Page.Update.get_editor(model.current).editor.state.zipper;
+  let (id, entry: Haz3lcore.Refractors.entry) =
+    List.hd_exn(z.refractors.manuals);
+  let (module P) = Haz3lcore.ProjectorInit.to_module(Probe);
+  let syntax: Haz3lcore.Base.piece =
+    Secondary({
+      id: Haz3lcore.Id.mk(),
+      content: Whitespace(" "),
+    });
+  let info =
+    Haz3lcore.ProjectorInfo.mk_info(
+      Haz3lcore.ProjectorCore.mk(~id, Probe, syntax, entry.model),
+      ~sample_focus=z.refractors.sample_focus,
+      ~statics=Language.Statics.Map.empty,
+      ~dynamics=Language.Dynamics.Map.empty,
+      ~elaborated=None,
+    );
+  let action =
+    Haz3lcore.ProbeProj.sexp_of_action(a) |> Sexplib.Sexp.to_string;
+  P.update(entry.model, info, action);
+};
+/* A probe-local action on the first manual probe, as ProjectorView sends it. */
+let probe_local =
+    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): Page.Update.t =>
+  Globals(
+    ActiveEditor(Project(SetModel(0, Probe, probe_updated(model, a)))),
+  );
+/* Whether model_step keeps SetModel(0, kind, new_model) an undo step. */
+let model_step_historic =
+    (
+      before: CodeEditable.Model.t,
+      kind: Haz3lcore.ProjectorCore.Kind.t,
+      new_model: string,
+    )
+    : bool =>
+  CodeEditable.Update.model_step(
+    Project(SetModel(0, kind, new_model)),
+    before,
+    Updated.return(before),
+  ).
+    historic;
+
 let tests = (
   "Undo",
   [
@@ -343,6 +426,266 @@ let tests = (
           "undo reset the range",
           true,
           Option.is_none(m3.current.globals.visible_rows),
+        );
+      },
+    ),
+    test_case(
+      "unpinning is an undo step, and undoing it re-pins without touching the code",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, pin);
+        check(bool, "pinned", true, pinned(m2));
+        check(int, "pinning pushed an entry", 2, undo_len(m2));
+        let m3 = apply(m2, focus_action(Reset));
+        check(bool, "unpinned", false, pinned(m3));
+        check(int, "unpinning pushed an entry", 3, undo_len(m3));
+        let m4 = apply(m3, undo);
+        check(
+          bool,
+          "undo restores the pin and the focus that came with it",
+          true,
+          Language.Sample.Focus.equal(focus_of(m4), focus_of(m2)),
+        );
+        check(string, "and leaves the code alone", t1, text_of(m4));
+        let m5 = apply(m4, redo);
+        check(bool, "redo unpins again", false, pinned(m5));
+        check(string, "still leaving the code alone", t1, text_of(m5));
+      },
+    ),
+    test_case(
+      "re-pinning to a different call is an undo step; undo restores the first pin",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let other: Language.CallStack.t = [
+          {
+            id: Haz3lcore.Id.mk(),
+            name: Some("g"),
+            fn_def_id: None,
+          },
+        ];
+        let m2 = apply(m1, pin);
+        let m3 = apply(m2, focus_action(TogglePin(other, None)));
+        check(int, "re-pin pushed an entry", 3, undo_len(m3));
+        check(
+          bool,
+          "pin changed",
+          false,
+          Language.Sample.Focus.equal(focus_of(m3), focus_of(m2)),
+        );
+        let m4 = apply(m3, undo);
+        check(
+          bool,
+          "undo restores the first pin",
+          true,
+          Language.Sample.Focus.equal(focus_of(m4), focus_of(m2)),
+        );
+        check(
+          string,
+          "and leaves the code alone",
+          text_of(m1),
+          text_of(m4),
+        );
+      },
+    ),
+    test_case(
+      "Capture while pinned is a real focus move but not an undo step",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 = apply(m1, pin);
+        let capture: Language.Sample.Capture.t = {
+          probe_id: Haz3lcore.Id.mk(),
+          time: 1.0,
+          seq: 7,
+          call_stack,
+          step_start: 0,
+          step_end: 1,
+        };
+        let m3 = apply(m2, focus_action(Capture(capture, None)));
+        check(
+          bool,
+          "focus changed",
+          false,
+          Language.Sample.Focus.equal(focus_of(m3), focus_of(m2)),
+        );
+        check(bool, "still pinned", true, pinned(m3));
+        check(int, "pushed nothing", undo_len(m2), undo_len(m3));
+      },
+    ),
+    test_case(
+      "pin via Probe(Pin) then Reset: undo twice unpins and leaves the code alone",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 =
+          apply(
+            m1,
+            Globals(
+              ActiveEditor(Probe(Pin(call_stack, Haz3lcore.Id.mk()))),
+            ),
+          );
+        check(bool, "pinned", true, pinned(m2));
+        let m3 = apply(m2, focus_action(Reset));
+        check(bool, "unpinned", false, pinned(m3));
+        let m4 = apply(m3, undo);
+        check(bool, "first undo re-pins", true, pinned(m4));
+        let m5 = apply(m4, undo);
+        check(bool, "second undo unpins", false, pinned(m5));
+        check(string, "code untouched", text_of(m1), text_of(m5));
+      },
+    ),
+    test_case(
+      "undo after pinning unpins; focus moves are not undo steps",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, focus_action(SetIndex(0)));
+        let m3 = apply(m2, focus_action(Reset));
+        check(int, "focus moves pushed nothing", 1, undo_len(m3));
+        let m4 = apply(m3, pin);
+        let m5 = apply(m4, undo);
+        check(bool, "undo unpins", false, pinned(m5));
+        check(string, "and leaves the code alone", t1, text_of(m5));
+      },
+    ),
+    test_case(
+      "probe actions that only change global settings are not undo steps",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let n = undo_len(m1);
+        let m2 = apply(m1, probe_local(m1, ChangeLength(0, 40)));
+        let m3 = apply(m2, probe_local(m2, ToggleWindowMode));
+        let m4 = apply(m3, probe_local(m3, ResetSettings));
+        check(int, "pushed nothing", n, undo_len(m4));
+      },
+    ),
+    test_case(
+      "Shift+Esc to unpin leaves one undo step, which re-pins",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, pin);
+        /* the Shift+Esc handler's two dispatches */
+        let m3 = apply(m2, probe_local(m2, ResetSettings));
+        let m4 = apply(m3, focus_action(Reset));
+        check(bool, "unpinned", false, pinned(m4));
+        check(int, "one step", undo_len(m2) + 1, undo_len(m4));
+        check(bool, "one undo re-pins", true, pinned(apply(m4, undo)));
+      },
+    ),
+    test_case(
+      "opening or closing a probe dropdown is not an undo step",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, probe_local(m1, ToggleDropdown("d")));
+        check(
+          bool,
+          "the model changed (repaint counter)",
+          false,
+          String.equal(probe_model(m1), probe_model(m2)),
+        );
+        let m3 = apply(m2, probe_local(m2, SetDropdown(None)));
+        check(int, "pushed nothing", undo_len(m1), undo_len(m3));
+        Haz3lcore.ProbeProj.Settings.reset_mode();
+      },
+    ),
+    test_case(
+      "a probe action that changes the probe is an undo step",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, probe_local(m1, ToggleAutoRich));
+        check(int, "pushed an entry", undo_len(m1) + 1, undo_len(m2));
+        check(
+          string,
+          "undo restores the probe",
+          probe_model(m1),
+          probe_model(apply(m2, undo)),
+        );
+      },
+    ),
+    test_case(
+      "SetModel on an ephemeral probe is an undo step only if it changes the probe",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let changed = probe_updated(m1, ToggleAutoRich);
+        let before = Page.Update.get_editor(m1.current);
+        let z = before.editor.state.zipper;
+        /* turn the manual probe into an ephemeral (auto-probe) one */
+        let (id, entry) = List.hd_exn(z.refractors.manuals);
+        let zipper = {
+          ...z,
+          refractors: {
+            ...z.refractors,
+            manuals: [],
+            multis: {
+              ...z.refractors.multis,
+              ephemerals: Haz3lcore.Id.Map.singleton(id, entry),
+            },
+          },
+        };
+        let before = {
+          ...before,
+          editor: {
+            ...before.editor,
+            state: {
+              ...before.editor.state,
+              zipper,
+            },
+          },
+        };
+        check(
+          bool,
+          "same model: no step",
+          false,
+          model_step_historic(before, Probe, entry.model),
+        );
+        check(
+          bool,
+          "changed model: a step",
+          true,
+          model_step_historic(before, Probe, changed),
+        );
+      },
+    ),
+    test_case(
+      "SetModel on a syntax projector is an undo step only if it changes the model",
+      `Quick,
+      () => {
+        /* recalculate so the syntax cache sees the new projector */
+        let m1 =
+          apply(
+            apply(mk_model(), insert("1")),
+            Globals(ActiveEditor(Project(SetIndicated(Specific(Fold))))),
+          )
+          |> History.Update.calculate(
+               ~schedule_action=_ => (),
+               ~is_edited=true,
+               ~dynamics=false,
+             );
+        let before = Page.Update.get_editor(m1.current);
+        let id = List.hd_exn(before.editor.syntax.projector_list);
+        let model =
+          Haz3lcore.Id.Map.find_exn(before.editor.syntax.projectors, id).
+            model;
+        check(
+          bool,
+          "same model: no step",
+          false,
+          model_step_historic(before, Fold, model),
+        );
+        check(
+          bool,
+          "changed model: a step",
+          true,
+          model_step_historic(before, Fold, model ++ " "),
         );
       },
     ),

@@ -19,6 +19,78 @@ module Update = {
 
   exception CantReset;
 
+  /* Setting, changing or clearing a pin is an undo step, whichever action
+   * did it. Other focus moves stay out of history, as Action.is_historic
+   * says: this deliberately overrides it for SampleFocus. */
+  let pin_step =
+      (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
+    let pin = (m: Model.t) => {
+      let f = m.editor.state.zipper.refractors.sample_focus;
+      (f.pinned_stack, f.pinned_span);
+    };
+    let (stack_b, span_b) = pin(before);
+    let (stack_a, span_a) = pin(u.model);
+    let changed =
+      !Option.equal(Language.CallStack.equal, stack_a, stack_b)
+      || !Option.equal(Language.Sample.equal_span_ref, span_a, span_b);
+    {
+      ...u,
+      historic: u.historic || changed,
+    };
+  };
+
+  /* A SetModel is an undo step only if undo would visibly restore
+   * something. Probe actions that change only global settings (held
+   * outside the undo snapshot) or a repaint counter return a model that
+   * is the same for history. */
+  let model_step =
+      (action: Action.t, before: Model.t, u: Updated.t(Model.t))
+      : Updated.t(Model.t) =>
+    switch (action) {
+    | Project(SetModel(idx, kind, new_model)) =>
+      let old_model =
+        ProjectorPerform.model_at(
+          ~projector_list=before.editor.syntax.projector_list,
+          ~projectors=before.editor.syntax.projectors,
+          before.editor.state.zipper,
+          kind,
+          idx,
+        );
+      switch (old_model) {
+      | Some(old_model)
+          when ProjectorInit.same_for_history(kind, old_model, new_model) => {
+          ...u,
+          historic: false,
+        }
+      | Some(_)
+      | None => u
+      };
+    | Project(
+        SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
+        SampleFocus(_) |
+        Escape(_) |
+        EscapeToLineEnd(_),
+      )
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Cut
+    | Move(_)
+    | Select(_)
+    | Unselect(_)
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => u
+    };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) =>
@@ -77,7 +149,9 @@ module Update = {
              | Probe(_) => Never
              };
            },
-         );
+         )
+      |> pin_step(model)
+      |> model_step(action, model);
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
