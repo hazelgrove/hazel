@@ -291,7 +291,8 @@ let level_of = (seg: Segment.t): option(Segment.SecondaryCollection.level) =>
   | [p, ..._] =>
     switch (Stdlib.Hashtbl.find_opt(levels^, Piece.id(p))) {
     | Some(l) when phys_equal(l.l_seg, seg) => Some(l)
-    | _ => None
+    | Some(_)
+    | None => None
     }
   | [] => None
   };
@@ -324,7 +325,8 @@ let skel_of = (~sort: Sort.t, seg: Segment.t): Skel.t =>
   switch (level_of(seg)) {
   | Some({l_skel: Some(skel), l_arr, _})
       when sort != Mod && sort != Sig || !has_concave_grout(l_arr) => skel
-  | _ => Segment.skel(~sort, seg)
+  | Some(_)
+  | None => Segment.skel(~sort, seg)
   };
 
 let sort_of = (skel: Skel.t, seg: Segment.t): Sort.t =>
@@ -1573,13 +1575,29 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       let t =
         switch (l) {
         | Typ(t) => t
-        | _ => derived_hole(Typ.hole, l)
+        | Exp(_)
+        | Pat(_)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Any(_) => derived_hole(Typ.hole, l)
         };
 
       let arg =
         switch (kid) {
         | Typ(arg) => arg
-        | _ => derived_hole(Typ.hole, kid)
+        | Exp(_)
+        | Pat(_)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Any(_) => derived_hole(Typ.hole, kid)
         };
       ret(
         Unknown(

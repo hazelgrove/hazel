@@ -60,6 +60,29 @@ let typed_parses_agree = (s: string) => {
     result.completed_seg,
   );
 };
+
+/* The form of a module or signature item, to pin how items split */
+let mod_form = (m: Language.Mod.t): string =>
+  switch (m.term) {
+  | Invalid(_) => "Invalid"
+  | EmptyHole => "EmptyHole"
+  | MultiHole(_) => "MultiHole"
+  | ModLet(_) => "ModLet"
+  | ModType(_) => "ModType"
+  | ModExp(_) => "ModExp"
+  | ModuleMod(_) => "ModuleMod"
+  | ModVal(_) => "ModVal"
+  };
+let sig_form = (s: Language.Sig.t): string =>
+  switch (s.term) {
+  | Invalid(_) => "Invalid"
+  | EmptyHole => "EmptyHole"
+  | MultiHole(_) => "MultiHole"
+  | SigLet(_) => "SigLet"
+  | SigType(_) => "SigType"
+  | SigModule(_) => "SigModule"
+  };
+
 /* A `|`…`=>` tile asked for at Mod: Rule has rows only at Rul and
    Drv(Exp), so classify_label stamps (Compound(Rule), Sort.Any). */
 let rule_at_mod = () =>
@@ -602,6 +625,41 @@ let tests =
             ),
           );
         },
+      ),
+      /* A missing `;` leaves concave grout between items, which only a
+         Mod/Sig-sorted skel reads as an item separator, so the Exp-sorted
+         skel recorded by secondary collection must not be reused there */
+      test_case("Module items stay apart across a missing `;`", `Quick, () =>
+        switch (parse_exp({|{ let x = 1 let y = 2 }|}).term) {
+        | Module(items) =>
+          check(
+            Alcotest.(list(string)),
+            "item forms",
+            ["ModLet", "ModExp"],
+            List.map(~f=mod_form, items),
+          )
+        | _ => Alcotest.fail("expected a module")
+        }
+      ),
+      test_case("Signature items stay apart across a missing `;`", `Quick, () =>
+        switch (
+          parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term
+        ) {
+        | Let({term: Asc(_, {term: Sig(Open(items)), _}), _}, _, _) =>
+          check(
+            Alcotest.(list(string)),
+            "the first let is an item of its own",
+            ["SigLet"],
+            List.map(~f=sig_form, items) |> List.take(_, 1),
+          );
+          check(
+            Alcotest.bool,
+            "the second let is not inside it",
+            true,
+            List.length(items) > 1,
+          );
+        | _ => Alcotest.fail("expected a let ascribed a signature")
+        }
       ),
       /* a parse makes the ids of terms it builds itself (a singleton
          labeled tuple, a cross-sort hole, a pattern label's hole, a stray

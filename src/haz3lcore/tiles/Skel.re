@@ -120,7 +120,8 @@ module Stacks = {
           && Precedence.associativity(prec') != Some(Left)
         | Convex => false
         }
-      | _ => false
+      | (None, _)
+      | (Some(_), []) => false
       };
     let (chain, shunted) =
       binds_looser ? ([], stacks.shunted) : pop_chain(stacks.shunted);

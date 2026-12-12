@@ -1496,7 +1496,9 @@ module SecondaryCollection = {
       } else {
         switch (arr[i]) {
         | Piece.Secondary(s) => go(i - 1, [s, ...acc])
-        | _ => acc
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => acc
         };
       };
     go(idx - 1, []);
@@ -1511,7 +1513,9 @@ module SecondaryCollection = {
       } else {
         switch (arr[i]) {
         | Piece.Secondary(s) => go(i + 1, [s, ...acc])
-        | _ => List.rev(acc)
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => List.rev(acc)
         };
       };
     go(idx + 1, []);
@@ -1660,7 +1664,8 @@ module SecondaryCollection = {
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);
               collect_from_seg(levels, inner_seg, acc);
-            | _ => acc
+            | None
+            | Some(Piece.Grout(_) | Piece.Secondary(_)) => acc
             },
         ~init=acc,
         root_indices,
