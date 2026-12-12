@@ -261,6 +261,28 @@ type spec = p(Zipper.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type transitionary_spec = p(string);
 
+/* Where the selection should land after each structural edit above: on the
+   cell that was created, on the parent of a removed premise, or on the cell's
+   new place after a pop/push. Each takes the same arguments as its edit. */
+let pos_after_add_premise = (~pos, ~index): pos => {
+  let (i, tree_pos) = get_trees_pos(pos);
+  Trees(i, Tree.pos_child(tree_pos, index));
+};
+
+let pos_after_add_abbr = (~index): pos => Trees(index, Value);
+
+let pos_after_del_premise = (m: p('a), ~pos): pos =>
+  switch (get_trees_pos(pos)) {
+  | (index, Value) =>
+    Trees(max(0, min(index, List.length(m.trees) - 2)), Value)
+  | (i, pos) => Trees(i, snd(Tree.pos_split_last(pos)))
+  };
+
+let pos_after_pop_premise = (~pos): pos =>
+  Trees(fst(get_trees_pos(pos)), Value);
+
+let pos_after_push_premise = (~pos): pos => pos;
+
 let farthest_pos = (pos: pos, editors: p('a)): pos =>
   switch (pos) {
   | Prelude => Prelude

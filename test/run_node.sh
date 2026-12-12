@@ -13,7 +13,8 @@ export QCHECK_SEED="${QCHECK_SEED:-42}"
 # Node.js flags:
 #  --stack-size=8192: increase stack to 8MB for deeply recursive tests
 #    (e.g., Pattern Coverage Checker)
-#  --require idb_stub.js: provide minimal IndexedDB globals for Node.js
+#  --require idb_stub.js: provide minimal browser globals (IndexedDB, document
+#    listeners) for Node.js
 #    (Ezjs_idb captures IDBKeyRange at module init time)
 
 if [ -z "$IDB_STUB" ] || [ -z "$TEST_JS" ]; then

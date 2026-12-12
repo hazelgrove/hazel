@@ -797,12 +797,22 @@ module View = {
       ) => {
     let eds = model.editors;
 
+    /* Apply a structural edit and move the selection to the cell it affected. */
+    let edit_and_select = (~edit, ~select) =>
+      Ui_effect.Many([
+        inject(MapEditor(edit)),
+        signal(MakeActive(InCell(select, MainEditor))),
+      ]);
+
     let add_premise_btn_view = (~pos: DerivationExercise.pos, ~index: int) =>
       div(
         ~attrs=[
           Attr.class_("add-premise-btn"),
           Attr.on_click(_ =>
-            inject(MapEditor(DerivationExercise.add_premise(~pos, ~index)))
+            edit_and_select(
+              ~edit=DerivationExercise.add_premise(~pos, ~index),
+              ~select=DerivationExercise.pos_after_add_premise(~pos, ~index),
+            )
           ),
         ],
         [],
@@ -811,7 +821,11 @@ module View = {
     let del_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
         Icons.trash,
-        _ => inject(MapEditor(DerivationExercise.del_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.del_premise(~pos),
+            ~select=DerivationExercise.pos_after_del_premise(eds, ~pos),
+          ),
         ~tooltip=
           switch (pos) {
           | Trees(_, Value) => "Delete Abbr"
@@ -822,14 +836,22 @@ module View = {
     let pop_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
         Icons.export,
-        _ => inject(MapEditor(DerivationExercise.pop_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.pop_premise(~pos),
+            ~select=DerivationExercise.pos_after_pop_premise(~pos),
+          ),
         ~tooltip="Pop out to Abbr",
       );
 
     let push_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
         Icons.import,
-        _ => inject(MapEditor(DerivationExercise.push_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.push_premise(~pos),
+            ~select=DerivationExercise.pos_after_push_premise(~pos),
+          ),
         ~tooltip="Push back Abbr",
       );
 
@@ -1100,7 +1122,10 @@ module View = {
         ~attrs=[
           Attr.class_("add-abbr-btn"),
           Attr.on_click(_ =>
-            inject(MapEditor(DerivationExercise.add_abbr(~index)))
+            edit_and_select(
+              ~edit=DerivationExercise.add_abbr(~index),
+              ~select=DerivationExercise.pos_after_add_abbr(~index),
+            )
           ),
         ],
         [
