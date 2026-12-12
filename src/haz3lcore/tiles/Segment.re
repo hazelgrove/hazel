@@ -213,7 +213,11 @@ let fresh_line_prefix =
 /* [t] heads a member of an enclosing member level in [parent_sorts]: a
    sig's `let` or `module`, whose one-token label also spells a variable.
    An operand below that level ends before it, as before the member's `;`,
-   and the member level takes it */
+   and the member level takes it. Only the operand loops a sig member's
+   tail reaches check it: Pat (`let x`), Typ (`let x : Int`) and MPat
+   (`module N : {}`). No sig form ends in a TPat or an Exp, and under a
+   module the member labels (`let =`, `type =`, `module =`) already fail
+   to remold at an operand sort. */
 let heads_member_of = (parent_sorts: list(Sort.t), t: Tile.t): bool =>
   Form.is_member_label(Tile.label(t))
   && List.exists(
@@ -588,7 +592,6 @@ and remold_tpat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_tpat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
-    | Tile(t) when heads_member_of(parent_sorts, t) => ([], shape, seg)
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
       | None => ([], shape, seg)
@@ -649,7 +652,6 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_exp_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
-    | Tile(t) when heads_member_of(parent_sorts, t) => ([], shape, seg)
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
       | None => ([], shape, seg)

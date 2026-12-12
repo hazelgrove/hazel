@@ -746,6 +746,11 @@ let counter_unfinished = "module Counter = {\n  let start = 0;\n  let next = (st
 /* a signature's members: `let` and `module` head a member only there */
 let sig_counter = "module M : {\n  let x : Int\n} = {\n  let x = 1\n} in\nM.x";
 
+/* the last sig member ends in a pattern (an unannotated `let`) or a
+   module pattern's signature (a `module`), not a type */
+let sig_unannotated = "module M : {\n  let x\n} = {\n  let x = 1\n} in\nM.x";
+let sig_module = "module M : {\n  module N : {}\n} = {\n  module N = {}\n} in\n1";
+
 /* a member head typed (a prefix of a keyword, `t` of `type`, starts a
    member as any variable does): the last state has [synth] shards
    synthesized (an unfinished member's), and the line [marked] holding the
@@ -771,6 +776,27 @@ let member_head = ((name, root, src, after, keys, synth, marked), ()) => {
     true,
     List.mem(
       marked,
+      List.map(String.trim, String.split_on_char('\n', text(z))),
+    ),
+  );
+};
+
+/* remold ignores layout: a sig `let` typed on the same line as a sig
+   member, with no `;` between, also starts a member, as after a `;` */
+let sig_member_same_line = () => {
+  let z0 = at_line(~root=Sort.Exp, sig_counter, "  let x : Int");
+  let z =
+    String.fold_left(
+      (z, c) => perform(~root=Sort.Exp, z, Insert(String.make(1, c))),
+      z0,
+      " let y : Int",
+    );
+  check(
+    bool,
+    "the missing `;` marked between the members",
+    true,
+    List.mem(
+      "let x : Int ~let y : Int",
       List.map(String.trim, String.split_on_char('\n', text(z))),
     ),
   );
@@ -830,6 +856,24 @@ let member_head_cases = [
     "module N : {}",
     0,
     "~module N : {}",
+  ),
+  (
+    "a sig `let` after an unannotated sig `let`",
+    Sort.Exp,
+    sig_unannotated,
+    "  let x",
+    "let y : Int",
+    0,
+    "~let y : Int",
+  ),
+  (
+    "a sig `let` after a sig `module`",
+    Sort.Exp,
+    sig_module,
+    "  module N : {}",
+    "let y : Int",
+    0,
+    "~let y : Int",
   ),
   /* the unfinished member gets its `)` and `;`; z and after are apart by
      the missing `;`'s grout */
@@ -1427,6 +1471,13 @@ let tests = (
         test_case("a member head: " ++ name, `Quick, member_head(c)),
       member_head_cases,
     )
+  @ [
+    test_case(
+      "a member head: a sig `let` on the same line as a sig member",
+      `Quick,
+      sig_member_same_line,
+    ),
+  ]
   @ List.map(
       ((name, _, _, _) as c) =>
         test_case(
