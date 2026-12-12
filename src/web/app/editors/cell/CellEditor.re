@@ -22,6 +22,19 @@ module Model = {
     },
     result: EvalResult.Model.init,
   };
+
+  /* The cell with [editor] as its main editor, keeping the cell's calculated
+     statics, dynamics and context menu. Modes that keep a cell's text
+     separately from the cell use this to run an action on their own text
+     against the cell's statics. */
+  let with_editor = (editor: Editor.t, model: t): t => {
+    ...model,
+    editor: {
+      ...model.editor,
+      editor,
+    },
+  };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,

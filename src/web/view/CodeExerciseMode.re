@@ -336,13 +336,7 @@ module Update = {
           ~settings,
           ~read_only=!CodeExercise.is_editable(pos, ~instructor_mode),
           MainEditor(action),
-          {
-            ...cell,
-            editor: {
-              ...cell.editor,
-              editor,
-            },
-          },
+          CellEditor.Model.with_editor(editor, cell),
         );
       {
         ...model,

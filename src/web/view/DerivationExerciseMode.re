@@ -294,13 +294,7 @@ module Update = {
           ~read_only=
             !Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model),
           MainEditor(action),
-          {
-            ...cell,
-            editor: {
-              ...cell.editor,
-              editor,
-            },
-          },
+          CellEditor.Model.with_editor(editor, cell),
         );
       {
         ...model,
