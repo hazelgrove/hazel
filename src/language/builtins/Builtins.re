@@ -51,12 +51,11 @@ let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 
 exception HazelFnNotRecursiveFunction(Var.t);
 
-/* A Hazel-defined builtin is closed over the environment of the builtins
-   declared before it, so the builtin names in its body resolve there and
-   not in the scope of whoever calls it (a user's `let drop = ...` must not
-   change what `slice` does). Left open, the FixF would be closed over the
-   call-site environment when it is looked up. */
-/* Close each Hazel-defined builtin over `env` extended with those before it. */
+/* Close each Hazel-defined builtin over `env` extended with those before it,
+   so the builtin names in its body resolve there and not in the scope of
+   whoever calls it (a user's `let drop = ...` must not change what `slice`
+   does). Left open, the FixF would be closed over the call-site environment
+   when it is looked up. */
 let close_hazel_fns =
     (env: Environment.t(Exp.t), fns: list(hazel_fn)): Environment.t(Exp.t) =>
   List.fold_left(
