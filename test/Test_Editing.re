@@ -3301,6 +3301,25 @@ let rec find_tiles_by_label =
     seg,
   );
 
+/* Fail unless every tile labelled `label` in `z` is molded at `sort`. */
+let check_tile_sorts = (label: list(string), sort: Sort.t, z: Zipper.t) =>
+  switch (find_tiles_by_label(label, Zipper.zip(z))) {
+  | [] =>
+    Alcotest.fail("No tiles found for " ++ String.concat(~sep=" ", label))
+  | tiles =>
+    List.iter(
+      ~f=
+        (t: Tile.t) =>
+          Alcotest.check(
+            Alcotest.testable(Sort.pp, Sort.equal),
+            String.concat(~sep=" ", label) ++ " sort",
+            sort,
+            Tile.mold(t).out,
+          ),
+      tiles,
+    )
+  };
+
 let remold_sort_tests = [
   /* BUG: Type `1:(Int)`, place caret inside parens at `1:(Int|)`,
    * press space. The parentheses should remain molded as Typ (they
@@ -3357,6 +3376,71 @@ let remold_sort_tests = [
           paren_tiles,
         )
       };
+    },
+  ),
+  /* #2340: typing `)` against `in` splits the token `Intin` and puts
+   * down both the `)` and the `in`, completing two tiles at once. The
+   * `Int` must be molded as a type, not left as an expression. */
+  test_case(
+    "Remold: closing parens against `in` in type alias keeps Typ",
+    `Quick,
+    () => {
+      let z =
+        mk({|type T = + A + B(Int¦in|})
+        @ [Insert(")")]
+        |> perform(Zipper.init());
+      check(string, "text", "type T = + A + B(Int)¦in?", printer(z));
+      check_tile_sorts(["Int"], Typ, z);
+      check_tile_sorts(["(", ")"], Typ, z);
+    },
+  ),
+  test_case(
+    "Remold: closing parens against `in` in let annotation keeps Typ",
+    `Quick,
+    () => {
+      let z =
+        mk({|let x : (Int¦in|}) @ [Insert(")")] |> perform(Zipper.init());
+      check(string, "text", "let x : (Int)¦in?", printer(z));
+      check_tile_sorts(["Int"], Typ, z);
+    },
+  ),
+  test_case(
+    "Remold: closing parens against `in` in let pattern keeps Pat",
+    `Quick,
+    () => {
+      let z = mk({|let (x¦in|}) @ [Insert(")")] |> perform(Zipper.init());
+      check_tile_sorts(["x"], Pat, z);
+    },
+  ),
+  test_case(
+    "Remold: typing `Int` after `(` in a type alias is molded Typ",
+    `Quick,
+    () => {
+      let z =
+        mk({|type T = + A + B(¦|})
+        @ string_to_ltr_actions("Int")
+        |> perform(Zipper.init());
+      check_tile_sorts(["Int"], Typ, z);
+    },
+  ),
+  test_case(
+    "Remold: closing parens against `in` in type alias pattern keeps TPat",
+    `Quick,
+    () => {
+      let z =
+        mk({|type (a¦in|}) @ [Insert(")")] |> perform(Zipper.init());
+      check_tile_sorts(["a"], TPat, z);
+    },
+  ),
+  test_case(
+    "Remold: bare expression token in a module body is molded Exp",
+    `Quick,
+    () => {
+      let z =
+        mk({|module M = {¦}|})
+        @ string_to_ltr_actions("x")
+        |> perform(Zipper.init());
+      check_tile_sorts(["x"], Exp, z);
     },
   ),
 ];

@@ -56,27 +56,32 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
+  /* Whether the token belongs in a sort: by its expansion there if it
+     is an expanding token (keyword, delimiter), else by having a mold
+     of that sort. Checking expansions alone would send every
+     non-expanding token (e.g. `Int`) to the parent sort, mis-molding it
+     wherever that differs from the local sort, e.g. `Int` after the `(`
+     of `type T = B(` (#2340). Expanding tokens keep the expansion test:
+     they can also have fallback atomic molds (e.g. `let` in a pattern),
+     which must not pre-empt their expansion. */
+  let expands =
+    List.Assoc.mem(Form.Expansion.expansions, t, ~equal=String.equal);
+  let admits = (sort: Sort.t): bool =>
+    expands
+      ? Option.is_some(Form.Expansion.try_get(sort, t))
+      : !List.is_empty(Form.remold_candidates([t], sort));
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
   if (String.equal(t, ";")
       && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
     parent_sort;
-  } else {
+  } else if (admits(local_sort)) {
     /* Default: local-first with parent fallback */
-    switch (Form.Expansion.try_get(local_sort, t)) {
-    | Some(_) => local_sort
-    | None =>
-      /* In Mod context, try Exp since bare expressions are valid module items.
-         This mirrors remold_mod which also falls back to Exp. */
-      if (local_sort == Sort.Mod) {
-        switch (Form.Expansion.try_get(Exp, t)) {
-        | Some(_) => Exp
-        | None => parent_sort
-        };
-      } else {
-        parent_sort;
-      }
-    };
+    local_sort;
+  } else if (local_sort == Sort.Mod && admits(Exp)) {
+    Exp;
+  } else {
+    parent_sort;
   };
 };
 
