@@ -69,6 +69,10 @@ let click_glyph = (~double=false, ~key=?, ()): (list(string), bool) => {
   switch (key) {
   | Some(k) =>
     let key_fields = [
+      (
+        "preventDefault",
+        Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ())),
+      ),
       ("key", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k))),
       ("code", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k))),
       ("ctrlKey", Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js._false)),
