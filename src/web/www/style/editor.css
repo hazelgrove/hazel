@@ -210,9 +210,6 @@ svg.shard.indicated {
 svg.shard.indicated > path {
   fill: var(--sort-shard);
 }
-svg.shard.indicated.caret > path {
-  fill: var(--sort-shard-caret);
-}
 
 svg.shard.selected {
   z-index: var(--select-z);
@@ -351,11 +348,8 @@ svg.shard.selected.buffer-parsed > path {
 
 .var-highlight {
   border-bottom: 2.3px dotted;
-  box-sizing: border-box;
-}
-
-.var-highlight {
   border-bottom-color: var(--sort-token);
+  box-sizing: border-box;
   background-color: color-mix(in srgb, var(--sort-token) 10%, transparent);
 }
 
