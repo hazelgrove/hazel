@@ -8,7 +8,8 @@ open Web;
    have no layout of their own, and asking a tile with no layout for its
    shards used to fail the whole view (find_shards: sel_of_tile). */
 
-let src = "let ^dbl = " ++ Test_UserLivelits.dbl_def ++ " in ^^livelit(^dbl(21))";
+let src =
+  "let ^dbl = " ++ Test_UserLivelits.dbl_def ++ " in ^^livelit(^dbl(21))";
 
 let tests = (
   "Highlight.color",
