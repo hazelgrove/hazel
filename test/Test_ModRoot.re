@@ -540,7 +540,11 @@ let tests = (
     test_case("term_of_mod", `Quick, term_of_mod_matches),
     test_case("stray line above a member", `Quick, stray_line),
     test_case("last slot keyed by root", `Quick, last_slot_keyed_by_root),
-    test_case("the semantic term at a Mod root", `Quick, sem_at_root),
+    test_case(
+      "the semantic term at a Mod root",
+      `Quick,
+      ModHarness.under_both(sem_at_root),
+    ),
     test_case("corpus mega-mod-1k", `Quick, corpus),
     test_case("a member edit at depth 1", `Quick, member_edit(("11", "13"))),
     test_case("a member edit at depth 2", `Quick, member_edit(("21", "23"))),
@@ -572,7 +576,11 @@ let tests = (
   ]
   @ List.map(
       ((name, case)) =>
-        test_case("a missing `;`: " ++ name, `Quick, missing_semi(case)),
+        test_case(
+          "a missing `;`: " ++ name,
+          `Quick,
+          ModHarness.under_both(missing_semi(case)),
+        ),
       missing_semi_cases,
     )
   @ List.map(
