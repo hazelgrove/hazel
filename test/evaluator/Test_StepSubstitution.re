@@ -2,9 +2,9 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-/* Steps that substitute into a body (let, function application, case
-   selection) record which variables they substitute, so the stepper can
-   show them next to the step. */
+/* Steps that substitute into a body (let, theorem, fixpoint unrolling, type
+   and function application, case selection) record which variables they
+   substitute, so the stepper can show them next to the step. */
 
 let step_kind =
   testable(Fmt.using(Transition.show_step_kind, Fmt.string), Poly.equal);
@@ -218,6 +218,45 @@ let tests = (
            ~hover_vars=[],
          )
     ),
+    test_case("Theorem binding names its variable", `Quick, () =>
+      first_kind(
+        fun
+        | Transition.TheoremBind(_) => true
+        | _ => false,
+        "theorem t = true in 0",
+      )
+      |> check_step(
+           ~kind=TheoremBind("t"),
+           ~justification="theorem substitution for t",
+           ~hover_vars=[],
+         )
+    ),
+    test_case("Fixpoint unrolling lists the recursive names", `Quick, () =>
+      first_kind(
+        fun
+        | Transition.FixUnwrap(_) => true
+        | _ => false,
+        "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(1)",
+      )
+      |> check_step(
+           ~kind=FixUnwrap(["f"]),
+           ~justification="unroll fixpoint",
+           ~hover_vars=["f"],
+         )
+    ),
+    test_case("Type function application lists its type variable", `Quick, () =>
+      first_kind(
+        fun
+        | Transition.TypFunAp(_) => true
+        | _ => false,
+        "(typfun a -> fun (x : a) -> x)@<Int>(1)",
+      )
+      |> check_step(
+           ~kind=TypFunAp(["a"]),
+           ~justification="apply type function",
+           ~hover_vars=["a"],
+         )
+    ),
     test_case(
       "Non-binding steps have no hover variables",
       `Quick,
@@ -253,13 +292,10 @@ let tests = (
             InvalidStep,
             VarLookup,
             Seq,
-            TheoremBind,
             RecordTheorem,
             WrapClosure,
-            FixUnwrap,
             FixClosure,
             UpdateTest,
-            TypFunAp,
             DeferredAp,
             AscriptionTypAp,
             AscriptionAp,

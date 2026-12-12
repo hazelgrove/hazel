@@ -101,16 +101,17 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  /* LetBind, FunAp and CaseApply carry the variables the step
-     substitutes, in pattern order; see stepper_justification_vars. */
+  /* Every step that binds names in a body carries the names it binds, in
+     pattern order: LetBind, TheoremBind, FixUnwrap, TypFunAp (type
+     variables), FunAp and CaseApply. See stepper_justification_vars. */
   | LetBind(list(string))
-  | TheoremBind
+  | TheoremBind(string)
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
+  | TypFunAp(list(string))
   | FunAp(list(string))
   | DeferredAp
   | AscriptionTypAp
@@ -159,9 +160,9 @@ let provenance_of_kind: step_kind => provenance =
   | VarLookup
   | Seq
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | UpdateTest
-  | TypFunAp
+  | TypFunAp(_)
   | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
@@ -174,7 +175,7 @@ let provenance_of_kind: step_kind => provenance =
   | ListCons
   | ListConcat
   | CaseApply(_)
-  | FixUnwrap
+  | FixUnwrap(_)
   | RemoveTypeAlias
   | RemoveUse => Proper
   | WrapClosure
@@ -571,7 +572,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: TheoremBind,
+        kind: TheoremBind(n),
         is_value: false,
       });
     | Theorem(_) =>
@@ -635,7 +636,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: FixUnwrap,
+        kind: FixUnwrap(bound_vars(env')),
         is_value: false,
       });
     | Test(d'') =>
@@ -703,7 +704,12 @@ module Transition = (EV: EV_MODE) => {
               ),
             ),
           side_effects: [],
-          kind: TypFunAp,
+          kind:
+            TypFunAp(
+              TPat.tyvar_of_utpat(utpat)
+              |> Option.map(~f=TyVar.written)
+              |> Option.to_list,
+            ),
           is_value: false,
         })
       };
@@ -1334,10 +1340,10 @@ module Transition = (EV: EV_MODE) => {
 let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   fun
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | Seq
   | UpdateTest
-  | TypFunAp
+  | TypFunAp(_)
   | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
@@ -1357,7 +1363,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | AscriptionTypAp
   | AscriptionAp
   | Ascription => !settings.show_ascription_steps
-  | FixUnwrap => !settings.show_fixpoints
+  | FixUnwrap(_) => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter
   | BuiltinWrap
@@ -1372,12 +1378,12 @@ let stepper_justification: step_kind => string =
   | LetBind([]) => "substitution"
   | LetBind([x]) => "substitution for " ++ x
   | LetBind(_) => "substitution for ..." // names listed on hover
-  | TheoremBind => "theorem substitution"
+  | TheoremBind(n) => "theorem substitution for " ++ n
   | RecordTheorem => "record theorem"
   | Seq => "sequence"
-  | FixUnwrap => "unroll fixpoint"
+  | FixUnwrap(_) => "unroll fixpoint"
   | UpdateTest => "update test"
-  | TypFunAp => "apply type function"
+  | TypFunAp(_) => "apply type function"
   | FunAp(_) => "apply function"
   | DeferredAp => "deferred application"
   | BuiltinWrap => "wrap builtin"
@@ -1422,25 +1428,25 @@ let stepper_justification: step_kind => string =
   | MarkIncomparable => "mark equality as incomparable";
 
 /* The variables to list when the user hovers over a step's justification:
-   those substituted by a function application, a case selection, or a let
-   binding several names. Empty when there is nothing to add, including a let
-   binding exactly one name, which stepper_justification already spells out. */
+   the names a binding step substitutes. Empty when there is nothing to add,
+   including a let or theorem binding exactly one name, which
+   stepper_justification already spells out. */
 let stepper_justification_vars: step_kind => list(string) =
   fun
-  | LetBind([_]) => []
+  | LetBind([_])
+  | TheoremBind(_) => []
   | LetBind(xs)
+  | FixUnwrap(xs)
+  | TypFunAp(xs)
   | FunAp(xs)
   | CaseApply(xs) => xs
   | InvalidStep
   | VarLookup
   | Seq
-  | TheoremBind
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
   | FixClosure
   | UpdateTest
-  | TypFunAp
   | DeferredAp
   | AscriptionTypAp
   | AscriptionAp

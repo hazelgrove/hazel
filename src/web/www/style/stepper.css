@@ -218,7 +218,8 @@
 /* A justification that can list the variables its step substituted (see
  * SingleStep.view_justification). The dotted underline hints that there is
  * more on hover; the list pops up over the steps below instead of reflowing
- * them. */
+ * them. The justification is focusable, so the list also opens on keyboard
+ * focus. */
 .stepper-justification {
   position: relative;
   /* Don't stretch to the step's height, so the popup opens under the text. */
@@ -230,12 +231,14 @@
  * theorems, nested proof rows, or later cells). Raise the hovered .cell-result
  * above sibling cells while staying below top-level menus and bars; inside a
  * proof, raise the nested row to --proof-step-panel-z to clear proof controls. */
-.cell-result:has(.stepper-justification:hover) {
+.cell-result:has(.stepper-justification:hover),
+.cell-result:has(.stepper-justification:focus-within) {
   position: relative;
   z-index: var(--projector-overlay-z);
 }
 
-.cell-result .cell-result:has(.stepper-justification:hover) {
+.cell-result .cell-result:has(.stepper-justification:hover),
+.cell-result .cell-result:has(.stepper-justification:focus-within) {
   z-index: var(--proof-step-panel-z);
 }
 
@@ -261,7 +264,19 @@
   box-shadow: 0px 10px 20px var(--menu-shadow);
 }
 
-.stepper-justification:hover .substitutions-popup {
+/* A transparent bridge over the gap above the list, so moving the pointer
+ * down from the label onto the list keeps it open. */
+.stepper-justification .substitutions-popup::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 0.2em;
+}
+
+.stepper-justification:hover .substitutions-popup,
+.stepper-justification:focus-within .substitutions-popup {
   display: flex;
 }
 
