@@ -5878,6 +5878,17 @@ let module_member_tests = (
             ),
           ],
         );
+        /* deleting a tight member leaves one `;`, not a `;;` token (the
+           space after `{` is the known limitation below) */
+        check_edits(
+          "module M = {let x = 1;let y = 2;let w = 3} in M.x",
+          [
+            (
+              Delete(BindingClause, "M/y"),
+              "module M = { let x = 1;let w = 3} in M.x",
+            ),
+          ],
+        );
         /* KNOWN LIMITATION (review bug 2, not a regression; same as dev): an
            edit inside a tight module respaces its old joins */
         check_edits(
