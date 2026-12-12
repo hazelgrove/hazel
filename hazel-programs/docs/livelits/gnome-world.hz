@@ -69,7 +69,7 @@ type Squirrel = (at = Float, to = Float, prev = Float, f = Float, wait = Float, 
 type Limbs = (pts = [[(x = Float, y = Float)]], nbs = [[[Float]]]) in
 # An edge of the squirrels' graph, between two of its points #
 type Edge = (a = Int, b = Int) in
-type Game = (squirrels = [Squirrel], limbgraph = Limbs, carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in
+type Game = (mmgems = [Float], squirrels = [Squirrel], limbgraph = Limbs, carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in
 # A world waiting to be made at its first step, or being played #
 type Play = + Waiting + Playing(Game) in
 
@@ -1331,6 +1331,14 @@ let ^world = {
   # the gnome at the start, as the page puts it: at column 12 and a half, its feet on the land #
   let start_gnome : Land -> Gnome = fun l ->
     (x = 12500, y = nth_i(l.top, 12) * 1000, vx = 0, vy = 0, face = 1, ground = true, climb = false, swim = false, under = false, air = 600, gear = false, tool = 0, kit = 0, dc = 0 - 1, dr = 0 - 1, dt = 0, ev = 0);
+  # the minimap's gems still in the ground, as drawing (a dot each): made with the world and again only when a dig finds one, not each frame (a walk of all 186,368 tiles) #
+  let mm_col : ([Float], [Int], Int, Int) -> [Float] = fun (buf, ts, c, r) ->
+    case ts | [] => buf | t :: rest => mm_col((if gem_of(t) > 0 then w5(buf, 0., 5., float_of_int(c) /. 4. -. 0.5, float_of_int(r) /. 4. -. 0.5, 1.5, 1.5) else buf), rest, c, r + 1) end;
+  let mm_gems : ([Float], [[Int]], Int) -> [Float] = fun (buf, cs, c) ->
+    case cs
+    | [] => buf
+    | col :: rest => mm_gems(mm_col(buf, col, c, 0), rest, c + 1)
+    end;
   let new_game : Int -> Game = fun seed ->
     let p = plan(seed) in
     let l0 = make_land(p) in
@@ -1339,7 +1347,7 @@ let ^world = {
     let (l3, ts, bs, hs) = all_greats(l2, cat(places_of(p.places, 30), places_of(p.places, 31)), [], [], []) in
     let ts2 = plain_trees(l3, places_of(p.places, 50), ts) in
     let (lg, sq) = limbs_graph(ts2, bs) in
-    (squirrels = sq, limbgraph = lg, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l3, g = start_gnome(l3), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000., trees = ts2, boughs = bs, houses = hs,
+    (mmgems = mm_gems([], l3.cols, 0), squirrels = sq, limbgraph = lg, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l3, g = start_gnome(l3), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000., trees = ts2, boughs = bs, houses = hs,
      folk = folk_of(hs, bs, 0, []), birds = birds_of(l3, ts2, 0, []), perches = perches_of(ts2, 0, []), seed = 12345., frame = 0);
   # the boulders' step (the rules', Boulder.hz): each sees whether the tile under it is open (no ground, no other boulder), the one under that, and the gnome's middle; one falling on the gnome hits it #
   let open_at : (Land, [Rock], Int, Int) -> Bool = fun (l, rs, c, r) -> mat_of(tile_at(l, c, r)) == 0 && !rock_at(rs, c, r);
@@ -1403,8 +1411,9 @@ let ^world = {
     let (fs, s2) = folk_step(w.folk, gx, w.seed, []) in
     let bs = birds_step(l2, w.birds, w.perches, gx, gy, w.frame, 0, []) in
     let (sqs, s3) = sq_step(w.squirrels, w.limbgraph, gx, gy, s2, []) in
-    if hearts <= 0 then (squirrels = sqs, limbgraph = w.limbgraph, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1)
-    else (squirrels = sqs, limbgraph = w.limbgraph, carpet = carpet, land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1);
+    let mmg = (if gem > 0 then mm_gems([], l2.cols, 0) else w.mmgems) in
+    if hearts <= 0 then (mmgems = mmg, squirrels = sqs, limbgraph = w.limbgraph, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1)
+    else (mmgems = mmg, squirrels = sqs, limbgraph = w.limbgraph, carpet = carpet, land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1);
   # ---- the view: a window on the world, the camera easing after the gnome #
   let u : Float = 28.;
   let vw : Float = 952.;
@@ -1637,13 +1646,9 @@ let ^world = {
       if md(c, 4) != 0 then mm_land(buf, rest, c + 1) else
       mm_land(ln(buf, 0., float_of_int(c) /. 4., float_of_int(t) /. 4.), rest, c + 1)
     end;
-  let mm_col : ([Float], [Int], Int, Int) -> [Float] = fun (buf, ts, c, r) ->
-    case ts | [] => buf | t :: rest => mm_col((if gem_of(t) > 0 then rect(buf, 0., float_of_int(c) /. 4. -. 0.5, float_of_int(r) /. 4. -. 0.5, 1.5, 1.5) else buf), rest, c, r + 1) end;
-  let mm_gems : ([Float], [[Int]], Int) -> [Float] = fun (buf, cs, c) ->
-    case cs
-    | [] => buf
-    | col :: rest => mm_gems(mm_col(buf, col, c, 0), rest, c + 1)
-    end;
+  # a list of drawing put on the buffer in its order (both newest first) #
+  let rev_onto_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | _ => app_f(xs, acc) end;
+  let app_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: rest => x :: app_f(rest, acc) end;
   let minimap_ops : (Game, Model) -> [Float] = fun (w, m) ->
     let b = rect(fill([], 0., 9418751.), 0., 0., 0., mw, mh) in
     let b = fill(b, 0., 7029815.) in
@@ -1651,7 +1656,7 @@ let ^world = {
     let b = mm_land(b, w.land.top, 0) in
     let b = ln(ln(b, 0., mw, mh), 0., 0., mh) in
     let b = w1(w1(b, 0., 9.), 0., 10.) in
-    let b = mm_gems(fill(b, 0., 16766720.), w.land.cols, 0) in
+    let b = rev_onto_f(w.mmgems, fill(b, 0., 16766720.)) in
     let b = w1(line(b, 0., 16777215., 1.), 0., 6.) in
     let b = w5(b, 0., 47., m.camx /. u /. 4., m.camy /. u /. 4., vw /. u /. 4., vh /. u /. 4.) in
     let b = w1(b, 0., 11.) in
