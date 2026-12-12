@@ -121,7 +121,8 @@ let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
    missing. A label it should not have is not said here: it is marked on its
    own entry. None when either is not a tuple, or is the empty one, or their
    sizes agree and no label is missing: the types say more. No label is
-   missing from a type with a label hole, as the hole could be any of them. */
+   missing when either type has a label hole, as the hole could be any of
+   them. */
 let shape_mismatch_message =
     (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
   let labels = (ty: Typ.t) =>
@@ -152,13 +153,13 @@ let shape_mismatch_message =
     | Sig(_) => None
     };
   switch (labels(ana), labels(syn)) {
-  | (Some((expected, ana_has_hole)), Some((actual, _))) =>
+  | (Some((expected, ana_has_hole)), Some((actual, syn_has_hole))) =>
     let expected_names = List.filter_opt(expected);
     let actual_names = List.filter_opt(actual);
     let not_in = (names, name) =>
       !List.mem(names, name, ~equal=String.equal);
     let missing =
-      List.is_empty(actual_names) || ana_has_hole
+      List.is_empty(actual_names) || ana_has_hole || syn_has_hole
         ? [] : List.filter(expected_names, ~f=not_in(actual_names));
     let size = labels => {
       let n = List.length(labels);
