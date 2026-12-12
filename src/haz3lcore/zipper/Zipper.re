@@ -41,7 +41,9 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
 
 /* Unzips [seg] with the caret on [side] of the first piece, in document
    order, that [matches], descending through tiles only. None if that piece
-   is inside a projector's syntax or absent; Move then walks. */
+   is inside a projector's syntax or absent; Move then walks. Like unzip,
+   this builds a fresh zipper (Refractor.init): to place the caret in an
+   editor's zipper, keeping its state, use caret_to_piece. */
 let unzip_to_piece =
     (~side: Direction.t=Left, matches: Piece.t => bool, seg: Segment.t)
     : option(t) => {
@@ -819,6 +821,25 @@ let directional_unselect = (d: Direction.t, z: t): t => {
 
 let unselect = (z: t): t =>
   z.selection.content == [] ? z : directional_unselect(z.selection.focus, z);
+
+/* unzip_to_piece on z's own program: the caret as unzip_to_piece places
+   it, keeping z's refractors and selection state, as caret_to_start does.
+   None where unzip_to_piece is. */
+let caret_to_piece =
+    (~side: Direction.t=Left, matches: Piece.t => bool, z: t): option(t) => {
+  let z' = unselect(z);
+  unzip_to_piece(~side, matches, zip(z'))
+  |> Option.map(~f=(placed: t) =>
+       {
+         ...z',
+         relatives: placed.relatives,
+         caret: Outer,
+       }
+     );
+};
+
+let caret_to_id = (~side: Direction.t=Left, id: Id.t, z: t): option(t) =>
+  caret_to_piece(~side, p => Id.equal(Piece.id(p), id), z);
 
 let move = (d: Direction.t, z: t): option(t) =>
   if (Selection.is_empty(z.selection)) {

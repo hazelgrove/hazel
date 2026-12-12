@@ -126,20 +126,14 @@ let direct_jumps = ref(0);
 
 /* Where the walk above ends, without walking: `local` steps into tiles but
    not projectors, so it stops at the one boundary beside the piece in its
-   own segment, which Zipper.unzip_to_id builds. Ids in projectors walk. */
-let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
-  let z' = unselect(z);
-  switch (Zipper.unzip_to_id(~side=d, id, Zipper.zip(z'))) {
-  | Some(placed) =>
+   own segment, which Zipper.caret_to_id builds. Ids in projectors walk. */
+let jump_to_side_of_id = (d: Direction.t, z, id): option(t) =>
+  switch (Zipper.caret_to_id(~side=d, id, z)) {
+  | Some(_) as placed =>
     incr(direct_jumps);
-    Some({
-      ...z',
-      relatives: placed.relatives,
-      caret: Outer,
-    });
+    placed;
   | None => jump_to_side_of_id_by_walking(d, z, id)
   };
-};
 
 /* Caret-position invariant for the char-level selection model:
  *   `Inner(n)` is right-neighbor-relative — the right-generalized
@@ -185,30 +179,17 @@ let jump_to_shard_by_walking =
 /* As for jump_to_side_of_id: when the shard is a piece of its own (a
    single-token tile, or a split one), the walk stops just left of it.
    Other cases, e.g. a boundary inside an intact multi-token tile, walk. */
-let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) => {
-  let z' = unselect(z);
-  switch (
-    Zipper.unzip_to_piece(
-      ~side=Left,
-      is_shard(tile_id, shard_idx),
-      Zipper.zip(z'),
-    )
-  ) {
-  | Some({relatives, _}) =>
-    let zp = {
-      ...z',
-      relatives,
-      caret: Outer,
-    };
+let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) =>
+  switch (Zipper.caret_to_piece(~side=Left, is_shard(tile_id, shard_idx), z)) {
+  | Some(zp) =>
     switch (Zipper.generalized_neighbors(zp)) {
     | (_, Some(p)) when is_shard(tile_id, shard_idx, p) =>
       incr(direct_jumps);
       Some(zp);
     | _ => jump_to_shard_by_walking(z, tile_id, shard_idx)
-    };
+    }
   | None => jump_to_shard_by_walking(z, tile_id, shard_idx)
   };
-};
 
 /* Post-unselect canonicalization for collapsing a char-level selection
  * to an Inner caret target. Pre-unselect, capture the boundary piece

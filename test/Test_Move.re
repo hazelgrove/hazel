@@ -332,9 +332,58 @@ let single_tile_terms = () => {
   };
 };
 
+/* Zipper.caret_to_id places the caret where unzip_to_id does on the
+   zipped program, but keeps the editor's refractors (probes, ephemeral
+   replace), which unzip_to_id resets to Refractor.init. */
+let caret_to_id_keeps_refractors = () => {
+  let text = "let f = fun x -> (x + [1, (2)]) in f(3)";
+  switch (PersistentZipper.parse_text(~source="refr", ~root=Exp, text)) {
+  | None => fail("failed to parse")
+  | Some(z0) =>
+    let all = ids(Zipper.zip(z0));
+    let z =
+      Zipper.update_refractors(nth_right(2, z0), r =>
+        {
+          ...r,
+          pending_probe_cursor: Some(all),
+        }
+      );
+    check(
+      bool,
+      "refractors are not init",
+      false,
+      Poly.equal(z.refractors, Zipper.Refractor.init),
+    );
+    List.iter(all, ~f=id =>
+      List.iter(
+        [Util.Direction.Left, Right],
+        ~f=side => {
+          let fresh = Zipper.unzip_to_id(~side, id, Zipper.zip(z));
+          switch (Zipper.caret_to_id(~side, id, z), fresh) {
+          | (Some(placed), Some(fresh)) =>
+            if (!Poly.equal(placed.refractors, z.refractors)) {
+              fail("caret_to_id dropped the refractors");
+            };
+            if (!Poly.equal(placed.relatives, fresh.relatives)) {
+              fail("caret_to_id placed the caret elsewhere");
+            };
+          | (None, None) => ()
+          | _ => fail("caret_to_id and unzip_to_id disagree on finding it")
+          };
+        },
+      )
+    );
+  };
+};
+
 let tests = (
   "Move.JumpToId",
   [
+    test_case(
+      "caret_to_id keeps the refractors",
+      `Quick,
+      caret_to_id_keeps_refractors,
+    ),
     test_case(
       "single-tile terms: Select.tile is the range",
       `Quick,
