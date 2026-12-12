@@ -65,7 +65,30 @@ module Update = {
       | Some(_)
       | None => u
       };
-    | _ => u
+    | Project(
+        SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
+        SampleFocus(_) |
+        Escape(_) |
+        EscapeToLineEnd(_),
+      )
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Cut
+    | Move(_)
+    | Select(_)
+    | Unselect(_)
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => u
     };
 
   let update =

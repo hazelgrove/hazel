@@ -93,9 +93,10 @@ let probe_model = (model: History.Model.t): string => {
   let z = Page.Update.get_editor(model.current).editor.state.zipper;
   snd(List.hd_exn(z.refractors.manuals)).model;
 };
-/* A probe-local action on the first manual probe, as ProjectorView sends it. */
-let probe_local =
-    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): Page.Update.t => {
+/* The first manual probe's model after a probe-local action, as
+ * ProjectorView computes it. */
+let probe_updated =
+    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): string => {
   let z = Page.Update.get_editor(model.current).editor.state.zipper;
   let (id, entry: Haz3lcore.Refractors.entry) =
     List.hd_exn(z.refractors.manuals);
@@ -115,12 +116,28 @@ let probe_local =
     );
   let action =
     Haz3lcore.ProbeProj.sexp_of_action(a) |> Sexplib.Sexp.to_string;
-  Globals(
-    ActiveEditor(
-      Project(SetModel(0, Probe, P.update(entry.model, info, action))),
-    ),
-  );
+  P.update(entry.model, info, action);
 };
+/* A probe-local action on the first manual probe, as ProjectorView sends it. */
+let probe_local =
+    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): Page.Update.t =>
+  Globals(
+    ActiveEditor(Project(SetModel(0, Probe, probe_updated(model, a)))),
+  );
+/* Whether model_step keeps SetModel(0, kind, new_model) an undo step. */
+let model_step_historic =
+    (
+      before: CodeEditable.Model.t,
+      kind: Haz3lcore.ProjectorCore.Kind.t,
+      new_model: string,
+    )
+    : bool =>
+  CodeEditable.Update.model_step(
+    Project(SetModel(0, kind, new_model)),
+    before,
+    Updated.return(before),
+  ).
+    historic;
 
 let tests = (
   "Undo",
@@ -508,7 +525,7 @@ let tests = (
       },
     ),
     test_case(
-      "Shift+Esc after unpinning leaves one undo step, which re-pins",
+      "Shift+Esc to unpin leaves one undo step, which re-pins",
       `Quick,
       () => {
         let m1 = with_probe();
@@ -550,6 +567,84 @@ let tests = (
           "undo restores the probe",
           probe_model(m1),
           probe_model(apply(m2, undo)),
+        );
+      },
+    ),
+    test_case(
+      "SetModel on an ephemeral probe is an undo step only if it changes the probe",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let changed = probe_updated(m1, ToggleAutoRich);
+        let before = Page.Update.get_editor(m1.current);
+        let z = before.editor.state.zipper;
+        /* turn the manual probe into an ephemeral (auto-probe) one */
+        let (id, entry) = List.hd_exn(z.refractors.manuals);
+        let zipper = {
+          ...z,
+          refractors: {
+            ...z.refractors,
+            manuals: [],
+            multis: {
+              ...z.refractors.multis,
+              ephemerals: Haz3lcore.Id.Map.singleton(id, entry),
+            },
+          },
+        };
+        let before = {
+          ...before,
+          editor: {
+            ...before.editor,
+            state: {
+              ...before.editor.state,
+              zipper,
+            },
+          },
+        };
+        check(
+          bool,
+          "same model: no step",
+          false,
+          model_step_historic(before, Probe, entry.model),
+        );
+        check(
+          bool,
+          "changed model: a step",
+          true,
+          model_step_historic(before, Probe, changed),
+        );
+      },
+    ),
+    test_case(
+      "SetModel on a syntax projector is an undo step only if it changes the model",
+      `Quick,
+      () => {
+        /* recalculate so the syntax cache sees the new projector */
+        let m1 =
+          apply(
+            apply(mk_model(), insert("1")),
+            Globals(ActiveEditor(Project(SetIndicated(Specific(Fold))))),
+          )
+          |> History.Update.calculate(
+               ~schedule_action=_ => (),
+               ~is_edited=true,
+               ~dynamics=false,
+             );
+        let before = Page.Update.get_editor(m1.current);
+        let id = List.hd_exn(before.editor.syntax.projector_list);
+        let model =
+          Haz3lcore.Id.Map.find(id, before.editor.syntax.projectors).model;
+        check(
+          bool,
+          "same model: no step",
+          false,
+          model_step_historic(before, Fold, model),
+        );
+        check(
+          bool,
+          "changed model: a step",
+          true,
+          model_step_historic(before, Fold, model ++ " "),
         );
       },
     ),
