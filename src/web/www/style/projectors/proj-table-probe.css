@@ -31,6 +31,12 @@
     transform: scale(0.95);
 }
 
+/* Indicate which column the open menu belongs to. */
+.table th.menu-open,
+.table th.menu-open .closure-nav-button {
+    background-color: var(--df-hover-bg);
+}
+
 /* Column Menu — adopts .context-menu styling from editor.css but anchors
  * inside the <th> cell. The editor menu's .open-* classes carry transforms
  * keyed to a caret point, so we don't reuse them here; .cm-* classes flip
