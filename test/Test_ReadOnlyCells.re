@@ -145,8 +145,9 @@ let update_derivation_exercise = (pos, action) =>
   ).
     model;
 
-/* A student's theorem exercise, with the fixture as its prelude. */
-let update_theorem_exercise = action => {
+/* A student's theorem exercise, with the fixture as both its (read-only)
+   prelude and its (read-only) theorem. */
+let theorem_exercise_cells = (action: TheoremExerciseMode.Update.t) => {
   let model =
     TheoremExerciseMode.Model.of_spec(
       TheoremExercise.blank_spec(~title="test", ~module_name="test"),
@@ -156,9 +157,10 @@ let update_theorem_exercise = action => {
     cells: {
       ...model.cells,
       prelude: prelude_cell,
+      theorem: prelude_cell,
     },
   };
-  TheoremExerciseMode.Update.update(~settings, Prelude(action), model).model;
+  TheoremExerciseMode.Update.update(~settings, action, model).model.cells;
 };
 
 let tests = (
@@ -195,13 +197,27 @@ let tests = (
     test_case(
       "go-to-definition in a student's theorem exercise prelude", `Quick, () =>
       check_jumped(
-        update_theorem_exercise(go_to_definition).cells.prelude.editor.editor,
+        theorem_exercise_cells(Prelude(go_to_definition)).prelude.editor.
+          editor,
       )
     ),
     test_case(
       "edit in a student's theorem exercise prelude is ignored", `Quick, () =>
       check_unedited(
-        update_theorem_exercise(insert_x).cells.prelude.editor.editor,
+        theorem_exercise_cells(Prelude(insert_x)).prelude.editor.editor,
+      )
+    ),
+    test_case(
+      "go-to-definition in a student's theorem exercise theorem", `Quick, () =>
+      check_jumped(
+        theorem_exercise_cells(Theorem(go_to_definition)).theorem.editor.
+          editor,
+      )
+    ),
+    test_case(
+      "edit in a student's theorem exercise theorem is ignored", `Quick, () =>
+      check_unedited(
+        theorem_exercise_cells(Theorem(insert_x)).theorem.editor.editor,
       )
     ),
   ],
