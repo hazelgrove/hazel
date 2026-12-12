@@ -190,20 +190,15 @@ let jump_to_uses_data =
   switch (ci) {
   | None => []
   | Some(ci) =>
-    let order = Uses.order(z);
+    /* (one scan for both items: this runs on every render and key while
+       the menu is open) */
+    let {first, next, _}: Uses.around =
+      Uses.around(~order=Uses.order(z), info_map, ci);
     let item = (found, label, goal) =>
       Option.is_some(found)
         ? [action_item(label, Action.Move(Goal(goal)))] : [];
-    item(
-      Uses.first(~order, info_map, ci),
-      "Goto first use",
-      Action.FirstUseOfIndicatedBinding,
-    )
-    @ item(
-        Uses.next(~order, info_map, ci),
-        "Goto next use",
-        Action.NextUseOfIndicatedVar,
-      );
+    item(first, "Goto first use", Action.FirstUseOfIndicatedBinding)
+    @ item(next, "Goto next use", Action.NextUseOfIndicatedVar);
   };
 
 let introduce_data =
