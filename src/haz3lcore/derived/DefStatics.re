@@ -641,7 +641,9 @@ let fun_wrapper_ids = (node: Exp.t, name_id: Id.t): list(Id.t) => {
    its module exports it, or a hole below could ([holes]: "$hole" in a
    d_free below, real holes only, since synthetic body holes aren't in
    any def) */
-let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
+let unused_names =
+    (it: item, ~used: list(string), ~holes: bool)
+    : list((string, list(Id.t))) =>
   holes
     ? []
     : List.concat_map(
@@ -651,12 +653,48 @@ let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
           || List.exists(String.equal(name), it.d_used)
           || String.length(name) > 0
           && name.[0] == '_'
-            ? [] : [id, ...fun_wrapper_ids(it.d_node, id)]
+            ? [] : [(name, [id, ...fun_wrapper_ids(it.d_node, id)])]
         | ConstructorEntry(_)
         | TVarEntry(_)
         | LivelitEntry(_) => [],
         it.d_exports,
       );
+let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
+  List.concat_map(snd, unused_names(it, ~used, ~holes));
+
+/* own_unused's decision on the binders' infos, as Statics puts an unused
+   warning on a binder's info: the hollow item could not, its body a hole */
+let unused_overlay =
+    (it: item, ~used, ~holes, over: Id.Map.t(Info.t)): Id.Map.t(Info.t) =>
+  List.fold_left(
+    (m, (name, ids)) => {
+      let w = Warning.Pat(UnusedVar(name));
+      List.fold_left(
+        (m, id) =>
+          switch (
+            switch (Id.Map.find_opt(id, m)) {
+            | Some(i) => Some(i)
+            | None => Id.Map.find_opt(id, it.d_map)
+            }
+          ) {
+          | Some(Info.InfoPat(p)) when !List.mem(w, p.warnings) =>
+            Id.Map.add(
+              id,
+              Info.InfoPat({
+                ...p,
+                warnings: p.warnings @ [w],
+              }),
+              m,
+            )
+          | _ => m
+          },
+        m,
+        ids,
+      );
+    },
+    over,
+    unused_names(it, ~used, ~holes),
+  );
 
 /* [it] summed over the sum below. item statics hollows the continuation,
    so a spine root's info misses later items. the evaluator's reuse
@@ -783,6 +821,7 @@ let summarize =
       );
     | None => Id.Map.empty
     };
+  let overlay = unused_overlay(it, ~used=free, ~holes, overlay);
   {
     s_item: it,
     s_src: src,
