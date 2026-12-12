@@ -117,7 +117,8 @@ let in_kind = (t: Tile.t): kind =>
 /* what heads a run that is a definition: at an expression level any
    let/type/module/theorem (a member form read there mid-edit included);
    at a Mod level a member's `let … =`, `type … =` or `module … =` (an
-   `…in` there opens a statement). ItemSpans reads only Exp and Mod
+   `…in` there opens a statement). A form not named at an expression
+   level reads by its shape, as in in_kind. ItemSpans reads only Exp and Mod
    levels (`build`'s callers); Sig bodies are not divided yet */
 let def_head = (~sort: Sort.t, t: Tile.t): bool =>
   switch (sort, t.form) {
@@ -132,7 +133,7 @@ let def_head = (~sort: Sort.t, t: Tile.t): bool =>
       ),
     ) =>
     true
-  | (Exp, _) => false
+  | (Exp, Compound(_) | Tok(_) | TokInfix(_)) => Tile.is_definition_form(t)
   | (Drv(_) | Any | Pat | Typ | TPat | Rul | Sig | MPat, _) => false
   };
 

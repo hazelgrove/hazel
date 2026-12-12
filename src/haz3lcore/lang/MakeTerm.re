@@ -2062,10 +2062,11 @@ let go_mod_root_impl =
     ~masks,
     seg,
     () => {
-      /* a parse that is not a module is wrapped as an item, as
-         flatten_mod wraps a stray child, rather than dropped */
+      /* parsed at Mod directly (go_s(Mod, …) always returns a Mod), so
+         there is no non-module root to drop; flatten_mod wraps any
+         stray child as an item */
       let items =
-        mod_items_of_any(go_s(Sort.Mod, skel_of(~sort=Mod, seg), seg));
+        flatten_mod(mod_(unsorted(Mod, skel_of(~sort=Mod, seg), seg)));
       consolidate_adopted();
       let term = wrap_module(items);
       {
