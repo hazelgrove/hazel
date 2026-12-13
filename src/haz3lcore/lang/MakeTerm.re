@@ -969,23 +969,14 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            its shard mask. */
         ret(Parens(exp_kid(kid)))
       | (ProjWrap, [Exp(body)]) => ret(body.term)
-      | (
-          F(Compound(ListLit)),
-          [
-            (
-              Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
-              MPat(_) |
-              Any(_)
-            ) as kid,
-          ],
-        ) =>
-        /* Cross-sort list brackets (see the parens case) */
-        ret(ListLit([exp_kid(kid)]))
-      | (F(Compound(ListLit)), [Exp(body)]) =>
+      | (F(Compound(ListLit)), [kid]) =>
         /* ListLit absorption: inner Tuple's comma IDs become part of ListLit.
            ID order: [bracket_id] @ comma_ids (outer first, then adopted).
            IMPORTANT: Must align with ExpToSegment.exp_to_pretty ListLit case,
-           which expects List.hd = bracket, List.tl = commas. */
+           which expects List.hd = bracket, List.tl = commas.
+           A cross-sort kid (see the parens case) becomes a MultiHole,
+           which takes the last arm. */
+        let body = exp_kid(kid);
         switch (body) {
         | {term: Tuple([{term: TupLabel(_), _}]), _} =>
           /* Single labeled element: body IS the synthesized singleton
@@ -1027,7 +1018,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             ids,
           );
         | term => ret(ListLit([term]))
-        }
+        };
       | (F(Compound(Test)), [Exp(test)]) => ret(Test(test))
       | (F(Compound(ProofObject)), [Exp(proof)]) =>
         ret(ProofObject(proof))
@@ -1367,22 +1358,14 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         /* Cross-sort kids: see the exp case */
         ret(Parens(pat_kid(kid)))
       | (ProjWrap, [Pat(body)]) => ret(body.term)
-      | (
-          F(Compound(ListLit)),
-          [
-            (
-              Exp(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
-              MPat(_) |
-              Any(_)
-            ) as kid,
-          ],
-        ) =>
-        ret(ListLit([pat_kid(kid)]))
-      | (F(Compound(ListLit)), [Pat(body)]) =>
+      | (F(Compound(ListLit)), [kid]) =>
         /* ListLit pattern absorption: inner Tuple's comma IDs become part of ListLit.
            ID order: [bracket_id] @ comma_ids (outer first, then adopted).
            IMPORTANT: Must align with ExpToSegment.pat_to_pretty ListLit case,
-           which expects List.hd = bracket, List.tl = commas. */
+           which expects List.hd = bracket, List.tl = commas.
+           A cross-sort kid (see the exp case) becomes a MultiHole, which
+           takes the last arm. */
+        let body = pat_kid(kid);
         switch (body) {
         | {term: Tuple([]), _} =>
           /* Unit literal body: [()] is a one-element list of unit, not
@@ -1392,7 +1375,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
           adopted_ids := ids @ adopted_ids^;
           (ListLit(ps), ids);
         | term => ret(ListLit([term]))
-        }
+        };
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
         ret(hole(tm));
