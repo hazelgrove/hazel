@@ -5,7 +5,7 @@ open Language;
 /* The statics at a livelit projector's id describe the Projector node,
    and a text-loaded use adds a Parens layer; the model lookup has to see
    through both, or the livelit renders "No livelit found". The placeholder
-   width comes from the livelit's own size only when the lookup succeeds. */
+   width comes from the livelit's own shape only when the lookup succeeds. */
 let infos_of_projectors = (source: string) => {
   let z =
     PersistentZipper.parse_text(~source="livelit test", ~root=Exp, source)
@@ -65,6 +65,10 @@ let declared_width_at = (info: ProjectorBase.info, llname: string): int =>
 let declared_width = (source: string, llname: string): int =>
   declared_width_at(snd(info_of_first_projector(source)), llname);
 
+/* This branch has no builtin ^slider (it is defined on a slide), so the
+   cases that need one in the ctx define it. */
+let user_slider = "let ^slider = (0, fun (m, a) -> a, fun m -> 0, fun m -> m) in ";
+
 let int_lit = (n: int): Exp.t => Exp.fresh(Atom(Int(Bigint.of_int(n))));
 let livelit_name = (name: string): Exp.t => Exp.fresh(LivelitName(name));
 let ap = (dir, name, model): Exp.t =>
@@ -103,15 +107,17 @@ let tests = (
       check(
         int,
         "placeholder width",
-        declared_width("^^livelit(^slider(50))", "slider"),
-        placeholder_width("^^livelit(^slider(50))"),
+        declared_width(user_slider ++ "^^livelit(^slider(50))", "slider"),
+        placeholder_width(user_slider ++ "^^livelit(^slider(50))"),
       )
     ),
     test_case(
       "two livelits in one program both resolve",
       `Quick,
       () => {
-        let src = {|(^^livelit(^slider(50)), ^^livelit(^js("1 + 1", "")))|};
+        let src =
+          user_slider
+          ++ {|(^^livelit(^slider(50)), ^^livelit(^js("1 + 1", "")))|};
         switch (infos_of_projectors(src)) {
         | [slider, js] =>
           check(
