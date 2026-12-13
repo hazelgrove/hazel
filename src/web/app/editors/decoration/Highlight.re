@@ -695,6 +695,9 @@ let clip_char_selection =
       | Left => (focus_inner, anchor_inner)
       };
 
+    /* The boundary point, and the column where the token's line through
+     * it ends on the selected side: its end for the left boundary, its
+     * start for the right one */
     let boundary = (inner, piece, d) => {
       let shards = Piece.disassemble(piece);
       let shard =
@@ -702,32 +705,60 @@ let clip_char_selection =
           ? List.hd_exn(shards) : ListUtil.last(shards);
       let m = Measured.find_p(shard, measured);
       switch (inner, Piece.token_of(shard)) {
-      | (Some(n), Some(tok)) => Measured.point_in_token(m, tok, n + 1)
-      | _ => Direction.equal(d, Left) ? m.origin : m.last
+      | (Some(n), Some(tok)) =>
+        let p = Measured.point_in_token(m, tok, n + 1);
+        let (before, after) = Token.split_nth(tok, n + 1);
+        let lines = String.split(~on='\n');
+        (
+          p,
+          Direction.equal(d, Left)
+            ? p.col + Token.columns(List.hd_exn(lines(after)))
+            : p.col - Token.columns(ListUtil.last(lines(before))),
+        );
+      | _ =>
+        let p = Direction.equal(d, Left) ? m.origin : m.last;
+        (p, p.col);
       };
     };
-    let left = boundary(left_inner, List.hd_exn(content), Left);
-    let right = boundary(right_inner, ListUtil.last(content), Right);
+    let (left, left_edge) =
+      boundary(left_inner, List.hd_exn(content), Left);
+    let (right, right_edge) =
+      boundary(right_inner, ListUtil.last(content), Right);
+    let on_left = r => r.row_num == left.row && Option.is_some(left_inner);
+    let on_right = r => r.row_num == right.row && Option.is_some(right_inner);
+    /* A boundary inside whitespace the backing skips (a comment line's
+     * indentation) or bridges over (a whitespace-only comment line) lies
+     * at or past the row's other edge; the selected part of that row is
+     * then whitespace, drawn out to the token line's edge as code rows
+     * draw selected whitespace */
     let rows =
       rows
       |> List.filter(~f=r => r.row_num >= left.row && r.row_num <= right.row)
-      |> List.map(~f=r =>
+      |> List.map(~f=r => {
+           let left_col =
+             if (on_left(r)) {
+               Some(left.col);
+             } else if (on_right(r) && right.col <= r.left_col) {
+               Some(right_edge);
+             } else {
+               None;
+             };
+           let right_col =
+             if (on_right(r)) {
+               Some(right.col);
+             } else if (on_left(r) && left.col >= r.right_col) {
+               Some(left_edge);
+             } else {
+               None;
+             };
            {
              ...r,
-             left_col:
-               r.row_num == left.row && Option.is_some(left_inner)
-                 ? left.col : r.left_col,
-             right_col:
-               r.row_num == right.row && Option.is_some(right_inner)
-                 ? right.col : r.right_col,
-             left_tip:
-               r.row_num == left.row && Option.is_some(left_inner)
-                 ? None : r.left_tip,
-             right_tip:
-               r.row_num == right.row && Option.is_some(right_inner)
-                 ? None : r.right_tip,
-           }
-         );
+             left_col: Option.value(left_col, ~default=r.left_col),
+             right_col: Option.value(right_col, ~default=r.right_col),
+             left_tip: Option.is_some(left_col) ? None : r.left_tip,
+             right_tip: Option.is_some(right_col) ? None : r.right_tip,
+           };
+         });
 
     rows;
   };
