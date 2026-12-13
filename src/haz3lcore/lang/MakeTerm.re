@@ -2291,7 +2291,8 @@ module Incr = {
 
   /* last whole-segment term, and the root and division it was read at:
      shared by term_of, term_of_mod and go_incr, so a hit needs all to
-     match */
+     match. Not keyed on ~masks: a changed completion makes new pieces, so
+     an identical segment carries the same masks (as for term_cache) */
   let last: ref(option((Sort.t, ItemSpans.ends, Segment.t, Exp.t))) =
     ref(None);
   let analyzed: ref(int) = ref(0); /* observability for tests */
