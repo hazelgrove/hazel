@@ -162,7 +162,10 @@ let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
     ~entry=
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ~index=ix =>
     Hashtbl.find(ix.tvars, name)
   );
@@ -172,7 +175,10 @@ let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
     ~f=
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.id)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -181,7 +187,10 @@ let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
     ~f=
       fun
       | LivelitEntry(v) when String.equal(v.name, name) => Some(v)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -198,7 +207,10 @@ let lookup_var = (ctx: t, name: string): option(var_entry) =>
     ~entry=
       fun
       | VarEntry(v) when String.equal(v.name, name) => Some(v)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ~index=ix =>
     Hashtbl.find(ix.vars, name)
   );
@@ -219,7 +231,10 @@ let newest_var_or_ctr =
       fun
       | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
       | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -229,7 +244,10 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
     ~entry=
       fun
       | ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ~index=ix =>
     Hashtbl.find(ix.ctrs, name)
   );
@@ -380,7 +398,7 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
       ...ctx_after,
       entries: ctx,
     }
-  | _ => {
+  | None => {
       ...ctx_after,
       entries: [],
     }
@@ -461,7 +479,7 @@ let binding_of = (ctx: t, name: Var.t): Binding.t =>
       id,
       name,
     }
-  | _ => {
+  | None => {
       id: Id.invalid,
       name,
     }
@@ -472,6 +490,8 @@ let get_var_entries = (ctx: t): list(var_entry) =>
     ~f=
       fun
       | VarEntry(v) => Some(v)
-      | _ => None,
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
