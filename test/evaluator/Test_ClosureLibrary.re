@@ -46,11 +46,30 @@ let check_instance = ((name, fact)): unit => {
   check_status(name ++ " is fully Proven", ProofMap.Proven, pm, proof);
 };
 
+let test_pow_succ = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "theorem t = forall n: Int -> n >= 0 ==> 2 ** (1 + n) == 2 * 2 ** n proof assume h = n >= 0 => at 2 ** (1 + n) do rewrite pow_succ end end; rewrite refl end in t",
+    );
+  switch (ProofMap.full_status_of_proof(pm, proof)) {
+  | Proven => ()
+  | ProvenModulo(_)
+  | Refuted
+  | Incomplete => Alcotest.fail("not proven")
+  };
+};
+
 let tests = (
   "Evaluator.ClosureLibrary",
   [
     test_case("closed instances evaluate to true", `Quick, () =>
       List.iter(~f=check_instance, instances)
+    ),
+    test_case(
+      "pow_succ unfolds a power with a variable exponent",
+      `Quick,
+      test_pow_succ,
     ),
   ],
 );

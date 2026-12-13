@@ -64,6 +64,7 @@ let a = var("a");
 let b = var("b");
 let c = var("c");
 
+let int = (n: int): Exp.t => Atom(Int(Bigint.of_int(n))) |> Exp.fresh;
 let nat = (n: int): Exp.t => Atom(Nat(Bigint.of_int(n))) |> Exp.fresh;
 let nat_add = (a: Exp.t, b: Exp.t): Exp.t =>
   BinOp(Nat(Plus), a, b) |> Exp.fresh;
@@ -270,6 +271,16 @@ let axioms: list((string, Exp.t)) = [
   (
     "pow_pos",
     foralls(["a", "b"], gt0(a) ==>> (geq0(b) ==>> gt0(pow(a, b)))),
+  ),
+  /* Written `1 + b`, the form `length` unfolds to. `algebra` can't
+   * see this, since it reads a power with a variable exponent as an
+   * unknown. */
+  (
+    "pow_succ",
+    foralls(
+      ["a", "b"],
+      geq0(b) ==>> eq(pow(a, add(int(1), b)), mul(a, pow(a, b))),
+    ),
   ),
   /* --- Nat -------------------------------------------------------------
    *

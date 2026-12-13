@@ -5416,6 +5416,7 @@ let initial_theorems: list(Ctx.theorem_entry) =
     "pos_mul",
     "pos_add",
     "pow_pos",
+    "pow_succ",
     /* Nat. */
     "nat_succ_ne_zero",
     "nat_add_sub",
