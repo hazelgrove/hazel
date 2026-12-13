@@ -2155,7 +2155,7 @@ and uexp_to_info_map =
           switch (ModuleHelpers.single_bound_var(p)) {
           | Some(name) =>
             let defs = ModuleHelpers.collect_type_defs(ctx, items);
-            let exports = List.map(defs, ~f=((n, _, ty)) => (n, ty));
+            let exports = List.map(defs, ~f=((n, _, ty, _)) => (n, ty));
             let p_ana_ctx =
               switch (ModuleHelpers.type_exports_alias_type(exports)) {
               | Some(exports_ty) =>
@@ -2163,18 +2163,21 @@ and uexp_to_info_map =
               | None => p_ana_ctx
               };
             /* Also open the module's types by their own names, with a sum's
-               constructors, as if defined here. In order, so a later
-               definition of a name shadows an earlier one, as `M.T` does. */
+               constructors, as if defined here. `defs` holds only the later
+               definition of a name defined twice, so a shadowed sum's
+               constructors stay inside the module, as with `M.T`. Only
+               `type` items: a nested module's name stays qualified. */
             List.fold_left(
-              defs,
-              ~init=p_ana_ctx,
-              ~f=(ctx, (tname, id, ty)) => {
+              defs, ~init=p_ana_ctx, ~f=(ctx, (tname, id, ty, item)) =>
+              switch (item) {
+              | ModuleHelpers.TypeItem =>
                 let ctx = Ctx.extend_alias(ctx, tname, id, ty);
                 switch (Typ.get_sum_constructors(ctx, ty)) {
                 | Some(sm) => Ctx.add_ctrs(ctx, tname, sm)
                 | None => ctx
                 };
-              },
+              | ModuleItem => ctx
+              }
             );
           | None => p_ana_ctx
           }

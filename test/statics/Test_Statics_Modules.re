@@ -719,6 +719,63 @@ let test_module_sum_redefined_qualified_agrees =
     Some(int()),
   );
 
+/* The earlier definition's constructors do not come out with it */
+let test_error_module_sum_redefined_ctr_hidden =
+  inconsistent_typecheck(
+    "A module's type defined twice: the earlier one's constructors stay inside",
+    {|module M = { type T = + A; type T = + B } in let f = fun (t : T) -> case t | B => 1 end in f(A)|}
+    |> parse_exp,
+  );
+
+let test_error_module_sum_redefined_as_alias_ctr_hidden =
+  inconsistent_typecheck(
+    "A module's sum redefined as Int: its constructors stay inside",
+    {|module M = { type T = + A; type T = Int } in let x = A in x + 1|}
+    |> parse_exp,
+  );
+
+/* A nested module's name is not opened: it would shadow an outer module of
+   the same name in qualified types */
+let test_nested_module_name_does_not_shadow =
+  fully_consistent_typecheck(
+    "A nested module's name does not shadow an outer module",
+    {|module Inner = { type T = + Z } in module Outer = { module Inner = { type T = + A } } in let x : Inner.T = Z in 1|},
+    Some(int()),
+  );
+
+let test_error_nested_module_name_not_opened =
+  inconsistent_typecheck(
+    "A nested module's name is not in scope after the outer module",
+    {|module Outer = { module Inner = { type T = + A } } in let x : Inner.T = A in x|}
+    |> parse_exp,
+  );
+
+let test_nested_module_qualified_after_outer =
+  fully_consistent_typecheck(
+    "A nested module's types, qualified, after the outer module",
+    {|module Outer = { module Inner = { type T = + A } } in let x : Outer.Inner.T = A in 1|},
+    Some(int()),
+  );
+
+/* As with a top-level `type`, a base type name is not redefined, so its
+   constructors are not opened: `A` is not defined, rather than an `Int`
+   inconsistent with `Int` */
+let test_error_module_base_type_ctrs_not_opened =
+  Alcotest.test_case(
+    "A module's type named like a base type opens no constructors",
+    `Quick,
+    () => {
+      let s = statics(parse_exp({|module M = { type Int = + A } in A + 1|}));
+      let marks = List.concat_map(errors(s), ~f=snd);
+      Alcotest.check(
+        Alcotest.bool,
+        "A is not defined",
+        true,
+        List.exists(marks, ~f=m => equal_mark(m, FreeConstructor("A"))),
+      );
+    },
+  );
+
 /* ===== QUALIFIED TYPE ACCESS: ALIASING TESTS (Phase 1b) ===== */
 
 /* Variable aliasing */
@@ -944,6 +1001,12 @@ let tests = (
     test_module_sum_redefined_later_wins,
     test_error_module_sum_redefined_not_exhaustive,
     test_module_sum_redefined_qualified_agrees,
+    test_error_module_sum_redefined_ctr_hidden,
+    test_error_module_sum_redefined_as_alias_ctr_hidden,
+    test_nested_module_name_does_not_shadow,
+    test_error_nested_module_name_not_opened,
+    test_nested_module_qualified_after_outer,
+    test_error_module_base_type_ctrs_not_opened,
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_var_alias,
     test_qualified_type_module_alias,
