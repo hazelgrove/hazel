@@ -312,15 +312,16 @@ let init_compositional =
       | Some(seg) => seg
       | None => MakeTerm.semantic_source(z)
       };
-    let (seg, term) = MakeTerm.semantic_parse(~root, ~shared?, source);
-    let term = stitch(term);
+    let (seg, parsed) = MakeTerm.semantic_parse(~root, ~shared?, source);
+    let term = stitch(parsed);
     /* stacked cells pass the union of their zippers' probes */
+    let own_probes = Option.is_none(probe_ids);
     let probe_ids =
       switch (probe_ids) {
       | Some(p) => p
       | None => probe_ids_of_zipper(z)
       };
-    {
+    let st = {
       ...init_compositional_term(~settings, ~probe_ids, term),
       /* what was typechecked, for the inspector's implied hole */
       completion:
@@ -329,4 +330,9 @@ let init_compositional =
           completed: seg,
         }),
     };
+    /* the agent tool path takes these for [z] (for_zipper), as [init]'s */
+    if (root == Sort.Exp && own_probes && term === parsed) {
+      remember(entry(~settings, z, st));
+    };
+    st;
   };
