@@ -68,10 +68,8 @@ let both_ways = (~root=Sort.Exp, text: string): (string, string) => {
   (show(false), show(true));
 };
 
-/* An unclosed comment leaves a stray `##` right of the caret. With no
-   grout between them, the next `#` read as closing it and skipped over
-   it, so a later closed comment loaded as code. */
-let comment_after_unclosed_one = (text, ()) => {
+/* Both paths load the text alike, holes included. */
+let loads_as_typed = (text, ()) => {
   let (typed, by_run) = both_ways(text);
   check(string, "as typed", typed, by_run);
 };
@@ -108,6 +106,26 @@ let broken_inputs = [
   (Exp, "let x = in\nlet y = 2 in\nx +"),
   (Exp, "case x\n| 1 => \"one\n| _ => 2\nend"),
   (Exp, "let (a, b = (1, 2) in a"),
+];
+
+/* A line break inside an unclosed string or quoted label leaves a stray
+   `""` (or ``) right of the caret. With no grout between them, the next
+   quote reads as closing it and skips over it, so the text after it loads
+   unlike typing. Parser.to_zipper's before_string_or_comment keeps typing's
+   behaviour there. The last five put a convex hole between the caret and
+   the stray, filled by the next token, which must not leave the stray as
+   the caret's neighbour. */
+let quote_after_unclosed_string = [
+  "\"abc\nx\"s\" + 1",
+  "\"a\nb \"c\" d",
+  "f(\"a\nb\"c\", 1)",
+  "1 + \"a\nx\"s\"",
+  "`a\nb`c` = 1",
+  "\"a\n1 + (x\"s\" 2)",
+  "\"a\n1 + [x\"s\"]",
+  "\"a\n1 + -x\"s\"",
+  "\"a\n1 + let x\"s\"",
+  "`a\n1 + (x`s` = 2)",
 ];
 
 let rec find_hz = (dir: string): list(string) =>
@@ -206,29 +224,22 @@ let corpus_windows_load_as_typed = () => {
 
 let tests = (
   "Parser.LoadPath",
-  [
+  List.map(quote_after_unclosed_string, ~f=text =>
     test_case(
-      "a closed comment after an unclosed one stays a comment",
+      "a quote after an unclosed string loads as typed, holes aside: "
+      ++ String.escaped(text),
       `Quick,
-      comment_after_unclosed_one(
-        "let x = 1 in # todo\nlet y = 2 in\n# keep this comment #\nx + y",
-      ),
-    ),
-    test_case(
-      "a closed comment after an unclosed one, small",
-      `Quick,
-      comment_after_unclosed_one("#\nx in\n# b c #"),
-    ),
-    test_case(
-      "a closed comment after an unclosed one, after a keyword",
-      `Quick,
-      comment_after_unclosed_one("#\nlet\n# b c #"),
-    ),
-  ]
-  /* A convex hole between the caret and the stray `##`, filled by the
-     next token, must not leave the `##` as the caret's neighbour. */
+      broken_loads_as_typed((Exp, text)),
+    )
+  )
+  /* A comment runs across line breaks, so an unclosed one ends at the
+     next `#`, turning what was meant as a closed comment into code, the
+     same way on both paths. */
   @ List.map(
       [
+        "let x = 1 in # todo\nlet y = 2 in\n# keep this comment #\nx + y",
+        "#\nx in\n# b c #",
+        "#\nlet\n# b c #",
         "# todo\n1 + (# b c # 2)",
         "# todo\n1 + [# b c # 2]",
         "# todo\n1 + -# b c # 2",
@@ -238,10 +249,9 @@ let tests = (
       ],
       ~f=text =>
       test_case(
-        "a closed comment after an unclosed one, past a hole: "
-        ++ String.escaped(text),
+        "an unclosed comment loads as typed: " ++ String.escaped(text),
         `Quick,
-        comment_after_unclosed_one(text),
+        loads_as_typed(text),
       )
     )
   @ List.map(broken_inputs, ~f=((_, text) as input) =>

@@ -118,18 +118,20 @@ let take_run = (chars: list(string)): option((string, list(string))) => {
 let to_zipper =
     (~by_run=false, ~root, ~zipper_init=Zipper.init(), str: string)
     : option(Zipper.t) => {
-  /* Insert.go's first arm reads a quote or `#` typed just left of a
-     string or comment as closing it, and skips over it. An unclosed
-     comment leaves a stray `##` right of the caret. Typing regrouts after
-     each insertion, which puts grout between the caret and that `##` as
-     soon as the text needs a hole, so a later `#` opens a new comment.
-     So while the caret sits just left of a string or comment, ~by_run
-     loads as typing does (a character at a time, each regrouted), or the
-     next comment would load as code. Well-formed text has the caret there
-     only inside a string or comment, where it is Inner. Look past grout:
-     after `1 +` a convex hole sits before the `##`, and a token that
-     fills it (`(`, `let`, ...) would, unregrouted, leave the `##` as the
-     caret's neighbour again. */
+  /* Insert.go's first arm reads a quote typed just left of a string or
+     quoted label as closing it, and skips over it. A line break inside an
+     unclosed string or quoted label splits it, leaving a stray `""` (or
+     ``) right of the caret. Typing regrouts after each insertion, which
+     puts grout between the caret and that stray as soon as the text needs
+     a hole, so a later quote opens a new string. So while the caret sits
+     just left of a string, quoted label or comment, ~by_run loads as
+     typing does (a character at a time, each regrouted), or a next line
+     `x"s"` would read its first quote as closing the stray. Well-formed text
+     has the caret there only inside the literal, where it is Inner. A
+     comment runs across line breaks, so it leaves no such stray. Look past
+     grout: after `1 +` a convex hole sits before the stray, and a token
+     that fills it (`(`, `let`, ...) would, unregrouted, leave the stray as
+     the caret's neighbour again. */
   let before_string_or_comment = (z: Zipper.t): bool =>
     z.caret == Outer
     && (
