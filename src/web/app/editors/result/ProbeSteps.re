@@ -72,7 +72,47 @@ let step_start =
     | BuiltinFun(_) => true
     | Asc(inner, _)
     | Parens(inner) => is_function(inner)
-    | _ => false
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => false
     };
   let (functions, values) =
     List.partition_tf(bindings, ~f=((_, d)) =>
@@ -156,7 +196,8 @@ let calculate =
               info.ctx,
               Environment.add_bindings(Builtins.closure_env, functions),
             )
-          | _ => ctx
+          | ([], _)
+          | (_, None) => ctx
           };
         Some({
           ...ps,

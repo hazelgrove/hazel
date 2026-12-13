@@ -342,7 +342,8 @@ let add_ids_from_multi_term =
           switch (Id.Map.find(old_ephemerals, id)) {
           | Some(existing) when !existing.test_drawer =>
             Id.Map.set(map, ~key=id, ~data=existing)
-          | _ =>
+          | Some(_)
+          | None =>
             /* the ⇓ probe opens as a drawer */
             let model =
               List.mem(tail, id, ~equal=Id.equal)
