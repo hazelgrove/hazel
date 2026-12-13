@@ -4426,6 +4426,27 @@ let char_selection_tests = [
     ~z=mk_zipper({|le§t x = tr¦ue|}),
     ~expected="t x = tr",
   ),
+  /* focus Left: the caret's offset is in the first piece, the anchor's
+     in the last */
+  test_case(
+    "Copy cross-token backward, both ends inside: t x = tr",
+    `Quick,
+    () => {
+      let z = mk_zipper({|le¦t x = tr§ue|});
+      check(
+        testable(Fmt.string, String.equal),
+        "focus",
+        "Left",
+        Direction.show(z.selection.focus),
+      );
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        "t x = tr",
+        Printer.selected_text(~holes=convex_char, z),
+      );
+    },
+  ),
   test_copy(
     ~name="Copy cross-token ending inside string: x ++ \"wo",
     ~z=mk_zipper({|§x ++ "wo¦rld"|}),
@@ -4597,9 +4618,9 @@ let char_selection_tests = [
 /* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
-  let segment = z.selection.content;
+  let segment = Printer.copied_segment(z);
   let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
-  let str = Zipper.trim_selected_text(z, full);
+  let str = Zipper.trim_selected_text(~printed=segment, z, full);
   if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
     Parser.set_segment_cache(Some(segment), str);
   };
