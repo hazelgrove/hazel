@@ -341,6 +341,12 @@ let tests = (
         select("# a\n      \n  b # 1", (1, 5), (2, 3)),
       )
     ),
+    run("a selection ending on a whitespace-only row draws its whitespace", () =>
+      check_extents(
+        [(0, 1, 3), (1, 0, 3)],
+        select("# a\n      \n  b # 1", (0, 1), (1, 3)),
+      )
+    ),
     run("wrap multiline selection as one block", () => {
       let z = parse("1 +\n2") |> Select.all |> perform(_, [Insert("#")]);
       check(string, "block", "#1 +\n2#", printed(z));
