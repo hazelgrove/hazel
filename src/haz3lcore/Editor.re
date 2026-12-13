@@ -190,6 +190,8 @@ module Update = {
         CachedSyntax.mark_old(syntax)
       | Project(
           SetModel(_) | SetSyntax(_) | SetIndicated(_) | RemoveIndicated |
+          NewlineInString |
+          JoinTextLines(_) |
           Focus(_) |
           SampleFocus(_) |
           Escape(_) |

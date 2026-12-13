@@ -163,7 +163,7 @@ let projector_model = () => {
     string,
     "cached model",
     model,
-    Id.Map.find(id, s1.ed.syntax.projectors).model,
+    Id.Map.find_exn(s1.ed.syntax.projectors, id).model,
   );
   check(
     int,
@@ -217,7 +217,7 @@ let shape_inputs = () => {
     "ephemeral refractors",
     calc(
       Zipper.update_ephemerals(
-        Id.Map.add(Id.mk(), Refractors.mk_entry(Probe)),
+        m => Id.Map.set(m, ~key=Id.mk(), ~data=Refractors.mk_entry(Probe)),
         z,
       ),
     ),
@@ -290,7 +290,7 @@ let parsed_buffer = () => {
 let refractor_model = () => {
   let s0 = init("let x = 1 in x + 2¦");
   let id =
-    switch (Id.Map.choose_opt(s0.ed.syntax.terms)) {
+    switch (Id.Map.min_elt(s0.ed.syntax.terms)) {
     | Some((id, _)) => id
     | None => fail("expected a term")
     };
