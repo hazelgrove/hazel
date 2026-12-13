@@ -826,8 +826,11 @@ module Algebra = {
         false
       );
     let unknowns: ref(list((Exp.t, (string, sort)))) = ref([]);
+    /* Up to casts, as a focus finds a term. */
     let unknown = (e: Exp.t): option((sort, string)) =>
-      switch (ListUtil.assoc_opt_by(Equality.semantic.exp, e, unknowns^)) {
+      switch (
+        ListUtil.assoc_opt_by(Equality.ignoring_ascriptions.exp, e, unknowns^)
+      ) {
       | Some((name, sort)) => Some((sort, name))
       | None =>
         open OptUtil.Syntax;

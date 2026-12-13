@@ -119,6 +119,17 @@ let unknown_tests = [
       ),
     )
   ),
+  test_case("an unknown is the same with or without a cast", `Quick, () =>
+    check(
+      string,
+      "Proven",
+      "Proven",
+      status(
+        "t",
+        "let len = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in theorem t = forall y: [Int] -> len(y : [Int]) - len(y) == 0 proof at len(y : [Int]) - len(y) do algebra 0 end end; rewrite refl end in t",
+      ),
+    )
+  ),
   test_case("Int division needs its divisor nonzero", `Quick, () =>
     check(
       string,
