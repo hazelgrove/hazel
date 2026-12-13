@@ -163,6 +163,29 @@ let reformat_tests = [
     },
   ),
   test_case(
+    "a multiline comment follows its rule to arm level",
+    `Quick,
+    () => {
+      /* completing `=>` moves the rule from column 2 to 0; the comment
+         starting on that line keeps its rows' offset from it */
+      let got =
+        Test_Editing.perform(
+          ~settings,
+          Test_Editing.parse_with_caret(
+            "case x\n| A =>\n  1\n  | B =¦ # a\n    b #\n  2\nend",
+          ),
+          type_all(">"),
+        )
+        |> text_of;
+      check(
+        string,
+        "comment rows shift with the rule",
+        "case x\n| A =>\n  1\n| B => # a\n  b #\n  2\nend",
+        got,
+      );
+    },
+  ),
+  test_case(
     "typed rule keeps its indent with auto_reindent off",
     `Quick,
     () => {
