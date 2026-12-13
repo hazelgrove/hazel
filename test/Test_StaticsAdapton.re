@@ -14,9 +14,9 @@ open Haz3lcore;
 open Language;
 
 let program_text = (n: int): string => {
-  let b = Buffer.create(64 * n);
+  let b = Stdlib.Buffer.create(64 * n);
   for (i in 0 to n - 1) {
-    Buffer.add_string(
+    Stdlib.Buffer.add_string(
       b,
       Printf.sprintf(
         "let a%d = %d in\nlet b%d = a%d + %s in\n",
@@ -28,8 +28,8 @@ let program_text = (n: int): string => {
       ),
     );
   };
-  Buffer.add_string(b, Printf.sprintf("b%d\n", n - 1));
-  Buffer.contents(b);
+  Stdlib.Buffer.add_string(b, Printf.sprintf("b%d\n", n - 1));
+  Stdlib.Buffer.contents(b);
 };
 
 let term_of_text = (text: string): Exp.t =>
@@ -119,7 +119,7 @@ let time = f => {
   (r, (Stdlib.Sys.time() -. t0) *. 1000.);
 };
 
-let run = () => {
+let experiment = () => {
   let mismatches = ref(0);
   List.iter(
     [50, 200],
@@ -161,20 +161,23 @@ let run = () => {
       });
     },
   );
-  Alcotest.(check(int))(
-    "the incremental statics bind the same names as the whole program's",
-    0,
-    mismatches^,
-  );
+  () =>
+    Alcotest.(check(int))(
+      "the incremental statics bind the same names as the whole program's",
+      0,
+      mismatches^,
+    );
 };
+
+/* (run when the test program starts, outside Alcotest's capture of a test's output, so the tally reaches CI's log) */
+let result = experiment();
 
 let tests = (
   "StaticsAdapton",
   [
     Alcotest.test_case(
-      "per-definition statics memoized with adapton-ml",
-      `Quick,
-      run,
+      "per-definition statics memoized with adapton-ml", `Quick, () =>
+      result()
     ),
   ],
 );
