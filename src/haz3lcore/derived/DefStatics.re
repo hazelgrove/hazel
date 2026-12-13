@@ -1957,18 +1957,19 @@ and calc_module_item =
       ~ctx_in,
       nodes,
     );
+  let whole = () => (
+    switch (site) {
+    | Top(_) => calc_plain_item(~settings, ~probe_ids, ~ctx_in, node)
+    | Member(mc, item) =>
+      calc_member(~settings, ~probe_ids, ~ctx_in, ~mc, item, node)
+    },
+    None,
+  );
   /* a type member defined otherwise than the signature says marks the
      module's type too, as only the whole check does: the item is
      analyzed whole, so nothing past the members' chain is built */
   if (Option.is_some(ana_items) && List.exists(type_member_unmet, items_m)) {
-    (
-      switch (site) {
-      | Top(_) => calc_plain_item(~settings, ~probe_ids, ~ctx_in, node)
-      | Member(mc, item) =>
-        calc_member(~settings, ~probe_ids, ~ctx_in, ~mc, item, node)
-      },
-      None,
-    );
+    whole();
   } else {
     let (sums, chain_map, touched) =
       step_chain(
@@ -2096,66 +2097,73 @@ and calc_module_item =
       };
     let asc_free =
       CoCtx.names(ModuleHelpers.collect_pat_type_refs(ctx_in, binder));
-    (
-      {
-        d_id: Exp.rep_id(node),
-        d_node: node,
-        d_ctx_in: ctx_in,
-        d_map,
-        d_error_ids: errors @ sur.u_errors,
-        /* members' unused bindings (a shadowed one), as the top chain's */
-        d_warning_ids: warnings @ unused @ sur.u_warnings,
-        d_exports: Ctx.added_bindings(ctx_out, ctx_in).entries,
-        /* the members' frees minus module-internal bindings */
-        d_free: free @ asc_free,
-        d_tfree: tfree @ asc_tnames(binder),
-        d_ctx_out: ctx_out,
-        /* the binding of the module's value, as the `let` or the member
-           elaborates it */
-        d_elab:
-          switch (sur.u_elab.term) {
-          | Let(p, _, body) => {
-              ...sur.u_elab,
-              term: Let(p, module_value, body),
-            }
-          | Module([{term: ModLet(p, _), _} as b]) => {
-              ...sur.u_elab,
-              term:
-                Module([
-                  {
-                    ...b,
-                    term: ModLet(p, module_value),
-                  },
-                ]),
-            }
-          | _ => sur.u_elab /* shape gap: keep the surrogate's */
-          },
-        d_hole:
-          switch (site) {
-          | Top(_) => Some(sur.u_hole)
-          | Member(_) => None
-          },
-        d_sig: sur.u_sig,
-        d_used:
-          switch (sur.u_input) {
-          | Some(i) => i.i_exported
-          | None => []
-          },
-        d_members: items_m,
-        d_nest:
-          Some({
-            n_sums: sums,
-            n_wrap: wrap,
-            n_memo:
-              Some({
-                m_stands: stands,
-                m_sig: sig_ty,
-                m_sur: sur,
-              }),
-          }),
-      },
-      touched,
-    );
+    /* the binding of the module's value, as the `let` or the member
+       elaborates it */
+    let elab =
+      switch (sur.u_elab.term) {
+      | Let(p, _, body) =>
+        Some({
+          ...sur.u_elab,
+          term: (Let(p, module_value, body): Exp.term),
+        })
+      | Module([{term: ModLet(p, _), _} as b]) =>
+        Some({
+          ...sur.u_elab,
+          term:
+            Module([
+              {
+                ...b,
+                term: ModLet(p, module_value),
+              },
+            ]),
+        })
+      | _ => None
+      };
+    switch (elab) {
+    /* an elab shape gap: the whole item, as the member chain's */
+    | None => whole()
+    | Some(d_elab) => (
+        {
+          d_id: Exp.rep_id(node),
+          d_node: node,
+          d_ctx_in: ctx_in,
+          d_map,
+          d_error_ids: errors @ sur.u_errors,
+          /* members' unused bindings (a shadowed one), as the top chain's */
+          d_warning_ids: warnings @ unused @ sur.u_warnings,
+          d_exports: Ctx.added_bindings(ctx_out, ctx_in).entries,
+          /* the members' frees minus module-internal bindings */
+          d_free: free @ asc_free,
+          d_tfree: tfree @ asc_tnames(binder),
+          d_ctx_out: ctx_out,
+          d_elab,
+          d_hole:
+            switch (site) {
+            | Top(_) => Some(sur.u_hole)
+            | Member(_) => None
+            },
+          d_sig: sur.u_sig,
+          d_used:
+            switch (sur.u_input) {
+            | Some(i) => i.i_exported
+            | None => []
+            },
+          d_members: items_m,
+          d_nest:
+            Some({
+              n_sums: sums,
+              n_wrap: wrap,
+              n_memo:
+                Some({
+                  m_stands: stands,
+                  m_sig: sig_ty,
+                  m_sur: sur,
+                }),
+            }),
+        },
+        touched,
+      )
+    };
   };
 }
 
