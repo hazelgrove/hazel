@@ -159,9 +159,11 @@ let shard_locator = (p: option(Piece.t)): option((Id.t, int)) =>
   | Some(Tile(t)) =>
     switch (t.shards) {
     | [idx] => Some((t.id, idx))
-    | _ => None
+    | [] => None
+    | [_, _, ..._] => None
     }
-  | _ => None
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => None
   };
 
 let is_shard = (tile_id: Id.t, shard_idx: int, p: Piece.t): bool =>
