@@ -21,10 +21,13 @@ let (suite, exit_with_test_status) =
       Test_Undo.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
+      Test_MultilineComments.tests,
+      Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
       Test_ListUtil.tests,
       Test_OptUtil.tests,
+      Test_MapUtil.tests,
       Test_Atom.tests,
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
@@ -35,6 +38,7 @@ let (suite, exit_with_test_status) =
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_Memo.tests,
       Test_Menhir.tests,
       Test_Menhir.concave_marker_group,
       Test_StringUtil.tests,
@@ -44,6 +48,7 @@ let (suite, exit_with_test_status) =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Substitution.tests,
+      Test_TypHash.tests,
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
@@ -55,6 +60,7 @@ let (suite, exit_with_test_status) =
     @ Test_ExpToSegment.all
     @ Test_Typ.tests
     @ Test_Statics.tests
+    @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests
     @ Test_Evaluator.tests
     @ Test_Editing.tests
@@ -75,6 +81,7 @@ let (suite, exit_with_test_status) =
     @ Test_ProblemCollection.tests
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
+    @ [Test_LivelitProj.tests]
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests
@@ -116,13 +123,15 @@ let (suite, exit_with_test_status) =
     @ Test_DerivationCase.tests
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
+    @ Test_ErrorPrint.tests
+    @ [Test_CursorInspector.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ [Test_SettingsPanel.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests],
+    @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
   );
 Junit.to_file(Junit.make([suite]), "junit_tests.xml");
 Bisect.Runtime.write_coverage_data();
