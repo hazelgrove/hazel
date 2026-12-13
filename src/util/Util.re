@@ -43,6 +43,7 @@ module API = API;
 module OpenRouter = OpenRouter;
 module SafeTriangle = SafeTriangle;
 module SvgUtil = SvgUtil;
+module Swept = Swept;
 
 // Used by [@deriving sexp, yojson)]
 include Sexplib.Std;

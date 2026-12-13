@@ -63,11 +63,11 @@ let space_put_down_boundary = (z: Zipper.t): Zipper.t => {
    spaces. True at first-content and inside the indentation run. */
 let at_line_leading_whitespace = (z: Zipper.t): bool =>
   z.caret == Outer
-  && z.selection.content == []
+  && List.is_empty(z.selection.content)
   && {
     let rec all_white = (ps: list(Piece.t)) =>
       switch (ps) {
-      | [] => z.relatives.ancestors == []
+      | [] => List.is_empty(z.relatives.ancestors)
       | [Piece.Secondary(s), ...rest] =>
         Secondary.is_space(s) ? all_white(rest) : Secondary.is_linebreak(s)
       | _ => false
@@ -83,7 +83,7 @@ let at_line_leading_whitespace = (z: Zipper.t): bool =>
    AUTO-INDENT level: spaces the user typed beyond the indent are
    real material, deleted one per press. */
 let indent_join_run = (z: Zipper.t): option((int, Id.t)) =>
-  if (z.caret != Outer || z.selection.content != []) {
+  if (z.caret != Outer || !List.is_empty(z.selection.content)) {
     None;
   } else {
     let right_is_space =
@@ -157,7 +157,7 @@ let governing_lb = (z: Zipper.t): option(Id.t) =>
     List.fold_left(
       ~f=
         (acc, (_, sibs): Ancestors.generation) =>
-          acc != None ? acc : last_lb_in_seg(fst(sibs)),
+          Option.is_some(acc) ? acc : last_lb_in_seg(fst(sibs)),
       ~init=None,
       z.relatives.ancestors,
     )
@@ -176,7 +176,7 @@ let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
     )
     @ all_lbs_in_seg(z.selection.content)
     |> Id.Set.of_list;
-  let line0 = first_line_lb == None;
+  let line0 = Option.is_none(first_line_lb);
   let indent = d == Direction.Right;
   let adjust_run = (seg: Segment.t): Segment.t =>
     if (indent) {
@@ -371,7 +371,12 @@ let rec go =
     /* accepting a TyDi suggestion inserts delimiter text like typing
        it, but via a separate path from the Insert arm */
     LocalReformat.around_res(~enabled=settings.auto_reindent, z, z =>
-      Buffer.go(~ci=Indicated.ci_for_completion(z, statics.info_map), a, z)
+      Buffer.go(
+        ~root,
+        ~ci=Indicated.ci_for_completion(z, statics.info_map),
+        a,
+        z,
+      )
     )
   | Project(a) =>
     let refractor_list =
@@ -589,7 +594,7 @@ let rec go =
     |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (
-      CompletionQuery.chip_at_caret(z)
+      CompletionQuery.chip_at_caret(~root, z)
       |> Option.bind(_, ~f=CompletionQuery.tab_text(z))
     ) {
     | None => Error(Cant_put_down)
@@ -614,7 +619,7 @@ let rec go =
         );
       /* Preserve the positions of existing operand holes and their spaces
          on both sides of the caret while the parser reassembles the tile. */
-      let protect_right = CompletionQuery.accepts_right_hole(z);
+      let protect_right = CompletionQuery.accepts_right_hole(~root, z);
       let protect =
         List.map(
           ~f=
