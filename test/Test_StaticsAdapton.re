@@ -205,73 +205,84 @@ let time = f => {
 
 let experiment = () => {
   let mismatches = ref(0);
-  List.iter(
-    [50, 200],
-    ~f=n => {
-      Adapton.reset();
-      let e0 = term_of_text(program_text(n));
-      let _ = incremental(e0);
-      let _ = incremental_trie(e0);
-      List.iter([0, n / 2, n - 1], ~f=k => {
-        List.iter(
-          [
-            ("same-type", Atom(Int(Bigint.of_int(k + 1000))): Exp.term),
-            ("new-type", Atom(Float(1.5)): Exp.term),
-          ],
-          ~f=((kind, new_term)) => {
-            /* from the program as it was, already analyzed: one edit, timed both ways */
-            let _ = incremental(e0);
-            let e1 = edit(e0, k, new_term);
-            analyses := 0;
-            let (ctx_i, incr_ms) = time(() => incremental(e1));
-            let count = analyses^;
-            let (ctx_w, whole_ms) = time(() => whole(e1));
-            if (!Poly.equal(names(ctx_i), names(ctx_w))) {
-              incr(mismatches);
-            };
-            /* the same edit, the context a hash trie */
-            let _ = incremental_trie(e0);
-            analyses := 0;
-            let (trie, trie_ms) = time(() => incremental_trie(e1));
-            let trie_count = analyses^;
-            let program_names =
-              List.sort(
-                List.filter(names(ctx_w), ~f=x =>
-                  !List.mem(names(ctx0), x, ~equal=String.equal)
+  List.iter([50, 200, 500, 1000, 2500], ~f=n =>
+    try(
+      {
+        Adapton.reset();
+        let e0 = term_of_text(program_text(n));
+        let _ = incremental(e0);
+        let _ = incremental_trie(e0);
+        List.iter([0, n / 2, n - 1], ~f=k => {
+          List.iter(
+            [
+              ("same-type", Atom(Int(Bigint.of_int(k + 1000))): Exp.term),
+              ("new-type", Atom(Float(1.5)): Exp.term),
+            ],
+            ~f=((kind, new_term)) => {
+              /* from the program as it was, already analyzed: one edit, timed both ways */
+              let _ = incremental(e0);
+              let e1 = edit(e0, k, new_term);
+              analyses := 0;
+              let (ctx_i, incr_ms) = time(() => incremental(e1));
+              let count = analyses^;
+              let (ctx_w, whole_ms) = time(() => whole(e1));
+              if (!Poly.equal(names(ctx_i), names(ctx_w))) {
+                incr(mismatches);
+              };
+              /* the same edit, the context a hash trie */
+              let _ = incremental_trie(e0);
+              analyses := 0;
+              let (trie, trie_ms) = time(() => incremental_trie(e1));
+              let trie_count = analyses^;
+              let program_names =
+                List.sort(
+                  List.filter(names(ctx_w), ~f=x =>
+                    !List.mem(names(ctx0), x, ~equal=String.equal)
+                  ),
+                  ~compare=String.compare,
+                );
+              if (!Poly.equal(trie_names(trie), program_names)) {
+                incr(mismatches);
+              };
+              print_endline(
+                Printf.sprintf(
+                  "STATICS-ADAPTON-TRIE n=%d defs=%d edit=%s k=%d trie_ms=%.2f whole_ms=%.2f reanalyzed=%d",
+                  n,
+                  2 * n,
+                  kind,
+                  k,
+                  trie_ms,
+                  whole_ms,
+                  trie_count,
                 ),
-                ~compare=String.compare,
               );
-            if (!Poly.equal(trie_names(trie), program_names)) {
-              incr(mismatches);
-            };
-            print_endline(
-              Printf.sprintf(
-                "STATICS-ADAPTON-TRIE n=%d defs=%d edit=%s k=%d trie_ms=%.2f whole_ms=%.2f reanalyzed=%d",
-                n,
-                2 * n,
-                kind,
-                k,
-                trie_ms,
-                whole_ms,
-                trie_count,
-              ),
-            );
-            print_endline(
-              Printf.sprintf(
-                "STATICS-ADAPTON n=%d defs=%d edit=%s k=%d incr_ms=%.2f whole_ms=%.2f reanalyzed=%d",
-                n,
-                2 * n,
-                kind,
-                k,
-                incr_ms,
-                whole_ms,
-                count,
-              ),
-            );
-          },
-        )
-      });
-    },
+              print_endline(
+                Printf.sprintf(
+                  "STATICS-ADAPTON n=%d defs=%d edit=%s k=%d incr_ms=%.2f whole_ms=%.2f reanalyzed=%d",
+                  n,
+                  2 * n,
+                  kind,
+                  k,
+                  incr_ms,
+                  whole_ms,
+                  count,
+                ),
+              );
+            },
+          )
+        });
+      }
+    ) {
+    | exn =>
+      print_endline(
+        Printf.sprintf(
+          "STATICS-ADAPTON-ERROR n=%d defs=%d %s",
+          n,
+          2 * n,
+          Printexc.to_string(exn),
+        ),
+      )
+    }
   );
   () =>
     Alcotest.(check(int))(
