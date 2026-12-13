@@ -16,6 +16,7 @@ let info = p =>
   );
 
 let state = testable(Fmt.of_to_string(show_state), Poly.equal);
+let projector_id = testable(Fmt.of_to_string(Id.show), Id.equal);
 
 let parse = text =>
   PersistentZipper.parse_text(~source="card picker", ~root=Exp, text)
@@ -52,7 +53,7 @@ let edit_card = (~idx, z, update) => {
     |> Result.ok
     |> Option.value_exn;
   let (after_id, actual) = read(z, idx);
-  check(bool, "projector identity retained", true, Id.equal(id, after_id));
+  check(projector_id, "projector identity retained", id, after_id);
   check(state, "chosen card remains readable", expected, actual);
   /* Save and reload: the stored syntax must survive printing and parsing. */
   let (_, reloaded) = read(parse(PersistentZipper.to_string(z)), idx);
