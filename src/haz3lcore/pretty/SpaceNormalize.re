@@ -119,7 +119,9 @@ let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
 let last_token = (p: Piece.t): option(Token.t) =>
   switch (p) {
   | Tile(t) => List.last(Tile.effective_label(t))
-  | _ => None
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
 let first_token = (p: Piece.t): option(Token.t) =>
   switch (p) {
@@ -128,7 +130,9 @@ let first_token = (p: Piece.t): option(Token.t) =>
     | [tok, ..._] => Some(tok)
     | [] => None
     }
-  | _ => None
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
 
 /* A token's identity across an edit: its tile's id and shard number */
@@ -289,24 +293,19 @@ and normalize_piece =
              } else {
                child;
              };
-           let child =
-             switch (child, left) {
-             | ([Piece.Tile(_), ..._], Some(l)) =>
-               switch (first_token(List.hd_exn(child))) {
-               | Some(b)
-                   when
-                     needs_space_at(
-                       ~authored=kept(After_shard(shard_key(t, i))),
-                       l,
-                       b,
-                     ) => [
-                   space(),
-                   ...child,
-                 ]
-               | _ => child
-               }
-             | _ => child
+           /* first_token is None unless the child starts with a tile */
+           let pad_left =
+             switch (Option.bind(List.hd(child), ~f=first_token), left) {
+             | (Some(b), Some(l)) =>
+               needs_space_at(
+                 ~authored=kept(After_shard(shard_key(t, i))),
+                 l,
+                 b,
+               )
+             | (None, Some(_) | None)
+             | (Some(_), None) => false
              };
+           let child = pad_left ? [space(), ...child] : child;
            let child =
              if (canonicalize) {
                /* collapse a trailing space run against the right shard */
@@ -328,25 +327,22 @@ and normalize_piece =
              } else {
                child;
              };
-           switch (List.rev(child), right) {
-           | ([Piece.Tile(_) as lastp, ...revrest], Some(r)) =>
-             switch (last_token(lastp)) {
-             | Some(a)
-                 when
-                   needs_space_at(
-                     ~authored=kept(Before_shard(shard_key(t, i + 1))),
-                     a,
-                     r,
-                   ) =>
-               List.rev([space(), lastp, ...revrest])
-             | _ => child
-             }
-           | _ => child
-           };
+           let pad_right =
+             switch (Option.bind(List.last(child), ~f=last_token), right) {
+             | (Some(a), Some(r)) =>
+               needs_space_at(
+                 ~authored=kept(Before_shard(shard_key(t, i + 1))),
+                 a,
+                 r,
+               )
+             | (None, Some(_) | None)
+             | (Some(_), None) => false
+             };
+           pad_right ? child @ [space()] : child;
          });
     Tile({
       ...t,
       children,
     });
-  | p => p
+  | (Grout(_) | Secondary(_) | Projector(_)) as p => p
   };

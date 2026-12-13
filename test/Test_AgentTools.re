@@ -5951,6 +5951,13 @@ let module_member_tests = (
             ),
           ],
         );
+        /* a kept bare junction still gets a space when its new tokens
+           would lex as one: `=1` was authored, but `=-` would be one
+           operator */
+        check_edits(
+          "let x=1 in x",
+          [(Update(Definition, "x", "-1"), "let x= -1 in x")],
+        );
       },
     ),
     test_case(
