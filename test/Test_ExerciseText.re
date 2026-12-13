@@ -213,6 +213,47 @@ let loading_tests =
         check(list(string), "bundled .hzt files", on_disk, listed);
       },
     ),
+    test_case(
+      "derivation exercises keep the transitionary export",
+      `Quick,
+      () => {
+        let derivations =
+          ExerciseSettings_base.exercises()
+          |> List.filter(~f=(e: Exercise.t) =>
+               switch (e) {
+               | Derivation(_) => true
+               | Code(_)
+               | Theorem(_) => false
+               }
+             );
+        check(bool, "some derivation", false, List.is_empty(derivations));
+        List.iter(
+          derivations,
+          ~f=e => {
+            let ex =
+              ExercisesMode.Model.exercise_of_spec(
+                ~settings=Settings.Model.init,
+                ~instructor_mode=true,
+                e,
+              );
+            check(
+              bool,
+              "offered",
+              true,
+              ExercisesMode.Model.has_transitionary_export(ex),
+            );
+            check(
+              bool,
+              "exported",
+              true,
+              Option.is_some(
+                ExercisesMode.Model.export_transitionary_file(ex),
+              ),
+            );
+          },
+        );
+      },
+    ),
   ]
   @ (
     bundled
@@ -223,6 +264,35 @@ let loading_tests =
               file exported from the app reads like a committed one. */
            test_case(rel ++ ": prints back to its source", `Quick, () =>
              check(string, rel, src, to_text(e))
+           ),
+           /* Text survives a Zipper.t change, so the instructor menus
+              offer "Export Transitionary Exercise Module" only for
+              derivations. */
+           test_case(
+             rel ++ ": no transitionary export",
+             `Quick,
+             () => {
+               let ex =
+                 ExercisesMode.Model.exercise_of_spec(
+                   ~settings=Settings.Model.init,
+                   ~instructor_mode=true,
+                   e,
+                 );
+               check(
+                 bool,
+                 "offered",
+                 false,
+                 ExercisesMode.Model.has_transitionary_export(ex),
+               );
+               check(
+                 bool,
+                 "exported",
+                 false,
+                 Option.is_some(
+                   ExercisesMode.Model.export_transitionary_file(ex),
+                 ),
+               );
+             },
            ),
            test_case(rel ++ ": the id is the file's id= flag", `Quick, () =>
              check(

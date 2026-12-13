@@ -178,18 +178,28 @@ module Model = {
 
   /* "Export Transitionary Exercise Module": a derivation exercise as
      program strings, to carry it across a Zipper.t change. Code and
-     theorem exercises are text already, so they export as above. */
-  let export_transitionary_file = (e: exercise): (string, string) =>
+     theorem exercises are text already (their "Export Exercise Module"
+     survives the change), so they have no such export and the instructor
+     menus only offer it for derivations. */
+  let export_transitionary_file = (e: exercise): option((string, string)) =>
     switch (e) {
-    | Derivation(d) => (
+    | Derivation(d) =>
+      Some((
         module_name_or_default(e) ++ ".ml",
         DerivationExercise.export_transitionary_module(
           d.spec.module_name,
           {eds: d.editors},
         ),
-      )
+      ))
     | Code(_)
-    | Theorem(_) => export_exercise_file(e)
+    | Theorem(_) => None
+    };
+
+  let has_transitionary_export = (e: exercise): bool =>
+    switch (e) {
+    | Derivation(_) => true
+    | Code(_)
+    | Theorem(_) => false
     };
 
   // Used for the assistant or something
@@ -384,15 +394,16 @@ module Update = {
       JsUtil.download_json(ExerciseSettings.filename, data);
     });
 
-  let export_transitionary = (exercises: Model.t) => {
-    let (filename, contents) =
-      Model.export_transitionary_file(Model.get_current(exercises));
-    JsUtil.download_string_file(
-      ~filename,
-      ~content_type="text/plain",
-      ~contents,
-    );
-  };
+  let export_transitionary = (exercises: Model.t) =>
+    switch (Model.export_transitionary_file(Model.get_current(exercises))) {
+    | Some((filename, contents)) =>
+      JsUtil.download_string_file(
+        ~filename,
+        ~content_type="text/plain",
+        ~contents,
+      )
+    | None => ()
+    };
 
   let update =
       (~globals: Globals.t, ~schedule_action, action: t, model: Model.t) => {
@@ -584,11 +595,19 @@ module Selection = {
                  ~action=inject(ExportModule),
                  ExportExerciseModule,
                ),
-               ContextualAction.of_shortcut(
-                 ~action=inject(ExportTransitionary),
-                 ExportTransitionaryExerciseModule,
-               ),
-             ];
+             ]
+             @ (
+               if (Model.has_transitionary_export(current)) {
+                 [
+                   ContextualAction.of_shortcut(
+                     ~action=inject(ExportTransitionary),
+                     ExportTransitionaryExerciseModule,
+                   ),
+                 ];
+               } else {
+                 [];
+               }
+             );
            } else {
              [];
            }
@@ -685,7 +704,8 @@ module View = {
     };
   };
 
-  let file_menu = (~globals: Globals.t, ~inject: Update.t => 'a, _: Model.t) => {
+  let file_menu =
+      (~globals: Globals.t, ~inject: Update.t => 'a, model: Model.t) => {
     let reset_button =
       Widgets.button_named(
         Icons.trash,
@@ -785,7 +805,9 @@ module View = {
     let dev_group_exercises = () =>
       NutMenu.item_group(
         "Developer Export",
-        [instructor_export, instructor_transitionary_export],
+        Model.has_transitionary_export(Model.get_current(model))
+          ? [instructor_export, instructor_transitionary_export]
+          : [instructor_export],
       );
 
     if (globals.settings.instructor_mode) {
