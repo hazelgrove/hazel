@@ -576,17 +576,49 @@ let is_ctr_headed: Any.t => bool =
   | Typ({term: Var(name), _}) => Token.is_ctr(TyVar.written(name))
   | _ => false;
 
-let is_exp_kid: Any.t => bool =
-  fun
-  | Exp(_) => true
-  | _ => false;
-let is_pat_kid: Any.t => bool =
-  fun
-  | Pat(_) => true
-  | _ => false;
-
 let derived_hole = (hole: list(Any.t) => 'a, kid: Any.t): IdTagged.t('a) =>
   derived(~salt="cross-sort", [Any.rep_id(kid)], hole([kid]));
+
+/* A kid at the expected sort, else the kid in a cross-sort hole */
+let exp_kid = (kid: Any.t): Exp.t =>
+  switch (kid) {
+  | Exp(e) => e
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => derived_hole(Exp.hole, kid)
+  };
+let pat_kid = (kid: Any.t): Pat.t =>
+  switch (kid) {
+  | Pat(p) => p
+  | Exp(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => derived_hole(Pat.hole, kid)
+  };
+let typ_kid = (kid: Any.t): Typ.t =>
+  switch (kid) {
+  | Typ(t) => t
+  | Exp(_)
+  | Pat(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => derived_hole(Typ.hole, kid)
+  };
 
 let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   switch (s) {
@@ -931,16 +963,24 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
-      | (F(Compound(Parens)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
-        /* Cross-sort parens (orphan-closer completion): the kid parses
-           at the tile's sort, not Exp; hole() would drop the tile and
-           strand its shard mask. */
-        ret(Parens(derived_hole(Exp.hole, kid)))
+        /* A cross-sort kid (orphan-closer completion) parses at the
+           tile's sort, not Exp; hole() would drop the tile and strand
+           its shard mask. */
+        ret(Parens(exp_kid(kid)))
       | (ProjWrap, [Exp(body)]) => ret(body.term)
-      | (F(Compound(ListLit)), [kid]) when !is_exp_kid(kid) =>
-        /* Cross-sort list brackets (see the cross-sort parens case) */
-        ret(ListLit([derived_hole(Exp.hole, kid)]))
+      | (
+          F(Compound(ListLit)),
+          [
+            (
+              Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+              MPat(_) |
+              Any(_)
+            ) as kid,
+          ],
+        ) =>
+        /* Cross-sort list brackets (see the parens case) */
+        ret(ListLit([exp_kid(kid)]))
       | (F(Compound(ListLit)), [Exp(body)]) =>
         /* ListLit absorption: inner Tuple's comma IDs become part of ListLit.
            ID order: [bracket_id] @ comma_ids (outer first, then adopted).
@@ -1323,14 +1363,21 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Wild)
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
-      | (F(Compound(Parens)), [Pat(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
-        /* Cross-sort parens (see the exp case) */
-        ret(Parens(derived_hole(Pat.hole, kid)))
+        /* Cross-sort kids: see the exp case */
+        ret(Parens(pat_kid(kid)))
       | (ProjWrap, [Pat(body)]) => ret(body.term)
-      | (F(Compound(ListLit)), [kid]) when !is_pat_kid(kid) =>
-        /* Cross-sort list brackets (see the cross-sort parens case) */
-        ret(ListLit([derived_hole(Pat.hole, kid)]))
+      | (
+          F(Compound(ListLit)),
+          [
+            (
+              Exp(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+              MPat(_) |
+              Any(_)
+            ) as kid,
+          ],
+        ) =>
+        ret(ListLit([pat_kid(kid)]))
       | (F(Compound(ListLit)), [Pat(body)]) =>
         /* ListLit pattern absorption: inner Tuple's comma IDs become part of ListLit.
            ID order: [bracket_id] @ comma_ids (outer first, then adopted).
@@ -1428,7 +1475,19 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
           )
         | Label(_) => ret(TupLabel(l, r))
         | EmptyHole => ret(TupLabel(l, r))
-        | _ =>
+        | Invalid(_)
+        | MultiHole(_)
+        | ExplicitNonlabel
+        | Atom(_)
+        | ListLit(_)
+        | Constructor(_, Some(_))
+        | Cons(_)
+        | Tuple(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Ap(_)
+        | Asc(_) =>
           let (e_term, rewrap) = IdTagged.unwrap(l);
           ret(
             TupLabel(
@@ -1544,15 +1603,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
           set_lexeme(t);
           Label(Token.strip_quotes(~quote=Token.label_delim, t));
-        | (_, (F(Compound(Parens)), [Typ(body)])) => Parens(body)
         | (_, (F(Compound(Parens)), [kid])) =>
-          /* Cross-sort parens (see the exp case) */
-          Parens(derived_hole(Typ.hole, kid))
+          /* Cross-sort kids: see the exp case */
+          Parens(typ_kid(kid))
         | (_, (ProjWrap, [Typ(body)])) => body.term
-        | (_, (F(Compound(ListLit)), [Typ(body)])) => List(body)
-        | (_, (F(Compound(ListLit)), [kid])) =>
-          /* Cross-sort list brackets (see the cross-sort parens case) */
-          List(derived_hole(Typ.hole, kid))
+        | (_, (F(Compound(ListLit)), [kid])) => List(typ_kid(kid))
         | (_, (F(Tok(t)), [])) when is_hole_label(t) =>
           set_lexeme(t);
           hole(tm);
@@ -1572,33 +1627,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
          post-parens (`A(Int)`), which must fall through bare: sum-type
          parsing reads the MultiHole shape for ctor aps, and a Parens
          node there prints as A((Int)). */
-      let t =
-        switch (l) {
-        | Typ(t) => t
-        | Exp(_)
-        | Pat(_)
-        | TPat(_)
-        | Rul(_)
-        | Drv(_)
-        | Mod(_)
-        | Sig(_)
-        | MPat(_)
-        | Any(_) => derived_hole(Typ.hole, l)
-        };
-
-      let arg =
-        switch (kid) {
-        | Typ(arg) => arg
-        | Exp(_)
-        | Pat(_)
-        | TPat(_)
-        | Rul(_)
-        | Drv(_)
-        | Mod(_)
-        | Sig(_)
-        | MPat(_)
-        | Any(_) => derived_hole(Typ.hole, kid)
-        };
+      let t = typ_kid(l);
+      let arg = typ_kid(kid);
       ret(
         Unknown(
           Hole(
