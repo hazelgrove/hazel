@@ -129,8 +129,10 @@ module Stacks = {
       let is = List.map(fst, chain);
       let chain_len = List.length(chain);
       let split_kids = (n: int): (list(skel), list(skel)) =>
-        try(ListUtil.split_n(n, stacks.output) |> PairUtil.map_fst(List.rev)) {
-        | _ => failwith("Skel.push_output: split_kids: index out of bounds")
+        switch (ListUtil.split_n_opt(n, stacks.output)) {
+        | Some(split) => PairUtil.map_fst(List.rev, split)
+        /* a chain short of operands: not a convex segment */
+        | None => raise(Nonconvex_segment)
         };
       let output =
         switch (l, r) {
