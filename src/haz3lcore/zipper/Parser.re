@@ -112,11 +112,16 @@ let to_zipper =
      So while the caret sits just left of a string or comment, ~by_run
      loads as typing does (a character at a time, each regrouted), or the
      next comment would load as code. Well-formed text has the caret there
-     only inside a string or comment, where it is Inner. */
+     only inside a string or comment, where it is Inner. Look past grout:
+     after `1 +` a convex hole sits before the `##`, and a token that
+     fills it (`(`, `let`, ...) would, unregrouted, leave the `##` as the
+     caret's neighbour again. */
   let before_string_or_comment = (z: Zipper.t): bool =>
     z.caret == Outer
     && (
-      switch (Siblings.neighbor(Right, z.relatives.siblings)) {
+      switch (
+        List.find(snd(z.relatives.siblings), ~f=p => !Piece.is_grout(p))
+      ) {
       | Some(p) =>
         Option.exists(Piece.token_of(p), ~f=Token.is_string_or_comment)
       | None => false

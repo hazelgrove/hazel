@@ -225,6 +225,25 @@ let tests = (
       comment_after_unclosed_one("#\nlet\n# b c #"),
     ),
   ]
+  /* A convex hole between the caret and the stray `##`, filled by the
+     next token, must not leave the `##` as the caret's neighbour. */
+  @ List.map(
+      [
+        "# todo\n1 + (# b c # 2)",
+        "# todo\n1 + [# b c # 2]",
+        "# todo\n1 + -# b c # 2",
+        "# todo\n1 + (# keep #\n2)",
+        "# todo\n1 + let# b c #",
+        "# todo\n1 + fun# b c #",
+      ],
+      ~f=text =>
+      test_case(
+        "a closed comment after an unclosed one, past a hole: "
+        ++ String.escaped(text),
+        `Quick,
+        comment_after_unclosed_one(text),
+      )
+    )
   @ List.map(broken_inputs, ~f=((_, text) as input) =>
       test_case(
         "broken text loads as typed, holes aside: " ++ String.escaped(text),
