@@ -1528,7 +1528,7 @@ let rec calc_item =
   switch (member, Option.bind(member, _ => member_of(node))) {
   | (Some(mc), Some(item)) =>
     switch (member_chain(item), member_module(~ctx=ctx_in, ~mc, item)) {
-    | (_, Some((def, members, ana_items))) =>
+    | (_, Some((binder, def, members, ana_items))) =>
       calc_module_item(
         ~settings,
         ~probe_ids,
@@ -1538,6 +1538,7 @@ let rec calc_item =
         ~dirty_tnames,
         ~ctx_in,
         ~site=Member(mc, item),
+        ~binder,
         ~def,
         ~members,
         ~ana_items,
@@ -1564,7 +1565,7 @@ let rec calc_item =
     }
   | _ =>
     switch (module_literal_members(~ctx=ctx_in, node)) {
-    | Some((rebuild, def, members, ana_items)) =>
+    | Some((rebuild, binder, def, members, ana_items)) =>
       calc_module_item(
         ~settings,
         ~probe_ids,
@@ -1574,6 +1575,7 @@ let rec calc_item =
         ~dirty_tnames,
         ~ctx_in,
         ~site=Top(rebuild),
+        ~binder,
         ~def,
         ~members,
         ~ana_items,
@@ -1818,6 +1820,7 @@ and module_literal_members =
     : option(
         (
           (Exp.t, Exp.t) => Exp.term,
+          Pat.t,
           Exp.t,
           list(Mod.t),
           option(list(Sig.t)),
@@ -1825,7 +1828,7 @@ and module_literal_members =
       ) => {
   let literal = (rebuild, p, def: Exp.t) =>
     Option.map(
-      ((members, ana_items)) => (rebuild, def, members, ana_items),
+      ((members, ana_items)) => (rebuild, p, def, members, ana_items),
       bound_literal(~ctx, ~expected=None, p, def),
     );
   switch (node.term) {
@@ -1874,7 +1877,7 @@ and bound_literal =
 /* a member binding a module literal, as module_literal_members */
 and member_module =
     (~ctx: Ctx.t, ~mc: member_level, item: Mod.t)
-    : option((Exp.t, list(Mod.t), option(list(Sig.t)))) => {
+    : option((Pat.t, Exp.t, list(Mod.t), option(list(Sig.t)))) => {
   let literal = (p: Pat.t, def: Exp.t) => {
     let expected =
       Option.bind(Id.Map.find_opt(Mod.rep_id(item), mc.mc_inputs), input =>
@@ -1882,7 +1885,7 @@ and member_module =
       )
       |> Option.map((e: ModuleHelpers.pat_expectation) => e.ty);
     Option.map(
-      ((members, ana_items)) => (def, members, ana_items),
+      ((members, ana_items)) => (p, def, members, ana_items),
       bound_literal(~ctx, ~expected, p, def),
     );
   };
@@ -1907,6 +1910,8 @@ and calc_module_item =
       ~dirty_tnames: list(string),
       ~ctx_in: Ctx.t,
       ~site: binding_site,
+      /* the binding's pattern, a name plain or ascribed (bound_literal) */
+      ~binder: Pat.t,
       ~def: Exp.t,
       ~members: list(Mod.t),
       ~ana_items: option(list(Sig.t)),
@@ -2067,6 +2072,30 @@ and calc_module_item =
       | Some(s) => (s.s_errors, s.s_warnings, s.s_unused, s.s_free, s.s_tfree)
       | None => ([], [], [], [], [])
       };
+    /* the binder's ascription is an input too, as calc_plain_item reads
+       its annotations: a retyped signature alias re-checks the members */
+    let rec asc_tnames = (p: Pat.t): list(string) =>
+      switch (p.term) {
+      | Asc(p, ann) => Typ.free_vars(ann) @ asc_tnames(p)
+      | Parens(p)
+      | Projector(_, p) => asc_tnames(p)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Ap(_) => []
+      };
+    let asc_free =
+      CoCtx.names(ModuleHelpers.collect_pat_type_refs(ctx_in, binder));
     (
       {
         d_id: Exp.rep_id(node),
@@ -2078,8 +2107,8 @@ and calc_module_item =
         d_warning_ids: warnings @ unused @ sur.u_warnings,
         d_exports: Ctx.added_bindings(ctx_out, ctx_in).entries,
         /* the members' frees minus module-internal bindings */
-        d_free: free,
-        d_tfree: tfree,
+        d_free: free @ asc_free,
+        d_tfree: tfree @ asc_tnames(binder),
         d_ctx_out: ctx_out,
         /* the binding of the module's value, as the `let` or the member
            elaborates it */
