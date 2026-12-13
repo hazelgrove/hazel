@@ -108,7 +108,8 @@ let exercises_keep_indentation = () => {
   let prelude =
     switch (List.hd_exn(Web.ExerciseSettings_base.exercises())) {
     | Code(s) => s.prelude
-    | _ => fail("expected Oddly Recursive first")
+    | Theorem(_)
+    | Derivation(_) => fail("expected Oddly Recursive first")
     };
   check(
     string,

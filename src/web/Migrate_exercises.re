@@ -70,7 +70,8 @@ type file = {
 let drv_spec = (e: Exercise.t): DerivationExercise.spec =>
   switch (e) {
   | Derivation(s) => s
-  | _ => failwith("Migrate_exercises: expected Derivation exercise")
+  | Code(_)
+  | Theorem(_) => failwith("Migrate_exercises: expected Derivation exercise")
   };
 
 /* The migration targets: every registered module that embeds zipper
