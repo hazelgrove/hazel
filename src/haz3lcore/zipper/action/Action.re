@@ -73,6 +73,8 @@ type project =
   | SampleFocus(sample_focus)
   | SetIndicated(chooser) /* Project syntax at caret */
   | RemoveIndicated /* Remove projector at caret */
+  | NewlineInString /* Convert a string to an editable text projector */
+  | JoinTextLines(int, int, int, Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
   | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
   | SetModelQuiet(int, ProjectorCore.Kind.t, string) /* SetModel minus undo entry: for streaming
@@ -242,6 +244,8 @@ let is_edit: t => bool =
     | SetSyntax(_)
     | SetIndicated(_)
     | TogglePlacement
+    | NewlineInString
+    | JoinTextLines(_)
     | RemoveIndicated => true
     | Focus(_)
     | SampleFocus(_)
@@ -273,7 +277,9 @@ let recompute_level: t => recompute_level =
   | Project(SetModel(_) | SetModelQuiet(_) | TogglePlacement) => Layout
   | _ => Full;
 
-/* Determines whether undo/redo skips action */
+/* Determines whether undo/redo skips action. CodeEditable.Update refines
+ * two cases: pin_step makes SampleFocus historic when the pin changes, and
+ * model_step drops a SetModel that leaves the model the same for history. */
 let is_historic: t => bool =
   fun
   | Copy
@@ -299,6 +305,8 @@ let is_historic: t => bool =
     | SetModel(_)
     | SetIndicated(_)
     | TogglePlacement
+    | NewlineInString
+    | JoinTextLines(_)
     | RemoveIndicated => true
     | SetModelQuiet(_)
     | Focus(_)
@@ -344,6 +352,8 @@ let should_animate: t => bool =
     | SetModel(_)
     | SetIndicated(_)
     | TogglePlacement
+    | NewlineInString
+    | JoinTextLines(_)
     | RemoveIndicated
     | Focus(_)
     | SampleFocus(_)
