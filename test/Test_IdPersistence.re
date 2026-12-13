@@ -130,7 +130,7 @@ let check_step = (tl: tally, before, after) => {
   };
 };
 
-let run = () => {
+let experiment = () => {
   let tl = {
     actions: 0,
     edits: 0,
@@ -180,20 +180,23 @@ let run = () => {
       tl.one_token_kept,
     ),
   );
-  Alcotest.(check(int))(
-    "no action mints more new ids than it makes new tiles",
-    0,
-    tl.violations,
-  );
+  () =>
+    Alcotest.(check(int))(
+      "no action mints more new ids than it makes new tiles",
+      0,
+      tl.violations,
+    );
 };
+
+/* (run when the test program starts, outside Alcotest's capture of a test's output, so the tally reaches CI's log) */
+let result = experiment();
 
 let tests = (
   "IdPersistence",
   [
     Alcotest.test_case(
-      "random edits keep the ids of unchanged tiles",
-      `Quick,
-      run,
+      "random edits keep the ids of unchanged tiles", `Quick, () =>
+      result()
     ),
   ],
 );
