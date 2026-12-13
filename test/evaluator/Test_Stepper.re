@@ -98,6 +98,35 @@ let filter_matches = (~denv=Environment.empty, pattern, expression) =>
     pattern,
   );
 
+/* Kinds of the steps the stepper offers, taking the first offered step
+   each time, under the given evaluation settings. */
+let visible_step_kinds = (~evaluation, ~limit, initial) => {
+  let settings = {
+    ...CoreSettings.on,
+    evaluation,
+  };
+  let rec run = (remaining, exp, kinds) =>
+    if (remaining <= 0) {
+      Alcotest.fail("trace did not finish within the step limit");
+    } else {
+      let take = (step, kinds) =>
+        switch (EvaluatorStep.take_step(step)) {
+        | None => Alcotest.fail("offered step could not be taken")
+        | Some(next) => run(remaining - 1, next, kinds)
+        };
+      switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
+      | AutoStep(step) => take(step, kinds)
+      | AvailableSteps([]) => List.rev(kinds)
+      | AvailableSteps([step, ..._]) =>
+        take(step, [EvaluatorStep.get_step_kind(step), ...kinds])
+      };
+    };
+  run(limit, initial, []);
+};
+
+let count_kind = (kind, kinds) =>
+  List.count(~f=k => Poly.equal(k, kind), kinds);
+
 let tests = (
   "Evaluator.Stepper",
   [
@@ -905,6 +934,100 @@ debug stop(1 + 2) in
       },
     ),
     test_case(
+      "debug filters override show_case_steps=false for CaseApply",
+      `Quick,
+      () => {
+        let evaluation = {
+          ...CoreSettings.Evaluation.init,
+          show_case_steps: false,
+        };
+        let program = act => {
+          let exp = act ++ "($e) in case 1 | x => x end";
+          parse_exp("debug " ++ exp) |> elaborate;
+        };
+        List.iter(
+          ~f=
+            act =>
+              check(
+                int,
+                act ++ " filter surfaces the case step",
+                1,
+                count_kind(
+                  Transition.CaseApply,
+                  visible_step_kinds(~evaluation, ~limit=100, program(act)),
+                ),
+              ),
+          ["step", "stop"],
+        );
+      },
+    ),
+    test_case(
+      "no debug filter: show_case_steps=false still hides CaseApply",
+      `Quick,
+      () => {
+        let evaluation = {
+          ...CoreSettings.Evaluation.init,
+          show_case_steps: false,
+        };
+        let exp = parse_exp("case 1 | x => x end") |> elaborate;
+        check(
+          int,
+          "no visible case step",
+          0,
+          count_kind(
+            Transition.CaseApply,
+            visible_step_kinds(~evaluation, ~limit=100, exp),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "debug filters override show_ascription_steps=false when ascriptions are shown",
+      `Quick,
+      () => {
+        let shown = {
+          ...CoreSettings.Evaluation.init,
+          show_ascriptions: true,
+          show_ascription_steps: false,
+        };
+        let ascription_steps = (~evaluation, source) =>
+          visible_step_kinds(
+            ~evaluation,
+            ~limit=100,
+            parse_exp(source) |> elaborate,
+          )
+          |> count_kind(Transition.Ascription);
+        check(
+          bool,
+          "step filter surfaces an ascription step",
+          true,
+          ascription_steps(
+            ~evaluation=shown,
+            "debug step($e) in ((1 + 2 : Int))",
+          )
+          > 0,
+        );
+        check(
+          int,
+          "no filter: ascription step stays hidden",
+          0,
+          ascription_steps(~evaluation=shown, "((1 + 2 : Int))"),
+        );
+        check(
+          int,
+          "ascriptions not shown: filter cannot surface ascription step",
+          0,
+          ascription_steps(
+            ~evaluation={
+              ...shown,
+              show_ascriptions: false,
+            },
+            "debug step($e) in ((1 + 2 : Int))",
+          ),
+        );
+      },
+    ),
+    test_case(
       "Stop filter on fac overrides settings-based pre-filter (regression)",
       `Quick,
       () => {
@@ -1132,10 +1255,16 @@ fac(5)|};
                            EvaluatorStep.get_step_kind(step),
                          ),
                       false,
-                      Transition.step_kind_is_unrenderable(
-                        ~settings=CoreSettings.on.evaluation,
-                        EvaluatorStep.get_step_kind(step),
-                      ),
+                      switch (
+                        Transition.step_visibility(
+                          ~settings=CoreSettings.on.evaluation,
+                          EvaluatorStep.get_step_kind(step),
+                        )
+                      ) {
+                      | Internal => true
+                      | Preference(_)
+                      | Visible => false
+                      },
                     ),
                 steps,
               );

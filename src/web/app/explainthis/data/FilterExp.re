@@ -150,7 +150,7 @@ let filter_stop_exp = (~act_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
   let stop = exp("stop");
   let explanation =
     sprintf(
-      "The stepper will [*stop*](%s) at any expression that matches the [*pattern*](%s) inside [*body*](%s), and will resume immediately.",
+      "The stepper will [*stop*](%s) at any expression that matches the [*pattern*](%s) inside [*body*](%s), and will resume immediately. Debug filters override the stepper's show-steps settings (such as hiding case steps), but steps with nothing to display are always taken silently.",
       Id.to_string(act_id),
       Id.to_string(pat_id),
       Id.to_string(body_id),
@@ -178,7 +178,7 @@ let filter_step_exp = (~act_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
   let step = exp("step");
   let explanation =
     sprintf(
-      "The stepper will [*step-through*](%s) at any expression that matches the [*pattern*](%s) inside [*body*](%s), and will resume stepping after evaluating that expression.",
+      "The stepper will [*step-through*](%s) at any expression that matches the [*pattern*](%s) inside [*body*](%s), and will resume stepping after evaluating that expression. Debug filters override the stepper's show-steps settings (such as hiding case steps), but steps with nothing to display are always taken silently.",
       Id.to_string(act_id),
       Id.to_string(pat_id),
       Id.to_string(body_id),
@@ -231,7 +231,7 @@ let filter_unresolved_exp = (~cond_id: Id.t, ~body_id: Id.t): group => {
   let cond = exp("act(pat)");
   let explanation =
     sprintf(
-      "A debug filter controls which steps are shown in the stepper inside [*body*](%s). Write [*act(pat)*](%s) using one of the actions eval, hide, step, or stop applied to a pattern.",
+      "A debug filter controls which steps are shown in the stepper inside [*body*](%s). Write [*act(pat)*](%s) using one of the actions eval, hide, step, or stop applied to a pattern. Debug filters override the stepper's show-steps settings (such as hiding case steps), but steps with nothing to display are always taken silently.",
       Id.to_string(body_id),
       Id.to_string(cond_id),
     );

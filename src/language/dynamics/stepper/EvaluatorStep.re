@@ -410,12 +410,15 @@ let should_hide_eval_obj =
     ...x,
     ctx,
   };
-  switch (act) {
-  | Eval => (Eval, x)
-  | Step when step_kind_is_unrenderable(~settings, x.knd) => (Eval, x)
-  | Step when idx > 0 => (Step, x)
-  | Step when should_hide_step_kind(~settings, x.knd) => (Eval, x)
-  | Step => (Step, x)
+  /* A step chosen by a debug filter (idx > 0) overrides the stepper's
+     show-steps preferences, but Internal steps are never shown. */
+  switch (act, idx > 0, step_visibility(~settings, x.knd)) {
+  | (Eval, _, _) => (Eval, x)
+  | (Step, _, Internal) => (Eval, x)
+  | (Step, true, Preference(_)) => (Step, x)
+  | (Step, false, Preference(true)) => (Eval, x)
+  | (Step, false, Preference(false))
+  | (Step, _, Visible) => (Step, x)
   };
 };
 

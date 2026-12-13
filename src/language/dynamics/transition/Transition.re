@@ -141,7 +141,7 @@ type step_kind =
    open span per (id, call-stack) key — see
    Evaluator.eval_3_record_probe_sample).
 
-   Distinct from should_hide_step_kind below: that is a display
+   Distinct from step_visibility below: that is a display
    preference (e.g. Conditional is hideable but Proper); provenance is
    semantics. Kind granularity: a kind can cover several rules, so
    may_delegate marks kinds ANY of whose rules can produce same-id
@@ -1338,8 +1338,25 @@ module Transition = (EV: EV_MODE) => {
   };
 };
 
-let step_kind_is_unrenderable =
-    (~settings: CoreSettings.Evaluation.t, kind: step_kind) =>
+/* How the stepper may display a step of this kind, given the settings.
+   - Internal: the step has nothing the stepper can draw (implementation
+     bookkeeping, or syntax the settings remove from view, such as
+     ascriptions when show_ascriptions is off). Always taken silently;
+     debug filters cannot surface it.
+   - Preference(hidden): a renderable step whose visibility is a display
+     preference. `hidden` is the default; an explicit debug step/stop
+     filter overrides it.
+   - Visible: always shown unless a filter hides it.
+   Debug filters override the stepper's show-steps settings, but never
+   surface Internal steps. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type step_visibility =
+  | Internal
+  | Preference(bool)
+  | Visible;
+
+let step_visibility =
+    (~settings: CoreSettings.Evaluation.t, kind: step_kind): step_visibility =>
   switch (kind) {
   | LetBind(_)
   | TheoremBind
@@ -1355,54 +1372,19 @@ let step_kind_is_unrenderable =
   | ListCons
   | ListConcat
   | TupleExtension
-  | CaseApply
-  | Projection
-  | Conditional(_)
-  | RemoveTypeAlias
-  | RemoveUse
-  | InvalidStep
-  | VarLookup => false
-  | Ascription
-  | AscriptionAp
-  | AscriptionTypAp => !settings.show_ascriptions
-  | FixUnwrap => !settings.show_fixpoints
-  | CompleteClosure
-  | CompleteFilter
-  | BuiltinWrap
-  | WrapClosure
-  | FixClosure
-  | MarkIncomparable
-  | RecordTheorem
-  | RemoveParens => true
-  };
-
-let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
-  fun
-  | LetBind(_)
-  | TheoremBind
-  | Seq
-  | UpdateTest
-  | TypFunAp
-  | FunAp
-  | DeferredAp
-  | BuiltinAp(_)
-  | BinOp(_)
-  | Dot
-  | UnOp(_)
-  | ListCons
-  | ListConcat
-  | TupleExtension => false
-  | CaseApply => !settings.show_case_steps
   | Projection // TODO(Matt): We don't want to show projection to the user
   | Conditional(_)
   | RemoveTypeAlias
   | RemoveUse
   | InvalidStep
-  | VarLookup => false
-  | AscriptionTypAp
+  | VarLookup => Visible
+  | CaseApply => Preference(!settings.show_case_steps)
+  | Ascription
   | AscriptionAp
-  | Ascription => !settings.show_ascription_steps
-  | FixUnwrap => !settings.show_fixpoints
+  | AscriptionTypAp =>
+    settings.show_ascriptions
+      ? Preference(!settings.show_ascription_steps) : Internal
+  | FixUnwrap => settings.show_fixpoints ? Visible : Internal
   | CompleteClosure
   | CompleteFilter
   | BuiltinWrap
@@ -1410,7 +1392,8 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | FixClosure
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => true;
+  | RemoveParens => Internal
+  };
 
 let stepper_justification: step_kind => string =
   fun

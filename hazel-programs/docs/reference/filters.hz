@@ -1,4 +1,5 @@
 # Evaluate most expressions silently so we can focus on specific steps. #
+# Debug filters override the stepper's show-steps settings. #
 debug eval($e) in
 
 # A buggy factorial implementation: fac(3) returns 0 instead of 6. #
