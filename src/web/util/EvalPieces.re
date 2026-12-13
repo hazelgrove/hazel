@@ -152,7 +152,14 @@ let plug_binding = (binding: Mod.t, nested: Exp.t): Mod.t => {
     | ModLet(p, _) => ModLet(p, nested)
     | ModExp(_) => ModExp(nested)
     | ModVal(x, _) => ModVal(x, nested)
-    | _ => raise(Malformed("a split member's binding binds nothing"))
+    /* elaboration leaves a member's binding a ModLet, ModExp or ModVal:
+       types, sub-modules and holes are never split */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModType(_)
+    | ModuleMod(_) =>
+      raise(Malformed("a split member's binding binds nothing"))
     },
 };
 

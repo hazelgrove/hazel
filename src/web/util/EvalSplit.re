@@ -35,7 +35,16 @@ let shell_equal = (a: shell, b: shell): bool =>
       switch (m.term, m'.term) {
       | (ModLet(p, _), ModLet(p', _)) => phys_equal(p, p')
       | (ModExp(_), ModExp(_)) => true
-      | _ => false
+      /* a shell's binding is a ModLet or ModExp (EvalPieces.plug_binding);
+         any other pair is not the same shell */
+      | (
+          ModLet(_) | ModExp(_) | ModVal(_) | ModType(_) | ModuleMod(_) |
+          Invalid(_) |
+          EmptyHole |
+          MultiHole(_),
+          _,
+        ) =>
+        false
       }
     )
   | _ => false
