@@ -280,12 +280,6 @@ let update =
             exp,
             status,
             hint,
-            replay_predicate:
-              switch (status) {
-              | Fail => Some(Substitution.in_exp(env, predicate))
-              | Pass
-              | Indet => None
-              },
           };
           (
             call_stack,

@@ -1210,7 +1210,6 @@ module View = {
             | _ => None
             },
           ~locked=false,
-          ~replay_in_sidebar=true,
           ~lines=true,
           ~result_kind=`StatusLine,
           editor,

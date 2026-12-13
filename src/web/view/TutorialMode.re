@@ -531,7 +531,6 @@ module View = {
           },
         ~inject=a => inject(Editor(this_pos, a)),
         ~result_kind,
-        ~replay_in_sidebar=this_pos == Tutorial.YourImpl,
         ~caption=?
           Option.map(
             ~f=c => CellCommon.caption(c, ~rest=?subcaption),

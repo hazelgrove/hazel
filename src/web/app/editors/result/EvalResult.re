@@ -42,7 +42,6 @@ module Model = {
        keep while the next one runs */
     settled: option(settled),
     display,
-    test_replay: option((TestView.replay_key, option(TestView.replay))),
     theorems: Theorems.Model.t,
     /* a probe drawer's stepper over one of its samples */
     probe_steps: option(ProbeSteps.t),
@@ -67,7 +66,6 @@ module Model = {
     pending_eval_ids: [],
     settled: None,
     display: Evaluation(Calc.Pending),
-    test_replay: None,
     theorems: Theorems.Model.init,
     probe_steps: None,
   };
@@ -121,7 +119,6 @@ module Model = {
         pending_eval_ids: [],
         settled: None,
         display: Stepper(StepperView.Model.unpersist(stepper)),
-        test_replay: None,
         theorems,
         probe_steps: None,
       }
@@ -141,55 +138,6 @@ module Model = {
     model.dynamics
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
-
-  type failed_test = {
-    id: Id.t,
-    number: int,
-    runs: list((int, TestMap.instance_report)),
-  };
-
-  let failed_tests = (model: t): list(failed_test) =>
-    switch (Calc.get_value(model.result)) {
-    | ProgramResult.ResultOk({state, _}) =>
-      EvaluatorState.get_tests(state)
-      |> List.mapi(~f=(index, (id, reports)) => {
-           let runs =
-             reports
-             |> List.mapi(~f=(index, report) => (index + 1, report))
-             |> List.filter(~f=((_, report: TestMap.instance_report)) =>
-                  report.status == Fail
-                );
-           List.is_empty(runs)
-             ? None
-             : Some({
-                 id,
-                 number: index + 1,
-                 runs,
-               });
-         })
-      |> List.filter_map(~f=Fun.id)
-    | ProgramResult.ResultPending(_)
-    | ProgramResult.ResultFail(_) => []
-    };
-
-  let replayable_tests = (model: t) =>
-    failed_tests(model)
-    |> List.concat_map(~f=test =>
-         List.filter_map(
-           ~f=
-             ((run, report: TestMap.instance_report)) =>
-               Option.map(
-                 ~f=
-                   _ =>
-                     (
-                       (test.id, run),
-                       Printf.sprintf("Test %d, run %d", test.number, run),
-                     ),
-                 report.replay_predicate,
-               ),
-           test.runs,
-         )
-       );
 
   let has_samples = (id: Id.t, probes: Sample.Map.t): bool =>
     switch (Dynamics.Map.lookup(id, Dynamics.Map.mk(probes))) {
@@ -288,8 +236,6 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | ToggleStepper
-    | InspectFailedTest(option(TestView.replay_key))
-    | SelectTestReplayStep(int)
     | StepperAction(StepperView.Update.t)
     | ProbeStepperAction(StepperView.Update.t)
     | ProbeStepperFocus(option(StepperView.Focus.t))
@@ -308,8 +254,6 @@ module Update = {
     | UpdateStreamingEval(_)
     | MergeStreamingEval(_) => true
     | ToggleStepper
-    | InspectFailedTest(_)
-    | SelectTestReplayStep(_)
     | StepperAction(_)
     | ProbeStepperAction(_)
     | ProbeStepperFocus(_)
@@ -318,55 +262,8 @@ module Update = {
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
-  let update =
-      (~settings: Settings.t, action, model: Model.t): Updated.t(Model.t) => {
+  let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
-    | (InspectFailedTest(selection), _) =>
-      let test_replay =
-        OptUtil.Syntax.(
-          let* (test_id, run) as key = selection;
-          let* test =
-            List.find(
-              ~f=(test: Model.failed_test) => Id.equal(test.id, test_id),
-              Model.failed_tests(model),
-            );
-          let+ (_, report: TestMap.instance_report) =
-            List.find(~f=((number, _)) => number == run, test.runs);
-          let replay =
-            report.replay_predicate
-            |> Option.bind(
-                 ~f=EvaluatorStep.replay_failed_test(~settings=settings.core),
-               )
-            |> Option.map(~f=expressions => {
-                 let steps = Array.of_list(expressions);
-                 TestView.{
-                   steps,
-                   step_index: Array.length(steps) - 1,
-                 };
-               });
-          (key, replay)
-        );
-      Updated.return_quiet({
-        ...model,
-        test_replay,
-      });
-    | (SelectTestReplayStep(step_index), _) =>
-      switch (model.test_replay) {
-      | Some((run, Some(replay)))
-          when step_index >= 0 && step_index < Array.length(replay.steps) =>
-        Updated.return_quiet({
-          ...model,
-          test_replay:
-            Some((
-              run,
-              Some({
-                ...replay,
-                step_index,
-              }),
-            )),
-        })
-      | _ => Updated.return_quiet(model)
-      }
     | (ToggleStepper, {display: Stepper(_), _}) =>
       {
         ...model,
@@ -485,7 +382,6 @@ module Update = {
           pending_eval_ids,
           settled,
           display,
-          test_replay,
           theorems,
           probe_steps,
         }: Model.t,
@@ -760,7 +656,6 @@ module Update = {
       streaming_state: streaming_state |> Calc.save,
       pending_eval_ids,
       settled: settled',
-      test_replay: Calc.is_new(result) ? None : test_replay,
       display,
       theorems,
       probe_steps,
@@ -1134,7 +1029,6 @@ module View = {
            | `Custom(Node.t)
          ]=`EvalResults,
         ~locked: bool,
-        ~replay_in_sidebar=false,
         model: Model.t,
       ) =>
     switch (result_kind) {
@@ -1154,17 +1048,6 @@ module View = {
               ~locked,
               ~status=result_kind == `StatusLine,
               model,
-            );
-      let test_replay =
-        locked || replay_in_sidebar || result_kind == `JustTheorems
-          ? []
-          : TestView.replay_view(
-              ~globals,
-              ~on_select=index => inject(InspectFailedTest(index)),
-              ~on_step=index => inject(SelectTestReplayStep(index)),
-              ~on_jump=id => signal(JumpTo(id)),
-              ~selection=model.test_replay,
-              Model.replayable_tests(model),
             );
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
         switch (Model.test_results(model)) {
@@ -1195,7 +1078,7 @@ module View = {
       let theorems =
         List.is_empty(theorems)
           ? [] : [WebUtil.div_c("theorems", theorems)];
-      (result @ test_replay @ theorems, test_overlay);
+      (result @ theorems, test_overlay);
 
     // Just showing elaboration because evaluation is off:
     | `EvalResults
