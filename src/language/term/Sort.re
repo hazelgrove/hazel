@@ -34,5 +34,8 @@ let is_drv =
   | Sig
   | MPat => false;
 
+/* Every sort, including each Drv sort. Keep in step with [t]: tests that
+   check a property "at every sort" range over this list */
 let all =
-  (DrvSort.all |> List.map(~f=s => Drv(s))) @ [Any, Pat, Typ, Rul, Exp, TPat];
+  (DrvSort.all |> List.map(~f=s => Drv(s)))
+  @ [Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat];

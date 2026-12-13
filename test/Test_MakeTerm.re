@@ -68,11 +68,6 @@ let reused_skels_match = (s: string) => {
     Haz3lcore.Parser.to_segment(~root=Exp, s)
     |> Option.value_exn(~message="Failed to parse: " ++ s);
   let _: Haz3lcore.MakeTerm.t = Haz3lcore.MakeTerm.go_impl(seg);
-  let sorts =
-    Language.(
-      List.map(~f=d => Sort.Drv(d), DrvSort.all)
-      @ Sort.[Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat]
-    );
   Stdlib.Hashtbl.iter(
     (_, l: Haz3lcore.Segment.SecondaryCollection.level) =>
       List.iter(
@@ -87,7 +82,7 @@ let reused_skels_match = (s: string) => {
                 Haz3lcore.Segment.skel(~sort, l.l_seg),
               ),
             ),
-        sorts,
+        Language.Sort.all,
       ),
     Haz3lcore.MakeTerm.levels^,
   );
