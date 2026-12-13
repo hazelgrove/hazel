@@ -7,6 +7,15 @@ open Poly;
    reparsing. Cache is set from Page.re on copy/cut. */
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
+/* Clipboard preprocessing must retain indentation in text bodies,
+   including fragments pasted at an existing comment's inner caret. */
+let prepare_clipboard = (z: Zipper.t, text: string): string =>
+  switch (z.caret, Zipper.caret_token(z)) {
+  | (Inner(_), Some(token))
+      when Token.is_comment(token) || Token.is_string(token) => text
+  | _ => Token.trim_leading_code_whitespace(text)
+  };
+
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   switch (seg) {
   | Some(seg) when Segment.deep_tile_complete(seg) =>
@@ -48,7 +57,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
    The segment gets fresh IDs to support multiple pastes. */
 let try_segment_paste =
     (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let trim = Util.StringUtil.trim_leading;
+  let trim = Token.trim_leading_code_whitespace;
   switch (segment_cache^) {
   | Some((cached, seg)) when String.equal(trim(cached), trim(clipboard)) =>
     if (z.caret != Outer) {
@@ -90,12 +99,29 @@ let to_zipper =
 /* Check if the zipper is at a "safe split point": top level with
    no incomplete tiles (empty backpack), caret between tokens,
    and we just inserted a whitespace char (ensuring we're at a real
-   token boundary, not mid-identifier like 't' before 'type'). */
-let is_split_point = (c: string, z: Zipper.t): bool =>
+   token boundary, not mid-identifier like 't' before 'type'). At a Mod
+   root a member's definition follows its `let … =` at the top level, so
+   only a member's `;` ends one there. */
+let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
   Token.is_secondary(c)
   && z.caret == Outer
   && z.relatives.ancestors == []
-  && Zipper.local_missing_shards(z) == [];
+  && Zipper.local_missing_shards(z) == []
+  && (
+    root != Sort.Mod
+    || (
+      switch (
+        Siblings.neighbor(
+          Left,
+          Siblings.trim_secondary(z.relatives.siblings),
+        )
+      ) {
+      | Some(Tile(t)) => Tile.is_semi(t)
+      | None
+      | Some(Grout(_) | Projector(_) | Secondary(_)) => false
+      }
+    )
+  );
 
 /* Strip trailing convex grout from a segment. This grout is the
    artifact of Zipper.init()'s initial placeholder that was never
@@ -148,7 +174,8 @@ let to_segment = (str: string, ~root): option(Segment.t) => {
         switch (current_z^) {
         | None => ()
         | Some(z) =>
-          if (chars_since_split^ >= min_segment_size && is_split_point(c, z)) {
+          if (chars_since_split^ >= min_segment_size
+              && is_split_point(~root, c, z)) {
             let z = Zipper.remold_regrout(Left, z, ~root);
             let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
             segments := [strip_trailing_grout(seg), ...segments^];
