@@ -87,6 +87,28 @@ let line_after = (~line: option(int), seg: Segment.t): option(int) => {
 let count_leading_spaces = (seg: Segment.t): int =>
   List.length(fst(Segment.split_space_run(seg)));
 
+/* A line opening with [head] continues the line above: (a) a NAKED rule
+   tile (healthy rules live inside their case tile), or (c) a concave-LEFT
+   piece — an infix or postfix operator, a comma, a stranded closer shard —
+   which requires a left operand from the previous line, so it cannot start
+   anything new (`+ 2` under an unclosed paren is a continuation, whatever
+   its indent). Grout and secondary carry no operator; a projector is
+   convex */
+let continues = (head: Piece.t): bool =>
+  switch (head) {
+  | Tile(t) =>
+    Sort.equal(Tile.mold(t).out, Sort.Rul)
+    || (
+      switch (Tile.shapes(t)) {
+      | (Concave(_), _) => true
+      | (Convex, _) => false
+      }
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
 /* Single-pass partitioning; returns (subsegment, its incomplete tiles)
  * pairs. Splits (only after an incomplete tile) on: (1) a blank line
  * (two consecutive linebreaks); (2) with ~use_indent_heuristic, a
@@ -97,46 +119,41 @@ let count_leading_spaces = (seg: Segment.t): int =>
 /* Continuation lines: the indent heuristic reads same-indent as
    "not mine", but broken multiline forms put their own material at
    the head indent. Evidence-gated exceptions (neither can occur in
-   healthy code): a line whose first content piece is (a) a NAKED
-   rule tile (healthy rules live inside their case tile), or (b) a
-   bare token proper-prefixing a delimiter some incomplete tile of
-   this partition still expects (`en` under a case missing its end,
-   `els` under an if missing its else) continues the partition. */
+   healthy code): a line whose first content piece [continues] the
+   line above ((a) and (c) there), or is (b) a bare token
+   proper-prefixing a delimiter some incomplete tile of this partition
+   still expects (`en` under a case missing its end, `els` under an if
+   missing its else) continues the partition. */
 let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool => {
   /* skips spaces only: a linebreak IS the line's first content here */
   let first_content = (sg: Segment.t) =>
     Segment.next_content(~skip=Segment.skip_space, sg, 0)
     |> Option.map(~f=snd);
+  /* (b) a bare token proper-prefixing a delimiter an incomplete tile
+     still expects */
+  let prefixes_missing = (t: Tile.t): bool =>
+    List.is_empty(t.children)
+    && Tile.arity(t) == 1
+    && {
+      let tok = Tile.token(t, 0);
+      incomplete_acc
+      |> List.exists(~f=(it: Tile.t) =>
+           Tile.missing_shard_indices(it)
+           |> List.map(~f=Tile.token(it))
+           |> List.exists(~f=dt =>
+                Token.length(tok) < Token.length(dt)
+                && String.equal(
+                     String.sub(dt, ~pos=0, ~len=Token.length(tok)),
+                     tok,
+                   )
+              )
+         );
+    };
   switch (first_content(rest)) {
-  | Some(Tile(t)) when Sort.equal(Tile.mold(t).out, Sort.Rul) => true
-  /* (c) a line opening with a concave-LEFT piece — an infix or
-     postfix operator, a comma, a stranded closer shard — requires a
-     left operand from the previous line, so it cannot start anything
-     new (`+ 2` under an unclosed paren is a continuation, whatever
-     its indent) */
-  | Some(Tile(t))
-      when
-        switch (Tile.shapes(t)) {
-        | (Concave(_), _) => true
-        | _ => false
-        } =>
-    true
-  | Some(Tile({children: [], _} as t)) when Tile.arity(t) == 1 =>
-    let tok = Tile.token(t, 0);
-    incomplete_acc
-    |> List.exists(~f=(it: Tile.t) => {
-         let missing =
-           Tile.missing_shard_indices(it) |> List.map(~f=Tile.token(it));
-         missing
-         |> List.exists(~f=dt =>
-              Token.length(tok) < Token.length(dt)
-              && String.equal(
-                   String.sub(dt, ~pos=0, ~len=Token.length(tok)),
-                   tok,
-                 )
-            );
-       });
-  | _ => false
+  | Some(head) when continues(head) => true
+  | Some(Tile(t)) => prefixes_missing(t)
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 };
 
@@ -341,23 +358,6 @@ let lead = (seg: Segment.t): option(follows) => {
   go(0, false, seg);
 };
 
-/* a line opening with [head] continues the line above */
-let continues = (head: Piece.t): bool =>
-  switch (head) {
-  | Tile(t) =>
-    Sort.equal(Tile.mold(t).out, Sort.Rul)
-    || (
-      switch (Tile.shapes(t)) {
-      | (Concave(_), _) => true
-      | (Convex, _) => false
-      }
-    )
-  /* [lead] skips secondary and concave grout; what's left is convex */
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) => false
-  };
-
 /* an open `in`: a body slot, which the line below fills */
 let is_body_slot = (p: Piece.t): bool =>
   switch (p) {
@@ -531,7 +531,10 @@ let member_line_sort =
           switch (arr[k]) {
           | Tile(t) when opens_members(t) => Some((k, t))
           | Tile(t) when closes_members(t) => None
-          | _ => opener(k - 1)
+          | Tile(_)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => opener(k - 1)
           }
         );
     let level =
