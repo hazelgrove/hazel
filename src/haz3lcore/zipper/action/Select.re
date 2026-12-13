@@ -579,7 +579,8 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
       );
     | None => shard_range_by_walking(l, r, z)
     }
-  | _ => shard_range_by_walking(l, r, z)
+  | Some(_)
+  | None => shard_range_by_walking(l, r, z)
   };
 };
 
@@ -605,10 +606,11 @@ let current_term =
     switch (TermData.extreme_ids(id, term_data)) {
     | Some((lid, rid)) when Id.equal(lid, rid) =>
       /* Term bounded by a single tile (parens, brackets, a literal,
-       * etc.): select that tile. Only a shortcut: shard_range's direct
-       * path yields the same one-tile run, and so does its walk fallback
-       * from any caret at or right of the tile's left edge, inside it
-       * included (see Test_Move's single-tile test). */
+       * etc.): select that tile by id. With current term_data,
+       * shard_range gives the same run (see Test_Move's single-tile
+       * test), but term_data can lag the zipper: right after typing into
+       * a hole, the extreme is still the hole's Grout, under the new
+       * tile's id (Test_Undo's SetModel case). */
       tile(lid, z)
     | _ =>
       let* (l, r) = TermData.extremes_shards(id, term_data);

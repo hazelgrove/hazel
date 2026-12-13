@@ -214,7 +214,7 @@ let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) => {
     | (_, Some(p)) when is_shard(tile_id, shard_idx, p) =>
       incr(direct_jumps);
       Some(zp);
-    | _ => jump_to_shard_by_walking(z, tile_id, shard_idx)
+    | (_, Some(_) | None) => jump_to_shard_by_walking(z, tile_id, shard_idx)
     };
   | None => jump_to_shard_by_walking(z, tile_id, shard_idx)
   };
