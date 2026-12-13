@@ -318,13 +318,10 @@ let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
 let should_emit_nomeet_mark =
     (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
   let ana = ana_skip_explicit_nonlabel(ana);
-  switch (ana.term) {
-  | Unknown(SynSwitch) => true
-  | _ =>
-    Option.is_none(
-      Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
-    )
-  };
+  Typ.is_syn_switch(ana)
+  || Option.is_none(
+       Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
+     );
 };
 
 let syn_ana_ok_common =

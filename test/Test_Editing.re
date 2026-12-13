@@ -6166,7 +6166,9 @@ let rec find_tile = (tok: string, seg: Segment.t): option(Tile.t) =>
     switch (p) {
     | Tile(t) when Tile.has_label(t, [tok]) => Some(t)
     | Tile(t) => List.find_map(t.children, ~f=find_tile(tok))
-    | _ => None
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
     }
   );
 

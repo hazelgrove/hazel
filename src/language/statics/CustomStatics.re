@@ -187,8 +187,8 @@ let labels_to_info_map =
       /* If expected_labels provided and this label isn't in the set,
          patch as InvalidLabel and suppress the label name */
       let (lab_name, m) =
-        switch (label.term, expected_labels, lab_name) {
-        | (Label(name), Some(expected), _)
+        switch (lab_name, expected_labels) {
+        | (Some(name), Some(expected))
             when !List.mem(expected, name, ~equal=String.equal) =>
           let m =
             set_marks_exp(
@@ -197,7 +197,7 @@ let labels_to_info_map =
               lab_info.marks @ [InvalidLabel(name, expected)],
             );
           (None, m);
-        | _ => (lab_name, m)
+        | (Some(_) | None, Some(_) | None) => (lab_name, m)
         };
       (m, lab_name);
     },

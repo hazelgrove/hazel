@@ -2045,6 +2045,31 @@ let rec is_syn = (ty: t): bool =>
   | Sig(_) => false
   };
 
+/* Exactly a synthetic unknown, with no look-through (cf. is_syn). */
+let is_syn_switch = (ty: t): bool =>
+  switch (ty |> term_of) {
+  | Unknown(SynSwitch) => true
+  | Unknown(Hole(_) | Internal)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Var(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | ExplicitNonlabel
+  | Sig(_) => false
+  };
+
 let rec is_ana_atom = (ty: t) =>
   switch (ty |> term_of) {
   | TupLabel(_, x)

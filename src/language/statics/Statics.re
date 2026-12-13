@@ -243,10 +243,9 @@ and uexp_to_info_map =
       };
     let message =
       Option.value_or_thunk(message, ~default=() =>
-        switch (ana) {
-        | {term: Unknown(SynSwitch), _} => Message.Exp(Default)
-        | _ => Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
-        }
+        Typ.is_syn_switch(ana)
+          ? Message.Exp(Default)
+          : Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
       );
     let cls = Cls.Exp(Exp.cls_of_term(uexp.term));
     /* The rule's elab syn type, unless it fails ana (marked here): then ana,
@@ -413,7 +412,15 @@ and uexp_to_info_map =
           | Exp(e) =>
             let (e_info, e_elab, m) = go(~ana=syn, e, m);
             (m, (e_info.co_ctx, Some((e_info.probe_targets, e_elab))));
-          | _ =>
+          | Pat(_)
+          | Typ(_)
+          | TPat(_)
+          | Rul(_)
+          | Drv(_)
+          | Mod(_)
+          | Sig(_)
+          | MPat(_)
+          | Any(_) =>
             let (co_ctx, _any_elab, m) =
               any_to_info_map(~ctx, ~ancestors=ancestors_inclusive, any, m);
             (m, (co_ctx, None));

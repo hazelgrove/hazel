@@ -577,7 +577,12 @@ let probearium =
     Option.exists(indicated_id, ~f=id =>
       switch (Statics.Map.lookup(id, editor.statics.info_map)) {
       | Some(InfoExp(_) | InfoPat(_)) => true
-      | _ => false
+      | Some(
+          InfoDrv(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
+          InfoMPat(_) |
+          Secondary(_),
+        )
+      | None => false
       }
     );
   [div_c("header", [mode_title(~explain_this_inject)])]
