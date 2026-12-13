@@ -85,7 +85,8 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
         @ (
           force_error || Info.is_error(ci)
             ? [errc]
-            : Info.is_warning(ci) && globals.settings.core.display_warnings
+            : Info.is_warning(ci)
+              && Language.CoreSettings.showing_warnings(globals.settings.core)
                 ? [warnc] : [okc]
         ),
       ),
@@ -387,7 +388,8 @@ let warn_or_ok_view =
     )
     : Node.t =>
   switch (warnings) {
-  | [_, ..._] when globals.settings.core.display_warnings =>
+  | [_, ..._]
+      when Language.CoreSettings.showing_warnings(globals.settings.core) =>
     div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
   | _ => ok_div(ok)
   };
@@ -1199,7 +1201,8 @@ let inspector_view = (~globals: Globals.t, ci): Node.t =>
       clss([
         Info.is_error(ci)
           ? errc
-          : Info.is_warning(ci) && globals.settings.core.display_warnings
+          : Info.is_warning(ci)
+            && Language.CoreSettings.showing_warnings(globals.settings.core)
               ? warnc : okc,
       ]),
     ],

@@ -262,7 +262,9 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            display_warnings: !settings.core.display_warnings,
+            statics: true,
+            display_warnings:
+              !Language.CoreSettings.showing_warnings(settings.core),
           },
         }
       | Evaluation(u) =>

@@ -111,6 +111,7 @@ let semantics = (~globals: Globals.t): section => {
       "Enable type-directed feedback",
     ),
     toggle(
+      ~needs=[("Types", globals.settings.core.statics)],
       "Warnings",
       globals.settings.core.display_warnings,
       DisplayWarnings,

@@ -89,6 +89,35 @@ let developer_toggles_wait_for_types = () => {
   check(bool, "probe all back", true, CoreSettings.probing_all(on.core));
 };
 
+let warnings_wait_for_types = () => {
+  let off = update(Statics, Settings.Model.init);
+  check(bool, "Warnings stay chosen", true, off.core.display_warnings);
+  check(
+    bool,
+    "but are not shown",
+    false,
+    CoreSettings.showing_warnings(off.core),
+  );
+  check(
+    bool,
+    "back on",
+    true,
+    CoreSettings.showing_warnings(update(Statics, off).core),
+  );
+  let no_warnings = update(DisplayWarnings, Settings.Model.init);
+  check(
+    bool,
+    "setup: Warnings off",
+    false,
+    no_warnings.core.display_warnings,
+  );
+  let round_trip = update(Statics, update(Statics, no_warnings));
+  check(bool, "Warnings still off", false, round_trip.core.display_warnings);
+  let clicked = update(DisplayWarnings, off);
+  check(bool, "clicking them turns Types on", true, clicked.core.statics);
+  check(bool, "and keeps them on", true, clicked.core.display_warnings);
+};
+
 let tests = (
   "Settings",
   [
@@ -116,6 +145,11 @@ let tests = (
       "Update.update: Elaboration and Probe all wait for Types",
       `Quick,
       developer_toggles_wait_for_types,
+    ),
+    test_case(
+      "Update.update: Types off and on keeps Warnings",
+      `Quick,
+      warnings_wait_for_types,
     ),
   ],
 );
