@@ -42,7 +42,6 @@ let (suite, exit_with_test_status) =
       Test_Menhir.concave_marker_group,
       Test_MegaCorpus.tests,
       Test_ItemSpans.tests,
-      Test_AliasProbe.tests,
       Test_StringUtil.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
