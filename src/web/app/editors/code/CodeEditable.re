@@ -106,6 +106,9 @@ module Update = {
     | Format(_)
     | AdjustIndent(_)
     | ToggleLineComment
+    | Refactor(_)
+    | RefactorGesture(_)
+    | RefactorPath(_)
     | Structural(_) => u
     };
 
