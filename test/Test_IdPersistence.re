@@ -15,7 +15,6 @@
  *
  * Measured, and printed for the report: of the actions that change exactly one token's text, how many keep that
  * token's id. */
-open Util;
 open Haz3lcore;
 
 let rec tiles_of_segment = (seg: Segment.t): list((Id.t, string)) =>
