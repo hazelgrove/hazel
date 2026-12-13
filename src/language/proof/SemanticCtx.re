@@ -15,7 +15,10 @@ type t = {
 let free_name = (t: t, base: Var.t): Var.t =>
   Var.free_name(
     base,
-    List.map((e: Ctx.var_entry) => e.name, Ctx.get_var_entries(t.ctx)),
+    List.map(
+      ~f=(e: Ctx.var_entry) => TyVar.written(e.name),
+      Ctx.get_var_entries(t.ctx),
+    ),
   );
 
 let of_ctx_and_env: (Ctx.t, Environment.t(Exp.t)) => t =
@@ -30,7 +33,7 @@ let add_entry: (t, Id.t, Var.t, Typ.t, option(Exp.t)) => t =
       Ctx.extend(
         ctx,
         Ctx.VarEntry({
-          name,
+          name: TyVar.of_written(name),
           id,
           typ,
           custom_statics: None,
@@ -64,10 +67,10 @@ let add_from_pattern = ({ctx, env}: t, pattern: Pat.t, pat_typ: Typ.t) => {
     |> Option.value(~default=ctx);
   let env =
     List.fold_left(
-      Environment.extend,
-      env,
+      ~f=Environment.extend,
+      ~init=env,
       List.map(
-        v => (v, Exp.fresh(Var(v))),
+        ~f=v => (v, Exp.fresh(Var(v))),
         pattern |> Pat.bindings |> Binding.variable_names,
       ),
     );

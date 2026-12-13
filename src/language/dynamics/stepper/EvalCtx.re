@@ -42,7 +42,6 @@ type term =
   | ListConcat1(t, DHExp.t)
   | ListConcat2(DHExp.t, t)
   | Asc(t, Typ.t)
-  | DynamicErrorHole(t, InvalidOperationError.t)
   | MatchScrut(t, list((Pat.t, DHExp.t)))
   | MatchRule(
       DHExp.t,
@@ -177,9 +176,6 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
     | Asc(ctx, ty1) =>
       let d = compose(ctx, d);
       Asc(d, ty1) |> wrap;
-    | DynamicErrorHole(ctx, err) =>
-      let d = compose(ctx, d);
-      DynamicErrorHole(d, err) |> wrap;
     | MatchScrut(ctx, rules) =>
       let d = compose(ctx, d);
       Match(d, rules) |> wrap;

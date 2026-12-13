@@ -8,7 +8,10 @@ open Language;
 
 let case = () => {
   let src = "type T = Int in\nlet x : T = 1 in\ntype T = Bool in\nx";
-  let term = MakeTerm.go(CorpusUtil.seg_of(src)).term;
+  let seg =
+    Parser.to_segment(~root=Exp, src)
+    |> Option.value_exn(~message="Failed to parse: " ++ src);
+  let term = MakeTerm.go(seg).term;
   let (info_map, _) =
     Statics.mk(
       CoreSettings.on,
@@ -16,36 +19,34 @@ let case = () => {
       term,
     );
   let found = ref(false);
-  Id.Map.iter(
-    (_, info) =>
-      switch ((info: Info.t)) {
-      | InfoExp({user_term, elab_syn_ty, ctx, _}) =>
-        switch (Exp.term_of(user_term)) {
-        | Var("x") =>
-          found := true;
-          check(
-            bool,
-            "raw type is the unresolved alias reference",
-            true,
-            switch (Typ.term_of(elab_syn_ty)) {
-            | Var("T") => true
-            | _ => false
-            },
-          );
-          check(
-            bool,
-            "use-site normalization resolves to the alias at the binder",
-            true,
-            switch (Typ.term_of(Typ.normalize(ctx, elab_syn_ty))) {
-            | Atom(Int) => true
-            | _ => false
-            },
-          );
-        | _ => ()
-        }
+  Id.Map.iter(info_map, ~f=(info: Info.t) =>
+    switch (info) {
+    | InfoExp({user_term, elab_syn_ty, ctx, _}) =>
+      switch (Exp.term_of(user_term)) {
+      | Var("x") =>
+        found := true;
+        check(
+          bool,
+          "raw type is the unresolved alias reference",
+          true,
+          switch (Typ.term_of(elab_syn_ty)) {
+          | Var(name) => String.equal(TyVar.written(name), "T")
+          | _ => false
+          },
+        );
+        check(
+          bool,
+          "use-site normalization resolves to the alias at the binder",
+          true,
+          switch (Typ.term_of(Typ.normalize(ctx, elab_syn_ty))) {
+          | Atom(Int) => true
+          | _ => false
+          },
+        );
       | _ => ()
-      },
-    info_map,
+      }
+    | _ => ()
+    }
   );
   check(bool, "found the use of x", true, found^);
 };
