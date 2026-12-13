@@ -520,9 +520,9 @@ let rec parenthesize =
     |> rewrap
   | Fun(p, e, typ, n) =>
     /* The parameter type prints as an ascription on the pattern. Folding
-       it in here, rather than in the printer, parenthesizes the pattern in
-       one pass: parenthesizing is not idempotent, so a second pass over
-       p's own ascriptions would wrap their types again. */
+       it in here, rather than in the printer, lets both printer arms (Fun
+       and Parens(Fun)) print it, and spares the printer a second
+       parenthesize_pat pass over the pattern. */
     let p =
       switch (typ) {
       | None => p
