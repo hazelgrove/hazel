@@ -44,7 +44,8 @@ TIME_MIN_ROUNDS = 5
 # over all programs, which a few noisy programs cannot move much.
 INCR_ROUNDS = 2
 INCR_REPS = 3
-# Per program and round: reps stop once its timed runs add up to this.
+# Per program and round: reps stop once it has taken this long, parsing
+# and statics included.
 INCR_BUDGET_MS = 1000
 
 NODE = ["node", "--stack-size=8192"]

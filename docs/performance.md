@@ -83,8 +83,8 @@ share of the incremental time (the reuse checks the evaluation itself makes
 at each node are part of the evaluation, and not separated), and counts
 that do not vary: the steps of each run (as the work counter counts them)
 and the nodes whose evaluation the cache skipped. Each round runs every
-program up to `INCR_REPS` times, fewer once its timed runs reach
-`INCR_BUDGET_MS`; the report runs `INCR_ROUNDS` rounds a side, alternating
+program up to `INCR_REPS` times, fewer once it has taken `INCR_BUDGET_MS`
+of wall time (parsing and statics included); the report runs `INCR_ROUNDS` rounds a side, alternating
 like the timings, and pools each program's samples. The eval worker itself
 uses the incremental path only past a size threshold
 (`WorkerServer.wants_incremental`); this measures both paths on every
@@ -106,8 +106,10 @@ moves by more than `TIME_PCT` percent with the two sides' ranges of round
 medians apart. A change in reused nodes is shown, not flagged: it shows up
 in the steps when it matters.
 
-A run takes about a minute on a laptop, so it adds three to five minutes to
-the report at the defaults (two rounds a side, three reps).
+Most of a run is the untimed parsing and statics (three passes a rep): about
+a minute on an otherwise idle laptop, and three on one under heavy load. At
+the defaults (two rounds a side, three reps) it adds four such runs to the
+report, so a few minutes on a dedicated runner.
 
 **Timings** (noisy, `bench/hazel_bench.re`). Wall time of:
 
@@ -229,7 +231,7 @@ node --expose-gc --stack-size=8192 _build/default/bench/hazel_bench.bc.js \
 `perf_work` logs each program's step count to stderr and writes them all as
 JSON to `--out FILE` (use it: without it the JSON goes to stdout, which the
 slow parser also logs to); `perf_incr` likewise, with each program's samples
-in milliseconds (`--budget-ms` caps a program's reps by time); `hazel_bench` writes median milliseconds per
+in milliseconds (`--budget-ms` caps a program's reps by wall time); `hazel_bench` writes median milliseconds per
 benchmark as JSON the same way.
 
 ### When the report flags something

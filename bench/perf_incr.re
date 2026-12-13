@@ -22,7 +22,9 @@
    them (a hash, a comparison) would carry over from one run to the next,
    which never happens in the eval worker: its requests arrive
    deserialized, as new objects. Reps stop at --reps, or once a
-   program's timed runs add up to --budget-ms. The steps (the trampoline's,
+   program has taken --budget-ms of wall time, parsing and statics
+   included (they cost more than the evaluations on most programs), with
+   at least one rep. The steps (the trampoline's,
    as perf_work counts them) and the reused entries are counts: the same in
    every rep and on every machine.
 
@@ -138,6 +140,8 @@ let last_literal = (exp: Exp.t): option((Id.t, Atom.t, Atom.t)) => {
       | Some(a') => found := Some((Exp.rep_id(e), a, a'))
       | None => ()
       }
+    /* every other form is, by definition, not a literal: one added later
+       is not either (and map_term still visits its children) */
     | _ => ()
     };
     continue(e);
@@ -154,6 +158,7 @@ let edit = (~target: Id.t, ~to_: Atom.t, exp: Exp.t): Exp.t => {
         ...e,
         term: Atom(to_),
       }
+    /* not the literal, whatever form it is: keep it, and look inside */
     | _ => continue(e)
     };
   TermBase.Exp.map_term(~f_exp, exp);
@@ -290,14 +295,17 @@ let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
             )
           | None => failwith("perf_incr: a second parse differs")
           };
-        let rec go = (acc, spent) =>
-          if (List.length(acc) >= reps || spent >= budget_ms) {
+        let start = now();
+        let rec go = acc =>
+          if (List.length(acc) >= reps
+              || acc != []
+              && now()
+              -. start >= budget_ms) {
             List.rev(acc);
           } else {
-            let r = rep(~step_limit, ~fresh);
-            go([r, ...acc], spent +. r.scratch_ms +. r.incr_ms);
+            go([rep(~step_limit, ~fresh), ...acc]);
           };
-        let measured = go([], 0.0);
+        let measured = go([]);
         /* The steps of the incremental run, untimed, on a parse of their
            own: they need the counting evaluation, which runs its own
            pre-pass. */
