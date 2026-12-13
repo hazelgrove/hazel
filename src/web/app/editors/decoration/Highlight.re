@@ -85,14 +85,14 @@ type row =
  * continuous. Whitespace has no nibs of its own, so an edge made of
  * whitespace is straight; the segment's start and the end of its last
  * drawn row keep their tips. */
-let rows_of_segment =
+let segment_rows =
     (
       ~measured: Measured.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
       ~shape_init: ShardDec.tip,
       segment: Segment.t,
     )
-    : list((Measured.measurement, (ShardDec.tip, ShardDec.tip))) => {
+    : list(row) => {
   let find_g = Measured.find_g(~msg="Highlight.of_piece", _, measured);
   let find_w = Measured.find_w(~msg="Highlight.of_piece", _, measured);
   let rec of_piece =
@@ -311,35 +311,41 @@ let rows_of_segment =
     List.foldi(rows, ~init=0, ~f=(i, last, row) =>
       has_items(row) ? i : last
     );
-  let rows =
-    rows
-    |> List.filter_mapi(~f=(i, (row, items)) => {
-         let blank = List.for_all(~f=((_, item)) => is_space(item), items);
-         let rec trim =
-           fun
-           | [(_, Space), ...rest] when i > 0 && !blank => trim(rest)
-           | items => items;
-         switch (row, trim(items)) {
-         | ([((m: Measured.measurement, _), _), ..._], _)
-             when blank && i > first_row && i < last_row =>
-           Some(Blank(m.origin.row))
-         | (_, [((m1, (l, _)), l_item), ..._] as items) =>
-           let ((m2, (_, r)), r_item) = ListUtil.last(items);
-           Some(
-             Drawn(
-               Measured.{
-                 origin: m1.origin,
-                 last: m2.last,
-               },
-               (
-                 i > 0 && is_space(l_item) ? None : l,
-                 i < last_row && is_space(r_item) ? None : r,
-               ),
+  rows
+  |> List.filter_mapi(~f=(i, (row, items)) => {
+       let blank = List.for_all(~f=((_, item)) => is_space(item), items);
+       let rec trim =
+         fun
+         | [(_, Space), ...rest] when i > 0 && !blank => trim(rest)
+         | items => items;
+       switch (row, trim(items)) {
+       | ([((m: Measured.measurement, _), _), ..._], _)
+           when blank && i > first_row && i < last_row =>
+         Some(Blank(m.origin.row))
+       | (_, [((m1, (l, _)), l_item), ..._] as items) =>
+         let ((m2, (_, r)), r_item) = ListUtil.last(items);
+         Some(
+           Drawn(
+             Measured.{
+               origin: m1.origin,
+               last: m2.last,
+             },
+             (
+               i > 0 && is_space(l_item) ? None : l,
+               i < last_row && is_space(r_item) ? None : r,
              ),
-           );
-         | _ => None
-         };
-       });
+           ),
+         );
+       | _ => None
+       };
+     });
+};
+
+/* Give each blank row its extent from the drawn rows around it, dropping
+ * one with no drawn row on either side */
+let bridge =
+    (rows: list(row))
+    : list((Measured.measurement, (ShardDec.tip, ShardDec.tip))) => {
   let drawn =
     List.filter_map(
       ~f=
@@ -388,6 +394,10 @@ let rows_of_segment =
     rows,
   );
 };
+
+/* A segment's rows, blank rows bridged */
+let rows_of_segment = (~measured, ~shape_map, ~shape_init, segment) =>
+  segment_rows(~measured, ~shape_map, ~shape_init, segment) |> bridge;
 
 /* --- Unified outline path construction ---
  *
@@ -660,8 +670,7 @@ let svg_of_group =
  * Adjusts the first/last row's left/right columns when the
  * selection boundary falls mid-token (Inner caret). */
 let clip_char_selection =
-    (~measured: Measured.t, z: Zipper.t, rows: list(row_data))
-    : list(row_data) => {
+    (~measured: Measured.t, z: Zipper.t, rows: list(row)): list(row) => {
   let content = z.selection.content;
   switch (content, rows) {
   | ([], _)
@@ -724,45 +733,100 @@ let clip_char_selection =
       boundary(left_inner, List.hd_exn(content), Left);
     let (right, right_edge) =
       boundary(right_inner, ListUtil.last(content), Right);
-    let on_left = r => r.row_num == left.row && Option.is_some(left_inner);
-    let on_right = r => r.row_num == right.row && Option.is_some(right_inner);
+    let on_left = row => row == left.row && Option.is_some(left_inner);
+    let on_right = row => row == right.row && Option.is_some(right_inner);
     /* A boundary inside whitespace the backing skips (a comment line's
-     * indentation) or bridges over (a whitespace-only comment line) lies
-     * at or past the row's other edge; the selected part of that row is
+     * indentation) lies at or past the row's other edge, and one on a
+     * blank row starts it at zero width; the selected part of that row is
      * then whitespace, drawn out to the token line's edge as code rows
-     * draw selected whitespace */
-    let rows =
-      rows
-      |> List.filter(~f=r => r.row_num >= left.row && r.row_num <= right.row)
-      |> List.map(~f=r => {
-           let left_col =
-             if (on_left(r)) {
-               Some(left.col);
-             } else if (on_right(r) && right.col <= r.left_col) {
-               Some(right_edge);
-             } else {
-               None;
-             };
-           let right_col =
-             if (on_right(r)) {
-               Some(right.col);
-             } else if (on_left(r) && left.col >= r.right_col) {
-               Some(left_edge);
-             } else {
-               None;
-             };
-           {
-             ...r,
-             left_col: Option.value(left_col, ~default=r.left_col),
-             right_col: Option.value(right_col, ~default=r.right_col),
-             left_tip: Option.is_some(left_col) ? None : r.left_tip,
-             right_tip: Option.is_some(right_col) ? None : r.right_tip,
+     * draw selected whitespace. Blank rows between the boundaries are
+     * bridged afterwards, from the clipped rows around them. */
+    let clip = (m: Measured.measurement, (l_tip, r_tip)) => {
+      let row = m.origin.row;
+      let left_col =
+        if (on_left(row)) {
+          Some(left.col);
+        } else if (on_right(row) && right.col <= m.origin.col) {
+          Some(right_edge);
+        } else {
+          None;
+        };
+      let right_col =
+        if (on_right(row)) {
+          Some(right.col);
+        } else if (on_left(row) && left.col >= m.last.col) {
+          Some(left_edge);
+        } else {
+          None;
+        };
+      Drawn(
+        Measured.{
+          origin: {
+            row,
+            col: Option.value(left_col, ~default=m.origin.col),
+          },
+          last: {
+            row,
+            col: Option.value(right_col, ~default=m.last.col),
+          },
+        },
+        (
+          Option.is_some(left_col) ? None : l_tip,
+          Option.is_some(right_col) ? None : r_tip,
+        ),
+      );
+    };
+    rows
+    |> List.filter(~f=row => {
+         let n =
+           switch (row) {
+           | Drawn(m, _) => m.origin.row
+           | Blank(n) => n
            };
-         });
-
-    rows;
+         n >= left.row && n <= right.row;
+       })
+    |> List.map(
+         ~f=
+           fun
+           | Drawn(m, tips) => clip(m, tips)
+           | Blank(n) when on_left(n) || on_right(n) => {
+               let col = on_left(n) ? left.col : right.col;
+               let p =
+                 Point.{
+                   row: n,
+                   col,
+                 };
+               clip(
+                 {
+                   origin: p,
+                   last: p,
+                 },
+                 (None, None),
+               );
+             }
+           | Blank(_) as blank => blank,
+       );
   };
 };
+
+/* The rows of a selection's backing: char-level boundaries are clipped
+ * before blank rows are bridged, so those follow the clipped rows */
+let selection_rows =
+    (
+      ~measured: Measured.t,
+      ~shape_map: ProjectorCore.Shape.Map.t,
+      z: Zipper.t,
+    )
+    : list(row_data) =>
+  segment_rows(
+    ~measured,
+    ~shape_map,
+    ~shape_init=Some(fst(Siblings.shapes(z.relatives.siblings))),
+    z.selection.content,
+  )
+  |> clip_char_selection(~measured, z)
+  |> bridge
+  |> List.map(~f=((m, tips)) => row_data_of(m, tips));
 
 /* --- Public API --- */
 
@@ -791,16 +855,7 @@ let selection =
       ~font_metrics: FontMetrics.t,
       z: Zipper.t,
     ) => {
-  let rows =
-    rows_of_segment(
-      ~measured,
-      ~shape_map,
-      ~shape_init=Some(fst(Siblings.shapes(z.relatives.siblings))),
-      z.selection.content,
-    )
-    |> List.map(~f=((m, tips)) => row_data_of(m, tips));
-  /* Clip partial-token boundaries for char-level selections */
-  let rows = clip_char_selection(~measured, z, rows);
+  let rows = selection_rows(~measured, ~shape_map, z);
   let clss = ["selected", Selection.buffer_cls(z.selection)];
   let groups = group_consecutive(rows);
   div_c(

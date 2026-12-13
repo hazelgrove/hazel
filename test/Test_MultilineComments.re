@@ -47,25 +47,20 @@ let select = (text, (row, col), (goal_row, goal_col)) => {
   |> Option.value_exn;
 };
 /* The selection backing's rows as (row, left column, right column) */
-let check_extents = (expected, z) => {
-  let rows =
-    Web.Highlight.rows_of_segment(
-      ~measured=measure(z),
-      ~shape_map=Id.Map.empty,
-      ~shape_init=None,
-      z.selection.content,
-    )
-    |> List.map(~f=((m, tips)) => Web.Highlight.row_data_of(m, tips));
+let check_extents = (expected, z) =>
   check(
     list(triple(int, int, int)),
     "highlight extents",
     expected,
-    Web.Highlight.clip_char_selection(~measured=measure(z), z, rows)
+    Web.Highlight.selection_rows(
+      ~measured=measure(z),
+      ~shape_map=Id.Map.empty,
+      z,
+    )
     |> List.map(~f=(r: Web.Highlight.row_data) =>
          (r.row_num, r.left_col, r.right_col)
        ),
   );
-};
 let tests = (
   "MultilineComments",
   [
@@ -326,9 +321,18 @@ let tests = (
         [(0, 5, 7), (1, 0, 0)],
         select(text, (0, 5), (1, 0)),
       );
+    }),
+    run("a blank row inside a selection bridges its clipped neighbours", () => {
+      /* Bridged before clipping, row 1 spanned 4-5, from the unclipped
+       * rows 0-7 and 2-5, and floated off the clipped rows 5-7 and 0-1 */
+      let text = "1 + # a\n\n  b # 2";
       check_extents(
-        [(0, 5, 7), (1, 4, 5), (2, 0, 1)],
+        [(0, 5, 7), (1, 0, 7), (2, 0, 1)],
         select(text, (0, 5), (2, 1)),
+      );
+      check_extents(
+        [(0, 5, 7), (1, 2, 7), (2, 2, 4)],
+        select(text, (0, 5), (2, 4)),
       );
     }),
     run("a selection starting past a bridged blank row is not inverted", () =>
@@ -517,26 +521,7 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      let rows =
-        Web.Highlight.rows_of_segment(
-          ~measured=measure(z),
-          ~shape_map=Id.Map.empty,
-          ~shape_init=None,
-          z.selection.content,
-        )
-        |> List.map(~f=((m, tips)) => Web.Highlight.row_data_of(m, tips))
-        |> Web.Highlight.clip_char_selection(~measured=measure(z), z);
-      check(
-        list(triple(int, int, int)),
-        "single row",
-        [(1, 3, 6)],
-        List.map(
-          ~f=
-            (r: Web.Highlight.row_data) =>
-              (r.row_num, r.left_col, r.right_col),
-          rows,
-        ),
-      );
+      check_extents([(1, 3, 6)], z);
     }),
     run("backspace reverses Enter's comment indent in one action", () => {
       let settings = {
