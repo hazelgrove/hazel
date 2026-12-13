@@ -1,5 +1,6 @@
 open Util;
 open Point;
+open Poly;
 
 module Point = Point;
 
@@ -7,12 +8,12 @@ module Point = Point;
    hash of an id's string is slow under jsoo. Parsed ids count in their
    first bytes and share their last; random ones vary in both */
 module IdTbl =
-  Hashtbl.Make({
+  Stdlib.Hashtbl.Make({
     type t = Id.t;
     let equal = (a, b) => Id.compare(a, b) == 0;
     let hash = (id: Id.t): int => {
       let s = Uuidm.unsafe_to_bytes(id);
-      let byte = i => Char.code(String.unsafe_get(s, i));
+      let byte = i => Char.to_int(String.unsafe_get(s, i));
       let word = i =>
         byte(i)
         + 256
@@ -46,7 +47,9 @@ module Rows = {
   type t = IntMap.t(shape);
 
   let max_content_end = (rs: list(row), map: t) =>
-    rs |> List.map(r => find(r, map).content_end) |> List.fold_left(max, 0);
+    rs
+    |> List.map(~f=r => find(r, map).content_end)
+    |> List.fold_left(~f=max, ~init=0);
 };
 
 module Shards = {
@@ -63,7 +66,7 @@ module Shards = {
       switch (split_by_row(tl)) {
       | [] => [[hd]]
       | [row, ...rows] =>
-        snd(List.hd(row)).origin.row == snd(hd).origin.row
+        snd(List.hd_exn(row)).origin.row == snd(hd).origin.row
           ? [[hd, ...row], ...rows] : [[hd], row, ...rows]
       };
 };
@@ -105,12 +108,13 @@ let token_id = (tok: token): Id.t =>
    it reads the same (an open tile's whitespace is rewrapped each key) */
 let token_eq = (a: token, b: token): bool =>
   switch (a, b) {
-  | (Whole(p), Whole(q)) => p === q || Piece.is_secondary(p) && p == q
+  | (Whole(p), Whole(q)) =>
+    phys_equal(p, q) || Piece.is_secondary(p) && p == q
   | (Shard(t, i), Shard(u, j)) =>
     i == j
     && (
-      t === u
-      || t.id == u.id
+      phys_equal(t, u)
+      || Id.equal(t.id, u.id)
       && t.form == u.form
       && t.sort == u.sort
       && t.shards == u.shards
@@ -120,7 +124,7 @@ let token_eq = (a: token, b: token): bool =>
   };
 
 let rec tokens_eq = (a: list(token), b: list(token)): bool =>
-  a === b
+  phys_equal(a, b)
   || (
     switch (a, b) {
     | ([], []) => true
@@ -133,29 +137,31 @@ let add_s = (id: Id.t, i: int, m, map) => {
   ...map,
   tiles:
     map.tiles
-    |> Id.Map.update(
+    |> Id.Map.change(
+         _,
          id,
-         fun
-         | None => Some([(i, m)])
-         | Some(ms) =>
-           Some(
-             [(i, m), ...ms]
-             |> List.sort(((i, _), (j, _)) => Int.compare(i, j)),
-           ),
+         ~f=
+           fun
+           | None => Some([(i, m)])
+           | Some(ms) =>
+             Some(
+               [(i, m), ...ms]
+               |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j)),
+             ),
        ),
 };
 
 let add_g = (g: Grout.t, m, map) => {
   ...map,
-  grout: map.grout |> Id.Map.add(g.id, m),
+  grout: map.grout |> Id.Map.set(~key=g.id, ~data=m),
 };
 let add_w = (w: Secondary.t, m, map) => {
   ...map,
-  secondary: map.secondary |> Id.Map.add(w.id, m),
+  secondary: map.secondary |> Id.Map.set(~key=w.id, ~data=m),
 };
 let add_pr = (p: Base.projector, m, map) => {
   ...map,
-  projectors: map.projectors |> Id.Map.add(p.id, m),
+  projectors: map.projectors |> Id.Map.set(~key=p.id, ~data=m),
 };
 
 let add_row = (row: int, shape: Rows.shape, map) => {
@@ -202,16 +208,20 @@ let tile_span = (t: Tile.t, shards: Shards.t): measurement => {
 };
 
 let find_by_id_flat = (id: Id.t, map: flat): option(measurement) => {
-  switch (Id.Map.find_opt(id, map.secondary)) {
+  switch (Id.Map.find(map.secondary, id)) {
   | Some(m) => Some(m)
   | None =>
-    switch (Id.Map.find_opt(id, map.grout)) {
+    switch (Id.Map.find(map.grout, id)) {
     | Some(m) => Some(m)
     | None =>
-      switch (Id.Map.find_opt(id, map.tiles)) {
+      switch (Id.Map.find(map.tiles, id)) {
       | Some(shards) =>
         let first =
-          ListUtil.assoc_err(List.hd(shards) |> fst, shards, "find_by_id");
+          ListUtil.assoc_err(
+            List.hd_exn(shards) |> fst,
+            shards,
+            "find_by_id",
+          );
         let last =
           ListUtil.assoc_err(
             ListUtil.last(shards) |> fst,
@@ -222,7 +232,7 @@ let find_by_id_flat = (id: Id.t, map: flat): option(measurement) => {
           origin: first.origin,
           last: last.last,
         });
-      | None => Id.Map.find_opt(id, map.projectors)
+      | None => Id.Map.find(map.projectors, id)
       }
     }
   };
@@ -457,13 +467,13 @@ let of_tokens_inner =
   /* a refractor's deferred rows belong at the linebreak after its tile's
      last shard, not at any linebreak inside the tile */
   let defer_rows = (t: Tile.t) =>
-    switch (Id.Map.find_opt(t.id, refractor_rows)) {
+    switch (Id.Map.find(refractor_rows, t.id)) {
     | Some(n) => DeferredLinebreaks.update(n)
     | None => ()
     };
 
   let rec go = (acc: measure_acc, seg: Segment.t): measure_acc =>
-    List.fold_left(of_piece, acc, seg)
+    List.fold_left(~f=of_piece, ~init=acc, seg)
   and of_piece = (acc: measure_acc, p: Piece.t): measure_acc =>
     switch (p) {
     | Secondary(w) => add_secondary(acc, w)
@@ -495,7 +505,7 @@ let of_tokens_inner =
     map: empty_flat,
     row_content: empty_row_content_,
   };
-  let acc = List.fold_left(of_token, initial_acc, tokens);
+  let acc = List.fold_left(~f=of_token, ~init=initial_acc, tokens);
   add_top_level(~top_level=final, acc).map;
 };
 
@@ -540,10 +550,10 @@ let flat_height = (f: flat): int =>
   };
 
 let ids_of_flat = (f: flat): list(Id.t) =>
-  List.map(fst, Id.Map.bindings(f.tiles))
-  @ List.map(fst, Id.Map.bindings(f.grout))
-  @ List.map(fst, Id.Map.bindings(f.secondary))
-  @ List.map(fst, Id.Map.bindings(f.projectors));
+  List.map(~f=fst, Id.Map.to_alist(f.tiles))
+  @ List.map(~f=fst, Id.Map.to_alist(f.grout))
+  @ List.map(~f=fst, Id.Map.to_alist(f.secondary))
+  @ List.map(~f=fst, Id.Map.to_alist(f.projectors));
 
 let shift_point = (s: int, p: Point.t): Point.t => {
   ...p,
@@ -568,25 +578,26 @@ let mk_chunked =
   let anchor_index = IdTbl.create(n > 0 ? n : 1);
   let (chunks_rev, total, _) =
     List.fold_left(
-      ((acc, row, i), (anchor, tokens, f, h, nested)) => {
-        IdTbl.replace(anchor_index, anchor, i);
-        (
-          [
-            {
-              c_anchor: anchor,
-              c_start: row,
-              c_height: h,
-              c_tokens: tokens,
-              c_flat: f,
-              c_nested: nested,
-            },
-            ...acc,
-          ],
-          row + h,
-          i + 1,
-        );
-      },
-      ([], 0, 0),
+      ~f=
+        ((acc, row, i), (anchor, tokens, f, h, nested)) => {
+          IdTbl.replace(anchor_index, anchor, i);
+          (
+            [
+              {
+                c_anchor: anchor,
+                c_start: row,
+                c_height: h,
+                c_tokens: tokens,
+                c_flat: f,
+                c_nested: nested,
+              },
+              ...acc,
+            ],
+            row + h,
+            i + 1,
+          );
+        },
+      ~init=([], 0, 0),
       flats,
     );
   let chunks = Array.of_list(List.rev(chunks_rev));
@@ -608,7 +619,7 @@ let chunk_of_anchor = (anchor: Id.t, m: t): option(chunk) =>
   };
 
 let chunk_for_id = (id: Id.t, m: t): option(chunk) =>
-  switch (Id.Map.find_opt(id, m.chunk_of_id)) {
+  switch (Id.Map.find(m.chunk_of_id, id)) {
   | None => None
   | Some(anchor) => chunk_of_anchor(anchor, m)
   };
@@ -636,7 +647,7 @@ let chunk_for_row = (row: int, m: t): option(chunk) => {
 /* ---- public accessors (chunk-translated) ---- */
 
 let shift_shards = (s: int, shards: Shards.t): Shards.t =>
-  List.map(((i, meas)) => (i, shift_m(s, meas)), shards);
+  List.map(~f=((i, meas)) => (i, shift_m(s, meas)), shards);
 
 /* [id]'s binding in one of its chunk's maps, in absolute rows */
 let find_in =
@@ -644,7 +655,7 @@ let find_in =
     : option('b) =>
   switch (chunk_for_id(id, m)) {
   | Some(ch) =>
-    Id.Map.find_opt(id, field(ch.c_flat)) |> Option.map(shift(ch.c_start))
+    Id.Map.find(field(ch.c_flat), id) |> Option.map(~f=shift(ch.c_start))
   | None => None
   };
 
@@ -657,12 +668,12 @@ let or_fail = (what: string, msg: string, found: option('a)): 'a =>
 /* a tile's shards; a split tile's from its head and its foot, whose
    shards all follow the head's */
 let find_shards_by_id = (id: Id.t, m: t): option(Shards.t) =>
-  switch (Id.Map.find_opt(id, m.split)) {
+  switch (Id.Map.find(m.split, id)) {
   | Some((head, foot)) =>
     let part = anchor =>
       switch (chunk_of_anchor(anchor, m)) {
       | Some(ch) =>
-        switch (Id.Map.find_opt(id, ch.c_flat.tiles)) {
+        switch (Id.Map.find(ch.c_flat.tiles, id)) {
         | Some(shards) => shift_shards(ch.c_start, shards)
         | None => []
         }
@@ -692,29 +703,35 @@ let find_p = (~msg="", p: Piece.t, m: t): measurement =>
          g => find_g(g, m),
          t =>
            find_shards_by_id(t.id, m)
-           |> Option.map(tile_span(t))
+           |> Option.map(~f=tile_span(t))
            |> or_fail("find_t", msg),
          p => find_pr(p, m),
        )
   ) {
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
-let find_by_id = (id: Id.t, m: t): option(measurement) =>
-  switch (Id.Map.mem(id, m.split), chunk_for_id(id, m)) {
+let find_opt_by_id = (id: Id.t, m: t): option(measurement) =>
+  switch (Id.Map.mem(m.split, id), chunk_for_id(id, m)) {
   | (true, _) =>
     find_shards_by_id(id, m)
-    |> Option.map(shards =>
+    |> Option.map(~f=shards =>
          {
-           origin: snd(List.hd(shards)).origin,
+           origin: snd(List.hd_exn(shards)).origin,
            last: snd(ListUtil.last(shards)).last,
          }
        )
   | (false, Some(ch)) =>
-    find_by_id_flat(id, ch.c_flat) |> Option.map(shift_m(ch.c_start))
-  | (false, None) =>
-    Printf.printf("Measured.WARNING: id %s not found", Id.to_string(id));
-    None;
+    find_by_id_flat(id, ch.c_flat) |> Option.map(~f=shift_m(ch.c_start))
+  | (false, None) => None
   };
+
+let find_by_id = (id: Id.t, m: t): option(measurement) => {
+  let found = find_opt_by_id(id, m);
+  if (Option.is_none(found)) {
+    printf("Measured.WARNING: id %s not found", Id.to_string(id));
+  };
+  found;
+};
 
 let row_shape = (row: int, m: t): option(Rows.shape) =>
   switch (chunk_for_row(row, m)) {
@@ -731,20 +748,22 @@ let row_indent = (row: int, m: t): int =>
 
 let min_col_of_rows = (rs: list(row), m: t): col =>
   rs
-  |> List.map(r =>
+  |> List.map(~f=r =>
        switch (row_shape(r, m)) {
        | Some(sh) => sh.content_start
-       | None => Int.max_int
+       | None => Int.max_value
        }
      )
-  |> List.fold_left(min, Int.max_int);
+  |> List.fold_left(~f=min, ~init=Int.max_value);
 
 let piece_rows = (m: t): list(list(Piece.t)) =>
   switch (m.all_piece_rows) {
   | Some(rows) => rows
   | None =>
     let rows =
-      Array.fold_left((acc, ch) => ch.c_flat.piece_rows @ acc, [], m.chunks);
+      Array.fold(m.chunks, ~init=[], ~f=(acc, ch) =>
+        ch.c_flat.piece_rows @ acc
+      );
     m.all_piece_rows = Some(rows);
     rows;
   };
@@ -752,16 +771,14 @@ let piece_rows = (m: t): list(list(Piece.t)) =>
 let num_rows = (m: t): int => m.total_rows;
 
 /* single-chunk measurement, without the incremental cache */
-let of_segment =
+let of_segment_inner =
     (
-      ~indent_level as _: Id.Map.t(int)=Id.Map.empty,
-      ~is_single_line as _: bool=false,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
     )
     : t => {
-  let tokens = List.map(p => Whole(p), seg);
+  let tokens = List.map(~f=p => Whole(p), seg);
   let f = of_tokens_inner(~final=true, tokens, shape_map, refractor_rows);
   let anchor =
     switch (seg) {
@@ -770,8 +787,8 @@ let of_segment =
     };
   let chunk_of_id =
     List.fold_left(
-      (acc, id) => Id.Map.add(id, anchor, acc),
-      Id.Map.empty,
+      ~f=(acc, id) => Id.Map.set(acc, ~key=id, ~data=anchor),
+      ~init=Id.Map.empty,
       ids_of_flat(f),
     );
   mk_chunked(
@@ -781,6 +798,28 @@ let of_segment =
     [(anchor, tokens, f, flat_height(f), false)],
   );
 };
+
+/* Small, high-churn callers (sample values, projector snippets,
+   CodeViewable, Printer): a bounded LRU keyed on all three arguments.
+   Programs go through Incr, with their editor's own cache. A probe-heavy
+   program renders dozens of distinct values at once, so 16 entries would
+   thrash every render. */
+let small_cache_bound = 256;
+
+let of_segment_memo =
+  Core.Memo.general(
+    ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    of_segment_inner(seg, shape_map, refractor_rows)
+  );
+
+let of_segment =
+    (
+      seg: Segment.t,
+      shape_map: Id.Map.t(ProjectorCore.Shape.t),
+      refractor_rows: Id.Map.t(int),
+    )
+    : t =>
+  of_segment_memo((seg, shape_map, refractor_rows));
 
 /* Width in characters of row at measurement.origin */
 let start_row_width = (measurement: measurement, measured: t): int =>
@@ -875,7 +914,7 @@ module Partition = {
   /* a chunk is named by the first item starting in it, else by its first
      piece */
   let name = (b: builder, id: Id.t) =>
-    if (b.name == None) {
+    if (Option.is_none(b.name)) {
       b.name = Some(id);
     };
   let close = (b: builder) =>
@@ -911,15 +950,16 @@ module Partition = {
         }
       );
     Array.fold_right(
-      (sp: S.span, acc) =>
-        switch (sp.lines) {
-        | Some((lo, hi)) =>
-          let acc = ok(hi, acc) ? [hi, ...acc] : acc;
-          ok(lo, acc) ? [lo, ...acc] : acc;
-        | None => acc
-        },
       lv.spans,
-      [],
+      ~f=
+        (sp: S.span, acc) =>
+          switch (sp.lines) {
+          | Some((lo, hi)) =>
+            let acc = ok(hi, acc) ? [hi, ...acc] : acc;
+            ok(lo, acc) ? [lo, ...acc] : acc;
+          | None => acc
+          },
+      ~init=[],
     );
   };
 
@@ -987,7 +1027,7 @@ module Partition = {
       | [r1, ...pts] =>
         let (k', ks) = upto(k, r1, []);
         region(b, lv, r0, r1, ks);
-        if (pts != []) {
+        if (!List.is_empty(pts)) {
           close(b);
         };
         regions(r1, pts, k');
@@ -1004,15 +1044,16 @@ module Partition = {
         | Some((at, brace)) =>
           let body = body_of(memo, brace.id, members);
           Option.map(
-            ((first, last)) =>
-              Module({
-                site,
-                at,
-                brace,
-                body,
-                first,
-                last,
-              }),
+            ~f=
+              ((first, last)) =>
+                Module({
+                  site,
+                  at,
+                  brace,
+                  body,
+                  first,
+                  last,
+                }),
             body.b_edges,
           );
         | None => None
@@ -1030,16 +1071,17 @@ module Partition = {
   and body_of = (memo: memo, id: Id.t, ml: S.level): body => {
     let body =
       switch (IdTbl.find_opt(memo.last, id)) {
-      | Some(body) when body.b_level === ml => body
+      | Some(body) when phys_equal(body.b_level, ml) => body
       | _ =>
         incr(bodies_built);
         let edges = edges(ml);
         let sub = builder(~nested=true, memo);
         Option.iter(
-          ((first, last)) => {
-            level(sub, ml, first, last);
-            close(sub);
-          },
+          ~f=
+            ((first, last)) => {
+              level(sub, ml, first, last);
+              close(sub);
+            },
           edges,
         );
         {
@@ -1087,15 +1129,16 @@ module Partition = {
       push_range(b, lv.pieces, r0, h);
       let last_kid = List.length(t.children) - 1;
       List.iteri(
-        (j, kid) => {
-          push(b, Shard(t, j));
-          if (j < last_kid) {
-            List.iter(p => push(b, Whole(p)), kid);
-          } else {
-            push_range(b, Array.of_list(kid), 0, lit.at);
-            push(b, Shard(lit.brace, 0));
-          };
-        },
+        ~f=
+          (j, kid) => {
+            push(b, Shard(t, j));
+            if (j < last_kid) {
+              List.iter(~f=p => push(b, Whole(p)), kid);
+            } else {
+              push_range(b, Array.of_list(kid), 0, lit.at);
+              push(b, Shard(lit.brace, 0));
+            };
+          },
         t.children,
       );
       b.splits = [(t.id, (head, foot)), ...b.splits];
@@ -1211,17 +1254,18 @@ module Incr = {
       : IdTbl.t(list((Id.t, 'a))) => {
     let h = IdTbl.create(8);
     List.iter(
-      ((id, v)) =>
-        switch (Id.Map.find_opt(id, map)) {
-        | Some(anchor) =>
-          let cur =
-            switch (IdTbl.find_opt(h, anchor)) {
-            | Some(l) => l
-            | None => []
-            };
-          IdTbl.replace(h, anchor, [(id, v), ...cur]);
-        | None => ()
-        },
+      ~f=
+        ((id, v)) =>
+          switch (Id.Map.find(map, id)) {
+          | Some(anchor) =>
+            let cur =
+              switch (IdTbl.find_opt(h, anchor)) {
+              | Some(l) => l
+              | None => []
+              };
+            IdTbl.replace(h, anchor, [(id, v), ...cur]);
+          | None => ()
+          },
       bindings,
     );
     h;
@@ -1255,59 +1299,60 @@ module Incr = {
       };
     cache.gen = cache.gen + 1;
     let gen = cache.gen;
-    let shape_bindings = Id.Map.bindings(shape_map);
-    let refr_bindings = Id.Map.bindings(refractor_shape_map);
+    let shape_bindings = Id.Map.to_alist(shape_map);
+    let refr_bindings = Id.Map.to_alist(refractor_shape_map);
     let shape_slices = slices_of(prev_map, shape_bindings);
     let refr_slices = slices_of(prev_map, refr_bindings);
     let new_entries = IdTbl.create(List.length(parts));
     let chunks =
       List.map(
-        (
-          {
-            p_anchor: anchor,
-            p_tokens: tokens,
-            p_final: final,
-            p_nested: nested,
-          }: Partition.part,
-        ) => {
-          let (e, carried) =
-            switch (IdTbl.find_opt(prev_entries, anchor)) {
-            | Some(e)
-                when
-                  e.e_final == final
-                  && tokens_eq(e.e_tokens, tokens)
-                  && e.e_shape_slice == slice_for(shape_slices, anchor)
-                  && e.e_refr_slice == slice_for(refr_slices, anchor) => (
-                e,
-                true,
-              )
-            | _ =>
-              incr(built);
-              let f =
-                of_tokens_inner(
-                  ~final,
-                  tokens,
-                  shape_map,
-                  refractor_shape_map,
+        ~f=
+          (
+            {
+              p_anchor: anchor,
+              p_tokens: tokens,
+              p_final: final,
+              p_nested: nested,
+            }: Partition.part,
+          ) => {
+            let (e, carried) =
+              switch (IdTbl.find_opt(prev_entries, anchor)) {
+              | Some(e)
+                  when
+                    e.e_final == final
+                    && tokens_eq(e.e_tokens, tokens)
+                    && e.e_shape_slice == slice_for(shape_slices, anchor)
+                    && e.e_refr_slice == slice_for(refr_slices, anchor) => (
+                  e,
+                  true,
+                )
+              | _ =>
+                incr(built);
+                let f =
+                  of_tokens_inner(
+                    ~final,
+                    tokens,
+                    shape_map,
+                    refractor_shape_map,
+                  );
+                (
+                  {
+                    e_tokens: tokens,
+                    e_final: final,
+                    e_flat: f,
+                    e_height: flat_height(f),
+                    e_ids: ids_of_flat(f),
+                    e_shape_slice: [], /* filled below from the new map */
+                    e_refr_slice: [],
+                    e_gen: gen,
+                  },
+                  false,
                 );
-              (
-                {
-                  e_tokens: tokens,
-                  e_final: final,
-                  e_flat: f,
-                  e_height: flat_height(f),
-                  e_ids: ids_of_flat(f),
-                  e_shape_slice: [], /* filled below from the new map */
-                  e_refr_slice: [],
-                  e_gen: gen,
-                },
-                false,
-              );
-            };
-          e.e_gen = gen;
-          IdTbl.replace(new_entries, anchor, e);
-          (anchor, tokens, e, carried, nested);
-        },
+              };
+            e.e_gen = gen;
+            IdTbl.replace(new_entries, anchor, e);
+            (anchor, tokens, e, carried, nested);
+          },
         parts,
       );
     /* diff the previous chunk_of_id: drop the ids of the entries this
@@ -1317,21 +1362,23 @@ module Incr = {
     let map = ref(prev_map);
     let rebuilt = IdTbl.create(64);
     List.iter(
-      ((anchor, _, e: entry, carried, _)) =>
-        if (!carried) {
-          List.iter(id => IdTbl.replace(rebuilt, id, anchor), e.e_ids);
-        },
+      ~f=
+        ((anchor, _, e: entry, carried, _)) =>
+          if (!carried) {
+            List.iter(~f=id => IdTbl.replace(rebuilt, id, anchor), e.e_ids);
+          },
       chunks,
     );
     IdTbl.iter(
       (anchor, old_e: entry) =>
         if (old_e.e_gen != gen) {
           List.iter(
-            id =>
-              switch (IdTbl.find_opt(rebuilt, id)) {
-              | Some(a) when a === anchor => ()
-              | _ => map := Id.Map.remove(id, map^)
-              },
+            ~f=
+              id =>
+                switch (IdTbl.find_opt(rebuilt, id)) {
+                | Some(a) when phys_equal(a, anchor) => ()
+                | _ => map := Id.Map.remove(map^, id)
+                },
             old_e.e_ids,
           );
         },
@@ -1339,29 +1386,31 @@ module Incr = {
     );
     IdTbl.iter(
       (id, anchor) =>
-        switch (Id.Map.find_opt(id, map^)) {
-        | Some(a) when a === anchor => ()
-        | _ => map := Id.Map.add(id, anchor, map^)
+        switch (Id.Map.find(map^, id)) {
+        | Some(a) when phys_equal(a, anchor) => ()
+        | _ => map := Id.Map.set(map^, ~key=id, ~data=anchor)
         },
       rebuilt,
     );
     /* a split tile is in two chunks: it maps to its foot */
     List.iter(
-      ((id, (_, foot))) =>
-        switch (Id.Map.find_opt(id, map^)) {
-        | Some(a) when a === foot => ()
-        | _ => map := Id.Map.add(id, foot, map^)
-        },
+      ~f=
+        ((id, (_, foot))) =>
+          switch (Id.Map.find(map^, id)) {
+          | Some(a) when phys_equal(a, foot) => ()
+          | _ => map := Id.Map.set(map^, ~key=id, ~data=foot)
+          },
       splits,
     );
     let chunk_of_id = map^;
     let shape_slices = slices_of(chunk_of_id, shape_bindings);
     let refr_slices = slices_of(chunk_of_id, refr_bindings);
     List.iter(
-      ((anchor, _, e: entry, _, _)) => {
-        e.e_shape_slice = slice_for(shape_slices, anchor);
-        e.e_refr_slice = slice_for(refr_slices, anchor);
-      },
+      ~f=
+        ((anchor, _, e: entry, _, _)) => {
+          e.e_shape_slice = slice_for(shape_slices, anchor);
+          e.e_refr_slice = slice_for(refr_slices, anchor);
+        },
       chunks,
     );
     cache.prev = Some((chunk_of_id, new_entries));
@@ -1370,7 +1419,7 @@ module Incr = {
       switch (a, b) {
       | ([], []) => true
       | ([(i, hf), ...a], [(j, hf'), ...b]) =>
-        i === j && hf === hf' && same(a, b)
+        phys_equal(i, j) && phys_equal(hf, hf') && same(a, b)
       | _ => false
       };
     if (!same(fst(cache.split), splits)) {
@@ -1381,8 +1430,9 @@ module Incr = {
       ~chunk_of_id,
       ~split=snd(cache.split),
       List.map(
-        ((a, tokens, e: entry, _, nested)) =>
-          (a, tokens, e.e_flat, e.e_height, nested),
+        ~f=
+          ((a, tokens, e: entry, _, nested)) =>
+            (a, tokens, e.e_flat, e.e_height, nested),
         chunks,
       ),
     );

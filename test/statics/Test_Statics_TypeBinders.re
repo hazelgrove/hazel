@@ -7,11 +7,19 @@ open Test_Statics_Prelude;
 
 /* The (rec binder, alias binder) id pairs the alias [name] has in the
    contexts statics recorded for [code]. */
-let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) =>
+let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
   Id.Map.fold(
-    (_, info: Info.t, pairs) => {
+    statics(parse_exp(code)),
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, pairs) => {
       let ctx = Info.ctx_of(info);
-      switch (Ctx.lookup_alias(ctx, name), Ctx.lookup_tvar_id(ctx, name)) {
+      /* the binding the written name means in ctx */
+      let x =
+        Typ.var_of(
+          Typ.resolve_vars(ctx, Var(TyVar.of_written(name)) |> Typ.temp),
+        )
+        |> Option.value(~default=TyVar.of_written(name));
+      switch (Ctx.lookup_alias(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
       | (Some({term: Rec(tp, _), _}), Some(id)) => [
           (TPat.rep_id(tp), id),
           ...pairs,
@@ -19,13 +27,41 @@ let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) =>
       | _ => pairs
       };
     },
+  );
+};
+
+/* The names statics marks as unbound in [code]. */
+let unbound_names = (code: string): list(string) =>
+  Id.Map.fold(
     statics(parse_exp(code)),
-    [],
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, names) =>
+    List.filter_map(Info.marks_of(info), ~f=mark =>
+      switch (mark) {
+      | Mark.TypFreeTypeVariable(name) => Some(name)
+      | _ => None
+      }
+    )
+    @ names
   );
 
 let tests = (
   "Statics.TypeBinders",
   [
+    test_case(
+      "an alias is in scope in its definition where its recursion is not seen",
+      `Quick,
+      () =>
+      check(
+        list(string),
+        "unbound names",
+        [],
+        /* The second T's definition names it inside a hole, which
+           recursive_def does not look into, so it is not recursive; the
+           T there still means the alias being defined. */
+        unbound_names("type T = Int in type T = T T in 1"),
+      )
+    ),
     test_case(
       "a recursive alias's rec type is bound by the alias's own pattern",
       `Quick,
@@ -38,15 +74,13 @@ let tests = (
           false,
           List.is_empty(pairs),
         );
-        List.iter(
-          ((rec_binder, alias)) =>
-            check(
-              string,
-              "the rec binder's id",
-              Id.to_string(alias),
-              Id.to_string(rec_binder),
-            ),
-          pairs,
+        List.iter(pairs, ~f=((rec_binder, alias)) =>
+          check(
+            string,
+            "the rec binder's id",
+            Id.to_string(alias),
+            Id.to_string(rec_binder),
+          )
         );
       },
     ),

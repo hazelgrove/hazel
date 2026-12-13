@@ -1,6 +1,6 @@
 open Junit_alcotest;
 
-Printexc.register_printer(exn => {
+Stdlib.Printexc.register_printer(exn => {
   switch (exn) {
   | Language.EvaluatorError.Exception(msg) =>
     Some(Language.EvaluatorError.show(msg))
@@ -10,7 +10,11 @@ Printexc.register_printer(exn => {
 
 /* alcotest's -q (--quick-tests) runs the quick tests without the per-edit
    check below; the full suite runs it on every edit */
-let quick = Array.exists(a => a == "-q" || a == "--quick-tests", Sys.argv);
+let quick =
+  Array.exists(
+    ~f=a => String.equal(a, "-q") || String.equal(a, "--quick-tests"),
+    Sys.get_argv(),
+  );
 
 if (!quick) {
   /* every edit checks sparse normalization against the global pass */
@@ -23,7 +27,7 @@ if (!quick) {
 let (suite, exit_with_test_status) =
   run_and_report(
     ~and_exit=true,
-    ~argv=Sys.argv,
+    ~argv=Stdlib.Sys.argv,
     "HazelTests",
     [
       Test_LazyHydration.tests,
@@ -34,6 +38,7 @@ let (suite, exit_with_test_status) =
       Test_MenhirCorpus.tests,
       Test_ListUtil.tests,
       Test_OptUtil.tests,
+      Test_MapUtil.tests,
       Test_Atom.tests,
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
@@ -45,14 +50,15 @@ let (suite, exit_with_test_status) =
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_Memo.tests,
       Test_Menhir.tests,
+      Test_Menhir.concave_marker_group,
       Test_MegaCorpus.tests,
       Test_MeasuredChunks.tests,
       Test_ChunkViews.tests,
       Test_MakeTermIncr.tests,
       Test_ItemSpans.tests,
       Test_EditLocality.tests,
-      Test_AliasProbe.tests,
       Test_ModRoot.tests,
       Test_LevelSkels.tests,
       Test_StringUtil.tests,
@@ -63,6 +69,7 @@ let (suite, exit_with_test_status) =
       Test_Equality.tests,
       Test_Calc.tests,
       Test_Substitution.tests,
+      Test_TypHash.tests,
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
@@ -72,7 +79,6 @@ let (suite, exit_with_test_status) =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
-    @ Test_Exp.tests
     @ Test_Typ.tests
     @ Test_Mod.tests
     @ Test_Sig.tests
@@ -104,6 +110,7 @@ let (suite, exit_with_test_status) =
     @ Test_RoundtripFuzz.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
+    @ [Test_ProofHacks.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
@@ -129,6 +136,7 @@ let (suite, exit_with_test_status) =
     @ [Test_GradingReport.tests]
     @ Test_SlidePath.tests
     @ Test_HazelDB.tests
+    @ [Test_WorkerClient.tests]
     @ Test_Tutorial.tests
     @ Test_TutorialText.tests
     @ [Test_TutorialProbeSettings.tests]
@@ -136,14 +144,15 @@ let (suite, exit_with_test_status) =
     @ Test_DerivationCase.tests
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
-    @ [Test_ErrorPrint.tests]
+    @ Test_ErrorPrint.tests
+    @ [Test_CursorInspector.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ [Test_SettingsPanel.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests]
+    @ [Test_ExplainThis.tests, Test_RefractorShift.tests]
     @ [Test_CompletionItems.tests]
     @ [Test_ModuleCompletion.tests],
   );

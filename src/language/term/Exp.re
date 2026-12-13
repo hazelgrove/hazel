@@ -18,10 +18,11 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
-  /* A Dot whose left side is a module or a labeled tuple: classes statics
-     gives, not term forms. */
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
   | ModuleProjection
   | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
@@ -55,48 +56,28 @@ type cls =
 
 include TermBase.Exp;
 
-let fast_equal =
+let fast_equal_eq =
   Equality.(
     equality({
       ...syntactic_settings,
       ignore_parens: true,
       ignore_projectors: true,
     })
-  ).
-    exp;
+  );
+let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-/* In-order trace of annotation lexemes. Paired with fast_equal (which
-   guarantees aligned structure), comparing traces detects lexeme-only
-   differences — e.g. editing an unknown operator @@ -> @@@ changes
-   display and stuck-application semantics but not term structure. */
-let lexeme_trace = (e: t): list(option(string)) => {
-  let acc = ref([]);
-  let f = (continue, t: IdTagged.t(_)) => {
-    acc := [t.annotation.lexeme, ...acc^];
-    continue(t);
-  };
-  let _ =
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      e,
-    );
-  acc^;
-};
+type annotation_entry = IdTagged.annotation_entry;
+let equal_annotation_entry = IdTagged.equal_annotation_entry;
 
-/* fast_equal plus lexeme comparison. fast_equal ignores annotations, but
-   lexemes carry display and semantics (hole flavor, stuck unknown-op
-   applications), so recompute/caching gates must use this variant or
-   lexeme-only edits serve stale results (cf. IncrEval.reuse_check). */
-let fast_equal_with_lexemes = (a: t, b: t): bool =>
-  fast_equal(a, b) && lexeme_trace(a) == lexeme_trace(b);
+let annotation_trace = (e: t): list(annotation_entry) =>
+  Equality.annotation_trace(Exp(e));
+
+/* fast_equal plus annotation_trace. Recompute/caching gates must use this
+   variant, or lexeme-only and completion-only edits serve stale results
+   (cf. IncrEval.reuse_check). */
+let fast_equal_with_annotations =
+  Equality.with_annotations(fast_equal_eq).exp;
 
 let temp: term => t =
   term => {
@@ -126,92 +107,59 @@ let strip_projectors =
     _,
   );
 
-/* `e` with the type variable `x` renamed to `x'` where it refers to the
-   binding being renamed: not in the scope of a type binder of `x`. A path
-   root `x` (in `x.T`) names the newest type or value of its name, so in
-   the scope of a value named `x`, which may be a module, path roots `x`
-   are left alone ([~roots=false]); a bare type `x` still is the binding. */
-let rec rename_tvar = (~roots=true, x: string, x': string, e: t): t => {
-  let rename_typ = (~roots, _, ty) => Typ.rename_var(~roots, x, x', ty);
-  let binds = (p: Pat.t) =>
-    List.exists(String.equal(x), Pat.bound_vars(p));
-  /* a binder's types, and the scope it binds over */
-  let pat = p => Pat.map_term(~f_typ=rename_typ(~roots), p);
-  let scope = (p, body) =>
-    rename_tvar(~roots=roots && !binds(p), x, x', body);
-  map_term(
-    ~f_exp=
-      (continue, e) => {
-        let (term, rewrap) = unwrap(e);
-        switch (term) {
-        | TyAlias(tp, _, _)
-        | TypFun(tp, _, _) when TPat.binds(x, tp) => e
-        | Let(p, def, body) =>
-          Let(pat(p), rename_tvar(~roots, x, x', def), scope(p, body))
-          |> rewrap
-        | Fun(p, body, ty, name) =>
-          Fun(
-            pat(p),
-            scope(p, body),
-            Option.map(Typ.rename_var(~roots, x, x'), ty),
-            name,
-          )
-          |> rewrap
-        | FixF(p, body, env) => FixF(pat(p), scope(p, body), env) |> rewrap
-        | Match(scrut, rules) =>
-          Match(
-            rename_tvar(~roots, x, x', scrut),
-            List.map(((p, body)) => (pat(p), scope(p, body)), rules),
-          )
-          |> rewrap
-        | ModuleExp(mp, def, body) =>
-          ModuleExp(
-            MPat.map_term(~f_typ=rename_typ(~roots), mp),
-            rename_tvar(~roots, x, x', def),
-            rename_tvar(
-              ~roots=
-                roots && !Option.equal(String.equal, Some(x), MPat.name(mp)),
-              x,
-              x',
-              body,
-            ),
-          )
-          |> rewrap
-        | Module(items) =>
-          Module(rename_tvar_in_items(~roots, x, x', items)) |> rewrap
-        | _ => continue(e)
-        };
-      },
-    ~f_typ=rename_typ(~roots),
-    e,
-  );
-}
-and rename_tvar_in_items =
-    (~roots, x: string, x': string, items: list(Mod.t)): list(Mod.t) =>
-  switch (items) {
-  | [] => []
-  | [{term: ModType(tp, _), _}, ..._] when TPat.binds(x, tp) => items
-  | [item, ...items] =>
-    let binds_value =
-      switch (item.term) {
-      | ModLet(p, _) => List.exists(String.equal(x), Pat.bound_vars(p))
-      | ModuleMod(mp, _) =>
-        Option.equal(String.equal, Some(x), MPat.name(mp))
-      | ModVal(y, _) => String.equal(x, y)
-      | ModType(_)
-      | ModExp(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => false
-      };
-    [
-      Mod.map_term(
-        ~f_exp=(_, e) => rename_tvar(~roots, x, x', e),
-        ~f_typ=(_, ty) => Typ.rename_var(~roots, x, x', ty),
-        item,
-      ),
-      ...rename_tvar_in_items(~roots=roots && !binds_value, x, x', items),
-    ];
+/* Parens and Projector are transparent: elaboration keeps both, so code
+   that inspects the head or shape of an expression must look through them.
+   Asc is NOT stripped here; whether an ascription is transparent depends on
+   the call site. */
+let rec strip_wrappers = (e: t): t =>
+  switch (e.term) {
+  | Parens(e)
+  | Projector(_, e) => strip_wrappers(e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => e
   };
 
 let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
@@ -297,6 +245,7 @@ let show_cls: cls => string =
   | Dot => "Dot operator"
   | ModuleProjection => "Module projection"
   | TupleProjection => "Labeled tuple projection"
+  | ModuleMember => "Module member"
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
@@ -331,20 +280,71 @@ let show_cls: cls => string =
 let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
   e => {
     switch (e.term) {
-    | Parens(e) => match_tup_label(e)
+    | Parens(e)
+    | Projector(_, e)
+    | Asc(e, _) => match_tup_label(e)
     | TupLabel(elab, e') =>
-      switch (elab.term) {
+      switch (strip_wrappers(elab).term) {
       | Label(name) => Some((name, e'))
       | _ => None
       }
-    | Asc(e, _) => match_tup_label(e)
-    | _ => None
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
   };
 };
 
+/* The entry that `e1.e2` selects when `e1` is a tuple literal. */
+let dot_tuple_entry = (e1: t, e2: t): option(t) =>
+  switch (strip_wrappers(e1).term, strip_wrappers(e2).term) {
+  | (Tuple(ts), Label(name)) =>
+    LabeledTuple.find_label(match_tup_label, ts, name)
+  | _ => None
+  };
+
 let get_label: t => option(LabeledTuple.label) = {
-  e => match_tup_label(e) |> Option.map(fst);
+  e => match_tup_label(e) |> Option.map(~f=fst);
 };
 
 // Typfun should be treated as a function here as this is only used to
@@ -359,21 +359,10 @@ let rec is_fun = (e: t) => {
   | BuiltinFun(_) => true
   | TupLabel(_, e) => is_fun(e)
   | Dot(e1, e2) =>
-    let rec check_tuple = (e1: t, e2: t) =>
-      switch (e1.term) {
-      | Parens(e) => check_tuple(e, e2)
-      | Tuple(ts) =>
-        switch (e2.term) {
-        | Label(name) => LabeledTuple.find_label(match_tup_label, ts, name)
-        | _ => None
-        }
-      | _ => None
-      };
-    let element: option(t) = check_tuple(e1, e2);
-    switch (element) {
+    switch (dot_tuple_entry(e1, e2)) {
     | Some(exp) => is_fun(exp)
     | None => false
-    };
+    }
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -424,23 +413,12 @@ let rec is_tuple_of_functions = (e: t) =>
     | Parens(e)
     | Projector(_, e)
     | TupLabel(_, e) => is_tuple_of_functions(e)
-    | Tuple(es) => es |> List.for_all(is_fun)
+    | Tuple(es) => es |> List.for_all(~f=is_fun)
     | Dot(e1, e2) =>
-      let rec check_tuple = (e1: t, e2: t) =>
-        switch (e1.term) {
-        | Parens(e) => check_tuple(e, e2)
-        | Tuple(ts) =>
-          switch (e2.term) {
-          | Label(name) => LabeledTuple.find_label(match_tup_label, ts, name)
-          | _ => None
-          }
-        | _ => None
-        };
-      let element: option(t) = check_tuple(e1, e2);
-      switch (element) {
+      switch (dot_tuple_entry(e1, e2)) {
       | Some(exp) => is_tuple_of_functions(exp)
       | None => false
-      };
+      }
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -485,10 +463,55 @@ let rec is_tuple_of_functions = (e: t) =>
     }
   );
 
-let ctr_name = (e: t): option(Constructor.t) =>
+let rec ctr_name = (e: t): option(Constructor.t) =>
   switch (e.term) {
   | Constructor(name, _) => Some(name)
-  | _ => None
+  | Parens(e)
+  | Projector(_, e) => ctr_name(e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
 
 let is_deferral = (e: t) => {
@@ -571,12 +594,15 @@ let (replace_all_ids, replace_all_ids_typ) = {
         },
       }
       |> continue;
+  /* A type pattern keeps its id: it is the site its binder's mentions
+     name (Typ.named_at), and copies of one binder are one definition. */
+  let keep_tpat = (continue, tp) => continue(tp);
   (
     map_term(
       ~f_exp=f,
       ~f_pat=f,
       ~f_typ=f,
-      ~f_tpat=f,
+      ~f_tpat=keep_tpat,
       ~f_rul=f,
       ~f_mod=f,
       ~f_sig=f,
@@ -586,7 +612,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       ~f_exp=f,
       ~f_pat=f,
       ~f_typ=f,
-      ~f_tpat=f,
+      ~f_tpat=keep_tpat,
       ~f_rul=f,
       ~f_mod=f,
       ~f_sig=f,
@@ -610,10 +636,108 @@ let unfix = (e: t, p: Pat.t) => {
 let rec get_fn_name = (e: t) => {
   switch (e.term) {
   | Fun(_, _, _, n) => n
-  | FixF(_, e, _) => get_fn_name(e)
-  | Parens(e) => get_fn_name(e)
   | TypFun(_, _, n) => n
-  | _ => None
+  | FixF(_, e, _)
+  | Parens(e)
+  | Projector(_, e)
+  | Asc(e, _) => get_fn_name(e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+};
+
+/* Rewrite the name of the Fun or TypFun that `e` denotes, looking through
+   FixF, Parens, Projector and Asc (as get_fn_name does), so that
+   `let f = (fun x -> x) in ...` names its function too. */
+let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
+  let (term, rewrap) = unwrap(e);
+  switch (term) {
+  | Fun(p, body, t, name) => Fun(p, body, t, f(name)) |> rewrap
+  | TypFun(tpat, body, name) => TypFun(tpat, body, f(name)) |> rewrap
+  | Parens(e) => Parens(map_fn_name(f, e)) |> rewrap
+  | Projector(pr, e) => Projector(pr, map_fn_name(f, e)) |> rewrap
+  | Asc(e, ty) => Asc(map_fn_name(f, e), ty) |> rewrap
+  | FixF(p, e, env) => FixF(p, map_fn_name(f, e), env) |> rewrap
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => e
   };
 };
 
@@ -639,7 +763,7 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
     map_term(
       ~f_exp=
         (cont, exp) =>
-          if (rep_id(exp) == id) {
+          if (Id.equal(rep_id(exp), id)) {
             raise(M.Found(exp));
           } else {
             cont(exp);
@@ -654,13 +778,70 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {
-  let (term, rewrap) = unwrap(exp);
-  switch (term) {
-  | Fun(p, e, t, _) => Fun(p, e, t, name) |> rewrap
-  | TypFun(tpat, e, _) => TypFun(tpat, e, name) |> rewrap
-  | _ => exp
-  };
+  map_fn_name(_ => name, exp);
 };
+
+/* The type variable an expression binds, scoping over all of it (more
+   than its scope, for a type alias's definition: printing only needs a
+   scope no smaller than the real one). */
+let tpat_binder = (exp: t): option(TPat.t) =>
+  switch (exp.term) {
+  | TypFun(tp, _, _)
+  | TyAlias(tp, _, _) => Some(tp)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+
+/* The expression with the type variables in its types printed apart (see
+   Typ.written_apart_by). */
+let written_apart =
+  Typ.written_apart_by(
+    ~exp_binder=tpat_binder, (~f_exp, ~f_typ, ~f_tpat, exp) =>
+    map_term(~f_exp, ~f_typ, ~f_tpat, exp)
+  );
 
 /* [e] with [acc] in its body hole, if the hole is down the binding-form
    spine; [rebuilt] sees each rebuilt node, innermost first. how per-item
@@ -668,7 +849,7 @@ let add_name = (name: option(string), exp: t): t => {
 let graft_spine =
     (~rebuilt=(e: t) => e, hole_id: Id.t, acc: t, e: t): option(t) => {
   let rec spine = (e: t): option(t) =>
-    if (List.mem(hole_id, e.annotation.ids)) {
+    if (List.mem(e.annotation.ids, hole_id, ~equal=Id.equal)) {
       Some(acc);
     } else {
       let re = (term: term) =>
@@ -677,17 +858,17 @@ let graft_spine =
           term,
         });
       switch (e.term) {
-      | Let(p, d, b) => spine(b) |> Option.map(b => re(Let(p, d, b)))
+      | Let(p, d, b) => spine(b) |> Option.map(~f=b => re(Let(p, d, b)))
       | Theorem(p, d, b) =>
-        spine(b) |> Option.map(b => re(Theorem(p, d, b)))
-      | Use(t, b) => spine(b) |> Option.map(b => re(Use(t, b)))
-      | Seq(a, b) => spine(b) |> Option.map(b => re(Seq(a, b)))
+        spine(b) |> Option.map(~f=b => re(Theorem(p, d, b)))
+      | Use(t, b) => spine(b) |> Option.map(~f=b => re(Use(t, b)))
+      | Seq(a, b) => spine(b) |> Option.map(~f=b => re(Seq(a, b)))
       | TyAlias(tp, ty, b) =>
-        spine(b) |> Option.map(b => re(TyAlias(tp, ty, b)))
+        spine(b) |> Option.map(~f=b => re(TyAlias(tp, ty, b)))
       | ModuleExp(mp, d, b) =>
-        spine(b) |> Option.map(b => re(ModuleExp(mp, d, b)))
-      | Filter(f, b) => spine(b) |> Option.map(b => re(Filter(f, b)))
-      | Parens(b) => spine(b) |> Option.map(b => re(Parens(b)))
+        spine(b) |> Option.map(~f=b => re(ModuleExp(mp, d, b)))
+      | Filter(f, b) => spine(b) |> Option.map(~f=b => re(Filter(f, b)))
+      | Parens(b) => spine(b) |> Option.map(~f=b => re(Parens(b)))
       /* not a spine form: no body continues the program. Listed so that
          a new body-carrying form is placed here, not missed */
       | Invalid(_)
