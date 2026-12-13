@@ -252,7 +252,7 @@ let update = (~font_metrics: FontMetrics.t): unit => {
       ((el, _)) =>
         Util.JsUtil.connected(el)
         || {
-          Util.AfterLayout.unwatch(el);
+          Util.AfterLayout.unwatch(Lazy.force(watcher), el);
           false;
         },
       sizes^,
