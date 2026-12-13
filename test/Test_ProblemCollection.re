@@ -696,6 +696,81 @@ let parens_list_the_marked_term = () =>
     )
   };
 
+/* ---------- Mark.is_syntax_error ----------
+
+   Exp and Pat ask whether the highest-ranked mark is a bad token or a
+   multihole, so a higher-ranked static mark or a TypParseFailure hides
+   them. Typ asks whether any mark is a bad token or a type parse failure,
+   and does not count IsMulti. Every other sort never reports one. */
+
+module Mark = Language.Mark;
+
+let check_syntax_error =
+    (sort: Language.Sort.t, marks: list(Mark.t), expected: bool) =>
+  check(
+    bool,
+    Printf.sprintf(
+      "%s [%s]",
+      Language.Sort.show(sort),
+      String.concat(~sep="; ", List.map(~f=Mark.show, marks)),
+    ),
+    expected,
+    Mark.is_syntax_error(sort, marks),
+  );
+
+let exp_pat_syntax_error = (sort: Language.Sort.t, ()) => {
+  check_syntax_error(sort, [], false);
+  check_syntax_error(sort, [BadToken("?")], true);
+  check_syntax_error(sort, [IsMulti], true);
+  check_syntax_error(sort, [IsMulti, BadToken("?")], true);
+  /* Redundant is declared before IsMulti, so it outranks the multihole. */
+  check_syntax_error(sort, [Redundant, IsMulti], false);
+  check_syntax_error(sort, [TypParseFailure], false);
+  /* TypParseFailure outranks IsMulti, so it hides the multihole. */
+  check_syntax_error(sort, [IsMulti, TypParseFailure], false);
+  check_syntax_error(sort, [Redundant], false);
+  /* A higher-ranked static error hides the bad token. */
+  check_syntax_error(sort, [BadToken("?"), Free("x")], false);
+};
+
+let typ_syntax_error = () => {
+  check_syntax_error(Typ, [], false);
+  check_syntax_error(Typ, [BadToken("?")], true);
+  check_syntax_error(Typ, [TypParseFailure], true);
+  check_syntax_error(Typ, [IsMulti], false);
+  check_syntax_error(Typ, [TypFreeTypeVariable("T")], false);
+  /* Any position counts, not only the highest-ranked mark. */
+  check_syntax_error(
+    Typ,
+    [TypFreeTypeVariable("T"), TypParseFailure],
+    true,
+  );
+  check_syntax_error(Typ, [Free("x"), BadToken("?")], true);
+};
+
+let other_sorts_no_syntax_error = () =>
+  List.iter(
+    ~f=
+      sort =>
+        List.iter(
+          ~f=marks => check_syntax_error(sort, marks, false),
+          [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
+        ),
+    List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
+    @ [Any, TPat, Rul, Mod, Sig, MPat],
+  );
+
+let is_syntax_error_cases = [
+  test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
+  test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
+  test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
+  test_case(
+    "Other sorts never report a syntax error",
+    `Quick,
+    other_sorts_no_syntax_error,
+  ),
+];
+
 let collect_cases = [
   test_case("Clean program has no errors", `Quick, clean_program),
   test_case("Juxtaposed literals", `Quick, juxtaposed_literals),
@@ -818,4 +893,5 @@ let tests = [
   ("ProblemCollection.Collect", collect_cases),
   ("ProblemCollection.NearestMeasuredId", nearest_measured_id_cases),
   ("ProblemCollection.Make", make_cases),
+  ("ProblemCollection.IsSyntaxError", is_syntax_error_cases),
 ];
