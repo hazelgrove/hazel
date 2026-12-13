@@ -19,18 +19,41 @@
 open Haz3lcore;
 open Language;
 
-let program_text = (n: int): string => {
-  let b = Stdlib.Buffer.create(64 * n);
+/* each b_i small (a_i + b_(i-1)) or large: a sum of six conditional terms over a_i and b_(i-1), about 60 nodes,
+   still an Int whatever a_i's type (an error at a non-Int operand stays local), still mentioning only those two */
+let b_body = (large: bool, i: int): string => {
+  let a = Printf.sprintf("a%d", i);
+  let prev = i == 0 ? "0" : Printf.sprintf("b%d", i - 1);
+  large
+    ? String.concat(
+        ~sep=" + ",
+        List.init(6, ~f=j =>
+          Printf.sprintf(
+            "(if %s > %d then %s * %d - %s else %s + %d)",
+            a,
+            j,
+            a,
+            j + 2,
+            prev,
+            prev,
+            j,
+          )
+        ),
+      )
+    : Printf.sprintf("%s + %s", a, prev);
+};
+
+let program_text = (~large=false, n: int): string => {
+  let b = Stdlib.Buffer.create((large ? 400 : 64) * n);
   for (i in 0 to n - 1) {
     Stdlib.Buffer.add_string(
       b,
       Printf.sprintf(
-        "let a%d = %d in\nlet b%d = a%d + %s in\n",
+        "let a%d = %d in\nlet b%d = %s in\n",
         i,
         i,
         i,
-        i,
-        i == 0 ? "0" : Printf.sprintf("b%d", i - 1),
+        b_body(large, i),
       ),
     );
   };
@@ -277,11 +300,16 @@ let time = f => {
 
 let experiment = () => {
   let mismatches = ref(0);
-  List.iter([50, 200, 500, 1000, 2500], ~f=n =>
+  List.iter(
+    List.concat_map([false, true], ~f=large =>
+      List.map([50, 200, 500, 1000, 2500], ~f=n => (large, n))
+    ),
+    ~f=((large, n)) =>
     try(
       {
         Adapton.reset();
-        let e0 = term_of_text(program_text(n));
+        let e0 = term_of_text(program_text(~large, n));
+        let shape = large ? "large" : "small";
         /* the association list only at the smaller sizes */
         let with_list = n <= 200;
         if (with_list) {
@@ -315,7 +343,8 @@ let experiment = () => {
                 };
                 print_endline(
                   Printf.sprintf(
-                    "STATICS-ADAPTON n=%d defs=%d edit=%s k=%d incr_ms=%.2f whole_ms=%.2f reanalyzed=%d",
+                    "STATICS-ADAPTON shape=%s n=%d defs=%d edit=%s k=%d incr_ms=%.2f whole_ms=%.2f reanalyzed=%d",
+                    shape,
                     n,
                     2 * n,
                     kind,
@@ -349,7 +378,8 @@ let experiment = () => {
               edit_trie(r, 2 * k, ls0[2 * k]);
               print_endline(
                 Printf.sprintf(
-                  "STATICS-ADAPTON-TRIE n=%d defs=%d edit=%s k=%d trie_ms=%.2f whole_ms=%.2f dev_ms=%.2f dev_again_ms=%.2f reanalyzed=%d",
+                  "STATICS-ADAPTON-TRIE shape=%s n=%d defs=%d edit=%s k=%d trie_ms=%.2f whole_ms=%.2f dev_ms=%.2f dev_again_ms=%.2f reanalyzed=%d",
+                  shape,
                   n,
                   2 * n,
                   kind,
@@ -369,7 +399,8 @@ let experiment = () => {
     | exn =>
       print_endline(
         Printf.sprintf(
-          "STATICS-ADAPTON-ERROR n=%d defs=%d %s",
+          "STATICS-ADAPTON-ERROR shape=%s n=%d defs=%d %s",
+          large ? "large" : "small",
           n,
           2 * n,
           Exn.to_string(exn),
