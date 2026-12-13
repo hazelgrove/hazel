@@ -77,7 +77,8 @@ type row =
  * shapes for whitespace without traversing */
 /* Continuation rows (rows after a linebreak) skip leading whitespace,
  * so backings hug code instead of painting indentation. Whitespace
- * only — comments are Secondary too and stay. The first row is never
+ * only (a multiline comment's indentation counts) — comments are
+ * Secondary too and stay. The first row is never
  * trimmed: its left edge is the segment start. A blank row between the
  * first row and the last one with anything on it spans the overlap of the
  * rows around it, or both if they don't overlap, so the backing stays
@@ -137,29 +138,45 @@ let rows_of_segment =
         let token = Secondary.get_string(w.content);
         let m = find_w(w);
         let lines = String.split(token, ~on='\n');
+        let span = (origin, cols, item) =>
+          Some((
+            Measured.{
+              origin,
+              last: Point.add(origin, Point.mk(~row=0, ~col=cols)),
+            },
+            (None, None),
+          ))
+          |> tag(item);
         let (_, shards) =
-          List.fold_map(
+          List.fold_mapi(
             lines,
             ~init=0,
-            ~f=(count, line) => {
+            ~f=(i, count, line) => {
               let origin = Measured.point_in_token(m, token, count);
-              let last =
-                Point.add(
-                  origin,
-                  Point.mk(~row=0, ~col=Token.columns(line)),
-                );
+              let cols = Token.columns(line);
+              let indent =
+                i == 0
+                  ? 0
+                  : String.length(line)
+                    - String.length(
+                        String.lstrip(~drop=Char.equal(' '), line),
+                      );
               (
                 count + Token.length(line) + 1,
-                [
-                  Some((
-                    Measured.{
-                      origin,
-                      last,
-                    },
-                    (None, None),
-                  ))
-                  |> tag(Content),
-                ],
+                if (indent == String.length(line) && i > 0) {
+                  [span(origin, cols, Space)];
+                } else if (indent == 0) {
+                  [span(origin, cols, Content)];
+                } else {
+                  [
+                    span(origin, indent, Space),
+                    span(
+                      Point.add(origin, Point.mk(~row=0, ~col=indent)),
+                      cols - indent,
+                      Content,
+                    ),
+                  ];
+                },
               );
             },
           );
