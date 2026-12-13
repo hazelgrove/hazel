@@ -1281,13 +1281,8 @@ let rec map_deep = (f: t => t, seg: t): t => {
     |> List.map(~f=(p: Piece.t) =>
          switch (p) {
          | Tile(t) =>
-           let children = List.map(~f=map_deep(f), t.children);
-           List.for_all2_exn(children, t.children, ~f=phys_equal)
-             ? p
-             : Piece.Tile({
-                 ...t,
-                 children,
-               });
+           let t' = Tile.map_children(map_deep(f), t);
+           phys_equal(t', t) ? p : Piece.Tile(t');
          | Grout(_)
          | Projector(_)
          | Secondary(_) => p

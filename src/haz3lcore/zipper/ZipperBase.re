@@ -139,15 +139,8 @@ module MapPiece = {
     | Secondary(_) => piece
     };
   }
-  and of_tile = (f: updater, t: Tile.t): Tile.t => {
-    let children = List.map(~f=of_segment(f), t.children);
-    List.for_all2_exn(~f=(a, b) => phys_equal(a, b), children, t.children)
-      ? t
-      : {
-        ...t,
-        children,
-      };
-  };
+  and of_tile = (f: updater, t: Tile.t): Tile.t =>
+    Tile.map_children(of_segment(f), t);
 
   let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t => (
     of_segment(f, fst(sibs)),

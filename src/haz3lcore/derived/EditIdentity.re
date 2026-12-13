@@ -94,14 +94,11 @@ let restore = (before: Segment.t, after: Segment.t): Segment.t => {
     | _ =>
       switch (p) {
       | Tile(t) =>
-        let children = List.map(t.children, ~f=seg);
-        List.for_all2_exn(children, t.children, ~f=phys_equal)
-          ? p
-          : Tile({
-              ...t,
-              children,
-            });
-      | _ => p
+        let t' = Tile.map_children(seg, t);
+        phys_equal(t', t) ? p : Tile(t');
+      | Grout(_)
+      | Projector(_)
+      | Secondary(_) => p
       }
     };
   let next = seg(after);
