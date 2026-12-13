@@ -99,7 +99,9 @@ let mega_seg = (~root: Sort.t=Exp, name: string): Segment.t =>
   };
 
 /* every .hz program under hazel-programs outside mega/, as loaded:
-   (path, text) */
+   (path, text). Loaded the way a slide is (PersistentZipper.of_slide_text,
+   then parse_text's final-newline strip), so committed indentation is
+   kept and the item checks see non-zero indents */
 let slide_corpus = (): list((string, string)) => {
   let rec find = (dir: string): list(string) =>
     switch (Stdlib.Sys.readdir(dir)) {
@@ -127,8 +129,7 @@ let slide_corpus = (): list((string, string)) => {
            src =>
              (
                path,
-               src
-               |> Util.StringUtil.trim_leading
+               Haz3lcore.PersistentZipper.of_slide_text(src).backup_text
                |> Util.StringUtil.strip_final_newline,
              ),
          read_file(path),
