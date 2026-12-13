@@ -983,6 +983,26 @@ let adjacent_monotile_or_new_id = (d, z) =>
   | None => Id.mk()
   };
 
+/* Id for the token formed by merging the shards on either side of the
+ * caret. If both are shards of the same tile (e.g. the `(` and `)` of an
+ * ap collapsing into the nullary-ap token `()` when its argument is
+ * deleted), keep that tile's id so state keyed on the enclosing term's id
+ * (e.g. probes) survives the merge. Otherwise, as for any replaced shard,
+ * reuse the right monotile's id or make a fresh one. */
+let merge_id = (z: t): Id.t =>
+  switch (generalized_neighbors(z)) {
+  | (Some(Tile(lt)), Some(Tile(rt)))
+      when lt.id == rt.id && Tile.arity(lt) > 1 =>
+    lt.id
+  | (Some(Tile(_)), Some(Tile(_)))
+  | (
+      None | Some(Grout(_) | Secondary(_) | Projector(_)),
+      None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
+    )
+  | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
+    adjacent_monotile_or_new_id(Right, z)
+  };
+
 let representative_piece = (z: t): option((Piece.t, Direction.t)) => {
   /* The piece to the left of the caret, or if none exists, the piece to the right */
   switch (Siblings.neighbors(sibs_with_sel(z))) {

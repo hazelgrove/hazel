@@ -6297,45 +6297,81 @@ let delim_prefix_class_tests = [
   ),
 ];
 
-/* Deleting the sole argument of an ap merges the `(` and `)` shards into
- * the nullary-ap token `()`. The merged tile must KEEP the original tile's
- * id: the ap term's rep id is that tile id, so editor state keyed on it
- * (e.g. probes) would otherwise be orphaned by the edit (#2410). */
-let first_ap_rep_id = (z: Zipper.t): option(Id.t) =>
+/* Deleting the sole content between the two shards of a tile merges them
+ * into one token (e.g. `(` and `)` into the nullary-ap token `()`). The
+ * merged tile must KEEP the original tile's id: the term's rep id is that
+ * tile id, so editor state keyed on it (e.g. probes) would otherwise be
+ * orphaned by the edit (#2410). */
+/* The rep id of the first term the selector picks out */
+let first_rep_id =
+    (rep_id_of: Language.Any.t => option(Id.t), z: Zipper.t): option(Id.t) =>
   MakeTerm.from_zip_for_sem(z, ~root=Exp).terms
   |> Id.Map.to_alist
-  |> List.find_map(~f=((_, any: Language.Any.t)) =>
-       switch (any) {
-       | Language.Grammar.Exp({term: Ap(_, _, _), _} as e) =>
-         Some(Language.IdTagged.rep_id(e))
-       | _ => None
-       }
-     );
+  |> List.find_map(~f=((_, any)) => rep_id_of(any));
 
-let nullary_merge_id_tests = [
+let exp_ap_rep_id: Language.Any.t => option(Id.t) =
+  fun
+  | Language.Grammar.Exp({term: Ap(_, _, _), _} as e) =>
+    Some(Language.IdTagged.rep_id(e))
+  | _ => None;
+
+let exp_list_lit_rep_id: Language.Any.t => option(Id.t) =
+  fun
+  | Language.Grammar.Exp({term: ListLit(_), _} as e) =>
+    Some(Language.IdTagged.rep_id(e))
+  | _ => None;
+
+let pat_ap_rep_id: Language.Any.t => option(Id.t) =
+  fun
+  | Language.Grammar.Pat({term: Ap(_, _), _} as p) =>
+    Some(Language.IdTagged.rep_id(p))
+  | _ => None;
+
+let merge_keeps_id_test =
+    (name: string, init: string, expected: string, rep_id_of) =>
   test_case(
-    "Ap keeps its id when deleting the argument merges `()` (#2410)",
+    name,
     `Quick,
     () => {
-      let z = mk("f(x)¦") @ mv_l(1) |> perform(Zipper.init());
-      let before = first_ap_rep_id(z);
+      let z = mk(init) |> perform(Zipper.init());
+      let before = first_rep_id(rep_id_of, z);
       let z = perform(z, [Action.Destruct(Local(Left, ByChar))]);
-      let after = first_ap_rep_id(z);
+      let after = first_rep_id(rep_id_of, z);
       check(
         testable(Fmt.string, String.equal),
         "textual result",
-        "f(¦)",
+        expected,
         printer(z),
       );
-      check(bool, "ap term found before edit", true, Option.is_some(before));
-      check(bool, "ap term found after edit", true, Option.is_some(after));
+      check(bool, "term found before edit", true, Option.is_some(before));
+      check(bool, "term found after edit", true, Option.is_some(after));
       check(
         bool,
-        "ap id preserved across merge",
+        "rep id preserved across merge",
         true,
         Option.equal(Id.equal, before, after),
       );
     },
+  );
+
+let nullary_merge_id_tests = [
+  merge_keeps_id_test(
+    "Ap keeps its id when deleting the argument merges `()` (#2410)",
+    "f(x¦)",
+    "f(¦)",
+    exp_ap_rep_id,
+  ),
+  merge_keeps_id_test(
+    "List literal keeps its id when deleting its element merges `[]`",
+    "[x¦]",
+    "[¦]",
+    exp_list_lit_rep_id,
+  ),
+  merge_keeps_id_test(
+    "Pattern ap keeps its id when deleting the argument merges `()`",
+    "let Some(x¦) = y in y",
+    "let Some(¦) = y in y",
+    pat_ap_rep_id,
   ),
 ];
 
