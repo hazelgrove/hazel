@@ -176,7 +176,7 @@ let rows_of_segment =
           |> tag(
                switch (w.content) {
                | Whitespace(_) => Space
-               | _ => Content
+               | Comment(_) => Content
                },
              ),
         ]
