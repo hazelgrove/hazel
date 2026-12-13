@@ -261,7 +261,8 @@ let rec go =
         [p1] @ sep @ go(~canonicalize, ~skip, ~kept, rest);
       | None => [p1] @ run @ go(~canonicalize, ~skip, ~kept, rest)
       }
-    | _ => [p1] @ run @ go(~canonicalize, ~skip, ~kept, rest)
+    | (None, _)
+    | (Some(_), []) => [p1] @ run @ go(~canonicalize, ~skip, ~kept, rest)
     };
   }
 and normalize_piece =
@@ -288,7 +289,18 @@ and normalize_piece =
                    (tight_junction(l, b) ? [] : [space()]) @ [hd, ...tl]
                  | None => child
                  }
-               | _ => child
+               /* no space run, nothing after it, a non-tile next to the
+                  shard, or no shard: nothing to collapse */
+               | (([], _), _)
+               | (([_, ..._], []), _)
+               | (
+                   (
+                     [_, ..._],
+                     [Piece.Grout(_) | Secondary(_) | Projector(_), ..._],
+                   ),
+                   _,
+                 )
+               | (([_, ..._], [Piece.Tile(_), ..._]), None) => child
                };
              } else {
                child;
@@ -322,7 +334,16 @@ and normalize_piece =
                    )
                  | None => child
                  }
-               | _ => child
+               | (([], _), _)
+               | (([_, ..._], []), _)
+               | (
+                   (
+                     [_, ..._],
+                     [Piece.Grout(_) | Secondary(_) | Projector(_), ..._],
+                   ),
+                   _,
+                 )
+               | (([_, ..._], [Piece.Tile(_), ..._]), None) => child
                };
              } else {
                child;
