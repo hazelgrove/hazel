@@ -173,22 +173,45 @@ let find_pr = (~msg="", p: Base.projector, map): measurement =>
   };
 let find_pr_opt = (p: Base.projector, map): option(measurement) =>
   Id.Map.find(map.projectors, p.id);
-// returns the measurement spanning the whole tile
-let find_t = (t: Tile.t, map): measurement => {
-  let shards = find_shards(t, map);
-  let (first, last) =
-    try({
-      let first = ListUtil.assoc_err(Tile.l_shard(t), shards, "find_t");
-      let last = ListUtil.assoc_err(Tile.r_shard(t), shards, "find_t");
-      (first, last);
-    }) {
-    | _ => failwith("find_t: inconsistent shard infor between tile and map")
-    };
-  {
-    origin: first.origin,
-    last: last.last,
+/* The measurement spanning tile [t], given the measurements of its shards
+   from the tiles map. Raises if those shards don't include [t]'s end shards:
+   the tile and the map disagree, which is a bug, not a missing measurement. */
+let span_of_shards = (t: Tile.t, shards: Shards.t): measurement => {
+  let find = shard => List.Assoc.find(~equal=Int.equal, shards, shard);
+  switch (find(Tile.l_shard(t)), find(Tile.r_shard(t))) {
+  | (Some(first), Some(last)) => {
+      origin: first.origin,
+      last: last.last,
+    }
+  | (None, _)
+  | (_, None) =>
+    failwith(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(t.id),
+    )
   };
 };
+// returns the measurement spanning the whole tile
+let find_t = (t: Tile.t, map): measurement =>
+  span_of_shards(t, find_shards(t, map));
+
+/* Option-returning lookups: [None] means only that the piece is absent from
+   the map (e.g. it is inside a fold, or belongs to another editor in
+   exercise mode). Inconsistencies between a tile and its shards still raise. */
+let find_w_opt = (w: Secondary.t, map): option(measurement) =>
+  Id.Map.find(map.secondary, w.id);
+let find_g_opt = (g: Grout.t, map): option(measurement) =>
+  Id.Map.find(map.grout, g.id);
+let find_t_opt = (t: Tile.t, map): option(measurement) =>
+  Option.map(Id.Map.find(map.tiles, t.id), ~f=span_of_shards(t));
+let find_p_opt = (p: Piece.t, map): option(measurement) =>
+  p
+  |> Piece.get(
+       w => find_w_opt(w, map),
+       g => find_g_opt(g, map),
+       t => find_t_opt(t, map),
+       p => find_pr_opt(p, map),
+     );
 let find_p = (~msg="", p: Piece.t, map): measurement =>
   try(
     p
