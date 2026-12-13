@@ -3,38 +3,34 @@ open Poly;
 
 module ProblemCollection = Haz3lcore.ProblemCollection;
 
-let from_string =
-    (s: string)
-    : option(
-        (ProblemCollection.problem_context, list(ProblemCollection.problem)),
-      ) =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => None
-  | Some(z) =>
-    let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-    let statics =
-      Haz3lcore.CachedStatics.init(
-        ~settings=Language.CoreSettings.on,
-        ~is_dynamic_term=false,
-        ~stitch=Fn.id,
-        ~root=Exp,
-        editor.state.zipper,
-      );
-    let ctx =
-      ProblemCollection.make_problem_context(
-        ~display_warnings=true,
-        ~statics,
-        ~syntax=editor.syntax,
-      );
-    let problems = ProblemCollection.collect_all_problems(ctx);
-    Some((ctx, problems));
+let editor_of_src = (src: string) =>
+  switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+  | Some(z) => Haz3lcore.Editor.Model.mk(z, ~root=Exp)
+  | None => fail("Failed to parse: " ++ src)
   };
 
-let from_string_exn = (s: string) =>
-  switch (from_string(s)) {
-  | Some(result) => result
-  | None => fail("Failed to parse: " ++ s)
-  };
+let statics_of_editor = (editor: Haz3lcore.Editor.Model.t) =>
+  Haz3lcore.CachedStatics.init(
+    ~settings=Language.CoreSettings.on,
+    ~is_dynamic_term=false,
+    ~stitch=Fn.id,
+    ~root=Exp,
+    editor.state.zipper,
+  );
+
+let from_string_exn =
+    (s: string)
+    : (ProblemCollection.problem_context, list(ProblemCollection.problem)) => {
+  let editor = editor_of_src(s);
+  let statics = statics_of_editor(editor);
+  let ctx =
+    ProblemCollection.make_problem_context(
+      ~display_warnings=true,
+      ~statics,
+      ~syntax=editor.syntax,
+    );
+  (ctx, ProblemCollection.collect_all_problems(ctx));
+};
 
 let count_by_category = (cat: ProblemCollection.problem_category, problems) =>
   List.length(
@@ -142,24 +138,14 @@ let trailing_var_after_let = () => {
 
 /* ---------- Helpers for source/collection tests ---------- */
 
-let source_from_string = (s: string): ProblemCollection.editor_source =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => fail("Failed to parse: " ++ s)
-  | Some(z) =>
-    let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-    let statics =
-      Haz3lcore.CachedStatics.init(
-        ~settings=Language.CoreSettings.on,
-        ~is_dynamic_term=false,
-        ~stitch=Fn.id,
-        ~root=Exp,
-        editor.state.zipper,
-      );
-    {
-      statics,
-      syntax: editor.syntax,
-    };
+let source_from_string = (s: string): ProblemCollection.editor_source => {
+  let editor = editor_of_src(s);
+  let statics = statics_of_editor(editor);
+  {
+    statics,
+    syntax: editor.syntax,
   };
+};
 
 let total_count =
     (counts: list((ProblemCollection.problem_category, int))): int =>
@@ -227,20 +213,8 @@ let nearest_measured_id_inside_fold = () => {
 2 +
 3 +
 4) in a|};
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      editor.state.zipper,
-    );
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
   let ctx =
     ProblemCollection.make_problem_context(
       ~display_warnings=true,
@@ -315,20 +289,8 @@ let static_error_inside_fold = () => {
 /* The parentheses directly around a marked tuple are drawn with its mark. */
 let tuple_mark_drawn_over_parens = () => {
   let src = "let p : (Int, Int) = (1, 2, 3) in p";
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      editor.state.zipper,
-    );
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
   let exp =
     Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
   let found = ref(None);
@@ -376,20 +338,8 @@ let tuple_mark_drawn_over_parens = () => {
 /* An error inside a fold, directly or inside a fold it folds, is shown at
    a projector the editor draws: the one ProjectorView marks with it. */
 let error_inside_fold_located_at_projector = (src: string, ()) => {
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ src)
-    };
-  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      editor.state.zipper,
-    );
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
   switch (statics.error_ids) {
   | [error] =>
     let shown =
@@ -414,6 +364,109 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
     fail(Printf.sprintf("expected one error, got %d", List.length(errors)))
   };
 };
+
+/* The error ids of [src], split by whether they are measured, with the
+   nodes Arms.Errors draws for an id under the given settings. */
+let error_arms = (src: string) => {
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
+  let (measured_ids, unmeasured_ids) =
+    List.partition_tf(statics.error_ids, ~f=id =>
+      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) != None
+    );
+  let nodes = (~is_warning, ~simple_indication, id) =>
+    Web.Arms.Errors.nodes_of_id(
+      ~is_warning,
+      ~simple_indication,
+      ~font_metrics=Web.FontMetrics.init,
+      ~syntax=editor.syntax,
+      ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+      id,
+    );
+  (measured_ids, unmeasured_ids, nodes);
+};
+
+/* Check [f] under every error colour and indication style. */
+let each_error_style = f =>
+  List.iter([false, true], ~f=is_warning =>
+    List.iter([false, true], ~f=simple_indication =>
+      f(~is_warning, ~simple_indication)
+    )
+  );
+
+/* a measured error draws an arm (the control for the test below) */
+let error_arms_measured = () => {
+  let (measured_ids, _, nodes) = error_arms("let g = f in 1");
+  check(bool, "a measured error id", true, measured_ids != []);
+  each_error_style((~is_warning, ~simple_indication) =>
+    List.iter(measured_ids, ~f=id =>
+      check(
+        bool,
+        "a measured error draws nodes",
+        true,
+        nodes(~is_warning, ~simple_indication, id) != [],
+      )
+    )
+  );
+};
+
+/* an error inside a fold has no measurements */
+let error_arms_inside_fold = () => {
+  let (_, unmeasured_ids, nodes) = error_arms("let g = ^^fold(f) in 1");
+  check(bool, "an error id is not measured", true, unmeasured_ids != []);
+  each_error_style((~is_warning, ~simple_indication) =>
+    List.iter(unmeasured_ids, ~f=id =>
+      check(
+        int,
+        "an unmeasured error draws no nodes",
+        0,
+        List.length(nodes(~is_warning, ~simple_indication, id)),
+      )
+    )
+  );
+};
+
+/* The nodes Arms.term draws for each semicolon tile of [src]. */
+let semi_arms = (src: string) => {
+  let editor = editor_of_src(src);
+  let semis =
+    Haz3lcore.Id.Map.data(editor.syntax.term_data)
+    |> List.filter_map(~f=(d: Haz3lcore.TermData.data) =>
+         switch (d.root_piece) {
+         | Tile(t) => Haz3lcore.Tile.is_semi(t) ? Some(t) : None
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => None
+         }
+       );
+  check(bool, "a semicolon term", true, semis != []);
+  List.map(semis, ~f=t =>
+    Web.Arms.term(
+      ~syntax=editor.syntax,
+      ~font_metrics=Web.FontMetrics.init,
+      t,
+    )
+  );
+};
+
+/* a module's semicolon draws its shard (the control for the test below) */
+let semi_arm_measured = () =>
+  List.iter(semi_arms("module M = {let x = 1; let y = 2} in 1"), ~f=nodes =>
+    check(bool, "a measured semicolon draws nodes", true, nodes != [])
+  );
+
+/* a module's semicolon inside a fold has no measurements either */
+let semi_arm_inside_fold = () =>
+  List.iter(
+    semi_arms("let a = ^^fold(module M = {let x = 1; let y = 2} in 1) in a"),
+    ~f=nodes =>
+    check(
+      int,
+      "an unmeasured semicolon draws no nodes",
+      0,
+      List.length(nodes),
+    )
+  );
 
 /* ---------- ProblemCollection.make tests ---------- */
 
@@ -785,6 +838,22 @@ let nearest_measured_id_cases = [
     error_inside_fold_located_at_projector(
       {|let a = ^^fold(1 + ^^fold("s")) in a|},
     ),
+  ),
+  test_case(
+    "a measured error draws an arm, with or without Simple Indication",
+    `Quick,
+    error_arms_measured,
+  ),
+  test_case(
+    "an error inside a fold draws no arm, with or without Simple Indication",
+    `Quick,
+    error_arms_inside_fold,
+  ),
+  test_case("a measured module semicolon draws", `Quick, semi_arm_measured),
+  test_case(
+    "a module semicolon inside a fold draws no arm",
+    `Quick,
+    semi_arm_inside_fold,
   ),
 ];
 
