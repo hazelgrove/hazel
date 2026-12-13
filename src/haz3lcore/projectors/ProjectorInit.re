@@ -70,5 +70,6 @@ let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
   | Keybinding
   | Color
   | Table
+  | Proof
   | Csv => String.equal(a, b)
   };
