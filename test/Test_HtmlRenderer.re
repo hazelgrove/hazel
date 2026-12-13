@@ -661,7 +661,7 @@ let tests = (
             "PLAIN-HEAD: "
             ++ String.sub(txt, ~pos=0, ~len=min(1400, String.length(txt))),
           );
-          let t = Haz3lcore.Printer.of_segment(~holes="?", ~indent="", doc);
+          let t = Haz3lcore.Printer.of_segment(~holes="?", doc);
           print_endline(
             "COMMITTED-TAIL: "
             ++ String.sub(
