@@ -147,11 +147,12 @@ let key_value = (token: string): option((string, string)) =>
   };
 
 /* Fast-first text->zipper (FastParse, then the recovering parser); a
-   total parse failure loads an empty buffer rather than failing boot. */
+   total parse failure loads an empty buffer rather than failing boot, and
+   says so on stderr (diagnostics stay off a CLI's stdout). */
 let zipper_of = (~source: string, text: string): Haz3lcore.Zipper.t =>
   switch (Haz3lcore.PersistentZipper.parse_text(~source, ~root=Exp, text)) {
   | Some(z) => z
   | None =>
-    print_endline("PARSE FAILED (" ++ source ++ ")");
+    prerr_endline("PARSE FAILED (" ++ source ++ ")");
     Haz3lcore.Zipper.init();
   };

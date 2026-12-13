@@ -1,0 +1,29 @@
+; grade-json / grade-report print the grading result on stdout, so nothing
+; else may go there: grading forces the bundled exercises, and
+; reverse-reverse.hzt's @theorem takes the slow parse, whose SLOW PARSE
+; diagnostic belongs on stderr. End to end through the built CLI, on a
+; submission holding one theorem exercise (Reverse! Reverse!): stdout must be
+; exactly the expected report. Alias-only rules (no targets), so a plain
+; `dune build` doesn't run node.
+
+(rule
+ (alias test-quick)
+ (deps
+  ../idb_stub.js
+  ../../src/CLI/cli.bc.js
+  theorem_submission.json
+  grade_json.expected)
+ (action
+  (system
+   "node --stack-size=8192 --require ../idb_stub.js ../../src/CLI/cli.bc.js grade-json theorem_submission.json 2>/dev/null | diff -u grade_json.expected -")))
+
+(rule
+ (alias test-quick)
+ (deps
+  ../idb_stub.js
+  ../../src/CLI/cli.bc.js
+  theorem_submission.json
+  grade_report.expected)
+ (action
+  (system
+   "node --stack-size=8192 --require ../idb_stub.js ../../src/CLI/cli.bc.js grade-report theorem_submission.json 2>/dev/null | diff -u grade_report.expected -")))
