@@ -1989,6 +1989,137 @@ let partial_completion_edit_test =
     },
   );
 
+/* Tests moved from #3105 (#2973): helpers, then binder-ascription edits. */
+
+/* Whether `e` is the variable `x`. */
+let is_var = (x: string, e: Exp.t): bool =>
+  switch (e.term) {
+  | Var(y) => String.equal(x, y)
+  | _ => false
+  };
+
+/* Replace the type atom `from` with `to_` everywhere in `exp`, keeping
+ * every id, as a single-token edit of a type in the editor would. */
+let replace_typ_atom = (~from: Atom.cls, ~to_: Atom.cls, exp: Exp.t): Exp.t => {
+  let f_typ = (continue, t: Typ.t): Typ.t =>
+    switch (t.term) {
+    | Atom(c) when Poly.equal(c, from) => {
+        ...t,
+        term: Atom(to_),
+      }
+    | _ => continue(t)
+    };
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
+/* The id of the last node of `exp` (in map_term's walk order) satisfying
+ * `pred`; fails the test, naming `what`, if there is none. */
+let find_exp_id = (~what: string, pred: Exp.t => bool, exp: Exp.t): Id.t => {
+  let found = ref(None);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    if (pred(e)) {
+      found := Some(Exp.rep_id(e));
+    };
+    continue(e);
+  };
+  let _ = TermBase.Exp.map_term(~f_exp, exp);
+  switch (found^) {
+  | Some(id) => id
+  | None => failwith("could not locate " ++ what)
+  };
+};
+
+/* A binder's ascription casts the value it binds, so editing the ascribed
+ * type (directly, or through the alias it names) changes the bound value
+ * even when the right-hand side is reused. Uses of the binder must not
+ * reuse the old cast's outcome (#2973, #2634). */
+let check_typ_edit_matches_fresh =
+    (~src: string, ~from: Atom.cls, ~to_: Atom.cls, ~expected: string) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_typ_atom(~from, ~to_, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r_fresh, _, _) = eval_incr(exp2);
+  let (r_incr, _, _) = eval_incr(~prev=incr1, exp2);
+  check(
+    dhexp_typ,
+    "Fresh run gives the expected value",
+    parse_exp(expected),
+    r_fresh,
+  );
+  check(dhexp_typ, "Seeded run agrees with a fresh run", r_fresh, r_incr);
+};
+
+let test_type_alias_edit_invalidates_cast = () =>
+  check_typ_edit_matches_fresh(
+    ~src="type T = Int in let y : ? = true in let z : T = y in z",
+    ~from=Int,
+    ~to_=Bool,
+    ~expected="true",
+  );
+
+let test_type_alias_edit_invalidates_nested_cast = () =>
+  check_typ_edit_matches_fresh(
+    ~src="type T = Bool in let y : ? = 1 in let w = (let z : T = y in z) in w",
+    ~from=Bool,
+    ~to_=Int,
+    ~expected="1",
+  );
+
+let test_binder_ascription_edit_invalidates_uses = () =>
+  check_typ_edit_matches_fresh(
+    ~src="let y : ? = true in let z : Int = y in z",
+    ~from=Int,
+    ~to_=Bool,
+    ~expected="true",
+  );
+
+/* The converse: an ascription that did not change must not defeat reuse.
+ * Editing an unrelated literal keeps the use of the ascribed binder cached. */
+let test_unchanged_ascription_still_reuses = () => {
+  let exp1 = parse_exp("let y = 1 in let z : Int = y in let _ = 55 in z");
+  let exp2 = replace_int_lit(~from=55, ~to_=77, exp1);
+  let z_use_id = find_exp_id(~what="the use of `z`", is_var("z"), exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r_fresh, _, _) = eval_incr(exp2);
+  let (r_incr, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "Seeded run agrees with a fresh run", r_fresh, r_incr);
+  check(
+    bool,
+    "Use of the unchanged ascribed binder is reused",
+    true,
+    directly_reused(z_use_id, plan2),
+  );
+};
+
+/* Equality of provenance paths compares ascribed types structurally: ids and
+ * parentheses do not matter, the type itself does. */
+let test_ascribed_projection_equality = () => {
+  let ty = (src: string): Typ.t =>
+    switch (parse_exp("let _ : " ++ src ++ " = 1 in 1").term) {
+    | Let({term: Asc(_, t), _}, _, _) => t
+    | _ => failwith("expected an ascribed let")
+    };
+  let eq = (a, b) =>
+    IncrEval.equal_projection(Ascribed(ty(a)), Ascribed(ty(b)));
+  check(bool, "same type, different ids", true, eq("Int", "Int"));
+  check(
+    bool,
+    "extra parens are ignored",
+    true,
+    eq("(Int, Int)", "((Int), Int)"),
+  );
+  check(bool, "different type", false, eq("Int", "Bool"));
+};
+
+/* Pattern-level ascriptions (here on a tuple pattern) are covered too. */
+let test_pattern_ascription_edit_invalidates_uses = () =>
+  check_typ_edit_matches_fresh(
+    ~src="let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a",
+    ~from=Int,
+    ~to_=Bool,
+    ~expected="true",
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -2214,6 +2345,36 @@ let tests = (
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "TYPE ALIAS: editing the alias invalidates a cast to it",
+      `Quick,
+      test_type_alias_edit_invalidates_cast,
+    ),
+    test_case(
+      "TYPE ALIAS: editing the alias invalidates a nested cast to it",
+      `Quick,
+      test_type_alias_edit_invalidates_nested_cast,
+    ),
+    test_case(
+      "ASCRIPTION: editing a binder's ascription invalidates its uses",
+      `Quick,
+      test_binder_ascription_edit_invalidates_uses,
+    ),
+    test_case(
+      "ASCRIPTION: an unchanged ascription still reuses its uses",
+      `Quick,
+      test_unchanged_ascription_still_reuses,
+    ),
+    test_case(
+      "ASCRIPTION: ascribed projections compare structurally",
+      `Quick,
+      test_ascribed_projection_equality,
+    ),
+    test_case(
+      "ASCRIPTION: editing a pattern ascription invalidates its uses",
+      `Quick,
+      test_pattern_ascription_edit_invalidates_uses,
     ),
   ],
 );
