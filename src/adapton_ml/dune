@@ -1,5 +1,7 @@
 ; adapton-ml (Adapton/adapton-ml, main at 78f8029e61), vendored for the statics experiment of Hazel report 98: Adapton's
 ; engine over OCaml data, named cells and thunks in a demanded computation graph.
+
 (library
  (name adapton)
- (flags (:standard -w -a)))
+ (flags
+  (:standard -w -a)))
