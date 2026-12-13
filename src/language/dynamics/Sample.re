@@ -100,6 +100,14 @@ type origin =
   | Probe
   | Print; /* Print statements for probes study */
 
+/* Whether a sample comes from a probe line, which selection and alignment
+   read; print samples are shown apart. */
+let is_probe_origin = (o: origin): bool =>
+  switch (o) {
+  | Probe => true
+  | Print => false
+  };
+
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = {
   id: int, /* Primary ID (unique-ish) */
@@ -291,11 +299,12 @@ module Window = {
 type span_ref = {
   probe_id: Id.t,
   stack: CallStack.t,
-  /* Start step of the referenced span. (probe_id, stack) alone is NOT
-   * unique within a run: iterated calls (map/fold bodies) sample the
-   * same site at indistinguishable stacks — only recursion differs by
-   * depth. `opened` pins the exact instance. None only for legacy pin
-   * paths that lack the sample (degrades to first-at-stack). */
+  /* Start step of the referenced span. Within a run (probe_id, stack)
+   * practically names one span: iterations of map/fold bodies differ in
+   * stack depth, since both are recursive. `opened` pins the exact
+   * instance anyway, and lets by_ref recover it by step when stack ids
+   * change across runs. None for call pins, which name the call by its
+   * stack (resolves to the first span at that stack). */
   opened: option(int),
 };
 
@@ -431,7 +440,7 @@ module Focus = {
 
   let cur_call = (ap_id: option(Id.t), sample: sample): option(CallStack.t) => {
     let* ap_id = ap_id;
-    Some(CallStack.extend(ap_id, sample.call_stack));
+    Some(CallStack.extend(~callee=sample.frame, ap_id, sample.call_stack));
   };
 
   /* Returns Some(ap_id) only when cursor is on an application with a variable
@@ -460,7 +469,7 @@ module Focus = {
       },
       is_below_indicated_call: {
         let* cur_ap = cursor.indicated_call;
-        is_below(CallStack.extend(cur_ap, cursor_stack), this);
+        is_below(CallStack.extend(~callee=None, cur_ap, cursor_stack), this);
       },
     };
   };
@@ -560,7 +569,7 @@ module Selection = {
       )
       : list(t) => {
     let samples =
-      List.filter(~f=(s: t) => !equal_origin(s.origin, Print), samples);
+      List.filter(~f=(s: t) => is_probe_origin(s.origin), samples);
     switch (pinned) {
     | Some(_) when Option.is_some(pinned_interval) =>
       /* Pinned-interval semantics, three rules:
@@ -633,6 +642,398 @@ module Selection = {
     };
   };
 
+  /* The functions whose bodies have probed lines: the function of the
+   * innermost frame of every sample. Library functions (map, fold_left)
+   * and unprobed helpers have none, so their frames never cut the path:
+   * a nested or iterating map call is not a recursive call of anything
+   * the programmer sees. One render asks once per probe, on the same
+   * samples. */
+  let lines_memo: ref(option((Id.Map.t(list(t)), Id.t => bool))) =
+    ref(None);
+  let has_lines = (all: Id.Map.t(list(t))): (Id.t => bool) =>
+    switch (lines_memo^) {
+    | Some((a, has)) when phys_equal(a, all) => has
+    | _ =>
+      let fns: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(16);
+      Id.Map.iter(all, ~f=samples =>
+        List.iter(samples, ~f=(s: t) =>
+          switch (s.call_stack) {
+          | [{fn_def_id: Some(fn), _}, ..._] when is_probe_origin(s.origin) =>
+            Stdlib.Hashtbl.replace(fns, fn, ())
+          | _ => ()
+          }
+        )
+      );
+      let has = fn => Stdlib.Hashtbl.mem(fns, fn);
+      lines_memo := Some((all, has));
+      has;
+    };
+
+  /* The path alignment reads: the sightline, cut where a frame below where
+   * you are re-enters a function already on the path down to there (a
+   * deeper recursive call, remembered from before moving up). That
+   * function's lines belong to the call where you are; the frames stay
+   * stored for navigating back down. Only functions with probed lines
+   * (~has_lines) cut: the cut is there so a function's lines show one
+   * call, and a function without lines passes through.
+   *
+   * A click on a call's sample where it is called (perspective extension)
+   * puts that call just below where you are; it counts as where you are,
+   * so the clicked call's lines show that call, not a deeper recursive
+   * call of the same function remembered from before. */
+  let alignment_path =
+      (~has_lines: Id.t => bool=_ => true, cursor: Focus.t): CallStack.t => {
+    let eff = Focus.effective_stack(cursor);
+    let below =
+      ListUtil.take(
+        List.length(cursor.call_stack) - List.length(eff),
+        cursor.call_stack,
+      );
+    let fns_of = (stack: CallStack.t) =>
+      List.filter_map(stack, ~f=(f: CallStack.frame) => f.fn_def_id)
+      |> List.filter(~f=has_lines);
+    let rec keep = (~fns, kept, outer_first: CallStack.t) =>
+      switch (outer_first) {
+      | [] => kept
+      | [f, ...rest] =>
+        switch (f.fn_def_id) {
+        | Some(id) when List.mem(fns, id, ~equal=Id.equal) => kept
+        | _ => keep(~fns, [f, ...kept], rest)
+        }
+      };
+    let fns = fns_of(eff);
+    switch (cursor.anchor, List.rev(below)) {
+    | (Some(r), [f, ...rest])
+        when
+          Id.equal(r.probe_id, f.id)
+          && List.equal(
+               Id.equal,
+               CallStack.ids_of_stack(r.stack),
+               CallStack.ids_of_stack(eff),
+             )
+          && !
+               List.exists(fns_of([f]), ~f=id =>
+                 List.mem(fns, id, ~equal=Id.equal)
+               ) =>
+      /* The clicked call's function joins the cut. A clicked recursive
+         call of a function already where you are (the call line inside
+         the recursion) is cut as before: its lines show the call where
+         you are, the clicked sample's own. */
+      keep(~fns=fns_of([f]) @ fns, [f, ...eff], rest)
+    | (_, below_outer_first) => keep(~fns, eff, below_outer_first)
+    };
+  };
+
+  /* A sample on `path` whose function is called again deeper on the path
+   * (recursion) belongs to an outer call of that function: the deeper call
+   * is the one shown, so the sample is shadowed. */
+  let shadowed_stack = (~path: CallStack.t, stack: CallStack.t): bool =>
+    switch (stack) {
+    | [{fn_def_id: Some(fn), _}, ..._] =>
+      ListUtil.take(List.length(path) - List.length(stack), path)
+      |> List.exists(~f=(f: CallStack.frame) =>
+           Option.equal(Id.equal, f.fn_def_id, Some(fn))
+         )
+    | _ => false
+    };
+  let shadowed = (~path: CallStack.t, s: t): bool =>
+    shadowed_stack(~path, s.call_stack);
+
+  /* A call, as a node in the tree of call stacks: its parent is its caller.
+   * Stacks are interned frame by frame, so a call is found in time linear
+   * in its depth and its caller in constant time. (Tables keyed by whole
+   * stacks degrade badly under recursion, whose stacks repeat one id: the
+   * generic hash reads only a list's first few elements.) */
+  type call = {
+    uid: int,
+    caller: option(call),
+    depth: int,
+    /* its samples, latest first */
+    mutable samples: list(t),
+    /* the first step anything in or beneath it ran */
+    mutable entered: int,
+    /* shown, or not (its function is shown elsewhere); None until decided,
+       and for calls with no samples */
+    mutable status: option(bool),
+    /* for a call with no samples: whether the nearest call above it that
+       has any is shown */
+    mutable inside: option(bool),
+  };
+
+  /* Lines that run below the end of the sightline have no sample on it,
+   * so something has to choose which of their calls to show, and the
+   * choice must be made for all of them together: chosen line by line,
+   * neighbouring lines show different calls (both branches of an if at
+   * once, a recursive helper's arguments from its first call beside its
+   * result from its last).
+   *
+   * The coordinated choice, made once from every probe's samples: below
+   * the sightline, show the first call of each function in execution
+   * order (for recursion, the outermost), and only inside calls that are
+   * themselves shown. A call of
+   * a function already shown, on the sightline or by an earlier call,
+   * shows nothing, nor does anything beneath it. Frames with no probed
+   * samples (library functions like map, unprobed helpers) pass through.
+   *
+   * Returns the chosen sample of each probe the choice covers. */
+  let coordinated_below =
+      (~root: CallStack.t, ~path: CallStack.t, all: Id.Map.t(list(t)))
+      : Id.Map.t(span_ref) => {
+    let n_root = List.length(root);
+    let count = ref(0);
+    let mk = (caller, depth) => {
+      incr(count);
+      {
+        uid: count^,
+        caller,
+        depth,
+        samples: [],
+        entered: Int.max_value,
+        status: None,
+        inside: None,
+      };
+    };
+    let top = mk(None, 0);
+    let callees: Stdlib.Hashtbl.t((int, Id.t), call) =
+      Stdlib.Hashtbl.create(256);
+    let callee = (caller: call, f: CallStack.frame): call =>
+      switch (Stdlib.Hashtbl.find_opt(callees, (caller.uid, f.id))) {
+      | Some(c) => c
+      | None =>
+        let c = mk(Some(caller), caller.depth + 1);
+        Stdlib.Hashtbl.replace(callees, (caller.uid, f.id), c);
+        c;
+      };
+    /* The evaluator's stacks share their tails, and consecutive samples
+       mostly come from neighbouring calls. So the last stack's calls are
+       kept by depth, and a stack looks up only the frames above the
+       deepest tail it shares (physically) with the last one. */
+    let spine: Stdlib.Hashtbl.t(int, (CallStack.t, call)) =
+      Stdlib.Hashtbl.create(64);
+    Stdlib.Hashtbl.replace(spine, 0, ([], top));
+    let spine_depth = ref(0);
+    let call_of = (stack: CallStack.t): call => {
+      /* (frame, the stack from that frame out), outermost first */
+      let rec above_shared = (depth, stack: CallStack.t, above) =>
+        switch (stack) {
+        | [f, ...callers]
+            when
+              depth > spine_depth^
+              || !phys_equal(fst(Stdlib.Hashtbl.find(spine, depth)), stack) =>
+          above_shared(depth - 1, callers, [(f, stack), ...above])
+        | _ => (depth, above)
+        };
+      let (shared, above) = above_shared(List.length(stack), stack, []);
+      let c =
+        List.foldi(
+          above,
+          ~init=snd(Stdlib.Hashtbl.find(spine, shared)),
+          ~f=(i, caller, (f, stack)) => {
+            let c = callee(caller, f);
+            Stdlib.Hashtbl.replace(spine, shared + i + 1, (stack, c));
+            c;
+          },
+        );
+      spine_depth := shared + List.length(above);
+      c;
+    };
+    let rec callers = (c: call): list(call) =>
+      switch (c.caller) {
+      | None => [c]
+      | Some(caller) => [c, ...callers(caller)]
+      };
+    /* a call is on the path when its stack is a suffix of the path's */
+    let on_path: Stdlib.Hashtbl.t(int, unit) = Stdlib.Hashtbl.create(64);
+    List.iter(callers(call_of(path)), ~f=c =>
+      Stdlib.Hashtbl.replace(on_path, c.uid, ())
+    );
+    let root_call = call_of(root);
+    /* strictly beneath the root: the ancestor at the root's depth is it */
+    let rec beneath_root = (c: call): bool =>
+      c.depth > n_root
+      && (
+        switch (c.caller) {
+        | Some(caller) =>
+          phys_equal(caller, root_call) || beneath_root(caller)
+        | None => false
+        }
+      );
+    let shown: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(64);
+    /* The functions shown: those on the path, then each shown call's. A
+       later call of one shows nothing, even when its lines are disjoint
+       from the shown call's (the two arms of an if, probed alone). */
+    let shown_fns: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(16);
+    List.iter(path, ~f=(f: CallStack.frame) =>
+      Option.iter(f.fn_def_id, ~f=fn =>
+        Stdlib.Hashtbl.replace(shown_fns, fn, ())
+      )
+    );
+    /* a call's function: its innermost frame's, shared by its samples */
+    let fn_of = (c: call): option(Id.t) =>
+      switch (c.samples) {
+      | [{call_stack: [f, ..._], _}, ..._] => f.fn_def_id
+      | [{call_stack: [], _}, ..._]
+      | [] => None
+      };
+    let instances = ref([]);
+    Id.Map.iter(all, ~f=samples =>
+      List.iter(samples, ~f=(s: t) =>
+        if (is_probe_origin(s.origin)) {
+          let c = call_of(s.call_stack);
+          if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
+            Stdlib.Hashtbl.replace(shown, s.syntax_id, ());
+          };
+          if (!List.is_empty(c.samples)) {
+            c.samples = [s, ...c.samples];
+          } else if (beneath_root(c)) {
+            instances := [c, ...instances^];
+            c.samples = [s];
+          };
+        }
+      )
+    );
+    /* Execution order: a call's key is the first step anything beneath it
+     * ran, so a call sorts before the calls it makes (ties: shallower
+     * first), and separate calls (one test's run, then the next) in the
+     * order they ran. A caller's key is never later than its callee's, so
+     * the walk up stops at the first call already entered as early. */
+    List.iter(
+      instances^,
+      ~f=c => {
+        let first =
+          List.fold(c.samples, ~init=Int.max_value, ~f=(m, s: t) =>
+            min(m, s.step_start)
+          );
+        let rec up = (c: call) =>
+          if (c.depth > n_root && c.entered > first) {
+            c.entered = first;
+            switch (c.caller) {
+            | Some(caller) => up(caller)
+            | None => ()
+            };
+          };
+        up(c);
+      },
+    );
+    let ordered =
+      List.sort(instances^, ~compare=(a, b) =>
+        a.entered != b.entered
+          ? Int.compare(a.entered, b.entered)
+          : a.depth != b.depth
+              ? Int.compare(a.depth, b.depth) : Int.compare(a.uid, b.uid)
+      );
+    /* Calls on the remembered part of the path are shown already. */
+    List.iter(ordered, ~f=c =>
+      if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
+        c.status = Some(true);
+      }
+    );
+    /* Whether the nearest call above `c` that has samples is shown. Callers
+       come first in `ordered`, so theirs is decided by the time c asks. */
+    let rec inside_shown = (c: call): bool =>
+      switch (c.caller) {
+      | None => true
+      | Some(caller) when caller.depth <= n_root => true
+      | Some({status: Some(shown), _}) => shown
+      | Some({inside: Some(shown), _}) => shown
+      | Some(caller) =>
+        let shown = inside_shown(caller);
+        caller.inside = Some(shown);
+        shown;
+      };
+    List.fold(ordered, ~init=Id.Map.empty, ~f=(chosen, c) =>
+      if (Option.is_some(c.status)) {
+        chosen;
+      } else {
+        let samples = List.rev(c.samples);
+        let fn = fn_of(c);
+        if (inside_shown(c)
+            && !Option.exists(fn, ~f=fn => Stdlib.Hashtbl.mem(shown_fns, fn))
+            && !
+                 List.exists(samples, ~f=(s: t) =>
+                   Stdlib.Hashtbl.mem(shown, s.syntax_id)
+                 )) {
+          c.status = Some(true);
+          Option.iter(fn, ~f=fn => Stdlib.Hashtbl.replace(shown_fns, fn, ()));
+          let chosen =
+            List.fold(samples, ~init=chosen, ~f=(chosen, s: t) =>
+              Id.Map.mem(chosen, s.syntax_id)
+                ? chosen
+                : Id.Map.set(
+                    chosen,
+                    ~key=s.syntax_id,
+                    ~data=ref_of_sample(s),
+                  )
+            );
+          List.iter(samples, ~f=(s: t) =>
+            Stdlib.Hashtbl.replace(shown, s.syntax_id, ())
+          );
+          chosen;
+        } else {
+          c.status = Some(false);
+          chosen;
+        };
+      }
+    );
+  };
+
+  /* One render asks once per probe; the samples and focus are shared. */
+  let coordinated_memo:
+    ref(
+      option(
+        (Id.Map.t(list(t)), CallStack.t, CallStack.t, Id.Map.t(span_ref)),
+      ),
+    ) =
+    ref(None);
+  /* The alignment path under `cursor` and the coordinated choice below it. */
+  let coordinated =
+      (~cursor: Focus.t, all: Id.Map.t(list(t)))
+      : (CallStack.t, Id.Map.t(span_ref)) => {
+    let root = Focus.effective_stack(cursor);
+    let path = alignment_path(~has_lines=has_lines(all), cursor);
+    switch (coordinated_memo^) {
+    | Some((a, r, p, chosen))
+        when
+          phys_equal(a, all)
+          && CallStack.equal(r, root)
+          /* the choice also reads the path's functions */
+          && List.equal(
+               (f: CallStack.frame, g: CallStack.frame) =>
+                 CallStack.equal_frame(f, g)
+                 && Option.equal(Id.equal, f.fn_def_id, g.fn_def_id),
+               p,
+               path,
+             ) => (
+        path,
+        chosen,
+      )
+    | _ =>
+      let chosen = coordinated_below(~root, ~path, all);
+      coordinated_memo := Some((all, root, path, chosen));
+      (path, chosen);
+    };
+  };
+
+  /* How a line with no sample on the sightline picks one.
+   * - Coordinated(pick, path): this probe's sample in the coordinated
+   *   choice (coordinated_below), if it has one; otherwise the line shows
+   *   ⊖. `path` is the alignment path the choice was made under
+   *   (alignment_path, with the functions that have probed lines), which
+   *   the line's own alignment reads too.
+   * - PerLine: the line's first related sample, chosen on its own. Only
+   *   for callers without the whole program's samples. */
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type below =
+    | Coordinated(option(span_ref), CallStack.t)
+    | PerLine;
+
+  /* This probe's place in the coordinated choice under `cursor`. */
+  let below_of =
+      (~cursor: Focus.t, ~probe_id: Id.t, all: Id.Map.t(list(t))): below => {
+    let (path, chosen) = coordinated(~cursor, all);
+    Coordinated(Id.Map.find(chosen, probe_id), path);
+  };
+
   /* Find the sample most aligned with the sightline.
    *
    * Alignment = suffix matching: a sample is on the sightline if its
@@ -650,11 +1051,17 @@ module Selection = {
    * (where identical frame IDs make all depths mutual suffixes).
    *
    * Fallback tiers:
-   *   2.  Direct callee of indicated call (step-into).
-   *   3.  Any related sample (Above/Below/Same relative to effective stack).
+   *   2.  Below the sightline: the coordinated choice (~below); or, for
+   *       PerLine callers, the direct callee of the indicated call
+   *       (step-into), then any related sample.
    */
   let rec most_aligned_index =
-          (~ap_id: option(Id.t), cursor: Focus.t, samples: list(t))
+          (
+            ~ap_id: option(Id.t),
+            ~below: below,
+            cursor: Focus.t,
+            samples: list(t),
+          )
           : option(int) => {
     /* Reference-first: if the cursor holds the IDENTITY of one of
      * this probe's samples — the anchored (clicked) sample, or the
@@ -691,9 +1098,31 @@ module Selection = {
         }
       };
     let tiers = () => {
-      most_aligned_by_tiers(~ap_id, cursor, samples);
+      most_aligned_by_tiers(~ap_id, ~below, ~by_ref, cursor, samples);
     };
-    switch (by_ref(cursor.anchor)) {
+    /* The anchor is shown by reference only while the path runs through
+     * it. Moving the focus with the stack focus bar leaves the anchor
+     * alone; moved up a recursion, the anchored sample (a deeper call) is
+     * off the cut path, and moved down, it is shadowed by the deeper call.
+     * Either way the anchored line shows the call where you are, as the
+     * other lines of its function do. An anchor whose stack is not on the
+     * sightline at all (ids changed by an edit) keeps the old reading,
+     * where by_ref's step fallback finds it. */
+    let anchor_on_path =
+      switch (below, cursor.anchor) {
+      | (Coordinated(_, path), Some(r)) =>
+        let r_ids = CallStack.ids_of_stack(r.stack);
+        !
+          ListUtil.is_suffix_of(
+            r_ids,
+            CallStack.ids_of_stack(cursor.call_stack),
+          )
+        || ListUtil.is_suffix_of(r_ids, CallStack.ids_of_stack(path))
+        && !shadowed_stack(~path, r.stack);
+      | (Coordinated(_), None)
+      | (PerLine, _) => true
+      };
+    switch (anchor_on_path ? by_ref(cursor.anchor) : None) {
     | Some(_) as res => res
     | None =>
       switch (by_ref(cursor.pinned_span)) {
@@ -704,8 +1133,35 @@ module Selection = {
   }
 
   and most_aligned_by_tiers =
-      (~ap_id: option(Id.t), cursor: Focus.t, samples: list(t))
+      (
+        ~ap_id: option(Id.t),
+        ~below: below,
+        ~by_ref: option(span_ref) => option(int),
+        cursor: Focus.t,
+        samples: list(t),
+      )
       : option(int) => {
+    /* Coordinated callers align against the path cut at recursive
+       re-entry and skip shadowed samples; PerLine keeps the old reading. */
+    let path =
+      switch (below) {
+      | Coordinated(_, path) => path
+      | PerLine => cursor.call_stack
+      };
+    let path_ids = CallStack.ids_of_stack(path);
+    /* on the sightline: at or above its end, the top level included */
+    let is_on_sightline = (s: t) =>
+      ListUtil.is_suffix_of(CallStack.ids_of_stack(s.call_stack), path_ids);
+    let is_shadowed = (~on: CallStack.t, s: t) =>
+      switch (below) {
+      | Coordinated(_) => shadowed(~path=on, s)
+      | PerLine => false
+      };
+    let coordinated_pick =
+      switch (below) {
+      | Coordinated(pick, _) => by_ref(pick)
+      | PerLine => None
+      };
     let suffix_scan = (stack: CallStack.t): option(int) =>
       List.fold_left(
         ~f=
@@ -718,7 +1174,8 @@ module Selection = {
                      ~eq=CallStack.equal_frame,
                      sample.call_stack,
                      stack,
-                   )) {
+                   )
+                && !is_shadowed(~on=stack, sample)) {
               Some((i, slen));
             } else {
               best;
@@ -746,7 +1203,16 @@ module Selection = {
       switch (cursor.pinned_stack, cursor.pinned_span) {
       | (None, None) => None
       | _ =>
-        List.mapi(~f=(i, s: t) => (i, List.length(s.call_stack)), samples)
+        List.mapi(~f=(i, s: t) => (i, s), samples)
+        /* off the sightline, only the coordinated choice decides */
+        |> List.filter(~f=((_, s)) =>
+             switch (below) {
+             | Coordinated(_) =>
+               is_on_sightline(s) && !is_shadowed(~on=path, s)
+             | PerLine => true
+             }
+           )
+        |> List.map(~f=((i, s: t)) => (i, List.length(s.call_stack)))
         |> List.fold_left(
              ~f=
                (best, (i, depth)) =>
@@ -763,9 +1229,15 @@ module Selection = {
       switch (effective_match) {
       | Some(_) => effective_match
       | None =>
-        switch (pinned_shallowest()) {
-        | Some(_) as res => res
-        | None => suffix_scan(cursor.call_stack)
+        switch (cursor.pinned_stack, cursor.pinned_span) {
+        | (None, None) => suffix_scan(path)
+        | _ =>
+          /* under a pin, a line below the sightline takes the coordinated
+             choice before the pin's shallowest-candidate rule */
+          switch (coordinated_pick) {
+          | Some(_) as res => res
+          | None => pinned_shallowest()
+          }
         }
       };
     /* Fallback tiers use above-focus stack (depth-relative comparisons) */
@@ -781,16 +1253,35 @@ module Selection = {
         switch (find(rel => rel.is_call_cursor)) {
         | Some(_) as result => result
         | None =>
-          switch (
-            find(rel =>
-              Option.equal(Int.equal, rel.is_below_indicated_call, Some(0))
-            )
-          ) {
-          | Some(_) as result => result
-          | None =>
-            let indirect =
-              find(rel => Option.is_some(rel.is_below_indicated_call));
-            Option.is_none(indirect) ? find(Focus.is_related) : indirect;
+          switch (below) {
+          | Coordinated(_) =>
+            /* No step-into tier: a clicked call is on the path already,
+               unless the path cut it as a recursive call of a function
+               shown where you are, and then its lines must not show. */
+            switch (coordinated_pick) {
+            | Some(_) as result => result
+            | None =>
+              /* the top level's empty stack, which the suffix scans
+                 skip; off the path (below it, in another branch, or
+                 shadowed by a deeper call), only the coordinated
+                 choice decides */
+              List.findi(samples, ~f=(_, s: t) =>
+                List.is_empty(s.call_stack)
+              )
+              |> Option.map(~f=fst)
+            }
+          | PerLine =>
+            switch (
+              find(rel =>
+                Option.equal(Int.equal, rel.is_below_indicated_call, Some(0))
+              )
+            ) {
+            | Some(_) as result => result
+            | None =>
+              let indirect =
+                find(rel => Option.is_some(rel.is_below_indicated_call));
+              Option.is_none(indirect) ? find(Focus.is_related) : indirect;
+            }
           }
         }
       };
@@ -801,11 +1292,17 @@ module Selection = {
    * rather than the index). Used by ArrowUp/Down navigation and probe
    * click alignment. Same suffix-scan logic as most_aligned_index. */
   let most_aligned_sample =
-      (~ap_id: option(Id.t), ~cursor: Focus.t, samples: list(t)): option(t) =>
+      (
+        ~ap_id: option(Id.t),
+        ~below: below,
+        ~cursor: Focus.t,
+        samples: list(t),
+      )
+      : option(t) =>
     switch (samples) {
     | [] => None
     | [first, ..._] =>
-      switch (most_aligned_index(~ap_id, cursor, samples)) {
+      switch (most_aligned_index(~ap_id, ~below, cursor, samples)) {
       | Some(idx) => List.nth(samples, idx)
       | None => Some(first)
       }
@@ -845,12 +1342,13 @@ module Selection = {
         ~ap_id: option(Id.t),
         ~pinned: option(CallStack.t),
         ~pinned_interval: option((int, int))=None,
+        ~below: below,
         ~cursor: Focus.t,
         samples: list(t),
       )
       : (list(t), int) => {
     let filtered = filter_by_pin(~ap_id, ~pinned, ~pinned_interval, samples);
-    let first_idx = most_aligned_index(~ap_id, cursor, filtered);
+    let first_idx = most_aligned_index(~ap_id, ~below, cursor, filtered);
     if (Option.is_none(first_idx) && Poly.equal(mode, Single)) {
       ([], offset);
     } else {
@@ -883,6 +1381,8 @@ module Capture = {
     time: float,
     seq: int,
     call_stack: CallStack.t,
+    /* the clicked call site's call, when the sample has one */
+    frame: option(CallStack.frame),
     step_start: int,
     step_end: int,
   };
@@ -893,6 +1393,7 @@ let capture_of_sample = (sample: t): Capture.t => {
   time: sample.time,
   seq: sample.seq,
   call_stack: sample.call_stack,
+  frame: sample.frame,
   step_start: sample.step_start,
   step_end: sample.step_end,
 };

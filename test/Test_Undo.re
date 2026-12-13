@@ -501,6 +501,7 @@ let tests = (
           time: 1.0,
           seq: 7,
           call_stack,
+          frame: None,
           step_start: 0,
           step_end: 1,
         };

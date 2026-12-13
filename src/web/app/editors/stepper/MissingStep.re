@@ -234,6 +234,7 @@ module Update = {
             ~is_edited=true,
             ~is_dynamic_term=true,
             ~dynamics=Dynamics.Map.empty,
+            ~dynamics_current=true,
             ~stitch=x => x,
             ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
             editor,
