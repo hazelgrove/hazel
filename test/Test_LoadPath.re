@@ -244,6 +244,26 @@ let tests = (
         comment_after_unclosed_one(text),
       )
     )
+  /* No `1 +`: a prefix or opening token right after the line break that
+     ends the unclosed comment goes in unregrouted and leaves the caret
+     before the stray `##`. */
+  @ List.map(
+      [
+        "# todo\n-# b c # 2)",
+        "# todo\n(# b c # 2)",
+        "# todo\n[# b c #\nx + y",
+        "# todo\nif (# b c # 2)",
+        "# todo\n!# b c # 2",
+        "# todo\n((# b c # 2))",
+      ],
+      ~f=text =>
+      test_case(
+        "a closed comment after an unclosed one, after a prefix: "
+        ++ String.escaped(text),
+        `Quick,
+        comment_after_unclosed_one(text),
+      )
+    )
   @ List.map(broken_inputs, ~f=((_, text) as input) =>
       test_case(
         "broken text loads as typed, holes aside: " ++ String.escaped(text),
