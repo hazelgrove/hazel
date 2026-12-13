@@ -627,7 +627,7 @@ and Typ: {
     | Atom(String) => StringType
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
-    | Var(x) => TypVar(x)
+    | Var(x) => TypVar(Language.TyVar.written(x))
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
@@ -700,7 +700,7 @@ and TPat: {
   let rec of_core = (tpat: IndicatedG.tpat): AST.tpat => {
     switch (tpat.term) {
     | EmptyHole => EmptyHoleTPat
-    | Var(x) => VarTPat(x)
+    | Var(x) => VarTPat(Language.TyVar.written(x))
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(ts) =>
       BinHoleChain.of_items(
@@ -798,6 +798,9 @@ and ModItem: {
       mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
     | ModItemType(tp, t) =>
       mod_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
+    /* a bare hole in member position is a member hole, as the editor
+       reads it */
+    | ModItemExp(EmptyHole) => empty_hole()
     | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
     | ModItemModule(p, e) =>
       let mp = mpat_of_pat(Pat.of_menhir_ast(p));
