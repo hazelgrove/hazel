@@ -38,6 +38,8 @@ let set_all = (main: Js.t(Dom_html.element), v: string): unit => {
         els##item(i),
         (el: Js.t(Dom_html.element)) => {
           let style = Js.Unsafe.coerce(el##.style);
+          /* JS strings: `!==` is JS's strict inequality, which compares
+             primitive strings by value */
           if (style##getPropertyValue(prop) !== v) {
             style##setProperty(prop, v);
           };

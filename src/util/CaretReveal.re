@@ -1,9 +1,9 @@
-/* caret reveal without forced layout while typing. the caret's row is
+/* Caret reveal without forced layout while typing. The caret's row is
    model data (CaretDec publishes (row, row_height) at render); only the
    editor's origin in its scroll container and the scroll state need the
-   DOM. a reveal after a pause reads them into mirrors; reveals
-   within a burst are arithmetic plus a scrollTop write. a
-   throttled rAF check re-reads ground truth and heals drift */
+   DOM. A reveal after a pause reads them into mirrors; reveals within a
+   burst are arithmetic plus a scrollTop write. A throttled check after
+   layout re-reads ground truth and heals drift. */
 
 open Js_of_ocaml;
 
@@ -134,109 +134,106 @@ let apply = (g: geom, delta: float): unit =>
 let schedule_verify = (): unit =>
   if (! verify_scheduled^ && now_ms() -. last_verify_ms^ >= verify_min_gap_ms) {
     verify_scheduled := true;
-    let _ =
-      Dom_html.window##requestAnimationFrame(
-        Js.wrap_callback((_: float) => {
-          verify_scheduled := false;
-          last_verify_ms := now_ms();
-          switch (geom^, published^, JsUtil.get_elem_by_id_opt("caret")) {
-          | (Some(g), Some((row, rh)), Some(caret))
-              when
-                caret === g.caret_el
-                && JsUtil.connected(g.container)
-                && !animating(caret) =>
-            /* reading here costs the frame's own layout, not an
-               extra mid-task flush */
-            let caret_r = caret##getBoundingClientRect;
-            let cont_r = g.container##getBoundingClientRect;
-            g.height = Js.Optdef.get(cont_r##.height, _ => g.height);
-            g.scroll_top = float_of_int(g.container##.scrollTop);
-            let fresh =
-              anchor_of(
-                ~caret_top=caret_r##.top,
-                ~cont_top=cont_r##.top,
-                ~scroll_top=g.scroll_top,
-                row,
-                rh,
-              );
-            if (abs_float(fresh -. g.editor_top) > heal_tolerance_px) {
-              g.editor_top = fresh;
-              apply(g, decide(g, row, rh));
-            };
-          | _ => ()
-          };
-        }),
-      );
-    ();
+    AfterLayout.schedule(() => {
+      verify_scheduled := false;
+      last_verify_ms := now_ms();
+      switch (geom^, published^, JsUtil.get_elem_by_id_opt("caret")) {
+      | (Some(g), Some((row, rh)), Some(caret))
+          when
+            caret === g.caret_el
+            && JsUtil.connected(g.container)
+            && !animating(caret) =>
+        /* reading after layout costs none of its own; the heal's
+           scroll happens here too, before the pass's writes */
+        let caret_r = caret##getBoundingClientRect;
+        let cont_r = g.container##getBoundingClientRect;
+        g.height = Js.Optdef.get(cont_r##.height, _ => g.height);
+        g.scroll_top = float_of_int(g.container##.scrollTop);
+        let fresh =
+          anchor_of(
+            ~caret_top=caret_r##.top,
+            ~cont_top=cont_r##.top,
+            ~scroll_top=g.scroll_top,
+            row,
+            rh,
+          );
+        if (abs_float(fresh -. g.editor_top) > heal_tolerance_px) {
+          g.editor_top = fresh;
+          apply(g, decide(g, row, rh));
+        };
+      | _ => ()
+      };
+      () => ();
+    });
   };
 
-/* ground-truth reveal + anchor, in this frame's rAF: cold reveals
-   follow a pause, so no keystroke races it, and rAF runs before paint,
-   so the read costs the frame's own layout, not a mid-task flush */
+/* Ground-truth reveal and anchor, after this frame's layout and before
+   its paint, so the scroll lands in the frame the caret moves and the
+   read costs no layout of its own. Cold reveals follow a pause, so no
+   keystroke races it. The scroll happens in the read (AfterLayout counts
+   a scroll as a read), so reading back the clamped scrollTop precedes
+   every write of the pass. */
 let cold_scheduled = ref(false);
 let schedule_cold = (): unit =>
   if (! cold_scheduled^) {
     cold_scheduled := true;
-    let _ =
-      Dom_html.window##requestAnimationFrame(
-        Js.wrap_callback((_: float) => {
-          cold_scheduled := false;
-          switch (published^, JsUtil.get_elem_by_id_opt("caret")) {
-          | (None, _)
-          | (_, None) => ()
-          | (Some((row, rh)), Some(caret)) =>
-            switch (JsUtil.find_scroll_container_cached(caret)) {
-            | None =>
-              caret##scrollIntoView(
-                Js.Unsafe.obj([|
-                  ("block", Js.Unsafe.inject(Js.string("nearest"))),
-                  ("inline", Js.Unsafe.inject(Js.string("nearest"))),
-                |]),
-              )
-            | Some(container) =>
-              let caret_r = caret##getBoundingClientRect;
-              let cont_r = container##getBoundingClientRect;
-              let height = Js.Optdef.get(cont_r##.height, _ => 0.);
-              let margin = height *. margin_ratio;
-              let scroll_pre = float_of_int(container##.scrollTop);
-              let top_gap = caret_r##.top -. (cont_r##.top +. margin);
-              let bottom_gap = caret_r##.bottom -. (cont_r##.bottom -. margin);
-              let delta =
-                if (top_gap < 0.) {
-                  top_gap;
-                } else if (bottom_gap > 0.) {
-                  bottom_gap;
-                } else {
-                  0.;
-                };
-              JsUtil.adjust_scroll(container, delta);
-              if (animating(caret)) {
-                /* a mid-glide rect is off by at most the glide; don't
-                   anchor on it, a later reveal will */
-                geom := None;
-              } else {
-                let g = {
-                  container,
-                  caret_el: caret,
-                  editor_top:
-                    anchor_of(
-                      ~caret_top=caret_r##.top,
-                      ~cont_top=cont_r##.top,
-                      ~scroll_top=scroll_pre,
-                      row,
-                      rh,
-                    ),
-                  height,
-                  scroll_top: float_of_int(container##.scrollTop),
-                };
-                ensure_scroll_listener(container);
-                geom := Some(g);
-              };
-            }
+    AfterLayout.schedule(() => {
+      cold_scheduled := false;
+      switch (published^, JsUtil.get_elem_by_id_opt("caret")) {
+      | (None, _)
+      | (_, None) => ()
+      | (Some((row, rh)), Some(caret)) =>
+        switch (JsUtil.find_scroll_container_cached(caret)) {
+        | None =>
+          caret##scrollIntoView(
+            Js.Unsafe.obj([|
+              ("block", Js.Unsafe.inject(Js.string("nearest"))),
+              ("inline", Js.Unsafe.inject(Js.string("nearest"))),
+            |]),
+          )
+        | Some(container) =>
+          let caret_r = caret##getBoundingClientRect;
+          let cont_r = container##getBoundingClientRect;
+          let height = Js.Optdef.get(cont_r##.height, _ => 0.);
+          let margin = height *. margin_ratio;
+          let scroll_pre = float_of_int(container##.scrollTop);
+          let top_gap = caret_r##.top -. (cont_r##.top +. margin);
+          let bottom_gap = caret_r##.bottom -. (cont_r##.bottom -. margin);
+          let delta =
+            if (top_gap < 0.) {
+              top_gap;
+            } else if (bottom_gap > 0.) {
+              bottom_gap;
+            } else {
+              0.;
+            };
+          JsUtil.adjust_scroll(container, delta);
+          if (animating(caret)) {
+            /* a mid-glide rect is off by at most the glide; don't
+               anchor on it, a later reveal will */
+            geom := None;
+          } else {
+            let g = {
+              container,
+              caret_el: caret,
+              editor_top:
+                anchor_of(
+                  ~caret_top=caret_r##.top,
+                  ~cont_top=cont_r##.top,
+                  ~scroll_top=scroll_pre,
+                  row,
+                  rh,
+                ),
+              height,
+              scroll_top: float_of_int(container##.scrollTop),
+            };
+            ensure_scroll_listener(container);
+            geom := Some(g);
           };
-        }),
-      );
-    ();
+        }
+      };
+      () => ();
+    });
   };
 
 let hooks_registered = ref(false);
