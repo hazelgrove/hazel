@@ -53,6 +53,40 @@ let text_of = (model: History.Model.t): string =>
   |> Haz3lcore.Zipper.zip
   |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* the current scratchpad's statics, and the model with every code slide's
+   statics set to [statics] (as after the typing debounce analyzes) */
+let statics_of = (model: History.Model.t): Haz3lcore.CachedStatics.t =>
+  Page.Update.get_editor(model.current).statics;
+let syntax_of = (model: History.Model.t): Haz3lcore.CachedSyntax.t =>
+  Page.Update.get_editor(model.current).editor.syntax;
+let with_statics =
+    (statics: Haz3lcore.CachedStatics.t, model: History.Model.t)
+    : History.Model.t => {
+  let set = (_, code: ScratchMode.Scratchpad.code) => {
+    ...code,
+    editor: {
+      ...code.editor,
+      editor: {
+        ...code.editor.editor,
+        statics,
+      },
+    },
+  };
+  switch (model.current.editors) {
+  | Scratch(sm) => {
+      ...model,
+      current: {
+        ...model.current,
+        editors: Scratch(ScratchMode.Model.map_code(set, sm)),
+      },
+    }
+  | Documentation(_)
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => fail("the undo model starts in Scratch mode")
+  };
+};
+
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
@@ -103,6 +137,56 @@ let tests = (
         );
         check(int, "undo stack is empty", 0, undo_len(m4));
         check(int, "both edits are on the redo stack", 2, redo_len(m4));
+      },
+    ),
+    test_case(
+      "undo and redo show the live statics and keep the live parse caches",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        /* a physically distinct statics, standing in for an analysis */
+        let analyzed = {
+          ...Haz3lcore.CachedStatics.empty,
+          warning_ids: [Haz3lcore.Id.mk()],
+        };
+        let m1 = apply(m0, insert("1")) |> with_statics(analyzed);
+        let m2 = apply(m1, undo);
+        check(
+          bool,
+          "the undone program shows the live statics until analyzed",
+          true,
+          statics_of(m2) === analyzed,
+        );
+        check(
+          bool,
+          "the undone program parses with the live editor's cache",
+          true,
+          syntax_of(m2).t_cache === syntax_of(m1).t_cache,
+        );
+        check(
+          bool,
+          "the undone program measures with the live editor's cache",
+          true,
+          syntax_of(m2).m_cache === syntax_of(m1).m_cache,
+        );
+        switch (m2.redo_stack) {
+        | [{model: snapshot, _}, ..._] =>
+          check(
+            bool,
+            "the redo snapshot drops its statics (History.compact)",
+            true,
+            Page.Update.get_editor(snapshot).statics
+            === Haz3lcore.CachedStatics.empty,
+          )
+        | [] => fail("undo left no redo entry")
+        };
+        let m3 = apply(m2, redo);
+        check(
+          bool,
+          "the redone program shows the live statics until analyzed",
+          true,
+          statics_of(m3) === analyzed,
+        );
       },
     ),
     test_case(
