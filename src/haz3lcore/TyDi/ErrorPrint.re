@@ -1,4 +1,5 @@
 open Language;
+open Poly;
 
 /* Print static errors to a string */
 
@@ -17,16 +18,48 @@ module Print = {
     Printer.of_segment(~holes, ~caret=None, segment);
   };
 
-  let term = (term: Any.t): string => {
-    let settings =
-      ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
-    term |> ExpToSegment.any_to_pretty(~settings) |> seg(~holes="");
+  let settings =
+    ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+
+  /* User-written terms: an empty hole is shown as nothing. */
+  let term = (term: Any.t): string =>
+    term
+    |> Any.written_apart
+    |> ExpToSegment.any_to_pretty(~settings)
+    |> seg(~holes="");
+
+  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
+     type variable's tag follows its name, as `T~3f2` or `T'`. Types in
+     messages go through the editor's own type printer (parenthesized
+     tuples, etc.); an unknown type or type hole is shown as "?". */
+  let typ_among =
+      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
+    let (segment, shown) =
+      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+    let tagged: ZipperBase.MapPiece.updater =
+      fun
+      | Tile(t) as piece =>
+        switch (Id.Map.find(shown, t.id)) {
+        | Some({written, tag: Some(tag), _}) =>
+          let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
+          [
+            Tile({
+              ...t,
+              form,
+              sort,
+            }),
+          ];
+        | Some({tag: None, _})
+        | None => [piece]
+        }
+      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+    segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
   };
 
-  let typ = (ty: Typ.t): string => term(Typ(Typ.surface_names(ty)));
+  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
-let prn = Printf.sprintf;
+let prn = sprintf;
 
 /* A message the cursor inspector also shows, as parts: printed to a string
    here, rendered to a view there. */
@@ -39,16 +72,17 @@ type part =
 let string_of_parts = (parts: list(part)): string =>
   parts
   |> List.map(
-       fun
-       | Text(s)
-       | Code(s)
-       | Label(s) => s
-       | Type(ty) => Print.typ(ty),
+       ~f=
+         fun
+         | Text(s)
+         | Code(s)
+         | Label(s) => s
+         | Type(ty) => Print.typ(ty),
      )
-  |> String.concat("");
+  |> String.concat(~sep="");
 
 let codes = (names: list(Var.t)): list(part) =>
-  Util.ListUtil.join(Text(", "), List.map(name => Code(name), names));
+  Util.ListUtil.join(Text(", "), List.map(~f=name => Code(name), names));
 
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts =
@@ -61,7 +95,7 @@ let member_not_found_parts =
         Text("; its " ++ what ++ "s are "),
         ...Util.ListUtil.join(
              Text(", "),
-             List.map(m => Label(m), members),
+             List.map(~f=m => Label(m), members),
            ),
       ]
     }
@@ -86,6 +120,46 @@ let module_extra_members_parts = (names: list(Var.t)): list(part) => [
   ...codes(names),
 ];
 
+/* A labeled tuple, in a term or a type, lacking the label projected. */
+let label_not_found_parts =
+    (name: LabeledTuple.label, labels: list(LabeledTuple.label)): list(part) =>
+  [Text("Label "), Label(name)]
+  @ (
+    switch (labels) {
+    | [] => [Text(" not found; the tuple has no labels")]
+    | _ => [
+        Text(" not found; the tuple's labels are "),
+        ...Util.ListUtil.join(
+             Text(", "),
+             List.map(~f=l => Label(l), labels),
+           ),
+      ]
+    }
+  );
+
+let dot_requires_module_or_tuple_parts: list(part) = [
+  Text("Expected a module or tuple on the left of the dot"),
+];
+
+/* The root of a type path (`N` in `N.T`). */
+let free_path_root_parts = (name: Var.t): list(part) => [
+  Text("Module or type "),
+  Code(name),
+  Text(" is not bound"),
+];
+
+let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
+  Code(name),
+  Text(" is a value of type "),
+  Type(typ),
+  Text(", not a module"),
+];
+
+let want_product_parts = (ty: Typ.t): list(part) => [
+  Text("Expected a module or tuple type, found type "),
+  Type(ty),
+];
+
 let module_member_is_type_parts = (name: Var.t): list(part) => [
   Code(name),
   Text(
@@ -107,7 +181,7 @@ let compare_fun_parts = ({ty, found}: Mark.compare_fun): list(part) =>
       ]
     | members => [
         Text("member "),
-        Code(String.concat(".", members)),
+        Code(String.concat(~sep=".", members)),
         Text(" has the function type "),
         Type(found.ty),
         Text(", which has no equality"),
@@ -121,21 +195,44 @@ let member_not_found_string = (what, not_found) =>
 let type_member_mismatch_string = (name, ~expected, ~actual) =>
   string_of_parts(type_member_mismatch_parts(name, ~expected, ~actual));
 
-let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+let core_mark_string =
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let expectation = (ana: Typ.t, syn: Typ.t) => {
-    let shown = Typ.surface_names_in(~ctx, [ana, syn]);
-    prn(
-      "Expecting type %s but got inconsistent type %s",
-      Print.typ(shown(ana)),
-      Print.typ(shown(syn)),
-    );
-  };
+  let expectation = (ana: Typ.t, syn: Typ.t) =>
+    switch (
+      LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
+    ) {
+    | Some(message) => message
+    | None =>
+      let shown = Typ.show_vars_in(~ctx, [ana, syn]);
+      prn(
+        "Expecting type %s but got inconsistent type %s",
+        Print.typ_among(shown, ana),
+        Print.typ_among(shown, syn),
+      );
+    };
   switch (m) {
-  | BadLabel(_)
-  | InvalidLabel(_, _) => "Invalid label"
+  | BadLabel(_) => "Invalid label"
+  | InvalidLabel(name, []) =>
+    prn(
+      "Unexpected label %s; no labels were expected",
+      Token.quote_label_when_necessary(name),
+    )
+  | InvalidLabel(name, expected) =>
+    prn(
+      "Unexpected label %s; expecting %s %s",
+      Token.quote_label_when_necessary(name),
+      List.length(expected) == 1 ? "label" : "labels",
+      String.concat(
+        ~sep=", ",
+        List.map(~f=Token.quote_label_when_necessary, expected),
+      ),
+    )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
+  | TupleLabelError({malformed_labels: [], duplicate_labels: [], typ, _}) =>
+    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn=typ)
+    |> Option.value(~default="Invalid tuple label")
   | TupleLabelError(_) => "Invalid tuple label"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
@@ -146,11 +243,12 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
     prn(
-      "Expecting branches to have consistent types but got types: %s",
+      "Expecting %s to have consistent types but got types: %s",
+      String.lowercase(Cls.elements_noun(cls)),
       {
         let tys = Typ.of_source(tys);
-        List.map(ty => Print.typ(Typ.surface_names_in(~ctx, tys, ty)), tys)
-        |> String.concat(", ");
+        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+        |> String.concat(~sep=", ");
       },
     )
   | NoMeet(wrap, _tys) =>
@@ -183,11 +281,12 @@ let drv_error: DrvInfo.error => string =
     prn(
       "Expecting terms to have a derivation sort of %s but got potential derivation sorts: %s",
       DrvSort.to_string(expect),
-      List.map(DrvSort.to_string, actuals) |> String.concat(", "),
+      List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
-let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
-  let common_from_core = () => core_mark_string(ctx, ana, m);
+let exp_mark_to_string =
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+  let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
@@ -199,12 +298,12 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | BuiltinError(ProjectLabelsMissingLabels(labels)) =>
     prn(
       "Projected tuple does not have the following labels: %s",
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | BuiltinError(MissingLabels(labels)) =>
     prn(
       "Tuple does not have the following labels: %s",
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
@@ -223,13 +322,15 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
     )
   | BadTrivAp(ty) =>
     prn("Function argument type \"%s\" inconsistent with ()", Print.typ(ty))
-  | DotOperatorRequiresTuple => "Expected a module or tuple"
+  | DotOperatorRequiresTuple =>
+    string_of_parts(dot_requires_module_or_tuple_parts)
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
     prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
-  | LabelNotFound(_, _) => "Label not found"
+  | LabelNotFound(name, labels) =>
+    string_of_parts(label_not_found_parts(name, labels))
   | ModuleMissingMembers(names) =>
     string_of_parts(module_missing_members_parts(names))
   | ModuleExtraMembers(names) =>
@@ -253,6 +354,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
+  | TypFreePathRoot(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -279,18 +381,19 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
 };
 
 let pat_marks_to_string =
-    (ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
   switch (marks) {
   | [Redundant, ...tl] =>
     switch (Mark.highest(tl)) {
     | None => "Redundant"
-    | Some(m) => core_mark_string(ctx, ana, m) ++ "; pattern is redundant"
+    | Some(m) =>
+      core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
     }
   | [ExpectedConstructor, ..._] => "Expected a constructor"
   | _ =>
     switch (Mark.highest(marks)) {
     | None => "(static error)"
-    | Some(m) => core_mark_string(ctx, ana, m)
+    | Some(m) => core_mark_string(~cls, ctx, ana, m)
     }
   };
 
@@ -307,27 +410,23 @@ let typ_mark_string: Mark.t => string =
   | TypWantLabel => "Expected a label"
   | TypParseFailure => "Parse failure"
   | InvalidLabel(name, labels) =>
-    prn(
-      "Label %s is not valid. Valid labels are: %s",
-      name,
-      String.concat(", ", labels),
-    )
+    string_of_parts(label_not_found_parts(name, labels))
   | TypDuplicateLabels(labels, ty) =>
     prn(
       "Duplicate labels in type %s: %s",
       Print.typ(ty),
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
-  | TypWantProduct(ty) =>
-    prn("Expected a module or tuple type, found type %s", Print.typ(ty))
+  | TypWantProduct(ty) => string_of_parts(want_product_parts(ty))
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
       TypExpectation.module_member_to_string(member),
       not_found,
     )
   | TypWantModule({name, typ}) =>
-    prn("%s is a value of type %s, not a module", name, Print.typ(typ))
+    string_of_parts(want_module_parts(name, typ))
+  | TypFreePathRoot(name) => string_of_parts(free_path_root_parts(name))
   | ModuleTypeMemberMismatch({name, expected, actual}) =>
     type_member_mismatch_string(name, ~expected, ~actual)
   | _ => "(static error)";
@@ -358,12 +457,12 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ctx, ana, _}) =>
+  | InfoExp({ctx, ana, cls, _}) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(ctx, ana, m)
+    | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
     | None => "(static error)"
     }
-  | InfoPat({ctx, ana, _}) => pat_marks_to_string(ctx, ana, marks)
+  | InfoPat({ctx, ana, cls, _}) => pat_marks_to_string(~cls, ctx, ana, marks)
   | InfoTyp(_) =>
     switch (marks) {
     | [] => "(static error)"
@@ -382,9 +481,10 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       | None => ""
       }
     }
-  | InfoMod({ctx, _}) =>
+  | InfoMod({ctx, cls, _}) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(ctx, Unknown(Internal) |> Typ.temp, m)
+    | Some(m) =>
+      exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
   | InfoSig(_) =>
@@ -412,13 +512,11 @@ let term_string_of: Info.t => string =
 
 let all = (info_map: Statics.Map.t): list(string) => {
   Id.Map.fold(
-    (_id: Id.t, info: Info.t, acc) =>
-      Info.is_error(info) ? [info, ...acc] : acc,
-    info_map,
-    [],
+    info_map, ~init=[], ~f=(~key as _id: Id.t, ~data as info: Info.t, acc) =>
+    Info.is_error(info) ? [info, ...acc] : acc
   )
-  |> List.sort_uniq(compare)
-  |> List.map(info => {
+  |> List.dedup_and_sort(~compare=Poly.compare)
+  |> List.map(~f=info => {
        let term = term_string_of(info);
        format_error(term, string_of_marks(info, Info.marks_of(info)));
      });

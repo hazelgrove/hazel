@@ -1,5 +1,6 @@
 open Alcotest;
 open Haz3lcore;
+open Poly;
 
 /* what each incremental layer redoes for one edit: an identity slip costs
    whole-program time, not a wrong answer, so these bounds catch it */
@@ -22,7 +23,7 @@ let perform =
     Perform.go(
       ~settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root=Exp, z),
       ~root=Exp,
       a,
       {
@@ -53,16 +54,17 @@ let at = (~statics, z, row, col) =>
 /* top-level pieces of [after]: pointer-equal to [before]'s piece with
    the same id, or new */
 let survival = (before: Segment.t, after: Segment.t): (int, int) => {
-  let tbl = Hashtbl.create(List.length(before));
-  List.iter(p => Hashtbl.replace(tbl, Piece.id(p), p), before);
+  let tbl = Stdlib.Hashtbl.create(List.length(before));
+  List.iter(~f=p => Stdlib.Hashtbl.replace(tbl, Piece.id(p), p), before);
   List.fold_left(
-    ((kept, fresh), p) =>
-      switch (Hashtbl.find_opt(tbl, Piece.id(p))) {
-      | Some(old) when old === p => (kept + 1, fresh)
-      | Some(_) => (kept, fresh)
-      | None => (kept, fresh + 1)
-      },
-    (0, 0),
+    ~f=
+      ((kept, fresh), p) =>
+        switch (Stdlib.Hashtbl.find_opt(tbl, Piece.id(p))) {
+        | Some(old) when phys_equal(old, p) => (kept + 1, fresh)
+        | Some(_) => (kept, fresh)
+        | None => (kept, fresh + 1)
+        },
+    ~init=(0, 0),
     after,
   );
 };
@@ -167,7 +169,7 @@ let case = (name, ~speed=`Quick, ~fresh=2, ~items=2, ~typing=false, mk) =>
       let at_most = (what, bound, n) =>
         check(
           bool,
-          Printf.sprintf("%s: %d, at most %d", what, n, bound),
+          Stdlib.Printf.sprintf("%s: %d, at most %d", what, n, bound),
           true,
           n <= bound,
         );

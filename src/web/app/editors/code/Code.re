@@ -3,28 +3,33 @@ open Node;
 open Haz3lcore;
 open Util;
 open Util.WebUtil;
+open Poly;
 
 /* Helpers for rendering code text with holes and syntax highlighting */
 
 let is_ref = (token: string, sort: Sort.t) =>
-  sort != Pat
-  && sort != TPat
+  !Poly.equal(sort, Pat)
+  && !Poly.equal(sort, TPat)
   && !Token.is_keyword(token)
   && !Token.is_base_typ(token)
   && Token.is_typ_var(token);
 
+/* One tuple argument, so the memo is keyed on all of it: memoizing the
+   curried version cached only its partial application on the token. */
 let of_delim' =
   Core.Memo.general(
     ~cache_size_bound=10000,
     (
-      token: string,
-      plurality: int,
-      sort: Sort.t,
-      is_consistent: bool,
-      is_in_buffer: bool,
-      is_complete: bool,
-      is_infix_var: bool,
-      font_metrics: FontMetrics.t,
+      (
+        token: string,
+        plurality: int,
+        sort: Sort.t,
+        is_consistent: bool,
+        is_in_buffer: bool,
+        is_complete: bool,
+        is_infix_var: bool,
+        font_metrics: FontMetrics.t,
+      ),
     ): t => {
       let base_cls =
         switch (token) {
@@ -41,14 +46,7 @@ let of_delim' =
         };
       let plurality = plurality == 1 ? "mono" : "poly";
       let in_buffer = is_in_buffer ? ["in-parsed-buffer"] : [];
-      /* A type name shown with a tag telling two bindings of it apart */
-      let (name, tag) =
-        switch (sort) {
-        | Typ
-        | TPat => Language.Typ.split_tag(token)
-        | _ => (token, None)
-        };
-      let var_class = is_ref(name, sort) ? ["ref"] : [];
+      let var_class = is_ref(token, sort) ? ["ref"] : [];
       let keyword_class = Token.is_keyword(token) ? ["keyword"] : [];
       span(
         ~attrs=[
@@ -62,24 +60,13 @@ let of_delim' =
         /* Wide clusters (emoji, CJK) need an explicit cell so the glyph
            occupies the two columns Measured gave it. Pure ASCII -- nearly
            every token -- skips straight to a text node. */
-        (
-          Unicode.is_simple_ascii(name)
-            ? [text(name)] : GraphemeView.render(~font_metrics, name)
-        )
-        @ (
-          switch (tag) {
-          | Some(tag) => [span_c("binder-tag", [text(tag)])]
-          | None => []
-          }
-        ),
+        Unicode.is_simple_ascii(token)
+          ? [text(token)] : GraphemeView.render(~font_metrics, token),
       );
     },
   );
 
-let secondary_text =
-  Core.Memo.general(~cache_size_bound=10000, (cls, str) =>
-    span_c(cls, [text(str)])
-  );
+let secondary_text = (cls, str) => span_c(cls, [text(str)]);
 
 /* Comments are measured in columns like any other text, so a comment with a
    wide cluster needs the same explicit cells as a token. */
@@ -88,19 +75,27 @@ let comment_text = (~font_metrics: FontMetrics.t, cls, str) =>
     ? secondary_text(cls, str)
     : span_c(cls, GraphemeView.render(~font_metrics, str));
 
-let whitespace_token =
-  Core.Memo.general(~cache_size_bound=10000, (row, col) =>
-    String.make(row, '\n') ++ String.make(col, ' ')
-  );
+let whitespace_token = (row, col) =>
+  String.make(row, '\n') ++ String.make(col, ' ');
 
 /* The extra classes a tile carries, by id. */
 let no_classes = (_: Id.t) => [];
+
+/* What a viewer adds to a tile: attributes on a span around it, and nodes
+   shown after it, in that span. */
+type extras = {
+  attrs: list(Attr.t),
+  after: list(t),
+};
+
+let no_extras = (_: Id.t): option(extras) => None;
 
 /* the text of [tokens]: whole pieces, and shards of tiles split across
    chunks (Measured.token) */
 let view_tokens =
     (
       ~classes=no_classes,
+      ~extras=no_extras,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
@@ -120,8 +115,8 @@ let view_tokens =
     ) => {
   module DeferredLinebreaks = Measured.MkDeferredLinebreaks();
 
-  let g_convex = EmptyHoleDec.view(font_metrics, Convex);
-  let g_concave = EmptyHoleDec.view(font_metrics, Concave);
+  let g_convex = EmptyHoleDec.view((font_metrics, Convex));
+  let g_concave = EmptyHoleDec.view((font_metrics, Concave));
 
   let of_grout = (g: Grout.t): t => {
     switch (g.shape) {
@@ -136,7 +131,7 @@ let view_tokens =
   let sort = (t: Tile.t): Sort.t => refine_sort(t.id, Tile.mold(t).out);
 
   let is_consistent = (sort: Sort.t, t: Tile.t) =>
-    switch (Id.Map.find_opt(t.id, term_data)) {
+    switch (Id.Map.find(term_data, t.id)) {
     | None => true
     | Some(data) =>
       switch (sort, data.sort) {
@@ -160,29 +155,30 @@ let view_tokens =
 
   let of_delim = (t: Piece.tile, i: int): t => {
     let sort = sort(t);
-    of_delim'(
+    of_delim'((
       Tile.token(t, i),
       Tile.arity(t),
       sort,
       is_consistent(sort, t),
-      List.mem(t.id, buffer_ids),
+      List.mem(buffer_ids, t.id, ~equal=Id.equal),
       Tile.is_complete(t),
       Piece.is_infix_delimiter_op_prefix(Tile(t)),
       font_metrics,
-    );
+    ));
   };
 
   let measure_of = p => Measured.find_p(~msg="Text", p, measured);
 
   let of_secondary = (secondary: Secondary.t) =>
     switch (secondary.content) {
-    | Whitespace(str) when str == Token.linebreak =>
+    | Whitespace(str) when String.equal(str, Token.linebreak) =>
       let indent = measure_of(Secondary(secondary)).last.col;
       let token = whitespace_token(DeferredLinebreaks.of_secondary(), indent);
       Node.text(lb_icon ++ token);
-    | Whitespace(str) when str == Token.space => Node.text(ws_icon)
+    | Whitespace(str) when String.equal(str, Token.space) =>
+      Node.text(ws_icon)
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
-    | Comment(str) when List.mem(secondary.id, buffer_ids) =>
+    | Comment(str) when List.mem(buffer_ids, secondary.id, ~equal=Id.equal) =>
       comment_text(~font_metrics, "in-unparsed-buffer", str)
     | Comment(str) => comment_text(~font_metrics, "comment", str)
     };
@@ -208,13 +204,13 @@ let view_tokens =
   /* a refractor's deferred rows wait for the linebreak after its tile's
      last shard, as in Measured */
   let defer_rows = (t: Tile.t) =>
-    switch (Id.Map.find_opt(t.id, refractor_rows)) {
+    switch (Id.Map.find(refractor_rows, t.id)) {
     | Some(n) => DeferredLinebreaks.update(n)
     | None => ()
     };
 
   let rec of_segment = (seg: Segment.t): list(Node.t) =>
-    List.concat_map(of_piece, seg)
+    List.concat_map(~f=of_piece, seg)
   and of_piece =
     fun
     | Piece.Tile(t) => {
@@ -227,16 +223,20 @@ let view_tokens =
             Aba.mk(t.shards, t.children),
           );
         defer_rows(t);
-        switch (classes(t.id)) {
-        | [] => nodes
-        | clss => [span(~attrs=[Attr.classes(clss)], nodes)]
+        switch (classes(t.id), extras(t.id)) {
+        | ([], None) => nodes
+        | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
+        | (clss, Some({attrs, after})) => [
+            span(~attrs=[Attr.classes(clss), ...attrs], nodes @ after),
+          ]
         };
       }
     | Grout(g) => [of_grout(g)]
     | Secondary(s) => [of_secondary(s)]
     | Projector(pr) => [of_projector(pr)];
 
-  /* a split tile is never projector syntax, so it takes no classes */
+  /* a split tile is never projector syntax, so it takes no classes or
+     extras */
   let of_token = (tok: Measured.token): list(Node.t) =>
     switch (tok) {
     | Whole(p) => of_piece(p)
@@ -248,7 +248,7 @@ let view_tokens =
       [node];
     };
 
-  let nodes = List.concat_map(of_token, tokens);
+  let nodes = List.concat_map(~f=of_token, tokens);
   /* a trailing linebreak gets no final line box in pre flow, leaving the
      editor a row short: a zero-width space reserves the last row */
   switch (List.rev(tokens)) {
@@ -262,6 +262,7 @@ let view_tokens =
 let view =
     (
       ~classes=?,
+      ~extras=?,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
@@ -275,6 +276,7 @@ let view =
     ) =>
   view_tokens(
     ~classes?,
+    ~extras?,
     ~measured,
     ~settings,
     ~shape_map,
@@ -284,7 +286,7 @@ let view =
     ~reserve_trailing_row?,
     ~refine_sort?,
     ~buffer_ids,
-    List.map(p => Measured.Whole(p), segment),
+    List.map(~f=p => Measured.Whole(p), segment),
   );
 
 /* one block per measured chunk (editor.css), memoized by anchor: an
@@ -331,7 +333,7 @@ module ChunkViews = {
     if (renders^ mod 64 == 0) {
       Measured.IdTbl.filter_map_inplace(
         (_, es) =>
-          switch (List.filter(e => e.cv_seen >= renders^ - 16, es)) {
+          switch (List.filter(~f=e => e.cv_seen >= renders^ - 16, es)) {
           | [] => None
           | es => Some(es)
           },
@@ -342,7 +344,7 @@ module ChunkViews = {
   let find = (owner: int, anchor: Id.t): option(entry) =>
     switch (Measured.IdTbl.find_opt(cache, anchor)) {
     | Some(es) =>
-      switch (List.find_opt(e => e.cv_owner == owner, es)) {
+      switch (List.find(~f=e => e.cv_owner == owner, es)) {
       | Some(e) as found =>
         e.cv_seen = renders^;
         found;
@@ -353,7 +355,7 @@ module ChunkViews = {
   let replace = (anchor: Id.t, e: entry) => {
     let others =
       switch (Measured.IdTbl.find_opt(cache, anchor)) {
-      | Some(es) => List.filter(o => o.cv_owner != e.cv_owner, es)
+      | Some(es) => List.filter(~f=o => o.cv_owner != e.cv_owner, es)
       | None => []
       };
     Measured.IdTbl.replace(cache, anchor, [e, ...others]);
@@ -364,17 +366,18 @@ module ChunkViews = {
    refine_sort per tile; grout/secondary render from pieces alone) */
 let rec chunk_tiles = (seg: Segment.t, acc: list(Tile.t)): list(Tile.t) =>
   List.fold_left(
-    (acc, p: Piece.t) =>
-      switch (p) {
-      | Tile(t) =>
-        List.fold_left(
-          (acc, s) => chunk_tiles(s, acc),
-          [t, ...acc],
-          t.children,
-        )
-      | _ => acc
-      },
-    acc,
+    ~f=
+      (acc, p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          List.fold_left(
+            ~f=(acc, s) => chunk_tiles(s, acc),
+            ~init=[t, ...acc],
+            t.children,
+          )
+        | _ => acc
+        },
+    ~init=acc,
     seg,
   );
 
@@ -382,12 +385,13 @@ let rec chunk_tiles = (seg: Segment.t, acc: list(Tile.t)): list(Tile.t) =>
    children render in other chunks) */
 let token_tiles = (tokens: list(Measured.token)): list(Tile.t) =>
   List.fold_left(
-    (acc, tok: Measured.token) =>
-      switch (tok) {
-      | Whole(p) => chunk_tiles([p], acc)
-      | Shard(t, _) => [t, ...acc]
-      },
-    [],
+    ~f=
+      (acc, tok: Measured.token) =>
+        switch (tok) {
+        | Whole(p) => chunk_tiles([p], acc)
+        | Shard(t, _) => [t, ...acc]
+        },
+    ~init=[],
     tokens,
   );
 
@@ -395,22 +399,24 @@ let token_tiles = (tokens: list(Measured.token)): list(Tile.t) =>
    the chunk is nested in a module body */
 let top_tiles = (tokens: list(Measured.token)): list(Tile.t) =>
   List.filter_map(
-    (tok: Measured.token) =>
-      switch (tok) {
-      | Whole(Tile(t))
-      | Shard(t, _) => Some(t)
-      | Whole(_) => None
-      },
+    ~f=
+      (tok: Measured.token) =>
+        switch (tok) {
+        | Whole(Tile(t))
+        | Shard(t, _) => Some(t)
+        | Whole(_) => None
+        },
     tokens,
   );
 
 let token_ids = (tokens: list(Measured.token)): list(Id.t) =>
   List.concat_map(
-    (tok: Measured.token) =>
-      switch (tok) {
-      | Whole(p) => Segment.ids_of_piece(p)
-      | Shard(t, _) => [t.id]
-      },
+    ~f=
+      (tok: Measured.token) =>
+        switch (tok) {
+        | Whole(p) => Segment.ids_of_piece(p)
+        | Shard(t, _) => [t.id]
+        },
     tokens,
   );
 
@@ -432,12 +438,12 @@ let view_chunked =
   let n = Array.length(measured.chunks);
   let sorts_of = (tiles: list(Tile.t)) =>
     tiles
-    |> List.map((t: Tile.t) =>
+    |> List.map(~f=(t: Tile.t) =>
          (
            refine_sort(t.id, Tile.mold(t).out),
            Option.map(
-             (d: TermData.data) => d.sort,
-             Id.Map.find_opt(t.id, term_data),
+             ~f=(d: TermData.data) => d.sort,
+             Id.Map.find(term_data, t.id),
            ),
          )
        )
@@ -458,23 +464,25 @@ let view_chunked =
         ch.c_tokens,
       ),
     );
-  List.init(n, i => i)
-  |> List.map(i => {
+  List.init(n, ~f=i => i)
+  |> List.map(~f=i => {
        let ch = measured.chunks[i];
        let final = i == n - 1;
        let stable = (e: ChunkViews.entry) =>
-         e.cv_flat === Obj.repr(ch.c_flat)
+         phys_equal(e.cv_flat, Obj.repr(ch.c_flat))
          && e.cv_final == final
-         && (!e.cv_buffered || e.cv_buffer === Obj.repr(buffer_ids))
-         && e.cv_fm === Obj.repr(font_metrics)
-         && e.cv_settings === Obj.repr(settings);
+         && (
+           !e.cv_buffered || phys_equal(e.cv_buffer, Obj.repr(buffer_ids))
+         )
+         && phys_equal(e.cv_fm, Obj.repr(font_metrics))
+         && phys_equal(e.cv_settings, Obj.repr(settings));
        switch (ChunkViews.find(measured.owner, ch.c_anchor)) {
        | Some(e)
            when
              stable(e)
-             && e.cv_info === statics_ident
+             && phys_equal(e.cv_info, statics_ident)
              && (
-               e.cv_td === Obj.repr(term_data)
+               phys_equal(e.cv_td, Obj.repr(term_data))
                || e.cv_top_sorts == sorts_of(e.cv_top)
              ) =>
          e.cv_td = Obj.repr(term_data);
@@ -500,9 +508,9 @@ let view_chunked =
            cv_top: top,
            cv_top_sorts: sorts_of(top),
            cv_buffered:
-             buffer_ids != []
+             !List.is_empty(buffer_ids)
              && List.exists(
-                  id => List.mem(id, buffer_ids),
+                  ~f=id => List.mem(buffer_ids, id, ~equal=Poly.equal),
                   token_ids(ch.c_tokens),
                 ),
            cv_buffer: Obj.repr(buffer_ids),

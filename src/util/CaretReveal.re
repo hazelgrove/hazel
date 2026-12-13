@@ -76,9 +76,9 @@ let listened:
   ref(None);
 let ensure_scroll_listener = (container: Js.t(Dom_html.element)): unit =>
   switch (listened^) {
-  | Some((c, _)) when c === container => ()
+  | Some((c, _)) when phys_equal(c, container) => ()
   | old =>
-    Option.iter(((_, id)) => Dom_html.removeEventListener(id), old);
+    Option.iter(~f=((_, id)) => Dom_html.removeEventListener(id), old);
     let id =
       Dom_html.addEventListener(
         container,
@@ -103,9 +103,9 @@ let band_delta =
   let y_top = editor_top +. float_of_int(row) *. rh -. scroll_top;
   let y_bot = y_top +. rh;
   let margin = height *. margin_ratio;
-  if (y_top < margin) {
+  if (Float.(y_top < margin)) {
     y_top -. margin;
-  } else if (y_bot > height -. margin) {
+  } else if (Float.(y_bot > height - margin)) {
     y_bot -. (height -. margin);
   } else {
     0.;
@@ -127,12 +127,13 @@ let anchor_of =
   caret_top -. cont_top +. scroll_top -. float_of_int(row) *. rh;
 
 let apply = (g: geom, delta: float): unit =>
-  if (delta != 0.) {
+  if (Float.(delta != 0.)) {
     set_scroll_top(g, g.scroll_top +. delta);
   };
 
 let schedule_verify = (): unit =>
-  if (! verify_scheduled^ && now_ms() -. last_verify_ms^ >= verify_min_gap_ms) {
+  if (! verify_scheduled^
+      && Float.(now_ms() - last_verify_ms^ >= verify_min_gap_ms)) {
     verify_scheduled := true;
     AfterLayout.schedule(() => {
       verify_scheduled := false;
@@ -140,7 +141,7 @@ let schedule_verify = (): unit =>
       switch (geom^, published^, JsUtil.get_elem_by_id_opt("caret")) {
       | (Some(g), Some((row, rh)), Some(caret))
           when
-            caret === g.caret_el
+            phys_equal(caret, g.caret_el)
             && JsUtil.connected(g.container)
             && !animating(caret) =>
         /* reading after layout costs none of its own; the heal's
@@ -157,7 +158,7 @@ let schedule_verify = (): unit =>
             row,
             rh,
           );
-        if (abs_float(fresh -. g.editor_top) > heal_tolerance_px) {
+        if (Float.(abs(fresh - g.editor_top) > heal_tolerance_px)) {
           g.editor_top = fresh;
           apply(g, decide(g, row, rh));
         };
@@ -200,9 +201,9 @@ let schedule_cold = (): unit =>
           let top_gap = caret_r##.top -. (cont_r##.top +. margin);
           let bottom_gap = caret_r##.bottom -. (cont_r##.bottom -. margin);
           let delta =
-            if (top_gap < 0.) {
+            if (Float.(top_gap < 0.)) {
               top_gap;
-            } else if (bottom_gap > 0.) {
+            } else if (Float.(bottom_gap > 0.)) {
               bottom_gap;
             } else {
               0.;
@@ -257,7 +258,7 @@ let register_hooks = (): unit =>
 let reveal = (): unit => {
   register_hooks();
   let now = now_ms();
-  let burst = now -. last_reveal_ms^ < burst_ms;
+  let burst = Float.(now - last_reveal_ms^ < burst_ms);
   last_reveal_ms := now;
   switch (published^) {
   /* no caret rendered yet, so none to reveal */
@@ -267,7 +268,10 @@ let reveal = (): unit => {
     let caret_now = JsUtil.get_elem_by_id_opt("caret");
     switch (geom^, caret_now) {
     | (Some(g), Some(caret))
-        when burst && caret === g.caret_el && JsUtil.connected(g.container) =>
+        when
+          burst
+          && phys_equal(caret, g.caret_el)
+          && JsUtil.connected(g.container) =>
       /* synchronous on purpose: under long-task holds the rAF can
          lag behind keystrokes; the write keeps the caret pinned */
       apply(g, decide(g, row, rh));

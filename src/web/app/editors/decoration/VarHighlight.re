@@ -11,7 +11,7 @@ let ids_from_info =
     (~info_map: Language.Statics.Map.t, ci: Language.Info.t): list(Id.t) => {
   let current_id = Language.Info.id_of(ci);
   Language.Statics.Map.var_highlight_ids(info_map, ci)
-  |> List.filter(id => !Id.equal(id, current_id));
+  |> List.filter(~f=id => !Id.equal(id, current_id));
 };
 
 /* Compute which IDs to highlight based on the currently indicated piece.
@@ -57,18 +57,30 @@ let highlight_of_id =
 
 /* var_highlight_ids scans info_map, and this view reruns every frame with
    unchanged inputs (eval-stream bursts, caret holds). the one slot pins
-   only the info_map generation current statics already holds */
+   only the info_map generation current statics already holds. Keyed on
+   what compute_caret_ids reads: ci_of's piece (for_decoration); with
+   none, ci_of's stand-in is a secondary's, which highlights nothing */
 let caret_ids_memo:
   Util.Slot.t((Language.Statics.Map.t, option(Id.t), bool), list(Id.t)) =
   Util.Slot.mk();
 let compute_caret_ids_cached =
-    (~info_map: Language.Statics.Map.t, z: Zipper.t): list(Id.t) =>
+    (~info_map: Language.Statics.Map.t, z: Zipper.t): list(Id.t) => {
+  let indicated =
+    switch (Indicated.for_decoration(z)) {
+    | Some({piece, _}) => Some(Piece.id(piece))
+    | None => None
+    };
   Util.Slot.get(
-    ~same=((m, i, se), (m', i', se')) => m === m' && i == i' && se == se',
+    ~same=
+      ((m, i, se), (m', i', se')) =>
+        phys_equal(m, m')
+        && Option.equal(Id.equal, i, i')
+        && Bool.equal(se, se'),
     caret_ids_memo,
-    (info_map, Indicated.index(z), Selection.is_empty(z.selection)),
+    (info_map, indicated, Selection.is_empty(z.selection)),
     () => compute_caret_ids(~info_map, z),
   );
+};
 
 /* Main view function: renders variable highlight overlays. */
 let view =
@@ -83,7 +95,7 @@ let view =
   div_c(
     "var-highlights",
     List.concat_map(
-      highlight_of_id(~measured, ~font_metrics, ~info_map),
+      ~f=highlight_of_id(~measured, ~font_metrics, ~info_map),
       ids,
     ),
   );

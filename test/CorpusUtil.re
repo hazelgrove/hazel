@@ -1,4 +1,5 @@
 open Haz3lcore;
+open Poly;
 
 /* programs for tests: the corpora under hazel-programs (the mega programs
    and the slides), small edge cases, parsing, and edits as the editor
@@ -6,21 +7,26 @@ open Haz3lcore;
    down (dune) */
 
 let read_file = (path: string): option(string) =>
-  switch (open_in_bin(path)) {
+  switch (Stdlib.open_in_bin(path)) {
   | ic =>
-    let n = in_channel_length(ic);
-    let s = really_input_string(ic, n);
-    close_in(ic);
+    let n = Stdlib.in_channel_length(ic);
+    let s = Stdlib.really_input_string(ic, n);
+    Stdlib.close_in(ic);
     Some(s);
   | exception _ => None
   };
 
 /* HAZEL_BENCH=1: timing the suite, so the runner skips the statics oracle */
-let bench_enabled = Sys.getenv_opt("HAZEL_BENCH") == Some("1");
+let bench_enabled =
+  Option.equal(
+    String.equal,
+    Stdlib.Sys.getenv_opt("HAZEL_BENCH"),
+    Some("1"),
+  );
 
 let mega_path = (name: string): string => {
   let path = "hazel-programs/mega/" ++ name;
-  Sys.file_exists(path) ? path : "../hazel-programs/mega/" ++ name;
+  Stdlib.Sys.file_exists(path) ? path : "../hazel-programs/mega/" ++ name;
 };
 
 let mega_src = (name: string): option(string) =>
@@ -36,7 +42,7 @@ let parse = (~root: Sort.t=Exp, src: string): option(Segment.t) =>
 
 /* as if typed: the text parser keeps unfinished forms and grout */
 let typed_seg = (~root: Sort.t=Exp, src: string): option(Segment.t) =>
-  Option.map(Zipper.unselect_and_zip, MarkerParse.of_text(~root, src));
+  Option.map(~f=Zipper.unselect_and_zip, MarkerParse.of_text(~root, src));
 
 /* the fast parser, else the text parser (slow at mega scale); fails the
    test on text neither reads */
@@ -62,21 +68,22 @@ let text_of = (seg: Segment.t): string =>
   MarkerParse.to_text(Zipper.unzip(seg));
 
 let corpus_seg = (~root: Sort.t=Exp, name: string): option(Segment.t) =>
-  Option.bind(mega_src(name), parse(~root));
+  Option.bind(mega_src(name), ~f=parse(~root));
 
 /* a mega program, failing the test if it doesn't read */
 /* Mega 4k; at a Mod root, its modules end in `;` */
 let mega_4k = (~root: Sort.t) => {
-  let src = Option.get(mega_src("mega-4k.hz"));
-  root == Mod
-    ? String.split_on_char('\n', src)
+  let src = Option.value_exn(mega_src("mega-4k.hz"));
+  Sort.equal(root, Sort.Mod)
+    ? Stdlib.String.split_on_char('\n', src)
       |> List.map(
-           fun
-           | "} in" => "};"
-           | "let final = MetaRunner.run_all(()) in" => "let final = MetaRunner.run_all(());"
-           | l => l,
+           ~f=
+             fun
+             | "} in" => "};"
+             | "let final = MetaRunner.run_all(()) in" => "let final = MetaRunner.run_all(());"
+             | l => l,
          )
-      |> String.concat("\n")
+      |> String.concat(~sep="\n")
     : src;
 };
 
@@ -95,14 +102,14 @@ let mega_seg = (~root: Sort.t=Exp, name: string): Segment.t =>
    (path, text) */
 let slide_corpus = (): list((string, string)) => {
   let rec find = (dir: string): list(string) =>
-    switch (Sys.readdir(dir)) {
+    switch (Stdlib.Sys.readdir(dir)) {
     | entries =>
       entries
       |> Array.to_list
-      |> List.concat_map(entry => {
+      |> List.concat_map(~f=entry => {
            let path = Filename.concat(dir, entry);
-           switch (Sys.is_directory(path)) {
-           | true => entry == "mega" ? [] : find(path)
+           switch (Stdlib.Sys.is_directory(path)) {
+           | true => String.equal(entry, "mega") ? [] : find(path)
            | false => Filename.check_suffix(entry, ".hz") ? [path] : []
            | exception _ => []
            };
@@ -110,19 +117,20 @@ let slide_corpus = (): list((string, string)) => {
     | exception _ => []
     };
   let root =
-    Sys.file_exists("hazel-programs")
+    Stdlib.Sys.file_exists("hazel-programs")
       ? "hazel-programs" : "../hazel-programs";
   find(root)
-  |> List.sort(compare)
-  |> List.filter_map(path =>
+  |> List.sort(~compare=String.compare)
+  |> List.filter_map(~f=path =>
        Option.map(
-         src =>
-           (
-             path,
-             src
-             |> Util.StringUtil.trim_leading
-             |> Util.StringUtil.strip_final_newline,
-           ),
+         ~f=
+           src =>
+             (
+               path,
+               src
+               |> Util.StringUtil.trim_leading
+               |> Util.StringUtil.strip_final_newline,
+             ),
          read_file(path),
        )
      );
@@ -202,14 +210,19 @@ let edit_token =
   let is_match = (t: Tile.t) => Tile.label(t) == [needle];
   let rec matches = (seg: Segment.t): int =>
     List.fold_left(
-      (n, p: Piece.t) =>
-        switch (p) {
-        | Tile(t) when is_match(t) => n + 1
-        | Tile(t) =>
-          List.fold_left((n, kid) => n + matches(kid), n, t.children)
-        | _ => n
-        },
-      0,
+      ~f=
+        (n, p: Piece.t) =>
+          switch (p) {
+          | Tile(t) when is_match(t) => n + 1
+          | Tile(t) =>
+            List.fold_left(
+              ~f=(n, kid) => n + matches(kid),
+              ~init=n,
+              t.children,
+            )
+          | _ => n
+          },
+      ~init=0,
       seg,
     );
   let chosen =
@@ -223,8 +236,9 @@ let edit_token =
   let seen = ref(0);
   /* in order, as the match count runs left to right */
   let map_in_order = (f, xs) =>
-    List.rev(List.fold_left((acc, x) => [f(x), ...acc], [], xs));
-  let shared = (old, xs) => List.for_all2((===), old, xs) ? old : xs;
+    List.rev(List.fold_left(~f=(acc, x) => [f(x), ...acc], ~init=[], xs));
+  let shared = (old, xs) =>
+    List.for_all2_exn(~f=phys_equal, old, xs) ? old : xs;
   let rec go = (seg: Segment.t): Segment.t =>
     shared(seg, map_in_order(piece, seg))
   and piece = (p: Piece.t): Piece.t =>
@@ -241,7 +255,7 @@ let edit_token =
         : p;
     | Tile(t) =>
       let children = shared(t.children, map_in_order(go, t.children));
-      children === t.children
+      phys_equal(children, t.children)
         ? p
         : Tile({
             ...t,
@@ -250,7 +264,7 @@ let edit_token =
     | _ => p
     };
   let seg' = go(seg);
-  (seg', seg' !== seg);
+  (seg', !phys_equal(seg', seg));
 };
 
 /* a physically fresh copy, ids kept: a change the incremental layers can
@@ -283,12 +297,13 @@ let copy_piece = (p: Piece.t): Piece.t =>
 let tile = (label: string, seg: Segment.t): Id.t => {
   let rec find = (seg: Segment.t) =>
     List.find_map(
-      (p: Piece.t) =>
-        switch (p) {
-        | Tile(t) when Tile.label(t) == [label] => Some(t.id)
-        | Tile(t) => List.find_map(find, t.children)
-        | _ => None
-        },
+      ~f=
+        (p: Piece.t) =>
+          switch (p) {
+          | Tile(t) when Tile.label(t) == [label] => Some(t.id)
+          | Tile(t) => List.find_map(~f=find, t.children)
+          | _ => None
+          },
       seg,
     );
   switch (find(seg)) {
@@ -301,17 +316,18 @@ let tile = (label: string, seg: Segment.t): Id.t => {
 let last_tile = (label: string, seg: Segment.t): Id.t => {
   let rec find = (acc, seg: Segment.t) =>
     List.fold_left(
-      (acc, p: Piece.t) =>
-        switch (p) {
-        | Tile(t) =>
-          List.fold_left(
-            find,
-            Tile.label(t) == [label] ? Some(t.id) : acc,
-            t.children,
-          )
-        | _ => acc
-        },
-      acc,
+      ~f=
+        (acc, p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            List.fold_left(
+              ~f=find,
+              ~init=Tile.label(t) == [label] ? Some(t.id) : acc,
+              t.children,
+            )
+          | _ => acc
+          },
+      ~init=acc,
       seg,
     );
   switch (find(None, seg)) {
@@ -326,12 +342,13 @@ let last_tile = (label: string, seg: Segment.t): Id.t => {
 let parses_for =
     (~ends=ItemSpans.Written, ~root: Sort.t=Exp, seg: Segment.t, id: Id.t)
     : int => {
-  let holds = (ps: Segment.t) => List.mem(id, Segment.IDs.all(ps));
+  let holds = (ps: Segment.t) =>
+    List.mem(Segment.IDs.all(ps), id, ~equal=Poly.equal);
   let rec go = (lv: ItemSpans.level) =>
     switch (
-      List.find_opt(
-        k => holds(ItemSpans.slice(lv, k)),
-        List.init(Array.length(lv.spans), k => k),
+      List.find(
+        ~f=k => holds(ItemSpans.slice(lv, k)),
+        List.init(Array.length(lv.spans), ~f=k => k),
       )
     ) {
     | Some(k) =>
@@ -347,7 +364,7 @@ let parses_for =
 let contains = (needle: string, hay: string): bool => {
   let (nl, hl) = (String.length(needle), String.length(hay));
   let rec go = i =>
-    i + nl <= hl && (String.sub(hay, i, nl) == needle || go(i + 1));
+    i + nl <= hl && (String.sub(hay, ~pos=i, ~len=nl) == needle || go(i + 1));
   go(0);
 };
 

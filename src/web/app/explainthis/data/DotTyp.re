@@ -1,29 +1,36 @@
 open ExplainThisForm;
 open Example;
 
-let dot_typ_example: example = {
+let tuple_example: example = {
   sub_id: DotTyp,
+  term: mk_example({|type P = (x = Int, y = Bool) in
+let a : P.x = 1 in a|}),
+  message: "The type P.x is the type of P's element labeled x, which is Int.",
+};
+
+let module_example: example = {
+  sub_id: ModuleDotTyp1,
   term: mk_example({|module M = { type T = Int } in
 let x : M.T = 1 in x|}),
-  message: "The type M.T projects the type member T from module M, resolving to Int.",
+  message: "The type M.T is the type member T of module M, which is Int.",
 };
 
-let typ_module = typ("M");
-let typ_label = typ("T");
-
-let dot_typ: form = {
-  let explanation = "Projects a type member from a module or labeled tuple type. The left side names the module and the right side names the type alias exported by that module.";
-  {
+let dot: group =
+  singleton({
     id: DotTyp,
-    syntactic_form: [typ_module, dot_typ(), typ_label],
+    syntactic_form: [typ("P"), dot_typ(), typ("x")],
     colorings: [],
     expandable_id: None,
-    explanation,
-    examples: [dot_typ_example],
-  };
-};
+    explanation: "Projects the type of a labeled element out of a labeled tuple type: the left side names the tuple type and the right side one of its labels.",
+    examples: [tuple_example],
+  });
 
-let dot: group = {
-  id: DotTyp,
-  forms: [dot_typ],
-};
+let module_dot: group =
+  singleton({
+    id: ModuleDotTyp,
+    syntactic_form: [typ("M"), dot_typ(), typ("T")],
+    colorings: [],
+    expandable_id: None,
+    explanation: "Names a member of a module in a type. The left side is a path to the module: its name, a sub-module such as `M.P`, or a signature alias. The right side names one of its type members, or, in the middle of a longer path such as `M.P.T`, a sub-module.",
+    examples: [module_example],
+  });

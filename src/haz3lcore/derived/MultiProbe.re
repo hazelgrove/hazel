@@ -1,4 +1,5 @@
 open Util.OptUtil.Syntax;
+open Poly;
 /* MULTI PROBE PLACEMENT
  * This module determines which term on each line should receive a multi probe.
  *
@@ -149,7 +150,7 @@ type row_context = {
 };
 
 let get_term = (id: Id.t, terms: TermMap.t): option(Language.Any.t) =>
-  Id.Map.find_opt(id, terms);
+  Id.Map.find(terms, id);
 
 let term_is_hole = (term: Language.Any.t): bool =>
   switch (term) {
@@ -219,10 +220,18 @@ let let_body_is_hole = (term: Language.Any.t): bool =>
   | _ => false
   };
 
+/* Whether the term is a function: it synthesizes a function type, or a
+   function is what it is expected to be, as for a `?`-typed term in a
+   function's place. */
 let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
-  Language.Statics.Map.ty_of(id, info_map)
-  |> Option.map(Language.Typ.is_arrow)
-  |> Option.value(~default=false);
+  switch (Language.Statics.Map.lookup_exp(id, info_map)) {
+  | Some({elab_syn_ty, ana, _}) =>
+    Language.Typ.is_arrow(elab_syn_ty) || Language.Typ.is_arrow(ana)
+  | None =>
+    Language.Statics.Map.ty_of(id, info_map)
+    |> Option.map(~f=Language.Typ.is_arrow)
+    |> Option.value(~default=false)
+  };
 
 let term_spans_multiple_rows =
     (id: Id.t, data: TermData.t, measured: Measured.t): bool =>
@@ -255,7 +264,7 @@ let rec collect_row_terms =
 let row_is_hole_only = (ids: list(Id.t), terms: TermMap.t): bool =>
   switch (collect_row_terms(ids, terms, [])) {
   | [] => false
-  | collected_terms => List.for_all(term_is_hole, collected_terms)
+  | collected_terms => List.for_all(~f=term_is_hole, collected_terms)
   };
 
 let rec collect_terms_for_row =
@@ -311,7 +320,8 @@ let rec build_row_id_lists =
     let current_row = start_row + index;
     let terms_with_cols =
       collect_terms_for_row(row, current_row, data, measured, []);
-    let sorted_pairs = List.sort(compare_by_col_desc, terms_with_cols);
+    let sorted_pairs =
+      List.sort(~compare=compare_by_col_desc, terms_with_cols);
     let ids = ids_from_pairs(sorted_pairs, []);
     build_row_id_lists(
       rest,
@@ -375,7 +385,7 @@ let is_rule_tile = (candidate_id: Id.t, data: TermData.t): bool =>
 let is_incomplete_binding_form = (candidate_id: Id.t, data: TermData.t): bool =>
   switch (TermData.root_tile(candidate_id, data)) {
   | Some(t) when !Tile.is_complete(t) =>
-    List.exists(Tile.is_body_introducing_shard, Tile.missing_shards(t))
+    List.exists(~f=Tile.is_body_introducing_shard, Tile.missing_shards(t))
   | _ => false
   };
 
@@ -643,7 +653,7 @@ let rec collect_pattern_binding_ids =
 let update_state_with_candidate =
     (candidate_id: Id.t, env: selection_env, state: selection_state)
     : selection_state =>
-  switch (Id.Map.find_opt(candidate_id, env.terms)) {
+  switch (Id.Map.find(env.terms, candidate_id)) {
   | Some(Pat(pat)) =>
     let binding_ids =
       collect_pattern_binding_ids(Language.Pat.bindings(pat), []);
@@ -702,7 +712,7 @@ let rec select_rows =
  * but the evaluator stores samples keyed by the rep_id. If we probe a non-rep ID,
  * the sample lookup will fail. This ensures we always use the rep_id. */
 let normalize_to_rep_id = (id: Id.t, terms: TermMap.t): Id.t =>
-  switch (Id.Map.find_opt(id, terms)) {
+  switch (Id.Map.find(terms, id)) {
   | Some(term) => Language.Any.rep_id(term)
   | None => id
   };
@@ -727,9 +737,10 @@ let ids_to_multiprobe =
   let (selections, _) = select_rows(row_contexts, env, empty_state);
   /* Normalize each selected ID to its rep_id to ensure sample lookup works */
   List.map(
-    fun
-    | Some(selected_id) => Some(normalize_to_rep_id(selected_id, terms))
-    | None => None,
+    ~f=
+      fun
+      | Some(selected_id) => Some(normalize_to_rep_id(selected_id, terms))
+      | None => None,
     selections,
   );
 };

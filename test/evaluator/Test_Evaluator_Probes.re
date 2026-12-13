@@ -89,7 +89,7 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
           let line = start.row;
           let formatted_values =
             List.map(
-              (s: Sample.t) => format_sample_value(s.value),
+              ~f=(s: Sample.t) => format_sample_value(s.value),
               samples,
             );
           let existing =
@@ -114,17 +114,18 @@ let probe_line_test =
       let actual_by_line = get_samples_by_line(code);
 
       List.iter(
-        ((line, expected_values)) => {
-          let actual_values =
-            IntMap.find_opt(line, actual_by_line)
-            |> Option.value(~default=[]);
-          check(
-            list(string),
-            Printf.sprintf("Line %d", line),
-            expected_values,
-            actual_values,
-          );
-        },
+        ~f=
+          ((line, expected_values)) => {
+            let actual_values =
+              IntMap.find_opt(line, actual_by_line)
+              |> Option.value(~default=[]);
+            check(
+              list(string),
+              sprintf("Line %d", line),
+              expected_values,
+              actual_values,
+            );
+          },
         expected,
       );
     },
@@ -141,17 +142,18 @@ let probe_count_test =
       let actual_by_line = get_samples_by_line(code);
 
       List.iter(
-        ((line, expected_count)) => {
-          let actual_values =
-            IntMap.find_opt(line, actual_by_line)
-            |> Option.value(~default=[]);
-          check(
-            int,
-            Printf.sprintf("Line %d sample count", line),
-            expected_count,
-            List.length(actual_values),
-          );
-        },
+        ~f=
+          ((line, expected_count)) => {
+            let actual_values =
+              IntMap.find_opt(line, actual_by_line)
+              |> Option.value(~default=[]);
+            check(
+              int,
+              sprintf("Line %d sample count", line),
+              expected_count,
+              List.length(actual_values),
+            );
+          },
         expected,
       );
     },
@@ -1119,6 +1121,31 @@ in m.f(5)|},
     "Probe on module expression collects sample",
     {|let m = ^^probe({ let x = 5 }) in m.x|},
     [(0, ["{ let x = 5 }"])],
+  ),
+  probe_line_test(
+    "Probe on module expression samples once after an expression item",
+    {|let m = ^^probe({ 1; let x = 2 }) in m.x|},
+    [(0, ["{ let x = 2 }"])],
+  ),
+  probe_line_test(
+    "Probe on module expression samples once after a hole item",
+    {|let m = ^^probe({ ?; let x = 2 }) in m.x|},
+    [(0, ["{ let x = 2 }"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once",
+    {|let m = { let y = ^^probe(2); type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after an expression item",
+    {|let m = { let y = ^^probe(2); 3; type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after a hole item",
+    {|let m = { let y = ^^probe(2); ?; type T = Int } in m.y|},
+    [(0, ["2"])],
   ),
 ];
 

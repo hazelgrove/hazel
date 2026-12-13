@@ -1,6 +1,7 @@
 open Haz3lcore;
 open Virtual_dom.Vdom;
 open Node;
+open Poly;
 
 /* A "Cell" with user-editable text at the top, and evaluation results at the bottom. */
 // This file follows conventions in [docs/ui-architecture.md]
@@ -64,7 +65,8 @@ module Model = {
 
   /* [model] showing [from]'s statics and run until it's analyzed, as
      after a keystroke: an undone or redone program waits for the typing
-     debounce. Its persisted result (stepper, theorems) stays its own */
+     debounce. Its persisted result (stepper, theorems) stays its own.
+     Each field named, so a new one is placed here */
   let with_statics_of = (~from: t, model: t): t => {
     editor: {
       ...model.editor,
@@ -72,7 +74,16 @@ module Model = {
       dynamics: from.editor.dynamics,
     },
     result: {
-      ...from.result,
+      cached_settings: from.result.cached_settings,
+      elab: from.result.elab,
+      cached_targets: from.result.cached_targets,
+      result: from.result.result,
+      dynamics: from.result.dynamics,
+      incr_eval: from.result.incr_eval,
+      predicted_reuse: from.result.predicted_reuse,
+      streaming_outbox: from.result.streaming_outbox,
+      streaming_state: from.result.streaming_state,
+      pending_eval_ids: from.result.pending_eval_ids,
       display: model.result.display,
       theorems: model.result.theorems,
     },
@@ -112,8 +123,9 @@ module Update = {
       /* If the editor has pending_probe_cursor, force recalculation so
          resolve_pending_probe_cursor can run with the new dynamics */
       let needs_recalc =
-        model.editor.editor.state.zipper.refractors.pending_probe_cursor
-        != None;
+        Option.is_some(
+          model.editor.editor.state.zipper.refractors.pending_probe_cursor,
+        );
       {
         ...updated,
         recalculate: updated.recalculate || needs_recalc,
@@ -173,15 +185,19 @@ module Update = {
     let dynamics_changed =
       switch (probes_before, probes_after) {
       | (None, None) => false
-      | (Some(a), Some(b)) => a !== b
+      | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
     /* Second pass: if there's a pending focus, pending_probe_cursor waiting
        for dynamics, or dynamics changed since the first pass */
     let has_pending_focus =
-      editor.editor.state.zipper.refractors.sample_focus.pending_focus != None;
+      Option.is_some(
+        editor.editor.state.zipper.refractors.sample_focus.pending_focus,
+      );
     let has_pending_cursor =
-      editor.editor.state.zipper.refractors.pending_probe_cursor != None;
+      Option.is_some(
+        editor.editor.state.zipper.refractors.pending_probe_cursor,
+      );
     let needs_second_pass =
       has_pending_focus || has_pending_cursor || dynamics_changed;
     {
@@ -225,7 +241,7 @@ module Selection = {
 
   let jump_to_tile = (tile, model: Model.t): option((Update.t, t)) => {
     CodeEditable.Selection.jump_to_tile(tile, model.editor)
-    |> Option.map(x => (Update.MainEditor(x), MainEditor));
+    |> Option.map(~f=x => (Update.MainEditor(x), MainEditor));
   };
 };
 
@@ -304,6 +320,7 @@ module View = {
           ~lines,
           ~cull,
           ~dynamics=EvalResult.Model.dynamics(model.result),
+          ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
           ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
           ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
           model.editor,

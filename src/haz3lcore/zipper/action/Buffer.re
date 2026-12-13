@@ -28,7 +28,7 @@ let set_llm_buffer = (z: Zipper.t, response: string): Zipper.t =>
   | Some(content) => Zipper.set_buffer(z, ~content, ~mode=Parsed)
   };
 
-let buffer_accept = (~root: Sort.t=Exp, z: Zipper.t): option(Zipper.t) =>
+let buffer_accept = (~root: Sort.t, z: Zipper.t): option(Zipper.t) =>
   switch (z.selection.mode) {
   | Normal => None
   | Buffer(Parsed) => Some(Zipper.directional_unselect(Right, z))
@@ -62,7 +62,7 @@ let buffer_accept = (~root: Sort.t=Exp, z: Zipper.t): option(Zipper.t) =>
 
 let go =
     (
-      ~root: Sort.t=Exp,
+      ~root: Sort.t,
       ~seg=?,
       ~ci: option(Language.Info.t),
       a: Action.buffer,

@@ -1,6 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 open Zipper;
+open Poly;
 
 let local = (d: Direction.t, z: t): option(t) =>
   if (z.caret == Outer) {
@@ -177,7 +178,7 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     let p =
       switch (d) {
       | Right => ListUtil.last(z.selection.content)
-      | Left => List.hd(z.selection.content)
+      | Left => List.hd_exn(z.selection.content)
       };
     switch (piece_max_idx(p)) {
     | None => z
@@ -246,11 +247,11 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         n < max
           ? Some(Zipper.Caret.set(Inner(n + 1), z))
           : Zipper.shrink_selection(z)
-            |> Option.map(Zipper.Caret.set(Outer));
+            |> Option.map(~f=Zipper.Caret.set(Outer));
       | Left =>
         /* n == 0 but not at crossover: more pieces; pop focus-side
          * piece back to siblings and continue at Outer. */
-        Zipper.shrink_selection(z) |> Option.map(Zipper.Caret.set(Outer))
+        Zipper.shrink_selection(z) |> Option.map(~f=Zipper.Caret.set(Outer))
       };
     };
 
@@ -512,7 +513,7 @@ let piece_matches_shard = (piece: Piece.t, shard: Piece.t): bool =>
       Id.equal(t1.id, t2.id)
       && (
         switch (t2.shards) {
-        | [s] => List.mem(s, t1.shards)
+        | [s] => List.mem(t1.shards, s, ~equal=Poly.equal)
         | _ => false
         }
       )
@@ -553,13 +554,17 @@ let current_term =
   | Tile({form: Form.Compound(Let | TypeAlias | ModuleExp), _})
       when defs_exclude_bodies =>
     current_tile(z)
-  /* Mod analog: a `;`'s term is the whole module body (a whole-program
-     shard walk); `in`-less defs are item-local, so need no guard */
+  /* Mod/Sig analog: a member `;`'s term is the whole module or signature
+     body (a whole-program shard walk); `in`-less defs are item-local, so
+     need no guard */
   | Tile(t)
       when
         defs_exclude_bodies
         && Tile.label(t) == [";"]
-        && Tile.mold(t).out == Sort.Mod =>
+        && (
+          Sort.equal(Tile.mold(t).out, Sort.Mod)
+          || Sort.equal(Tile.mold(t).out, Sort.Sig)
+        ) =>
     current_tile(z)
   | Tile({form: Form.Compound(Rule), _}) when case_rules =>
     containing_rule(z)
@@ -667,7 +672,7 @@ let def_body_indicated =
   switch (ci_parent) {
   | {user_term: {term: Let(_, _, body) | TyAlias(_, _, body), _}, _} =>
     let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
+    Id.equal(id, body_id) ? Some(body_id) : None;
   | _ => None
   };
 };
@@ -731,7 +736,7 @@ let is_def_body = (from_id, parent_id, info_map) =>
         _,
       }),
     ) =>
-    Language.IdTagged.rep_id(body) == from_id
+    Id.equal(Language.IdTagged.rep_id(body), from_id)
   | _ => false
   };
 
@@ -778,7 +783,7 @@ let escalate_from_term =
      * Left siblings are in document order, so reverse to
      * find the nearest one first. */
     let enclosing_rule =
-      fst(z.relatives.siblings) |> List.rev |> List.find_opt(is_rule_tile);
+      fst(z.relatives.siblings) |> List.rev |> List.find(~f=is_rule_tile);
     switch (enclosing_rule) {
     | Some(p) => select_as_parent(Piece.id(p), z, term_data, info_map)
     | None => select_as_parent(parent_id, z, term_data, info_map)
@@ -805,7 +810,7 @@ let select_enclosing_term =
     current_term(term_data, ~defs_exclude_bodies=true, ~case_rules=true, z)
   | sel =>
     let z0 = Zipper.unselect(z);
-    if (List.exists(is_rule_tile, sel)) {
+    if (List.exists(~f=is_rule_tile, sel)) {
       /* Rule → case: rules aren't terms in term_data,
        * so escalate to the parent case expression */
       let* p = Zipper.parent(z0);
@@ -827,7 +832,7 @@ let select_enclosing_term =
         | None => false
         };
       if (sel_matches) {
-        let* info = Id.Map.find_opt(root_id, info_map);
+        let* info = Id.Map.find(info_map, root_id);
         let* parent_id = Language.Info.ancestors_of(info) |> ListUtil.hd_opt;
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {
@@ -917,10 +922,10 @@ let to_point =
     | ByToken => local
     | BySmart => local_smart
     };
-  switch (Zipper.do_towards_point(~measured, ~anchor, step, goal, z)) {
-  | None => Some(z)
-  | Some(z) => Some(z)
-  };
+  Some(
+    Zipper.do_towards_point(~measured, ~anchor, step, goal, z)
+    |> Option.value(~default=z),
+  );
 };
 
 let to_start: t => t = Zipper.do_to_extreme(local(Left));

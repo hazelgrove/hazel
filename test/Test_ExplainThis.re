@@ -35,11 +35,11 @@ let qcheck_explainthis_does_not_crash =
     | exception _ => true
     | info_map =>
       Id.Map.iter(
-        (_id, info: Info.t) => {
+        info_map,
+        ~f=(info: Info.t) => {
           let _ = ET.color_map_of(~globals, ET.decide(~docs, Some(info)));
           ();
         },
-        info_map,
       );
       true;
     }
@@ -55,13 +55,11 @@ let unop_label = (program: string): option(string) => {
     | None => Alcotest.fail("Failed to parse expression: " ++ program)
     };
   Id.Map.fold(
-    (_id, info: Info.t, acc) =>
-      switch (acc, Info.cls_of(info)) {
-      | (None, Exp(UnOp(_))) => Some(Info.cls_label(info))
-      | _ => acc
-      },
-    statics(exp),
-    None,
+    statics(exp), ~init=None, ~f=(~key as _id, ~data as info: Info.t, acc) =>
+    switch (acc, Info.cls_of(info)) {
+    | (None, Exp(UnOp(_))) => Some(Info.cls_label(info))
+    | _ => acc
+    }
   );
 };
 
@@ -106,7 +104,7 @@ let print_any = (any: Any.t): string =>
   };
 
 let canonical_id = (info_map, id: Id.t): string =>
-  switch (Id.Map.find_opt(id, info_map)) {
+  switch (Id.Map.find(info_map, id)) {
   | Some(info) =>
     switch (Info.any_of(info)) {
     | Some(any) => print_any(any)
@@ -129,9 +127,9 @@ let doc_of = (~docs, info: Info.t): option(ET.doc) =>
 let render_doc = (info_map, d: ET.doc): string => {
   let colorings =
     d.colorings
-    |> List.map(((_sf_id, code_id)) => canonical_id(info_map, code_id))
-    |> List.sort(String.compare)
-    |> String.concat(",");
+    |> List.map(~f=((_sf_id, code_id)) => canonical_id(info_map, code_id))
+    |> List.sort(~compare=String.compare)
+    |> String.concat(~sep=",");
   Web.ExplainThisForm.show_form_id(d.form.id)
   ++ " colorings=["
   ++ colorings
@@ -148,7 +146,7 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
   | None => []
   | Some(d) =>
     d.group.forms
-    |> List.filter_map((form: Web.ExplainThisForm.form) => {
+    |> List.filter_map(~f=(form: Web.ExplainThisForm.form) => {
          let docs': Web.ExplainThisModel.t = {
            ...Web.ExplainThisModel.init,
            groups: [
@@ -165,7 +163,7 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
 let fingerprint_of_info = (info_map, info: Info.t): list(string) =>
   switch (swept_docs(info)) {
   | [] => ["(no group doc)"]
-  | ds => List.map(render_doc(info_map), ds)
+  | ds => List.map(~f=render_doc(info_map), ds)
   };
 
 let info_map_of = (src: string) =>
@@ -177,22 +175,20 @@ let info_map_of = (src: string) =>
 let doc_fingerprint = (src: string): string => {
   let info_map = info_map_of(src);
   Id.Map.fold(
-    (_id, info: Info.t, acc) =>
-      switch (Info.any_of(info)) {
-      | None => acc /* Secondary — no doc */
-      | Some(any) =>
-        let cursor = print_any(any);
-        List.map(
-          l => cursor ++ " => " ++ l,
-          fingerprint_of_info(info_map, info),
-        )
-        @ acc;
-      },
-    info_map,
-    [],
+    info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+    switch (Info.any_of(info)) {
+    | None => acc /* Secondary — no doc */
+    | Some(any) =>
+      let cursor = print_any(any);
+      List.map(
+        ~f=l => cursor ++ " => " ++ l,
+        fingerprint_of_info(info_map, info),
+      )
+      @ acc;
+    }
   )
-  |> List.sort_uniq(String.compare)
-  |> String.concat("\n");
+  |> List.dedup_and_sort(~compare=Poly.compare)
+  |> String.concat(~sep="\n");
 };
 
 /* Each entry is chosen so that its root, plus the sub-terms it contains,
@@ -237,6 +233,17 @@ let corpus = [
   /* Partial application — its doc links a synthesized id that is not a real
      term, which shows up as <unmapped>. */
   ("deferred-ap", "let plus = fun (x, y) -> x + y in plus(1, _)"),
+  /* Module paths and member access, in types and terms, and a tuple type
+     projection for contrast. */
+  (
+    "module-path",
+    "module M = { module P = { type T = Int }; let x = 1 } in let y : M.P.T = M.x in y",
+  ),
+  (
+    "sig-module",
+    "let m : { module P : { type T = Int }; let x : Int } = { module P = { type T = Int }; let x = 1 } in m",
+  ),
+  ("tuple-path", "type P = (x = Int) in let a : P.x = 1 in a"),
   /* These reach forms whose coloring function is named differently from the
      form itself, where a dropped ~colorings argument regresses silently. */
   ("tuplabel-exp", "(x=1)"),
@@ -578,6 +585,77 @@ Int => IntTyp colorings=[]
 T => VarTPat colorings=[]
 type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
   ),
+  (
+    "module-path",
+    {|(M.P).T => ModuleDotTyp colorings=[]
+1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+M => ModuleRefTyp colorings=[]
+M => VarExp colorings=[]
+M => VarPat colorings=[]
+M.P => ModuleDotTyp colorings=[]
+M.x => ModuleDotExp colorings=[M,`x`]
+P => VarPat colorings=[]
+T => VarTPat colorings=[]
+`P` => ModuleMember colorings=[]
+`T` => ModuleMember colorings=[]
+`x` => ModuleMember colorings=[]
+let x = 1 => ModLetDecl colorings=[]
+let y:((M.P).T) = M.x in y => (LetExp Base) colorings=[M.x,y]
+let y:((M.P).T) = M.x in y => (LetExp Var) colorings=[M.x,y,y]
+module M = { module P = { type T = Int }; let x = 1 } in let y:((M.P).T) = M.x in y => ModuleKeywordExp colorings=[]
+module P = { type T = Int } => ModuleKeywordDecl colorings=[]
+type T = Int => ModTypeDecl colorings=[]
+x => VarPat colorings=[]
+y => VarExp colorings=[]
+y => VarPat colorings=[]
+y:((M.P).T) => TypAnnPat colorings=[(M.P).T,y]
+{ module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
+{ type T = Int } => ModuleExp colorings=[]|},
+  ),
+  (
+    "sig-module",
+    {|1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+P => (no group doc)
+P => VarPat colorings=[]
+P:{ type T = Int } => (no group doc)
+T => VarTPat colorings=[]
+let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Base) colorings=[m,{ module P = { type T = Int }; let x = 1 }]
+let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Var) colorings=[m,m,{ module P = { type T = Int }; let x = 1 }]
+let x = 1 => ModLetDecl colorings=[]
+let x:Int => SigLetDecl colorings=[]
+m => VarExp colorings=[]
+m => VarPat colorings=[]
+m:({ module P:{ type T = Int }; let x:Int }) => TypAnnPat colorings=[m,{ module P:{ type T = Int }; let x:Int }]
+module P = { type T = Int } => ModuleKeywordDecl colorings=[]
+module P:{ type T = Int } => SigModuleDecl colorings=[]
+type T = Int => ModTypeDecl colorings=[]
+type T = Int => SigTypeDecl colorings=[]
+x => VarPat colorings=[]
+x:(Int) => TypAnnPat colorings=[Int,x]
+{ module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
+{ module P:{ type T = Int }; let x:Int } => SigTyp colorings=[]
+{ type T = Int } => ModuleExp colorings=[]
+{ type T = Int } => SigTyp colorings=[]|},
+  ),
+  (
+    "tuple-path",
+    {|(x=Int) => TupleTyp colorings=[]
+1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+P => VarTPat colorings=[]
+P => VarTyp colorings=[]
+P.x => DotTyp colorings=[]
+`x` => Label colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+a:(P.x) => TypAnnPat colorings=[P.x,a]
+let a:(P.x) = 1 in a => (LetExp Base) colorings=[1,a]
+let a:(P.x) = 1 in a => (LetExp Var) colorings=[1,a,a]
+type P = (x=Int) in let a:(P.x) = 1 in a => TyAliasExp colorings=[(x=Int),P]
+x=Int => LabeledTyp colorings=[Int,`x`]|},
+  ),
 ];
 
 /* Which doc groups the corpus actually reaches. A golden fingerprint only
@@ -589,13 +667,11 @@ type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
 let over_corpus_docs =
     (f: (Id.Map.t(Info.t), ET.doc) => list('a)): list('a) =>
   corpus
-  |> List.concat_map(((_name, src)) => {
+  |> List.concat_map(~f=((_name, src)) => {
        let info_map = info_map_of(src);
        Id.Map.fold(
-         (_id, info: Info.t, acc) =>
-           List.concat_map(f(info_map), swept_docs(info)) @ acc,
-         info_map,
-         [],
+         info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+         List.concat_map(~f=f(info_map), swept_docs(info)) @ acc
        );
      });
 
@@ -603,7 +679,7 @@ let reached_groups = () =>
   over_corpus_docs((_info_map, d: ET.doc) =>
     [Web.ExplainThisForm.show_group_id(d.group.id)]
   )
-  |> List.sort_uniq(String.compare);
+  |> List.dedup_and_sort(~compare=Poly.compare);
 
 /* Recorded from the corpus above. Add to this when a new corpus entry reaches a
    new doc; a drop means a doc silently stopped being exercised.
@@ -641,6 +717,7 @@ let expected_groups = [
   "DeferralExp",
   "DeferredApExp",
   "DotExp",
+  "DotTyp",
   "FunApExp",
   "IfExp",
   "IntExp",
@@ -649,10 +726,24 @@ let expected_groups = [
   "Label",
   "LabeledExp",
   "LabeledPat",
+  "LabeledTyp",
   "ListConcatExp",
   "ListExp",
+  "ModLetDecl",
+  "ModTypeDecl",
+  "ModuleDotExp",
+  "ModuleDotTyp",
+  "ModuleExp",
+  "ModuleKeywordDecl",
+  "ModuleKeywordExp",
+  "ModuleMember",
+  "ModuleRefTyp",
   "PipelineExp",
   "SeqExp",
+  "SigLetDecl",
+  "SigModuleDecl",
+  "SigTyp",
+  "SigTypeDecl",
   "TestExp",
   "Tuple2Exp",
   "Tuple2Pat",
@@ -660,6 +751,7 @@ let expected_groups = [
   "Tuple3Pat",
   "TupleExp",
   "TuplePat",
+  "TupleTyp",
   "TyAliasExp",
   "TypAnnPat",
   "TypFunctionExp",
@@ -698,13 +790,14 @@ let coverage_case =
         reached,
       );
       List.iter(
-        g =>
-          Alcotest.check(
-            Alcotest.bool,
-            "expected to be unreachable: " ++ g,
-            false,
-            List.mem(g, reached),
-          ),
+        ~f=
+          g =>
+            Alcotest.check(
+              Alcotest.bool,
+              "expected to be unreachable: " ++ g,
+              false,
+              List.mem(reached, g, ~equal=Poly.equal),
+            ),
         known_unreachable,
       );
     },
@@ -724,8 +817,10 @@ let stray_colorings = (info_map, d: ET.doc): list(string) => {
   /* Segment.ids recurses into tile children, so template-built forms count. */
   let sf_ids = Segment.ids(d.form.syntactic_form);
   d.colorings
-  |> List.filter(((sf_id, _)) => !List.mem(sf_id, sf_ids))
-  |> List.map(((_sf_id, code_id)) =>
+  |> List.filter(~f=((sf_id, _)) =>
+       !List.mem(sf_ids, sf_id, ~equal=Poly.equal)
+     )
+  |> List.map(~f=((_sf_id, code_id)) =>
        Web.ExplainThisForm.show_form_id(d.form.id)
        ++ " links "
        ++ canonical_id(info_map, code_id)
@@ -739,7 +834,8 @@ let pairing_case =
       Alcotest.list(Alcotest.string),
       "colorings referring to a piece outside the form",
       [],
-      over_corpus_docs(stray_colorings) |> List.sort_uniq(String.compare),
+      over_corpus_docs(stray_colorings)
+      |> List.dedup_and_sort(~compare=Poly.compare),
     )
   );
 
@@ -749,7 +845,7 @@ let golden_case = ((name, src)) =>
     `Quick,
     () => {
       let expected =
-        switch (List.assoc_opt(name, golden)) {
+        switch (List.Assoc.find(golden, name, ~equal=Poly.equal)) {
         | Some(g) => g
         | None => "<no golden recorded for " ++ name ++ ">"
         };
@@ -757,15 +853,135 @@ let golden_case = ((name, src)) =>
     },
   );
 
+/* A capitalized name is parsed as a constructor; when its newest binding is
+   a module, it is documented as the variable it is. */
+let capitalized_reference_case =
+  Alcotest.test_case(
+    "a module reference is a variable, a constructor stays one", `Quick, () =>
+    List.iter(
+      ~f=
+        ((src, expected)) =>
+          Alcotest.check(
+            Alcotest.bool,
+            src ++ " documents M as " ++ expected,
+            true,
+            List.mem(
+              String.split_lines(doc_fingerprint(src)),
+              "M => " ++ expected ++ " colorings=[]",
+              ~equal=String.equal,
+            ),
+          ),
+      [
+        ("module M = { let x = 1 } in M", "VarExp"),
+        ("type C = + M in module M = { let x = 1 } in M", "VarExp"),
+        ("type C = + M in M", "CtrExp"),
+        ("module M = { let x = 1 } in type C = + M in M", "CtrExp"),
+      ],
+    )
+  );
+
+/* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
+   the highlight setting names one, and harvests nothing when highlighting is
+   off or the sidebar is collapsed. */
+let narrow_with = (~highlight, ~sidebar_show) => {
+  let settings = Web.Settings.Model.init;
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight,
+        },
+        sidebar: {
+          ...settings.sidebar,
+          show: sidebar_show,
+        },
+      },
+      (),
+    );
+  let id_a = Id.mk_str("a");
+  let id_b = Id.mk_str("b");
+  let harvested = ref(false);
+  let result =
+    ET.narrow_color_map(
+      ~globals,
+      () => {
+        harvested := true;
+        Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);
+      },
+    );
+  (
+    harvested^,
+    Option.map(result, ~f=map =>
+      Id.Map.to_alist(map)
+      |> List.map(~f=((id, c)) => (Id.equal(id, id_a) ? "a" : "b", c))
+      |> List.sort(~compare=Poly.compare)
+    ),
+  );
+};
+
+let narrow_result =
+  Alcotest.(pair(bool, option(list(pair(string, string)))));
+
+let narrow_color_map_tests = [
+  Alcotest.test_case(
+    "narrow_color_map One(id) keeps only that entry", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([("b", "blue")])),
+      narrow_with(~highlight=One(Id.mk_str("b")), ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case(
+    "narrow_color_map One(absent id) is an empty map", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([])),
+      narrow_with(~highlight=One(Id.mk_str("zzz")), ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case("narrow_color_map All keeps every entry", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([("a", "red"), ("b", "blue")])),
+      narrow_with(~highlight=All, ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case(
+    "narrow_color_map does not harvest when off or collapsed",
+    `Quick,
+    () => {
+      Alcotest.check(
+        narrow_result,
+        "no highlight",
+        (false, None),
+        narrow_with(~highlight=NoHighlight, ~sidebar_show=true),
+      );
+      Alcotest.check(
+        narrow_result,
+        "sidebar collapsed",
+        (false, None),
+        narrow_with(~highlight=All, ~sidebar_show=false),
+      );
+    },
+  ),
+];
+
 let tests = (
   "ExplainThis",
-  [
+  narrow_color_map_tests
+  @ [
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
     ),
     coverage_case,
     pairing_case,
-    ...List.map(golden_case, corpus),
+    capitalized_reference_case,
+    ...List.map(~f=golden_case, corpus),
   ],
 );

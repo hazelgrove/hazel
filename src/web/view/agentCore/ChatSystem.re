@@ -32,7 +32,7 @@ module Model = {
 
 module Utils = {
   let find_chat = (id: Id.t, model: Model.t): Chat.Model.t => {
-    Id.Map.find_opt(id, model.chat_map)
+    Id.Map.find(model.chat_map, id)
     |> OptUtil.get_or_fail("[ChatSystem.Utils.find_chat] Chat not found");
   };
 
@@ -46,7 +46,7 @@ module Utils = {
   let update_chat = (chat: Chat.Model.t, model: Model.t): Model.t => {
     {
       ...model,
-      chat_map: Id.Map.add(chat.id, chat, model.chat_map),
+      chat_map: Id.Map.set(model.chat_map, ~key=chat.id, ~data=chat),
     };
   };
 
@@ -61,19 +61,26 @@ module Utils = {
   };
 
   let delete_chat = (id: Id.t, model: Model.t): Model.t => {
+    let chat_map = Id.Map.remove(model.chat_map, id);
     {
       ...model,
-      chat_map: Id.Map.remove(id, model.chat_map),
-      current: Id.Map.choose(model.chat_map) |> fst,
+      chat_map,
+      /* Switch to the first remaining chat. Deleting the last chat leaves
+         `current` where it was: there is nothing to switch to. */
+      current:
+        switch (Id.Map.min_elt(chat_map)) {
+        | Some((first, _)) => first
+        | None => model.current
+        },
     };
   };
 
   let chats_to_list = (model: Model.t): list(Chat.Model.t) => {
     // Converts the map of chats to a list of chats
     // ordered by the created_at timestamp
-    Id.Map.bindings(model.chat_map)
-    |> List.map(((_, chat: Chat.Model.t)) => chat)
-    |> List.sort((a: Chat.Model.t, b: Chat.Model.t) =>
+    Id.Map.to_alist(model.chat_map)
+    |> List.map(~f=((_, chat: Chat.Model.t)) => chat)
+    |> List.sort(~compare=(a: Chat.Model.t, b: Chat.Model.t) =>
          Float.compare(a.created_at, b.created_at)
        );
   };
@@ -94,19 +101,23 @@ module Utils = {
   let derive_slash_menu_from_content =
       (~prev: option(Model.slash_menu_state), content: string)
       : option(Model.slash_menu_state) =>
-    if (String.length(content) < 1 || content.[0] != '/') {
+    if (String.length(content) < 1 || !Char.equal(content.[0], '/')) {
       None;
     } else {
-      let after_slash = String.sub(content, 1, String.length(content) - 1);
+      let after_slash =
+        String.sub(content, ~pos=1, ~len=String.length(content) - 1);
       if (String.contains(after_slash, ' ')) {
         None;
       } else {
         let prev_filter =
-          Option.map((s: Model.slash_menu_state) => s.filter, prev);
+          Option.map(~f=(s: Model.slash_menu_state) => s.filter, prev);
         let selected_index =
           switch (prev_filter) {
-          | Some(f) when f == after_slash =>
-            Option.map((s: Model.slash_menu_state) => s.selected_index, prev)
+          | Some(f) when String.equal(f, after_slash) =>
+            Option.map(
+              ~f=(s: Model.slash_menu_state) => s.selected_index,
+              prev,
+            )
             |> Option.value(~default=0)
           | _ => 0
           };
