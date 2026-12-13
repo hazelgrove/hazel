@@ -623,7 +623,13 @@ let current_term =
     current_tile(z)
   | Tile({form: Form.Compound(Rule), _}) when case_rules =>
     containing_rule(z)
-  | _ =>
+  /* Every other tile (and the defs/rules above when their flag is off)
+   * selects its term. Other piece kinds are listed so a new one gets a
+   * deliberate choice here. */
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) =>
     let* id = current_term_id(z);
     term_by_extremes(id, term_data, z);
   };
