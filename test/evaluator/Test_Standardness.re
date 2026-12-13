@@ -89,8 +89,8 @@ let routine_tests = [
     "fun (x : Int) -> x + 1",
   ),
   judged(
-    "an operand of unknown type is not shown standard",
-    None,
+    "an operand of unknown type is taken to be of the operator's type",
+    Some([]),
     "fun x -> x + 1",
   ),
   judged(
@@ -170,7 +170,7 @@ let routine_tests = [
   ),
   judged(
     "a total builtin on an argument of unknown type",
-    None,
+    Some([]),
     "fun x -> abs_float(x)",
   ),
   judged(
@@ -180,7 +180,7 @@ let routine_tests = [
   ),
   judged(
     "a standard function on an argument of unknown type",
-    None,
+    Some([]),
     "let f : Int -> Int = fun n -> n + 1 in let g = fun (h : Int -> Int) -> fun x -> h(x) in g",
   ),
   judged(
@@ -214,6 +214,31 @@ let routine_tests = [
     "case true | true => 1 | false => 2 end",
   ),
   judged("a case that may not cover", None, "case 1 | 0 => true end"),
+  judged(
+    "a case on a scrutinee of unknown type, covered by its patterns",
+    Some([]),
+    "fun xs -> case xs | [] => 0 | _ :: t => 1 end",
+  ),
+  judged(
+    "a case on a scrutinee of unknown type that its patterns may not cover",
+    None,
+    "fun xs -> case xs | [] => 0 end",
+  ),
+  judged(
+    "a case on a Bool of unknown type",
+    Some([]),
+    "fun b -> case b | true => 1 | false => 0 end",
+  ),
+  judged(
+    "a case on a tuple of unknown types",
+    Some([]),
+    "fun u -> fun v -> case (u, v) | ([], _) => 0 | (_ :: _, _) => 1 end",
+  ),
+  judged(
+    "`@` of terms of unknown type",
+    Some([]),
+    "fun a -> fun b -> a @ b",
+  ),
   judged(
     "equality of functions",
     None,

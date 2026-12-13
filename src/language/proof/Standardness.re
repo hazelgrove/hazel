@@ -37,8 +37,12 @@ open Util;
  *   - `forall x -> p` with `p` standard for every standard `x`. Only this
  *     way round: a forall can be standard when its body isn't;
  *   - `!!e` for a standard `e`.
- * Anything else, holes, errors and operands of a type the routine can't
- * see among them, is Unknown.
+ * Anything else, holes and errors among them, is Unknown.
+ *
+ * Where the routine can't see a term's type, it takes the term to have
+ * the type the operation on it needs: an operand of `+` is an Int, the
+ * scrutinee of a `case` has the type its patterns match. So a theorem
+ * whose terms aren't well typed may be proved of them.
  *
  * Types come from binders, ascriptions, literals, operators and the
  * constructor types elaboration leaves in values, not from the statics'
@@ -511,12 +515,14 @@ let in_context =
   let is_atom = (cls: Atom.cls, scope, e) =>
     switch (Option.map(~f=Typ.term_of, type_of(scope, e))) {
     | Some(Atom(c)) => Atom.equal_cls(c, cls)
-    | _ => false
+    | Some(_) => false
+    | None => true
     };
   let is_list = (scope, e) =>
     switch (Option.map(~f=Typ.term_of, type_of(scope, e))) {
     | Some(List(_)) => true
-    | _ => false
+    | Some(_) => false
+    | None => true
     };
   /* `==` errors on functions, and a type it can't see might hold one. */
   let comparable = (scope, e) =>
@@ -601,22 +607,79 @@ let in_context =
     | TupLabel(_) => None
     };
   };
+  /* The type that patterns `ps` match values of, as far as their forms
+   * show it. */
+  let rec matched_type = (ps: list(Pat.t)): Typ.t => {
+    let rec unwrapped = (p: Pat.t) =>
+      switch (Pat.term_of(p)) {
+      | Parens(p)
+      | Asc(p, _)
+      | Standard(p, _) => unwrapped(p)
+      | _ => p
+      };
+    let forms = List.map(~f=p => Pat.term_of(unwrapped(p)), ps);
+    let elements =
+      List.concat_map(
+        forms,
+        ~f=
+          fun
+          | Cons(h, _) => [h]
+          | ListLit(qs) => qs
+          | _ => [],
+      );
+    let tuples =
+      List.filter_map(
+        forms,
+        ~f=
+          fun
+          | Tuple(qs) => Some(qs)
+          | _ => None,
+      );
+    let has_list =
+      List.exists(
+        forms,
+        ~f=
+          fun
+          | Cons(_)
+          | ListLit(_) => true
+          | _ => false,
+      );
+    let has_bool =
+      List.exists(
+        forms,
+        ~f=
+          fun
+          | Atom(Bool(_)) => true
+          | _ => false,
+      );
+    switch (tuples) {
+    | _ when has_list => Typ.temp(List(matched_type(elements)))
+    | _ when has_bool => Typ.temp(Atom(Bool))
+    | [qs, ..._] =>
+      let column = i =>
+        matched_type(List.filter_map(~f=qs => List.nth(qs, i), tuples));
+      Typ.temp(Prod(List.init(List.length(qs), ~f=column)));
+    | [] => Typ.temp(Unknown(Internal))
+    };
+  };
   /* Whether the rules' patterns cover every value of the scrutinee's
-   * type, by the statics' coverage check. Unknown parts of the type
-   * aren't taken as covered. */
+   * type, by the statics' coverage check. A scrutinee whose type isn't
+   * known is taken to have the type the patterns match. Unknown parts of
+   * that type aren't taken as covered. */
   let covers = (scope, scrut, pats: list(Pat.t)) =>
     List.exists(~f=irrefutable, pats)
     || (
-      switch (
-        type_of(scope, scrut),
-        pats |> List.map(~f=constraint_of) |> OptUtil.sequence,
-      ) {
-      | (Some(t), Some(constraints)) =>
+      switch (pats |> List.map(~f=constraint_of) |> OptUtil.sequence) {
+      | Some(constraints) =>
+        let t =
+          Option.value_or_thunk(type_of(scope, scrut), ~default=() =>
+            matched_type(pats)
+          );
         Poly.equal(
           Coverage.check(~strict_unknown=true, constraints, t).exhaustiveness,
           Exhaustive,
-        )
-      | _ => false
+        );
+      | None => false
       }
     );
   let mentions = (names, condition) => Exp.occurs_free_any(names, condition);
@@ -640,7 +703,8 @@ let in_context =
   /* Whether `arg` is known to be of the domain of a function of type
    * `f_type`. A standard function is standard on standard arguments of its
    * domain, and nothing is known on others. An unknown part of the domain
-   * takes any argument. */
+   * takes any argument, and an argument of unknown type is taken to be of
+   * the domain. */
   let fits = (scope, f_type: option(Typ.t), arg: Exp.t): bool => {
     switch (Option.map(~f=Typ.term_of, f_type), type_of(scope, arg)) {
     | (Some(Arrow(dom, _)), _) when is_nil(arg) =>
@@ -651,7 +715,9 @@ let in_context =
       }
     | (Some(Arrow(dom, _)), Some(t)) =>
       accepts(Typ.normalize(ctx, dom), t)
-    | _ => false
+    | (Some(Arrow(_)), None)
+    | (None, _) => true
+    | (Some(_), _) => false
     };
   };
   let outside_domain = (name: string) =>
@@ -722,7 +788,10 @@ let in_context =
               | Some(t') when Typ.fast_equal(t, t') =>
                 let+ cs = go(scope, arg);
                 acc @ cs;
-              | _ =>
+              | None =>
+                let+ cs = go(scope, arg);
+                acc @ cs;
+              | Some(_) =>
                 Error(
                   "an argument isn't known to be " ++ Typ.pretty_print(t),
                 )
@@ -787,7 +856,8 @@ let in_context =
       | (Some(t), Some(t')) when accepts(t, Typ.normalize(ctx, t')) =>
         go(scope, inner)
       | (Some({term: List(_), _}), _) when is_nil(inner) => Ok([])
-      | (Some(_), _) => Error("a cast from a type that isn't known")
+      | (Some(_), None) => go(scope, inner)
+      | (Some(_), Some(_)) => Error("a cast from another type")
       }
     | Var(x)
         when List.mem(scope.bound, x, ~equal=String.equal) || is_standard(x) =>
