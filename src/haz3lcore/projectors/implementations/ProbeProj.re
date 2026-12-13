@@ -105,6 +105,32 @@ let model_string_auto_rich = (stored: option(string)): string => {
   |> Sexplib.Sexp.to_string;
 };
 
+/* Equal up to dropdown_redraw, which only forces a repaint: undo would
+   have nothing to show for a change in it alone. */
+let same_for_history = (a: string, b: string): bool => {
+  let key = s =>
+    switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
+    | m =>
+      Some(
+        sexp_of_probe_model({
+          ...m,
+          dropdown_redraw: 0,
+        })
+        |> Sexplib.Sexp.to_string,
+      )
+    | exception _ => None
+    };
+  String.equal(a, b)
+  || (
+    switch (key(a), key(b)) {
+    | (Some(ka), Some(kb)) => String.equal(ka, kb)
+    | (Some(_), None)
+    | (None, Some(_))
+    | (None, None) => false
+    }
+  );
+};
+
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
   | {active_renderer: Some(PModel(rid, _, _)), _} => Some(rid)
@@ -2288,20 +2314,8 @@ let live_offside_view =
     | (Some(status), _) => [empty_status_view(ctx, ~status, local)]
     | (None, Some(content)) => [content]
     | (None, None) =>
-      /* single_line follows the display mode (Block has real linebreaks). */
-      let single_line =
-        switch (display) {
-        | Inline => true
-        | Block => false
-        };
       let view_seg_line = (~text_only, segment) =>
-        view_seg(
-          ~single_line,
-          ~background=false,
-          ~text_only,
-          Sort.Exp,
-          segment,
-        );
+        view_seg(~background=false, ~text_only, Sort.Exp, segment);
       let indicated_sample_id =
         indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
       let sample_view =
