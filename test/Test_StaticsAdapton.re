@@ -210,7 +210,51 @@ type trie_run('m) = {
   ids: array(string),
   prevs: array(H.t(Ctx.entry)),
   handles: array(Adapton.thunk('m)),
+  root: Adapton.thunk(unit),
 };
+
+/* A level tree over the definitions: in each range, the definition whose let's symbol has the highest level (the
+   first, on a tie) splits it, so the shape is the symbols', and an insertion or deletion changes only its own path.
+   Each node is a thunk named by its splitting definition that forces its left subtree, its definition, then its right
+   subtree. A change marks the force edges on the path from the changed definition up to the root, O(log n) of them,
+   and forcing the root repairs that path alone. */
+let group =
+    (
+      (l, d, r): (
+        option(Adapton.thunk(unit)),
+        Adapton.thunk('m),
+        option(Adapton.thunk(unit)),
+      ),
+    ) => {
+  Option.iter(l, ~f=t => Adapton.force(t));
+  ignore(Adapton.force(d));
+  Option.iter(r, ~f=t => Adapton.force(t));
+};
+
+let rec level_tree =
+        (ids: array(string), handles: array(Adapton.thunk('m)), lo, hi)
+        : option(Adapton.thunk(unit)) =>
+  if (lo >= hi) {
+    None;
+  } else {
+    let level = i => Adapton.Symbol.level(check_name(ids[i]));
+    let split = ref(lo);
+    for (i in lo + 1 to hi - 1) {
+      if (level(i) > level(split^)) {
+        split := i;
+      };
+    };
+    let s = split^;
+    let l = level_tree(ids, handles, lo, s);
+    let r = level_tree(ids, handles, s + 1, hi);
+    Some(
+      Adapton.thunk(
+        Adapton.Symbol.text("group-" ++ ids[s]),
+        group,
+        (l, handles[s], r),
+      ),
+    );
+  };
 
 let check_name = (id: string) => Adapton.Symbol.text("check-" ++ id);
 
@@ -239,16 +283,23 @@ let setup_trie = (e: Exp.t) => {
         t;
       },
     );
+  let root =
+    switch (level_tree(ids, handles, 0, Array.length(ids))) {
+    | Some(t) => t
+    | None => failwith("no definitions")
+    };
+  Adapton.force(root);
   {
     depth,
     ids,
     prevs,
     handles,
+    root,
   };
 };
 
 /* an edit to definition [j]: its thunk put again with the new definition, as the editor knows which let it edited;
-   then every definition forced in order, each repaired only if something it read changed */
+   then the level tree's root forced, which repairs only the paths a change marked */
 let edit_trie = (r: trie_run(_), j: int, (let_e: Exp.t, p, def)) => {
   ignore(
     Adapton.thunk(
@@ -257,7 +308,7 @@ let edit_trie = (r: trie_run(_), j: int, (let_e: Exp.t, p, def)) => {
       (r.prevs[j], let_e.annotation, p, def, r.ids[j]),
     ),
   );
-  Array.iter(r.handles, ~f=t => ignore(Adapton.force(t)));
+  Adapton.force(r.root);
 };
 
 let trie_names = (trie: H.t(Ctx.entry)): list(string) =>
