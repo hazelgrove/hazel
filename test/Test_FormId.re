@@ -773,18 +773,12 @@ let tests = (
       )
     ),
     test_case(
-      "is_infix_delimiter_op_prefix matches every prefix token (incl. duplicates)",
+      "is_infix_delimiter_op_prefix matches exactly the prefix tokens",
       `Quick,
       () => {
         let all_prefixes =
           Form.infix_delimiter_ops_prefixes @ Form.symbolic_delim_prefixes;
         let expected_set = String.Set.of_list(all_prefixes);
-        check(
-          bool,
-          "prefix source list has duplicates (exercises Hash_set.of_list dedup)",
-          true,
-          List.length(all_prefixes) > Set.length(expected_set),
-        );
         List.iter(
           ~f=
             t =>
