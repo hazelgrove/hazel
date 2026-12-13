@@ -128,41 +128,113 @@ let analyze_trie =
   (m, List.take(ctx_out.entries, fresh));
 };
 
-let incremental_trie = (e: Exp.t): H.t(Ctx.entry) => {
-  let (ls, _) = lets(e, []);
-  List.fold_left(
-    ls,
-    ~init=
-      H.empty(
-        ~name=Adapton.Symbol.text("ctx"),
-        ~depth=H.depth_for(List.length(ls)),
+/* The trie's versions are named by the lets: the context after let [id] is the version ctx-<id>, so the next
+   definition's thunk takes it by name, without forcing the one before. Each definition's thunk analyzes its definition
+   and adds what its pattern binds to the trie, as cells it allocates; only an edited definition's thunk is put again,
+   and every other is forced, finding its edges unchanged unless a lookup's own value changed. */
+let version_name = (id: string) => Adapton.Symbol.text("ctx-" ++ id);
+let version = (depth, id): H.t(Ctx.entry) => {
+  H.name: version_name(id),
+  depth,
+  root: Adapton.cell_at(H.node_name(version_name(id), "/")),
+};
+
+let check_def =
+    (
+      (prev, ann, p, def, id): (
+        H.t(Ctx.entry),
+        IdTagged.IdTag.t,
+        Pat.t,
+        Exp.t,
+        string,
       ),
-    ~f=(trie, (let_e: Exp.t, p, def)) => {
-      let id = Id.to_string(Exp.rep_id(let_e));
-      let (_, entries) =
-        Adapton.memo(
-          Adapton.Symbol.text("check-" ++ id),
-          analyze_trie,
-          (trie, let_e.annotation, p, def),
-        );
-      List.fold_left(List.rev(entries), ~init=trie, ~f=(trie, entry) =>
-        switch (entry) {
-        | VarEntry({name, _}) =>
-          H.add(
-            trie,
-            ~name=
-              Adapton.Symbol.call(
-                Adapton.Symbol.text("ctx-" ++ id),
-                Adapton.Symbol.text(name),
-              ),
-            Adapton.Symbol.text(name),
-            entry,
-          )
-        | _ => trie
-        }
-      );
-    },
+    ) => {
+  /* the analysis in a thunk of its own: re-running this one only to copy a leaf beside an edited binding reuses it */
+  let (m, entries) =
+    Adapton.memo(
+      Adapton.Symbol.text("analyze-" ++ id),
+      analyze_trie,
+      (prev, ann, p, def),
+    );
+  let vars =
+    List.filter_map(List.rev(entries), ~f=(entry: Ctx.entry) =>
+      switch (entry) {
+      | VarEntry({name, _}) => Some((name, entry))
+      | _ => None
+      }
+    );
+  let final = version_name(id);
+  let n = List.length(vars);
+  let _ =
+    List.foldi(vars, ~init=prev, ~f=(i, t, (name, entry)) =>
+      H.add(
+        t,
+        ~name=
+          i == n - 1
+            ? final : Adapton.Symbol.call(final, Adapton.Symbol.text(name)),
+        Adapton.Symbol.text(name),
+        entry,
+      )
+    );
+  if (n == 0) {
+    ignore(Adapton.cell(H.node_name(final, "/"), Adapton.get(prev.root)));
+  };
+  m;
+};
+
+type trie_run('m) = {
+  depth: int,
+  ids: array(string),
+  prevs: array(H.t(Ctx.entry)),
+  handles: array(Adapton.thunk('m)),
+};
+
+let check_name = (id: string) => Adapton.Symbol.text("check-" ++ id);
+
+/* the first run: the empty map, built once, and every definition's thunk put and forced in order */
+let setup_trie = (e: Exp.t) => {
+  let ls = Array.of_list(fst(lets(e, [])));
+  let depth = H.depth_for(Array.length(ls));
+  let empty = H.empty(~name=Adapton.Symbol.text("ctx"), ~depth);
+  let ids =
+    Array.map(ls, ~f=((let_e: Exp.t, _, _)) =>
+      Id.to_string(Exp.rep_id(let_e))
+    );
+  let prevs =
+    Array.mapi(ls, ~f=(i, _) => i == 0 ? empty : version(depth, ids[i - 1]));
+  let handles =
+    Array.mapi(
+      ls,
+      ~f=(i, (let_e: Exp.t, p, def)) => {
+        let t =
+          Adapton.thunk(
+            check_name(ids[i]),
+            check_def,
+            (prevs[i], let_e.annotation, p, def, ids[i]),
+          );
+        ignore(Adapton.force(t));
+        t;
+      },
+    );
+  {
+    depth,
+    ids,
+    prevs,
+    handles,
+  };
+};
+
+/* an edit to definition [j]: its thunk put again with the new definition, as the editor knows which let it edited;
+   then every definition forced in order, each repaired only if something it read changed */
+let edit_trie = (r: trie_run(_), j: int, (let_e: Exp.t, p, def)) => {
+  ignore(
+    Adapton.thunk(
+      check_name(r.ids[j]),
+      check_def,
+      (r.prevs[j], let_e.annotation, p, def, r.ids[j]),
+    ),
   );
+  Array.iter(r.handles, ~f=t => ignore(Adapton.force(t)));
 };
 
 let trie_names = (trie: H.t(Ctx.entry)): list(string) =>
@@ -210,8 +282,15 @@ let experiment = () => {
       {
         Adapton.reset();
         let e0 = term_of_text(program_text(n));
-        let _ = incremental(e0);
-        let _ = incremental_trie(e0);
+        /* the association list only at the smaller sizes */
+        let with_list = n <= 200;
+        if (with_list) {
+          ignore(incremental(e0));
+        };
+        let r = setup_trie(e0);
+        let ls0 = Array.of_list(fst(lets(e0, [])));
+        /* dev's own path, its memo warm from the unedited program */
+        ignore(Statics.mk(CoreSettings.on, ctx0, e0));
         List.iter([0, n / 2, n - 1], ~f=k => {
           List.iter(
             [
@@ -219,20 +298,38 @@ let experiment = () => {
               ("new-type", Atom(Float(1.5)): Exp.term),
             ],
             ~f=((kind, new_term)) => {
-              /* from the program as it was, already analyzed: one edit, timed both ways */
-              let _ = incremental(e0);
               let e1 = edit(e0, k, new_term);
-              analyses := 0;
-              let (ctx_i, incr_ms) = time(() => incremental(e1));
-              let count = analyses^;
               let (ctx_w, whole_ms) = time(() => whole(e1));
-              if (!Poly.equal(names(ctx_i), names(ctx_w))) {
-                incr(mismatches);
+              let (_, dev_ms) =
+                time(() => Statics.mk(CoreSettings.on, ctx0, e1));
+              let (_, dev_again_ms) =
+                time(() => Statics.mk(CoreSettings.on, ctx0, e1));
+              if (with_list) {
+                /* from the program as it was, already analyzed: one edit */
+                ignore(incremental(e0));
+                analyses := 0;
+                let (ctx_i, incr_ms) = time(() => incremental(e1));
+                let count = analyses^;
+                if (!Poly.equal(names(ctx_i), names(ctx_w))) {
+                  incr(mismatches);
+                };
+                print_endline(
+                  Printf.sprintf(
+                    "STATICS-ADAPTON n=%d defs=%d edit=%s k=%d incr_ms=%.2f whole_ms=%.2f reanalyzed=%d",
+                    n,
+                    2 * n,
+                    kind,
+                    k,
+                    incr_ms,
+                    whole_ms,
+                    count,
+                  ),
+                );
               };
               /* the same edit, the context a hash trie */
-              let _ = incremental_trie(e0);
+              let edited = Array.of_list(fst(lets(e1, [])))[2 * k];
               analyses := 0;
-              let (trie, trie_ms) = time(() => incremental_trie(e1));
+              let (_, trie_ms) = time(() => edit_trie(r, 2 * k, edited));
               let trie_count = analyses^;
               let program_names =
                 List.sort(
@@ -241,31 +338,27 @@ let experiment = () => {
                   ),
                   ~compare=String.compare,
                 );
-              if (!Poly.equal(trie_names(trie), program_names)) {
+              if (!
+                    Poly.equal(
+                      trie_names(version(r.depth, r.ids[2 * n - 1])),
+                      program_names,
+                    )) {
                 incr(mismatches);
               };
+              /* back to the program as it was */
+              edit_trie(r, 2 * k, ls0[2 * k]);
               print_endline(
                 Printf.sprintf(
-                  "STATICS-ADAPTON-TRIE n=%d defs=%d edit=%s k=%d trie_ms=%.2f whole_ms=%.2f reanalyzed=%d",
+                  "STATICS-ADAPTON-TRIE n=%d defs=%d edit=%s k=%d trie_ms=%.2f whole_ms=%.2f dev_ms=%.2f dev_again_ms=%.2f reanalyzed=%d",
                   n,
                   2 * n,
                   kind,
                   k,
                   trie_ms,
                   whole_ms,
+                  dev_ms,
+                  dev_again_ms,
                   trie_count,
-                ),
-              );
-              print_endline(
-                Printf.sprintf(
-                  "STATICS-ADAPTON n=%d defs=%d edit=%s k=%d incr_ms=%.2f whole_ms=%.2f reanalyzed=%d",
-                  n,
-                  2 * n,
-                  kind,
-                  k,
-                  incr_ms,
-                  whole_ms,
-                  count,
                 ),
               );
             },
