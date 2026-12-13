@@ -151,10 +151,11 @@ let analyze_trie =
   (m, List.take(ctx_out.entries, fresh));
 };
 
-/* The trie's versions are named by the lets: the context after let [id] is the version ctx-<id>, so the next
-   definition's thunk takes it by name, without forcing the one before. Each definition's thunk analyzes its definition
-   and adds what its pattern binds to the trie, as cells it allocates; only an edited definition's thunk is put again,
-   and every other is forced, finding its edges unchanged unless a lookup's own value changed. */
+/* The trie's versions are named by the lets: the context after let [id] is the version ctx-<id>. The definitions are
+   the steps of an Adapton Loop (adapton-ml#3): a level tree of thunks over them, chunked at whole level [k], each step
+   reading the version before it from a cell and writing its own (by name, so it never changes), analyzing its
+   definition in a thunk of its own, and adding what its pattern binds to the trie. After an edit, only the edited
+   definition's step is put again, and forcing the loop's root repairs only the paths the change marked. */
 let version_name = (id: string) => Adapton.Symbol.text("ctx-" ++ id);
 let version = (depth, id): H.t(Ctx.entry) => {
   H.name: version_name(id),
@@ -162,18 +163,17 @@ let version = (depth, id): H.t(Ctx.entry) => {
   root: Adapton.cell_at(H.node_name(version_name(id), "/")),
 };
 
-let check_def =
+let check_step =
     (
-      (prev, ann, p, def, id): (
-        H.t(Ctx.entry),
-        IdTagged.IdTag.t,
-        Pat.t,
-        Exp.t,
-        string,
-      ),
-    ) => {
-  /* the analysis in a thunk of its own: re-running this one only to copy a leaf beside an edited binding reuses it */
-  let (m, entries) =
+      before: Adapton.cell(H.t(Ctx.entry)),
+      _: Adapton.Symbol.t,
+      (ann, p, def, id): (IdTagged.IdTag.t, Pat.t, Exp.t, string),
+    )
+    : H.t(Ctx.entry) => {
+  let prev = Adapton.get(before);
+  /* the analysis in a thunk of its own: re-running a chunk, or a step only to copy a leaf beside an edited binding,
+     reuses it */
+  let (_, entries) =
     Adapton.memo(
       Adapton.Symbol.text("analyze-" ++ id),
       analyze_trie,
@@ -202,64 +202,21 @@ let check_def =
   if (n == 0) {
     ignore(Adapton.cell(H.node_name(final, "/"), Adapton.get(prev.root)));
   };
-  m;
+  version(prev.depth, id);
 };
 
-type trie_run('m) = {
+type trie_run = {
   depth: int,
   ids: array(string),
-  prevs: array(H.t(Ctx.entry)),
-  handles: array(Adapton.thunk('m)),
-  root: Adapton.thunk(unit),
+  lp:
+    Adapton.Loop.t(
+      (IdTagged.IdTag.t, Pat.t, Exp.t, string),
+      H.t(Ctx.entry),
+    ),
 };
 
-/* A level tree over the definitions: in each range, the definition whose let's symbol has the highest level (the
-   first, on a tie) splits it, so the shape is the symbols', and an insertion or deletion changes only its own path.
-   Each node is a thunk named by its splitting definition that forces its left subtree, its definition, then its right
-   subtree. A change marks the force edges on the path from the changed definition up to the root, O(log n) of them,
-   and forcing the root repairs that path alone. */
-let group =
-    (
-      (l, d, r): (
-        option(Adapton.thunk(unit)),
-        Adapton.thunk('m),
-        option(Adapton.thunk(unit)),
-      ),
-    ) => {
-  Option.iter(l, ~f=t => Adapton.force(t));
-  ignore(Adapton.force(d));
-  Option.iter(r, ~f=t => Adapton.force(t));
-};
-
-let rec level_tree =
-        (ids: array(string), handles: array(Adapton.thunk('m)), lo, hi)
-        : option(Adapton.thunk(unit)) =>
-  if (lo >= hi) {
-    None;
-  } else {
-    let level = i => Adapton.Symbol.level(check_name(ids[i]));
-    let split = ref(lo);
-    for (i in lo + 1 to hi - 1) {
-      if (level(i) > level(split^)) {
-        split := i;
-      };
-    };
-    let s = split^;
-    let l = level_tree(ids, handles, lo, s);
-    let r = level_tree(ids, handles, s + 1, hi);
-    Some(
-      Adapton.thunk(
-        Adapton.Symbol.text("group-" ++ ids[s]),
-        group,
-        (l, handles[s], r),
-      ),
-    );
-  };
-
-let check_name = (id: string) => Adapton.Symbol.text("check-" ++ id);
-
-/* the first run: the empty map, built once, and every definition's thunk put and forced in order */
-let setup_trie = (e: Exp.t) => {
+/* the first run: the empty map, built once, and the loop over the definitions run in order */
+let setup_trie = (~k: int, e: Exp.t): trie_run => {
   let ls = Array.of_list(fst(lets(e, [])));
   let depth = H.depth_for(Array.length(ls));
   let empty = H.empty(~name=Adapton.Symbol.text("ctx"), ~depth);
@@ -267,48 +224,34 @@ let setup_trie = (e: Exp.t) => {
     Array.map(ls, ~f=((let_e: Exp.t, _, _)) =>
       Id.to_string(Exp.rep_id(let_e))
     );
-  let prevs =
-    Array.mapi(ls, ~f=(i, _) => i == 0 ? empty : version(depth, ids[i - 1]));
-  let handles =
-    Array.mapi(
-      ls,
-      ~f=(i, (let_e: Exp.t, p, def)) => {
-        let t =
-          Adapton.thunk(
-            check_name(ids[i]),
-            check_def,
-            (prevs[i], let_e.annotation, p, def, ids[i]),
-          );
-        ignore(Adapton.force(t));
-        t;
-      },
+  let items =
+    Array.mapi(ls, ~f=(i, (let_e: Exp.t, p, def)) =>
+      (
+        Adapton.Symbol.text("def-" ++ ids[i]),
+        (let_e.annotation, p, def, ids[i]),
+      )
     );
-  let root =
-    switch (level_tree(ids, handles, 0, Array.length(ids))) {
-    | Some(t) => t
-    | None => failwith("no definitions")
-    };
-  Adapton.force(root);
+  let lp =
+    Adapton.Loop.make(
+      ~name=Adapton.Symbol.text("defs"),
+      ~k,
+      items,
+      ~init=empty,
+      check_step,
+    );
+  ignore(Adapton.Loop.run(lp));
   {
     depth,
     ids,
-    prevs,
-    handles,
-    root,
+    lp,
   };
 };
 
-/* an edit to definition [j]: its thunk put again with the new definition, as the editor knows which let it edited;
-   then the level tree's root forced, which repairs only the paths a change marked */
-let edit_trie = (r: trie_run(_), j: int, (let_e: Exp.t, p, def)) => {
-  ignore(
-    Adapton.thunk(
-      check_name(r.ids[j]),
-      check_def,
-      (r.prevs[j], let_e.annotation, p, def, r.ids[j]),
-    ),
-  );
-  Adapton.force(r.root);
+/* an edit to definition [j]: its step given the new definition, as the editor knows which let it edited; then the
+   loop's root forced, which repairs only the paths the change marked */
+let edit_trie = (r: trie_run, j: int, (let_e: Exp.t, p, def)) => {
+  Adapton.Loop.replace(r.lp, j, (let_e.annotation, p, def, r.ids[j]));
+  ignore(Adapton.Loop.run(r.lp));
 };
 
 let trie_names = (trie: H.t(Ctx.entry)): list(string) =>
@@ -349,115 +292,143 @@ let time = f => {
   (r, (Stdlib.Sys.time() -. t0) *. 1000.);
 };
 
+let edits = (n: int) =>
+  List.concat_map([0, n / 2, n - 1], ~f=k =>
+    [
+      ("same-type", k, Atom(Int(Bigint.of_int(k + 1000))): Exp.term),
+      ("new-type", k, Atom(Float(1.5)): Exp.term),
+    ]
+  );
+
+let program_names = (ctx_w: Ctx.t) =>
+  List.sort(
+    List.filter(names(ctx_w), ~f=x =>
+      !List.mem(names(ctx0), x, ~equal=String.equal)
+    ),
+    ~compare=String.compare,
+  );
+
 let experiment = () => {
   let mismatches = ref(0);
   List.iter(
     List.concat_map([false, true], ~f=large =>
       List.map([50, 200, 500, 1000, 2500], ~f=n => (large, n))
     ),
-    ~f=((large, n)) =>
-    try(
-      {
+    ~f=((large, n)) => {
+      let shape = large ? "large" : "small";
+      let guard = (what, f) =>
+        try(f()) {
+        | exn =>
+          print_endline(
+            Printf.sprintf(
+              "STATICS-ADAPTON-ERROR shape=%s n=%d defs=%d %s %s",
+              shape,
+              n,
+              2 * n,
+              what,
+              Exn.to_string(exn),
+            ),
+          )
+        };
+      let e0 = term_of_text(program_text(~large, n));
+      /* dev, from scratch and its own path (Statics.mk, its memo warm); and the association list up to 400 */
+      guard("dev", () => {
         Adapton.reset();
-        let e0 = term_of_text(program_text(~large, n));
-        let shape = large ? "large" : "small";
-        /* the association list only at the smaller sizes */
         let with_list = n <= 200;
         if (with_list) {
           ignore(incremental(e0));
         };
-        let r = setup_trie(e0);
-        let ls0 = Array.of_list(fst(lets(e0, [])));
-        /* dev's own path, its memo warm from the unedited program */
         ignore(Statics.mk(CoreSettings.on, ctx0, e0));
-        List.iter([0, n / 2, n - 1], ~f=k => {
-          List.iter(
-            [
-              ("same-type", Atom(Int(Bigint.of_int(k + 1000))): Exp.term),
-              ("new-type", Atom(Float(1.5)): Exp.term),
-            ],
-            ~f=((kind, new_term)) => {
-              let e1 = edit(e0, k, new_term);
-              let (ctx_w, whole_ms) = time(() => whole(e1));
-              let (_, dev_ms) =
-                time(() => Statics.mk(CoreSettings.on, ctx0, e1));
-              let (_, dev_again_ms) =
-                time(() => Statics.mk(CoreSettings.on, ctx0, e1));
-              if (with_list) {
-                /* from the program as it was, already analyzed: one edit */
-                ignore(incremental(e0));
-                analyses := 0;
-                let (ctx_i, incr_ms) = time(() => incremental(e1));
-                let count = analyses^;
-                if (!Poly.equal(names(ctx_i), names(ctx_w))) {
-                  incr(mismatches);
-                };
-                print_endline(
-                  Printf.sprintf(
-                    "STATICS-ADAPTON shape=%s n=%d defs=%d edit=%s k=%d incr_ms=%.2f whole_ms=%.2f reanalyzed=%d",
-                    shape,
-                    n,
-                    2 * n,
-                    kind,
-                    k,
-                    incr_ms,
-                    whole_ms,
-                    count,
-                  ),
-                );
-              };
-              /* the same edit, the context a hash trie */
-              let edited = Array.of_list(fst(lets(e1, [])))[2 * k];
+        List.iter(
+          edits(n),
+          ~f=((kind, k, new_term)) => {
+            let e1 = edit(e0, k, new_term);
+            let (ctx_w, whole_ms) = time(() => whole(e1));
+            let (_, dev_ms) =
+              time(() => Statics.mk(CoreSettings.on, ctx0, e1));
+            let (_, dev_again_ms) =
+              time(() => Statics.mk(CoreSettings.on, ctx0, e1));
+            print_endline(
+              Printf.sprintf(
+                "STATICS-DEV shape=%s n=%d defs=%d edit=%s k=%d whole_ms=%.2f dev_ms=%.2f dev_again_ms=%.2f",
+                shape,
+                n,
+                2 * n,
+                kind,
+                k,
+                whole_ms,
+                dev_ms,
+                dev_again_ms,
+              ),
+            );
+            if (with_list) {
+              ignore(incremental(e0));
               analyses := 0;
-              let (_, trie_ms) = time(() => edit_trie(r, 2 * k, edited));
-              let trie_count = analyses^;
-              let program_names =
-                List.sort(
-                  List.filter(names(ctx_w), ~f=x =>
-                    !List.mem(names(ctx0), x, ~equal=String.equal)
-                  ),
-                  ~compare=String.compare,
-                );
-              if (!
-                    Poly.equal(
-                      trie_names(version(r.depth, r.ids[2 * n - 1])),
-                      program_names,
-                    )) {
+              let (ctx_i, incr_ms) = time(() => incremental(e1));
+              if (!Poly.equal(names(ctx_i), names(ctx_w))) {
                 incr(mismatches);
               };
-              /* back to the program as it was */
-              edit_trie(r, 2 * k, ls0[2 * k]);
               print_endline(
                 Printf.sprintf(
-                  "STATICS-ADAPTON-TRIE shape=%s n=%d defs=%d edit=%s k=%d trie_ms=%.2f whole_ms=%.2f dev_ms=%.2f dev_again_ms=%.2f reanalyzed=%d",
+                  "STATICS-ADAPTON shape=%s n=%d defs=%d edit=%s k=%d incr_ms=%.2f reanalyzed=%d",
                   shape,
                   n,
                   2 * n,
                   kind,
                   k,
-                  trie_ms,
-                  whole_ms,
-                  dev_ms,
-                  dev_again_ms,
-                  trie_count,
+                  incr_ms,
+                  analyses^,
                 ),
               );
-            },
-          )
-        });
-      }
-    ) {
-    | exn =>
-      print_endline(
-        Printf.sprintf(
-          "STATICS-ADAPTON-ERROR shape=%s n=%d defs=%d %s",
-          large ? "large" : "small",
-          n,
-          2 * n,
-          Exn.to_string(exn),
-        ),
-      )
-    }
+            };
+          },
+        );
+      });
+      /* the hash trie, its loop chunked at whole level kc */
+      List.iter([0, 2, 4], ~f=kc =>
+        guard(
+          Printf.sprintf("trie kc=%d", kc),
+          () => {
+            Adapton.reset();
+            let r = setup_trie(~k=kc, e0);
+            let ls0 = Array.of_list(fst(lets(e0, [])));
+            List.iter(
+              edits(n),
+              ~f=((kind, k, new_term)) => {
+                let e1 = edit(e0, k, new_term);
+                let edited = Array.of_list(fst(lets(e1, [])))[2 * k];
+                analyses := 0;
+                let (_, trie_ms) = time(() => edit_trie(r, 2 * k, edited));
+                let count = analyses^;
+                if (kc == 0
+                    && !
+                         Poly.equal(
+                           trie_names(version(r.depth, r.ids[2 * n - 1])),
+                           program_names(whole(e1)),
+                         )) {
+                  incr(mismatches);
+                };
+                edit_trie(r, 2 * k, ls0[2 * k]);
+                print_endline(
+                  Printf.sprintf(
+                    "STATICS-ADAPTON-TRIE shape=%s n=%d defs=%d edit=%s k=%d kc=%d chunks=%d trie_ms=%.2f reanalyzed=%d",
+                    shape,
+                    n,
+                    2 * n,
+                    kind,
+                    k,
+                    kc,
+                    Adapton.Loop.chunk_count(r.lp),
+                    trie_ms,
+                    count,
+                  ),
+                );
+              },
+            );
+          },
+        )
+      );
+    },
   );
   () =>
     Alcotest.(check(int))(
