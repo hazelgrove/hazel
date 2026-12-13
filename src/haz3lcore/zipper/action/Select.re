@@ -587,9 +587,9 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
 };
 
 /* Select a term by its id using term_data extremes, without
- * needing to navigate to the term first. Used directly by current_term,
- * and as fallback for terms whose id doesn't correspond to any tile
- * (e.g., Ap from juxtaposition, where MakeTerm assigns a fresh id). */
+ * needing to navigate to the term first. current_term ends here; `term`
+ * also falls back to it for terms whose id doesn't correspond to any
+ * tile (e.g., Ap from juxtaposition, where MakeTerm assigns a fresh id). */
 let term_by_extremes = (id: Id.t, term_data: TermData.t, z: t): option(t) =>
   switch (TermData.extreme_ids(id, term_data)) {
   | Some((lid, rid)) when Id.equal(lid, rid) =>
