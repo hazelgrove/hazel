@@ -2319,8 +2319,10 @@ let failed_test_view = (~parent, ~drawers, info: info): View.t => {
     |> Option.map(~f=latest => {
          let count = List.length(samples);
          let runs = count == 1 ? "run" : "runs";
-         let label =
-           "✗ failed (" ++ string_of_int(count) ++ " " ++ runs ++ ")";
+         let count_label =
+           string_of_int(count)
+           ++ (count >= Sample.Map.max_failed_runs ? "+" : "");
+         let label = "✗ failed (" ++ count_label ++ " " ++ runs ++ ")";
          let toggle = () =>
            parent(
              Probe(

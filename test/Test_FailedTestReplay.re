@@ -259,6 +259,128 @@ let placement = () => {
   check(int, "no second drawer", 0, Id.Map.length(drawers(manual)));
 };
 
+let failure_marker = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let actions: ref(list(Cell.Update.t)) = ref([]);
+  let inject = action => {
+    actions := [action, ...actions^];
+    Ui_effect.Ignore;
+  };
+  let chip = (cell: Cell.Model.t) => {
+    actions := [];
+    let (id, entry) = List.hd_exn(Id.Map.to_alist(drawers(cell)));
+    let refractors = zipper(cell).refractors;
+    let piece =
+      CachedSyntax.refractor_syntax_piece(
+        id,
+        cell.editor.editor.syntax.term_data,
+      );
+    let info =
+      ProjectorInfo.mk_info(
+        Refractors.to_projector(piece, id, entry),
+        ~test_drawer=entry.test_drawer,
+        ~stepping=refractors.stepping,
+        ~statics=cell.editor.statics.info_map,
+        ~sample_focus=refractors.sample_focus,
+        ~dynamics=cell.editor.dynamics,
+        ~elaborated=None,
+      );
+    let view =
+      ProbeProj.failed_test_view(
+        ~parent=
+          fun
+          | Probe(action) => inject(MainEditor(Perform(Probe(action))))
+          | _ => fail("Expected a probe action from the failure marker"),
+        ~drawers=ProjectorBase.View.no_drawers,
+        info,
+      );
+    switch (view.offside) {
+    | Some(node) => H.unsafe_convert_exn(node)
+    | None => fail("Expected a failure marker")
+    };
+  };
+  let click = node =>
+    H.User_actions.click_on(
+      node,
+      ~extra_event_fields=[
+        (
+          "stopPropagation",
+          Js_of_ocaml.Js.Unsafe.inject(
+            Js_of_ocaml.Js.wrap_callback(() => ()),
+          ),
+        ),
+      ],
+    );
+  let dispatch = cell =>
+    switch (actions^) {
+    | [action] => act(action, cell)
+    | actions =>
+      failf("Expected one replay action, got %d", List.length(actions))
+    };
+  let small =
+    run("let check = fun x -> test x < 0 end in check(1); check(2); ()");
+  check(
+    string,
+    "uncapped marker count",
+    "✗ failed (2 runs)",
+    H.inner_text(chip(small)),
+  );
+  let calls =
+    List.init(15, ~f=i => Printf.sprintf("check(%d); ", i + 1))
+    |> String.concat(~sep="");
+  let capped =
+    run("let check = fun x -> test x < 0 end in " ++ calls ++ "()");
+  let marker = chip(capped);
+  check(
+    string,
+    "capped marker count",
+    "✗ failed (11+ runs)",
+    H.inner_text(marker),
+  );
+  click(marker);
+  let opened = dispatch(capped);
+  expect("15 < 0", opened);
+  let picker =
+    switch (zipper(opened).refractors.stepping) {
+    | Some(span) =>
+      actions := [];
+      Web.ProbeSteps.failed_run_picker(
+        ~pick=
+          s =>
+            inject(
+              MainEditor(
+                Perform(Probe(ShowSteps(Sample.ref_of_sample(s)))),
+              ),
+            ),
+        span,
+        samples(opened),
+      )
+      |> List.hd_exn
+      |> H.unsafe_convert_exn;
+    | None => fail("Expected an open replay")
+    };
+  let options =
+    H.select(picker, ~selector="option") |> List.map(~f=H.inner_text);
+  check(
+    list(string),
+    "first ten failures and the latest",
+    List.init(10, ~f=i => "Failure " ++ string_of_int(i + 1))
+    @ ["Latest failure"],
+    options,
+  );
+  H.User_actions.change(picker, ~value="0");
+  let first = dispatch(opened);
+  expect("1 < 0", first);
+  click(chip(first));
+  let closed = dispatch(first);
+  check(
+    bool,
+    "the marker closes the stepper",
+    true,
+    Option.is_none(closed.result.probe_steps),
+  );
+};
+
 let tests = (
   "FailedTestReplay",
   [
@@ -279,5 +401,6 @@ let tests = (
       edit_to_pass,
     ),
     test_case("Only place a drawer where needed", `Quick, placement),
+    test_case("Failure marker and capped run picker", `Quick, failure_marker),
   ],
 );

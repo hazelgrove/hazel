@@ -257,6 +257,7 @@ module Map = {
     );
 
   let max_early_failed_runs = 10;
+  let max_failed_runs = max_early_failed_runs + 1;
 
   /* Raw samples are newest-first. Drop the middle failures without
    * dropping ordinary probe samples on the same predicate. */
@@ -265,7 +266,7 @@ module Map = {
       List.count(samples, ~f=(s: sample) =>
         equal_origin(s.origin, FailedTest)
       );
-    if (failures <= max_early_failed_runs + 1) {
+    if (failures <= max_failed_runs) {
       samples;
     } else {
       let seen = ref(0);

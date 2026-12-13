@@ -340,10 +340,11 @@ let failed_run_picker =
     (~pick, selected: Sample.span_ref, samples: list(Sample.t)) => {
   Virtual_dom.Vdom.(
     Node.(
+      let count = List.length(samples);
       switch (
         List.findi(samples, ~f=(_, s) => Sample.ref_matches(selected, s))
       ) {
-      | Some((index, _)) when List.length(samples) > 1 => [
+      | Some((index, _)) when count > 1 => [
           select(
             ~attrs=[
               Attr.classes(["failed-test-run-picker"]),
@@ -361,7 +362,12 @@ let failed_run_picker =
                   Attr.value(string_of_int(i)),
                   ...i == index ? [Attr.selected] : [],
                 ],
-                [text("Failure " ++ string_of_int(i + 1))],
+                [
+                  text(
+                    count >= Sample.Map.max_failed_runs && i == count - 1
+                      ? "Latest failure" : "Failure " ++ string_of_int(i + 1),
+                  ),
+                ],
               )
             ),
           ),
