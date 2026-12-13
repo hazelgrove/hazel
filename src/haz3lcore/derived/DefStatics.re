@@ -25,6 +25,10 @@ type item = {
   d_ctx_out: Ctx.t,
   d_elab: Exp.t, /* elaboration of the hollow item; a member's, its module of it */
   d_hole: option(Id.t), /* the body hole's id (None: trailing exp, member) */
+  /* patterns whose scope is the items after this one, which the hollow
+     analysis gave its body hole (removed from their co_ctx): summing
+     adds the uses below */
+  d_binders: list(Id.t),
   /* a member's signature items, each typed outside its module */
   d_sig: list(Sig.t),
   /* the names a member exports, which its module uses by exporting them */
@@ -46,6 +50,7 @@ and sum = {
   s_wit: SubexpProbeTargets.t,
   s_co: CoCtx.t,
   s_elab: option(Exp.t), /* None on an unexpected elab shape */
+  s_syn: option(Typ.t), /* the root's synthesized type, a member's None */
   s_free: list(string),
   s_tfree: list(string),
   s_holes: bool, /* a real hole at or below */
@@ -123,13 +128,23 @@ let rec strip = (e: Exp.t): Exp.t =>
   };
 
 /* a chain item's body, and the item rebuilt around another body */
-let split_body = (item: Exp.t): option((Exp.t, Exp.t => Exp.term)) =>
+/* what an item binds over its body, which the whole program's analysis
+   reads from the body: a binder's uses, an alias's escape from the
+   body's type */
+type scope =
+  | Binds(Pat.t)
+  | Aliases(TPat.t, Typ.t)
+  | Plain;
+
+let split_body = (item: Exp.t): option((Exp.t, Exp.t => Exp.term, scope)) =>
   switch (item.term) {
-  | Let(p, d, body) => Some((body, (b => Let(p, d, b))))
-  | TyAlias(tp, ty, body) => Some((body, (b => TyAlias(tp, ty, b))))
-  | ModuleExp(mp, d, body) => Some((body, (b => ModuleExp(mp, d, b))))
-  | Seq(e, body) => Some((body, (b => Seq(e, b))))
-  | Filter(f, body) => Some((body, (b => Filter(f, b))))
+  | Let(p, d, body) => Some((body, (b => Let(p, d, b)), Binds(p)))
+  | TyAlias(tp, ty, body) =>
+    Some((body, (b => TyAlias(tp, ty, b)), Aliases(tp, ty)))
+  | ModuleExp(mp, d, body) =>
+    Some((body, (b => ModuleExp(mp, d, b)), Binds(MPat.to_pat(mp))))
+  | Seq(e, body) => Some((body, (b => Seq(e, b)), Plain))
+  | Filter(f, body) => Some((body, (b => Filter(f, b)), Plain))
   /* these have bodies, but aren't split yet: a `use` changes the use
      mode for everything below it, not a binding, so the rest of the
      program stays one item (a speed loss only) */
@@ -182,7 +197,7 @@ let split_body = (item: Exp.t): option((Exp.t, Exp.t => Exp.term)) =>
    in the tail: the wrapper has info and elaboration of its own */
 let rec chain = (e: Exp.t): list(Exp.t) =>
   switch (split_body(e)) {
-  | Some((body, _)) => [e, ...chain(body)]
+  | Some((body, _, _)) => [e, ...chain(body)]
   | None => [e]
   };
 
@@ -561,6 +576,51 @@ let remerge =
     List.rev(changes),
   );
 
+/* [co] without the uses [ids] made: scaffolding standing for terms */
+let without_uses = (ids: list(Id.t), co: CoCtx.t): CoCtx.t =>
+  List.filter_map(
+    ((n, es)) =>
+      switch (
+        List.filter(
+          (e: CoCtx.entry) => !List.exists(Id.equal(e.id), ids),
+          es,
+        )
+      ) {
+      | [] => None
+      | es => Some((n, es))
+      },
+    CoCtx.to_list(co),
+  );
+
+/* [map]'s patterns scoped over [h], the hole a hollow analysis put for
+   what follows, without that use; and their ids */
+let hollow_binders =
+    (h: Id.t, map: Statics.Map.t): (Statics.Map.t, list(Id.t)) =>
+  Id.Map.fold(
+    (id, info: Info.t, (m, ids)) =>
+      switch (info) {
+      | InfoPat(i)
+          when
+            List.exists(
+              (e: CoCtx.entry) => Id.equal(e.id, h),
+              Option.value(~default=[], CoCtx.lookup(i.co_ctx, "$hole")),
+            ) => (
+          Id.Map.add(
+            id,
+            Info.InfoPat({
+              ...i,
+              co_ctx: without_uses([h], i.co_ctx),
+            }),
+            m,
+          ),
+          [id, ...ids],
+        )
+      | _ => (m, ids)
+      },
+    map,
+    (map, []),
+  );
+
 /* CoCtx.union([a, b]) in a pass over each, where its name lookups are
    linear: b's names a lacks (newest first), then a's (b's uses after
    their own). [b] is a union's or a filter of one, so its names are
@@ -658,6 +718,37 @@ let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
         it.d_exports,
       );
 
+/* a pattern's ids, its subpatterns' included */
+let pat_ids = (p: Pat.t): list(Id.t) => {
+  let acc = ref([]);
+  let grab = (cont, x: Pat.t) => {
+    acc := IdTagged.ids(x) @ acc^;
+    cont(x);
+  };
+  ignore(Pat.map_term(~f_pat=grab, p));
+  acc^;
+};
+
+/* the type a type alias's scope synthesizes, [ty] its body's: the alias
+   doesn't escape it, as Statics' TyAlias has it */
+let alias_escape = (ctx: Ctx.t, tp: TPat.t, utyp: Typ.t, ty: Typ.t): Typ.t =>
+  switch (tp.term) {
+  | Var(written) when !Ctx.is_base_typ(written) =>
+    let (bound, utyp) =
+      switch (Typ.unshadow(ctx, written)) {
+      | None => (tp, utyp)
+      | Some(name) => (
+          TPat.rename(name, tp),
+          Typ.rename_var(written, name, utyp),
+        )
+      };
+    Typ.subst(Typ.alias_def(ctx, bound, utyp), bound, ty);
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => ty
+  };
+
 /* [it] summed over the sum below. item statics hollows the continuation,
    so a spine root's info misses later items. the evaluator's reuse
    gating reads a root's elab_term, probe_targets and co_ctx, so each
@@ -729,10 +820,12 @@ let summarize =
     | None => Statics.Map.lookup_exp(it.d_id, it.d_map)
     | Some(_) => None
     };
+  /* without the body hole, which no whole-program info holds */
   let raw_co =
     switch (Id.Map.find_opt(it.d_id, it.d_map)) {
     | Some(InfoExp({co_ctx, _}))
-    | Some(InfoMod({co_ctx, _})) => co_ctx
+    | Some(InfoMod({co_ctx, _})) =>
+      without_uses(Option.to_list(it.d_hole), co_ctx)
     | _ => CoCtx.empty
     };
   let s_co =
@@ -745,14 +838,87 @@ let summarize =
             co,
           ),
     );
+  let split = split_body(it.d_node);
   /* the item's node over the item below, as the program holds it */
   let node =
-    switch (split_body(it.d_node), below) {
-    | (Some((_, rebuild)), Some(s)) => {
+    switch (split, below) {
+    | (Some((_, rebuild, _)), Some(s)) => {
         ...it.d_node,
         term: rebuild(s.s_item.d_node),
       }
     | _ => it.d_node
+    };
+  /* the type the root synthesizes: its body's, which the hollow item's
+     hole stood for. a tail item's is its own */
+  let s_syn =
+    switch (raw, it.d_hole, split) {
+    | (None, _, _) => None
+    | (Some(raw), None, _) => Some(raw.elab_syn_ty)
+    | (Some(_), Some(_), Some((_, _, scope))) =>
+      Option.bind(below, s => s.s_syn)
+      |> Option.map(ty =>
+           switch (scope) {
+           | Aliases(tp, utyp) => alias_escape(it.d_ctx_in, tp, utyp, ty)
+           | Binds(_)
+           | Plain => ty
+           }
+         )
+    | (Some(_), Some(_), None) => None
+    };
+  /* a binder's scope is the items below: its uses there, and so its
+     unused warning */
+  let binders =
+    List.filter_map(
+      id =>
+        switch (Id.Map.find_opt(id, it.d_map)) {
+        | Some(InfoPat(i)) =>
+          let co_ctx = co_union(i.co_ctx, co);
+          Some((
+            id,
+            Info.InfoPat({
+              ...i,
+              co_ctx,
+              warnings:
+                List.filter(
+                  (w: Warning.list_item) =>
+                    switch (w) {
+                    | Pat(UnusedVar(_)) => false
+                    | TPat(_)
+                    | Typ(_) => true
+                    },
+                  i.warnings,
+                )
+                /* a function definition's wrappers carry its name's */
+                @ (
+                  switch (Pat.binder(i.user_term).term) {
+                  | Var(name) => Warning.var_is_unused(co_ctx, name)
+                  | _ => []
+                  }
+                ),
+            }),
+          ));
+        | _ => None
+        },
+      it.d_binders,
+    );
+  /* a member's scope is the members after it, as its module has it */
+  let binders =
+    switch (src, Id.Map.find_opt(it.d_id, it.d_map)) {
+    | (Some(item), Some(InfoMod(i))) =>
+      List.map(
+        id =>
+          (
+            id,
+            Info.InfoMod({
+              ...i,
+              co_ctx: s_co,
+              scope_co_ctx: co_union(i.scope_co_ctx, co),
+            }),
+          ),
+        IdTagged.ids(item),
+      )
+      @ binders
+    | _ => binders
     };
   /* at each of the root's ids (a case has several); a tail item's suffix
      is itself */
@@ -764,6 +930,15 @@ let summarize =
         user_term: node,
         ancestors: parent,
       };
+      let raw =
+        switch (s_syn) {
+        | Some(syn) => {
+            ...raw,
+            elab_syn_ty: syn,
+            ty: Statics.fixed_typ(raw.ctx, raw.ana, syn),
+          }
+        | None => raw
+        };
       let info =
         Info.InfoExp(
           switch (it.d_hole) {
@@ -778,10 +953,10 @@ let summarize =
         );
       List.fold_left(
         (m, id) => Id.Map.add(id, info, m),
-        Id.Map.empty,
+        Id.Map.of_list(binders),
         IdTagged.ids(it.d_node),
       );
-    | None => Id.Map.empty
+    | None => Id.Map.of_list(binders)
     };
   {
     s_item: it,
@@ -790,6 +965,7 @@ let summarize =
     s_wit: SubexpProbeTargets.union(probes_in(~probe_ids, it), wit),
     s_co,
     s_elab,
+    s_syn,
     s_free:
       List.sort_uniq(
         String.compare,
@@ -1280,22 +1456,6 @@ let same_binding = (a: Exp.t, b: Exp.t): bool => {
   );
 };
 
-/* [co] without the uses [ids] made: scaffolding standing for terms */
-let without_uses = (ids: list(Id.t), co: CoCtx.t): CoCtx.t =>
-  List.filter_map(
-    ((n, es)) =>
-      switch (
-        List.filter(
-          (e: CoCtx.entry) => !List.exists(Id.equal(e.id), ids),
-          es,
-        )
-      ) {
-      | [] => None
-      | es => Some((n, es))
-      },
-    CoCtx.to_list(co),
-  );
-
 /* the module item's own analysis on a surrogate def (hole : ty), which
    skips the def's co_ctx/probe view of its members, replicated by the
    caller. a member's is its module's analysis of it (Statics.mk_segment),
@@ -1591,7 +1751,7 @@ and calc_plain_item =
   let hole = Exp.fresh(EmptyHole);
   let (is_tail, hollow_term) =
     switch (split_body(node)) {
-    | Some((_, rebuild)) => (false, rebuild(hole))
+    | Some((_, rebuild, _)) => (false, rebuild(hole))
     | None => (true, node.term) /* trailing expression: type as-is */
     };
   let hollow = {
@@ -1670,7 +1830,13 @@ and calc_plain_item =
     };
   /* the hole is scaffolding, not program: keep it out of the merged
      whole-program view (ctx_out was already read above) */
-  let map = is_tail ? map : Id.Map.remove(Exp.rep_id(hole), map);
+  let (map, binders) =
+    is_tail
+      ? (map, [])
+      : hollow_binders(
+          Exp.rep_id(hole),
+          Id.Map.remove(Exp.rep_id(hole), map),
+        );
   {
     d_id: Exp.rep_id(node),
     d_node: node,
@@ -1684,6 +1850,7 @@ and calc_plain_item =
     d_ctx_out: ctx_out,
     d_elab: elab,
     d_hole: is_tail ? None : Some(Exp.rep_id(hole)),
+    d_binders: binders,
     d_sig: [],
     d_used: [],
     d_members: [],
@@ -1782,6 +1949,7 @@ and calc_member =
       )
     | _ => map
     };
+  let (map, binders) = hollow_binders(tail_id, map);
   /* a bare expression item's info is its expression's */
   let free =
     switch (Id.Map.find_opt(rep, map)) {
@@ -1802,6 +1970,7 @@ and calc_member =
     d_ctx_out: ctx_out,
     d_elab: elab,
     d_hole: None,
+    d_binders: binders,
     d_sig,
     d_used: input.i_exported,
     d_members: [],
@@ -2011,19 +2180,25 @@ and calc_module_item =
     /* member elabs in order, as Statics' `Module` arm builds the value */
     let module_value = module_elab(def, Option.bind(top, s => s.s_elab));
     /* the members' co_ctx/witnesses, which the surrogate def lacks */
-    let with_members = (raw: Info.exp): Info.exp =>
+    let with_members = (raw: Info.exp): Info.exp => {
+      let co = without_uses(sur.u_scaffold, raw.co_ctx);
       switch (top) {
       | Some(s) => {
           ...raw,
-          co_ctx: co_union(raw.co_ctx, s.s_co),
+          co_ctx: co_union(co, s.s_co),
           probe_targets: SubexpProbeTargets.union(raw.probe_targets, s.s_wit),
         }
-      | None => raw
+      | None => {
+          ...raw,
+          co_ctx: co,
+        }
       };
+    };
     /* the literal's info must look whole too: the evaluator reuses the
        module value recorded at this id while its elab is unchanged */
+    let (u_map, binders) = hollow_binders(sur.u_hole, sur.u_map);
     let wrap =
-      switch (Statics.Map.lookup_exp(rep, sur.u_map)) {
+      switch (Statics.Map.lookup_exp(rep, u_map)) {
       | Some(raw) =>
         let info =
           Info.InfoExp({
@@ -2035,10 +2210,10 @@ and calc_module_item =
           });
         List.fold_left(
           (m, id) => Id.Map.add(id, info, m),
-          sur.u_map,
+          u_map,
           IdTagged.ids(def),
         );
-      | None => sur.u_map
+      | None => u_map
       };
     /* the item root likewise (from this fresh map, so the patch stays
        idempotent); a member's without the surrogate's holes */
@@ -2142,6 +2317,7 @@ and calc_module_item =
             | Top(_) => Some(sur.u_hole)
             | Member(_) => None
             },
+          d_binders: binders,
           d_sig: sur.u_sig,
           d_used:
             switch (sur.u_input) {
@@ -2248,6 +2424,7 @@ and calc_member_chain =
           ),
         },
         d_hole: None,
+        d_binders: [],
         d_sig: [],
         d_used: [],
         d_members: links,

@@ -625,6 +625,13 @@ let small = [
       [],
     ),
   ),
+  /* the unused binder's warning and each root's type, as the inspector
+     reads them */
+  test_case(
+    "an unused binder above a used one",
+    `Quick,
+    script("let x = 1 in\nlet y = 2 in\ny + 1", [token("2", "3")]),
+  ),
   test_case(
     "unused binders with a hole in scope",
     `Quick,
