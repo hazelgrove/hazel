@@ -514,10 +514,12 @@ let piece_matches_shard = (piece: Piece.t, shard: Piece.t): bool =>
       && (
         switch (t2.shards) {
         | [s] => List.mem(t1.shards, s, ~equal=Poly.equal)
-        | _ => false
+        | []
+        | [_, _, ..._] => false
         }
       )
-    | _ => false
+    | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
+    | (Grout(_) | Secondary(_) | Projector(_), _) => false
     }
   );
 
@@ -526,12 +528,12 @@ let shard_range_by_walking = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let pl = neighbors =>
     switch (neighbors) {
     | (_, Some(piece)) => piece_matches_shard(piece, l)
-    | _ => false
+    | (_, None) => false
     };
   let pr = neighbors =>
     switch (neighbors) {
     | (Some(piece), _) => piece_matches_shard(piece, r)
-    | _ => false
+    | (None, _) => false
     };
   let* z =
     pl(Zipper.generalized_neighbors(z))
@@ -584,6 +586,25 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   };
 };
 
+/* Select a term by its id using term_data extremes, without
+ * needing to navigate to the term first. current_term ends here; `term`
+ * also falls back to it for terms whose id doesn't correspond to any
+ * tile (e.g., Ap from juxtaposition, where MakeTerm assigns a fresh id). */
+let term_by_extremes = (id: Id.t, term_data: TermData.t, z: t): option(t) =>
+  switch (TermData.extreme_ids(id, term_data)) {
+  | Some((lid, rid)) when Id.equal(lid, rid) =>
+    /* Term bounded by a single tile (parens, brackets, a literal,
+     * etc.): select that tile by id. With current term_data,
+     * shard_range gives the same run (see Test_Move's single-tile
+     * test), but term_data can lag the zipper: right after typing into
+     * a hole, the extreme is still the hole's Grout, under the new
+     * tile's id (Test_Undo's SetModel case). */
+    tile(lid, z)
+  | _ =>
+    let* (l, r) = TermData.extremes_shards(id, term_data);
+    shard_range(l, r, z);
+  };
+
 /* Select the currently indicated term. Optionally, we can consider
  * definitions to not include their bodies, and we can consider case
  * rules as separate pseudo-terms. */
@@ -603,33 +624,9 @@ let current_term =
     containing_rule(z)
   | _ =>
     let* id = current_term_id(z);
-    switch (TermData.extreme_ids(id, term_data)) {
-    | Some((lid, rid)) when Id.equal(lid, rid) =>
-      /* Term bounded by a single tile (parens, brackets, a literal,
-       * etc.): select that tile by id. With current term_data,
-       * shard_range gives the same run (see Test_Move's single-tile
-       * test), but term_data can lag the zipper: right after typing into
-       * a hole, the extreme is still the hole's Grout, under the new
-       * tile's id (Test_Undo's SetModel case). */
-      tile(lid, z)
-    | _ =>
-      let* (l, r) = TermData.extremes_shards(id, term_data);
-      shard_range(l, r, z);
-    };
+    term_by_extremes(id, term_data, z);
   };
 };
-
-/* Select a term by its id using term_data extremes, without
- * needing to navigate to the term first. Used as fallback for
- * terms whose id doesn't correspond to any tile (e.g., Ap from
- * juxtaposition, where MakeTerm assigns a fresh id). */
-let term_by_extremes = (id: Id.t, term_data: TermData.t, z: t): option(t) =>
-  switch (TermData.extreme_ids(id, term_data)) {
-  | Some((lid, rid)) when Id.equal(lid, rid) => tile(lid, z)
-  | _ =>
-    let* (l, r) = TermData.extremes_shards(id, term_data);
-    shard_range(l, r, z);
-  };
 
 /* Select a term by id. Navigates to the term and uses current_term
  * (which applies special cases for defs, case rules, comma→parens).
