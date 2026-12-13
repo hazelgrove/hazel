@@ -313,12 +313,6 @@ let find_with_rest:
     go(xs, []);
   };
 
-let assoc_err = (x, xs, err: string) =>
-  switch (List.Assoc.find(~equal=Poly.equal, xs, x)) {
-  | None => failwith(err)
-  | Some(y) => y
-  };
-
 /* Give a list of optional 'a, split the
  * list up using the Nones as dividers */
 let split_at_nones = (xs: list(option('a))): list(list('a)) => {
