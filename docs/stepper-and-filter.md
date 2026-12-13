@@ -8,36 +8,35 @@ See
 [POPL'19 Live Functional Programming with Typed Holes](https://doi.org/10.1145/3291622)
 for semantics on the small step evaluator.
 
-PR #462 use substitution for function application, while Hazel 3 turns
-to a environment based evaluator.
+PR #462 used substitution for function application, while Hazel 3
+turned to an environment-based evaluator.
 [PR #902](https://github.com/hazelgrove/hazel/pull/902) adapted the
-older small step evaluator to Hazel 3, i.e. use environment for
-evaluation. The adaptation work is mostly done by now (Apr, 2023), but
-there are many possible improvements, both on the semantics and the UI.
+older small step evaluator to Hazel 3, at first evaluating with
+environments.
 
 ### Semantics
 
-The updated small step evaluator deploys the environment-based
-evaluation scheme, which means we have to consider environment during
-decomposition and composition. The duplication of closure can be
-eliminated by careful consideration, but due to the lack of binding
-information, we cannot really solve the problem of nested closure. For
-example:
-```ocaml
-let a = ... in
-let b = ... in
-let c = ... in
-let y = fun x -> x in
-let z = y(fun x -> x) in
-```
-We noticed that in the closure of the second function literal
-`fun x -> x`, there is an entry from variable `y` to closed function
-literal `Closure(env_y, fun x -> x)`. These two closure both contains
-variable `a, b, c, d` and can be somehow shared.
+The small step evaluator (`EvaluatorStep.re`) steps by substitution,
+unlike the big-step evaluator. Both are instances of the shared
+`Transition` functor, which takes a `~mode`:
 
-This problem can be partially (or mostly) solution by close the function
-literal during elaboration, but this should better goes directly into
-*the* evaluator, not the small-step one.
+- `Evaluator.re` (and `ValueChecker.re`) run `Transition` with
+  `` ~mode=`Environment ``: bound variables live in environments and
+  function values become closures.
+- `EvaluatorStep.re`'s `Decompose` and `TakeStep` run `Transition` with
+  `` ~mode=`Substitution ``: each step substitutes bound values directly
+  into the term, so the expression the stepper shows is the whole
+  program state. After a step, `take_step` composes the result back
+  into its evaluation context and substitutes the empty environment
+  into it (`Substitution.in_exp(Environment.empty)`), so no closures
+  are left in the displayed term.
+
+Filters are the one place environments survive in the stepper. Each
+filter is paired with the environment it was defined in
+(`ScopedFilters`), and when `walk` crosses a `Closure` frame in the
+evaluation context it updates the current environment, so variables in
+filter patterns resolve against the scope where the filter was written,
+not where the candidate step happens to be.
 
 ### User Interface
 
