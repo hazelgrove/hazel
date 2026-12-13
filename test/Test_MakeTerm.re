@@ -61,6 +61,49 @@ let typed_parses_agree = (s: string) => {
   );
 };
 
+/* Parse [s], then check MakeTerm.skel_of against Segment.skel for every
+   level the parse recorded, at every sort: reuse must never change a skel */
+let reused_skels_match = (s: string) => {
+  let seg =
+    Haz3lcore.Parser.to_segment(~root=Exp, s)
+    |> Option.value_exn(~message="Failed to parse: " ++ s);
+  let _: Haz3lcore.MakeTerm.t = Haz3lcore.MakeTerm.go_impl(seg);
+  let sorts =
+    Language.(
+      List.map(~f=d => Sort.Drv(d), DrvSort.all)
+      @ Sort.[Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat]
+    );
+  Stdlib.Hashtbl.iter(
+    (_, l: Haz3lcore.Segment.SecondaryCollection.level) =>
+      List.iter(
+        ~f=
+          sort =>
+            check(
+              bool,
+              Language.Sort.show(sort) ++ " skel of a level in " ++ s,
+              true,
+              Poly.equal(
+                Haz3lcore.MakeTerm.skel_of(~sort, l.l_seg),
+                Haz3lcore.Segment.skel(~sort, l.l_seg),
+              ),
+            ),
+        sorts,
+      ),
+    Haz3lcore.MakeTerm.levels^,
+  );
+  check(
+    bool,
+    "some level of " ++ s ++ " has a skel to reuse",
+    true,
+    Stdlib.Hashtbl.fold(
+      (_, l: Haz3lcore.Segment.SecondaryCollection.level, found) =>
+        found || Option.is_some(l.l_skel),
+      Haz3lcore.MakeTerm.levels^,
+      false,
+    ),
+  );
+};
+
 /* The form of a module or signature item, to pin how items split */
 let mod_form = (m: Language.Mod.t): string =>
   switch (m.term) {
@@ -628,7 +671,9 @@ let tests =
       ),
       /* A missing `;` leaves concave grout between items, which only a
          Mod/Sig-sorted skel reads as an item separator, so the Exp-sorted
-         skel recorded by secondary collection must not be reused there */
+         skel recorded by secondary collection must not be reused there.
+         These two pin how such items mold today; the reuse contract
+         itself is checked by "Reused skels match" below */
       test_case("Module items stay apart across a missing `;`", `Quick, () =>
         switch (parse_exp({|{ let x = 1 let y = 2 }|}).term) {
         | Module(items) =>
@@ -656,6 +701,19 @@ let tests =
           )
         | _ => Alcotest.fail("expected a let ascribed a signature")
         }
+      ),
+      /* MakeTerm.skel_of reuses a skel only where it equals
+         Segment.skel(~sort, seg), for every recorded level and sort */
+      test_case("Reused skels match Segment.skel at every sort", `Quick, () =>
+        List.iter(
+          ~f=reused_skels_match,
+          [
+            {|{ let x = 1 let y = 2 }|},
+            {|let s : { let x : Int let y : Int } = ? in s|},
+            {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
+            "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
+          ],
+        )
       ),
       /* a parse makes the ids of terms it builds itself (a singleton
          labeled tuple, a cross-sort hole, a pattern label's hole, a stray
