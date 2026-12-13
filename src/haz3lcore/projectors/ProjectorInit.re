@@ -73,6 +73,7 @@ let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
   | TextArea
   | Livelit
   | Card
+  | HTML
   | Keybinding
   | Color
   | Table

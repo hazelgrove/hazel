@@ -71,7 +71,9 @@ module Update = {
         Escape(_) |
         EscapeToLineEnd(_) |
         NewlineInString |
-        JoinTextLines(_),
+        JoinTextLines(_) |
+        SetModelQuiet(_) |
+        TogglePlacement,
       )
     | Reparse
     | Buffer(_)
@@ -164,6 +166,8 @@ module Update = {
                  SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
                  SetSyntax(_) |
                  SetModel(_) |
+                 SetModelQuiet(_) |
+                 TogglePlacement |
                  Focus(_) |
                  Escape(_) |
                  EscapeToLineEnd(_),
