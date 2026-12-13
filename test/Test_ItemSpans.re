@@ -1,5 +1,6 @@
 open Alcotest;
 open Haz3lcore;
+open Poly;
 
 /* ItemSpans at every level of the corpora (module members and definition
    bodies included): slices partition each level, base_col is the line's
@@ -13,17 +14,17 @@ module S = ItemSpans;
    them */
 let stdlib_corpus = (): list((string, string)) => {
   let dir =
-    Sys.file_exists("hazel-programs/stdlib")
+    Stdlib.Sys.file_exists("hazel-programs/stdlib")
       ? "hazel-programs/stdlib" : "../hazel-programs/stdlib";
-  switch (Sys.readdir(dir)) {
+  switch (Stdlib.Sys.readdir(dir)) {
   | files =>
     files
     |> Array.to_list
-    |> List.filter(f => Filename.check_suffix(f, ".hz"))
-    |> List.sort(compare)
-    |> List.filter_map(f => {
+    |> List.filter(~f=f => Filename.check_suffix(f, ".hz"))
+    |> List.sort(~compare=String.compare)
+    |> List.filter_map(~f=f => {
          let path = Filename.concat(dir, f);
-         Option.map(src => (path, src), CorpusUtil.read_file(path));
+         Option.map(~f=src => (path, src), CorpusUtil.read_file(path));
        })
   | exception _ => []
   };
@@ -95,34 +96,36 @@ let exp_shapes = [
 ];
 
 /* every piece's line indentation, in one walk */
-let indents = (seg: Segment.t): Hashtbl.t(Id.t, int) => {
-  let tbl = Hashtbl.create(1024);
+let indents = (seg: Segment.t): Stdlib.Hashtbl.t(Id.t, int) => {
+  let tbl = Stdlib.Hashtbl.create(1024);
   let ind = ref(0);
   let lead = ref(true);
   let rec go = (ps: Segment.t) =>
     List.iter(
-      (p: Piece.t) => {
-        Hashtbl.replace(tbl, Piece.id(p), ind^);
-        switch (p) {
-        | Secondary(w) when Secondary.is_linebreak(w) =>
-          ind := 0;
-          lead := true;
-        | Secondary(w) when Secondary.is_space(w) =>
-          if (lead^) {
-            ind := ind^ + 1;
-          }
-        | Tile(t) =>
-          lead := false;
-          List.iter(
-            ch => {
-              go(ch);
-              lead := false;
-            },
-            t.children,
-          );
-        | _ => lead := false
-        };
-      },
+      ~f=
+        (p: Piece.t) => {
+          Stdlib.Hashtbl.replace(tbl, Piece.id(p), ind^);
+          switch (p) {
+          | Secondary(w) when Secondary.is_linebreak(w) =>
+            ind := 0;
+            lead := true;
+          | Secondary(w) when Secondary.is_space(w) =>
+            if (lead^) {
+              ind := ind^ + 1;
+            }
+          | Tile(t) =>
+            lead := false;
+            List.iter(
+              ~f=
+                ch => {
+                  go(ch);
+                  lead := false;
+                },
+              t.children,
+            );
+          | _ => lead := false
+          };
+        },
       ps,
     );
   go(seg);
@@ -152,34 +155,49 @@ let kind_name = (k: S.kind) =>
   };
 
 let sub = (arr: array(Piece.t), a: int, b: int): string =>
-  CorpusUtil.text_of(Array.to_list(Array.sub(arr, a, max(0, b - a))));
+  CorpusUtil.text_of(
+    Array.to_list(Array.sub(arr, ~pos=a, ~len=max(0, b - a))),
+  );
 
 /* one level: its slices partition it, each core lies in its slice, and
    base_col is the indentation of the line the core starts on */
 let check_level =
-    (~name: string, ~indent_of: Hashtbl.t(Id.t, int), t: tally, lv: S.level) => {
+    (
+      ~name: string,
+      ~indent_of: Stdlib.Hashtbl.t(Id.t, int),
+      t: tally,
+      lv: S.level,
+    ) => {
   t.levels = t.levels + 1;
   let len = Array.length(lv.pieces);
   let n = Array.length(lv.spans);
   t.spans = t.spans + n;
   let diff = what =>
     t.diffs = [
-      Printf.sprintf("%s [%s level]: %s", name, Sort.show(lv.sort), what),
+      Stdlib.Printf.sprintf(
+        "%s [%s level]: %s",
+        name,
+        Sort.show(lv.sort),
+        what,
+      ),
       ...t.diffs,
     ];
   Array.iteri(
-    (k, sp: S.span) => {
-      let lo_ok = k == 0 ? sp.lo == 0 : sp.lo == lv.spans[k - 1].hi;
-      let hi_ok = k < n - 1 || sp.hi == len;
-      let (c0, c1) = sp.core;
-      if (!lo_ok || !hi_ok || !(sp.lo <= c0 && c0 <= c1 && c1 <= sp.hi)) {
-        diff(Printf.sprintf("span %d breaks the partition", k));
-      };
-      let id = Piece.id(lv.pieces[c0]);
-      if (Hashtbl.find_opt(indent_of, id) != Some(sp.base_col)) {
-        diff(Printf.sprintf("span %d: base_col %d", k, sp.base_col));
-      };
-    },
+    ~f=
+      (k, sp: S.span) => {
+        let lo_ok = k == 0 ? sp.lo == 0 : sp.lo == lv.spans[k - 1].hi;
+        let hi_ok = k < n - 1 || sp.hi == len;
+        let (c0, c1) = sp.core;
+        if (!lo_ok || !hi_ok || !(sp.lo <= c0 && c0 <= c1 && c1 <= sp.hi)) {
+          diff(Stdlib.Printf.sprintf("span %d breaks the partition", k));
+        };
+        let id = Piece.id(lv.pieces[c0]);
+        if (Stdlib.Hashtbl.find_opt(indent_of, id) != Some(sp.base_col)) {
+          diff(
+            Stdlib.Printf.sprintf("span %d: base_col %d", k, sp.base_col),
+          );
+        };
+      },
     lv.spans,
   );
 };
@@ -191,27 +209,30 @@ let check_program = (t: tally, ~name: string, ~root: Sort.t, seg: Segment.t) => 
   let rec walk = (lv: S.level) => {
     check_level(~name, ~indent_of, t, lv);
     Array.iteri(
-      (k, _) => {Option.iter(walk, S.children(lv, k))},
+      ~f=(k, _) => {Option.iter(~f=walk, S.children(lv, k))},
       lv.spans,
     );
   };
   let top = S.top(~root, seg);
   walk(top);
   /* an expression level cuts no worse than top_items: at its cuts only */
-  if (root != Sort.Mod) {
+  if (!Sort.equal(root, Sort.Mod)) {
     let cuts =
       List.fold_left(
-        ((acc, at), s) =>
-          ([at + List.length(s), ...acc], at + List.length(s)),
-        ([], 0),
+        ~f=
+          ((acc, at), s) =>
+            ([at + List.length(s), ...acc], at + List.length(s)),
+        ~init=([], 0),
         Segment.top_items(seg),
       )
       |> fst;
     Array.iter(
-      (sp: S.span) =>
-        if (sp.hi < List.length(seg) && !List.mem(sp.hi, cuts)) {
-          t.diffs = [name ++ ": a cut top_items lacks", ...t.diffs];
-        },
+      ~f=
+        (sp: S.span) =>
+          if (sp.hi < List.length(seg)
+              && !List.mem(cuts, sp.hi, ~equal=Poly.equal)) {
+            t.diffs = [name ++ ": a cut top_items lacks", ...t.diffs];
+          },
       top.spans,
     );
   };
@@ -224,7 +245,7 @@ let parse = (~root, src) =>
   };
 
 let report = (what: string, t: tally) => {
-  Printf.printf(
+  Stdlib.Printf.printf(
     "ItemSpans %s: %d programs, %d levels, %d spans; %d diffs\n",
     what,
     t.programs,
@@ -232,17 +253,21 @@ let report = (what: string, t: tally) => {
     t.spans,
     List.length(t.diffs),
   );
-  List.iter(d => Printf.printf("DIFF %s\n", d), List.rev(t.diffs));
+  List.iter(
+    ~f=d => Stdlib.Printf.printf("DIFF %s\n", d),
+    List.rev(t.diffs),
+  );
 };
 
 let run = (programs: list((string, Sort.t, string))): tally => {
   let t = tally();
   List.iter(
-    ((name, root, src)) =>
-      switch (parse(~root, src)) {
-      | Some(seg) => check_program(t, ~name, ~root, seg)
-      | None => t.diffs = [name ++ ": unparseable", ...t.diffs]
-      },
+    ~f=
+      ((name, root, src)) =>
+        switch (parse(~root, src)) {
+        | Some(seg) => check_program(t, ~name, ~root, seg)
+        | None => t.diffs = [name ++ ": unparseable", ...t.diffs]
+        },
     programs,
   );
   t;
@@ -251,9 +276,12 @@ let run = (programs: list((string, Sort.t, string))): tally => {
 let shapes = () => {
   let t =
     run(
-      List.map(((n, s)) => (n, Sort.Exp, s), exp_shapes)
-      @ List.map(((n, s)) => (n, Sort.Exp, s), CorpusUtil.edge_programs)
-      @ List.map(((n, s)) => (n, Sort.Mod, s), letin_members),
+      List.map(~f=((n, s)) => (n, Sort.Exp, s), exp_shapes)
+      @ List.map(
+          ~f=((n, s)) => (n, Sort.Exp, s),
+          CorpusUtil.edge_programs,
+        )
+      @ List.map(~f=((n, s)) => (n, Sort.Mod, s), letin_members),
     );
   report("shapes", t);
   check(int, "diffs", 0, List.length(t.diffs));
@@ -265,14 +293,14 @@ let shapes = () => {
     "kinds",
     ["stmt", "def", "stmt"],
     Array.to_list(
-      Array.map((sp: S.span) => kind_name(sp.kind), top.spans),
+      Array.map(~f=(sp: S.span) => kind_name(sp.kind), top.spans),
     ),
   );
   check(
     list(string),
     "slices",
     ["let x = 1 in x;", "\nlet y = 2;", "\ny"],
-    List.map(CorpusUtil.text_of, S.slices(top)),
+    List.map(~f=CorpusUtil.text_of, S.slices(top)),
   );
   let stmt = top.spans[0];
   check(
@@ -280,7 +308,7 @@ let shapes = () => {
     "anchored at its `;`",
     true,
     Piece.is_semi(top.pieces[snd(stmt.core)])
-    && stmt.anchor == Piece.id(top.pieces[snd(stmt.core)]),
+    && Id.equal(stmt.anchor, Piece.id(top.pieces[snd(stmt.core)])),
   );
 };
 
@@ -288,17 +316,19 @@ let shapes = () => {
    let chain stays one item */
 let chains = () => {
   let kinds = (lv: S.level) =>
-    Array.to_list(Array.map((sp: S.span) => kind_name(sp.kind), lv.spans));
+    Array.to_list(
+      Array.map(~f=(sp: S.span) => kind_name(sp.kind), lv.spans),
+    );
   let seg =
     CorpusUtil.seg_of(
       ~root=Mod,
       "module Holes = {\n  let a = 1 in\n  let b = 2 in\n  a + b\n};\nHoles",
     );
   let top = S.top(~root=Mod, seg);
-  let members = Option.get(S.children(top, 0));
+  let members = Option.value_exn(S.children(top, 0));
   check(list(string), "one member", ["stmt"], kinds(members));
-  let chain = Option.get(S.children(members, 0));
-  check(bool, "an expression level", true, chain.sort == Sort.Exp);
+  let chain = Option.value_exn(S.children(members, 0));
+  check(bool, "an expression level", true, Sort.equal(chain.sort, Sort.Exp));
   check(
     bool,
     "under the member",
@@ -310,13 +340,13 @@ let chains = () => {
     list(string),
     "its slices",
     ["let a = 1 in", "\n  let b = 2 in", "\n  a + b"],
-    List.map(CorpusUtil.text_of, S.slices(chain)),
+    List.map(~f=CorpusUtil.text_of, S.slices(chain)),
   );
   check(
     bool,
     "a plain statement has none",
     true,
-    S.children(top, 1) == None,
+    Option.is_none(S.children(top, 1)),
   );
   /* a module literal in a let chain has its members */
   let seg =
@@ -324,14 +354,14 @@ let chains = () => {
       ~root=Mod,
       "module H = {\n  let a = 1 in\n  module N = {\n    let c = 3\n  } in\n  a + N.c\n};\nH",
     );
-  let members = Option.get(S.children(S.top(~root=Mod, seg), 0));
-  let chain = Option.get(S.children(members, 0));
+  let members = Option.value_exn(S.children(S.top(~root=Mod, seg), 0));
+  let chain = Option.value_exn(S.children(members, 0));
   check(list(string), "the chain", ["def", "def", "tail"], kinds(chain));
   check(
     list(string),
     "the module in it",
     ["def"],
-    kinds(Option.get(S.children(chain, 1))),
+    kinds(Option.value_exn(S.children(chain, 1))),
   );
   /* a definition's body is not split into items */
   let seg =
@@ -339,9 +369,14 @@ let chains = () => {
       ~root=Mod,
       "module M = {\n  let summarize = fun xs ->\n    let total = 1 in\n    total;\n  let k = 2\n};\nM.k",
     );
-  let members = Option.get(S.children(S.top(~root=Mod, seg), 0));
+  let members = Option.value_exn(S.children(S.top(~root=Mod, seg), 0));
   check(list(string), "members", ["def", "def"], kinds(members));
-  check(bool, "no child level", true, S.children(members, 0) == None);
+  check(
+    bool,
+    "no child level",
+    true,
+    Option.is_none(S.children(members, 0)),
+  );
 };
 
 /* each span as (kind, core, slot, base_col): the slot's text with `|`
@@ -349,14 +384,14 @@ let chains = () => {
    it is whole lines */
 let layout = (lv: S.level): list(string) =>
   Array.to_list(lv.spans)
-  |> List.map((sp: S.span) => {
+  |> List.map(~f=(sp: S.span) => {
        let (lo, term, hi) = sp.slot;
        let (c0, c1) = sp.core;
-       Printf.sprintf(
+       Stdlib.Printf.sprintf(
          "%s `%s` %s`%s|%s|%s` %d",
          kind_name(sp.kind),
          sub(lv.pieces, c0, c1),
-         sp.lines == None ? "" : "=",
+         Option.is_none(sp.lines) ? "" : "=",
          sub(lv.pieces, lo, c0),
          sub(lv.pieces, c0, term),
          sub(lv.pieces, term, hi),
@@ -426,7 +461,7 @@ let direct = () => {
       "def `let y = 2` =`  |let y = 2;|\n` 2",
       "def `let z = 3` =`  |let z = 3|\n` 2",
     ],
-    layout(Option.get(S.children(top, 1))),
+    layout(Option.value_exn(S.children(top, 1))),
   );
 };
 
@@ -434,7 +469,7 @@ let incomplete = () => {
   let t =
     run(
       List.map(
-        ((n, s)) => (n, Sort.Exp, s),
+        ~f=((n, s)) => (n, Sort.Exp, s),
         CorpusUtil.incomplete_programs,
       ),
     );
@@ -445,13 +480,15 @@ let incomplete = () => {
 let corpus = () => {
   let t =
     run(
-      List.map(((p, s)) => (p, Sort.Exp, s), CorpusUtil.slide_corpus())
+      List.map(~f=((p, s)) => (p, Sort.Exp, s), CorpusUtil.slide_corpus())
       @ List.map(
-          ((f, root)) => (f, root, Option.get(CorpusUtil.mega_src(f))),
+          ~f=
+            ((f, root)) =>
+              (f, root, Option.value_exn(CorpusUtil.mega_src(f))),
           /* Mega 2k and 4k repeat their shapes */
           [("mega-1k.hz", Sort.Exp), ("mega-mod-1k.hz", Sort.Mod)],
         )
-      @ List.map(((p, s)) => (p, Sort.Mod, s), stdlib_corpus()),
+      @ List.map(~f=((p, s)) => (p, Sort.Mod, s), stdlib_corpus()),
     );
   report("corpus", t);
   check(int, "diffs", 0, List.length(t.diffs));
@@ -465,26 +502,31 @@ let memo = () => {
   let all = (seg: Segment.t) => {
     let rec go = (acc, lv: S.level) =>
       Array.to_list(lv.spans)
-      |> List.mapi((k, _) => k)
+      |> List.mapi(~f=(k, _) => k)
       |> List.fold_left(
-           (acc, k) =>
-             switch (S.children(lv, k)) {
-             | Some(m) => go([(lv, k), ...acc], m)
-             | None => [(lv, k), ...acc]
-             },
-           acc,
+           ~f=
+             (acc, k) =>
+               switch (S.children(lv, k)) {
+               | Some(m) => go([(lv, k), ...acc], m)
+               | None => [(lv, k), ...acc]
+               },
+           ~init=acc,
          );
     go([], S.top(~root=Mod, seg));
   };
   let before = all(seg);
   let b0 = S.built^;
-  let again = all(List.map(p => p, seg));
+  let again = all(List.map(~f=p => p, seg));
   check(int, "a fresh list of the same pieces builds nothing", b0, S.built^);
   check(
     bool,
     "the same levels",
     true,
-    List.for_all2(((l, _), (l', _)) => l === l', before, again),
+    List.for_all2_exn(
+      ~f=((l, _), (l', _)) => phys_equal(l, l'),
+      before,
+      again,
+    ),
   );
   let (edited, found) =
     CorpusUtil.edit_token(
@@ -499,7 +541,10 @@ let memo = () => {
   let after = all(edited);
   check(int, "the top level and one module's members", 2, S.built^ - b1);
   let levels = l =>
-    List.sort_uniq(compare, List.map(((lv: S.level, _)) => lv.owner, l));
+    List.dedup_and_sort(
+      ~compare=Poly.compare,
+      List.map(~f=((lv: S.level, _)) => lv.owner, l),
+    );
   check(
     int,
     "same levels",
@@ -514,56 +559,61 @@ let memo = () => {
    apart: there Read may cut */
 let read_finished = () => {
   let programs =
-    List.map(((p, s)) => (p, Sort.Exp, s), CorpusUtil.slide_corpus())
+    List.map(~f=((p, s)) => (p, Sort.Exp, s), CorpusUtil.slide_corpus())
     @ List.map(
-        ((f, root)) => (f, root, Option.get(CorpusUtil.mega_src(f))),
+        ~f=
+          ((f, root)) =>
+            (f, root, Option.value_exn(CorpusUtil.mega_src(f))),
         /* Mega 2k and 4k repeat their shapes */
         [("mega-1k.hz", Sort.Exp), ("mega-mod-1k.hz", Sort.Mod)],
       )
-    @ List.map(((p, s)) => (p, Sort.Mod, s), stdlib_corpus())
+    @ List.map(~f=((p, s)) => (p, Sort.Mod, s), stdlib_corpus())
     @ List.filter_map(
-        name =>
-          Option.map(
-            s => ("stdlib copy " ++ name, Sort.Mod, s),
-            ModHarness.stdlib(name),
-          ),
+        ~f=
+          name =>
+            Option.map(
+              ~f=s => ("stdlib copy " ++ name, Sort.Mod, s),
+              ModHarness.stdlib(name),
+            ),
         ["List.hz", "Option.hz"],
       )
-    @ List.map(((n, s)) => (n, Sort.Mod, s), letin_members)
-    @ List.map(((n, s)) => (n, Sort.Exp, s), exp_shapes)
-    @ List.map(((n, s)) => (n, Sort.Exp, s), CorpusUtil.edge_programs);
+    @ List.map(~f=((n, s)) => (n, Sort.Mod, s), letin_members)
+    @ List.map(~f=((n, s)) => (n, Sort.Exp, s), exp_shapes)
+    @ List.map(~f=((n, s)) => (n, Sort.Exp, s), CorpusUtil.edge_programs);
   let levels = ref(0);
   let unfinished = ref(0);
   List.iter(
-    ((name, root, src)) =>
-      switch (parse(~root, src)) {
-      | None => fail(name ++ ": unparseable")
-      | Some(seg) when Segment.incomplete_tiles_deep(seg) != [] =>
-        incr(unfinished)
-      | Some(seg) =>
-        let rec same = (w: S.level, r: S.level) => {
-          incr(levels);
-          check(
-            bool,
-            name ++ ": the same spans",
-            true,
-            w.spans == r.spans && w.owner == r.owner && !r.cut,
-          );
-          Array.iteri(
-            (k, _) =>
-              switch (S.children(w, k), S.children(r, k)) {
-              | (Some(w), Some(r)) => same(w, r)
-              | (None, None) => ()
-              | _ => fail(name ++ ": a child level in one division only")
-              },
-            w.spans,
-          );
-        };
-        same(S.top(~root, seg), S.top(~ends=Read, ~root, seg));
-      },
+    ~f=
+      ((name, root, src)) =>
+        switch (parse(~root, src)) {
+        | None => fail(name ++ ": unparseable")
+        | Some(seg) when !List.is_empty(Segment.incomplete_tiles_deep(seg)) =>
+          incr(unfinished)
+        | Some(seg) =>
+          let rec same = (w: S.level, r: S.level) => {
+            incr(levels);
+            check(
+              bool,
+              name ++ ": the same spans",
+              true,
+              w.spans == r.spans && w.owner == r.owner && !r.cut,
+            );
+            Array.iteri(
+              ~f=
+                (k, _) =>
+                  switch (S.children(w, k), S.children(r, k)) {
+                  | (Some(w), Some(r)) => same(w, r)
+                  | (None, None) => ()
+                  | _ => fail(name ++ ": a child level in one division only")
+                  },
+              w.spans,
+            );
+          };
+          same(S.top(~root, seg), S.top(~ends=Read, ~root, seg));
+        },
     programs,
   );
-  Printf.printf(
+  Stdlib.Printf.printf(
     "Read division: %d finished programs, %d levels alike; %d unfinished skipped\n",
     List.length(programs) - unfinished^,
     levels^,

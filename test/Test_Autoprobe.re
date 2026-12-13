@@ -5,14 +5,15 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 open Action;
+open Poly;
 
 let caret_char = "¦";
 
 let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(c => Action.Insert(c));
+  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
 
 let mv_l = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Move(Local(Left, ByChar)));
+  List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
 
 let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
   let perform = (a: Action.t, z: Zipper.t) =>
@@ -28,13 +29,14 @@ let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
       },
     );
   List.fold_left(
-    (z: Zipper.t, a: Action.t) =>
-      switch (perform(a, z)) {
-      | Ok(z) => z
-      | Error(err) =>
-        Alcotest.fail("Failed on action: " ++ Action.Failure.show(err))
-      },
-    zip,
+    ~f=
+      (z: Zipper.t, a: Action.t) =>
+        switch (perform(a, z)) {
+        | Ok(z) => z
+        | Error(err) =>
+          Alcotest.fail("Failed on action: " ++ Action.Failure.show(err))
+        },
+    ~init=zip,
     actions,
   );
 };
@@ -46,7 +48,7 @@ let mk = (init: string): list(Action.t) => {
     switch (rest) {
     | [] => Alcotest.fail("No caret in: " ++ init)
     | [hd, ...tl] =>
-      hd == caret_char
+      String.equal(hd, caret_char)
         ? (List.rev(before), tl) : split([hd, ...before], tl)
     };
   let (before, after) = split([], Token.to_list(init));
@@ -64,8 +66,7 @@ let probed_str = (z: Zipper.t): string => {
   | Some(id) =>
     let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
     switch (TermData.segment(id, syntax.term_data)) {
-    | Some(seg) =>
-      Printer.of_segment(~holes=" ", ~indent="", ~is_single_line=false, seg)
+    | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<id not in term_data: " ++ Id.to_string(id) ++ ">"
     };
   };
@@ -99,19 +100,13 @@ let param_anchor_str = (z: Zipper.t): string => {
     | ids =>
       let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
       ids
-      |> List.map(id =>
+      |> List.map(~f=id =>
            switch (TermData.segment(id, syntax.term_data)) {
-           | Some(seg) =>
-             Printer.of_segment(
-               ~holes=" ",
-               ~indent="",
-               ~is_single_line=false,
-               seg,
-             )
+           | Some(seg) => Printer.of_segment(~holes=" ", seg)
            | None => "<id not in term_data>"
            }
          )
-      |> String.concat(" | ");
+      |> String.concat(~sep=" | ");
     }
   };
 };
@@ -297,28 +292,24 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
   let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
   let render = id =>
     switch (TermData.segment(id, syntax.term_data)) {
-    | Some(seg) =>
-      Printer.of_segment(~holes=" ", ~indent="", ~is_single_line=true, seg)
+    | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<not-in-syntax>"
     };
   let binding_id =
-    Id.Map.fold(
-      (_id, info, acc) =>
-        switch (acc, info) {
-        | (Some(_), _) => acc
-        | (None, Info.InfoExp({user_term: {term: Ap(_, fexpr, _), _}, _})) =>
-          switch (IdTagged.term_of(fexpr)) {
-          | Var(n) when n == fn =>
-            switch (Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)) {
-            | Some(ci_var) => Info.get_binding_site(ci_var)
-            | None => None
-            }
-          | _ => None
+    Id.Map.fold(info_map, ~init=None, ~f=(~key as _id, ~data as info, acc) =>
+      switch (acc, info) {
+      | (Some(_), _) => acc
+      | (None, Info.InfoExp({user_term: {term: Ap(_, fexpr, _), _}, _})) =>
+        switch (IdTagged.term_of(fexpr)) {
+        | Var(n) when n == fn =>
+          switch (Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)) {
+          | Some(ci_var) => Info.get_binding_site(ci_var)
+          | None => None
           }
-        | _ => acc
-        },
-      info_map,
-      None,
+        | _ => None
+        }
+      | _ => acc
+      }
     );
   switch (binding_id) {
   | None => ("<no binding>", "<no binding>")
@@ -331,7 +322,7 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
       let param =
         switch (ProbePerform.function_sugar_param_anchors(info_map, body_id)) {
         | [] => "<none>"
-        | ps => ps |> List.map(render) |> String.concat(" | ")
+        | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
         };
       (render(body_id), param);
     }
@@ -405,17 +396,9 @@ let all_probed_strs = (program: string): list(string) => {
   | None => []
   | Some(root_id) =>
     ProbeTargets.ids_from_term(~syntax, ~info_map, root_id)
-    |> List.filter_map(id =>
+    |> List.filter_map(~f=id =>
          switch (TermData.segment(id, syntax.term_data)) {
-         | Some(seg) =>
-           Some(
-             Printer.of_segment(
-               ~holes=" ",
-               ~indent="",
-               ~is_single_line=true,
-               seg,
-             ),
-           )
+         | Some(seg) => Some(Printer.of_segment(~holes=" ", seg))
          | None => None
          }
        )

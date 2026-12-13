@@ -323,7 +323,7 @@ module Transition = (EV: EV_MODE) => {
         | MatchedArrow(t1, t2) => MatchedArrow(go_typ(t1), go_typ(t2))
         | MatchedProd(t1, t2) => MatchedProd(go_typ(t1), go_typ(t2))
         | MatchedSum(t1, t2) => MatchedSum(go_typ(t1), go_typ(t2))
-        | Ctx(es) => Ctx(List.map(go_exp, es))
+        | Ctx(es) => Ctx(List.map(~f=go_exp, es))
         | Cons(p, ctx) =>
           switch (Drv.Exp.term_of(go_exp(ctx))) {
           | Ctx(es) => Ctx(Drv.Exp.cons_ctx(es, go_exp(p)))
@@ -335,7 +335,7 @@ module Transition = (EV: EV_MODE) => {
             Drv.Exp.term_of(go_exp(e2)),
           ) {
           | (Ctx(es1), Ctx(es2)) =>
-            Ctx(List.fold_left(Drv.Exp.cons_ctx, es2, es1))
+            Ctx(List.fold_left(~f=Drv.Exp.cons_ctx, ~init=es2, es1))
           | _ => Concat(go_exp(e1), go_exp(e2))
           }
         | Type(t) => Type(go_typ(t))
@@ -357,7 +357,7 @@ module Transition = (EV: EV_MODE) => {
         | Fix(x, e) => Fix(go_pat(x), go_exp(e))
         | Fun(x, e) => Fun(go_pat(x), go_exp(e))
         | Ap(e1, e2) => Ap(go_exp(e1), go_exp(e2))
-        | Tuple(es) => Tuple(List.map(go_exp, es))
+        | Tuple(es) => Tuple(List.map(~f=go_exp, es))
         | Pair(e1, e2) => Pair(go_exp(e1), go_exp(e2))
         | Triv => Triv
         | PrjL(e) => PrjL(go_exp(e))
@@ -503,7 +503,7 @@ module Transition = (EV: EV_MODE) => {
       // | `Environment =>
       let. _ = otherwise(env, Var(x) |> rewrap);
       switch (Environment.lookup(env, x)) {
-      | Some({term: Var(y), _}) when x == y => Indet // Used in proof to refer to a bound variable.
+      | Some({term: Var(y), _}) when String.equal(x, y) => Indet // Used in proof to refer to a bound variable.
       | Some(d) =>
         let is_value =
           switch (d |> Exp.term_of) {
@@ -547,7 +547,10 @@ module Transition = (EV: EV_MODE) => {
         | IndetMatch
         | DoesNotMatch => ""
         | Matches(env) =>
-          env |> List.rev |> List.map(((s, _)) => s) |> String.concat(", ")
+          env
+          |> List.rev
+          |> List.map(~f=((s, _)) => s)
+          |> String.concat(~sep=", ")
         };
       };
 
@@ -617,7 +620,7 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       let.wrap_closure _ = (env, d);
       Value;
-    | FixF(dp, d1, None) when mode == `Environment =>
+    | FixF(dp, d1, None) when Poly.equal(mode, `Environment) =>
       let. _ = otherwise(env, FixF(dp, d1, None) |> rewrap);
       Step({
         expr: FixF(dp, d1, Some(env)) |> rewrap,
@@ -636,8 +639,9 @@ module Transition = (EV: EV_MODE) => {
         | None =>
           // If the pattern is not a single variable, we need to unpack the results of inner evaulations
           List.map(
-            (Binding.{name: v, id: _}) =>
-              (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
+            ~f=
+              (Binding.{name: v, id: _}) =>
+                (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
             Pat.bindings(dp),
           )
         };
@@ -717,11 +721,7 @@ module Transition = (EV: EV_MODE) => {
               /* Inherit name for user clarity */
               DHExp.ty_subst(tau, utpat, tfbody),
               Option.map(
-                x =>
-                  x
-                  ++ "@<"
-                  ++ Typ.pretty_print(Typ.surface_names(tau))
-                  ++ ">",
+                ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
                 name,
               ),
             ),
@@ -795,7 +795,7 @@ module Transition = (EV: EV_MODE) => {
               at: None,
             });
           };
-        | FunNoEnv(dp, d3) when mode == `Substitution =>
+        | FunNoEnv(dp, d3) when Poly.equal(mode, `Substitution) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
           | IndetMatch
@@ -822,7 +822,7 @@ module Transition = (EV: EV_MODE) => {
           };
         | FunNoEnv(_) => Indet
         | BuiltinFun(ident) =>
-          if (ident == "print") {
+          if (String.equal(ident, "print")) {
             /* Println for probes study */
             Step({
               expr: tuple([]),
@@ -863,9 +863,9 @@ module Transition = (EV: EV_MODE) => {
           let n_args =
             List.length(
               List.filter(
-                fun
-                | {term: Deferral(_), _} => true
-                | _ => false: Exp.t => bool,
+                ~f=fun
+                   | {term: Deferral(_), _} => true
+                   | _ => false: Exp.t => bool,
                 d4s,
               ),
             );
@@ -880,9 +880,9 @@ module Transition = (EV: EV_MODE) => {
               switch ((deferred: list(Exp.t))) {
               | [] => []
               | [{term: Deferral(_), _}, ...deferred] =>
-                /* I can use List.hd and List.tl here because let-unbox ensure that
+                /* I can use List.hd_exn and List.tl_exn here because let-unbox ensure that
                    there are the correct number of args */
-                [List.hd(args), ...go(deferred, List.tl(args))]
+                [List.hd_exn(args), ...go(deferred, List.tl_exn(args))]
               | [x, ...deferred] => [x, ...go(deferred, args)]
               };
             go(d4s, args);
@@ -956,12 +956,13 @@ module Transition = (EV: EV_MODE) => {
         let-unbox n = (Atom(in_ty), d1');
         let expr =
           switch (f(n)) {
-          | Either.L(return_value) =>
+          | Ok(return_value) =>
             // operator was successful
             generated(Atom(Atom.repack(out_ty, return_value)))
-          | Either.R(error) =>
-            // e.g. divide by zero
-            dynamic_error_hole(UnOp(op, d1) |> rewrap, error)
+          | Error(error) =>
+            // e.g. divide by zero; d1' is a final value, so the hole's
+            // contents are closed and never run again
+            dynamic_error_hole(UnOp(op, d1') |> rewrap, error)
           };
         Step({
           expr,
@@ -1022,7 +1023,10 @@ module Transition = (EV: EV_MODE) => {
           | None => Indet
           | Some(true) =>
             Step({
-              expr: generated(Atom(Bool(poly_op == Equals))),
+              expr:
+                generated(
+                  Atom(Bool(Operators.equal_op_bin_poly(poly_op, Equals))),
+                ),
               side_effects: [],
               kind: BinOp(op),
               is_value: true,
@@ -1030,7 +1034,10 @@ module Transition = (EV: EV_MODE) => {
             })
           | Some(false) =>
             Step({
-              expr: generated(Atom(Bool(poly_op != Equals))),
+              expr:
+                generated(
+                  Atom(Bool(!Operators.equal_op_bin_poly(poly_op, Equals))),
+                ),
               side_effects: [],
               kind: BinOp(op),
               is_value: false,
@@ -1043,10 +1050,10 @@ module Transition = (EV: EV_MODE) => {
         let-unbox n2 = (Atom(in_ty2), d2);
         let expr =
           switch (f(n1, n2)) {
-          | Either.L(return_value) =>
+          | Ok(return_value) =>
             // operator was successful
             generated(Atom(Atom.repack(out_ty, return_value)))
-          | Either.R(error) =>
+          | Error(error) =>
             // e.g. divide by zero
             dynamic_error_hole(BinOp(op, d1, d2) |> rewrap, error)
           };
@@ -1085,12 +1092,13 @@ module Transition = (EV: EV_MODE) => {
           | Tuple(ds) =>
             let projected =
               List.filter_map(
-                d => {
-                  switch (Exp.match_tup_label(d)) {
-                  | Some((s, e)) when name == s => Some(e)
-                  | _ => None
-                  }
-                },
+                ~f=
+                  d => {
+                    switch (Exp.match_tup_label(d)) {
+                    | Some((s, e)) when String.equal(name, s) => Some(e)
+                    | _ => None
+                    }
+                  },
                 ds,
               );
 
@@ -1124,7 +1132,7 @@ module Transition = (EV: EV_MODE) => {
               : Indet
           | ListLit(ds) =>
             let mapped =
-              List.map(d => generated(Dot(d, generated(lab))), ds);
+              List.map(~f=d => generated(Dot(d, generated(lab))), ds);
             let ls = generated(ListLit(mapped));
             Step({
               expr: ls,
@@ -1162,11 +1170,12 @@ module Transition = (EV: EV_MODE) => {
       let tuple: Grammar.exp_t(IdTagged.IdTag.t) =
         tuple(
           List.map(
-            ((lab, d)) =>
-              switch (lab) {
-              | Some(l) => tup_label(label(l), d)
-              | None => d
-              },
+            ~f=
+              ((lab, d)) =>
+                switch (lab) {
+                | Some(l) => tup_label(label(l), d)
+                | None => d
+                },
             LabeledTuple.extension(e1_entries, e2_entries),
           ),
         );
@@ -1269,7 +1278,7 @@ module Transition = (EV: EV_MODE) => {
           d1 => Closure(env', d1) |> wrap_ctx,
           d,
         );
-      if (needs_closure^ || mode == `Substitution) {
+      if (needs_closure^ || Poly.equal(mode, `Substitution)) {
         Constructor;
       } else {
         Step({
@@ -1287,13 +1296,13 @@ module Transition = (EV: EV_MODE) => {
     | EmptyHole
     | Invalid(_) =>
       let. _ = otherwise(env, d);
-      // let.wrap_closure _ = env;  // uncomment for hole closures
       Indet;
-    | DynamicErrorHole(d, err) =>
-      let. _ = otherwise(env, d => DynamicErrorHole(d, err) |> rewrap)
-      and. _ =
-        req_final(req(env), d1 => DynamicErrorHole(d1, err) |> wrap_ctx, d);
-      let.wrap_closure _ = (env, d);
+    /* A dynamic error is final, like the holes above. Its contents are the
+       operation or call that failed, built from already-computed values,
+       so nothing in it runs again (re-running it would only raise the same
+       error inside the hole). */
+    | DynamicErrorHole(_) =>
+      let. _ = otherwise(env, d);
       Indet;
     | Asc(d', t) =>
       switch (Ascriptions.transition(d)) {
@@ -1380,7 +1389,7 @@ module Transition = (EV: EV_MODE) => {
       });
     | Module(items) =>
       /* Items evaluate in order, each binding scoping over the items after
-         it; a module whose items are all ModVal is a value. */
+         it; manifest type items are inert, and evaluated value bindings are ModVal. */
       switch (Mod.split_pending(items)) {
       | (prefix, None) =>
         let. _ =
@@ -1397,6 +1406,10 @@ module Transition = (EV: EV_MODE) => {
       | (prefix, Some((item, suffix))) =>
         let rebuild = (item: Mod.t) =>
           Module(prefix @ [item] @ suffix) |> rewrap;
+        /* Whether this is the last pending item: only inert type items
+           follow, so once it is done the module is a value. A probed literal
+           keeps its id, so re-traversing the module would sample it twice. */
+        let is_last = Option.is_none(snd(Mod.split_pending(suffix)));
         /* A binding item: its definition evaluated, then matched against
            the pattern, the bindings scoping over the items after it. */
         let bind = (dp: Pat.t, d1) => {
@@ -1415,8 +1428,8 @@ module Transition = (EV: EV_MODE) => {
           | Matches(env') =>
             let prefix' =
               List.fold_left(
-                (prefix, (x, v)) => Mod.add_modval(prefix, x, v),
-                prefix,
+                ~f=(prefix, (x, v)) => Mod.add_modval(prefix, x, v),
+                ~init=prefix,
                 env',
               );
             let env'' = Environment.add_bindings(env, env');
@@ -1428,19 +1441,18 @@ module Transition = (EV: EV_MODE) => {
               }),
             ];
             let kind =
-              ModuleBind(env' |> List.map(fst) |> String.concat(", "));
-            switch (suffix) {
-            | [] =>
-              /* A value: a probed literal keeps its id, so re-traversing
-                 would sample it twice. */
+              ModuleBind(
+                env' |> List.map(~f=fst) |> String.concat(~sep=", "),
+              );
+            if (is_last) {
               Step({
-                expr: Module(prefix') |> rewrap,
+                expr: Module(prefix' @ suffix) |> rewrap,
                 side_effects,
                 kind,
                 is_value: true,
                 at: Some(Mod.rep_id(item)),
-              })
-            | _ =>
+              });
+            } else {
               /* Fresh id: a probe on the module samples its value once, at
                  this level. The new bindings scope over the items after
                  this one, not the members already evaluated before it. */
@@ -1459,10 +1471,16 @@ module Transition = (EV: EV_MODE) => {
                 kind,
                 is_value: false,
                 at: Some(Mod.rep_id(item)),
-              })
+              });
             };
           };
         };
+        /* The module once a non-binding item is discarded. Its id is
+           fresh until it is a value, as after a binding item. */
+        let discarded = () =>
+          is_last
+            ? Module(prefix @ suffix) |> rewrap
+            : Module(prefix @ suffix) |> DHExp.fresh;
         switch (item.term) {
         | ModExp(d1) =>
           let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
@@ -1473,16 +1491,16 @@ module Transition = (EV: EV_MODE) => {
               d1,
             );
           Step({
-            expr: Module(prefix @ suffix) |> rewrap,
+            expr: discarded(),
             side_effects: [],
             kind: ModuleDiscardExp,
-            is_value: List.is_empty(suffix),
+            is_value: is_last,
             /* The item is rendered as its expression. */
             at: Some(DHExp.rep_id(d1')),
           });
         | ModLet(dp, d1) => bind(dp, d1)
         /* Elaboration turns a `module` item into a `let` item, as
-           ModuleExp into Let, and drops a `type` item. */
+           ModuleExp into Let. Type items are skipped by split_pending. */
         | ModuleMod(_, _)
         | ModType(_, _) =>
           let. _ = otherwise(env, d);
@@ -1494,10 +1512,10 @@ module Transition = (EV: EV_MODE) => {
         | MultiHole(_) =>
           let. _ = otherwise(env, d);
           Step({
-            expr: Module(prefix @ suffix) |> rewrap,
+            expr: discarded(),
             side_effects: [],
             kind: ModuleDiscardExp,
-            is_value: List.is_empty(suffix),
+            is_value: is_last,
             at: Some(Mod.rep_id(item)),
           });
         | ModVal(_, _) =>
@@ -1555,7 +1573,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
 
 let stepper_justification: step_kind => string =
   fun
-  | LetBind(s) => String.cat("substitution for ", s)
+  | LetBind(s) => "substitution for " ++ s
   | TheoremBind => "theorem substitution"
   | RecordTheorem => "record theorem"
   | Seq => "sequence"
@@ -1601,7 +1619,7 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
-  | ModuleBind(s) => String.cat("module binding for ", s)
+  | ModuleBind(s) => "module binding for " ++ s
   | ModuleDiscardExp => "discard module expression"
   | Dot => "member access"
   | TupleExtension => "Tuple extension"

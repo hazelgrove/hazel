@@ -1,6 +1,7 @@
 open Util;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* programs loaded, edited through Perform and read back, for the module
    tests: the editor's own editing settings, no evaluation */
@@ -16,21 +17,22 @@ let settings: CoreSettings.t = {
 /* tokens in order, whitespace and grout aside, shards in place */
 let rec tokens = (seg: Segment.t): list(string) =>
   List.concat_map(
-    (p: Piece.t) =>
-      switch (p) {
-      | Secondary(_)
-      | Grout(_)
-      | Projector(_) => []
-      | Tile(t) =>
-        let rec interleave = (ls, chs) =>
-          switch (ls, chs) {
-          | ([], _) => []
-          | ([l, ...ls], []) => [l, ...interleave(ls, [])]
-          | ([l, ...ls], [c, ...chs]) =>
-            [l, ...tokens(c)] @ interleave(ls, chs)
-          };
-        interleave(Tile.effective_label(t), t.children);
-      },
+    ~f=
+      (p: Piece.t) =>
+        switch (p) {
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => []
+        | Tile(t) =>
+          let rec interleave = (ls, chs) =>
+            switch (ls, chs) {
+            | ([], _) => []
+            | ([l, ...ls], []) => [l, ...interleave(ls, [])]
+            | ([l, ...ls], [c, ...chs]) =>
+              [l, ...tokens(c)] @ interleave(ls, chs)
+            };
+          interleave(Tile.effective_label(t), t.children);
+        },
     seg,
   );
 
@@ -47,13 +49,12 @@ let statics_of = (~root, z: Zipper.t): CachedStatics.t =>
   );
 
 /* the text of the edited program, around a point */
-let text_of = (z: Zipper.t): string =>
-  Printer.of_zipper(~holes="?", ~indent="", z);
+let text_of = (z: Zipper.t): string => Printer.of_zipper(~holes="?", z);
 
 let counter_mod = "module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n};\nCounter.after";
 
 let read_any = (paths: list(string)): option(string) =>
-  List.find_map(CorpusUtil.read_file, paths);
+  List.find_map(~f=CorpusUtil.read_file, paths);
 
 /* the standard library's sources, when this tree has them (stdlib
    branches), else copies in test/programs */
@@ -67,11 +68,12 @@ let stdlib = (name: string): option(string) =>
 
 /* test/programs/List.hz: as a module root, or as a module `in` a use */
 let list_hz = () =>
-  Option.get(
+  Option.value_exn(
     read_any(["test/programs/List.hz", "../test/programs/List.hz"]),
   );
 let at_root = (~root: Sort.t, list: string) =>
-  root == Mod ? list : String.trim(list) ++ " in\n\nList.length([1, 2, 3])";
+  Sort.equal(root, Sort.Mod)
+    ? list : String.strip(list) ++ " in\n\nList.length([1, 2, 3])";
 
 /* List to `cons`, 16 of its 65 members: for what an edit costs per
    member, where List's size isn't the point */
@@ -79,12 +81,12 @@ let short_src = (~root: Sort.t) => {
   let list = list_hz();
   let head =
     Str.search_forward(Str.regexp_string(";\n\n  let head "), list, 0);
-  at_root(~root, String.sub(list, 0, head) ++ "\n}");
+  at_root(~root, String.sub(list, ~pos=0, ~len=head) ++ "\n}");
 };
 
 /* the point of the [k]-th occurrence of [needle], [off] columns in */
 let point_of = (~k=0, ~off=0, src: string, needle: string): option(Point.t) => {
-  let lines = String.split_on_char('\n', src);
+  let lines = Stdlib.String.split_on_char('\n', src);
   let rec find = (row, k, lines) =>
     switch (lines) {
     | [] => None
@@ -93,7 +95,7 @@ let point_of = (~k=0, ~off=0, src: string, needle: string): option(Point.t) => {
         switch (Str.search_forward(Str.regexp_string(needle), l, from)) {
         | c when k == 0 => `Found(c)
         | c => cols(c + 1, k - 1)
-        | exception Not_found => `Left(k)
+        | exception Stdlib.Not_found => `Left(k)
         };
       switch (cols(0, k)) {
       | `Found(c) =>
@@ -128,7 +130,7 @@ let perform_why =
   ) {
   | Ok(z) => Ok(z)
   | Error(f) => Error(Action.Failure.show(f))
-  | exception e => Error("raised " ++ Printexc.to_string(e))
+  | exception e => Error("raised " ++ Exn.to_string(e))
   };
 
 /* [src] loaded, the caret at [needle] (+[off]), then [acts] performed;
@@ -142,11 +144,18 @@ let act_st =
   | None => (Error("no " ++ needle), statics)
   | Some(pt) => (
       List.fold_left(
-        (z, a) =>
-          Stdlib.Result.bind(z, z =>
-            perform_why(~root, ~syntax=CachedSyntax.init(z), ~statics, z, a)
-          ),
-        Ok(z0),
+        ~f=
+          (z, a) =>
+            Stdlib.Result.bind(z, z =>
+              perform_why(
+                ~root,
+                ~syntax=CachedSyntax.init(z),
+                ~statics,
+                z,
+                a,
+              )
+            ),
+        ~init=Ok(z0),
         [Action.Move(Point(pt, None)), ...acts],
       ),
       statics,

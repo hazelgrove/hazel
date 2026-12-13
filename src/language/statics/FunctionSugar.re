@@ -49,11 +49,12 @@ let binding = (p: Pat.t, def: Exp.t): (Pat.t, Exp.t) =>
     (
       f_name,
       List.fold_right(
-        (args, body) =>
-          (Fun(args, body, None, None): Exp.term)
-          |> IdTagged.fresh_deterministic(Pat.rep_id(args)),
+        ~f=
+          (args, body) =>
+            (Fun(args, body, None, None): Exp.term)
+            |> IdTagged.fresh_deterministic(Pat.rep_id(args)),
         args,
-        def_in_fun,
+        ~init=def_in_fun,
       ),
     );
   | None => (p, def)
@@ -76,7 +77,7 @@ let binding = (p: Pat.t, def: Exp.t): (Pat.t, Exp.t) =>
 let add_binder_infos =
     (m: StaticsBase.Map.t, ~user_pat: Pat.t): StaticsBase.Map.t => {
   switch (
-    Option.bind(Pat.function_sugar(user_pat), ((f_name, _, _)) =>
+    Option.bind(Pat.function_sugar(user_pat), ~f=((f_name, _, _)) =>
       StaticsBase.Map.lookup_pat(Pat.rep_id(f_name), m)
     )
   ) {
@@ -87,6 +88,7 @@ let add_binder_infos =
       cls: Cls.Pat(ApFunc),
       ty: f_info.ana,
       elab_syn_ty: f_info.ana,
+      syn_ty: f_info.ana,
     };
     let add_for = (pat, m) =>
       StaticsBase.Map.add_info(

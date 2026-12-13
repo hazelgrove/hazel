@@ -7,6 +7,6 @@ let of_items = items => items;
 
 let items = closed => closed;
 
-let map = List.map;
+let map = (f, items) => List.map(items, ~f);
 
-let filter = List.filter;
+let filter = (f, items) => List.filter(items, ~f);
