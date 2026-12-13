@@ -153,13 +153,15 @@ let tests = (
       )
     ),
     /* User bindings that shadow builtin names, of each kind: the prefix
-       must win over the index. */
+       must win over the index. (Not a module named Attr: the builtin HTML
+       alias mentions Attr, so shadowing it rewrites that builtin entry
+       (Typ.extend_tvar) and the ctx no longer ends in the indexed tail.) */
     test_case("shadowed builtin names", `Quick, () =>
       check_ctxs(
         "shadowing",
         ctxs_of(
           "shadowing",
-          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in module Attr = { type T = Int } in let concat = 2 in Some(concat)",
+          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in module Pane = { type T = Int } in let concat = 2 in Some(concat)",
         ),
       )
     ),
