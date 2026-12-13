@@ -318,6 +318,54 @@ let items_leave_binders_unflagged = () => {
   );
 };
 
+/* a rename upstream reuses the items below in a ctx with the new name,
+   their infos still the old one's: reading one (DefStatics.refresh)
+   analyzes it alone, and its ctx has the new name */
+let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
+  let calc = (~prev=?, seg) =>
+    DefStatics.calc(~settings, ~prev?, MakeTerm.Incr.term_of(seg));
+  let seg = CorpusUtil.seg_of(src);
+  let ds = calc(seg);
+  let seg = token(old_name, new_name).edit(~root=Sort.Exp, seg);
+  let ds = calc(~prev=ds, seg);
+  check(int, "the renamed item is analyzed", 1, DefStatics.last_analyzed^);
+  let hole =
+    Id.Map.fold(
+      (id, info: Info.t, acc) =>
+        switch (info) {
+        | InfoExp({user_term: {term: EmptyHole, _}, _}) => Some(id)
+        | _ => acc
+        },
+      ds.merged,
+      None,
+    )
+    |> Option.get;
+  let names = (ds: DefStatics.t) =>
+    DefStaticsCheck.ctx_names(Id.Map.find(hole, ds.merged))
+    |> List.filter(n => n == old_name || n == new_name);
+  check(
+    list(string),
+    "reused, the hole's ctx lags",
+    [old_name],
+    names(ds),
+  );
+  let read = DefStatics.refresh(~settings, ~at=hole, ds);
+  check(int, "reading it analyzes its item", 1, DefStatics.last_analyzed^);
+  check(list(string), "read, its ctx is fresh", [new_name], names(read));
+  check(
+    list(string),
+    "and matches monolithic statics",
+    [],
+    DefStaticsCheck.divergences(~settings, read),
+  );
+  check(
+    bool,
+    "nothing stale: the same calc",
+    true,
+    DefStatics.refresh(~settings, ~at=hole, read) === read,
+  );
+};
+
 /* with a type error and a member using an earlier binding */
 let mod_root_src = "let x = 1;
 type T = Int;
@@ -1249,6 +1297,16 @@ let tests = (
     test_case("probe targets as sets", `Quick, probe_targets_as_sets),
     test_case("probe parity in a ModExp chain", `Quick, modexp_probe_parity),
     test_case("a ModExp chain moved", `Quick, modexp_chain_moved),
+    test_case(
+      "a value renamed upstream, read below",
+      `Quick,
+      refresh_reads_fresh_ctx("let x = 1 in\nlet y = ¿ in\ny", "x", "xyz"),
+    ),
+    test_case(
+      "a type renamed upstream, read below",
+      `Quick,
+      refresh_reads_fresh_ctx("type T = Int in\nlet y = ¿ in\ny", "T", "U"),
+    ),
   ]
   @ small
   @ type_deps

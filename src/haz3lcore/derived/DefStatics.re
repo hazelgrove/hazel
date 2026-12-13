@@ -16,6 +16,9 @@ type item = {
   d_id: Id.t, /* the item's rep id (the outline id domain) */
   d_node: Exp.t,
   d_ctx_in: Ctx.t,
+  /* the ctx its map was analyzed in: a reused item's d_ctx_in can differ
+     at entries it doesn't use (ctx_stale) */
+  d_ctx_seen: Ctx.t,
   d_map: Statics.Map.t,
   d_error_ids: list(Id.t),
   d_warning_ids: list(Id.t), /* never its top-level binders (own_unused) */
@@ -320,6 +323,27 @@ let entry_equal = (a: Ctx.entry, b: Ctx.entry): bool =>
   | (LivelitEntry(l1), LivelitEntry(l2)) => l1 === l2 /* closures */
   | _ => false
   };
+
+/* whether [it]'s infos were analyzed in a ctx other than its own: it was
+   reused across an upstream change to entries it doesn't use, so its
+   infos' ctx lag (refresh) */
+let ctx_stale = (it: item): bool => {
+  let rec differ = (a: list(Ctx.entry), b: list(Ctx.entry)) =>
+    a !== b
+    && (
+      switch (a, b) {
+      | ([x, ...a], [y, ...b]) => !entry_equal(x, y) || differ(a, b)
+      | ([], [])
+      | ([], [_, ..._])
+      | ([_, ..._], []) => true
+      }
+    );
+  it.d_ctx_in !== it.d_ctx_seen
+  && (
+    it.d_ctx_in.size != it.d_ctx_seen.size
+    || differ(it.d_ctx_in.entries, it.d_ctx_seen.entries)
+  );
+};
 
 /* type-side dependencies: co_ctx records only expression variables, so
    type names get parallel tracking (d_tfree, export deltas, a dirty set
@@ -1841,6 +1865,7 @@ and calc_plain_item =
     d_id: Exp.rep_id(node),
     d_node: node,
     d_ctx_in: ctx_in,
+    d_ctx_seen: ctx_in,
     d_map: map,
     d_error_ids: Statics.Map.error_ids(map),
     d_warning_ids: Statics.Map.warning_ids(map),
@@ -1961,6 +1986,7 @@ and calc_member =
     d_id: rep,
     d_node: node,
     d_ctx_in: ctx_in,
+    d_ctx_seen: ctx_in,
     d_map: map,
     d_error_ids: Statics.Map.error_ids(map),
     d_warning_ids: Statics.Map.warning_ids(map),
@@ -2302,6 +2328,7 @@ and calc_module_item =
           d_id: Exp.rep_id(node),
           d_node: node,
           d_ctx_in: ctx_in,
+          d_ctx_seen: ctx_in,
           d_map,
           d_error_ids: errors @ sur.u_errors,
           /* members' unused bindings (a shadowed one), as the top chain's */
@@ -2404,6 +2431,7 @@ and calc_member_chain =
         d_id: Exp.rep_id(node),
         d_node: node,
         d_ctx_in: ctx_in,
+        d_ctx_seen: ctx_in,
         d_map,
         d_error_ids: s.s_errors,
         /* the links' binders are own_unused's call, as the top chain's */
@@ -2526,7 +2554,16 @@ and calc_chain =
           !moved_in
           && head_equal(q.d_node, n)
           && !stale(q, dirty_vars, dirty_tnames)
-          && !probe_dirty(q)
+          /* as it would be reused, so its ctx is this walk's */
+          && !
+               probe_dirty(
+                 ctx === q.d_ctx_in
+                   ? q
+                   : {
+                     ...q,
+                     d_ctx_in: ctx,
+                   },
+               )
         | None => false
         };
       switch (clean, prev_it) {
@@ -2696,9 +2733,18 @@ let chain_root = (~prev: option(t), e: Exp.t) => {
 /* INVARIANT down the walk: [ctx] differs from the previous run's only at
    dirty names. a clean item (same head, d_free/d_tfree avoid the dirty
    sets) is reused; its map may keep stale ctx entries for dirty names it
-   doesn't use, sound for typing though its Γ display can lag */
+   doesn't use (ctx_stale), sound for typing, and analyzed afresh where
+   read (refresh) */
 let calc =
-    (~settings, ~prev: option(t)=?, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
+    (
+      ~settings,
+      ~prev: option(t)=?,
+      ~probe_ids=Id.Map.empty,
+      /* items to re-analyze though clean (refresh) */
+      ~refresh: item => bool=_ => false,
+      whole: Exp.t,
+    )
+    : t => {
   last_analyzed := 0;
   summed := 0;
   let (nodes, root) = chain_root(~prev, whole);
@@ -2720,7 +2766,8 @@ let calc =
     | None => Id.Map.empty
     };
   let probe_dirty = (p: item): bool =>
-    !Id.Map.is_empty(probe_delta)
+    refresh(p)
+    || !Id.Map.is_empty(probe_delta)
     && Id.Map.exists((pid, ()) => Id.Map.mem(pid, p.d_map), probe_delta);
   let probe_dirty =
     switch (root) {
@@ -2845,6 +2892,27 @@ let all_warning_ids = (t: t): list(Id.t) =>
   | [] => []
   };
 
+/* an item holding [id] whose infos there lag its ctx: stale itself, or
+   holding a member that is */
+let rec stale_at = (id: Id.t, it: item): bool =>
+  Id.Map.mem(id, it.d_map)
+  && (ctx_stale(it) || List.exists(stale_at(id), it.d_members));
+
+/* [t] with what holds [at] analyzed afresh where reused in a stale ctx
+   (stale_at), so the infos there have their ctx: one item per read (the
+   inspector's, suggestions'), not every item below an upstream rename on
+   every edit. [t] itself when nothing is stale */
+let refresh = (~settings, ~at: Id.t, t: t): t =>
+  List.exists(stale_at(at), t.items)
+    ? calc(
+        ~settings,
+        ~prev=t,
+        ~probe_ids=t.probe_ids,
+        ~refresh=stale_at(at),
+        t.term,
+      )
+    : t;
+
 /* set by the test runner to check each calc_auto result */
 let after_calc: ref(option((CoreSettings.t, t) => unit)) = ref(None);
 
@@ -2866,6 +2934,25 @@ let calc_auto = (~settings, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
     ];
   Option.iter(check => check(settings, t), after_calc^);
   t;
+};
+
+/* [refresh] of [whole]'s cached calc, kept as its document's: None when
+   not cached or nothing at [at] is stale */
+let refresh_auto = (~settings, ~at: Id.t, whole: Exp.t): option(t) => {
+  let key = Exp.rep_id(whole);
+  switch (List.assoc_opt(key, slots^)) {
+  | Some(t) when t.term === whole =>
+    let t' = refresh(~settings, ~at, t);
+    if (t' === t) {
+      None;
+    } else {
+      slots := [(key, t'), ...List.remove_assoc(key, slots^)];
+      Option.iter(check => check(settings, t'), after_calc^);
+      Some(t');
+    };
+  | Some(_)
+  | None => None
+  };
 };
 
 /* the last calc of [whole]'s document, if still cached */

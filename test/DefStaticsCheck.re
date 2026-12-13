@@ -5,8 +5,9 @@ open Language;
    ([types]), elaboration, class, runtime free variables, probe targets,
    and for every sort the kinds of its marks, its warnings and the names
    its co_ctx (and a module item's scope_co_ctx) holds. not compared:
-   [ctx] (a reused item keeps entries for names it doesn't use), and the
-   marks' contents (types, ids) beyond their kinds */
+   [ctx], which divergences compares on a refreshed calc (a reused item
+   keeps entries for names it doesn't use until read: DefStatics.refresh),
+   and the marks' contents (types, ids) beyond their kinds */
 let sorted = xs => List.sort_uniq(compare, xs);
 let runtime = co =>
   sorted(List.filter(IncrEval.is_runtime_dependency, CoCtx.names(co)));
@@ -72,6 +73,10 @@ let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
     }
   | _ => Info.sort_of(a) == Info.sort_of(b) ? None : Some("sort")
   };
+
+/* the names in an info's ctx, innermost first */
+let ctx_names = (i: Info.t): list(string) =>
+  List.map(DefStatics.entry_name, Info.ctx_of(i).entries);
 
 /* every name an info's co_ctx holds, "$hole" (a hole's use) included */
 let co_names = (i: Info.t): option(list(string)) =>
@@ -178,6 +183,20 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
     cold
       ? Some(DefStatics.calc(~settings, ~probe_ids=t.probe_ids, t.term))
       : None;
+  /* every item reused in a stale ctx analyzed afresh, as reading it does
+     (DefStatics.refresh): its infos' ctx are compared from this */
+  let rec has_stale = (it: DefStatics.item) =>
+    DefStatics.ctx_stale(it) || List.exists(has_stale, it.d_members);
+  let fresh =
+    List.exists(has_stale, t.items)
+      ? DefStatics.calc(
+          ~settings,
+          ~prev=t,
+          ~probe_ids=t.probe_ids,
+          ~refresh=has_stale,
+          t.term,
+        )
+      : t;
   DefStatics.last_analyzed := analyzed;
   let (mono, _) =
     Statics.mk_unmemoized(
@@ -287,6 +306,9 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
     },
     cold,
   );
+  if (List.exists(has_stale, fresh.items)) {
+    note("a stale ctx after refreshing");
+  };
   ids(
     "error ids vs monolithic",
     Statics.Map.error_ids(mono),
@@ -321,6 +343,18 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
             d => at(d ++ " vs monolithic"),
             place_differs(~own, ~a_map=mono, m, ~b_map=t.merged, got),
           );
+          switch (Id.Map.find_opt(id, fresh.merged)) {
+          | Some(f) when ctx_names(f) != ctx_names(m) =>
+            at(
+              "ctx ["
+              ++ String.concat(" ", ctx_names(m))
+              ++ "] / ["
+              ++ String.concat(" ", ctx_names(f))
+              ++ "] vs monolithic",
+            )
+          | Some(_)
+          | None => ()
+          };
           switch (c) {
           | None => ()
           | Some(None) => at("no cold info")

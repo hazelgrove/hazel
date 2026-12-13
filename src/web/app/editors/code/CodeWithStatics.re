@@ -232,6 +232,16 @@ module Update = {
               completion: None,
             }
             : statics;
+    /* per-item statics reused across an upstream rename read afresh
+       where the caret is */
+    let statics =
+      switch (
+        compositional ? Haz3lcore.Indicated.index(editor.state.zipper) : None
+      ) {
+      | Some(at) =>
+        CachedStatics.refresh_compositional(~settings, ~at, statics)
+      | None => statics
+      };
     PerfMetrics.record_statics_counts(
       ~recompute=needs_refresh,
       ~mode=statics_mode,

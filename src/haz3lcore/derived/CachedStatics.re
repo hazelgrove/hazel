@@ -336,3 +336,37 @@ let init_compositional =
     };
     st;
   };
+
+/* [st], per-item statics, read afresh at [at] where the item holding it
+   was reused in a stale ctx (DefStatics.refresh): the inspector and the
+   suggestions there see the names in scope. [st] when nothing is stale */
+let refresh_compositional = (~settings: CoreSettings.t, ~at: Id.t, st: t): t =>
+  switch (DefStatics.refresh_auto(~settings, ~at, st.term)) {
+  | None => st
+  | Some(ds) =>
+    let fresh = {
+      ...st,
+      info_map: ds.merged,
+      error_ids: DefStatics.all_error_ids(ds),
+      warning_ids: DefStatics.all_warning_ids(ds),
+      targets:
+        compute_targets(
+          ~settings,
+          ~info_map=ds.merged,
+          ~probe_ids=ds.probe_ids,
+        ),
+    };
+    /* the tool path's entry for [st] (for_zipper) is now [fresh]'s */
+    last_inits :=
+      List.map(
+        e =>
+          e.statics.info_map === st.info_map
+            ? {
+              ...e,
+              statics: fresh,
+            }
+            : e,
+        last_inits^,
+      );
+    fresh;
+  };
