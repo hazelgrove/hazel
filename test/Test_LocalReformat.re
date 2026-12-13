@@ -135,6 +135,24 @@ let paste_tests = [
       );
     },
   ),
+  test_case(
+    "a copied fragment's absolute indentation is re-derived on paste",
+    `Quick,
+    () => {
+      /* copied from deep inside a let: later lines carry that depth */
+      let got =
+        run(
+          Test_Editing.mk("let a = ¦ in a")
+          @ [Action.Paste("let b =\n      1\n    in b")],
+        );
+      check(
+        string,
+        "pasted at the target's depth",
+        "let a = let b =\n  1\nin b in a",
+        got,
+      );
+    },
+  ),
 ];
 
 let tests = [
