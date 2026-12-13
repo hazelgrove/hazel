@@ -372,7 +372,7 @@ let experiment = () => {
           "STATICS-ADAPTON-ERROR n=%d defs=%d %s",
           n,
           2 * n,
-          Printexc.to_string(exn),
+          Exn.to_string(exn),
         ),
       )
     }
