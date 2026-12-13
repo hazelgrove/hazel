@@ -287,6 +287,49 @@ let tests = (
       | _ => Alcotest.fail("Failed to parse the function")
       }
     ),
+    test_case(
+      "A pattern ascription with a tuple type prints one pair of parentheses",
+      `Quick,
+      () =>
+      switch (
+        Parser.to_term("let (a, b) : (Int, Int) = (1, 2) in a", ~root=Exp)
+      ) {
+      | Some(e) =>
+        check(
+          string,
+          "let",
+          "let (a, b):(Int, Int) = (1, 2) in a",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
+      }
+    ),
+    test_case(
+      "A function's tuple parameter type prints one pair of parentheses",
+      `Quick,
+      () =>
+      switch (Parser.to_term("fun ((a, b) : (Int, Int)) -> a", ~root=Exp)) {
+      | Some(
+          {
+            term:
+              Fun({term: Parens({term: Asc(p, t), _}), _}, body, _, name),
+            _,
+          } as e,
+        ) =>
+        check(
+          string,
+          "function",
+          "fun (a, b):(Int, Int) -> a",
+          print_seg(
+            exp_to_segment({
+              ...e,
+              term: Fun(p, body, Some(t), name),
+            }),
+          ),
+        )
+      | _ => Alcotest.fail("Failed to parse the function")
+      }
+    ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
       switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
       | Some(e) =>
