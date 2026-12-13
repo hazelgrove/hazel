@@ -10,7 +10,6 @@
  * change a_k's literal in place, keeping its id, as the editor does: to k + 1000 (its type unchanged), or to 1.5 (its
  * type changed, so every later definition's context changes too, the whole context being the thunks' argument).
  * Each edit is timed against the whole program's statics, and the two final contexts must bind the same names. */
-open Util;
 open Haz3lcore;
 open Language;
 
