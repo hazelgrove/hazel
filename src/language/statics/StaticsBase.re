@@ -327,9 +327,9 @@ let should_emit_nomeet_mark =
 let syn_ana_ok_common =
     (ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
   let ana = ana_skip_explicit_nonlabel(ty_ana);
-  switch (ana.term) {
-  | Unknown(SynSwitch) => Message.Syn(syn_ty)
-  | _ =>
+  if (Typ.is_syn_switch(ana)) {
+    Message.Syn(syn_ty);
+  } else {
     switch (Typ.meet(ctx, ana, syn_ty)) {
     | None =>
       Message.Ana(
@@ -346,7 +346,7 @@ let syn_ana_ok_common =
           meet,
         }),
       )
-    }
+    };
   };
 };
 
@@ -354,9 +354,9 @@ let expectation_mismatch_mark =
     (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): option(Mark.t) => {
   let ana' = ana_skip_explicit_nonlabel(ana);
   let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
-  switch (ana'.term) {
-  | Unknown(SynSwitch) => None
-  | _ =>
+  if (Typ.is_syn_switch(ana')) {
+    None;
+  } else {
     switch (Typ.meet(ctx, ana', syn')) {
     | Some(_) => None
     | None =>
@@ -366,7 +366,7 @@ let expectation_mismatch_mark =
           syn: syn',
         }),
       )
-    }
+    };
   };
 };
 

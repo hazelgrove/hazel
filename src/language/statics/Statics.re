@@ -2289,10 +2289,8 @@ and uexp_to_info_map =
         };
       let (def_rec_probe, _, _) = go(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, m);
       let rec_check_ty =
-        switch (Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty))) {
-        | Unknown(SynSwitch) => def_rec_probe.elab_syn_ty
-        | _ => p_syn.ty
-        };
+        Typ.is_syn_switch(Typ.weak_head_normalize(ctx, p_syn.ty))
+          ? def_rec_probe.elab_syn_ty : p_syn.ty;
       let is_rec = is_recursive(ctx, p, def, rec_check_ty);
       let (def, def_elab, p_ana_ctx, m, ty_p_ana) =
         if (!is_rec) {
@@ -2322,8 +2320,7 @@ and uexp_to_info_map =
           let def_ctx = p_ana'.ctx;
           let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=p_syn.ty, def, m);
           let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
-            Poly.equal(Typ.term_of(ty_p), Unknown(SynSwitch))
-            && !Typ.equal(ty_fn1, ty_fn2)
+            Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
               ? ty_fn1 : ty_p;
           };
           let ana =
@@ -3091,10 +3088,9 @@ and upat_to_info_map =
       !List.is_empty(marks)
         ? Message.Pat(Message.Default)
         : Message.Pat(
-            switch (ana) {
-            | {term: Unknown(SynSwitch), _} => Message.Default
-            | _ => Message.Common(syn_ana_ok_common(ctx, ana, syn_ty))
-            },
+            Typ.is_syn_switch(ana)
+              ? Message.Default
+              : Message.Common(syn_ana_ok_common(ctx, ana, syn_ty)),
           );
     let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
     let ty = fixed_typ(ctx, ana, elab_syn_ty);

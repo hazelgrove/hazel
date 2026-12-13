@@ -135,14 +135,8 @@ let analyze_label_to_info_map =
       label: Exp.t,
       m: Map.t,
     ) => {
-  let lab_name =
-    switch (label.term) {
-    | Label(lab) => Some(lab)
-    | EmptyHole
-    | _ => None
-    };
   let (i, i_elab, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
-  let m =
+  let (lab_name, m) =
     switch (label.term) {
     | Label(name) =>
       /* `uexp_to_info_map` defaults Label(name) to UnexpectedLabelSort with
@@ -152,11 +146,57 @@ let analyze_label_to_info_map =
          shows Label(name) rather than Unknown(Internal). */
       let m = set_marks_exp(m, label, []);
       let m = patch_syn_tys_exp(m, label, Label(name) |> Typ.temp);
-      set_label_sort_exp(m, label, true);
-    | EmptyHole => set_label_sort_exp(m, label, true)
-    | _ =>
-      append_mark_exp(m, label, [BadLabel(Exp(label))])
-      |> set_label_sort_exp(_, label, true)
+      (Some(name), set_label_sort_exp(m, label, true));
+    | EmptyHole => (None, set_label_sort_exp(m, label, true))
+    | Invalid(_)
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => (
+        None,
+        append_mark_exp(m, label, [BadLabel(Exp(label))])
+        |> set_label_sort_exp(_, label, true),
+      )
     };
   (
     lab_name,
