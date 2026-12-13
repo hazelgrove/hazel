@@ -9,7 +9,13 @@
  * Synthetic programs, n pairs of definitions: let a_i = i in let b_i = a_i + b_(i-1) in ..., ending b_(n-1). Edits
  * change a_k's literal in place, keeping its id, as the editor does: to k + 1000 (its type unchanged), or to 1.5 (its
  * type changed, so every later definition's context changes too, the whole context being the thunks' argument).
- * Each edit is timed against the whole program's statics, and the two final contexts must bind the same names. */
+ * Each edit is timed against the whole program's statics, and the two final contexts must bind the same names.
+ *
+ * The second variant keeps the context in an Adapton hash trie (Adapton/adapton-ml#3), keyed by variable name, one
+ * version per binding. A definition's thunk takes the trie, not the whole context: it looks up the variables its
+ * definition mentions (an over-approximation of its free variables: a locally bound name found outside is shadowed),
+ * analyzes the definition in builtins plus what it found, and returns the entries its pattern binds. A lookup depends
+ * on its own path through the trie, so a change to one binding's type re-runs only the definitions that look it up. */
 open Haz3lcore;
 open Language;
 
@@ -87,6 +93,84 @@ let whole = (e: Exp.t): Ctx.t => {
   };
 };
 
+module H = Adapton.Hash_trie;
+
+/* the variables a term mentions, once each */
+let vars_of = (e: Exp.t): list(string) => {
+  let acc = ref([]);
+  let _ =
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (continue, x: Exp.t) => {
+          switch (x.term) {
+          | Var(n) => acc := [n, ...acc^]
+          | _ => ()
+          };
+          continue(x);
+        },
+      e,
+    );
+  List.dedup_and_sort(acc^, ~compare=String.compare);
+};
+
+/* one definition's statics, its context looked up in the trie: the info, and the entries its pattern binds */
+let analyze_trie =
+    ((trie, ann, p, def): (H.t(Ctx.entry), IdTagged.IdTag.t, Pat.t, Exp.t)) => {
+  let ctx =
+    List.fold_left(vars_of(def), ~init=ctx0, ~f=(ctx, x) =>
+      switch (H.find(trie, Adapton.Symbol.text(x))) {
+      | Some(entry) => Ctx.extend(ctx, entry)
+      | None => ctx
+      }
+    );
+  let (m, ctx_out) = analyze((ctx, ann, p, def));
+  let fresh = List.length(ctx_out.entries) - List.length(ctx.entries);
+  (m, List.take(ctx_out.entries, fresh));
+};
+
+let incremental_trie = (e: Exp.t): H.t(Ctx.entry) => {
+  let (ls, _) = lets(e, []);
+  List.fold_left(
+    ls,
+    ~init=
+      H.empty(
+        ~name=Adapton.Symbol.text("ctx"),
+        ~depth=H.depth_for(List.length(ls)),
+      ),
+    ~f=(trie, (let_e: Exp.t, p, def)) => {
+      let id = Id.to_string(Exp.rep_id(let_e));
+      let (_, entries) =
+        Adapton.memo(
+          Adapton.Symbol.text("check-" ++ id),
+          analyze_trie,
+          (trie, let_e.annotation, p, def),
+        );
+      List.fold_left(List.rev(entries), ~init=trie, ~f=(trie, entry) =>
+        switch (entry) {
+        | VarEntry({name, _}) =>
+          H.add(
+            trie,
+            ~name=
+              Adapton.Symbol.call(
+                Adapton.Symbol.text("ctx-" ++ id),
+                Adapton.Symbol.text(name),
+              ),
+            Adapton.Symbol.text(name),
+            entry,
+          )
+        | _ => trie
+        }
+      );
+    },
+  );
+};
+
+let trie_names = (trie: H.t(Ctx.entry)): list(string) =>
+  List.sort(
+    List.map(H.bindings(trie), ~f=((k, _)) => Adapton.Symbol.to_string(k)),
+    ~compare=String.compare,
+  );
+
 let names = (ctx: Ctx.t): list(string) =>
   List.filter_map(ctx.entries, ~f=(entry: Ctx.entry) =>
     switch (entry) {
@@ -127,6 +211,7 @@ let experiment = () => {
       Adapton.reset();
       let e0 = term_of_text(program_text(n));
       let _ = incremental(e0);
+      let _ = incremental_trie(e0);
       List.iter([0, n / 2, n - 1], ~f=k => {
         List.iter(
           [
@@ -144,6 +229,33 @@ let experiment = () => {
             if (!Poly.equal(names(ctx_i), names(ctx_w))) {
               incr(mismatches);
             };
+            /* the same edit, the context a hash trie */
+            let _ = incremental_trie(e0);
+            analyses := 0;
+            let (trie, trie_ms) = time(() => incremental_trie(e1));
+            let trie_count = analyses^;
+            let program_names =
+              List.sort(
+                List.filter(names(ctx_w), ~f=x =>
+                  !List.mem(names(ctx0), x, ~equal=String.equal)
+                ),
+                ~compare=String.compare,
+              );
+            if (!Poly.equal(trie_names(trie), program_names)) {
+              incr(mismatches);
+            };
+            print_endline(
+              Printf.sprintf(
+                "STATICS-ADAPTON-TRIE n=%d defs=%d edit=%s k=%d trie_ms=%.2f whole_ms=%.2f reanalyzed=%d",
+                n,
+                2 * n,
+                kind,
+                k,
+                trie_ms,
+                whole_ms,
+                trie_count,
+              ),
+            );
             print_endline(
               Printf.sprintf(
                 "STATICS-ADAPTON n=%d defs=%d edit=%s k=%d incr_ms=%.2f whole_ms=%.2f reanalyzed=%d",
@@ -163,7 +275,7 @@ let experiment = () => {
   );
   () =>
     Alcotest.(check(int))(
-      "the incremental statics bind the same names as the whole program's",
+      "both incremental statics bind the same names as the whole program's",
       0,
       mismatches^,
     );

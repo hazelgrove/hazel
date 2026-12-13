@@ -33,10 +33,10 @@ type node =
   | Thunk of { body : string; trace : int list; space : Symbol.t option; result : (int * string) option }
 
 type action =
-  | A_force_begin of string  (** a force under way: the thunk, as text *)
-  | A_force of string * string  (** a completed force: the thunk and the result seen *)
+  | A_force_begin of string * string option  (** a force under way: the thunk, as text, and its projection, if any *)
+  | A_force of string * string * string option  (** a completed force: the thunk, the result seen, the projection *)
   | A_put of string  (** an allocation: what was put *)
-  | A_get of string  (** a read: the value seen *)
+  | A_get of string * string option  (** a read: the value seen and the projection, if any (Proj) *)
 
 type edge = { source : node_id; target : node_id; action : action; meta_times : int * int; signaled : bool }
 
@@ -130,11 +130,15 @@ let node_json = function
         (array edge_id_json trace) (js (space s))
         (match result with None -> "null" | Some (m, v) -> Printf.sprintf "[%s, %s]" (js (string_of_int m)) (js v))
 
+(* a projected edge's projection (none: nothing written, so a history without projections is as before) *)
+let proj_json = function None -> "" | Some p -> Printf.sprintf ", \"projection\": %s" (js p)
+
 let action_json = function
-  | A_force (t, v) -> Printf.sprintf "{ \"type\": \"force\" , \"thunk\": %s, \"value\": %s}" (js t) (js v)
-  | A_force_begin t -> Printf.sprintf "{ \"type\": \"forceBegin\" , \"thunk\": %s}" (js t)
+  | A_force (t, v, p) ->
+      Printf.sprintf "{ \"type\": \"force\" , \"thunk\": %s, \"value\": %s%s}" (js t) (js v) (proj_json p)
+  | A_force_begin (t, p) -> Printf.sprintf "{ \"type\": \"forceBegin\" , \"thunk\": %s%s}" (js t) (proj_json p)
   | A_put v -> Printf.sprintf "{ \"type\": \"put\" , \"value\": %s}" (js v)
-  | A_get v -> Printf.sprintf "{ \"type\": \"get\" , \"value\": %s}" (js v)
+  | A_get (v, p) -> Printf.sprintf "{ \"type\": \"get\" , \"value\": %s%s}" (js v) (proj_json p)
 
 (* (with the status, which Fumola's fromEdge leaves out, last) *)
 let edge_json e =

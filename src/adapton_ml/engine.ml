@@ -43,8 +43,9 @@ let same_body a b = a.f == b.f && same_value a.arg b.arg
 type alloc = A_cell of value | A_thunk of body * Symbol.t option
 
 type action =
-  | Get of value  (** a cell read, with the value seen *)
-  | Force of value option  (** a thunk forced, with the result seen ([None] while the force is under way) *)
+  | Get of value * Proj.t  (** a cell read, with the value seen, projected (Proj: the empty path for all of it) *)
+  | Force of value option * Proj.t
+      (** a thunk forced, with the result seen, projected ([None] while the force is under way) *)
   | Put of alloc  (** an allocation: a put under this name, with what it put *)
 
 type edge = {
@@ -160,12 +161,14 @@ let node_id name : History.node_id = { space = Some name; meta_time = version na
 let show_body b = History.show b.arg
 let body_of name = match SM.find_opt name !e.nodes with Some (N_thunk t) -> show_body t.body | _ -> ""
 
+let proj_text = function [] -> None | p -> Some (Proj.to_string ~show:History.show p)
+
 let edge_record (x : edge) : History.edge =
   let action : History.action =
     match x.action with
-    | Get v -> A_get (History.show v)
-    | Force None -> A_force_begin (body_of x.target)
-    | Force (Some v) -> A_force (body_of x.target, History.show v)
+    | Get (v, p) -> A_get (History.show v, proj_text p)
+    | Force (None, p) -> A_force_begin (body_of x.target, proj_text p)
+    | Force (Some v, p) -> A_force (body_of x.target, History.show v, proj_text p)
     | Put (A_cell v) -> A_put (History.show v)
     | Put (A_thunk (b, _)) -> A_put (show_body b)
   in
@@ -279,7 +282,8 @@ let set_signaled id b =
    each reader edge that is not already marked and whose recorded action is misaligned with the new contents, then go
    on through each marked edge's source. A Get is misaligned only when the value it saw differs from the new one; a
    Force always is; an allocation by a thunk when what it allocated is not what the name holds now (Nominal Adapton's
-   dirtied allocation edges). Past the first hop only forces are followed. An edge already marked stops the walk. *)
+   dirtied allocation edges). A projected Get compares only the part it projects (Proj): the projection is applied to the
+   new value. Past the first hop only forces are followed. An edge already marked stops the walk. *)
 let signal target (fresh : value option) (from : History.node_id) =
   let observed =
     IS.exists
@@ -303,7 +307,9 @@ let signal target (fresh : value option) (from : History.node_id) =
           | Some edge when not edge.signaled ->
               let misaligned =
                 match edge.action with
-                | Get seen -> (not forces_only) && (match fresh with None -> true | Some n -> not (same_value seen n))
+                | Get (seen, p) ->
+                    (not forces_only)
+                    && (match Option.bind fresh (Proj.apply p) with None -> true | Some n -> not (same_value seen n))
                 | Force _ -> true
                 | Put a ->
                     (not forces_only) && edge.source <> None
@@ -410,8 +416,9 @@ let put (c : 'a cell) (v : 'a) =
   put_node c.cell_name (N_cell (Obj.repr v));
   st.puts <- st.puts + 1
 
-(** [get c]: read a cell (Fumola: [@c]), recording the read as an edge of the current thunk (or of the top level). *)
-let get (c : 'a cell) : 'a =
+(** [get_at c p]: [p] of what the cell holds, as [E[get c]] for the projection [E] (Proj): the edge depends on that
+    part alone, so a put that leaves it unchanged signals nothing through this edge. Read it at the part's type. *)
+let get_at (c : 'a cell) (p : Proj.t) : 'b =
   e := { !e with meta = !e.meta + 1 };
   let v =
     match SM.find_opt c.cell_name !e.nodes with
@@ -419,9 +426,17 @@ let get (c : 'a cell) : 'a =
     | Some (N_thunk _) -> fail "get of `%s`, a thunk; force it" (Symbol.to_string c.cell_name)
     | None -> fail "get of `%s`, which no cell is named" (Symbol.to_string c.cell_name)
   in
-  ev (History.Add_edge (new_edge c.cell_name !e.meta (Get v)));
+  let part =
+    match Proj.apply p v with
+    | Some x -> x
+    | None -> fail "get of `%s`: no part %s" (Symbol.to_string c.cell_name) (Proj.to_string ~show:History.show p)
+  in
+  ev (History.Add_edge (new_edge c.cell_name !e.meta (Get (part, p))));
   st.gets <- st.gets + 1;
-  Obj.obj v
+  Obj.obj part
+
+(** [get c]: read a cell (Fumola: [@c]), recording the read as an edge of the current thunk (or of the top level). *)
+let get (c : 'a cell) : 'a = get_at c Proj.none
 
 (** [thunk name f arg]: put a thunk named [name] in the current space (Fumola: [name := thunk { body }]); forcing it
     runs [f arg] within this space. If the name already holds a thunk with the same function and an equal argument,
@@ -445,14 +460,18 @@ let any_signaled trace = Array.exists (edge_signaled !e) trace
    of its edges, by that edge ([repairing]), as Fumola's force_begin. The meta-time ticks. A cached result whose trace
    holds no signaled edge is the answer (ForceBegin with its meta-time, then ForceEnd); one whose trace does is repaired
    first (RepairBegin); no result, the thunk is evaluated (ForceBegin as a miss). *)
-let rec force_named ?repairing id : value =
+let rec force_named ?repairing ?(proj = Proj.none) id : value =
   e := { !e with meta = !e.meta + 1 };
   let t = thunk_node id in
   let m = !e.meta in
   match t.result with
   | Some r ->
       (* (as Fumola's: the edge of a force that finds a result is made with no AddEdge event) *)
-      let eid = match repairing with Some x -> x | None -> new_edge id m (Force (Some r)) in
+      let eid =
+        match repairing with
+        | Some x -> x
+        | None -> new_edge id m (Force ((match Proj.apply proj r with Some x -> Some x | None -> Some r), proj))
+      in
       ev (History.Force_begin (eid, Some t.result_meta));
       if not (thunk_dirty !e id) then begin
         ev (History.Force_end eid);
@@ -470,7 +489,7 @@ let rec force_named ?repairing id : value =
         match repairing with
         | Some x -> x
         | None ->
-            let x = new_edge id m (Force None) in
+            let x = new_edge id m (Force (None, proj)) in
             ev (History.Add_edge x);
             x
       in
@@ -498,14 +517,17 @@ and repair id (nid : History.node_id) demand trace : value =
         let holds =
           match edge.action with
           | Put a -> ( match SM.find_opt edge.target !e.nodes with Some n -> alloc_same a n | None -> false)
-          | Get seen -> (
-              match SM.find_opt edge.target !e.nodes with Some (N_cell now) -> same_value now seen | _ -> false)
-          | Force (Some seen) ->
+          | Get (seen, p) -> (
+              match SM.find_opt edge.target !e.nodes with
+              | Some (N_cell now) -> (match Proj.apply p now with Some x -> same_value x seen | None -> false)
+              | _ -> false)
+          | Force (Some seen, p) ->
               (match SM.find_opt edge.target !e.nodes with Some (N_thunk _) -> true | _ -> false)
               &&
               let v = force_named ~repairing:eid edge.target in
-              same_value v seen && not (thunk_dirty !e edge.target)
-          | Force None -> false
+              (match Proj.apply p v with Some x -> same_value x seen | None -> false)
+              && not (thunk_dirty !e edge.target)
+          | Force (None, _) -> false
         in
         holds
         && begin
@@ -571,7 +593,18 @@ and evaluate id demand : value =
           e :=
             {
               !e with
-              edges = IM.add demand { x with action = Force (Some v); meta_times = (f.meta_begin, m); signaled = false } !e.edges;
+              edges =
+                IM.add demand
+                  {
+                    x with
+                    action =
+                      (match x.action with
+                      | Force (_, p) -> Force (Some (match Proj.apply p v with Some y -> y | None -> v), p)
+                      | a -> a);
+                    meta_times = (f.meta_begin, m);
+                    signaled = false;
+                  }
+                  !e.edges;
             }
       | None -> ());
       if any_signaled trace then set_signaled demand true;
@@ -585,6 +618,16 @@ let force (t : 'a thunk) : 'a =
   let v = force_named t.thunk_name in
   st.forces <- st.forces + 1;
   Obj.obj v
+
+(** [force_at t p]: [p] of the thunk's result, as [E[force t]] for the projection [E] (Proj): the result is computed,
+    repaired or reused as by [force], but the edge depends on that part alone, so a repair that finds the part
+    unchanged stops here. Read it at the part's type. *)
+let force_at (t : 'a thunk) (p : Proj.t) : 'b =
+  let v = force_named ~proj:p t.thunk_name in
+  st.forces <- st.forces + 1;
+  match Proj.apply p v with
+  | Some x -> Obj.obj x
+  | None -> fail "force of `%s`: no part %s" (Symbol.to_string t.thunk_name) (Proj.to_string ~show:History.show p)
 
 (** [memo name f arg]: put a thunk and force it (Fumola: [force (name := thunk { body })]). *)
 let memo name f arg = force (thunk name f arg)
