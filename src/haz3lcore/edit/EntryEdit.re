@@ -390,7 +390,9 @@ let reformed =
     } else {
       Some(trim_end_ws(ps) @ [semi(Exp)]);
     }
-  | _ => None
+  | (Def, _)
+  | (Stmt, [])
+  | (Use | Tail, _) => None
   };
 };
 
@@ -456,7 +458,10 @@ let parse_at = (sort: Sort.t, txt: string): option(Segment.t) => {
           },
         kid({js|case ¿ |js} ++ t ++ " end", 0),
       )
-    | _ => None
+    /* no entry holds these */
+    | Sig
+    | Any
+    | Drv(_) => None
     };
   switch (found) {
   | Some([]) => None

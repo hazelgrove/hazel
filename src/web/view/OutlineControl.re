@@ -1212,6 +1212,10 @@ let view =
     text := None;
     drawn := None;
     created := None;
+    flash := 0;
+    refused := None;
+    blank_from := None;
+    /* seq stays: it only ever counts up */
   };
   /* the item text mode's caret went to, found in the editor */
   switch (OutlineFollow.wanted^, program) {

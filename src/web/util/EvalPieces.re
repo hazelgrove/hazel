@@ -151,8 +151,15 @@ let plug_binding = (binding: Mod.t, nested: Exp.t): Mod.t => {
     switch (binding.term) {
     | ModLet(p, _) => ModLet(p, nested)
     | ModExp(_) => ModExp(nested)
-    | ModVal(x, _) => ModVal(x, nested)
-    | _ => raise(Malformed("a split member's binding binds nothing"))
+    /* EvalSplit.split_of splits a member only when its binding is a
+       ModLet or ModExp: values, types, sub-modules and holes never are */
+    | ModVal(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModType(_)
+    | ModuleMod(_) =>
+      raise(Malformed("a split member's binding binds nothing"))
     },
 };
 

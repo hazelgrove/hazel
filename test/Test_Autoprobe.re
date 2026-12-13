@@ -247,6 +247,22 @@ let tyalias_tests = [
     ~input="type T = ¦Int in x + 1",
     ~probed="<none>",
   ),
+  /* `use` and `theorem` are items too: the walk goes on below them */
+  auto(
+    ~name="cursor below a use probes its definition",
+    ~input="module M = { let a = 1 } in use M in let y = ¦a + 1 in y",
+    ~probed="a + 1",
+  ),
+  auto(
+    ~name="cursor below a theorem probes its definition",
+    ~input="theorem t = 1 in let y = ¦2 + 1 in y",
+    ~probed="2 + 1",
+  ),
+  auto(
+    ~name="cursor in a theorem probes its proof",
+    ~input="theorem t = ¦1 + 1 in t",
+    ~probed="1 + 1",
+  ),
 ];
 
 /* fn-def sugar anchors the param pattern separately
