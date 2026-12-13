@@ -192,7 +192,8 @@ let equality =
           r;
         }
       )
-    | _ => walk(alphas_exp, alphas_typ, a, b)
+    | Some(_)
+    | None => walk(alphas_exp, alphas_typ, a, b)
     };
 
   let rec exp =
