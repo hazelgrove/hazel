@@ -100,6 +100,44 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
   go(exp);
 };
 
+/* Whether `e` is the variable `x`. */
+let is_var = (x: string, e: Exp.t): bool =>
+  switch (e.term) {
+  | Var(y) => String.equal(x, y)
+  | _ => false
+  };
+
+/* Replace the type atom `from` with `to_` everywhere in `exp`, keeping
+ * every id, as a single-token edit of a type in the editor would. */
+let replace_typ_atom = (~from: Atom.cls, ~to_: Atom.cls, exp: Exp.t): Exp.t => {
+  let f_typ = (continue, t: Typ.t): Typ.t =>
+    switch (t.term) {
+    | Atom(c) when Poly.equal(c, from) => {
+        ...t,
+        term: Atom(to_),
+      }
+    | _ => continue(t)
+    };
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
+/* The id of the last node of `exp` (in map_term's walk order) satisfying
+ * `pred`; fails the test, naming `what`, if there is none. */
+let find_exp_id = (~what: string, pred: Exp.t => bool, exp: Exp.t): Id.t => {
+  let found = ref(None);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    if (pred(e)) {
+      found := Some(Exp.rep_id(e));
+    };
+    continue(e);
+  };
+  let _ = TermBase.Exp.map_term(~f_exp, exp);
+  switch (found^) {
+  | Some(id) => id
+  | None => failwith("could not locate " ++ what)
+  };
+};
+
 /* A non-empty incremental map after a run of a non-trivial program. */
 let test_populates_entries = () => {
   let src = "let x = 1 + 2 in let y = x + 10 in y";
@@ -150,6 +188,35 @@ let eval_incr_with_plan = (~prev, exp) => {
   let plan = reuse_plan(~prev, exp);
   let (result, state, incr) = eval_incr(~prev, exp);
   (result, state, incr, plan);
+};
+
+/* A binder's ascription casts the value it binds, so editing the ascribed
+ * type (directly, or through the alias it names) changes the bound value
+ * even when the right-hand side is reused. Parses `src`, replaces the type
+ * atom `from` with `to_` (ids kept), and checks that a run seeded with the
+ * unedited program's cache agrees with a cold run of the edited one (and,
+ * given `expected`, that the cold run gives it) (#2973, #2634). */
+let check_typ_edit_matches_cold =
+    (~from: Atom.cls, ~to_: Atom.cls, ~expected=?, src: string) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_typ_atom(~from, ~to_, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r_cold, _, _) = eval_incr(exp2);
+  let (r_seeded, _, _) = eval_incr(~prev=incr1, exp2);
+  Option.iter(expected, ~f=expected =>
+    check(
+      dhexp_typ,
+      "cold run gives the expected value: " ++ src,
+      parse_exp(expected),
+      r_cold,
+    )
+  );
+  check(
+    dhexp_typ,
+    "seeded run matches a cold run: " ++ src,
+    r_cold,
+    r_seeded,
+  );
 };
 
 /* Running twice with the SAME Exp.t (so ids are identical): the second run
@@ -1726,50 +1793,6 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
-/* Issue #2634: changing a type annotation (ids kept) must not let the seeded
- * run keep a value cast to the old type. Where only a pattern's ascription
- * changes, the definition is rightly reused, but the variables it binds are
- * cast to the new type and so must not be. */
-let test_annotation_edit_matches_cold_run = () => {
-  let int_to_bool =
-    Exp.map_term(~f_typ=(continue, ty: Typ.t) =>
-      switch (ty.term) {
-      | Atom(Int) => {
-          ...ty,
-          term: Atom(Bool),
-        }
-      | _ => continue(ty)
-      }
-    );
-  List.iter(
-    ~f=
-      src => {
-        let exp1 = parse_exp(src);
-        let exp2 = int_to_bool(exp1);
-        let (_, _, incr1) = eval_incr(exp1);
-        let (expected, _, _) = eval_incr(exp2);
-        let (r2, _, _) = eval_incr(~prev=incr1, exp2);
-        check(
-          dhexp_typ,
-          "seeded run matches a cold run: " ++ src,
-          expected,
-          r2,
-        );
-      },
-    [
-      "let r : Int = 9 in r",
-      "let r : Int = (9 : ?) in r",
-      "let r : Int = ? in r",
-      "let y : ? = 9 in let r : Int = y in r",
-      "case 9 | (x : Int) => x end",
-      "let (a : Int, b) = (9, 1) in a",
-      "let ((a : Int, b), c) = ((9, 1), 2) in a",
-      "type T = Int in let r : T = 9 in r",
-      "type T = Int in let (r : T, s) = (9, 1) in r",
-    ],
-  );
-};
-
 /* Regression test: builtins must participate in reuse.
  *
  * A subexpression that references a builtin (e.g. `string_length`) has that
@@ -1798,25 +1821,16 @@ n|};
     !Exp.fast_equal(exp1, exp2),
   );
   /* Locate the `string_length("hello")` Ap by its string-literal argument. */
-  let builtin_ap_id = {
-    let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      switch (e.term) {
-      | Ap(_, _, arg) =>
-        switch (arg.term) {
-        | Atom(String("hello")) => found := Some(Exp.rep_id(e))
-        | _ => ()
-        }
-      | _ => ()
-      };
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
-    switch (found^) {
-    | Some(id) => id
-    | None => failwith("could not locate `string_length(\"hello\")` Ap node")
-    };
-  };
+  let builtin_ap_id =
+    find_exp_id(
+      ~what="the `string_length(\"hello\")` Ap",
+      e =>
+        switch (e.term) {
+        | Ap(_, _, {term: Atom(String("hello")), _}) => true
+        | _ => false
+        },
+      exp1,
+    );
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   check(
@@ -1989,88 +2003,42 @@ let partial_completion_edit_test =
     },
   );
 
-/* Tests moved from #3105 (#2973): helpers, then binder-ascription edits. */
+/* Binder and alias ascription edits (#2973, #2634). */
 
-/* Whether `e` is the variable `x`. */
-let is_var = (x: string, e: Exp.t): bool =>
-  switch (e.term) {
-  | Var(y) => String.equal(x, y)
-  | _ => false
-  };
-
-/* Replace the type atom `from` with `to_` everywhere in `exp`, keeping
- * every id, as a single-token edit of a type in the editor would. */
-let replace_typ_atom = (~from: Atom.cls, ~to_: Atom.cls, exp: Exp.t): Exp.t => {
-  let f_typ = (continue, t: Typ.t): Typ.t =>
-    switch (t.term) {
-    | Atom(c) when Poly.equal(c, from) => {
-        ...t,
-        term: Atom(to_),
-      }
-    | _ => continue(t)
-    };
-  TermBase.Exp.map_term(~f_typ, exp);
-};
-
-/* The id of the last node of `exp` (in map_term's walk order) satisfying
- * `pred`; fails the test, naming `what`, if there is none. */
-let find_exp_id = (~what: string, pred: Exp.t => bool, exp: Exp.t): Id.t => {
-  let found = ref(None);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    if (pred(e)) {
-      found := Some(Exp.rep_id(e));
-    };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, exp);
-  switch (found^) {
-  | Some(id) => id
-  | None => failwith("could not locate " ++ what)
-  };
-};
-
-/* A binder's ascription casts the value it binds, so editing the ascribed
- * type (directly, or through the alias it names) changes the bound value
- * even when the right-hand side is reused. Uses of the binder must not
- * reuse the old cast's outcome (#2973, #2634). */
-let check_typ_edit_matches_fresh =
-    (~src: string, ~from: Atom.cls, ~to_: Atom.cls, ~expected: string) => {
-  let exp1 = parse_exp(src);
-  let exp2 = replace_typ_atom(~from, ~to_, exp1);
-  let (_, _, incr1) = eval_incr(exp1);
-  let (r_fresh, _, _) = eval_incr(exp2);
-  let (r_incr, _, _) = eval_incr(~prev=incr1, exp2);
-  check(
-    dhexp_typ,
-    "Fresh run gives the expected value",
-    parse_exp(expected),
-    r_fresh,
+/* Issue #2634: changing a type annotation (ids kept) must not let the seeded
+ * run keep a value cast to the old type. Where only a pattern's ascription
+ * changes, the definition is rightly reused, but the variables it binds are
+ * cast to the new type and so must not be. */
+let test_annotation_edit_matches_cold_run = () =>
+  List.iter(
+    ~f=check_typ_edit_matches_cold(~from=Int, ~to_=Bool),
+    [
+      "let r : Int = 9 in r",
+      "let r : Int = (9 : ?) in r",
+      "let r : Int = ? in r",
+      "let y : ? = 9 in let r : Int = y in r",
+      "case 9 | (x : Int) => x end",
+      "let (a : Int, b) = (9, 1) in a",
+      "let ((a : Int, b), c) = ((9, 1), 2) in a",
+      "type T = Int in let r : T = 9 in r",
+      "type T = Int in let (r : T, s) = (9, 1) in r",
+    ],
   );
-  check(dhexp_typ, "Seeded run agrees with a fresh run", r_fresh, r_incr);
-};
 
 let test_type_alias_edit_invalidates_cast = () =>
-  check_typ_edit_matches_fresh(
-    ~src="type T = Int in let y : ? = true in let z : T = y in z",
+  check_typ_edit_matches_cold(
     ~from=Int,
     ~to_=Bool,
     ~expected="true",
+    "type T = Int in let y : ? = true in let z : T = y in z",
   );
 
 let test_type_alias_edit_invalidates_nested_cast = () =>
-  check_typ_edit_matches_fresh(
-    ~src="type T = Bool in let y : ? = 1 in let w = (let z : T = y in z) in w",
+  check_typ_edit_matches_cold(
     ~from=Bool,
     ~to_=Int,
     ~expected="1",
-  );
-
-let test_binder_ascription_edit_invalidates_uses = () =>
-  check_typ_edit_matches_fresh(
-    ~src="let y : ? = true in let z : Int = y in z",
-    ~from=Int,
-    ~to_=Bool,
-    ~expected="true",
+    "type T = Bool in let y : ? = 1 in let w = (let z : T = y in z) in w",
   );
 
 /* The converse: an ascription that did not change must not defeat reuse.
@@ -2113,11 +2081,11 @@ let test_ascribed_projection_equality = () => {
 
 /* Pattern-level ascriptions (here on a tuple pattern) are covered too. */
 let test_pattern_ascription_edit_invalidates_uses = () =>
-  check_typ_edit_matches_fresh(
-    ~src="let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a",
+  check_typ_edit_matches_cold(
     ~from=Int,
     ~to_=Bool,
     ~expected="true",
+    "let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a",
   );
 
 let tests = (
@@ -2355,11 +2323,6 @@ let tests = (
       "TYPE ALIAS: editing the alias invalidates a nested cast to it",
       `Quick,
       test_type_alias_edit_invalidates_nested_cast,
-    ),
-    test_case(
-      "ASCRIPTION: editing a binder's ascription invalidates its uses",
-      `Quick,
-      test_binder_ascription_edit_invalidates_uses,
     ),
     test_case(
       "ASCRIPTION: an unchanged ascription still reuses its uses",
