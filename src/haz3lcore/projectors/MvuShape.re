@@ -288,7 +288,8 @@ let is_html_typed_ctr = (e: DHExp.t): bool => {
   switch (strip_wrappers(e).term) {
   | Constructor(name, Some(Some(ty))) when is_html_constructor(name) =>
     switch (Typ.term_of(result_typ(ty))) {
-    | Var("HTML") => true
+    | Var(v) when Option.equal(String.equal, TyVar.as_written(v), Some("HTML")) =>
+      true
     | _ => Typ.fast_equal(result_typ(ty), BuiltinsADT.HTML.t)
     }
   | _ => false
