@@ -150,7 +150,7 @@ let lookup_first =
     | (_, [e, ...rest]) =>
       switch (entry(e)) {
       | None => go(rest)
-      | found => found
+      | Some(_) as found => found
       }
     };
   go(ctx.entries);
