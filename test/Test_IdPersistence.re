@@ -114,12 +114,12 @@ let check_step = (tl: tally, before, after) => {
     let paired_new = Int.Set.of_list(List.map(pairs, ~f=snd));
     let j =
       List.find_exn(List.init(List.length(after), ~f=Fn.id), ~f=j =>
-        !Int.Set.mem(paired_new, j)
+        !Set.mem(paired_new, j)
       );
     let paired_old = Int.Set.of_list(List.map(pairs, ~f=fst));
     let i =
       List.find_exn(List.init(List.length(before), ~f=Fn.id), ~f=i =>
-        !Int.Set.mem(paired_old, i)
+        !Set.mem(paired_old, i)
       );
     tl.one_token_edits = tl.one_token_edits + 1;
     if (Id.equal(
