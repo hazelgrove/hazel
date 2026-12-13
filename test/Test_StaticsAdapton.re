@@ -330,7 +330,21 @@ let experiment = () => {
             ),
           )
         };
+      let t_start = Stdlib.Sys.time();
+      let progress = what =>
+        print_endline(
+          Printf.sprintf(
+            "STATICS-PROGRESS shape=%s n=%d defs=%d %s at=%.1fs",
+            shape,
+            n,
+            2 * n,
+            what,
+            Stdlib.Sys.time() -. t_start,
+          ),
+        );
+      progress("parsing");
       let e0 = term_of_text(program_text(~large, n));
+      progress("parsed");
       /* dev, from scratch and its own path (Statics.mk, its memo warm); and the association list up to 400 */
       guard("dev", () => {
         Adapton.reset();
@@ -384,6 +398,7 @@ let experiment = () => {
           },
         );
       });
+      progress("dev done");
       /* the hash trie, its loop chunked at whole level kc */
       List.iter([0, 2, 4], ~f=kc =>
         guard(
@@ -391,6 +406,7 @@ let experiment = () => {
           () => {
             Adapton.reset();
             let r = setup_trie(~k=kc, e0);
+            progress(Printf.sprintf("trie kc=%d set up", kc));
             let ls0 = Array.of_list(fst(lets(e0, [])));
             List.iter(
               edits(n),
@@ -439,7 +455,11 @@ let experiment = () => {
 };
 
 /* (run when the test program starts, outside Alcotest's capture of a test's output, so the tally reaches CI's log) */
-let result = experiment();
+let result =
+  switch (Stdlib.Sys.getenv_opt("STATICS_EXPERIMENT")) {
+  | Some("1") => experiment()
+  | _ => (() => ())
+  };
 
 let tests = (
   "StaticsAdapton",
