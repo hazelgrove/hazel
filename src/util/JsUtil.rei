@@ -81,6 +81,8 @@ let columns_fitting:
   (~col_width: float, Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => int;
 /** Track the visual viewport, which an on-screen keyboard shrinks. */
 let follow_visual_viewport: unit => unit;
+/** Runs `f` when the page is hidden or unloaded (tab switch, close, reload). */
+let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
   let set_param: (string, string) => unit;
