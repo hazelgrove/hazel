@@ -92,6 +92,20 @@ let co_names = (i: Info.t): option(list(string)) =>
   | Secondary(_) => None
   };
 
+/* a module item's scope: the members after it */
+let scope_co_names = (i: Info.t): option(list(string)) =>
+  switch (i) {
+  | InfoMod({scope_co_ctx, _}) => Some(sorted(CoCtx.names(scope_co_ctx)))
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) => None
+  };
+
 let differ = (~types, a: Info.t, b: Info.t): option(string) =>
   switch (differ_parts(~types, a, b)) {
   | Some(d) => Some(d)
@@ -113,15 +127,16 @@ let differ = (~types, a: Info.t, b: Info.t): option(string) =>
     } else if (warnings(a) != warnings(b)) {
       show("warnings", warnings(a), warnings(b));
     } else {
-      switch (co_names(a), co_names(b), a, b) {
-      | (Some(ca), Some(cb), _, _) when ca != cb => show("co_ctx", ca, cb)
-      | (_, _, InfoMod(a), InfoMod(b)) =>
-        let (sa, sb) = (
-          sorted(CoCtx.names(a.scope_co_ctx)),
-          sorted(CoCtx.names(b.scope_co_ctx)),
-        );
-        sa == sb ? None : show("scope_co_ctx", sa, sb);
-      | _ => None
+      let names = (what, f) =>
+        switch (f(a), f(b)) {
+        | (Some(xs), Some(ys)) when xs != ys => show(what, xs, ys)
+        | (Some(_), Some(_))
+        | (None, _)
+        | (_, None) => None
+        };
+      switch (names("co_ctx", co_names)) {
+      | Some(d) => Some(d)
+      | None => names("scope_co_ctx", scope_co_names)
       };
     };
   };

@@ -356,13 +356,7 @@ let prepend_pat_mark =
     : Info.pat => {
   let marks = [mark, ...info.marks];
   let warning_acc =
-    warnings
-    @ (
-      switch (info.user_term.term) {
-      | Var(name) => Warning.var_is_unused(info.co_ctx, name)
-      | _ => []
-      }
-    );
+    warnings @ Warning.pat_is_unused(info.co_ctx, info.user_term);
   let constraint_ =
     switch (info.constraint_) {
     | Coverage.Constraint.Hole(_) => info.constraint_

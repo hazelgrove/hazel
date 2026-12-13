@@ -3340,13 +3340,7 @@ and upat_to_info_map =
     let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
     let ty = fixed_typ(ctx, ana, elab_syn_ty);
     let warning_acc =
-      warnings
-      @ (
-        switch (user_term.term) {
-        | Var(name) when warn_unused => Warning.var_is_unused(co_ctx, name)
-        | _ => []
-        }
-      );
+      warnings @ (warn_unused ? Warning.pat_is_unused(co_ctx, user_term) : []);
     let constraint_': Coverage.Constraint.t =
       switch (constraint_, marks != []) {
       | (Coverage.Constraint.Hole(_), _) => constraint_

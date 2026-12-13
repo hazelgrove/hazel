@@ -135,17 +135,17 @@ let rec strip = (e: Exp.t): Exp.t =>
    reads from the body: a binder's uses, an alias's escape from the
    body's type */
 type scope =
-  | Binds(Pat.t)
+  | Binds
   | Aliases(TPat.t, Typ.t)
   | Plain;
 
 let split_body = (item: Exp.t): option((Exp.t, Exp.t => Exp.term, scope)) =>
   switch (item.term) {
-  | Let(p, d, body) => Some((body, (b => Let(p, d, b)), Binds(p)))
+  | Let(p, d, body) => Some((body, (b => Let(p, d, b)), Binds))
   | TyAlias(tp, ty, body) =>
     Some((body, (b => TyAlias(tp, ty, b)), Aliases(tp, ty)))
   | ModuleExp(mp, d, body) =>
-    Some((body, (b => ModuleExp(mp, d, b)), Binds(MPat.to_pat(mp))))
+    Some((body, (b => ModuleExp(mp, d, b)), Binds))
   | Seq(e, body) => Some((body, (b => Seq(e, b)), Plain))
   | Filter(f, body) => Some((body, (b => Filter(f, b)), Plain))
   /* these have bodies, but aren't split yet: a `use` changes the use
@@ -623,23 +623,32 @@ let hollow_binders =
   Id.Map.fold(
     (id, info: Info.t, (m, ids)) =>
       switch (info) {
-      | InfoPat(i)
-          when
-            List.exists(
-              (e: CoCtx.entry) => Id.equal(e.id, h),
-              Option.value(~default=[], CoCtx.lookup(i.co_ctx, "$hole")),
-            ) => (
-          Id.Map.add(
-            id,
-            Info.InfoPat({
-              ...i,
-              co_ctx: without_uses([h], i.co_ctx),
-            }),
-            m,
-          ),
-          [id, ...ids],
+      | InfoPat(i) =>
+        List.exists(
+          (e: CoCtx.entry) => Id.equal(e.id, h),
+          Option.value(~default=[], CoCtx.lookup(i.co_ctx, "$hole")),
         )
-      | _ => (m, ids)
+          ? (
+            Id.Map.add(
+              id,
+              Info.InfoPat({
+                ...i,
+                co_ctx: without_uses([h], i.co_ctx),
+              }),
+              m,
+            ),
+            [id, ...ids],
+          )
+          : (m, ids)
+      /* only a pattern binds over the hole */
+      | InfoDrv(_)
+      | InfoExp(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => (m, ids)
       },
     map,
     (map, []),
@@ -883,7 +892,7 @@ let summarize =
       |> Option.map(ty =>
            switch (scope) {
            | Aliases(tp, utyp) => alias_escape(it.d_ctx_in, tp, utyp, ty)
-           | Binds(_)
+           | Binds
            | Plain => ty
            }
          )
@@ -913,15 +922,17 @@ let summarize =
                   i.warnings,
                 )
                 /* a function definition's wrappers carry its name's */
-                @ (
-                  switch (Pat.binder(i.user_term).term) {
-                  | Var(name) => Warning.var_is_unused(co_ctx, name)
-                  | _ => []
-                  }
-                ),
+                @ Warning.pat_is_unused(co_ctx, Pat.binder(i.user_term)),
             }),
           ));
-        | _ => None
+        /* d_binders are hollow_binders', all patterns in d_map */
+        | Some(
+            InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+            InfoSig(_) |
+            InfoMPat(_) |
+            Secondary(_),
+          )
+        | None => None
         },
       it.d_binders,
     );
@@ -942,7 +953,18 @@ let summarize =
         IdTagged.ids(item),
       )
       @ binders
-    | _ => binders
+    /* not a module item, or a module whose info is missing */
+    | (None, _)
+    | (
+        Some(_),
+        None |
+        Some(
+          InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          Secondary(_),
+        ),
+      ) => binders
     };
   /* at each of the root's ids (a case has several); a tail item's suffix
      is itself */
