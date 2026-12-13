@@ -204,7 +204,7 @@ let ranges_agree = (name, text) =>
   | Some(z0) =>
     let term_data = MakeTerm.from_zip_for_sem(z0, ~root=Exp).term_data;
     let all =
-      Id.Map.bindings(term_data)
+      Id.Map.to_alist(term_data)
       |> List.filter_map(~f=((id, _)) =>
            TermData.extremes_shards(id, term_data)
          );
@@ -277,7 +277,7 @@ let single_tile_terms = () => {
   | Some(z0) =>
     let term_data = MakeTerm.from_zip_for_sem(z0, ~root=Exp).term_data;
     let targets =
-      Id.Map.bindings(term_data)
+      Id.Map.to_alist(term_data)
       |> List.filter_map(~f=((id, _)) =>
            switch (TermData.extreme_ids(id, term_data)) {
            | Some((lid, rid)) when Id.equal(lid, rid) =>
