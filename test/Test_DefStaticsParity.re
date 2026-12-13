@@ -805,12 +805,14 @@ let small = [
     ),
   ),
   test_case(
+    "a retyped annotation re-evaluates its definition",
+    `Quick,
+    script("let r : Int = 9 in\nr", [token("Int", "Bool")]),
+  ),
+  test_case(
     "a constructor doesn't shadow a dirty type",
     `Quick,
-    /* statics only: seeded eval keeps a stale 9 under a retyped
-       annotation, a gap of its own (let r : Int = 9 fails alike) */
     script(
-      ~eval=false,
       "type Circle = Int in\ntype Shape = Circle(Circle) + Square(Bool) in\nlet r : Circle = 9 in\nr",
       [token("Int", "Bool")],
     ),
@@ -834,9 +836,7 @@ let small = [
   test_case(
     "a lowercase module aliased by a let",
     `Quick,
-    /* statics only, as above */
     script(
-      ~eval=false,
       "let m = {\n  type T = Int;\n  let x = 9\n} in\nlet n = m in\nlet y : n.T = 9 in\ny",
       [token("Int", "Bool")],
     ),

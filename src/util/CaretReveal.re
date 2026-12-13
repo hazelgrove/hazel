@@ -127,6 +127,12 @@ let anchor_of =
     : float =>
   caret_top -. cont_top +. scroll_top -. float_of_int(row) *. rh;
 
+/* a burst reveal reuses [g] only against the caret node it was anchored
+   on (another cell's editor mints a new one, and rows are
+   editor-relative) and while its container is still in the document */
+let reuses = (g: geom, ~burst: bool, caret: Js.t(Dom_html.element)): bool =>
+  burst && phys_equal(caret, g.caret_el) && JsUtil.connected(g.container);
+
 let apply = (g: geom, delta: float): unit =>
   if (delta != 0.) {
     set_scroll_top(g, g.scroll_top +. delta);
@@ -270,11 +276,7 @@ let reveal = (): unit => {
     /* getElementById is a lookup, not a layout read */
     let caret_now = JsUtil.get_elem_by_id_opt("caret");
     switch (geom^, caret_now) {
-    | (Some(g), Some(caret))
-        when
-          burst
-          && phys_equal(caret, g.caret_el)
-          && JsUtil.connected(g.container) =>
+    | (Some(g), Some(caret)) when reuses(g, ~burst, caret) =>
       /* synchronous on purpose: under long-task holds the rAF can
          lag behind keystrokes; the write keeps the caret pinned */
       apply(g, decide(g, row, rh));
