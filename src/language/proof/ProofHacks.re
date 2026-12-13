@@ -11,7 +11,9 @@ let find_exp_id = Exp.find_by_id;
 // i.e. both earlier occurrences and enclosing ones. Matches are
 // descended into, as e1 may sit inside an occurrence that is equal to
 // it only up to the wrappers equality ignores, e.g. a `pause` filter
-// directly around a redex (#2331). `nth_exp` must count the same way.
+// directly around a redex (#2331), or the `e : t` that substitution into
+// a mismatched annotation leaves around a copy of e (#2790). `nth_exp`
+// must count the same way.
 let exp_idx = (e1: Exp.t, e2: Exp.t) => {
   let n = ref(0);
   switch (
