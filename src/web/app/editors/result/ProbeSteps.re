@@ -71,7 +71,8 @@ let step_start =
     | FixF(_)
     | BuiltinFun(_) => true
     | Asc(inner, _)
-    | Parens(inner) => is_function(inner)
+    | Parens(inner)
+    | Closure(_, inner) => is_function(inner)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -103,7 +104,6 @@ let step_start =
     | Test(_)
     | HintedTest(_)
     | Filter(_)
-    | Closure(_)
     | Projector(_)
     | Cons(_)
     | ListConcat(_)

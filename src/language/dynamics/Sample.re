@@ -75,12 +75,55 @@ module Env = {
       )
       : elided_value => {
     let visible = preserve_ascriptions ? d : DHExp.strip_ascriptions(d);
+    let capture = (): elided_value => Val(Substitution.in_exp(env, visible));
     switch (visible.term) {
     | Fun(_)
     | FixF(_)
     | Closure(_)
-    | BuiltinFun(_) when !full => Opaque
-    | _ => Val(Substitution.in_exp(env, visible))
+    | BuiltinFun(_) => full ? capture() : Opaque
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => capture()
     };
   };
 

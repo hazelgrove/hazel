@@ -2347,7 +2347,8 @@ let failed_test_view = (~parent, ~drawers, info: info): View.t => {
                    Effect.Prevent_default,
                    toggle(),
                  ])
-               | _ => Effect.Ignore
+               | D(_)
+               | U(_) => Effect.Ignore
                }
              ),
              Attr.on_click(_ =>
