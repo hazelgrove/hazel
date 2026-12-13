@@ -74,6 +74,8 @@ let can_hover: unit => bool;
 let coarse_pointer: unit => bool;
 /** Track the visual viewport, which an on-screen keyboard shrinks. */
 let follow_visual_viewport: unit => unit;
+/** Runs `f` when the page is hidden or unloaded (tab switch, close, reload). */
+let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
   let set_param: (string, string) => unit;
