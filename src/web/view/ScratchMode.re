@@ -185,7 +185,8 @@ module Model = {
           (sp: Scratchpad.t) =>
             switch (sp.kind) {
             | Code({editor, _}) when sp.name == name => Some(editor)
-            | _ => None
+            | Code(_)
+            | Drv(_) => None
             },
         from.scratchpads,
       );

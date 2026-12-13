@@ -136,6 +136,34 @@ let rule_seg = () => [
   Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex),
 ];
 
+/* A `label` tile molded at `sort` around a hole: put where another sort
+   is expected, its kid parses at `sort` and so reaches MakeTerm's
+   cross-sort kid arm */
+let tile_at = (sort: Haz3lcore.Sort.t, label: list(string), kids) =>
+  Haz3lcore.Piece.mk_tile(Haz3lcore.Form.classify_label(sort, label), kids);
+let hole_seg = () => [Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex)];
+let bracket_at = (sort, label) => tile_at(sort, label, [hole_seg()]);
+
+/* Parse [seg] at Exp, checking that two parses agree */
+let parse_seg = (seg: Haz3lcore.Segment.t): Language.Exp.t => {
+  segment_parses_agree(seg);
+  Haz3lcore.MakeTerm.go_impl(seg).term;
+};
+
+/* [bracket] as a let's pattern: `let bracket = ? in ?` */
+let in_let_pat = bracket =>
+  parse_seg([
+    tile_at(Exp, ["let", "=", "in"], [[bracket], hole_seg()]),
+    ...hole_seg(),
+  ]);
+
+/* [bracket] as a type alias's definition: `type ? = bracket in ?` */
+let in_alias_def = bracket =>
+  parse_seg([
+    tile_at(Exp, ["type", "=", "in"], [hole_seg(), [bracket]]),
+    ...hole_seg(),
+  ]);
+
 let tests =
   Fresh.(
     "MakeTerm",
@@ -729,6 +757,63 @@ let tests =
       test_case("Two parses agree: a cross-sort hole", `Quick, () =>
         typed_parses_agree("?:1(")
       ),
+      /* A bracket whose kid has another sort keeps its tile, with the
+         kid in a cross-sort hole: hole() would drop the tile and strand
+         its shard mask */
+      test_case("Cross-sort kid: expression parens", `Quick, () =>
+        switch (parse_seg([bracket_at(Pat, ["(", ")"])]).term) {
+        | Parens({term: MultiHole([Pat(_)]), _}) => ()
+        | _ => Alcotest.fail("expected parens around a cross-sort hole")
+        }
+      ),
+      test_case("Cross-sort kid: expression list", `Quick, () =>
+        switch (parse_seg([bracket_at(Pat, ["[", "]"])]).term) {
+        | ListLit([{term: MultiHole([Pat(_)]), _}]) => ()
+        | _ => Alcotest.fail("expected a list of a cross-sort hole")
+        }
+      ),
+      test_case("Cross-sort kid: pattern parens", `Quick, () =>
+        switch (in_let_pat(bracket_at(Exp, ["(", ")"])).term) {
+        | Let({term: Parens({term: MultiHole([Exp(_)]), _}), _}, _, _) =>
+          ()
+        | _ => Alcotest.fail("expected parens around a cross-sort hole")
+        }
+      ),
+      test_case("Cross-sort kid: pattern list", `Quick, () =>
+        switch (in_let_pat(bracket_at(Exp, ["[", "]"])).term) {
+        | Let({term: ListLit([{term: MultiHole([Exp(_)]), _}]), _}, _, _) =>
+          ()
+        | _ => Alcotest.fail("expected a list of a cross-sort hole")
+        }
+      ),
+      test_case("Cross-sort kid: type parens", `Quick, () =>
+        switch (in_alias_def(bracket_at(Exp, ["(", ")"])).term) {
+        | TyAlias(
+            _,
+            {
+              term: Parens({term: Unknown(Hole(MultiHole([Exp(_)]))), _}),
+              _,
+            },
+            _,
+          ) =>
+          ()
+        | _ => Alcotest.fail("expected parens around a cross-sort hole")
+        }
+      ),
+      test_case("Cross-sort kid: list type", `Quick, () =>
+        switch (in_alias_def(bracket_at(Exp, ["[", "]"])).term) {
+        | TyAlias(
+            _,
+            {
+              term: List({term: Unknown(Hole(MultiHole([Exp(_)]))), _}),
+              _,
+            },
+            _,
+          ) =>
+          ()
+        | _ => Alcotest.fail("expected a list type of a cross-sort hole")
+        }
+      ),
       test_case("Two parses agree: a projector", `Quick, () =>
         parses_agree({|let b = ^^check(true) in (x=^^check(false))|})
       ),
@@ -755,13 +840,34 @@ let tests =
           ();
         },
       ),
+      /* The rule tile classified at Mod sits at Any, whose mold is its
+       * first row's; remolding it to Rul must still take sort Rul, not
+       * keep the original tile because the molds match (f9d09395a6). */
       test_case(
         "Remold a rule tile at a sort with no rule row",
         `Quick,
         () => {
-          let _ =
-            Haz3lcore.Segment.remold([rule_at_mod()], Haz3lcore.Sort.Rul);
-          ();
+          let rule = rule_at_mod();
+          let remolded =
+            Haz3lcore.Segment.remold([rule], Haz3lcore.Sort.Rul);
+          let sorts =
+            List.filter_map(remolded, ~f=(p: Haz3lcore.Piece.t) =>
+              switch (p) {
+              | Tile(t)
+                  when Haz3lcore.Id.equal(t.id, Haz3lcore.Piece.id(rule)) =>
+                Some(Haz3lcore.Sort.show(t.sort))
+              | Tile(_)
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => None
+              }
+            );
+          check(
+            Alcotest.(list(string)),
+            "remolded rule's sort",
+            [Haz3lcore.Sort.show(Haz3lcore.Sort.Rul)],
+            sorts,
+          );
         },
       ),
       /* Regressions (text-parse path, as the CLI takes it): a rule's
