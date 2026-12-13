@@ -19,10 +19,16 @@ let at_members: Sort.t => bool = Sort.is_member_list;
 /* a form only a member level holds (a sig's `let` included) */
 let is_member_label: Label.t => bool = Form.is_member_label;
 
+/* A member head is a tile of a member form. A projector is not one, even
+   over a member: its syntax is a parenthesized term
+   (ProjectorPerform.init), a convex atom in the piece structure, so it
+   holds an operand's place, never a member's head */
 let is_member_head = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => is_member_label(Tile.label(t))
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* ---- line levels ---- */
@@ -310,7 +316,8 @@ let same_follows = (a: option(follows), b: option(follows)): bool =>
   switch (a, b) {
   | (None, None) => true
   | (Some(a), Some(b)) => a.indent == b.indent && phys_equal(a.head, b.head)
-  | _ => false
+  | (None, Some(_))
+  | (Some(_), None) => false
   };
 
 /* a partition's first content after its boundary, and its line's
@@ -342,17 +349,22 @@ let continues = (head: Piece.t): bool =>
     || (
       switch (Tile.shapes(t)) {
       | (Concave(_), _) => true
-      | _ => false
+      | (Convex, _) => false
       }
     )
-  | _ => false
+  /* [lead] skips secondary and concave grout; what's left is convex */
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* an open `in`: a body slot, which the line below fills */
 let is_body_slot = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => Tile.ends_with_in(t) && Tile.has_end(Right, t)
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* a member level's separators: a `;`, or a concave grout (a missing `;`) */
@@ -360,7 +372,9 @@ let is_member_sep = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => Tile.is_semi(t)
   | Grout({shape: Concave, _}) => true
-  | _ => false
+  | Grout({shape: Convex, _})
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* the member holding piece [i] of a member level, which starts at or
@@ -474,9 +488,13 @@ let open_right = (p: Piece.t): bool =>
   | Tile(t) =>
     switch (Tile.shapes(t)) {
     | (_, Concave(_)) => true
-    | _ => false
+    | (_, Convex) => false
     }
-  | _ => false
+  /* grout is a missing `;` here, which [member_line_sort] skips; a
+     projector is convex */
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* The member level whose member line the caret after [pre] starts, if it
