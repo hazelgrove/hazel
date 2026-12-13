@@ -370,9 +370,12 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     |> ListUtil.hd_opt;
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
-  if (Mold.equal(remolded_mold, orig_mold)) {
-    /* same mold ⟹ children untouched: return the original tile, whose
-       identity pointer-keyed layers and sparse regrout rely on */
+  if (Mold.equal(remolded_mold, orig_mold)
+      && Sort.equal(remolded.sort, t.sort)
+      && Form.equal(remolded.form, t.form)) {
+    /* same mold, sort and form ⟹ nothing to change: return the original
+       tile, whose identity pointer-keyed layers and sparse regrout rely
+       on. (Sorts can differ under one mold: Any shares its first row's.) */
     t;
   } else {
     let children =
