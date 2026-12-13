@@ -17,6 +17,7 @@ let (suite, exit_with_test_status) =
     ~argv=Stdlib.Sys.argv,
     "HazelTests",
     [
+      Test_IdPersistence.tests,
       Test_LazyHydration.tests,
       Test_Undo.tests,
       Test_FastParseCorpus.tests,
