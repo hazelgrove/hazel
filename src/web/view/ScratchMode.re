@@ -1384,9 +1384,17 @@ module View = {
       inject(Update.AddDrvSlide)
     );
 
+  /* the Perf slides are bench corpora: listed only with the Benchmarks
+     setting (Developer) */
+  let is_perf = (s: Scratchpad.t) =>
+    switch (SlidePath.folders(SlidePath.of_string(s.name))) {
+    | ["Perf", ..._] => true
+    | _ => false
+    };
+
   let top_bar =
       (
-        ~globals as _,
+        ~globals: Globals.t,
         ~is_documentation: bool,
         ~inject: Update.t => 'a,
         model: Model.t,
@@ -1412,6 +1420,11 @@ module View = {
       ~indicator=
         EditorModeView.indicator_select(
           ~signal=i => inject(SwitchSlide(i)),
+          ~shown=
+            i =>
+              !is_documentation
+              || globals.settings.benchmark
+              || !is_perf(List.nth_exn(model.scratchpads, i)),
           model.current,
           List.map(
             ~f=(s: Scratchpad.t) => SlidePath.of_string(s.name),
