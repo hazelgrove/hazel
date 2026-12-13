@@ -21,6 +21,8 @@ let (suite, exit_with_test_status) =
       Test_Undo.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
+      Test_MultilineComments.tests,
+      Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
       Test_ListUtil.tests,
@@ -62,6 +64,7 @@ let (suite, exit_with_test_status) =
     @ Test_ExpToSegment.all
     @ Test_Typ.tests
     @ Test_Statics.tests
+    @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests
     @ Test_Evaluator.tests
     @ Test_Editing.tests
@@ -82,6 +85,7 @@ let (suite, exit_with_test_status) =
     @ Test_ProblemCollection.tests
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
+    @ [Test_LivelitProj.tests]
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests
