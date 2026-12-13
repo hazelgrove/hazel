@@ -6,14 +6,19 @@
    adapts it (dfinity/motoko-base, src/Trie.mo; first stdlib/trie.as in dfinity/motoko, 8953b59d4a, 2019-03-07). This
    one differs from both in three ways, each so that a small edit to a program makes a small change to its maps:
 
-   - The nodes are thunks named by the map's name and the path to them (Symbol.call map "/0110"), and a branch holds
+   - The nodes are cells named by the map's name and the path to them (Symbol.call map "/0110"), and a branch holds
      its children's handles (names), not their contents. A branch's contents depend only on which keys' paths pass
      through it and which version of the map made it, so a change to a value changes one leaf, and nothing above it.
-   - Each lookup, not only each binding, creates the path it follows: the nodes are thunks, forced on demand, so the
-     empty map is a full tree of the chosen depth, made only where lookups go. A lookup's result then depends on the
-     nodes on its own path alone, all the way to its leaf: binding a key elsewhere in the same subtree changes nodes
-     the lookup never read. Its edges are projected (Proj): from each branch, the one child it takes; from the leaf,
-     the value under its key. So a change beside it, even in its own leaf, signals it nothing.
+     They are cells, not thunks, so that signaling stops early: a put compares a node's new contents with its old at
+     once, so re-adding a binding with a new value signals nothing from the unchanged branches on its path, only from
+     its leaf. (A thunk replaced by another always signals the edges that forced it, its new result not yet known.)
+   - Every path exists before any lookup follows it: the empty map is a full tree of the chosen depth, 2^depth leaves,
+     made at once (about half as many leaves as keys, by [depth_for], so its size is linear in the map's). A lookup's
+     result then depends on the nodes on its own path alone, all the way to its leaf, never on an empty subtree higher
+     up: binding a key elsewhere in the same subtree changes nodes the lookup never read. (No cell is read without
+     recording the read: an unrecorded read, as [peek] makes, would leave a dependency the graph cannot repair.)
+     Its reads are projected (Proj): from each branch, the one child it takes; from the leaf, the value under its key.
+     So a change beside it, even in its own leaf, signals it nothing.
    - The depth is fixed for the map, chosen from the number of keys expected ([depth_for]), not grown as leaves fill,
      as Trie.mo's is (it splits a leaf past eight keys), since growing moves keys and renames paths across small
      edits. And no operation shortens a path: Trie.mo's filter rebuilds branches with combineReducedNodes, which lifts
@@ -28,10 +33,11 @@
 open Engine
 
 type 'v node =
-  | Branch of 'v node thunk * 'v node thunk  (** the subtrees for bit 0 and bit 1, by handle *)
+  | Branch of 'v node cell * 'v node cell  (** the subtrees for bit 0 and bit 1, by handle *)
   | Leaf of (Symbol.t * 'v) Stdlib.List.t  (** at the full depth: the keys here and their values, sorted by key *)
 
-type 'v t = { name : Symbol.t; depth : int; root : 'v node thunk }
+(** A version of a map: its name, its depth and its root's cell. *)
+type 'v t = { name : Symbol.t; depth : int; root : 'v node cell }
 
 (** The name of the node at a path ("/" for the root, "/01" for left then right) in the map version [name]. *)
 let node_name name path = Symbol.call name (Symbol.text path)
@@ -54,20 +60,20 @@ let depth_for ?current n =
       while 2 * (1 lsl !d) < n && !d < 61 do incr d done;
       !d
 
-(* ---- the empty map: a full tree of the chosen depth, every node made only when forced *)
+(* the empty map's cells at [path] and below, every one, the leaves first *)
+let rec empty_node name depth path : 'v node cell =
+  let contents =
+    if String.length path - 1 = depth then Leaf []
+    else Branch (empty_node name depth (path ^ "0"), empty_node name depth (path ^ "1"))
+  in
+  cell (node_name name path) contents
 
-let rec empty_node ((name, depth, path) : Symbol.t * int * string) : 'v node =
-  if String.length path - 1 = depth then Leaf []
-  else
-    let child c = thunk (node_name name (path ^ c)) empty_node (name, depth, path ^ c) in
-    Branch (child "0", child "1")
-
-(** The empty map named [name], of depth [depth] (see [depth_for]). *)
+(** The empty map named [name], of depth [depth] (see [depth_for]): all its [2^(depth+1) - 1] cells. *)
 let empty ~name ~depth : 'v t =
-  if depth < 0 || depth > 61 then invalid_arg "Hash_trie.empty: depth";
-  { name; depth; root = thunk (node_name name "/") empty_node (name, depth, "/") }
+  if depth < 0 || depth > 30 then invalid_arg "Hash_trie.empty: depth";
+  { name; depth; root = empty_node name depth "/" }
 
-(* ---- a new version: the nodes on one key's path made anew, the rest shared *)
+(* ---- a new version: the cells on one key's path made anew, the rest shared *)
 
 type 'v op = Set of 'v | Remove
 
@@ -79,19 +85,25 @@ let rec update k op = function
       else if c = 0 then match op with Set v -> (k, v) :: rest | Remove -> rest
       else kv :: update k op rest
 
-(* the node of version [name] at [path] on [k]'s path, from [old], the previous version's node there *)
-let rec version_node ((name, path, k, op, old) : Symbol.t * string * Symbol.t * 'v op * 'v node thunk) : 'v node =
-  match force old with
-  | Leaf kvs -> Leaf (update k op kvs)
-  | Branch (l, r) ->
-      let b = bit k (String.length path - 1) in
-      let path' = path ^ if b = 0 then "0" else "1" in
-      let child = thunk (node_name name path') version_node (name, path', k, op, if b = 0 then l else r) in
-      if b = 0 then Branch (child, r) else Branch (l, child)
+(* the version [name]'s cell at [path] on [k]'s path, from [old], the previous version's cell there; a put of contents
+   equal to what the cell holds already changes nothing and signals nothing *)
+let rec version_node name path k op (old : 'v node cell) : 'v node cell =
+  let contents =
+    match get old with
+    | Leaf kvs -> Leaf (update k op kvs)
+    | Branch (l, r) ->
+        let b = bit k (String.length path - 1) in
+        let path' = path ^ if b = 0 then "0" else "1" in
+        let child = version_node name path' k op (if b = 0 then l else r) in
+        if b = 0 then Branch (child, r) else Branch (l, child)
+  in
+  cell (node_name name path) contents
 
-let change m ~name k op = { m with name; root = thunk (node_name name "/") version_node (name, "/", k, op, m.root) }
+let change m ~name k op = { m with name; root = version_node name "/" k op m.root }
 
-(** [add m ~name k v]: [m] with [k] bound to [v], a new version named [name]. *)
+(** [add m ~name k v]: [m] with [k] bound to [v], a new version named [name]: the cells on [k]'s path, [depth + 1] of
+    them, the rest shared with [m]. Made again with the same name and an equal value, it changes nothing; with a new
+    value, only its leaf changes. *)
 let add m ~name k (v : 'v) : 'v t = change m ~name k (Set v)
 
 (** [remove m ~name k]: [m] without [k], a new version named [name]; [k]'s path stays, its leaf without [k]. *)
@@ -99,33 +111,31 @@ let remove m ~name k : 'v t = change m ~name k Remove
 
 (* ---- lookups *)
 
-(** [find m k]: the value bound to [k], if any. It forces the nodes on [k]'s path, from the root to its leaf, each
-    by a projected edge: from a branch the child taken, from the leaf the value under [k]. *)
+(** [find m k]: the value bound to [k], if any. It reads the cells on [k]'s path, from the root to its leaf, each by a
+    projected get: from a branch the child taken, from the leaf the value under [k]. *)
 let find (m : 'v t) (k : Symbol.t) : 'v option =
   let rec go node i =
-    if i = m.depth then (force_at node [ Proj.Field 0; Proj.key k ] : 'v option)
-    else go (force_at node [ Proj.Field (bit k i) ] : 'v node thunk) (i + 1)
+    if i = m.depth then (get_at node [ Proj.Field 0; Proj.key k ] : 'v option)
+    else go (get_at node [ Proj.Field (bit k i) ] : 'v node cell) (i + 1)
   in
   go m.root 0
 
-(** Every binding, in path order (bit 0 first) and within a leaf by key: it forces the whole tree, [2^depth] leaves. *)
+(** Every binding, in path order (bit 0 first) and within a leaf by key: it reads every cell, [2^depth] leaves. *)
 let bindings (m : 'v t) : (Symbol.t * 'v) Stdlib.List.t =
-  let rec go node acc =
-    match force node with Leaf kvs -> kvs :: acc | Branch (l, r) -> go l (go r acc)
-  in
+  let rec go node acc = match get node with Leaf kvs -> kvs :: acc | Branch (l, r) -> go l (go r acc) in
   Stdlib.List.concat (go m.root [])
 
 (* ---- filtering, keeping every path *)
 
-let rec filter_node ((name, path, keep, old) : Symbol.t * string * (Symbol.t -> 'v -> bool) * 'v node thunk) : 'v node =
-  match force old with
-  | Leaf kvs -> Leaf (Stdlib.List.filter (fun (k, v) -> keep k v) kvs)
-  | Branch (l, r) ->
-      let child c t = thunk (node_name name (path ^ c)) filter_node (name, path ^ c, keep, t) in
-      Branch (child "0" l, child "1" r)
-
 (** [filter m ~name keep]: the bindings of [m] that [keep] keeps, a new version named [name], every path as in [m]
-    (none shortened), each node made when forced. [keep] should be a top-level function, so that the version's thunks
-    are the same across a re-run (a closure made afresh is a new thunk each time). *)
+    (none shortened): a cell for each of [m]'s. *)
 let filter (m : 'v t) ~name (keep : Symbol.t -> 'v -> bool) : 'v t =
-  { m with name; root = thunk (node_name name "/") filter_node (name, "/", keep, m.root) }
+  let rec go (old : 'v node cell) path =
+    let contents =
+      match get old with
+      | Leaf kvs -> Leaf (Stdlib.List.filter (fun (k, v) -> keep k v) kvs)
+      | Branch (l, r) -> Branch (go l (path ^ "0"), go r (path ^ "1"))
+    in
+    cell (node_name name path) contents
+  in
+  { m with name; root = go m.root "/" }
