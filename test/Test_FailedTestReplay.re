@@ -232,6 +232,12 @@ let placement = () => {
   check(int, "read-only example", 0, Id.Map.length(drawers(example)));
   let same_line = run("test 1 == 2 end; test 4 == 7 end; ()");
   check(
+    bool,
+    "recording failures does not open the stepper",
+    true,
+    Option.is_none(same_line.result.probe_steps),
+  );
+  check(
     int,
     "two independent predicates",
     2,
@@ -239,7 +245,7 @@ let placement = () => {
   );
   check(
     bool,
-    "no overlapping drawers before Show steps",
+    "failure markers do not reserve drawer rows",
     true,
     Id.Map.is_empty(same_line.editor.editor.syntax.refractor_rows),
   );

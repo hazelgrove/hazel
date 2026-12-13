@@ -991,6 +991,29 @@
   min-width: 0;
 }
 
+.failed-test-chip {
+  pointer-events: auto;
+  background: var(--surface-error-soft);
+  color: var(--text-error-strong);
+  border: 1px solid var(--border-error);
+  border-radius: 4px;
+  padding: 0 0.45em;
+  font: 600 12px var(--ui-font);
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.failed-test-chip:hover,
+.failed-test-chip[aria-expanded="true"] {
+  box-shadow: inset 0 0 0 1px var(--border-error);
+}
+
+.below-wrapper .steps-bar .failed-test-run-picker {
+  font: inherit;
+  color: inherit;
+}
+
 .below-wrapper .steps-bar .steps-bar-controls {
   display: flex;
   align-items: center;

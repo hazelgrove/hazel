@@ -327,6 +327,16 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
+    | Editor(
+        pos,
+        MainEditor(Perform(Probe(ShowSteps(_) | HideSteps))) as action,
+      ) =>
+      let cell = CodeExercise.get_stitched(pos, model.cells);
+      let* cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: CodeExercise.put_stitched(pos, model.cells, cell),
+      };
     | Editor(pos, MainEditor(action))
         when CodeExercise.is_editable(pos, ~instructor_mode) =>
       // Redirect to editors
@@ -455,15 +465,7 @@ module Update = {
           {term, editor}: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          CellEditor.Model.with_stitched_editor(~is_edited, editor, cell)
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
@@ -509,6 +511,7 @@ module Update = {
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~test_drawers=true,
           statics,
           dynamics,
           ~is_edited,

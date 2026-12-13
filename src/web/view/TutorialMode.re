@@ -111,6 +111,16 @@ module Update = {
           show_report: model.editors.show_report,
         },
       })
+    | Editor(
+        pos,
+        MainEditor(Perform(Probe(ShowSteps(_) | HideSteps))) as action,
+      ) =>
+      let cell = Tutorial.get_stitched(pos, model.cells);
+      let* cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: Tutorial.put_stitched(pos, model.cells, cell),
+      };
     | Editor(pos, MainEditor(action))
         when Tutorial.is_editable(pos, ~instructor_mode) =>
       // Redirect to editors
@@ -237,15 +247,7 @@ module Update = {
     let cells =
       Tutorial.map2_stitched(
         (pos, {term, editor}: Tutorial.TermItem.t, cell: CellEditor.Model.t) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          CellEditor.Model.with_stitched_editor(~is_edited, editor, cell)
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
@@ -286,7 +288,12 @@ module Update = {
        statics to take */
     let editors: Tutorial.p('a) = {
       let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
+        Editor.Update.calculate(
+          ~settings,
+          ~autoprobe_mode,
+          ~test_drawers=true,
+          ~is_edited,
+        );
       {
         id: model.editors.id,
         title: model.editors.title,

@@ -2308,6 +2308,64 @@ let steps_drawer_view = (~parent, ~drawers: View.drawers, info: info): Node.t =>
     },
   );
 
+let failed_test_view = (~parent, ~drawers, info: info): View.t => {
+  let samples =
+    Option.value_map(info.dynamics, ~default=[], ~f=(d: Dynamics.Info.t) =>
+      d.samples
+    );
+  let open_ = Option.is_some(info.stepping);
+  let marker =
+    ListUtil.last_opt(samples)
+    |> Option.map(~f=latest => {
+         let count = List.length(samples);
+         let runs = count == 1 ? "run" : "runs";
+         let label =
+           "✗ failed (" ++ string_of_int(count) ++ " " ++ runs ++ ")";
+         let toggle = () =>
+           parent(
+             Probe(
+               open_ ? HideSteps : ShowSteps(Sample.ref_of_sample(latest)),
+             ),
+           );
+         Node.button(
+           ~attrs=[
+             Attr.type_("button"),
+             Attr.classes(["failed-test-chip"]),
+             Attr.create("aria-expanded", string_of_bool(open_)),
+             Attr.title(
+               open_
+                 ? "Close failed test replay"
+                 : "Replay the latest recorded failure",
+             ),
+             Attr.on_pointerdown(_ => Effect.Stop_propagation),
+             Attr.on_mousedown(_ => Effect.Stop_propagation),
+             Attr.on_keydown(evt =>
+               switch (Key.mk(KeyDown, evt).key) {
+               | D("Enter" | " ") =>
+                 Effect.Many([
+                   Effect.Stop_propagation,
+                   Effect.Prevent_default,
+                   toggle(),
+                 ])
+               | _ => Effect.Ignore
+               }
+             ),
+             Attr.on_click(_ =>
+               Effect.Many([Effect.Stop_propagation, toggle()])
+             ),
+           ],
+           [text(label)],
+         );
+       });
+  {
+    inline: Node.div([]),
+    overlay: None,
+    offside: marker,
+    below: open_ ? Some(steps_drawer_view(~parent, ~drawers, info)) : None,
+    error: false,
+  };
+};
+
 /* Rows the active rich renderer wants in the drawer, when it applies to
  * the indicated value. */
 let rich_drawer_rows = (model: probe_model, info: info): option(int) => {
@@ -2419,6 +2477,7 @@ module M: Projector = {
     /* uncapped: steps are worked through, so the drawer opens to the
        whole trace instead of scrolling inside itself */
     | Some(_) => DrawerFit.shape(info.drawer_rows, info.id)
+    | None when info.test_drawer => ProjectorCore.Shape.default
     | None => placeholder_samples(model, info)
     };
 
@@ -2561,7 +2620,7 @@ module M: Projector = {
 
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view =
+  let probe_view =
       (
         {info, local, parent, view_seg, drawers, model, status, _}:
           View.args(model, action),
@@ -2682,4 +2741,8 @@ module M: Projector = {
       error: false,
     };
   };
+
+  let view = ({info, parent, drawers, _} as args: View.args(model, action)) =>
+    info.test_drawer
+      ? failed_test_view(~parent, ~drawers, info) : probe_view(args);
 };

@@ -260,8 +260,7 @@ let update_test_drawers =
         let entry =
           switch (Id.Map.find(old, id)) {
           | Some(e) => e
-          /* Start like an ordinary probe. Only Show steps needs the full row,
-             so failures on the same source line don't cover each other. */
+          /* The marker does not reserve a row until the user opens replay. */
           | None => Refractors.mk_entry(~test_drawer=true, Probe)
           };
         Id.Map.set(acc, ~key=id, ~data=entry);

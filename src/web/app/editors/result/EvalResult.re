@@ -252,11 +252,11 @@ module Update = {
     switch (action) {
     | UpdateResult(_)
     | UpdateStreamingEval(_)
-    | MergeStreamingEval(_) => true
+    | MergeStreamingEval(_)
+    | ProbeStepperAction(_)
+    | ProbeStepperFocus(_) => true
     | ToggleStepper
     | StepperAction(_)
-    | ProbeStepperAction(_)
-    | ProbeStepperFocus(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
     };

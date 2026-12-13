@@ -336,6 +336,43 @@ let bar = (~classes=[], ~label, ~name, ~title=?, ~status=[], ~undo, controls) =>
   );
 };
 
+let failed_run_picker =
+    (~pick, selected: Sample.span_ref, samples: list(Sample.t)) => {
+  Virtual_dom.Vdom.(
+    Node.(
+      switch (
+        List.findi(samples, ~f=(_, s) => Sample.ref_matches(selected, s))
+      ) {
+      | Some((index, _)) when List.length(samples) > 1 => [
+          select(
+            ~attrs=[
+              Attr.classes(["failed-test-run-picker"]),
+              Attr.create("aria-label", "Recorded failed run"),
+              Attr.string_property("value", string_of_int(index)),
+              Attr.on_keydown(_ => Effect.Stop_propagation),
+              Attr.on_change((_, value) =>
+                Option.bind(int_of_string_opt(value), ~f=List.nth(samples))
+                |> Option.value_map(~default=Ui_effect.Ignore, ~f=pick)
+              ),
+            ],
+            List.mapi(samples, ~f=(i, _) =>
+              Node.option(
+                ~attrs=[
+                  Attr.value(string_of_int(i)),
+                  ...i == index ? [Attr.selected] : [],
+                ],
+                [text("Failure " ++ string_of_int(i + 1))],
+              )
+            ),
+          ),
+        ]
+      | Some(_)
+      | None => []
+      }
+    )
+  );
+};
+
 /* a title bar (what's stepped; undo, settings, history, close) over the
    stepper's trace */
 let view =
@@ -344,6 +381,7 @@ let view =
       ~inject: StepperView.Update.t => Ui_effect.t(unit),
       ~focus: option(StepperView.Focus.t) => Ui_effect.t(unit),
       ~close: Ui_effect.t(unit),
+      ~run_picker: list(Virtual_dom.Vdom.Node.t)=[],
       ~stepped: string,
       ps: t,
     )
@@ -361,7 +399,8 @@ let view =
         ~name=stepped,
         ~title=stepped,
         ~undo=Option.map(StepperView.Update.undo(ps.stepper), ~f=inject),
-        [
+        run_picker
+        @ [
           Widgets.button(~tooltip="Stepper settings", Icons.gear, _ =>
             set(ShowSettings)
           ),

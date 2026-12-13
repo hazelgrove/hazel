@@ -104,6 +104,8 @@ type info = {
   elaborated: option(Language.Exp.t),
   /* Set when this probe's drawer steps one of its samples */
   stepping: option(Sample.span_ref),
+  /* A failed-test marker that opens a stepper on demand. */
+  test_drawer: bool,
   /* Set on the ⇓ toggle's probe: its drawer shows the program's value,
      after the program */
   program_value: bool,

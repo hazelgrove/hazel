@@ -136,6 +136,7 @@ let mk_info =
     | Some(span: Sample.span_ref) when Id.equal(span.probe_id, p.id) => stepping
     | _ => None
     },
+  test_drawer,
   program_value: is_program_value(~tail, p.id, p.kind, p.model),
   drawer_rows,
   utility,

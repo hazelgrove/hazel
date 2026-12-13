@@ -46,6 +46,33 @@ module Model = {
   };
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
+
+  /* Exercises and tutorials stitch a cell around a separate source editor.
+     Keep its replay selection with the cell that supplied the samples. */
+  let with_stitched_editor = (~is_edited, editor: Editor.t, cell: t): t => {
+    let previous = cell.editor.editor.state.zipper.refractors.stepping;
+    let zipper =
+      Zipper.update_refractors(editor.state.zipper, r =>
+        {
+          ...r,
+          stepping: is_edited ? None : previous,
+        }
+      );
+    {
+      ...cell,
+      editor: {
+        ...cell.editor,
+        editor: {
+          ...editor,
+          state: {
+            ...editor.state,
+            zipper,
+          },
+        },
+        dynamics: EvalResult.Model.dynamics(cell.result),
+      },
+    };
+  };
 };
 
 module Update = {
@@ -353,11 +380,33 @@ module View = {
       steps: id =>
         switch (steps_result.probe_steps) {
         | Some(ps) when Id.equal(ps.span.probe_id, id) =>
+          let failed_runs =
+            Language.Dynamics.Map.lookup(id, model.editor.dynamics)
+            |> Option.value(~default=[])
+            |> List.filter(~f=(s: Language.Sample.t) =>
+                 Language.Sample.equal_origin(s.origin, FailedTest)
+               );
           ProbeSteps.view(
             ~globals,
             ~inject=a => steps_inject(ProbeStepperAction(a)),
             ~focus=f => steps_inject(ProbeStepperFocus(f)),
             ~close=inject(MainEditor(Perform(Probe(HideSteps)))),
+            ~run_picker=
+              ProbeSteps.failed_run_picker(
+                ~pick=
+                  s =>
+                    inject(
+                      MainEditor(
+                        Perform(
+                          Probe(
+                            ShowSteps(Language.Sample.ref_of_sample(s)),
+                          ),
+                        ),
+                      ),
+                    ),
+                ps.span,
+                failed_runs,
+              ),
             ~stepped=
               switch (
                 Haz3lcore.TermData.segment(
@@ -372,7 +421,7 @@ module View = {
               | None => ""
               },
             ps,
-          )
+          );
         | _ => None
         },
       /* the ⇓ drawer, when the program stopped before its last line */
