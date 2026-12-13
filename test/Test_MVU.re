@@ -1382,13 +1382,13 @@ let projector_dynamics_flag_selects_probe_ids =
         Alcotest.bool,
         "html projector probed",
         true,
-        Id.Map.mem(html_id, ids),
+        Id.Map.mem(ids, html_id),
       );
       check(
         Alcotest.bool,
         "fold projector not probed",
         false,
-        Id.Map.mem(fold_id, ids),
+        Id.Map.mem(ids, fold_id),
       );
     },
   );
