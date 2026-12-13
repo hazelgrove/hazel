@@ -172,10 +172,11 @@ let first_probe_id = (model: CodeWithStatics.Model.t): option(Id.t) =>
 let probe_info =
     (model: CodeWithStatics.Model.t, id: Id.t): ProjectorBase.info => {
   let refractors =
-    Id.Map.union(
-      (_, _, b) => Some(b),
+    Id.Map.merge_skewed(
       model.editor.state.zipper.refractors.manuals |> Id.Map.of_list,
       model.editor.state.zipper.refractors.multis.ephemerals,
+      ~combine=(~key as _, _, b) =>
+      b
     );
   let data =
     RefractorView.mk_data(
