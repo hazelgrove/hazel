@@ -1945,10 +1945,55 @@ let partial_completion_edit_test =
     },
   );
 
+/* Reuse gates on term equality, which compares floats by bits: replacing a
+ * literal `1e-9` with `2e-9` (same ids; both print as 0.000000 under "%f")
+ * must not reuse the stale result. (0.0 -> -0.0 is not testable here:
+ * `Statics.mk` memoizes on polymorphic equality, which conflates them.) */
+let float_literal_edit_test =
+  test_case(
+    "float literal edit 1e-9 -> 2e-9 invalidates reuse",
+    `Quick,
+    () => {
+      let replace_float = (~to_: float, e: Exp.t): Exp.t =>
+        Exp.map_term(
+          ~f_exp=
+            (continue, t: Exp.t) =>
+              switch (t.term) {
+              | Atom(Float(_)) => {
+                  ...t,
+                  term: Atom(Float(to_)),
+                }
+              | _ => continue(t)
+              },
+          e,
+        );
+      let exp1 =
+        IdTagged.FreshGrammar.(
+          Exp.let_(Pat.var("x"), Exp.float(1e-9), Exp.var("x"))
+        );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(exp1);
+      check(
+        bool,
+        "unchanged program is reused",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      let exp2 = replace_float(~to_=2e-9, exp1);
+      check(
+        bool,
+        "1e-9 -> 2e-9 is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
+    float_literal_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
     test_case(
