@@ -29,7 +29,9 @@ let last_key: ref(option(key)) = ref(None);
 let value: ref(option(string)) = ref(None);
 let measuring = ref(false);
 
-/* the elements whose CSS reads the property (cell.css, proj-probe.css) */
+/* the elements whose CSS reads the property (cell.css, proj-probe.css).
+   Only these get it: a new reader elsewhere must be added here, or it
+   silently gets its CSS fallback */
 let set_all = (main: Js.t(Dom_html.element), v: string): unit => {
   let v = Js.string(v);
   let set = els =>
@@ -53,7 +55,9 @@ let set_all = (main: Js.t(Dom_html.element), v: string): unit => {
 };
 
 /* #main's content width changes: the viewport, the sidebars, zoom, its
-   scrollbar. A new #main is a change. */
+   scrollbar. A new #main is a change. Its own observer, not
+   AfterLayout.watch: a scrollbar changes the content box, not the border
+   box AfterLayout watches, and this reads only the entry. */
 let width_changes = ref(0);
 let watched:
   ref(
