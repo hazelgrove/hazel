@@ -251,7 +251,7 @@ let tests = (
         |> Option.value_exn;
       check_point(1, 3, z);
     }),
-    run("multiline selection highlights and deletes exact characters", () => {
+    run("multiline selection hugs the text, deletes exact characters", () => {
       let z = at("# first\n  second\nthird # 1", 0, 3);
       let z =
         Select.to_point(
@@ -279,7 +279,7 @@ let tests = (
       check(
         list(triple(int, int, int)),
         "highlight extents",
-        [(0, 3, 7), (1, 0, 5)],
+        [(0, 3, 7), (1, 2, 5)],
         List.map(
           ~f=
             (r: Web.Highlight.row_data) =>
