@@ -48,7 +48,9 @@ let is_ap_open = (p: Piece.t): bool =>
       }
     | _ => false
     }
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* Comma/semicolon tiles hug their left operand and take one space on
@@ -61,7 +63,9 @@ let is_list_separator = (p: Piece.t): bool =>
     | [";"] => true
     | _ => false
     }
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* Binary operators (concave on both sides) get one space around */
@@ -71,9 +75,12 @@ let is_infix_op = (p: Piece.t): bool =>
     let (l, r) = Tile.nibs(t);
     switch (l.shape, r.shape) {
     | (Concave(_), Concave(_)) => true
-    | _ => false
+    | (Concave(_), Convex)
+    | (Convex, Concave(_) | Convex) => false
     };
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* Canonical spacing for a token junction, where the policy is
