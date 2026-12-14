@@ -18,7 +18,8 @@ let table: Stdlib.Hashtbl.t(string, (made_from, WorldSummary.t)) =
 let version = ref(0);
 
 /* the summaries still to make, as last seen: the tick asks for a step
-   only while there are some, or once the library changes */
+   only while there are some, or once the library or a stored slide
+   changes */
 let wanted = ref(false);
 
 let library = () =>
@@ -28,11 +29,13 @@ let library = () =>
   );
 
 let last_library = ref("");
+let last_stamp = ref(0);
 
 let due = (): bool => {
   let lib = library();
-  if (lib != last_library^) {
+  if (lib != last_library^ || ScratchPersist.last_stamp^ != last_stamp^) {
     last_library := lib;
+    last_stamp := ScratchPersist.last_stamp^;
     wanted := true;
   };
   wanted^;

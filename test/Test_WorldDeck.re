@@ -326,6 +326,7 @@ let summaries = () =>
       true,
       Option.is_none(Web.WorldSummaries.find(errs)),
     );
+    check(bool, "summaries due again", true, Web.WorldSummaries.due());
     check(
       bool,
       "missing again",
