@@ -13,6 +13,14 @@ type command =
   | PasteFromClipboard
   | ToggleTypeSource(Haz3lcore.Id.t);
 
+let type_source_data:
+  (
+    ~held_sources: list(Haz3lcore.Id.t),
+    ~info_map: Language.Statics.Map.t,
+    option(Language.Info.t)
+  ) =>
+  list(Util.Menu.item(command));
+
 module WithContext: {
   let update:
     (

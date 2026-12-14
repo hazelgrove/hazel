@@ -287,6 +287,51 @@ let unit_tests = [
     )
   ),
   test_case(
+    "the editor menu selects and deselects a source",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("let x = 1 in x");
+      let def =
+        switch (e.term) {
+        | Let(_, def, _) => Exp.rep_id(def)
+        | _ => Id.invalid
+        };
+      let labels = held_sources =>
+        Web.ContextMenu.type_source_data(
+          ~held_sources,
+          ~info_map=map,
+          Id.Map.find(map, def),
+        )
+        |> List.map(
+             ~f=
+               fun
+               | Util.Menu.Action({label, _})
+               | Util.Menu.Submenu({label, _}) => label
+               | Util.Menu.Divider => "",
+           );
+      check(list(string), "unheld", ["Select type source"], labels([]));
+      check(list(string), "held", ["Deselect type source"], labels([def]));
+      check(
+        list(string),
+        "secondary",
+        [],
+        Web.ContextMenu.type_source_data(
+          ~held_sources=[],
+          ~info_map=map,
+          Option.map(Id.Map.find(map, def), ~f=info =>
+            Info.Secondary({
+              id: def,
+              cls: Info.cls_of(info),
+              sort: Info.sort_of(info),
+              ctx: Info.ctx_of(info),
+            })
+          ),
+        )
+        |> List.map(~f=_ => ""),
+      );
+    },
+  ),
+  test_case(
     "a mismatched pattern and an analysing form are sources",
     `Quick,
     () => {
