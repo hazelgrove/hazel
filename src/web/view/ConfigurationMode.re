@@ -298,10 +298,18 @@ let read_theme_cache = (): option((string, list((string, string)))) =>
 let apply_theme_at_startup = (): unit => {
   let persistent = StoreConfig.load();
   let key = theme_key(persistent);
+  let source = colors_source(persistent);
   let vars =
     switch (read_theme_cache()) {
     | Some((cached_key, vars)) when cached_key == key && vars != [] => vars
-    | _ => ColorConfiguration.vars_of_source(colors_source(persistent))
+    /* (^ticket(1018)) the built-in slide, with nothing cached (a first
+       visit): style/theme-generated.css already holds exactly what it
+       evaluates to (Test_ColorConfiguration checks the file against this
+       evaluation, and gamma_unfold starts at its value), so there is
+       nothing to apply. Evaluating it here -- parse, statics, evaluation --
+       held every first load ~0.7 s before the slide's own work began. */
+    | _ when source.backup_text == ColorConfiguration.source.backup_text => []
+    | _ => ColorConfiguration.vars_of_source(source)
     };
   /* Nothing on failure -- deliberately. A slide that does not satisfy the
      contract leaves the last theme the inline <head> script painted, and
