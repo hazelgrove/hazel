@@ -389,12 +389,8 @@ module Update = {
               let cell = DerivationExercise.get_stitched(pos, model.cells);
               {
                 editor: {
+                  ...cell.editor,
                   editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                  live_typing_ran_at: cell.editor.live_typing_ran_at,
-                  sample_focus: cell.editor.sample_focus,
                 },
                 result: cell.result,
               };

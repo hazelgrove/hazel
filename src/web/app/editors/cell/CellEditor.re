@@ -14,14 +14,7 @@ module Model = {
   };
 
   let mk = editor => {
-    editor: {
-      editor,
-      statics: CachedStatics.empty,
-      dynamics: Language.Dynamics.empty,
-      context_menu: None,
-      live_typing_ran_at: None,
-      sample_focus: Pending,
-    },
+    editor: CodeEditable.Model.mk(editor),
     result: EvalResult.Model.init,
   };
   [@deriving (show({with_path: false}), sexp, yojson)]

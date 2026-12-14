@@ -1751,14 +1751,7 @@ let view_doc =
       CodeWithStatics.View.view(
         ~globals,
         ~overlays=highlight_deco @ [expander_deco],
-        {
-          editor,
-          statics: CachedStatics.empty,
-          dynamics: Dynamics.empty,
-          context_menu: None,
-          live_typing_ran_at: None,
-          sample_focus: Pending,
-        },
+        CodeWithStatics.Model.mk(editor),
       );
     let example_view =
       example_view(
