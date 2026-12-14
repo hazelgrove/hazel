@@ -82,7 +82,7 @@ let graph = ty => {
       )
     | Sig(s) =>
       let members =
-        Sig.closed_members(s)
+        Typ.sig_members(s)
         |> List.map(~f=(m: Sig.member) =>
              switch (m) {
              | Val(n, t) => ("value:" ++ n, t)
@@ -104,7 +104,8 @@ let graph = ty => {
     | DrvQuoteTy(_)
     | ExplicitNonlabel
     | Label(_)
-    | ProofOf(_) => put(Leaf(ty))
+    | ProofOf(_)
+    | TypeMember(_) => put(Leaf(ty))
     };
   };
   let root = build([], ty);

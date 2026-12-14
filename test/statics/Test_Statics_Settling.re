@@ -227,6 +227,7 @@ let programs = [
   /* Arms typed at their pattern's module path. */
   "let x = { type T = Bool; let v : T = true } in case x | m => (m.v : m.T) | _ => 1 end",
   "case { type T = Int } | m => (fun (x : m.T) -> x) end",
+  "let x = { type T = Bool; let v : T = true } in case x | m => m.v | _ => 1 end",
 ];
 
 let tests = (
@@ -479,6 +480,15 @@ let tests = (
     types_of(
       "A case arm typed at its pattern's module path has what the path means outside the arm",
       {|case { type T = Int; let v = 1 } | m => (m.v : m.T) end|},
+      fun
+      | Match(_) => true
+      | _ => false,
+      ~syn=T.int(),
+      ~elab_syn=T.int(),
+    ),
+    types_of(
+      "A case arm whose member is typed at its module's type has what that type means outside the arm",
+      {|case { type T = Int; let v : T = 1 } | m => m.v end|},
       fun
       | Match(_) => true
       | _ => false,
