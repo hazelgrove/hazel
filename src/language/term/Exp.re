@@ -337,11 +337,9 @@ let is_module = (e: t): bool =>
   | Atom(_)
   | DrvQuote(_)
   | Label(_)
-  | ExplicitNonlabel
   | ListLit(_)
   | Tuple(_)
   | TupleExtension(_)
-  | TupLabel(_)
   | Dot(_)
   | Asc(_)
   | Parens(_)

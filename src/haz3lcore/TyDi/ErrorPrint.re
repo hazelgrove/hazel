@@ -315,9 +315,10 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     }
   /* A label has no expected type of its own; its marks read as they would
      on the expression holding it. */
-  | InfoLabel({ctx, _}) =>
+  | InfoLabel({ctx, cls, _}) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(ctx, Unknown(Internal) |> Typ.temp, m)
+    | Some(m) =>
+      exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
   | InfoMod(_)

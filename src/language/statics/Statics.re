@@ -345,7 +345,8 @@ and uexp_to_info_map =
       user_term: uexp,
     };
 
-    let lifted = rewrap(Tuple([TupleEntry.labeled(l, original_expression)]));
+    let lifted =
+      rewrap(Tuple([TupleEntry.labeled(l, original_expression)]));
 
     let (info, elab, m) =
       uexp_to_info_map(~ctx, ~ana, ~ancestors=ancestors_inclusive, lifted, m);
@@ -1056,7 +1057,10 @@ and uexp_to_info_map =
                   unexpected(e) ? (inferred, e) : (Some(name), e),
               );
             let own_label_on = (e: TupleEntry.t(Exp.t), ty: Typ.t) =>
-              switch (TupleEntry.known_label_name(e), Typ.match_tup_label(ty)) {
+              switch (
+                TupleEntry.known_label_name(e),
+                Typ.match_tup_label(ty),
+              ) {
               | (Some(name), None) =>
                 Some(TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp)
               | _ => None
@@ -1184,9 +1188,13 @@ and uexp_to_info_map =
         add(
           ~elab_term=Tuple(es_elab) |> rewrap,
           ~elab_syn_ty=
-            prod_of(List.map(~f=((_, (elab_ty, _))) => elab_ty, entry_infos)),
+            prod_of(
+              List.map(~f=((_, (elab_ty, _))) => elab_ty, entry_infos),
+            ),
           ~syn_ty=
-            prod_of(List.map(~f=((_, (_, syn_ty))) => syn_ty, entry_infos)),
+            prod_of(
+              List.map(~f=((_, (_, syn_ty))) => syn_ty, entry_infos),
+            ),
           /* Its unexpected entries, each marked, may be all that keep it from
              fitting. */
           ~mark_mismatch=!fits_without_unexpected,
