@@ -3,7 +3,7 @@ open Haz3lcore;
 open Language;
 open Poly;
 
-/* The shipped standard library (plans/stdlib.md), installed at startup
+/* The shipped standard library, installed at startup
    (haz3ltest.re). */
 
 let ctx = () => Builtins.ctx_init(Some(Operators.default_mode));

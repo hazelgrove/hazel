@@ -1,5 +1,5 @@
 /* `hazel migrate`: renames uses of library names in program text, by
-   scope (plans/stdlib.md §5). A table of `let old = New.path;` lines says
+   scope. A table of `let old = New.path;` lines says
    what moved. A variable named `old` is rewritten only where it resolves
    to the library's binding of that name, or to nothing; a program's own
    `map` or `init` stays. Everything else in the file stays byte for

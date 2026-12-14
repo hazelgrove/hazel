@@ -26,7 +26,7 @@ let builtins =
 let _ = to_map(builtins);
 
 /* The standard library's source reaches every other builtin as
-   `$prim.name` and names it publicly (plans/stdlib.md §4). The tuple
+   `$prim.name` and names it publicly. The tuple
    operations stay top-level: their typing rules (custom_statics) would
    not survive projection. */
 let prim = "$prim";

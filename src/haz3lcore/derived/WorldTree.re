@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-/* The world tree (plans/world-tree.md, step 2): one program holding the
+/* The world tree: one program holding the
    standard library's items, then a module per folder of slides, each
    slide a module sealed with `{}`:
 

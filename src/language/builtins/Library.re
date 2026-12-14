@@ -1,9 +1,9 @@
-/* The Hazel-source standard library (plans/stdlib.md), checked and
+/* The Hazel-source standard library, checked and
    elaborated at build time by src/stdlib/bake; each entry point installs
    the result at startup. */
 
 /* a top-level definition: its elaboration Marshal'd, with its source's
-   ids (the editor's: plans/stdlib.md §9b), decoded and evaluated only when
+   ids (the editor's), decoded and evaluated only when
    a program first needs it */
 type def = {
   name: Var.t,

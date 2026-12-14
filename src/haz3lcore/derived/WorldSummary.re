@@ -1,8 +1,7 @@
 open Util;
 
-/* what a slide is, known without opening it (plans/world-tree.md,
-   summaries): its type errors, the names it defines and the names it
-   uses, from its members analyzed in [ctx_in] (the library's) */
+/* what a slide is, known without opening it: its type errors, the names
+   it defines and the names it uses, from its members analyzed in [ctx_in] (the library's) */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   errors: int,

@@ -20,10 +20,8 @@ Published in: The Art, Science, and Engineering of Programming, 2022
 This directory contains Hazel's implementation and evaluation of the B2T2 This implementation demonstrates how well Hazel's type system handles table programming constructs.
 
 The implementation includes:
-- **Datasheet** (`Datasheet.md`): A comprehensive evaluation of how Hazel addresses each component of the B2T2 benchmark
-- **Implementation** (`Datasheet.re`): Code used to turn the markdown datasheet into a documentation slide in the editor
-- **Documentation Slides** (`hazel-programs/docs/b2t2/*.hz`): Interactive examples demonstrating B2T2 concepts in Hazel, as committed program text
-- **Slides Module** (`Slides.re`): Aggregates all B2T2 slides for integration into Hazel's documentation system
+- **Datasheet** (`datasheet.md`): A comprehensive evaluation of how Hazel addresses each component of the B2T2 benchmark, shown as a prose slide
+- **Documentation Slides** (the `.hz` files in this folder and its subfolders): Interactive examples demonstrating B2T2 concepts in Hazel, in the order this folder's `order` file gives
 
 ## B2T2 Benchmark Components
 

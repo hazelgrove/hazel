@@ -2,7 +2,7 @@ open Haz3lcore;
 open Util;
 open Poly;
 
-/* The world tree's deck (plans/world-tree.md, step 2): every
+/* The world tree's deck: every
    Documentation and Scratch slide in one program (WorldTree), the
    library's items first. Its slides are named by path ("Documentation /
    B2T2 / Dot Product"), so the top bar's crumbs are the tree's folders.

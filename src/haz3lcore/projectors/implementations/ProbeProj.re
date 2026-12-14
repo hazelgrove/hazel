@@ -997,7 +997,7 @@ let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool =
     | _ => None
     };
   /* OCaml builtins have no code to step into; the standard library's
-     functions do (its code is its editor's: plans/stdlib.md §9b) */
+     functions do (its code is its editor's) */
   let is_builtin = name =>
     Option.is_some(Language.Environment.lookup(Builtins.env_base, name));
   let static_ok =

@@ -2,7 +2,7 @@ open Haz3lcore;
 open Util;
 open Poly;
 
-/* A slide in the library's world (plans/world-tree.md, step 1): its
+/* A slide in the library's world: its
    program is the standard library's items, then the slide as a module
    sealed with `{}` (World). It is stored as its members alone; the
    library is LibraryDoc's, and runs from its bake. */

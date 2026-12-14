@@ -1,5 +1,5 @@
 /* The standard library's source checked and elaborated into
-   Library.baked (plans/stdlib.md §2): at build time (src/stdlib/bake) and
+   Library.baked: at build time (src/stdlib/bake) and
    when the library is edited in the app. */
 open Language;
 

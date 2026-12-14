@@ -1,6 +1,6 @@
 open Util;
 
-/* An expression-rooted program as module members (plans/world-tree.md C2),
+/* An expression-rooted program as module members,
    so a slide can be a module's body: a top-level definition `let p = d in`
    (also `type` and `module`) becomes the member `let p = d;`, a statement's
    `;` separates members, and the last expression stays last. Sequential

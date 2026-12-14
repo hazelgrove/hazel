@@ -1,4 +1,4 @@
-/* The world tree's document (plans/world-tree.md): the standard library's
+/* The world tree's document: the standard library's
    items, then a slide as a module sealed with the empty signature,
 
      <library items>;

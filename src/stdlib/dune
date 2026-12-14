@@ -1,4 +1,4 @@
-; The Hazel-source standard library, baked at build time (plans/stdlib.md).
+; The Hazel-source standard library, baked at build time.
 ; Its sources are hazel-programs/world's top-level files, in that folder's
 ; order (dependency order: later modules may use earlier ones).
 

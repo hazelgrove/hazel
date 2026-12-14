@@ -2,7 +2,7 @@ open Haz3lcore;
 open Poly;
 
 /* what the World's unloaded slides are (WorldSummary), computed one a
-   tick while the editor is idle (plans/world-tree.md, summaries). Held for
+   tick while the editor is idle. Held for
    the session, against the library and the stored slide they were made
    from */
 

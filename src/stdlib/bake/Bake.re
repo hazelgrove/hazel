@@ -1,4 +1,4 @@
-/* Bakes the Hazel-source standard library (plans/stdlib.md §2) at build
+/* Bakes the Hazel-source standard library at build
    time; LibraryBake does the work. usage: bake <blob> <text> <folder>,
    the world tree's source folder, whose top-level files are the library
    in its order (WorldFolder); or bake <blob> <text> <file.hz>...

@@ -503,8 +503,8 @@ in apply(add(_, 10), 5)|},
     },
   ),
   /* the probe's menu offers step into on a call it names (cur_var_ap)
-     whose function has code: the library's is its editor's (plans/stdlib.md
-     §9b); a primitive has none */
+     whose function has code: the library's is its editor's; a primitive
+     has none */
   test_case(
     "Step into is offered on user and library calls, not on a primitive",
     `Quick,

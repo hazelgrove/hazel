@@ -1,9 +1,9 @@
 open Haz3lcore;
 open Poly;
 
-/* The standard library as a document the app shows at the program level
-   (plans/stdlib.md §6, §9b). Shown, it is the code that runs (installed
-   from the editor's own parse); edited, it applies as it changes
+/* The standard library as a document the app shows at the program level.
+   Shown, it is the code that runs (installed from the editor's own
+   parse); edited, it applies as it changes
    (re-baked, installed here and in the worker) and is kept in the browser
    until reset. */
 
