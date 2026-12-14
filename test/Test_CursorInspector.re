@@ -685,6 +685,62 @@ let tests = (
       },
     ),
     test_case(
+      "the full view opens from the keyboard: a button, and a command",
+      `Quick,
+      () => {
+        let toggle =
+          Web.CursorInspector.view(
+            ~globals=panel_globals(~expanded=false, ()),
+            caret_on(None),
+          )
+          |> with_class("ci-expand")
+          |> List.hd_exn;
+        check(
+          string,
+          "the toggle is a button",
+          "button",
+          switch (toggle) {
+          | Element({tag_name, _}) => tag_name
+          | Text(_)
+          | Widget => ""
+          },
+        );
+        /* the command palette's entry sets the same setting */
+        let fired = ref([]);
+        let model = Web.Page.Model.reset();
+        let cursor =
+          Web.Page.Selection.get_cursor_info(
+            ~inject=
+              action =>
+                Ui_effect.of_sync_fun(
+                  () => fired := [action, ...fired^],
+                  (),
+                ),
+            ~selection=model.selection,
+            model,
+          );
+        switch (
+          List.find(cursor.contextual_actions, ~f=entry =>
+            Poly.equal(entry.id, Web.ShortcutAction.ToggleInspectorExpanded)
+          )
+        ) {
+        | Some({update_action: Some(effect), _}) =>
+          Ui_effect.Expert.handle(effect)
+        | Some({update_action: None, _})
+        | None => fail("the palette has Toggle Full Type View")
+        };
+        check(
+          bool,
+          "it toggles the full view",
+          true,
+          switch (fired^) {
+          | [Globals(Set(InspectorExpanded))] => true
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
       "a bar drawing prints on one line with the panel open",
       `Quick,
       () => {

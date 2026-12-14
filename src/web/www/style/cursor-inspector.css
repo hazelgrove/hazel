@@ -344,10 +344,14 @@
   position: relative;
 }
 
+/* over the foot of the editor's row, so above the full view when it is
+   open, else above the bar */
 #page>.context-inspector {
   position: absolute;
   z-index: var(--context-inspector-z);
-  bottom: var(--bottom-bar-height);
+  grid-row: 3 / span 1;
+  grid-column: 1 / span 1;
+  bottom: 0;
   min-width: 10em;
   max-height: 11.15em;
   overflow: auto;
@@ -411,8 +415,10 @@
   color: var(--context-inspector-colon);
 }
 /* The full view (#2674): a toggle right after what the bar shows opens a
-   panel over the bar with what the bar inspects, its types printed whole,
-   on several lines. The bar stays one line, clipped as before. */
+   panel above the bar with what the bar inspects, its types printed whole,
+   on several lines. The bar stays one line, clipped as before. The panel
+   is #page's own row, between the editor and the bar: the editor shrinks
+   to make room, so the caret is never under it. */
 /* What the bar shows, then its toggle. The inspector is cut off before
    the toggle is, so the toggle stays in reach. */
 #bottom-bar .ci-bar-main {
@@ -424,6 +430,9 @@
   flex: none;
   display: flex;
   align-items: center;
+  border: none;
+  background: none;
+  font: inherit;
   padding: 0 0.6em;
   cursor: pointer;
   user-select: none;
@@ -435,13 +444,11 @@
   background-color: var(--surface-highlight);
 }
 #page > .ci-expanded {
-  position: absolute;
-  z-index: var(--context-inspector-z);
-  left: 0;
-  right: 0;
-  bottom: var(--bottom-bar-height);
+  grid-row: 4 / span 1;
+  grid-column: 1 / span 2;
   /* as tall as what it shows, up to this, until its top edge is dragged
-     (which sets a height, any up to the window's top) */
+     (which sets a height, any that leaves the editor a few lines:
+     CursorInspector.resize_grip) */
   max-height: 40vh;
   display: flex;
   flex-direction: column;
