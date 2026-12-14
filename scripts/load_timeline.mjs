@@ -79,6 +79,17 @@ for (let run = 1; run <= repeat; run++) {
   const first = (r.events.find((e) => e.what === "first frame") || {}).at;
   firsts.push(first);
   console.log(`== run ${run}: first frame at ${(first / 1000).toFixed(2)} s after navigation (puppeteer wall ${wall.toFixed(1)} s)`);
+  if (bench) {
+    // one line of phases (ms) per run: the first of each mark, before the first frame
+    const one = (w) => r.marks.find((m) => m.what === w && m.at <= first);
+    const ms = (w) => { const m = one(w); return m ? Math.round(m.ms) : -1; };
+    const at = (w) => { const m = one(w); return m ? Math.round(m.at) : -1; };
+    const views = r.marks.filter((m) => m.what === "view" && m.at <= first).map((m) => Math.round(m.ms));
+    const calcs = r.marks.filter((m) => m.what === "calculate" && m.at <= first).map((m) => Math.round(m.ms));
+    console.log(`PHASES ${JSON.stringify({ label: process.env.LABEL || "", first: Math.round(first), modules_at: at("boot: modules initialized"),
+      model: ms("boot: model loaded"), calc0: ms("boot: first calculate, no dynamics"), statics: ms("statics"), views, calcs,
+      post: ms("post to worker"), bytes: (one("post to worker") || {}).bytes })}`);
+  }
   if (run === 1) {
     fs.writeFileSync(path.join(out, `${slug}-timeline.json`), JSON.stringify(r));
     console.log("navigation:", JSON.stringify(r.nav));

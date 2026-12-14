@@ -1,0 +1,57 @@
+# (^ticket(1018), 12-14, trial branch only) Gnome World's load, base against fix in ONE job: both plain release builds
+# (as build.hazel.org serves), each served on its own port, cold loads alternated, the phases of each from the
+# benchmark timeline. BASE is the commit to compare against (the branch's merge of the slide that ships).
+name: Gnome World load A/B
+on:
+  push:
+    branches: ["trial/1018-gw-load"]
+  workflow_dispatch:
+env:
+  BASE: 8d15f56b9a
+jobs:
+  AB:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build base and fix
+        run: |
+          export DUNE_CACHE=enabled
+          FIX=$(git rev-parse HEAD)
+          git checkout -q $BASE
+          dune build src --profile release
+          cp -rL _build/default/src/web/www /tmp/www-base
+          git checkout -q $FIX
+          dune build src --profile release
+          cp -rL _build/default/src/web/www /tmp/www-fix
+          ls -la /tmp/www-base/hazel.js /tmp/www-fix/hazel.js
+      - name: Serve
+        run: |
+          nohup python3 scripts/dev_serve.py --port 8111 --dir /tmp/www-base > serve-a.log 2>&1 &
+          nohup python3 scripts/dev_serve.py --port 8112 --dir /tmp/www-fix > serve-b.log 2>&1 &
+          for p in 8111 8112; do for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:$p/', timeout=2)" && break; sleep 1; done; done
+      - name: Alternate cold loads
+        timeout-minutes: 30
+        run: |
+          mkdir -p /tmp/sc && cd /tmp/sc && npm init -y > /dev/null && npm i --silent puppeteer-core@23.11.1
+          cp $GITHUB_WORKSPACE/scripts/load_timeline.mjs /tmp/sc/
+          for i in 1 2 3 4 5 6; do
+            for ab in base:8111 fix:8112; do
+              LABEL=${ab%%:*} BENCH=1 node /tmp/sc/load_timeline.mjs http://localhost:${ab##*:} /tmp/out-$i livelits-gnome-world 2>&1 | grep -E "^PHASES|no first frame" | tee -a $GITHUB_WORKSPACE/ab.log
+            done
+          done
+          python3 - <<'PY'
+          import json, os, statistics as st
+          rows=[json.loads(l.split(' ',1)[1]) for l in open(os.environ['GITHUB_WORKSPACE']+'/ab.log') if l.startswith('PHASES')]
+          for k in ['first','modules_at','model','calc0','statics','post']:
+            a=[r[k] for r in rows if r['label']=='base']; b=[r[k] for r in rows if r['label']=='fix']
+            print(f"{k:11s} base median {st.median(a):7.0f}  fix median {st.median(b):7.0f}  change {st.median(b)-st.median(a):+6.0f} ms   base {a}  fix {b}")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: gw-ab
+          path: ab.log
