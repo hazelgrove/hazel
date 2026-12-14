@@ -180,7 +180,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               );
             let in_exp = d =>
               List.fold(dropped, ~init=d, ~f=(d, (tp, def)) =>
-                DHExp.ty_subst(def, tp, d)
+                DHExp.ty_subst(~into_closures=true, def, tp, d)
               );
             switch (item.term) {
             | ModType(tp, ty) =>

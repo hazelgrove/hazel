@@ -2893,7 +2893,13 @@ and uexp_to_info_map =
            where the body ends up, such as a sealed module's type member. */
         let ty_escape = Typ.subst(a.ty_def, a.bound, ty_body);
         add(
-          ~elab_term=DHExp.ty_subst(a.ty_def, a.bound, body_elab),
+          ~elab_term=
+            DHExp.ty_subst(
+              ~into_closures=false,
+              a.ty_def,
+              a.bound,
+              body_elab,
+            ),
           ~elab_syn_ty=ty_escape,
           ~syn_ty=Typ.subst(a.ty_def, a.bound, syn_ty_body),
           ~marks=[],

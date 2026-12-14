@@ -719,7 +719,7 @@ module Transition = (EV: EV_MODE) => {
           expr:
             DHExp.assign_name_if_none(
               /* Inherit name for user clarity */
-              DHExp.ty_subst(tau, utpat, tfbody),
+              DHExp.ty_subst(~into_closures=false, tau, utpat, tfbody),
               Option.map(
                 ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
                 name,

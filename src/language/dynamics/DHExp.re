@@ -60,12 +60,17 @@ let assign_name_if_none = (t, name) =>
     t,
   );
 
-/* [exp] with [s] for the type variable [tpat] binds, the values a closure
-   holds in its environment included: a closure over a value that mentions
-   it would otherwise bring the mention back when its environment is put
-   into its body. Closures share environments, each holding closures over
-   prefixes of the others, so each environment is rewritten once. */
-let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
+/* [exp] with [s] for the type variable [tpat] binds. With
+   [~into_closures], the values a closure holds in its environment too: a
+   closure over a value that mentions it would otherwise bring the mention
+   back when its environment is put into its body. Sealing needs this, since
+   a later member's closure holds earlier members' values. Type application
+   doesn't: a typfun's environment was bound outside its binder's scope, and
+   binders are named by their sites, so nothing in it can mention the binder,
+   and walking it costs the size of every value it holds. Closures share
+   environments, each holding closures over prefixes of the others, so each
+   environment is rewritten once. */
+let ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
@@ -83,6 +88,7 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           env';
         }
       }
+    and in_env = env => into_closures ? go_env(env) : env
     and go = exp =>
       Exp.map_term(
         ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
@@ -92,12 +98,12 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
             | Closure(env, body) =>
               continue({
                 ...exp,
-                term: Closure(go_env(env), body),
+                term: Closure(in_env(env), body),
               })
             | FixF(p, body, env) =>
               continue({
                 ...exp,
-                term: FixF(p, body, Option.map(env, ~f=go_env)),
+                term: FixF(p, body, Option.map(env, ~f=in_env)),
               })
             | TypFun(utpat, _, _) =>
               switch (TPat.tyvar_of_utpat(utpat)) {
