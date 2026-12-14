@@ -324,14 +324,26 @@ let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
   | exception _ => add(["*"])
   };
   /* the synthesized type too: an inconsistent use's [ty] is what was
-     expected, and its own type is what goes stale */
+     expected, and its own type is what goes stale. (^ticket(1018)) Each
+     type object once: most infos share their type with many others (a
+     record's type at every use of a field), and walking each again was
+     ~0.4 s of Gnome World's statics; the names are sorted and deduplicated
+     below, so skipping a type already added changes nothing */
+  let seen = Util.IdentityTable.create();
+  let add_typ = (ty: Typ.t) =>
+    switch (Util.IdentityTable.find_opt(seen, ty)) {
+    | Some () => ()
+    | None =>
+      Util.IdentityTable.replace(seen, ty, ());
+      add(Typ.free_vars(ty));
+    };
   Id.Map.iter(
     (_, info: Info.t) =>
       switch (info) {
       | InfoExp({ty, elab_syn_ty, _})
       | InfoPat({ty, elab_syn_ty, _}) =>
-        add(Typ.free_vars(ty));
-        add(Typ.free_vars(elab_syn_ty));
+        add_typ(ty);
+        add_typ(elab_syn_ty);
       | _ => ()
       },
     map,
