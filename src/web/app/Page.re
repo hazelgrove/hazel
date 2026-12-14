@@ -258,6 +258,11 @@ module Update = {
        was; but a caret the user has scrolled away from stays where it is
        (an unconditional scroll here jumped the view back to it, and a click
        aimed below landed on something else). */
+    /* (^ticket(1018)) the same metrics again (as measured before the first
+       frame, Main.measure_font_metrics): the model as it is, so the code
+       views, which compare metrics by identity, are kept */
+    | SetFontMetrics(fm) when fm == model.globals.font_metrics =>
+      model |> Updated.return_quiet
     | SetFontMetrics(fm) =>
       {
         ...model,

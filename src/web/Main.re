@@ -485,6 +485,56 @@ let start = default_model => {
   };
 };
 
+/* (^ticket(1018)) The code font's cell, measured before the first frame as
+   the #font-specimen observer measures it once Bonsai has drawn it (a span
+   of class code, fixed off screen): the first frame was drawn at the 10x10
+   default, so the observer's first report changed every editor's metrics
+   and Gnome World's whole program was drawn a second time (~0.8 s, and its
+   layout). If this disagrees with the observer, the observer's report wins,
+   as before. */
+let measure_font_metrics = (): option(FontMetrics.t) => {
+  let body = Dom_html.document##.body;
+  let span = Dom_html.createSpan(Dom_html.document);
+  span##.className := Js.string("code");
+  span##setAttribute(
+    Js.string("style"),
+    Js.string("position: fixed; left: 100%"),
+  );
+  Dom.appendChild(span, Dom_html.document##createTextNode(Js.string("X")));
+  Dom.appendChild(body, span);
+  let rect = span##getBoundingClientRect;
+  let col_width = rect##.right -. rect##.left;
+  let row_height = rect##.bottom -. rect##.top;
+  Dom.removeChild(body, span);
+  col_width > 0. && row_height > 0.
+    ? Some({
+        row_height,
+        col_width,
+      })
+    : None;
+};
+
+let with_font_metrics =
+    (font_metrics: FontMetrics.t, m: CrashHandling.Model.t)
+    : CrashHandling.Model.t => {
+  let page = m.model.current.current;
+  {
+    model: {
+      ...m.model,
+      current: {
+        ...m.model.current,
+        current: {
+          ...page,
+          globals: {
+            ...page.globals,
+            font_metrics,
+          },
+        },
+      },
+    },
+  };
+};
+
 CoverageExport.install();
 
 switch (JsUtil.Fragment.get_current()) {
@@ -516,6 +566,11 @@ switch (JsUtil.Fragment.get_current()) {
       Util.BenchMarks.time("boot: model loaded", () =>
         CrashHandling.Model.load()
       );
+    let model =
+      switch (measure_font_metrics()) {
+      | Some(fm) => with_font_metrics(fm, model)
+      | None => model
+      };
     let default_model =
       Util.BenchMarks.time("boot: first calculate, no dynamics", () =>
         CrashHandling.Update.calculate(
