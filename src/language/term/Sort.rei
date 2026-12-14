@@ -12,4 +12,5 @@ type t =
   | MPat;
 let to_string: t => string;
 let class_of: t => string;
+let is_drv: t => bool;
 let all: list(t);

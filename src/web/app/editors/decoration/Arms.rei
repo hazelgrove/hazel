@@ -24,7 +24,9 @@ let lazy_completion:
   Haz3lcore.Zipper.t =>
   Core.Lazy.t(Haz3lcore.CanonicalCompletion.completion_result);
 module Errors: {
-  let of_id:
+  /* The nodes drawn for one error/warning id; empty if the id has no
+   * on-screen measurements (e.g. inside a fold). */
+  let nodes_of_id:
     (
       ~refine_sort: (Haz3lcore.Id.t, Haz3lcore.Sort.t) => Haz3lcore.Sort.t=?,
       ~is_warning: bool=?,
@@ -35,7 +37,7 @@ module Errors: {
         Core.Lazy.t(Haz3lcore.CanonicalCompletion.completion_result),
       Haz3lcore.Id.t
     ) =>
-    Util.WebUtil.Node.t;
+    list(Util.WebUtil.Node.t);
   let of_ids:
     (
       ~refine_sort: (Haz3lcore.Id.t, Haz3lcore.Sort.t) => Haz3lcore.Sort.t=?,

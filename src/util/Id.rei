@@ -21,6 +21,7 @@ let derive: (~salt: string, t) => t;
 
 let compare: (t, t) => int;
 let equal: (t, t) => bool;
+let hash: t => int;
 let to_string: (~upper: bool=?, t) => string;
 let of_string: (~pos: int=?, string) => option(t);
 /* Raises on a string that is not a UUID. */

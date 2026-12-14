@@ -11,6 +11,14 @@
 
 let graphemes: string => array(string);
 let length: string => int;
+/* UTF-16 code units, as JS counts them. */
+let utf16_length: string => int;
+/* Index of the grapheme containing UTF-16 offset [u]; the grapheme count if
+   [u] is at or past the end. Offsets that land inside a cluster report the
+   cluster they fall in rather than the next one. */
+let grapheme_of_utf16: (string, int) => int;
+/* UTF-16 offset where grapheme [g] starts; clamped into range. */
+let utf16_of_grapheme: (string, int) => int;
 /* `len` graphemes from grapheme `idx`; None when the range falls outside the
    string. Never splits a cluster. */
 let sub: (string, int, int) => option(string);

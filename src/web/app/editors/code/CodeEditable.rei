@@ -8,6 +8,10 @@ module Update: {
     | DebugConsole(string);
   exception CantReset;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  /* A SetModel is an undo step only if undo would visibly restore
+   * something. */
+  let model_step:
+    (Haz3lcore.Action.t, Model.t, Updated.t(Model.t)) => Updated.t(Model.t);
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

@@ -40,6 +40,24 @@ let label_quote: string => string;
 let closing_stringlit_or_comment: (string, t) => bool;
 let is_string_or_comment: string => bool;
 let is_string_or_comment_delim: string => bool;
+/* Number of leading ASCII spaces in one line of a token's text. */
+let leading_spaces: t => int;
+/* Re-indent the continuation rows (every line after the first) of a
+   multiline comment: f(i, line) is line i's new count of leading spaces. */
+let map_continuation_indents: (~f: (int, t) => int, t) => t;
+/* Continuation rows sit at absolute columns, so when a comment's opening
+   `#` moves by delta they move with it, stopping at column 0. Blank rows
+   are not padded. */
+let shift_continuation_rows: (int, t) => t;
+/* Where grapheme offset k of `before` lands in `after`, when the two
+   differ only in the leading spaces of their lines. */
+let realign_offset: (~before: t, ~after: t, int) => int;
+/* Source indentation is recomputed for code, but leading whitespace inside
+   a comment is content: a continuation row loses only as much as the row
+   its comment opened on, so it keeps its place relative to the `#`. Scan
+   ASCII delimiters without changing UTF-8 bytes; hashes in strings or
+   quoted labels must not open comments. */
+let trim_leading_code_whitespace: t => t;
 let true_: string;
 let false_: string;
 let is_bool: string => bool;

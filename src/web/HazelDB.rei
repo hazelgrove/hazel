@@ -323,6 +323,31 @@ let kv_save: (string, string) => unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 let kv_load_all: (list((string, string)) => unit) => unit;
+/* Runs `save` (which calls kv_save) with its writes going to the journal */
+let kv_journal: (unit => unit) => unit;
+/* The in-memory key-value cache; exposed so tests can reset it. */
+let cache: ref(Util.Maps.StringMap.t(string));
+/* What the database holds, as far as this tab knows; exposed so tests can
+   reset it. */
+let committed: ref(Util.Maps.StringMap.t(string));
+/* Writes queued but not yet committed or aborted, by key, and clears. */
+let pending: ref(Util.Maps.StringMap.t(int));
+let pending_clears: ref(int);
+/* Set by clear_all, which every caller follows with a reload. */
+let saves_suspended: ref(bool);
+/* The unload journal: localStorage entries, scoped to this build's
+   database, for saves made while the page unloads. */
+let journal_prefix: string;
+let journaling: ref(bool);
+/* Journaled values by key */
+let journaled: ref(Util.Maps.StringMap.t(string));
+let journal_entry: (~base: option(string), string) => string;
+/* A write of `key` committed: rebase or drop its journal entry. */
+let kv_committed: (string, string) => unit;
+/* A clear committed: rebase journaled entries onto the empty store. */
+let kv_cleared: unit => unit;
+/* Moves a previous page's journal into the cache and the database. */
+let recover_journal: unit => unit;
 let log_add: (string, string) => unit;
 let log_get_all: (list(string) => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;

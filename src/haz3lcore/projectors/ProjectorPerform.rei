@@ -1,6 +1,31 @@
 let init:
   (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) =>
   option(ProjectorBase.syntax);
+let can_newline_in_string: ZipperBase.t => bool;
+let insert_text_in_string:
+  (ZipperBase.t, string, ~elaborated: Language.TermBase.exp_t) =>
+  option((ZipperBase.t, Uuidm.t, int));
+let newline_in_string:
+  (ZipperBase.t, ~elaborated: Language.TermBase.exp_t) =>
+  option((ZipperBase.t, Uuidm.t, int));
+/* One action updates the string, removes the projector, and restores its
+ * inner caret, so joining is a single undo step. Resolve by projector ID even
+ * if the code caret has moved since the textarea received focus. */
+let join_text_lines:
+  (ZipperBase.t, Uuidm.t, int, int, Util.Direction.t) => option(ZipperBase.t);
+/* The order refractor actions index into. */
+let refractor_list: ZipperBase.t => list(Uuidm.t);
+/* The model that SetModel(idx, kind, _) would replace, resolved as `go`
+ * resolves it. */
+let model_at:
+  (
+    ~projector_list: list(Uuidm.t),
+    ~projectors: Util.Id.Map.t(Base.projector),
+    ZipperBase.t,
+    ProjectorCore.Kind.t,
+    int
+  ) =>
+  option(string);
 let go:
   (
     TermData.t,

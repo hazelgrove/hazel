@@ -125,6 +125,8 @@ let cls_of: t => Cls.t;
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
+let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
+let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
 let ancestors_of: t => ancestors;
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;

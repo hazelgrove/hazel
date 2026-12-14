@@ -41,6 +41,9 @@ let empty: t;
 let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias: (t, TyVar.t, Util.Id.t, TermBase.Typ.t) => t;
+let index_tail: list(entry) => unit;
+/* Whether lookups in CTX reach the indexed tail (for tests). */
+let ends_in_indexed_tail: t => bool;
 let lookup_tvar: (t, TyVar.t) => option(kind);
 let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
@@ -55,6 +58,13 @@ let newest_var_or_ctr:
     ],
   );
 let lookup_ctr: (t, string) => option(var_entry);
+/* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
+   (physically: a ctx some analysis consed onto it) to the same ctx with
+   that tail swapped for ONTO, and anything else to None. It is for
+   repairing every ctx of an analyzed subtree at once, so the rebuilt
+   prefixes are memoized and shared: mapping them all costs the number of
+   distinct prefix cells, not the sum of their lengths. */
+let retail: (~from: list(entry), ~onto: list(entry), t) => option(t);
 let is_alias: (t, TyVar.t) => bool;
 let is_abstract: (t, TyVar.t) => bool;
 let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);

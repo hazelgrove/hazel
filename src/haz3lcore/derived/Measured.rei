@@ -65,14 +65,11 @@ module MkDeferredLinebreaks:
 let small_cache_bound: int;
 let program_cache_bound: int;
 let of_segment:
-  (
-    ~indent_level: Util.Id.Map.t(int)=?,
-    ~is_single_line: bool=?,
-    Segment.t,
-    Util.Id.Map.t(ProjectorCore.Shape.t),
-    Util.Id.Map.t(int)
-  ) =>
-  t;
+  (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
 let of_program_segment:
   (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
 let start_row_width: (measurement, t) => int;
+
+/* Internal comment newlines reset the column, unlike Point.add. Deferred
+   projector rows belong at the first newline and are included in m.last. */
+let point_in_token: (measurement, string, int) => Point.t;

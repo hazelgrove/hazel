@@ -2,6 +2,7 @@ type current_exception =
   | Update(string)
   | Calculate(string)
   | View(string);
+let current_exception: ref(option(current_exception));
 module Model: {
   [@deriving (sexp, yojson)]
   type state = Logged.Model.t;

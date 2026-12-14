@@ -49,13 +49,15 @@ type chooser =
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type project =
   | SampleFocus(sample_focus)
-  | SetIndicated(chooser)
-  | RemoveIndicated
-  | SetSyntax(int, ProjectorCore.Kind.t, Base.segment)
-  | SetModel(int, ProjectorCore.Kind.t, string)
-  | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t))
-  | Escape(int, Util.Direction.t)
-  | EscapeToLineEnd(int, ProjectorCore.Kind.t);
+  | SetIndicated(chooser) /* Project syntax at caret */
+  | RemoveIndicated /* Remove projector at caret */
+  | NewlineInString /* Convert a string to an editable text projector */
+  | JoinTextLines(int, int, int, Util.Direction.t) /* Projector index, UTF-16 selection, deletion direction */
+  | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
+  | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
+  | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
+  | Escape(int, Util.Direction.t) /* Pass control to parent editor */
+  | EscapeToLineEnd(int, ProjectorCore.Kind.t); /* Pass control to parent editor, move to end of line */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type completion_source =
   | TyDi

@@ -7,6 +7,7 @@ type external_action =
   | Escape(Util.Direction.t)
   | EscapeToLineEnd(ProjectorCore.Kind.t)
   | SetSyntax(Base.segment)
+  | JoinTextLines(int, int, Util.Direction.t)
   | FocusById(Util.Id.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type utility = {
@@ -67,7 +68,6 @@ module View: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type seg =
     (
-      ~single_line: bool=?,
       ~background: bool=?,
       ~classes: Language.Id.t => list(string)=?,
       ~text_only: bool=?,

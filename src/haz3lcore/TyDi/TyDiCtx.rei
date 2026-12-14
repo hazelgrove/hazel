@@ -5,5 +5,7 @@ let bound_constructors:
     Language.Ctx.t
   ) =>
   list(TyDiSuggestion.t);
-let suggest_variable: Language.Info.t => list(TyDiSuggestion.t);
-let suggest_lookahead_variable: Language.Info.t => list(TyDiSuggestion.t);
+let suggest_variable:
+  (~prefix: string=?, Language.Info.t) => list(TyDiSuggestion.t);
+let suggest_lookahead_variable:
+  (~prefix: string=?, Language.Info.t) => list(TyDiSuggestion.t);

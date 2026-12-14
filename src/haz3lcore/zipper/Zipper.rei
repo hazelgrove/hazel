@@ -52,6 +52,16 @@ let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
+/* The token containing an Inner caret, including a partial selection. */
+let caret_token: t => option(string);
+/* Caret (and any selection) within one string or quoted label, where an
+   inserted linebreak would split the token. */
+let within_string_or_label: t => bool;
+/* Token-wise Home/End remains cheap on code; within multiline comments
+   the caller steps by grapheme so internal line boundaries are reachable. */
+let do_until_text_linebreak:
+  ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);
+let multiline_step: (Util.Direction.t, t) => bool;
 module Caret: {
   let token_offset: (Token.t, int) => int;
   let inner_offset: (int, t) => int;
@@ -59,12 +69,11 @@ module Caret: {
   let set: (caret, t) => t;
   let nhbr_max_idx: (Util.Direction.t, t) => option(int);
   let direction: t => option(Util.Direction.t);
-  let inner_offset_for_token: (int, Token.t) => int;
   let inner_grapheme_offset: int => int;
   let point: (Measured.t, t) => Util.Point.t;
   type t = ZipperBase.caret;
 };
-let trim_selected_text: (t, string) => string;
+let trim_selected_text: (~printed: Segment.t=?, t, string) => string;
 let do_towards_point:
   (
     ~anchor: Measured.Point.t=?,
