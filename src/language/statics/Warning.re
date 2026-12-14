@@ -44,5 +44,29 @@ let rec_type = (binder: TPat.t, ty): list(list_item) =>
 let var_is_unused = (co_ctx, name): list(list_item) =>
   String.is_prefix(name, ~prefix="_")
   || CoCtx.contains_hole(co_ctx)
-  || Option.is_some(VarMap.lookup(co_ctx, name))
+  || Option.is_some(CoCtx.lookup(co_ctx, name))
     ? [] : [Pat(UnusedVar(name))];
+
+/* The unused warning a pattern carries at itself, given [co_ctx], its
+   scope's uses: a variable's, when nothing uses it. Every other pattern's
+   variables carry their own. */
+let pat_is_unused = (co_ctx, pat: Pat.t): list(list_item) =>
+  switch (pat.term) {
+  | Var(name) => var_is_unused(co_ctx, name)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_)
+  | Asc(_) => []
+  };
