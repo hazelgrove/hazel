@@ -120,8 +120,8 @@ type t('a) = Annotated.t('a, IdTag.t);
 //   };
 /* Constructors for t('a) - wrapped terms */
 
-/* Nodes built: each term made fresh, copied or rewrapped here counts one.
-   Read around an evaluation (Test_PerfBudgets) it is the nodes that
+/* Nodes built: each term made fresh, copied or rewrapped here counts one,
+   as does each node a TermBase `map_term` rebuilds. Read around an evaluation (Test_PerfBudgets) it is the nodes that
    evaluation built: deterministic, as its steps are, and it sees what a
    step count does not, a step that copies a whole value (an ascription
    pushed through a list, before #2679).
