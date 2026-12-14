@@ -302,7 +302,7 @@ let tests = (
           let a = (a = x) in
           case (a = x) | 0 => id@<Int>(M.z) | _ => s.z + a end
         in foo(1)|},
-      ["exp", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
+      ["exp", "label", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
     ),
   ],
 );

@@ -43,9 +43,10 @@ let validate_label_name =
   };
 
 /* A tuple entry's label: the errors on it, and the label type its entry
-   has in the tuple's type. None leaves the entry unlabeled there: an
-   explicitly unlabeled entry, or one whose label the analyzed type lacks,
-   so that the label alone is marked and not the tuple too. */
+   has in the tuple's type, as written. None leaves the entry unlabeled
+   there: only an explicitly unlabeled entry. A label the analyzed type
+   lacks is marked here; the tuple's own marks say what that does to its
+   shape. */
 let check_label =
     (
       ~expected_labels: option(list(string)),
@@ -58,7 +59,7 @@ let check_label =
     switch (expected_labels) {
     | Some(expected) when !List.mem(expected, name, ~equal=String.equal) => (
         [Mark.InvalidLabel(name, expected)],
-        None,
+        Some(Label(name) |> Typ.temp),
       )
     | _ =>
       let label_ty = Label(name) |> Typ.temp;

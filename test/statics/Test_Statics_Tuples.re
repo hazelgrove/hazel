@@ -180,62 +180,39 @@ module ExplicitlyUnlabeledTuples = {
       {|(1,"") : (_=Int, _=String)|},
       Some(prod([int(), string()])),
     ),
-    test_case(
-      "Marks are placed on elements",
-      `Quick,
-      () => {
-        /* a singleton's `=` tile is its tuple's, so it shows the tuple's marks */
-        let tuple_ann =
-          Some(
-            FTemp.Typ.(
-              Marks([
-                ExpectationMismatch({
-                  ana:
-                    parens(
-                      prod([tup_label(explicit_non_label(), string())]),
-                    ),
-                  syn: prod([int()]),
-                }),
-              ])
-            ),
-          );
-        annotated_tree_test(
-          {|(_=1) : (_=String)|},
-          prod([tup_label(explicit_non_label(), string())]),
-          FIError.(
-            Exp.(
-              asc(
-                tuple_entries(
-                  ~ann=tuple_ann,
-                  [
-                    labeled'(
-                      ~ann=tuple_ann,
-                      FIError.Label.explicit_non_label(),
-                      int(
-                        ~ann=
-                          Some(
-                            FTemp.Typ.(
-                              Marks([
-                                ExpectationMismatch({
-                                  ana: string(),
-                                  syn: int(),
-                                }),
-                              ])
-                            ),
-                          ),
-                        1,
+    test_case("Marks are placed on elements", `Quick, () =>
+      annotated_tree_test(
+        {|(_=1) : (_=String)|},
+        prod([tup_label(explicit_non_label(), string())]),
+        FIError.(
+          Exp.(
+            asc(
+              tuple_entries([
+                labeled'(
+                  FIError.Label.explicit_non_label(),
+                  int(
+                    ~ann=
+                      Some(
+                        FTemp.Typ.(
+                          Marks([
+                            ExpectationMismatch({
+                              ana: string(),
+                              syn: int(),
+                            }),
+                          ])
+                        ),
                       ),
-                    ),
-                  ],
+                    1,
+                  ),
                 ),
-                Typ.(
-                  parens(prod([tup_label(explicit_non_label(), string())]))
-                ),
-              )
+              ]),
+              Typ.(
+                parens(prod([tup_label(explicit_non_label(), string())]))
+              ),
             )
-          ),
-        );
-      },
+          )
+        ),
+      )
     ),
     fully_consistent_typecheck(
       ~normalize=true,
@@ -676,7 +653,6 @@ let tests = (
             Exp.(
               asc(
                 parens(
-                  ~ann=tuple_ann,
                   tuple_entries(
                     ~ann=tuple_ann,
                     [

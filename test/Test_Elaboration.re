@@ -605,7 +605,7 @@ module PlainTests = {
       | Let(_, def, _) =>
         alco_check(
           "the definition keeps its outer label around the hole",
-          Exp.(tuple([tup_label(label("a"), empty_hole())])),
+          Exp.(tuple_entries([labeled("a", empty_hole())])),
           def,
         )
       | _ => fail("expected an elaborated let")
@@ -620,11 +620,8 @@ module PlainTests = {
             ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
             (
               "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
-              tuple([
-                tup_label(
-                  label("a"),
-                  tuple([tup_label(label("b"), empty_hole())]),
-                ),
+              tuple_entries([
+                labeled("a", tuple_entries([labeled("b", empty_hole())])),
               ]),
             ),
           ];

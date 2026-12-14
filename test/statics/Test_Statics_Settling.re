@@ -7,10 +7,15 @@ let infos = (map: Statics.Map.t): list(Info.exp) =>
   Statics.Map.error_ids(map)
   |> List.filter_map(~f=id => Statics.Map.lookup_exp(id, map));
 
+/* Every marked node, of any kind: a tuple entry's label is its own node. */
+let marked = (map: Statics.Map.t): list(Info.t) =>
+  Statics.Map.error_ids(map)
+  |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
+
 let messages = (map: Statics.Map.t): list(string) =>
-  infos(map)
-  |> List.map(~f=(info: Info.exp) =>
-       Haz3lcore.ErrorPrint.string_of_marks(InfoExp(info), info.marks)
+  marked(map)
+  |> List.map(~f=(info: Info.t) =>
+       Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info))
      )
   |> List.sort(~compare=String.compare);
 
@@ -34,9 +39,9 @@ let unmarked = (name, program) =>
   test_case(name, `Quick, () =>
     check(
       int,
-      "marked expressions",
+      "marked nodes",
       0,
-      List.length(infos(statics(parse_exp(program)))),
+      List.length(marked(statics(parse_exp(program)))),
     )
   );
 
