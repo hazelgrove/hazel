@@ -825,6 +825,44 @@ let results = () => {
   );
 };
 
+/* the app, the CLI and the stepper evaluate against the library names a
+   program mentions (Builtins.env_for); the whole library, every
+   definition evaluated, must read the same */
+let env_parity = (~mega, ()) => {
+  let n = ref(0);
+  let same = (name, root, src) => {
+    let st =
+      statics_of(
+        MakeTerm.Incr.term_of_root(~root, CorpusUtil.seg_of(~root, src)),
+      );
+    let info = snd(whole(st));
+    let run = env =>
+      switch (Evaluator.evaluate(~eval_info=info, ~env, st.elaborated)) {
+      | (value, state) => Ok((value, state))
+      | exception exn => Error(Stdlib.Printexc.to_string(exn))
+      };
+    compare_results(
+      name,
+      run(Builtins.env_init()),
+      run(Builtins.env_for(st.elaborated)),
+    );
+    incr(n);
+  };
+  if (mega) {
+    same(
+      "Mega 1k",
+      Sort.Exp,
+      Option.value_exn(CorpusUtil.mega_src("mega-1k.hz")),
+    );
+  } else {
+    List.iter(
+      ~f=((path, root, src)) => same(path, root, src),
+      CorpusUtil.slide_corpus(),
+    );
+    check(bool, "the corpus was there", true, n^ >= 40);
+  };
+};
+
 let world_src = "let a = 1;
 module Documentation = {
   let helper = a + 1;
@@ -1083,6 +1121,16 @@ let tests = (
       "evaluation reads the same: tests, probes, the value",
       `Slow,
       results,
+    ),
+    test_case(
+      "the library on demand reads as the whole library",
+      `Slow,
+      env_parity(~mega=false),
+    ),
+    test_case(
+      "the library on demand reads as the whole library: Mega 1k",
+      `Slow,
+      env_parity(~mega=true),
     ),
   ],
 );

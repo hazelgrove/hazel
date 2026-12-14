@@ -246,7 +246,7 @@ let tests = (
         let start =
           Web.StepperView.Update.calculate(
             ~settings=Util.Calc.NewValue(CoreSettings.on),
-            ~ctx=Util.Calc.NewValue(Web.ProbeSteps.ctx()),
+            ~ctx=Util.Calc.NewValue(Web.ProbeSteps.ctx(elab)),
             Util.Calc.NewValue(elab),
             Web.StepperView.Model.init,
           ).

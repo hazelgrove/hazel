@@ -255,7 +255,8 @@ let env_for: (~scope: scope=?, Exp.t) => Environment.t(Exp.t) = {
   };
 };
 
-/* the whole library, every definition evaluated */
+/* the whole library, every definition evaluated: what the tests check
+   env_for against */
 let env_init = (): Environment.t(Exp.t) => {
   let l = library(scope^);
   l.env_for(
@@ -264,7 +265,8 @@ let env_init = (): Environment.t(Exp.t) => {
   );
 };
 
-/* whether env_init binds [name], without evaluating the library */
+/* whether a program's environment can bind [name], without evaluating
+   the library */
 let predefined = (name: Var.t): bool =>
   Option.is_some(Environment.lookup(env_base, name))
   || is_library_name(name);
