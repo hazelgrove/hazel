@@ -5,7 +5,7 @@ open Web;
 let lesson = title =>
   List.find(
     (s: Tutorial.spec) => s.title == title,
-    TutorialSettings.lessons,
+    Lazy.force(TutorialSettings.lessons),
   );
 
 let with_settings = f => {
@@ -51,7 +51,7 @@ let tests = (
   [
     test_case("other folders leave settings unchanged", `Quick, () =>
       with_settings((autoprobe, enter) => {
-        TutorialSettings.lessons
+        Lazy.force(TutorialSettings.lessons)
         |> List.filter(s => !Tutorial.is_probes_lesson(s))
         |> List.iter(s => {
              enter(Some(s));

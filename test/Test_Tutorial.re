@@ -7,7 +7,7 @@ open Web;
    SlidePaths, and the folder navigation in TutorialsMode plus the breadcrumb
    in EditorModeView both depend on how those are shaped. */
 
-let lessons = TutorialSettings.lessons;
+let lessons = Lazy.force(TutorialSettings.lessons);
 let paths = List.map(Tutorial.path_of, lessons);
 let strings = list(string);
 

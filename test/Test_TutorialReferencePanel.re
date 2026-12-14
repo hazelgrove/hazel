@@ -4,7 +4,7 @@ open Web;
 let lesson = title =>
   List.find(
     (s: Tutorial.spec) => s.title == title,
-    TutorialSettings.lessons,
+    Lazy.force(TutorialSettings.lessons),
   );
 
 let panel = title =>

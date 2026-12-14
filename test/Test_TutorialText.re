@@ -66,7 +66,7 @@ f(3)|};
         List.find(
           (spec: Tutorial.spec) =>
             spec.title == "Basics / Mean of String Integers",
-          TutorialText.all,
+          Lazy.force(TutorialText.all),
         );
       check(
         string,
@@ -90,7 +90,7 @@ string_mean(["1", "2", "3"])|},
           (spec: Tutorial.spec) =>
             spec.title
             == "Tuple Structural Operations / Labeled Tuple Extension",
-          TutorialText.all,
+          Lazy.force(TutorialText.all),
         );
       let lines =
         Haz3lcore.MarkerParse.to_text(lesson.hidden_tests.tests)
