@@ -1408,11 +1408,13 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   };
 
 /* The bar's toggle for the panel above it: shows the inspected item with
-   its types whole (#2674). */
+   its types whole (#2674). A button, so it takes focus and the keyboard;
+   the command palette's Toggle Full Type View does the same. */
 let expand_toggle = (~globals: Globals.t): Node.t => {
   let open_ = globals.settings.inspector_expanded;
-  div(
+  button(
     ~attrs=[
+      Attr.type_("button"),
       clss(["ci-expand"] @ (open_ ? ["open"] : [])),
       Attr.title(
         open_
@@ -1476,12 +1478,18 @@ let panel_height: ref(option(int)) = ref(Stdlib.Option.none);
 let grip_listeners: ref(list(Js_of_ocaml.Dom_html.event_listener_id)) =
   ref([]);
 
-/* The panel's top edge: drag it to make the panel any height, up to the
-   top of the window. The drag sets the panel's style directly, as the
-   sidebar's resize handle does, and panel_height keeps it for redraws. */
+/* The panel's top edge: drag it to make the panel any height that leaves
+   the editor, which it takes the room from, editor_room to show the caret
+   in. The drag sets the panel's style directly, as the sidebar's resize
+   handle does, and panel_height keeps it for redraws. */
+let editor_room = 120.;
+
 let resize_grip = (): Node.t => {
   open Js_of_ocaml;
   let bottom = ref(0.);
+  /* the tallest the panel can be: from its bottom to the editor's top,
+     less the editor's room */
+  let tallest = ref(0.);
   let stop_listening = () => {
     List.iter(grip_listeners^, ~f=Dom_html.removeEventListener);
     grip_listeners := [];
@@ -1489,7 +1497,7 @@ let resize_grip = (): Node.t => {
   let handle_mousemove = (event: Js.t(Dom_html.mouseEvent)) => {
     let y = float_of_int(event##.clientY);
     let h =
-      max(60, min(int_of_float(bottom^ -. y), int_of_float(bottom^)));
+      max(60, min(int_of_float(bottom^ -. y), int_of_float(tallest^)));
     panel_height := Some(h);
     switch (JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) =>
@@ -1498,8 +1506,10 @@ let resize_grip = (): Node.t => {
     };
     Js._true;
   };
+  /* the editor is shorter now: keep the caret in it */
   let handle_mouseup = _ => {
     stop_listening();
+    JsUtil.scroll_cursor_into_view_if_needed();
     Js._true;
   };
   let handle_mousedown = _ => {
@@ -1507,6 +1517,14 @@ let resize_grip = (): Node.t => {
     | Some(elem) => bottom :=  elem##getBoundingClientRect##.bottom
     | None => ()
     };
+    tallest :=
+      (
+        switch (JsUtil.get_elem_by_id_opt("main")) {
+        | Some(main) =>
+          bottom^ -. main##getBoundingClientRect##.top -. editor_room
+        | None => bottom^
+        }
+      );
     /* a drag whose mouseup was missed (released outside the window) has
        left its listeners: one drag listens at a time */
     stop_listening();
@@ -1539,8 +1557,10 @@ let resize_grip = (): Node.t => {
 };
 
 /* The panel over the bar, while it is open: what the bar inspects, its
-   types and terms printed whole, on several lines (#2674). It follows the
-   caret, and closes from the bar's toggle. */
+   types and terms printed whole, on several lines (#2674). It is a row of
+   the page, between the editor and the bar, so it never covers the
+   caret. It follows the caret, and closes from the bar's toggle or the
+   command palette. */
 let expanded_view =
     (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)): Node.t =>
   switch (globals.settings.inspector_expanded, globals.settings.core.statics) {
