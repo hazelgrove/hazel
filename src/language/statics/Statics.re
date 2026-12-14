@@ -3618,9 +3618,9 @@ and uexp_to_info_map =
         };
       let (c, m) = go_items(~ctx, ~index=0, items, m);
       let have_items = ModuleHelpers.exports(c.members);
-      let (sig_items, marks, fits_without_marked) =
+      let (sig_items, marks, mark_mismatch) =
         switch (ana_items) {
-        | None => (have_items, [], false)
+        | None => (have_items, [], true)
         | Some(ana_items) =>
           /* A hole among the items may bind the missing members: assume
              them. */
@@ -3678,18 +3678,27 @@ and uexp_to_info_map =
                    }
                  )
             );
-          (
-            sealed,
-            missing_marks,
-            Option.is_none(
-              expectation_mismatch_mark(
-                ~coercible,
-                ctx,
-                ana,
-                Sig(Closed(ClosedSig.of_items(with_missing))) |> Typ.temp,
-              ),
-            ),
-          );
+          switch (missing_marks) {
+          | [] => (sealed, [], true)
+          /* Its missing members, marked, may be all that keep it from
+             fitting: a mismatch is marked beside them only if the module
+             does not fit with them, and as that module's, since the
+             module's own type would be reported as missing them again. */
+          | [_, ..._] => (
+              sealed,
+              missing_marks
+              @ Option.to_list(
+                  expectation_mismatch_mark(
+                    ~coercible,
+                    ctx,
+                    ana,
+                    Sig(Closed(ClosedSig.of_items(with_missing)))
+                    |> Typ.temp,
+                  ),
+                ),
+              false,
+            )
+          };
         };
       /* Each member is typed outside the module (see [export]), and a
          missing one as the closed signature declares it. */
@@ -3699,9 +3708,7 @@ and uexp_to_info_map =
         ~elab_term=Module(c.items) |> rewrap,
         ~elab_syn_ty,
         ~marks,
-        /* Its missing members, marked, may be all that keep it from
-           fitting. */
-        ~mark_mismatch=!fits_without_marked,
+        ~mark_mismatch,
         ~co_ctx=c.co_ctx,
         ~probe_targets=c.probe_targets,
         m,
