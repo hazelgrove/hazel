@@ -211,7 +211,7 @@ let has_secondary = (x: t('a)): bool =>
 /* x without its secondary: the whitespace and comments around it in the
    source. x itself when it has none. */
 let strip_secondary = (x: t('a)): t('a) =>
-  x.annotation.secondary == IdTag.empty_secondary
+  !has_secondary(x)
     ? x
     : Annotated.{
         term: x.term,
