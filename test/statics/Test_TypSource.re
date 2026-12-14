@@ -102,6 +102,56 @@ let sources_at = (map, id, path) =>
 
 let ids = testable(Fmt.list(Fmt.using(Id.to_string, Fmt.string)), same_set);
 
+let exps_where = (map, keep: Exp.t => bool) =>
+  rep_infos(map)
+  |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
+       switch (i) {
+       | InfoExp({user_term, _}) when keep(user_term) => Some(k)
+       | _ => None
+       }
+     );
+
+let exp_where = (map, keep) => List.hd_exn(exps_where(map, keep));
+
+let typ_label = (map, name) =>
+  rep_infos(map)
+  |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
+       switch (i) {
+       | InfoTyp({user_term: {term: Label(l), _}, _}) when l == name =>
+         Some(k)
+       | _ => None
+       }
+     )
+  |> Option.value_exn;
+
+let tpat_named = (map, name) =>
+  rep_infos(map)
+  |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
+       switch (i) {
+       | InfoTPat({user_term: {term: Var(v), _}, _})
+           when TyVar.equal(v, TyVar.of_written(name)) =>
+         Some(k)
+       | _ => None
+       }
+     )
+  |> Option.value_exn;
+
+let ana_sources_at = (map, id, path) =>
+  switch (Id.Map.find(map, id)) {
+  | Some(Info.InfoExp({ana, _})) =>
+    switch (node_at(ana, path)) {
+    | Some(node) => sources_of(map, node)
+    | None => Alcotest.fail("no expected type position at the focus")
+    }
+  | _ => Alcotest.fail("no expression at the focus")
+  };
+
+let is_label = (name, e: Exp.t) =>
+  switch (e.term) {
+  | Label(l) => l == name
+  | _ => false
+  };
+
 let unit_tests = [
   test_case(
     "the editor menu deselects a held nullary sugar argument",
@@ -157,6 +207,97 @@ let unit_tests = [
     )
   ),
   test_case(
+    "an analysed constructor's arrow comes from its declaration",
+    `Quick,
+    () => {
+      let s = "type Shape = + Circle(Float) + Sq(Float) in let s : Shape = Circle(1.) in s";
+      let (_, map) = check_exp(s);
+      let ctr =
+        exp_where(map, e =>
+          switch (e.term) {
+          | Constructor("Circle", _) => true
+          | _ => false
+          }
+        );
+      let declared =
+        switch (Id.Map.find(map, ctr)) {
+        | Some(Info.InfoExp({ctx, _})) =>
+          Option.map(Ctx.lookup_ctr(ctx, "Circle"), ~f=entry => entry.id)
+          |> Option.to_list
+        | _ => Alcotest.fail("no constructor info")
+        };
+      check(ids, "expected arrow", declared, ana_sources_at(map, ctr, []));
+      check(ids, "arrow", declared, sources_at(map, ctr, []));
+    },
+  ),
+  test_case(
+    "an unbound type name's hole comes from the name written",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("let x : Foo = 1 in x");
+      let foo =
+        rep_infos(map)
+        |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
+             switch (i) {
+             | InfoTyp({user_term: {term: Var(v), _}, _})
+                 when TyVar.equal(v, TyVar.of_written("Foo")) =>
+               Some(k)
+             | _ => None
+             }
+           )
+        |> Option.value_exn;
+      check(
+        ids,
+        "hole",
+        [foo],
+        ana_sources_at(map, List.hd_exn(literals(map)), []),
+      );
+    },
+  ),
+  test_case(
+    "a duplicated label keeps its first entry",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("(a=1, a=2)");
+      switch (Exp.strip_wrappers(e).term) {
+      | Tuple([first, ..._]) =>
+        let (entry, label) = Option.value_exn(Exp.tup_label_ids(first));
+        check(ids, "entry", [entry], sources_at(map, Exp.rep_id(e), [0]));
+        check(
+          ids,
+          "label",
+          [label],
+          sources_at(map, Exp.rep_id(e), [0, 0]),
+        );
+      | _ => Alcotest.fail("not a tuple")
+      };
+    },
+  ),
+  test_case(
+    "a signature field comes from its binder",
+    `Quick,
+    () => {
+      let (e, map) =
+        check_exp("let s1 : { let x : Int } = { let x = 42 } in s1");
+      let sig_binder =
+        switch (e.term) {
+        | Let(
+            {term: Asc(_, {term: Sig([{term: SigLet(pat), _}]), _}), _},
+            _,
+            _,
+          ) =>
+          switch (Pat.strip_wrappers(pat).term) {
+          | Asc(p, _) => Pat.rep_id(Pat.strip_wrappers(p))
+          | _ => Pat.rep_id(Pat.strip_wrappers(pat))
+          }
+        | _ => Alcotest.fail("not an annotated let of a signature")
+        };
+      let use = List.hd_exn(var_uses("s1", map));
+      check(ids, "entry", [sig_binder], sources_at(map, use, [0]));
+      check(ids, "label", [sig_binder], sources_at(map, use, [0, 0]));
+    },
+  ),
+  test_case(
     "a synthesised label comes from the label written",
     `Quick,
     () => {
@@ -195,6 +336,151 @@ let unit_tests = [
       let v = binders_named("v", map);
       check(ids, "entry", v, sources_at(map, module_, [0]));
       check(ids, "label", v, sources_at(map, module_, [0, 0]));
+      let use =
+        exp_where(map, e =>
+          switch (e.term) {
+          | Constructor("M", _) => true
+          | _ => false
+          }
+        );
+      check(ids, "product", [module_], sources_at(map, use, []));
+    },
+  ),
+  test_case(
+    "an expected label comes from the annotation's label",
+    `Quick,
+    () => {
+      let (_, map) =
+        check_exp("let u : (a=Int, b=Bool) = (a=1, b=true) in u");
+      let written = exp_where(map, is_label("a"));
+      check(
+        ids,
+        "label",
+        [typ_label(map, "a")],
+        ana_sources_at(map, written, []),
+      );
+    },
+  ),
+  test_case(
+    "an unexpected label keeps the label written",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("let u : (Int, Int) = (a=1, 2) in u");
+      let entry =
+        exp_where(map, e =>
+          switch (e.term) {
+          | TupLabel(_) => true
+          | _ => false
+          }
+        );
+      let label = exp_where(map, is_label("a"));
+      check(ids, "entry", [entry], ana_sources_at(map, entry, []));
+      check(ids, "label", [label], ana_sources_at(map, entry, [0]));
+    },
+  ),
+  test_case(
+    "a projection from an unknown comes from the projection",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("fun t -> t.a");
+      let dot =
+        exp_where(map, e =>
+          switch (e.term) {
+          | Dot(_) => true
+          | _ => false
+          }
+        );
+      let t = List.hd_exn(var_uses("t", map));
+      let label = exp_where(map, is_label("a"));
+      check(ids, "product", [dot], ana_sources_at(map, t, []));
+      check(ids, "entry", [dot], ana_sources_at(map, t, [0]));
+      check(ids, "label", [label], ana_sources_at(map, t, [0, 0]));
+    },
+  ),
+  test_case(
+    "a selected entry comes from its input entry and the label asked for",
+    `Quick,
+    () => {
+      let (_, map) =
+        check_exp("select_labels((a=1, b=true, c=3), `a`, `b`)");
+      let call =
+        exp_where(map, e =>
+          switch (e.term) {
+          | Ap(_) => true
+          | _ => false
+          }
+        );
+      let input_a =
+        exp_where(map, e =>
+          switch (e.term) {
+          | TupLabel(l, _) => is_label("a", l)
+          | _ => false
+          }
+        );
+      let input_label =
+        switch (Id.Map.find(map, input_a)) {
+        | Some(Info.InfoExp({user_term: {term: TupLabel(l, _), _}, _})) =>
+          Exp.rep_id(l)
+        | _ => Id.invalid
+        };
+      let asked =
+        exps_where(map, is_label("a"))
+        |> List.filter(~f=id => !Id.equal(id, input_label));
+      check(ids, "entry", [input_a], sources_at(map, call, [0]));
+      check(ids, "label", asked, sources_at(map, call, [0, 0]));
+    },
+  ),
+  test_case(
+    "a module type member comes from its binder",
+    `Quick,
+    () => {
+      let (_, map) =
+        check_exp("module N = { type U = Int; let u : U = 1 } in N");
+      let n =
+        exp_where(map, e =>
+          switch (e.term) {
+          | Constructor("N", _) => true
+          | _ => false
+          }
+        );
+      let exports =
+        switch (Id.Map.find(map, n)) {
+        | Some(Info.InfoExp({ctx, _})) =>
+          switch (Ctx.lookup_tvar(ctx, TyVar.of_written("N"))) {
+          | Some(Singleton(ty)) => ty
+          | _ => Alcotest.fail("no module alias")
+          }
+        | _ => Alcotest.fail("no module use")
+        };
+      let binder = [tpat_named(map, "U")];
+      let at = path =>
+        switch (node_at(exports, path)) {
+        | Some(node) => sources_of(map, node)
+        | None => Alcotest.fail("no member")
+        };
+      check(ids, "entry", binder, at([0]));
+      check(ids, "label", binder, at([0, 0]));
+    },
+  ),
+  test_case(
+    "a typfun's variable comes from its binder",
+    `Quick,
+    () => {
+      let (_, map) =
+        check_exp("let f : poly B -> B -> B = typfun A -> fun x -> x in f");
+      let inner =
+        exp_where(map, e =>
+          switch (e.term) {
+          | Fun(_) => true
+          | _ => false
+          }
+        );
+      check(
+        ids,
+        "variable",
+        [tpat_named(map, "A")],
+        ana_sources_at(map, inner, [0]),
+      );
     },
   ),
   test_case(
@@ -636,6 +922,18 @@ let corpus = [
   "let x = 1 in let (y) = x in y",
   "case 1 | true => 2 end",
   "if ? then 1 else 2",
+  "module M = { type T = (Int, Bool); let v : T = (1, false); let inc = fun z -> z + 1 } in let w : M.T = M.v in M.inc(1)",
+  "module N = { type U = Int; let u : U = 1 } in let x : N.U = N.u in N",
+  "module M : { let x : Int } = { let x = 1 } in M.x",
+  "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M.x",
+  "let s1 : { let x : Int } = { let x = 42 } in s1",
+  "let u : (a=Int, b=Bool) = (a=1, b=true) in u",
+  "let u : (Int, Int) = (a=1, 2) in u",
+  "fun t -> t.a",
+  "select_labels((a=1, b=true, c=3), `a`, `b`)",
+  "let f : poly B -> B -> B = typfun A -> fun x : A -> x in f",
+  "type Shape = + Circle(Float) + Sq(Float) in let s : Shape = Circle(1.) in s",
+  "let x : Foo = 1 in x",
 ];
 
 let exp_positions = map =>
@@ -644,6 +942,26 @@ let exp_positions = map =>
        switch (info) {
        | InfoExp({syn_ty, _}) =>
          List.map(positions(syn_ty), ~f=((path, node)) => (id, path, node))
+       | _ => []
+       }
+     );
+
+let from_outside = (map, node: Typ.t) =>
+  switch (Typ.valid_ids(IdTagged.ids(node))) {
+  | [] => false
+  | ids => List.for_all(ids, ~f=id => !Id.Map.mem(map, id))
+  };
+
+let all_positions = map =>
+  rep_infos(map)
+  |> List.concat_map(~f=((id, info): (Id.t, Info.t)) =>
+       switch (info) {
+       | InfoExp({syn_ty, ana, _}) =>
+         List.map(positions(syn_ty) @ positions(ana), ~f=((path, node)) =>
+           (id, path, node)
+         )
+       | InfoPat({ty, _}) =>
+         List.map(positions(ty), ~f=((path, node)) => (id, path, node))
        | _ => []
        }
      );
@@ -679,6 +997,7 @@ let introduces = (map, source: Id.t): option(string) =>
     | ListLit(_) => Some("list")
     | _ => None
     }
+  | Some(InfoTyp({user_term: {term: Sig(_), _}, _})) => None
   | Some(InfoTyp({user_term, _})) =>
     switch (head_tag(user_term)) {
     | "var"
@@ -726,7 +1045,16 @@ let written = (e: Exp.t): list(Id.t) => {
       continue(x);
     };
   ignore(
-    Exp.map_term(~f_exp=note, ~f_pat=note, ~f_typ=note, ~f_tpat=note, e): Exp.t,
+    Exp.map_term(
+      ~f_exp=note,
+      ~f_pat=note,
+      ~f_typ=note,
+      ~f_tpat=note,
+      ~f_mod=note,
+      ~f_sig=note,
+      ~f_mpat=note,
+      e,
+    ): Exp.t,
   );
   seen^;
 };
@@ -778,27 +1106,29 @@ let describe = (s, id, path) =>
 
 let property_tests = [
   property("every source is written syntax", (s, e, map) =>
-    List.iter(exp_positions(map), ~f=((id, path, node)) =>
-      List.iter(sources_of(map, node), ~f=source =>
-        check(
-          bool,
-          describe(s, id, path),
-          true,
-          List.mem(written(e), source, ~equal=Id.equal),
+    check(
+      list(string),
+      s,
+      [],
+      List.concat_map(all_positions(map), ~f=((id, path, node)) =>
+        List.filter_map(sources_of(map, node), ~f=source =>
+          List.mem(written(e), source, ~equal=Id.equal)
+            ? None : Some(describe(s, id, path) ++ " " ++ head_tag(node))
         )
-      )
+      ),
     )
   ),
   property("every type position has a source", (s, _, map) =>
-    List.iter(exp_positions(map), ~f=((id, path, node)) =>
-      if (!is_synswitch(node)) {
-        check(
-          bool,
-          describe(s, id, path),
-          true,
-          sources_of(map, node) != [],
-        );
-      }
+    check(
+      list(string),
+      s,
+      [],
+      List.filter_map(all_positions(map), ~f=((id, path, node)) =>
+        is_synswitch(node)
+        || sources_of(map, node) != []
+        || from_outside(map, node)
+          ? None : Some(describe(s, id, path) ++ " " ++ head_tag(node))
+      ),
     )
   ),
   property("every source introduces the constructor it sources", (s, _, map) =>

@@ -146,7 +146,7 @@ let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
 
 let label = (ctx, ty): option((Typ.t, Typ.t)) =>
   switch (term_of(head(ctx, ty))) {
-  | TupLabel({term: Label(ml), _}, ty) => Some((Label(ml) |> temp, ty))
+  | TupLabel({term: Label(_), _} as label, ty) => Some((label, ty))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
   | _ => None

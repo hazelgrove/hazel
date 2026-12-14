@@ -424,6 +424,12 @@ let rec count_unknowns = (ty: t): int =>
 
 let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
 
+let in_place_of = (place: t, s: t): t =>
+  switch (valid_ids(IdTagged.ids(s))) {
+  | [] => with_sources_of(place, s)
+  | _ => s
+  };
+
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   let avoid_capture = (tp2: TPat.t, body: t): (TPat.t, t) =>
     switch (TPat.tyvar_of_utpat(tp2)) {
@@ -477,7 +483,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       let (tp2', ty') = avoid_capture(tp2, ty);
       Rec(tp2', subst(s, x, ty')) |> rewrap;
     | List(ty) => List(subst(s, x, ty)) |> rewrap
-    | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
+    | Var(y) => TyVar.equal(str, y) ? in_place_of(ty, s) : Var(y) |> rewrap
     | Parens(ty) => Parens(subst(s, x, ty)) |> rewrap
     | Projector(data, ty) => Projector(data, subst(s, x, ty)) |> rewrap
     | ProdProjection(t1, t2) =>
@@ -1439,26 +1445,27 @@ let project_type = (tys: list(t), label: string): option(t) =>
   );
 
 let product_extension = (tys1: list(t), tys2: list(t)): term => {
-  let get_lv = (t: t) => {
-    switch (match_tup_label(t)) {
-    | Some((l, t)) => (Some(l), t)
-    | None => (None, t)
-    };
-  };
+  let get_lv = (t: t) => (Option.map(match_tup_label(t), ~f=fst), t);
 
   let new_tys =
     LabeledTuple.extension(
       List.map(~f=get_lv, tys1),
       List.map(~f=get_lv, tys2),
     )
-    |> List.map(~f=((l, ty)) =>
-         switch (l) {
-         | Some(l) => TupLabel(fresh(Label(l)), ty) |> temp
-         | None => ty
-         }
-       );
+    |> List.map(~f=snd);
   Prod(new_tys);
 };
+
+let rec without_value = (l: LabeledTuple.label, ty: t): t =>
+  switch (term_of(ty)) {
+  | TupLabel(label, _) => {
+      ...ty,
+      term: TupLabel(label, Unknown(Internal) |> temp),
+    }
+  | Parens(ty)
+  | Projector(_, ty) => without_value(l, ty)
+  | _ => TupLabel(Label(l) |> temp, Unknown(Internal) |> temp) |> temp
+  };
 
 let remove_duplicate_labels =
     (~duplicate_labels: list(LabeledTuple.label), tys: list(t)): list(t) => {
@@ -1478,10 +1485,7 @@ let remove_duplicate_labels =
           | Some((l, _))
               when List.mem(duplicate_labels, l, ~equal=String.equal) => (
               [l, ...seen_duplicates],
-              [
-                TupLabel(Label(l) |> temp, Unknown(Internal) |> temp) |> temp,
-                ...rev_deduplicated_types,
-              ],
+              [without_value(l, ty), ...rev_deduplicated_types],
             )
           | Some(_) => (seen_duplicates, [ty, ...rev_deduplicated_types])
           | None => (seen_duplicates, [ty, ...rev_deduplicated_types])
@@ -1554,10 +1558,10 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
    Projector on both the item and the bound variable. Other patterns
    declare no field. */
-let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
-  let var_of = (p: Pat.t): option(Var.t) =>
+let sig_let_field = (pat: Pat.t): option((Var.t, Id.t, option(t))) => {
+  let var_of = (p: Pat.t): option((Var.t, Id.t)) =>
     switch (Pat.strip_wrappers(p).term) {
-    | Var(name) => Some(name)
+    | Var(name) => Some((name, Pat.rep_id(Pat.strip_wrappers(p))))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -1576,8 +1580,9 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
     | Asc(_) => None
     };
   switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => Some((name, None))
-  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
+  | Var(name) => Some((name, Pat.rep_id(Pat.strip_wrappers(pat)), None))
+  | Asc(p, typ) =>
+    var_of(p) |> Option.map(~f=((name, id)) => (name, id, Some(typ)))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -1656,16 +1661,18 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
                 let x : T => name="x", typ=T
                 let x     => name="x", typ=Unknown */
              sig_let_field(pat)
-             |> Option.map(~f=((name, typ)) =>
-                  TupLabel(
-                    Label(name) |> temp,
-                    switch (typ) {
-                    | Some(typ) => normalize(ctx, typ)
-                    | None => Unknown(Internal) |> temp
-                    },
-                  )
-                  |> temp
-                )
+             |> Option.map(~f=((name, id, typ)) => {
+                  let binder = term => TypSourceId.sourced(id, term);
+                  binder(
+                    TupLabel(
+                      binder(Label(name): term),
+                      switch (typ) {
+                      | Some(typ) => normalize(ctx, typ)
+                      | None => binder(Unknown(Internal): term)
+                      },
+                    ): term,
+                  );
+                })
            | SigType(_, _)
            | Invalid(_)
            | EmptyHole
@@ -1689,16 +1696,18 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
            switch (item.term) {
            | SigLet(pat) =>
              sig_let_field(pat)
-             |> Option.map(~f=((name, typ)) =>
-                  TupLabel(
-                    Label(name) |> temp,
-                    switch (typ) {
-                    | Some(typ) => desugar_sig(ctx, typ)
-                    | None => Unknown(Internal) |> temp
-                    },
-                  )
-                  |> temp
-                )
+             |> Option.map(~f=((name, id, typ)) => {
+                  let binder = term => TypSourceId.sourced(id, term);
+                  binder(
+                    TupLabel(
+                      binder(Label(name): term),
+                      switch (typ) {
+                      | Some(typ) => desugar_sig(ctx, typ)
+                      | None => binder(Unknown(Internal): term)
+                      },
+                    ): term,
+                  );
+                })
            | SigType(_, _)
            | Invalid(_)
            | EmptyHole
@@ -1838,7 +1847,7 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   switch (TPat.tyvar_of_utpat(tpat)) {
   | Some(name) when List.exists(free_vars(def), ~f=TyVar.equal(name)) =>
     Recursive(
-      IdTagged.mk_internal(IdTagged.ids(tpat), Rec(tpat, def): term),
+      TypSourceId.sourced(IdTagged.rep_id(tpat), Rec(tpat, def): term),
     )
   | Some(_)
   | None => Plain

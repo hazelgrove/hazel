@@ -46,7 +46,7 @@ let tup_label_type =
     : Typ.t => {
   let label: Typ.t =
     switch (lab_name) {
-    | Some(name) => IdTagged.mk_internal([label_id], Label(name): Typ.term)
+    | Some(name) => TypSourceId.sourced(label_id, Label(name): Typ.term)
     | None when label_is_empty_hole => Unknown(SynSwitch) |> Typ.temp
     | None => Unknown(Internal) |> Typ.temp
     };

@@ -222,6 +222,17 @@ let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {
 };
 
 // TODO: maybe define a variant here instead of double option
+let get_variant = (ctr, m) =>
+  List.find_map(
+    ~f=
+      fun
+      | Variant(ctr', ann, value) when Constructor.equal(ctr, ctr') =>
+        Some((ann, value))
+      | Variant(_)
+      | BadEntry(_) => None,
+    m,
+  );
+
 let get_entry = (ctr, m) =>
   List.find_map(
     ~f=

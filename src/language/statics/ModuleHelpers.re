@@ -159,15 +159,46 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
   go(items);
 };
 
-let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
+let export_entry_id = (pat: Pat.t): Id.t =>
+  Id.derive(~salt="module export", Pat.rep_id(pat));
+
+let export_label_id = (pat: Pat.t): Id.t =>
+  Id.derive(~salt="module export label", Pat.rep_id(pat));
+
+let export_tuple_id = (module_id: Id.t): Id.t =>
+  Id.derive(~salt="module export tuple", module_id);
+
+let export_surface =
+    (~module_id: Id.t, items: list(Mod.t)): list((Id.t, Id.t)) => [
+  (export_tuple_id(module_id), module_id),
+  ...value_exports(items)
+     |> List.concat_map(~f=({pat, _}) =>
+          [
+            (export_entry_id(pat), Pat.rep_id(pat)),
+            (export_label_id(pat), Pat.rep_id(pat)),
+          ]
+        ),
+];
+
+let labeled_tuple_exp =
+    (~module_id: Id.t, exports: list(value_export)): Exp.t => {
   let fields =
     exports
-    |> List.map(~f=({name, _}) =>
-         Exp.fresh(
-           TupLabel(Exp.fresh(Label(name)), Exp.fresh(Var(name))),
+    |> List.map(~f=({name, pat}) =>
+         IdTagged.fast_copy(
+           export_entry_id(pat),
+           Exp.fresh(
+             TupLabel(
+               IdTagged.fast_copy(
+                 export_label_id(pat),
+                 Exp.fresh(Label(name)),
+               ),
+               Exp.fresh(Var(name)),
+             ),
+           ),
          )
        );
-  Exp.fresh(Tuple(fields));
+  IdTagged.fast_copy(export_tuple_id(module_id), Exp.fresh(Tuple(fields)));
 };
 
 let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
@@ -176,34 +207,38 @@ let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
   | _ => []
   };
 
-let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
+let type_exports_type =
+    (~module_id: Id.t, exports: list((Var.t, Id.t, Typ.t))): Typ.t => {
   let deduped =
     List.fold_right(
       ~f=
-        ((name, ty), (seen, acc)) =>
+        ((name, binder, ty), (seen, acc)) =>
           if (List.mem(seen, name, ~equal=String.equal)) {
             (seen, acc);
           } else {
-            ([name, ...seen], [(name, ty), ...acc]);
+            ([name, ...seen], [(name, binder, ty), ...acc]);
           },
       ~init=([], []),
       exports,
     )
     |> snd;
-  Prod(
-    deduped
-    |> List.map(~f=((name, ty)) =>
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp
-       ),
+  (
+    Prod(
+      deduped
+      |> List.map(~f=((name, binder_id, ty)) => {
+           let binder = term => TypSourceId.sourced(binder_id, term);
+           binder(TupLabel(binder(Label(name): Typ.term), ty): Typ.term);
+         }),
+    ): Typ.term
   )
-  |> Typ.temp;
+  |> TypSourceId.sourced(module_id);
 };
 
 let type_exports_alias_type =
-    (exports: list((Var.t, Typ.t))): option(Typ.t) =>
+    (~module_id: Id.t, exports: list((Var.t, Id.t, Typ.t))): option(Typ.t) =>
   switch (exports) {
   | [] => None
-  | _ => Some(type_exports_type(exports))
+  | _ => Some(type_exports_type(~module_id, exports))
   };
 
 /* Each type item is resolved where it is written, as statics binds it in
@@ -213,7 +248,7 @@ let type_exports_alias_type =
    are exported under their written names, with the module's own earlier
    items expanded. */
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
+        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Id.t, Typ.t)) =>
   items
   |> List.fold(
        ~f=
@@ -246,7 +281,10 @@ let rec collect_type_exports =
                (
                  ctx,
                  [name, ...locals],
-                 [(TyVar.written(written), resolved), ...acc],
+                 [
+                   (TyVar.written(written), TPat.rep_id(tpat), resolved),
+                   ...acc,
+                 ],
                );
              | _ => (ctx, locals, acc)
              }
@@ -255,7 +293,7 @@ let rec collect_type_exports =
                switch (Exp.strip_wrappers(def).term) {
                | Module(inner_items) =>
                  collect_type_exports(ctx, inner_items)
-                 |> type_exports_alias_type
+                 |> type_exports_alias_type(~module_id=Exp.rep_id(def))
                | Var(rhs)
                | Constructor(rhs, _) =>
                  switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
@@ -269,7 +307,11 @@ let rec collect_type_exports =
                let local = TyVar.of_written(name);
                let ctx =
                  Typ.extend_alias(ctx, local, MPat.rep_id(mp), exports_ty);
-               (ctx, [local, ...locals], [(name, exports_ty), ...acc]);
+               (
+                 ctx,
+                 [local, ...locals],
+                 [(name, MPat.rep_id(mp), exports_ty), ...acc],
+               );
              | _ => (ctx, locals, acc)
              };
            | _ => (ctx, locals, acc)
@@ -366,7 +408,8 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
+let lower =
+    (~module_id: Id.t, ~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   let ana_labels =
     switch (ana) {
     | Some(ana) => extract_ana_labels(ana)
@@ -377,7 +420,7 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
     expanded:
       List.fold_right(
         ~f=wrap_item(~ana_labels),
-        ~init=labeled_tuple_exp(value_exports),
+        ~init=labeled_tuple_exp(~module_id, value_exports),
         items,
       ),
     value_exports,
@@ -462,7 +505,12 @@ let reclassify_expanded_module_items =
    is the module's enclosing context: the aliases a member's context adds
    to it are the module's own. */
 let module_actual_type =
-    (~ctx: Ctx.t, value_exports: list(value_export), m: StaticsBase.Map.t)
+    (
+      ~ctx: Ctx.t,
+      ~module_id: Id.t,
+      value_exports: list(value_export),
+      m: StaticsBase.Map.t,
+    )
     : Typ.t => {
   let fields =
     value_exports
@@ -488,10 +536,10 @@ let module_actual_type =
              );
            | None => Typ.temp(Unknown(Internal))
            };
-         let binder = term => IdTagged.mk_internal([Pat.rep_id(pat)], term);
+         let binder = term => TypSourceId.sourced(Pat.rep_id(pat), term);
          binder(TupLabel(binder(Label(name): Typ.term), ty): Typ.term);
        });
-  Prod(fields) |> Typ.temp;
+  (Prod(fields): Typ.term) |> TypSourceId.sourced(module_id);
 };
 
 /* Post-process expanded module elaboration to hide expansion-only wrappers. */

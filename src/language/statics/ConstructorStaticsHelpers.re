@@ -21,6 +21,12 @@ let syn_marks_match =
   | Some(ty) => (ty, [])
   };
 
+let declared = (ann: ConstructorMap.variant_ann, term: Typ.term): Typ.t =>
+  switch (Typ.valid_ids(ann.ids)) {
+  | [id, ..._] => TypSourceId.sourced(id, term)
+  | [] => Typ.temp(term)
+  };
+
 let ctr_ana_typ =
     (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
   Util.OptUtil.Syntax.(
@@ -29,10 +35,10 @@ let ctr_ana_typ =
     switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
     | Arrow(_, ty_out) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
-      let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
+      let* (ann, ty_entry) = ConstructorMap.get_variant(ctr, ctrs);
       switch (ty_entry) {
       | None => None
-      | Some(ty_in) => Some(Arrow(ty_in, ty_out) |> Typ.temp)
+      | Some(ty_in) => Some(declared(ann, Arrow(ty_in, ty_out)))
       };
     | Unknown(_)
     | Atom(_)
@@ -53,10 +59,10 @@ let ctr_ana_typ =
     | ProdExtension(_)
     | Sig(_) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
-      let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
+      let+ (ann, ty_entry) = ConstructorMap.get_variant(ctr, ctrs);
       switch (ty_entry) {
       | None => ty_ana
-      | Some(ty_in) => Arrow(ty_in, ty_ana) |> Typ.temp
+      | Some(ty_in) => declared(ann, Arrow(ty_in, ty_ana))
       };
     }
   );

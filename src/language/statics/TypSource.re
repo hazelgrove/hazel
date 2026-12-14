@@ -1,6 +1,6 @@
 open Util;
 
-let stamp_of = (id: Id.t): Id.t => Id.derive(~salt="type source", id);
+let stamp_of = TypSourceId.of_id;
 
 let unstamped = (ty: Typ.t): bool =>
   switch (Typ.term_of(ty)) {
@@ -99,13 +99,20 @@ let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
     );
   let surface =
     lazy(
-      Id.Map.fold(map, ~init=Id.Map.empty, ~f=(~key as _, ~data, acc) =>
+      Id.Map.fold(map, ~init=Id.Map.empty, ~f=(~key, ~data, acc) =>
         switch (data) {
         | InfoExp({user_term: {term: Let(p, _, _), _}, _})
             when Option.is_some(FunctionSugar.detect(p)) =>
           List.fold(
             FunctionSugar.surface_of(p), ~init=acc, ~f=(acc, (id, ap)) =>
             Id.Map.set(acc, ~key=id, ~data=ap)
+          )
+        | InfoExp({user_term: {term: Module(items), _}, _}) =>
+          List.fold(
+            ModuleHelpers.export_surface(~module_id=key, items),
+            ~init=acc,
+            ~f=(acc, (id, binder)) =>
+            Id.Map.set(acc, ~key=id, ~data=binder)
           )
         | _ => acc
         }

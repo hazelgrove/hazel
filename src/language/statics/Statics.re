@@ -1085,9 +1085,20 @@ and uexp_to_info_map =
                     ),
               );
             let own_label_on = (e: Exp.t, ty: Typ.t) =>
-              switch (Exp.match_tup_label(e), Typ.match_tup_label(ty)) {
-              | (Some((name, _)), None) =>
-                Some(TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp)
+              switch (
+                Exp.match_tup_label(e),
+                Exp.tup_label_ids(e),
+                Typ.match_tup_label(ty),
+              ) {
+              | (Some((name, _)), Some((entry_id, label_id)), None) =>
+                let label: Typ.t =
+                  TypSourceId.sourced(label_id, Label(name): Typ.term);
+                Some(
+                  TypSourceId.sourced(
+                    entry_id,
+                    TupLabel(label, ty): Typ.term,
+                  ),
+                );
               | _ => None
               };
             let fitted =
@@ -1560,15 +1571,14 @@ and uexp_to_info_map =
         switch (info_e1.elab_syn_ty.term, info_e2.elab_syn_ty.term) {
         | (Unknown(_), Label(name)) =>
           // This is so that the statics will result in Unknown(Internal)
+          let at_dot = (term: Typ.term): Typ.t =>
+            TypSourceId.sourced(Exp.rep_id(uexp), term);
+          let label: Typ.t =
+            TypSourceId.sourced(Exp.rep_id(e2), Label(name): Typ.term);
           let ty =
-            Prod([
-              TupLabel(
-                Label(name) |> Typ.temp,
-                Unknown(Internal) |> Typ.temp,
-              )
-              |> Typ.temp,
-            ])
-            |> Typ.temp;
+            at_dot(
+              Prod([at_dot(TupLabel(label, at_dot(Unknown(Internal))))]),
+            );
           let (_, _, m) = go(~ana=ty, e1, m);
           (ty, m);
         | _ => (whnf_dot(info_e1.elab_syn_ty), m)
@@ -1931,7 +1941,8 @@ and uexp_to_info_map =
             switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
             | Some(ty_ana) =>
               switch (MatchedTyp.arrow(ctx, ty_ana)) {
-              | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
+              | Some((ty1, ty2)) =>
+                TypSource.descendant(ty_ana, Arrow(ty1, ty2))
               | None => Arrow(syn, syn) |> Typ.temp
               }
             | None => Arrow(syn, syn) |> Typ.temp
@@ -2205,7 +2216,14 @@ and uexp_to_info_map =
           let mode_body = {
             switch (name_expected_opt) {
             | Some(name_expected) =>
-              Typ.subst(Var(name) |> Typ.temp, name_expected, item)
+              Typ.subst(
+                TypSourceId.sourced(
+                  TPat.rep_id(utpat),
+                  Var(name): Typ.term,
+                ),
+                name_expected,
+                item,
+              )
             | _ => item
             };
           };
@@ -2254,6 +2272,7 @@ and uexp_to_info_map =
       );
     | Let(p, def, body) =>
       /* Save module items and RHS variable name before def is shadowed */
+      let module_id = Exp.rep_id(def);
       let module_items =
         switch (Exp.strip_wrappers(def).term) {
         | Module(items) => Some(items)
@@ -2451,7 +2470,7 @@ and uexp_to_info_map =
                     ty_ps,
                     ~f=ana_ty_fn,
                   );
-                Prod(tys) |> Typ.temp;
+                TypSource.descendant(p_syn.ty, Prod(tys));
               | ((_, _), _) =>
                 ana_ty_fn(
                   (def_base.elab_syn_ty, def_base2.elab_syn_ty),
@@ -2470,7 +2489,7 @@ and uexp_to_info_map =
           | Some(name) =>
             let exports_ty =
               ModuleHelpers.collect_type_exports(ctx, items)
-              |> ModuleHelpers.type_exports_alias_type;
+              |> ModuleHelpers.type_exports_alias_type(~module_id);
             switch (exports_ty) {
             | Some(exports_ty) =>
               Typ.extend_alias(
@@ -3071,13 +3090,19 @@ and uexp_to_info_map =
          annotations, and the Module's own add() checks the overall type against
          ana. Using ~ana here would double-count type inconsistencies (once on
          the expansion's inner tuple, once on the Module expression). */
-      let lowered = ModuleHelpers.lower(~ana, items);
+      let lowered =
+        ModuleHelpers.lower(~module_id=Exp.rep_id(uexp), ~ana, items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
       /* Build actual Prod type from module's exported bindings, rather than
          using the expanded body's type, which ana would settle. */
       let actual_ty =
-        ModuleHelpers.module_actual_type(~ctx, lowered.value_exports, m);
+        ModuleHelpers.module_actual_type(
+          ~ctx,
+          ~module_id=Exp.rep_id(uexp),
+          lowered.value_exports,
+          m,
+        );
       let module_elab =
         ModuleHelpers.module_elab(
           ~module_exp_id=Exp.rep_id(uexp),
