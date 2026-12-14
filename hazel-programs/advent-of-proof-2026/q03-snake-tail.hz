@@ -1,0 +1,39 @@
+# ADVENT OF PROOF 2026, Q3: WHEN THE SNAKE EATS ITS OWN TAIL #
+# Problem by Bharat Haria, University of Warwick, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# Diagonalisation. No f : A -> (A -> B) reaches every function, as long #
+# as some n : B -> B has no fixed point: the diagonal #
+# fun x -> n(f(x)(x)) differs from each f(a) at a. Functions are #
+# compared pointwise. #
+
+# Lawvere's fixed point theorem, contrapositive. `==` isn't defined on #
+# every type, so B comes with a relation `same` to stand for equality. #
+theorem lawvere = typfun A -> typfun B ->
+  forall same: ((B, B) -> Bool) -> forall n: (B -> B) ->
+  (forall y: B -> !same(y, n(y))) ==>
+  forall f: (A -> A -> B) -> forall a: A ->
+  (forall x: A -> same(f(a)(x), n(f(x)(x)))) ==> false proof
+  assume nofix = forall y: B -> !same(y, n(y)) =>
+  forall f => forall a =>
+  assume diag = forall x: A -> same(f(a)(x), n(f(x)(x))) =>
+  revert nofix with y = f(a)(a) =>
+  at same(f(a)(a), n(f(a)(a))) do rewrite diag with x = a end end;
+  at !true do step end;
+  rewrite false_impl end
+in
+
+# Cantor: no f : A -> (A -> Bool) reaches every subset of A, since #
+# fun x -> !f(x)(x) differs from each f(a) at a. #
+theorem cantor = typfun A -> forall f: (A -> A -> Bool) -> forall a: A ->
+  (forall x: A -> f(a)(x) == !f(x)(x)) ==> false proof
+  assume diag = forall x: A -> f(a)(x) == !f(x)(x) =>
+  revert diag with x = a =>
+  cases f(a)(a)
+  | true => at !true do step end; at true == false do step end; rewrite false_impl end
+  | false => at !false do step end; at false == true do step end; rewrite false_impl end
+  end
+in
+let f = fun x -> fun y -> x == y in
+let diagonal = fun x -> !f(x)(x) in
+(diagonal(1), f(1)(1))
