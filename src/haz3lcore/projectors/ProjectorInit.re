@@ -80,5 +80,8 @@ let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
   | Keybinding
   | Color
   | Table
-  | Csv => String.equal(a, b)
+  | Csv
+  | Graph
+  | ObservablePlot
+  | Exo(_) => String.equal(a, b)
   };
