@@ -5,7 +5,7 @@ open Js_of_ocaml;
 /* the chunked code view (Code.view_chunked over Measured.Incr's chunks)
    renders what the whole Code.view does: its chunks' contents, in order,
    serialize to the whole view's nodes. Module heads and feet render from
-   their token lists (plans/hierarchical-spans.md §4.4) */
+   their token lists (see Measured's chunks) */
 
 module M = Measured;
 module Code = Web.Code;
