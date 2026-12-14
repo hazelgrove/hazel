@@ -85,12 +85,81 @@ let time_program = ((name, path)) => {
   };
 };
 
+/* STATICS_CORPUS=phases: a load, phase by phase, as the editor's tests do it:
+   parse the text into a zipper (PersistentZipper.parse_text), build the term
+   (MakeTerm), the statics with elaboration (Statics.mk), and evaluation
+   (Evaluator.evaluate); three rounds per program, each from its own parse */
+let phases = ((name, path)) => {
+  let src =
+    switch (CorpusUtil.read_file(path)) {
+    | Some(src) => Some(src)
+    | None => CorpusUtil.read_file("../" ++ path)
+    };
+  switch (src) {
+  | None => print_endline("STATICS-PHASE-ERROR " ++ name ++ " unread")
+  | Some(src) =>
+    for (round in 1 to 3) {
+      switch (
+        {
+          let t0 = now();
+          let z =
+            switch (PersistentZipper.parse_text(~source=name, ~root=Exp, src)) {
+            | Some(z) => z
+            | None => failwith("did not parse")
+            };
+          let t1 = now();
+          let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+          let t2 = now();
+          let (_, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+          let t3 = now();
+          let eval_ms =
+            switch (Evaluator.evaluate(~env=Builtins.env_init, elab)) {
+            | _ => now() -. t3
+            | exception exn =>
+              print_endline(
+                "STATICS-PHASE-ERROR "
+                ++ name
+                ++ " evaluate: "
+                ++ Printexc.to_string(exn),
+              );
+              (-1.);
+            };
+          (t1 -. t0, t2 -. t1, t3 -. t2, eval_ms);
+        }
+      ) {
+      | (parse_ms, maketerm_ms, statics_ms, eval_ms) =>
+        print_endline(
+          Printf.sprintf(
+            "STATICS-PHASE program=%s chars=%d round=%d parse_ms=%.1f maketerm_ms=%.1f statics_ms=%.1f eval_ms=%.1f",
+            name,
+            String.length(src),
+            round,
+            parse_ms,
+            maketerm_ms,
+            statics_ms,
+            eval_ms,
+          ),
+        )
+      | exception exn =>
+        print_endline(
+          "STATICS-PHASE-ERROR " ++ name ++ " " ++ Printexc.to_string(exn),
+        )
+      };
+    }
+  };
+};
+
 let tests = (
   "StaticsCorpusTiming",
   [
     Alcotest.test_case("statics on big programs, by added_bindings", `Quick, () =>
-      if (Sys.getenv_opt("STATICS_CORPUS") == Some("1")) {
-        List.iter(time_program, programs);
+      switch (Sys.getenv_opt("STATICS_CORPUS")) {
+      | Some("1") => List.iter(time_program, programs)
+      | Some("phases") => List.iter(phases, programs)
+      | Some("phases-gw") =>
+        phases(("gnome-world", "hazel-programs/docs/livelits/gnome-world.hz"))
+      | _ => ()
       }
     ),
   ],

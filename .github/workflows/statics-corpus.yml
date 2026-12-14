@@ -20,9 +20,16 @@ jobs:
       - name: Time the statics
         run: |
           ulimit -s unlimited || ulimit -s 1000000
-          STATICS_CORPUS=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+          STATICS_CORPUS=phases node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsCorpusTiming --verbose 2>&1 | tee corpus.log
-          grep -E 'STATICS-CORPUS' corpus.log > corpus-lines.log || true
+          grep -E 'STATICS-CORPUS|STATICS-PHASE' corpus.log > corpus-lines.log || true
+      - name: Profile one Gnome World load (parse, MakeTerm, statics, evaluation)
+        if: always()
+        run: |
+          ulimit -s unlimited || ulimit -s 1000000
+          STATICS_CORPUS=phases-gw node --stack-size=500000 --cpu-prof --cpu-prof-dir=prof --cpu-prof-interval 500 \
+            --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test StaticsCorpusTiming --verbose 2>&1 \
+            | grep -E 'STATICS-PHASE' | tee profile-lines.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -30,3 +37,5 @@ jobs:
           path: |
             corpus.log
             corpus-lines.log
+            profile-lines.log
+            prof/
