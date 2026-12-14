@@ -103,6 +103,36 @@ let sources_at = (map, id, path) =>
 let ids = testable(Fmt.list(Fmt.using(Id.to_string, Fmt.string)), same_set);
 
 let unit_tests = [
+  test_case(
+    "the editor menu deselects a held nullary sugar argument",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("let f() = 1 in f");
+      let unit_pat =
+        rep_infos(map)
+        |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
+             switch (i) {
+             | InfoPat({user_term: {term: Tuple([]), _}, _}) => Some(k)
+             | _ => None
+             }
+           )
+        |> Option.value_exn;
+      let label =
+        Web.ContextMenu.type_source_data(
+          ~held_sources=TypSource.sources(map, [unit_pat]),
+          ~info_map=map,
+          Id.Map.find(map, unit_pat),
+        )
+        |> List.map(
+             ~f=
+               fun
+               | Util.Menu.Action({label, _})
+               | Util.Menu.Submenu({label, _}) => label
+               | Util.Menu.Divider => "",
+           );
+      check(list(string), "held", ["Deselect type source"], label);
+    },
+  ),
   test_case("a constructor's type comes from its declaration", `Quick, () =>
     List.iter(
       ["type T = + A + B(Int) in A", "type T = + A + B(Int) in B(1)"],

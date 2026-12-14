@@ -438,7 +438,9 @@ let type_source_data =
   switch (ci) {
   | Some((InfoExp(_) | InfoPat(_) | InfoTyp(_)) as info) =>
     let id = Language.Info.id_of(info);
-    if (List.mem(held_sources, id, ~equal=Id.equal)) {
+    if (List.exists(Language.TypSource.sources(info_map, [id]), ~f=source =>
+          List.mem(held_sources, source, ~equal=Id.equal)
+        )) {
       [command_item("Deselect type source", ToggleTypeSource(id))];
     } else if (Language.TypSource.is_source(info_map, id)) {
       [command_item("Select type source", ToggleTypeSource(id))];

@@ -90,8 +90,7 @@ let unsourced = (ty: Typ.t): Typ.t =>
 let descendant = (ancestor: Typ.t, term: Typ.term): Typ.t =>
   Typ.temp(term) |> Typ.with_sources_of(ancestor);
 
-let sources = (map: StaticsBase.Map.t, ids: list(Id.t)): list(Id.t) => {
-  let ids = Typ.valid_ids(ids);
+let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
   let stamped =
     lazy(
       Id.Map.fold(map, ~init=Id.Map.empty, ~f=(~key, ~data as _, acc) =>
@@ -112,19 +111,21 @@ let sources = (map: StaticsBase.Map.t, ids: list(Id.t)): list(Id.t) => {
         }
       )
     );
-  List.filter_map(ids, ~f=id =>
-    Id.Map.mem(map, id) ? Some(id) : Id.Map.find(Lazy.force(stamped), id)
-  )
-  |> List.map(~f=id =>
-       Option.value(Id.Map.find(Lazy.force(surface), id), ~default=id)
-     )
-  |> List.filter_map(~f=id =>
-       Option.map(Id.Map.find(map, id), ~f=StaticsBase.Info.id_of)
-     )
-  |> List.fold_right(~init=[], ~f=(id, acc) =>
-       List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
-     )
-  |> Typ.valid_ids;
+  ids =>
+    Typ.valid_ids(ids)
+    |> List.filter_map(~f=id =>
+         Id.Map.mem(map, id) ? Some(id) : Id.Map.find(Lazy.force(stamped), id)
+       )
+    |> List.map(~f=id =>
+         Option.value(Id.Map.find(Lazy.force(surface), id), ~default=id)
+       )
+    |> List.filter_map(~f=id =>
+         Option.map(Id.Map.find(map, id), ~f=StaticsBase.Info.id_of)
+       )
+    |> List.fold_right(~init=[], ~f=(id, acc) =>
+         List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
+       )
+    |> Typ.valid_ids;
 };
 
 let marks = (sources: list(Id.t)): Id.Set.t =>

@@ -40,12 +40,12 @@ let relabel = (typ: Typ.t): (Typ.t, Id.Map.t(list(Id.t))) => {
   (typ, stamps^);
 };
 
-let held_tint =
-    (held: list(Globals.TypeSources.held), stamps: list(Id.t)): option(int) =>
-  List.find_map(held, ~f=(h: Globals.TypeSources.held) =>
-    List.exists(stamps, ~f=id => Id.Set.mem(TypSource.marks([h.source]), id))
-      ? Some(h.tint) : None
+let held_tint = (globals: Globals.t, stamps: list(Id.t)): option(int) => {
+  let sources = globals.type_sources_of(stamps);
+  List.find_map(globals.type_sources.held, ~f=(h: Globals.TypeSources.held) =>
+    List.mem(sources, h.source, ~equal=Id.equal) ? Some(h.tint) : None
   );
+};
 
 let source_attrs =
     (
@@ -56,7 +56,7 @@ let source_attrs =
     )
     : list(Attr.t) => {
   let tint =
-    switch (held_tint(globals.type_sources.held, stamps)) {
+    switch (held_tint(globals, stamps)) {
     | Some(tint) => [
         "type-source-held",
         "type-source-" ++ Globals.TypeSources.tint_name(tint),

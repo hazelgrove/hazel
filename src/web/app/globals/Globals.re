@@ -172,6 +172,7 @@ module Model = {
     settings_filter: string,
     type_sources: TypeSources.t,
     inert_type_sources: bool,
+    type_sources_of: list(Haz3lcore.Id.t) => list(Haz3lcore.Id.t),
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
@@ -200,6 +201,7 @@ module Model = {
     settings_filter: "",
     type_sources: TypeSources.init,
     inert_type_sources: false,
+    type_sources_of: ids => ids,
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),

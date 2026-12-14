@@ -1069,6 +1069,7 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
+      type_sources_of: Language.TypSource.sources(cursor.info_map),
       get_log_and,
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
