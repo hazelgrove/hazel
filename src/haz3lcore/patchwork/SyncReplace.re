@@ -52,7 +52,7 @@ let should_send_state = (a: Action.t): bool =>
       SampleFocus(_),
     )
   | Probe(_)
-  | Project(SetSyntax(_))
+  | Project(SetSyntax(_) | NewlineInString | JoinTextLines(_))
   | Reparse
   | Destruct(_)
   | Insert(_)

@@ -90,7 +90,9 @@ module Update = {
     | Format(_)
     | AdjustIndent(_)
     | ToggleLineComment
-    | Structural(_) => u
+    | Structural(_)
+    | SyncReplace(_)
+    | UpdateRemoteCarets => u
     };
 
   let update =
