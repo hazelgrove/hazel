@@ -36,4 +36,4 @@ The B2T2 benchmark consists of several key components that implementations must 
 
 ## Documentation Slides
 
-The slides are organized in `Slides.re` and automatically loaded into Hazel's documentation system via `src/web/init/Init.re`.
+Each `.hz` (and `.md`) file here is a slide; this folder's `order` file sets their order and display names. The world tree (`src/world`) builds them into Hazel's Documentation slides.
