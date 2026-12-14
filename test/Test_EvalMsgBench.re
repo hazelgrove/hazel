@@ -79,6 +79,7 @@ let post_pieces = (st: CachedStatics.t) => {
           program,
           prev: UseResident,
           stream: Full,
+          library: Edited,
         },
       ),
     ],
@@ -98,6 +99,8 @@ let receive_pieces = (encoded: WorkerServer.Active.request): unit =>
     WorkerServer.receive(
       switch (WorkerServer.Active.decode_request(encoded)) {
       | Evaluate(p) => p
+      | InstallLibrary(_)
+      | ShipLibrary(_) => Alcotest.fail("a library install")
       },
     )
   ) {

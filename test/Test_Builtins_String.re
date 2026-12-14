@@ -184,7 +184,7 @@ let search_tests = {
       },
     ),
     test_case(
-      "string_sub(s, string_search(...), n) composes",
+      "String.sub(s, String.search(...), n) composes",
       `Quick,
       () => {
         let s = grin ++ " hazel";

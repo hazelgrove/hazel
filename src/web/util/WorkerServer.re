@@ -25,6 +25,8 @@ module Request = {
     program: EvalPieces.program,
     prev: prev_source,
     stream: stream_interest,
+    /* the library the program sees */
+    library: Language.Builtins.scope,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -43,6 +45,7 @@ module Posted = {
     layout: EvalPieces.layout,
     prev: Request.prev_source,
     stream: Request.stream_interest,
+    library: Language.Builtins.scope,
   };
   [@deriving (show, sexp, yojson)]
   type t = {
@@ -60,6 +63,7 @@ module Evaluation = {
     eval_info_map: Language.EvalInfo.t,
     prev: Request.prev_source,
     stream: Request.stream_interest,
+    library: Language.Builtins.scope,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -87,7 +91,13 @@ module Response = {
 module ClientMessage = {
   [@deriving (show, sexp, yojson)]
   type t =
-    | Evaluate(Posted.t);
+    | Evaluate(Posted.t)
+    /* a new standard library (Marshal of Library.baked), when it was
+       edited: later evaluations that see an edit run against it */
+    | InstallLibrary(string)
+    /* the shipped library, baked by the main thread when the served blob
+       was unusable */
+    | ShipLibrary(string);
 };
 
 module ServerMessage = {
@@ -144,7 +154,10 @@ module ServerMessage = {
     | Resend(resend)
     /* The worker's coverage counters so far, after each Result; see
      * CoverageHook. */
-    | Coverage(string);
+    | Coverage(string)
+    /* the worker's own fetch of the library failed: the main thread posts
+       its copy */
+    | NoLibrary;
 };
 
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
@@ -316,7 +329,7 @@ let evaluate_sync =
   switch (
     Language.Evaluator.evaluate(
       ~eval_info,
-      ~env=Language.Builtins.env_init,
+      ~env=Language.Builtins.env_for(expr),
       expr,
     )
   ) {
@@ -408,7 +421,7 @@ let planned_reuse:
   ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Evaluation.value)) => {
-  let Evaluation.{expr, eval_info_map, _} = req_value;
+  let Evaluation.{expr, eval_info_map, library, _} = req_value;
   let prev = gated_prev(~key, req_value);
   let stream =
     if (Language.IncrEval.is_empty(prev)) {
@@ -418,7 +431,7 @@ let predict_reuse_for_request = ((key, req_value): (key, Evaluation.value)) => {
         Language.ReusePass.reuse_pass(
           ~prev,
           ~eval_info=eval_info_map,
-          ~env=Language.Builtins.env_init,
+          ~env=Language.Builtins.env_for(~scope=library, expr),
           expr,
         )
       ) {
@@ -463,7 +476,7 @@ let current_stream_interest: ref(Request.stream_interest) =
 
 let start_evaluation =
     (~key: key, req_value: Evaluation.value): evaluation_start => {
-  let Evaluation.{expr, eval_info_map, stream, _} = req_value;
+  let Evaluation.{expr, eval_info_map, stream, library, _} = req_value;
   current_stream_interest := stream;
   let planned = take_planned_reuse(expr);
   /* stream cadence scales with program size: each posted chunk costs
@@ -480,7 +493,7 @@ let start_evaluation =
     Language.Evaluator.start_yielding_evaluation(
       ~prev=gated_prev(~key, req_value),
       ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_init,
+      ~env=Language.Builtins.env_for(~scope=library, expr),
       ~reuse_stream=?planned,
       expr,
     )
@@ -523,9 +536,25 @@ let post_batch_result = (model, request_id, completed) =>
    probe targets, value, nested incr_eval) stays in the worker, as
    decoding it would dominate main-thread heap churn */
 let slim_hole: Lazy.t(Language.Exp.t) = lazy(Language.Exp.fresh(EmptyHole));
+/* also without the observation trace (the worker has minted its samples
+   already) and without closure environments in sample values, as results
+   ship: both hold whole environments, the standard library's included */
 let slim_state = (state: Language.EvaluatorState.t) =>
   Language.EvaluatorState.{
-    ...state,
+    ...clear_transient(state),
+    probes:
+      Id.Map.map(
+        List.map(~f=(s: Language.Sample.t) =>
+          {
+            ...s,
+            value:
+              s.value
+              |> Language.TermPrune.prune_closure_envs
+              |> Language.Library.name_modules,
+          }
+        ),
+        state.probes,
+      ),
     incr_eval: Language.IncrEval.empty,
   };
 let slim_entries =
@@ -893,6 +922,7 @@ let receive = (posted: Posted.t): received => {
                            eval_info_map,
                            prev: v.prev,
                            stream: v.stream,
+                           library: v.library,
                          },
                        )
                      ),
@@ -925,52 +955,65 @@ let install_message_handler = () => {
     };
   };
 
-  let on_request = (req: Active.request): unit => {
-    let ClientMessage.Evaluate(posted) = Active.decode_request(req);
-    post_ack(posted.request_id);
-    switch (receive(posted)) {
-    | Composed(request) =>
-      eval_total := Core.Time_ns.Span.zero;
-      commit({
-        ...model^,
-        latest_request: Some(request),
-        runtime: Planning,
-      });
-    | Missing(_) =>
-      post_message(Resend({request_id: posted.request_id}));
-      commit({
-        ...model^,
-        latest_request: None,
-        runtime: Idle,
-      });
-    | Malformed(why) =>
-      post_message(
-        Result({
-          request_id: posted.request_id,
-          response:
-            List.map(
-              ~f=
-                ((key, _)) =>
-                  (
-                    key,
-                    Error(
-                      Language.ProgramResult.UnknownException(
-                        "eval request: " ++ why,
+  let on_request = (req: Active.request): unit =>
+    switch (Active.decode_request(req)) {
+    | Evaluate(posted) =>
+      post_ack(posted.request_id);
+      switch (receive(posted)) {
+      | Composed(request) =>
+        eval_total := Core.Time_ns.Span.zero;
+        commit({
+          ...model^,
+          latest_request: Some(request),
+          runtime: Planning,
+        });
+      | Missing(_) =>
+        post_message(Resend({request_id: posted.request_id}));
+        commit({
+          ...model^,
+          latest_request: None,
+          runtime: Idle,
+        });
+      | Malformed(why) =>
+        post_message(
+          Result({
+            request_id: posted.request_id,
+            response:
+              List.map(
+                ~f=
+                  ((key, _)) =>
+                    (
+                      key,
+                      Error(
+                        Language.ProgramResult.UnknownException(
+                          "eval request: " ++ why,
+                        ),
                       ),
                     ),
-                  ),
-              posted.batch,
-            ),
-          eval_time: Core.Time_ns.Span.zero,
-        }),
-      );
-      commit({
-        ...model^,
-        latest_request: None,
-        runtime: Idle,
-      });
+                posted.batch,
+              ),
+            eval_time: Core.Time_ns.Span.zero,
+          }),
+        );
+        commit({
+          ...model^,
+          latest_request: None,
+          runtime: Idle,
+        });
+      };
+    | InstallLibrary(blob) =>
+      Language.Library.install(~edit=true, blob);
+      /* cached results were computed against the old library; the held
+         pieces are still the program's */
+      Stdlib.Hashtbl.reset(resident);
+      planned_reuse := [];
+    | ShipLibrary(blob) =>
+      Language.Library.install(blob);
+      /* cached results were computed against the old library; the held
+         pieces are still the program's */
+      Stdlib.Hashtbl.reset(resident);
+      planned_reuse := [];
     };
-  };
 
   Js_of_ocaml.Worker.set_onmessage(on_request);
 };

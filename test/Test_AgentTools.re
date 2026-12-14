@@ -482,7 +482,7 @@ let replace_definition_tests = (
             ~statics_of,
             seg,
           );
-        let code' = "let joined = string_join(\" \", body) in\nlet tight = string_replace(\" -- \", joined, \"--\") in\nlet res = string_replace(\"--\", tight, \": \") in\nstring_trim(res)";
+        let code' = "let joined = String.join(\" \", body) in\nlet tight = String.replace(\" -- \", joined, \"--\") in\nlet res = String.replace(\"--\", tight, \": \") in\nString.trim(res)";
         switch (
           CompositionGo.Reply.add(
             mega,
@@ -2825,7 +2825,7 @@ let self_reference_errors = () => {
           [
             (
               "monolithic",
-              fst(Statics.mk(CoreSettings.on, DefStatics.ctx0, term)),
+              fst(Statics.mk(CoreSettings.on, DefStatics.ctx0(), term)),
             ),
             (
               "DefStatics",

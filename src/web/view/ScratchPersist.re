@@ -16,10 +16,31 @@ module Model = ScratchModel.Model;
      <k>:side        → what the slide shows beyond its text
      <k>:items:…     → per-item slices and their roster (ItemPersist) */
 
+/* a World slide by its deck: "Documentation / B2T2 / Dot Product" is
+   Documentation's "B2T2 / Dot Product" */
+let deck_slide = (name: string): option((string, string)) =>
+  switch (SlidePath.segments(SlidePath.of_string(name))) {
+  | ["Documentation", ...rest] when !List.is_empty(rest) =>
+    Some((
+      ScratchModel.prefix(Documentation),
+      String.concat(~sep=" / ", rest),
+    ))
+  | ["Scratch", ...rest] when !List.is_empty(rest) =>
+    Some((ScratchModel.prefix(Scratch), String.concat(~sep=" / ", rest)))
+  | _ => None
+  };
+
 /* per-slide tables below key on this, never the bare name: a Scratch
-   and a Documentation slide may share a name */
+   and a Documentation slide may share a name. A World slide is its deck's
+   slide, stored once, under that deck's key */
 let content_key = (prefix: string, name: string): string =>
-  prefix ++ ":" ++ name;
+  switch (
+    String.equal(prefix, ScratchModel.prefix(World))
+      ? deck_slide(name) : None
+  ) {
+  | Some((p, n)) => p ++ ":" ++ n
+  | None => prefix ++ ":" ++ name
+  };
 
 /* the outline's folds per slide, by occurrence-qualified label path;
    modeled because <details> DOM state bleeds across slides and resets
@@ -72,6 +93,34 @@ let with_folds = (folds: OutlineTree.folds, side: side): side => {
     expand: paths(false, folds),
   };
 };
+
+/* a world slide's module, by outline path (WorldSlide): what the side
+   stores is the slide's own, its paths below this one */
+let world_roots: Stdlib.Hashtbl.t(string, OutlineTree.path) =
+  Stdlib.Hashtbl.create(8);
+
+/* [path] as the slide's own: None when it's outside the slide */
+let out_of_world =
+    (root: OutlineTree.path, path: OutlineTree.path)
+    : option(OutlineTree.path) => {
+  let n = List.length(root);
+  List.length(path) >= n
+  && List.for_all2_exn(~f=(==), root, Util.ListUtil.take(n, path))
+    ? Some(snd(Util.ListUtil.split_n(n, path))) : None;
+};
+
+/* the live folds as stored: a world slide's, its own */
+let stored_folds = (ck: string, folds: OutlineTree.folds): OutlineTree.folds =>
+  switch (Stdlib.Hashtbl.find_opt(world_roots, ck)) {
+  | Some(root) =>
+    List.filter_map(
+      ~f=
+        ((path, f)) =>
+          Option.map(~f=p => (p, f), out_of_world(root, path)),
+      folds,
+    )
+  | None => folds
+  };
 
 let side_key = (prefix: string, name: string): string =>
   content_key(prefix, name) ++ ":side";
@@ -171,7 +220,36 @@ let resolve_view = (saved: side, outline: OutlineTree.t): SlideView.t => {
 };
 
 let write_folds = (prefix: string, name: string): unit =>
-  write_side(prefix, name, with_folds(folds(prefix, name)));
+  write_side(
+    prefix,
+    name,
+    with_folds(
+      stored_folds(content_key(prefix, name), folds(prefix, name)),
+    ),
+  );
+
+/* a world slide's staged view in the world's paths, under [root] (the
+   slide's module) and zoomed to it at least: the side stores the slide's
+   own. Its folds go there too, once */
+let into_world = (ck: string, root: OutlineTree.path, side: side): side => {
+  if (!Stdlib.Hashtbl.mem(world_roots, ck)) {
+    Stdlib.Hashtbl.replace(world_roots, ck, root);
+    switch (Stdlib.Hashtbl.find_opt(slide_folds, ck)) {
+    | Some(folds) =>
+      Stdlib.Hashtbl.replace(
+        slide_folds,
+        ck,
+        List.map(~f=((p, f)) => (root @ p, f), folds),
+      )
+    | None => ()
+    };
+  };
+  {
+    ...side,
+    pins: List.map(~f=((p, run)) => (root @ p, run), side.pins),
+    zoom: Some(root @ Option.value(side.zoom, ~default=[])),
+  };
+};
 
 let save_meta = (prefix: string, m: slide_meta): unit =>
   HazelDB.kv_save_sexp(meta_key(prefix), sexp_of_slide_meta, m);
@@ -179,13 +257,87 @@ let save_meta = (prefix: string, m: slide_meta): unit =>
 let load_meta = (prefix: string): option(slide_meta) =>
   HazelDB.kv_get_sexp(meta_key(prefix), slide_meta_of_sexp);
 
+/* the shipped slides a deck's stored list has been offered */
+[@deriving sexp]
+type offered = list(string);
+let offered_key = (prefix: string): string => prefix ++ ":_shipped";
+
+/* [prefix]'s stored deck, with each slide shipped since it was last
+   offered one, after the shipped slide before it, and stored so. A slide
+   offered before and since deleted stays deleted. A deck not stored yet
+   is the shipped slides: each counts as offered */
+let load_meta_with_shipped =
+    (prefix: string, ~shipped: list(string)): option(slide_meta) => {
+  let offered =
+    HazelDB.kv_get_sexp(offered_key(prefix), offered_of_sexp)
+    |> Option.value(~default=[]);
+  if (!List.equal(String.equal, offered, shipped)) {
+    HazelDB.kv_save_sexp(offered_key(prefix), sexp_of_offered, shipped);
+  };
+  Option.map(
+    load_meta(prefix),
+    ~f=meta => {
+      let has = (l, n) => List.mem(l, n, ~equal=String.equal);
+      let fresh =
+        List.filter(
+          ~f=n => !has(meta.names, n) && !has(offered, n),
+          shipped,
+        );
+      let names =
+        List.fold(
+          fresh,
+          ~init=meta.names,
+          ~f=(names, n) => {
+            let before =
+              List.take_while(shipped, ~f=m => !String.equal(m, n))
+              |> List.rev
+              |> List.find(~f=has(names));
+            switch (before) {
+            | None => names @ [n]
+            | Some(b) =>
+              List.concat_map(names, ~f=m =>
+                String.equal(m, b) ? [m, n] : [m]
+              )
+            };
+          },
+        );
+      if (List.is_empty(fresh)) {
+        meta;
+      } else {
+        let meta = {
+          ...meta,
+          names,
+        };
+        save_meta(prefix, meta);
+        meta;
+      };
+    },
+  );
+};
+
+/* per content key, a stamp each write of the slide's stored content (or
+   its keys moving or going) renews: what is derived from a slide as
+   stored is current while its stamps are (WorldSummaries) */
+let content_stamps: Stdlib.Hashtbl.t(string, int) =
+  Stdlib.Hashtbl.create(16);
+let last_stamp = ref(0);
+let restamp = (ck: string): unit => {
+  incr(last_stamp);
+  Stdlib.Hashtbl.replace(content_stamps, ck, last_stamp^);
+};
+let content_stamp = (prefix: string, name: string): int =>
+  Stdlib.Hashtbl.find_opt(content_stamps, content_key(prefix, name))
+  |> Option.value(~default=0);
+
 let save_slide_kind =
-    (prefix: string, name: string, kind: Scratchpad.kind_persistent): unit =>
+    (prefix: string, name: string, kind: Scratchpad.kind_persistent): unit => {
+  restamp(content_key(prefix, name));
   HazelDB.kv_save_sexp(
     content_key(prefix, name),
     Scratchpad.sexp_of_kind_persistent,
     kind,
   );
+};
 
 /* Load a slide blob. Tries the new schema first; on parse failure,
    falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
@@ -267,6 +419,7 @@ let save_items = (prefix: string, name: string, z: Zipper.t): unit => {
     Stdlib.Hashtbl.find_opt(last_item_saves, ck) |> Option.value(~default=[]);
   let saved = ItemPersist.save(~store=item_store(prefix, name), ~prev, seg);
   Stdlib.Hashtbl.replace(last_item_saves, ck, saved);
+  restamp(ck);
 };
 
 /* the keys a slide owns, exactly: its content key, its side keys, its item
@@ -301,6 +454,7 @@ let forget_gates = (ck: string): unit => {
   drop(last_agent_save_ts);
   drop(last_saved_content);
   drop(last_item_saves);
+  restamp(ck);
 };
 
 /* a deleted slide leaves nothing a later slide of the same name could
@@ -331,6 +485,37 @@ let rename_slide = (prefix: string, old_name: string, new_name: string): unit =>
     forget_gates(old_ck);
     forget_gates(new_ck);
   };
+/* World slides were once stored apart, under "world:<path>". Each such
+   copy replaces its deck's slide, once, and the rest go. Nothing records
+   which copy is newer; the World's began as the deck's, so it wins */
+let adopt_world_copies = (names: list(string)): unit => {
+  let world = ScratchModel.prefix(World) ++ ":";
+  let copies =
+    List.filter_map(names, ~f=name =>
+      Option.bind(deck_slide(name), ~f=((p, n)) =>
+        Option.is_some(HazelDB.kv_get(world ++ name))
+          ? Some((world ++ name, p ++ ":" ++ n)) : None
+      )
+    );
+  if (!List.is_empty(copies)) {
+    HazelDB.kv_batch(() => {
+      List.iter(copies, ~f=((_, ck)) =>
+        HazelDB.kv_remove_where(k => Option.is_some(slide_suffix(ck, k)))
+      );
+      HazelDB.kv_rekey(k =>
+        List.find_map(copies, ~f=((old, ck)) =>
+          Option.map(slide_suffix(old, k), ~f=rest => ck ++ rest)
+        )
+      );
+      HazelDB.kv_remove_where(k =>
+        String.is_prefix(k, ~prefix=world)
+        && !String.equal(k, meta_key(ScratchModel.prefix(World)))
+      );
+    });
+    List.iter(copies, ~f=((_, ck)) => forget_gates(ck));
+  };
+};
+
 let stamp_equal = (a: save_stamp, b: save_stamp): bool =>
   switch (a, b) {
   | (Unstacked(x), Unstacked(y)) => Zipper.same_content(x, y)
@@ -350,7 +535,7 @@ let save_current' = (prefix: string, model: Model.t): unit => {
   let sp = List.nth_exn(model.scratchpads, model.current);
   switch (sp.dormant, sp.kind) {
   | (true, _) => () /* never write a placeholder over the stored slide */
-  | (false, Code({program, agent, view, _})) =>
+  | (false, Code({program, agent, view, world, _})) =>
     let stamp =
       switch (program) {
       | Divided(d) => Stacked(d)
@@ -362,23 +547,69 @@ let save_current' = (prefix: string, model: Model.t): unit => {
       | Some(prev) => stamp_equal(prev, stamp)
       | None => false
       };
-    if (!content_unchanged) {
+    let outline = Program.outline(program);
+    /* a world slide's module, as the outline paths it */
+    let root =
+      Option.bind(world, ~f=slide => OutlineTree.label_path(slide, outline));
+    Option.iter(~f=Stdlib.Hashtbl.replace(world_roots, ck), root);
+    let own = path =>
+      switch (root) {
+      | Some(root) => out_of_world(root, path)
+      | None => Some(path)
+      };
+    /* what is stored: the program, or a world's slide members with
+       their probes (None: the slide's module is gone) */
+    let stored =
+      switch (world) {
+      | None =>
+        Some((
+          switch (program) {
+          | Whole(editor) => editor.editor.editor.state.zipper
+          | Divided(d) =>
+            Divided.document(d)
+            |> Zipper.unzip
+            |> ZipperBase.update_refractors(_, r =>
+                 Refractors.{
+                   ...r,
+                   manuals: Divided.probes(d),
+                 }
+               )
+          },
+          Program.root(program),
+        ))
+      | Some(slide) =>
+        (
+          switch (WorldTree.body(~slide, Program.document(program))) {
+          | Loaded(members) => Some(members)
+          | Unloaded
+          | Gone => None
+          }
+        )
+        |> Option.map(~f=members => {
+             let ids = Segment.ids(members);
+             (
+               Zipper.unzip(members)
+               |> ZipperBase.update_refractors(_, r =>
+                    Refractors.{
+                      ...r,
+                      manuals:
+                        List.filter(
+                          ~f=
+                            ((id, _)) =>
+                              List.mem(ids, id, ~equal=Poly.equal),
+                          Program.probes(program),
+                        ),
+                    }
+                  ),
+               Sort.Mod,
+             );
+           })
+      };
+    switch (stored) {
+    | Some((z, stored_root)) when !content_unchanged =>
       Stdlib.Hashtbl.replace(last_saved_content, ck, stamp);
       /* text, without a live editor (syntax init and zipper sexps are
-         slow); a divided program saves its document */
-      let z =
-        switch (program) {
-        | Whole(editor) => editor.editor.editor.state.zipper
-        | Divided(d) =>
-          Divided.document(d)
-          |> Zipper.unzip
-          |> ZipperBase.update_refractors(_, r =>
-               Refractors.{
-                 ...r,
-                 manuals: Divided.probes(d),
-               }
-             )
-        };
+         slow) */
       save_items(prefix, sp.name, z);
       /* the slide blob carries the editor only; the conversation lives
          solely under the :agent key */
@@ -396,7 +627,7 @@ let save_current' = (prefix: string, model: Model.t): unit => {
                     ),
                     /* the editor's own root: a Mod-rooted slide saved as
                        Exp reloads as an expression and wedges */
-                    ~root=Program.root(program),
+                    ~root=stored_root,
                   ),
                 result: EvalResult.Model.persist(Program.result(program)),
               },
@@ -404,17 +635,17 @@ let save_current' = (prefix: string, model: Model.t): unit => {
           agent: Agent.Persistent.persist(Agent.Utils.init()),
         }),
       );
+    | Some(_) => ()
+    | None => print_endline("scratch: " ++ sp.name ++ " lost its module")
     };
-    let outline = Program.outline(program);
     /* the folds carry over: they're written as they change */
     write_side(prefix, sp.name, side =>
       {
         ...side,
         caret:
-          switch (program) {
-          /* text saves lose it, so it's restored after hydration; a
-             divided program's is in a cell anyway */
-          | Whole(editor) when !content_unchanged =>
+          switch (world, program) {
+          /* text saves lose it, so it's restored after hydration */
+          | (None, Whole(editor)) when !content_unchanged =>
             try(
               Some(
                 Zipper.Caret.point(
@@ -425,21 +656,49 @@ let save_current' = (prefix: string, model: Model.t): unit => {
             ) {
             | _ => side.caret
             }
-          | _ => side.caret
+          /* a world slide's is in its members' cell */
+          | (Some(slide), Divided(d)) =>
+            switch (Divided.active(d), Divided.cell(slide, d)) {
+            | (Some((id, Body)), Some(e)) when id == slide =>
+              try(
+                Some(
+                  Zipper.Caret.point(
+                    e.e_body.editor.editor.syntax.measured,
+                    e.e_body.editor.editor.state.zipper,
+                  ),
+                )
+              ) {
+              | _ => side.caret
+              }
+            | _ => side.caret
+            }
+          | (None, Whole(_) | Divided(_))
+          | (Some(_), Whole(_)) => side.caret
           },
-        probes: content_unchanged ? side.probes : Program.probes(program),
+        probes:
+          switch (stored) {
+          | Some((z, _)) when !content_unchanged => z.refractors.manuals
+          | Some(_)
+          | None => side.probes
+          },
         /* the view can change without the text (a parked pin dropped) */
         pins:
           List.filter_map(
             ~f=
               (p: SlideView.pin) =>
-                OutlineTree.label_path(p.p_id, outline)
+                Option.bind(OutlineTree.label_path(p.p_id, outline), ~f=own)
                 |> Option.map(~f=path => (path, p.p_run)),
             view.pins,
           ),
         zoom:
           Option.bind(SlideView.zoom_root(view), ~f=m =>
-            OutlineTree.label_path(m, outline)
+            Option.bind(OutlineTree.label_path(m, outline), ~f=own)
+          )
+          /* zoomed to the slide's module: its whole */
+          |> (
+            fun
+            | Some([]) => None
+            | z => z
           ),
         parked: view.parked,
       }
@@ -490,8 +749,107 @@ let save_current' = (prefix: string, model: Model.t): unit => {
 let save_current = (prefix: string, model: Model.t): unit =>
   HazelDB.kv_batch(() => save_current'(prefix, model));
 
+/* the stored slide [name]'s editor over [seg] (at [root]): in the
+   library's world when it has a member form (WorldSlide), its view staged
+   under the slide's module, else as it is */
+let open_slide =
+    (
+      ~settings,
+      ~prefix,
+      ~name,
+      ~root,
+      ~probes,
+      persisted: CellEditor.Model.persistent,
+      seg: Segment.t,
+    )
+    : (CellEditor.Model.t, option(Id.t)) => {
+  let zipper = (seg, root) =>
+    Zipper.unzip(~direction=Left, seg)
+    |> Zipper.remold_regrout(Right, ~root)
+    |> ZipperBase.update_refractors(_, r =>
+         Refractors.{
+           ...r,
+           manuals: probes,
+         }
+       );
+  switch (WorldSlide.enter(~name, ~root, seg)) {
+  | Some((doc, slide)) =>
+    /* its view restores once its outline is known, zoomed to its module
+       at least (into_world) */
+    Stdlib.Hashtbl.replace(
+      pending_pins,
+      content_key(prefix, name),
+      read_side(prefix, name),
+    );
+    (
+      CellEditor.Model.unpersist_with(
+        ~settings,
+        ~t_cache=WorldSlide.parse_cache,
+        ~m_cache=WorldSlide.layout_cache,
+        ~zipper=zipper(doc, Mod),
+        {
+          ...persisted,
+          editor: {
+            ...persisted.editor,
+            root: Mod,
+          },
+        },
+      ),
+      Some(slide),
+    );
+  | None => (
+      CellEditor.Model.unpersist_with(
+        ~settings,
+        ~zipper=zipper(seg, root),
+        persisted,
+      ),
+      None,
+    )
+  };
+};
+
+/* the slide [name]'s program as stored (its segment, root and probes),
+   without an editor; None when nothing is stored */
+let stored =
+    (prefix: string, name: string)
+    : option((Segment.t, Sort.t, Refractors.RefractorList.t)) =>
+  switch (load_slide_kind(prefix, name)) {
+  | Some(CodePersist({editor: Some(e), _})) =>
+    let root = e.editor.root;
+    switch (ItemPersist.load(~store=item_store(prefix, name))) {
+    | Some(seg) => Some((seg, root, read_probes(prefix, name, seg)))
+    | None =>
+      let z = PersistentZipper.unpersist(e.editor.zipper, ~root);
+      Some((
+        Zipper.unselect_and_zip(~erase_buffer=true, z),
+        root,
+        z.refractors.manuals,
+      ));
+    };
+  | Some(CodePersist({editor: None, _}))
+  | Some(DrvPersist(_))
+  | None => None
+  };
+
+/* [open_slide] over a stored text */
+let open_text =
+    (~settings, ~prefix, ~name, persisted: CellEditor.Model.persistent) => {
+  let root = persisted.editor.root;
+  let z = PersistentZipper.unpersist(persisted.editor.zipper, ~root);
+  open_slide(
+    ~settings,
+    ~prefix,
+    ~name,
+    ~root,
+    ~probes=z.refractors.manuals,
+    persisted,
+    Zipper.unselect_and_zip(~erase_buffer=true, z),
+  );
+};
+
 let load_scratchpad = (~settings, prefix: string, name: string): Scratchpad.t => {
   stage_side(prefix, name);
+  Stdlib.Hashtbl.remove(world_roots, content_key(prefix, name));
   switch (load_slide_kind(prefix, name)) {
   | Some(CodePersist({editor: e, agent})) =>
     let persisted =
@@ -499,43 +857,41 @@ let load_scratchpad = (~settings, prefix: string, name: string): Scratchpad.t =>
       | Some(e) => e
       | None => Init.default_documentation_slide_name(name)
       };
+    /* per-item restore, else the whole-doc text */
+    let (editor, world) =
+      switch (ItemPersist.load(~store=item_store(prefix, name))) {
+      | Some(seg) =>
+        /* prime the dirty cache: the first autosave tick after a load
+           should rewrite nothing */
+        Stdlib.Hashtbl.replace(
+          last_item_saves,
+          content_key(prefix, name),
+          ItemPersist.items_of(seg),
+        );
+        open_slide(
+          ~settings,
+          ~prefix,
+          ~name,
+          ~root=persisted.editor.root,
+          ~probes=read_probes(prefix, name, seg),
+          persisted,
+          seg,
+        );
+      | None =>
+        /* the text copy re-mints ids, so no stored item slice can be
+           reused: drop them rather than leave them */
+        let ns = items_ns(prefix, name);
+        HazelDB.kv_remove_where(k => String.is_prefix(~prefix=ns, k));
+        open_text(~settings, ~prefix, ~name, persisted);
+      };
     Scratchpad.mk_code(
       ~name,
       ~agent=
         Agent.Persistent.unpersist(
           Option.value(load_agent(prefix, name), ~default=agent),
         ),
-      /* per-item restore, else the whole-doc text */
-      ~editor=
-        switch (ItemPersist.load(~store=item_store(prefix, name))) {
-        | Some(seg) =>
-          let root = persisted.editor.root;
-          let z =
-            Zipper.unzip(~direction=Left, seg)
-            |> Zipper.remold_regrout(Right, ~root)
-            |> ZipperBase.update_refractors(_, r =>
-                 Refractors.{
-                   ...r,
-                   manuals: read_probes(prefix, name, seg),
-                 }
-               );
-          /* prime the dirty cache: the first autosave tick after a load
-             should rewrite nothing */
-          Stdlib.Hashtbl.replace(
-            last_item_saves,
-            content_key(prefix, name),
-            ItemPersist.items_of(
-              Zipper.unselect_and_zip(~erase_buffer=true, z),
-            ),
-          );
-          CellEditor.Model.unpersist_with(~settings, ~zipper=z, persisted);
-        | None =>
-          /* the text copy re-mints ids, so no stored item slice can be
-             reused: drop them rather than leave them */
-          let ns = items_ns(prefix, name);
-          HazelDB.kv_remove_where(k => String.is_prefix(~prefix=ns, k));
-          CellEditor.Model.unpersist(~settings, persisted);
-        },
+      ~editor,
+      ~world?,
       (),
     );
   | Some(DrvPersist(p)) =>
@@ -572,24 +928,32 @@ let load_scratchpad = (~settings, prefix: string, name: string): Scratchpad.t =>
         dormant: false,
       }
     | None =>
+      let (editor, world) =
+        open_text(
+          ~settings,
+          ~prefix,
+          ~name,
+          Init.default_documentation_slide_name(name),
+        );
       Scratchpad.mk_code(
         ~name,
-        ~editor=
-          Init.default_documentation_slide_name(name)
-          |> CellEditor.Model.unpersist(~settings),
+        ~editor,
         ~agent=?
           Option.map(
             ~f=Agent.Persistent.unpersist,
             load_agent(prefix, name),
           ),
+        ~world?,
         (),
-      )
+      );
     }
   };
 };
 
 let load_all =
+    /* shipped slides a stored list takes in (load_meta_with_shipped) */
     (
+      ~shipped: list(string)=[],
       prefix: string,
       ~settings,
       ~default_names: list(string),
@@ -597,7 +961,10 @@ let load_all =
     )
     : Model.t => {
   let (current, names) =
-    switch (load_meta(prefix)) {
+    switch (
+      List.is_empty(shipped)
+        ? load_meta(prefix) : load_meta_with_shipped(prefix, ~shipped)
+    ) {
     | Some(meta) => (meta.current, meta.names)
     | None => (default_current, default_names)
     };

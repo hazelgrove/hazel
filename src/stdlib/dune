@@ -1,0 +1,48 @@
+; The Hazel-source standard library, baked at build time.
+; Its sources are hazel-programs/world's top-level files, in that folder's
+; order (dependency order: later modules may use earlier ones).
+
+(rule
+ (targets stdlib.blob stdlib.blob.digest stdlib.hz)
+ (deps
+  (glob_files ../../hazel-programs/world/*.hz)
+  ../../hazel-programs/world/order)
+ (action
+  (run
+   node
+   --stack-size=8192
+   %{dep:bake/bake.bc.js}
+   stdlib.blob
+   stdlib.hz
+   ../../hazel-programs/world)))
+
+(library
+ (name stdlibBaked)
+ (modules StdlibBaked)
+ (flags
+  (:standard -open Core))
+ (libraries core language)
+ (js_of_ocaml)
+ (preprocess
+  (pps ppx_blob js_of_ocaml-ppx))
+ (preprocessor_deps stdlib.blob))
+
+; the blob's digest, compiled into the app: a served blob from another
+; build is refused (StdlibServed)
+
+(rule
+ (targets StdlibStamp.ml)
+ (action
+  (with-stdout-to
+   StdlibStamp.ml
+   (echo "let blob = \"%{read:stdlib.blob.digest}\"\n"))))
+
+(library
+ (name stdlibServed)
+ (modules StdlibServed StdlibStamp)
+ (flags
+  (:standard -open Core))
+ (libraries core language)
+ (js_of_ocaml)
+ (preprocess
+  (pps js_of_ocaml-ppx)))

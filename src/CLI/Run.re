@@ -11,8 +11,8 @@ let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
 let elaborate = (exp: Exp.t): Exp.t => snd(statics_and_elab(exp));
 
 let evaluate = (exp: Exp.t): Exp.t => {
-  let (result, _) =
-    Evaluator.evaluate(~env=Builtins.env_init, elaborate(exp));
+  let elab = elaborate(exp);
+  let (result, _) = Evaluator.evaluate(~env=Builtins.env_for(elab), elab);
   result;
 };
 
@@ -30,10 +30,10 @@ let elab_and_eval_info = (exp: Exp.t): (Exp.t, EvalInfo.t) => {
 };
 
 let evaluate_elab = (elab: Exp.t): Exp.t =>
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+  fst(Evaluator.evaluate(~env=Builtins.env_for(elab), elab));
 
 let evaluate_elab_incr = (~eval_info: EvalInfo.t, elab: Exp.t): Exp.t =>
-  fst(Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab));
+  fst(Evaluator.evaluate(~eval_info, ~env=Builtins.env_for(elab), elab));
 
 /* Evaluate with a probe_map to collect probe samples.
  * The probe_map tells the evaluator which expressions to record. */
@@ -44,7 +44,7 @@ let evaluate_with_probe_map =
   let (result, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(sample_map),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for(elaborated),
       elaborated,
     );
   (result, state.probes);
@@ -52,8 +52,9 @@ let evaluate_with_probe_map =
 
 /* Evaluate and return both the result and test results */
 let evaluate_with_tests = (exp: Exp.t): (Exp.t, TestResults.t) => {
+  let elab = elaborate(exp);
   let (result, state) =
-    Evaluator.evaluate(~env=Builtins.env_init, elaborate(exp));
+    Evaluator.evaluate(~env=Builtins.env_for(elab), elab);
   let test_results = TestResults.mk_results(EvaluatorState.get_tests(state));
   (result, test_results);
 };

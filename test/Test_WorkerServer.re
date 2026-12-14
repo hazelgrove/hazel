@@ -203,6 +203,7 @@ let request = (exp: Exp.t): (WorkerServer.key, WorkerServer.Evaluation.value) =>
         Test_Evaluator_Incremental.eval_info_of_statics(info_map),
       prev: UseResident,
       stream: Full,
+      library: Edited,
     },
   );
 };
@@ -217,7 +218,7 @@ let run = (~prev=IncrEval.empty, exp: Exp.t) => {
     Evaluator.evaluate(
       ~prev=WorkerServer.gated_prev(~key, value),
       ~eval_info=value.eval_info_map,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_init(),
       value.expr,
     )
   ) {

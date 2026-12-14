@@ -8,20 +8,23 @@ type report = {
   overall: Grading.score,
 };
 
-let evaluate_term = (term: Exp.t): option(Exp.t) => {
-  let evaluated =
-    term
-    |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
-    |> ((x: CachedStatics.t) => x.elaborated)
-    |> Evaluator.evaluate_and_limit(
-         ~step_limit=1000000,
-         ~env=Builtins.env_init,
-       );
-  switch (evaluated) {
-  | StepLimitExceeded => None
-  | LimitedCompleted((result, _)) => Some(result)
-  };
-};
+/* against the shipped library, whatever is edited in the browser */
+let evaluate_term = (term: Exp.t): option(Exp.t) =>
+  Builtins.pinning(() => {
+    let elab =
+      CachedStatics.init_from_term(~settings, ~is_dynamic_term=false, term).
+        elaborated;
+    let evaluated =
+      Evaluator.evaluate_and_limit(
+        ~step_limit=1000000,
+        ~env=Builtins.env_for(elab),
+        elab,
+      );
+    switch (evaluated) {
+    | StepLimitExceeded => None
+    | LimitedCompleted((result, _)) => Some(result)
+    };
+  });
 
 /* Count (correct, total) nodes across every tree in the verified proof.
    Total includes every node; correct counts only nodes with res = Correct. */

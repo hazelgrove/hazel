@@ -64,8 +64,9 @@ let closed_exp =
   info.elab_term |> Substitution.in_exp(Environment.of_list(bindings));
 };
 
-let ctx =
-  SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.closure_env);
+/* the stepper's context for [e]: the library names it mentions */
+let ctx = (e: Exp.t) =>
+  SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_for(e));
 
 /* the drawer's stepper, recalculated only when its sample, its settings
    or its own state changed; a new one redraws the probe views */
@@ -127,7 +128,7 @@ let calculate =
           stepper:
             StepperView.Update.calculate(
               ~settings,
-              ~ctx=OldValue(ctx),
+              ~ctx=OldValue(ctx(e)),
               same_exp && !fresh ? OldValue(e) : NewValue(e),
               ps.stepper,
             ),

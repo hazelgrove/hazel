@@ -153,6 +153,7 @@ let posted_of = (~full: bool, request: Request.t): Posted.t => {
                 layout: v.program.layout,
                 prev: v.prev,
                 stream: v.stream,
+                library: v.library,
               },
             ),
         request.batch,
@@ -217,6 +218,12 @@ let cancel = (): unit => {
    where the ack timeout is (the handler is installed before it) */
 let resend: ref(latest => unit) = ref(_ => ());
 
+/* the worker's own fetch of the library failed: set below, where the
+   library's copies are kept */
+let no_library:
+  ref(Js.t(Worker.worker(Active.request, Active.response)) => unit) =
+  ref(_ => ());
+
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {
@@ -248,15 +255,29 @@ let setup_worker_message_handler = worker => {
           },
         )
       | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+      | ServerMessage.NoLibrary => no_library^(worker)
       };
       Js._true;
     });
 };
 
+/* the standard library the app installed after an edit (a Marshal of
+   Library.baked); a worker starts with the shipped one, so a new or
+   restarted worker gets this first */
+let library: ref(option(string)) = ref(None);
+/* the shipped one, when the main thread baked it (StdlibServed refused or
+   missed the blob) */
+let shipped: ref(option(string)) = ref(None);
+
+let post = (worker, message: ClientMessage.t) =>
+  worker##postMessage(Active.encode_request(message));
+
 let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
   () => {
     let worker = Worker.create(name);
     setup_worker_message_handler(worker);
+    Option.iter(~f=b => post(worker, ShipLibrary(b)), shipped^);
+    Option.iter(~f=b => post(worker, InstallLibrary(b)), library^);
     worker;
   };
 
@@ -276,6 +297,43 @@ let get_worker = () =>
     worker_ref.contents = Some(w);
     w;
   };
+
+/* posted before any later evaluation request (postMessage is FIFO) */
+let install_library = (blob: string): unit => {
+  library := Some(blob);
+  Option.iter(~f=w => post(w, InstallLibrary(blob)), worker_ref.contents);
+};
+
+/* a shipped one replaces an edit, as Builtins.install_library does */
+let ship_library = (blob: string): unit => {
+  shipped := Some(blob);
+  library := None;
+  Option.iter(~f=w => post(w, ShipLibrary(blob)), worker_ref.contents);
+};
+
+/* the shipped library as the main thread installed it from the served
+   blob, for a worker whose own fetch failed */
+let served: ref(option(string)) = ref(None);
+/* a worker asked before the main thread had a copy */
+let wants_library = ref(false);
+
+let send_library = worker =>
+  switch (Option.first_some(shipped^, served^)) {
+  | Some(blob) =>
+    wants_library := false;
+    post(worker, ShipLibrary(blob));
+    Option.iter(~f=b => post(worker, InstallLibrary(b)), library^);
+  | None => wants_library := true
+  };
+
+no_library := send_library;
+
+let serve = (blob: string): unit => {
+  served := Some(blob);
+  if (wants_library^) {
+    Option.iter(~f=send_library, worker_ref.contents);
+  };
+};
 
 let restart_worker = (): unit => {
   EvalMetrics.incr_restarts();

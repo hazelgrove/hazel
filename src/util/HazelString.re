@@ -7,7 +7,7 @@ open Js_of_ocaml;
    caret moves in (`Inner(n)`) and the unit a user counts when looking at the
    text. The builtins therefore all agree on it, so that the natural idiom
 
-     string_sub(s, string_search(re, s, 0), n)
+     String.sub(s, String.search(re, s, 0), n)
 
    composes. The helpers below translate between graphemes and the two units
    the platform actually offers: UTF-16 code units (what JS strings and
