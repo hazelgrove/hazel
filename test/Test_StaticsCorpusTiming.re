@@ -194,6 +194,105 @@ let maketerm_ab = ((name, path)) => {
   };
 };
 
+/* STATICS_CORPUS=jit: evaluation three ways on each program's elaboration,
+   in one job: the interpreter (Evaluator.evaluate); hazel-jit's whole
+   program, compiled to JavaScript (HazelJit.try_compile) and run, its first
+   run and its steady run; and hazel-jit's mixed mode (HazelJitMixed.rewrite
+   compiles the functions it can, the interpreter runs the rest) */
+let jit = ((name, path)) => {
+  let src =
+    switch (CorpusUtil.read_file(path)) {
+    | Some(src) => Some(src)
+    | None => CorpusUtil.read_file("../" ++ path)
+    };
+  switch (src) {
+  | None => print_endline("STATICS-JIT-ERROR " ++ name ++ " unread")
+  | Some(src) =>
+    switch (PersistentZipper.parse_text(~source=name, ~root=Exp, src)) {
+    | None => print_endline("STATICS-JIT-ERROR " ++ name ++ " parse")
+    | Some(z) =>
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let (_, elab) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+      for (round in 1 to 3) {
+        let t0 = now();
+        let interp_ok =
+          switch (Evaluator.evaluate(~env=Builtins.env_init, elab)) {
+          | _ => true
+          | exception _ => false
+          };
+        let interp_ms = now() -. t0;
+        let t0 = now();
+        let compiled = HazelJit.try_compile(~env=Builtins.env_init, elab);
+        let compile_ms = now() -. t0;
+        let (whole, js_first, js_steady, js_note) =
+          switch (compiled) {
+          | Error(reason) => ("not-compiled", (-1.), (-1.), reason)
+          | Ok(js_src) =>
+            switch (Test_HazelJit_Agree.time_js(js_src)) {
+            | (_, first, steady, n) => (
+                "compiled",
+                first,
+                steady,
+                Printf.sprintf("%d steady runs", n),
+              )
+            | exception exn => (
+                "threw",
+                (-1.),
+                (-1.),
+                Printexc.to_string(exn),
+              )
+            }
+          };
+        let t0 = now();
+        let (mixed_ms, mixed_run_ms, mixed_fns, mixed_note) =
+          switch (HazelJitMixed.rewrite(elab)) {
+          | exception exn => (
+              (-1.),
+              (-1.),
+              0,
+              "rewrite: " ++ Printexc.to_string(exn),
+            )
+          | rewritten =>
+            let rw_ms = now() -. t0;
+            let fns = List.length(HazelJitMixed.compiled_names^);
+            let t1 = now();
+            switch (Evaluator.evaluate(~env=Builtins.env_init, rewritten)) {
+            | _ => (rw_ms, now() -. t1, fns, "ran")
+            | exception exn => (
+                rw_ms,
+                now() -. t1,
+                fns,
+                "run: " ++ Printexc.to_string(exn),
+              )
+            };
+          };
+        let clean = s => String.concat("_", String.split_on_char(' ', s));
+        print_endline(
+          Printf.sprintf(
+            "STATICS-JIT program=%s round=%d interp_ms=%.1f interp_ok=%b whole=%s compile_ms=%.1f js_first_ms=%.2f js_steady_ms=%.3f mixed_rewrite_ms=%.1f mixed_run_ms=%.1f mixed_functions=%d note=%s mixed_note=%s",
+            name,
+            round,
+            interp_ms,
+            interp_ok,
+            whole,
+            compile_ms,
+            js_first,
+            js_steady,
+            mixed_ms,
+            mixed_run_ms,
+            mixed_fns,
+            clean(String.sub(js_note, 0, min(80, String.length(js_note)))),
+            clean(
+              String.sub(mixed_note, 0, min(80, String.length(mixed_note))),
+            ),
+          ),
+        );
+      };
+    }
+  };
+};
+
 let tests = (
   "StaticsCorpusTiming",
   [
@@ -202,6 +301,7 @@ let tests = (
       | Some("1") => List.iter(time_program, programs)
       | Some("phases") => List.iter(phases, programs)
       | Some("maketerm-ab") => List.iter(maketerm_ab, programs)
+      | Some("jit") => List.iter(jit, programs)
       | Some("phases-gw") =>
         phases(("gnome-world", "hazel-programs/docs/livelits/gnome-world.hz"))
       | _ => ()
