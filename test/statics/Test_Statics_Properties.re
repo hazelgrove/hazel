@@ -380,6 +380,40 @@ let qcheck_elab_term_ids_in_user_term_disabled =
     }
   });
 
+/* Property: no binder inside a program leaks into its type. Every module
+   path in the root type (`m.T`) must be rooted at a name the program does
+   not bind: a builtin, or a variable free in the program. A name that is
+   bound by some pattern and also free elsewhere (present in the root
+   co-context) cannot be told apart, so it is allowed. */
+let qcheck_root_type_is_closed =
+  QCheck.Test.make(
+    ~name="Root type mentions no internal binder",
+    ~count=2000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    exp =>
+    switch (safe_statics(exp)) {
+    | `Skip => true
+    | `Ok(m, _) =>
+      switch (Statics.Map.lookup_exp(Exp.rep_id(exp), m)) {
+      | None => true
+      | Some(root) =>
+        let bound =
+          Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoPat({user_term, _}) => Pat.bound_vars(user_term) @ acc
+            | _ => acc
+            }
+          );
+        let free = List.map(~f=fst, root.co_ctx);
+        Typ.path_roots(root.elab_syn_ty)
+        |> List.for_all(~f=x =>
+             !List.mem(bound, x, ~equal=String.equal)
+             || List.mem(free, x, ~equal=String.equal)
+           );
+      }
+    }
+  );
+
 /* Experimental contract: manifest type members remain in the stepped term. */
 let module_interface_preservation =
   Alcotest.test_case(
@@ -603,6 +637,7 @@ let tests = (
     recursive_member_recheck,
     recursive_equality_checks,
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
+    QCheck_alcotest.to_alcotest(qcheck_root_type_is_closed),
     QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),
     qcheck_subexp_synthesis_agrees_disabled,

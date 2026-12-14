@@ -33,7 +33,8 @@ let head_of_whnf = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_)
-  | TypeMember(_) => ty
+  | TypeMember(_)
+  | Escaped(_) => ty
   };
 
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>

@@ -106,7 +106,8 @@ let graph = ty => {
     | ExplicitNonlabel
     | Label(_)
     | ProofOf(_)
-    | TypeMember(_) => put(Leaf(ty))
+    | TypeMember(_)
+    | Escaped(_) => put(Leaf(ty))
     };
   };
   let root = build([], ty);

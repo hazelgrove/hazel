@@ -99,6 +99,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
             | ProdProjection(_)
             | ProdExtension(_)
             | TypeMember(_)
+            | Escaped(_)
             | Sig(_) => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
             };
           | _ => Ok(exp)
