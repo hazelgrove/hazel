@@ -340,6 +340,84 @@ let tests = (
       },
     ),
     test_case(
+      "go with an identity updater returns the zipper itself",
+      `Quick,
+      () => {
+        let z =
+          switch (
+            PersistentZipper.parse_text(~source="t", ~root=Exp, program)
+          ) {
+          | Some(z) => z
+          | None => fail("did not parse")
+          };
+        check(
+          bool,
+          "same object",
+          true,
+          phys_equal(ZipperBase.MapPiece.go(p => [p], z), z),
+        );
+      },
+    ),
+    test_case(
+      "go with an identity updater, caret inside a tile, returns the zipper",
+      `Quick,
+      () => {
+        let z =
+          switch (
+            PersistentZipper.parse_text(~source="t", ~root=Exp, "f(1 + 2)")
+          ) {
+          | Some(z) => z
+          | None => fail("did not parse")
+          };
+        /* The caret starts at the top; step right into the parentheses. */
+        let rec step_in = (n, z: Zipper.t) =>
+          !List.is_empty(z.relatives.ancestors) || n == 0
+            ? z
+            : (
+              switch (Zipper.move(Right, z)) {
+              | Some(z) => step_in(n - 1, z)
+              | None => z
+              }
+            );
+        let z = step_in(4, z);
+        check(
+          bool,
+          "the caret is inside a tile",
+          false,
+          List.is_empty(z.relatives.ancestors),
+        );
+        check(
+          bool,
+          "same object",
+          true,
+          phys_equal(ZipperBase.MapPiece.go(p => [p], z), z),
+        );
+      },
+    ),
+    test_case(
+      "ProjectorPerform.update on the left neighbour keeps the right siblings",
+      `Quick,
+      () => {
+        let (z, id, _) = zipper_with_projector(~at=4, ~split=5);
+        let z' =
+          ProjectorPerform.update(
+            pr =>
+              {
+                ...pr,
+                model: "changed",
+              },
+            id,
+            z,
+          );
+        check(
+          bool,
+          "right siblings are the same list",
+          true,
+          phys_equal(snd(z'.relatives.siblings), snd(z.relatives.siblings)),
+        );
+      },
+    ),
+    test_case(
       "ProjectorPerform.update away from the caret keeps every other piece",
       `Quick,
       () =>

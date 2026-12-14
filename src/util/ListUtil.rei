@@ -28,6 +28,12 @@ let sublist: ((int, int), list('x)) => list('x);
 let split_nth_opt: (int, list('a)) => option((list('a), 'a, list('a)));
 let put_nth: (int, 'x, list('x)) => list('x);
 let map_nth: (int, 'a => 'a, list('a)) => list('a);
+/* Identity-preserving map: xs itself when f keeps every element
+   (phys_equal); f is applied left to right. */
+let map_keep: (list('x), ~f: 'x => 'x) => list('x);
+/* Identity-preserving concat_map: an element is kept when f returns
+   exactly [x] with x itself; xs itself when every element is kept. */
+let concat_map_keep: (list('x), ~f: 'x => list('x)) => list('x);
 let split_last_opt: list('x) => option((list('x), 'x));
 let split_last: list('x) => (list('x), 'x);
 let last_opt: list('x) => option('x);

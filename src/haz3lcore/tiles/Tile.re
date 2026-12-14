@@ -140,8 +140,8 @@ let to_piece = t => Tile(t);
    passes (ZipperBase.MapPiece, Segment.map_deep, EditIdentity.restore)
    share this rule so callers can detect change with phys_equal. */
 let map_children = (f: Base.segment => Base.segment, t: t): t => {
-  let children = List.map(t.children, ~f);
-  List.for_all2_exn(children, t.children, ~f=phys_equal)
+  let children = ListUtil.map_keep(t.children, ~f);
+  phys_equal(children, t.children)
     ? t
     : {
       ...t,

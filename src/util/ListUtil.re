@@ -202,6 +202,39 @@ let rec map_nth = (n: int, f: 'a => 'a, xs: list('a)): list('a) =>
   | (_, [hd, ...tl]) => [hd, ...map_nth(n - 1, f, tl)]
   };
 
+/* Like List.map, but identity-preserving: when f returns every element as
+   the same object (phys_equal), the result is xs itself, and nothing is
+   allocated. From the first changed element on, the output is built once,
+   copying the unchanged prefix. f is applied left to right. */
+let map_keep = (xs: list('x), ~f: 'x => 'x): list('x) => {
+  let rec go = (i, rest) =>
+    switch (rest) {
+    | [] => xs
+    | [x, ...rest] =>
+      let x' = f(x);
+      phys_equal(x', x)
+        ? go(i + 1, rest) : List.take(xs, i) @ [x', ...List.map(rest, ~f)];
+    };
+  go(0, xs);
+};
+
+/* Like List.concat_map, but identity-preserving: an element counts as
+   unchanged when f returns exactly [x] with x the same object; if every
+   element is unchanged the result is xs itself. f is applied left to
+   right. */
+let concat_map_keep = (xs: list('x), ~f: 'x => list('x)): list('x) => {
+  let rec go = (i, rest) =>
+    switch (rest) {
+    | [] => xs
+    | [x, ...rest] =>
+      switch (f(x)) {
+      | [x'] when phys_equal(x', x) => go(i + 1, rest)
+      | ys => List.take(xs, i) @ ys @ List.concat_map(rest, ~f)
+      }
+    };
+  go(0, xs);
+};
+
 let split_last_opt = (xs: list('x)): option((list('x), 'x)) => {
   let rec go = (acc, xs) =>
     switch (xs) {
