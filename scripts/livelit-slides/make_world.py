@@ -2,7 +2,8 @@
 """(^ticket(1018)) The Gnome World slide: Gnome world (hazeljs-examples world, its Hazel rules) as a user-defined livelit, its
 model foreign, drawn on a <hazel-canvas>. Bit by bit (Matthew, 2026-12-12): level 1 only (seed 7); digging, gems and falling
 boulders; trees with ladders, platforms and tree houses; other gnomes, birds and squirrels; the magic carpet from the start;
-a HUD with the minimap. Out: levels 2 and 3, power-ups, beavers, water, weather, wind, music.
+a HUD with the minimap. Out: levels 2 and 3, power-ups, beavers, weather, wind, music. (12-14) The water in the ground, behind
+Q: Water.hz's pure passes over the awake blocks near the gnome, as the page's waterPasses steps them (off, the slide as before).
 
 This bit (1): the land from the world's plan (World.plan(7), its surface and layers, as the page's land makes them), kept in
 columns (a dig makes one column again); the gnome's step by the world's own rules (World.step, its window of tiles packed
@@ -29,6 +30,10 @@ fly = open(f"{EX}/world/rules/Fly.hz").read().rstrip().replace("let step :", "le
 if not fly.endswith(";"): fly += ";"
 boulder = open(f"{EX}/world/rules/Boulder.hz").read().rstrip().replace("let step :", "let boulder_step :", 1)
 if not boulder.endswith(";"): boulder += ";"
+# (water, 12-14) the water's two passes, pure (rules/Water.hz down and across); its f32 constant handed in as an Int, past six digits
+water = (open(f"{EX}/world/rules/Water.hz").read().rstrip().replace("536870913.", "float_of_int(536870913)")
+         .replace("let down :", "let water_down :", 1).replace("let across :", "let water_across :", 1))   # (the page's names for them, h.water_down; Fly and World have a down of their own)
+if not water.endswith(";"): water += ";"
 gnome = subprocess.run([sys.executable, os.path.join(HERE, "make_ops.py"), "Gnome"], capture_output=True, text=True, check=True).stdout.rstrip()
 if not gnome.endswith(";"): gnome += ";"
 def indent(t): return "\n".join(("  " + l) if l.strip() else l for l in t.rstrip().split("\n"))
@@ -39,11 +44,11 @@ GLUE = r'''
 let ww : Int = 896;
 let wh : Int = 208;
 # A tile as the rules read it in the gnome's window (World.tile): what is there (0 open, 1 to 7 ground, 8 masonry, 9 timber, 10 a boulder, 11 a platform), and later 32 if it can be climbed and 64 times its shape #
-type Model = (play = Play, keys = Keys, camx = Float, camy = Float, clock = Float, last = Float, moving = Bool);
+type Model = (play = Play, keys = Keys, camx = Float, camy = Float, clock = Float, last = Float, moving = Bool, water = Bool);
 type Action = + Tick(Float) + KeyDown(String) + KeyUp(String);
 type Expansion = (x = Float, y = Float, gems = Float, hearts = Float);
 let no_keys : Keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false);
-let init = Pure((play = Waiting, keys = no_keys, camx = 0., camy = 0., clock = 0., last = 0., moving = false));
+let init = Pure((play = Waiting, keys = no_keys, camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false));
 # ---- the land, as the page makes it (landJS, world/make/Ground.hz land): each column's surface row and layers by the plan, a straight line between its points #
 let nth_i : ([Int], Int) -> Int = fun (xs, i) -> case xs | [] => 0 | x :: rest => if i <= 0 then x else nth_i(rest, i - 1) end;
 let len_i : [Int] -> Int = fun xs -> case xs | [] => 0 | _ :: rest => 1 + len_i(rest) end;
@@ -234,16 +239,253 @@ let limbs_graph : ([Trunk], [Bough]) -> (Limbs, [Squirrel]) = fun (ts, bs) ->
   let n = len_p(pts) in
   ((pts = chunk_p(pts, 0, [], []), nbs = nbs_chunks(es, 0, n, 0, [], [])), qs);
 let rock_at : ([Rock], Int, Int) -> Bool = fun (rs, c, r) -> case rs | [] => false | k :: rest => (k.c == c && k.r == r) || rock_at(rest, c, r) end;
+# ---- the water (12-14): Gnome world's water in the ground, its two passes Water.hz's own (down and across, pure), stepped as the page's waterPasses steps them: down from the bottom row up, then across in the way the pass goes (it turns each step), only the blocks of eight tiles square that are awake (water moved in them, more than a thousandth of a tile, in the last 90 steps; all of them for 300 steps once made), and of those (the slide's bound, not the page's) only the blocks near the gnome: 18 columns each side, 12 rows over it and 10 under. Off until Q; made from the plan when first turned on #
+let wmat : Int -> Int = fun t -> let m = md(t, 16) in if m >= 10 then 0 else m;
+let wnth : ([Float], Int) -> Float = fun (xs, i) -> case xs | [] => 0. | x :: rest => if i <= 0 then x else wnth(rest, i - 1) end;
+let wgr : (Int -> Float) -> [Float] = fun f -> [f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7), f(8), f(9)];
+# each ground's pores, flow and cling (the rules' World.ground), as the page keeps them: 32-bit floats #
+let wpores : [Float] = wgr(fun k -> f32(float_of_int(ground(k).pores) /. 100.));
+let wflow : [Float] = wgr(fun k -> f32(float_of_int(ground(k).flow) /. 1000.));
+let wcling : [Float] = wgr(fun k -> f32(float_of_int(ground(k).cling) /. 100.));
+let wdrop_i : ([Int], Int) -> [Int] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => wdrop_i(rest, n - 1) end);
+let wdrop_c : ([[Int]], Int) -> [[Int]] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => wdrop_c(rest, n - 1) end);
+let take_i : ([Int], Int) -> [Int] = fun (xs, n) -> if n <= 0 then [] else (case xs | [] => [] | x :: rest => x :: take_i(rest, n - 1) end);
+let take_c : ([[Int]], Int) -> [[Int]] = fun (xs, n) -> if n <= 0 then [] else (case xs | [] => [] | x :: rest => x :: take_c(rest, n - 1) end);
+let take_f : ([Float], Int) -> [Float] = fun (xs, n) -> if n <= 0 then [] else (case xs | [] => [] | x :: rest => x :: take_f(rest, n - 1) end);
+let drop_f : ([Float], Int) -> [Float] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_f(rest, n - 1) end);
+let take_fc : ([[Float]], Int) -> [[Float]] = fun (xs, n) -> if n <= 0 then [] else (case xs | [] => [] | x :: rest => x :: take_fc(rest, n - 1) end);
+let drop_fc : ([[Float]], Int) -> [[Float]] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_fc(rest, n - 1) end);
+let app_ff : ([Float], [Float]) -> [Float] = fun (xs, ys) -> case xs | [] => ys | x :: rest => x :: app_ff(rest, ys) end;
+let nth_fc : ([[Float]], Int) -> [Float] = fun (cs, i) -> case cs | [] => [] | x :: rest => if i <= 0 then x else nth_fc(rest, i - 1) end;
+let wat_at : ([[Float]], Int, Int) -> Float = fun (wc, c, r) -> if c < 0 || c >= ww || r < 0 || r >= wh then 0. else wnth(nth_fc(wc, c), r);
+let set_fi : ([Float], Int, Float) -> [Float] = fun (xs, i, v) -> case xs | [] => [] | x :: rest => if i <= 0 then v :: rest else x :: set_fi(rest, i - 1, v) end;
+let set_fc : ([[Float]], Int, Int, Float) -> [[Float]] = fun (cs, c, r, v) -> case cs | [] => [] | x :: rest => if c <= 0 then set_fi(x, r, v) :: rest else x :: set_fc(rest, c - 1, r, v) end;
+# ---- the water as the page makes it for the level (wetJS): under the plan's water table, the ground full and open tiles under the land full; over it, damp (sand less so) #
+let lerp_f : ([Int], Int, Int, Int) -> Float = fun (pts, n, c, step) ->
+  let k = float_of_int(c) /. float_of_int(step) in
+  let j0 = int_of_float(floor(k)) in
+  let j = (if j0 > n - 1 then n - 1 else j0) in
+  let j1 = (if j + 1 > n - 1 then n - 1 else j + 1) in
+  let f = k -. float_of_int(j) in
+  float_of_int(nth_i(pts, j)) *. (1. -. f) +. float_of_int(nth_i(pts, j1)) *. f;
+let w_damp : Float = f32(0.3);
+let w_sand : Float = f32(0.15);
+let wet_col : ([Int], Int, Float, Int) -> [Float] = fun (ts, r, t, s) ->
+  case ts
+  | [] => []
+  | x :: rest =>
+    let m = wmat(x) in
+    let rf = float_of_int(r) in
+    let w = (if m == 0 then (if rf >=. t && r > s then 1. else 0.)
+      else if wnth(wpores, m) >. 0. then (if rf >=. t then 1. else if r < s + 1 then w_damp else if m == 3 then w_sand else w_damp)
+      else 0.) in
+    w :: wet_col(rest, r + 1, t, s)
+  end;
+let wet_cols : ([[Int]], [Int], [Int], Int, Int) -> [[Float]] = fun (cs, tops, table, nt, c) ->
+  case cs
+  | [] => []
+  | col :: rest => (case tops | [] => [] | s :: more => wet_col(col, 0, lerp_f(table, nt, c, 16), s) :: wet_cols(rest, more, table, nt, c + 1) end)
+  end;
+# ---- the roots under each tree (the page's, as it makes them when its rules are not compiled): down a third of its height (a great tree's 0.7 of it), at most 14, spreading a tile each three rows; 2 by the trunk, 1 farther, at most 3; water goes down them faster #
+let root_add : ([Trunk], Int, Int) -> Int = fun (ts, c, r) ->
+  case ts
+  | [] => 0
+  | t :: rest =>
+    let h = (if t.great then float_of_int(t.h) *. 0.7 else float_of_int(t.h)) in
+    let deep0 = int_of_float(floor(h *. 0.3 +. 0.5)) in
+    let deep = (if deep0 > 14 then 14 else deep0) in
+    let s = t.foot in
+    let spread = 1 + (r - s) / 3 in
+    let d = (if c > t.x then c - t.x else t.x - c) in
+    (if r >= s && r < s + deep && r < wh - 4 && d <= spread then (if d <= 1 then 2 else 1) else 0) + root_add(rest, c, r)
+  end;
+let zcol : [Int] = run_of(0, wh, []);
+let root_col : ([Int], [Trunk], Int, Int) -> [Int] = fun (ts, near, c, r) ->
+  case ts
+  | [] => []
+  | x :: rest => (if wnth(wpores, wmat(x)) >. 0. then (let a = root_add(near, c, r) in if a > 3 then 3 else a) else 0) :: root_col(rest, near, c, r + 1)
+  end;
+let trunks_near : ([Trunk], Int, [Trunk]) -> [Trunk] = fun (ts, c, acc) ->
+  case ts | [] => acc | t :: rest => trunks_near(rest, c, if t.x - c <= 5 && c - t.x <= 5 then t :: acc else acc) end;
+let root_cols : ([[Int]], [Trunk], Int) -> [[Int]] = fun (cs, ts, c) ->
+  case cs
+  | [] => []
+  | col :: rest => (let near = trunks_near(ts, c, []) in (case near | [] => zcol | _ => root_col(col, near, c, 0) end)) :: root_cols(rest, ts, c + 1)
+  end;
+let run_cols : ([Int], Int) -> [[Int]] = fun (col, n) -> if n <= 0 then [] else col :: run_cols(col, n - 1);
+let min_top : ([Int], Int) -> Int = fun (ts, m) -> case ts | [] => m | t :: rest => min_top(rest, if t < m then t else m) end;
+let no_water : WaterSt = (wat = [], roots = [], wake = [], from = 0, sweep = 1, awake = 0, tiles = 0);
+let make_water : Game -> WaterSt = fun w ->
+  let p = plan(7) in
+  let l = w.land in
+  let f0 = min_top(l.top, wh) - 3 in
+  (wat = wet_cols(l.cols, l.top, p.table, len_i(p.table), 0), roots = root_cols(l.cols, w.trees, 0), wake = run_cols(run_of(w.frame + 300, 26, []), 112),
+   from = (if f0 < 0 then 0 else f0), sweep = 1, awake = 0, tiles = 0);
+# ---- the blocks' wake: a block row's flags spread over the strip's columns, eight to a block, the column either side of the window's blocks never giving #
+let clampi : (Int, Int, Int) -> Int = fun (v, lo, hi) -> if v < lo then lo else if v > hi then hi else v;
+let falses : Int -> [Bool] = fun n -> if n <= 0 then [] else false :: falses(n - 1);
+let any_b : [Bool] -> Bool = fun xs -> case xs | [] => false | x :: rest => x || any_b(rest) end;
+let count_b : [Bool] -> Int = fun xs -> case xs | [] => 0 | x :: rest => (if x then 1 else 0) + count_b(rest) end;
+let count_bb : [[Bool]] -> Int = fun xs -> case xs | [] => 0 | x :: rest => count_b(x) + count_bb(rest) end;
+let or_b : ([Bool], [Bool]) -> [Bool] = fun (xs, ys) -> case xs | [] => [] | x :: xr => (case ys | [] => [] | y :: yr => (x || y) :: or_b(xr, yr) end) end;
+let nth_b : ([Bool], Int) -> Bool = fun (xs, i) -> case xs | [] => false | x :: rest => if i <= 0 then x else nth_b(rest, i - 1) end;
+let drop_b : ([Bool], Int) -> [Bool] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_b(rest, n - 1) end);
+let nth_bb : ([[Bool]], Int) -> [Bool] = fun (xs, i) -> case xs | [] => [] | x :: rest => if i <= 0 then x else nth_bb(rest, i - 1) end;
+let rep_b : (Bool, Int, [Bool]) -> [Bool] = fun (b, n, rest) -> if n <= 0 then rest else b :: rep_b(b, n - 1, rest);
+let expand8 : ([Bool], [Bool]) -> [Bool] = fun (fl, tail) -> case fl | [] => tail | b :: rest => rep_b(b, 8, expand8(rest, tail)) end;
+let spread_all : ([[Bool]], Bool, Bool) -> [[Bool]] = fun (fls, pre, post) ->
+  case fls | [] => [] | fl :: rest => (let body = expand8(fl, if post then [false] else []) in if pre then false :: body else body) :: spread_all(rest, pre, post) end;
+let map_awake : ([[Int]], Int, Int) -> [Bool] = fun (cols, br, fr) -> case cols | [] => [] | col :: rest => (nth_i(col, br) >= fr) :: map_awake(rest, br, fr) end;
+let awake_rows : ([[Int]], Int, Int, Int) -> [[Bool]] = fun (wkw, br, br1, fr) -> if br > br1 then [] else map_awake(wkw, br, fr) :: awake_rows(wkw, br + 1, br1, fr);
+# the blocks to wake, by block row: each a flag for the block columns from bcA on #
+let acc_f : ([WAcc], Int) -> [Bool] = fun (acc, br) -> case acc | [] => [] | a :: rest => if a.br == br then a.f else acc_f(rest, br) end;
+let acc_or : ([WAcc], Int, [Bool]) -> [WAcc] = fun (acc, br, f) ->
+  case acc | [] => [(br = br, f = f)] | a :: rest => if a.br == br then (br = br, f = or_b(a.f, f)) :: rest else a :: acc_or(rest, br, f) end;
+let wake_col : ([Int], Int, Int, [WAcc], Int) -> [Int] = fun (col, br, j, acc, t) ->
+  case col | [] => [] | x :: rest => (if nth_b(acc_f(acc, br), j) then t else x) :: wake_col(rest, br + 1, j, acc, t) end;
+let wake_apply : ([[Int]], Int, Int, Int, [WAcc], Int) -> [[Int]] = fun (wk, bc, bcA, wd, acc, t) ->
+  case wk
+  | [] => []
+  | col :: rest => if bc >= bcA + wd then wk else (if bc < bcA then col else wake_col(col, 0, bc - bcA, acc, t)) :: wake_apply(rest, bc + 1, bcA, wd, acc, t)
+  end;
+# the page's wakeNear: a tile's block, and the one beside, over or under it when the tile is at that edge #
+let wake_near : ([[Int]], Int, Int, Int) -> [[Int]] = fun (wk, c, r, t) ->
+  let cm = md(c, 8) in let rm = md(r, 8) in let br = r / 8 in
+  let acc0 = [(br = br, f = [cm == 0 && c > 0, true, cm == 7 && c + 1 < ww])] in
+  let acc1 = (if rm == 0 && r > 0 then acc_or(acc0, br - 1, [false, true, false]) else if rm == 7 && r + 1 < wh then acc_or(acc0, br + 1, [false, true, false]) else acc0) in
+  if c < 0 || c >= ww || r < 0 || r >= wh then wk else wake_apply(wk, 0, c / 8 - 1, 3, acc1, t);
+# a row's moves as blocks' (any tile, the first column, the last), then its wakes: a block, the one each side of a block whose edge column moved, the one over (or under) where the row is the block's top (or bottom) #
+let take_b : ([Bool], Int) -> [Bool] = fun (xs, n) -> if n <= 0 then [] else (case xs | [] => [] | x :: rest => x :: take_b(rest, n - 1) end);
+let blk_trip : ([Bool], Int) -> [Trip] = fun (xs, k) -> if k <= 0 then [] else (own = any_b(take_b(xs, 8)), lo = nth_b(xs, 0), hi = nth_b(xs, 7)) :: blk_trip(drop_b(xs, 8), k - 1);
+let owns : [Trip] -> [Bool] = fun ts -> case ts | [] => [] | t :: rest => t.own :: owns(rest) end;
+let his : [Trip] -> [Bool] = fun ts -> case ts | [] => [] | t :: rest => t.hi :: his(rest) end;
+let los : [Trip] -> [Bool] = fun ts -> case ts | [] => [] | t :: rest => t.lo :: los(rest) end;
+let app_b : ([Bool], [Bool]) -> [Bool] = fun (xs, ys) -> case xs | [] => ys | x :: rest => x :: app_b(rest, ys) end;
+let wake_row : ([Bool], Int, Int, Int, [WAcc]) -> [WAcc] = fun (wv, r, lpad, nb, acc) ->
+  if !any_b(wv) then acc else
+  (let ts = blk_trip(drop_b(wv, lpad), nb) in
+   let own = false :: app_b(owns(ts), [false]) in
+   let lat = or_b(or_b(own, false :: false :: his(ts)), app_b(los(ts), [false, false])) in
+   let acc1 = acc_or(acc, r / 8, lat) in
+   if md(r, 8) == 0 then acc_or(acc1, r / 8 - 1, own) else if md(r, 8) == 7 then acc_or(acc1, r / 8 + 1, own) else acc1);
+# the rows' moves, top down: down's and across', and down's in the row over where this row is a block's top (the page's wakeNear(c, r + 1) at a block's bottom edge) #
+let wake_pts : ([[Bool]], [[Bool]], Int, [Bool], [Bool], Int, Int, Int, [WAcc]) -> [WAcc] = fun (dms, ams, r, prev, nofl, rb, lpad, nb, acc) ->
+  case dms
+  | [] => (if md(rb, 8) == 7 then wake_row(prev, rb + 1, lpad, nb, acc) else acc)
+  | d :: drest => (case ams | [] => acc | a :: arest =>
+      wake_pts(drest, arest, r + 1, d, nofl, rb, lpad, nb, wake_row(or_b(or_b(d, a), (if md(r, 8) == 0 then prev else nofl)), r, lpad, nb, acc)) end)
+  end;
+# ---- the strip: the window's columns (and the one either side), its rows (and the one under), turned from columns into rows and back #
+let heads_f : [[Float]] -> [Float] = fun xs -> case xs | [] => [] | col :: rest => (case col | [] => 0. | x :: _ => x end) :: heads_f(rest) end;
+let tails_f : [[Float]] -> [[Float]] = fun xs -> case xs | [] => [] | col :: rest => (case col | [] => [] | _ :: t => t end) :: tails_f(rest) end;
+let tr_f : ([[Float]], Int) -> [[Float]] = fun (xs, k) -> if k <= 0 then [] else heads_f(xs) :: tr_f(tails_f(xs), k - 1);
+let heads_i : [[Int]] -> [Int] = fun xs -> case xs | [] => [] | col :: rest => (case col | [] => 0 | x :: _ => x end) :: heads_i(rest) end;
+let tails_i : [[Int]] -> [[Int]] = fun xs -> case xs | [] => [] | col :: rest => (case col | [] => [] | _ :: t => t end) :: tails_i(rest) end;
+let tr_i : ([[Int]], Int) -> [[Int]] = fun (xs, k) -> if k <= 0 then [] else heads_i(xs) :: tr_i(tails_i(xs), k - 1);
+let slice_f : ([[Float]], Int, Int) -> [[Float]] = fun (cs, ra, nr) -> case cs | [] => [] | col :: rest => take_f(drop_f(col, ra), nr) :: slice_f(rest, ra, nr) end;
+let slice_i : ([[Int]], Int, Int) -> [[Int]] = fun (cs, ra, nr) -> case cs | [] => [] | col :: rest => take_i(wdrop_i(col, ra), nr) :: slice_i(rest, ra, nr) end;
+let wmats : [Int] -> [Int] = fun xs -> case xs | [] => [] | x :: rest => wmat(x) :: wmats(rest) end;
+let slice_m : ([[Int]], Int, Int) -> [[Int]] = fun (cs, ra, nr) -> case cs | [] => [] | col :: rest => wmats(take_i(wdrop_i(col, ra), nr)) :: slice_m(rest, ra, nr) end;
+let mk_rows : ([[Float]], [[Int]], [[Int]], [[Bool]], Int, Int, Int, [Bool]) -> [WRow] = fun (wr, mr, rr, aw, r, br0, rb, nofl) ->
+  case wr
+  | [] => []
+  | w :: wrest => (case mr | [] => [] | m :: mrest => (case rr | [] => [] | rt :: rrest =>
+      (r = r, w = w, m = m, rt = rt, gv = (if r > rb then nofl else nth_bb(aw, r / 8 - br0))) :: mk_rows(wrest, mrest, rrest, aw, r + 1, br0, rb, nofl) end) end)
+  end;
+let rev_wr : ([WRow], [WRow]) -> [WRow] = fun (xs, acc) -> case xs | [] => acc | x :: rest => rev_wr(rest, x :: acc) end;
+let rev_bb : ([[Bool]], [[Bool]]) -> [[Bool]] = fun (xs, acc) -> case xs | [] => acc | x :: rest => rev_bb(rest, x :: acc) end;
+let ws_of : [WRow] -> [[Float]] = fun xs -> case xs | [] => [] | x :: rest => x.w :: ws_of(rest) end;
+# ---- the pass down: each row over the row under it, from the bottom up, Water.down for the row's tiles (a tile whose block sleeps handed in with no pores, so it stays) #
+let d_in : ([Float], [Float], [Int], [Int], [Int], [Bool]) -> [DIn] = fun (wa, wb, ma, mb, rt, gv) ->
+  case wa | [] => [] | a :: ar => (case wb | [] => [] | b :: br => (case ma | [] => [] | x :: mar => (case mb | [] => [] | y :: mbr => (case rt | [] => [] | q :: rr => (case gv | [] => [] | g :: gr =>
+    (wa = a, wb = b, pa = (if g then wnth(wpores, x) else 0.), pb = wnth(wpores, y), fa = wnth(wflow, x), fb = wnth(wflow, y), cl = wnth(wcling, x), root = q) :: d_in(ar, br, mar, mbr, rr, gr)
+  end) end) end) end) end) end;
+let o_wa : [DOut] -> [Float] = fun xs -> case xs | [] => [] | o :: rest => o.wa :: o_wa(rest) end;
+let o_wb : [DOut] -> [Float] = fun xs -> case xs | [] => [] | o :: rest => o.wb :: o_wb(rest) end;
+let o_dm : [DOut] -> [Bool] = fun xs -> case xs | [] => [] | o :: rest => o.moved :: o_dm(rest) end;
+let down_up : (WRow, [WRow], [WRow], [[Bool]], [Bool]) -> ([WRow], [[Bool]]) = fun (below, above, done, mv, nofl) ->
+  case above
+  | [] => (below :: done, mv)
+  | a :: rest =>
+    if !any_b(a.gv) then down_up(a, rest, below :: done, nofl :: mv, nofl)
+    else (let out = water_down(d_in(a.w, below.w, a.m, below.m, a.rt, a.gv)) in
+      down_up((r = a.r, w = o_wa(out), m = a.m, rt = a.rt, gv = a.gv), rest, (r = below.r, w = o_wb(out), m = below.m, rt = below.rt, gv = below.gv) :: done, o_dm(out) :: mv, nofl))
+  end;
+# ---- the pass across: each row, Water.across for its tiles in the way the pass goes, a tile held where the one under it has pores and is not full (as the pass down left it) #
+let a_in : ([Float], [Int], [Int], [Bool], [Float], [Int]) -> [ACell] = fun (w, m, rt, gv, wb, mb) ->
+  case w | [] => [] | a :: ar => (case m | [] => [] | x :: mr => (case rt | [] => [] | q :: rr => (case gv | [] => [] | g :: gr => (case wb | [] => [] | b :: br => (case mb | [] => [] | y :: mbr =>
+    (w = a, air = x == 0, p = wnth(wpores, x), f = wnth(wflow, x), root = q, gives = g, held = wnth(wpores, y) >. 0. && b <. 0.98) :: a_in(ar, mr, rr, gr, br, mbr)
+  end) end) end) end) end) end;
+let rev_ac : ([ACell], [ACell]) -> [ACell] = fun (xs, acc) -> case xs | [] => acc | x :: rest => rev_ac(rest, x :: acc) end;
+let rev_ao : ([AOut], [AOut]) -> [AOut] = fun (xs, acc) -> case xs | [] => acc | x :: rest => rev_ao(rest, x :: acc) end;
+let o_w : [AOut] -> [Float] = fun xs -> case xs | [] => [] | o :: rest => o.w :: o_w(rest) end;
+let o_am : [AOut] -> [Bool] = fun xs -> case xs | [] => [] | o :: rest => o.moved :: o_am(rest) end;
+let across_rows : ([WRow], Int, [WRow], [[Bool]], [Bool]) -> ([WRow], [[Bool]]) = fun (rows, sw, done, mv, nofl) ->
+  case rows
+  | [] => (rev_wr(done, []), rev_bb(mv, []))
+  | a :: rest =>
+    (case rest
+     | [] => (rev_wr(a :: done, []), rev_bb(mv, []))
+     | b :: _ =>
+       if !any_b(a.gv) then across_rows(rest, sw, a :: done, nofl :: mv, nofl)
+       else (let cells = a_in(a.w, a.m, a.rt, a.gv, b.w, b.m) in
+         let out = (if sw > 0 then water_across(cells) else rev_ao(water_across(rev_ac(cells, [])), [])) in
+         across_rows(rest, sw, (r = a.r, w = o_w(out), m = a.m, rt = a.rt, gv = a.gv) :: done, o_am(out) :: mv, nofl))
+     end)
+  end;
+let splice_cols : ([[Float]], Int, Int, [[Float]], Int, Int) -> [[Float]] = fun (cs, c, cs0, news, ra, nr) ->
+  case cs
+  | [] => []
+  | col :: rest =>
+    if c < cs0 then col :: splice_cols(rest, c + 1, cs0, news, ra, nr)
+    else (case news | [] => cs | nc :: more => app_ff(take_f(col, ra), app_ff(nc, drop_f(col, ra + nr))) :: splice_cols(rest, c + 1, cs0, more, ra, nr) end)
+  end;
+# ---- a step of the water: the window's blocks round the gnome's tile (gc, gr); nothing to do when none is awake #
+let water_step : (WaterSt, Land, Int, Int, Int) -> WaterSt = fun (ws, l, fr, gc, gr) ->
+  let sw = 0 - ws.sweep in
+  let bc0 = clampi((gc - 18) / 8, 0, 111) in
+  let bc1 = clampi((gc + 18) / 8, 0, 111) in
+  let br0 = clampi((gr - 12) / 8, 0, 25) in
+  let br1 = clampi((gr + 10) / 8, 0, 25) in
+  let ra = (if ws.from > br0 * 8 then ws.from else br0 * 8) in
+  let rb = (if br1 * 8 + 7 > wh - 2 then wh - 2 else br1 * 8 + 7) in
+  let nb = bc1 - bc0 + 1 in
+  let aw0 = awake_rows(take_c(wdrop_c(ws.wake, bc0), nb), br0, br1, fr) in
+  let awk = count_bb(aw0) in
+  if ra > rb || awk == 0 then (wat = ws.wat, roots = ws.roots, wake = ws.wake, from = ws.from, sweep = sw, awake = 0, tiles = 0) else
+  (let cs0 = (if bc0 > 0 then bc0 * 8 - 1 else 0) in
+   let cs1 = (if bc1 < 111 then bc1 * 8 + 8 else ww - 1) in
+   let n = cs1 - cs0 + 1 in
+   let lpad = bc0 * 8 - cs0 in
+   let nr = rb - ra + 2 in
+   let nofl = falses(n) in
+   let aw = spread_all(aw0, lpad > 0, bc1 < 111) in
+   let wrows = tr_f(slice_f(take_fc(drop_fc(ws.wat, cs0), n), ra, nr), nr) in
+   let mrows = tr_i(slice_m(take_c(wdrop_c(l.cols, cs0), n), ra, nr), nr) in
+   let rrows = tr_i(slice_i(take_c(wdrop_c(ws.roots, cs0), n), ra, nr), nr) in
+   let rows = mk_rows(wrows, mrows, rrows, aw, ra, br0, rb, nofl) in
+   let (rows2, dms) = (case rev_wr(rows, []) | [] => ([], []) | bot :: above => down_up(bot, above, [], [], nofl) end) in
+   let (rows3, ams) = across_rows(rows2, sw, [], [], nofl) in
+   let acc = wake_pts(dms, ams, ra, nofl, nofl, rb, lpad, nb, []) in
+   let wk2 = (case acc | [] => ws.wake | _ => wake_apply(ws.wake, 0, bc0 - 1, nb + 2, acc, fr + 90) end) in
+   (wat = splice_cols(ws.wat, 0, cs0, tr_f(ws_of(rows3), n), ra, nr), roots = ws.roots, wake = wk2, from = ws.from, sweep = sw, awake = awk, tiles = n * (nr - 1)));
+# a dug tile keeps the water its pores held, open now, and wakes the water round it (the page's digOut) #
+let water_dug : (WaterSt, Land, Int, Int, Int) -> WaterSt = fun (ws, l, c, r, fr) ->
+  let w0 = wat_at(ws.wat, c, r) in
+  (wat = set_fc(ws.wat, c, r, f32(w0 *. wnth(wpores, wmat(tile_at(l, c, r))))), roots = ws.roots, wake = wake_near(ws.wake, c, r, fr + 90), from = ws.from, sweep = ws.sweep, awake = ws.awake, tiles = ws.tiles);
 # ---- the gnome's window, packed as the rules read it (World.tile): five rows, cy - 3 to cy + 1, each three tiles 512 apart #
-let seen : (Land, [Rock], Int, Int) -> Int = fun (l, rs, c, r) -> if rock_at(rs, c, r) then 10 else md(tile_at(l, c, r), 512);
-let near_row : (Land, [Rock], Int, Int) -> Int = fun (l, rs, cx, r) -> seen(l, rs, cx - 1, r) + seen(l, rs, cx, r) * 512 + seen(l, rs, cx + 1, r) * 262144;
-let near_of : (Land, [Rock], Gnome) -> Near = fun (l, rs, g) ->
+# (water) an open tile (nothing, a boulder or a platform) with half a tile of water or more, 16 more, as the page's code(c, r); wc the water's columns, [] with the water off #
+let seen : (Land, [[Float]], [Rock], Int, Int) -> Int = fun (l, wc, rs, c, r) ->
+  let t = (if rock_at(rs, c, r) then 10 else md(tile_at(l, c, r), 512)) in
+  case wc | [] => t | _ => (let k = md(t, 16) in if (k == 0 || k == 10 || k == 11) && wat_at(wc, c, r) >=. 0.5 then t + 16 else t) end;
+let near_row : (Land, [[Float]], [Rock], Int, Int) -> Int = fun (l, wc, rs, cx, r) -> seen(l, wc, rs, cx - 1, r) + seen(l, wc, rs, cx, r) * 512 + seen(l, wc, rs, cx + 1, r) * 262144;
+let near_of : (Land, [[Float]], [Rock], Gnome) -> Near = fun (l, wc, rs, g) ->
   let cx = g.x / 1000 in let cy = (g.y - 1) / 1000 in
-  (cx = cx, cy = cy, r0 = near_row(l, rs, cx, cy - 3), r1 = near_row(l, rs, cx, cy - 2), r2 = near_row(l, rs, cx, cy - 1), r3 = near_row(l, rs, cx, cy), r4 = near_row(l, rs, cx, cy + 1));
+  (cx = cx, cy = cy, r0 = near_row(l, wc, rs, cx, cy - 3), r1 = near_row(l, wc, rs, cx, cy - 2), r2 = near_row(l, wc, rs, cx, cy - 1), r3 = near_row(l, wc, rs, cx, cy), r4 = near_row(l, wc, rs, cx, cy + 1));
 # the carpet's window: the gnome's, and two columns more each side (e0 to e4: columns cx - 2 and cx + 2, 512 apart), as the page's nearWide #
-let near_wide : (Land, [Rock], Gnome) -> (cx = Int, cy = Int, r0 = Int, r1 = Int, r2 = Int, r3 = Int, r4 = Int, e0 = Int, e1 = Int, e2 = Int, e3 = Int, e4 = Int) = fun (l, rs, g) ->
-  let n = near_of(l, rs, g) in
-  let e : Int -> Int = fun r -> seen(l, rs, n.cx - 2, r) + seen(l, rs, n.cx + 2, r) * 512 in
+let near_wide : (Land, [[Float]], [Rock], Gnome) -> (cx = Int, cy = Int, r0 = Int, r1 = Int, r2 = Int, r3 = Int, r4 = Int, e0 = Int, e1 = Int, e2 = Int, e3 = Int, e4 = Int) = fun (l, wc, rs, g) ->
+  let n = near_of(l, wc, rs, g) in
+  let e : Int -> Int = fun r -> seen(l, wc, rs, n.cx - 2, r) + seen(l, wc, rs, n.cx + 2, r) * 512 in
   (cx = n.cx, cy = n.cy, r0 = n.r0, r1 = n.r1, r2 = n.r2, r3 = n.r3, r4 = n.r4, e0 = e(n.cy - 3), e1 = e(n.cy - 2), e2 = e(n.cy - 1), e3 = e(n.cy), e4 = e(n.cy + 1));
 let pad_of : Keys -> Pad = fun k -> (dx = (if k.right then 1 else 0) - (if k.left then 1 else 0), up = k.up, down = k.down, jump = k.jump, dig = k.dig, dash = k.dash);
 # the gnome at the start, as the page puts it: at column 12 and a half, its feet on the land #
@@ -266,7 +508,7 @@ let new_game : Int -> Game = fun seed ->
   let ts2 = plain_trees(l3, places_of(p.places, 50), ts) in
   let (lg, sq) = limbs_graph(ts2, bs) in
   (mmgems = mm_gems([], l3.cols, 0), squirrels = sq, limbgraph = lg, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l3, g = start_gnome(l3), rocks = rs, found = 0, total = n, hearts = 5, hurt = 0. -. 10000., trees = ts2, boughs = bs, houses = hs,
-   folk = folk_of(hs, bs, 0, []), birds = birds_of(l3, ts2, 0, []), perches = perches_of(ts2, 0, []), seed = 12345., frame = 0);
+   folk = folk_of(hs, bs, 0, []), birds = birds_of(l3, ts2, 0, []), perches = perches_of(ts2, 0, []), seed = 12345., frame = 0, wet = no_water);
 # the boulders' step (the rules', Boulder.hz): each sees whether the tile under it is open (no ground, no other boulder), the one under that, and the gnome's middle; one falling on the gnome hits it #
 let open_at : (Land, [Rock], Int, Int) -> Bool = fun (l, rs, c, r) -> mat_of(tile_at(l, c, r)) == 0 && !rock_at(rs, c, r);
 let rocks_step : (Land, [Rock], [Rock], Float, Float, [Rock], Bool) -> ([Rock], Bool) = fun (l, all, rs, gx, gy, acc, hit) ->
@@ -309,16 +551,18 @@ let sq_step : ([Squirrel], Limbs, Float, Float, Float, [Squirrel]) -> ([Squirrel
     sq_step(rest, lg, gx, gy, o.s, (at = o.at, to = o.to, prev = o.prev, f = o.f, wait = o.wait, sat = o.sat, acorn = o.acorn, scared = o.scared, scold = o.scold) :: acc)
   end;
 # one step of the world: the gnome's (the rules'), the tile it dug (a gem in it found), the boulders; a boulder's hit costs a heart (none again for 1.5 s), and with none left the gnome wakes up back home #
-let world_step : (Game, Keys, Float) -> Game = fun (w, k, now) ->
+let world_step : (Game, Keys, Float, Bool) -> Game = fun (w, k, now, won) ->
+  # the water's columns, for the gnome's window (its 16s: water half a tile or more), with the water on #
+  let wc = (if won then w.wet.wat else []) in
   # R: the carpet out (where there is room: the tile at the gnome's middle open) or rolled up, as the page's carpetToggle #
   let g0 = w.g in
   let room = mat_of(tile_at(w.land, g0.x / 1000, (g0.y - 500) / 1000)) == 0 in
   let c0 = (if k.ride then (if w.carpet.on then (on = false, vx = 0, vy = 0, face = w.carpet.face) else if room then (on = true, vx = 0, vy = 0, face = (if g0.face < 0 then 0 - 1 else 1)) else w.carpet) else w.carpet) in
   let lift = k.ride && c0.on && !w.carpet.on && (g0.ground || g0.climb) in
   let g1 = (if lift then (x = g0.x, y = g0.y - 350, vx = 0, vy = 0, face = g0.face, ground = false, climb = false, swim = false, under = false, air = g0.air, gear = g0.gear, tool = g0.tool, kit = g0.kit, dc = 0 - 1, dr = 0 - 1, dt = 0, ev = 0) else g0) in
-  let fl = (if c0.on then fly_step(g1, near_wide(w.land, w.rocks, g1), (dx = (if k.right then 1 else 0) - (if k.left then 1 else 0), up = k.up, down = k.down, jump = false, dig = false, dash = k.dash), (vx = c0.vx, vy = c0.vy, face = c0.face)) else (gnome = g1, carpet = (vx = 0, vy = 0, face = c0.face))) in
+  let fl = (if c0.on then fly_step(g1, near_wide(w.land, wc, w.rocks, g1), (dx = (if k.right then 1 else 0) - (if k.left then 1 else 0), up = k.up, down = k.down, jump = false, dig = false, dash = k.dash), (vx = c0.vx, vy = c0.vy, face = c0.face)) else (gnome = g1, carpet = (vx = 0, vy = 0, face = c0.face))) in
   let carpet = (on = c0.on, vx = fl.carpet.vx, vy = fl.carpet.vy, face = fl.carpet.face) in
-  let g2 = (if c0.on then fl.gnome else step(g1, near_of(w.land, w.rocks, g1), pad_of(k))) in
+  let g2 = (if c0.on then fl.gnome else step(g1, near_of(w.land, wc, w.rocks, g1), pad_of(k))) in
   let dug = g2.ev == 1 in
   let gem = (if dug then gem_of(tile_at(w.land, w.g.dc, w.g.dr)) else 0) in
   let l2 = (if dug then dig_tile(w.land, w.g.dc, w.g.dr) else w.land) in
@@ -330,8 +574,16 @@ let world_step : (Game, Keys, Float) -> Game = fun (w, k, now) ->
   let bs = birds_step(l2, w.birds, w.perches, gx, gy, w.frame, 0, []) in
   let (sqs, s3) = sq_step(w.squirrels, w.limbgraph, gx, gy, s2, []) in
   let mmg = (if gem > 0 then mm_gems([], l2.cols, 0) else w.mmgems) in
-  if hearts <= 0 then (mmgems = mmg, squirrels = sqs, limbgraph = w.limbgraph, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1)
-  else (mmgems = mmg, squirrels = sqs, limbgraph = w.limbgraph, carpet = carpet, land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1);
+  # the water's step, with the water on (and made): the tile dug keeps its water and wakes it; then the passes round the gnome #
+  let ws1 = (if won then (case w.wet.wat | [] => w.wet | _ => (let wd = (if dug then water_dug(w.wet, w.land, w.g.dc, w.g.dr, w.frame) else w.wet) in water_step(wd, l2, w.frame, g2.x / 1000, (g2.y - 1) / 1000)) end) else w.wet) in
+  if hearts <= 0 then (mmgems = mmg, squirrels = sqs, limbgraph = w.limbgraph, carpet = (on = false, vx = 0, vy = 0, face = 1), land = l2, g = start_gnome(l2), rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = 5, hurt = now, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1, wet = ws1)
+  else (mmgems = mmg, squirrels = sqs, limbgraph = w.limbgraph, carpet = carpet, land = l2, g = g2, rocks = rs, found = w.found + (if gem > 0 then 1 else 0), total = w.total, hearts = hearts, hurt = (if hurt_now then now else w.hurt), trees = w.trees, boughs = w.boughs, houses = w.houses, folk = fs, birds = bs, perches = w.perches, seed = s3, frame = w.frame + 1, wet = ws1);
+# the water made, from the plan, the first time Q turns it on #
+let with_water : Game -> Game = fun w ->
+  case w.wet.wat
+  | [] => (mmgems = w.mmgems, squirrels = w.squirrels, limbgraph = w.limbgraph, carpet = w.carpet, land = w.land, g = w.g, rocks = w.rocks, found = w.found, total = w.total, hearts = w.hearts, hurt = w.hurt, trees = w.trees, boughs = w.boughs, houses = w.houses, folk = w.folk, birds = w.birds, perches = w.perches, seed = w.seed, frame = w.frame, wet = make_water(w))
+  | _ => w
+  end;
 # ---- the view: a window on the world, the camera easing after the gnome #
 let u : Float = 28.;
 let vw : Float = 952.;
@@ -515,6 +767,41 @@ let carpet_ops : ([Float], Gnome, Float) -> [Float] = fun (buf, g, now) ->
   let b = rect(fill(b, 0., 16766720.), 0., x -. wd *. 0.42, y +. u *. 0.06 +. wave(1.5), wd *. 0.84, u *. 0.04) in
   let b = rect(b, 0., x -. wd *. 0.56, y +. u *. 0.03 +. wave(0.), u *. 0.07, u *. 0.1) in
   rect(b, 0., x +. wd *. 0.49, y +. u *. 0.03 +. wave(3.), u *. 0.07, u *. 0.1);
+# (water) a colour part of the way (f, 0 to 1) from a to b #
+let mixc : (Int, Int, Float) -> Float = fun (a, b, f) ->
+  let ch : Int -> Int = fun k -> (let x = md(a / k, 256) in let y = md(b / k, 256) in int_of_float(floor(float_of_int(x) +. float_of_int(y - x) *. f))) in
+  float_of_int(ch(65536) * 65536 + ch(256) * 256 + ch(1));
+# a column's tiles drawn with the water: an open tile's water standing in it as high as its share, lighter blue to deeper; ground with pores darker blue the wetter it is (half the way to blue when full) #
+let col_ops_w : ([Float], [Int], [Float], Int, Int, Int, Int) -> [Float] = fun (buf, ts, wts, r, r1, c, s) ->
+  case ts
+  | [] => buf
+  | t :: rest =>
+    if r > r1 then buf else
+    let wv = (case wts | [] => 0. | x :: _ => x end) in
+    let wmore = (case wts | [] => [] | _ :: wr => wr end) in
+    let x = float_of_int(c) *. u in
+    let y = float_of_int(r) *. u in
+    let b = (if md(t, 16) == 0 || fix_of(t) > 0 then
+        (let b0 = fix_ops((if r > s && fix_of(t) == 0 then rect(fill(buf, 0., 4007199.), 0., x, y, u +. 0.5, u +. 0.5) else buf), fix_of(t), x, y) in
+         if wv >. 0.02 then rect(fill(b0, 0., mixc(8369151, 2777776, wv)), 0., x, y +. u *. (1. -. wv), u +. 0.5, u *. wv +. 0.5) else b0)
+      else (let k = md(t, 16) in
+        let cl = (if wnth(wpores, wmat(t)) >. 0. then mixc(nth_i(colours, k), 2772879, wv *. 0.5) else colour_of(t)) in
+        let b1 = rect(fill(buf, 0., cl), 0., x, y, u +. 0.5, u +. 0.5) in
+        let b2 = (if r == s && k == 1 then rect(fill(b1, 0., 5149753.), 0., x, y, u +. 0.5, u *. 0.22) else b1) in
+        if gem_of(t) > 0 then gem_ops(b2, gem_of(t), x +. u *. 0.5, y +. u *. 0.5) else b2)) in
+    col_ops_w(b, rest, wmore, r + 1, r1, c, s)
+  end;
+let cols_ops_w : ([Float], [[Int]], [[Float]], [Int], Int, Int, Int, Int) -> [Float] = fun (buf, cs, wcs, tops, c, c1, r0, r1) ->
+  if c > c1 then buf else
+  (case cs
+   | [] => buf
+   | col :: rest =>
+     let s = (case tops | [] => 0 | t :: _ => t end) in
+     let more = (case tops | [] => [] | _ :: tr => tr end) in
+     let wcol = (case wcs | [] => [] | wc :: _ => wc end) in
+     let wrest = (case wcs | [] => [] | _ :: wr => wr end) in
+     cols_ops_w(col_ops_w(buf, wdrop_i(col, r0), drop_f(wcol, r0), r0, r1, c, s), rest, wrest, more, c + 1, c1, r0, r1)
+   end);
 let drop_i : ([Int], Int) -> [Int] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_i(rest, n - 1) end);
 let drop_c : ([[Int]], Int) -> [[Int]] = fun (xs, n) -> if n <= 0 then xs else (case xs | [] => [] | _ :: rest => drop_c(rest, n - 1) end);
 let cols_ops : ([Float], [[Int]], [Int], Int, Int, Int, Int) -> [Float] = fun (buf, cs, tops, c, c1, r0, r1) ->
@@ -531,7 +818,7 @@ let look : Look = (size = 1., cap = 13382451., capDk = 10027008., brim = 1002700
 let gnome_args : (Gnome, Float, Bool) -> GnomeArgs = fun (g, now, moving) ->
   (x = float_of_int(g.x) /. 1000. *. u, y = float_of_int(g.y) /. 1000. *. u -. 0.48 *. u, u = u *. 0.98,
    d = (if moving then (if g.face > 0 then 1 else 3) else 2),
-   ready = true, moving = moving, now = now, diving = false, loves = false, lamp = true, cheer = false, swim = false,
+   ready = true, moving = moving, now = now, diving = false, loves = false, lamp = true, cheer = false, swim = g.swim,
    stroke = false, poseT = 0., hasPose = false, tail = false, wag = 0., shod = false, finned = false, pi = 3.14159);
 let world_ops : (Game, Model) -> [Float] = fun (w, m) ->
   let l = w.land in let g = w.g in
@@ -545,7 +832,8 @@ let world_ops : (Game, Model) -> [Float] = fun (w, m) ->
   let b = move(b, 0., neg(m.camx), neg(m.camy)) in
   let b = trunk_ops(b, w.trees, m.camx, m.camx +. vw) in
   let b = bough_ops(b, w.boughs, m.camx, m.camx +. vw) in
-  let b = cols_ops(b, drop_c(l.cols, c0), drop_i(l.top, c0), c0, c1, r0, r1i) in
+  let b = (if m.water && (case w.wet.wat | [] => false | _ => true end) then cols_ops_w(b, drop_c(l.cols, c0), drop_fc(w.wet.wat, c0), drop_i(l.top, c0), c0, c1, r0, r1i)
+    else cols_ops(b, drop_c(l.cols, c0), drop_i(l.top, c0), c0, c1, r0, r1i)) in
   let b = house_ops(b, w.houses, m.camx, m.camx +. vw) in
   let b = rocks_ops(b, w.rocks, m.clock) in
   let b = folk_ops(b, w.folk, m.camx, m.camx +. vw, m.clock) in
@@ -582,23 +870,26 @@ let minimap_ops : (Game, Model) -> [Float] = fun (w, m) ->
 let layer = fun ops : [Float] ->
   Html.node("hazel-canvas", [Attr.create("width", "952"), Attr.create("height", "560"), Attr.style([("display", "block")]), Attr.ops_rev(ops)], []);
 # ---- the clock: a world step for each 1/60 s of the wall clock, at most 4 a frame #
-let with_play : (Model, Play) -> Model = fun (m, p) -> (play = p, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving);
-let with_keys : (Model, Keys) -> Model = fun (m, k) -> (play = m.play, keys = k, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving);
+let with_play : (Model, Play) -> Model = fun (m, p) -> (play = p, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water);
+let with_keys : (Model, Keys) -> Model = fun (m, k) -> (play = m.play, keys = k, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water);
+# Q: the water on or off #
+let with_water_on : (Model, Bool) -> Model = fun (m, on) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = on);
 let tick1 : (Model, Float) -> Model = fun (m, now) ->
   case m.play
   | Waiting => (let w = new_game(7) in
-      (play = Playing(w), keys = m.keys, camx = cam_goal_x(w.g), camy = cam_goal_y(w.g), clock = now, last = m.last, moving = false))
-  | Playing(w) =>
-    let w2 = world_step(w, m.keys, now) in
+      (play = Playing(w), keys = m.keys, camx = cam_goal_x(w.g), camy = cam_goal_y(w.g), clock = now, last = m.last, moving = false, water = m.water))
+  | Playing(w0) =>
+    let w = (if m.water then with_water(w0) else w0) in
+    let w2 = world_step(w, m.keys, now, m.water) in
     let g2 = w2.g in
     let k = m.keys in
     let k2 = (left = k.left, right = k.right, up = k.up, down = k.down, dig = k.dig, dash = k.dash, jump = false, ride = false) in
     (play = Playing(w2), keys = k2,
      camx = m.camx +. (cam_goal_x(g2) -. m.camx) *. 0.12, camy = m.camy +. (cam_goal_y(g2) -. m.camy) *. 0.12,
-     clock = now, last = m.last, moving = g2.vx > 10 || g2.vx < 0 - 10)
+     clock = now, last = m.last, moving = g2.vx > 10 || g2.vx < 0 - 10, water = m.water)
   end;
 let step_ms = 1000. /. 60.;
-let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = t, moving = m.moving);
+let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = t, moving = m.moving, water = m.water);
 let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.);
 let ticks : (Model, Float) -> Model = fun (m, now) ->
   let gap = now -. m.last in
@@ -621,12 +912,12 @@ let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
 let update = fun m : Model -> fun a : Action ->
   case a
   | Tick(now) => Pure(ticks(m, now))
-  | KeyDown(k) => Pure(with_keys(m, key_set(m.keys, k, true)))
+  | KeyDown(k) => Pure(if k == "q" then with_water_on(m, !m.water) else with_keys(m, key_set(m.keys, k, true)))
   | KeyUp(k) => Pure(with_keys(m, key_set(m.keys, k, false)))
   end;
 let hearts_text : Int -> String = fun n -> if n <= 0 then "" else "❤️" ++ hearts_text(n - 1);
 let view = fun m : Model -> Pure(
-  Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows (or WASD) to run, climb and jump, X to dig, Shift to dash, R for the magic carpet"),
+  Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows (or WASD) to run, climb and jump, X to dig, Shift to dash, R for the magic carpet, Q the water"),
             Attr.style([("font-family", "system-ui, sans-serif"), ("outline", "none")]),
             Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
             Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))], [
@@ -634,7 +925,7 @@ let view = fun m : Model -> Pure(
      | Waiting => Html.div([Attr.style([("width", "952px"), ("height", "560px"), ("background", "#8fb7ff")])], [Html.text("Gnome World: making level 1")])
      | Playing(w) => Html.div([Attr.style([("position", "relative"), ("width", "952px"), ("height", "560px")])], [layer(world_ops(w, m)),
          Html.div([Attr.style([("position", "absolute"), ("left", "10px"), ("top", "8px"), ("padding", "4px 10px"), ("border-radius", "8px"), ("background", "rgba(255,255,255,0.78)"), ("font-size", "16px"), ("font-weight", "600")])],
-           [Html.text("💎 " ++ string_of_int(w.found) ++ " / " ++ string_of_int(w.total) ++ "   " ++ hearts_text(w.hearts) ++ (if w.carpet.on then "   🧞" else ""))]),
+           [Html.text("💎 " ++ string_of_int(w.found) ++ " / " ++ string_of_int(w.total) ++ "   " ++ hearts_text(w.hearts) ++ (if w.carpet.on then "   🧞" else "") ++ (if m.water then "   💧 " ++ string_of_int(w.wet.awake) ++ " blocks, " ++ string_of_int(w.wet.tiles) ++ " tiles" else ""))]),
          Html.div([Attr.style([("position", "absolute"), ("right", "10px"), ("top", "8px"), ("border", "2px solid rgba(255,255,255,0.85)"), ("border-radius", "4px"), ("line-height", "0")])],
            [Html.node("hazel-canvas", [Attr.create("width", "224"), Attr.create("height", "52"), Attr.style([("display", "block")]), Attr.ops_rev(minimap_ops(w, m))], [])])])
      end)
@@ -667,7 +958,7 @@ head = ("# Gnome World (^ticket(1018)): Gnome world's rules as a livelit, its mo
 use = ("# The game, its model foreign, under this key #\n"
        "let foreign = fun (key : String, snapshot) -> snapshot in\n"
        "let world = ^^livelit(^world(foreign(\"b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018\", "
-       "(play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false)))) in\nworld\n")
+       "(play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false)))) in\nworld\n")
 outer_types = ("# The world's tiles kept in columns, each column its 208 tiles top down, so a dig makes one column again; and each column's surface row #\n"
   "type Land = (cols = [[Int]], top = [Int]) in\n"
   "# The keys held, and whether up was pressed since the last step (a jump) #\n"
@@ -695,7 +986,19 @@ outer_types = ("# The world's tiles kept in columns, each column its 208 tiles t
   "type Limbs = (pts = [[(x = Float, y = Float)]], nbs = [[[Float]]]) in\n"
   "# An edge of the squirrels' graph, between two of its points #\n"
   "type Edge = (a = Int, b = Int) in\n"
-  "type Game = (mmgems = [Float], squirrels = [Squirrel], limbgraph = Limbs, carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int) in\n"
+  "# The water (rules/Water.hz, pure), made from the plan when Q first turns it on: each column's water top down (a share of a tile, as the page's 32-bit floats), the roots under the trees (0 to 3), each block of eight tiles square's wake (awake through that frame; 112 block columns of 26), the highest row that can hold water, the way the pass across goes, and the last step's blocks awake near the gnome and tiles handed to the passes #\n"
+  "type WaterSt = (wat = [[Float]], roots = [[Int]], wake = [[Int]], from = Int, sweep = Int, awake = Int, tiles = Int) in\n"
+  "# What Water.down and Water.across take and give, a tile at a time #\n"
+  "type DIn = (wa = Float, wb = Float, pa = Float, pb = Float, fa = Float, fb = Float, cl = Float, root = Int) in\n"
+  "type DOut = (wa = Float, wb = Float, moved = Bool) in\n"
+  "type ACell = (w = Float, air = Bool, p = Float, f = Float, root = Int, gives = Bool, held = Bool) in\n"
+  "type AOut = (w = Float, moved = Bool) in\n"
+  "# A row of the strip of columns the passes step: its row, each column's water, ground, roots, and whether its block is awake (it gives) #\n"
+  "type WRow = (r = Int, w = [Float], m = [Int], rt = [Int], gv = [Bool]) in\n"
+  "# A block's moves in a row: any tile, its first column, its last; and the blocks to wake in a block row, a flag for each block column from the one before the window's #\n"
+  "type Trip = (own = Bool, lo = Bool, hi = Bool) in\n"
+  "type WAcc = (br = Int, f = [Bool]) in\n"
+  "type Game = (mmgems = [Float], squirrels = [Squirrel], limbgraph = Limbs, carpet = Carpet, land = Land, g = Gnome, rocks = [Rock], found = Int, total = Int, hearts = Int, hurt = Float, trees = [Trunk], boughs = [Bough], houses = [House], folk = [Folk], birds = [Bird], perches = [Perch], seed = Float, frame = Int, wet = WaterSt) in\n"
   "# A world waiting to be made at its first step, or being played #\n"
   "type Play = + Waiting + Playing(Game) in\n")
 # (^ticket(1018); Matthew's Firefox, 12-12: "Exception during Calculate: Stack overflow") the livelit's members nest,
@@ -721,7 +1024,7 @@ def chunks_of(text):
     if cur is not None: out.append(cur)
     return out
 def words(t): return set(re.findall(r"\b[a-z_][A-Za-z0-9_']*\b", re.sub(r"#[^#]*#?", "", t)))
-MODS = [world, boulder, fly, folk, bird, gnome]
+MODS = [world, boulder, fly, folk, bird, water, gnome]
 pieces = [chunks_of(m) for m in MODS]
 keep = [[False] * len(ps) for ps in pieces]
 need = words(GLUE); changed = True
@@ -732,7 +1035,7 @@ while changed:
             if not keep[mi][pi] and (not names or any(n in need for n in names)):
                 keep[mi][pi] = True; changed = True; need |= words("\n".join(lines))
 kept_mods = ["\n".join("\n".join(lines) for (names, lines), k in zip(ps, ks) if k) for ps, ks in zip(pieces, keep)]
-world, boulder, fly, folk, bird, gnome = [m.rstrip().rstrip(";") for m in kept_mods]
+world, boulder, fly, folk, bird, water, gnome = [m.rstrip().rstrip(";") for m in kept_mods]
 dropped = sum(1 for ks in keep for k in ks if not k)
 print(f"pruned {dropped} unreached definitions", file=sys.stderr)
 # (^ticket(1018), Firefox's stack) the rules and the gnome's drawing each a module inside the livelit, Rules and Ops: a
@@ -755,9 +1058,9 @@ def top_names(t):
 # each with its trailing ";" stripped, were joined by a newline, so one file's last definition ran into the next file's
 # first. Joined by ";" now. "split" also qualified local functions that share a name with another module's: type errors)
 LAYOUT = os.environ.get("GNOME_MODULES", "two")
-named = [("World", world), ("Boulder", boulder), ("Fly", fly), ("Folk", folk), ("Bird", bird), ("Ops", gnome)]
+named = [("World", world), ("Boulder", boulder), ("Fly", fly), ("Folk", folk), ("Bird", bird), ("Water", water), ("Ops", gnome)]
 if LAYOUT == "two":
-    named = [("Rules", ";\n".join(x for _, x in named[:5] if x.strip())), ("Ops", gnome)]
+    named = [("Rules", ";\n".join(x for _, x in named[:6] if x.strip())), ("Ops", gnome)]
 named = [(m, t) for m, t in named if t.strip()]
 owner = {}
 for m, t in named:

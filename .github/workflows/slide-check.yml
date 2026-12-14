@@ -4,9 +4,15 @@ name: Game slide in Chrome
 
 on:
   workflow_dispatch:
+    inputs:
+      plan:
+        description: "keys held in turn, key:ms,... (q turns the water on or off)"
+        required: false
+        default: ""
   push:
     branches:
       - "trial/1018-gnome-world"
+      - "trial/1018-gnome-world-water"
 
 concurrency:
   group: slide-check-${{ github.ref }}
@@ -44,8 +50,12 @@ jobs:
         run: |
           mkdir -p /tmp/sc && cd /tmp/sc && npm init -y > /dev/null && npm i --silent puppeteer-core@23.11.1
           cp $GITHUB_WORKSPACE/scripts/slide_check.mjs /tmp/sc/
-          PROFILE=1 node /tmp/sc/slide_check.mjs http://localhost:8111 $GITHUB_WORKSPACE/slide-check livelits-gnome-world \
-            "none:3000,ArrowRight:2500,ArrowRight:2500,x:1500,ArrowDown:1500,r:200,ArrowUp:1500,ArrowRight:3000,none:2000" 2>&1 | tee $GITHUB_WORKSPACE/slide-check.log
+          # (water, 12-14) the same play with the water off, then q and the water on: first standing while every block is awake
+          # (300 steps once made), then the same moves again
+          OFF="none:3000,ArrowRight:2500,ArrowRight:2500,x:1500,ArrowDown:1500,r:200,ArrowUp:1500,ArrowRight:3000,r:200,none:2000"
+          ON="q:200,none:3000,none:3000,none:3000,ArrowLeft:2500,x:1500,ArrowDown:3000,r:200,ArrowUp:1500,ArrowRight:3000,r:200,none:3000"
+          PLAN="${{ inputs.plan }}"; [ -n "$PLAN" ] || PLAN="$OFF,$ON"
+          PROFILE=1 node /tmp/sc/slide_check.mjs http://localhost:8111 $GITHUB_WORKSPACE/slide-check livelits-gnome-world "$PLAN" 2>&1 | tee $GITHUB_WORKSPACE/slide-check.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
