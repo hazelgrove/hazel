@@ -3601,6 +3601,50 @@ let test_sig_annotation_not_captured_by_module_item =
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
 
+/* A bare `type T` in a signature is an incomplete `type T = ...`, completed
+   like any other incomplete tile: its definition is a hole, so the member
+   is `type T = ?` and accepts any type, as `{ type T = ? }` would. Abstract
+   type members (PR 2495) give `type T` its own form; that PR flips this
+   expectation to the abstraction error. */
+let test_bare_sig_type_is_incomplete_manifest =
+  Alcotest.test_case(
+    "A bare `type T` in a signature is read as `type T = ?` (until abstract type members)",
+    `Quick,
+    () => {
+      let src = {|module M : { type T } = { type T = Int } in let y : M.T = true in y|};
+      Alcotest.(check(int))("no marks", 0, List.length(marks_of(src)));
+      let members =
+        Language.Id.Map.to_alist(statics(parse_exp(src)))
+        |> List.filter_map(~f=((_, info: Language.Info.t)) =>
+             switch (info) {
+             | InfoSig({member: Some(TypeManifest(name, ty)), _}) =>
+               Some((name, ty))
+             | _ => None
+             }
+           );
+      Alcotest.(check(bool))(
+        "the signature declares T as a hole",
+        true,
+        switch (members) {
+        | [_, ..._] =>
+          List.for_all(
+            ~f=
+              ((name, ty)) =>
+                String.equal(name, "T")
+                && (
+                  switch (Language.Typ.term_of(ty)) {
+                  | Unknown(_) => true
+                  | _ => false
+                  }
+                ),
+            members,
+          )
+        | [] => false
+        },
+      );
+    },
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -3900,5 +3944,6 @@ let tests = (
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
+    test_bare_sig_type_is_incomplete_manifest,
   ],
 );
