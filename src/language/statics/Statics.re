@@ -1191,9 +1191,7 @@ and uexp_to_info_map =
             List.map(~f=((_, (elab_ty, _))) => elab_ty, entry_infos),
           ),
         ~syn_ty=
-          prod_of(
-            List.map(~f=((_, (_, syn_ty))) => syn_ty, entry_infos),
-          ),
+          prod_of(List.map(~f=((_, (_, syn_ty))) => syn_ty, entry_infos)),
         /* Its unexpected entries, each marked, may be all that keep it from
            fitting. */
         ~mark_mismatch=!fits_without_unexpected,
@@ -3292,12 +3290,11 @@ and upat_to_info_map =
           inferred_ps,
           modes,
           ~init=(ctx, [], [], m, [], []),
-          ~f=
-            (
-              (ctx, tys, cons, m, info_all, elabs),
-              (inferred_label, entry),
-              ana,
-            ) => {
+          ~f=(
+               (ctx, tys, cons, m, info_all, elabs),
+               (inferred_label, entry),
+               ana,
+             ) => {
             let (info, value_elab, m) =
               go(
                 ~ctx,
