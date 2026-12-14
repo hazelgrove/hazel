@@ -60,7 +60,16 @@ let replace_temp = {
     (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
    =
     (continue, exp) => IdTagged.replace_temp(exp) |> continue;
-  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
+  ty =>
+    map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_label=f,
+      ty,
+    );
 };
 
 let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
@@ -90,7 +99,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
           ids: List.map(~f=distinct, node.annotation.ids),
         },
       });
-  let ty = map_term(~f_typ=f, ~f_tpat=f, ty);
+  let ty = map_term(~f_typ=f, ~f_tpat=f, ~f_label=f, ty);
   (ty, replaced^);
 };
 

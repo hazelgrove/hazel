@@ -66,6 +66,38 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "TypToSegment highlights the changed temporary label",
+      `Quick,
+      () => {
+        let mk = names => {
+          let fields =
+            List.map(names, ~f=name =>
+              Typ.labeled_entry(name, Typ.temp(Atom(Int)))
+            );
+          Typ.temp(Prod(fields));
+        };
+        let (seg, changed) =
+          TypToSegment.typ_to_segment_with_diff_ids(
+            ~settings=exp_to_segment_settings,
+            ~against=mk(["a", "b"]),
+            Typ.replace_temp(mk(["a", "c"])),
+          );
+        let rec marked = seg =>
+          List.concat_map(
+            seg,
+            ~f=
+              fun
+              | Piece.Tile(t) =>
+                (Id.Set.mem(changed, t.id) ? Tile.label(t) : [])
+                @ List.concat_map(t.children, ~f=marked)
+              | Piece.Secondary(_)
+              | Piece.Grout(_)
+              | Piece.Projector(_) => [],
+          );
+        check(list(string), "only c is highlighted", ["c"], marked(seg));
+      },
+    ),
+    test_case(
       "Labeled tuple serialization adds exactly one pair of parens", `Quick, () => {
       TempGrammar.Exp.(
         List.iter(
