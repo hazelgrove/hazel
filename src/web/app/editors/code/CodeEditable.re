@@ -113,7 +113,7 @@ module Update = {
             statics: model.statics,
             dynamics: model.dynamics,
             context_menu: None,
-            live_typing: model.live_typing,
+            live_typing_ran_at: model.live_typing_ran_at,
             sample_focus: model.sample_focus,
           }
         | Error(err) => raise(Action.Failure.Exception(err))

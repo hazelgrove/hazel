@@ -158,7 +158,7 @@ let update =
           editor: updated_editor,
           statics: editor.statics,
           dynamics: editor.dynamics,
-          live_typing: editor.live_typing,
+          live_typing_ran_at: editor.live_typing_ran_at,
           sample_focus: editor.sample_focus,
           context_menu: editor.context_menu,
         },

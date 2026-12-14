@@ -1756,7 +1756,7 @@ let view_doc =
           statics: CachedStatics.empty,
           dynamics: Dynamics.empty,
           context_menu: None,
-          live_typing: Pending,
+          live_typing_ran_at: None,
           sample_focus: Pending,
         },
       );

@@ -24,9 +24,9 @@ module Model = {
     context_menu: context_menu_state,
     statics: CachedStatics.t,
     dynamics: Dynamics.t,
-    /* (live info map, live error ids, wall-clock time of the last live pass).
-     * The timestamp drives the streaming throttle in Update.calculate. */
-    live_typing: Calc.saved((StaticsBase.Map.t, list(Id.t), float)),
+    /* Wall-clock time of the last live typing pass, whose results are in
+     * statics; None if it has not run since live typing was turned on. */
+    live_typing_ran_at: option(float),
     sample_focus: Calc.saved(Language.Sample.Focus.t),
   };
 
@@ -39,7 +39,7 @@ module Model = {
       statics,
       dynamics,
       context_menu: None,
-      live_typing: Calc.Pending,
+      live_typing_ran_at: None,
       sample_focus: Calc.Pending,
     };
   };
@@ -182,14 +182,14 @@ module Update = {
         {
           editor,
           statics,
-          live_typing,
+          live_typing_ran_at,
           sample_focus,
           context_menu,
           dynamics: _,
         }: Model.t,
       )
       : Model.t => {
-    let dynamics_map = Calc.map(dynamics, (d: Dynamics.t) => d.probe_map);
+    let prev_statics = statics;
 
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
@@ -258,7 +258,7 @@ module Update = {
           ~autoprobe_mode,
           ~is_edited,
           statics,
-          dynamics_map |> Calc.get_value,
+          Calc.get_value(dynamics).probe_map,
           editor,
         )
       );
@@ -275,97 +275,71 @@ module Update = {
      * statics stays valid) */
     let statics =
       CachedStatics.with_targets(~settings, editor.state.zipper, statics);
-    let ctx_init: Ctx.t = Builtins.ctx_init(Some(Int));
-
-    // Track the current sample focus state
-    let current_sample_focus = editor.state.zipper.refractors.sample_focus;
+    /* The live pass reruns when the sample focus moves, when it has not run
+     * since live typing was turned on, or when new dynamics arrive. While the
+     * worker is still streaming, new dynamics rerun it at most once per
+     * throttle window (a full Statics.mk per stream slice would swamp the
+     * main thread); the settled result arrives with eval_pending=false, so
+     * the final pass is never skipped. Otherwise the last pass's results are
+     * kept, across a statics recompute too. */
     let sample_focus_calc =
-      Calc.set(~eq=Sample.Focus.equal, current_sample_focus, sample_focus);
-
-    /* Streaming throttle: while the worker is still evaluating, partial
-     * dynamics arrive once per stream slice. Running the live pass (a full
-     * Statics.mk) on every slice would swamp the main thread, so within the
-     * throttle window we present the streamed dynamics as OldValue — the
-     * saved live typing is kept and no pass runs. The settled result always
-     * arrives with eval_pending=false, so the final pass is never skipped. */
-    let last_live_run =
-      live_typing
-      |> Calc.get_saved((StaticsBase.Map.empty, [], 0.))
-      |> (((_, _, t)) => t);
+      Calc.set(
+        ~eq=Sample.Focus.equal,
+        editor.state.zipper.refractors.sample_focus,
+        sample_focus,
+      );
     let live_throttled =
-      eval_pending
-      && JsUtil.timestamp()
-      -. last_live_run < live_typing_stream_throttle_ms;
-    let dynamics_for_live =
-      live_throttled ? Calc.make_old(dynamics) : dynamics;
-
-    let live_typing =
-      if (settings.live_typing) {
-        Calc.Syntax.(
-          live_typing
-          |> {
-            let.calc dyn = dynamics_for_live
-            and.calc curr_sample_focus = sample_focus_calc;
-
-            PerfMetrics.time_live_typing(() => {
-              let filtered_dynamics =
-                Language.Dynamics.filter_by_focus(curr_sample_focus, dyn);
-
-              let (live_typing_info_map, _) =
-                Statics.mk(
-                  ~dynamics=
-                    Language.Dynamics.to_live_typing_map(filtered_dynamics),
-                  settings,
-                  ctx_init,
-                  statics.term,
-                );
-
-              let live_typing_error_ids =
-                StaticsBase.Map.live_typing_error_ids(
-                  ~static_error_ids=statics.error_ids,
-                  live_typing_info_map,
-                );
-
-              (
-                live_typing_info_map,
-                live_typing_error_ids,
-                JsUtil.timestamp(),
-              );
-            });
-          }
+      switch (live_typing_ran_at) {
+      | Some(ran_at) =>
+        eval_pending
+        && JsUtil.timestamp()
+        -. ran_at < live_typing_stream_throttle_ms
+      | None => false
+      };
+    let live_due =
+      Calc.is_new(sample_focus_calc)
+      || Option.is_none(live_typing_ran_at)
+      || Calc.is_new(dynamics)
+      && !live_throttled;
+    let (statics, live_typing_ran_at, outcome) =
+      if (!settings.live_typing) {
+        (
+          CachedStatics.with_live_typing_of(
+            ~from=CachedStatics.empty,
+            statics,
+          ),
+          None,
+          PerfMetrics.Off,
+        );
+      } else if (live_due) {
+        (
+          PerfMetrics.time_live_typing(() =>
+            CachedStatics.with_live_typing(
+              ~settings,
+              ~is_dynamic_term,
+              ~ctx?,
+              ~ana?,
+              ~sample_focus=Calc.get_value(sample_focus_calc),
+              ~dynamics=Calc.get_value(dynamics),
+              statics,
+            )
+          ),
+          Some(JsUtil.timestamp()),
+          Ran,
         );
       } else {
-        Calc.set((StaticsBase.Map.empty, [], 0.), live_typing);
+        (
+          CachedStatics.with_live_typing_of(~from=prev_statics, statics),
+          live_typing_ran_at,
+          live_throttled ? Throttled : Reused,
+        );
       };
-
-    let (live_typing_info_map, live_typing_error_ids, _) =
-      live_typing |> Calc.get_value;
-    let statics: CachedStatics.t = {
-      ...statics,
-      live_typing_info_map,
-      live_typing_error_ids,
-    };
-    /* Calc.update runs its body exactly when the result is NewValue, so is_new
-     * is whether the pass ran, and it is asked before the throttle: a moved
-     * sample focus re-runs the pass inside the throttle window. */
-    PerfMetrics.record_live_typing_counts(
-      ~outcome=
-        if (!settings.live_typing) {
-          Off;
-        } else if (Calc.is_new(live_typing)) {
-          Ran;
-        } else if (live_throttled) {
-          Throttled;
-        } else {
-          Reused;
-        },
-      statics,
-    );
+    PerfMetrics.record_live_typing_counts(~outcome, statics);
     {
       editor,
       statics,
       dynamics: Calc.get_value(dynamics),
-      live_typing: Calc.save(live_typing),
+      live_typing_ran_at,
       sample_focus: Calc.save(sample_focus_calc),
       context_menu,
     };

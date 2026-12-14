@@ -1197,6 +1197,48 @@ let _ = |}
         );
       },
     ),
+    /* The live pass must type the term against the same expectation as the
+       static pass it is diffed with: `(1 : ?)` is fine against String
+       statically, but its observed Int is not. */
+    test_case(
+      "CachedStatics.with_live_typing analyzes against the static pass's ana",
+      `Quick,
+      () => {
+        let term = parse_exp("(1 : ?)");
+        let ana = Test_Statics_Prelude.FTemp.Typ.string();
+        let live_errors = (~ana=?, ()) => {
+          let statics =
+            Haz3lcore.CachedStatics.init_from_term(
+              ~settings=CoreSettings.on,
+              ~is_dynamic_term=false,
+              ~ana?,
+              term,
+            );
+          check(int, "no static errors", 0, List.length(statics.error_ids));
+          let (_, state) =
+            Evaluator.evaluate(
+              ~eval_info=EvalInfo.of_targets(statics.targets),
+              ~env=Builtins.env_init,
+              statics.elaborated,
+            );
+          Haz3lcore.CachedStatics.with_live_typing(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            ~ana?,
+            ~sample_focus=Sample.Focus.init,
+            ~dynamics={
+              ...Dynamics.empty,
+              probe_map: EvaluatorState.get_probes(state),
+            },
+            statics,
+          ).
+            live_typing_error_ids
+          |> List.length;
+        };
+        check(int, "no live error with no expectation", 0, live_errors());
+        check(int, "a live error against String", 1, live_errors(~ana, ()));
+      },
+    ),
   ]
   /* A typfun parameter instantiated more than once takes the join of its
      instantiations: the parts they agree on survive, the rest becomes `?`. */

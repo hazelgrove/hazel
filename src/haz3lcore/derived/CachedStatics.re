@@ -142,6 +142,13 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
+/* The context statics runs under when the editor supplies none. */
+let ctx_or_default = (~is_dynamic_term, ctx: option(Ctx.t)): Ctx.t =>
+  Option.value(
+    ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
+    ctx,
+  );
+
 let init_from_term =
     (
       ~settings,
@@ -152,13 +159,14 @@ let init_from_term =
       term,
     )
     : t => {
-  let ctx_init =
-    Option.value(
-      ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
-      ctx,
-    );
   let (info_map, elaborated) =
-    Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+    Statics.mk(
+      ~ana?,
+      ~probe_ids,
+      settings,
+      ctx_or_default(~is_dynamic_term, ctx),
+      term,
+    );
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
@@ -181,6 +189,51 @@ let init_from_term =
     live_typing_info_map: Statics.Map.empty,
     live_typing_error_ids: [],
   };
+};
+
+/* The live typing pass: statics over the same term, ctx, ana and probes
+ * as the static pass that built [s], with [dynamics]' samples narrowed to
+ * [sample_focus]. Its errors are the live-reportable marks that pass finds
+ * and the static one did not. [ctx], [ana] and [is_dynamic_term] must be
+ * the ones [s] was built with. */
+let with_live_typing =
+    (
+      ~settings: CoreSettings.t,
+      ~is_dynamic_term,
+      ~ctx=?,
+      ~ana=?,
+      ~sample_focus: Sample.Focus.t,
+      ~dynamics: Dynamics.t,
+      s: t,
+    )
+    : t => {
+  let (live_typing_info_map, _) =
+    Statics.mk(
+      ~dynamics=
+        Dynamics.filter_by_focus(sample_focus, dynamics)
+        |> Dynamics.to_live_typing_map,
+      ~ana?,
+      ~probe_ids=s.probe_ids,
+      settings,
+      ctx_or_default(~is_dynamic_term, ctx),
+      s.term,
+    );
+  {
+    ...s,
+    live_typing_info_map,
+    live_typing_error_ids:
+      Statics.Map.live_typing_error_ids(
+        ~static_error_ids=s.error_ids,
+        live_typing_info_map,
+      ),
+  };
+};
+
+/* [s] carrying [from]'s live typing results. */
+let with_live_typing_of = (~from: t, s: t): t => {
+  ...s,
+  live_typing_info_map: from.live_typing_info_map,
+  live_typing_error_ids: from.live_typing_error_ids,
 };
 
 /* Recompute only `targets` from the zipper's current refractors, reusing the

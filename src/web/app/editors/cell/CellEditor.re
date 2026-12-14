@@ -19,7 +19,7 @@ module Model = {
       statics: CachedStatics.empty,
       dynamics: Language.Dynamics.empty,
       context_menu: None,
-      live_typing: Pending,
+      live_typing_ran_at: None,
       sample_focus: Pending,
     },
     result: EvalResult.Model.init,

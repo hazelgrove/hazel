@@ -40,7 +40,7 @@ let exp_show =
       statics,
       dynamics: Dynamics.empty,
       context_menu: None,
-      live_typing: Util.Calc.Pending,
+      live_typing_ran_at: None,
       sample_focus: Util.Calc.Pending,
     },
   );
@@ -76,7 +76,7 @@ let test_show =
         statics: CachedStatics.empty,
         dynamics: Dynamics.empty,
         context_menu: None,
-        live_typing: Util.Calc.Pending,
+        live_typing_ran_at: None,
         sample_focus: Util.Calc.Pending,
       },
     );

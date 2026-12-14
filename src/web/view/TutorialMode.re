@@ -241,7 +241,7 @@ module Update = {
               statics: cell.editor.statics,
               dynamics: EvalResult.Model.dynamics(cell.result),
               context_menu: cell.editor.context_menu,
-              live_typing: cell.editor.live_typing,
+              live_typing_ran_at: cell.editor.live_typing_ran_at,
               sample_focus: cell.editor.sample_focus,
             },
             result: cell.result,
