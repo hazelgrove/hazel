@@ -668,7 +668,10 @@ let finish_display =
     | [Piece.Grout(g) as pg, ...rest] when minted(g.id) =>
       let rec take = (acc, rest) =>
         switch (rest) {
-        | [p, ...tl] when is_space(p) => take([p, ...acc], tl)
+        /* only typed spaces: a pad this pass minted earlier must stay
+           where it is, or a second pass pads the gap again */
+        | [p, ...tl] when is_space(p) && !minted(Piece.id(p)) =>
+          take([p, ...acc], tl)
         | _ => (List.rev(acc), rest)
         };
       let (sps, rest) = take([], rest);

@@ -1335,8 +1335,8 @@ case ¦? ⟪end⟫   CHIPS[]
 case i¦ ⟪end⟫   CHIPS[]
 case if¦ ? ⟪then ? else ? end⟫   CHIPS[]
 case if ¦? ⟪then ? else ? end⟫   CHIPS[]
-case if |¦   CHIPS[then+else | =>+end]
-case if | ¦   CHIPS[then+else | =>+end]|},
+case if ?|¦ ? ⟪=> ? end⟫   CHIPS[then+else]
+case if ?| ¦? ⟪=> ? end⟫   CHIPS[then+else]|},
           trajectory("case if | "),
         )
       ),

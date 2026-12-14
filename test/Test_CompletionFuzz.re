@@ -440,10 +440,6 @@ let known_classes: list((string, string)) = [
      case/fun/in) removed 2026-07-15: remold_tile now tolerates the
      stale single-shard mold a reassembled orphan carries — see
      crash_stage_probe. */
-  /* finish_display is systemically non-idempotent: pass 2 re-pads
-     gaps pass 1 already padded (minted whitespace isn't in raw_ids),
-     latent live because live applies it once: pinned "l e t SP" */
-  ("PAD-IDEMPOTENCE", ""),
   /* completing a promised keyword swaps the promise for the full
      form's holes/pads (post-caret only): pinned "l e t"; the pinned
      let-blank trajectory in Test_CompletionDisplay shows the same
@@ -705,9 +701,10 @@ let crash_stage_probe = {
     | exception _ => "RAISED ? at " ++ stage^
     };
   [
-    test_case("crash stage probe", `Quick, () =>
-      check(string_testable, "stage", "case fun in ~||", out)
-    ),
+    test_case("crash stage probe", `Quick, ()
+      /* since dev's #2622 the `|` keeps a case-rule mold, so it
+         completes as a rule instead of sitting after concave grout */
+      => check(string_testable, "stage", "case fun in || ? => ? end", out)),
   ];
 };
 
@@ -772,24 +769,23 @@ let tests = [
         "c a s e SP n SP \"",
         "" /* FIXED: Inner-caret host prefers the token side */,
       ),
-      /* INV 4 PAD-IDEMPOTENCE: second finish_display pass re-pads the
-         `= ?` gap its first pass already padded (minted whitespace
-         isn't in raw_ids). The trailing SP keeps the promise from
-         re-expanding, isolating the pad bug from CONSTANCY */
+      /* INV 4 PAD-IDEMPOTENCE: a second finish_display pass re-padded
+         the `= ?` gap, because reorder moved minted holes past the
+         first pass's pads. The trailing SP keeps the promise from
+         re-expanding, isolating the pad from CONSTANCY */
       known_case(
         "finish_display re-pads",
         "l e t SP",
-        "PAD-IDEMPOTENCE once=let ? = ? in ? twice=let ? =  ? in ?",
+        "" /* FIXED: reorder moves holes only past typed spaces */,
       ),
-      /* INV 5 CONSTANCY(post-caret) + INV 4: typing the promised `t`
+      /* INV 5 CONSTANCY(post-caret): typing the promised `t`
          of le¦⟪t ⟫ materializes the let form — the promise is swapped
          for the full form's holes/pads (accepted UX per the pinned
          let-blank trajectory, tracked here as a constancy exception) */
       known_case(
         "keyword materialization expands promise",
         "l e t",
-        "PAD-IDEMPOTENCE once=let ? = ? in ? twice=let ? =  ? in ? "
-        ++ "| CONSTANCY(post-caret)",
+        "CONSTANCY(post-caret)",
       ),
       /* INV 2 PRE-CARET(inner), op-glom variant with `|`: raw shows
          the typed `|` before the caret, display shows the pad */
