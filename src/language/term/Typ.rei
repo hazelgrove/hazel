@@ -266,10 +266,11 @@ let normalize:
    you need to desugar Sig types without stripping Parens wrappers. */
 let desugar_sig: (Ctx.t, t) => t;
 
-/* [has_fun] with lazy alias resolution: resolves Var heads on demand
-   instead of pre-normalizing the whole type. Rec binders shadow their
-   name, so bound occurrences don't re-expand through the outer context. */
-let has_fun_up_to_aliases: (Ctx.t, t) => bool;
+/* Whether a value of the type may hold a function: [has_fun], resolving
+   alias heads on demand, where a type variable may stand for a function
+   type. Rec binders shadow their name, so bound occurrences don't
+   re-expand through the outer context. */
+let may_have_fun: (Ctx.t, t) => bool;
 
 /* Equality up to alias expansion, WITHOUT deep normalization: the decision
    procedure for `fast_equal(normalize(ctx, a), normalize(ctx, b))` that
