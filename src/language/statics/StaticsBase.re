@@ -335,10 +335,7 @@ let should_emit_nomeet_mark =
     (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
   switch (ana.term) {
   | Unknown(SynSwitch) => true
-  | _ =>
-    Option.is_none(
-      Typ.meet(ctx, ana, syn_no_meet),
-    )
+  | _ => Option.is_none(Typ.meet(ctx, ana, syn_no_meet))
   };
 };
 

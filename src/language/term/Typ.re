@@ -209,7 +209,6 @@ let is_sig = (typ: t): bool =>
   | DrvQuoteTy(_)
   | List(_)
   | Label(_)
-  | ExplicitNonlabel
   | Prod(_)
   | Var(_)
   | Sum(_)
@@ -218,7 +217,6 @@ let is_sig = (typ: t): bool =>
   | Rec(_)
   | Parens(_)
   | Projector(_)
-  | TupLabel(_)
   | Arrow(_)
   | ProdProjection(_)
   | ProdExtension(_) => false

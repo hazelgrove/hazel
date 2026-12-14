@@ -256,9 +256,10 @@ and uexp_to_info_map =
        as it is. */
     let (elab_syn_ty, elab_term) =
       switch (mismatch) {
-      | Some(_) when !Typ.is_syn_plus(ana) =>
-        let settled = ana_skip_explicit_nonlabel(ana);
-        (settled, ascribe(ctx, elab_term, elab_syn_ty, Some(settled)));
+      | Some(_) when !Typ.is_syn_plus(ana) => (
+          ana,
+          ascribe(ctx, elab_term, elab_syn_ty, Some(ana)),
+        )
       | _ => (elab_syn_ty, elab_term)
       };
     let self_id = Exp.rep_id(user_term);
@@ -996,7 +997,8 @@ and uexp_to_info_map =
                 switch (unexpected(e), rest) {
                 | (true, _) => (
                     acc_es @ [(None, e)],
-                    acc_tys @ [Unknown(Internal) |> Typ.temp],
+                    acc_tys
+                    @ [Grammar.Unlabeled(Unknown(Internal) |> Typ.temp)],
                     rest,
                   )
                 | (false, [(e', ty), ...rest]) => (
@@ -1032,13 +1034,21 @@ and uexp_to_info_map =
                 (name, (inferred, e)) =>
                   unexpected(e) ? (inferred, e) : (Some(name), e),
               );
-            let own_label_on = (e: TupleEntry.t(Exp.t), ty: Typ.t) =>
+            let own_label_on =
+                (e: TupleEntry.t(Exp.t), ty: TupleEntry.t(Typ.t))
+                : option(TupleEntry.t(Typ.t)) =>
               switch (
                 TupleEntry.known_label_name(e),
                 Typ.match_tup_label(ty),
               ) {
               | (Some(name), None) =>
-                Some(TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp)
+                Some(
+                  Labeled(
+                    IdTagged.IdTag.temp(),
+                    Label.temp(Label(name)),
+                    TupleEntry.value(ty),
+                  ),
+                )
               | _ => None
               };
             let fitted =
@@ -1064,7 +1074,8 @@ and uexp_to_info_map =
               let ana_tys =
                 Option.map(ana_tys, ~f=tys =>
                   List.map2_exn(inferred_es, tys, ~f=((_, e), ty) =>
-                    unexpected(e) ? Unknown(Internal) |> Typ.temp : ty
+                    unexpected(e)
+                      ? Grammar.Unlabeled(Unknown(Internal) |> Typ.temp) : ty
                   )
                 );
               (inferred_es, ana_tys, false);
@@ -1076,7 +1087,7 @@ and uexp_to_info_map =
           ana_tys,
           ~default=
             List.init(List.length(inferred_es), ~f=_ =>
-              Unknown(Internal) |> Typ.temp
+              Grammar.Unlabeled(Unknown(Internal) |> Typ.temp)
             ),
         );
       let es = List.map(~f=snd, inferred_es);
@@ -1105,7 +1116,9 @@ and uexp_to_info_map =
                 value_info,
                 m,
               );
-            let with_label = (label: option(Label.t)) =>
+            let with_label =
+                (label: option(Label.t))
+                : (TupleEntry.t(Typ.t), TupleEntry.t(Typ.t)) =>
               switch (label) {
               | Some(l) => (
                   Labeled(IdTagged.IdTag.temp(), l, value_info.elab_syn_ty),
@@ -1948,7 +1961,8 @@ and uexp_to_info_map =
           let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
           switch (norm |> Typ.term_of) {
           | Prod(syns) when List.length(syns) == num_vars =>
-            syns |> List.for_all(~f=arrow_like)
+            syns
+            |> List.for_all(~f=entry => arrow_like(TupleEntry.value(entry)))
           | _ when arrow_like(norm) => num_vars == 1
           | _ => false
           };
@@ -3320,7 +3334,10 @@ and upat_to_info_map =
                   Labeled(IdTagged.IdTag.temp(), l, info.elab_syn_ty),
                   Labeled(IdTagged.IdTag.temp(), l, info.syn_ty),
                 )
-              | None => (Unlabeled(info.elab_syn_ty), Unlabeled(info.syn_ty))
+              | None => (
+                  Unlabeled(info.elab_syn_ty),
+                  Unlabeled(info.syn_ty),
+                )
               };
             /* While either label is unknown the entry may not match its
                field at all, as a hole may not */

@@ -9,7 +9,8 @@ let t = (term: Typ.term): Typ.t => Typ.fresh(term);
 let ty_int = () => t(Atom(Int));
 let ty_bool = () => t(Atom(Bool));
 let arrow = (a, b) => t(Arrow(a, b));
-let labeled = (l, ty) => t(TupLabel(t(Label(l)), ty));
+let labeled = (l, ty) => Typ.labeled_entry(l, ty);
+let prod = entries => t(Prod(entries));
 let sum = (cs: list((string, option(Typ.t)))): Typ.t =>
   t(
     Sum(
@@ -250,8 +251,8 @@ let tests = (
     ),
     same(
       "a copy with every id replaced",
-      t(Prod([labeled("x", ty_int()), labeled("y", ty_bool())])),
-      t(Prod([labeled("x", ty_int()), labeled("y", ty_bool())])),
+      prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
+      prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
     ),
     same(
       "an unknown's provenance does not count",
@@ -266,14 +267,23 @@ let tests = (
     ),
     differ(
       "different labels",
-      labeled("x", ty_int()),
-      labeled("y", ty_int()),
+      prod([labeled("x", ty_int())]),
+      prod([labeled("y", ty_int())]),
+    ),
+    differ(
+      "a labeled field and an unlabeled one",
+      prod([labeled("x", ty_int())]),
+      prod([Unlabeled(ty_int())]),
     ),
     differ("a list and its element", t(List(ty_int())), ty_int()),
     differ(
       "one more field",
-      t(Prod([ty_int(), ty_bool()])),
-      t(Prod([ty_int(), ty_bool(), ty_int()])),
+      prod([Unlabeled(ty_int()), Unlabeled(ty_bool())]),
+      prod([
+        Unlabeled(ty_int()),
+        Unlabeled(ty_bool()),
+        Unlabeled(ty_int()),
+      ]),
     ),
     {
       let a = TyVar.of_written("a");

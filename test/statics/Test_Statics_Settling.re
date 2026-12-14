@@ -528,13 +528,7 @@ let tests = (
       fun
       | Parens({term: Parens(_), _}) => true
       | _ => false,
-      ~syn=
-        T.(
-          prod([
-            tup_label(label("a"), int()),
-            tup_label(label("b"), int()),
-          ])
-        ),
+      ~syn=T.(prod_entries([labeled("a", int()), labeled("b", int())])),
       ~elab_syn=T.int(),
     ),
     ascriptions(
