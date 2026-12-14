@@ -1137,7 +1137,7 @@ let ^dig = {
         Html.button([Attr.on_click(Robot), Attr.title("Dig's robot, in Hazel, plays (R)")], [Html.text(if m.bot then "🤖 stop" else "🤖 Hazel plays")])
       ])
     ]));
-  let expand = Functional(fun m : Model -> let g = game_of(m) in (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over));
+  let expand = Functional(fun m : Model -> case m.play | Waiting => (score = 0., gems = 10., lives = 3., level = 0., over = false) | Playing(g) => (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over) end);
   let shape = Block(90, 42)
 } in
 

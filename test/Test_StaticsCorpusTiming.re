@@ -338,6 +338,9 @@ let tests = (
       | Some("phases") => List.iter(phases, programs)
       | Some("maketerm-ab") => List.iter(maketerm_ab, programs)
       | Some("jit") => List.iter(jit, programs)
+      | Some("dig-fix") =>
+        phases(List.nth(programs, 1));
+        eval_show(List.nth(programs, 1));
       | Some("eval-show") =>
         List.iter(
           eval_show,

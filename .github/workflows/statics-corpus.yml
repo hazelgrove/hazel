@@ -20,7 +20,7 @@ jobs:
       - name: Time the statics
         run: |
           ulimit -s unlimited || ulimit -s 1000000
-          STATICS_CORPUS=eval-show node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+          STATICS_CORPUS=dig-fix node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsCorpusTiming --verbose 2>&1 | tee corpus.log
           grep -E 'STATICS-CORPUS|STATICS-PHASE|STATICS-MAKETERM|STATICS-JIT|STATICS-RESULT' corpus.log > corpus-lines.log || true
       - name: Profile one Gnome World load (parse, MakeTerm, statics, evaluation)
