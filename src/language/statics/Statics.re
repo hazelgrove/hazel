@@ -2046,7 +2046,11 @@ and uexp_to_info_map =
       switch (custom_statics) {
       | Some(kind) =>
         CustomStatics.custom_statics_deferred_ap(
-          ~elab_term=DeferredAp(fn_elab, args) |> rewrap,
+          /* The arguments as written (deferrals and labels), without
+             their secondary. */
+          ~elab_term=
+            DeferredAp(fn_elab, List.map(~f=exp_without_secondary, args))
+            |> rewrap,
           ~ctx,
           ~ancestors=ancestors_inclusive,
           ~fn_info=fn,
