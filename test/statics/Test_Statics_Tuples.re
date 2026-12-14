@@ -242,8 +242,16 @@ module ExplicitlyUnlabeledTuples = {
 let tests = (
   "Statics.Tuples",
   [
-    test_case("Dot rejects explicit nonlabels", `Quick, () =>
-      List.iter(["(a=1)._", "[(a=1)]._", "[?]._"], ~f=program =>
+    test_case("Dot and type projection reject explicit nonlabels", `Quick, () =>
+      List.iter(
+        [
+          "(a=1)._",
+          "[(a=1)]._",
+          "[?]._",
+          {|let x : (a=Int)._ = "wrong" in x|},
+          "let x : ?._ = 1 in x",
+        ],
+        ~f=program =>
         check(
           Alcotest.bool,
           program,

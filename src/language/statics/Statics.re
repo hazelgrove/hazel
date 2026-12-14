@@ -3769,12 +3769,19 @@ and resolved_utyp_to_info_map =
       | _ => None
       };
     let marks =
-      switch (labels, label.term) {
-      | (Some(labels), Label(name))
-          when !List.mem(labels, name, ~equal=String.equal) => [
-          Mark.InvalidLabel(name, labels),
-        ]
-      | _ => []
+      switch (label.term) {
+      | Label(name) =>
+        switch (labels) {
+        | Some(labels) when !List.mem(labels, name, ~equal=String.equal) => [
+            Mark.InvalidLabel(name, labels),
+          ]
+        | _ => []
+        }
+      /* `_` leaves an entry unlabeled; it names no field to project */
+      | ExplicitNonlabel => [Mark.BadLabel(Label(label))]
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => []
       };
     let m =
       label_to_info_map(
