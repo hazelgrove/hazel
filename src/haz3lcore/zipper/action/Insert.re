@@ -150,17 +150,11 @@ let insert_shard =
     );
   };
 
-/* Replace `d`-neighbor shard with a new one based on token `t`.
- * `~id` overrides the default id choice (adjacent monotile or fresh);
- * used by merge_or_noop to keep a tile's id through a shard merge. */
+/* Replace `d`-neighbor shard with a new one based on token `t` */
 let replace_shard =
-    (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
+    (~auto_indent: bool=true, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) => {
-  let id =
-    switch (id) {
-    | Some(id) => id
-    | None => Zipper.adjacent_monotile_or_new_id(d, z)
-    };
+  let id = Zipper.adjacent_monotile_or_new_id(d, z);
   let+ z = delete(d, z);
   insert_shard(~auto_indent, ~id, ~d, t, z, ~root);
 };
@@ -387,29 +381,12 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 let merge_or_noop = (z: t, ~root): t =>
   switch (will_merge(z)) {
   | Some((l, r)) =>
-    /* When the merged tokens are two shards of the same tile (e.g. the
-     * `(` and `)` of an ap collapsing into the nullary-ap token `()`
-     * when its argument is deleted), keep that tile's id so state keyed
-     * on the enclosing term's id (e.g. probes) survives the merge.
-     * Otherwise replace_shard picks the id (right monotile or fresh). */
-    let id =
-      switch (Zipper.generalized_neighbors(z)) {
-      | (Some(Tile(lt)), Some(Tile(rt)))
-          when lt.id == rt.id && Tile.arity(lt) > 1 =>
-        Some(lt.id)
-      | (Some(Tile(_)), Some(Tile(_))) => None
-      | (
-          None | Some(Grout(_) | Secondary(_) | Projector(_)),
-          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
-        )
-      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
-        None
-      };
-    /* We remove the left manually, and then replace the right */
+    /* Choose the id before deleting: the merge may keep the tile id
+     * shared by both neighbors (see Zipper.merge_id) */
+    let id = Zipper.merge_id(z);
     let z = Zipper.delete(Left, z) |> Option.value_exn;
-    let z =
-      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
-      |> Option.value_exn;
+    let z = Zipper.delete(Right, z) |> Option.value_exn;
+    let z = insert_shard(~id, ~d=Right, Token.append(l, r), z, ~root);
     let z = Caret.set(Inner(Token.length(l) - 1), z);
     /* Regrouting direction needed to merge prefixs into infix eg ! */
     remold_regrout(Right, z, ~root);
