@@ -65,7 +65,7 @@ let written_focus = (goal: Picker.Goal.t, n, ~exp: string): (string, int) =>
       step: {term: EvalStep, _},
     }) =>
     check(string, "focuses on", exp, Test_ProofMap.print_exp(node));
-    (Test_ProofMap.print_exp(selector), index);
+    (Test_ProofMap.print_exp(Shown.exp(selector)), index);
   | Some(_) => Alcotest.fail("taking the step writes something else")
   | None => Alcotest.fail("taking the step writes nothing")
   };

@@ -1261,12 +1261,6 @@ let tpat_view =
 /* A proof step's goal coming in and going out, where an expression shows
  * its type, under the highest-priority mark the checker recorded there. */
 let proof_view = (~globals, ~proof_map: ProofMap.t, info: Info.proof) => {
-  let view_exp_box = ProofMarkView.view_exp(~globals);
-  let opt_exp = (label: string, e: option(Exp.t)): list(Node.t) =>
-    switch (e) {
-    | Some(e) => [text(label), view_exp_box(e)]
-    | None => [text(label), text("—")]
-    };
   switch (ProofMap.lookup(info.id, proof_map)) {
   | Some({
       incoming,
@@ -1275,8 +1269,19 @@ let proof_view = (~globals, ~proof_map: ProofMap.t, info: Info.proof) => {
       outgoing,
       marks,
       obligations: _,
-      ctx: _,
+      ctx,
     }) =>
+    let opt_exp = (label: string, e: option(Exp.t)): list(Node.t) =>
+      switch (e) {
+      | Some(e) => [
+          text(label),
+          ProofMarkView.view_exp(
+            ~globals,
+            Shown.fold(SemanticCtx.get_env(ctx), e),
+          ),
+        ]
+      | None => [text(label), text("—")]
+      };
     let body = opt_exp("in:", incoming) @ opt_exp("out:", outgoing);
     switch (ProofMark.highest(marks)) {
     | Some(m) => div_err(ProofMarkView.message(~globals, m) @ body)

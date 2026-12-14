@@ -1289,7 +1289,7 @@ module State = {
                   Proof.fresh(
                     Picker.Terms.assume(
                       ~name="h",
-                      ~exp=Exp.fresh(EmptyHole),
+                      ~exp=Shown.as_written(Exp.fresh(EmptyHole)),
                     ),
                   )
                 | _ => cont(p)
@@ -2062,7 +2062,7 @@ module Insertion = {
         let out =
           insert(
             ~src=implication,
-            Picker.Terms.assume(~name="h", ~exp=hole()),
+            Picker.Terms.assume(~name="h", ~exp=Shown.as_written(hole())),
           );
         check_contains(~msg="the step", out, "assume h = ? =>");
         check_contains(
@@ -2078,7 +2078,7 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src="theorem t = forall x -> x == x proof ? in t",
-          Picker.Terms.generalize(~exp=hole()),
+          Picker.Terms.generalize(~exp=Shown.as_written(hole())),
         ),
         "generalize ?",
       )
@@ -2089,7 +2089,7 @@ module Insertion = {
         reparsed(
           insert(
             ~src=implication,
-            Picker.Terms.assume(~name="h", ~exp=hole()),
+            Picker.Terms.assume(~name="h", ~exp=Shown.as_written(hole())),
           ),
         )
       ) {
@@ -2146,20 +2146,24 @@ module Insertion = {
           (
             "assume",
             implication,
-            Picker.Terms.assume(~name="h", ~exp=hole()),
+            Picker.Terms.assume(~name="h", ~exp=Shown.as_written(hole())),
           ),
-          ("generalize", implication, Picker.Terms.generalize(~exp=hole())),
+          (
+            "generalize",
+            implication,
+            Picker.Terms.generalize(~exp=Shown.as_written(hole())),
+          ),
           /* Revert is picked, not typed, but focused the same way so the
            * pick can be adjusted. */
           (
             "revert",
             implication,
-            Picker.Terms.revert(~exp=parse_exp("x == 2")),
+            Picker.Terms.revert(~exp=Shown.as_written(parse_exp("x == 2"))),
           ),
           (
             "have",
             "theorem t = forall x -> x == 1 proof ? in t",
-            Picker.Terms.have(~name="h", ~exp=hole()),
+            Picker.Terms.have(~name="h", ~exp=Shown.as_written(hole())),
           ),
         ],
       )
@@ -2178,7 +2182,10 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src=implication,
-          Picker.Terms.assume(~name="h", ~exp=parse_exp("x == 2")),
+          Picker.Terms.assume(
+            ~name="h",
+            ~exp=Shown.as_written(parse_exp("x == 2")),
+          ),
         ),
         "assume h = x == 2 =>",
       )
@@ -2188,7 +2195,7 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src="theorem t = forall x -> x == 1 proof ? in t",
-          Picker.Terms.revert(~exp=parse_exp("x == 1")),
+          Picker.Terms.revert(~exp=Shown.as_written(parse_exp("x == 1"))),
         ),
         "revert x == 1 =>",
       )
@@ -2199,7 +2206,7 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src="theorem t = forall x -> x == x proof ? in t",
-          Picker.Terms.generalize(~exp=parse_exp("x")),
+          Picker.Terms.generalize(~exp=Shown.as_written(parse_exp("x"))),
         ),
         "generalize x =>",
       )
@@ -2211,7 +2218,7 @@ module Insertion = {
         let out =
           insert(
             ~src="theorem t = forall x -> x == 1 proof ? in t",
-            Picker.Terms.have(~name="h", ~exp=hole()),
+            Picker.Terms.have(~name="h", ~exp=Shown.as_written(hole())),
           );
         check_contains(~msg="the name and proposition", out, "have h = ?");
         check_contains(~msg="an open subproof", out, "proof ?");
@@ -2226,7 +2233,7 @@ module Insertion = {
         reparsed(
           insert(
             ~src="theorem t = forall x -> x == 1 proof ? in t",
-            Picker.Terms.have(~name="h", ~exp=hole()),
+            Picker.Terms.have(~name="h", ~exp=Shown.as_written(hole())),
           ),
         )
       ) {
@@ -2252,7 +2259,10 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src="theorem t = forall x -> x == 1 proof ? in t",
-          Picker.Terms.have(~name="h", ~exp=parse_exp("1 == 1")),
+          Picker.Terms.have(
+            ~name="h",
+            ~exp=Shown.as_written(parse_exp("1 == 1")),
+          ),
         ),
         "have h = 1 == 1 proof ?",
       )
@@ -2262,7 +2272,10 @@ module Insertion = {
         reparsed(
           insert(
             ~src=implication,
-            Picker.Terms.assume(~name="h", ~exp=parse_exp("x == 2")),
+            Picker.Terms.assume(
+              ~name="h",
+              ~exp=Shown.as_written(parse_exp("x == 2")),
+            ),
           ),
         )
       ) {
@@ -2285,7 +2298,7 @@ module Insertion = {
         let pick = row => {
           let term =
             Picker.Terms.focus(
-              ~selector=parse_exp("2 + 2"),
+              ~selector=Shown.as_written(parse_exp("2 + 2")),
               ~index=0,
               Proof.fresh(EvalStep),
             );
@@ -4236,7 +4249,7 @@ module Offers = {
           Some("2"),
           Picker.Ghost.mk(goal, ~selected=Picker.Goal.selected(goal))
           |> Option.map(~f=(g: Picker.Ghost.t) =>
-               print(Stepper.Update.shown_ghost(goal, g))
+               print(Shown.exp(Stepper.Update.shown_ghost(goal, g)))
              ),
         );
       },
@@ -4341,7 +4354,7 @@ module Offers = {
           Some("1 + len(ys)"),
           Picker.Ghost.mk(goal, ~selected=Picker.Goal.selected(goal))
           |> Option.map(~f=(g: Picker.Ghost.t) =>
-               print(Stepper.Update.shown_ghost(goal, g))
+               print(Shown.exp(Stepper.Update.shown_ghost(goal, g)))
              ),
         );
       },
@@ -4369,10 +4382,12 @@ module Offers = {
           "the call's result, not a piece of it at the pair's place",
           "1 + 2",
           print(
-            Stepper.Update.shown_result(
-              goal,
-              ~acts_on=Some(call),
-              parse_exp("1 + 2 == 3"),
+            Shown.exp(
+              Stepper.Update.shown_result(
+                goal,
+                ~acts_on=Some(call),
+                parse_exp("1 + 2 == 3"),
+              ),
             ),
           ),
         );

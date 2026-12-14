@@ -84,6 +84,17 @@ module Status = {
  * checked again, and an exit that would mark a step, the wrapper's own
  * included, or leave the obligation pending shows disabled, as does one
  * on a proof not checked yet. */
+/* An obligation's goal as the user sees it, in the scope of the step that
+ * incurred it. */
+let shown_goal = (~proof_map: ProofMap.t, ob: Obligation.t): Shown.t => {
+  let env =
+    switch (ProofMap.lookup(ob.origin, proof_map)) {
+    | Some({ctx, _}) => SemanticCtx.get_env(ctx)
+    | None => Environment.empty
+    };
+  Shown.fold(env, ob.goal);
+};
+
 module Exits = {
   /* One exit. With no patch it shows disabled, its title saying why. */
   type t = {
@@ -129,11 +140,9 @@ module Exits = {
     );
 
   /* The goal, fit to write into the program, as in
-   * `StepperPicker.Terms.embed_exp`. The goal is a slice of the program
-   * and carries its tiles' ids: written in verbatim, one id would land on
-   * two tiles, which crashes the view. */
-  let embed_goal = (ob: Obligation.t): Exp.t =>
-    ob.goal |> Substitution.in_exp(Environment.empty) |> Exp.replace_all_ids;
+   * `StepperPicker.Terms.embed_exp`. */
+  let embed_goal = (~ctx: ctx, ob: Obligation.t): Exp.t =>
+    StepperPicker.Terms.embed_exp(shown_goal(~proof_map=ctx.proof_map, ob));
 
   /* The proof region the exits wrap: the whole step chain of the
    * innermost scope holding the step that incurred the obligation. It has
@@ -197,7 +206,7 @@ module Exits = {
    * name nothing in scope at the step that needs it has, so the fact
    * hides nothing there and nothing between hides it. */
   let have = (~ctx: ctx, ob: Obligation.t, region: Proof.t): (Proof.t, Exp.t) => {
-    let goal = embed_goal(ob);
+    let goal = embed_goal(~ctx, ob);
     let name =
       switch (
         ProofMap.lookup(ob.origin, ctx.proof_map),
@@ -222,8 +231,8 @@ module Exits = {
    * case split on a bool, checked like any other, and typed as a `case`
    * with its scrutinee and patterns. */
   let split =
-      (~ctx as _: ctx, ob: Obligation.t, region: Proof.t): (Proof.t, Exp.t) => {
-    let goal = embed_goal(ob);
+      (~ctx: ctx, ob: Obligation.t, region: Proof.t): (Proof.t, Exp.t) => {
+    let goal = embed_goal(~ctx, ob);
     let cases = [
       (Pat.fresh(Atom(Bool(true))), region),
       (Pat.fresh(Atom(Bool(false))), Proof.fresh(EmptyHole)),

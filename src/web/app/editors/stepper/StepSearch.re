@@ -242,11 +242,13 @@ let rec arithmetic = (e: Exp.t): bool =>
  * ascriptions, as it is compared. */
 module Prepared = {
   type t = {
+    env: Environment.t(Exp.t),
     written: Exp.t,
     compared: Exp.t,
   };
 
-  let mk = (written: Exp.t): t => {
+  let mk = (~env: Environment.t(Exp.t), written: Exp.t): t => {
+    env,
     written,
     compared: comparable(written),
   };
@@ -275,7 +277,11 @@ module Prepared = {
       : Picker.EvalSteps.checker_idx(p.written, node)
         |> Option.map(~f=index =>
              Proof.fresh(
-               Picker.Terms.focus(~selector=node, ~index, Proof.fresh(step)),
+               Picker.Terms.focus(
+                 ~selector=Shown.fold(p.env, node),
+                 ~index,
+                 Proof.fresh(step),
+               ),
              )
            );
 };
@@ -393,7 +399,7 @@ let candidates =
     : list((move, Proof.t)) => {
   let env = Picker.Goal.env(goal);
   let statics = Picker.Goal.statics(goal);
-  let p = Prepared.mk(from.goal);
+  let p = Prepared.mk(~env, from.goal);
   let within = Prepared.parts(p, part);
   let part_compared =
     switch (within) {
@@ -449,7 +455,12 @@ let candidates =
     && arithmetic(wanted_part)
     && algebra(part_compared, wanted_part)
       ? Option.to_list(
-          at(part, Picker.Terms.algebrite_step(~replacement=wanted_part)),
+          at(
+            part,
+            Picker.Terms.algebrite_step(
+              ~replacement=Shown.fold(env, wanted_part),
+            ),
+          ),
         )
       : [];
   /* In an arithmetic equation the algebra check equates the sides of,
@@ -466,7 +477,12 @@ let candidates =
            has_variable(side) || !goal.settings.evaluation.write_out_steps
              ? Exp.find_by_id(Exp.rep_id(side), part)
                |> Option.bind(~f=node =>
-                    at(node, Picker.Terms.algebrite_step(~replacement=other))
+                    at(
+                      node,
+                      Picker.Terms.algebrite_step(
+                        ~replacement=Shown.fold(env, other),
+                      ),
+                    )
                   )
              : None
          )
@@ -661,7 +677,7 @@ module Suggestions = {
       | Some([]) => t
       | _ when !continue_() => t
       | None =>
-        let p = Prepared.mk(goal.written);
+        let p = Prepared.mk(~env=Picker.Goal.env(goal), goal.written);
         loop({
           ...t,
           pending:
@@ -796,7 +812,14 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
       ) {
       | Some(part) =>
         let (selector, index) =
-          Occurrence.generalize(~statics, ~env, ~index, selector, part, from);
+          Shown.generalize(
+            ~statics,
+            ~env,
+            ~index,
+            Shown.as_written(selector),
+            part,
+            from,
+          );
         Proof.fresh(Picker.Terms.focus(~selector, ~index, body));
       | None => step
       };

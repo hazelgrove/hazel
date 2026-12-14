@@ -325,7 +325,7 @@ module Update = {
    * is at the same place in both, and what is there in the result is what
    * the step made of it. */
   let shown_result =
-      (goal: Picker.Goal.t, ~acts_on: option(Exp.t), result: Exp.t): Exp.t => {
+      (goal: Picker.Goal.t, ~acts_on: option(Exp.t), result: Exp.t): Shown.t => {
     let rec path = (id, e: Exp.t): option(list(int)) =>
       Id.equal(Exp.rep_id(e), id)
         ? Some([])
@@ -354,21 +354,24 @@ module Update = {
       | Some(node) => path_of(node)
       | None => Some([])
       };
-    switch (selected, acted) {
-    | (Some(selected), Some(acted)) =>
-      follow(is_prefix(acted, selected) ? acted : selected, result)
-      |> Option.value(~default=result)
-    | (Some(_), None)
-    | (None, _) => result
-    };
+    Picker.Goal.shown(
+      goal,
+      switch (selected, acted) {
+      | (Some(selected), Some(acted)) =>
+        follow(is_prefix(acted, selected) ? acted : selected, result)
+        |> Option.value(~default=result)
+      | (Some(_), None)
+      | (None, _) => result
+      },
+    );
   };
 
   /* What the box's ghost shows: what Tab's step makes of the selected
    * part, or of the goal with nothing selected. That is the ghost's own
    * result already (`Picker.Ghost.mk`), unlike a use's, which is the
    * whole goal and so goes through `shown_result`. */
-  let shown_ghost = (_goal: Picker.Goal.t, g: Picker.Ghost.t): Exp.t =>
-    g.result;
+  let shown_ghost = (goal: Picker.Goal.t, g: Picker.Ghost.t): Shown.t =>
+    Picker.Goal.shown(goal, g.result);
 
   /* A part as the goal editor marks it. */
   let ends = (part: Occurrence.t): StepperEditor.Deco.part => {
@@ -1176,12 +1179,17 @@ module View = {
     /* Focus leaves the stepper for the editor holding the program. */
     | ReturnToEditor;
 
-  let code = (~globals: Globals.t, any: Any.t) =>
+  let code_any = (~globals: Globals.t, any: Any.t) =>
     CodeViewable.view_any(
       ~globals,
       ~settings=CodeViewable.read_only_settings(globals.settings.core),
       any,
     );
+
+  let code = (~globals: Globals.t, e: Shown.t) =>
+    code_any(~globals, Exp(Shown.exp(e)));
+
+  let truth = Shown.as_written(Exp.fresh(Atom(Bool(true))));
 
   /* A dashed arrow from just under a part of a goal, `start` pixels from
    * the goal's first column, down and right to the middle of a box below,
@@ -1361,24 +1369,14 @@ module View = {
       quiet(
         ~clss="split-true",
         ~equiv=div_c("equiv", [Node.text("≡")]),
-        [
-          div_c(
-            "step-output",
-            [code(~globals, Exp(Exp.fresh(Atom(Bool(true)))))],
-          ),
-        ],
+        [div_c("step-output", [code(~globals, truth)])],
       );
 
     let target = (~globals) =>
       quiet(
         ~clss="target-step",
         ~equiv=div_c("equiv", [Node.text("≡?")]),
-        [
-          div_c(
-            "step-output",
-            [code(~globals, Exp(Exp.fresh(Atom(Bool(true)))))],
-          ),
-        ],
+        [div_c("step-output", [code(~globals, truth)])],
       );
 
     /* The repairs a broken step offers beyond what its line has (the
@@ -1489,12 +1487,12 @@ module View = {
           ~edit_syntax: Picker.Patches.patch => Ui_effect.t(unit),
           ~exits: list(Obligations.Exits.t),
           ~toggle: Ui_effect.t(unit),
+          ~proof_map: ProofMap.t,
           ob: Obligation.t,
         ) => {
       let (_, label) = kind(ob.kind);
       let code = code(~globals);
-      let goal = ob.goal;
-      let truth = Exp.fresh(Atom(Bool(true)));
+      let goal = Obligations.shown_goal(~proof_map, ob);
       /* Closed by evaluating it or citing a fact, so the step acts on all
        * of the goal. */
       let closed = justification =>
@@ -1503,7 +1501,7 @@ module View = {
           ~status=Clean,
           ~show_equiv=true,
           ~delete=None,
-          ~editor_view=div_c("step-acts-on-whole", [code(Exp(goal))]),
+          ~editor_view=div_c("step-acts-on-whole", [code(goal)]),
           ~justification=Node.text(justification),
           (),
         )
@@ -1511,7 +1509,7 @@ module View = {
           Row.quiet(
             ~clss="condition-closed",
             ~equiv=div_c("equiv", [Node.text("≡")]),
-            [div_c("step-output", [code(Exp(truth))])],
+            [div_c("step-output", [code(truth)])],
           ),
         ];
       let exit = (e: Obligations.Exits.t) =>
@@ -1554,7 +1552,7 @@ module View = {
             Row.quiet(
               ~clss="condition-goal",
               ~equiv=div_c("equiv", [Node.text("≡")]),
-              [div_c("step-output", [code(Exp(goal))])],
+              [div_c("step-output", [code(goal)])],
             ),
             Row.quiet(
               ~clss="condition-missing",
@@ -1813,7 +1811,7 @@ module View = {
         )
         : Node.t => {
       let tab = current(~tabs, box);
-      let code = (e: Exp.t) => code(~globals, Exp(e));
+      let code = code(~globals);
       let tab_bar =
         div_c(
           "box-tabs",
@@ -1979,7 +1977,7 @@ module View = {
             ],
             switch (item) {
             | Complete(name) => [
-                code(Exp.fresh(Var(name))),
+                code(Shown.as_written(Exp.fresh(Var(name)))),
                 div_c(
                   "box-item-note",
                   [
@@ -2001,7 +1999,7 @@ module View = {
               ]
             | Reach(steps) => [
                 switch (Update.wanted(box.editor)) {
-                | Some(typed) => code(typed)
+                | Some(typed) => code(Shown.as_written(typed))
                 | None => Node.none
                 },
                 div_c(
@@ -2197,17 +2195,20 @@ module View = {
       : list(Node.t) => {
     let take_focus = f => signal(MakeActive(f));
     let focused = f => selected == Some(f);
+    let code_any = code_any(~globals);
     let code = code(~globals);
     /* The parts of a block's bar: the step's keyword, the plain words of
      * its sentence, and code the checker derived. */
     let bar_keyword = text => div_c("step-arm-keyword", [Node.text(text)]);
     let bar_word = text => div_c("step-arm-word", [Node.text(text)]);
-    let derived = any => div_c("step-arm-code", [code(any)]);
-    let derived_name = name => derived(Exp(Exp.fresh(Var(name))));
+    let derived = e => div_c("step-arm-code", [code(e)]);
+    let derived_typ = ty => div_c("step-arm-code", [code_any(Typ(ty))]);
+    let derived_name = name =>
+      derived(Shown.as_written(Exp.fresh(Var(name))));
     /* `: <type>`, the type the statics gave the term `id`. */
     let typed_of = (id: Id.t) =>
       switch (Statics.Map.ty_of(id, info_map)) {
-      | Some(ty) => [bar_word(":"), derived(Typ(ty))]
+      | Some(ty) => [bar_word(":"), derived_typ(ty)]
       | None => []
       };
     /* `: <type>` for a variable a step binds, as its body's first row
@@ -2220,7 +2221,7 @@ module View = {
              Ctx.lookup_var(SemanticCtx.get_ctx(ctx), x)
            )
         |> Option.map(~f=(entry: Ctx.var_entry) =>
-             [bar_word(":"), derived(Typ(entry.typ))]
+             [bar_word(":"), derived_typ(entry.typ)]
            )
         |> Option.value(~default=[])
       | _ => []
@@ -2344,7 +2345,7 @@ module View = {
               ~focused=focused(focus),
               sub,
             )
-          | None => div_c("proof-form-arg-static", [code(fallback)])
+          | None => div_c("proof-form-arg-static", [code_any(fallback)])
           },
         ],
       );
@@ -2618,6 +2619,7 @@ module View = {
                            ~edit_syntax,
                            ~exits=checking(row) ? [] : exits(ob),
                            ~toggle=toggle(i),
+                           ~proof_map,
                            ob,
                          )
                        ),
@@ -2892,7 +2894,7 @@ module View = {
                 bar_keyword("then, assuming"),
                 name,
                 bar_word(":"),
-                derived(Exp(e)),
+                derived(Shown.as_written(e)),
                 bar_punct(","),
                 bar_word("continue:"),
               ],
@@ -2971,7 +2973,14 @@ module View = {
       let hypotheses = (rows: list(Rows.t)) =>
         switch (rows) {
         | [first, ..._] =>
-          Rows.ctx(first)
+          let scope = Rows.ctx(first);
+          let env =
+            Option.value_map(
+              scope,
+              ~f=SemanticCtx.get_env,
+              ~default=Environment.empty,
+            );
+          scope
           |> Option.map(~f=SemanticCtx.facts)
           |> Option.value(~default=[])
           |> List.filter(~f=((_, id, _)) =>
@@ -2982,12 +2991,13 @@ module View = {
                  derived_name(name),
                  bar_word(":"),
                  derived(
-                   Exp(
+                   Shown.fold(
+                     env,
                      ProofRule.conclusion_exp(ProofRule.exp_to_rule(fact)),
                    ),
                  ),
                ]
-             )
+             );
         | [] => []
         };
       /* `(where ih_t : …, ih_u : …)`, or nothing for a case that adds no

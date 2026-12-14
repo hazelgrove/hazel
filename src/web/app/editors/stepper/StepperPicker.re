@@ -12,13 +12,10 @@ open Poly;
 
 /* The proof terms the stepper writes. */
 module Terms = {
-  /* An expression sliced from a row's goal, made fit to write into the
-   * proof. Its tile ids already occur in the rendered theorem, so they
-   * are freshened (a duplicate id breaks `Highlight.of_tile`). It may
-   * hold closures the evaluator substituted in, which have no surface
-   * syntax, so their environments are inlined. */
-  let embed_exp = (e: Exp.t): Exp.t =>
-    e |> Substitution.in_exp(Environment.empty) |> Exp.replace_all_ids;
+  /* An expression as shown, made fit to write into the proof. Its tile
+   * ids already occur in the rendered theorem, so they are freshened (a
+   * duplicate id breaks `Highlight.of_tile`). */
+  let embed_exp = (e: Shown.t): Exp.t => Exp.replace_all_ids(Shown.exp(e));
 
   let axiom_step =
       (~direction: Direction.t, ~equality: string): TermBase.Proof.term =>
@@ -28,13 +25,13 @@ module Terms = {
       instantiation: None,
     });
 
-  let algebrite_step = (~replacement: Exp.t): TermBase.Proof.term =>
+  let algebrite_step = (~replacement: Shown.t): TermBase.Proof.term =>
     AlgebriteStep(embed_exp(replacement));
 
   /* `at <selector> index <index> do <step> end`, selecting the match of
    * `selector` with 0-based `index`; index 0 is written with no index. */
   let focus =
-      (~selector: Exp.t, ~index: int, step: Proof.t): TermBase.Proof.term =>
+      (~selector: Shown.t, ~index: int, step: Proof.t): TermBase.Proof.term =>
     Focus({
       index: index == 0 ? None : Some(IdTagged.fresh(index)),
       selector: embed_exp(selector),
@@ -43,10 +40,10 @@ module Terms = {
 
   /* The splits start with no cases: the user adds them in the split's
    * row. */
-  let cases = (~exp: Exp.t): TermBase.Proof.term =>
+  let cases = (~exp: Shown.t): TermBase.Proof.term =>
     Cases(embed_exp(exp), []);
 
-  let induction = (~exp: Exp.t): TermBase.Proof.term =>
+  let induction = (~exp: Shown.t): TermBase.Proof.term =>
     Induction(embed_exp(exp), []);
 
   let forall = (): TermBase.Proof.term =>
@@ -59,7 +56,7 @@ module Terms = {
    * scope, which is the intended reading. */
   /* `assume <name> = <exp> => ?`. `fresh_fact_name` gives a name that
    * hides nothing in scope. */
-  let assume = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
+  let assume = (~name: Var.t, ~exp: Shown.t): TermBase.Proof.term =>
     Assume(embed_exp(exp), Pat.fresh(Var(name)), Proof.fresh(EmptyHole));
 
   /* A name for a new fact that no variable or fact in `ctx` has: `h`,
@@ -75,15 +72,15 @@ module Terms = {
     go(0);
   };
 
-  let revert = (~exp: Exp.t): TermBase.Proof.term =>
+  let revert = (~exp: Shown.t): TermBase.Proof.term =>
     Revert(embed_exp(exp), None, Proof.fresh(EmptyHole));
 
-  let generalize = (~exp: Exp.t): TermBase.Proof.term =>
+  let generalize = (~exp: Shown.t): TermBase.Proof.term =>
     Generalize(embed_exp(exp), Proof.fresh(EmptyHole));
 
   /* `have <name> = <exp> proof ? => ?`: the subproof starts as a hole
    * too. The name is in the text, where the step's bar edits it. */
-  let have = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
+  let have = (~name: Var.t, ~exp: Shown.t): TermBase.Proof.term =>
     Have(
       embed_exp(exp),
       Pat.fresh(Var(name)),
@@ -490,7 +487,7 @@ and target = {
   occurrence: Occurrence.t,
   /* What the focus writes, and which of its matches the occurrence is,
    * counting from 0. */
-  selector: Exp.t,
+  selector: Shown.t,
   index: int,
 };
 
@@ -529,6 +526,9 @@ module Goal = {
 
   let env = (goal: t) => SemanticCtx.get_env(goal.ctx);
 
+  /* A part of the goal, or a term about it, as the user sees it. */
+  let shown = (goal: t, e: Exp.t): Shown.t => Shown.fold(env(goal), e);
+
   let statics = (goal: t): ProofStatics.t => Program.statics(goal.program);
 
   /* What the goal is typed in. The goal is a checked term, so its numbers
@@ -564,11 +564,11 @@ module Goal = {
           )
         };
       let (selector, index) =
-        Occurrence.generalize(
+        Shown.generalize(
           ~statics=statics(goal),
           ~env=env(goal),
           ~index=Option.value(index, ~default=0),
-          Occurrence.exp(occurrence),
+          shown(goal, Occurrence.exp(occurrence)),
           occurrence,
           goal.written,
         );
@@ -638,7 +638,11 @@ module Goal = {
      * format `use` gave the program's. That term is kept as `drawn`. */
     let drawn = ref(written);
     let editor =
-      CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp, written)
+      CodeSelectable.Model.mk_from_exp(
+        ~settings,
+        ~root=Exp,
+        Shown.exp(Shown.fold(env, written)),
+      )
       |> CodeEditable.Update.calculate(
            ~settings,
            ~is_edited=true,
@@ -799,7 +803,8 @@ module Goal = {
    * the editor's term but not drawn, so the underline goes on the nearest
    * drawn node around it there, the fold. A hidden ascription isn't in the
    * editor's term at all, so the underline goes on the first drawn node
-   * inside it. */
+   * inside it. A node inside a definition shown by its name is in neither,
+   * and the underline goes on the name, which has the definition's id. */
   let drawn_id = (goal: t, node: Exp.t): option(Id.t) => {
     let syntax = goal.editor.editor.syntax;
     let drawn = (e: Exp.t) =>
@@ -819,9 +824,15 @@ module Goal = {
           }
         );
     (
-      switch (self_and_ancestors(Exp.rep_id(node), goal.drawn)) {
-      | Some(path) => List.find(~f=drawn, path)
-      | None => inside(node)
+      switch (
+        self_and_ancestors(Exp.rep_id(node), goal.drawn),
+        inside(node),
+      ) {
+      | (Some(path), _) => List.find(~f=drawn, path)
+      | (None, Some(_) as found) => found
+      | (None, None) =>
+        self_and_ancestors(Exp.rep_id(node), goal.written)
+        |> Option.bind(~f=List.find(~f=drawn))
       }
     )
     |> Option.map(~f=Exp.rep_id);
@@ -1315,7 +1326,7 @@ module Strategies = {
             writes:
               Terms.assume(
                 ~name=Terms.fresh_fact_name(Goal.typing_ctx(goal)),
-                ~exp=antecedent,
+                ~exp=Goal.shown(goal, antecedent),
               ),
           },
         ]
@@ -1335,7 +1346,7 @@ module Strategies = {
 
   /* `goal` names the fact `have` adds, as for `assume`. */
   let general = (goal: Goal.t): list(strategy) => {
-    let hole = Exp.fresh(EmptyHole);
+    let hole = Shown.as_written(Exp.fresh(EmptyHole));
     [
       {
         label: "Induction",

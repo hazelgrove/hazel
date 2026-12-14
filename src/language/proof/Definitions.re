@@ -28,7 +28,9 @@ let unfold = (env: Environment.t(Exp.t), x: Var.t): option(Exp.t) =>
  * under a binder of `e` with the same name. Candidates are found by the
  * name the elaborator gives a function (`len+` for a recursive one), and
  * must equal the definition up to alpha once both are closed and any
- * fixpoint is unrolled once, since either side may hold either form. */
+ * fixpoint is unrolled once, since either side may hold either form.
+ * A name keeps the ids of the value it replaces, so a part found in `e`
+ * is found by its id in the result. */
 let fold = (env: Environment.t(Exp.t), e: Exp.t): Exp.t => {
   let unrolled = (e: Exp.t): Exp.t => {
     let e = Substitution.in_exp(Environment.empty, e);
@@ -131,7 +133,7 @@ let fold = (env: Environment.t(Exp.t), e: Exp.t): Exp.t => {
     switch (fn_name(e)) {
     | Some(name)
         when !List.mem(bound, name, ~equal=String.equal) && defines(name, e) =>
-      Exp.fresh(Var(name))
+      Var(name) |> rewrap
     | _ =>
       switch (term) {
       | Fun(p, body, t, n) => Fun(p, under(p, body), t, n) |> rewrap
