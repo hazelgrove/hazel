@@ -20,6 +20,7 @@
 }
 #top-bar .wrap:has(#editor-mode) {
   height: 100%;
+  min-inline-size: 0;
 }
 
 .edit-history {
@@ -38,16 +39,34 @@
   position: absolute;
   top: 100%;
   inset-inline-start: 0;
-  min-width: 12em;
-  max-height: min(55vh, 24em);
-  overflow-y: auto;
+  inline-size: 25em;
   padding: 0.7em;
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.7em;
   background-color: var(--menu-bkg);
   border: 1px solid var(--menu-outline);
   border-radius: 0.35em;
   box-shadow: 0 6px 14px var(--menu-shadow);
+}
+
+.edit-history-section button {
+  padding: 0.25em 0.6em;
+  border: 1px solid var(--border-default);
+  border-radius: 0.3em;
+  background-color: var(--surface-default);
+  color: var(--text-strong);
+  font: inherit;
+}
+
+.edit-history-section button:enabled:hover {
+  background-color: var(--surface-raised);
+  cursor: pointer;
+}
+
+.edit-history-section button:disabled,
+.edit-history-limit {
+  color: var(--text-muted);
 }
 
 .edit-history-panel ol,
@@ -56,7 +75,21 @@
 }
 
 .edit-history-panel ol {
+  max-block-size: min(39vh, 16em);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   padding-inline-start: 1.6em;
+}
+
+@media (max-width: 30rem) {
+  .edit-history {
+    position: static;
+  }
+
+  .edit-history-panel {
+    inset-inline-start: 0.5rem;
+    inline-size: min(25em, calc(100% - 1rem));
+  }
 }
 
 #top-bar #build-info {
@@ -72,6 +105,7 @@
   font-family: var(--code-font);
   font-size: 0.7em;
   white-space: nowrap;
+  overflow: hidden;
   /* only slightly darker than the top bar background: legible if you look,
      invisible if you don't */
   color: oklch(from var(--ui-bkg) 82% c h);
@@ -84,6 +118,8 @@
 /* padding lives on the label (not the flex container) so the whole visual
    area is part of the selectable inline box */
 #top-bar #build-info .build-info-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0.5em 0.7em;
 }
 /* The page container disables selection globally; re-enable it here (and on
@@ -340,6 +376,7 @@
 }
 #top-bar #editor-mode #slide-navigation {
   display: flex;
+  min-inline-size: 0;
   align-items: center;
   gap: 0.5em;
   position: relative;
@@ -416,6 +453,11 @@
 #top-bar #editor-mode select {
   text-transform: lowercase;
   border-radius: 1em;
+}
+
+#top-bar #slide-navigation select {
+  min-inline-size: 0;
+  text-overflow: ellipsis;
 }
 
 #top-bar #editor-mode select:hover {

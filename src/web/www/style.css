@@ -323,6 +323,7 @@ textarea {
 #top-bar {
   grid-row: 1 / span 1;
   grid-column: 1 / span 2;
+  position: relative;
   z-index: var(--top-bar-z);
   display: flex;
   align-items: center;
@@ -330,7 +331,8 @@ textarea {
   border-bottom: 0.6px solid var(--border-default);
 }
 
-#top-bar:hover {
+#top-bar:hover,
+#top-bar:has(.edit-history[open]) {
   z-index: var(--top-bar-hover-z);
 }
 

@@ -263,6 +263,7 @@ module View = {
   let keep_editor_focus = Attr.on_mousedown(_ => Effect.Prevent_default);
 
   let history_section = (~inject, ~action, ~label, ~empty_message, entries) => {
+    let (visible, remaining) = List.split_n(entries, visible_entries);
     let button =
       button(
         ~attrs=[
@@ -287,19 +288,37 @@ module View = {
         [text(label)],
       );
     let list =
-      switch (entries) {
+      switch (visible) {
       | [] => p([text(empty_message)])
       | _ =>
         ol(
-          List.take(entries, visible_entries)
-          |> List.map(~f=(entry: Updated.t(Model.state)) =>
-               li([
-                 text(Option.value(~default="Change", entry.history_label)),
-               ])
-             ),
+          List.map(
+            ~f=
+              (entry: Updated.t(Model.state)) =>
+                li([
+                  text(Option.value(~default="Change", entry.history_label)),
+                ]),
+            visible,
+          ),
         )
       };
-    div([button, list]);
+    let limit_note =
+      List.is_empty(remaining)
+        ? []
+        : [
+          p(
+            ~attrs=[Attr.class_("edit-history-limit")],
+            [
+              text(
+                "Showing the first " ++ string_of_int(visible_entries) ++ ".",
+              ),
+            ],
+          ),
+        ];
+    div(
+      ~attrs=[Attr.class_("edit-history-section")],
+      [button, list] @ limit_note,
+    );
   };
 
   let edit_history = (~inject, model: Model.t) => {

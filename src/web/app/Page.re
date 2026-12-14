@@ -888,6 +888,7 @@ module View = {
           ~attrs=[Attr.class_("wrap")],
           [div(~attrs=[Attr.id("title")], [text("hazel")])],
         ),
+        edit_history,
         div(
           ~attrs=[Attr.class_("wrap")],
           [
@@ -898,7 +899,6 @@ module View = {
             ),
           ],
         ),
-        edit_history,
         build_info_view,
       ],
     );
