@@ -25,68 +25,72 @@ let term_of = (src: string): Exp.t => {
 
 let modes = [(1, "dev-lengths"), (2, "walk-3265"), (0, "size-2469")];
 
-let run = () =>
-  List.iter(((name, path)) =>
-    switch (CorpusUtil.read_file(path), CorpusUtil.read_file("../" ++ path)) {
-    | (None, None) =>
-      print_endline("STATICS-CORPUS-ERROR " ++ name ++ " unread")
-    | (Some(src), _)
-    | (None, Some(src)) =>
-      switch (term_of(src)) {
-      | exception exn =>
+let time_program = ((name, path)) => {
+  let src =
+    switch (CorpusUtil.read_file(path)) {
+    | Some(src) => Some(src)
+    | None => CorpusUtil.read_file("../" ++ path)
+    };
+  switch (src) {
+  | None => print_endline("STATICS-CORPUS-ERROR " ++ name ++ " unread")
+  | Some(src) =>
+    switch (term_of(src)) {
+    | exception exn =>
+      print_endline(
+        "STATICS-CORPUS-ERROR " ++ name ++ " " ++ Printexc.to_string(exn),
+      )
+    | e =>
+      let ctx0 = Builtins.ctx_init(Some(Int));
+      let sizes = ref([]);
+      /* six rounds, each arm once per round; the first is a warm-up */
+      for (round in 0 to 5) {
+        List.iter(
+          ((mode, label)) => {
+            Ctx.added_bindings_mode := mode;
+            let t0 = now();
+            let (_, _, m) =
+              Statics.uexp_to_info_map(
+                ~ctx=ctx0,
+                ~ancestors=[],
+                e,
+                Id.Map.empty,
+              );
+            let ms = now() -. t0;
+            let nodes = Id.Map.cardinal(m);
+            sizes := [nodes, ...sizes^];
+            if (round > 0) {
+              print_endline(
+                Printf.sprintf(
+                  "STATICS-CORPUS program=%s chars=%d mode=%s round=%d nodes=%d ms=%.2f",
+                  name,
+                  String.length(src),
+                  label,
+                  round,
+                  nodes,
+                  ms,
+                ),
+              );
+            };
+          },
+          modes,
+        );
+      };
+      Ctx.added_bindings_mode := 0;
+      if (List.length(List.sort_uniq(compare, sizes^)) > 1) {
         print_endline(
-          "STATICS-CORPUS-ERROR " ++ name ++ " " ++ Printexc.to_string(exn),
-        )
-      | e =>
-        let ctx0 = Builtins.ctx_init(Some(Int));
-        let analyze = () =>
-          Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], e, Id.Map.empty);
-        let sizes = ref([]);
-        /* five rounds, each arm once per round, the first round a warm-up */
-        for (round in 0 to 5) {
-          List.iter(
-            modes,
-            ~f=((mode, label)) => {
-              Ctx.added_bindings_mode := mode;
-              let t0 = now();
-              let (_, _, m) = analyze();
-              let ms = now() -. t0;
-              sizes := [Id.Map.cardinal(m), ...sizes^];
-              if (round > 0) {
-                print_endline(
-                  Printf.sprintf(
-                    "STATICS-CORPUS program=%s chars=%d mode=%s round=%d nodes=%d ms=%.2f",
-                    name,
-                    String.length(src),
-                    label,
-                    round,
-                    Id.Map.cardinal(m),
-                    ms,
-                  ),
-                );
-              };
-            },
-          );
-        };
-        Ctx.added_bindings_mode := 0;
-        if (List.length(List.dedup_and_sort(sizes^, ~compare=Int.compare))
-            > 1) {
-          print_endline(
-            "STATICS-CORPUS-ERROR "
-            ++ name
-            ++ " the arms' info maps differ in size",
-          );
-        };
-      }
+          "STATICS-CORPUS-ERROR " ++ name ++ " the arms' info maps differ",
+        );
+      };
     }
-  );
+  };
+};
 
 let tests = (
   "StaticsCorpusTiming",
   [
     Alcotest.test_case("statics on big programs, by added_bindings", `Quick, () =>
       if (Sys.getenv_opt("STATICS_CORPUS") == Some("1")) {
-        run();
+        List.iter(time_program, programs);
       }
     ),
   ],
