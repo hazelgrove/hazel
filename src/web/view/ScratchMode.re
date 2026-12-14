@@ -177,33 +177,44 @@ module Model = {
 
   /* [m]'s slides with the incremental caches of [from]'s editors for the
      same slides (CellEditor.Model.with_caches_of), showing their statics
-     and runs until the typing debounce analyzes [m]'s programs */
+     and runs until the typing debounce analyzes [m]'s programs. A slide is
+     the same as the one in [from] with its name and as many earlier
+     slides of that name: names can repeat (integrate_share) */
   let with_caches_of = (~from: t, m: t): t => {
-    let editor_of = name =>
-      List.find_map(
-        ~f=
-          (sp: Scratchpad.t) =>
-            switch (sp.kind) {
-            | Code({editor, _}) when sp.name == name => Some(editor)
-            | Code(_)
-            | Drv(_) => None
+    let named = (name, slides) =>
+      List.filter(~f=(sp: Scratchpad.t) => sp.name == name, slides);
+    {
+      ...m,
+      scratchpads:
+        List.mapi(
+          ~f=
+            (i, sp: Scratchpad.t) => {
+              let earlier = named(sp.name, List.take(m.scratchpads, i));
+              switch (
+                sp.kind,
+                List.nth(
+                  named(sp.name, from.scratchpads),
+                  List.length(earlier),
+                ),
+              ) {
+              | (Code(code), Some({kind: Code({editor: live, _}), _})) => {
+                  ...sp,
+                  kind:
+                    Code({
+                      ...code,
+                      editor:
+                        code.editor
+                        |> CellEditor.Model.with_caches_of(~from=live)
+                        |> CellEditor.Model.with_statics_of(~from=live),
+                    }),
+                }
+              | (Code(_), Some({kind: Drv(_), _}) | None)
+              | (Drv(_), _) => sp
+              };
             },
-        from.scratchpads,
-      );
-    map_code(
-      (name, code) =>
-        switch (editor_of(name)) {
-        | Some(live) => {
-            ...code,
-            editor:
-              code.editor
-              |> CellEditor.Model.with_caches_of(~from=live)
-              |> CellEditor.Model.with_statics_of(~from=live),
-          }
-        | None => code
-        },
-      m,
-    );
+          m.scratchpads,
+        ),
+    };
   };
 };
 
