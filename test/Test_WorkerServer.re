@@ -369,44 +369,85 @@ let test_held_keeps_superseded_progress = () =>
 
 let test_held_bound = () =>
   test_case(
-    "the worker holds at most max_keys caches",
+    "past max_keys the least recently used other documents are dropped",
     `Quick,
     () => {
-      WorkerServer.Held.clear();
       let response =
         WorkerServer.evaluate_sync(
           ~prev=IncrEval.empty,
           snd(request(parse(program(10)))),
         );
-      let keep = key =>
-        ignore(WorkerServer.Held.keep(~doc="", key, response));
+      let keep = (doc, key) =>
+        ignore(WorkerServer.Held.keep(~doc, key, response));
+      let keys = (from, count) =>
+        List.init(count, ~f=i => string_of_int(from + i));
+      let held = (doc, keys) =>
+        List.for_all(keys, ~f=key => !nothing_held(~doc, key));
+      let none_held = (doc, keys) =>
+        List.for_all(keys, ~f=key => nothing_held(~doc, key));
       let max = WorkerServer.Held.max_keys;
-      for (i in 1 to max) {
-        keep(string_of_int(i));
+      let third = max / 3;
+      let (a, b, c) = (
+        keys(0, third),
+        keys(0, third),
+        keys(0, max - 2 * third),
+      );
+      /* Fill to the bound with A oldest, then B, then C. */
+      let fill = () => {
+        WorkerServer.Held.clear();
+        List.iter(a, ~f=keep("A"));
+        List.iter(b, ~f=keep("B"));
+        List.iter(c, ~f=keep("C"));
       };
-      check(bool, "the first key is held", false, nothing_held("1"));
-      keep("1");
+
+      fill();
+      keep("C", List.hd_exn(c));
       check(
         bool,
         "re-keeping a held key evicts nothing",
-        false,
-        nothing_held(string_of_int(max)),
+        true,
+        held("A", a),
       );
-      keep("one more");
+      keep("C", "one more");
       check(
         bool,
         "a new key past the bound is held",
-        false,
-        nothing_held("one more"),
+        true,
+        held("C", ["one more"]),
       );
       check(
         bool,
-        "and the others are dropped",
+        "the oldest document is dropped whole",
         true,
-        List.for_all(
-          List.init(max, ~f=i => string_of_int(i + 1)),
-          ~f=nothing_held,
-        ),
+        none_held("A", a),
+      );
+      check(bool, "the next oldest is kept", true, held("B", b));
+      check(
+        bool,
+        "and the active document keeps its other keys",
+        true,
+        held("C", c),
+      );
+
+      fill();
+      keep("A", List.hd_exn(a));
+      keep("C", "one more");
+      check(
+        bool,
+        "least recently used, not first stored, goes first",
+        true,
+        none_held("B", b) && held("A", a) && held("C", c),
+      );
+
+      WorkerServer.Held.clear();
+      let all = keys(0, max);
+      List.iter(all, ~f=keep("C"));
+      keep("C", "one more");
+      check(
+        bool,
+        "the active document alone is never dropped",
+        true,
+        held("C", ["one more", ...all]),
       );
     },
   );

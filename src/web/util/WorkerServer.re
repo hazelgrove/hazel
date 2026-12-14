@@ -258,25 +258,74 @@ let evaluate_sync =
    superseded run's progress carries into the next run, and a finished run
    replaces it all). The key's next request evaluates against it; responses
    leave it out. Every entry is checked again before reuse, so a merged entry
-   can cost reuse but never give a wrong result. */
+   can cost reuse but never give a wrong result.
+   At most max_keys caches are held: when a new key would pass the bound, the
+   least recently stored other documents are dropped whole until there is
+   room. The document being evaluated is never dropped, so its own run never
+   wipes the keys it already stored. */
 module Held = {
   let max_keys = 32;
   let table:
     Stdlib.Hashtbl.t((string, key), Language.EvaluatorState.incr_eval) =
     Stdlib.Hashtbl.create(8);
+  /* When each document last stored a cache, by a counter. */
+  let clock = ref(0);
+  let last_used: Stdlib.Hashtbl.t(string, int) = Stdlib.Hashtbl.create(8);
 
-  let clear = () => Stdlib.Hashtbl.reset(table);
+  let clear = () => {
+    Stdlib.Hashtbl.reset(table);
+    Stdlib.Hashtbl.reset(last_used);
+    clock := 0;
+  };
 
   let find = (~doc: string, key: key): Language.EvaluatorState.incr_eval =>
     Stdlib.Hashtbl.find_opt(table, (doc, key))
     |> Option.value(~default=Language.IncrEval.empty);
 
-  let set = (~doc: string, key: key, incr: Language.EvaluatorState.incr_eval) => {
+  /* The held document other than [doc] that least recently stored a cache. */
+  let least_recent_other = (~doc: string): option(string) =>
+    Stdlib.Hashtbl.fold(
+      ((d, _), _, oldest) =>
+        if (String.equal(d, doc)) {
+          oldest;
+        } else {
+          let stamp =
+            Stdlib.Hashtbl.find_opt(last_used, d) |> Option.value(~default=0);
+          switch (oldest) {
+          | Some((_, oldest_stamp)) when oldest_stamp <= stamp => oldest
+          | Some(_)
+          | None => Some((d, stamp))
+          };
+        },
+      table,
+      None,
+    )
+    |> Option.map(~f=fst);
+
+  let drop_document = (d: string) => {
+    Stdlib.Hashtbl.filter_map_inplace(
+      ((d', _), cache) => String.equal(d', d) ? None : Some(cache),
+      table,
+    );
+    Stdlib.Hashtbl.remove(last_used, d);
+  };
+
+  let rec make_room = (~doc: string, key: key) =>
     if (Stdlib.Hashtbl.length(table) >= max_keys
         && !Stdlib.Hashtbl.mem(table, (doc, key))) {
-      Stdlib.Hashtbl.reset(table);
+      switch (least_recent_other(~doc)) {
+      | None => ()
+      | Some(d) =>
+        drop_document(d);
+        make_room(~doc, key);
+      };
     };
-    Stdlib.Hashtbl.replace(table, (doc, key), incr);
+
+  let set = (~doc: string, key: key, cache: Language.EvaluatorState.incr_eval) => {
+    make_room(~doc, key);
+    Stdlib.Hashtbl.replace(table, (doc, key), cache);
+    clock := clock^ + 1;
+    Stdlib.Hashtbl.replace(last_used, doc, clock^);
   };
 
   /* Adds the entries a running evaluation has computed so far. [steps] is
