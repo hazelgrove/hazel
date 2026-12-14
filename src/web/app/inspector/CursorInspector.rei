@@ -7,9 +7,8 @@
     drawing sees another's state. */
 type draw;
 
-/** A drawing on one line, as the bar's: with [toggle], the bar's own,
-    which the first type it prints takes. */
-let bar_draw: (~toggle: Virtual_dom.Vdom.Node.t=?, unit) => draw;
+/** A drawing on one line, as the bar's. */
+let bar_draw: unit => draw;
 
 let exp_view:
   (

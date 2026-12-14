@@ -617,23 +617,46 @@ let tests = (
       },
     ),
     test_case(
-      "the bar's toggle is drawn in the bar and nowhere else",
+      "the bar's toggle is drawn after what the bar shows, and nowhere else",
       `Quick,
       () => {
         let toggles = view => List.length(with_class("ci-expand", view));
-        check(
-          int,
-          "at the end of a bar that prints no type",
-          1,
-          toggles(
-            Web.CursorInspector.view(
-              ~globals=panel_globals(~expanded=false, ()),
-              caret_on(None),
-            ),
-          ),
+        let bar = info =>
+          Web.CursorInspector.view(
+            ~globals=panel_globals(~expanded=false, ()),
+            caret_on(info),
+          );
+        /* a bar that prints a type, and one that prints none */
+        List.iter(
+          [
+            ("a type", Some(alias_use(long_shape, "P"))),
+            ("no type", None),
+          ],
+          ~f=((what, info)) => {
+            let view = bar(info);
+            check(int, "one toggle, with " ++ what, 1, toggles(view));
+            check(
+              bool,
+              "last in the bar's content, with " ++ what,
+              true,
+              switch (with_class("ci-bar-main", view)) {
+              | [Element({children, _})] =>
+                Option.exists(List.last(children), ~f=child =>
+                  H.has_class(child, ~cls="ci-expand")
+                )
+              | _ => false
+              },
+            );
+            check(
+              int,
+              "no type wraps it, with " ++ what,
+              0,
+              List.length(with_class("ci-type-with-expand", view)),
+            );
+          },
         );
-        /* with statics off the bar is not drawn, so nothing takes the
-           toggle; a type drawn next, elsewhere, must not */
+        /* with statics off the bar is not drawn; a type drawn next,
+           elsewhere, has no toggle */
         let _: Virtual_dom.Vdom.Node.t =
           Web.CursorInspector.view(
             ~globals=panel_globals(~expanded=false, ~statics=false, ()),

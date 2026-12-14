@@ -122,26 +122,20 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
    module's, a livelit's -- can be read. [panel] says which is drawing:
    the bar, the problems sidebar and the panel all share the views below.
    [shown] is the alias expansions the panel has shown so far, so that one
-   showing twice ("Picture is equal to [Shape]") shows once. [toggle] is
-   the bar's toggle until a type takes it: the first type the bar prints
-   takes it, so it sits beside the type it shows whole; `view` puts it at
-   the bar's end when no type took it. */
+   showing twice ("Picture is equal to [Shape]") shows once. */
 type draw = {
   panel: bool,
   shown: ref(list(string)),
-  toggle: ref(option(Node.t)),
 };
 
-let bar_draw = (~toggle=?, ()): draw => {
+let bar_draw = (): draw => {
   panel: false,
   shown: ref([]),
-  toggle: ref(toggle),
 };
 
 let panel_draw = (): draw => {
   panel: true,
   shown: ref([]),
-  toggle: ref(Stdlib.Option.none),
 };
 
 let print_settings = (~draw: draw) =>
@@ -275,26 +269,19 @@ let view_type =
     Option.value(together, ~default=[typ]) @ Option.to_list(expansion);
   let view = view_type_segment(~globals, ~draw, ~ctx, ~together);
   let box = view(typ) |> code_box_container;
-  let box =
-    switch (expansion) {
-    | None => box
-    | Some(expanded) =>
-      div(
-        ~attrs=[clss(["ci-type-expanded"])],
-        [
-          box,
-          div(
-            ~attrs=[clss(["ci-alias-expansion"])],
-            [text("="), view(expanded)],
-          ),
-        ],
-      )
-    };
-  switch (draw.toggle^) {
-  | Some(toggle) =>
-    draw.toggle := None;
-    div(~attrs=[clss(["ci-type-with-expand"])], [box, toggle]);
+  switch (expansion) {
   | None => box
+  | Some(expanded) =>
+    div(
+      ~attrs=[clss(["ci-type-expanded"])],
+      [
+        box,
+        div(
+          ~attrs=[clss(["ci-alias-expansion"])],
+          [text("="), view(expanded)],
+        ),
+      ],
+    )
   };
 };
 
@@ -1426,14 +1413,18 @@ let expand_toggle = (~globals: Globals.t): Node.t => {
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   /* the bar prints on one line, however the panel prints */
-  let draw = bar_draw(~toggle=expand_toggle(~globals), ());
-  /* children are built first, so a type among them has taken the toggle;
-     if none did, it goes at the bar's end */
-  let bar_view = children => {
-    let rest = Option.to_list(draw.toggle^);
-    draw.toggle := None;
-    div(~attrs=[Attr.id("bottom-bar")], children @ rest);
-  };
+  let draw = bar_draw();
+  /* the toggle is the bar's own control, right after what the bar shows */
+  let bar_view = children =>
+    div(
+      ~attrs=[Attr.id("bottom-bar")],
+      [
+        div(
+          ~attrs=[clss(["ci-bar-main"])],
+          children @ [expand_toggle(~globals)],
+        ),
+      ],
+    );
   let err_view = err =>
     bar_view([
       div(
