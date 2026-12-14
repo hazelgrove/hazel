@@ -88,9 +88,9 @@ let builtin_typ: string => option(Typ.t) = {
   Stdlib.Hashtbl.find_opt(table);
 };
 
+/* without `$prim`: only the library's source (ctx_base) reaches it */
 let ctx_entries =
-  [prim_entry]
-  @ List.map(~f=ctx_entry_of_builtin, top_level)
+  List.map(~f=ctx_entry_of_builtin, top_level)
   @ List.map(~f=entry => Ctx.LivelitEntry(entry), Livelit.livelits)
   @ BuiltinsADT.constructor_entries
   /* Product types, so they get no constructors -- just names the config
@@ -228,7 +228,7 @@ let ctx_base: option(Operators.mode) => Ctx.t = {
     switch (Stdlib.Hashtbl.find_opt(by_mode, use_mode)) {
     | Some(ctx) => ctx
     | None =>
-      let ctx = Ctx.of_entries(~use_mode, ctx_entries);
+      let ctx = Ctx.of_entries(~use_mode, [prim_entry, ...ctx_entries]);
       Stdlib.Hashtbl.replace(by_mode, use_mode, ctx);
       ctx;
     };

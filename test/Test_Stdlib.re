@@ -40,6 +40,32 @@ let tests = (
         same("Option", "Option.map(Some(2), fun x -> x * 10)", "Some(20)");
       },
     ),
+    /* the primitives are the library's: a program's mention is free,
+       while the library's own source (ctx_base) reaches them */
+    test_case(
+      "a program can't name $prim",
+      `Quick,
+      () => {
+        let errors = ctx => {
+          let (map, _) =
+            Statics.mk(
+              CoreSettings.on,
+              ctx,
+              Test_Evaluator_Prelude.parse_exp(
+                {|$prim.string_length("abcd")|},
+              ),
+            );
+          List.length(Statics.Map.error_ids(map));
+        };
+        check(int, "a program", 1, errors(ctx()));
+        check(
+          int,
+          "the library's source",
+          0,
+          errors(Builtins.ctx_base(Some(Operators.default_mode))),
+        );
+      },
+    ),
     /* #2685: the OCaml-built list functions resolved each other at the
        call site */
     test_case("a program's own drop doesn't change List.slice", `Quick, () =>
