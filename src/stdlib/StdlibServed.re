@@ -38,18 +38,32 @@ let get = (~sync=false, url: string, k: option(Js.t(Js.js_string)) => unit) => {
   };
 };
 
-/* the blob is base64: atob is fast in browsers and workers alike */
+/* why the library isn't installed, if it isn't: shown at the program
+   level, since every program then reads as unbound `List` */
+let failure: ref(option(string)) = ref(None);
+
+let fail = (why: string) => {
+  failure := Some(why);
+  Js.Unsafe.global##.console##error(Js.string("stdlib: " ++ why));
+};
+
+/* the blob is base64: atob is fast in browsers and workers alike. A blob
+   from another build (a cached one) is refused: Marshal would misread it */
 let install = (b64: Js.t(Js.js_string)) => {
   let raw =
     timed("atob", () => Js.to_bytestring(Js.Unsafe.global##atob(b64)));
-  let baked = timed("decode", () => Language.Library.decode(raw));
-  timed("install", () => Language.Library.install_baked(baked));
+  if (String.equal(
+        Stdlib.Digest.to_hex(Stdlib.Digest.string(raw)),
+        StdlibStamp.blob,
+      )) {
+    let baked = timed("decode", () => Language.Library.decode(raw));
+    timed("install", () => Language.Library.install_baked(baked));
+  } else {
+    fail(blob_file ++ " is from another build of the app");
+  };
 };
 
-let missing = file =>
-  Js.Unsafe.global##.console##error(
-    Js.string("stdlib: could not load " ++ file),
-  );
+let missing = file => fail("could not load " ++ file);
 
 /* for the worker, before it takes requests */
 let load_sync = () =>

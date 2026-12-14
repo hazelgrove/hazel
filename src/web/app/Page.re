@@ -1244,9 +1244,15 @@ module View = {
                   ))
                 : None,
             a_alarm:
-              switch (LibraryDoc.errors^) {
-              | 0 => None
-              | n =>
+              switch (LibraryDoc.failure^, LibraryDoc.errors^) {
+              | (Some(why), _) =>
+                Some({
+                  al_why: "the standard library did not load: " ++ why,
+                  al_act: {js|↺|js},
+                  al_act_title: "back to the shipped library",
+                })
+              | (None, 0) => None
+              | (None, n) =>
                 Some({
                   al_why:
                     Printf.sprintf(

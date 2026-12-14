@@ -216,6 +216,21 @@ let reset = (): unit => {
   ignore(apply(shipped^));
 };
 
+/* why no library is installed, if none is */
+let failure: ref(option(string)) = ref(None);
+
+/* at boot, the served blob [why] unusable: the shipped source baked here
+   instead (slower), for this thread and the worker */
+let unserved = (why: string): unit =>
+  switch (shipped^) {
+  | "" => failure := Some(why)
+  | text =>
+    switch (apply(text)) {
+    | Ok(_) => generation := 0
+    | Error(msg) => failure := Some(why ++ "; " ++ msg)
+    }
+  };
+
 /* the library's probes, as targets for a slide's run: once the code that
    runs is the editor's (installed from its parse), so its ids are the
    editor's. Never automatic probes: only those placed in it */

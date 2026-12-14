@@ -430,6 +430,7 @@ let when_loaded = (k: unit => unit): unit => {
   };
   StdlibServed.load(text => {
     LibraryDoc.ship(text);
+    Option.iter(~f=LibraryDoc.unserved, StdlibServed.failure^);
     ready();
   });
   HazelDB.kv_load_all(_pairs => ready());

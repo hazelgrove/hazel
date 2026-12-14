@@ -9,6 +9,7 @@
   web
   worldFolder
   stdlibBaked
+  stdlibServed
   menhirParser
   junit_alcotest
   bisect_ppx.runtime

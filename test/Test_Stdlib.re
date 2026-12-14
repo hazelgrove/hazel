@@ -147,6 +147,34 @@ let tests = (
         };
       },
     ),
+    /* the app's build knows its blob: a served one from another build
+       (a cached copy) would be misread, so it is refused */
+    test_case(
+      "a served blob from another build is refused",
+      `Quick,
+      () => {
+        let install = (b64: string) => {
+          StdlibServed.failure := None;
+          StdlibServed.install(Js_of_ocaml.Js.string(b64));
+          StdlibServed.failure^;
+        };
+        check(
+          option(string),
+          "this build's",
+          None,
+          install(StdlibBaked.blob),
+        );
+        /* base64 of "another" */
+        check(
+          bool,
+          "another's",
+          true,
+          Option.is_some(install("YW5vdGhlcg==")),
+        );
+        StdlibServed.failure := None;
+        StdlibBaked.install();
+      },
+    ),
     /* a kept edit is a whole library: over a newer shipped one it would
        hide what changed, so it is dropped */
     test_case(
