@@ -73,7 +73,7 @@ let checked = (~path, seg) => {
           ~targets=Id.Map.empty,
           ds.merged,
         ),
-      ~env=Builtins.env_for(elab),
+      ~env=Builtins.env_for(~scope=Source, elab),
       elab,
     );
   (
@@ -229,7 +229,7 @@ module Scratch = {
           ~targets=Id.Map.empty,
           ds.merged,
         ),
-      ~env=Builtins.env_for(elab),
+      ~env=Builtins.env_for(~scope=Source, elab),
       elab,
     );
   check(

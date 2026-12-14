@@ -113,7 +113,7 @@ let run_alone = (doc: Segment.t) => {
           ~targets=Id.Map.empty,
           map,
         ),
-      ~env=Builtins.env_for(elab),
+      ~env=Builtins.env_for(~scope=Source, elab),
       elab,
     )
   ) {

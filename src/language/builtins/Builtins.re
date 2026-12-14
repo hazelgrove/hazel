@@ -103,9 +103,14 @@ let ctx_entries =
 
 let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 
+/* what a program runs against before the library */
 let env_base: Environment.t(Exp.t) =
-  [(prim, prim_value), ...List.map(~f=imp_of_builtin, top_level)]
+  List.map(~f=imp_of_builtin, top_level)
   |> List.fold(~init=Environment.empty, ~f=Environment.extend);
+
+/* what the library's own source runs against */
+let env_prim: Environment.t(Exp.t) =
+  Environment.extend(env_base, (prim, prim_value));
 
 /* The Hazel-source standard library (Library.install): its context entries
    go on top of the builtins', its values on top of env_base */
@@ -113,10 +118,10 @@ type library = {
   /* lazy: the worker never checks anything */
   entries: Lazy.t(list(Ctx.entry)),
   names: Util.Maps.StringMap.t(unit),
-  /* env_base with just these library names bound: each definition is
-     evaluated when first needed, so a program pays for what it uses
-     however large the library grows */
-  env_for: list(Var.t) => Environment.t(Exp.t),
+  /* env_base (env_prim with [~prim]) with just these library names
+     bound: each definition is evaluated when first needed, so a program
+     pays for what it uses however large the library grows */
+  env_for: (~prim: bool, list(Var.t)) => Environment.t(Exp.t),
   /* its modules, once evaluated, by name and first item's id (evaluation
      rebuilds a module value's node but keeps its items' ids): a module
      shown (a result stuck inside List.map, a sample) shows as its name */
@@ -129,7 +134,7 @@ type library = {
 let no_library = (): library => {
   entries: Lazy.from_val([]),
   names: Util.Maps.StringMap.empty,
-  env_for: _ => env_base,
+  env_for: (~prim, _) => prim ? env_prim : env_base,
   modules: ref([]),
   ctxs: Stdlib.Hashtbl.create(5),
 };
@@ -140,7 +145,10 @@ let no_library = (): library => {
 [@deriving (show({with_path: false}), sexp, yojson)]
 type scope =
   | Shipped
-  | Edited;
+  | Edited
+  /* a program holding the library's own items (a world): Edited, and the
+     primitives (`$prim`) those reach */
+  | Source;
 
 let shipped: ref(library) = ref(no_library());
 let edited: ref(option(library)) = ref(None);
@@ -158,8 +166,8 @@ let pinning = (f: unit => 'a): 'a => {
 
 let library = (s: scope): library =>
   switch (s, edited^) {
-  | (Edited, Some(l)) => l
-  | (Edited, None)
+  | (Edited | Source, Some(l)) => l
+  | (Edited | Source, None)
   | (Shipped, _) => shipped^
   };
 
@@ -169,7 +177,7 @@ let install_library =
       ~edit: bool,
       ~entries: Lazy.t(list(Ctx.entry)),
       ~names: list(Var.t),
-      ~env_for: list(Var.t) => Environment.t(Exp.t),
+      ~env_for: (~prim: bool, list(Var.t)) => Environment.t(Exp.t),
       ~modules: ref(list((Var.t, Id.t))),
     )
     : unit => {
@@ -232,10 +240,16 @@ let env_for: (~scope: scope=?, Exp.t) => Environment.t(Exp.t) = {
   (~scope as s=scope^, d) => {
     let l = library(s);
     switch (last^) {
-    | Some((d', f, env)) when phys_equal(d', d) && phys_equal(f, l.env_for) => env
+    | Some((d', f, s', env))
+        when
+          phys_equal(d', d) && phys_equal(f, l.env_for) && Poly.equal(s', s) => env
     | _ =>
-      let env = l.env_for(mentioned(~keep=is_library_name(~scope=s), d));
-      last := Some((d, l.env_for, env));
+      let env =
+        l.env_for(
+          ~prim=Poly.equal(s, Source),
+          mentioned(~keep=is_library_name(~scope=s), d),
+        );
+      last := Some((d, l.env_for, s, env));
       env;
     };
   };
@@ -245,6 +259,7 @@ let env_for: (~scope: scope=?, Exp.t) => Environment.t(Exp.t) = {
 let env_init = (): Environment.t(Exp.t) => {
   let l = library(scope^);
   l.env_for(
+    ~prim=false,
     Util.Maps.StringMap.fold((x, (), acc) => [x, ...acc], l.names, []),
   );
 };

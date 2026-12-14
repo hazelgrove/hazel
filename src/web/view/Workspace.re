@@ -977,7 +977,15 @@ let calculate_program =
   let queue_worker =
     Some(
       (req_value: WorkerServer.Request.value) => {
-        worker_request := worker_request^ @ [("", req_value)]
+        /* a world runs the library's own items, which reach `$prim` */
+        let req_value =
+          Option.is_some(world)
+            ? {
+              ...req_value,
+              library: Source,
+            }
+            : req_value;
+        worker_request := worker_request^ @ [("", req_value)];
       },
     );
   let statics_off = (cs: Language.CoreSettings.t) =>

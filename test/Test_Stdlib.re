@@ -64,6 +64,28 @@ let tests = (
           0,
           errors(Builtins.ctx_base(Some(Operators.default_mode))),
         );
+        /* nor run it: a program runs past its errors */
+        let (_, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_base(Some(Operators.default_mode)),
+            Test_Evaluator_Prelude.parse_exp({|$prim.string_length("abcd")|}),
+          );
+        let run = scope =>
+          Evaluator.evaluate(~env=Builtins.env_for(~scope, elab), elab)
+          |> fst;
+        check(
+          bool,
+          "a program's run: stuck",
+          false,
+          run(Edited) == eval("4"),
+        );
+        check(
+          Test_Evaluator_Prelude.dhexp_typ,
+          "a world's (the library's items): computed",
+          eval("4"),
+          run(Source),
+        );
       },
     ),
     /* #2685: the OCaml-built list functions resolved each other at the

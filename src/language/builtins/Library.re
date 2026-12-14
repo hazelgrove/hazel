@@ -31,7 +31,7 @@ let decode = (blob: string): baked => Marshal.from_string(blob, 0);
    program's stays the same object across its runs */
 let env_for_of =
     (~modules: ref(list((Var.t, Id.t))), defs: array(def))
-    : (list(Var.t) => Environment.t(Exp.t)) => {
+    : ((~prim: bool, list(Var.t)) => Environment.t(Exp.t)) => {
   let values = Array.create(~len=Array.length(defs), None);
   let rec extend = (env, i) =>
     Environment.extend(env, (defs[i].name, value(i)))
@@ -39,7 +39,7 @@ let env_for_of =
     switch (values[i]) {
     | Some(v) => v
     | None =>
-      let env = List.fold(defs[i].deps, ~init=Builtins.env_base, ~f=extend);
+      let env = List.fold(defs[i].deps, ~init=Builtins.env_prim, ~f=extend);
       let v =
         Evaluator.evaluate_raw(~env, Marshal.from_string(defs[i].elab, 0));
       switch (v.term) {
@@ -53,13 +53,18 @@ let env_for_of =
   let last = Stdlib.Hashtbl.create(Array.length(defs));
   Array.iteri(~f=(i, d) => Stdlib.Hashtbl.replace(last, d.name, i), defs);
   let envs = Stdlib.Hashtbl.create(16);
-  names => {
+  (~prim, names) => {
     let is = List.filter_map(~f=Stdlib.Hashtbl.find_opt(last), names);
-    let is = List.dedup_and_sort(~compare, is);
+    let is = (prim, List.dedup_and_sort(~compare, is));
     switch (Stdlib.Hashtbl.find_opt(envs, is)) {
     | Some(env) => env
     | None =>
-      let env = List.fold(is, ~init=Builtins.env_base, ~f=extend);
+      let env =
+        List.fold(
+          snd(is),
+          ~init=prim ? Builtins.env_prim : Builtins.env_base,
+          ~f=extend,
+        );
       /* bounded: programs with distinct name sets keep coming */
       if (Stdlib.Hashtbl.length(envs) > 256) {
         Stdlib.Hashtbl.reset(envs);
