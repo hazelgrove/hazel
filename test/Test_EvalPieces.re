@@ -116,6 +116,7 @@ let request_of = (st: CachedStatics.t): WorkerServer.Request.t => {
           ),
         prev: UseResident,
         stream: Full,
+        library: Edited,
       },
     ),
   ],
@@ -138,7 +139,8 @@ let post =
     )
   ) {
   | Evaluate(posted) => posted
-  | InstallLibrary(_) => Alcotest.fail("a library install")
+  | InstallLibrary(_)
+  | ShipLibrary(_) => Alcotest.fail("a library install")
   };
 };
 
@@ -892,6 +894,7 @@ let world_run_at = (~zoom, seg) => {
             ),
           prev: UseResident,
           stream: Full,
+          library: Edited,
         },
       ),
     ],

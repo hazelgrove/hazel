@@ -125,7 +125,8 @@ let record_request = (id: int, msg: WorkerServer.ClientMessage.t): unit =>
     let entries =
       switch (msg) {
       | Evaluate({batch, _}) => List.length(batch)
-      | InstallLibrary(_) => 0
+      | InstallLibrary(_)
+      | ShipLibrary(_) => 0
       };
     push({
       id,

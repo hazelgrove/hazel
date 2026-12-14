@@ -111,7 +111,11 @@ let tests = (
           );
         let env = Builtins.env_for(elab);
         let evaluated = x =>
-          List.Assoc.mem(Builtins.library_modules^, x, ~equal=Poly.equal);
+          List.Assoc.mem(
+            Builtins.library(Edited).modules^,
+            x,
+            ~equal=Poly.equal,
+          );
         check(bool, "List", true, evaluated("List"));
         check(bool, "not Color", false, evaluated("Color"));
         check(
@@ -144,6 +148,64 @@ let tests = (
           same("y", "y + 1", "3");
           /* the shipped library again, for later tests */
           StdlibBaked.install();
+        };
+      },
+    ),
+    /* an edit applies in Scratch, Documentation and the World; Exercises,
+       Tutorial and grading see the shipped library */
+    test_case(
+      "an edit is seen only where it applies",
+      `Quick,
+      () => {
+        let errors = src => {
+          let (map, _) =
+            Statics.mk(
+              CoreSettings.on,
+              ctx(),
+              Test_Evaluator_Prelude.parse_exp(src),
+            );
+          List.length(Statics.Map.error_ids(map));
+        };
+        switch (LibraryBake.of_text(~strict=false, "let y = 2;\nlet z = 3")) {
+        | Error(msg) => fail(msg)
+        | Ok((baked, _, _)) =>
+          Fun.protect(
+            ~finally=StdlibBaked.install,
+            () => {
+              Library.install_baked(~edit=true, baked);
+              same("the edit", "y + z", "5");
+              check(int, "no List in the edit", 1, errors("List.length"));
+              Builtins.pinning(() => {
+                same("shipped", "List.length([1, 2])", "2");
+                check(int, "no y in the shipped one", 1, errors("y"));
+              });
+              let (_, elab) =
+                Statics.mk(
+                  CoreSettings.on,
+                  Builtins.pinning(() => ctx()),
+                  Test_Evaluator_Prelude.parse_exp("List.length([1, 2])"),
+                );
+              check(
+                bool,
+                "a worker request pinned to the shipped one",
+                true,
+                Option.is_some(
+                  Environment.lookup(
+                    Builtins.env_for(~scope=Shipped, elab),
+                    "List",
+                  ),
+                ),
+              );
+              check(
+                option(Test_Evaluator_Prelude.dhexp_typ),
+                "grading",
+                Some(eval("2")),
+                Web.GradeExercise.evaluate_term(
+                  Test_Evaluator_Prelude.parse_exp("List.length([1, 2])"),
+                ),
+              );
+            },
+          )
         };
       },
     ),

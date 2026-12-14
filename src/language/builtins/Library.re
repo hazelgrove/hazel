@@ -29,7 +29,9 @@ let decode = (blob: string): baked => Marshal.from_string(blob, 0);
 /* evaluated on demand, each definition once and against only the
    definitions it mentions; an env per set of names asked for, so a
    program's stays the same object across its runs */
-let env_for_of = (defs: array(def)): (list(Var.t) => Environment.t(Exp.t)) => {
+let env_for_of =
+    (~modules: ref(list((Var.t, Id.t))), defs: array(def))
+    : (list(Var.t) => Environment.t(Exp.t)) => {
   let values = Array.create(~len=Array.length(defs), None);
   let rec extend = (env, i) =>
     Environment.extend(env, (defs[i].name, value(i)))
@@ -42,8 +44,7 @@ let env_for_of = (defs: array(def)): (list(Var.t) => Environment.t(Exp.t)) => {
         Evaluator.evaluate_raw(~env, Marshal.from_string(defs[i].elab, 0));
       switch (v.term) {
       | Module([item, ..._]) =>
-        Builtins.library_modules :=
-          [(defs[i].name, Mod.rep_id(item)), ...Builtins.library_modules^]
+        modules := [(defs[i].name, Mod.rep_id(item)), ...modules^]
       | _ => ()
       };
       values[i] = Some(v);
@@ -69,19 +70,26 @@ let env_for_of = (defs: array(def)): (list(Var.t) => Environment.t(Exp.t)) => {
   };
 };
 
-let install_baked = (b: baked): unit =>
+/* [~edit]: over the shipped library, for Scratch, Documentation and the
+   World only (Builtins.scope) */
+let install_baked = (~edit=false, b: baked): unit => {
+  let modules = ref([]);
   Builtins.install_library(
+    ~edit,
     ~entries=lazy(Marshal.from_string(b.entries, 0)),
     ~names=Array.to_list(Array.map(~f=d => d.name, b.defs)),
-    ~env_for=env_for_of(b.defs),
+    ~env_for=env_for_of(~modules, b.defs),
+    ~modules,
   );
+};
 
-let install = (blob: string): unit => install_baked(decode(blob));
+let install = (~edit=false, blob: string): unit =>
+  install_baked(~edit, decode(blob));
 
 /* [v] with each library module in it named instead, for shipping and
    showing (a sample of `List` is the library's whole List otherwise) */
 let name_modules = (v: Exp.t): Exp.t =>
-  List.is_empty(Builtins.library_modules^)
+  !Builtins.has_modules()
     ? v
     : Exp.map_term(
         ~f_exp=

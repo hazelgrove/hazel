@@ -25,6 +25,8 @@ module Request = {
     program: EvalPieces.program,
     prev: prev_source,
     stream: stream_interest,
+    /* the library the program sees */
+    library: Language.Builtins.scope,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -43,6 +45,7 @@ module Posted = {
     layout: EvalPieces.layout,
     prev: Request.prev_source,
     stream: Request.stream_interest,
+    library: Language.Builtins.scope,
   };
   [@deriving (show, sexp, yojson)]
   type t = {
@@ -60,6 +63,7 @@ module Evaluation = {
     eval_info_map: Language.EvalInfo.t,
     prev: Request.prev_source,
     stream: Request.stream_interest,
+    library: Language.Builtins.scope,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -89,8 +93,11 @@ module ClientMessage = {
   type t =
     | Evaluate(Posted.t)
     /* a new standard library (Marshal of Library.baked), when it was
-       edited: later evaluations run against it */
-    | InstallLibrary(string);
+       edited: later evaluations that see an edit run against it */
+    | InstallLibrary(string)
+    /* the shipped library, baked by the main thread when the served blob
+       was unusable */
+    | ShipLibrary(string);
 };
 
 module ServerMessage = {
@@ -411,7 +418,7 @@ let planned_reuse:
   ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Evaluation.value)) => {
-  let Evaluation.{expr, eval_info_map, _} = req_value;
+  let Evaluation.{expr, eval_info_map, library, _} = req_value;
   let prev = gated_prev(~key, req_value);
   let stream =
     if (Language.IncrEval.is_empty(prev)) {
@@ -421,7 +428,7 @@ let predict_reuse_for_request = ((key, req_value): (key, Evaluation.value)) => {
         Language.ReusePass.reuse_pass(
           ~prev,
           ~eval_info=eval_info_map,
-          ~env=Language.Builtins.env_for(expr),
+          ~env=Language.Builtins.env_for(~scope=library, expr),
           expr,
         )
       ) {
@@ -466,7 +473,7 @@ let current_stream_interest: ref(Request.stream_interest) =
 
 let start_evaluation =
     (~key: key, req_value: Evaluation.value): evaluation_start => {
-  let Evaluation.{expr, eval_info_map, stream, _} = req_value;
+  let Evaluation.{expr, eval_info_map, stream, library, _} = req_value;
   current_stream_interest := stream;
   let planned = take_planned_reuse(expr);
   /* stream cadence scales with program size: each posted chunk costs
@@ -483,7 +490,7 @@ let start_evaluation =
     Language.Evaluator.start_yielding_evaluation(
       ~prev=gated_prev(~key, req_value),
       ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_for(expr),
+      ~env=Language.Builtins.env_for(~scope=library, expr),
       ~reuse_stream=?planned,
       expr,
     )
@@ -912,6 +919,7 @@ let receive = (posted: Posted.t): received => {
                            eval_info_map,
                            prev: v.prev,
                            stream: v.stream,
+                           library: v.library,
                          },
                        )
                      ),
@@ -991,6 +999,12 @@ let install_message_handler = () => {
         });
       };
     | InstallLibrary(blob) =>
+      Language.Library.install(~edit=true, blob);
+      /* cached results were computed against the old library; the held
+         pieces are still the program's */
+      Stdlib.Hashtbl.reset(resident);
+      planned_reuse := [];
+    | ShipLibrary(blob) =>
       Language.Library.install(blob);
       /* cached results were computed against the old library; the held
          pieces are still the program's */

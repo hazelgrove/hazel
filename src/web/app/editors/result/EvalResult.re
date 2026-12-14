@@ -430,6 +430,7 @@ module Update = {
             /* highlight off: stream only effect-bearing entries (tests,
                probes); each streamed chunk costs a main-thread render */
             stream: Language.EvalWorklist.compute_enabled^ ? Full : Effects,
+            library: Language.Builtins.scope^,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:

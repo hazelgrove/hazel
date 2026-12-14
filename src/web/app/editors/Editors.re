@@ -21,6 +21,29 @@ module Model = {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
 
+  let mode_of: t => mode =
+    fun
+    | Scratch(_) => Scratch
+    | Documentation(_) => Documentation
+    | World(_) => World
+    | Config(_) => Config
+    | Tutorial(_) => Tutorial
+    | Exercises(_) => Exercises;
+
+  /* the library a mode's programs see: an edit (LibraryDoc) applies in the
+     decks; Exercises and Tutorial are baked editors over the shipped one */
+  let library_scope: mode => Language.Builtins.scope =
+    fun
+    | Scratch
+    | Documentation
+    | World => Edited
+    | Exercises
+    | Config
+    | Tutorial => Shipped;
+
+  /* set before a mode's model loads: loading checks its programs */
+  let enter = (m: mode): unit => Language.Builtins.scope := library_scope(m);
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
@@ -202,9 +225,11 @@ module Store = {
       && Option.is_some(JsUtil.QueryParams.get_param("share"));
 
     if (has_share_params) {
+      Model.enter(Scratch);
       Model.Scratch(load_scratch(~settings));
     } else {
       let mode = StoreMode.load();
+      Model.enter(mode);
       switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))
       | Documentation => Model.Documentation(load_documentation(~settings))
@@ -280,6 +305,16 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
+    Model.enter(
+      switch (action) {
+      | SwitchMode(m) => m
+      | ShowConfig(_) => Config
+      | Scratch(_)
+      | Configuration(_)
+      | Tutorial(_)
+      | Exercises(_) => Model.mode_of(model)
+      },
+    );
     switch (action, model) {
     | (Scratch(action), Scratch(m)) =>
       let* scratch =

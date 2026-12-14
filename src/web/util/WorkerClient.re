@@ -153,6 +153,7 @@ let posted_of = (~full: bool, request: Request.t): Posted.t => {
                 layout: v.program.layout,
                 prev: v.prev,
                 stream: v.stream,
+                library: v.library,
               },
             ),
         request.batch,
@@ -257,17 +258,19 @@ let setup_worker_message_handler = worker => {
    Library.baked); a worker starts with the shipped one, so a new or
    restarted worker gets this first */
 let library: ref(option(string)) = ref(None);
+/* the shipped one, when the main thread baked it (StdlibServed refused or
+   missed the blob) */
+let shipped: ref(option(string)) = ref(None);
 
-let post_library = (worker, blob: string) =>
-  worker##postMessage(
-    Active.encode_request(ClientMessage.InstallLibrary(blob)),
-  );
+let post = (worker, message: ClientMessage.t) =>
+  worker##postMessage(Active.encode_request(message));
 
 let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
   () => {
     let worker = Worker.create(name);
     setup_worker_message_handler(worker);
-    Option.iter(~f=post_library(worker), library^);
+    Option.iter(~f=b => post(worker, ShipLibrary(b)), shipped^);
+    Option.iter(~f=b => post(worker, InstallLibrary(b)), library^);
     worker;
   };
 
@@ -291,7 +294,14 @@ let get_worker = () =>
 /* posted before any later evaluation request (postMessage is FIFO) */
 let install_library = (blob: string): unit => {
   library := Some(blob);
-  Option.iter(~f=w => post_library(w, blob), worker_ref.contents);
+  Option.iter(~f=w => post(w, InstallLibrary(blob)), worker_ref.contents);
+};
+
+/* a shipped one replaces an edit, as Builtins.install_library does */
+let ship_library = (blob: string): unit => {
+  shipped := Some(blob);
+  library := None;
+  Option.iter(~f=w => post(w, ShipLibrary(blob)), worker_ref.contents);
 };
 
 let restart_worker = (): unit => {

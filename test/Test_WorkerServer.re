@@ -203,6 +203,7 @@ let request = (exp: Exp.t): (WorkerServer.key, WorkerServer.Evaluation.value) =>
         Test_Evaluator_Incremental.eval_info_of_statics(info_map),
       prev: UseResident,
       stream: Full,
+      library: Edited,
     },
   );
 };

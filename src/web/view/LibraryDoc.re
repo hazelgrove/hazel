@@ -87,9 +87,13 @@ let editor = (): CellEditor.Model.t =>
 let text_of = (ed: CellEditor.Model.t): string =>
   Printer.of_segment(~holes="?", ed.editor.editor.syntax.segment);
 
-let install = (baked: Language.Library.baked): unit => {
-  Language.Library.install_baked(baked);
-  WorkerClient.install_library(Marshal.to_string(baked, []));
+/* [~ship]: as the shipped library, which Exercises, Tutorial and grading
+   see too (the served one was unusable); else over it */
+let install = (~ship, baked: Language.Library.baked): unit => {
+  Language.Library.install_baked(~edit=!ship, baked);
+  (ship ? WorkerClient.ship_library : WorkerClient.install_library)(
+    Marshal.to_string(baked, []),
+  );
 };
 
 /* static errors in the applied source: it applies anyway, as any program
@@ -104,7 +108,8 @@ let last_statics: ref(option(DefStatics.t)) = ref(None);
    [seg] shows. Kept (or forgotten, if it is the shipped source); slides
    run again. Whether it changed anything, or why it can't be baked at all
    (its shape, not its errors) */
-let apply_segment_now = (text: string, seg: Segment.t): result(bool, string) =>
+let apply_segment_now =
+    (~ship=false, text: string, seg: Segment.t): result(bool, string) =>
   switch (installed^) {
   | Some(i) when phys_equal(i, seg) => Ok(false)
   | Some(_)
@@ -124,7 +129,7 @@ let apply_segment_now = (text: string, seg: Segment.t): result(bool, string) =>
       ) {
       | Error(msg) => Error(msg)
       | Ok({baked, errors: n, statics}) =>
-        install(baked);
+        install(~ship, baked);
         errors := n;
         last_statics := Some(statics);
         installed := Some(seg);
@@ -161,10 +166,11 @@ let apply_segment_now = (text: string, seg: Segment.t): result(bool, string) =>
   };
 
 /* timed (a performance measure, for the benchmarks) */
-let apply_segment = (text: string, seg: Segment.t): result(bool, string) => {
+let apply_segment =
+    (~ship=?, text: string, seg: Segment.t): result(bool, string) => {
   let perf = Js_of_ocaml.Js.Unsafe.global##.performance;
   perf##mark(Js_of_ocaml.Js.string("stdlib:apply:start")) |> ignore;
-  let r = apply_segment_now(text, seg);
+  let r = apply_segment_now(~ship?, text, seg);
   perf##measure(
     Js_of_ocaml.Js.string("stdlib:apply"),
     Js_of_ocaml.Js.string("stdlib:apply:start"),
@@ -173,8 +179,8 @@ let apply_segment = (text: string, seg: Segment.t): result(bool, string) => {
   r;
 };
 
-let apply = (text: string): result(bool, string) =>
-  apply_segment(text, segment(text));
+let apply = (~ship=?, text: string): result(bool, string) =>
+  apply_segment(~ship?, text, segment(text));
 
 /* an edit applies once typing pauses: a bake per keystroke is too slow
    to type through */
@@ -225,7 +231,7 @@ let unserved = (why: string): unit =>
   switch (shipped^) {
   | "" => failure := Some(why)
   | text =>
-    switch (apply(text)) {
+    switch (apply(~ship=true, text)) {
     | Ok(_) => generation := 0
     | Error(msg) => failure := Some(why ++ "; " ++ msg)
     }

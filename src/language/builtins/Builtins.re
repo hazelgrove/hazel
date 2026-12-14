@@ -109,57 +109,101 @@ let env_base: Environment.t(Exp.t) =
 
 /* The Hazel-source standard library (Library.install): its context entries
    go on top of the builtins', its values on top of env_base */
-/* lazy: the worker never checks anything */
-let library_entries: ref(Lazy.t(list(Ctx.entry))) =
-  ref(Lazy.from_val([]));
-let library_names: ref(Util.Maps.StringMap.t(unit)) =
-  ref(Util.Maps.StringMap.empty);
-/* env_base with just these library names bound: each definition is
-   evaluated when first needed, so a program pays for what it uses however
-   large the library grows */
-let library_env_for: ref(list(Var.t) => Environment.t(Exp.t)) =
-  ref(_ => env_base);
+type library = {
+  /* lazy: the worker never checks anything */
+  entries: Lazy.t(list(Ctx.entry)),
+  names: Util.Maps.StringMap.t(unit),
+  /* env_base with just these library names bound: each definition is
+     evaluated when first needed, so a program pays for what it uses
+     however large the library grows */
+  env_for: list(Var.t) => Environment.t(Exp.t),
+  /* its modules, once evaluated, by name and first item's id (evaluation
+     rebuilds a module value's node but keeps its items' ids): a module
+     shown (a result stuck inside List.map, a sample) shows as its name */
+  modules: ref(list((Var.t, Id.t))),
+  /* one context per mode, so memos keyed on context identity
+     (Statics.mk, DefStatics) hit until the library changes */
+  ctxs: Stdlib.Hashtbl.t(option(Operators.mode), Ctx.t),
+};
 
-/* one record per mode, so memos keyed on context identity (Statics.mk,
-   DefStatics) hit until the library changes */
-let ctx_by_mode: Stdlib.Hashtbl.t(option(Operators.mode), Ctx.t) =
-  Stdlib.Hashtbl.create(5);
+let no_library = (): library => {
+  entries: Lazy.from_val([]),
+  names: Util.Maps.StringMap.empty,
+  env_for: _ => env_base,
+  modules: ref([]),
+  ctxs: Stdlib.Hashtbl.create(5),
+};
 
-/* the library's modules, once evaluated, by name and first item's id
-   (evaluation rebuilds a module value's node but keeps its items' ids): a
-   module shown (a result stuck inside List.map, a sample) shows as its
-   name */
-let library_modules: ref(list((Var.t, Id.t))) = ref([]);
+/* which library a program sees: Exercises, Tutorial and grading pin the
+   shipped one; Scratch, Documentation and the World see the one edited in
+   the browser (LibraryDoc), if any */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type scope =
+  | Shipped
+  | Edited;
 
+let shipped: ref(library) = ref(no_library());
+let edited: ref(option(library)) = ref(None);
+
+/* what the main thread checks and runs against now: the shown mode's
+   (Editors) */
+let scope: ref(scope) = ref(Edited);
+
+/* [f] against the shipped library */
+let pinning = (f: unit => 'a): 'a => {
+  let was = scope^;
+  scope := Shipped;
+  Fun.protect(~finally=() => scope := was, f);
+};
+
+let library = (s: scope): library =>
+  switch (s, edited^) {
+  | (Edited, Some(l)) => l
+  | (Edited, None)
+  | (Shipped, _) => shipped^
+  };
+
+/* an edit sits over the shipped library; a shipped one replaces both */
 let install_library =
     (
+      ~edit: bool,
       ~entries: Lazy.t(list(Ctx.entry)),
       ~names: list(Var.t),
       ~env_for: list(Var.t) => Environment.t(Exp.t),
+      ~modules: ref(list((Var.t, Id.t))),
     )
     : unit => {
-  library_entries := entries;
-  library_names :=
-    List.fold(names, ~init=Util.Maps.StringMap.empty, ~f=(m, x) =>
-      Util.Maps.StringMap.add(x, (), m)
-    );
-  library_env_for := env_for;
-  library_modules := [];
-  Stdlib.Hashtbl.reset(ctx_by_mode);
+  let l = {
+    entries,
+    names:
+      List.fold(names, ~init=Util.Maps.StringMap.empty, ~f=(m, x) =>
+        Util.Maps.StringMap.add(x, (), m)
+      ),
+    env_for,
+    modules,
+    ctxs: Stdlib.Hashtbl.create(5),
+  };
+  if (edit) {
+    edited := Some(l);
+  } else {
+    shipped := l;
+    edited := None;
+  };
 };
 
-let ctx_init = (use_mode: option(Operators.mode)): Ctx.t =>
-  switch (Stdlib.Hashtbl.find_opt(ctx_by_mode, use_mode)) {
+let ctx_init = (use_mode: option(Operators.mode)): Ctx.t => {
+  let l = library(scope^);
+  switch (Stdlib.Hashtbl.find_opt(l.ctxs, use_mode)) {
   | Some(ctx) => ctx
   | None =>
-    let ctx =
-      Ctx.of_entries(~use_mode, Lazy.force(library_entries^) @ ctx_entries);
-    Stdlib.Hashtbl.replace(ctx_by_mode, use_mode, ctx);
+    let ctx = Ctx.of_entries(~use_mode, Lazy.force(l.entries) @ ctx_entries);
+    Stdlib.Hashtbl.replace(l.ctxs, use_mode, ctx);
     ctx;
   };
+};
 
-let is_library_name = (x: Var.t): bool =>
-  Util.Maps.StringMap.mem(x, library_names^);
+let is_library_name = (~scope as s=scope^, x: Var.t): bool =>
+  Util.Maps.StringMap.mem(x, library(s).names);
 
 /* the names [d] mentions that [keep] accepts, once each: a superset of its
    free ones */
@@ -182,43 +226,52 @@ let mentioned = (~keep: Var.t => bool, d: Exp.t): list(Var.t) => {
 
 /* what [d] evaluates against: the builtins and the library names it
    mentions (a mention a binding shadows only costs its evaluation) */
-let env_for: Exp.t => Environment.t(Exp.t) = {
+let env_for: (~scope: scope=?, Exp.t) => Environment.t(Exp.t) = {
   /* a request asks twice (reuse prediction, then evaluation) */
   let last = ref(None);
-  d =>
+  (~scope as s=scope^, d) => {
+    let l = library(s);
     switch (last^) {
-    | Some((d', f, env))
-        when phys_equal(d', d) && phys_equal(f, library_env_for^) => env
+    | Some((d', f, env)) when phys_equal(d', d) && phys_equal(f, l.env_for) => env
     | _ =>
-      let env = library_env_for^(mentioned(~keep=is_library_name, d));
-      last := Some((d, library_env_for^, env));
+      let env = l.env_for(mentioned(~keep=is_library_name(~scope=s), d));
+      last := Some((d, l.env_for, env));
       env;
     };
+  };
 };
 
 /* the whole library, every definition evaluated */
-let env_init = (): Environment.t(Exp.t) =>
-  library_env_for^(
-    Util.Maps.StringMap.fold(
-      (x, (), acc) => [x, ...acc],
-      library_names^,
-      [],
-    ),
+let env_init = (): Environment.t(Exp.t) => {
+  let l = library(scope^);
+  l.env_for(
+    Util.Maps.StringMap.fold((x, (), acc) => [x, ...acc], l.names, []),
   );
+};
 
 /* whether env_init binds [name], without evaluating the library */
 let predefined = (name: Var.t): bool =>
   Option.is_some(Environment.lookup(env_base, name))
   || is_library_name(name);
 
+/* whether a library has evaluated a module yet */
+let has_modules = (): bool =>
+  !List.is_empty(shipped^.modules^)
+  || Option.exists(edited^, ~f=l => !List.is_empty(l.modules^));
+
 let library_module_name = (v: Exp.t): option(Var.t) =>
   switch (v.term) {
   | Module([item, ..._]) =>
     let id = Mod.rep_id(item);
-    List.find_map(
-      ~f=((x, first)) => Id.equal(first, id) ? Some(x) : None,
-      library_modules^,
-    );
+    let find = (l: library) =>
+      List.find_map(
+        ~f=((x, first)) => Id.equal(first, id) ? Some(x) : None,
+        l.modules^,
+      );
+    switch (Option.bind(edited^, ~f=find)) {
+    | Some(x) => Some(x)
+    | None => find(shipped^)
+    };
   | _ => None
   };
 
