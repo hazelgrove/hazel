@@ -1249,7 +1249,7 @@ let ex5 = list_of_mylist(x) in
       ),
       /* Module keyword tests */
       menhir_maketerm_equivalent_test(
-        "Module keyword lowercase",
+        "Module keyword lowercase: an invalid name in both",
         {|module m = { let x = 1 } in m.x|},
       ),
       menhir_maketerm_equivalent_test(

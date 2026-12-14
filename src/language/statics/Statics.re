@@ -11,6 +11,28 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+/* `module M = def` binds a name to a module: its definition is marked when
+   its type is not consistent with a signature that may have any members,
+   `{ ? }`, so a hole or a definition of unknown type passes, as it does
+   anywhere else a type is expected. */
+let mark_module_def = (def: Exp.t, m: Map.t): Map.t => {
+  let any_module =
+    Sig(Closed(ClosedSig.of_items([Sig.temp(Sig.hole([]))]))) |> Typ.temp;
+  switch (Map.lookup_exp(Exp.rep_id(def), m)) {
+  | Some(info) when !Typ.is_consistent(info.ctx, info.syn_ty, any_module) =>
+    add_info(
+      IdTagged.ids(def),
+      InfoExp({
+        ...info,
+        marks: info.marks @ [ModuleDefNotModule(info.syn_ty)],
+      }),
+      m,
+    )
+  | Some(_)
+  | None => m
+  };
+};
+
 /* `let p = def`, analyzed before the scope it binds over: see
    [uexp_to_info_map]'s `let_binding`. */
 type let_binding = {
@@ -3195,6 +3217,7 @@ and uexp_to_info_map =
                 def,
                 m,
               );
+            let m = mark_module_def(def, m);
             (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
           | ModType({term: Var(name), _} as tpat, def)
               when !Ctx.is_base_typ(name) =>
@@ -3479,6 +3502,7 @@ and uexp_to_info_map =
           Exp.fresh(Let(pat, def, body)),
         );
       let (expanded_info, expanded_elab, m) = go(~ana, expanded, m);
+      let m = mark_module_def(def, m);
       /* Override cls to show "Module binding" */
       let m =
         switch (Id.Map.find(m, Exp.rep_id(uexp))) {
@@ -4521,6 +4545,7 @@ and resolved_utyp_to_info_map =
     switch (Ctx.newest_tvar_or_var(ctx, name)) {
     | Some(`TVar(_)) => true
     | Some(`Var(_))
+    | Some(`Ctr(_))
     | None => false
     };
   /* The left of a projection is a module path: one to a module statics
@@ -4702,6 +4727,15 @@ and resolved_utyp_to_info_map =
             }),
           )
         }
+      | (None, Some((name, Some(`Ctr({typ, _}))))) =>
+        /* A constructor bound after a module of its name shadows it, as
+           it does in an expression root: it is a value, not a module. */
+        err(
+          TypWantModule({
+            name: TyVar.written(name),
+            typ,
+          }),
+        )
       | (None, Some((name, None))) =>
         err(TypFreePathRoot(TyVar.written(name)))
       | (None, Some((_, Some(`TVar(_)))) | None) =>

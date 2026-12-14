@@ -52,8 +52,8 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
       parse_and_evaluate_test(
         "4",
         {|type T = Int in
-module y = { type U = T } in
-let f : poly T -> (y.U) -> Int = typfun T -> fun x -> x + 1 in
+module Y = { type U = T } in
+let f : poly T -> (Y.U) -> Int = typfun T -> fun x -> x + 1 in
 f@<Bool>(3)|},
       )
     ),

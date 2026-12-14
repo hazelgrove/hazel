@@ -262,8 +262,9 @@ let same_sort = (a: sort, b: sort): bool =>
   };
 
 /* The names binders of a sort are picked from. A module bound by `module`
-   may be capitalized, as a type may. */
+   is capitalized, as a type may be. */
 let types = ["x", "y", "T"];
+let module_names = ["M", "T"];
 let values = ["x", "y"];
 let ctrs = ["A", "B", "T"];
 let pool =
@@ -635,7 +636,7 @@ let rec exp = (counter, scope, fuel, ~fn=true, rs): exp => {
     some(rs => {
       let by_module = Gen.bool(rs);
       let (items, ms) = items(counter, scope, fuel / 2, rs);
-      let pool = by_module ? types : values;
+      let pool = by_module ? module_names : values;
       let m = binder(~pool, counter, Value(Some(ms)), rs);
       Module(m.names, by_module, items, body(under([m]), rs));
     });
@@ -654,7 +655,7 @@ let rec exp = (counter, scope, fuel, ~fn=true, rs): exp => {
       ),
       ~f=((m, ms)) => {
         let by_module = Gen.bool(rs);
-        let pool = by_module ? types : values;
+        let pool = by_module ? module_names : values;
         let n = binder(~pool, counter, Value(Some(ms)), rs);
         Rebind(n.names, by_module, m, body(under([n]), rs));
       },
@@ -937,7 +938,7 @@ let signature_root_renaming =
         ++ "let second : "
         ++ name
         ++ ".Element = true in (first, second)";
-      List.iter(["m", "n", "M"], ~f=name => {
+      List.iter(["M", "N", "T"], ~f=name => {
         Alcotest.check(
           Alcotest.list(Alcotest.string),
           "both paths keep their meanings",

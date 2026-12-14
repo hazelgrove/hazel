@@ -167,6 +167,12 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
   ),
 ];
 
+let module_def_not_module_parts = (typ: Typ.t): list(part) => [
+  Text("A module is defined by a module, but this has type "),
+  Type(typ),
+  Text("; bind other values with let"),
+];
+
 let compare_fun_parts = ({ty, found}: Mark.compare_fun): list(part) =>
   [Text("Values of type "), Type(ty), Text(" cannot be compared: ")]
   @ (
@@ -339,6 +345,8 @@ let exp_mark_to_string =
     member_not_found_string("member", not_found)
   | ModuleMemberIsType(name) =>
     string_of_parts(module_member_is_type_parts(name))
+  | ModuleDefNotModule(typ) =>
+    string_of_parts(module_def_not_module_parts(typ))
   | ModuleTypeMemberMismatch({name, expected, actual}) =>
     type_member_mismatch_string(name, ~expected, ~actual)
   | IsLivelitName({name, _}) =>

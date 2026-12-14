@@ -192,7 +192,7 @@ let self = [
   "```",
   "",
   "Each item is one of: `let pat = exp`, `type T = typ`, `module M = { ... }` (capitalized names), or a bare expression (e.g. `test ... end`).",
-  "Use `module` for capitalized names; lowercase `let` works for module bindings.",
+  "`module` binds a capitalized name to a module; bind a lowercase name to a module with `let`.",
   "",
   "## Tests",
   "",

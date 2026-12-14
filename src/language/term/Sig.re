@@ -50,8 +50,8 @@ let temp: term => t =
 /* ==================== Member view ====================
    A signature type is a dependent record: later items may mention earlier
    type members by their bare name. Canonical items are
-   `SigLet(Asc(Var x, τ))`, `SigModule(Asc(Var m, τ))` and
-   `SigType(Var T, τ)`; a `module m : S` member is a value member. In a
+   `SigLet(Asc(Var x, τ))`, `SigModule(Asc(Var M, τ))` and
+   `SigType(Var T, τ)`; a `module M : S` member is a value member. In a
    closed signature (Typ.close) every item declares a member, and no two
    members share a name and kind. */
 
@@ -179,7 +179,7 @@ let item_of_member = (m: member): t =>
   | TypeManifest(name, ty) => TempGrammar.(Sig.sig_type(TPat.var(name), ty))
   };
 
-/* `module m : ty` — a sub-module member. */
+/* `module M : ty` — a sub-module member. */
 let module_item = (name: Var.t, ty: TermBase.Typ.t): t =>
   TempGrammar.(Sig.sig_module(MPat.asc(MPat.var(name), ty)));
 

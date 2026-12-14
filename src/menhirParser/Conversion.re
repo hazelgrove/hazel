@@ -197,10 +197,13 @@ module Operators = {
   };
 };
 
-/* Convert an indicated Pat to an indicated MPat for module name position */
+/* Convert an indicated Pat to an indicated MPat for module name position.
+   A module's name is capitalized (Form.MPatName): another name is invalid
+   there, as it is in the editor. */
 let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
   switch (p.term) {
-  | Var(name) => IndicatedG.MPat.var(name)
+  | Var(name) when Language.Token.is_ctr(name) => IndicatedG.MPat.var(name)
+  | Var(name) => IndicatedG.MPat.invalid(name)
   | Asc(inner, typ) => IndicatedG.MPat.asc(mpat_of_pat(inner), typ)
   | Parens(inner) => mpat_of_pat(inner)
   | _ => IndicatedG.MPat.empty_hole()

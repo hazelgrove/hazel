@@ -260,8 +260,8 @@ in m.f(5)|},
     () => {
       let samples =
         get_all_samples(
-          {|module m = { let f = fun x -> ^^probe(x * 2) }
-in m.f(3)|},
+          {|module M = { let f = fun x -> ^^probe(x * 2) }
+in M.f(3)|},
         );
       switch (samples) {
       | [s] =>

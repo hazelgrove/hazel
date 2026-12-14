@@ -82,6 +82,9 @@ type t =
   | ModuleMemberNotFound(member_not_found)
   /* `M.T` in an expression, where T is a type member of the module. */
   | ModuleMemberIsType(Var.t)
+  /* `module M = d` where d is not a module: its type is not consistent
+     with a signature. On the definition. */
+  | ModuleDefNotModule(Typ.t)
   /* A signature declares this member again; on the later item. */
   | SigDuplicateMember(Sig.member)
   /* A signature `let` whose pattern is not a name. */

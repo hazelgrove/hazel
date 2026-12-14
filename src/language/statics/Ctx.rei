@@ -82,6 +82,7 @@ let newest_tvar_or_var:
     [
       | `TVar(tvar_entry)
       | `Var(var_entry)
+      | `Ctr(var_entry)
     ],
   );
 

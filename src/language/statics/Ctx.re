@@ -151,16 +151,20 @@ let newest_var_or_ctr =
     ctx.entries,
   );
 
-/* The binding of [name] as a type or a value, as a resolved path root
-   (`M` in `M.T`) names it. A binder is named by its binding site, so one
-   site's entries are all that have [name]; the newest of them, of either
-   kind, is the one in scope. */
+/* The binding of [name] as a type, a value or a constructor, as a resolved
+   path root (`M` in `M.T`) names it. A binder is named by its binding site,
+   so one site's entries are all that have [name]; the newest of them, of
+   any kind, is the one in scope. A constructor is named as written
+   (add_ctrs), so a root resolves to it only when it is the newest binding
+   of its written name (Typ.lookup_root), as an expression root does
+   (newest_var_or_ctr). */
 let newest_tvar_or_var =
     (ctx: t, name: TyVar.t)
     : option(
         [
           | `TVar(tvar_entry)
           | `Var(var_entry)
+          | `Ctr(var_entry)
         ],
       ) =>
   List.find_map(
@@ -168,7 +172,11 @@ let newest_tvar_or_var =
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(`TVar(v))
       | VarEntry(v) when TyVar.equal(v.name, name) => Some(`Var(v))
-      | _ => None,
+      | ConstructorEntry(c) when TyVar.equal(c.name, name) => Some(`Ctr(c))
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 

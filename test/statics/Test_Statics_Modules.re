@@ -1496,11 +1496,11 @@ let test_label_mismatch_hole =
 
 /* ===== MODULE KEYWORD TESTS ===== */
 
-/* Test module keyword with lowercase name */
+/* A module's name is capitalized: a lowercase name binds one with let. */
 let test_module_keyword_lowercase =
   fully_consistent_typecheck(
-    "Module keyword with lowercase name",
-    {|module m = { let x = 1 } in m.x|},
+    "A lowercase name binds a module with let",
+    {|let m = { let x = 1 } in m.x|},
     Some(int()),
   );
 
@@ -2307,13 +2307,13 @@ let f = fun (x : M.P.U) -> x in f|};
   );
 
 /* Binding a member or a binder named like an outer alias leaves what the
-   earlier members mean alone: both `y.U` are the outer `T`. */
+   earlier members mean alone: both `Y.U` are the outer `T`. */
 let test_type_member_named_like_outer_alias_keeps_earlier_paths =
   fully_consistent_typecheck(
     "A type member named like an outer alias keeps the earlier members' paths",
     {|type T = Int in
-module y = { type U = T } in
-let f = fun (m : { let a : y.U; type T = Bool; let b : y.U }) -> m.a + m.b in
+module Y = { type U = T } in
+let f = fun (m : { let a : Y.U; type T = Bool; let b : Y.U }) -> m.a + m.b in
 f({ let a = 1; type T = Bool; let b = 2 })|},
     Some(int()),
   );
@@ -2322,8 +2322,8 @@ let test_poly_binder_named_like_outer_alias_keeps_paths =
   fully_consistent_typecheck(
     "A poly binder named like an outer alias keeps the paths in its body",
     {|type T = Int in
-module y = { type U = T } in
-let f : poly T -> { let v : y.U } -> Int = typfun T -> fun m -> m.v + 1 in
+module Y = { type U = T } in
+let f : poly T -> { let v : Y.U } -> Int = typfun T -> fun m -> m.v + 1 in
 f@<Bool>({ let v = 1 })|},
     Some(int()),
   );
@@ -2332,8 +2332,8 @@ let test_poly_binder_named_like_outer_alias_keeps_bare_paths =
   fully_consistent_typecheck(
     "A poly binder named like an outer alias keeps a bare path in its body",
     {|type T = Int in
-module y = { type U = T } in
-let f : poly T -> (y.U) -> Int = typfun T -> fun x -> x + 1 in
+module Y = { type U = T } in
+let f : poly T -> (Y.U) -> Int = typfun T -> fun x -> x + 1 in
 f@<Bool>(3)|},
     Some(int()),
   );
@@ -2990,15 +2990,36 @@ let test_duplicate_manifest_type_member =
 let test_duplicate_module_member =
   single_mark_test(
     "A module member declared twice is an error",
-    {|type S = { module m : {}; module m : {} } in 1|},
-    duplicate_value("m"),
+    {|type S = { module M : {}; module M : {} } in 1|},
+    duplicate_value("M"),
   );
 
+/* Built by hand: written, a value's name is lowercase and a module's
+   capitalized, so the two never meet; they are one namespace all the same. */
 let test_duplicate_value_and_module_member =
-  single_mark_test(
+  Alcotest.test_case(
     "A value and a module member share a namespace",
-    {|type S = { let m : Int; module m : {} } in 1|},
-    duplicate_value("m"),
+    `Quick,
+    () => {
+      module F = Language.IdTagged.FreshGrammar;
+      let exp =
+        F.Exp.ty_alias(
+          F.TPat.var("S"),
+          F.Typ.sig_([
+            F.Sig.sig_let(F.Pat.asc(F.Pat.var("m"), F.Typ.int())),
+            F.Sig.sig_module(F.MPat.asc(F.MPat.var("m"), F.Typ.sig_([]))),
+          ]),
+          F.Exp.int(1),
+        );
+      Alcotest.(check(bool))(
+        "one duplicate member mark",
+        true,
+        switch (statics(exp) |> errors |> List.concat_map(~f=snd)) {
+        | [m] => duplicate_value("m", m)
+        | _ => false
+        },
+      );
+    },
   );
 
 let test_value_and_type_member_same_name =
@@ -3093,7 +3114,7 @@ let test_sig_let_not_a_name_declares_nothing =
 let test_alias_loop_through_module_name =
   inconsistent_typecheck(
     "An alias loop through a module name reports the unbound name",
-    {|{ type y = x; module x = y; type z = x }|} |> parse_exp,
+    {|{ type Y = X; module X = Y; type Z = X }|} |> parse_exp,
   );
 
 /* The module [m] shadows the type variable [m] that its own [t] names;
@@ -3754,6 +3775,96 @@ let test_module_doc_slides_produce_no_open_sig =
     },
   );
 
+/* ===== ONE NAMESPACE RULE =====
+   `module` binds a capitalized name to a module, and a path root, in an
+   expression or a type, means the newest binding of its name of any kind,
+   constructors included. */
+
+let is_want_module = name =>
+  fun
+  | Language.Mark.TypWantModule({name: n, _}) => String.equal(n, name)
+  | _ => false;
+
+let is_def_not_module =
+  fun
+  | Language.Mark.ModuleDefNotModule(_) => true
+  | _ => false;
+
+let test_type_root_constructor_shadows_module =
+  has_mark_test(
+    "A constructor bound after a module shadows it as a type path's root",
+    {|module M = { type T = Int } in type C = + M in let y : M.T = 1 in y|},
+    is_want_module("M"),
+  );
+
+let test_exp_root_constructor_shadows_module =
+  Alcotest.test_case(
+    "A constructor bound after a module shadows it as an expression path's root",
+    `Quick,
+    () =>
+    Alcotest.(check(bool))(
+      "marked",
+      true,
+      List.length(
+        marks_of({|module M = { let x = 1 } in type C = + M in M.x|}),
+      )
+      > 0,
+    )
+  );
+
+let test_type_root_module_shadows_constructor =
+  no_marks_test(
+    "A module bound after a constructor of its name is a type path's root",
+    {|type C = + M in module M = { type T = Int } in let y : M.T = 1 in y|},
+  );
+
+let test_lowercase_module_name_invalid =
+  Alcotest.test_case("A lowercase module name is invalid", `Quick, () =>
+    Alcotest.(check(bool))(
+      "the name is marked invalid",
+      true,
+      List.exists(
+        ~f=
+          fun
+          | Language.Mark.BadToken("m") => true
+          | _ => false,
+        marks_of({|module m = { let x = 1 } in 1|}),
+      ),
+    )
+  );
+
+let test_module_def_not_module =
+  single_mark_test(
+    "A module defined by a function is marked",
+    {|module F = fun x -> x in 1|},
+    is_def_not_module,
+  );
+
+let test_module_item_def_not_module =
+  single_mark_test(
+    "A module item defined by a number is marked",
+    {|{ module N = 1 }|},
+    is_def_not_module,
+  );
+
+let test_module_def_hole_is_module =
+  no_marks_test(
+    "A module defined by a hole is unmarked",
+    {|module M = ? in 1|},
+  );
+
+let test_module_def_unknown_is_module =
+  no_marks_test(
+    "A module defined by a value of unknown type is unmarked",
+    {|fun m -> module M = m in 1|},
+  );
+
+let test_module_def_module_alias =
+  no_marks_test(
+    "A module defined by a module value is unmarked",
+    {|let m = { let x = 1 } in module M = m in M.x|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -4057,5 +4168,14 @@ let tests = (
     test_open_sig_walk_finds_nested,
     test_hole_item_annotation_elaborated_closed,
     test_module_doc_slides_produce_no_open_sig,
+    test_type_root_constructor_shadows_module,
+    test_exp_root_constructor_shadows_module,
+    test_type_root_module_shadows_constructor,
+    test_lowercase_module_name_invalid,
+    test_module_def_not_module,
+    test_module_item_def_not_module,
+    test_module_def_hole_is_module,
+    test_module_def_unknown_is_module,
+    test_module_def_module_alias,
   ],
 );

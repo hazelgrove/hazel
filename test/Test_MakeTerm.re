@@ -393,10 +393,11 @@ let tests =
           {|module M = { let x = 1 } in M.x|},
         )
       ),
-      test_case("Module keyword lowercase", `Quick, () =>
+      /* A module's name is capitalized: a lowercase one is invalid. */
+      test_case("Module keyword lowercase name is invalid", `Quick, () =>
         exp_check(
           module_exp(
-            MPat.var("m"),
+            MPat.invalid("m"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
             dot(var("m"), label("x")),
           ),

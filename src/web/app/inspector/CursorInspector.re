@@ -350,6 +350,7 @@ let core_mark_err_view =
     | ModuleExtraMembers(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
+    | ModuleDefNotModule(_)
     | ModuleTypeMemberMismatch(_)
     | BadOperator(_)
     | BadLivelitModel(_)
@@ -888,6 +889,13 @@ let exp_mark_err_view =
       parts_view(
         ~view_type,
         Haz3lcore.ErrorPrint.module_member_is_type_parts(name),
+      ),
+    )
+  | ModuleDefNotModule(typ) =>
+    div_err(
+      parts_view(
+        ~view_type,
+        Haz3lcore.ErrorPrint.module_def_not_module_parts(typ),
       ),
     )
   | ModuleExtraMembers(names) =>

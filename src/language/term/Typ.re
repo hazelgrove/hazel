@@ -807,8 +807,10 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
 };
 
 /* The binding that `x`, written where ctx is in scope as the root of a
-   path (`x` in `x.T`), refers to: the newest type or value of its name,
-   as it is bound. None for a name nothing binds. A name that is not as
+   path (`x` in `x.T`), refers to: the newest binding of its name, a type,
+   a value or a constructor, as it is bound; as in an expression root
+   (Ctx.newest_var_or_ctr), a constructor bound after a module of the same
+   name shadows it. None for a name nothing binds. A name that is not as
    written refers to itself. */
 let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
   switch (TyVar.as_written(x)) {
@@ -820,9 +822,13 @@ let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
         fun
         | Ctx.TVarEntry({name, _})
         | VarEntry({name, _})
+        | ConstructorEntry({name, _})
             when String.equal(TyVar.written(name), written) =>
           Some(name)
-        | _ => None,
+        | TVarEntry(_)
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => None,
     )
   };
 
@@ -1779,6 +1785,8 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
       switch (Ctx.newest_tvar_or_var(ctx, n)) {
       | Some(`TVar(_)) => Some(head_type(~rec_counter, ctx, t))
       | Some(`Var({typ, _})) => module_type(typ)
+      /* A constructor is a value, never a module. */
+      | Some(`Ctr(_))
       | None => None
       }
     | ProdProjection(p, {term: Label(l), _}) =>
@@ -2246,7 +2254,11 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
       | EmptyHole
       | MultiHole(_) => close(ctx)
       };
-    Sig.map_typ(ty => normalize(~expand, ctx, closed(ty)), item);
+    Sig.map_typ(ty => normalize(~expand, ctx, closed(ty)), item)
+    /* A hole in the item (an invalid name, a malformed pattern) carries
+       written syntax map_typ does not read as the item's type; its types
+       are closed too, so a closed signature holds no open one. */
+    |> Sig.map_term(~f_typ=(_, ty) => close(ctx, ty));
   };
   /* The first item declaring a name and kind is the member. A later one,
      and a `let` that names no member, are marked where they are written

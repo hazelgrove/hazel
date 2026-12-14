@@ -493,10 +493,10 @@ m.x + m.y # no probe #|},
   test_probe_placement(
     ~name="Module keyword - probe definition expression",
     ~code=
-      {|module m = { # m #
+      {|module M = { # M #
   let x = 1 + 2 # 1 + 2 #
 } in              # { let x = 1 + 2 } #
-m.x # no probe #|},
+M.x # no probe #|},
   ),
   test_probe_placement(
     ~name="Module with type declaration - probe definition expression",

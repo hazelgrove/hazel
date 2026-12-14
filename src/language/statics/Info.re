@@ -410,7 +410,8 @@ let get_binding_site = (info: t): option(Id.t) => {
     let* id =
       switch (Ctx.newest_tvar_or_var(ctx, name)) {
       | Some(`TVar({id, _}))
-      | Some(`Var({id, _})) => Some(id)
+      | Some(`Var({id, _}))
+      | Some(`Ctr({id, _})) => Some(id)
       | None => None
       };
     Id.equal(id, Id.invalid) ? None : Some(id);

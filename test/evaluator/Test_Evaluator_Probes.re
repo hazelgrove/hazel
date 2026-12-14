@@ -1100,7 +1100,7 @@ let module_tests = [
   ),
   probe_line_test(
     "Module keyword with probe in body",
-    {|module m = { let x = ^^probe(2 + 3) } in m.x|},
+    {|module M = { let x = ^^probe(2 + 3) } in M.x|},
     [(0, ["5"])],
   ),
   probe_line_test(

@@ -1714,7 +1714,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
     ret(SigType(tp, ty))
-  /* SigModule: module m : S - the module name pattern is the body */
+  /* SigModule: module M : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(mp))
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
@@ -1731,8 +1731,9 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
-    | ([(_id, (F(Tok(t)), []))], [])
-        when Token.is_var(t) || Token.is_ctr(t) =>
+    /* A module's name is capitalized (Form.MPatName); another token is an
+       invalid one. */
+    | ([(_id, (F(Tok(t)), []))], []) when Token.is_ctr(t) =>
       ret(Var(t))
     | ([(_id, (F(Tok(t)), []))], []) when is_hole_label(t) =>
       set_lexeme(t);

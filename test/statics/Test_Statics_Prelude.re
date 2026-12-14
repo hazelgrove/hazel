@@ -126,6 +126,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
       Mark.equal_member_not_found(nf1, nf2)
     | (ModuleMemberIsType(n1), ModuleMemberIsType(n2)) =>
       String.equal(n1, n2)
+    | (ModuleDefNotModule(t1), ModuleDefNotModule(t2)) => typ_equal(t1, t2)
     | (SigDuplicateMember(m1), SigDuplicateMember(m2)) =>
       Sig.same_kind(m1, m2)
     | (SigLetNotAName, SigLetNotAName) => true
@@ -292,7 +293,13 @@ let open_sig_sites = ((map, elab): (Statics.Map.t, Exp.t)): list(string) => {
     Id.Map.to_alist(map)
     |> List.concat_map(~f=((id, info)) =>
          open_sig_fields(info)
-         |> List.map(~f=field => Id.show(id) ++ "." ++ field)
+         |> List.map(~f=field =>
+              Cls.show(Info.cls_of(info))
+              ++ " "
+              ++ Id.show(id)
+              ++ "."
+              ++ field
+            )
        );
   exp_has_open_sig(elab) ? ["elaboration", ...in_infos] : in_infos;
 };

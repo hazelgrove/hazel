@@ -559,7 +559,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   | TyVar => (Token.is_typ_var, [op(Typ)])
   | TyVarP => (Token.is_typ_var, [op(TPat)])
   | Ctr => (Token.is_ctr, [op(Exp), op(Pat)])
-  | MPatName => ((t => Token.is_var(t) || Token.is_ctr(t)), [op(MPat)])
+  | MPatName => (Token.is_ctr, [op(MPat)])
   | Type => (Token.is_base_typ, [op(Typ)])
   | DrvVar => (
       Token.is_typ_var,

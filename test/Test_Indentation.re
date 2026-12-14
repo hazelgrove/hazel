@@ -1049,14 +1049,14 @@ let x = 1
   ),
   test_indent(
     ~name="Module keyword indents",
-    ~init={|module m = {
+    ~init={|module M = {
 let x = 1
 } in
-m.x|},
-    ~goal={|module m = {
+M.x|},
+    ~goal={|module M = {
   let x = 1
 } in
-m.x|},
+M.x|},
   ),
 ];
 

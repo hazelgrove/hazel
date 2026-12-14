@@ -126,7 +126,7 @@ let module_tests = [
     ~code="module M = { let x = 1 } in M.x",
   ),
   test_round_trip(
-    ~name="Module keyword lowercase",
+    ~name="Module keyword lowercase (an invalid name)",
     ~code="module m = { let x = 1 } in m.x",
   ),
   test_round_trip(

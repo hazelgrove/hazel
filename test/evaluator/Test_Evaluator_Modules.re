@@ -124,10 +124,10 @@ let test_function_member_applied =
 
 /* ===== MODULE KEYWORD TESTS ===== */
 
-/* Test module keyword with lowercase name in exp context */
+/* A module's name is capitalized: a lowercase name binds one with let. */
 let test_module_keyword_lowercase =
-  test_case("Module keyword with lowercase name", `Quick, () => {
-    parse_and_evaluate_test("1", {|module m = { let x = 1 } in m.x|})
+  test_case("A lowercase name binds a module with let", `Quick, () => {
+    parse_and_evaluate_test("1", {|let m = { let x = 1 } in m.x|})
   });
 
 /* Test module keyword with capitalized name in exp context */
