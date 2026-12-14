@@ -1717,8 +1717,8 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown. */
 
-let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
-  let rec go = (~depth, ctx: Ctx.t, ty: t): bool =>
+let may_have_fun = (ctx: Ctx.t, ty: t): bool => {
+  let rec go = (~depth, ~recursive=[], ctx: Ctx.t, ty: t): bool =>
     depth > 256
       ? false
       : (
@@ -1726,13 +1726,14 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
         | Parens(t)
         | Projector(_, t)
         | TupLabel(_, t)
-        | ProdProjection(t, _) => go(~depth=depth + 1, ctx, t)
+        | ProdProjection(t, _) => go(~depth=depth + 1, ~recursive, ctx, t)
         | Arrow(_)
         | Poly(_)
         | ProofOf(_) => true
         | Var(x) =>
-          switch (Ctx.lookup_alias(ctx, x)) {
-          | Some(t) => go(~depth=depth + 1, ctx, t)
+          switch (Ctx.lookup_tvar(ctx, x)) {
+          | Some(Singleton(t)) => go(~depth=depth + 1, ~recursive, ctx, t)
+          | Some(Abstract) => !List.mem(recursive, x, ~equal=TyVar.equal)
           | None => false
           }
         | Unknown(_)
@@ -1741,22 +1742,29 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
         | Label(_)
         | Sig(_)
         | ExplicitNonlabel => false
-        | List(t) => go(~depth=depth + 1, ctx, t)
+        | List(t) => go(~depth=depth + 1, ~recursive, ctx, t)
         | Rec(tp, t) =>
-          let (ctx, _, t) = under_binder(ctx, tp, t);
-          go(~depth=depth + 1, ctx, t);
+          let (ctx, tp, t) = under_binder(ctx, tp, t);
+          let recursive =
+            switch (TPat.tyvar_of_utpat(tp)) {
+            | Some(x) => [x, ...recursive]
+            | None => recursive
+            };
+          go(~depth=depth + 1, ~recursive, ctx, t);
         | Sum(sm) =>
           List.exists(
             ~f=
               fun
               | ConstructorMap.Variant(_, _, Some(t)) =>
-                go(~depth=depth + 1, ctx, t)
+                go(~depth=depth + 1, ~recursive, ctx, t)
               | _ => false,
             sm,
           )
-        | Prod(tys) => List.exists(~f=go(~depth=depth + 1, ctx), tys)
+        | Prod(tys) =>
+          List.exists(~f=go(~depth=depth + 1, ~recursive, ctx), tys)
         | ProdExtension(t1, t2) =>
-          go(~depth=depth + 1, ctx, t1) || go(~depth=depth + 1, ctx, t2)
+          go(~depth=depth + 1, ~recursive, ctx, t1)
+          || go(~depth=depth + 1, ~recursive, ctx, t2)
         }
       );
   go(~depth=0, ctx, ty);
