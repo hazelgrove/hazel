@@ -2139,7 +2139,7 @@ let rec join =
 };
 
 let join_all = (ctx: Ctx.t, ts: list(t)): option(t) =>
-  ListUtil.reduce((acc, ty) => join(ctx, acc, ty), ts);
+  List.reduce(ts, ~f=join(ctx));
 
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
   let met = meet(ctx, ty1, ty2);

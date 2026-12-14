@@ -203,20 +203,9 @@ and uexp_to_info_map =
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
-  let calculate_dynamic_type = (uexp: Exp.t) => {
-    let (ie, _, _) =
-      uexp_to_info_map(
-        ~dynamics=LiveTyping.Map.empty,
-        ~ctx,
-        ~ancestors,
-        uexp,
-        StaticsBase.Map.empty,
-      );
-    Some(ie.elab_syn_ty);
-  };
   let ids = IdTagged.ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
-  let _ = ids;
+  let type_of = type_of_sample(~ctx, ~ancestors);
   let add =
       (
         ~user_term=uexp,
@@ -245,7 +234,7 @@ and uexp_to_info_map =
     let elab_syn_ty =
       LiveTyping.refine_typ_with_dynamics(
         ~dynamics,
-        ~calculate_dynamic_type,
+        ~type_of,
         ~ctx,
         ~term_id=Exp.rep_id(user_term),
         elab_syn_ty,
@@ -3213,6 +3202,13 @@ and uexp_to_info_map =
   | _ => default_case()
   };
 }
+/* The type statics synthesizes for a closed runtime sample, which live
+   typing meets into the type of the term it was observed at. */
+and type_of_sample = (~ctx, ~ancestors, sample: Exp.t): Typ.t => {
+  let (info, _, _) =
+    uexp_to_info_map(~ctx, ~ancestors, sample, StaticsBase.Map.empty);
+  info.elab_syn_ty;
+}
 and upat_to_info_map =
     (
       ~dynamics: LiveTyping.Map.t=LiveTyping.Map.empty,
@@ -3230,19 +3226,9 @@ and upat_to_info_map =
       m: Map.t,
     )
     : (Info.pat, Pat.t, Map.t) => {
-  let calculate_dynamic_type = (uexp: Exp.t) => {
-    let (ie, _, _) =
-      uexp_to_info_map(
-        ~dynamics=LiveTyping.Map.empty,
-        ~ctx,
-        ~ancestors,
-        uexp,
-        StaticsBase.Map.empty,
-      );
-    Some(ie.elab_syn_ty);
-  };
   let ids = IdTagged.ids(upat);
   let (term, rewrap) = Pat.unwrap(upat);
+  let type_of = type_of_sample(~ctx, ~ancestors);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
   let add =
       (
@@ -3267,7 +3253,7 @@ and upat_to_info_map =
     let elab_syn_ty =
       LiveTyping.refine_typ_with_dynamics(
         ~dynamics,
-        ~calculate_dynamic_type,
+        ~type_of,
         ~ctx,
         ~term_id=Pat.rep_id(user_term),
         elab_syn_ty,
@@ -3623,7 +3609,7 @@ and upat_to_info_map =
           ana,
           LiveTyping.refine_typ_with_dynamics(
             ~dynamics,
-            ~calculate_dynamic_type,
+            ~type_of,
             ~ctx,
             ~term_id=Pat.rep_id(upat),
             Unknown(Internal) |> Typ.temp,

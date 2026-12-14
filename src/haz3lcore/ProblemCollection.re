@@ -148,7 +148,7 @@ let make_problem_context =
         Statics.Map.lookup(id, statics.live_typing_info_map),
         Statics.Map.lookup(id, info_map),
       ) {
-      | (Some(live), Some(static)) when Info.is_error(live) =>
+      | (Some(live), Some(static)) =>
         Some((
           id,
           {

@@ -35,21 +35,18 @@ module Map = {
           ? [id, ...acc] : acc
       );
 
-  /* Live-typing errors: ids whose live-run info carries a live-reportable
-     mark (see Mark.is_live_reportable — witnessed misuses of observed
-     values' refined types) and which were not already static errors.
-     Deliberately excludes NoMeet join marks that arise when disjoint
-     runtime samples refine sibling branches to incompatible types
-     (heterogeneous data through case/if/list joins), and
-     exhaustiveness/redundancy marks recomputed from narrowed types. */
+  /* Ids whose info in the live run carries a live-reportable mark and
+     that are not already static errors. */
   let live_typing_error_ids =
-      (~static_error_ids: list(Id.t), live_map: t): list(Id.t) =>
+      (~static_error_ids: list(Id.t), live_map: t): list(Id.t) => {
+    let static_error_ids = Id.Set.of_list(static_error_ids);
     Id.Map.fold(live_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
       Info.has_live_reportable_mark(info)
       && Id.equal(id, Info.id_of(info))
-      && !List.mem(static_error_ids, id, ~equal=Id.equal)
+      && !Id.Set.mem(static_error_ids, id)
         ? [id, ...acc] : acc
     );
+  };
   let warning_ids = (info_map: t): list(Id.t) =>
     Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
       acc

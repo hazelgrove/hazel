@@ -23,32 +23,23 @@ module Map = {
   let lookup_type_inst = (id, map) => Id.Map.find(map.type_inst_probes, id);
 };
 
-/* Refine a synthesized/elaborated type using runtime samples gathered
-   through the LiveTyping.Map. Used by Statics to refine types of
-   expressions/patterns whose elaborated synthesis still contains unknowns. */
+/* [ty], met with the types of the samples observed at [term_id] when it
+   still has unknowns to fill. [type_of] types a closed sample. */
 let refine_typ_with_dynamics =
     (
       ~dynamics: Map.t,
-      ~calculate_dynamic_type: Exp.t => option(Typ.t),
+      ~type_of: Exp.t => Typ.t,
       ~ctx,
       ~term_id: Id.t,
       ty: Typ.t,
     )
     : Typ.t =>
-  if (Typ.count_unknowns(ty) > 0) {
-    switch (Map.lookup(term_id, dynamics)) {
-    | None
-    | Some([]) => ty
-    | Some(entry) =>
-      let dyn_typs = OptUtil.traverse(calculate_dynamic_type, entry);
-      let dyn_typ = Option.bind(dyn_typs, ~f=Typ.meet_all(~empty=ty, ctx));
-      switch (dyn_typ) {
-      | None => ty
-      | Some(t) => t
-      };
-    };
-  } else {
-    ty;
+  switch (Map.lookup(term_id, dynamics)) {
+  | Some(samples) when Typ.contains_unknown(ty) =>
+    List.map(~f=type_of, samples)
+    |> Typ.meet_all(~empty=ty, ctx)
+    |> Option.value(~default=ty)
+  | _ => ty
   };
 
 /* Helper to extend Ctx with type instantiations from probes */
