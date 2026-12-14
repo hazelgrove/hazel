@@ -41,6 +41,9 @@ let find_ancestor_with_class:
   option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let adjust_scroll:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
+/** The computed `overflow-<axis>` of an element, axis "X" or "Y". */
+let computed_overflow:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) => string;
 module CodeScroll: {
   let class_name: string;
   let containing:
