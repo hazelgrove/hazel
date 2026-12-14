@@ -236,6 +236,62 @@ let save_meta = (prefix: string, m: slide_meta): unit =>
 let load_meta = (prefix: string): option(slide_meta) =>
   HazelDB.kv_get_sexp(meta_key(prefix), slide_meta_of_sexp);
 
+/* the shipped slides a deck's stored list has been offered */
+[@deriving sexp]
+type offered = list(string);
+let offered_key = (prefix: string): string => prefix ++ ":_shipped";
+
+/* [prefix]'s stored deck, with each slide shipped since it was last
+   offered one, after the shipped slide before it, and stored so. A slide
+   offered before and since deleted stays deleted */
+let load_meta_with_shipped =
+    (prefix: string, ~shipped: list(string)): option(slide_meta) =>
+  Option.map(
+    load_meta(prefix),
+    ~f=meta => {
+      let offered =
+        HazelDB.kv_get_sexp(offered_key(prefix), offered_of_sexp)
+        |> Option.value(~default=[]);
+      let has = (l, n) => List.mem(l, n, ~equal=String.equal);
+      let fresh =
+        List.filter(
+          ~f=n => !has(meta.names, n) && !has(offered, n),
+          shipped,
+        );
+      if (!List.equal(String.equal, offered, shipped)) {
+        HazelDB.kv_save_sexp(offered_key(prefix), sexp_of_offered, shipped);
+      };
+      let names =
+        List.fold(
+          fresh,
+          ~init=meta.names,
+          ~f=(names, n) => {
+            let before =
+              List.take_while(shipped, ~f=m => !String.equal(m, n))
+              |> List.rev
+              |> List.find(~f=has(names));
+            switch (before) {
+            | None => names @ [n]
+            | Some(b) =>
+              List.concat_map(names, ~f=m =>
+                String.equal(m, b) ? [m, n] : [m]
+              )
+            };
+          },
+        );
+      if (List.is_empty(fresh)) {
+        meta;
+      } else {
+        let meta = {
+          ...meta,
+          names,
+        };
+        save_meta(prefix, meta);
+        meta;
+      };
+    },
+  );
+
 /* per content key, a stamp each write of the slide's stored content (or
    its keys moving or going) renews: what is derived from a slide as
    stored is current while its stamps are (WorldSummaries) */
@@ -841,7 +897,9 @@ let load_scratchpad = (~settings, prefix: string, name: string): Scratchpad.t =>
 };
 
 let load_all =
+    /* shipped slides a stored list takes in (load_meta_with_shipped) */
     (
+      ~shipped: list(string)=[],
       prefix: string,
       ~settings,
       ~default_names: list(string),
@@ -849,7 +907,10 @@ let load_all =
     )
     : Model.t => {
   let (current, names) =
-    switch (load_meta(prefix)) {
+    switch (
+      List.is_empty(shipped)
+        ? load_meta(prefix) : load_meta_with_shipped(prefix, ~shipped)
+    ) {
     | Some(meta) => (meta.current, meta.names)
     | None => (default_current, default_names)
     };

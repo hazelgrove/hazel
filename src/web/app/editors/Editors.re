@@ -188,6 +188,7 @@ module Store = {
       ~settings,
       ~default_names,
       ~default_current,
+      ~shipped=default_names,
     );
   };
 

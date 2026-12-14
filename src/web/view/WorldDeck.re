@@ -41,21 +41,23 @@ let legacy = (name: string): option((string, string)) =>
 let names_memo: ref(option(list(string))) = ref(None);
 let forget_names = () => names_memo := None;
 let read_names = (): list(string) => {
-  let deck = (p, defaults) =>
-    switch (Persist.load_meta(p)) {
+  let names = (meta: option(Persist.slide_meta), defaults) =>
+    switch (meta) {
     | Some(m) => m.names
     | None => defaults
     };
   let drv = Init.documentation_drv_slide_names();
+  let docs = List.map(~f=fst, snd(Lazy.force(Init.startup).documentation));
   let docs =
-    deck(
-      "doc",
-      List.map(~f=fst, snd(Lazy.force(Init.startup).documentation)),
+    names(
+      /* as Documentation offers them (Editors.load_documentation) */
+      Persist.load_meta_with_shipped("doc", ~shipped=docs @ drv),
+      docs,
     )
     |> List.filter(~f=n => !List.mem(drv, n, ~equal=Poly.equal));
   let scratch =
-    deck(
-      "scratch",
+    names(
+      Persist.load_meta("scratch"),
       List.map(~f=fst, snd(Lazy.force(Init.startup).scratch)),
     );
   List.map(~f=n => "Documentation" ++ sep ++ n, docs)

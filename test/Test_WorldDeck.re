@@ -348,6 +348,53 @@ let summaries = () =>
     );
   });
 
+/* a slide shipped after a deck was stored joins it once, after the
+   shipped slide before it; one deleted since stays deleted */
+let shipped_slides = () => {
+  module P = Web.ScratchPersist;
+  Web.HazelDB.kv_clear();
+  let load = shipped =>
+    Option.value_exn(P.load_meta_with_shipped("shiptest", ~shipped)).names;
+  P.save_meta(
+    "shiptest",
+    {
+      current: 0,
+      names: ["a", "mine", "c"],
+    },
+  );
+  check(
+    list(string),
+    "joins",
+    ["a", "b", "mine", "c"],
+    load(["a", "b", "c"]),
+  );
+  check(
+    list(string),
+    "stored so",
+    ["a", "b", "mine", "c"],
+    Option.value_exn(P.load_meta("shiptest")).names,
+  );
+  P.save_meta(
+    "shiptest",
+    {
+      current: 0,
+      names: ["a", "mine", "c"],
+    },
+  );
+  check(
+    list(string),
+    "deleted, stays so",
+    ["a", "mine", "c"],
+    load(["a", "b", "c"]),
+  );
+  check(
+    list(string),
+    "a newer one",
+    ["a", "mine", "c", "d"],
+    load(["a", "b", "c", "d"]),
+  );
+};
+
 let tests = (
   "WorldDeck",
   [
@@ -357,5 +404,10 @@ let tests = (
     test_case("zooming into a slide follows it", `Quick, zoom_follows),
     test_case("opening a slide's ⋯ loads it", `Quick, unfold_loads),
     test_case("unloaded slides summarized", `Slow, summaries),
+    test_case(
+      "slides shipped since join a stored deck",
+      `Quick,
+      shipped_slides,
+    ),
   ],
 );
