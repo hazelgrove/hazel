@@ -14,7 +14,8 @@ let builtins =
   @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
   @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
   @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
-  @ List.map(~f=fn_builtin, BuiltinsColor.builtins);
+  @ List.map(~f=fn_builtin, BuiltinsColor.builtins)
+  @ BuiltinsModules.builtins;
 
 let builtins =
   List.sort(
@@ -28,7 +29,8 @@ let builtins =
 let _ = to_map(builtins);
 
 let ctx_entries =
-  List.map(~f=ctx_entry_of_builtin, builtins)
+  BuiltinsModules.signature_entries
+  @ List.map(~f=ctx_entry_of_builtin, builtins)
   @ List.map(~f=entry => Ctx.LivelitEntry(entry), Livelit.livelits)
   @ BuiltinsADT.constructor_entries
   /* Product types, so they get no constructors -- just names the config
