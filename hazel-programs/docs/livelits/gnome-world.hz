@@ -1951,5 +1951,5 @@ let ^world = {
 
 # The game, its model foreign, under this key #
 let foreign = fun (key : String, snapshot) -> snapshot in
-let world = ^^livelit(^world(foreign("b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018", (play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = )))) in
+let world = ^^livelit(^world(foreign("b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018", (play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = "")))) in
 world

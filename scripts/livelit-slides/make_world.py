@@ -999,7 +999,7 @@ head = ("# Gnome World (^ticket(1018)): Gnome world's rules as a livelit, its mo
 use = ("# The game, its model foreign, under this key #\n"
        "let foreign = fun (key : String, snapshot) -> snapshot in\n"
        "let world = ^^livelit(^world(foreign(\"b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018\", "
-       "(play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = "")))) in\nworld\n")
+       "(play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = \"\")))) in\nworld\n")
 outer_types = ("# The world's tiles kept in columns, each column its 208 tiles top down, so a dig makes one column again; and each column's surface row #\n"
   "type Land = (cols = [[Int]], top = [Int]) in\n"
   "# The keys held, and whether up was pressed since the last step (a jump) #\n"
