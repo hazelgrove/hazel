@@ -1,5 +1,6 @@
 open Alcotest;
 open Haz3lcore;
+open Util.OptUtil.Syntax;
 
 /* Move.jump_to_side_of_id builds the zipper the walk would reach when the
    piece is reached through tiles alone. It must be the same zipper, ids
@@ -420,9 +421,66 @@ let jump_keeps_refractors = () =>
     );
   };
 
+/* Selecting a comma selects the parens around its tuple: Comma's select
+   role rounds up to a TupleContainer parent. This fails if Parens were
+   Plain. */
+let comma_selects_parens = () =>
+  switch (
+    PersistentZipper.parse_text(~source="comma", ~root=Exp, "f((1, 2))")
+  ) {
+  | None => fail("failed to parse")
+  | Some(z0) =>
+    let rec find = (f, seg: Segment.t): option(Tile.t) =>
+      List.find_map(seg, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Tile(t) when f(t.form) => Some(t)
+        | Tile(t) => List.find_map(t.children, ~f=find(f))
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => None
+        }
+      );
+    let tile = form =>
+      switch (find(Poly.equal(Form.Compound(form)), Zipper.zip(z0))) {
+      | Some(t) => t
+      | None => fail("missing " ++ Form.show_family(form))
+      };
+    let comma = tile(Comma);
+    let parens = tile(Parens);
+    /* The caret beside the comma that indicates it. */
+    let indicating =
+      List.filter_map(
+        [Util.Direction.Left, Right],
+        ~f=d => {
+          let* z = Move.jump_to_side_of_id(d, z0, comma.id);
+          let* {piece, _} = Indicated.for_decoration(z);
+          Id.equal(Piece.id(piece), comma.id) ? Some(z) : None;
+        },
+      );
+    check(
+      bool,
+      "a caret indicates the comma",
+      true,
+      !List.is_empty(indicating),
+    );
+    List.iter(indicating, ~f=z =>
+      check(
+        bool,
+        "the comma's term is the parens",
+        true,
+        Poly.equal(Select.current_term_id(z), Some(parens.id)),
+      )
+    );
+  };
+
 let tests = (
   "Move.JumpToId",
   [
+    test_case(
+      "a comma's term is the parens around its tuple",
+      `Quick,
+      comma_selects_parens,
+    ),
     test_case(
       "direct paths apply to single-token tiles",
       `Quick,

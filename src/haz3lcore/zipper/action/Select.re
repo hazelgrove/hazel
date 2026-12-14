@@ -415,28 +415,34 @@ let current_term_id = (z: t): option(Id.t) => {
   | Grout(_)
   | Projector(_) => Some(Piece.id(p))
   | Tile(t) =>
-    switch (t.form, Zipper.parent(z)) {
-    | (
-        Form.Compound(Comma),
-        Some(Tile({form: Form.Compound(ListLit | Parens | Ap), id, _})),
-      ) =>
-      Some(id)
-    | (
-        Form.Compound(Rule),
-        Some(Tile({form: Form.Compound(Case), id, _})),
-      )
-        when rel == Sibling =>
-      Some(id)
-    | (Form.Compound(Rule), Some(Tile({form: Form.Compound(Rule), _})))
-        when rel == Parent =>
+    let parent: option((Form.select_role, Id.t)) =
+      switch (Zipper.parent(z)) {
+      | Some(Tile(pt)) => Some((Form.select_role(pt.form), pt.id))
+      | Some(Grout(_) | Secondary(_) | Projector(_))
+      | None => None
+      };
+    switch (Form.select_role(t.form), parent) {
+    | (TupleDelimiter, Some((TupleContainer, id))) => Some(id)
+    | (CaseRule, Some((CaseContainer, id))) when rel == Sibling => Some(id)
+    | (CaseRule, Some((CaseRule, _))) when rel == Parent =>
       switch (z.relatives.ancestors) {
       | [_, (gp, _), ..._] => Some(gp.id)
       | []
       | [_] => None
       }
-    | (_, Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) | None) =>
+    | (
+        TupleDelimiter | TupleContainer | CaseRule | CaseContainer | Definition |
+        Plain,
+        Some((
+          TupleDelimiter | TupleContainer | CaseRule | CaseContainer |
+          Definition |
+          Plain,
+          _,
+        )) |
+        None,
+      ) =>
       Some(Piece.id(p))
-    }
+    };
   };
 };
 
@@ -621,19 +627,23 @@ let current_term =
       z: t,
     ) => {
   let* {piece: p, _} = Indicated.for_decoration(z);
-  switch (p) {
-  | Tile({form: Form.Compound(Let | TypeAlias | ModuleExp), _})
-      when defs_exclude_bodies =>
-    current_tile(z)
-  | Tile({form: Form.Compound(Rule), _}) when case_rules =>
-    containing_rule(z)
-  /* Every other tile (and the defs/rules above when their flag is off)
-   * selects its term. Other piece kinds are listed so a new one gets a
-   * deliberate choice here. */
-  | Tile(_)
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) =>
+  let role =
+    switch (p) {
+    | Tile(t) => Some(Form.select_role(t.form))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    };
+  switch (role) {
+  | Some(Definition) when defs_exclude_bodies => current_tile(z)
+  | Some(CaseRule) when case_rules => containing_rule(z)
+  /* Every other tile (and definitions and rules when their flag is off)
+   * selects its term, as do the other piece kinds. */
+  | Some(
+      TupleDelimiter | TupleContainer | CaseRule | CaseContainer | Definition |
+      Plain,
+    )
+  | None =>
     let* id = current_term_id(z);
     term_by_extremes(id, term_data, z);
   };

@@ -310,6 +310,130 @@ let rows_of: family => list(row) =
   | ModuleMod => [mk_pre_c'(L, P.let_, Mod, [MPat], Exp)]
   | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)];
 
+/* How structural selection treats each family (see Select.current_term_id
+ * and Select.current_term). One row per family, with no default, so a new
+ * family gets a deliberate choice:
+ * - TupleDelimiter: selecting it selects the enclosing TupleContainer;
+ * - TupleContainer: brackets a tuple, so it is the term a comma in it
+ *   rounds up to;
+ * - CaseRule: a case rule, selected as a pseudo-term of its own or as part
+ *   of its CaseContainer;
+ * - CaseContainer: the case expression its rules belong to;
+ * - Definition: a binding whose body can be left out of the selection;
+ * - Plain: selects its own term.
+ * Undecided, kept at their old behaviour (Plain): Theorem, ModLet, ModType,
+ * ModuleMod and SigLet are `= in` definitions that keep their bodies, and
+ * ApExpTyp `@< >` and ModBody are brackets a comma does not round up to. */
+[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+type select_role =
+  | TupleDelimiter
+  | TupleContainer
+  | CaseRule
+  | CaseContainer
+  | Definition
+  | Plain;
+
+let select_role_of_family: family => select_role =
+  fun
+  | Comma => TupleDelimiter
+  | ListLit
+  | Parens
+  | Ap => TupleContainer
+  | Rule => CaseRule
+  | Case => CaseContainer
+  | Let
+  | TypeAlias
+  | ModuleExp => Definition
+  | TypeArrow
+  | CellJoin
+  | Plus
+  | Minus
+  | Times
+  | Power
+  | FPower
+  | Divide
+  | Equals
+  | StringConcat
+  | Lt
+  | Gt
+  | NotEquals
+  | Gte
+  | Lte
+  | FPlus
+  | FMinus
+  | FTimes
+  | FDivide
+  | FEquals
+  | FLt
+  | FGt
+  | FNotEquals
+  | FGte
+  | FLte
+  | LogicalAnd
+  | LogicalOrLegacy
+  | LogicalOr
+  | ListConcat
+  | Cons
+  | TypeAsc
+  | TupleLabeled
+  | Dot
+  | TupleExtension
+  | Not
+  | SumSingle
+  | UnaryMinus
+  | ApEmpty
+  | ApExpTyp
+  | Test
+  | ProofOf
+  | ProofObject
+  | HintedTest
+  | Fun
+  | Fix
+  | TypFun
+  | Poly
+  | Forall
+  | Rec
+  | Pipeline
+  | FilterHide
+  | FilterEval
+  | FilterPause
+  | FilterDebug
+  | Use
+  | OfProp
+  | OfCtx
+  | OfJdmt
+  | OfAlfaExp
+  | OfAlfaTyp
+  | OfAlfaPat
+  | OfAlfaTPat
+  | Subst
+  | Glb
+  | Val
+  | Eval
+  | Entail
+  | UnaryEntail
+  | Consistent
+  | MatchedArrow
+  | MatchedProd
+  | MatchedSum
+  | Valid
+  | Syn
+  | And
+  | Impl
+  | If
+  | Theorem
+  | ModBody
+  | ModLet
+  | ModType
+  | ModuleMod
+  | SigLet => Plain;
+
+let select_role: t => select_role =
+  fun
+  | Compound(fam) => select_role_of_family(fam)
+  | Tok(_)
+  | TokInfix(_) => Plain;
+
 /* Join a family's rows with its label (FormId.label_of_family, the
  * label's single home). Failfast: a mold whose child count disagrees
  * with the label's delimiter count would be a malformed form. */

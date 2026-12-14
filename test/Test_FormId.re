@@ -412,9 +412,50 @@ let check_same_label_order = (): unit => {
   );
 };
 
+/* Select's special cases come from select_role: these families keep
+   the behaviour Select gave them by name, and they are the only ones
+   that are not Plain (listed in declaration order). */
+let special_select_roles: list((Form.family, Form.select_role)) = [
+  (Comma, TupleDelimiter),
+  (ListLit, TupleContainer),
+  (Parens, TupleContainer),
+  (Ap, TupleContainer),
+  (Case, CaseContainer),
+  (Rule, CaseRule),
+  (Let, Definition),
+  (TypeAlias, Definition),
+  (ModuleExp, Definition),
+];
+
+let check_select_roles = () => {
+  List.iter(special_select_roles, ~f=((fam, role)) =>
+    check(
+      bool,
+      "select role of " ++ Form.show_family(fam),
+      true,
+      Form.equal_select_role(Form.select_role_of_family(fam), role),
+    )
+  );
+  let not_plain =
+    List.filter(Form.all_of_family, ~f=fam =>
+      !Form.equal_select_role(Form.select_role_of_family(fam), Plain)
+    );
+  check(
+    list(string),
+    "the families that are not Plain",
+    List.map(special_select_roles, ~f=((fam, _)) => Form.show_family(fam)),
+    List.map(not_plain, ~f=Form.show_family),
+  );
+};
+
 let tests = (
   "FormId",
   [
+    test_case(
+      "select roles of the special families",
+      `Quick,
+      check_select_roles,
+    ),
     test_case(
       "family is the (label, shape-role) quotient of the definition rows",
       `Quick,
