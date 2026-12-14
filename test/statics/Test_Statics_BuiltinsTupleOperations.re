@@ -808,6 +808,37 @@ module GroupByLabel = {
         ),
       )
     ),
+    test_case("group_by_label with labeled arguments", `Quick, () =>
+      annotated_tree_test(
+        {|group_by_label(table=[(kind="x", n=1)], key=`kind`)|},
+        unknown(Internal),
+        FIError.Exp.(
+          ap(
+            ~ann=Some(Marks([BuiltinError(Exactly2Arguments)])),
+            Forward,
+            var("group_by_label"),
+            tuple_entries([
+              labeled(
+                "table",
+                list_lit([
+                  tuple_entries([
+                    labeled("kind", string("x")),
+                    labeled("n", int(1)),
+                  ]),
+                ]),
+              ),
+              labeled(
+                "key",
+                label(
+                  ~ann=Some(Marks([UnexpectedLabelSort("kind")])),
+                  "kind",
+                ),
+              ),
+            ]),
+          )
+        ),
+      )
+    ),
     test_case("group_by_label with hole in tuple label position", `Quick, () =>
       annotated_tree_test(
         {|group_by_label([(a="hello", ?=3, c=4)], `a`)|},

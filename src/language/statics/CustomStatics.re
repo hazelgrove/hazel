@@ -440,12 +440,15 @@ let group_by_label_statics =
       arg: Exp.t,
     ) => {
   S.(
-    switch (arg.term) {
-    | Tuple([table, pivot_label]) =>
-      let (table, pivot_label) = (
-        TupleEntry.value(table),
-        TupleEntry.value(pivot_label),
-      );
+    /* Its arguments are positional: a labeled one is invalid */
+    switch (
+      switch (arg.term) {
+      | Tuple(entries) =>
+        Util.OptUtil.traverse(TupleEntry.unlabeled_value, entries)
+      | _ => None
+      }
+    ) {
+    | Some([table, pivot_label]) =>
       let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (row_info: option(tuple_type), table_info, m) =
         analyze_table_argument((module S), ~ctx, m, table);
