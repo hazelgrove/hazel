@@ -344,7 +344,7 @@ let is_module = (e: t): bool =>
   | Undefined
   | Atom(_)
   | DrvQuote(_)
-  | Label(_)
+  | LabelLit(_)
   | ListLit(_)
   | Tuple(_)
   | TupleExtension(_)

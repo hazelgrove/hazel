@@ -494,7 +494,7 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Fun(_)
     | TypFun(_)
     | Tuple(_)
-    | Label(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
