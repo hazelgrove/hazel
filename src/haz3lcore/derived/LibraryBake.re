@@ -3,27 +3,6 @@
    when the library is edited in the app. */
 open Language;
 
-/* names bound by top-level items, last binding last and once */
-let rec top_names = (items: list(Mod.t)): list(Var.t) =>
-  switch (items) {
-  | [] => []
-  | [item, ...rest] =>
-    let later = top_names(rest);
-    let here =
-      switch (item.term) {
-      | ModLet(p, _) => Pat.bound_vars(p)
-      | ModuleMod(mp, _) => Option.to_list(MPat.name(mp))
-      /* no value: a type, a signature's member, unfinished */
-      | ModType(_)
-      | ModExp(_)
-      | ModVal(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => []
-      };
-    List.filter(~f=x => !List.mem(later, x, ~equal=Poly.equal), here) @ later;
-  };
-
 /* the items as the let/module/type chain a slide would write, ending in
    [tail]: examples and tests (expression items) as `e; …`, checked but
    no export and never run in a slide (definitions evaluate on demand);
@@ -112,13 +91,12 @@ let of_items =
       items: list(Mod.t),
     )
     : result(baked, string) => {
-  let names = top_names(items);
-  let tail = Exp.fresh(Tuple(List.map(~f=x => Exp.fresh(Var(x)), names)));
+  /* where the chain's context is read: the definitions are what it
+     holds, so the tail itself is nothing (any number of names) */
+  let tail = Exp.fresh(Tuple([]));
   let base = Builtins.ctx_base(Some(Operators.default_mode));
   switch (chain(items, tail)) {
   | None => Error("the library did not chain")
-  | Some(_) when List.length(names) < 2 =>
-    Error("the library must bind at least two names")
   | Some(exp) =>
     /* per item, as a slide's statics: a monolithic pass down a chain this
        long overflows a browser's stack, and the app re-bakes an edited

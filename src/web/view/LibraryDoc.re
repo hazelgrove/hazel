@@ -100,6 +100,10 @@ let install = (~ship, baked: Language.Library.baked): unit => {
    with errors runs */
 let errors: ref(int) = ref(0);
 
+/* why the library as edited can't be baked at all (its shape, not its
+   errors): the code that runs is the last that could */
+let refused: ref(option(string)) = ref(None);
+
 /* the last bake's analysis, so the next is incremental */
 let last_statics: ref(option(DefStatics.t)) = ref(None);
 
@@ -127,8 +131,11 @@ let apply_segment_now =
           items,
         )
       ) {
-      | Error(msg) => Error(msg)
+      | Error(msg) =>
+        refused := Some(msg);
+        Error(msg);
       | Ok({baked, errors: n, statics}) =>
+        refused := None;
         install(~ship, baked);
         errors := n;
         last_statics := Some(statics);
@@ -161,7 +168,10 @@ let apply_segment_now =
         incr(generation);
         Ok(true);
       }
-    | _ => Error("the library did not parse as module items")
+    | _ =>
+      let msg = "the library did not parse as module items";
+      refused := Some(msg);
+      Error(msg);
     }
   };
 
@@ -301,7 +311,8 @@ let calculate =
       ~settings: Language.CoreSettings.t,
       ~is_edited,
       ~statics_mode,
-      /* the slide's samples: its run is the library's (§9b) */
+      /* the slide's samples: the library's probes sample the slide's run,
+         so they come from there */
       ~dynamics: Language.Dynamics.Map.t,
       ed: CellEditor.Model.t,
     )

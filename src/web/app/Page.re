@@ -1244,15 +1244,28 @@ module View = {
                   ))
                 : None,
             a_alarm:
-              switch (LibraryDoc.failure^, LibraryDoc.errors^) {
-              | (Some(why), _) =>
+              switch (
+                LibraryDoc.failure^,
+                LibraryDoc.refused^,
+                LibraryDoc.errors^,
+              ) {
+              | (Some(why), _, _) =>
                 Some({
                   al_why: "the standard library did not load: " ++ why,
                   al_act: {js|↺|js},
                   al_act_title: "back to the shipped library",
                 })
-              | (None, 0) => None
-              | (None, n) =>
+              | (None, Some(why), _) =>
+                Some({
+                  al_why:
+                    "the edited library can't run ("
+                    ++ why
+                    ++ "): the last one that could still does",
+                  al_act: {js|↺|js},
+                  al_act_title: "back to the shipped library",
+                })
+              | (None, None, 0) => None
+              | (None, None, n) =>
                 Some({
                   al_why:
                     Printf.sprintf(

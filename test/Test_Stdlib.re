@@ -262,6 +262,71 @@ let tests = (
         );
       },
     ),
+    /* any number of top-level names bakes */
+    test_case(
+      "a library of one name, or none",
+      `Quick,
+      () => {
+        List.iter(["let a = 1", "module A = { let x = 1 }"], ~f=src =>
+          check(
+            option(string),
+            "bakes: " ++ src,
+            None,
+            switch (LibraryBake.of_text(~strict=true, src)) {
+            | Ok(_) => None
+            | Error(msg) => Some(msg)
+            },
+          )
+        );
+        check(
+          bool,
+          "none bakes",
+          true,
+          Result.is_ok(LibraryBake.of_items(~strict=true, ~hash="", [])),
+        );
+        switch (LibraryBake.of_text(~strict=true, "let a = 1")) {
+        | Ok((baked, _, _)) =>
+          Library.install_baked(~edit=true, baked);
+          same("a", "a + 1", "2");
+          StdlibBaked.install();
+        | Error(msg) => fail(msg)
+        };
+      },
+    ),
+    /* an edit that can't be baked says why at the program crumb */
+    test_case(
+      "an unbakeable edit is refused, with its reason",
+      `Quick,
+      () => {
+        module L = Web.LibraryDoc;
+        let apply = src =>
+          L.apply_segment(src, CorpusUtil.seg_of(~root=Mod, src));
+        Fun.protect(
+          ~finally=
+            () => {
+              L.refused := None;
+              Web.HazelDB.kv_remove(L.key);
+              StdlibBaked.install();
+            },
+          () => {
+            check(
+              bool,
+              "refused",
+              true,
+              Result.is_error(apply("let (a, b) = (1, 2);\nlet c = 3")),
+            );
+            check(bool, "the reason kept", true, Option.is_some(L.refused^));
+            check(
+              bool,
+              "applied",
+              true,
+              Result.is_ok(apply("let a = 1;\nlet c = 3")),
+            );
+            check(option(string), "and cleared", None, L.refused^);
+          },
+        );
+      },
+    ),
     /* the app's build knows its blob: a served one from another build
        (a cached copy) would be misread, so it is refused */
     test_case(
@@ -377,7 +442,7 @@ let tests = (
         };
       },
     ),
-    /* §9b: library code that keeps its editor's ids is probed like the
+    /* library code that keeps its editor's ids is probed like the
        program's own; the samples come from the program's calls */
     test_case(
       "a probe in the library samples the program's calls",

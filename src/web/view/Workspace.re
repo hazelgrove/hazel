@@ -383,9 +383,14 @@ let show_library = (shown: bool, code: code): Updated.t(code) =>
           lib: None,
         },
       )
-    | Error(msg) =>
-      print_endline("stdlib: not applied: " ++ msg);
-      code |> Updated.return_quiet;
+    /* why shows at the program crumb (LibraryDoc.refused); a new record,
+       so the view redraws with it */
+    | Error(_) =>
+      {
+        ...code,
+        lib: code.lib,
+      }
+      |> Updated.return_quiet
     };
   };
 
@@ -678,12 +683,18 @@ let update_code =
       | (None, Some(ed)) => Some(LibraryDoc.apply_editor(ed))
       | (None, None) => None
       };
+    /* its slide runs again: calculate sees the new generation. A refusal
+       shows at the program crumb (LibraryDoc.refused) */
     switch (applied) {
-    | Some(Error(msg)) => print_endline("stdlib: not applied: " ++ msg)
-    | _ => ()
+    | Some(Error(_)) =>
+      {
+        ...code,
+        lib: code.lib,
+      }
+      |> Updated.return_quiet
+    | Some(Ok(_))
+    | None => code |> Updated.return_quiet
     };
-    /* its slide runs again: calculate sees the new generation */
-    code |> Updated.return_quiet;
   | JoinLibrary =>
     switch (code.world) {
     | Some(slide) =>
