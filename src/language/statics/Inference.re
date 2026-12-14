@@ -61,6 +61,9 @@ type infer_state = {
   gradual: Stdlib.Hashtbl.t(Id.t, unit),
   /* What a let's definition alone decided for the holes it owns. */
   decided: Stdlib.Hashtbl.t(Id.t, decision),
+  /* Lets the value restriction kept from generalizing: unknowns their
+     definitions own became `?` instead of type variables. */
+  restricted: Stdlib.Hashtbl.t(Id.t, unit),
 };
 
 type apply_state = {
@@ -68,6 +71,7 @@ type apply_state = {
   conflicts: Stdlib.Hashtbl.t(Id.t, list(Typ.t)) /* keyed by site */,
   gens: Stdlib.Hashtbl.t(Id.t, gen),
   instantiated: Stdlib.Hashtbl.t(Id.t, unit),
+  restricted: Stdlib.Hashtbl.t(Id.t, unit),
 };
 
 type mode =
@@ -850,10 +854,12 @@ let generalize_let =
   switch (mode^) {
   | Infer(st) when !has_hole(st, def_ty) =>
     Stdlib.Hashtbl.remove(st.gens, let_id);
+    Stdlib.Hashtbl.remove(st.restricted, let_id);
     None;
   | Infer(st) =>
     let t0 = now();
     Stdlib.Hashtbl.remove(st.gens, let_id);
+    Stdlib.Hashtbl.remove(st.restricted, let_id);
     let (infos, ids) = subtree(m, def);
     let s = Solver.create(st, rigid_of_gens(st.gens));
     List.iter(infos, ~f=info =>
@@ -887,14 +893,18 @@ let generalize_let =
       | Some(site) => Id.Set.mem(site, ids)
       | None => false
       };
-    let generalizable =
-      (generalize ? Solver.unsolved_roots(def_node) : [])
+    let candidates =
+      Solver.unsolved_roots(def_node)
       |> List.filter(~f=(r: Solver.node) =>
            !r.etc
            && r.holes != []
            && List.for_all(r.holes, ~f=owned)
            && !List.exists(r.holes, ~f=Stdlib.Hashtbl.mem(st.gradual))
          );
+    let generalizable = generalize ? candidates : [];
+    if (!generalize && candidates != []) {
+      Stdlib.Hashtbl.replace(st.restricted, let_id, ());
+    };
     let nested =
       Stdlib.Hashtbl.fold(
         (id, g: gen, acc) => Id.Set.mem(id, ids) ? g.tvars @ acc : acc,
@@ -1004,6 +1014,7 @@ let solve = (st: infer_state, m: StaticsBase.Map.t): apply_state => {
     conflicts,
     gens: st.gens,
     instantiated: st.instantiated,
+    restricted: st.restricted,
   };
 };
 
@@ -1109,6 +1120,15 @@ let let_gen = (~let_id: Id.t): option(gen) =>
   | _ => None
   };
 
+/* Pass 2: whether the value restriction kept this let from generalizing,
+   so unknowns its definition owns became `?`. */
+let let_restricted = (~let_id: Id.t): bool =>
+  switch (mode^) {
+  | Apply(ap) => Stdlib.Hashtbl.mem(ap.restricted, let_id)
+  | Off
+  | Infer(_) => false
+  };
+
 let extend_with_tvars = (~let_id: Id.t, ctx: Ctx.t, gen: gen): Ctx.t =>
   List.fold_left(gen.tvars, ~init=ctx, ~f=(ctx, a) =>
     Ctx.extend_tvar(
@@ -1155,6 +1175,7 @@ let run =
     instantiated: Stdlib.Hashtbl.create(16),
     gradual: Stdlib.Hashtbl.create(8),
     decided: Stdlib.Hashtbl.create(64),
+    restricted: Stdlib.Hashtbl.create(8),
   };
   Fun.protect(
     ~finally=() => mode := prev,

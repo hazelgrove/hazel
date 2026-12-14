@@ -29,6 +29,34 @@ let all_marks = (program: string): list(Mark.t) => {
   found^ |> List.concat_map(~f=Info.marks_of);
 };
 
+/* The let variables flagged as kept monomorphic by the value restriction. */
+let not_generalized = (program: string): list(string) => {
+  let s = statics(parse_exp(program));
+  Id.Map.fold(
+    (_, info: Info.t, acc) =>
+      switch (info) {
+      | InfoPat({user_term: {term: Var(x), _}, not_generalized: true, _})
+          when !List.mem(acc, x, ~equal=String.equal) => [
+          x,
+          ...acc,
+        ]
+      | _ => acc
+      },
+    s,
+    [],
+  );
+};
+
+let flags_not_generalized = (name, program, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(string),
+      "not generalized",
+      expected,
+      not_generalized(program),
+    )
+  );
+
 let has_conflict = program =>
   test_case(
     "Conflict localized to a hole: " ++ program,
@@ -171,6 +199,23 @@ let tests = (
 let compose(f, g) = fun x -> f(g(x)) in
 let both = compose(id, id) in both|},
       Some(T.arrow(unknown(), unknown())),
+    ),
+    flags_not_generalized(
+      "Value restriction: a computed definition's variable says why it is ?",
+      {|let id(x) = x in
+let compose(f, g) = fun x -> f(g(x)) in
+let both = compose(id, id) in both|},
+      ["both"],
+    ),
+    flags_not_generalized(
+      "Value restriction: a generalized value is not flagged",
+      {|let pair = (fun x -> x, fun y -> y) in pair|},
+      [],
+    ),
+    flags_not_generalized(
+      "Value restriction: a computed definition with a solved type is not flagged",
+      {|let f(x) = x + 1 in let n = f(1) in n|},
+      [],
     ),
     fully_consistent_typecheck(
       "Value restriction: values built from values are generalized",

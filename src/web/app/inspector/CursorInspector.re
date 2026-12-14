@@ -829,6 +829,17 @@ let instance_view = (~globals, instance: option(Message.instance)) =>
     );
   };
 
+/* A let's variable the value restriction kept from generalizing: why its
+   unknown types are `?` rather than type variables. */
+let not_generalized_view = (not_generalized: bool) =>
+  not_generalized
+    ? [
+      text("not generalized: definition computes (value restriction);"),
+      text("unknown types stay"),
+      code("?"),
+    ]
+    : [];
+
 let exp_view =
     (
       ~globals,
@@ -1026,7 +1037,8 @@ let pat_view =
           ~label_sort=info.label_sort,
           cls,
           ok,
-        );
+        )
+        @ not_generalized_view(info.not_generalized);
       warn_or_ok_view(~globals, info.warnings, ok_view);
     };
 };

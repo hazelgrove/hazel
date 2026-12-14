@@ -71,7 +71,8 @@ type pat = {
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
-  label_sort: bool /* When in the position of a label */
+  label_sort: bool, /* When in the position of a label */
+  not_generalized: bool /* A let's variable the value restriction kept monomorphic (Inference) */
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]

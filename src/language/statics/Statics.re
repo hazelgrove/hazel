@@ -2360,6 +2360,18 @@ and uexp_to_info_map =
             m,
           )
         };
+      /* The value restriction kept a variable's definition from
+         generalizing: say so on the variable (Inference.let_restricted). */
+      let (p_ana, m) =
+        switch (IdTagged.term_of(p)) {
+        | Var(_) when Inference.let_restricted(~let_id) =>
+          let p_ana = {
+            ...p_ana,
+            not_generalized: true,
+          };
+          (p_ana, Map.add_info(IdTagged.ids(p), InfoPat(p_ana), m));
+        | _ => (p_ana, m)
+        };
       let syn_ty_let = body.elab_syn_ty;
       let p_constraint = Info.pat_constraint(p_ana);
       let marks_let =
@@ -3111,6 +3123,7 @@ and upat_to_info_map =
       label_inference,
       inferred_label,
       label_sort,
+      not_generalized: false,
     };
     (info, elab_term, add_info(IdTagged.ids(user_term), InfoPat(info), m));
   };
