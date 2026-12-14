@@ -60,7 +60,7 @@ let parent =
     : option(Piece.t) =>
   ancestors
   |> Ancestors.parent
-  |> Option.map(p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
+  |> Option.map(~f=p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
 
 /* The sort at the current insertion point, accounting for
  * infix operators with heterogeneous child sorts (e.g. type
@@ -125,7 +125,7 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
       let a =
         switch (
           forms
-          |> List.filter(((form, sort)) => {
+          |> List.filter(~f=((form, sort)) => {
                let (l_nib, _) =
                  Mold.nibs(~index=l_idx, Form.mold_of(form, sort));
                Nib.Shape.fits(left_shape, Nib.shape(l_nib));
@@ -149,7 +149,9 @@ let owed = (ancestors: Ancestors.t): list(Token.t) =>
   | [(a: Ancestor.t, _), ..._] =>
     switch (ListUtil.last_opt(fst(a.shards)), snd(a.shards)) {
     | (Some(l), [r, ..._]) =>
-      Ancestor.label(a) |> List.filteri((i, _) => l < i && i < r)
+      Ancestor.label(a) |> List.filteri(~f=(i, _) => l < i && i < r)
+    /* no right shard: an ancestor with nothing to its right owes
+       nothing here, by design */
     | _ => []
     }
   | [] => []
@@ -198,7 +200,7 @@ let regrout_siblings =
       /* s_l and s_r are same-class here, so a grout fitting one fits
        * both, and at most one shape of grout fits. */
       let fits = g => Grout.fits_shape(g, s_l);
-      let g_l = Option.map(snd, ListUtil.split_last_opt(gs_l));
+      let g_l = Option.map(~f=snd, ListUtil.split_last_opt(gs_l));
       let g_r = ListUtil.hd_opt(gs_r);
       switch (g_l, g_r) {
       | (Some(gl), Some(gr)) when fits(gl) && fits(gr) =>

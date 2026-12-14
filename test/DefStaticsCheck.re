@@ -1,30 +1,38 @@
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* how two infos for one id differ, if they do: type and expected type
    ([types]), elaboration, class, runtime free variables, probe targets,
-   and for every sort the kinds of its marks. not compared yet, where
-   per-item infos still differ from whole-program ones: [warnings] (a
-   top-level binder's unused warning is decided by DefStatics.own_unused,
-   not on its info), [ty]/[elab_syn_ty] at spine roots (the hollow
-   item's: [types] is off there), [ctx] (a reused item keeps entries for
-   names it doesn't use), the full [co_ctx] (a root's holds the body
-   hole; a top-level binder's, none of the uses below), [scope_co_ctx],
+   and for every sort the kinds of its marks, its warnings and the names
+   its co_ctx (and a module item's scope_co_ctx) holds. not compared:
+   [ctx], which divergences compares on a refreshed calc (a reused item
+   keeps entries for names it doesn't use until read: DefStatics.refresh),
    and the marks' contents (types, ids) beyond their kinds */
-let sorted = xs => List.sort_uniq(compare, xs);
+let sorted = xs => List.dedup_and_sort(~compare=Poly.compare, xs);
 let runtime = co =>
-  sorted(List.filter(IncrEval.is_runtime_dependency, CoCtx.names(co)));
+  sorted(List.filter(~f=IncrEval.is_runtime_dependency, CoCtx.names(co)));
 /* an info's marks by kind, in Mark's priority order */
 let mark_kinds = (i: Info.t): list(string) =>
   Info.marks_of(i)
-  |> List.sort(Mark.compare)
-  |> List.map(Mark.Variants.to_name);
+  |> List.sort(~compare=Mark.compare)
+  |> List.map(~f=Mark.Variants.to_name);
 let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
   switch (a, b) {
   | (InfoExp(a), InfoExp(b)) =>
-    if (types && !Typ.fast_equal(a.ty, b.ty)) {
+    if (types && !Typ.fast_equal(a.syn_ty, b.syn_ty)) {
       Some(
-        "type " ++ Typ.pretty_print(a.ty) ++ " / " ++ Typ.pretty_print(b.ty),
+        "type "
+        ++ Typ.pretty_print(a.syn_ty)
+        ++ " / "
+        ++ Typ.pretty_print(b.syn_ty),
+      );
+    } else if (types && !Typ.fast_equal(a.elab_syn_ty, b.elab_syn_ty)) {
+      Some(
+        "elaborated type "
+        ++ Typ.pretty_print(a.elab_syn_ty)
+        ++ " / "
+        ++ Typ.pretty_print(b.elab_syn_ty),
       );
     } else if (types && !Typ.fast_equal(a.ana, b.ana)) {
       Some(
@@ -33,9 +41,7 @@ let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
         ++ " / "
         ++ Typ.pretty_print(b.ana),
       );
-    } else if (!Exp.fast_equal(a.elab_term, b.elab_term)
-               || Exp.lexeme_trace(a.elab_term)
-               != Exp.lexeme_trace(b.elab_term)) {
+    } else if (!Exp.fast_equal_with_annotations(a.elab_term, b.elab_term)) {
       Some("elaboration");
     } else if (a.cls != b.cls) {
       /* the inspector and ExplainThis read it */
@@ -43,7 +49,7 @@ let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
         "class " ++ Cls.show(a.cls) ++ " / " ++ Cls.show(b.cls),
       );
     } else if (runtime(a.co_ctx) != runtime(b.co_ctx)) {
-      let names = co => String.concat(" ", runtime(co));
+      let names = co => String.concat(~sep=" ", runtime(co));
       Some(
         "free variables {"
         ++ names(a.co_ctx)
@@ -77,20 +83,71 @@ let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
   | _ => Info.sort_of(a) == Info.sort_of(b) ? None : Some("sort")
   };
 
+/* the names in an info's ctx, innermost first */
+let ctx_names = (i: Info.t): list(string) =>
+  List.map(~f=DefStatics.entry_name, Info.ctx_of(i).entries);
+
+/* every name an info's co_ctx holds, "$hole" (a hole's use) included */
+let co_names = (i: Info.t): option(list(string)) =>
+  switch (i) {
+  | InfoExp({co_ctx, _})
+  | InfoPat({co_ctx, _})
+  | InfoMod({co_ctx, _}) => Some(sorted(CoCtx.names(co_ctx)))
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) => None
+  };
+
+/* a module item's scope: the members after it */
+let scope_co_names = (i: Info.t): option(list(string)) =>
+  switch (i) {
+  | InfoMod({scope_co_ctx, _}) => Some(sorted(CoCtx.names(scope_co_ctx)))
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) => None
+  };
+
 let differ = (~types, a: Info.t, b: Info.t): option(string) =>
   switch (differ_parts(~types, a, b)) {
   | Some(d) => Some(d)
   | None =>
     let (ka, kb) = (mark_kinds(a), mark_kinds(b));
-    ka == kb
-      ? None
-      : Some(
-          "marks ["
-          ++ String.concat(" ", ka)
-          ++ "] / ["
-          ++ String.concat(" ", kb)
-          ++ "]",
-        );
+    let show = (what, xs, ys) =>
+      Some(
+        what
+        ++ " ["
+        ++ String.concat(~sep=" ", xs)
+        ++ "] / ["
+        ++ String.concat(~sep=" ", ys)
+        ++ "]",
+      );
+    let warnings = i =>
+      List.map(~f=Warning.show_list_item, Info.warnings_of(i));
+    if (ka != kb) {
+      show("marks", ka, kb);
+    } else if (warnings(a) != warnings(b)) {
+      show("warnings", warnings(a), warnings(b));
+    } else {
+      let names = (what, f) =>
+        switch (f(a), f(b)) {
+        | (Some(xs), Some(ys)) when xs != ys => show(what, xs, ys)
+        | (Some(_), Some(_))
+        | (None, _)
+        | (_, None) => None
+        };
+      switch (names("co_ctx", co_names)) {
+      | Some(d) => Some(d)
+      | None => names("scope_co_ctx", scope_co_names)
+      };
+    };
   };
 
 let rec dedup_adjacent = (ids: list(Id.t)): list(Id.t) =>
@@ -119,7 +176,7 @@ let place_differs =
     (~own=?, ~a_map, a: Info.t, ~b_map, b: Info.t): option(string) => {
   let mine = ids =>
     switch (own) {
-    | Some(own) => List.filter(id => Hashtbl.mem(own, id), ids)
+    | Some(own) => List.filter(~f=id => Stdlib.Hashtbl.mem(own, id), ids)
     | None => ids
     };
   let ancestors = (map, i) =>
@@ -129,7 +186,8 @@ let place_differs =
     | InfoExp({user_term, _}) => mine(parts(user_term))
     | _ => []
     };
-  let show = ids => "[" ++ String.concat(" ", List.map(Id.str8, ids)) ++ "]";
+  let show = ids =>
+    "[" ++ String.concat(~sep=" ", List.map(~f=Id.str8, ids)) ++ "]";
   let (aa, ba) = (ancestors(a_map, a), ancestors(b_map, b));
   let (ap, bp) = (parts_of(a), parts_of(b));
   if (aa != ba) {
@@ -142,16 +200,28 @@ let place_differs =
 };
 
 /* how [t] differs from a cold calc and from monolithic statics: error and
-   warning ids, and per id the type, elaboration, runtime free variables,
-   probe targets and place in the program; from the cold calc, also its
-   items and their exports. spine roots keep their hollow item's type, so
-   their types are compared only against the cold calc */
+   warning ids, and per id the info (differ) and place in the program;
+   from the cold calc, also its items and their exports */
 let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
   let analyzed = DefStatics.last_analyzed^;
   let cold =
     cold
       ? Some(DefStatics.calc(~settings, ~probe_ids=t.probe_ids, t.term))
       : None;
+  /* every item reused in a stale ctx analyzed afresh, as reading it does
+     (DefStatics.refresh): its infos' ctx are compared from this */
+  let rec has_stale = (it: DefStatics.item) =>
+    DefStatics.ctx_stale(it) || List.exists(~f=has_stale, it.d_members);
+  let fresh =
+    List.exists(~f=has_stale, t.items)
+      ? DefStatics.calc(
+          ~settings,
+          ~prev=t,
+          ~probe_ids=t.probe_ids,
+          ~refresh=has_stale,
+          t.term,
+        )
+      : t;
   DefStatics.last_analyzed := analyzed;
   let (mono, _) =
     Statics.mk_unmemoized(
@@ -162,9 +232,12 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
     );
   /* monolithic lowering mints ids of its own each run, and a Mod
      root's wrapper id has no tile */
-  let own = Hashtbl.create(1024);
+  let own = Stdlib.Hashtbl.create(1024);
   let grab = (cont, x) => {
-    List.iter(id => Hashtbl.replace(own, id, ()), IdTagged.ids(x));
+    List.iter(
+      ~f=id => Stdlib.Hashtbl.replace(own, id, ()),
+      IdTagged.ids(x),
+    );
     cont(x);
   };
   ignore(
@@ -181,24 +254,15 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
     ),
   );
   switch (t.term.term) {
-  | Module(_) => Hashtbl.remove(own, Exp.rep_id(t.term))
+  | Module(_) => Stdlib.Hashtbl.remove(own, Exp.rep_id(t.term))
   | _ => ()
   };
-  let rec roots = items =>
-    List.concat_map(
-      (it: DefStatics.item) =>
-        Option.to_list(Option.map(_ => it.d_id, it.d_hole))
-        @ roots(it.d_members),
-      items,
-    );
-  let spine = Hashtbl.create(64);
-  List.iter(id => Hashtbl.replace(spine, id, ()), roots(t.items));
   let out = ref([]);
   let note = s => out := [s, ...out^];
   let ids = (what, reference, got) => {
     /* statics mints ids for terms it builds (labels filled into a tuple
        against a labeled type), new each run: those count, not match */
-    let mine = List.filter(id => Hashtbl.mem(own, id));
+    let mine = List.filter(~f=id => Stdlib.Hashtbl.mem(own, id));
     let minted = xs =>
       List.length(sorted(xs)) - List.length(sorted(mine(xs)));
     if (minted(reference) != minted(got)) {
@@ -213,14 +277,14 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
     };
     let (r, g) = (sorted(mine(reference)), sorted(mine(got)));
     let only = (xs, ys) =>
-      List.filter(x => !List.mem(x, ys), xs)
-      |> List.map(id =>
-           switch (Id.Map.find_opt(id, mono)) {
+      List.filter(~f=x => !List.mem(ys, x, ~equal=Poly.equal), xs)
+      |> List.map(~f=id =>
+           switch (Id.Map.find(mono, id)) {
            | Some(i) => Cls.show(Info.cls_of(i))
            | None => Id.show(id)
            }
          )
-      |> String.concat(", ");
+      |> String.concat(~sep=", ");
     if (r != g) {
       note(
         what
@@ -235,20 +299,22 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
   /* items and members by id, each with its exports' names, in order */
   let rec shape = items =>
     List.concat_map(
-      (it: DefStatics.item) =>
-        [
-          Id.show(it.d_id)
-          ++ " exports "
-          ++ String.concat(
-               " ",
-               List.map(DefStatics.entry_name, it.d_exports),
-             ),
-          ...shape(it.d_members),
-        ],
+      ~f=
+        (it: DefStatics.item) =>
+          [
+            Id.show(it.d_id)
+            ++ " exports "
+            ++ String.concat(
+                 ~sep=" ",
+                 List.map(~f=DefStatics.entry_name, it.d_exports),
+               ),
+            ...shape(it.d_members),
+          ],
       items,
     );
   Option.iter(
-    (cold: DefStatics.t) => {
+    cold,
+    ~f=(cold: DefStatics.t) => {
       let rec first_diff = (xs, ys) =>
         switch (xs, ys) {
         | ([], []) => ()
@@ -268,8 +334,10 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
         DefStatics.all_warning_ids(t),
       );
     },
-    cold,
   );
+  if (List.exists(~f=has_stale, fresh.items)) {
+    note("a stale ctx after refreshing");
+  };
   ids(
     "error ids vs monolithic",
     Statics.Map.error_ids(mono),
@@ -280,51 +348,57 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
     Statics.Map.warning_ids(mono),
     DefStatics.all_warning_ids(t),
   );
-  Id.Map.iter(
-    (id, m) =>
-      if (Hashtbl.mem(own, id)) {
-        let at = what =>
-          note(
-            what ++ " at " ++ Cls.show(Info.cls_of(m)) ++ " " ++ Id.show(id),
-          );
-        switch (
-          Id.Map.find_opt(id, t.merged),
-          Option.map(
-            (c: DefStatics.t) => Id.Map.find_opt(id, c.merged),
-            cold,
-          ),
-        ) {
-        | (None, _) => at("no info")
-        | (Some(got), c) =>
-          Option.iter(
-            d => at(d ++ " vs monolithic"),
-            differ(~types=!Hashtbl.mem(spine, id), m, got),
-          );
-          Option.iter(
-            d => at(d ++ " vs monolithic"),
-            place_differs(~own, ~a_map=mono, m, ~b_map=t.merged, got),
-          );
-          switch (c) {
-          | None => ()
-          | Some(None) => at("no cold info")
-          | Some(Some(c)) =>
-            Option.iter(
-              d => at(d ++ " vs cold"),
-              differ(~types=true, c, got),
-            );
-            Option.iter(
-              d => at(d ++ " vs cold"),
-              place_differs(
-                ~a_map=Option.get(cold).merged,
-                c,
-                ~b_map=t.merged,
-                got,
-              ),
-            );
-          };
+  Id.Map.iteri(mono, ~f=(~key as id, ~data as m) =>
+    if (Stdlib.Hashtbl.mem(own, id)) {
+      let at = what =>
+        note(
+          what ++ " at " ++ Cls.show(Info.cls_of(m)) ++ " " ++ Id.show(id),
+        );
+      switch (
+        Id.Map.find(t.merged, id),
+        Option.map(cold, ~f=(c: DefStatics.t) => Id.Map.find(c.merged, id)),
+      ) {
+      | (None, _) => at("no info")
+      | (Some(got), c) =>
+        Option.iter(differ(~types=true, m, got), ~f=d =>
+          at(d ++ " vs monolithic")
+        );
+        Option.iter(
+          place_differs(~own, ~a_map=mono, m, ~b_map=t.merged, got), ~f=d =>
+          at(d ++ " vs monolithic")
+        );
+        switch (Id.Map.find(fresh.merged, id)) {
+        | Some(f) when ctx_names(f) != ctx_names(m) =>
+          at(
+            "ctx ["
+            ++ String.concat(~sep=" ", ctx_names(m))
+            ++ "] / ["
+            ++ String.concat(~sep=" ", ctx_names(f))
+            ++ "] vs monolithic",
+          )
+        | Some(_)
+        | None => ()
         };
-      },
-    mono,
+        switch (c) {
+        | None => ()
+        | Some(None) => at("no cold info")
+        | Some(Some(c)) =>
+          Option.iter(differ(~types=true, c, got), ~f=d =>
+            at(d ++ " vs cold")
+          );
+          Option.iter(
+            place_differs(
+              ~a_map=Option.value_exn(cold).merged,
+              c,
+              ~b_map=t.merged,
+              got,
+            ),
+            ~f=d =>
+            at(d ++ " vs cold")
+          );
+        };
+      };
+    }
   );
   List.rev(out^);
 };
@@ -358,40 +432,37 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
     };
     ignore(
       Id.Map.merge(
-        (id, g, w) => {
-          switch (g, w) {
-          | (Some(g), Some(w)) when infos =>
-            Option.iter(
-              d => at(id, d ++ " at " ++ cls(w)),
-              differ(~types=true, w, g),
+        got,
+        want,
+        ~f=(~key as id, change) => {
+          switch (change) {
+          | `Both(g, w) when infos =>
+            Option.iter(differ(~types=true, w, g), ~f=d =>
+              at(id, d ++ " at " ++ cls(w))
             );
             if (places) {
-              Option.iter(
-                d => at(id, d ++ " at " ++ cls(w)),
-                place_differs(~a_map=want, w, ~b_map=got, g),
+              Option.iter(place_differs(~a_map=want, w, ~b_map=got, g), ~f=d =>
+                at(id, d ++ " at " ++ cls(w))
               );
             };
-          | (Some(_), Some(_)) => ()
-          | (Some(g), None) => at(id, "stale " ++ cls(g))
-          | (None, Some(w)) => at(id, "missing " ++ cls(w))
-          | (None, None) => ()
+          | `Both(_) => ()
+          | `Left(g) => at(id, "stale " ++ cls(g))
+          | `Right(w) => at(id, "missing " ++ cls(w))
           };
           None;
         },
-        got,
-        want,
       ),
     );
     if (n^ > 3) {
       note(what ++ ": " ++ string_of_int(n^) ++ " keys in all");
     };
   };
-  let ids = xs => List.sort(compare, List.map(Id.str8, xs));
+  let ids = xs => List.sort(~compare=Poly.compare, List.map(~f=Id.str8, xs));
   let same = (what, show, a, b) =>
     if (a != b) {
       note(what ++ ": " ++ show(b) ++ " / " ++ show(a));
     };
-  let names = String.concat(" ");
+  let names = String.concat(~sep=" ");
   maps(~places=true, "merged", t.merged, cold.merged);
   same(
     "errors",
@@ -406,27 +477,30 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
     ids(DefStatics.all_warning_ids(cold)),
   );
   /* maps the last step had, already compared then */
-  let seen = Hashtbl.create(64);
+  let seen = Stdlib.Hashtbl.create(64);
   let rec remember = (items: list(DefStatics.item)) =>
     List.iter(
-      (it: DefStatics.item) => {
-        Hashtbl.replace(seen, Id.to_string(it.d_id), it.d_map);
-        remember(it.d_members);
-      },
+      ~f=
+        (it: DefStatics.item) => {
+          Stdlib.Hashtbl.replace(seen, Id.to_string(it.d_id), it.d_map);
+          remember(it.d_members);
+        },
       items,
     );
-  Option.iter((p: DefStatics.t) => remember(p.items), prev);
+  Option.iter(prev, ~f=(p: DefStatics.t) => remember(p.items));
   let fresh = (it: DefStatics.item) =>
-    switch (Hashtbl.find_opt(seen, Id.to_string(it.d_id))) {
-    | Some(m) => m !== it.d_map
+    switch (Stdlib.Hashtbl.find_opt(seen, Id.to_string(it.d_id))) {
+    | Some(m) => !phys_equal(m, it.d_map)
     | None => true
     };
   let rec items = (path, got: list(DefStatics.item), want) =>
     if (List.length(got) != List.length(want)) {
       note(path ++ ": item count");
     } else {
-      List.iter2(
-        (g: DefStatics.item, w: DefStatics.item) => {
+      List.iter2_exn(
+        got,
+        want,
+        ~f=(g: DefStatics.item, w: DefStatics.item) => {
           let at = path ++ "/" ++ Id.str8(w.d_id);
           if (g.d_id != w.d_id) {
             note(at ++ ": id " ++ Id.str8(g.d_id));
@@ -449,14 +523,12 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
             same(
               at ++ " exports",
               names,
-              List.map(DefStatics.entry_name, g.d_exports),
-              List.map(DefStatics.entry_name, w.d_exports),
+              List.map(~f=DefStatics.entry_name, g.d_exports),
+              List.map(~f=DefStatics.entry_name, w.d_exports),
             );
             items(at, g.d_members, w.d_members);
           };
         },
-        got,
-        want,
       );
     };
   items("", t.items, cold.items);
@@ -473,7 +545,7 @@ let install = () =>
   DefStatics.after_calc :=
     Some(
       (settings, t: DefStatics.t) =>
-        if (Id.Map.cardinal(t.merged) <= cap) {
+        if (Id.Map.length(t.merged) <= cap) {
           switch (divergences(~settings, ~cold=false, t)) {
           | [] => ()
           | ds => raise(Divergence(ds))

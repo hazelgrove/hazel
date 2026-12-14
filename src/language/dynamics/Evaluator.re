@@ -82,10 +82,13 @@ let continues_delegation =
     (expr_id: Id.t, call_stack: CallStack.t, delegations: list(delegation))
     : bool =>
   List.exists(
-    ((id, stack): delegation) =>
-      Id.equal(id, expr_id)
-      /* the continuation runs on the very stack value that was declared */
-      && (stack === call_stack || CallStack.equal(stack, call_stack)),
+    ~f=
+      ((id, stack): delegation) =>
+        Id.equal(id, expr_id)
+        /* the continuation runs on the very stack value that was declared */
+        && (
+          phys_equal(stack, call_stack) || CallStack.equal(stack, call_stack)
+        ),
     delegations,
   );
 
@@ -127,9 +130,10 @@ let rec evaluate =
    * collector short-circuit. current_top_id = None ⇒ no outbox write,
    * so the last program-node publish stands until the next one. */
   let current_top_id =
-    if (call_stack == [] && EvalInfo.is_program_node(expr_id, eval_info)) {
+    if (List.is_empty(call_stack)
+        && EvalInfo.is_program_node(expr_id, eval_info)) {
       Some(expr_id);
-    } else if (call_stack == []) {
+    } else if (List.is_empty(call_stack)) {
       None;
     } else {
       current_top_id;
@@ -212,11 +216,11 @@ let rec evaluate =
      * entries while inside a call stack, and reuse_check also refuses reuse
      * there. Skip entirely when nothing downstream can consume the map. */
     let body_reuse_map =
-      if (!track_reuse || call_stack != []) {
+      if (!track_reuse || !List.is_empty(call_stack)) {
         reuse_map;
       } else {
         ReusePass.update_reuse_map_after_effects(
-          ~rhs_reused=source_id => Id.Map.mem(source_id, reused_ids),
+          ~rhs_reused=source_id => Id.Map.mem(reused_ids, source_id),
           ~reuse_map,
           effects,
         );
@@ -256,9 +260,9 @@ let rec evaluate =
        * inferred — so an undeclared same-id re-evaluation now surfaces
        * as a visible duplicate sample instead of a silent suppression. */
       let delegations =
-        switch (Option.map(provenance_of_kind, kind)) {
+        switch (Option.map(~f=provenance_of_kind, kind)) {
         | Some(Administrative({may_delegate: true}))
-            when Id.Map.mem(DHExp.rep_id(exp), eval_info.targets) => [
+            when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => [
             (DHExp.rep_id(exp), call_stack),
             ...delegations,
           ]
@@ -310,7 +314,7 @@ let rec evaluate =
      * heuristically by ascription dominance in Sample.Map.dominated,
      * applied by the trace fold — unifying it needs delegation markers
      * that scope over subtree re-evaluation; deferred.) */
-    let is_target = Id.Map.find_opt(expr_id, eval_info.targets);
+    let is_target = Id.Map.find(eval_info.targets, expr_id);
     let continues_delegated_span =
       switch (is_target) {
       | None => false
@@ -418,7 +422,7 @@ let rec evaluate =
 
       // Record incremental entry if required
       let info_snapshot =
-        if (call_stack != []) {
+        if (!List.is_empty(call_stack)) {
           None;
         } else {
           EvalInfo.find_opt(expr_id, eval_info);
@@ -457,7 +461,7 @@ let rec evaluate =
   // [PERF] We collect separate states for top-level expressions so we can replay those states.
   let eval_5_state_merge =
       (~call_stack: CallStack.t, ~delegations, ~state, ~expr_id, env, exp) =>
-    if (call_stack == []) {
+    if (List.is_empty(call_stack)) {
       let inner_state =
         ref(EvaluatorState.empty_at(parent_state^.step_count));
       let.trampoline final_value =
@@ -546,7 +550,6 @@ let prepare_evaluation =
     IncrEval.is_empty(prev) || !EvalInfo.has_statics(eval_info)
       ? Id.Map.empty
       : Id.Map.map(
-          _ => (),
           (
             switch (reuse_stream) {
             | Some(stream) => stream
@@ -555,6 +558,8 @@ let prepare_evaluation =
             }
           ).
             entries,
+          ~f=_ =>
+          ()
         );
   let result =
     evaluate(
@@ -676,14 +681,15 @@ let yielding_step_count = (evaluation: yielding_evaluation): int => {
    the same with or without reuse, and this is not. Deterministic for a
    given program and cache, so tests can hold it to a budget
    (Test_PerfBudgets) where a time would vary with the machine. */
-let evaluate_counting_work =
+let evaluate_counting_work_limited =
     (
+      ~step_limit: int,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
       d: DHExp.t,
     )
-    : ((Exp.t, EvaluatorState.t), int) => {
+    : option(((Exp.t, EvaluatorState.t), int)) => {
   let (state, result) =
     prepare_evaluation(
       ~prev,
@@ -695,15 +701,37 @@ let evaluate_counting_work =
     );
   switch (
     Trampoline.Yielding.run_slice(
-      ~step_budget=max_int,
+      ~step_budget=step_limit,
       Trampoline.Yielding.start(result),
     )
   ) {
-  | SliceDone(x, steps) => ((finish(~env, x), completed(state^)), steps)
-  /* an unbounded slice runs to the end */
-  | SliceYielded(_) => failwith("evaluate_counting_work: slice yielded")
+  | SliceDone(x, steps) =>
+    Some(((finish(~env, x), completed(state^)), steps))
+  | SliceYielded(_) => None
   };
 };
+
+let evaluate_counting_work =
+    (
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : ((Exp.t, EvaluatorState.t), int) =>
+  switch (
+    evaluate_counting_work_limited(
+      ~step_limit=Int.max_value,
+      ~prev,
+      ~eval_info,
+      ~env,
+      d,
+    )
+  ) {
+  | Some(result) => result
+  /* an unbounded slice runs to the end */
+  | None => failwith("evaluate_counting_work: slice yielded")
+  };
 
 let evaluate =
     (

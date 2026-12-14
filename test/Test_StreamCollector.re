@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* at every chunk of a yielding evaluation, the incremental stream
    collector agrees with the full-walk one. [seed] is what the client
@@ -24,7 +25,7 @@ let check_parity =
       StreamCollector.collect_stream_state_inc(~prev=inc^, merged^, elab);
     inc := inc';
     let differ = (what, get) =>
-      compare(get(walk), get(fast)) == 0 ? [] : [what];
+      Poly.compare(get(walk), get(fast)) == 0 ? [] : [what];
     switch (
       differ("probes", EvaluatorState.get_probes)
       @ differ("tests", EvaluatorState.get_tests)
@@ -37,7 +38,7 @@ let check_parity =
         ++ ", chunk "
         ++ string_of_int(chunks^)
         ++ ": the incremental collector's "
-        ++ String.concat(" and ", ds)
+        ++ String.concat(~sep=" and ", ds)
         ++ " differ from the walk's",
       )
     };
@@ -112,7 +113,7 @@ let shared_fn_small_budgets = () => {
     );
   let eval_info = Test_Evaluator_Incremental.eval_info_of_statics(info_map);
   List.iter(
-    step_budget => check_parity(~step_budget, ~eval_info, elab),
+    ~f=step_budget => check_parity(~step_budget, ~eval_info, elab),
     budgets,
   );
 };
@@ -131,7 +132,9 @@ let reuse_seeded = () => {
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   check(bool, "the rerun reuses something", false, IncrEval.is_empty(seed));
   List.iter(
-    step_budget => check_parity(~step_budget, ~prev, ~seed, ~eval_info, elab),
+    ~f=
+      step_budget =>
+        check_parity(~step_budget, ~prev, ~seed, ~eval_info, elab),
     budgets,
   );
 };

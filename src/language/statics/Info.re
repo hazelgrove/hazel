@@ -3,12 +3,21 @@ open OptUtil.Syntax;
 
 /* INFO.re — cursor statics bundle per AST node.
 
-   Statics supplies elab_syn_ty, marks, optional warnings, and inspector message
+   Statics supplies the types, marks, optional warnings, and inspector message
    payloads; Info stores/queries the resulting per-node data.
 
-   elab_syn_ty is the synthesized type of the elaborated expression (before
-   hole fixing). Note: it can be influenced by the analytic type in some cases
-   (e.g. via expectation/meet interaction), so it is not purely synthetic.
+   An expression has three types. ana is what its parent expects, passed
+   down. syn_ty is the type of what is written, passed up with any errors in
+   it. elab_syn_ty is the type its elaboration synthesizes, which parents
+   build theirs from: the type this node's rule builds from its children's
+   elab_syn_ty, or ana where that is inconsistent with ana. The
+   inconsistency is marked here and goes no further up. Where ana agrees
+   with it but says more (a hole expected to be an Int), elab_syn_ty stays as
+   the rule built it: the elaboration is not ascribed for that.
+
+   A pattern's elab_syn_ty is not settled this way: it is what the pattern
+   demands on its own. A pattern also records ty, its elab syn type refined
+   by ana, which is the type of the value it matches.
    Marks on Info are statics errors; use marks_of for problem display.
 
    See Message.re for inspector payload types; statics computes marks/messages.
@@ -39,13 +48,13 @@ type exp = {
   ctx: Ctx.t, /* Typing context for the term */
   ana: Typ.t, /* Parental type expectations  */
   elab_syn_ty: Typ.t, /* Synthesized type of the elaborated expression */
+  syn_ty: Typ.t, /* Synthesized type of the user's expression, errors included */
   marks: list(Mark.t), /* Error marks from statics */
   co_ctx: CoCtx.t, /* Locally free variables */
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   cls: Cls.t, /* DERIVED: Syntax class (i.e. form name) */
   message: Message.t, /* DERIVED: non-error inspector payload (Exp only) */
   warnings: list(Warning.list_item),
-  ty: Typ.t, /* DERIVED: Type after nonempty hole fixing */
   label_inference: option(label_inference(exp)), /* Label inference information for the tuple */
   inferred_label: option(LabeledTuple.label), /* Inferred label for an expression within the tuple */
   label_sort: bool, /* When in the position of a label */
@@ -62,6 +71,7 @@ type pat = {
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
   elab_syn_ty: Typ.t,
+  syn_ty: Typ.t,
   marks: list(Mark.t),
   cls: Cls.t,
   message: Message.t, /* DERIVED: non-error inspector payload (Pat only) */
@@ -120,6 +130,7 @@ type sig_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  member: option(Sig.member) /* the member the item declares, closed */
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -177,11 +188,25 @@ let refine_sort_from_mold =
     (~info_map: Id.Map.t(t), ~id: Id.t, mold_out: Sort.t): Sort.t =>
   switch (mold_out) {
   | Drv(_) =>
-    switch (Id.Map.find_opt(id, info_map)) {
+    switch (Id.Map.find(info_map, id)) {
     | Some(InfoDrv(drv)) => Drv(DrvInfo.sort_of(drv))
-    | _ => mold_out
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => mold_out
     }
-  | _ => mold_out
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Exp
+  | Mod
+  | Sig
+  | MPat => mold_out
   };
 
 let class_of: t => string =
@@ -278,7 +303,7 @@ let ancestors = (~info_map: Id.Map.t(t), info: t): ancestors => {
   let rec go = (segs, hops, seg) =>
     switch (ListUtil.last_opt(seg)) {
     | Some(root) when hops > 0 =>
-      switch (Option.map(ancestors_of, Id.Map.find_opt(root, info_map))) {
+      switch (Option.map(Id.Map.find(info_map, root), ~f=ancestors_of)) {
       | Some([_, ..._] as above) => go([seg, ...segs], hops - 1, above)
       | _ => [seg, ...segs]
       }
@@ -319,7 +344,7 @@ let marks_of: t => list(Mark.t) =
 let is_error = (ci: t): bool =>
   switch (ci) {
   | InfoDrv(drv) => DrvInfo.is_error(drv)
-  | _ => marks_of(ci) != []
+  | _ => !List.is_empty(marks_of(ci))
   };
 
 let warnings_of: t => list(Warning.list_item) =
@@ -334,7 +359,7 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoMPat(_)
   | Secondary(_) => [];
 
-let is_warning = (ci: t): bool => warnings_of(ci) != [];
+let is_warning = (ci: t): bool => !List.is_empty(warnings_of(ci));
 
 /* A term is "typable" if it can meaningfully be assigned a type and will
    have a runtime value. This includes expressions and patterns, but excludes
@@ -363,7 +388,6 @@ let exp_probe_targets: exp => SubexpProbeTargets.t =
   ({probe_targets, _}) => probe_targets;
 let pat_probe_targets: pat => SubexpProbeTargets.t =
   ({probe_targets, _}) => probe_targets;
-let exp_ty: exp => Typ.t = ({ty, _}) => ty;
 let pat_ctx: pat => Ctx.t = ({ctx, _}) => ctx;
 let pat_constraint: pat => Coverage.Constraint.t =
   ({constraint_, _}) => constraint_;
@@ -401,20 +425,35 @@ let get_binding_site = (info: t): option(Id.t) => {
   switch (info) {
   | InfoExp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* entry = Ctx.lookup_var(ctx, name);
-    entry.id == Id.invalid ? None : Some(entry.id);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
   | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _})
   | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
     switch (Ctx.lookup_ctr(ctx, name)) {
-    | Some(entry) when entry.id != Id.invalid => Some(entry.id)
+    | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
     | _ =>
       /* Fallback: capitalized names (modules) parse as Constructor
          but bind as VarEntry via the Constructor-to-Var fallback */
       let* entry = Ctx.lookup_var(ctx, name);
-      entry.id == Id.invalid ? None : Some(entry.id);
+      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     }
+  /* A path's root (`N` in `N.T`) names the newest type or value of its
+     name, as statics reads it: a module is a value. */
+  | InfoTyp({
+      user_term: {term: Var(name), _},
+      expects: ProductExpected,
+      ctx,
+      _,
+    }) =>
+    let* id =
+      switch (Ctx.newest_tvar_or_var(ctx, name)) {
+      | Some(`TVar({id, _}))
+      | Some(`Var({id, _})) => Some(id)
+      | None => None
+      };
+    Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
-    id == Id.invalid ? None : Some(id);
+    Id.equal(id, Id.invalid) ? None : Some(id);
   | _ => None
   };
 };

@@ -9,11 +9,12 @@ let old_blob = () => {
     | List(items) =>
       List(
         List.filter_map(
-          (item: Sexplib.Sexp.t) =>
-            switch (item) {
-            | List([Atom("settings_folded"), ..._]) => None
-            | other => Some(drop(other))
-            },
+          ~f=
+            (item: Sexplib.Sexp.t) =>
+              switch (item) {
+              | List([Atom("settings_folded"), ..._]) => None
+              | other => Some(drop(other))
+              },
           items,
         ),
       )
@@ -25,7 +26,10 @@ let old_blob = () => {
     i
     + String.length(needle) <= String.length(text)
     && (
-      String.sub(text, i, String.length(needle)) == needle
+      String.equal(
+        String.sub(text, ~pos=i, ~len=String.length(needle)),
+        needle,
+      )
       || has(i + 1, needle)
     );
   check(bool, "no fold state saved", false, has(0, "settings_folded"));
@@ -48,20 +52,21 @@ let own_rows_once = () => {
     SettingsPanel.sections(~globals, ~editors_inject=_ =>
       Virtual_dom.Vdom.Effect.Ignore
     )
-    |> List.concat_map((s: NutMenu.section) => s.s_rows);
+    |> List.concat_map(~f=(s: NutMenu.section) => s.s_rows);
   let count = setting =>
     List.length(
       List.filter(
-        (row: NutMenu.row) =>
-          switch (row) {
-          | Toggle(t) => t.setting == setting
-          | _ => false
-          },
+        ~f=
+          (row: NutMenu.row) =>
+            switch (row) {
+            | Toggle(t) => Poly.equal(t.setting, setting)
+            | _ => false
+            },
         rows,
       ),
     );
   List.iter(
-    ((name, setting)) => check(int, name, 1, count(setting)),
+    ~f=((name, setting)) => check(int, name, 1, count(setting)),
     [("Eval progress", Settings.Update.ShowPendingEval)],
   );
 };

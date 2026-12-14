@@ -115,21 +115,22 @@ let check_html =
     List.length(chunks),
   );
   List.iter(
-    node =>
-      if (!
-            String.starts_with(
-              ~prefix="<span class=\"code-chunk\">",
-              serialize(~inner=false, node),
-            )) {
-        fail(name ++ ": a chunk is not one span.code-chunk");
-      },
+    ~f=
+      node =>
+        if (!
+              Stdlib.String.starts_with(
+                ~prefix="<span class=\"code-chunk\">",
+                serialize(~inner=false, node),
+              )) {
+          fail(name ++ ": a chunk is not one span.code-chunk");
+        },
     chunks,
   );
   check(
     string,
     name ++ ": html",
-    String.concat("", List.map(serialize(~inner=false), whole)),
-    String.concat("", List.map(serialize(~inner=true), chunks)),
+    String.concat(~sep="", List.map(~f=serialize(~inner=false), whole)),
+    String.concat(~sep="", List.map(~f=serialize(~inner=true), chunks)),
   );
 };
 
@@ -156,17 +157,20 @@ let same_html =
 
 let programs = (~root, programs, ()) =>
   List.iter(
-    ((name, src)) => same_html(~root, name, CorpusUtil.seg_of(~root, src)),
+    ~f=
+      ((name, src)) =>
+        same_html(~root, name, CorpusUtil.seg_of(~root, src)),
     programs,
   );
 
 let incomplete = () =>
   List.iter(
-    ((name, src)) =>
-      switch (CorpusUtil.typed_seg(src)) {
-      | Some(seg) => same_html(name, seg)
-      | None => fail("untypeable program: " ++ name)
-      },
+    ~f=
+      ((name, src)) =>
+        switch (CorpusUtil.typed_seg(src)) {
+        | Some(seg) => same_html(name, seg)
+        | None => fail("untypeable program: " ++ name)
+        },
     CorpusUtil.incomplete_programs,
   );
 
@@ -222,37 +226,35 @@ let rerender = (~root, seg: Segment.t, edits: list((string, string))) => {
   };
   ignore(
     List.fold_left(
-      ((seg, before), (needle, repl)) => {
-        let (seg', found) =
-          CorpusUtil.edit_token(
-            ~at=`First,
-            ~keep_id=true,
-            ~needle,
-            ~repl,
-            seg,
+      ~f=
+        ((seg, before), (needle, repl)) => {
+          let (seg', found) =
+            CorpusUtil.edit_token(
+              ~at=`First,
+              ~keep_id=true,
+              ~needle,
+              ~repl,
+              seg,
+            );
+          check(bool, "edited " ++ needle, true, found);
+          let after = render(needle, seg');
+          check(
+            int,
+            needle ++ ": chunks",
+            List.length(before),
+            List.length(after),
           );
-        check(bool, "edited " ++ needle, true, found);
-        let after = render(needle, seg');
-        check(
-          int,
-          needle ++ ": chunks",
-          List.length(before),
-          List.length(after),
-        );
-        check(
-          int,
-          needle ++ ": chunks re-rendered",
-          1,
-          List.fold_left2(
-            (n, a, b) => a === b ? n : n + 1,
-            0,
-            before,
-            after,
-          ),
-        );
-        (seg', after);
-      },
-      (seg, render("before", seg)),
+          check(
+            int,
+            needle ++ ": chunks re-rendered",
+            1,
+            List.fold2_exn(before, after, ~init=0, ~f=(n, a, b) =>
+              phys_equal(a, b) ? n : n + 1
+            ),
+          );
+          (seg', after);
+        },
+      ~init=(seg, render("before", seg)),
       edits,
     ),
   );
@@ -297,7 +299,7 @@ let two_editors = () => {
   let (a, b) = (editor(), editor());
   let (a0, b0) = (a(), b());
   let (a1, b1) = (a(), b());
-  let same = (xs, ys) => List.for_all2((===), xs, ys);
+  let same = (xs, ys) => List.for_all2_exn(~f=phys_equal, xs, ys);
   check(bool, "the first editor's nodes kept", true, same(a0, a1));
   check(bool, "the second editor's nodes kept", true, same(b0, b1));
 };
@@ -307,13 +309,57 @@ let corpus = (~root=Sort.Exp, file, ()) =>
 
 let slides = () =>
   List.iter(
-    ((path, src)) =>
-      switch (CorpusUtil.parse(src)) {
-      | Some(seg) => same_html(path, seg)
-      | None => ()
-      },
+    ~f=
+      ((path, src)) =>
+        switch (CorpusUtil.parse(src)) {
+        | Some(seg) => same_html(path, seg)
+        | None => ()
+        },
     CorpusUtil.slide_corpus(),
   );
+
+/* a cell whose eval is pending draws the incremental-eval overlay, from
+   the reuse its result predicts */
+let pending_overlay = () => {
+  let cell =
+    Web.CellEditor.Model.mk(
+      Editor.Model.mk(~root=Exp, CorpusUtil.typed_zipper("let x = 1 in x")),
+    )
+    |> Web.CellEditor.Update.calculate(
+         ~settings=Language.CoreSettings.on,
+         ~is_edited=true,
+         ~statics_mode=Force,
+         ~queue_worker=None,
+         ~stitch=Fn.id,
+       );
+  let cell = {
+    ...cell,
+    result: {
+      ...cell.result,
+      result: Util.Calc.NewValue(Language.ProgramResult.evaluating),
+      pending_eval_ids: [Id.mk()],
+    },
+  };
+  /* node has no document for the context menu's listener */
+  Util.ContextMenuListener.listener_attached := true;
+  let html =
+    serialize(
+      ~inner=false,
+      Web.CellEditor.View.view(
+        ~globals=Web.Globals.Model.init(),
+        ~signal=_ => Ui_effect.Ignore,
+        ~inject=_ => Ui_effect.Ignore,
+        ~selected=None,
+        cell,
+      ),
+    );
+  check(
+    bool,
+    "the overlay is drawn",
+    true,
+    CorpusUtil.contains("incremental-deco", html),
+  );
+};
 
 let tests = (
   "ChunkViews",
@@ -350,6 +396,7 @@ let tests = (
     test_case("drawers and projectors in members", `Quick, drawers),
     test_case("a member edit re-renders one chunk", `Quick, rerenders),
     test_case("two editors on one program", `Quick, two_editors),
+    test_case("a pending eval draws its overlay", `Quick, pending_overlay),
     /* Mega 2k and 4k repeat its shapes */
     test_case("mega-1k", `Quick, corpus("mega-1k.hz")),
     test_case("mega-mod-1k", `Quick, corpus(~root=Mod, "mega-mod-1k.hz")),

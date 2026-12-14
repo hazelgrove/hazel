@@ -1,5 +1,6 @@
 open Haz3lcore;
 open Util;
+open Poly;
 
 /* This file follows conventions in [docs/ui-architecture.md] */
 
@@ -60,13 +61,15 @@ module Scratchpad = {
         switch (original) {
         | None => false
         | Some(pce) =>
-          MarkerParse.seg_to_text(
-            ~refractors=current_zipper.refractors.manuals,
-            current_segment,
+          String.equal(
+            MarkerParse.seg_to_text(
+              ~refractors=current_zipper.refractors.manuals,
+              current_segment,
+            ),
+            Util.StringUtil.strip_final_newline(
+              pce.editor.zipper.backup_text,
+            ),
           )
-          == Util.StringUtil.strip_final_newline(
-               pce.editor.zipper.backup_text,
-             )
         };
       let editor_persist =
         if (unchanged) {
@@ -141,11 +144,11 @@ module Model = {
   type persistent = (int, list(Scratchpad.persistent));
 
   let scratchpad_names = (model: t): list(string) =>
-    List.map((s: Scratchpad.t) => s.name, model.scratchpads);
+    List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
 
   /* the current slide's code editor */
   let current_editor = (model: t): option(CellEditor.Model.t) =>
-    switch (List.nth(model.scratchpads, model.current).kind) {
+    switch (List.nth_exn(model.scratchpads, model.current).kind) {
     | Code({editor, _}) => Some(editor)
     | Drv(_) => None
     };
@@ -155,18 +158,19 @@ module Model = {
     ...model,
     scratchpads:
       List.map(
-        (sp: Scratchpad.t) =>
-          switch (sp.kind) {
-          | Code(code) =>
-            let code' = f(sp.name, code);
-            code' === code
-              ? sp
-              : {
-                ...sp,
-                kind: Code(code'),
-              };
-          | Drv(_) => sp
-          },
+        ~f=
+          (sp: Scratchpad.t) =>
+            switch (sp.kind) {
+            | Code(code) =>
+              let code' = f(sp.name, code);
+              phys_equal(code', code)
+                ? sp
+                : {
+                  ...sp,
+                  kind: Code(code'),
+                };
+            | Drv(_) => sp
+            },
         model.scratchpads,
       ),
   };
@@ -177,11 +181,13 @@ module Model = {
   let with_caches_of = (~from: t, m: t): t => {
     let editor_of = name =>
       List.find_map(
-        (sp: Scratchpad.t) =>
-          switch (sp.kind) {
-          | Code({editor, _}) when sp.name == name => Some(editor)
-          | _ => None
-          },
+        ~f=
+          (sp: Scratchpad.t) =>
+            switch (sp.kind) {
+            | Code({editor, _}) when sp.name == name => Some(editor)
+            | Code(_)
+            | Drv(_) => None
+            },
         from.scratchpads,
       );
     map_code(
@@ -290,8 +296,10 @@ module Persist = {
      every editor autosave is the expensive part, so skip when the agent
      model is physically unchanged (edits rebuild the scratchpad record
      but reuse the agent field). */
-  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) = Hashtbl.create(8);
-  let last_agent_save_ts: Hashtbl.t(string, float) = Hashtbl.create(8);
+  let last_saved_agent: Stdlib.Hashtbl.t(string, Agent.Model.t) =
+    Stdlib.Hashtbl.create(8);
+  let last_agent_save_ts: Stdlib.Hashtbl.t(string, float) =
+    Stdlib.Hashtbl.create(8);
 
   let save_current = (prefix: string, model: Model.t): unit => {
     let names = Model.scratchpad_names(model);
@@ -302,7 +310,7 @@ module Persist = {
         names,
       },
     );
-    let sp = List.nth(model.scratchpads, model.current);
+    let sp = List.nth_exn(model.scratchpads, model.current);
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({editor, agent})) =>
@@ -325,30 +333,39 @@ module Persist = {
          equality gate saved (and serialized, several MB) many times a
          second while the model spoke; gate on the fields that persist */
       let unchanged =
-        switch (Hashtbl.find_opt(last_saved_agent, agent_key_str)) {
+        switch (Stdlib.Hashtbl.find_opt(last_saved_agent, agent_key_str)) {
         | Some(prev) =>
           let prev: Agent.Model.t = prev;
-          prev === agent
-          || prev.chat_system === agent.chat_system
-          && prev.prompting === agent.prompting
-          && prev.active_timeline_node == agent.active_timeline_node
-          && prev.awaiting_response == agent.awaiting_response;
+          phys_equal(prev, agent)
+          || phys_equal(prev.chat_system, agent.chat_system)
+          && phys_equal(prev.prompting, agent.prompting)
+          && Option.equal(
+               Int.equal,
+               prev.active_timeline_node,
+               agent.active_timeline_node,
+             )
+          && Option.equal(
+               Id.equal,
+               prev.awaiting_response,
+               agent.awaiting_response,
+             );
         | None => false
         };
       /* while the agent works (tools landing every few hundred ms) one save
          per 10 s is enough; the final save comes when it goes idle */
       let busy =
-        agent.awaiting_response != None || agent.pending_dispatch_send != None;
+        Option.is_some(agent.awaiting_response)
+        || Option.is_some(agent.pending_dispatch_send);
       let now = JsUtil.timestamp();
       let recently =
-        switch (Hashtbl.find_opt(last_agent_save_ts, agent_key_str)) {
-        | Some(t) => now -. t < 10000.
+        switch (Stdlib.Hashtbl.find_opt(last_agent_save_ts, agent_key_str)) {
+        | Some(t) => Float.(now -. t < 10000.)
         | None => false
         };
       if (!unchanged && !(busy && recently)) {
         save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
-        Hashtbl.replace(last_saved_agent, agent_key_str, agent);
-        Hashtbl.replace(last_agent_save_ts, agent_key_str, now);
+        Stdlib.Hashtbl.replace(last_saved_agent, agent_key_str, agent);
+        Stdlib.Hashtbl.replace(last_agent_save_ts, agent_key_str, now);
       };
     | (false, Drv(_)) =>
       switch (Scratchpad.persist(sp).kind) {
@@ -454,10 +471,11 @@ module Persist = {
       current,
       scratchpads:
         List.mapi(
-          (i, name) =>
-            i == current
-              ? load_scratchpad(~settings, prefix, name)
-              : Scratchpad.dormant_code(name),
+          ~f=
+            (i, name) =>
+              i == current
+                ? load_scratchpad(~settings, prefix, name)
+                : Scratchpad.dormant_code(name),
           names,
         ),
     };
@@ -465,7 +483,7 @@ module Persist = {
 
   /* Swap the placeholder at [current] for the real slide, if dormant. */
   let hydrate_current = (~settings, prefix: string, model: Model.t): Model.t => {
-    let sp = List.nth(model.scratchpads, model.current);
+    let sp = List.nth_exn(model.scratchpads, model.current);
     if (sp.dormant) {
       {
         ...model,
@@ -492,42 +510,43 @@ module Persist = {
       };
     let scratchpads: list(Scratchpad.persistent) =
       List.map(
-        name =>
-          switch (load_slide_kind(prefix, name)) {
-          | Some(CodePersist({editor, agent})) =>
-            let agent =
-              switch (load_agent(prefix, name)) {
-              | Some(a) => a
-              | None => agent
+        ~f=
+          name =>
+            switch (load_slide_kind(prefix, name)) {
+            | Some(CodePersist({editor, agent})) =>
+              let agent =
+                switch (load_agent(prefix, name)) {
+                | Some(a) => a
+                | None => agent
+                };
+              Scratchpad.{
+                name,
+                kind:
+                  CodePersist({
+                    editor,
+                    agent,
+                  }),
               };
-            Scratchpad.{
-              name,
-              kind:
-                CodePersist({
-                  editor,
-                  agent,
-                }),
-            };
-          | Some(DrvPersist(_) as k) =>
-            Scratchpad.{
-              name,
-              kind: k,
-            }
-          | None =>
-            let agent =
-              switch (load_agent(prefix, name)) {
-              | Some(a) => a
-              | None => Agent.Persistent.persist(Agent.Utils.init())
+            | Some(DrvPersist(_) as k) =>
+              Scratchpad.{
+                name,
+                kind: k,
+              }
+            | None =>
+              let agent =
+                switch (load_agent(prefix, name)) {
+                | Some(a) => a
+                | None => Agent.Persistent.persist(Agent.Utils.init())
+                };
+              Scratchpad.{
+                name,
+                kind:
+                  CodePersist({
+                    editor: None,
+                    agent,
+                  }),
               };
-            Scratchpad.{
-              name,
-              kind:
-                CodePersist({
-                  editor: None,
-                  agent,
-                }),
-            };
-          },
+            },
         names,
       );
     let persistent: Model.persistent = (current, scratchpads);
@@ -541,7 +560,7 @@ module Persist = {
         data |> Sexplib.Sexp.of_string |> Model.persistent_of_sexp;
       let (current, scratchpads) = persistent;
       let names =
-        List.map((sp: Scratchpad.persistent) => sp.name, scratchpads);
+        List.map(~f=(sp: Scratchpad.persistent) => sp.name, scratchpads);
       save_meta(
         prefix,
         {
@@ -550,24 +569,25 @@ module Persist = {
         },
       );
       List.iter(
-        (sp: Scratchpad.persistent) =>
-          switch (sp.kind) {
-          | CodePersist({editor, agent}) =>
-            switch (editor) {
-            | Some(_) =>
-              save_slide_kind(
-                prefix,
-                sp.name,
-                CodePersist({
-                  editor,
-                  agent,
-                }),
-              )
-            | None => ()
-            };
-            save_agent(prefix, sp.name, agent);
-          | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-          },
+        ~f=
+          (sp: Scratchpad.persistent) =>
+            switch (sp.kind) {
+            | CodePersist({editor, agent}) =>
+              switch (editor) {
+              | Some(_) =>
+                save_slide_kind(
+                  prefix,
+                  sp.name,
+                  CodePersist({
+                    editor,
+                    agent,
+                  }),
+                )
+              | None => ()
+              };
+              save_agent(prefix, sp.name, agent);
+            | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
+            },
         scratchpads,
       );
     }) {
@@ -633,7 +653,7 @@ module Update = {
     | DeleteSlide;
 
   let export_scratch_slide = (model: Model.t): unit => {
-    let scratchpad = List.nth(model.scratchpads, model.current);
+    let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (scratchpad.kind) {
     | Code({editor, _}) =>
       let persistent = CellEditor.Model.persist(editor);
@@ -653,7 +673,7 @@ module Update = {
   };
 
   let encode_scratch_slide = (model: Model.t): unit => {
-    let scratchpad = List.nth(model.scratchpads, model.current);
+    let scratchpad = List.nth_exn(model.scratchpads, model.current);
     JsUtil.QueryParams.set_param("name", scratchpad.name);
     switch (scratchpad.kind) {
     | Code({editor, _}) =>
@@ -665,7 +685,7 @@ module Update = {
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
-            ~existing_scratchpads: Seq.t(string),
+            ~existing_scratchpads: Stdlib.Seq.t(string),
             default: string,
           )
           : Option.t(string) => {
@@ -681,7 +701,10 @@ module Update = {
         default,
       );
 
-    if (existing_scratchpads |> Seq.exists(name => Some(name) == new_name)) {
+    if (existing_scratchpads
+        |> Stdlib.Seq.exists(name =>
+             Option.equal(String.equal, Some(name), new_name)
+           )) {
       prompt_slide_name(
         ~error="Slide name already exists. Please choose a different name.",
         ~existing_scratchpads,
@@ -725,17 +748,21 @@ module Update = {
         };
       let used_numbers =
         model.scratchpads
-        |> List.filter_map((s: Scratchpad.t) => {
-             switch (String.split_on_char(' ', s.name)) {
-             | [p, num] when p == prefix => int_of_string_opt(num)
+        |> List.filter_map(~f=(s: Scratchpad.t) => {
+             switch (String.split(s.name, ~on=' ')) {
+             | [p, num] when String.equal(p, prefix) =>
+               int_of_string_opt(num)
              | _ => None
              }
            });
       let unused_ids =
-        Seq.filter(i => !List.mem(i, used_numbers), Seq.ints(1));
+        Stdlib.Seq.filter(
+          i => !List.mem(used_numbers, i, ~equal=Int.equal),
+          Stdlib.Seq.ints(1),
+        );
       let new_number =
-        Seq.uncons(unused_ids)
-        |> Option.get  // This is safe because unused_ids is infinite
+        Stdlib.Seq.uncons(unused_ids)
+        |> Option.value_exn  // This is safe because unused_ids is infinite
         |> fst;
 
       add_empty_slide(prefix ++ " " ++ string_of_int(new_number));
@@ -744,8 +771,8 @@ module Update = {
         prompt_slide_name(
           ~existing_scratchpads=
             model.scratchpads
-            |> List.to_seq
-            |> Seq.map((s: Scratchpad.t) => s.name),
+            |> Stdlib.List.to_seq
+            |> Stdlib.Seq.map((s: Scratchpad.t) => s.name),
           "New Slide Name",
         );
       switch (new_name) {
@@ -765,7 +792,7 @@ module Update = {
       ) => {
     switch (action) {
     | AgentAction(a) =>
-      let scratchpad = List.nth(model.scratchpads, model.current);
+      let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({editor, agent}) =>
         let schedule_agent = (a: Agent.Update.Action.t) =>
@@ -793,7 +820,7 @@ module Update = {
       | Drv(_) => model |> return_quiet
       };
     | CellAction(a) =>
-      let scratchpad = List.nth(model.scratchpads, model.current);
+      let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({editor, agent}) =>
         let* new_ed = CellEditor.Update.update(~settings, a, editor);
@@ -818,7 +845,7 @@ module Update = {
       | Drv(_) => model |> return_quiet
       };
     | DrvAction(a) =>
-      let scratchpad = List.nth(model.scratchpads, model.current);
+      let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Drv(m) =>
         let* new_m =
@@ -879,16 +906,16 @@ module Update = {
         ),
       );
     | RenameSlide =>
-      let current = List.nth(model.scratchpads, model.current);
+      let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =
         prompt_slide_name(
           ~existing_scratchpads=
             model.scratchpads
-            |> List.to_seq
-            |> Seq.zip(Seq.ints(0))
-            |> Seq.filter(((idx, _)) => idx != model.current)
-            |> Seq.map(snd)
-            |> Seq.map((s: Scratchpad.t) => s.name),
+            |> Stdlib.List.to_seq
+            |> Stdlib.Seq.zip(Stdlib.Seq.ints(0))
+            |> Stdlib.Seq.filter(((idx, _)) => idx != model.current)
+            |> Stdlib.Seq.map(snd)
+            |> Stdlib.Seq.map((s: Scratchpad.t) => s.name),
           current.name,
         );
 
@@ -945,7 +972,7 @@ module Update = {
       };
 
     | ResetCurrent =>
-      let scratchpad = List.nth(model.scratchpads, model.current);
+      let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({agent, _}) =>
         let source =
@@ -993,7 +1020,7 @@ module Update = {
       switch (data) {
       | None => model |> return_quiet
       | Some(data) =>
-        let scratchpad = List.nth(model.scratchpads, model.current);
+        let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({agent, _}) =>
           let new_data =
@@ -1046,7 +1073,7 @@ module Update = {
         schedule_action(RefreshStatics)
       );
 
-    let scratchpad = List.nth(model.scratchpads, model.current);
+    let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (scratchpad.kind) {
     | Code({editor, agent}) =>
       let worker_request = ref([]);
@@ -1074,7 +1101,7 @@ module Update = {
         ~pos_of_key=key => key,
         ~dispatch,
         ~on_timeout=
-          List.iter(((key, _)) =>
+          List.iter(~f=((key, _)) =>
             dispatch(key, UpdateResult(ResultFail(Timeout)))
           ),
       );
@@ -1133,7 +1160,7 @@ module Selection = {
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
-    let scratchpad = List.nth(model.scratchpads, model.current);
+    let scratchpad = List.nth_exn(model.scratchpads, model.current);
     let cursor =
       switch (selection, scratchpad.kind) {
       | (Cell(selection), Code({editor, _})) =>
@@ -1187,19 +1214,19 @@ module Selection = {
 
   let jump_to_tile =
       (~settings, tile, model: Model.t): option((Update.t, t)) => {
-    let scratchpad = List.nth(model.scratchpads, model.current);
+    let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (scratchpad.kind) {
     | Code({editor, _}) =>
       CellEditor.Selection.jump_to_tile(tile, editor)
-      |> Option.map(((x, y)) => (Update.CellAction(x), Cell(y)))
+      |> Option.map(~f=((x, y)) => (Update.CellAction(x), Cell(y)))
     | Drv(m) =>
       DerivationExerciseMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.DrvAction(x), Drv(y)))
+      |> Option.map(~f=((x, y)) => (Update.DrvAction(x), Drv(y)))
     };
   };
 
   let get_derivation_info = (~selection: t, model: Model.t) => {
-    let scratchpad = List.nth(model.scratchpads, model.current);
+    let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (selection, scratchpad.kind) {
     | (Drv(sel), Drv(m)) =>
       DerivationExerciseMode.Selection.get_derivation_info(~selection=sel, m)
@@ -1221,7 +1248,7 @@ module View = {
         ~selected: option(Selection.t),
         model: Model.t,
       ) => {
-    let current = List.nth(model.scratchpads, model.current);
+    let current = List.nth_exn(model.scratchpads, model.current);
     switch (current.kind) {
     | Code({editor, _}) =>
       (SlideContent.get_content(current.name) |> Option.to_list)
@@ -1359,9 +1386,17 @@ module View = {
       inject(Update.AddDrvSlide)
     );
 
+  /* the Perf slides are bench corpora: listed only with the Benchmarks
+     setting (Developer) */
+  let is_perf = (s: Scratchpad.t) =>
+    switch (SlidePath.folders(SlidePath.of_string(s.name))) {
+    | ["Perf", ..._] => true
+    | _ => false
+    };
+
   let top_bar =
       (
-        ~globals as _,
+        ~globals: Globals.t,
         ~is_documentation: bool,
         ~inject: Update.t => 'a,
         model: Model.t,
@@ -1387,9 +1422,14 @@ module View = {
       ~indicator=
         EditorModeView.indicator_select(
           ~signal=i => inject(SwitchSlide(i)),
+          ~shown=
+            i =>
+              !is_documentation
+              || globals.settings.benchmark
+              || !is_perf(List.nth_exn(model.scratchpads, i)),
           model.current,
           List.map(
-            (s: Scratchpad.t) => SlidePath.of_string(s.name),
+            ~f=(s: Scratchpad.t) => SlidePath.of_string(s.name),
             model.scratchpads,
           ),
         ),

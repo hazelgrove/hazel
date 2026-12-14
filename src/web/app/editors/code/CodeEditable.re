@@ -2,6 +2,7 @@ open Js_of_ocaml;
 open Haz3lcore;
 open Virtual_dom.Vdom;
 open Util;
+open Poly;
 
 /* A selectable editable code container component with statics and type-directed code completion. */
 // This file follows conventions in [docs/ui-architecture.md]
@@ -79,7 +80,14 @@ module Update = {
          );
     switch (action) {
     | Perform(action) =>
-      settings.core.flip_animations && Action.should_animate(action)
+      /* Rapid input snaps instead of gliding: every qualifying action
+         starts a fresh 125ms caret translate, so under key repeat the
+         caret is perpetually mid-glide, visibly trailing the text.
+         Animate only when the previous glide has had time to finish —
+         discrete jumps keep the animation, bursts stay tight. */
+      settings.core.flip_animations
+      && Action.should_animate(action)
+      && Animation.caret_glide_available()
         ? Animation.request([Animation.Actions.move("caret")]) : ();
 
       perform(action, model);
@@ -242,10 +250,13 @@ module Selection = {
   let focus_indicated_probe = (model: Model.t): option(Update.t) => {
     let z = model.editor.state.zipper;
     let refractors =
-      z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     switch (Indicated.index(z)) {
     | Some(id) =>
-      switch (List.find_index(((rid, _)) => rid == id, refractors)) {
+      switch (
+        List.findi(refractors, ~f=(_, (rid, _)) => Id.equal(rid, id))
+        |> Option.map(~f=fst)
+      ) {
       | Some(idx) => Some(Update.Perform(Project(Focus(idx, Probe, None))))
       | None => None
       }
@@ -259,15 +270,19 @@ module Selection = {
     let measured = model.editor.syntax.measured;
     let caret_row = Zipper.Caret.point(measured, z).row;
     let refractors =
-      z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     let probe_on_row =
       refractors
-      |> List.find_index(((id, _)) =>
-           switch (Measured.find_by_id(id, measured)) {
-           | Some(m) => m.last.row == caret_row
-           | None => false
-           }
-         );
+      |> (
+        l =>
+          List.findi(l, ~f=(_, (id, _)) =>
+            switch (Measured.find_by_id(id, measured)) {
+            | Some(m) => m.last.row == caret_row
+            | None => false
+            }
+          )
+          |> Option.map(~f=fst)
+      );
     switch (probe_on_row) {
     | Some(idx) => Some(Update.Perform(Project(Focus(idx, Probe, None))))
     | None => None
@@ -349,7 +364,7 @@ module Selection = {
         when Keyboard.is_f_key(key) =>
       Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(k) |> Option.map(x => Update.Perform(x));
+      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
 
   let handle_key_event = (~selection, model: Model.t, key: Key.t) =>
     /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled
@@ -491,11 +506,11 @@ module View = {
                 ~seg=Lazy.force(engine_seg),
                 z,
               )
-              |> Option.bind(_, (i: CanonicalCompletion.insertion) =>
-                   List.nth_opt(i.delimiters, 0)
+              |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
+                   List.nth(i.delimiters, 0)
                  )
-              |> Option.bind(_, (d: CanonicalCompletion.delimiter_info) =>
-                   d.typed_len == None
+              |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
+                   Option.is_none(d.typed_len)
                      ? Some(CompletionQuery.padding(z, d)) : None
                  ),
             ~measured=syntax.measured,
@@ -510,7 +525,7 @@ module View = {
             ~droppable=
               z.caret == Outer
                 ? Zipper.missing_shards_hd(z)
-                  |> Option.map((t: Haz3lcore.Tile.t) =>
+                  |> Option.map(~f=(t: Haz3lcore.Tile.t) =>
                        (t.id, Haz3lcore.Tile.l_shard(t))
                      )
                 : None,
@@ -569,11 +584,12 @@ module View = {
       } else {
         let ids = Haz3lcore.Segment.ids(selection);
         List.exists(
-          id =>
-            List.exists(
-              ((id2, _)) => Id.equal(id, id2),
-              refractors.manuals,
-            ),
+          ~f=
+            id =>
+              List.exists(
+                ~f=((id2, _)) => Id.equal(id, id2),
+                refractors.manuals,
+              ),
           ids,
         );
       };
@@ -581,17 +597,14 @@ module View = {
       let z = model.editor.state.zipper;
       let segment = z.selection.content;
       let full =
-        Printer.of_segment(
-          ~indent=" ",
-          ~refractors=z.refractors.manuals,
-          segment,
-        );
+        Printer.of_segment(~refractors=z.refractors.manuals, segment);
       let str = Zipper.trim_selected_text(z, full);
       /* Cache for paste reuse only when nothing was trimmed: a trimmed
          sub-token string must re-parse on paste, not round-trip to the
          full segment. */
       let cache_for_paste =
-        str == full && !selection_has_refractors(z.refractors, segment)
+        String.equal(str, full)
+        && !selection_has_refractors(z.refractors, segment)
           ? Effect.of_sync_fun(
               () => Haz3lcore.Parser.set_segment_cache(Some(segment), str),
               (),
@@ -709,10 +722,11 @@ module View = {
     let refractor_data =
       RefractorView.mk_data(
         ~refractors=
-          Id.Map.union(
-            (_, _, b) => Some(b),
+          Id.Map.merge_skewed(
             zipper.refractors.manuals |> Id.Map.of_list,
             zipper.refractors.multis.ephemerals,
+            ~combine=(~key as _, _, b) =>
+            b
           ),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
@@ -733,8 +747,11 @@ module View = {
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
-        List.map(fst, zipper.refractors.manuals)
-        @ List.map(fst, Id.Map.to_list(zipper.refractors.multis.ephemerals)),
+        List.map(~f=fst, zipper.refractors.manuals)
+        @ List.map(
+            ~f=fst,
+            Id.Map.to_alist(zipper.refractors.multis.ephemerals),
+          ),
       );
     let projectors =
       ProjectorView.all(
@@ -742,6 +759,7 @@ module View = {
         signal(MakeActive),
         globals.font_metrics,
         ~core_settings=globals.settings.core,
+        ~visible?,
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
@@ -750,10 +768,15 @@ module View = {
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
           ~elaborated=Some(model.statics.elaborated),
+          ~error_ids=model.statics.error_ids,
+          ~warning_ids=model.statics.warning_ids,
         ),
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
+    /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
+     * evaluation highlights are transient progress feedback, so keep them on
+     * while the worker is running. */
     let incr_eval_overlay =
       if (globals.settings.show_incremental_deco && pending_eval_ids != []) {
         [
@@ -995,8 +1018,10 @@ module View = {
             }
               when
                 z.caret == Outer
-                && z.relatives.ancestors == []
-                && fst(Siblings.neighbors(z.relatives.siblings)) == None =>
+                && List.is_empty(z.relatives.ancestors)
+                && Option.is_none(
+                     fst(Siblings.neighbors(z.relatives.siblings)),
+                   ) =>
             Effect.Many([Effect.Prevent_default, escape(Left)])
           | {
               key: D("ArrowRight" | "ArrowDown"),
@@ -1008,8 +1033,10 @@ module View = {
             }
               when
                 z.caret == Outer
-                && z.relatives.ancestors == []
-                && snd(Siblings.neighbors(z.relatives.siblings)) == None =>
+                && List.is_empty(z.relatives.ancestors)
+                && Option.is_none(
+                     snd(Siblings.neighbors(z.relatives.siblings)),
+                   ) =>
             Effect.Many([Effect.Prevent_default, escape(Right)])
           /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers above. */
           | {

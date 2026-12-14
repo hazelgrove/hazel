@@ -25,8 +25,8 @@ type key =
 type hash = (int, int, int);
 
 let hash_of = (bytes: string): hash => (
-  Hashtbl.seeded_hash(17, bytes),
-  Hashtbl.seeded_hash(31, bytes),
+  Stdlib.Hashtbl.seeded_hash(17, bytes),
+  Stdlib.Hashtbl.seeded_hash(31, bytes),
   String.length(bytes),
 );
 
@@ -125,14 +125,15 @@ let slots = (layout: layout): list(slot) => {
     };
   let rec chain = (c: chain, acc) =>
     List.fold_left(
-      (acc, n: node) => {
-        let acc = [n.slot, ...acc];
-        switch (n.members) {
-        | Some((f, c)) => chain(c, finish(f, acc))
-        | None => acc
-        };
-      },
-      [c.roots, ...acc],
+      ~f=
+        (acc, n: node) => {
+          let acc = [n.slot, ...acc];
+          switch (n.members) {
+          | Some((f, c)) => chain(c, finish(f, acc))
+          | None => acc
+          };
+        },
+      ~init=[c.roots, ...acc],
       c.items,
     );
   switch (layout) {
@@ -199,8 +200,8 @@ let resolve = (b: built, e: entry): EvalInfo.entry => {
 
 let add_entries = (b: built, entries: list(entry), map) =>
   List.fold_left(
-    (map, e: entry) => Id.Map.add(e.id, resolve(b, e), map),
-    map,
+    ~f=(map, e: entry) => Id.Map.set(map, ~key=e.id, ~data=resolve(b, e)),
+    ~init=map,
     entries,
   );
 
@@ -211,7 +212,7 @@ let assemble =
     : result((Exp.t, EvalInfo.t), list(key)) => {
   let missing =
     List.filter_map(
-      (s: slot) => Option.is_some(piece(s.hash)) ? None : Some(s.key),
+      ~f=(s: slot) => Option.is_some(piece(s.hash)) ? None : Some(s.key),
       slots(layout),
     );
   let get = (s: slot): content =>
@@ -233,25 +234,27 @@ let assemble =
         (
           value,
           List.fold_left(
-            (map, e: entry) =>
-              Id.Map.add(
-                e.id,
-                EvalInfo.{
-                  elab_term:
-                    switch (e.elab) {
-                    | Value => value
-                    | Inline(x) => x
-                    | Graft
-                    | Own
-                    | Nested =>
-                      raise(Malformed("a node entry of an item's term"))
+            ~f=
+              (map, e: entry) =>
+                Id.Map.set(
+                  map,
+                  ~key=e.id,
+                  ~data=
+                    EvalInfo.{
+                      elab_term:
+                        switch (e.elab) {
+                        | Value => value
+                        | Inline(x) => x
+                        | Graft
+                        | Own
+                        | Nested =>
+                          raise(Malformed("a node entry of an item's term"))
+                        },
+                      co_ctx: e.co_ctx,
+                      probe_targets: e.probe_targets,
                     },
-                  co_ctx: e.co_ctx,
-                  probe_targets: e.probe_targets,
-                },
-                map,
-              ),
-            map,
+                ),
+            ~init=map,
             entries,
           ),
         );
@@ -266,76 +269,78 @@ let assemble =
   let rec compose = (c: chain, map) => {
     let (top, bindings, built, map) =
       List.fold_left(
-        ((below, bindings, built, map), n: node) => {
-          let it =
-            switch (get(n.slot)) {
-            | Item(it) => it
-            | Roots(_)
-            | Targets(_)
-            | Node(_)
-            | Whole(_) => raise(Malformed("an item's piece holds no item"))
+        ~f=
+          ((below, bindings, built, map), n: node) => {
+            let it =
+              switch (get(n.slot)) {
+              | Item(it) => it
+              | Roots(_)
+              | Targets(_)
+              | Node(_)
+              | Whole(_) => raise(Malformed("an item's piece holds no item"))
+              };
+            let (own, nested, binding, map) =
+              switch (n.members) {
+              | None => (it.hollow, None, it.binding, map)
+              | Some((f, members)) =>
+                let (top, inner, map) = compose(members, map);
+                let (v, map) = finish_with(f, top, inner, map);
+                (
+                  plug(it.hollow, v),
+                  Some(v),
+                  Option.map(it.binding, ~f=b => plug_binding(b, v)),
+                  map,
+                );
+              };
+            let graft =
+              switch (it.hole, below) {
+              | (Some(h), Some(b)) =>
+                switch (Exp.graft_spine(h, b, own)) {
+                | Some(g) => g
+                | None => raise(Malformed("a body hole off the spine"))
+                }
+              | (None, _) => own
+              | (Some(_), None) =>
+                raise(Malformed("a hole with nothing below"))
+              };
+            let b = {
+              graft,
+              own,
+              nested,
             };
-          let (own, nested, binding, map) =
-            switch (n.members) {
-            | None => (it.hollow, None, it.binding, map)
-            | Some((f, members)) =>
-              let (top, inner, map) = compose(members, map);
-              let (v, map) = finish_with(f, top, inner, map);
-              (
-                plug(it.hollow, v),
-                Some(v),
-                Option.map(b => plug_binding(b, v), it.binding),
-                map,
-              );
-            };
-          let graft =
-            switch (it.hole, below) {
-            | (Some(h), Some(b)) =>
-              switch (Exp.graft_spine(h, b, own)) {
-              | Some(g) => g
-              | None => raise(Malformed("a body hole off the spine"))
-              }
-            | (None, _) => own
-            | (Some(_), None) =>
-              raise(Malformed("a hole with nothing below"))
-            };
-          let b = {
-            graft,
-            own,
-            nested,
-          };
-          let id =
-            switch (n.slot.key) {
-            | Item(id) => id
-            | Roots(_)
-            | TopRoots(_)
-            | Targets(_)
-            | Node(_)
-            | Whole(_) => raise(Malformed("an item's key is no item's"))
-            };
-          (
-            Some(graft),
-            switch (binding) {
-            | Some(binding) => [binding, ...bindings]
-            | None => bindings
-            },
-            Id.Map.add(id, b, built),
-            add_entries(b, it.entries, map),
-          );
-        },
-        (None, [], Id.Map.empty, map),
+            let id =
+              switch (n.slot.key) {
+              | Item(id) => id
+              | Roots(_)
+              | TopRoots(_)
+              | Targets(_)
+              | Node(_)
+              | Whole(_) => raise(Malformed("an item's key is no item's"))
+              };
+            (
+              Some(graft),
+              switch (binding) {
+              | Some(binding) => [binding, ...bindings]
+              | None => bindings
+              },
+              Id.Map.set(built, ~key=id, ~data=b),
+              add_entries(b, it.entries, map),
+            );
+          },
+        ~init=(None, [], Id.Map.empty, map),
         List.rev(c.items),
       );
     let map =
       switch (get(c.roots)) {
       | Roots(per_item) =>
         List.fold_left(
-          (map, (id, entries)) =>
-            switch (Id.Map.find_opt(id, built)) {
-            | Some(b) => add_entries(b, entries, map)
-            | None => raise(Malformed("root entries of no item"))
-            },
-          map,
+          ~f=
+            (map, (id, entries)) =>
+              switch (Id.Map.find(built, id)) {
+              | Some(b) => add_entries(b, entries, map)
+              | None => raise(Malformed("root entries of no item"))
+              },
+          ~init=map,
           per_item,
         )
       | Item(_)

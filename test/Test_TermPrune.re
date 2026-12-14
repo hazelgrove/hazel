@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* value pruning marks its elisions, so a value the worker already cut
    down still reads as truncated */
@@ -9,7 +10,7 @@ let exp_of = (src: string): Exp.t =>
   MakeTerm.Incr.term_of(CorpusUtil.seg_of(src));
 
 let ints = n =>
-  "[" ++ String.concat(", ", List.init(n, string_of_int)) ++ "]";
+  "[" ++ String.concat(~sep=", ", List.init(n, ~f=string_of_int)) ++ "]";
 
 let constructor_value = () => {
   let (pruned, truncated) =
@@ -49,7 +50,7 @@ let own_holes = () => {
   let e = exp_of("(?, 1, [?])");
   let (pruned, truncated) = TermPrune.prune(~budget=100, e);
   check(bool, "not truncated", false, truncated);
-  check(bool, "intact", true, pruned === e);
+  check(bool, "intact", true, phys_equal(pruned, e));
   check(bool, "no elision", false, TermPrune.has_elision(e));
   check(
     bool,
@@ -59,7 +60,8 @@ let own_holes = () => {
   );
 };
 
-let size = (e: Exp.t): int => Option.get(TermPrune.size_within(max_int, e));
+let size = (e: Exp.t): int =>
+  Option.value_exn(TermPrune.size_within(Int.max_value, e));
 
 /* at exactly its size a value comes back whole; one node less and
    something is elided, and the flag says so only then */
@@ -68,7 +70,7 @@ let at_the_budget = (src: string, ()) => {
   let n = size(e);
   let (pruned, truncated) = TermPrune.prune(~budget=n, e);
   check(bool, "at the budget: not truncated", false, truncated);
-  check(bool, "at the budget: intact", true, pruned === e);
+  check(bool, "at the budget: intact", true, phys_equal(pruned, e));
   let (pruned, truncated) = TermPrune.prune(~budget=n - 1, e);
   check(bool, "one under: truncated", true, truncated);
   check(
@@ -82,8 +84,8 @@ let at_the_budget = (src: string, ()) => {
 let pairs = n =>
   "["
   ++ String.concat(
-       ", ",
-       List.init(n, i => Printf.sprintf("(%d, %d)", i, i)),
+       ~sep=", ",
+       List.init(n, ~f=i => sprintf("(%d, %d)", i, i)),
      )
   ++ "]";
 
@@ -95,7 +97,7 @@ let list_of_tuples = () => {
   let (pruned, truncated) = TermPrune.prune(~budget, e);
   check(bool, "truncated", true, truncated);
   check(bool, "elision marked", true, TermPrune.has_elision(pruned));
-  check(bool, "not returned whole", false, pruned === e);
+  check(bool, "not returned whole", false, phys_equal(pruned, e));
 };
 
 let tests = (

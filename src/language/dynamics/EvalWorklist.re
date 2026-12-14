@@ -29,21 +29,21 @@ let ids_inside_functions = (info_map: StaticsBase.Map.t): Id.Set.t => {
      function, root, or cycle (some info maps' chains revisit an id) */
   let resolve = (id0: Id.t): bool => {
     let rec walk = (chain: list(Id.t), seen: Id.Set.t, id: Id.t): bool =>
-      switch (Id.Map.find_opt(id, memo^)) {
+      switch (Id.Map.find(memo^, id)) {
       | Some(result) => result
       | None =>
-        if (Id.Set.mem(id, seen)) {
+        if (Id.Set.mem(seen, id)) {
           false; /* cycle: treat as not inside a function */
         } else {
           let chain = [id, ...chain];
-          let seen = Id.Set.add(id, seen);
-          switch (Id.Map.find_opt(id, info_map)) {
+          let seen = Id.Set.add(seen, id);
+          switch (Id.Map.find(info_map, id)) {
           | None => finish(chain, false)
           | Some(info) =>
             switch (Info.parent_id_of(info)) {
             | None => finish(chain, false)
             | Some(parent_id) =>
-              switch (Id.Map.find_opt(parent_id, info_map)) {
+              switch (Id.Map.find(info_map, parent_id)) {
               | Some(parent_info) when is_function(parent_info) =>
                 finish(chain, true)
               | Some(_) => walk(chain, seen, parent_id)
@@ -54,18 +54,19 @@ let ids_inside_functions = (info_map: StaticsBase.Map.t): Id.Set.t => {
         }
       }
     and finish = (chain: list(Id.t), result: bool): bool => {
-      List.iter(id => memo := Id.Map.add(id, result, memo^), chain);
+      List.iter(
+        ~f=id => memo := Id.Map.set(memo^, ~key=id, ~data=result),
+        chain,
+      );
       result;
     };
     let result = walk([], Id.Set.empty, id0);
     /* cycle exits skip finish for the visited prefix: memoize id0 too */
-    memo := Id.Map.add(id0, result, memo^);
+    memo := Id.Map.set(memo^, ~key=id0, ~data=result);
     result;
   };
-  Id.Map.fold(
-    (id, _, acc) => resolve(id) ? Id.Set.add(id, acc) : acc,
-    info_map,
-    Id.Set.empty,
+  Id.Map.fold(info_map, ~init=Id.Set.empty, ~f=(~key as id, ~data as _, acc) =>
+    resolve(id) ? Id.Set.add(acc, id) : acc
   );
 };
 
@@ -77,11 +78,11 @@ let is_top_level_leaf =
       info: Info.t,
     ) =>
   switch (info) {
-  | Info.InfoExp({user_term, _}) when !Id.Set.mem(id, inside_function_ids) =>
+  | Info.InfoExp({user_term, _}) when !Id.Set.mem(inside_function_ids, id) =>
     switch (Info.parent_id_of(info)) {
     | None => !is_chain(user_term)
     | Some(parent_id) =>
-      switch (Id.Map.find_opt(parent_id, info_map)) {
+      switch (Id.Map.find(info_map, parent_id)) {
       | Some(Info.InfoExp({user_term: parent, _})) =>
         switch (Exp.term_of(parent)) {
         | Let(_, def, body) =>
@@ -100,18 +101,15 @@ let is_top_level_leaf =
   | _ => false
   };
 
-/* mirrors the web-layer "Eval Progress" setting: when off, nothing
+/* mirrors the web-layer "Eval progress" setting: when off, nothing
    renders the pending-eval highlight, so callers skip the worklist */
 let compute_enabled = ref(true);
 
 let pending_ids_uncached = (info_map: StaticsBase.Map.t): list(Id.t) => {
   let inside_function_ids = ids_inside_functions(info_map);
-  Id.Map.fold(
-    (id, info, acc) =>
-      is_top_level_leaf(~inside_function_ids, info_map, id, info)
-        ? [id, ...acc] : acc,
-    info_map,
-    [],
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+    is_top_level_leaf(~inside_function_ids, info_map, id, info)
+      ? [id, ...acc] : acc
   );
 };
 
@@ -125,4 +123,7 @@ let pending_ids = (info_map: StaticsBase.Map.t): list(Id.t) =>
    id settles exactly when its entry streams, so key membership suffices */
 let remove_streamed_ids =
     (stream: IncrEval.outbox(EvaluatorState.t), pending_ids) =>
-  List.filter(id => !Id.Map.mem(id, stream.completed.entries), pending_ids);
+  List.filter(
+    ~f=id => !Id.Map.mem(stream.completed.entries, id),
+    pending_ids,
+  );

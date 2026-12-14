@@ -34,14 +34,14 @@ let empty: t = {
 };
 
 let find_opt = (id: Id.t, map: t): option(entry) =>
-  Id.Map.find_opt(id, map.statics);
+  Id.Map.find(map.statics, id);
 
 /* Observation and stream publication key only on PROPER program
  * structure — ids of the elaborated program the user wrote. Stepped
  * intermediates (administrative structure: Id.invalid temps, fresh ids
  * minted mid-evaluation) are never program nodes. */
 let is_program_node = (id: Id.t, map: t): bool =>
-  Id.Map.mem(id, map.statics);
+  Id.Map.mem(map.statics, id);
 
 /* Statics presence (not targets) is what enables incr-entry snapshots
  * and reuse_check hits. */
@@ -55,13 +55,14 @@ let of_targets = (targets: Sample.targets): t => {
 
 /* `$hole` is a statics-only sentinel for unused-variable warnings. It is not
  * a runtime dependency, so it should not participate in reuse provenance. */
-let is_runtime_dependency = (name: string): bool => name != "$hole";
+let is_runtime_dependency = (name: string): bool =>
+  !String.equal(name, "$hole");
 
 /* what evaluation reads of a co_ctx (its names, IncrEval) but "$hole":
    DefStatics' per-item body holes mint a "$hole" use each analysis,
    which would change every enclosing root's entry */
 let runtime_co_ctx = (co_ctx: CoCtx.t): CoCtx.t =>
-  List.for_all(((name, _)) => is_runtime_dependency(name), co_ctx)
+  List.for_all(~f=((name, _)) => is_runtime_dependency(name), co_ctx)
     ? co_ctx : CoCtx.filter_names(is_runtime_dependency, co_ctx);
 
 /* what an entry's witness reads besides its own probe targets */
@@ -79,7 +80,14 @@ let entry_of_info = (w: witnessing, info: Info.t): option(entry) =>
       co_ctx: runtime_co_ctx(co_ctx),
       probe_targets: w.probe_all ? ProbeAll : ProbeTargets(probe_targets),
     })
-  | _ => None
+  | InfoDrv(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | Secondary(_) => None
   };
 
 let of_info_map =
@@ -87,8 +95,7 @@ let of_info_map =
     : t => {
   let w = witnessing(~probe_all);
   {
-    statics:
-      Id.Map.filter_map((_id, info) => entry_of_info(w, info), info_map),
+    statics: Id.Map.filter_map(info_map, ~f=info => entry_of_info(w, info)),
     targets,
   };
 };

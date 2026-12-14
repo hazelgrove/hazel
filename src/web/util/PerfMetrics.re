@@ -88,7 +88,7 @@ let add =
     (cur: option(Core.Time_ns.Span.t), span: Core.Time_ns.Span.t)
     : option(Core.Time_ns.Span.t) =>
   Some(
-    Option.fold(~none=span, ~some=s => Core.Time_ns.Span.(s + span), cur),
+    Option.value_map(cur, ~default=span, ~f=s => Core.Time_ns.Span.(s + span)),
   );
 
 /* Time f, folding its span into the frame under construction with `into`, and
@@ -180,8 +180,10 @@ let time_frame: 'a. (unit => 'a) => 'a =
       let frame = current^;
       let total =
         frame.perform
-        |> Option.map(snd)
-        |> Option.fold(~none=calc, ~some=p => Core.Time_ns.Span.(p + calc));
+        |> Option.map(~f=snd)
+        |> Option.value_map(~default=calc, ~f=p =>
+             Core.Time_ns.Span.(p + calc)
+           );
       push({
         ...frame,
         total: Some(total),
@@ -218,7 +220,7 @@ let record_statics_counts =
     current :=
       {
         ...current^,
-        info_map_entries: Haz3lcore.Id.Map.cardinal(statics.info_map),
+        info_map_entries: Haz3lcore.Id.Map.length(statics.info_map),
         errors: List.length(statics.error_ids),
         warnings: List.length(statics.warning_ids),
         statics_outcome: Some(statics_outcome),
@@ -237,13 +239,13 @@ let record_syntax_counts = (syntax: Haz3lcore.CachedSyntax.t): unit =>
         /* chunked Measured: tiles live per chunk (a split tile in two),
            rows are the cached total */
         tiles:
-          Array.fold_left(
-            (n, ch: Haz3lcore.Measured.chunk) =>
-              n + Haz3lcore.Id.Map.cardinal(ch.c_flat.tiles),
-            0,
+          Array.fold(
             syntax.measured.chunks,
+            ~init=0,
+            ~f=(n, ch: Haz3lcore.Measured.chunk) =>
+            n + Haz3lcore.Id.Map.length(ch.c_flat.tiles)
           )
-          - Haz3lcore.Id.Map.cardinal(syntax.measured.split),
+          - Haz3lcore.Id.Map.length(syntax.measured.split),
         rows: Haz3lcore.Measured.num_rows(syntax.measured),
         projectors: List.length(syntax.projector_list),
       };

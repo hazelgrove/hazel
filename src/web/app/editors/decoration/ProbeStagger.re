@@ -13,13 +13,12 @@ open Virtual_dom.Vdom;
    come from the rendered DOM, read once a display first shows and again
    when AfterLayout's observer reports its size changed, and positions are
    patched before paint. The pass is solved PER code container, each
-   against its own line ends —
-   CodeWithStatics writes them onto the container as `data-row-ends` (via
-   `row_ends_attr`) from that editor's Measured, so multi-cell views
-   (exercises, derivations, instructor tutorials) never read another
-   cell's rows or collide across cells. The base render position
-   (ProjectorView.offside_base) is reproduced as the single-row floor, so
-   nothing moves unless staggering demands it. */
+   against its own line ends — CodeWithStatics writes them onto the
+   container as `data-row-ends` (via `row_ends_attr`) from that editor's
+   Measured, so multi-cell views (exercises, derivations, instructor
+   tutorials) never read another cell's rows or collide across cells. The
+   base render position (ProjectorView.offside_base) is reproduced as the
+   single-row floor, so nothing moves unless staggering demands it. */
 
 /* keep in sync with ProjectorView.offside_offset / stack_gap */
 let offside_offset = 4;
@@ -31,20 +30,20 @@ let row_ends_attr_name = "data-row-ends";
    rows read as 0), attached to a code container for `update`. */
 let row_ends_attr = (measured: Measured.t): Attr.t => {
   let n = Measured.num_rows(measured);
-  List.init(n, r =>
+  List.init(n, ~f=r =>
     switch (Measured.row_shape(r, measured)) {
     | Some(row) => string_of_int(Measured.Rows.(row.max_col))
     | None => "0"
     }
   )
-  |> String.concat(",")
+  |> String.concat(~sep=",")
   |> Attr.create(row_ends_attr_name);
 };
 
 let parse_row_ends = (s: Js.t(Js.js_string)): array(int) =>
   Js.to_string(s)
-  |> String.split_on_char(',')
-  |> List.map(s => Option.value(int_of_string_opt(s), ~default=0))
+  |> String.split(~on=',')
+  |> List.map(~f=s => Option.value(int_of_string_opt(s), ~default=0))
   |> Array.of_list;
 
 /* each container's last attribute and its parse: a frame that didn't
@@ -58,14 +57,18 @@ let row_ends_of_container = (el: Js.t(Dom_html.element)): array(int) =>
     el##getAttribute(Js.string(row_ends_attr_name)),
     () => [||],
     s =>
-      switch (List.find_opt(((c, a, _)) => c === el && a === s, parsed^)) {
+      switch (
+        List.find(parsed^, ~f=((c, a, _)) =>
+          phys_equal(c, el) && phys_equal(a, s)
+        )
+      ) {
       | Some((_, _, ends)) => ends
       | None =>
         let ends = parse_row_ends(s);
         parsed :=
           [
             (el, s, ends),
-            ...List.filter(((c, _, _)) => c !== el, parsed^),
+            ...List.filter(parsed^, ~f=((c, _, _)) => !phys_equal(c, el)),
           ];
         ends;
       },
@@ -110,7 +113,7 @@ let items_of_container =
       switch (
         attr("data-row"),
         attr("data-ocol"),
-        List.assq_opt(el, sizes^),
+        List.Assoc.find(sizes^, el, ~equal=phys_equal),
       ) {
       | (Some(row), Some(origin_col), Some((w_px, h_px))) =>
         items :=
@@ -132,9 +135,10 @@ let items_of_container =
   };
   (
     List.sort(
-      (a: item, b: item) =>
-        a.row == b.row
-          ? compare(a.origin_col, b.origin_col) : compare(a.row, b.row),
+      ~compare=
+        (a: item, b: item) =>
+          a.row == b.row
+            ? compare(a.origin_col, b.origin_col) : compare(a.row, b.row),
       items^,
     ),
     unknown^,
@@ -146,51 +150,55 @@ let solve =
     (~font_metrics: FontMetrics.t, container, items: list(item))
     : list((Js.t(Dom_html.element), string)) => {
   let placed = ref([]);
-  if (items != []) {
+  if (!List.is_empty(items)) {
     let row_ends = row_ends_of_container(container);
     let row_end = (r: int): int =>
       r >= 0 && r < Array.length(row_ends) ? row_ends[r] : 0;
     /* (first row, last row, left col, right col) of placed displays */
     let occupied: ref(list((int, int, int, int))) = ref([]);
     List.iter(
-      (it: item) => {
-        let rows_spanned =
-          max(
-            1,
-            int_of_float(
-              Float.ceil(it.h_px /. font_metrics.row_height -. 0.2),
-            ),
+      ~f=
+        (it: item) => {
+          let rows_spanned =
+            max(
+              1,
+              int_of_float(
+                Float.round_up(it.h_px /. font_metrics.row_height -. 0.2),
+              ),
+            );
+          let last_row = it.row + rows_spanned - 1;
+          let floor_col = ref(0);
+          for (r in it.row to last_row) {
+            floor_col := max(floor_col^, row_end(r) + offside_offset);
+          };
+          let w_cols =
+            int_of_float(Float.round_up(it.w_px /. font_metrics.col_width));
+          /* first-fit: slide into the leftmost gap at or after the floor —
+             a display can sit BEFORE one from a row above when the overhang
+             above leaves room (no unnecessary staggering) */
+          let blockers =
+            occupied^
+            |> List.filter(~f=((a, b, _, _)) =>
+                 !(last_row < a || b < it.row)
+               )
+            |> List.map(~f=((_, _, l, r)) => (l, r))
+            |> List.sort(~compare=((l1, _), (l2, _)) => compare(l1, l2));
+          let x = ref(floor_col^);
+          List.iter(
+            ~f=
+              ((l, r)) =>
+                if (x^ + w_cols + stack_gap <= l) {
+                  (); /* fits entirely before this blocker */
+                } else if (x^ < r + stack_gap) {
+                  x := r + stack_gap;
+                },
+            blockers,
           );
-        let last_row = it.row + rows_spanned - 1;
-        let floor_col = ref(0);
-        for (r in it.row to last_row) {
-          floor_col := max(floor_col^, row_end(r) + offside_offset);
-        };
-        let w_cols =
-          int_of_float(Float.ceil(it.w_px /. font_metrics.col_width));
-        /* first-fit: slide into the leftmost gap at or after the floor —
-           a display can sit BEFORE one from a row above when the overhang
-           above leaves room (no unnecessary staggering) */
-        let blockers =
-          occupied^
-          |> List.filter(((a, b, _, _)) => !(last_row < a || b < it.row))
-          |> List.map(((_, _, l, r)) => (l, r))
-          |> List.sort(((l1, _), (l2, _)) => compare(l1, l2));
-        let x = ref(floor_col^);
-        List.iter(
-          ((l, r)) =>
-            if (x^ + w_cols + stack_gap <= l) {
-              (); /* fits entirely before this blocker */
-            } else if (x^ < r + stack_gap) {
-              x := r + stack_gap;
-            },
-          blockers,
-        );
-        let left_px =
-          font_metrics.col_width *. float_of_int(x^ - it.origin_col);
-        placed := [(it.el, Printf.sprintf("%.1fpx", left_px)), ...placed^];
-        occupied := [(it.row, last_row, x^, x^ + w_cols), ...occupied^];
-      },
+          let left_px =
+            font_metrics.col_width *. float_of_int(x^ - it.origin_col);
+          placed := [(it.el, sprintf("%.1fpx", left_px)), ...placed^];
+          occupied := [(it.row, last_row, x^, x^ + w_cols), ...occupied^];
+        },
       items,
     );
   };
@@ -199,7 +207,9 @@ let solve =
 
 let place = ((el: Js.t(Dom_html.element), left: string)): unit => {
   let left = Js.string(left);
-  if (el##.style##.left !== left) {
+  /* JS strings: `phys_equal` is JS's strict equality, which compares
+     primitive strings by value */
+  if (!phys_equal(el##.style##.left, left)) {
     el##.style##.left := left;
   };
 };
@@ -217,7 +227,7 @@ let place_all = (): list(Js.t(Dom_html.element)) => {
     Js.Opt.iter(containers##item(i), c =>
       switch (items_of_container(c)) {
       | (items, []) =>
-        List.iter(place, solve(~font_metrics=metrics^, c, items))
+        List.iter(~f=place, solve(~font_metrics=metrics^, c, items))
       | (_, els) => unknown := els @ unknown^
       }
     );
@@ -228,10 +238,15 @@ let place_all = (): list(Js.t(Dom_html.element)) => {
 /* reads sizes, then places again */
 let measure = (els: list(Js.t(Dom_html.element))): Util.AfterLayout.write => {
   List.iter(
-    el =>
-      if (Util.JsUtil.connected(el)) {
-        sizes := [(el, read_size(el)), ...List.remove_assq(el, sizes^)];
-      },
+    ~f=
+      el =>
+        if (Util.JsUtil.connected(el)) {
+          sizes :=
+            [
+              (el, read_size(el)),
+              ...List.Assoc.remove(sizes^, el, ~equal=phys_equal),
+            ];
+        },
     els,
   );
   () => ignore(place_all());
@@ -239,25 +254,47 @@ let measure = (els: list(Js.t(Dom_html.element))): Util.AfterLayout.write => {
 
 let watcher = lazy(Util.AfterLayout.watcher(measure));
 
+/* new displays awaiting the scheduled measure: at most one is queued, so
+   a hidden tab, where after_display still runs (Incr_dom's setTimeout
+   fallback) but no layout pass does, doesn't pile up reads */
+let unmeasured: ref(list(Js.t(Dom_html.element))) = ref([]);
+
 let update = (~font_metrics: FontMetrics.t): unit => {
   metrics := font_metrics;
   sizes :=
     List.filter(
-      ((el, _)) =>
-        Util.JsUtil.connected(el)
-        || {
-          Util.AfterLayout.unwatch(el);
-          false;
-        },
+      ~f=
+        ((el, _)) =>
+          Util.JsUtil.connected(el)
+          || {
+            Util.AfterLayout.unwatch(Lazy.force(watcher), el);
+            false;
+          },
       sizes^,
     );
-  parsed := List.filter(((c, _, _)) => Util.JsUtil.connected(c), parsed^);
+  parsed :=
+    List.filter(~f=((c, _, _)) => Util.JsUtil.connected(c), parsed^);
   /* new displays: watched for size changes from now, and measured once
-     the browser has laid them out */
+     the browser has laid them out. The observer reports a newly watched
+     element too, so most are read twice in that pass; the scheduled read
+     is for the 0×0 ones, which it doesn't report and which would
+     otherwise keep their container unplaced */
   switch (place_all()) {
   | [] => ()
   | els =>
-    List.iter(Util.AfterLayout.watch(Lazy.force(watcher)), els);
-    Util.AfterLayout.schedule(() => measure(els));
+    List.iter(~f=Util.AfterLayout.watch(Lazy.force(watcher)), els);
+    let queued = unmeasured^;
+    unmeasured :=
+      List.filter(els, ~f=el => !List.mem(queued, el, ~equal=phys_equal))
+      @ queued;
+    switch (queued) {
+    | [] =>
+      Util.AfterLayout.schedule(() => {
+        let els = unmeasured^;
+        unmeasured := [];
+        measure(els);
+      })
+    | [_, ..._] => ()
+    };
   };
 };

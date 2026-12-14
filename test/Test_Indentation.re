@@ -1009,7 +1009,7 @@ let enter_at = (~root, ~name, ~init, ~goal): test_case(_) =>
         | [before, after] => (before, after)
         | _ => fail("one caret: " ++ init)
         };
-      let lines = String.split_on_char('\n', before);
+      let lines = Stdlib.String.split_on_char('\n', before);
       let pt: Point.t = {
         row: List.length(lines) - 1,
         col: String.length(ListUtil.last(lines)),
@@ -1110,6 +1110,22 @@ let module_indentation_tests = [
     ~init="module N = {\n  let a = 1\n¦",
     ~goal="module N = {\n  let a = 1\n\n  ¦",
   ),
+  /* Format leaves a blank line empty: indenting it would leave trailing
+     spaces, before a `}` or between members */
+  reindent_at(
+    ~root=Sort.Exp,
+    ~name="Format: blank lines in a module, one before its `}`",
+    ~init="module M = {\n  let a = 1;\n  \n  let b = 2\n    \n} in\nM.a",
+    ~goal="module M = {\n  let a = 1;\n\n  let b = 2\n\n} in\nM.a",
+  ),
+  reindent_at(
+    ~root=Sort.Mod,
+    ~name="Format: a blank line before a nested module's `}`",
+    ~init=
+      "module Outer = {\nmodule Inner = {\nlet a = 1\n\n};\nlet w = 1\n};\nOuter.w",
+    ~goal=
+      "module Outer = {\n  module Inner = {\n    let a = 1\n\n  };\n  let w = 1\n};\nOuter.w",
+  ),
   /* a member started on the `{` line indents as one on its own line */
   reindent_at(
     ~root=Sort.Mod,
@@ -1154,7 +1170,8 @@ let h = 3|},
      member stays at the member level Enter gave the line, as after a
      member's `;`; the editor's reindent takes it to the braces (below) */
   test_indent(
-    ~name="Members after a multi-line member stay at member level",
+    ~name=
+      "Members after a multi-line member stay at member level; a typed `}` too, with reindent off",
     ~init={|let m = {
 let f = fun x ->
 x + 1;
@@ -1381,7 +1398,42 @@ let grout_indent_tests = [
   ),
 ];
 
+/* `level_map` threads one accumulator through nested tile children. Every
+   linebreak, in a nested child or not, must end up in the map exactly once
+   with its own level (children are visited after their parent's earlier
+   siblings, and ids are unique per linebreak, so nothing is overwritten). */
+let level_map_tests = [
+  test_case(
+    "level_map holds one entry per linebreak, nested children included",
+    `Quick,
+    () => {
+      let src = "let f =\nfun x ->\nlet y =\n1\nin\ny";
+      let seg =
+        src
+        |> string_to_ltr_actions
+        |> perform(Zipper.init())
+        |> Zipper.unselect_and_zip;
+      let levels = Indentation.level_map(seg);
+      let printed =
+        Printer.of_segment(
+          ~holes=convex_char,
+          ~concave_holes=concave_char,
+          seg,
+        );
+      let linebreaks = String.count(printed, ~f=Char.equal('\n'));
+      check(int, "entries", linebreaks, Id.Map.length(levels));
+      check(
+        list(int),
+        "levels, ascending",
+        [2, 4, 4, 4, 6],
+        List.sort(Id.Map.data(levels), ~compare=Int.compare),
+      );
+    },
+  ),
+];
+
 let tests = [
+  ("Editing.IndentationLevelMap", level_map_tests),
   ("Editing.Indentation", indentation_tests),
   ("Editing.IndentationUX", indent_ux_tests),
   ("Editing.GroutIndent", grout_indent_tests),

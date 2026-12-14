@@ -4,6 +4,7 @@
 
 open Alcotest;
 open Language;
+open Poly;
 
 let mk_entry = (state: EvaluatorState.t): IncrEval.entry(EvaluatorState.t) => {
   prev_elab: Exp.fresh(EmptyHole),
@@ -24,14 +25,14 @@ let with_test =
 let outbox_of = (entries: list((Id.t, IncrEval.entry(EvaluatorState.t)))) =>
   IncrEval.{
     completed: {
-      entries: entries |> List.to_seq |> Id.Map.of_seq,
+      entries: Id.Map.of_alist_exn(entries),
       steps: 0,
     },
     current: None,
   };
 
 let count = (u: IncrEval.outbox(EvaluatorState.t)) =>
-  Id.Map.cardinal(u.completed.entries);
+  Id.Map.length(u.completed.entries);
 
 let filter_as =
     (interest: WorkerServer.Request.stream_interest, u)
@@ -80,8 +81,8 @@ let effects_shows_what_full_shows = (~step_budget, src) => {
         bool,
         "same probes",
         true,
-        Id.Map.bindings(EvaluatorState.get_probes(f))
-        == Id.Map.bindings(EvaluatorState.get_probes(e)),
+        Id.Map.to_alist(EvaluatorState.get_probes(f))
+        == Id.Map.to_alist(EvaluatorState.get_probes(e)),
       );
       if (EvaluatorState.get_tests(e) != []) {
         tested_mid_run := true;
@@ -156,11 +157,12 @@ let tests = [
           effects_shows_what_full_shows(~step_budget=50, long_loop);
           /* tests completing inside top-level bindings */
           List.iter(
-            step_budget =>
-              effects_shows_what_full_shows(
-                ~step_budget,
-                Test_StreamCollector.shared_fn,
-              ),
+            ~f=
+              step_budget =>
+                effects_shows_what_full_shows(
+                  ~step_budget,
+                  Test_StreamCollector.shared_fn,
+                ),
             [10, 100],
           );
         },

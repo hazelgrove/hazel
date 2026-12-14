@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* DefStatics updates a chain's bookkeeping where items changed: after
    member edits (literals, retypes, renames, adds, removes, moves within
@@ -30,27 +31,28 @@ let script =
   let seg = CorpusUtil.seg_of(~root, src);
   ignore(
     List.fold_left(
-      ((i, seg, prev), s: Test_DefStaticsParity.step) => {
-        let seg = s.edit(~root, seg);
-        let ds = calc(~prev, seg);
-        let name = "step " ++ string_of_int(i);
-        check(
-          list(string),
-          name,
-          [],
-          DefStaticsCheck.delta_diffs(~settings, ~prev, ds),
-        );
-        if (mono) {
+      ~f=
+        ((i, seg, prev), s: Test_DefStaticsParity.step) => {
+          let seg = s.edit(~root, seg);
+          let ds = calc(~prev, seg);
+          let name = "step " ++ string_of_int(i);
           check(
             list(string),
-            name ++ " vs monolithic",
+            name,
             [],
-            DefStaticsCheck.divergences(~settings, ~cold=false, ds),
+            DefStaticsCheck.delta_diffs(~settings, ~prev, ds),
           );
-        };
-        (i + 1, seg, ds);
-      },
-      (1, seg, calc(seg)),
+          if (mono) {
+            check(
+              list(string),
+              name ++ " vs monolithic",
+              [],
+              DefStaticsCheck.divergences(~settings, ~cold=false, ds),
+            );
+          };
+          (i + 1, seg, ds);
+        },
+      ~init=(1, seg, calc(seg)),
       steps,
     ),
   );
@@ -65,27 +67,28 @@ let typed = (~root, src, after, keys, ()) => {
   let z0 = MC.at_line(~root, src, after);
   ignore(
     List.fold_left(
-      ((z, prev, typed), c) => {
-        let z = MC.perform(~root, z, Insert(c));
-        let typed = typed ++ c;
-        let ds = DefStatics.calc(~settings, ~prev, term_of(z));
-        let name = String.escaped(typed);
-        check(
-          list(string),
-          name,
-          [],
-          DefStaticsCheck.delta_diffs(~settings, ~prev, ds),
-        );
-        check(
-          list(string),
-          name ++ " vs monolithic",
-          [],
-          DefStaticsCheck.divergences(~settings, ~cold=false, ds),
-        );
-        (z, ds, typed);
-      },
-      (z0, DefStatics.calc(~settings, term_of(z0)), ""),
-      List.map(String.make(1), List.of_seq(String.to_seq(keys))),
+      ~f=
+        ((z, prev, typed), c) => {
+          let z = MC.perform(~root, z, Insert(c));
+          let typed = typed ++ c;
+          let ds = DefStatics.calc(~settings, ~prev, term_of(z));
+          let name = Stdlib.String.escaped(typed);
+          check(
+            list(string),
+            name,
+            [],
+            DefStaticsCheck.delta_diffs(~settings, ~prev, ds),
+          );
+          check(
+            list(string),
+            name ++ " vs monolithic",
+            [],
+            DefStaticsCheck.divergences(~settings, ~cold=false, ds),
+          );
+          (z, ds, typed);
+        },
+      ~init=(z0, DefStatics.calc(~settings, term_of(z0)), ""),
+      List.map(~f=String.of_char, String.to_list(keys)),
     ),
   );
 };
@@ -222,7 +225,7 @@ let pair : List.Pair = (1.5, 2);
 
 test List.length([1, 2, 3]) == 3 end;
 
-List.length(List.map([1, 2, 3], fun x -> x + 1))";
+List.length(List.map(~f=[1, 2, 3], fun x -> x + 1))";
 
 module P = Test_DefStaticsParity;
 let token = P.token;
@@ -271,21 +274,19 @@ let clean_heads = () => {
     switch (DefStatics.strip(t).term) {
     | Module(items) =>
       List.concat_map(
-        (m: Mod.t) =>
-          switch (m.term) {
-          | ModuleMod(_, {term: Module(ms), _}) => ms
-          | _ => []
-          },
+        ~f=
+          (m: Mod.t) =>
+            switch (m.term) {
+            | ModuleMod(_, {term: Module(ms), _}) => ms
+            | _ => []
+            },
         items,
       )
     | _ => fail("not a module root")
     };
   let kept =
-    List.fold_left2(
-      (n, a, b) => a === b ? n + 1 : n,
-      0,
-      members(t0),
-      members(t1),
+    List.fold2_exn(members(t0), members(t1), ~init=0, ~f=(n, a, b) =>
+      phys_equal(a, b) ? n + 1 : n
     );
   check(
     int,
@@ -299,14 +300,14 @@ let clean_heads = () => {
   check(int, "structural head compares", 4, DefStatics.head_compares^);
   check(int, "sums recomputed", 3, DefStatics.summed^);
   let module_members = (ds: DefStatics.t) =>
-    List.concat_map((it: DefStatics.item) => it.d_members, ds.items);
+    List.concat_map(~f=(it: DefStatics.item) => it.d_members, ds.items);
   let same_nodes =
-    List.fold_left2(
-      (n, a: DefStatics.item, b: DefStatics.item) =>
-        a.d_node === b.d_node ? n + 1 : n,
-      0,
+    List.fold2_exn(
       module_members(ds0),
       module_members(ds1),
+      ~init=0,
+      ~f=(n, a: DefStatics.item, b: DefStatics.item) =>
+      phys_equal(a.d_node, b.d_node) ? n + 1 : n
     );
   check(
     int,
@@ -334,45 +335,45 @@ let co_union_is_union = () => {
       ),
     );
   let cos =
-    Id.Map.fold(
-      (_, info, acc) =>
-        switch (info) {
-        | Info.InfoExp({co_ctx, _}) when co_ctx != [] => [co_ctx, ...acc]
-        | _ => acc
-        },
-      ds.merged,
-      [],
+    Id.Map.fold(ds.merged, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      switch (info) {
+      | Info.InfoExp({co_ctx, _}) when co_ctx != [] => [co_ctx, ...acc]
+      | _ => acc
+      }
     );
   let show = (co: CoCtx.t) =>
     String.concat(
-      " ",
+      ~sep=" ",
       List.map(
-        ((n, es: list(CoCtx.entry))) =>
-          n
-          ++ ":"
-          ++ String.concat(
-               ",",
-               List.map((e: CoCtx.entry) => Id.str8(e.id), es),
-             ),
+        ~f=
+          ((n, es: list(CoCtx.entry))) =>
+            n
+            ++ ":"
+            ++ String.concat(
+                 ~sep=",",
+                 List.map(~f=(e: CoCtx.entry) => Id.str8(e.id), es),
+               ),
         co,
       ),
     );
   let n = ref(0);
   List.iteri(
-    (i, a) =>
-      List.iteri(
-        (j, b) =>
-          if ((i + j) mod 7 == 0) {
-            incr(n);
-            check(
-              string,
-              "union",
-              show(CoCtx.union([a, b])),
-              show(DefStatics.co_union(a, b)),
-            );
-          },
-        cos,
-      ),
+    ~f=
+      (i, a) =>
+        List.iteri(
+          ~f=
+            (j, b) =>
+              if ((i + j) mod 7 == 0) {
+                incr(n);
+                check(
+                  string,
+                  "union",
+                  show(CoCtx.union([a, b])),
+                  show(DefStatics.co_union(a, b)),
+                );
+              },
+          cos,
+        ),
     cos,
   );
   check(bool, "pairs checked", true, n^ > 100);
@@ -402,25 +403,30 @@ let tests = (
     ),
   ]
   @ List.map(
-      ((name, root, src, after, keys)) =>
-        test_case(
-          "typed, an id moved into a member: " ++ name,
-          `Quick,
-          typed(~root, src, after, keys),
-        ),
+      ~f=
+        ((name, root, src, after, keys)) =>
+          test_case(
+            "typed, an id moved into a member: " ++ name,
+            `Quick,
+            typed(~root, src, after, keys),
+          ),
       moved_ids,
     )
   @ List.map(
-      ((path, src)) =>
-        test_case(
-          Filename.basename(path),
-          `Quick,
-          script(
-            ~root=Mod,
-            src,
-            [token_if(~at=`First, "0", "5"), token_if(~at=`Last, "1", "2")],
+      ~f=
+        ((path, src)) =>
+          test_case(
+            Filename.basename(path),
+            `Quick,
+            script(
+              ~root=Mod,
+              src,
+              [
+                token_if(~at=`First, "0", "5"),
+                token_if(~at=`Last, "1", "2"),
+              ],
+            ),
           ),
-        ),
       Test_ItemSpans.stdlib_corpus(),
     ),
 );

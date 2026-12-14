@@ -24,17 +24,40 @@ let watchers: ref(array(watcher)) = ref([||]);
 let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
   try(f()) {
   | exn =>
-    print_endline("AfterLayout " ++ name ++ ": " ++ Printexc.to_string(exn));
+    Firebug.console##error(
+      Js.string("AfterLayout " ++ name ++ ": " ++ Exn.to_string(exn)),
+    );
     default;
   };
 
-/* a watched element's watcher, as its index, in a WeakMap so a removed
+/* a watched element's watchers, as indices, in a WeakMap so a removed
    element can go */
 let ids = lazy(Js.Unsafe.new_obj(Js.Unsafe.global##._WeakMap, [||]));
-let id_of = (el: Js.t(Dom_html.element)): option(int) =>
-  Js.Optdef.to_option(
+let ids_of = (el: Js.t(Dom_html.element)): list(int) =>
+  Js.Optdef.get(
     Js.Unsafe.meth_call(Lazy.force(ids), "get", [|Js.Unsafe.inject(el)|]),
+    () =>
+    []
   );
+let set_ids = (el: Js.t(Dom_html.element), ws: list(int)): unit =>
+  switch (ws) {
+  | [] =>
+    ignore(
+      Js.Unsafe.meth_call(
+        Lazy.force(ids),
+        "delete",
+        [|Js.Unsafe.inject(el)|],
+      ),
+    )
+  | [_, ..._] =>
+    ignore(
+      Js.Unsafe.meth_call(
+        Lazy.force(ids),
+        "set",
+        [|Js.Unsafe.inject(el), Js.Unsafe.inject(ws)|],
+      ),
+    )
+  };
 
 let pass =
     (
@@ -42,17 +65,20 @@ let pass =
       _,
     )
     : unit => {
-  let changed = Array.make(Array.length(watchers^), []);
+  let changed = Array.create(~len=Array.length(watchers^), []);
   for (i in entries##.length - 1 downto 0) {
     Js.Optdef.iter(
       Js.array_get(entries, i),
       e => {
         let el: Js.t(Dom_html.element) = Js.Unsafe.coerce(e##.target);
-        switch (id_of(el)) {
-        | Some(w) when w < Array.length(changed) =>
-          changed[w] = [el, ...changed[w]]
-        | _ => ()
-        };
+        List.iter(
+          ~f=
+            w =>
+              if (w < Array.length(changed)) {
+                changed[w] = [el, ...changed[w]];
+              },
+          ids_of(el),
+        );
       },
     );
   };
@@ -60,16 +86,18 @@ let pass =
   pending := [];
   let watched =
     List.filter_map(
-      w =>
-        switch (changed[w]) {
-        | [] => None
-        | els => Some(guard("watcher", () => (watchers^[w])(els), () => ()))
-        },
-      List.init(Array.length(changed), Fun.id),
+      ~f=
+        w =>
+          switch (changed[w]) {
+          | [] => None
+          | els =>
+            Some(guard("watcher", () => (watchers^[w])(els), () => ()))
+          },
+      List.init(Array.length(changed), ~f=Fun.id),
     );
   let writes =
-    watched @ List.map(read => guard("read", read, () => ()), reads);
-  List.iter(write => guard("write", write, ()), writes);
+    watched @ List.map(~f=read => guard("read", read, () => ()), reads);
+  List.iter(~f=write => guard("write", write, ()), writes);
 };
 
 /* made on first use: there is no ResizeObserver outside a browser */
@@ -104,28 +132,29 @@ let watcher = (f: watcher): int => {
   Array.length(watchers^) - 1;
 };
 
-let watch = (w: int, el: Js.t(Dom_html.element)): unit =>
-  if (id_of(el) == None) {
-    ignore(
-      Js.Unsafe.meth_call(
-        Lazy.force(ids),
-        "set",
-        [|Js.Unsafe.inject(el), Js.Unsafe.inject(w)|],
-      ),
-    );
+/* An element can have several watchers. Observing afresh reports the
+   element again, so a watcher added later gets its first report too (the
+   others see it once more) */
+let watch = (w: int, el: Js.t(Dom_html.element)): unit => {
+  let ws = ids_of(el);
+  if (!List.mem(ws, w, ~equal=Int.equal)) {
+    set_ids(el, [w, ...ws]);
+    let o = get();
+    o##unobserve(el);
     let options = ResizeObserver.empty_resize_observer_options();
     options##.box := Js.string("border-box");
-    get()##observe_withOptions(el, options);
+    o##observe_withOptions(el, options);
   };
+};
 
-let unwatch = (el: Js.t(Dom_html.element)): unit =>
-  if (id_of(el) != None) {
-    ignore(
-      Js.Unsafe.meth_call(
-        Lazy.force(ids),
-        "delete",
-        [|Js.Unsafe.inject(el)|],
-      ),
-    );
-    get()##unobserve(el);
+let unwatch = (w: int, el: Js.t(Dom_html.element)): unit => {
+  let ws = ids_of(el);
+  if (List.mem(ws, w, ~equal=Int.equal)) {
+    let rest = List.filter(~f=w' => w' != w, ws);
+    set_ids(el, rest);
+    switch (rest) {
+    | [] => get()##unobserve(el)
+    | [_, ..._] => ()
+    };
   };
+};
