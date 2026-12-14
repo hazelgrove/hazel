@@ -140,6 +140,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         TypWantModule({name: n2, typ: t2}),
       ) =>
       String.equal(n1, n2) && typ_equal(t1, t2)
+    | (TypAbstractMemberOfSignature(a), TypAbstractMemberOfSignature(b)) =>
+      String.equal(a, b)
     | (
         ModuleTypeMemberMismatch({name: n1, expected: e1, actual: a1}),
         ModuleTypeMemberMismatch({name: n2, expected: e2, actual: a2}),

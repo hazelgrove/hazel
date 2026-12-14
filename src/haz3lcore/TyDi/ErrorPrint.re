@@ -354,6 +354,7 @@ let exp_mark_to_string =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -417,7 +418,18 @@ let typ_mark_string: Mark.t => string =
       String.concat(~sep=", ", labels),
     )
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
+  | TypWantProduct({term: Atom(_), _} as ty) =>
+    prn(
+      "%s is a base type, not a module; a module with the name of a type cannot start a type path",
+      Print.typ(ty),
+    )
   | TypWantProduct(ty) => string_of_parts(want_product_parts(ty))
+  | TypAbstractMemberOfSignature(name) =>
+    prn(
+      "%s is an abstract member of a signature, not of a module; name it through a module of that signature, as M.%s",
+      name,
+      name,
+    )
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
       TypExpectation.module_member_to_string(member),
@@ -436,7 +448,8 @@ let sig_mark_string: Mark.t => string =
       let (kind, name) =
         switch (member) {
         | Val(name, _) => ("Member", name)
-        | TypeManifest(name, _) => ("Type member", name)
+        | TypeManifest(name, _)
+        | TypeAbstract(name) => ("Type member", name)
         };
       prn("%s %s is declared more than once in this signature", kind, name);
     }

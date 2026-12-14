@@ -85,8 +85,9 @@ let graph = ty => {
         Typ.sig_members(s)
         |> List.map(~f=(m: Sig.member) =>
              switch (m) {
-             | Val(n, t) => ("value:" ++ n, t)
-             | TypeManifest(n, t) => ("type:" ++ n, t)
+             | Val(n, t) => ("value:" ++ n, Some(t))
+             | TypeManifest(n, t) => ("type:" ++ n, Some(t))
+             | TypeAbstract(n) => ("abstract type:" ++ n, None)
              }
            )
         |> List.sort(~compare=((a, _), (b, _)) => String.compare(a, b));
@@ -95,7 +96,7 @@ let graph = ty => {
           Sig.has_hole_item(Sig.items(s))
             ? "signature with hole" : "signature",
           List.map(members, ~f=((name, t)) =>
-            put(Shape(name, [sub(t)]))
+            put(Shape(name, Option.to_list(Option.map(t, ~f=sub))))
           ),
         ),
       );

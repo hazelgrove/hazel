@@ -135,7 +135,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         |> List.filter_map(~f=(m: Sig.member) =>
              switch (m) {
              | Val(x, ty) => Some((x, ty))
-             | TypeManifest(_) => None
+             | TypeManifest(_)
+             | TypeAbstract(_) => None
              }
            );
       /* A type item sealing drops, one shadowed by a later item of its name
@@ -146,7 +147,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let is_type_member = name =>
         List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
           switch (m) {
-          | TypeManifest(member, _) => String.equal(member, name)
+          | TypeManifest(member, _)
+          | TypeAbstract(member) => String.equal(member, name)
           | Val(_) => false
           }
         );
@@ -284,6 +286,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                           ),
                         ),
                       )
+                    /* an abstract member has no runtime content */
+                    | TypeAbstract(_)
                     | Val(_) => None
                     }
                   );
