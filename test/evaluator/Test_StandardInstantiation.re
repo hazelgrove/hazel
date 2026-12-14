@@ -42,8 +42,7 @@ let test_abstract_function_applied = () =>
 
 /* With no types, `x` isn't known to be of `f`'s domain. */
 let test_abstract_function_unannotated = () =>
-  expect_unknown(
-    "f(x)",
+  expect_standard(
     {|theorem t = forall f -> forall x -> f(x) == f(x) proof at f(x) == f(x) do rewrite same end end in t|},
   );
 
@@ -332,8 +331,8 @@ let test_assume_typed = () =>
 let test_assume_untyped = () =>
   check(
     list(string),
-    "`x` could be a function",
-    ["!! (x > 0) [Pending]"],
+    "an untyped `x` compared with `>`",
+    [],
     assumed(
       "theorem t = forall x -> x > 0 ==> x > 0 proof assume h = x > 0 => rewrite h end in t",
     ),
@@ -399,7 +398,7 @@ let tests = (
       test_abstract_function_applied,
     ),
     test_case(
-      "an untyped quantified function applied is left to prove",
+      "an untyped quantified function applied is standard",
       `Quick,
       test_abstract_function_unannotated,
     ),
@@ -487,7 +486,7 @@ let tests = (
       test_assume_typed,
     ),
     test_case(
-      "assuming an untyped antecedent leaves !!P",
+      "assuming an untyped antecedent leaves nothing",
       `Quick,
       test_assume_untyped,
     ),

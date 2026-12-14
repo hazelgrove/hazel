@@ -17,15 +17,15 @@ open Util;
  *     one bound inside `e` to something standard;
  *   - literals, constructors, and tuples, lists and labels of standard
  *     parts;
- *   - a total operator on standard operands of its type;
+ *   - a total operator on standard operands, and `==` where neither side
+ *     may hold a function;
  *   - a partial primitive, `a / b` or `int_mod(a, b)`, through its rule in
  *     `Axioms.standard_primitives`, `!!(a / b) == (b != 0)`: the rule a
  *     proof cites, its condition left as the routine's;
- *   - `if`, `let` and `case` whose parts are standard. The type checker
- *     marks a `case` that may not cover its scrutinee. A branch's conditions are needed only under
- *     its guard: those the guard implies are dropped (`Bounds`), so
- *     `if b == 0 then 0 else a / b` needs nothing, and the rest are
- *     conditional on it;
+ *   - `if`, `let` and `case` whose parts are standard. A branch's
+ *     conditions are needed only under its guard: those the guard
+ *     implies are dropped (`Bounds`), so `if b == 0 then 0 else a / b`
+ *     needs nothing, and the rest are conditional on it;
  *   - a lambda whose body is standard for every standard argument with no
  *     condition on that argument: `fun x -> 1 / x` isn't standard;
  *   - an application of a standard function to a standard argument. A
@@ -37,16 +37,13 @@ open Util;
  *   - `forall x -> p` with `p` standard for every standard `x`. Only this
  *     way round: a forall can be standard when its body isn't;
  *   - `!!e` for a standard `e`.
- * Anything else, holes, errors and operands of a type the routine can't
- * see among them, is Unknown.
+ * Anything else, holes and errors among them, is Unknown.
  *
- * Types come from binders, ascriptions, literals, operators and the
- * constructor types elaboration leaves in values, not from the statics'
- * type at a node: that is the type the node is analysed against, which
- * an operand of unknown type takes without being one. `e` names the
- * program's definitions, as goals do; a definition's value is judged
- * once, closed, where a name for it is met, and a recursive one at the
- * type of the argument it is applied to. */
+ * The routine assumes the program is well typed. A term that isn't
+ * carries the type checker's mark already: an operand of the wrong type,
+ * a `case` that may not cover its scrutinee. `e` names the program's definitions, as goals do; a
+ * definition's value is judged once, closed, where a name for it is
+ * met. */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type verdict =
@@ -89,7 +86,7 @@ let total_builtins = [
 ];
 
 /* What the walk knows about the names bound inside `e`: each is standard,
- * and some have a known type. `guards` is what the guards of the
+ * and some have a declared type. `guards` is what the guards of the
  * enclosing branches say about numbers. */
 type scope = {
   bound: list(Var.t),
@@ -98,7 +95,10 @@ type scope = {
 };
 
 /* The routine in one context: `check` judges a term, and `type_of`
- * gives its type where its binders, literals and operators show it. */
+ * gives its type where its binders, ascriptions, literals, operators and
+ * the constructor types elaboration leaves in values show it, not the
+ * statics' type at a node: that is the type the node is analysed
+ * against, which an operand of unknown type takes without being one. */
 type t = {
   check: Exp.t => verdict,
   type_of: Exp.t => option(Typ.t),
@@ -493,33 +493,11 @@ let in_context =
       rules,
     );
   };
-  /* Whether every value of type `t` is one of type `dom`, where an
-   * unknown part of `dom` takes anything. */
-  let rec accepts = (dom: Typ.t, t: Typ.t) =>
-    switch (Typ.term_of(dom), Typ.term_of(t)) {
-    | (Unknown(_), _) => true
-    | (List(dom), List(t)) => accepts(dom, t)
-    | (Prod(doms), Prod(ts)) =>
-      List.length(doms) == List.length(ts)
-      && List.for_all2_exn(~f=accepts, doms, ts)
-    | _ => Typ.fast_equal(dom, t)
-    };
-  let is_atom = (cls: Atom.cls, scope, e) =>
-    switch (Option.map(~f=Typ.term_of, type_of(scope, e))) {
-    | Some(Atom(c)) => Atom.equal_cls(c, cls)
-    | _ => false
-    };
-  let is_list = (scope, e) =>
-    switch (Option.map(~f=Typ.term_of, type_of(scope, e))) {
-    | Some(List(_)) => true
-    | _ => false
-    };
-  /* `==` errors on functions, and a type it can't see might hold one. */
-  let comparable = (scope, e) =>
-    switch (type_of(scope, e)) {
-    | Some(t) => !Typ.has_fun(t) && !Typ.contains_unknown(t)
-    | None => false
-    };
+  /* `==` errors on functions. A theorem's statement may compare them, as a
+   * proposition, and a side of a type the routine can't see is taken to
+   * hold none. */
+  let may_hold_fun = (scope, e) =>
+    Option.exists(type_of(scope, e), ~f=Typ.may_have_fun(ctx));
   let mentions = (names, condition) => Exp.occurs_free_any(names, condition);
   /* Conditions under a binder of `names` hold only for some values of
    * them, so they can't be lifted out. */
@@ -538,25 +516,6 @@ let in_context =
       ~f=c => Substitution.in_exp(Environment.of_bindings([(x, arg)]), c),
       conditions,
     );
-  /* Whether `arg` is known to be of the domain of a function of type
-   * `f_type`. A standard function is standard on standard arguments of its
-   * domain, and nothing is known on others. An unknown part of the domain
-   * takes any argument. */
-  let fits = (scope, f_type: option(Typ.t), arg: Exp.t): bool => {
-    switch (Option.map(~f=Typ.term_of, f_type), type_of(scope, arg)) {
-    | (Some(Arrow(dom, _)), _) when is_nil(arg) =>
-      switch (Typ.term_of(Typ.normalize(ctx, dom))) {
-      | List(_)
-      | Unknown(_) => true
-      | _ => false
-      }
-    | (Some(Arrow(dom, _)), Some(t)) =>
-      accepts(Typ.normalize(ctx, dom), t)
-    | _ => false
-    };
-  };
-  let outside_domain = (name: string) =>
-    Error("the argument to " ++ name ++ " isn't known to be of its domain");
   /* The rule in `Axioms.standard_primitives` for the partial primitive
    * `e` applies, with the rule's binders and their instantiation. A
    * builtin's name counts only where it still names the builtin. */
@@ -609,25 +568,19 @@ let in_context =
   };
   let rec go = (scope: scope, e: Exp.t): result(list(Exp.t), string) =>
     switch (primitive_rule(e)) {
-    /* Each argument standard and of its binder's type, and the rule's
-     * condition on them. */
+    /* Each argument standard, and the rule's condition on them. */
     | Some((binders, instantiation, condition)) =>
       let* conditions =
         List.fold_left(
           ~f=
-            (acc, (v, t)) => {
+            (acc, (v, _)) => {
               let* acc = acc;
-              let arg =
-                List.Assoc.find_exn(instantiation, v, ~equal=String.equal);
-              switch (type_of(scope, arg)) {
-              | Some(t') when Typ.fast_equal(t, t') =>
-                let+ cs = go(scope, arg);
-                acc @ cs;
-              | _ =>
-                Error(
-                  "an argument isn't known to be " ++ Typ.pretty_print(t),
-                )
-              };
+              let+ cs =
+                go(
+                  scope,
+                  List.Assoc.find_exn(instantiation, v, ~equal=String.equal),
+                );
+              acc @ cs;
             },
           ~init=Ok([]),
           binders,
@@ -675,21 +628,9 @@ let in_context =
         conditions,
       );
     };
-    let operands = (cls, a, b) =>
-      is_atom(cls, scope, a) && is_atom(cls, scope, b)
-        ? all([a, b])
-        : Error("an operand's type isn't known to be " ++ Atom.show_cls(cls));
     switch (Exp.term_of(e)) {
     | Parens(e) => go(scope, e)
-    /* A cast fails on a value not of its type, where the type is known. */
-    | Asc(inner, t) =>
-      switch (known(Typ.normalize(ctx, t)), type_of(scope, inner)) {
-      | (None, _) => go(scope, inner)
-      | (Some(t), Some(t')) when accepts(t, Typ.normalize(ctx, t')) =>
-        go(scope, inner)
-      | (Some({term: List(_), _}), _) when is_nil(inner) => Ok([])
-      | (Some(_), _) => Error("a cast from a type that isn't known")
-      }
+    | Asc(e, _) => go(scope, e)
     | Var(x)
         when List.mem(scope.bound, x, ~equal=String.equal) || is_standard(x) =>
       Ok([])
@@ -703,14 +644,10 @@ let in_context =
     | ListLit([]) => Ok([])
     | ListLit(es)
     | Tuple(es) => all(es)
+    | Cons(a, b)
+    | ListConcat(a, b) => all([a, b])
     | TupLabel(_, e)
     | Standard(e) => go(scope, e)
-    | Cons(h, t) =>
-      is_list(scope, t)
-        ? all([h, t]) : Error("`::` onto something not a list")
-    | ListConcat(a, b) =>
-      is_list(scope, a) && is_list(scope, b)
-        ? all([a, b]) : Error("`@` of something not a list")
     /* Each matches its rule in `Axioms.standard_primitives` first. */
     | BinOp(Int(Divide | Power) | SInt(Divide | Power) | Nat(Divide), _, _) =>
       Error("a partial operator outside its rule")
@@ -723,43 +660,27 @@ let in_context =
         Int(
           Plus | Minus | Times | LessThan | LessThanOrEqual | GreaterThan |
           GreaterThanOrEqual,
-        ),
-        a,
-        b,
-      ) =>
-      operands(Int, a, b)
-    | BinOp(
+        ) |
         SInt(
           Plus | Minus | Times | LessThan | LessThanOrEqual | GreaterThan |
           GreaterThanOrEqual,
-        ),
-        a,
-        b,
-      ) =>
-      operands(SInt, a, b)
-    | BinOp(
+        ) |
         Nat(
           Plus | Times | Power | LessThan | LessThanOrEqual | GreaterThan |
           GreaterThanOrEqual,
-        ),
+        ) |
+        Float(_) |
+        Bool(_) |
+        String(Concat),
         a,
         b,
       ) =>
-      operands(Nat, a, b)
-    | BinOp(Float(_), a, b) => operands(Float, a, b)
-    | BinOp(Bool(_), a, b) => operands(Bool, a, b)
-    | BinOp(String(Concat), a, b) => operands(String, a, b)
+      all([a, b])
     | BinOp(Poly(_), a, b) =>
-      comparable(scope, a) && comparable(scope, b)
-        ? all([a, b]) : Error("`==` on something that may be a function")
-    | UnOp(Int(Minus), a) =>
-      is_atom(Int, scope, a) ? go(scope, a) : Error("`-` on a non-Int")
-    | UnOp(SInt(Minus), a) =>
-      is_atom(SInt, scope, a) ? go(scope, a) : Error("`-` on a non-SInt")
-    | UnOp(Float(Minus), a) =>
-      is_atom(Float, scope, a) ? go(scope, a) : Error("`-` on a non-Float")
-    | UnOp(Bool(Not), a) =>
-      is_atom(Bool, scope, a) ? go(scope, a) : Error("`!` on a non-Bool")
+      may_hold_fun(scope, a) || may_hold_fun(scope, b)
+        ? Error("`==` on something that may be a function") : all([a, b])
+    | UnOp(Int(Minus) | SInt(Minus) | Float(Minus) | Bool(Not), a) =>
+      go(scope, a)
     | If(c, a, b) =>
       let branch = (holds, e) => {
         let guards = Bounds.assume(scope.guards, c, holds);
@@ -773,17 +694,12 @@ let in_context =
           );
         guarded(~guards, holds ? c : Exp.fresh(UnOp(Bool(Not), c)), cs);
       };
-      if (is_atom(Bool, scope, c)) {
-        let* c_cs = go(scope, c);
-        let* a_cs = branch(true, a);
-        let+ b_cs = branch(false, b);
-        c_cs @ a_cs @ b_cs;
-      } else {
-        Error("an `if` on a non-Bool");
-      };
+      let* c_cs = go(scope, c);
+      let* a_cs = branch(true, a);
+      let+ b_cs = branch(false, b);
+      c_cs @ a_cs @ b_cs;
     | Match(scrut, rules) =>
       let* cs = go(scope, scrut);
-      let scrut_ty = type_of(scope, scrut);
       /* On a number, a rule is reached only past the literals of the
        * rules before it, and a variable pattern is the scrutinee, so
        * its conditions are about the scrutinee. */
@@ -829,7 +745,7 @@ let in_context =
                     guards,
                   },
                   names,
-                  pattern_types(p, scrut_ty),
+                  pattern_types(p, None),
                 );
               let rhs_scope =
                 switch (Pat.term_of(unwrapped(p)), Bounds.variable(scrut)) {
@@ -862,41 +778,21 @@ let in_context =
     | Let(p, def, body) =>
       switch (ProofSyntax.pat_to_name(p)) {
       | Some(x) =>
-        /* A declared type also types a recursive definition's own calls. */
-        let declared = pattern_types(p, None);
-        let* def_cs =
-          go(
-            {
-              ...scope,
-              types: declared @ scope.types,
-            },
-            def,
-          );
-        let types =
-          switch (declared, type_of(scope, def)) {
-          | ([], Some(t)) => [(x, t)]
-          | (declared, _) => declared
-          };
-        let+ body_cs = go(within(scope, [x], types), body);
+        let* def_cs = go(scope, def);
+        let+ body_cs =
+          go(within(scope, [x], pattern_types(p, None)), body);
         def_cs @ instantiate(x, def, body_cs);
       | None => Error("a `let` that destructures")
       }
-    | Fun(p, body, t, _) =>
+    | Fun(p, body, _, _) =>
       let names = Pat.bound_vars(p);
-      let* cs =
-        go(within(scope, names, pattern_types(p, domain(p, t))), body);
+      let* cs = go(within(scope, names, pattern_types(p, None)), body);
       lift(names, cs);
     | FixF(p, body, _) =>
       switch (StructuralRecursion.check(e)) {
       | Ok () =>
         let names = Pat.bound_vars(p);
-        let self_types =
-          List.filter(
-            ~f=((x, _)) => List.mem(names, x, ~equal=String.equal),
-            scope.types,
-          )
-          @ pattern_types(p, None);
-        let* cs = go(within(scope, names, self_types), body);
+        let* cs = go(within(scope, names, []), body);
         lift(names, cs);
       | Error(reason) => Error("a recursive function: " ++ reason)
       }
@@ -946,32 +842,19 @@ let in_context =
     switch (Exp.term_of(f)) {
     | Parens(f)
     | Asc(f, _) => apply(scope, f, arg)
-    | Fun(p, body, t, _) =>
+    | Fun(p, body, _, _) =>
       switch (ProofSyntax.pat_to_name(p)) {
       | Some(x) =>
-        let at =
-          switch (type_of(scope, arg)) {
-          | Some(_) as at => at
-          | None => domain(p, t)
-          };
-        let+ cs = go(within(scope, [x], pattern_types(p, at)), body);
+        let+ cs = go(within(scope, [x], pattern_types(p, None)), body);
         instantiate(x, arg, cs);
-      | None =>
-        fits(scope, type_of(scope, f), arg)
-          ? go(scope, f) : outside_domain("the function")
+      | None => go(scope, f)
       }
     | BuiltinFun(name) =>
-      if (!fits(scope, builtin_type(name), arg)) {
-        outside_domain(name);
-      } else if (List.mem(total_builtins, name, ~equal=String.equal)) {
-        Ok([]);
-      } else {
-        Error("the builtin `" ++ name ++ "` may fail here");
-      }
+      List.mem(total_builtins, name, ~equal=String.equal)
+        ? Ok([]) : Error("the builtin `" ++ name ++ "` may fail here")
     | Var(x)
         when List.mem(scope.bound, x, ~equal=String.equal) || is_standard(x) =>
-      fits(scope, type_of(scope, f), arg)
-        ? go(scope, f) : outside_domain(x)
+      Ok([])
     /* A lambda's conditions take the argument; any other definition is
      * judged as a whole. */
     | Var(x) when Definitions.is_definition(env, x) =>
@@ -979,87 +862,26 @@ let in_context =
       | Some({term: Fun(_) | BuiltinFun(_), _} as value) =>
         apply(scope, value, arg)
       | Some(_)
-      | None => definition(~at=type_of(scope, arg), x)
+      | None => definition(x)
       }
     | Var(x) when is_builtin(x) =>
       apply(scope, Exp.fresh(BuiltinFun(x)), arg)
-    | FixF(self, f, fix_env) =>
-      fixpoint(~declared=None, ~at=type_of(scope, arg), self, f, fix_env)
     | Constructor(_) => Ok([])
-    | _ =>
-      fits(scope, type_of(scope, f), arg)
-        ? go(scope, f) : outside_domain("the function")
+    | _ => go(scope, f)
     }
-  /* A recursive function applied to an argument of type `at`, judged at
-   * that type rather than the type it declares: its parameter gets that
-   * type, from which the patterns it splits on give its parts theirs, and
-   * its own calls take arguments of that type, as the induction on their
-   * size needs. */
-  and fixpoint =
-      (
-        ~declared: option(Typ.t),
-        ~at: option(Typ.t),
-        self: Pat.t,
-        f: Exp.t,
-        fix_env,
-      )
-      : result(list(Exp.t), string) =>
-    switch (lambda(f)) {
-    | Some((param, body, _, name)) =>
-      let cod = fix_result(~declared, ~at, self, param, body);
-      go(
-        {
-          ...empty,
-          types:
-            List.filter(
-              ~f=
-                ((n, _)) =>
-                  List.mem(Pat.bound_vars(self), n, ~equal=String.equal),
-              fix_scope(~at, ~cod, self, param).types,
-            ),
-        },
-        Exp.fresh(
-          FixF(self, Exp.fresh(Fun(param, body, at, name)), fix_env),
-        ),
-      );
-    | None => go(empty, Exp.fresh(FixF(self, f, fix_env)))
-    }
-  /* A definition's value, closed and judged once, at its argument's type
-   * `at` where it is applied. */
-  and definition =
-      (~at: option(option(Typ.t))=?, x: Var.t)
-      : result(list(Exp.t), string) => {
-    let judge = value =>
-      switch (at, Exp.term_of(value)) {
-      | (Some(at), FixF(self, f, fix_env)) =>
-        fixpoint(~declared=ctx_type(x), ~at, self, f, fix_env)
-      | _ =>
-        let self_types =
-          switch (Exp.term_of(value), ctx_type(x)) {
-          | (FixF(p, _, _), Some(t)) =>
-            List.map(~f=name => (name, t), Pat.bound_vars(p))
-          | _ => []
-          };
-        go(
-          {
-            ...empty,
-            types: self_types,
-          },
-          value,
-        );
-      };
-    switch (Stdlib.Hashtbl.find_opt(definitions, (x, at))) {
+  /* A definition's value, closed and judged once. */
+  and definition = (x: Var.t): result(list(Exp.t), string) =>
+    switch (Stdlib.Hashtbl.find_opt(definitions, x)) {
     | Some(verdict) => verdict
     | None =>
       let verdict =
         switch (definition_value(x)) {
-        | Some(value) => judge(value)
+        | Some(value) => go(empty, value)
         | None => Error("`" ++ x ++ "` has no definition")
         };
-      Stdlib.Hashtbl.add(definitions, (x, at), verdict);
+      Stdlib.Hashtbl.add(definitions, x, verdict);
       verdict;
     };
-  };
   {
     check: e =>
       switch (go(empty, e)) {

@@ -89,8 +89,8 @@ let routine_tests = [
     "fun (x : Int) -> x + 1",
   ),
   judged(
-    "an operand of unknown type is not shown standard",
-    None,
+    "an operand of unknown type is standard",
+    Some([]),
     "fun x -> x + 1",
   ),
   judged(
@@ -134,8 +134,8 @@ let routine_tests = [
     "fun (x : Float) -> abs_float(x)",
   ),
   judged(
-    "a total builtin on an argument of unknown type",
-    None,
+    "a total builtin on an argument of unknown type is standard",
+    Some([]),
     "fun x -> abs_float(x)",
   ),
   judged(
@@ -144,8 +144,8 @@ let routine_tests = [
     "let f : Int -> Int = fun n -> n + 1 in fun (x : Int) -> f(x)",
   ),
   judged(
-    "a standard function on an argument of unknown type",
-    None,
+    "a standard function on an argument of unknown type is standard",
+    Some([]),
     "let f : Int -> Int = fun n -> n + 1 in let g = fun (h : Int -> Int) -> fun x -> h(x) in g",
   ),
   judged(
