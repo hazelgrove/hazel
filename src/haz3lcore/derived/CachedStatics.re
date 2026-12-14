@@ -340,6 +340,22 @@ let init_tpat = (~settings: CoreSettings.t, ~ctx=?, z: Zipper.t): t =>
     },
   );
 
+let ptime = DefStatics.ptime;
+
+/* W2b: dynamics run worker-side from the resident program; this
+   SENTINEL is never evaluated. It names [ds]'s generation, so the
+   eval request (keyed on [elaborated] changing) fires exactly when this
+   document's statics changed, and it tells EvalResult to ask for the
+   resident program instead of shipping pieces */
+let resident_prefix = "w2-resident:";
+let resident_sentinel = (ds: DefStatics.t): DHExp.t =>
+  dh_err(resident_prefix ++ string_of_int(ds.gen));
+let is_resident_sentinel = (e: DHExp.t): bool =>
+  switch (DHExp.term_of(e)) {
+  | Var(name) => String.is_prefix(name, ~prefix=resident_prefix)
+  | _ => false
+  };
+
 /* statics of [term] from its DefStatics run; [elaborated] stands in for
    the grafted elaboration */
 let of_def_statics =
@@ -356,15 +372,18 @@ let of_def_statics =
     switch (elaborated) {
     | Some(e) => e
     | None =>
-      switch (DefStatics.whole_elab(ds)) {
+      switch (ptime("whole_elab", () => DefStatics.whole_elab(ds))) {
       | Some(elab) => elab
       | None => dh_err("Compositional elaboration gap")
       }
     },
   info_map: ds.merged,
-  error_ids: DefStatics.all_error_ids(ds),
-  warning_ids: DefStatics.all_warning_ids(ds),
-  targets: compute_targets(~settings, ~info_map=ds.merged, ~probe_ids, ()),
+  error_ids: ptime("all_error_ids", () => DefStatics.all_error_ids(ds)),
+  warning_ids: ptime("all_warning_ids", () => DefStatics.all_warning_ids(ds)),
+  targets:
+    ptime("compute_targets", () =>
+      compute_targets(~settings, ~info_map=ds.merged, ~probe_ids, ())
+    ),
   completion: None,
   /* set by callers that have the pins */
   pins: Id.Map.empty,
@@ -375,13 +394,22 @@ let of_def_statics =
    stack). takes a term so callers holding a segment skip the zipper */
 let init_compositional_term =
     (~settings: CoreSettings.t, ~probe_ids, term: Exp.t): t => {
-  let ds = DefStatics.calc_auto(~settings, ~probe_ids, term);
+  let clamped = DefStatics.clamp^;
+  let ds =
+    ptime("calc_auto", () =>
+      DefStatics.calc_auto(~settings, ~propagate=!clamped, ~probe_ids, term)
+    );
   of_def_statics(
     ~settings,
     ~probe_ids,
     ~elaborated=?
-      !settings.dynamics && !settings.elaborate
-        ? Some(dh_err("Dynamics & Elaboration disabled")) : None,
+      if (!settings.dynamics && !settings.elaborate) {
+        Some(dh_err("Dynamics & Elaboration disabled"));
+      } else if (clamped) {
+        Some(resident_sentinel(ds));
+      } else {
+        None;
+      },
     term,
     ds,
   );
@@ -412,13 +440,16 @@ let init_compositional =
       | Some(seg) => seg
       | None => MakeTerm.semantic_source(z)
       };
-    let (seg, term) = MakeTerm.semantic_parse(~root, ~shared?, source);
-    let term = stitch(term);
+    let (seg, term) =
+      ptime("semantic_parse", () =>
+        MakeTerm.semantic_parse(~root, ~shared?, source)
+      );
+    let term = ptime("stitch", () => stitch(term));
     /* stacked cells pass the union of their zippers' probes */
     let probe_ids =
       switch (probe_ids) {
       | Some(p) => p
-      | None => probe_ids_of_zipper(z)
+      | None => ptime("probe_ids_of_zipper", () => probe_ids_of_zipper(z))
       };
     {
       ...init_compositional_term(~settings, ~probe_ids, term),

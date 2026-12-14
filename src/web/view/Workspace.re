@@ -845,13 +845,37 @@ let calculate_program =
             | Some(p) => p.items
             | None => []
             };
+          let clamped = Haz3lcore.DefStatics.clamp^;
           let ds =
-            Haz3lcore.DefStatics.calc_auto(~settings, ~probe_ids, term);
+            Haz3lcore.DefStatics.calc_auto(
+              ~settings,
+              ~propagate=!clamped,
+              ~probe_ids,
+              term,
+            );
+          /* W2 divided-mode sync: ship the assembled document (this is
+             the coherent segment/statics moment while divided; the
+             whole-program case ships before the eval batch below) */
+          if (ShadowResidency.syncable_root(Divided.root(d))) {
+            ShadowResidency.on_master_statics(
+              ~key=ShadowResidency.master_key,
+              ~root=Divided.root(d),
+              ~settings,
+              spliced,
+              ds,
+            );
+          };
           let statics = {
             ...
               Haz3lcore.CachedStatics.of_def_statics(
                 ~settings,
                 ~probe_ids,
+                /* worker-resident dynamics: the sentinel keeps the
+                   eval-request cadence (see CachedStatics) */
+                ~elaborated=?
+                  clamped
+                    ? Some(Haz3lcore.CachedStatics.resident_sentinel(ds))
+                    : None,
                 term,
                 ds,
               ),
@@ -1100,6 +1124,27 @@ let calculate_program =
       );
       Program.Divided(d);
     };
+  /* W2 whole-program sync: MUST ship before the eval batch posts — a
+     Resident eval references the worker's resident program, and
+     postMessage order is the only thing keeping it current (the divided
+     case ships at its statics site above) */
+  switch (program) {
+  | Whole(editor)
+      when ShadowResidency.syncable_root(editor.editor.editor.root) =>
+    switch (Haz3lcore.DefStatics.cached(editor.editor.statics.term)) {
+    | Some(ds) =>
+      ShadowResidency.on_master_statics(
+        ~key=ShadowResidency.master_key,
+        ~root=editor.editor.editor.root,
+        ~settings,
+        editor.editor.editor.syntax.segment,
+        ds,
+      )
+    | None => ()
+    }
+  | Whole(_)
+  | Divided(_) => ()
+  };
   let dispatch = (_key, action) => dispatch(action);
   EvalRequest.request(
     worker_request^,

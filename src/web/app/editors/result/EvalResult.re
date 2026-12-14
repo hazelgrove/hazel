@@ -407,12 +407,20 @@ module Update = {
              would dominate the payload. the program goes in pieces, so
              only definitions that changed are encoded and posted */
           queue_worker({
+            /* W2b flip: statics with no elaboration of their own (the
+               master program's, clamped) evaluate the worker's resident
+               program, synced by ShadowResidency under the same key; the
+               request names the last sync's generation as it posts */
             program:
-              EvalSplit.program(
-                ~probe_all=settings.probe_all,
-                ~targets=Calc.get_value(targets),
-                statics,
-              ),
+              Haz3lcore.CachedStatics.is_resident_sentinel(elab)
+                ? Resident({probe_all: settings.probe_all})
+                : Pieces(
+                    EvalSplit.program(
+                      ~probe_all=settings.probe_all,
+                      ~targets=Calc.get_value(targets),
+                      statics,
+                    ),
+                  ),
             prev: UseResident,
             /* highlight off: stream only effect-bearing entries (tests,
                probes); each streamed chunk costs a main-thread render */

@@ -6,6 +6,30 @@ open Poly;
    makes them. paths resolve from the repo root (run_node.sh) or one level
    down (dune) */
 
+/* [seg]'s whole-program term, read at [root] as a resident program
+   reads it */
+let program_term = (~root: Sort.t, seg: Segment.t): Language.Exp.t =>
+  switch (root) {
+  | Exp => MakeTerm.go(seg).term
+  | Mod => MakeTerm.go_mod_root(seg).term
+  | Drv(_)
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Sig
+  | MPat => Alcotest.fail("no program term at root " ++ Sort.show(root))
+  };
+
+/* an item unchanged by an edit, for tests that re-parse the edited
+   program: same text (the editor would also keep its ids) */
+let same_text = (a: Segment.t, b: Segment.t): bool =>
+  String.equal(
+    Printer.of_segment(~holes="?", a),
+    Printer.of_segment(~holes="?", b),
+  );
+
 let read_file = (path: string): option(string) =>
   switch (Stdlib.open_in_bin(path)) {
   | ic =>
