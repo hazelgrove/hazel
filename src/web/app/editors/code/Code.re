@@ -232,11 +232,28 @@ let view =
     | Whitespace(str) when String.equal(str, Token.space) =>
       Node.text(ws_icon)
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
-    /* a ghost-marked comment is a witness-remainder ghost (spliced
-       by DisplayFork), styled like the retired suggestion buffer */
-    | Comment(str) when ghost_mark(secondary.id, Stdlib.Option.none) =>
-      comment_text(~font_metrics, "in-unparsed-buffer", str)
-    | Comment(str) => comment_text(~font_metrics, "comment", str)
+    | Comment(str) =>
+      /* a ghost-marked comment is a witness-remainder ghost (spliced
+         by DisplayFork), styled like the retired suggestion buffer */
+      let cls =
+        ghost_mark(secondary.id, Stdlib.Option.none)
+          ? "in-unparsed-buffer" : "comment";
+      let lines = String.split(str, ~on='\n');
+      let nodes =
+        List.mapi(lines, ~f=(i, line) =>
+          (
+            i == 0
+              ? []
+              : [
+                Node.text(
+                  String.make(DeferredLinebreaks.of_secondary(), '\n'),
+                ),
+              ]
+          )
+          @ [comment_text(~font_metrics, cls, line)]
+        )
+        |> List.concat;
+      span(nodes);
     };
 
   let of_projector = (pr: Base.projector) => {
