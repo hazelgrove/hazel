@@ -279,6 +279,10 @@ module Axiom = {
     let* rule =
       NewProofCtx.lookup_rule(equality, proof_ctx)
       |> Result.of_option(~error=ProofMark.UnknownEquality(equality));
+    /* A cited rule with a boolean conclusion `P` reads as `P == true`.
+     * `~statics` settles conclusions whose shape doesn't (a plain
+     * variable, a Bool-typed application). */
+    let rule = NewProofRule.BoolReading.apply(~statics=Some(statics), rule);
     let* bindings =
       switch (instantiation) {
       | None => Ok(None)
@@ -297,8 +301,18 @@ module Axiom = {
                }),
            )
       };
+    /* An explicit citation names the direction, so the boolean reading's
+     * `true |-> P` direction is offered here although rule discovery
+     * suppresses it. */
     let (l, r) =
-      NewProofRule.Rewrite.matches(~statics, ~env, ~bindings?, rule, goal);
+      NewProofRule.Rewrite.matches(
+        ~statics,
+        ~env,
+        ~bindings?,
+        ~reverse=true,
+        rule,
+        goal,
+      );
     let rewrite =
       switch (direction) {
       | Direction.Left => l
