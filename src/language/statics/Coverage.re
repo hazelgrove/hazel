@@ -75,13 +75,19 @@ module Ctr = {
   let num_args_of = (ctr: t): int => ctr.num_args;
 
   // Ctrs for primitive types
-  // Names here should not be anotherwise valid sum type constructor names.
+  /* Names here should not be otherwise valid sum type constructor names.
+     The prefixes keep primitive keys apart: a double quote for strings, f for
+     floats; ints are bare numerals. */
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
-  /* Keyed by `Atom.float_bits`, as `Atom.same` compares floats.
-     `float_of_ctr` inverts it. */
-  let of_float = x => mk(Int64.to_string(Atom.float_bits(x)), 0);
-  let float_of_ctr = ctr => Int64.float_of_bits(Int64.of_string(ctr.ctr));
+  /* Keyed by `Atom.float_bits`, as `Atom.same` compares floats; the "f"
+     matters since 0.0 has bits 0. `float_of_ctr` inverts it. */
+  let of_float_bits = bits => mk("f" ++ Int64.to_string(bits), 0);
+  let of_float = x => of_float_bits(Atom.float_bits(x));
+  let float_of_ctr = ctr =>
+    Int64.float_of_bits(
+      Int64.of_string(String.chop_prefix_exn(ctr.ctr, ~prefix="f")),
+    );
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);
   let nil_ctr = mk("nil", 0);
@@ -953,7 +959,7 @@ module Submatrices = {
                )
             |> update_ctrs_with_truth(
                  ctr_set_of_list(
-                   elt => {Ctr.of_float(Int64.float_of_bits(elt))},
+                   Ctr.of_float_bits,
                    Set.to_list(seen_floats),
                  ),
                )

@@ -716,7 +716,9 @@
 .below-wrapper {
   pointer-events: auto;
   background-color: var(--surface-raised);
-  /* border-box is global, so min-width is the outer width (padding included) */
+  /* border-box is global, so min-width is the outer width (padding
+   * included). In a cell's code box, ScrollWidth sets an inline min-width
+   * spanning the code instead. */
   min-width: var(--main-scroll-width, 100ch);
   width: max-content;
   margin-left: -1em;
@@ -780,10 +782,9 @@
   position: relative;
 }
 
-/* Zebra rows alternate with the code background color; the inline modal's
- * drop shadow keeps a background-colored last row from blending into the
- * page, but the drawer has no shadow — close the table with a
- * zebra-colored bottom edge instead. */
+/* Zebra rows alternate with the code background color, so a
+ * background-colored last row would blend into the page: close the table
+ * with a zebra-colored bottom edge. */
 .below-wrapper .rich-drawer table.table {
   border-bottom: 1px solid var(--df-zebra-bg);
 }
@@ -960,9 +961,10 @@
   display: none;
 }
 
-/* Drawer-mode dropdowns are promoted to position:fixed (FloatingElement)
- * to escape `.below-wrapper`'s overflow clip; the fixed inline style wins
- * over the absolute rule above. Lift above the code it now floats over. */
+/* Dropdowns are promoted to position:fixed (FloatingElement) to escape
+ * the clip of the box a cell's code scrolls in and, in drawer mode,
+ * `.below-wrapper`'s; the fixed inline style wins over the absolute rule
+ * above. Lift above the code it now floats over. */
 .live-offside .sample-context-menu.floating-fixed {
   z-index: var(--context-menu-z);
 }
