@@ -776,7 +776,7 @@ let constructor_entries = constructors.entries @ types;
  * same way of_atom_builtin handles atom-to-atom conversions. */
 let of_atom_compare =
     (Atom.Cmp(kind, cmp): Atom.compare_entry): BuiltinsUtil.fn => {
-  let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
+  let ty = Atom(Atom.cls_of_kind(kind)) |> Typ.temp;
   BuiltinsUtil.{
     arg: Prod([ty, ty]),
     ret: Ord.t.term,

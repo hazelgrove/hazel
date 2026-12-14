@@ -133,8 +133,8 @@ let of_atom_builtin = (b: Atom.builtin): fn => {
   | TwoFun(k1, k2, k3, f) => {
       arg:
         Prod([
-          Atom(k1 |> Atom.cls_of_kind) |> Typ.fresh,
-          Atom(k2 |> Atom.cls_of_kind) |> Typ.fresh,
+          Atom(k1 |> Atom.cls_of_kind) |> Typ.temp,
+          Atom(k2 |> Atom.cls_of_kind) |> Typ.temp,
         ]),
       ret: Atom(k3 |> Atom.cls_of_kind),
       imp:
@@ -161,7 +161,7 @@ let mod_fn = (cls: Atom.num_cls): fn => {
   let atom = Atom.cls_of_num_cls(cls);
   switch (Atom.mod_of_cls(cls)) {
   | Mod(kind, rem) => {
-      arg: Prod([Atom(atom) |> Typ.fresh, Atom(atom) |> Typ.fresh]),
+      arg: Prod([Atom(atom) |> Typ.temp, Atom(atom) |> Typ.temp]),
       ret: Atom(atom),
       imp:
         binary((d1, d2) => {
