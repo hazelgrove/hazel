@@ -361,6 +361,13 @@ let unit_tests = [
         };
       check(bool, "parens", false, TypSource.is_source(map, parens));
       check(bool, "inner", true, TypSource.is_source(map, inner));
+      let (e, map) = check_exp("type T = Int in ?");
+      let body =
+        switch (e.term) {
+        | TyAlias(_, t, _) => Typ.rep_id(t)
+        | _ => Id.invalid
+        };
+      check(bool, "unused alias body", true, TypSource.is_source(map, body));
     },
   ),
   test_case(

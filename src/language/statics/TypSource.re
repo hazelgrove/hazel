@@ -158,13 +158,18 @@ let recorded_types: Info.t => list(Typ.t) =
   | InfoDrv(_)
   | Secondary(_) => [];
 
-let is_source = (map: StaticsBase.Map.t, id: Id.t): bool => {
-  let marked = marks([id]);
-  Id.Map.mem(map, id)
-  && Id.Map.exists(map, ~f=info =>
-       List.exists(recorded_types(info), ~f=mentions(marked))
-     );
-};
+let is_source = (map: StaticsBase.Map.t, id: Id.t): bool =>
+  switch (Id.Map.find(map, id)) {
+  | Some(InfoTyp({user_term: {term: Parens(_) | Projector(_), _}, _})) =>
+    false
+  | Some(InfoTyp(_)) => true
+  | Some(_) =>
+    let marked = marks([id]);
+    Id.Map.exists(map, ~f=info =>
+      List.exists(recorded_types(info), ~f=mentions(marked))
+    );
+  | None => false
+  };
 
 let binder_of = (map: StaticsBase.Map.t, id: Id.t): option(Id.t) =>
   switch (Id.Map.find(map, id)) {

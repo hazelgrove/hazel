@@ -120,19 +120,6 @@ let rewrite =
   rewrap(Let(f_name, fun_exp, body));
 };
 
-/* After statics has processed the desugared `Let`, the info map is
-   missing entries for ids that only exist in the original binder
-   pattern -- the `Ap(f, args)` wrapper and the optional outer
-   `Asc(..., ret_ty)`. Populate those entries using the info already
-   computed for the function name, since both sub-trees denote the
-   same binder and share type and context with `f_name`.
-
-   We also copy the ana type into `ty` so that the cursor inspector
-   shows the binder's type directly (e.g. `: Int -> Int`) rather than
-   the unknown synthesized type of the uncharted Ap/Asc wrapper. Both
-   wrappers are tagged `Pat(ApFunc)` ("Function definition") so the
-   inspector renders them with the same clean "var-like" shape
-   regardless of whether the user wrote a return-type annotation. */
 let surface_of = (pat: Pat.t): list((Id.t, Id.t)) => {
   let rec spine = (pat: Pat.t) =>
     switch (IdTagged.term_of(pat)) {
@@ -151,6 +138,19 @@ let surface_of = (pat: Pat.t): list((Id.t, Id.t)) => {
   };
 };
 
+/* After statics has processed the desugared `Let`, the info map is
+   missing entries for ids that only exist in the original binder
+   pattern -- the `Ap(f, args)` wrapper and the optional outer
+   `Asc(..., ret_ty)`. Populate those entries using the info already
+   computed for the function name, since both sub-trees denote the
+   same binder and share type and context with `f_name`.
+
+   We also copy the ana type into `ty` so that the cursor inspector
+   shows the binder's type directly (e.g. `: Int -> Int`) rather than
+   the unknown synthesized type of the uncharted Ap/Asc wrapper. Both
+   wrappers are tagged `Pat(ApFunc)` ("Function definition") so the
+   inspector renders them with the same clean "var-like" shape
+   regardless of whether the user wrote a return-type annotation. */
 let add_binder_infos =
     (m: StaticsBase.Map.t, ~user_pat: Pat.t, ~f_name: Pat.t)
     : StaticsBase.Map.t => {
