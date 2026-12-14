@@ -1151,7 +1151,7 @@ let context_llm_snapshot_tests = [
         |> String.concat(~sep="\n");
       let tests =
         Agent.Utils.test_results_for_context(
-          EvalResult.Model.test_results(eval_result) |> Calc.get_value,
+          EvalResult.Model.test_results(eval_result),
         );
       let wb =
         AgentWorkbench.Utils.MainUtils.active_task_to_pretty_string(

@@ -100,9 +100,7 @@ let llm_context_snapshot_text =
     ErrorPrint.all(CompositionGo.Public.mk_statics(cws.editor.state.zipper))
     |> String.concat(~sep="\n");
   let test_results_info_string =
-    test_results_for_context(
-      EvalResult.Model.test_results(cell_result) |> Util.Calc.get_value,
-    );
+    test_results_for_context(EvalResult.Model.test_results(cell_result));
   Message.Utils.context_snapshot_body_for_llm(
     ~session_mode,
     agent_editor_view_string,

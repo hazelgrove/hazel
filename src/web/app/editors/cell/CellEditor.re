@@ -1,4 +1,3 @@
-open Util;
 open Haz3lcore;
 open Virtual_dom.Vdom;
 open Node;
@@ -119,13 +118,12 @@ module Update = {
         ~statics_mode,
         ~stitch,
         ~ana?,
-        ~dynamics=EvalResult.Model.dynamics_full(result),
+        ~dynamics=Util.Calc.OldValue(EvalResult.Model.dynamics(result)),
         ~is_dynamic_term=false,
         editor,
       );
     /* Save probe results reference before result calculation */
-    let probes_before =
-      EvalResult.Model.probe_results(result) |> Calc.get_value;
+    let probes_before = EvalResult.Model.probe_results(result);
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
@@ -140,8 +138,7 @@ module Update = {
       );
     /* Detect if dynamics changed (ensures cursor aligns with render-time dynamics).
      * Compare inner maps, not Option wrappers (Option.map creates new Some each call) */
-    let probes_after =
-      EvalResult.Model.probe_results(result) |> Calc.get_value;
+    let probes_after = EvalResult.Model.probe_results(result);
     let dynamics_changed =
       switch (probes_before, probes_after) {
       | (None, None) => false
@@ -166,8 +163,9 @@ module Update = {
          * a saved (provenance-less) value, so the physical comparison above
          * is what detects a new final result or a new streamed slice. */
         let dynamics_calc = {
-          let dyn = EvalResult.Model.dynamics_full(result) |> Calc.get_value;
-          dynamics_changed ? Calc.NewValue(dyn) : Calc.OldValue(dyn);
+          let dyn = EvalResult.Model.dynamics(result);
+          dynamics_changed
+            ? Util.Calc.NewValue(dyn) : Util.Calc.OldValue(dyn);
         };
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
         CodeEditable.Update.calculate(
@@ -299,10 +297,7 @@ module View = {
           ~overlays=overlays(model.editor.editor),
           ~lines,
           ~cull,
-          ~dynamics=
-            EvalResult.Model.probe_results(model.result)
-            |> Util.Calc.get_value
-            |> Option.value(~default=Language.Dynamics.Map.empty),
+          ~dynamics=EvalResult.Model.dynamics(model.result).probe_map,
           ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
           ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
           ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),

@@ -458,8 +458,7 @@ module Update = {
             editor: {
               editor,
               statics: cell.editor.statics,
-              dynamics:
-                EvalResult.Model.dynamics_full(cell.result) |> Calc.get_value,
+              dynamics: EvalResult.Model.dynamics(cell.result),
               context_menu: cell.editor.context_menu,
               live_typing: cell.editor.live_typing,
               sample_focus: cell.editor.sample_focus,
@@ -677,8 +676,7 @@ module View = {
     let settled_test_results =
         (cell_editor: CellEditor.Model.t): option(Language.TestResults.t) =>
       EvalResult.Model.eval_is_pending(cell_editor.result)
-        ? None
-        : EvalResult.Model.test_results(cell_editor.result) |> Calc.get_value;
+        ? None : EvalResult.Model.test_results(cell_editor.result);
 
     let stitched_tests =
       CodeExercise.map_stitched(

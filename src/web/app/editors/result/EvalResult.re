@@ -99,41 +99,23 @@ module Model = {
 
   /* Dynamics as of the last calculate: final on ResultOk, partial (built by
    * StreamCollector from the streaming outbox) while the worker is still
-   * evaluating. Provenance note: the saved field can't carry freshness across
-   * actions, so these accessors are tagged OldValue; CellEditor.Update
-   * .calculate supplies freshness by physically comparing probe maps across
-   * its EvalResult.Update.calculate call (see dynamics_changed there). */
-  let dynamics = (model: t): Calc.t(option(Dynamics.t)) =>
-    Calc.OldValue(model.dynamics |> Calc.get_saved(None));
+   * evaluating. Plain values: whether they are new is up to the caller
+   * (CellEditor.Update.calculate compares probe maps across its
+   * EvalResult.Update.calculate call). */
+  let dynamics = (model: t): Dynamics.t =>
+    model.dynamics
+    |> Calc.get_saved(None)
+    |> Option.value(~default=Dynamics.empty);
 
-  let probe_results = (model: t): Calc.t(option(Dynamics.Map.t)) =>
-    model
-    |> dynamics
-    |> Calc.map(_, Option.map(~f=(d: Dynamics.t) => d.probe_map));
+  let probe_results = (model: t): option(Sample.Map.t) =>
+    model.dynamics
+    |> Calc.get_saved(None)
+    |> Option.map(~f=(d: Dynamics.t) => d.probe_map);
 
-  let test_results = (model: t): Calc.t(option(TestResults.t)) =>
-    model
-    |> dynamics
-    |> Calc.map(_, Option.map(~f=(d: Dynamics.t) => d.test_results));
-  let type_inst_map = (model: t): Calc.t(Dynamics.TypeInstMap.t) =>
-    model
-    |> dynamics
-    |> Calc.map(_, s =>
-         switch (s) {
-         | Some(d) => d.type_inst_map
-         | None => Dynamics.TypeInstMap.empty
-         }
-       );
-
-  let dynamics_full = (model: t): Calc.t(Dynamics.t) =>
-    model
-    |> dynamics
-    |> Calc.map(_, s =>
-         switch (s) {
-         | Some(m) => m
-         | None => Dynamics.empty
-         }
-       );
+  let test_results = (model: t): option(TestResults.t) =>
+    model.dynamics
+    |> Calc.get_saved(None)
+    |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
   let predicted_reuse = (model: t): EvaluatorState.incr_eval =>
     model.predicted_reuse;
@@ -805,7 +787,7 @@ module View = {
         result_kind == `JustTheorems
           ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model) |> Calc.get_value) {
+        switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
@@ -858,7 +840,7 @@ module View = {
     // test forms keep pass/fail sigils but no result footer (tutorial mode)
     | `TestSigilsOnly when globals.settings.core.dynamics =>
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model) |> Calc.get_value) {
+        switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
@@ -881,7 +863,7 @@ module View = {
         [node],
         (
           (editor: Haz3lcore.Editor.t) =>
-            switch (Model.test_results(model) |> Calc.get_value) {
+            switch (Model.test_results(model)) {
             | Some(result) => [
                 test_result_layer(
                   ~font_metrics=globals.font_metrics,
@@ -896,9 +878,9 @@ module View = {
 
     // Just showing test results (school mode)
     | `TestResults =>
-      let test_results = Model.test_results(model) |> Calc.get_value;
+      let test_results = Model.test_results(model);
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model) |> Calc.get_value) {
+        switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,

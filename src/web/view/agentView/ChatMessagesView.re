@@ -147,8 +147,7 @@ module ViewComponents = {
         ],
       );
     let test_section = {
-      let test_results_opt =
-        EvalResult.Model.test_results(eval_result) |> Calc.get_value;
+      let test_results_opt = EvalResult.Model.test_results(eval_result);
       div(
         ~attrs=[clss(["agent-context-section"])],
         [

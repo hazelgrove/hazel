@@ -3,7 +3,6 @@ open Virtual_dom.Vdom;
 open Node;
 open Poly;
 // open ExplainThisUpdate;
-open Util;
 /* The exercises mode interface for a single exercise. Composed of multiple editors and results. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
@@ -58,7 +57,7 @@ module Model = {
     let test_results =
       Tutorial.map_stitched(
         (_, cell_editor: CellEditor.Model.t) =>
-          cell_editor.result |> EvalResult.Model.test_results |> Calc.get_value,
+          cell_editor.result |> EvalResult.Model.test_results,
         exercise.cells,
       );
 
@@ -240,8 +239,7 @@ module Update = {
             editor: {
               editor,
               statics: cell.editor.statics,
-              dynamics:
-                EvalResult.Model.dynamics_full(cell.result) |> Calc.get_value,
+              dynamics: EvalResult.Model.dynamics(cell.result),
               context_menu: cell.editor.context_menu,
               live_typing: cell.editor.live_typing,
               sample_focus: cell.editor.sample_focus,
@@ -501,7 +499,7 @@ module View = {
     let stitched_tests =
       Tutorial.map_stitched(
         (_, cell_editor: CellEditor.Model.t) =>
-          cell_editor.result |> EvalResult.Model.test_results |> Calc.get_value,
+          cell_editor.result |> EvalResult.Model.test_results,
         model.cells,
       );
     let test_count =
