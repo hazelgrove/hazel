@@ -14,6 +14,7 @@ on:
       - "trial/1018-gnome-world"
       - "trial/1018-gnome-world-water"
       - "trial/1018-gnome-world-water2"
+      - "trial/1018-gnome-world-ffix"
 
 concurrency:
   group: slide-check-${{ github.ref }}
