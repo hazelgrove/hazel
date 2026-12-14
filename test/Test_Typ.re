@@ -417,7 +417,7 @@ let normalize_binder_tests = {
   );
 };
 
-/* Typ.has_fun_up_to_aliases and Typ.equal_up_to_aliases, which expand
+/* Typ.may_have_fun and Typ.equal_up_to_aliases, which expand
    alias heads where they reach them, under binders that may be named as
    an alias in ctx. */
 let up_to_aliases_tests = {
@@ -429,10 +429,18 @@ let up_to_aliases_tests = {
   let ctx =
     alias(Ctx.empty, "F", int_to_int)
     |> alias(_, "G", F.Typ.var("F"))
-    |> alias(_, "I", F.Typ.int());
+    |> alias(_, "I", F.Typ.int())
+    |> Ctx.extend_tvar(
+         _,
+         {
+           name: TyVar.of_written("A"),
+           id: Id.mk(),
+           kind: Abstract,
+         },
+       );
   let has_fun = (name, ty, expected) =>
     test_case(name, `Quick, () =>
-      check(bool, name, expected, Typ.has_fun_up_to_aliases(ctx, ty))
+      check(bool, name, expected, Typ.may_have_fun(ctx, ty))
     );
   let equal = (name, a, b, expected) =>
     test_case(
@@ -458,6 +466,24 @@ let up_to_aliases_tests = {
         "has_fun: a function type inside a list and a tuple",
         F.Typ.list(F.Typ.prod([F.Typ.int(), F.Typ.var("F")])),
         true,
+      ),
+      has_fun(
+        "has_fun: a type variable may be a function",
+        F.Typ.var("A"),
+        true,
+      ),
+      has_fun(
+        "has_fun: a list of a type variable may hold a function",
+        F.Typ.list(F.Typ.var("A")),
+        true,
+      ),
+      has_fun(
+        "has_fun: a recursive type's own binder is not a function",
+        F.Typ.rec_(
+          F.TPat.var("T"),
+          F.Typ.prod([F.Typ.int(), F.Typ.var("T")]),
+        ),
+        false,
       ),
       has_fun(
         "has_fun: an unbound name is not a function",
