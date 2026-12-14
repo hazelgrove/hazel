@@ -123,9 +123,7 @@ module M: Projector = {
        * headers can still be inferred from the elaborated form. If the
        * syntax isn't literally a list of tuples, keep it unchanged and
        * render read-only as before. */
-      let override =
-        splice_table_cells(seg) |> Option.map(seg => Syntax(seg));
-      Some(((), override));
+      Some(((), splice_table_cells(seg)))
     };
 
   let focusable =

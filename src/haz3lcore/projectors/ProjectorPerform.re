@@ -119,21 +119,6 @@ let term_to_segment =
     term,
   );
 
-/* Wire up the cyclic-dependency injection points (see the comments at
- * the registries for why they exist). This module sits above both
- * ExpToSegment and ProjectorInit, so it can hand each the pieces of
- * the other it needs. Runs as a module-initialization side effect at
- * program startup. */
-ExpToSegment.ProjectorHooks.register({
-  init_or_noop: ProjectorInit.init_or_noop,
-  init_or_noop_from_str: ProjectorInit.init_or_noop_from_str,
-});
-ProjectorInit.term_printer :=
-  (
-    (~original_syntax, term) =>
-      term_to_segment(~original_syntax, ~preserve_splices=true, term)
-  );
-
 let update_piece =
     (f: Base.projector => Base.projector, id: Id.t, piece: Base.piece)
     : Base.segment =>
