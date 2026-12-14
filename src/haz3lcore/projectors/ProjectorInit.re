@@ -84,5 +84,6 @@ let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
   | Csv
   | Graph
   | ObservablePlot
+  | Patchwork
   | Exo(_) => String.equal(a, b)
   };
