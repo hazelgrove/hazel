@@ -1,9 +1,10 @@
 open Haz3lcore;
 open AgentResult;
 open AgentModel;
+open Poly;
 
 let init = (): Model.t => {
-  let system_prompt = CompositionPrompt.self |> String.concat("\n");
+  let system_prompt = String.concat(~sep="\n", CompositionPrompt.self);
   let dev_notes = {|Development mode active. Follow developer instructions precisely. Be concise. No first-person pronouns.|};
   /* reset_transients is the source of truth for the transient fields below. */
   Model.reset_transients({
@@ -67,13 +68,14 @@ let test_results_for_context =
     let summary = Language.TestResults.test_summary_str(results);
     let details =
       List.mapi(
-        (i, status: Language.TestStatus.t) => {
-          let status_str = Language.TestStatus.to_string(status);
-          "Test " ++ string_of_int(i + 1) ++ ": " ++ status_str;
-        },
+        ~f=
+          (i, status: Language.TestStatus.t) => {
+            let status_str = Language.TestStatus.to_string(status);
+            "Test " ++ string_of_int(i + 1) ++ ": " ++ status_str;
+          },
         results.statuses,
       );
-    summary ++ "\n" ++ String.concat("\n", details);
+    summary ++ "\n" ++ String.concat(~sep="\n", details);
   };
 };
 
@@ -96,7 +98,7 @@ let llm_context_snapshot_text =
     );
   let static_errors_info_string =
     ErrorPrint.all(CompositionGo.Public.mk_statics(cws.editor.state.zipper))
-    |> String.concat("\n");
+    |> String.concat(~sep="\n");
   let test_results_info_string =
     test_results_for_context(EvalResult.Model.test_results(cell_result));
   Message.Utils.context_snapshot_body_for_llm(
@@ -110,6 +112,22 @@ let llm_context_snapshot_text =
   );
 };
 
+/* (zipper, statics, dynamics, agent view) -> (printed program, error list) */
+let context_memo:
+  ref(
+    option(
+      (
+        Zipper.t,
+        Language.Statics.Map.t,
+        Language.Dynamics.Map.t,
+        AgentContext.Model.t,
+        string,
+        string,
+      ),
+    ),
+  ) =
+  ref(None);
+
 let update_context =
     (
       ~session_mode: AgentGlobals.Model.session_mode,
@@ -120,17 +138,43 @@ let update_context =
     )
     : Model.t => {
   let curr_chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
-  let agent_editor_view_string =
-    CompositionView.Public.print(
-      ~probe_map=editor.dynamics,
-      editor.editor,
-      curr_chat.agent_view,
-    );
-  let static_errors_info_string =
-    ErrorPrint.all(
-      CompositionGo.Public.mk_statics(editor.editor.state.zipper),
-    )
-    |> String.concat("\n");
+  /* the printed program and its error list depend only on the zipper, the
+     statics, probe values and the agent's collapse state: the same (physically
+     identical) inputs give the same strings, and a reply's tools followed
+     by its send ask several times for one program */
+  let (agent_editor_view_string, static_errors_info_string) =
+    switch (context_memo^) {
+    | Some((z, info, dyn, view, printed, errs))
+        when
+          phys_equal(z, editor.editor.state.zipper)
+          && phys_equal(info, editor.statics.info_map)
+          && phys_equal(dyn, editor.dynamics)
+          && view == curr_chat.agent_view => (
+        printed,
+        errs,
+      )
+    | _ =>
+      /* the statics the editor already computed for this program */
+      let info_map = editor.statics.info_map;
+      let printed =
+        CompositionView.Public.print(
+          ~probe_map=editor.dynamics,
+          ~info_map,
+          editor.editor,
+          curr_chat.agent_view,
+        );
+      let errs = ErrorPrint.all(info_map) |> String.concat(~sep="\n");
+      context_memo :=
+        Some((
+          editor.editor.state.zipper,
+          editor.statics.info_map,
+          editor.dynamics,
+          curr_chat.agent_view,
+          printed,
+          errs,
+        ));
+      (printed, errs);
+    };
   let test_results_info_string = test_results_for_context(test_results);
   let chat_system =
     ChatSystem.Update.update(

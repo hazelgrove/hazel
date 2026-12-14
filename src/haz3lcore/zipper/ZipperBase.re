@@ -1,4 +1,5 @@
 open Util;
+open Poly;
 
 include CaretBase;
 
@@ -8,7 +9,8 @@ type caret = CaretBase.t;
 /* Refractor state extracted to Refractors.re - see state location docs there */
 module Refractor = Refractors;
 
-// assuming single backpack, shards may appear in selection, backpack, or siblings
+// shards may appear in the selection or siblings; "missing" shards
+// (the derived missing-shard set) are those an incomplete tile still lacks
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = {
   selection: Selection.t,
@@ -39,7 +41,7 @@ let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
     x =>
       [
         (id, Refractors.mk_entry(~model?, kind)),
-        ...List.filter(((id', _)) => id' != id, x),
+        ...List.filter(~f=((id', _)) => id' != id, x),
       ],
     z,
   );
@@ -75,7 +77,7 @@ let update_refractor =
     : t =>
   z
   |> update_manuals(map => ListUtil.assoc_update(id, f, map))
-  |> update_ephemerals(map => Id.Map.update(id, f, map));
+  |> update_ephemerals(map => Id.Map.change(map, id, ~f));
 
 let update_relatives = (f: Relatives.t => Relatives.t, z: t): t => {
   ...z,
@@ -114,7 +116,7 @@ module MapPiece = {
   type updater = Piece.t => Segment.t;
 
   let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
-    seg |> List.concat_map(p => f(p)) |> List.map(of_piece(f));
+    seg |> List.concat_map(~f=p => f(p)) |> List.map(~f=of_piece(f));
   }
   and of_piece = (f: updater, piece: Piece.t): Piece.t => {
     switch (piece) {
@@ -127,7 +129,7 @@ module MapPiece = {
   and of_tile = (f: updater, t: Tile.t): Tile.t => {
     {
       ...t,
-      children: List.map(of_segment(f), t.children),
+      children: List.map(~f=of_segment(f), t.children),
     };
   };
 
@@ -140,8 +142,8 @@ module MapPiece = {
     {
       ...ancestor,
       children: (
-        List.map(of_segment(f), fst(ancestor.children)),
-        List.map(of_segment(f), snd(ancestor.children)),
+        List.map(~f=of_segment(f), fst(ancestor.children)),
+        List.map(~f=of_segment(f), snd(ancestor.children)),
       ),
     };
   };
@@ -153,7 +155,7 @@ module MapPiece = {
   );
 
   let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    List.map(of_generation(f), ancestors);
+    List.map(~f=of_generation(f), ancestors);
 
   let of_selection = (f: updater, selection: Selection.t): Selection.t => {
     {
@@ -186,7 +188,7 @@ module MapPiece = {
 
   let update_left_sib = (f: Piece.t => Segment.t, z: t) => {
     let (l, r) = z.relatives.siblings;
-    let sibs = (List.concat_map(f, l), List.concat_map(f, r));
+    let sibs = (List.concat_map(~f, l), List.concat_map(~f, r));
     put_siblings(sibs, z);
   };
 
@@ -213,4 +215,55 @@ module MapPiece = {
     } else {
       go(f, z);
     };
+};
+
+/* Like MapPiece but for segment-level transformations.
+   Useful when you need to see/modify sequences of pieces together
+   (e.g., linebreak followed by spaces for indentation). */
+module MapSegment = {
+  type updater = Segment.t => Segment.t;
+
+  let of_segment = (f: updater, seg: Segment.t): Segment.t =>
+    Segment.map_deep(f, seg);
+
+  let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t => (
+    of_segment(f, fst(sibs)),
+    of_segment(f, snd(sibs)),
+  );
+
+  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
+    {
+      ...ancestor,
+      children: (
+        List.map(~f=of_segment(f), fst(ancestor.children)),
+        List.map(~f=of_segment(f), snd(ancestor.children)),
+      ),
+    };
+  };
+
+  let of_generation =
+      (f: updater, generation: Ancestors.generation): Ancestors.generation => (
+    of_ancestor(f, fst(generation)),
+    of_siblings(f, snd(generation)),
+  );
+
+  let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
+    List.map(~f=of_generation(f), ancestors);
+
+  let of_selection = (f: updater, selection: Selection.t): Selection.t => {
+    {
+      ...selection,
+      content: of_segment(f, selection.content),
+    };
+  };
+
+  /* Maps the updater over all segments in the zipper */
+  let go = (f: updater, z: t): t => {
+    ...z,
+    selection: of_selection(f, z.selection),
+    relatives: {
+      ancestors: of_ancestors(f, z.relatives.ancestors),
+      siblings: of_siblings(f, z.relatives.siblings),
+    },
+  };
 };

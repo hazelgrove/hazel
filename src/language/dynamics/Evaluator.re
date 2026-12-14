@@ -70,9 +70,27 @@ module Eval = Transition(EvaluatorEVMode);
  * Transition.provenance_of_kind) pushes the redex's span key here, and a
  * nested evaluation matching it CONTINUES the enclosing observation span
  * instead of opening its own (the delegation law; consumed in
- * eval_3_record_probe_sample). Keys are (syntax id, call-stack instance
- * as ids); genuine re-entry (recursion) always differs in stack. */
-type delegation = (Id.t, list(Id.t));
+ * eval_3_record_probe_sample). Keys are (syntax id, call-stack instance);
+ * genuine re-entry (recursion) always differs in stack. The stack is
+ * kept by reference, not projected to ids: projecting is O(depth) per
+ * delegating step, which made an ascription inside deep recursion
+ * quadratic (#2524). Only probe targets are declared, since only a
+ * target's key is ever looked up. */
+type delegation = (Id.t, CallStack.t);
+
+let continues_delegation =
+    (expr_id: Id.t, call_stack: CallStack.t, delegations: list(delegation))
+    : bool =>
+  List.exists(
+    ~f=
+      ((id, stack): delegation) =>
+        Id.equal(id, expr_id)
+        /* the continuation runs on the very stack value that was declared */
+        && (
+          phys_equal(stack, call_stack) || CallStack.equal(stack, call_stack)
+        ),
+    delegations,
+  );
 
 let rec evaluate =
         // Constants
@@ -112,9 +130,10 @@ let rec evaluate =
    * collector short-circuit. current_top_id = None ⇒ no outbox write,
    * so the last program-node publish stands until the next one. */
   let current_top_id =
-    if (call_stack == [] && EvalInfo.is_program_node(expr_id, eval_info)) {
+    if (List.is_empty(call_stack)
+        && EvalInfo.is_program_node(expr_id, eval_info)) {
       Some(expr_id);
-    } else if (call_stack == []) {
+    } else if (List.is_empty(call_stack)) {
       None;
     } else {
       current_top_id;
@@ -193,15 +212,14 @@ let rec evaluate =
     state := new_state;
     update_outbox_current(state^);
 
-    /* Function bodies are not incremental-cache boundaries: we do not record
-     * entries while inside a call stack, and reuse_check also refuses reuse
-     * there. Skip entirely when nothing downstream can consume the map. */
+    /* No incremental cache inside a call (IncrEval.caches_here), so
+     * nothing downstream consumes the map there: skip the update. */
     let body_reuse_map =
-      if (!track_reuse || call_stack != []) {
+      if (!track_reuse || !IncrEval.caches_here(call_stack)) {
         reuse_map;
       } else {
         ReusePass.update_reuse_map_after_effects(
-          ~rhs_reused=source_id => Id.Map.mem(source_id, reused_ids),
+          ~rhs_reused=source_id => Id.Map.mem(reused_ids, source_id),
           ~reuse_map,
           effects,
         );
@@ -241,9 +259,10 @@ let rec evaluate =
        * inferred — so an undeclared same-id re-evaluation now surfaces
        * as a visible duplicate sample instead of a silent suppression. */
       let delegations =
-        switch (Option.map(provenance_of_kind, kind)) {
-        | Some(Administrative({may_delegate: true})) => [
-            (DHExp.rep_id(exp), CallStack.ids_of_stack(call_stack)),
+        switch (Option.map(~f=provenance_of_kind, kind)) {
+        | Some(Administrative({may_delegate: true}))
+            when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => [
+            (DHExp.rep_id(exp), call_stack),
             ...delegations,
           ]
         | _ => delegations
@@ -274,16 +293,6 @@ let rec evaluate =
         env,
         exp: DHExp.t,
       ) => {
-    let current_step_count = state^.step_count;
-
-    /* Save original call_stack before update. For probed compound expressions
-     * (Uneval case), we need this because:
-     * - The updated call_stack (after RecordStackFrame) should be passed to
-     *   recursive evaluation so inner expressions see the app_id
-     * - But the probe sample for THIS expression should use the original
-     *   call_stack (what it was before entering the function) */
-    let original_call_stack = call_stack;
-
     /* Delegation law: at most one observation span per (source id,
      * call-stack instance). A delegating administrative step declares the
      * continuation (see eval_2); an evaluation matching a declared key
@@ -294,41 +303,34 @@ let rec evaluate =
      * heuristically by ascription dominance in Sample.Map.dominated,
      * applied by the trace fold — unifying it needs delegation markers
      * that scope over subtree re-evaluation; deferred.) */
-    let is_target = Id.Map.find_opt(expr_id, eval_info.targets);
-    let continues_delegated_span =
-      switch (is_target) {
-      | None => false
-      | Some(_) =>
-        List.mem((expr_id, CallStack.ids_of_stack(call_stack)), delegations)
-      };
-    switch (is_target) {
-    | Some(_) when !continues_delegated_span =>
+    switch (Id.Map.find(eval_info.targets, expr_id)) {
+    | Some(probe)
+        when !continues_delegation(expr_id, call_stack, delegations) =>
+      /* The probe sample for THIS expression uses the call_stack it was
+       * entered with, before any RecordStackFrame inside it; the updated
+       * call_stack is what recursive evaluation passes to inner
+       * expressions, so they see the app_id. */
       state :=
         EvaluatorState.record_event(
           state^,
           ObsTrace.SpanOpen({
             syntax_id: expr_id,
-            stack: original_call_stack,
-            step: current_step_count,
+            stack: call_stack,
+            step: state^.step_count,
           }),
-        )
-    | _ => ()
-    };
+        );
 
-    let.trampoline final_value =
-      eval_2_until_final(
-        ~reuse_map,
-        ~in_closure?,
-        ~call_stack,
-        ~delegations,
-        ~state,
-        env,
-        exp,
-      );
+      let.trampoline final_value =
+        eval_2_until_final(
+          ~reuse_map,
+          ~in_closure?,
+          ~call_stack,
+          ~delegations,
+          ~state,
+          env,
+          exp,
+        );
 
-    // Record probe sample when the span this evaluation opened closes
-    switch (is_target) {
-    | Some(probe) when !continues_delegated_span =>
       /* Closing the span mints the sample: record_event runs the trace
        * fold, which pops the open span (start step, stack, enter-data)
        * and lands the sample in state.probes. */
@@ -344,10 +346,23 @@ let rec evaluate =
           }),
         );
       update_outbox_current(state^);
-    | _ => ()
+      Trampoline.return(final_value);
+    | None
+    | Some(_) =>
+      /* not a probe target, or continuing a span a delegating step
+         opened: nothing to record around it, so no bind (a bind that
+         only returns its value costs a step and three allocations, at
+         every node) */
+      eval_2_until_final(
+        ~reuse_map,
+        ~in_closure?,
+        ~call_stack,
+        ~delegations,
+        ~state,
+        env,
+        exp,
+      )
     };
-
-    Trampoline.return(final_value);
   };
 
   // Do the above but also reuse the previous result if possible
@@ -360,88 +375,96 @@ let rec evaluate =
         env,
         exp: DHExp.t,
       )
-      : Trampoline.t(DHExp.t) => {
-    switch (
-      IncrEval.reuse_check(
+      : Trampoline.t(DHExp.t) =>
+    if (!IncrEval.caches_here(call_stack)) {
+      /* inside a call: reuse_check refuses and no entry is recorded, so
+         the result passes straight through, with no bind. */
+      eval_3_record_probe_sample(
         ~call_stack,
-        ~prev,
-        ~reuse_map,
-        ~eval_info,
-        ~id=expr_id,
-      )
-    ) {
-    | Some(entry) =>
-      // Evaluation cache hit: reuse previous result
-      state := EvaluatorState.append(state^, entry.state);
-      update_outbox_current(state^);
-      // Add the entry to the next incremental evaluation cache
-      state := EvaluatorState.add_incr_entry(state^, expr_id, entry);
-      // Copy cache entries for every sub-id of the reused subtree from prev
-      state :=
-        {
-          ...state^,
-          incr_eval:
-            IncrEval.copy_descendant_entries(
-              ~root_id=expr_id,
-              ~root=entry.prev_elab,
-              ~prev,
-              state^.incr_eval,
-            ),
-        };
-      Trampoline.return(entry.value);
-    | None =>
-      // Evaluation cache miss: evaluate the expression from scratch
-      let.trampoline final_value =
-        eval_3_record_probe_sample(
+        ~delegations,
+        ~state,
+        ~expr_id,
+        env,
+        exp,
+      );
+    } else {
+      switch (
+        IncrEval.reuse_check(
           ~call_stack,
-          ~delegations,
-          ~state,
-          ~expr_id,
-          env,
-          exp,
-        );
-
-      // Record incremental entry if required
-      let info_snapshot =
-        if (call_stack != []) {
-          None;
-        } else {
-          EvalInfo.find_opt(expr_id, eval_info);
-        };
-      switch (info_snapshot) {
-      | None => Trampoline.return(final_value)
-      | Some({
-          elab_term: prev_elab,
-          co_ctx,
-          probe_targets: prev_probe_targets,
-          _,
-        }) =>
-        let entry: IncrEval.entry(EvaluatorState.t) = {
-          prev_elab,
-          prev_reuse_map:
-            IncrEval.make_clean(
-              IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
-            ),
-          prev_probe_targets,
-          value: final_value,
-          state: replay_state(state^),
-        };
-
-        switch (outbox) {
-        | Some(outbox) =>
-          outbox := IncrEval.add_outbox_entry(expr_id, entry, outbox^)
-        | None => ()
-        };
+          ~prev,
+          ~reuse_map,
+          ~eval_info,
+          ~id=expr_id,
+        )
+      ) {
+      | Some(entry) =>
+        // Evaluation cache hit: reuse previous result
+        state := EvaluatorState.append(state^, entry.state);
+        update_outbox_current(state^);
+        // Add the entry to the next incremental evaluation cache
         state := EvaluatorState.add_incr_entry(state^, expr_id, entry);
-        Trampoline.return(final_value);
+        // Copy cache entries for every sub-id of the reused subtree from prev
+        state :=
+          {
+            ...state^,
+            incr_eval:
+              IncrEval.copy_descendant_entries(
+                ~root_id=expr_id,
+                ~root=entry.prev_elab,
+                ~prev,
+                state^.incr_eval,
+              ),
+          };
+        Trampoline.return(entry.value);
+      | None =>
+        // Evaluation cache miss: evaluate the expression from scratch
+        let.trampoline final_value =
+          eval_3_record_probe_sample(
+            ~call_stack,
+            ~delegations,
+            ~state,
+            ~expr_id,
+            env,
+            exp,
+          );
+
+        // Record incremental entry if required
+        switch (EvalInfo.find_opt(expr_id, eval_info)) {
+        | None => Trampoline.return(final_value)
+        | Some({
+            elab_term: prev_elab,
+            co_ctx,
+            probe_targets: prev_probe_targets,
+            _,
+          }) =>
+          let entry: IncrEval.entry(EvaluatorState.t) = {
+            prev_elab,
+            prev_reuse_map:
+              IncrEval.make_clean(
+                IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
+              ),
+            prev_probe_targets,
+            value: final_value,
+            state: replay_state(state^),
+          };
+
+          switch (outbox) {
+          | Some(outbox) =>
+            outbox := IncrEval.add_outbox_entry(expr_id, entry, outbox^)
+          | None => ()
+          };
+          state := EvaluatorState.add_incr_entry(state^, expr_id, entry);
+          Trampoline.return(final_value);
+        };
       };
     };
-  };
 
-  // [PERF] We collect separate states for top-level expressions so we can replay those states.
+  /* [PERF] Where the incremental cache works, each expression collects
+     its own state, which eval_4_reuse records in its entry and a reuse
+     replays; inside a call the caller's state is shared. */
   let eval_5_state_merge =
       (~call_stack: CallStack.t, ~delegations, ~state, ~expr_id, env, exp) =>
-    if (call_stack == []) {
+    if (IncrEval.caches_here(call_stack)) {
       let inner_state =
         ref(EvaluatorState.empty_at(parent_state^.step_count));
       let.trampoline final_value =
@@ -481,6 +504,14 @@ type limited_result =
   | LimitedCompleted((Exp.t, EvaluatorState.t))
   | StepLimitExceeded;
 
+let completed = (state: EvaluatorState.t): EvaluatorState.t => {
+  ...state,
+  incr_eval: {
+    ...state.incr_eval,
+    steps: state.step_count,
+  },
+};
+
 let finish = (~env, e: DHExp.t): Exp.t =>
   e |> Substitution.in_exp(env) |> Exp.replace_all_ids;
 
@@ -492,6 +523,10 @@ let prepare_evaluation =
       ~eval_info: EvalInfo.t,
       ~env,
       ~reuse_map: option(IncrEval.reuse_map),
+      /* the reuse pre-pass for THIS request, when the caller already ran
+         it (the worker posts it as the reuse plan): the pass is a full
+         walk of the program and was costing as much as the evaluation */
+      ~reuse_stream: option(IncrEval.t(EvaluatorState.t))=None,
       ~outbox,
       d: DHExp.t,
     )
@@ -518,9 +553,16 @@ let prepare_evaluation =
     IncrEval.is_empty(prev) || !EvalInfo.has_statics(eval_info)
       ? Id.Map.empty
       : Id.Map.map(
-          _ => (),
-          ReusePass.reuse_pass(~prev, ~eval_info, ~env, ~reuse_map, d).
+          (
+            switch (reuse_stream) {
+            | Some(stream) => stream
+            | None =>
+              ReusePass.reuse_pass(~prev, ~eval_info, ~env, ~reuse_map, d)
+            }
+          ).
             entries,
+          ~f=_ =>
+          ()
         );
   let result =
     evaluate(
@@ -559,7 +601,8 @@ let evaluate_and_limit =
       result |> Trampoline.Yielding.start,
     )
   ) {
-  | SliceDone(x) => LimitedCompleted((finish(~env, x), state^))
+  | SliceDone(x, _) =>
+    LimitedCompleted((finish(~env, x), completed(state^)))
   | SliceYielded(_) => StepLimitExceeded
   };
 };
@@ -581,6 +624,7 @@ let start_yielding_evaluation =
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
       ~reuse_map: option(IncrEval.reuse_map)=?,
+      ~reuse_stream: option(IncrEval.t(EvaluatorState.t))=?,
       d: DHExp.t,
     )
     : yielding_evaluation => {
@@ -591,6 +635,7 @@ let start_yielding_evaluation =
       ~eval_info,
       ~env,
       ~reuse_map,
+      ~reuse_stream,
       ~outbox=Some(outbox),
       d,
     );
@@ -614,8 +659,11 @@ let run_yielding_slice =
   switch (
     Trampoline.Yielding.run_slice(~step_budget, evaluation.continuation)
   ) {
-  | SliceDone(x) =>
-    EvaluationCompleted((finish(~env=evaluation.env, x), evaluation.state^))
+  | SliceDone(x, _) =>
+    EvaluationCompleted((
+      finish(~env=evaluation.env, x),
+      completed(evaluation.state^),
+    ))
   | SliceYielded(continuation) =>
     EvaluationYielded({
       ...evaluation,
@@ -628,6 +676,65 @@ let yielding_step_count = (evaluation: yielding_evaluation): int => {
     evaluation.continuation;
   step_counter;
 };
+
+/* evaluate, also returning the work it did: the steps its trampoline
+   actually took. A reused result costs the one step that fetches it. That
+   is not EvaluatorState's step_count, which counts a reused subtree's
+   steps again, to keep probe samples' step bounds in line: step_count is
+   the same with or without reuse, and this is not. Deterministic for a
+   given program and cache, so tests can hold it to a budget
+   (Test_PerfBudgets) where a time would vary with the machine. */
+let evaluate_counting_work_limited =
+    (
+      ~step_limit: int,
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : option(((Exp.t, EvaluatorState.t), int)) => {
+  let (state, result) =
+    prepare_evaluation(
+      ~prev,
+      ~eval_info,
+      ~env,
+      ~reuse_map=None,
+      ~outbox=None,
+      d,
+    );
+  switch (
+    Trampoline.Yielding.run_slice(
+      ~step_budget=step_limit,
+      Trampoline.Yielding.start(result),
+    )
+  ) {
+  | SliceDone(x, steps) =>
+    Some(((finish(~env, x), completed(state^)), steps))
+  | SliceYielded(_) => None
+  };
+};
+
+let evaluate_counting_work =
+    (
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : ((Exp.t, EvaluatorState.t), int) =>
+  switch (
+    evaluate_counting_work_limited(
+      ~step_limit=Int.max_value,
+      ~prev,
+      ~eval_info,
+      ~env,
+      d,
+    )
+  ) {
+  | Some(result) => result
+  /* an unbounded slice runs to the end */
+  | None => failwith("evaluate_counting_work: slice yielded")
+  };
 
 let evaluate =
     (
@@ -649,5 +756,5 @@ let evaluate =
   /* Must be sequenced before reading `state`: running the trampoline is what
      populates it, and tuple components are evaluated right-to-left. */
   let value = finish(~env, Trampoline.run(result));
-  (value, state^);
+  (value, completed(state^));
 };

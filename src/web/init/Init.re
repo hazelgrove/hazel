@@ -24,7 +24,7 @@ let startup: Lazy.t(PersistentData.t) =
     documentation: (
       0,
       documentation_slides
-      |> List.map(((name, content: PersistentZipper.t)) =>
+      |> List.map(~f=((name, content: PersistentZipper.t)) =>
            (
              name,
              {
@@ -39,8 +39,8 @@ let startup: Lazy.t(PersistentData.t) =
 let find_documentation_slide = (name: string) => {
   Lazy.force(startup).documentation
   |> snd
-  |> List.find_opt(((n, _)) => n == name)
-  |> Option.map(snd);
+  |> List.find(~f=((n, _)) => String.equal(n, name))
+  |> Option.map(~f=snd);
 };
 
 let default_documentation_slide_name =
@@ -52,8 +52,9 @@ let default_documentation_slide_name =
 };
 
 /* Derivation slides included in the Documentation mode under the
-   "Derivations" section. The section prefix makes the slide names split
-   into nested dropdowns (matches how "B2T2 / ..." slides work). */
+   "Derivations" section. The folder prefix makes the slide names split into
+   nested dropdowns (matches how "B2T2 / ..." slides work) -- see SlidePath,
+   which owns that encoding. */
 let documentation_drv_slides: list((string, DerivationExercise.spec)) =
   [
     Ex_Conjunction_Commutativity.exercise,
@@ -62,15 +63,20 @@ let documentation_drv_slides: list((string, DerivationExercise.spec)) =
     Ex_Shadowing_And_Closures.exercise,
     Ex_Type_Validation_Derivation.exercise,
   ]
-  |> List.map((spec: DerivationExercise.spec) =>
-       ("Derivations / " ++ spec.title, spec)
+  |> List.map(~f=(spec: DerivationExercise.spec) =>
+       (
+         SlidePath.to_string(
+           SlidePath.mk(~folders=["Derivations"], spec.title),
+         ),
+         spec,
+       )
      );
 
 let find_documentation_drv_spec =
     (name: string): option(DerivationExercise.spec) =>
   documentation_drv_slides
-  |> List.find_opt(((n, _)) => n == name)
-  |> Option.map(snd);
+  |> List.find(~f=((n, _)) => String.equal(n, name))
+  |> Option.map(~f=snd);
 
 let documentation_drv_slide_names = (): list(string) =>
-  List.map(fst, documentation_drv_slides);
+  List.map(~f=fst, documentation_drv_slides);

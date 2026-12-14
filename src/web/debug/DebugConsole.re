@@ -1,4 +1,5 @@
 open Haz3lcore;
+open Poly;
 
 /* This is a place to add ad-hoc debugging print actions.
    It was originally directly in Keyboard, but that added a handler
@@ -27,7 +28,7 @@ let print =
     switch (index) {
     | Some(index) =>
       print("id:" ++ Id.to_string(index));
-      switch (Id.Map.find_opt(index, map)) {
+      switch (Id.Map.find(map, index)) {
       | Some(ci) => print(Language.Info.show(ci))
       | None => print("DEBUG: No CI found for index")
       };
@@ -37,26 +38,24 @@ let print =
   | "F8" =>
     let collect_print_samples =
         ({probes, _}: Language.EvaluatorState.t): list(Language.Sample.t) =>
-      Id.Map.fold(
-        (_, samples, acc) =>
-          List.fold_left(
+      Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
+        List.fold_left(
+          ~f=
             (acc, sample) =>
               sample.Language.Sample.origin == Language.Sample.Print
                 ? [sample, ...acc] : acc,
-            acc,
-            samples,
-          ),
-        probes,
-        [],
+          ~init=acc,
+          samples,
+        )
       );
 
     let collect_print_outputs =
         (state: Language.EvaluatorState.t): list(string) =>
       collect_print_samples(state)
-      |> List.sort((a, b) =>
+      |> List.sort(~compare=(a, b) =>
            Int.compare(a.Language.Sample.seq, b.Language.Sample.seq)
          )
-      |> List.map(sample =>
+      |> List.map(~f=sample =>
            sample.Language.Sample.value
            |> ExpToSegment.exp_to_segment(
                 ~settings=
@@ -71,7 +70,7 @@ let print =
     let print_summary = (state: Language.EvaluatorState.t): option(string) =>
       switch (collect_print_outputs(state)) {
       | [] => None
-      | outputs => Some(String.concat("\n", outputs))
+      | outputs => Some(String.concat(~sep="\n", outputs))
       };
 
     let env_init = Language.Builtins.env_init;

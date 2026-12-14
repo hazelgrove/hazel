@@ -1,4 +1,5 @@
 open Util;
+open Poly;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type buffer =
@@ -28,7 +29,6 @@ type t = {
   smart_rounded: bool,
 };
 
-/* NOTE: backpack no longer uses selection focus */
 let mk =
     (
       ~mode=Normal,

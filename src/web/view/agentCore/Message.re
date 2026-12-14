@@ -99,7 +99,7 @@ module Utils = {
   };
 
   let mk_prompt_message = (content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -115,7 +115,7 @@ module Utils = {
   };
   /** Shown when the user stops the agent or compaction and the HTTP reply arrives later. */
   let mk_response_cancelled_message = (~content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -134,7 +134,7 @@ module Utils = {
       reads the typed payload off the role. Never sent to the API. */
   let mk_slash_command_output_message =
       (~payload: Model.slash_command_payload, ~content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -151,7 +151,7 @@ module Utils = {
   let mk_retry_note_message =
       (~content: string, ~sent_to_api: bool, ~deliver_as_user_on_api: bool)
       : Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     let api_message =
       switch (sent_to_api, deliver_as_user_on_api) {
       | (false, _) => None
@@ -179,7 +179,7 @@ module Utils = {
   };
 
   let mk_developer_notes_message = (content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -208,10 +208,11 @@ module Utils = {
         usage: option(OpenRouter.Reply.Model.usage),
       )
       : Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     let reasoning =
       switch (reasoning) {
-      | Some(s) when String.trim(s) != "" => Some(String.trim(s))
+      | Some(s) when !String.equal(String.strip(s), "") =>
+        Some(String.strip(s))
       | _ => None
       };
     {
@@ -235,16 +236,20 @@ module Utils = {
 
   let mk_tool_result_message =
       (tool_result: AgentToolResult.tool_result): Model.t => {
-    let sanitized_content = String.trim(tool_result.content);
+    let sanitized_content = String.strip(tool_result.content);
 
     let msg =
-      tool_result.success
-        ? "The "
-          ++ tool_result.tool_call.name
-          ++ " tool call with the following arguments was successful and has been applied to the model. "
-          ++ " Arguments: "
-          ++ Yojson.Safe.to_string(tool_result.tool_call.args)
-        : sanitized_content;
+      switch (tool_result.success, tool_result.content_is_payload) {
+      /* the content IS the result (e.g. a read_docs guide) — deliver it */
+      | (true, true) => sanitized_content
+      | (true, false) =>
+        "The "
+        ++ tool_result.tool_call.name
+        ++ " tool call with the following arguments was successful and has been applied to the model. "
+        ++ " Arguments: "
+        ++ Yojson.Safe.to_string(tool_result.tool_call.args)
+      | (false, _) => sanitized_content
+      };
     {
       // This is a message from our backend.
       // Protocols require a tool id to be associated, thus we send this is as an OpenRouter.Tool message.contents
@@ -265,7 +270,7 @@ module Utils = {
   };
 
   let mk_user_message = (content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -290,10 +295,10 @@ module Utils = {
         workbench_content: string,
       )
       : string => {
-    let sanitized_agent_editor_content = String.trim(agent_editor_content);
-    let sanitized_static_errors_content = String.trim(static_errors_content);
-    let sanitized_test_results_content = String.trim(test_results_content);
-    let sanitized_workbench_content = String.trim(workbench_content);
+    let sanitized_agent_editor_content = String.strip(agent_editor_content);
+    let sanitized_static_errors_content = String.strip(static_errors_content);
+    let sanitized_test_results_content = String.strip(test_results_content);
+    let sanitized_workbench_content = String.strip(workbench_content);
 
     let session_mode_label = AgentGlobals.session_mode_label(session_mode);
     let session_mode_block =
@@ -378,7 +383,7 @@ module Utils = {
   };
 
   let mk_api_failure_message = (content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -394,7 +399,7 @@ module Utils = {
 
   /** Summary of prior turns for the API; [method] is shown in the chat UI. */
   let mk_compaction_summary = (~method: string, content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     let api_text =
       "[Prior conversation summary — "
       ++ method
@@ -473,23 +478,11 @@ module Utils = {
               "diff",
               switch (tool_result.diff) {
               | Some(diff) =>
-                switch (diff.new_segment) {
-                | Some(new_segment) =>
+                switch (diff.new_text) {
+                | Some(new_text) =>
                   `Assoc([
-                    (
-                      "old",
-                      `String(
-                        CompositionView.Public.print_segment(
-                          diff.old_segment,
-                        ),
-                      ),
-                    ),
-                    (
-                      "new",
-                      `String(
-                        CompositionView.Public.print_segment(new_segment),
-                      ),
-                    ),
+                    ("old", `String(diff.old_text)),
+                    ("new", `String(new_text)),
                   ])
                 | None => `Null
                 }
@@ -498,17 +491,15 @@ module Utils = {
             ),
             (
               "before",
-              switch (tool_result.before_segment) {
-              | Some(before_segment) =>
-                `String(CompositionView.Public.print_segment(before_segment))
+              switch (tool_result.before_text) {
+              | Some(t) => `String(t)
               | None => `Null
               },
             ),
             (
               "after",
-              switch (tool_result.after_segment) {
-              | Some(after_segment) =>
-                `String(CompositionView.Public.print_segment(after_segment))
+              switch (tool_result.after_text) {
+              | Some(t) => `String(t)
               | None => `Null
               },
             ),

@@ -4,6 +4,7 @@ open Virtual_dom.Vdom;
 open SvgUtil;
 open Measured;
 open SvgUtil.Path;
+open Poly;
 
 /* This module is responsible for drawing the term indication decorations,
  * consisting of hexagonal delimiter decorations and the paths between them */
@@ -23,25 +24,41 @@ let svg =
 
 let shards_of_tiles = (tiles: tile_data) =>
   tiles
-  |> List.concat_map(((_, _, shards)) => shards)
-  |> List.sort((m1, m2) => Point.compare(snd(m1).origin, snd(m2).origin));
+  |> List.concat_map(~f=((_, _, shards)) => shards)
+  |> List.sort(~compare=(m1, m2) =>
+       Point.compare(snd(m1).origin, snd(m2).origin)
+     );
 
 let rep_tips = (tiles: tile_data) => {
   assert(tiles != []);
-  let (_, rep_mold, _) = List.hd(tiles);
+  let (_, rep_mold, _) = List.hd_exn(tiles);
   let (l, r) = rep_mold.nibs;
   let (l, r) = ShardDec.tips_of_shapes((l.shape, r.shape));
   (
-    Option.map(Nib.Shape.direction_of(Left), l),
-    Option.map(Nib.Shape.direction_of(Right), r),
+    Option.map(~f=Nib.Shape.direction_of(Left), l),
+    Option.map(~f=Nib.Shape.direction_of(Right), r),
   );
 };
 
+/* Find the leftmost column for decoration paths.
+ * Uses content_start (first non-whitespace) instead of absolute left edge. */
 let min_col = (~first: Point.t, ~last: Point.t, ~rows: Rows.t): int =>
   min(
     first.col,
-    Rows.min_col(ListUtil.range(~lo=first.row, last.row + 1), rows),
+    Rows.min_content_start(
+      ListUtil.range(~lo=first.row, last.row + 1),
+      rows,
+    ),
   );
+
+/* Truncate a term extent's right edge at a completion clip point
+   (see completion_clip below). */
+let apply_clip = (clip: option(Point.t), r: Point.t): Point.t =>
+  switch (clip) {
+  | Some(c) when Point.compare(c, r) < 0 => c
+  | Some(_)
+  | None => r
+  };
 
 let m_horizontal = (~hx, ~first: Point.t, ~last: Point.t): path => [
   m(~x=0, ~y=1) |> cmdfudge(~x=hx),
@@ -130,22 +147,23 @@ let inner_lines =
     : list(positioned_path) => {
   let horizontals =
     shard_rows
-    |> List.map(ListUtil.neighbors)
+    |> List.map(~f=ListUtil.neighbors)
     |> List.concat_map(
-         List.map(((l, r)) => {
-           let first = snd(l).origin;
-           let last = snd(r).origin;
-           (first, m_horizontal(~hx, ~first, ~last));
-         }),
+         ~f=
+           List.map(~f=((l, r)) => {
+             let first = snd(l).origin;
+             let last = snd(r).origin;
+             (first, m_horizontal(~hx, ~first, ~last));
+           }),
        );
   let verticals =
     shard_rows
     |> ListUtil.neighbors
-    |> List.filter_map(((l, r)) => {
+    |> List.filter_map(~f=((l, r)) => {
          assert(l != []);
          assert(r != []);
-         let first = snd(List.hd(l)).origin;
-         let last = snd(List.hd(r)).origin;
+         let first = snd(List.hd_exn(l)).origin;
+         let last = snd(List.hd_exn(r)).origin;
          if (last.row > first.row) {
            Some((first, m_vertical(~first, ~last, ~min_col, ~hx)));
          } else {
@@ -203,7 +221,7 @@ let paths =
     let shards = shards_of_tiles(tiles);
     assert(shards != []);
     let path_cls = ["child-line", Sort.class_of(sort)] @ line_clss;
-    let hx = abs_float(ShardDec.offset_of(fst(rep_tips(tiles))));
+    let hx = Stdlib.abs_float(ShardDec.offset_of(fst(rep_tips(tiles))));
     let min_col = min_col(~first, ~last, ~rows);
     let shard_rows = Shards.split_by_row(shards);
     List.concat([
@@ -212,14 +230,14 @@ let paths =
         ~hx,
         ~min_col,
         ~first,
-        ~last=snd(List.hd(shards)).origin,
+        ~last=snd(List.hd_exn(shards)).origin,
       )
       |> Option.to_list,
       r_path(~hx, ~min_col, ~first=snd(ListUtil.last(shards)).last, ~last)
       |> Option.to_list,
       inner_lines(~hx, ~min_col, ~shard_rows),
     ])
-    |> List.map(svg(~font_metrics, ~path_cls));
+    |> List.map(~f=svg(~font_metrics, ~path_cls));
   };
 
 /* This draws the shards backing decorations,
@@ -234,22 +252,26 @@ let shards =
     )
     : list(Node.t) =>
   List.concat_map(
-    ((id, mold: Mold.t, shards: list(Shards.shard))) => {
-      let sort = refine_sort(id, mold.out);
-      List.map(
-        ((index: int, measurement: Measured.measurement)) =>
-          ShardDec.simple(
-            ~attr?,
-            {
-              font_metrics,
-              measurement,
-              tips: ShardDec.tips_of_shapes(Mold.nib_shapes(~index, mold)),
-            },
-            Option.to_list(base_clss) @ ["indicated", Sort.class_of(sort)],
-          ),
-        shards,
-      );
-    },
+    ~f=
+      ((id, mold: Mold.t, shards: list(Shards.shard))) => {
+        let sort = refine_sort(id, mold.out);
+        List.map(
+          ~f=
+            ((index: int, measurement: Measured.measurement)) =>
+              ShardDec.simple(
+                ~attr?,
+                {
+                  font_metrics,
+                  measurement,
+                  tips:
+                    ShardDec.tips_of_shapes(Mold.nib_shapes(~index, mold)),
+                },
+                Option.to_list(base_clss)
+                @ ["indicated", Sort.class_of(sort)],
+              ),
+          shards,
+        );
+      },
     tiles,
   );
 
@@ -278,13 +300,15 @@ let tiles_data =
       tile: Tile.t,
     ) => {
   let msg = "Arms.tiles_data";
-  let id = Language.Any.rep_id(Id.Map.find(tile.id, terms));
+  let id = Language.Any.rep_id(Id.Map.find_exn(terms, tile.id));
   let of_tile = (id: Id.t) => {
     open OptUtil.Syntax;
     let+ tile = TermData.root_tile(id, term_data);
-    (id, tile.mold, Measured.find_shards(~msg, tile, measured));
+    (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
-  Id.Map.find(id, terms) |> Language.Any.ids |> List.filter_map(of_tile);
+  Id.Map.find_exn(terms, id)
+  |> Language.Any.ids
+  |> List.filter_map(~f=of_tile);
 };
 
 let term =
@@ -295,45 +319,49 @@ let term =
       ~measured: Measured.t,
       ~font_metrics: FontMetrics.t,
       ~attr: option(list(Attr.t))=?,
+      ~clip_right: option(Point.t)=None,
       tile: Tile.t,
     )
     : list(Node.t) => {
-  let id = Language.Any.rep_id(Id.Map.find(tile.id, terms));
-  let any_term = Id.Map.find(id, terms);
+  let id = Language.Any.rep_id(Id.Map.find_exn(terms, tile.id));
+  let any_term = Id.Map.find_exn(terms, id);
 
   /* Module decoration: semicolons render as lone shards (no arms),
      curly braces render as a pair (arms between braces, excluding semicolons) */
-  let is_module =
-    switch (any_term) {
-    | Exp({term: Module(_), _}) => true
-    | Typ({term: Sig(_), _}) => true
-    | _ => false
-    };
-  let is_semi = tile.label == [";"];
+  let is_module_or_sig = Language.Any.is_module_or_sig(any_term);
+  let is_semi = Tile.is_semi(tile);
   let is_not_semi_tile = ((tid, _, _)) =>
     switch (TermData.root_tile(tid, term_data)) {
-    | Some(t) => t.label != [";"]
+    | Some(t) => !Tile.is_semi(t)
     | None => true
     };
 
-  if (is_module && is_semi) {
-    let msg = "Arms.term";
-    switch (TermData.root_tile(tile.id, term_data)) {
-    | Some(t) =>
+  if (is_module_or_sig && is_semi) {
+    let measured_root = {
+      open OptUtil.Syntax;
+      let* t = TermData.root_tile(tile.id, term_data);
+      /* not measured, e.g. inside a fold */
+      let+ shards = Id.Map.find(measured.tiles, t.id);
+      (t, shards);
+    };
+    switch (measured_root) {
+    | Some((t, tile_shards)) =>
       shards(
         ~refine_sort,
         ~attr?,
         ~font_metrics,
         ~base_clss=None,
-        [(tile.id, t.mold, Measured.find_shards(~msg, t, measured))],
+        [(tile.id, Tile.mold(t), tile_shards)],
       )
     | None => []
     };
   } else {
     switch (TermData.extreme_measures(id, term_data, measured)) {
     | Some((l, r)) =>
+      let r = apply_clip(clip_right, r);
       let tiles = tiles_data(~term_data, ~terms, ~measured, tile);
-      let tiles = is_module ? List.filter(is_not_semi_tile, tiles) : tiles;
+      let tiles =
+        is_module_or_sig ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
       term(
         ~refine_sort,
         ~font_metrics,
@@ -342,7 +370,7 @@ let term =
         (l, r),
         ~attr?,
       );
-    | _ => []
+    | None => []
     };
   };
 };
@@ -352,6 +380,7 @@ let term =
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
+      ~clip_right: option(Point.t)=None,
     ) =>
   term(
     ~refine_sort,
@@ -359,7 +388,82 @@ let term =
     ~terms=syntax.terms,
     ~measured=syntax.measured,
     ~font_metrics,
+    ~clip_right,
   );
+
+/* Completion-curtailed extent: an incomplete tile's raw term runs to
+   wherever the parse absorbed material, but the semantic reading
+   (statics, quiver, errors) closes it where the synthesized closer
+   lands. When the indicated tile's final missing shard is a true
+   closer (convex right), the arm ends at that insertion point — the
+   spot the quiver chip marks — instead of the raw extent. A concave-
+   right final (in, ->) keeps the raw extent: its term legitimately
+   continues past the insertion. No insertion found (e.g. witness
+   consumption) falls back to the raw extent. */
+/* The lazy completion the clip consumers share: forced only when an
+   arm's root tile is actually incomplete. */
+let lazy_completion =
+    (z: Zipper.t): Lazy.t(CanonicalCompletion.completion_result) =>
+  Lazy.from_fun(() =>
+    CanonicalCompletion.for_editor(
+      Zipper.unselect_and_zip(~erase_buffer=true, z),
+    )
+  );
+
+let completion_clip =
+    (
+      ~syntax: CachedSyntax.t,
+      ~completion: Lazy.t(CanonicalCompletion.completion_result),
+      t: Tile.t,
+    )
+    : option(Point.t) =>
+  if (Tile.is_complete(t)) {
+    None;
+  } else {
+    switch (ListUtil.last_opt(Tile.right_missing_shards(t))) {
+    | None => None
+    | Some(sh) =>
+      let i = Tile.r_shard(sh);
+      switch (snd(Mold.nibs(~index=i, Tile.mold(t))).shape) {
+      | Concave(_) => None
+      | Convex =>
+        let result = Lazy.force(completion);
+        let has_shard = (ins: CanonicalCompletion.insertion) =>
+          ins.delimiters
+          |> List.exists(~f=(d: CanonicalCompletion.delimiter_info) =>
+               switch (d.of_shard) {
+               | Some((id, j)) => Id.equal(id, t.id) && j == i
+               | None => false
+               }
+             );
+        switch (List.find(~f=has_shard, result.insertions)) {
+        | None => None
+        | Some(ins) =>
+          switch (CanonicalCompletion.anchor_point(syntax.measured, ins)) {
+          | None => None
+          | Some(p) =>
+            /* the viz anchor walks left past same-tile pieces, so it
+               can sit before the tile's own shards; the extent never
+               shrinks inside the tile's present material */
+            let own_last =
+              Measured.find_shards(
+                ~msg="Arms.completion_clip",
+                t,
+                syntax.measured,
+              )
+              |> List.map(~f=((_, sm): Shards.shard) => sm.last)
+              |> List.fold_left(
+                   ~f=
+                     (acc, pt: Point.t) =>
+                       Point.compare(pt, acc) > 0 ? pt : acc,
+                   ~init=p,
+                 );
+            Some(own_last);
+          }
+        };
+      };
+    };
+  };
 
 let term_range = (~syntax: CachedSyntax.t, p: Piece.t) => {
   switch (p) {
@@ -367,7 +471,8 @@ let term_range = (~syntax: CachedSyntax.t, p: Piece.t) => {
   | Grout(_)
   | Projector(_)
   | Tile(_) =>
-    let id = Language.Any.rep_id(Id.Map.find(Piece.id(p), syntax.terms));
+    let id =
+      Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
     TermData.extreme_measures(id, syntax.term_data, syntax.measured);
   };
 };
@@ -384,7 +489,7 @@ let simple_arm =
       (first, last): (Point.t, Point.t),
     )
     : list(Node.t) => {
-  let hx = abs_float(ShardDec.offset_of(Some(Left))); // always left-convex
+  let hx = Stdlib.abs_float(ShardDec.offset_of(Some(Left))); // always left-convex
   let min_col = min_col(~first, ~last, ~rows);
   switch (l_path(~flip=true, ~hx, ~min_col, ~first, ~last)) {
   | Some((orig, path)) => [
@@ -397,44 +502,52 @@ let simple_arm =
 open Util.WebUtil;
 
 module Errors = {
-  let of_id =
+  /* The nodes drawn for one error/warning id; empty if the id has no
+   * on-screen measurements (e.g. inside a fold). */
+  let nodes_of_id =
       (
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
         ~is_warning=false,
         ~simple_indication=false,
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
         id: Id.t,
       ) =>
-    div_c(
-      is_warning ? "warnings-piece" : "errors-piece",
-      switch (Id.Map.find_opt(id, syntax.projectors)) {
-      | Some(p) =>
-        /* Special case for projectors as they are not in tile map */
-        switch (Id.Map.find_opt(id, syntax.measured.projectors)) {
-        | Some(measurement) => [
-            ShardDec.simple(
-              {
-                font_metrics,
-                tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
-                measurement,
-              },
-              [is_warning ? "warning" : "error"],
-            ),
-          ]
-        | None =>
-          /* This is caused by the statics overloading for exercise mode. The overriding
-           * Exercise mode statics maps are calculated based on splicing together multiple
-           * editors, but error_ids are extracted generically from the statics map, so
-           * there may be error holes that don't occur in the editor being rendered */
-          []
-        }
+    switch (Id.Map.find(syntax.projectors, id)) {
+    | Some(p) =>
+      /* Special case for projectors as they are not in tile map */
+      switch (Id.Map.find(syntax.measured.projectors, id)) {
+      | Some(measurement) => [
+          ShardDec.simple(
+            {
+              font_metrics,
+              tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
+              measurement,
+            },
+            [is_warning ? "warning" : "error"],
+          ),
+        ]
       | None =>
-        switch (TermData.root_tile(id, syntax.term_data)) {
-        /* Simplified style: bare term arm (like indication) in the
-         * error/warning color, over a strokeless term-shaped backing (the
-         * red/orange analog of the probe refractor backing). */
-        | Some(t) when simple_indication =>
+        /* This is caused by the statics overloading for exercise mode. The overriding
+         * Exercise mode statics maps are calculated based on splicing together multiple
+         * editors, but error_ids are extracted generically from the statics map, so
+         * there may be error holes that don't occur in the editor being rendered */
+        []
+      }
+    | None =>
+      switch (TermData.root_tile(id, syntax.term_data)) {
+      /* Simplified style: bare term arm (like indication) in the
+       * error/warning color, over a strokeless term-shaped backing (the
+       * red/orange analog of the probe refractor backing). */
+      | Some(t) when simple_indication =>
+        switch (term_range(~syntax, Piece.Tile(t))) {
+        /* Not measured, e.g. inside a fold (or an exercise-mode editor that
+         * doesn't contain the term). Checking the term's two end points is
+         * enough for the backing below too: a term's segment is either
+         * entirely measured or entirely inside a fold. */
+        | None => []
+        | Some(range) =>
           let backing =
             switch (TermData.segment(id, syntax.term_data)) {
             | Some(seg) =>
@@ -448,27 +561,24 @@ module Errors = {
               )
             | None => []
             };
-          let arm =
-            switch (term_range(~syntax, Piece.Tile(t))) {
-            | Some(range) =>
-              simple_arm(
-                ~font_metrics,
-                ~rows=syntax.measured.rows,
-                ~path_cls=[
-                  "child-line",
-                  "simple",
-                  is_warning ? "warning" : "error",
-                ],
-                range,
-              )
-            | None => []
-            };
-          backing @ arm;
-        | Some(t) => term(~refine_sort, ~syntax, ~font_metrics, t)
-        | None => []
+          backing
+          @ simple_arm(
+              ~font_metrics,
+              ~rows=syntax.measured.rows,
+              ~path_cls=[
+                "child-line",
+                "simple",
+                is_warning ? "warning" : "error",
+              ],
+              range,
+            );
         }
-      },
-    );
+      | Some(t) =>
+        let clip_right = completion_clip(~syntax, ~completion, t);
+        term(~refine_sort, ~syntax, ~font_metrics, ~clip_right, t);
+      | None => []
+      }
+    };
 
   let of_ids =
       (
@@ -477,19 +587,24 @@ module Errors = {
         ~simple_indication=false,
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
         error_ids,
       ) =>
     div_c(
       is_warning ? "warnings" : "errors",
-      List.map(
-        of_id(
-          ~refine_sort,
-          ~is_warning,
-          ~simple_indication,
-          ~font_metrics,
-          ~syntax,
-        ),
-        error_ids,
+      List.map(error_ids, ~f=id =>
+        div_c(
+          is_warning ? "warnings-piece" : "errors-piece",
+          nodes_of_id(
+            ~refine_sort,
+            ~is_warning,
+            ~simple_indication,
+            ~font_metrics,
+            ~syntax,
+            ~completion,
+            id,
+          ),
+        )
       ),
     );
 };
@@ -500,6 +615,7 @@ module Indicated = {
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        ~clip_right: option(Point.t)=None,
         p: Piece.t,
       )
       : list(Node.t) => {
@@ -528,7 +644,7 @@ module Indicated = {
       if (Piece.is_infix_delimiter_op_prefix(p)) {
         [];
       } else {
-        term(~refine_sort, ~font_metrics, ~syntax, t);
+        term(~refine_sort, ~font_metrics, ~syntax, ~clip_right, t);
       }
     };
   };
@@ -538,14 +654,21 @@ module Indicated = {
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       )
       : list(Node.t) =>
-    switch (Indicated.for_decoration(z)) {
-    | _ when z.selection.content != [] => []
-    | Some({piece: p, _}) =>
-      of_piece(~refine_sort, ~font_metrics, ~syntax, p)
-    | _ => []
+    if (z.selection.content != []) {
+      [];
+    } else {
+      switch (Indicated.for_decoration(z)) {
+      | Some({piece: Tile(t) as p, _}) =>
+        let clip_right = completion_clip(~syntax, ~completion, t);
+        of_piece(~refine_sort, ~font_metrics, ~syntax, ~clip_right, p);
+      | Some({piece: p, _}) =>
+        of_piece(~refine_sort, ~font_metrics, ~syntax, p)
+      | None => []
+      };
     };
 
   /* Simplified indication: just the bare term arm (no shard backing), in the
@@ -558,26 +681,32 @@ module Indicated = {
         z: Zipper.t,
       )
       : list(Node.t) =>
-    switch (Indicated.for_decoration(z)) {
-    | _ when z.selection.content != [] => []
-    | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
-      let rep_id =
-        Language.Any.rep_id(Id.Map.find(Piece.id(p), syntax.terms));
-      switch (
-        term_range(~syntax, p),
-        TermData.root_piece(rep_id, syntax.term_data),
-      ) {
-      | (Some(range), Some(root)) =>
-        let sort = refine_sort(rep_id, Piece.sort(root) |> fst);
-        simple_arm(
-          ~font_metrics,
-          ~rows=syntax.measured.rows,
-          ~path_cls=["child-line", Sort.class_of(sort)],
-          range,
-        );
-      | _ => []
+    if (z.selection.content != []) {
+      [];
+    } else {
+      switch (Indicated.for_decoration(z)) {
+      | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
+        let rep_id =
+          Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
+        switch (
+          term_range(~syntax, p),
+          TermData.root_piece(rep_id, syntax.term_data),
+        ) {
+        | (Some(range), Some(root)) =>
+          let sort = refine_sort(rep_id, Piece.sort(root) |> fst);
+          simple_arm(
+            ~font_metrics,
+            ~rows=syntax.measured.rows,
+            ~path_cls=["child-line", Sort.class_of(sort)],
+            range,
+          );
+        | (Some(_), None)
+        | (None, Some(_))
+        | (None, None) => []
+        };
+      | Some(_)
+      | None => []
       };
-    | _ => []
     };
 
   let term =
@@ -586,6 +715,7 @@ module Indicated = {
         ~simple_indication=false,
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       ) => {
     let id = Indicated.index(z) |> Option.value(~default=Id.invalid);
@@ -595,16 +725,17 @@ module Indicated = {
         ? "indication-refractored" : "indication";
     let kind_cls =
       refractor_kind
-      |> Option.map(ProjectorCore.Kind.name)
+      |> Option.map(~f=ProjectorCore.Kind.name)
       |> Option.value(~default="");
-    let cls = kind_cls == "" ? base_cls : base_cls ++ " " ++ kind_cls;
+    let cls =
+      String.equal(kind_cls, "") ? base_cls : base_cls ++ " " ++ kind_cls;
     /* Simplified style suppresses the shard hexagons: regular terms get just
      * the bare arm; refractor terms get nothing here, leaving only the
      * simplified arm and backing drawn by Arms.Refractors. */
     let contents =
       switch (simple_indication, refractor_kind) {
       | (false, _) =>
-        indicated_piece(~refine_sort, ~font_metrics, ~syntax, z)
+        indicated_piece(~refine_sort, ~font_metrics, ~syntax, ~completion, z)
       | (true, Some(_)) => []
       | (true, None) =>
         simple_indicated_arm(~refine_sort, ~font_metrics, ~syntax, z)
@@ -619,13 +750,23 @@ module Refractors = {
         ~id: Id.t,
         ~kind: ProjectorCore.Kind.t,
         ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
         ~font_metrics: FontMetrics.t,
         ~cls: string,
       ) =>
-    switch (Id.Map.find_opt(id, syntax.term_data)) {
+    switch (Id.Map.find(syntax.term_data, id)) {
     | Some(t) =>
       switch (term_range(~syntax, t.root_piece)) {
-      | Some(range) =>
+      | Some((first, last)) =>
+        let last =
+          switch (t.root_piece) {
+          | Tile(rt) =>
+            apply_clip(completion_clip(~syntax, ~completion, rt), last)
+          | Grout(_)
+          | Projector(_)
+          | Secondary(_) => last
+          };
+        let range = (first, last);
         let sort = Piece.sort(t.root_piece) |> fst;
         let kind_cls = ProjectorCore.Kind.name(kind);
         simple_arm(
@@ -638,21 +779,27 @@ module Refractors = {
           ],
           range,
         );
-      | _ => []
+      | None => []
       }
     | None => []
     };
 
   let of_zipper =
-      (~font_metrics: FontMetrics.t, ~syntax: CachedSyntax.t, z: Zipper.t)
+      (
+        ~font_metrics: FontMetrics.t,
+        ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
+        z: Zipper.t,
+      )
       : list(Node.t) =>
     (
       z.refractors.manuals
-      |> List.concat_map(((id, entry: Refractors.entry)) =>
+      |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
              ~kind=entry.kind,
              ~syntax,
+             ~completion,
              ~font_metrics,
              ~cls="manual",
            )
@@ -660,12 +807,13 @@ module Refractors = {
     )
     @ (
       z.refractors.multis.ephemerals
-      |> Id.Map.to_list
-      |> List.concat_map(((id, entry: Refractors.entry)) =>
+      |> Id.Map.to_alist
+      |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
              ~kind=entry.kind,
              ~syntax,
+             ~completion,
              ~font_metrics,
              ~cls=
                Haz3lcore.Indicated.index(z) == Some(id)
@@ -689,6 +837,11 @@ module Refractors = {
     );
 
   let all =
-      (~font_metrics: FontMetrics.t, ~syntax: CachedSyntax.t, z: Zipper.t) =>
-    div_c("refractors", of_zipper(~font_metrics, ~syntax, z));
+      (
+        ~font_metrics: FontMetrics.t,
+        ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
+        z: Zipper.t,
+      ) =>
+    div_c("refractors", of_zipper(~font_metrics, ~syntax, ~completion, z));
 };

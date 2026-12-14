@@ -18,8 +18,36 @@ let tests = (
     test_case("Ascription removal for labels in let pattern", `Quick, () => {
       parse_and_evaluate_test("(a=1)", {|let x : (a=Int) = (a=1) in x|})
     }),
+    test_case("Repeated label ascribed to a labeled tuple type", `Quick, () =>
+      parse_and_evaluate_test("(a=1, a=2)", {|((a=1, a=2) : (a=Int, b=Int))|})
+    ),
     test_case("Labeled tuple field access", `Quick, () =>
       parse_and_evaluate_test("1", {|(a=1,b=2).a|})
+    ),
+    test_case(
+      "A value lifted into a singleton tuple keeps its elaboration's labels",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let f = fun (t : (a=(b=Int, c=Int))) -> t.a.b in f((1, 2))|},
+      )
+    ),
+    test_case(
+      "A module lifted into a singleton tuple runs as if labelled by hand",
+      `Quick,
+      () =>
+      evaluation_test(
+        "lifted module",
+        evaluate(
+          elaborate(
+            parse_exp({|let x : (a=(y=Int)) = (a={ let y = 1 }) in x.a.y|}),
+          ),
+        ),
+        elaborate(
+          parse_exp({|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|}),
+        ),
+      )
     ),
     test_case("Anonymous function with explicit label", `Quick, () => {
       parse_and_evaluate_test(
@@ -45,6 +73,12 @@ in fn("hello")|},
     }),
     test_case("Dot operation for missing label", `Quick, () =>
       parse_and_evaluate_test("(a=1,b=2).c", "(a=1,b=2).c")
+    ),
+    test_case(
+      "Unlabeled pattern binds a labeled element's value, not its label (#2070)",
+      `Quick,
+      () =>
+      parse_and_evaluate_test("3", {|let (a,b,c) = (?=1, 2, b=3) in c|})
     ),
     test_case("Desructuring labeled tuple", `Quick, () =>
       parse_and_evaluate_test(

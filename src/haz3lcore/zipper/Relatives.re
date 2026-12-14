@@ -60,7 +60,7 @@ let parent =
     : option(Piece.t) =>
   ancestors
   |> Ancestors.parent
-  |> Option.map(p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
+  |> Option.map(~f=p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
 
 /* The sort at the current insertion point, accounting for
  * infix operators with heterogeneous child sorts (e.g. type
@@ -87,7 +87,7 @@ let sort = (~root, {siblings: (pre, _), ancestors}: t): Sort.t => {
 
 /* Remold the immediate parent ancestor tile based on its
  * sibling context. This handles cases where completing a
- * bidelimited form (e.g. putting down `(` from backpack to
+ * bidelimited form (e.g. putting down a pending `(` to
  * complete `(...)`) leaves the caret inside, and the parent
  * tile needs a different mold (e.g. `ap(...)` instead of
  * plain parens) to fit its neighbors. */
@@ -114,25 +114,27 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
         r.sort;
       };
     };
-    switch (Form.Molds.try_get(sort, a.label)) {
-    | None
-    | Some([_]) => [(a, sibs), ...rest]
-    | Some(molds) =>
+    switch (Form.remold_candidates(Ancestor.label(a), sort)) {
+    | []
+    | [_] => [(a, sibs), ...rest]
+    | forms =>
       let (pre, _) = sibs;
       let (_, left_shape, _) =
         Segment.shape_affix(Left, pre, Nib.Shape.concave());
       let l_idx = Ancestor.l_shard(a);
       let a =
         switch (
-          molds
-          |> List.filter(mold => {
-               let (l_nib, _) = Mold.nibs(~index=l_idx, mold);
+          forms
+          |> List.filter(~f=((form, sort)) => {
+               let (l_nib, _) =
+                 Mold.nibs(~index=l_idx, Form.mold_of(form, sort));
                Nib.Shape.fits(left_shape, Nib.shape(l_nib));
              })
         ) {
-        | [mold, ..._] => {
+        | [(form, sort), ..._] => {
             ...a,
-            mold,
+            form,
+            sort,
           }
         | [] => a
         };
@@ -177,7 +179,7 @@ let regrout = (d: Direction.t, {siblings, ancestors}: t): t => {
         /* s_l and s_r are same-class here, so a grout fitting one fits
          * both, and at most one shape of grout fits. */
         let fits = g => Grout.fits_shape(g, s_l);
-        let g_l = Option.map(snd, ListUtil.split_last_opt(gs_l));
+        let g_l = Option.map(ListUtil.split_last_opt(gs_l), ~f=snd);
         let g_r = ListUtil.hd_opt(gs_r);
         switch (g_l, g_r) {
         | (Some(gl), Some(gr)) when fits(gl) && fits(gr) =>

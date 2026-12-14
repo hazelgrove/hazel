@@ -19,7 +19,20 @@ type callstack('a, 'b) =
 
 let return = x => Done(x);
 
-let bind = (t, f) => Bind(t, f);
+/* Binding a value that is already done calls the continuation now: no
+   Bind node, no frame on the machine's callstack, no trip through run
+   (about 4% of what evaluating the Scenes slide's woods allocated). It is
+   stack-safe for the evaluator because recursion in the program goes
+   through a Next, which run executes iteratively: Evaluator's req_final
+   wraps each child evaluation in one, and eval_2 each next step (either
+   alone is enough); only a chain of values already done is shortened.
+   Evaluator.Performance's deep-recursion tests guard it. */
+let bind = (t, f) =>
+  switch (t) {
+  | Done(x) => f(x)
+  | Bind(_)
+  | Next(_) => Bind(t, f)
+  };
 
 module Syntax = {
   let (let.trampoline) = (x, f) => bind(x, f);
@@ -50,8 +63,10 @@ module Yielding = {
   type continuation('a) =
     | Continuation(t('b), callstack('b, 'a), int): continuation('a);
 
+  /* A finished slice carries the run's total step count, across all its
+     slices: the work done, which Evaluator.evaluate_counting_work reports. */
   type slice('a) =
-    | SliceDone('a)
+    | SliceDone('a, int)
     | SliceYielded(continuation('a));
 
   let start = t => Continuation(t, Finished, 0);
@@ -95,7 +110,7 @@ module Yielding = {
           )
         | Done(x) =>
           switch (callstack) {
-          | Finished => SliceDone(x)
+          | Finished => SliceDone(x, step_counter)
           | Continue(f, callstack) =>
             run_slice(
               ~step_budget,

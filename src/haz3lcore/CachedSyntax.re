@@ -3,19 +3,10 @@ type t = {
   segment: Segment.t,
   measured: Measured.t,
   selection_ids: list(Id.t),
-  /* The term-derived data structured below, may differ
-   * from the term used for semantics. These terms are identical when
-   * the backpack is empty. If the backpack is non-empty, then when we
-   * make the term for semantics, we attempt to empty the backpack
-   * according to some simple heuristics (~ try to empty it greedily
-   * while moving rightwards from the current caret position).
-   * this is currently necessary to have the cursorinfo/completion
-   * workwhen the backpack is nonempty.
-   *
-   * This is a brittle part of the current implementation. there are
-   * some other comments at some of the weakest joints; the biggest
-   * issue is that dropping the backpack can add/remove grout, causing
-   * certain ids to be present/non-present unexpectedly. */
+  /* May differ from the term used for semantics: with shards missing,
+   * that term is built from the canonically COMPLETED segment
+   * (CanonicalCompletion.for_make_term), so ids may be present/absent
+   * between the two views. */
   term_data: TermData.t,
   terms: TermMap.t,
   /* A list of projector IDs in the order they appear in the segment
@@ -42,7 +33,7 @@ type t = {
   cached_ephemerals: Refractors.Map.t,
   /* Errors reported by projectors (e.g. "can't render as table") */
   projector_errors: Id.Map.t(ProjectorBase.error),
-  cached_backpack: list(Tile.t),
+  missing_shards: list(Tile.t),
   /* Inputs last used to compute shape_map/projector_errors/measured.
    * Kept so `calculate` can detect when statics changed and refresh
    * shapes automatically — callers don't need to plumb that signal. */
@@ -62,10 +53,10 @@ let t_of_yojson = _ => failwith("Editor.Meta.t_of_yojson");
 let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
   Option.value(
     TermData.segment(id, term_data)
-    |> Option.map(Segment.unparenthesize)
-    |> Option.map(Segment.trim_secondary(Left))
-    |> Option.map(Segment.trim_secondary(Right))
-    |> Option.map(Segment.parenthesize),
+    |> Option.map(~f=Segment.unparenthesize)
+    |> Option.map(~f=Segment.trim_secondary(Left))
+    |> Option.map(~f=Segment.trim_secondary(Right))
+    |> Option.map(~f=Segment.parenthesize),
     ~default=
       Base.Secondary({
         id: Id.invalid,
@@ -83,13 +74,15 @@ let mk_refractor_rows =
     )
     : Id.Map.t(int) => {
   let entries =
-    Id.Map.union(
-      (_, _, b) => Some(b),
+    Id.Map.merge_skewed(
       z.refractors.manuals |> Id.Map.of_list,
       z.refractors.multis.ephemerals,
+      ~combine=(~key as _, _, b) =>
+      b
     );
-  Id.Map.filter_map(
-    (id, entry: Refractors.entry) => {
+  Id.Map.filter_mapi(
+    entries,
+    ~f=(~key as id, ~data as entry: Refractors.entry) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
@@ -110,7 +103,6 @@ let mk_refractor_rows =
       | Block(n) => Some(n)
       };
     },
-    entries,
   );
 };
 
@@ -129,7 +121,7 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let refractor_rows =
     mk_refractor_rows(z, term_data, info_map, dyn_map, ~elaborated);
   let measured =
-    Measured.of_segment(segment, projector_shapes, refractor_rows);
+    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
     old: false,
     segment,
@@ -144,7 +136,7 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
     cached_manuals: z.refractors.manuals,
     cached_ephemerals: z.refractors.multis.ephemerals,
     projector_errors,
-    cached_backpack: Segment.global_missing_shards(segment),
+    missing_shards: Segment.global_missing_shards(segment),
     shape_info_map: info_map,
     shape_dyn_map: dyn_map,
     shape_elaborated: elaborated,
@@ -177,7 +169,8 @@ let refresh_shapes =
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
-  let measured = Measured.of_segment(old.segment, shape_map, refractor_rows);
+  let measured =
+    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
   {
     ...old,
     shape_map,
@@ -192,31 +185,34 @@ let refresh_shapes =
   };
 };
 
-/* phys-eq on option(Exp.t): None===None holds but Some(x)===Some(y) is
- * always false (new box), so compare the inner Exp ref. */
+/* phys-eq on option(Exp.t): phys_equal(None, None) holds but Some(x) and
+ * Some(y) never match (new box), so compare the inner Exp ref. */
 let elaborated_phys_eq =
     (a: option(Language.Exp.t), b: option(Language.Exp.t)): bool =>
   switch (a, b) {
   | (None, None) => true
-  | (Some(x), Some(y)) => x === y
+  | (Some(x), Some(y)) => phys_equal(x, y)
   | _ => false
   };
 
 let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
   let refractor_inputs_changed =
-    z.refractors.manuals !== old.cached_manuals
-    || z.refractors.multis.ephemerals !== old.cached_ephemerals;
+    !phys_equal(z.refractors.manuals, old.cached_manuals)
+    || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
   if (old.old) {
     mk(z, ~info_map, ~dyn_map, ~elaborated);
-  } else if (info_map !== old.shape_info_map
-             || dyn_map !== old.shape_dyn_map
+  } else if (!phys_equal(info_map, old.shape_info_map)
+             || !phys_equal(dyn_map, old.shape_dyn_map)
              || !elaborated_phys_eq(elaborated, old.shape_elaborated)
              || refractor_inputs_changed) {
     refresh_shapes(z, info_map, dyn_map, ~elaborated, old);
   } else {
-    {
-      ...old,
-      selection_ids: Selection.selection_ids(z.selection),
-    };
+    let selection_ids = Selection.selection_ids(z.selection);
+    List.equal(Id.equal, selection_ids, old.selection_ids)
+      ? old
+      : {
+        ...old,
+        selection_ids,
+      };
   };
 };

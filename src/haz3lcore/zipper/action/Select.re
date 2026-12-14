@@ -1,6 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 open Zipper;
+open Poly;
 
 let local = (d: Direction.t, z: t): option(t) =>
   if (z.caret == Outer) {
@@ -177,7 +178,7 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     let p =
       switch (d) {
       | Right => ListUtil.last(z.selection.content)
-      | Left => List.hd(z.selection.content)
+      | Left => List.hd_exn(z.selection.content)
       };
     switch (piece_max_idx(p)) {
     | None => z
@@ -228,7 +229,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         );
       | CaretBase.Inner(an) =>
         let locator =
-          Move.shard_locator(Selection.anchor_piece(z.selection));
+          Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
         let z = Zipper.directional_unselect(Left, z);
         Some(
           Move.canonicalize_inner_unselect(
@@ -246,11 +247,11 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         n < max
           ? Some(Zipper.Caret.set(Inner(n + 1), z))
           : Zipper.shrink_selection(z)
-            |> Option.map(Zipper.Caret.set(Outer));
+            |> Option.map(~f=Zipper.Caret.set(Outer));
       | Left =>
         /* n == 0 but not at crossover: more pieces; pop focus-side
          * piece back to siblings and continue at Outer. */
-        Zipper.shrink_selection(z) |> Option.map(Zipper.Caret.set(Outer))
+        Zipper.shrink_selection(z) |> Option.map(~f=Zipper.Caret.set(Outer))
       };
     };
 
@@ -288,7 +289,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           };
         if (crossover_at_edge) {
           let locator =
-            Move.shard_locator(Selection.anchor_piece(z.selection));
+            Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
           let z = Zipper.directional_unselect(Left, z);
           Some(
             Move.canonicalize_inner_unselect(
@@ -409,13 +410,19 @@ let current_term_id = (z: t): option(Id.t) => {
   | Grout(_)
   | Projector(_) => Some(Piece.id(p))
   | Tile(t) =>
-    switch (t.label, Zipper.parent(z)) {
-    | ([","], Some(Tile({label: ["[", "]"] | ["(", ")"], id, _}))) =>
+    switch (t.form, Zipper.parent(z)) {
+    | (
+        Form.Compound(Comma),
+        Some(Tile({form: Form.Compound(ListLit | Parens | Ap), id, _})),
+      ) =>
       Some(id)
-    | (["|", "=>"], Some(Tile({label: ["case", "end"], id, _})))
+    | (
+        Form.Compound(Rule),
+        Some(Tile({form: Form.Compound(Case), id, _})),
+      )
         when rel == Sibling =>
       Some(id)
-    | (["|", "=>"], Some(Tile({label: ["|", "=>"], _})))
+    | (Form.Compound(Rule), Some(Tile({form: Form.Compound(Rule), _})))
         when rel == Parent =>
       switch (z.relatives.ancestors) {
       | [_, (gp, _), ..._] => Some(gp.id)
@@ -474,18 +481,22 @@ let containing_rule = (z: t): option(t) => {
   };
   let rule_or_end_of_seg_to_right =
     fun
-    | (_, None | Some(Piece.Tile({label: ["|", "=>"], _}))) => true
+    | (_, None) => true
+    | (_, Some(Piece.Tile({form: Form.Compound(Rule), _}))) => true
     | _ => false;
   let grow_right_until_case_or_rule = z =>
     Zipper.do_until_piece(grow_left_by_piece, rule_or_end_of_seg_to_right, z);
-  let secondary_to_left =
-    fun
-    | (Some(Piece.Secondary(_)), _) => true
-    | _ => false;
-  let shrink_past_secondary = z =>
-    !secondary_to_left(Siblings.neighbors(z.relatives.siblings))
-      ? Some(z)
-      : Zipper.do_until_piece(shrink_right_by_piece, secondary_to_left, z);
+  /* shrink while the selection still ENDS in secondaries: the grow
+     pass swept up the trailing linebreak + next line's indentation */
+  let rec shrink_past_secondary = (z: t): option(t) =>
+    switch (ListUtil.last_opt(z.selection.content)) {
+    | Some(Piece.Secondary(_)) =>
+      switch (shrink_right_by_piece(z)) {
+      | Some(z) => shrink_past_secondary(z)
+      | None => Some(z)
+      }
+    | _ => Some(z)
+    };
   let* z = current_tile(z);
   let* z = grow_right_until_case_or_rule(z);
   let* z = shrink_past_secondary(z);
@@ -502,7 +513,7 @@ let piece_matches_shard = (piece: Piece.t, shard: Piece.t): bool =>
       Id.equal(t1.id, t2.id)
       && (
         switch (t2.shards) {
-        | [s] => List.mem(s, t1.shards)
+        | [s] => List.mem(t1.shards, s, ~equal=Poly.equal)
         | _ => false
         }
       )
@@ -540,10 +551,11 @@ let current_term =
     ) => {
   let* {piece: p, _} = Indicated.for_decoration(z);
   switch (p) {
-  | Tile({label: ["let" | "type" | "module", "=", "in"], _})
+  | Tile({form: Form.Compound(Let | TypeAlias | ModuleExp), _})
       when defs_exclude_bodies =>
     current_tile(z)
-  | Tile({label: ["|", "=>"], _}) when case_rules => containing_rule(z)
+  | Tile({form: Form.Compound(Rule), _}) when case_rules =>
+    containing_rule(z)
   | _ =>
     let* id = current_term_id(z);
     switch (TermData.extreme_ids(id, term_data)) {
@@ -658,8 +670,7 @@ let def_body_indicated =
 let parent_is_rule = (z: t, info_map): option(Id.t) => {
   let is_case_or_rule = (p: Piece.t) =>
     switch (p) {
-    | Tile({label: ["case", "end"], _}) => true
-    | Tile({label: ["|", "=>"], _}) => true
+    | Tile({form: Form.Compound(Case | Rule), _}) => true
     | _ => false
     };
   let move_left_until_case_or_rule =
@@ -673,7 +684,7 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
     let* z = move_left_until_case_or_rule(z);
     let* {piece: p, _} = Indicated.for_decoration(z);
     switch (p) {
-    | Tile({label: ["|", "=>"], id, _}) => Some(id)
+    | Tile({form: Form.Compound(Rule), id, _}) => Some(id)
     | _ => None
     };
   };
@@ -701,14 +712,14 @@ let parent_term_id = (z: t, info_map) => {
 
 let is_rule_tile =
   fun
-  | Piece.Tile({label: ["|", "=>"], _}) => true
+  | Piece.Tile({form: Form.Compound(Rule), _}) => true
   | _ => false;
 
 /* Check if id has a module item cls (ModLet, ModType, etc.).
  * Module items are elaborated as nested Lets, so they need
  * special handling to avoid escalating between siblings. */
 let has_mod_cls = (id, info_map) =>
-  switch (Id.Map.find_opt(id, info_map)) {
+  switch (Id.Map.find(info_map, id)) {
   | Some(
       Language.Statics.Info.InfoExp({
         cls: Mod(ModLet | ModType | ModuleMod | ModExp),
@@ -716,7 +727,16 @@ let has_mod_cls = (id, info_map) =>
       }),
     ) =>
     true
-  | _ => false
+  | Some(
+      Language.Statics.Info.(
+        InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_)
+      ),
+    )
+  | None => false
   };
 
 /* Check if from_id is the body of the definition at parent_id.
@@ -788,7 +808,7 @@ let escalate_from_term =
      * Left siblings are in document order, so reverse to
      * find the nearest one first. */
     let enclosing_rule =
-      fst(z.relatives.siblings) |> List.rev |> List.find_opt(is_rule_tile);
+      fst(z.relatives.siblings) |> List.rev |> List.find(~f=is_rule_tile);
     switch (enclosing_rule) {
     | Some(p) => select_as_parent(Piece.id(p), z, term_data, info_map)
     | None => select_as_parent(parent_id, z, term_data, info_map)
@@ -815,7 +835,7 @@ let select_enclosing_term =
     current_term(term_data, ~defs_exclude_bodies=true, ~case_rules=true, z)
   | sel =>
     let z0 = Zipper.unselect(z);
-    if (List.exists(is_rule_tile, sel)) {
+    if (List.exists(~f=is_rule_tile, sel)) {
       /* Rule → case: rules aren't terms in term_data,
        * so escalate to the parent case expression */
       let* p = Zipper.parent(z0);
@@ -837,7 +857,7 @@ let select_enclosing_term =
         | None => false
         };
       if (sel_matches) {
-        let* info = Id.Map.find_opt(root_id, info_map);
+        let* info = Id.Map.find(info_map, root_id);
         let* parent_id = Language.Info.ancestors_of(info) |> ListUtil.hd_opt;
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {
@@ -927,10 +947,10 @@ let to_point =
     | ByToken => local
     | BySmart => local_smart
     };
-  switch (Zipper.do_towards_point(~measured, ~anchor, step, goal, z)) {
-  | None => Some(z)
-  | Some(z) => Some(z)
-  };
+  Some(
+    Zipper.do_towards_point(~measured, ~anchor, step, goal, z)
+    |> Option.value(~default=z),
+  );
 };
 
 let to_start: t => t = Zipper.do_to_extreme(local(Left));
@@ -940,4 +960,9 @@ let to_end: t => t = Zipper.do_to_extreme(local(Right));
 let all = (z: t): t => z |> Move.to_start |> to_end;
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
-  Zipper.do_until_linebreak(local(d), d, z);
+  Zipper.do_until_text_linebreak(
+    (d, z) =>
+      Zipper.multiline_step(d, z) ? local_by_char(d, z) : local(d, z),
+    d,
+    z,
+  );

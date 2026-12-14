@@ -7,7 +7,7 @@ open Util;
 /* Viewport culling for projectors/refractors.
  * None = no culling (all visible), Some(range) = only show in range */
 module VisibleRows = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type t = {
     first: int,
     last: int,
@@ -59,6 +59,11 @@ module Action = {
     | Set(Settings.Update.t)
     | SetAgentGlobals(AgentGlobals.Update.action)
     | JumpToTile(Haz3lcore.Id.t) // Perform(Select(Term(Id(id, Left))))
+    /* Selects the tile in the editor holding the selection when that editor
+       has it, as a binding link in the cursor inspector names a tile beside
+       the cursor (in a stepper step, a tile of that step); otherwise as
+       JumpToTile. */
+    | JumpToTileInActiveEditor(Haz3lcore.Id.t)
     | InitImportAll([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImportAll(option(string))
     | ExportForInit
@@ -67,6 +72,7 @@ module Action = {
     | Redo // global actions so they can be accessed by the command palette
     | Log(log)
     | SetMetaDown(bool)
+    | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
     | RethrowException
     | ClearException
@@ -82,6 +88,8 @@ module Model = {
     font_metrics: FontMetrics.t,
     meta_down: bool,
     visible_rows: option(VisibleRows.t),
+    /* the settings panel's filter text; not saved */
+    settings_filter: string,
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
@@ -107,6 +115,7 @@ module Model = {
     font_metrics,
     meta_down: false,
     visible_rows: None,
+    settings_filter: "",
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),

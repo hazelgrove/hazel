@@ -14,18 +14,48 @@ let mk_measurement = (origin: Point.t, last: Point.t): measurement => {
   last,
 };
 
+/* Internal comment newlines reset the column, unlike Point.add. Deferred
+   projector rows belong at the first newline and are included in m.last. */
+let point_in_token = (m: measurement, token: string, count: int): Point.t =>
+  if (!String.contains(token, '\n')) {
+    Point.add(
+      m.origin,
+      Point.mk(~row=0, ~col=Token.prefix_columns(token, count)),
+    );
+  } else {
+    let (prefix, _) = Token.split_nth(token, count);
+    let lines = String.split(prefix, ~on='\n');
+    let row = List.length(lines) - 1;
+    let extra = m.last.row - m.origin.row - StringUtil.num_linebreaks(token);
+    {
+      row: m.origin.row + row + (row == 0 ? 0 : max(0, extra)),
+      col:
+        (row == 0 ? m.origin.col : 0) + Token.columns(ListUtil.last(lines)),
+    };
+  };
+
 module Rows = {
   include IntMap;
+  /* content_start: column of first non-whitespace piece on row
+   * content_end: column after last non-whitespace piece on row
+   * max_col: absolute rightmost column (including whitespace)
+   * For all-whitespace rows: content_start = max_col, content_end = 0 */
   type shape = {
-    indent: col,
+    content_start: col,
+    content_end: col,
     max_col: col,
   };
   type t = IntMap.t(shape);
 
-  let min_col = (rs: list(row), map: t) =>
+  let min_content_start = (rs: list(row), map: t) =>
     rs
-    |> List.map(r => find(r, map).indent)
-    |> List.fold_left(min, Int.max_int);
+    |> List.map(~f=r => find(r, map).content_start)
+    |> List.fold_left(~f=min, ~init=Int.max_value);
+
+  let max_content_end = (rs: list(row), map: t) =>
+    rs
+    |> List.map(~f=r => find(r, map).content_end)
+    |> List.fold_left(~f=max, ~init=0);
 };
 
 module Shards = {
@@ -42,7 +72,7 @@ module Shards = {
       switch (split_by_row(tl)) {
       | [] => [[hd]]
       | [row, ...rows] =>
-        snd(List.hd(row)).origin.row == snd(hd).origin.row
+        snd(List.hd_exn(row)).origin.row == snd(hd).origin.row
           ? [[hd, ...row], ...rows] : [[hd], row, ...rows]
       };
 };
@@ -69,29 +99,31 @@ let add_s = (id: Id.t, i: int, m, map) => {
   ...map,
   tiles:
     map.tiles
-    |> Id.Map.update(
+    |> Id.Map.change(
+         _,
          id,
-         fun
-         | None => Some([(i, m)])
-         | Some(ms) =>
-           Some(
-             [(i, m), ...ms]
-             |> List.sort(((i, _), (j, _)) => Int.compare(i, j)),
-           ),
+         ~f=
+           fun
+           | None => Some([(i, m)])
+           | Some(ms) =>
+             Some(
+               [(i, m), ...ms]
+               |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j)),
+             ),
        ),
 };
 
 let add_g = (g: Grout.t, m, map) => {
   ...map,
-  grout: map.grout |> Id.Map.add(g.id, m),
+  grout: map.grout |> Id.Map.set(~key=g.id, ~data=m),
 };
 let add_w = (w: Secondary.t, m, map) => {
   ...map,
-  secondary: map.secondary |> Id.Map.add(w.id, m),
+  secondary: map.secondary |> Id.Map.set(~key=w.id, ~data=m),
 };
 let add_pr = (p: Base.projector, m, map) => {
   ...map,
-  projectors: map.projectors |> Id.Map.add(p.id, m),
+  projectors: map.projectors |> Id.Map.set(~key=p.id, ~data=m),
 };
 
 let add_row = (row: int, shape: Rows.shape, map) => {
@@ -99,19 +131,13 @@ let add_row = (row: int, shape: Rows.shape, map) => {
   rows: Rows.add(row, shape, map.rows),
 };
 
-let rec add_n_rows = (origin: Point.t, row_indent, n, map: t): t =>
+let rec add_n_rows = (origin: Point.t, shape: Rows.shape, n, map: t): t =>
   switch (n) {
   | 0 => map
   | _ =>
     map
-    |> add_n_rows(origin, row_indent, n - 1)
-    |> add_row(
-         origin.row + n - 1,
-         {
-           indent: row_indent,
-           max_col: origin.col,
-         },
-       )
+    |> add_n_rows(origin, shape, n - 1)
+    |> add_row(origin.row + n - 1, shape)
   };
 
 let add_piece_row = (_row: int, seg: list(Piece.t), map) => {
@@ -130,23 +156,23 @@ let rec add_n_empty_piece_rows = (n: int, map) =>
 let total_rows = (map: t): int => List.length(map.piece_rows);
 
 let find_shards = (~msg="", t: Tile.t, map) =>
-  try(Id.Map.find(t.id, map.tiles)) {
+  try(Id.Map.find_exn(map.tiles, t.id)) {
   | _ => failwith("find_shards: " ++ msg)
   };
 let find_w = (~msg="", w: Secondary.t, map): measurement =>
-  try(Id.Map.find(w.id, map.secondary)) {
+  try(Id.Map.find_exn(map.secondary, w.id)) {
   | _ => failwith("find_w: " ++ msg)
   };
 let find_g = (~msg="", g: Grout.t, map): measurement =>
-  try(Id.Map.find(g.id, map.grout)) {
+  try(Id.Map.find_exn(map.grout, g.id)) {
   | _ => failwith("find_g: " ++ msg)
   };
 let find_pr = (~msg="", p: Base.projector, map): measurement =>
-  try(Id.Map.find(p.id, map.projectors)) {
+  try(Id.Map.find_exn(map.projectors, p.id)) {
   | _ => failwith("find_g: " ++ msg)
   };
 let find_pr_opt = (p: Base.projector, map): option(measurement) =>
-  Id.Map.find_opt(p.id, map.projectors);
+  Id.Map.find(map.projectors, p.id);
 // returns the measurement spanning the whole tile
 let find_t = (t: Tile.t, map): measurement => {
   let shards = find_shards(t, map);
@@ -176,17 +202,21 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
 
-let find_by_id = (id: Id.t, map: t): option(measurement) => {
-  switch (Id.Map.find_opt(id, map.secondary)) {
+let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
+  switch (Id.Map.find(map.secondary, id)) {
   | Some(m) => Some(m)
   | None =>
-    switch (Id.Map.find_opt(id, map.grout)) {
+    switch (Id.Map.find(map.grout, id)) {
     | Some(m) => Some(m)
     | None =>
-      switch (Id.Map.find_opt(id, map.tiles)) {
+      switch (Id.Map.find(map.tiles, id)) {
       | Some(shards) =>
         let first =
-          ListUtil.assoc_err(List.hd(shards) |> fst, shards, "find_by_id");
+          ListUtil.assoc_err(
+            List.hd_exn(shards) |> fst,
+            shards,
+            "find_by_id",
+          );
         let last =
           ListUtil.assoc_err(
             ListUtil.last(shards) |> fst,
@@ -197,22 +227,62 @@ let find_by_id = (id: Id.t, map: t): option(measurement) => {
           origin: first.origin,
           last: last.last,
         });
-      | None =>
-        switch (Id.Map.find_opt(id, map.projectors)) {
-        | Some(m) => Some(m)
-        | None =>
-          Printf.printf(
-            "Measured.WARNING: id %s not found",
-            Id.to_string(id),
-          );
-          None;
-        }
+      | None => Id.Map.find(map.projectors, id)
       }
     }
   };
 };
 
-type acc = (Segment.t, int, Point.t, t);
+let find_by_id = (id: Id.t, map: t): option(measurement) => {
+  let m = find_opt_by_id(id, map);
+  if (Option.is_none(m)) {
+    printf("Measured.WARNING: id %s not found", Id.to_string(id));
+  };
+  m;
+};
+
+/* Content bounds of the row currently being measured */
+type row_content_ = {
+  start_opt: option(int), /* column of first non-whitespace, None if none yet */
+  end_col: int /* column after last non-whitespace */
+};
+
+type measure_acc = {
+  seg: Segment.t, /* pieces accumulated on current row (reversed) */
+  pos: Point.t,
+  map: t,
+  row_content: row_content_,
+};
+
+let empty_row_content_: row_content_ = {
+  start_opt: None,
+  end_col: 0,
+};
+
+/* Extend content bounds; call only for non-whitespace pieces */
+let update_row_content_ =
+    (rc: row_content_, origin: Point.t, size: Point.t): row_content_ => {
+  let col = origin.col;
+  let end_col = col + size.col;
+  {
+    start_opt:
+      switch (rc.start_opt) {
+      | None => Some(col)
+      | Some(c) => Some(min(c, col))
+      },
+    end_col: max(rc.end_col, end_col),
+  };
+};
+
+let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
+  content_start:
+    switch (rc.start_opt) {
+    | Some(c) => c
+    | None => max_col /* all whitespace row */
+    },
+  content_end: rc.end_col,
+  max_col,
+};
 
 module MkDeferredLinebreaks = () => {
   /* Tab projectors add linebreaks after the end of the line
@@ -252,27 +322,12 @@ module MkDeferredLinebreaks = () => {
 
 let of_segment_inner =
     (
-      indent_level: Id.Map.t(int),
-      is_single_line: bool,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
     )
     : t => {
   module DeferredLinebreaks = MkDeferredLinebreaks();
-
-  let indent_level =
-    Id.Map.is_empty(indent_level) && !is_single_line
-      ? Indentation.level_map(seg) : indent_level;
-
-  let indent_of_linebreak = (w: Secondary.t): option(int) =>
-    Secondary.is_linebreak(w) ? Id.Map.find_opt(w.id, indent_level) : None;
-
-  let calc = (indent: int, origin: Point.t, map: t, size: Point.t) => {
-    let last = Point.add(origin, size);
-    let map = add_n_rows(origin, indent, size.row, map);
-    (mk_measurement(origin, last), map);
-  };
 
   let shardify = (t: Tile.t, idx: int): Tile.t => {
     {
@@ -282,98 +337,176 @@ let of_segment_inner =
     };
   };
 
-  let add_shard = ((seg, indent, origin, map): acc, t: Tile.t, idx: int) => {
-    let size = Token.bounding_box(List.nth(t.label, idx));
-    let (measure, map) = calc(indent, origin, map, size);
-    (
-      [Piece.Tile(shardify(t, idx)), ...seg],
-      indent,
-      measure.last,
-      add_s(t.id, idx, measure, map),
-    );
+  /* Measure a piece, recording `shape` for each row it spans */
+  let calc_with_shape =
+      (shape: Rows.shape, origin: Point.t, map: t, size: Point.t) => {
+    let last = Point.add(origin, size);
+    let map = add_n_rows(origin, shape, size.row, map);
+    (mk_measurement(origin, last), map);
   };
 
-  let add_grout = ((seg, indent, origin, map): acc, g: Grout.t) => {
+  /* Measure a piece that stays on its row; records no row shapes */
+  let calc_inline = (origin: Point.t, map: t, size: Point.t) => {
+    let last = Point.add(origin, size);
+    (mk_measurement(origin, last), map);
+  };
+
+  let add_shard = (acc: measure_acc, t: Tile.t, idx: int): measure_acc => {
+    let size = Token.bounding_box(Tile.token(t, idx));
+    let (measure, map) = calc_inline(acc.pos, acc.map, size);
+    {
+      seg: [Piece.Tile(shardify(t, idx)), ...acc.seg],
+      pos: measure.last,
+      map: add_s(t.id, idx, measure, map),
+      row_content: update_row_content_(acc.row_content, acc.pos, size),
+    };
+  };
+
+  let add_grout = (acc: measure_acc, g: Grout.t): measure_acc => {
     let size = Point.mk(~row=0, ~col=1);
-    let (measure, map) = calc(indent, origin, map, size);
-    (
-      [Piece.Grout(g), ...seg],
-      indent,
-      measure.last,
-      add_g(g, measure, map),
-    );
+    let (measure, map) = calc_inline(acc.pos, acc.map, size);
+    {
+      seg: [Piece.Grout(g), ...acc.seg],
+      pos: measure.last,
+      map: add_g(g, measure, map),
+      row_content: update_row_content_(acc.row_content, acc.pos, size),
+    };
   };
 
-  let add_projector = ((seg, indent, origin, map): acc, pr: Base.projector) => {
+  let add_projector = (acc: measure_acc, pr: Base.projector): measure_acc => {
     let size = DeferredLinebreaks.of_projector(pr, shape_map);
-    let shape = ProjectorCore.Shape.Map.lookup(pr.id, shape_map);
-    let indent =
-      switch (shape.vertical) {
-      | Inline
-      | Block(0)
-      | Tab(_) => indent
-      | Block(_) => origin.col
+    if (size.row == 0) {
+      /* Inline projector - stays on current row */
+      let (measure, map) = calc_inline(acc.pos, acc.map, size);
+      {
+        seg: [Piece.Projector(pr), ...acc.seg],
+        pos: measure.last,
+        map: add_pr(pr, measure, map),
+        row_content: update_row_content_(acc.row_content, acc.pos, size),
       };
-    let (measure, map) = calc(indent, origin, map, size);
-    let map =
-      size.row == 0
-        ? map
-        : add_piece_row(origin.row, [Piece.Projector(pr), ...seg], map);
-    let map = size.row == 0 ? map : add_n_empty_piece_rows(size.row - 1, map);
-    let seg = size.row == 0 ? [Piece.Projector(pr), ...seg] : [];
-    (seg, indent, measure.last, add_pr(pr, measure, map));
+    } else {
+      /* Multi-line projector - finishes current row, adds new rows */
+      let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
+      let (measure, map) =
+        calc_with_shape(row_shape, acc.pos, acc.map, size);
+      let map =
+        add_piece_row(acc.pos.row, [Piece.Projector(pr), ...acc.seg], map);
+      let map = add_n_empty_piece_rows(size.row - 1, map);
+      {
+        seg: [],
+        pos: measure.last,
+        map: add_pr(pr, measure, map),
+        row_content: empty_row_content_,
+      };
+    };
   };
 
-  let add_secondary = ((seg, prev_indent, origin, map): acc, w: Secondary.t) => {
-    let (seg, new_indent, size, map) =
-      switch (indent_of_linebreak(w)) {
-      | Some(new_indent) =>
-        let size =
-          Point.mk(
-            ~row=DeferredLinebreaks.of_secondary(),
-            ~col=new_indent - origin.col,
-          );
-        // add seg to map and reset seg
-        let map =
-          add_piece_row(
-            origin.row,
-            seg @ [Piece.Secondary(Secondary.mk_newline(Id.mk()))], /* NOTE: These linebreaks don't actually occur in the surface syntax */
-            map,
-          );
-        let map =
-          size.row == 0 ? map : add_n_empty_piece_rows(size.row - 1, map);
-        ([], new_indent, size, map);
-      | None =>
-        let size = Point.mk(~row=0, ~col=Secondary.columns(w));
-        ([Piece.Secondary(w), ...seg], prev_indent, size, map);
+  let add_secondary = (acc: measure_acc, w: Secondary.t): measure_acc =>
+    if (Secondary.is_linebreak(w)) {
+      /* Linebreak: finish current row with its shape, start new row */
+      let num_rows = DeferredLinebreaks.of_secondary();
+      let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
+      let size = Point.mk(~row=num_rows, ~col=0 - acc.pos.col);
+      let (measure, map) =
+        calc_with_shape(row_shape, acc.pos, acc.map, size);
+      let map =
+        add_piece_row(
+          acc.pos.row,
+          acc.seg @ [Piece.Secondary(Secondary.mk_newline(Id.mk()))],
+          map,
+        ); /* NOTE: These linebreaks don't actually occur in the surface syntax */
+      let map =
+        num_rows == 0 ? map : add_n_empty_piece_rows(num_rows - 1, map);
+      {
+        seg: [],
+        pos: measure.last,
+        map: add_w(w, measure, map),
+        row_content: empty_row_content_,
       };
-    let (measure, map) = calc(prev_indent, origin, map, size);
-    (seg, new_indent, measure.last, add_w(w, measure, map));
-  };
+    } else if (Secondary.is_space(w)) {
+      /* Space: add to segment but don't update content bounds */
+      let size = Point.mk(~row=0, ~col=Secondary.columns(w));
+      let (measure, map) = calc_inline(acc.pos, acc.map, size);
+      {
+        seg: [Piece.Secondary(w), ...acc.seg],
+        pos: measure.last,
+        map: add_w(w, measure, map),
+        row_content: acc.row_content,
+      };
+    } else {
+      /* A comment contributes real content on every line it spans. Keep
+         the same piece in each row so row consumers can see the comment. */
+      let lines = String.split(Secondary.get_string(w.content), ~on='\n');
+      let rec add_lines = (acc: measure_acc, lines) =>
+        switch (lines) {
+        | [] => acc
+        | [line, ...rest] =>
+          let size = Point.mk(~row=0, ~col=Token.columns(line));
+          let pos = Point.add(acc.pos, size);
+          let row_content =
+            update_row_content_(acc.row_content, acc.pos, size);
+          let seg = [Piece.Secondary(w), ...acc.seg];
+          switch (rest) {
+          | [] => {
+              ...acc,
+              pos,
+              row_content,
+              seg,
+            }
+          | _ =>
+            let num_rows = DeferredLinebreaks.of_secondary();
+            let shape = shape_of_row_content_(row_content, pos.col);
+            let map =
+              acc.map
+              |> add_n_rows(pos, shape, num_rows)
+              |> add_piece_row(pos.row, seg)
+              |> add_n_empty_piece_rows(num_rows - 1);
+            add_lines(
+              {
+                seg: [],
+                pos: Point.mk(~row=pos.row + num_rows, ~col=0),
+                map,
+                row_content: empty_row_content_,
+              },
+              rest,
+            );
+          };
+        };
+      let result = add_lines(acc, lines);
+      {
+        ...result,
+        map: add_w(w, mk_measurement(acc.pos, result.pos), result.map),
+      };
+    };
 
-  let add_top_level = ((seg, indent, origin, map): acc, ~top_level: bool) => {
+  let add_top_level = (acc: measure_acc, ~top_level: bool): measure_acc => {
     let map =
       top_level
         ? {
           let g = DeferredLinebreaks.of_secondary();
-          add_n_rows(origin, indent, g, map)
+          let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
+          add_n_rows(acc.pos, row_shape, g, acc.map)
           |> add_piece_row(
-               origin.row,
-               seg @ [Piece.Secondary(Secondary.mk_newline(Id.mk()))], /* NOTE: These linebreaks don't actually occur in the surface syntax */
+               acc.pos.row,
+               acc.seg @ [Piece.Secondary(Secondary.mk_newline(Id.mk()))], /* NOTE: These linebreaks don't actually occur in the surface syntax */
                _,
              )
           |> add_n_empty_piece_rows(g - 1);
         }
-        : map;
-    (seg, indent, origin, map);
+        : acc.map;
+    {
+      ...acc,
+      map,
+    };
   };
 
-  let rec go = (~top_level: bool, acc: acc, seg: Segment.t): acc =>
+  let rec go =
+          (~top_level: bool, acc: measure_acc, seg: Segment.t): measure_acc =>
     switch (seg) {
     | [] => add_top_level(~top_level, acc)
     | [hd, ...tl] => go(~top_level, of_piece(acc, hd), tl)
     }
-  and of_piece = (acc: acc, p: Piece.t): acc =>
+  and of_piece = (acc: measure_acc, p: Piece.t): measure_acc =>
     switch (p) {
     | Secondary(w) => add_secondary(acc, w)
     | Grout(g) => add_grout(acc, g)
@@ -388,7 +521,7 @@ let of_segment_inner =
           (acc, seg) => add_shard(go(~top_level=false, acc, seg), t),
           Aba.mk(t.shards, t.children),
         );
-      switch (Id.Map.find_opt(t.id, refractor_rows)) {
+      switch (Id.Map.find(refractor_rows, t.id)) {
       | Some(n) =>
         DeferredLinebreaks.update(n) |> ignore;
         ();
@@ -396,26 +529,65 @@ let of_segment_inner =
       };
       acc;
     };
-  let (_, _, _, map) = go(~top_level=true, ([], 0, Point.zero, empty), seg);
-  map;
+  let initial_acc = {
+    seg: [],
+    pos: Point.zero,
+    map: empty,
+    row_content: empty_row_content_,
+  };
+  go(~top_level=true, initial_acc, seg).map;
 };
+
+/* Separate LRU caches so small, high-churn callers (ProbeProj sample
+   values, ProjectorView snippets, CodeViewable, Printer) cannot evict
+   the main editor's whole-program measurement. Each memo keys on all
+   three arguments: memoizing the curried of_segment_inner cached only
+   its partial application on the segment (and, unbounded, kept every
+   segment it saw alive), so every call measured again. */
+
+/* Generous bound for small callers: a probe-heavy program can render
+   dozens of distinct sample values and snippets on screen at once, so
+   a 16-entry cache thrashes every render. 256 keeps typical screens
+   warm while bounding memory across long editing sessions. */
+let small_cache_bound = 256;
+
+let of_segment_memo =
+  Core.Memo.general(
+    ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    of_segment_inner(seg, shape_map, refractor_rows)
+  );
+
+/* Dedicated small bound for whole-program measurements (CachedSyntax):
+   holds active editors (e.g. multi-cell exercises) and recent states
+   without retaining large maps indefinitely, and is isolated from
+   small-caller churn above. */
+let program_cache_bound = 16;
+
+let of_program_memo =
+  Core.Memo.general(
+    ~cache_size_bound=program_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    of_segment_inner(seg, shape_map, refractor_rows)
+  );
 
 let of_segment =
     (
-      ~indent_level=Id.Map.empty,
-      ~is_single_line=false,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
     )
     : t =>
-  of_segment_inner(
-    indent_level,
-    is_single_line,
-    seg,
-    shape_map,
-    refractor_rows,
-  );
+  /* Indentation is real whitespace in the segment, so no indent map
+   * or single-line flag is needed here. */
+  of_segment_memo((seg, shape_map, refractor_rows));
+
+let of_program_segment =
+    (
+      seg: Segment.t,
+      shape_map: Id.Map.t(ProjectorCore.Shape.t),
+      refractor_rows: Id.Map.t(int),
+    )
+    : t =>
+  of_program_memo((seg, shape_map, refractor_rows));
 
 /* Width in characters of row at measurement.origin */
 let start_row_width = (measurement: measurement, measured: t): int =>

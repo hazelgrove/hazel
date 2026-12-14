@@ -2,6 +2,7 @@ open Js_of_ocaml;
 open Haz3lcore;
 open Virtual_dom.Vdom;
 open Util;
+open Poly;
 
 /* A selectable editable code container component with statics and type-directed code completion. */
 // This file follows conventions in [docs/ui-architecture.md]
@@ -18,15 +19,91 @@ module Update = {
 
   exception CantReset;
 
+  /* Setting, changing or clearing a pin is an undo step, whichever action
+   * did it. Other focus moves stay out of history, as Action.is_historic
+   * says: this deliberately overrides it for SampleFocus. */
+  let pin_step =
+      (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
+    let pin = (m: Model.t) => {
+      let f = m.editor.state.zipper.refractors.sample_focus;
+      (f.pinned_stack, f.pinned_span);
+    };
+    let (stack_b, span_b) = pin(before);
+    let (stack_a, span_a) = pin(u.model);
+    let changed =
+      !Option.equal(Language.CallStack.equal, stack_a, stack_b)
+      || !Option.equal(Language.Sample.equal_span_ref, span_a, span_b);
+    {
+      ...u,
+      historic: u.historic || changed,
+    };
+  };
+
+  /* A SetModel is an undo step only if undo would visibly restore
+   * something. Probe actions that change only global settings (held
+   * outside the undo snapshot) or a repaint counter return a model that
+   * is the same for history. */
+  let model_step =
+      (action: Action.t, before: Model.t, u: Updated.t(Model.t))
+      : Updated.t(Model.t) =>
+    switch (action) {
+    | Project(SetModel(idx, kind, new_model)) =>
+      let old_model =
+        ProjectorPerform.model_at(
+          ~projector_list=before.editor.syntax.projector_list,
+          ~projectors=before.editor.syntax.projectors,
+          before.editor.state.zipper,
+          kind,
+          idx,
+        );
+      switch (old_model) {
+      | Some(old_model)
+          when ProjectorInit.same_for_history(kind, old_model, new_model) => {
+          ...u,
+          historic: false,
+        }
+      | Some(_)
+      | None => u
+      };
+    | Project(
+        SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
+        SampleFocus(_) |
+        Escape(_) |
+        EscapeToLineEnd(_) |
+        NewlineInString |
+        JoinTextLines(_),
+      )
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Cut
+    | Move(_)
+    | Select(_)
+    | Unselect(_)
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => u
+    };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) =>
-      Editor.Update.update(
-        ~settings=settings.core,
-        action,
-        model.statics,
-        model.dynamics,
-        model.editor,
+      PerfMetrics.time_perform(~action, () =>
+        Editor.Update.update(
+          ~settings=settings.core,
+          action,
+          model.statics,
+          model.dynamics,
+          model.editor,
+        )
       )
       |> (
         fun
@@ -41,25 +118,17 @@ module Update = {
       )
       |> Updated.return(
            ~historic=Action.is_historic(action),
-           ~is_edit=
-             Action.is_edit(action)
-             /* When probe_all is on, Refractor actions don't require
-              * re-evaluation since all probes are already computed */
-             && !(
-                  settings.core.probe_all
-                  && (
-                    switch (action) {
-                    | Probe(_) => true
-                    | _ => false
-                    }
-                  )
-                ),
+           /* With probe_all on, a placed probe's samples already exist
+            * (they show instantly), but ambient samples carry no env
+            * (CachedStatics.compute_targets), so re-evaluate to give the
+            * new probe its bindings. */
+           ~is_edit=Action.is_edit(action),
            ~recalculate=true,
-           ~scroll_active={
+           ~scroll={
              switch (action) {
-             | Move(Point(_)) => false
-             | Select(All) => false
-             | Select(Resize(Point(_))) => false
+             | Move(Point(_)) => Updated.Never
+             | Select(All) => Never
+             | Select(Resize(Point(_))) => Never
              | Move(_)
              | Select(_)
              | Destruct(_)
@@ -71,20 +140,39 @@ module Update = {
              | Cut
              | Reparse
              | Introduce
-             | PrettyPrint
              | Probe(StepInto(_))
-             | Dump
-             | ToggleLineComment => true
-             | Project(_)
+             | Format(_)
+             | AdjustIndent(_, _)
+             | ApplyCompletion(_)
+             | ToggleLineComment
+             /* These change the layout and move the caret */
+             | Project(NewlineInString | JoinTextLines(_)) => Always
+             | Project(
+                 SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
+                 SetSyntax(_) |
+                 SetModel(_) |
+                 Focus(_) |
+                 Escape(_) |
+                 EscapeToLineEnd(_),
+               )
              | Unselect(_)
              | Structural(_)
-             | Probe(_) => false
+             | Probe(_) => Never
              };
            },
-         );
+         )
+      |> pin_step(model)
+      |> model_step(action, model);
     switch (action) {
     | Perform(action) =>
-      settings.core.flip_animations && Action.should_animate(action)
+      /* Rapid input snaps instead of gliding: every qualifying action
+         starts a fresh 125ms caret translate, so under key repeat the
+         caret is perpetually mid-glide, visibly trailing the text.
+         Animate only when the previous glide has had time to finish —
+         discrete jumps keep the animation, bursts stay tight. */
+      settings.core.flip_animations
+      && Action.should_animate(action)
+      && Animation.caret_glide_available()
         ? Animation.request([Animation.Actions.move("caret")]) : ();
 
       perform(action, model);
@@ -108,7 +196,7 @@ module Update = {
     | TAB =>
       /* Attempt to act intelligently when TAB is pressed.
        * TODO: Consider more advanced TAB logic. Instead
-       * of simply moving to next hole, if the backpack is non-empty
+       * of simply moving to next hole, if shards are missing
        * but can't immediately put down, move to next position of
        * interest, which is closet of: nearest position where can
        * put down, farthest position where can put down, next hole */
@@ -116,8 +204,19 @@ module Update = {
       let action: Action.t =
         Selection.is_buffer(z.selection)
           ? Buffer(Accept)
-          : Zipper.can_put_down(z)
-              ? Put_down : Move(Goal(NextProblem(Right)));
+          : (
+            /* caret pinned to a quiver chip: Tab dispatches that
+               obligation (CompletionQuery.tab_action — the same list
+               the quiver draws at the caret), whether or not an inline
+               buffer is showing (buffers only appear on edits; the
+               chip is always live) */
+            switch (CompletionQuery.tab_action(z)) {
+            | Some(a) => a
+            | None =>
+              Zipper.can_put_down(z)
+                ? Put_down : Move(Goal(NextProblem(Right)))
+            }
+          );
       perform(action, model);
     };
   };
@@ -144,142 +243,82 @@ module Selection = {
         model: Model.t,
       )
       : cursor(Update.t) => {
-    let meta = Keyboard.meta();
-    let mk = ContextualAction.mk;
+    let of_shortcut = ContextualAction.of_shortcut;
     let action = a => inject(Perform(a));
     {
       ...
         CodeWithStatics.Model.get_cursor_info(model)
         |> map(x => Update.Perform(x)),
       editor_read_only: false,
+      implied_hole:
+        Lazy.from_fun(() =>
+          ImpliedHole.at_caret(
+            ~statics=model.statics,
+            model.editor.state.zipper,
+          )
+        ),
     }
     |> Cursor.with_actions([
          /* Navigation */
-         mk(
-           ~hotkey="F12",
-           ~mdIcon="arrow_forward",
-           ~section="Navigation",
+         of_shortcut(
            ~action=action(Move(Goal(BindingSiteOfIndicatedVar))),
-           "Go to Definition",
+           GoToDefinition,
          ),
-         mk(
-           ~hotkey="shift+tab",
-           ~mdIcon="arrow_upward",
-           ~section="Navigation",
+         of_shortcut(
            ~action=action(Move(Goal(NextProblem(Left)))),
-           "Go to Previous Problem",
+           GoToPreviousProblem,
          ),
-         mk(
-           ~mdIcon="arrow_downward",
-           ~section="Navigation",
+         of_shortcut(
            ~action=action(Move(Goal(NextProblem(Right)))),
-           "Go to Next Problem",
+           GoToNextProblem,
          ),
          /* Selection */
-         mk(
-           ~hotkey=meta ++ "+d",
-           ~mdIcon="select_all",
-           ~section="Selection",
+         of_shortcut(
            ~action=action(Select(Term(Current))),
-           "Select current term",
+           SelectCurrentTerm,
          ),
-         mk(
-           ~mdIcon="select_all",
-           ~hotkey=meta ++ "+a",
-           ~section="Selection",
-           ~action=action(Select(All)),
-           "Select All",
-         ),
-         mk(
-           ~mdIcon="flip_horizontal",
-           ~section="Selection",
+         of_shortcut(~action=action(Select(All)), SelectAll),
+         of_shortcut(
            ~action=action(Select(ToggleFocus)),
-           "Toggle Selection Focus",
+           ToggleSelectionFocus,
          ),
-         mk(
-           ~mdIcon="border_left",
-           ~section="Selection",
-           ~hotkey=meta ++ "+alt+shift+left",
+         of_shortcut(
            ~action=action(Select(SetFocus(Left))),
-           "Set Selection Focus Left",
+           SetSelectionFocusLeft,
          ),
-         mk(
-           ~mdIcon="border_right",
-           ~section="Selection",
-           ~hotkey=meta ++ "+alt+shift+right",
+         of_shortcut(
            ~action=action(Select(SetFocus(Right))),
-           "Set Selection Focus Right",
+           SetSelectionFocusRight,
          ),
-         mk(
-           ~mdIcon="chevron_left",
-           ~section="Selection",
-           ~hotkey="alt+shift+left",
+         of_shortcut(
            ~action=action(Select(Resize(Local(Left, ByToken)))),
-           "Extend Selection Left by Token",
+           ExtendSelectionLeftByToken,
          ),
-         mk(
-           ~mdIcon="chevron_right",
-           ~section="Selection",
-           ~hotkey="alt+shift+right",
+         of_shortcut(
            ~action=action(Select(Resize(Local(Right, ByToken)))),
-           "Extend Selection Right by Token",
+           ExtendSelectionRightByToken,
          ),
          /* Projection */
-         mk(
-           ~hotkey="alt+f",
-           ~mdIcon="camera",
-           ~section="Projection",
+         of_shortcut(
            ~action=action(Project(SetIndicated(Specific(Fold)))),
-           "Fold",
+           Fold,
          ),
-         mk(
-           ~hotkey=meta ++ "+e",
-           ~mdIcon="camera",
-           ~section="Projection",
-           ~action=action(Probe(ToggleManual)),
-           "Probe",
-         ),
-         mk(
-           ~hotkey="alt+t",
-           ~mdIcon="camera",
-           ~section="Projection",
-           ~action=action(Probe(ToggleStatics)),
-           "Statics",
-         ),
-         mk(
-           ~hotkey="alt+l",
-           ~mdIcon="camera",
-           ~section="Projection",
+         of_shortcut(~action=action(Probe(ToggleManual)), Probe),
+         of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
+         of_shortcut(
            ~action=action(Project(SetIndicated(ChooseLivelit))),
-           "Livelit",
+           Livelit,
          ),
          /* Editor tools */
-         mk(
-           ~hotkey=meta ++ "+/",
-           ~mdIcon="assistant",
-           ~action=action(Buffer(Set(TyDi))),
-           "TyDi Assistant",
-         ),
-         mk(
-           ~section="Diagnostics",
-           ~mdIcon="refresh",
+         of_shortcut(~action=action(Buffer(Set(TyDi))), TydiAssistant),
+         of_shortcut(
            ~action=inject(Perform(Reparse)),
-           "Reparse Current Editor",
+           ReparseCurrentEditor,
          ),
-         mk(
-           ~mdIcon="bolt",
-           ~section="Refactoring",
-           ~hotkey=meta ++ "+i",
-           ~action=action(Introduce),
-           "Introduce",
-         ),
-         mk(
-           ~mdIcon="format_align_left",
-           ~section="Formatting",
-           ~hotkey=meta ++ "+s",
-           ~action=action(PrettyPrint),
-           "Pretty Print",
-         ),
+         of_shortcut(~action=action(Introduce), Introduce),
+         of_shortcut(~action=action(Format(Indent)), ReIndent),
+         of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
+         of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
        ]);
   };
 
@@ -287,10 +326,13 @@ module Selection = {
   let focus_indicated_probe = (model: Model.t): option(Update.t) => {
     let z = model.editor.state.zipper;
     let refractors =
-      z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     switch (Indicated.index(z)) {
     | Some(id) =>
-      switch (List.find_index(((rid, _)) => rid == id, refractors)) {
+      switch (
+        List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
+        |> Option.map(~f=fst)
+      ) {
       | Some(idx) => Some(Update.Perform(Project(Focus(idx, Probe, None))))
       | None => None
       }
@@ -304,15 +346,19 @@ module Selection = {
     let measured = model.editor.syntax.measured;
     let caret_row = Zipper.Caret.point(measured, z).row;
     let refractors =
-      z.refractors.manuals @ Id.Map.to_list(z.refractors.multis.ephemerals);
+      z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     let probe_on_row =
       refractors
-      |> List.find_index(((id, _)) =>
-           switch (Measured.find_by_id(id, measured)) {
-           | Some(m) => m.last.row == caret_row
-           | None => false
-           }
-         );
+      |> (
+        l =>
+          List.findi(l, ~f=(_, (id, _)) =>
+            switch (Measured.find_by_id(id, measured)) {
+            | Some(m) => m.last.row == caret_row
+            | None => false
+            }
+          )
+          |> Option.map(~f=fst)
+      );
     switch (probe_on_row) {
     | Some(idx) => Some(Update.Perform(Project(Focus(idx, Probe, None))))
     | None => None
@@ -327,6 +373,9 @@ module Selection = {
       None
     | {key: D("Tab"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
       Some(Update.TAB)
+    | {key: D("Enter"), meta: Up, ctrl: Up, alt: Up, _}
+        when ProjectorPerform.can_newline_in_string(model.editor.state.zipper) =>
+      Some(Update.Perform(Project(NewlineInString)))
     /* Cmd+Enter (Mac) / Ctrl+Enter (PC) focuses indicated probe */
     | {
         key: D("Enter"),
@@ -394,7 +443,7 @@ module Selection = {
         when Keyboard.is_f_key(key) =>
       Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(k) |> Option.map(x => Update.Perform(x));
+      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
 
   let handle_key_event = (~selection, model: Model.t, key: Key.t) =>
     /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled
@@ -473,50 +522,100 @@ module View = {
         ~syntax: CachedSyntax.t,
         ~info_map: Language.Statics.Map.t,
         ~globals: Globals.t,
+        ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
-      ) => [
-    CaretDec.view(
-      ~measured=syntax.measured,
-      ~font_metrics=globals.font_metrics,
-      z,
-    ),
-    Arms.Indicated.term(
-      ~refine_sort=
-        (id, mold_out) =>
-          Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out),
-      ~simple_indication=globals.settings.simple_indication,
-      ~font_metrics=globals.font_metrics,
-      ~syntax,
-      z,
-    ),
-    (
-      expand_selection
-        ? Highlight.selection_expanded(~term_data=syntax.term_data)
-        : Highlight.selection
-    )(
-      ~measured=syntax.measured,
-      ~shape_map=syntax.shape_map,
-      ~font_metrics=globals.font_metrics,
-      z,
-    ),
-    Backpack.view(
-      ~font_metrics=globals.font_metrics,
-      ~measured=syntax.measured,
-      ~cached_backpack=syntax.cached_backpack,
-      z,
-    ),
-    Highlight.colors(
-      ~font_metrics=globals.font_metrics,
-      ~syntax,
-      globals.color_highlights,
-    ),
-    VarHighlight.view(
-      ~measured=syntax.measured,
-      ~font_metrics=globals.font_metrics,
-      ~info_map,
-      z,
-    ),
-  ];
+      ) => {
+    /* one flatten + one completion shared by every completion-aware
+       decoration; lazy so healthy-code renders with quiver off never
+       pay them */
+    let engine_seg =
+      Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
+    let completion =
+      Lazy.from_fun(() =>
+        CanonicalCompletion.for_editor(Lazy.force(engine_seg))
+      );
+    [
+      CaretDec.view(
+        ~measured=syntax.measured,
+        ~font_metrics=globals.font_metrics,
+        z,
+      ),
+      Arms.Indicated.term(
+        ~refine_sort=
+          (id, mold_out) =>
+            Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out),
+        ~simple_indication=globals.settings.simple_indication,
+        ~font_metrics=globals.font_metrics,
+        ~syntax,
+        ~completion,
+        z,
+      ),
+      (
+        expand_selection
+          ? Highlight.selection_expanded(~term_data=syntax.term_data)
+          : Highlight.selection
+      )(
+        ~measured=syntax.measured,
+        ~shape_map=syntax.shape_map,
+        ~font_metrics=globals.font_metrics,
+        z,
+      ),
+      Highlight.colors(
+        ~font_metrics=globals.font_metrics,
+        ~syntax,
+        globals.color_highlights,
+      ),
+      VarHighlight.view(
+        ~measured=syntax.measured,
+        ~font_metrics=globals.font_metrics,
+        ~info_map,
+        z,
+      ),
+    ]
+    @ (
+      globals.settings.quiver
+        ? [
+          QuiverDec.view(
+            ~flagpole=globals.settings.quiver_flagpole,
+            ~head_padding=
+              CompletionQuery.chip_at_caret(~seg=Lazy.force(engine_seg), z)
+              |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
+                   List.nth(i.delimiters, 0)
+                 )
+              |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
+                   d.typed_len == None
+                     ? Some(CompletionQuery.padding(z, d)) : None
+                 ),
+            ~measured=syntax.measured,
+            ~font_metrics=globals.font_metrics,
+            ~caret_pos={
+              let p = Zipper.Caret.point(syntax.measured, z);
+              Some((p.row, p.col));
+            },
+            ~caret_form=
+              Some((CaretDec.side_of(z), Zipper.Caret.direction(z))),
+            ~on_apply,
+            ~droppable=
+              z.caret == Outer
+                ? Zipper.missing_shards_hd(z)
+                  |> Option.map(~f=(t: Haz3lcore.Tile.t) =>
+                       (t.id, Haz3lcore.Tile.l_shard(t))
+                     )
+                : None,
+            /* the caret's chips — the same query Tab dispatches */
+            ~owned=
+              CompletionQuery.chips_at_caret(~seg=Lazy.force(engine_seg), z),
+            Lazy.force(engine_seg),
+          ),
+        ]
+        /* quiver off: clear stale claims so probes don't stack
+           against phantom boxes (QuiverDec.view resets on entry) */
+        : {
+          RowOffsets.reset();
+          [];
+        }
+    );
+  };
 
   let view =
       (
@@ -544,11 +643,10 @@ module View = {
       | ReadOnly => (_ => Ui_effect.Ignore)
       | Editable({escape, _}) => escape
       };
-    /* Editor-level clipboard helpers. Bypass the page-level
-       on_copy/on_paste path because Firefox refuses to dispatch
-       native clipboard events to non-editable focused elements
-       (the editor div has tabindex(0) but is not contenteditable).
-       Shared by the keyboard shortcuts and the context menu. */
+    /* Editor-level clipboard helpers: Firefox won't dispatch native
+       clipboard events to a focused non-editable element (the editor
+       div has tabindex(0) but is not contenteditable). Shared by the
+       keyboard shortcuts and the context menu. */
     let selection_has_refractors =
         (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
       if (List.is_empty(refractors.manuals)) {
@@ -556,29 +654,27 @@ module View = {
       } else {
         let ids = Haz3lcore.Segment.ids(selection);
         List.exists(
-          id =>
-            List.exists(
-              ((id2, _)) => Id.equal(id, id2),
-              refractors.manuals,
-            ),
+          ~f=
+            id =>
+              List.exists(
+                ~f=((id2, _)) => Id.equal(id, id2),
+                refractors.manuals,
+              ),
           ids,
         );
       };
     let copy_selection = () => {
       let z = model.editor.state.zipper;
-      let segment = z.selection.content;
+      let segment = Printer.copied_segment(z);
       let full =
-        Printer.of_segment(
-          ~indent=" ",
-          ~refractors=z.refractors.manuals,
-          segment,
-        );
-      let str = Zipper.trim_selected_text(z, full);
+        Printer.of_segment(~refractors=z.refractors.manuals, segment);
+      let str = Zipper.trim_selected_text(~printed=segment, z, full);
       /* Cache for paste reuse only when nothing was trimmed: a trimmed
          sub-token string must re-parse on paste, not round-trip to the
          full segment. */
       let cache_for_paste =
-        str == full && !selection_has_refractors(z.refractors, segment)
+        String.equal(str, full)
+        && !selection_has_refractors(z.refractors, segment)
           ? Effect.of_sync_fun(
               () => Haz3lcore.Parser.set_segment_cache(Some(segment), str),
               (),
@@ -590,7 +686,9 @@ module View = {
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         inject(
           Perform(
-            Haz3lcore.Action.Paste(Util.StringUtil.trim_leading(text)),
+            Haz3lcore.Action.Paste(
+              Parser.prepare_clipboard(model.editor.state.zipper, text),
+            ),
           ),
         )
       );
@@ -639,12 +737,15 @@ module View = {
             ~syntax=model.editor.syntax,
             ~info_map=model.statics.info_map,
             ~globals,
+            ~on_apply=
+              Some(id => inject(Perform(ApplyCompletion(One(id))))),
             model.editor.state.zipper,
           )
           @ [
             Arms.Refractors.all(
               ~font_metrics=globals.font_metrics,
               ~syntax=model.editor.syntax,
+              ~completion=Arms.lazy_completion(model.editor.state.zipper),
               model.editor.state.zipper,
             ),
           ]
@@ -687,10 +788,11 @@ module View = {
     let refractor_data =
       RefractorView.mk_data(
         ~refractors=
-          Id.Map.union(
-            (_, _, b) => Some(b),
+          Id.Map.merge_skewed(
             zipper.refractors.manuals |> Id.Map.of_list,
             zipper.refractors.multis.ephemerals,
+            ~combine=(~key as _, _, b) =>
+            b
           ),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
@@ -711,8 +813,11 @@ module View = {
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
-        List.map(fst, zipper.refractors.manuals)
-        @ List.map(fst, Id.Map.to_list(zipper.refractors.multis.ephemerals)),
+        List.map(~f=fst, zipper.refractors.manuals)
+        @ List.map(
+            ~f=fst,
+            Id.Map.to_alist(zipper.refractors.multis.ephemerals),
+          ),
       );
     let projectors =
       ProjectorView.all(
@@ -729,6 +834,8 @@ module View = {
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
           ~elaborated=Some(model.statics.elaborated),
+          ~error_ids=model.statics.error_ids,
+          ~warning_ids=model.statics.warning_ids,
         ),
         model.editor.syntax.projector_list,
       );
@@ -847,9 +954,22 @@ module View = {
       | {button: Right, ctrl, _} when ctrl != Down =>
         /* Right-click inside the selection keeps it (so the menu's
            Cut/Copy apply to it); outside, move the caret to the click
-           location as a plain click would before opening the menu. */
+           location as a plain click would before opening the menu.
+           Prevent_default also skips the browser's focus-on-press, so
+           focus the editor here: keys after the menu belong to it. */
         Effect.Many(
-          [Effect.Prevent_default]
+          [
+            Effect.Prevent_default,
+            signal(MakeActive),
+            Effect.of_sync_fun(
+              () =>
+                Js.Opt.iter(
+                  mouse.current_target,
+                  Haz3lcore.FocusEffect.focus_no_scroll,
+                ),
+              (),
+            ),
+          ]
           @ (
             click_in_selection(loc(mouse))
               ? [] : [inject(Perform(Move(Point(loc(mouse), None))))]
@@ -969,7 +1089,9 @@ module View = {
               when
                 z.caret == Outer
                 && z.relatives.ancestors == []
-                && fst(Siblings.neighbors(z.relatives.siblings)) == None =>
+                && Option.is_none(
+                     fst(Siblings.neighbors(z.relatives.siblings)),
+                   ) =>
             Effect.Many([Effect.Prevent_default, escape(Left)])
           | {
               key: D("ArrowRight" | "ArrowDown"),
@@ -982,11 +1104,11 @@ module View = {
               when
                 z.caret == Outer
                 && z.relatives.ancestors == []
-                && snd(Siblings.neighbors(z.relatives.siblings)) == None =>
+                && Option.is_none(
+                     snd(Siblings.neighbors(z.relatives.siblings)),
+                   ) =>
             Effect.Many([Effect.Prevent_default, escape(Right)])
-          /* 2. Cmd/Ctrl + C/X/V handled here rather than via the page
-             on_copy/on_paste handlers, so they keep working in
-             Firefox when focus is on a non-editable editor div. */
+          /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers above. */
           | {
               key: D("c" | "C"),
               sys: Mac,
@@ -1032,7 +1154,7 @@ module View = {
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
-              inject(Perform(Destruct(Right))),
+              inject(Perform(Destruct(Local(Right, ByChar)))),
             ])
           | {
               key: D("v" | "V"),
@@ -1077,11 +1199,18 @@ module View = {
         Attr.classes(
           ["cell-item", "code-editor"]
           @ (selected ? ["selected"] : [])
+          @ (
+            switch (edit_mode) {
+            | ReadOnly => ["read-only"]
+            | Editable(_) => []
+            }
+          )
           @ (display_line_numbers ? ["has-line-numbers"] : []),
         ),
         /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
         Attr.tabindex(0),
-        /* tag the active cell so a sidebar jump can move DOM focus to it */
+        /* Tag the active cell so a sidebar jump can move DOM focus to it
+           (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
         key_handler_attr,
         Attr.on_contextmenu(evt =>

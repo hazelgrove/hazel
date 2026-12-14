@@ -1,6 +1,7 @@
 open Util;
 open Haz3lcore;
 open AgentModel;
+open Poly;
 
 module ToolUtils = AgentToolUtils;
 module Utils = AgentUtils;
@@ -27,6 +28,30 @@ let pending_main_stream_handle: ref(option(API.streaming_handle)) =
 let defer_dispatch_send: ref((unit => unit) => unit) =
   ref(thunk => JsUtil.delay(0.0, thunk));
 
+/* --- Eval-settled gating for phase-2 dispatch ---------------------------
+   The send-time context renders probe values and test results from the
+   WORKER evaluation, which is asynchronous: a round that just placed a
+   probe (or edited code) would otherwise compose its context before any
+   sample lands — the model reads `∅` and learns that probes are useless.
+   DispatchSend re-defers until the cell's evaluation settles or the
+   attempt budget (~10s) runs out; the LLM round-trip dwarfs the wait.
+   Heavy probe/sample programs can stream for several seconds; the
+   worker's own eval_timeout_ms (20s) settles divergent programs as
+   ResultFail(Timeout), so the budget only needs to cover honest work. */
+let eval_wait_interval_ms = 150.0;
+let max_eval_wait_attempts: ref(int) = ref(67);
+let eval_wait_attempts: ref(int) = ref(0);
+/* Tests override to run the thunk synchronously. */
+let defer_eval_wait: ref((float, unit => unit) => unit) =
+  ref((ms, thunk) => JsUtil.delay(ms, thunk));
+
+let eval_settled = (result: EvalResult.Model.t): bool =>
+  switch (Calc.get_value(result.result)) {
+  | Language.ProgramResult.ResultOk(_)
+  | ResultFail(_) => true
+  | ResultPending(_) => false
+  };
+
 let abort_main_stream_handle = (): unit =>
   switch (pending_main_stream_handle^) {
   | Some(h) =>
@@ -46,24 +71,25 @@ let tool_allowed_in_mode =
     (mode: AgentGlobals.Model.session_mode, name: string): bool =>
   switch (mode) {
   | Edit => true
-  | Plan => !List.mem(name, ToolUtils.edit_tool_names)
+  | Plan => !List.mem(ToolUtils.edit_tool_names, name, ~equal=String.equal)
   | Converse =>
-    !List.mem(name, ToolUtils.edit_tool_names)
-    && !List.mem(name, ToolUtils.workbench_tool_names)
-    && !List.mem(name, ToolUtils.overlay_tool_names)
+    !List.mem(ToolUtils.edit_tool_names, name, ~equal=String.equal)
+    && !List.mem(ToolUtils.workbench_tool_names, name, ~equal=String.equal)
+    && !List.mem(ToolUtils.overlay_tool_names, name, ~equal=String.equal)
   };
 
 let enabled_tools =
     (~mode: AgentGlobals.Model.session_mode, prompting: Model.prompting)
     : list(API.Json.t) =>
   List.filter(
-    (tool: API.Json.t) =>
-      switch (ToolUtils.get_name(tool)) {
-      | Some(name) =>
-        !List.mem(name, prompting.disabled_tool_names)
-        && tool_allowed_in_mode(mode, name)
-      | None => true
-      },
+    ~f=
+      (tool: API.Json.t) =>
+        switch (ToolUtils.get_name(tool)) {
+        | Some(name) =>
+          !List.mem(prompting.disabled_tool_names, name, ~equal=String.equal)
+          && tool_allowed_in_mode(mode, name)
+        | None => true
+        },
     CompositionUtils.Public.tools,
   );
 // Exponential backoff
@@ -93,7 +119,7 @@ let request_chat_name =
   let handler = (response: option(API.Json.t)): unit => {
     switch (OpenRouter.Utils.handle_chat(response)) {
     | Some(OpenRouter.Model.Reply(reply)) =>
-      let title = String.trim(reply.content);
+      let title = String.strip(reply.content);
       if (String.length(title) > 0 && String.length(title) < 80) {
         schedule_action(Action.HandleChatNamingResponse(title, chat_id));
       };
@@ -121,7 +147,8 @@ let send_llm_request =
     /* Suppress empty deltas (many providers emit role-only or
        keepalive-style chunks). StreamDelta gating by flight_seq still
        happens in the reducer. */
-    if (content_delta != "" || reasoning_delta != "") {
+    if (!String.equal(content_delta, "")
+        || !String.equal(reasoning_delta, "")) {
       schedule_action(
         Action.StreamDelta(
           chat_id,
@@ -145,11 +172,12 @@ let send_llm_request =
         ...reply,
         usage:
           Option.map(
-            (u: OpenRouter.Reply.Model.usage) =>
-              {
-                ...u,
-                model_id: Some(payload.model_id),
-              },
+            ~f=
+              (u: OpenRouter.Reply.Model.usage) =>
+                {
+                  ...u,
+                  model_id: Some(payload.model_id),
+                },
             reply.usage,
           ),
       };
@@ -192,8 +220,8 @@ let busy_for_send = (model: Model.t): bool =>
 
 let enqueue_while_busy =
     (model: Model.t, chat_id: Id.t, text: string): Model.t => {
-  let trimmed = String.trim(text);
-  if (trimmed == "") {
+  let trimmed = String.strip(text);
+  if (String.equal(trimmed, "")) {
     model;
   } else {
     let chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
@@ -254,7 +282,7 @@ let dispatch_send =
           ~tools=enabled_tools(~mode=session_mode, model.prompting),
           ~reasoning=?
             Option.map(
-              e => OpenRouter.Payload.Model.Effort(e),
+              ~f=e => OpenRouter.Payload.Model.Effort(e),
               reasoning_effort,
             ),
           (),
@@ -266,7 +294,7 @@ let dispatch_send =
     );
     let current_chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
     let tail = Chat.Utils.current_tail(current_chat);
-    if (current_chat.title == "New Chat" && tail.role == User) {
+    if (String.equal(current_chat.title, "New Chat") && tail.role == User) {
       if (Option.is_none(model.awaiting_response)
           && Option.is_none(model.compaction_in_progress)) {
         request_chat_name(
@@ -285,81 +313,25 @@ let dispatch_send =
   };
 };
 
-/** Start the next model turn after tool result messages are already on the chat (no extra append). */
-let dispatch_follow_up_llm =
-    (
-      model: Model.t,
-      chat_id: Id.t,
-      settings: Settings.t,
-      schedule_action: Action.t => unit,
-    )
-    : Model.t => {
+/** Start the next model turn after tool results are on the chat: route
+    through the deferred phase-2 dispatch (DispatchSend) so the context
+    refresh waits for evaluation to settle — probe values and test
+    results from the tool round's edits are present, not `∅`/stale. */
+let defer_follow_up_llm =
+    (model: Model.t, chat_id: Id.t, schedule_action: Action.t => unit)
+    : Model.t =>
   switch (model.compaction_in_progress) {
   | Some(_) => model
   | None =>
-    switch (
-      settings.agent_globals.api_key,
-      AgentGlobals.get_active_llm_id(settings.agent_globals),
-    ) {
-    | (None, _) => {
-        ...
-          Utils.append_message(
-            ~chat_id,
-            Message.Utils.mk_api_failure_message(
-              "An API key is required. Please set an API key in the settings.",
-            ),
-            model,
-          ),
-        awaiting_response: None,
-      }
-    | (_, None) => {
-        ...
-          Utils.append_message(
-            ~chat_id,
-            Message.Utils.mk_api_failure_message(
-              "LLM ID is required. Please select an LLM in the settings.",
-            ),
-            model,
-          ),
-        awaiting_response: None,
-      }
-    | (Some(api_key), Some(llm_id)) =>
-      let main_flight_seq = model.main_llm_seq + 1;
-      send_llm_request(
-        ~api_key,
-        ~payload=
-          OpenRouter.Payload.Utils.mk_default(
-            ~model_id=llm_id,
-            ~messages=
-              Chat.Utils.api_messages_for_openrouter(
-                ChatSystem.Utils.find_chat(chat_id, model.chat_system),
-              ),
-            ~session_id=Some(Id.to_string(chat_id)),
-            ~tools=
-              enabled_tools(
-                ~mode=settings.agent_globals.session_mode,
-                model.prompting,
-              ),
-            ~reasoning=?
-              Option.map(
-                e => OpenRouter.Payload.Model.Effort(e),
-                settings.agent_globals.reasoning_effort,
-              ),
-            (),
-          ),
-        ~schedule_action,
-        ~chat_id,
-        ~retry_attempt=0,
-        ~main_flight_seq,
-      );
-      {
-        ...model,
-        awaiting_response: Some(chat_id),
-        main_llm_seq: main_flight_seq,
-      };
-    }
+    eval_wait_attempts := 0;
+    defer_dispatch_send^(() =>
+      schedule_action(Action.DispatchSend(chat_id))
+    );
+    {
+      ...model,
+      pending_dispatch_send: Some(chat_id),
+    };
   };
-};
 
 let schedule_flush_pending_if_idle_for_chat =
     (model_after: Model.t, chat_id: Id.t, schedule_action: Action.t => unit)
@@ -402,6 +374,7 @@ let send_message =
       ...Utils.append_message(~chat_id, message, model),
       pending_dispatch_send: Some(chat_id),
     };
+    eval_wait_attempts := 0;
     defer_dispatch_send^(() =>
       schedule_action(Action.DispatchSend(chat_id))
     );
@@ -420,7 +393,23 @@ let handle_dispatch_send =
     )
     : (Model.t, Updated.t(CellEditor.Model.t)) =>
   switch (model.pending_dispatch_send) {
+  | Some(pending_chat_id)
+      when
+        pending_chat_id == chat_id
+        && (
+          CodeWithStatics.StaticsDebounce.pending()
+          || settings.core.dynamics
+          && !eval_settled(editor.result)
+        )
+        && eval_wait_attempts^ < max_eval_wait_attempts^ =>
+    /* keep the pending flag; look again once evaluation has had a beat */
+    incr(eval_wait_attempts);
+    defer_eval_wait^(eval_wait_interval_ms, () =>
+      schedule_action(Action.DispatchSend(chat_id))
+    );
+    (model, editor |> Updated.return_quiet);
   | Some(pending_chat_id) when pending_chat_id == chat_id =>
+    eval_wait_attempts := 0;
     let model = {
       ...model,
       pending_dispatch_send: None,
@@ -720,7 +709,7 @@ let do_retry_api_send =
               ),
             ~reasoning=?
               Option.map(
-                e => OpenRouter.Payload.Model.Effort(e),
+                ~f=e => OpenRouter.Payload.Model.Effort(e),
                 settings.agent_globals.reasoning_effort,
               ),
             (),
@@ -813,7 +802,7 @@ let retry_empty_response =
               ),
             ~reasoning=?
               Option.map(
-                e => OpenRouter.Payload.Model.Effort(e),
+                ~f=e => OpenRouter.Payload.Model.Effort(e),
                 settings.agent_globals.reasoning_effort,
               ),
             (),

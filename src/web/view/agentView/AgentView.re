@@ -22,7 +22,7 @@ let view =
     switch (editors) {
     | Scratch(m)
     | Documentation(m) =>
-      let scratchpad = List.nth(m.scratchpads, m.current);
+      let scratchpad = List.nth_exn(m.scratchpads, m.current);
       switch (scratchpad.kind) {
       | ScratchMode.Scratchpad.Code({editor, agent}) =>
         let agent_inject = (action: Agent.Update.Action.t) =>
@@ -40,7 +40,8 @@ let view =
       | ScratchMode.Scratchpad.Drv(_) => placeholder
       };
     | Tutorial(_)
-    | Exercises(_) => placeholder
+    | Exercises(_)
+    | Config(_) => placeholder
     };
   };
 };

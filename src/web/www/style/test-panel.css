@@ -1,11 +1,16 @@
 /* Used in Exercises and Tutorial mode */
 
+/* The exercise's overall score sits in the top bar's right corner. It has a
+   fixed minimum footprint so the top bar's build info (nut-menu.css) can
+   reserve exactly that much room and stay visible to its left. */
 #main > .test-percent {
   position: absolute;
   top: 0;
   right: 0;
-  margin: 0.5em;
+  margin: var(--corner-score-margin);
   z-index: 1000;
+  min-width: var(--corner-score-width);
+  justify-content: center;
 }
 
 .test-panel {
@@ -14,7 +19,7 @@
   gap: 1em;
   padding: 1em;
   background-color: var(--test-panel-bkg);
-  border-bottom: 0.5px solid var(--BR2);
+  border-bottom: 0.5px solid var(--border-default);
 }
 
 .test-reports {
@@ -32,11 +37,11 @@
 }
 
 .test-report + .test-report {
-  border-top: 1px dotted var(--BR2);
+  border-top: 1px dotted var(--border-default);
 }
 
 .test-report:hover {
-  background-color: var(--SAND);
+  background-color: var(--surface-code);
 }
 
 .test-id.Pass {
@@ -122,7 +127,7 @@
   padding: 0 1em 0 1em;
   font-size: 0.7em;
   border-radius: 1.08em;
-  background-color: var(--BR2);
+  background-color: var(--surface-shard-strong);
   align-items: center;
 }
 
