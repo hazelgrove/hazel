@@ -31,19 +31,41 @@ let classify = (seg: Segment.t): line_class => {
   };
 };
 
-/* Extract text from a comment-classified selection, stripping
- * comment delimiters. Whitespace pieces are preserved as-is. */
-let uncommented_text = (seg: Segment.t): string =>
-  seg
-  |> List.map(
-       ~f=
-         fun
-         | Piece.Secondary({content: Language.Secondary.Comment(text), _}) =>
-           String.sub(text, ~pos=1, ~len=String.length(text) - 2)
-         | Piece.Secondary({content: Whitespace(ws), _}) => ws
-         | _ => "",
-     )
-  |> String.concat(~sep="");
+/* Extract text from a comment-classified selection, stripping comment
+ * delimiters. insert_text auto-indents each linebreak it inserts, so row
+ * indentation after a linebreak is dropped: both the space pieces and the
+ * leading spaces of a multiline comment's continuation rows. Spaces just
+ * inside a delimiter are content and stay. */
+let uncommented_text = (seg: Segment.t): string => {
+  let dedent_rows = text =>
+    String.split(text, ~on='\n')
+    |> List.mapi(~f=(i, line) =>
+         i == 0 ? line : String.lstrip(~drop=Char.equal(' '), line)
+       )
+    |> String.concat(~sep="\n");
+  let (_, parts) =
+    List.fold_map(seg, ~init=false, ~f=(row_start, p: Piece.t) =>
+      switch (p) {
+      | Secondary({content: Language.Secondary.Comment(text), _}) => (
+          false,
+          dedent_rows(
+            String.sub(text, ~pos=1, ~len=String.length(text) - 2),
+          ),
+        )
+      | Secondary({content: Whitespace(ws), _})
+          when String.equal(ws, Token.linebreak) => (
+          true,
+          ws,
+        )
+      | Secondary({content: Whitespace(_), _}) when row_start => (true, "")
+      | Secondary({content: Whitespace(ws), _}) => (false, ws)
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => (row_start, "")
+      }
+    );
+  String.concat(parts, ~sep="");
+};
 
 /* The old caret may point inside a piece that the replacement removes. */
 let replace_selected_lines = (z: t, text: string, ~root): t => {
@@ -94,9 +116,23 @@ let uncomment = (z: t, ~root): option(t) => {
   Some(replace_selected_lines(z, text, ~root));
 };
 
+/* A blank row inside a multiline comment selects nothing; take the
+ * whole comment instead. */
+let select_blank_comment_row = (z: t): t =>
+  switch (z.selection.content, z.caret, Zipper.caret_token(z)) {
+  | ([], Inner(_), Some(token)) when Token.is_comment(token) =>
+    Zipper.select(Right, Zipper.Caret.set(Outer, z))
+    |> Option.value(~default=z)
+  | _ => z
+  };
+
+/* Drop a line selection, caret at its end. The selection may end inside
+ * a multiline comment, so its inner caret must be re-anchored there. */
+let unselect_line = (z: t): t => Move.pre_unselect(Line(Right), z);
+
 /* Toggle comment for a single line at the caret position */
 let toggle_single = (z: t, ~root): option(t) => {
-  let z = select_line(z);
+  let z = select_line(z) |> select_blank_comment_row;
   if (z.selection.content == []) {
     Some(Zipper.unselect(z));
   } else {
@@ -104,7 +140,7 @@ let toggle_single = (z: t, ~root): option(t) => {
     | Code => Insert.try_wrap_selection("#", z, ~root)
     | Comment => uncomment(z, ~root)
     | Empty
-    | Mixed => Some(Zipper.unselect(z))
+    | Mixed => Some(unselect_line(z))
     };
   };
 };
@@ -212,7 +248,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
   let content = z.selection.content;
   switch (classify_lines(content)) {
   | Empty
-  | Mixed => Some(Zipper.unselect(z))
+  | Mixed => Some(unselect_line(z))
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
@@ -246,8 +282,5 @@ let toggle_multi = (z: t, ~root): option(t) => {
  * No selection → toggle current line.
  * With selection → toggle all lines the selection spans. */
 let go = (z: t, ~root): option(t) =>
-  if (z.selection.content != []) {
-    toggle_multi(z, ~root);
-  } else {
-    toggle_single(z, ~root);
-  };
+  z.selection.content != []
+    ? toggle_multi(z, ~root) : toggle_single(z, ~root);
