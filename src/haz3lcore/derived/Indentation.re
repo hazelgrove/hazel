@@ -6,17 +6,21 @@
  * the child or complete the form — so indentation is conservative while
  * typing and corrected on Format, when following content is known. */
 
+open Poly;
+
 /* spaces and concave grout: the walk reads past them */
 let is_non_content = (p: Piece.t): bool =>
   switch (p) {
   | Grout({shape: Concave, _}) => true
   | Secondary(s) => Secondary.is_space(s)
-  | _ => false
+  | Grout({shape: Convex, _})
+  | Tile(_)
+  | Projector(_) => false
   };
 
 /* Remove non-contentful items (whitespace and concave grout) */
 let trim_non_content: Segment.t => Segment.t =
-  List.filter(p => !is_non_content(p));
+  List.filter(~f=p => !is_non_content(p));
 
 /* Context (effective_prev, next, effective_next) per piece, one pass;
  * the effective_* fields skip linebreaks. Convex grout counts as
@@ -80,7 +84,7 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
       List.rev([
         Piece.Tile({
           ...t,
-          shards: List.init(Tile.arity(t), i => i),
+          shards: List.init(Tile.arity(t), ~f=i => i),
           children: t.children @ [shallow_complete_segment(rest)],
           /* Note: Potentially wrong number of children */
         }),
@@ -94,7 +98,8 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
 /* [seg]'s first incomplete tile, a case rule aside, completed as
    shallow_complete_segment completes it, with the rest of [seg] as is for
    its last child: the walk completes each level's open tile as it reaches
-   the level, so it knows which closers aren't typed */
+   the level, so it knows which closers aren't typed. As there, a tile
+   missing middle shards can get fewer children than its arity's */
 let complete_first = (seg: Segment.t): (Segment.t, option(Id.t)) => {
   let rec go = (acc, seg: Segment.t) =>
     switch (seg) {
@@ -103,7 +108,7 @@ let complete_first = (seg: Segment.t): (Segment.t, option(Id.t)) => {
         List.rev([
           Piece.Tile({
             ...t,
-            shards: List.init(Tile.arity(t), i => i),
+            shards: List.init(Tile.arity(t), ~f=i => i),
             children: t.children @ [rest],
           }),
           ...acc,
@@ -159,7 +164,7 @@ let incomplete_subseg_before_blank_line =
  * Returns the open tile completed at this level, if any, and whether a
  * blank line ends its body. */
 let complete_segment = (seg: Segment.t): (Segment.t, option(Id.t), bool) =>
-  if (List.for_all(Piece.is_complete, seg)) {
+  if (List.for_all(~f=Piece.is_complete, seg)) {
     (seg, None, false);
   } else {
     switch (incomplete_subseg_before_blank_line(seg)) {
@@ -183,11 +188,12 @@ let is_incomplete_case_rule = (p: Piece.t): bool =>
 /* Check if a segment has any contentful pieces (not just whitespace/grout) */
 let has_content = (seg: Segment.t): bool =>
   List.exists(
-    fun
-    | Piece.Secondary(s) =>
-      !Secondary.is_space(s) && !Secondary.is_linebreak(s)
-    | Piece.Grout(_) => false
-    | _ => true,
+    ~f=
+      fun
+      | Piece.Secondary(s) =>
+        !Secondary.is_space(s) && !Secondary.is_linebreak(s)
+      | Piece.Grout(_) => false
+      | _ => true,
     seg,
   );
 
@@ -200,7 +206,7 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
     shards == [0, 1]
     /* Body is children[1], check if it has content */
     && List.length(children) >= 2
-    && has_content(List.nth(children, 1))
+    && has_content(List.nth_exn(children, 1))
   | _ => false
   };
 
@@ -211,13 +217,13 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
    label but not the sort, and keeps its level as before. */
 let is_module_semi = (p: Piece.t): bool =>
   switch (p) {
-  | Tile(t) when Tile.is_semi(t) => Tile.mold(t).out == Sort.Mod
+  | Tile(t) when Tile.is_semi(t) => Sort.equal(Tile.mold(t).out, Sort.Mod)
   | _ => false
   };
 
 /* a `{`'s member list: a module's members, or a signature's */
 let is_member_body = (t: Tile.t): bool =>
-  List.exists(s => s == Sort.Mod || s == Sort.Sig, Tile.mold(t).in_);
+  List.exists(~f=MemberLines.at_members, Tile.mold(t).in_);
 
 /* Check if piece is convex grout (hole for missing expression/pattern) */
 let is_convex_grout = (p: Piece.t): bool =>
@@ -246,23 +252,33 @@ exception Found_indent(int);
 /* The walk consumes the canonical completion's partitioner — the same
    layout-intent reading that decides what the surfaced completion
    absorbs — so indent suggestions agree with the completion about
-   which lines belong to an unclosed construct. Lines with content
-   partition by their actual layout; a contentless line is no evidence
-   (~absorb_empty_lines): the fresh line Enter just made stays inside
-   the open construct, where typing will land. Within a partition the
-   walk keeps its shallow absorb-reading rather than the completed
-   geometry: an owed closer's position is flexible, so it is not a
-   wall for next-line typing. A member list partitions alike, as
-   completion reads each member level: an unfinished member, or an
-   unclosed module, ends at its member line. [line]: the level of
-   [seg]'s first line, when it starts mid-line */
+   which lines belong to an unclosed construct. [line]: the level of
+   [seg]'s first line, when it starts mid-line.
+
+   Lines with content partition by their actual layout; a contentless
+   line is no evidence (~absorb_empty_lines): the fresh line Enter just
+   made stays inside the open construct, where typing will land.
+
+   Within a partition the walk keeps its shallow absorb-reading rather
+   than the completed geometry: an owed closer's position is flexible,
+   so it is not a wall for next-line typing.
+
+   A member list partitions alike, as completion reads each member
+   level: an unfinished member, or an unclosed module, ends at its
+   member line. */
 let partitions = (~line=None, seg: Segment.t): list(Segment.t) =>
   CanonicalCompletion.partition_segment(~absorb_empty_lines=true, ~line, seg)
-  |> List.map(fst);
+  |> List.map(~f=fst);
 
 /* [closer]: a typed closer ends [seg] (its tile's next shard), so its last
    line goes back to the tile's level; else that line is a fresh one, at
-   the end of a partition or of an open tile's body */
+   the end of a partition or of an open tile's body.
+
+   Adds each linebreak's level in [seg] to [into]. The walk only ever
+   `set`s into the accumulator and never reads it, so threading it down
+   through the children is the same as merging each child's map back up.
+   Keep it that way: a lookup in [into] would see a different map under
+   the two shapes. */
 let rec go =
         (
           ~not_top,
@@ -270,35 +286,32 @@ let rec go =
           ~closer: bool,
           ~line: option(int)=None,
           ~target_id: option(Id.t)=?,
+          ~into=Id.Map.empty,
           base: int,
           seg: Segment.t,
         )
         : Id.Map.t(int) =>
   switch (
-    members && !List.for_all(Piece.is_complete, seg)
+    members && !List.for_all(~f=Piece.is_complete, seg)
       ? partitions(~line, seg) : [seg]
   ) {
   | [part] =>
-    walk(~not_top, ~members, ~closer, ~line, ~target_id?, base, part)
+    walk(~not_top, ~members, ~closer, ~line, ~target_id?, ~into, base, part)
   | parts =>
     /* only the last part ends where the list does */
     let last = List.length(parts) - 1;
-    parts
-    |> List.mapi((i, part) =>
-         walk(
-           ~not_top,
-           ~members,
-           ~closer=closer && i == last,
-           ~line=i == 0 ? line : None,
-           ~target_id?,
-           base,
-           part,
-         )
-       )
-    |> List.fold_left(
-         (acc, map) => Id.Map.union((_, a, _) => Some(a), map, acc),
-         Id.Map.empty,
-       );
+    List.foldi(parts, ~init=into, ~f=(i, into, part) =>
+      walk(
+        ~not_top,
+        ~members,
+        ~closer=closer && i == last,
+        ~line=i == 0 ? line : None,
+        ~target_id?,
+        ~into,
+        base,
+        part,
+      )
+    );
   }
 /* one partition's lines */
 and walk =
@@ -308,6 +321,7 @@ and walk =
       ~closer,
       ~line,
       ~target_id: option(Id.t)=?,
+      ~into,
       base: int,
       seg: Segment.t,
     )
@@ -333,7 +347,9 @@ and walk =
   };
   /* stack-safe zip (List.combine is not tail-recursive) */
   let context =
-    List.rev(List.rev_map2((ctx, lb) => (ctx, lb), context, prev_is_lb));
+    List.rev(
+      List.rev_map2_exn(context, prev_is_lb, ~f=(ctx, lb) => (ctx, lb)),
+    );
   let step =
       ((level: int, map: Id.Map.t(int)), p: Piece.t, ctx, line_level: int) => {
     let ((prev, next, effective_next), prev_is_lb) = ctx;
@@ -361,17 +377,19 @@ and walk =
           prev_is_lb ? level : level + 2
         | (None, _) when not_top => base + 2
         /* Check effective_next (skipping linebreaks) for case rule */
-        | _ when Option.map(Piece.is_case_rule, effective_next) == Some(true) => base
+        | _
+            when
+              Option.map(~f=Piece.is_case_rule, effective_next) == Some(true) => base
         | (_, Some(next)) when Piece.is_case_rule(next) => base
         /* a fresh line past a member list's last member is the next
            member's; only the `}` line goes back to the braces, and a
            list whose `}` isn't typed has none */
         | (_, None) =>
           members && !closer ? MemberLines.member_level(base) : base
-        | _ when members && effective_next == None =>
+        | _ when members && Option.is_none(effective_next) =>
           MemberLines.member_level(base)
         /* If next is linebreak but eff_next is None, effectively at end */
-        | _ when effective_next == None => base
+        | _ when Option.is_none(effective_next) => base
         | (_, Some(p)) when Piece.is_infix_delimiter_op_prefix(p) =>
           /* Special case for kw prefixes */
           base
@@ -387,7 +405,7 @@ and walk =
       switch (target_id) {
       | Some(id) when Id.equal(w.id, id) => raise(Found_indent(indent))
       | Some(_) => (indent, map) /* target mode: skip map add */
-      | None => (indent, Id.Map.add(w.id, indent, map))
+      | None => (indent, Id.Map.set(map, ~key=w.id, ~data=indent))
       };
     | Secondary(_)
     | Grout(_)
@@ -404,31 +422,28 @@ and walk =
         | None => false
         };
       let last = List.length(t.children) - 1;
-      let child = (j, c) =>
+      /* the open tile's last child closes only where this level does */
+      let closes_with_level = closer && !blank_end;
+      let child = (~into=Id.Map.empty, j, c) =>
         go(
           ~not_top=true,
           ~members,
-          ~closer=!open_ || j < last || closer && !blank_end,
+          ~closer=!open_ || j < last || closes_with_level,
           ~line,
           ~target_id?,
+          ~into,
           level,
           c,
         );
       switch (target_id) {
       | Some(_) =>
         /* target mode: just recurse, don't accumulate */
-        List.iteri((j, c) => ignore(child(j, c)), t.children);
+        List.iteri(~f=(j, c) => ignore(child(j, c)), t.children);
         (level, map);
       | None =>
-        let (_, map) =
-          List.fold_left(
-            ((j, acc), c) =>
-              (
-                j + 1,
-                Id.Map.union((_, a, _) => Some(a), child(j, c), acc),
-              ),
-            (0, map),
-            t.children,
+        let map =
+          List.foldi(t.children, ~init=map, ~f=(j, into, c) =>
+            child(~into, j, c)
           );
         (level, map);
       };
@@ -439,21 +454,23 @@ and walk =
      on a first line begun mid-line */
   let rec read = (acc, line_level, run, ctxs, ps: Segment.t) =>
     switch (ps, ctxs) {
-    | ([p, ...ps], [ctx, ...ctxs]) when !is_non_content(p) =>
-      let lb = Piece.is_linebreak(p);
-      read(step(acc, p, ctx, line_level), lb ? 0 : line_level, lb, ctxs, ps);
-    | ([p, ...ps], _) =>
+    | ([p, ...ps], _) when is_non_content(p) =>
       let run = run && Piece.is_space(p);
       read(acc, run ? line_level + 1 : line_level, run, ctxs, ps);
+    | ([p, ...ps], [ctx, ...ctxs]) =>
+      let lb = Piece.is_linebreak(p);
+      read(step(acc, p, ctx, line_level), lb ? 0 : line_level, lb, ctxs, ps);
+    | ([_, ..._], []) =>
+      failwith("Indentation.walk: a content piece without its context")
     | ([], _) => acc
     };
   let (_, map) =
     read(
       /* a member started on the `{` line sits at member level, as one
          on a line of its own does */
-      (members ? MemberLines.member_level(base) : base, Id.Map.empty),
+      (members ? MemberLines.member_level(base) : base, into),
       Option.value(line, ~default=0),
-      line == None,
+      Option.is_none(line),
       context,
       completed,
     );
@@ -464,13 +481,8 @@ let level_map = (seg: Segment.t): Id.Map.t(int) =>
   seg
   |> partitions
   |> List.fold_left(
-       (map, part) =>
-         Id.Map.union(
-           (_, a, _) => Some(a),
-           go(~not_top=false, ~closer=false, 0, part),
-           map,
-         ),
-       Id.Map.empty,
+       ~f=(into, part) => go(~not_top=false, ~closer=false, ~into, 0, part),
+       ~init=Id.Map.empty,
      );
 
 /* Look up indentation for a single linebreak by ID.
@@ -480,7 +492,7 @@ let level_of = (~target_id: Id.t, seg: Segment.t): int =>
     {
       seg
       |> partitions
-      |> List.iter(part =>
+      |> List.iter(~f=part =>
            ignore(go(~not_top=false, ~closer=false, ~target_id, 0, part))
          );
       0;
@@ -527,18 +539,28 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
 };
 
 /* For each linebreak (recursively), remove following spaces and insert
-   the count the indent map assigns. */
+   the count the indent map assigns; a blank line gets none, as its
+   spaces would be trailing whitespace. */
 let fix_leading_indentation =
     (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t => {
   let rec level = (seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => []
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      let indent =
-        Id.Map.find_opt(w.id, indent_map) |> Option.value(~default=0);
       let rest_without_leading_spaces = drop_leading_spaces(rest);
+      let blank =
+        switch (rest_without_leading_spaces) {
+        | [Piece.Secondary(next), ..._] => Secondary.is_linebreak(next)
+        | [Tile(_) | Grout(_) | Projector(_), ..._]
+        | [] => false
+        };
+      let indent =
+        blank
+          ? 0 : Id.Map.find(indent_map, w.id) |> Option.value(~default=0);
       let spaces =
-        List.init(indent, _ => Piece.Secondary(Secondary.mk_space(Id.mk())));
+        List.init(indent, ~f=_ =>
+          Piece.Secondary(Secondary.mk_space(Id.mk()))
+        );
       [Piece.Secondary(w), ...spaces] @ level(rest_without_leading_spaces);
     | [p, ...rest] => [p, ...level(rest)]
     };
@@ -553,7 +575,9 @@ let fix_indentation_in_segment =
 
 /* Create space pieces for a given indent level */
 let make_indent_spaces = (indent_level: int): Segment.t =>
-  List.init(indent_level, _ => Piece.Secondary(Secondary.mk_space(Id.mk())));
+  List.init(indent_level, ~f=_ =>
+    Piece.Secondary(Secondary.mk_space(Id.mk()))
+  );
 
 /* Whole-buffer re-indentation (the Format(Indent) action; also runs
  * before spacing normalization in Format(Spacing)). Rewrites only the

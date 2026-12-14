@@ -1,11 +1,23 @@
 open Alcotest;
 open Language;
+open Poly;
 
-let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+/* Expectations are written in plain names, and statics names each binding
+   by its site, so types are compared as written. */
+let typ_equal = (a: Typ.t, b: Typ.t): bool =>
+  Typ.fast_equal(
+    TyVar_Util.typ_as_written(a),
+    TyVar_Util.typ_as_written(b),
+  );
+
+let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), typ_equal);
 
 /* An expected type is written as source: read it as statics reads a written
    type, its signatures closed. */
-let expected_typ = Typ.close(Builtins.ctx_init(Some(Int)));
+let expected_typ = (ty: Typ.t): Typ.t => {
+  let ctx = Builtins.ctx_init(Some(Int));
+  Typ.close(ctx, Typ.resolve_vars(ctx, ty));
+};
 
 [@deriving show({with_path: false})]
 type issue =
@@ -13,7 +25,7 @@ type issue =
   | Warnings(list(Warning.list_item));
 
 let source_equal = (a: Typ.source, b: Typ.source) =>
-  Id.equal(a.id, b.id) && Typ.fast_equal(a.ty, b.ty);
+  Id.equal(a.id, b.id) && typ_equal(a.ty, b.ty);
 
 let equal_partial_ap = (a: Mark.error_partial_ap, b: Mark.error_partial_ap) =>
   switch (a, b) {
@@ -29,12 +41,12 @@ let equal_partial_ap = (a: Mark.error_partial_ap, b: Mark.error_partial_ap) =>
 let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   switch (a, b) {
   | (ToLvsMissingLabelsOnTuple(t1), ToLvsMissingLabelsOnTuple(t2)) =>
-    Typ.fast_equal(t1, t2)
+    typ_equal(t1, t2)
   | (ProjectLabelsMissingLabels(l1), ProjectLabelsMissingLabels(l2)) =>
     l1 == l2
   | (MissingLabels(l1), MissingLabels(l2)) => l1 == l2
   | (PivotLabelIsNotString(t1), PivotLabelIsNotString(t2)) =>
-    Typ.fast_equal(t1, t2)
+    typ_equal(t1, t2)
   | (ArgumentMustBeTuple, ArgumentMustBeTuple) => true
   | (ArgumentMustBeListOfTuples, ArgumentMustBeListOfTuples) => true
   | (AtLeast2Arguments, AtLeast2Arguments) => true
@@ -48,18 +60,19 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (NoMeet(j1, s1), NoMeet(j2, s2)) =>
       j1 == j2 && List.equal(source_equal, s1, s2)
     | (DuplicateLabel(l1, t1), DuplicateLabel(l2, t2)) =>
-      l1 == l2 && Typ.fast_equal(t1, t2)
+      String.equal(l1, l2) && typ_equal(t1, t2)
     | (CompareFun({ty: t1, found: f1}), CompareFun({ty: t2, found: f2})) =>
-      Typ.fast_equal(t1, t2)
-      && Typ.fast_equal(f1.ty, f2.ty)
+      typ_equal(t1, t2)
+      && typ_equal(f1.ty, f2.ty)
       && List.equal(String.equal, f1.members, f2.members)
     | (DuplicateVar(n1, t1), DuplicateVar(n2, t2)) =>
-      n1 == n2 && Typ.fast_equal(t1, t2)
-    | (BadToken(s1), BadToken(s2)) => s1 == s2
+      String.equal(n1, n2) && typ_equal(t1, t2)
+    | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
     | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
     | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
-      l1 == l2 && ls1 == ls2
-    | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) => l1 == l2
+      String.equal(l1, l2) && ls1 == ls2
+    | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) =>
+      String.equal(l1, l2)
     | (
         TupleLabelError({
           malformed_labels: m1,
@@ -77,7 +90,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
       List.equal(Any.fast_equal, m1, m2)
       && d1 == d2
       && i1 == i2
-      && Typ.fast_equal(t1, t2)
+      && typ_equal(t1, t2)
     | (IsMulti, IsMulti) => true
     | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
     | (ExplicitNonlabel, ExplicitNonlabel) => true
@@ -85,7 +98,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         ExpectationMismatch({ana: a1, syn: s1}),
         ExpectationMismatch({ana: a2, syn: s2}),
       ) =>
-      Typ.fast_equal(a1, a2) && Typ.fast_equal(s1, s2)
+      typ_equal(a1, a2) && typ_equal(s1, s2)
     | (Free(v1), Free(v2)) => Var.equal(v1, v2)
     | (InexhaustiveMatch(ms1, ex1), InexhaustiveMatch(ms2, ex2)) =>
       List.equal(equal_mark, ms1, ms2) && Any.fast_equal(ex1, ex2)
@@ -96,17 +109,17 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         InvalidUseMode({bad_typ: b1, inner_typ: i1}),
         InvalidUseMode({bad_typ: b2, inner_typ: i2}),
       ) =>
-      Typ.fast_equal(b1, b2) && Typ.fast_equal(i1, i2)
+      typ_equal(b1, b2) && typ_equal(i1, i2)
     | (
         IsLivelitName({name: n1, exp_t: e1}),
         IsLivelitName({name: n2, exp_t: e2}),
       ) =>
-      n1 == n2 && Typ.fast_equal(e1, e2)
-    | (BadTrivAp(t1), BadTrivAp(t2)) => Typ.fast_equal(t1, t2)
+      String.equal(n1, n2) && typ_equal(e1, e2)
+    | (BadTrivAp(t1), BadTrivAp(t2)) => typ_equal(t1, t2)
     | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
     | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
     | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
-      l1 == l2 && ls1 == ls2
+      String.equal(l1, l2) && ls1 == ls2
     | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
       List.equal(String.equal, ns1, ns2)
     | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
@@ -126,35 +139,33 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         TypWantModule({name: n1, typ: t1}),
         TypWantModule({name: n2, typ: t2}),
       ) =>
-      String.equal(n1, n2) && Typ.fast_equal(t1, t2)
+      String.equal(n1, n2) && typ_equal(t1, t2)
     | (ModuleExtraMembers(ns1), ModuleExtraMembers(ns2)) =>
       List.equal(String.equal, ns1, ns2)
     | (
         ModuleTypeMemberMismatch({name: n1, expected: e1, actual: a1}),
         ModuleTypeMemberMismatch({name: n2, expected: e2, actual: a2}),
       ) =>
-      String.equal(n1, n2)
-      && Typ.fast_equal(e1, e2)
-      && Typ.fast_equal(a1, a2)
-    | (BadOperator(s1), BadOperator(s2)) => s1 == s2
-    | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
-    | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
+      String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
+    | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
+    | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
+    | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
     | (Redundant, Redundant) => true
     | (ExpectedConstructor, ExpectedConstructor) => true
-    | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => a == b
+    | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
     | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
       Constructor.equal(c1, c2)
     | (TypDuplicateLabels(ls1, t1), TypDuplicateLabels(ls2, t2)) =>
-      ls1 == ls2 && Typ.fast_equal(t1, t2)
+      ls1 == ls2 && typ_equal(t1, t2)
     | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
     | (TypWantLabel, TypWantLabel) => true
-    | (TypWantProduct(t1), TypWantProduct(t2)) => Typ.fast_equal(t1, t2)
+    | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
     | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
-      Typ.fast_equal(t1, t2)
+      typ_equal(t1, t2)
     | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true
     | (TypParseFailure, TypParseFailure) => true
     | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
-      s1 == s2 && src1 == src2
+      String.equal(s1, s2) && src1 == src2
     | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
     | _ => false
     };
@@ -179,25 +190,34 @@ let statics = term =>
 type errors_map = Id.Map.t(list(Mark.t));
 
 let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
-  Id.Map.fold(
-    (id, info: Info.t, acc) =>
-      switch (Info.marks_of(info)) {
-      | [] => acc
-      | ms => [(id, ms), ...acc]
-      },
-    map,
-    [],
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+    switch (Info.marks_of(info)) {
+    | [] => acc
+    | ms => [(id, ms), ...acc]
+    }
   );
 
 let collect_errors = (map: Statics.Map.t): errors_map =>
-  Id.Map.filter_map(
-    (_: Uuidm.t, info: Info.t) =>
-      switch (Info.marks_of(info)) {
-      | [] => None
-      | ms => Some(ms)
-      },
-    map,
+  Id.Map.filter_map(map, ~f=(info: Info.t) =>
+    switch (Info.marks_of(info)) {
+    | [] => None
+    | ms => Some(ms)
+    }
   );
+
+/* The Info of an expression in `map` of the form `matches` picks out. */
+let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
+  switch (
+    Id.Map.fold(map, ~init=None, ~f=(~key as _, ~data as info: Info.t, found) =>
+      switch (info) {
+      | InfoExp(info) when matches(info.user_term.term) => Some(info)
+      | _ => found
+      }
+    )
+  ) {
+  | Some(info) => info
+  | None => fail("no expression of the expected form")
+  };
 
 let parse_exp = (s: string) => {
   switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
@@ -209,7 +229,7 @@ let parse_exp = (s: string) => {
 let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
   Grammar.map_exp_annotation(
     ({ids, _}: IdTagged.IdTag.t) => {
-      switch (Statics.Map.lookup(List.hd(ids), info_map)) {
+      switch (Statics.Map.lookup(List.hd_exn(ids), info_map)) {
       | Some(info) =>
         switch (Info.marks_of(info), Info.warnings_of(info)) {
         | ([], []) => None
@@ -217,11 +237,14 @@ let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
         | ([], ws) => Some(Warnings(ws))
         | ([_, ..._], [_, ..._]) =>
           Alcotest.fail(
-            "Both marks and warnings on the id: " ++ Id.show(List.hd(ids)),
+            "Both marks and warnings on the id: "
+            ++ Id.show(List.hd_exn(ids)),
           )
         }
       | None =>
-        Alcotest.fail("No info found for the id: " ++ Id.show(List.hd(ids)))
+        Alcotest.fail(
+          "No info found for the id: " ++ Id.show(List.hd_exn(ids)),
+        )
       }
     },
     exp,
@@ -288,7 +311,7 @@ let annotated_tree_test =
     testable_typ,
     "Expected Type",
     expected_typ(expected_type),
-    Option.get(type_of(~static_map=s, term)),
+    Option.value_exn(type_of(~static_map=s, term)),
   );
 };
 
@@ -299,7 +322,8 @@ let inconsistent_typecheck = (name, exp) => {
     () => {
       let s = statics(exp);
 
-      let errors = List.map(ms => Marks(ms), List.map(snd, errors(s)));
+      let errors =
+        List.map(~f=ms => Marks(ms), List.map(~f=snd, errors(s)));
 
       Alcotest.check(
         neg(list(testable_issue)),
@@ -314,18 +338,18 @@ let inconsistent_typecheck = (name, exp) => {
 let synthesized_type = (~normalize=false, static_map, exp) =>
   type_of(~static_map, exp)
   |> Option.map(
-       normalize ? Typ.normalize(Builtins.ctx_init(Some(Int))) : Fun.id,
+       ~f=normalize ? Typ.normalize(Builtins.ctx_init(Some(Int))) : Fn.id,
      );
 
 let check_fully_consistent = (~normalize=false, serialized, expected) => {
   let exp = parse_exp(serialized);
   let s = statics(exp);
-  let errors = List.map(ms => Marks(ms), List.map(snd, errors(s)));
+  let errors = List.map(~f=ms => Marks(ms), List.map(~f=snd, errors(s)));
   Alcotest.check(list(testable_issue), "Static Errors", [], errors);
   Alcotest.check(
     Alcotest.option(testable_typ),
     serialized,
-    Option.map(expected_typ, expected),
+    Option.map(~f=expected_typ, expected),
     synthesized_type(~normalize, s, exp),
   );
 };
@@ -358,22 +382,32 @@ let synthesizes = (~normalize=false, name, serialized, expected) =>
       Alcotest.check(
         Alcotest.option(testable_typ),
         serialized,
-        Option.map(expected_typ, expected),
+        Option.map(~f=expected_typ, expected),
         synthesized_type(~normalize, statics(exp), exp),
       );
     },
   );
 
-let skip_known_bug = (message: string, expression: string) =>
-  test_case("Known Bug: " ++ message, `Quick, () => {
-    [@warning "-21"]
-    {
+/* A known bug: skipped. With [~fixed_errors], the number of nodes the
+   program reports errors on once the bug is fixed, it fails instead when
+   the program reports that many, so the branch that fixes the bug makes it
+   an ordinary test. Without it, statics is not run, so a bug that crashes
+   statics stays skipped. */
+let skip_known_bug =
+    (~fixed_errors: option(int)=?, message: string, expression: string) =>
+  test_case(
+    "Known Bug: " ++ message,
+    `Quick,
+    () => {
       let uexp = parse_exp(expression);
-      Alcotest.skip();
-      let _ = statics(uexp);
-      ();
-    }
-  });
+      switch (fixed_errors) {
+      | Some(count) when List.length(errors(statics(uexp))) == count =>
+        Alcotest.fail(message ++ " is fixed: make it an ordinary test")
+      | Some(_)
+      | None => Alcotest.skip()
+      };
+    },
+  );
 
 // FactoryInfoError
 module FIError =

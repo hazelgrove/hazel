@@ -135,12 +135,12 @@ dead-code-summary:
 # see the (env) stanzas in src/*/dune), so it caught nothing the release build
 # misses, and runtest builds its own dependencies.
 ci: setup-zarith
-	dune runtest --instrument-with bisect_ppx --force
+	dune runtest --force
 
 # alcotest's -q filter, which skips the Slow-tagged QCheck tests that dominate
-# the suite's runtime.
+# the suite's runtime. Instrumented: Fast checks uploads this run's coverage.
 ci-quick: setup-zarith
-	dune build @test-quick --profile dev
+	dune build @test-quick --profile dev --instrument-with bisect_ppx --force
 
 # The strict-warning gate (issue #2456): release promotes warnings to errors,
 # and @check reaches test/ -- which no release build covers -- by type-checking
@@ -151,8 +151,8 @@ ci-check:
 # The weekly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and
 # max_fail by QCHECK_LONG_FACTOR -- which the caller sets, so with it unset this
-# is just `ci` without the instrumentation. No bisect_ppx: coverage is the
-# per-push `ci` run's job, and instrumenting only makes a multi-hour run slower.
+# is just `ci`. No bisect_ppx: coverage is the per-push `ci-quick` run's job,
+# and instrumenting only makes a multi-hour run slower.
 #
 # --force because the runtest alias is otherwise cached, and dune does not track
 # QCHECK_* as a dependency of the rule (there is no (env_var) in test/dune), so

@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* after each edit step, DefStatics computed from the previous step matches
    a cold calc and monolithic statics, and seeded evaluation a cold one */
@@ -62,10 +63,11 @@ let graft = (ds: DefStatics.t) =>
 
 let tests_of = (state: EvaluatorState.t) =>
   List.sort(
-    compare,
+    ~compare=Poly.compare,
     List.map(
-      ((id, rs)) =>
-        (Id.show(id), TestStatus.show(TestMap.joint_status(rs))),
+      ~f=
+        ((id, rs)) =>
+          (Id.show(id), TestStatus.show(TestMap.joint_status(rs))),
       state.tests,
     ),
   );
@@ -91,9 +93,8 @@ let script =
   /* checks step [i]'s result, threading the seeded cache and the value */
   let exact = (i, s: step, ~prev=?, ds: DefStatics.t, (cache, value)) => {
     let name = "step " ++ string_of_int(i);
-    Option.iter(
-      n => check(int, name ++ " analyzed", n, DefStatics.last_analyzed^),
-      s.analyzed,
+    Option.iter(s.analyzed, ~f=n =>
+      check(int, name ++ " analyzed", n, DefStatics.last_analyzed^)
     );
     check(
       list(string),
@@ -108,7 +109,7 @@ let script =
       let elab = graft(ds);
       let (v, state) = evaluate(~prev=cache, ds.merged, elab);
       let (cold, state_cold) = evaluate(ds.merged, elab);
-      let same = Exp.fast_equal_with_lexemes;
+      let same = Exp.fast_equal_with_annotations;
       check(bool, name ++ " seeded value", true, same(cold, v));
       check(
         list(pair(string, string)),
@@ -126,17 +127,10 @@ let script =
           Exp.fast_equal(fst(evaluate(mono_map, mono_elab)), cold),
         );
       };
-      Option.iter(
-        prev =>
-          if (s.changes_value) {
-            check(
-              bool,
-              name ++ " changes the value",
-              false,
-              same(prev, cold),
-            );
-          },
-        value,
+      Option.iter(value, ~f=prev =>
+        if (s.changes_value) {
+          check(bool, name ++ " changes the value", false, same(prev, cold));
+        }
       );
       (state.incr_eval, Some(cold));
     } else {
@@ -149,12 +143,13 @@ let script =
   let threaded = exact(0, noop, ds, (IncrEval.empty, None));
   ignore(
     List.fold_left(
-      ((i, seg, prev, threaded), s: step) => {
-        let seg = s.edit(~root, seg);
-        let ds = calc(~prev, seg);
-        (i + 1, seg, ds, exact(i, s, ~prev, ds, threaded));
-      },
-      (1, seg, ds, threaded),
+      ~f=
+        ((i, seg, prev, threaded), s: step) => {
+          let seg = s.edit(~root, seg);
+          let ds = calc(~prev, seg);
+          (i + 1, seg, ds, exact(i, s, ~prev, ds, threaded));
+        },
+      ~init=(1, seg, ds, threaded),
       steps,
     ),
   );
@@ -172,30 +167,31 @@ let mega = (~root, ~eval=true, ~delta=false, file, steps, ()) =>
 let corpus_through_calc_auto = () => {
   let checked = ref(0);
   List.iter(
-    ((path, src)) =>
-      switch (CorpusUtil.parse(src)) {
-      | None => ()
-      | Some(seg) =>
-        let calc = seg =>
-          try(
-            ignore(
-              DefStatics.calc_auto(
-                ~settings=CoreSettings.on,
-                MakeTerm.Incr.term_of(seg),
-              ),
-            )
-          ) {
-          | DefStaticsCheck.Divergence(ds) =>
-            fail(path ++ ": " ++ String.concat("; ", ds))
+    ~f=
+      ((path, src)) =>
+        switch (CorpusUtil.parse(src)) {
+        | None => ()
+        | Some(seg) =>
+          let calc = seg =>
+            try(
+              ignore(
+                DefStatics.calc_auto(
+                  ~settings=CoreSettings.on,
+                  MakeTerm.Incr.term_of(seg),
+                ),
+              )
+            ) {
+            | DefStaticsCheck.Divergence(ds) =>
+              fail(path ++ ": " ++ String.concat(~sep="; ", ds))
+            };
+          calc(seg);
+          let (edited, changed) =
+            CorpusUtil.edit_token(~needle="1", ~repl="2", seg);
+          if (changed) {
+            calc(edited);
           };
-        calc(seg);
-        let (edited, changed) =
-          CorpusUtil.edit_token(~needle="1", ~repl="2", seg);
-        if (changed) {
-          calc(edited);
-        };
-        incr(checked);
-      },
+          incr(checked);
+        },
     CorpusUtil.slide_corpus(),
   );
   check(bool, "the corpus was there to check", true, checked^ >= 40);
@@ -220,7 +216,7 @@ let separate_slots = () => {
     "the first document's calc is still cached",
     true,
     switch (DefStatics.cached(a)) {
-    | Some(t) => t === ta
+    | Some(t) => phys_equal(t, ta)
     | None => false
     },
   );
@@ -255,29 +251,35 @@ let items_leave_binders_unflagged = () => {
     let ds = DefStatics.calc(~settings, term);
     let binders =
       List.concat_map(
-        (it: DefStatics.item) =>
-          List.concat_map(
-            fun
-            | Ctx.VarEntry({id, _}) => [
-                id,
-                ...DefStatics.fun_wrapper_ids(it.d_node, id),
-              ]
-            | _ => [],
-            it.d_exports,
-          ),
+        ~f=
+          (it: DefStatics.item) =>
+            List.concat_map(
+              ~f=
+                fun
+                | Ctx.VarEntry({id, _}) => [
+                    id,
+                    ...DefStatics.fun_wrapper_ids(it.d_node, id),
+                  ]
+                | _ => [],
+              it.d_exports,
+            ),
         ds.items,
       );
     let flagged =
       List.concat_map(
-        (it: DefStatics.item) =>
-          List.filter(id => List.mem(id, binders), it.d_warning_ids),
+        ~f=
+          (it: DefStatics.item) =>
+            List.filter(
+              ~f=id => List.mem(binders, id, ~equal=Poly.equal),
+              it.d_warning_ids,
+            ),
         ds.items,
       );
-    check(list(string), what, [], List.map(Id.show, flagged));
+    check(list(string), what, [], List.map(~f=Id.show, flagged));
   };
   let exp = src => MakeTerm.Incr.term_of(CorpusUtil.seg_of(src));
   List.iter(
-    ((what, src)) => check_calc(what, exp(src)),
+    ~f=((what, src)) => check_calc(what, exp(src)),
     [
       (
         "unused definitions",
@@ -301,19 +303,23 @@ let items_leave_binders_unflagged = () => {
     ),
   );
   List.iter(
-    ((path, src)) =>
-      Option.iter(
-        seg => check_calc(path, MakeTerm.Incr.term_of(seg)),
-        CorpusUtil.parse(src),
-      ),
+    ~f=
+      ((path, src)) =>
+        Option.iter(CorpusUtil.parse(src), ~f=seg =>
+          check_calc(path, MakeTerm.Incr.term_of(seg))
+        ),
     CorpusUtil.slide_corpus(),
   );
   List.iter(
-    ((root, file)) =>
-      check_calc(
-        file,
-        MakeTerm.Incr.term_of_root(~root, CorpusUtil.mega_seg(~root, file)),
-      ),
+    ~f=
+      ((root, file)) =>
+        check_calc(
+          file,
+          MakeTerm.Incr.term_of_root(
+            ~root,
+            CorpusUtil.mega_seg(~root, file),
+          ),
+        ),
     [(Sort.Exp, "mega-1k.hz"), (Sort.Mod, "mega-mod-1k.hz")],
   );
 };
@@ -331,18 +337,16 @@ let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
   check(int, "the renamed item is analyzed", 1, DefStatics.last_analyzed^);
   let hole =
     Id.Map.fold(
-      (id, info: Info.t, acc) =>
-        switch (info) {
-        | InfoExp({user_term: {term: EmptyHole, _}, _}) => Some(id)
-        | _ => acc
-        },
-      ds.merged,
-      None,
+      ds.merged, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoExp({user_term: {term: EmptyHole, _}, _}) => Some(id)
+      | _ => acc
+      }
     )
-    |> Option.get;
+    |> Option.value_exn;
   let names = (ds: DefStatics.t) =>
-    DefStaticsCheck.ctx_names(Id.Map.find(hole, ds.merged))
-    |> List.filter(n => n == old_name || n == new_name);
+    DefStaticsCheck.ctx_names(Id.Map.find_exn(ds.merged, hole))
+    |> List.filter(~f=n => n == old_name || n == new_name);
   check(
     list(string),
     "reused, the hole's ctx lags",
@@ -362,7 +366,7 @@ let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
     bool,
     "nothing stale: the same calc",
     true,
-    DefStatics.refresh(~settings, ~at=hole, read) === read,
+    phys_equal(DefStatics.refresh(~settings, ~at=hole, read), read),
   );
 };
 
@@ -388,15 +392,21 @@ let mod_root_items = () => {
    the rest of the program as one item */
 let unsplit_forms_end_the_chain = () =>
   List.iter(
-    ((what, form)) => {
-      let src = "let a = 1 in\n" ++ form ++ " in\nlet b = 2 in\nb";
-      let ds =
-        DefStatics.calc(
-          ~settings,
-          MakeTerm.Incr.term_of(CorpusUtil.seg_of(src)),
+    ~f=
+      ((what, form)) => {
+        let src = "let a = 1 in\n" ++ form ++ " in\nlet b = 2 in\nb";
+        let ds =
+          DefStatics.calc(
+            ~settings,
+            MakeTerm.Incr.term_of(CorpusUtil.seg_of(src)),
+          );
+        check(
+          int,
+          what ++ ": the rest is one item",
+          2,
+          List.length(ds.items),
         );
-      check(int, what ++ ": the rest is one item", 2, List.length(ds.items));
-    },
+      },
     [("theorem", "theorem t = 1"), ("use", "use Float")],
   );
 
@@ -441,17 +451,14 @@ let probe_targets_as_sets = (): unit => {
       term;
   let (map0, _) = Statics.mk_unmemoized(settings, DefStatics.ctx0, term);
   let probe_ids =
-    Id.Map.fold(
-      (id, info, acc) =>
-        switch (info) {
-        | Info.InfoExp({user_term: {term: Var(_) | Atom(Int(_)), _}, _}) =>
-          Id.Map.add(id, (), acc)
-        | _ => acc
-        },
-      map0,
-      Id.Map.empty,
+    Id.Map.fold(map0, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
+      switch (info) {
+      | Info.InfoExp({user_term: {term: Var(_) | Atom(Int(_)), _}, _}) =>
+        Id.Map.set(acc, ~key=id, ~data=())
+      | _ => acc
+      }
     );
-  check(bool, "probes to place", true, Id.Map.cardinal(probe_ids) >= 8);
+  check(bool, "probes to place", true, Id.Map.length(probe_ids) >= 8);
   check(
     list(string),
     "parity",
@@ -474,15 +481,12 @@ let probe_capture_parity = (): unit => {
   let (map0, _) = Statics.mk_unmemoized(settings, DefStatics.ctx0, term);
   let q_id =
     switch (
-      Id.Map.fold(
-        (id, info, acc) =>
-          switch (acc, info) {
-          | (None, Info.InfoExp({user_term: {term: Var("q"), _}, _})) =>
-            Some(id)
-          | _ => acc
-          },
-        map0,
-        None,
+      Id.Map.fold(map0, ~init=None, ~f=(~key as id, ~data as info, acc) =>
+        switch (acc, info) {
+        | (None, Info.InfoExp({user_term: {term: Var("q"), _}, _})) =>
+          Some(id)
+        | _ => acc
+        }
       )
     ) {
     | Some(id) => id
@@ -496,7 +500,7 @@ let probe_capture_parity = (): unit => {
       EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
     let (_, state) =
       Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
-    Id.Map.cardinal(EvaluatorState.get_probes(state));
+    Id.Map.length(EvaluatorState.get_probes(state));
   };
   let (map_m, elab_m) =
     Statics.mk_unmemoized(~probe_ids, settings, DefStatics.ctx0, term);
@@ -518,13 +522,14 @@ let probe_capture_parity = (): unit => {
     | None => fail("no info at " ++ Id.show(id))
     };
   List.iter(
-    id =>
-      check(
-        bool,
-        "witness as monolithic",
-        witnessed(map_m, id),
-        witnessed(ds.merged, id),
-      ),
+    ~f=
+      id =>
+        check(
+          bool,
+          "witness as monolithic",
+          witnessed(map_m, id),
+          witnessed(ds.merged, id),
+        ),
     [root, q_id],
   );
   /* guards against the spine patch re-reading its own output */
@@ -532,7 +537,7 @@ let probe_capture_parity = (): unit => {
     switch (Statics.Map.lookup_exp(root, t.merged)) {
     | Some(info) =>
       CoCtx.to_list(info.co_ctx)
-      |> List.fold_left((n, (_, es)) => n + List.length(es), 0)
+      |> List.fold_left(~f=(n, (_, es)) => n + List.length(es), ~init=0)
     | None => (-1)
     };
   let ds_i1 = DefStatics.calc(~settings, ~prev=ds, ~probe_ids, term);
@@ -572,15 +577,12 @@ let modexp_probe_parity = (): unit => {
   let ds0 = DefStatics.calc(~settings, term);
   let q_id =
     switch (
-      Id.Map.fold(
-        (id, info, acc) =>
-          switch (acc, info) {
-          | (None, Info.InfoExp({user_term: {term: Var("q"), _}, _})) =>
-            Some(id)
-          | _ => acc
-          },
-        ds0.merged,
-        None,
+      Id.Map.fold(ds0.merged, ~init=None, ~f=(~key as id, ~data as info, acc) =>
+        switch (acc, info) {
+        | (None, Info.InfoExp({user_term: {term: Var("q"), _}, _})) =>
+          Some(id)
+        | _ => acc
+        }
       )
     ) {
     | Some(id) => id
@@ -602,7 +604,7 @@ let modexp_probe_parity = (): unit => {
       EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
     let (_, state) =
       Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
-    Id.Map.cardinal(EvaluatorState.get_probes(state));
+    Id.Map.length(EvaluatorState.get_probes(state));
   };
   let (map_m, elab_m) =
     Statics.mk_unmemoized(~probe_ids, settings, DefStatics.ctx0, term);
@@ -946,15 +948,13 @@ let keys_as_monolithic = (src, ()) => {
   let ds = DefStatics.calc(~settings, term);
   let (mono, _) = Statics.mk_unmemoized(settings, DefStatics.ctx0, term);
   let cls = (m, id) =>
-    switch (Id.Map.find_opt(id, m)) {
+    switch (Id.Map.find(m, id)) {
     | Some(i) => Cls.show(Info.cls_of(i)) ++ " " ++ Id.str8(id)
     | None => Id.str8(id)
     };
   let only = (a, b) =>
-    Id.Map.fold(
-      (id, _, acc) => Id.Map.mem(id, b) ? acc : [cls(a, id), ...acc],
-      a,
-      [],
+    Id.Map.fold(a, ~init=[], ~f=(~key as id, ~data as _, acc) =>
+      Id.Map.mem(b, id) ? acc : [cls(a, id), ...acc]
     );
   check(list(string), "only monolithic", [], only(mono, ds.merged));
   check(list(string), "only per member", [], only(ds.merged, mono));
@@ -970,7 +970,7 @@ let sealed = (~root=?, ~eval=?, src, steps) =>
 let sealed_modules = [
   test_case("a sealed module's ids, met and not", `Quick, () =>
     List.iter(
-      src => keys_as_monolithic(src, ()),
+      ~f=src => keys_as_monolithic(src, ()),
       [
         "type U = Int in\nmodule M : {type T = Int; let x : (T, U); let f : T -> Bool} = {\n  type T = Int;\n  let x = (1, 2);\n  let f(t) = t == 1\n} in\nM.f(fst(M.x))",
         /* a member missing, a type member defined otherwise */

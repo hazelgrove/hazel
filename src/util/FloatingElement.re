@@ -106,7 +106,7 @@ let get_data_string =
     (el: Js.t(Dom_html.element), name: string): option(string) => {
   el##getAttribute(Js.string("data-float-" ++ name))
   |> Js.Opt.to_option
-  |> Option.map(Js.to_string);
+  |> Option.map(~f=Js.to_string);
 };
 
 /* Read where a floating element goes; the write puts it there */
@@ -131,17 +131,17 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
       /* Raised completion flags stay in the viewport while their pole
          still reaches a visible caret. Other floating elements opt out. */
       let min_top =
-        get_data_string(el, "min-top") |> Option.map(float_of_string);
+        get_data_string(el, "min-top") |> Option.map(~f=float_of_string);
       let viewport_top =
         switch (min_top) {
-        | Some(y) => max(y, raw_top)
+        | Some(y) => Float.max(y, raw_top)
         | None => raw_top
         };
       let shift = viewport_top -. raw_top;
       let visible =
         switch (min_top, get_data_string(el, "local-bottom")) {
         | (Some(y), Some(bottom)) =>
-          base_top +. float_of_string(bottom) >= y
+          Float.(base_top + float_of_string(bottom) >= y)
         | _ => true
         };
       let viewport_left = rect##.left +. local_left;
@@ -150,12 +150,11 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
           let _ =
             el##.style##setProperty(
               Js.string("--float-top-shift"),
-              Js.string(Printf.sprintf("%fpx", shift)),
+              Js.string(sprintf("%fpx", shift)),
               Js.undefined,
             );
-          el##.style##.top := Js.string(Printf.sprintf("%fpx", viewport_top));
-          el##.style##.left :=
-            Js.string(Printf.sprintf("%fpx", viewport_left));
+          el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
+          el##.style##.left := Js.string(sprintf("%fpx", viewport_left));
           el##.style##.visibility := Js.string(visible ? "visible" : "hidden");
         },
       );
@@ -175,11 +174,11 @@ let update_all = (): unit =>
       queued := false;
       let els = elements();
       let writes =
-        List.init(els##.length, i =>
+        List.init(els##.length, ~f=i =>
           Js.Opt.case(els##item(i), () => None, measure_one)
         )
-        |> List.filter_map(Fun.id);
-      () => List.iter(write => write(), writes);
+        |> List.filter_map(~f=Fun.id);
+      () => List.iter(~f=write => write(), writes);
     });
   };
 

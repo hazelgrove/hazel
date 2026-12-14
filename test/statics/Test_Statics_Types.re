@@ -2,6 +2,7 @@ open Test_Statics_Prelude;
 open Alcotest;
 open Language;
 open TypExpectation;
+open Poly;
 
 /* Direct-API helper for exercising `utyp_to_info_map` against a given
    `TypExpectation.t`. Relocated from the old test/Test_Info.re; these tests
@@ -127,15 +128,25 @@ let derive_typ_tests = [
     () => {
       let ctx0 = Builtins.ctx_init(Some(Int));
       let ctx =
-        Ctx.extend_alias(ctx0, "A", Id.invalid, Atom(Int) |> Typ.temp);
-      let ty = Var("A") |> Typ.temp;
+        Ctx.extend_alias(
+          ctx0,
+          TyVar.of_written("A"),
+          Id.invalid,
+          Atom(Int) |> Typ.temp,
+        );
+      let ty = Var(TyVar.of_written("A")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Alias is a type",
         (
           [],
-          Some(Message.TypeAlias("A", Typ.weak_head_normalize(ctx, ty))),
+          Some(
+            Message.TypeAlias(
+              TyVar.of_written("A"),
+              Typ.weak_head_normalize(ctx, ty),
+            ),
+          ),
         ),
         status,
       );
@@ -146,7 +157,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var("X") |> Typ.temp;
+      let ty = Var(TyVar.of_written("X")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -165,17 +176,17 @@ let derive_typ_tests = [
         Ctx.extend_tvar(
           ctx0,
           {
-            name: "T",
+            name: TyVar.of_written("T"),
             id: Id.invalid,
             kind: Abstract,
           },
         );
-      let ty = Var("T") |> Typ.temp;
+      let ty = Var(TyVar.of_written("T")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Abstract type variable",
-        ([], Some(Message.Type(Var("T") |> Typ.temp))),
+        ([], Some(Message.Type(Var(TyVar.of_written("T")) |> Typ.temp))),
         status,
       );
     },
@@ -185,7 +196,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var("A") |> Typ.temp; /* not an alias in this ctx */
+      let ty = Var(TyVar.of_written("A")) |> Typ.temp; /* not an alias in this ctx */
       let status =
         DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
       check(
@@ -202,8 +213,9 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let sum_ty = Option.get(Ctx.lookup_alias(ctx, "Option"));
-      let ty = Var("Some") |> Typ.temp;
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let ty = Var(TyVar.of_written("Some")) |> Typ.temp;
       check(
         typ_status_testable,
         "Variant unique",
@@ -223,8 +235,9 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let sum_ty = Option.get(Ctx.lookup_alias(ctx, "Option"));
-      let ty = Var("Some") |> Typ.temp;
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let ty = Var(TyVar.of_written("Some")) |> Typ.temp;
       check(
         typ_status_testable,
         "Duplicate constructor",
@@ -355,7 +368,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
-      let sum_ty = Option.get(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -372,7 +386,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
-      let sum_ty = Option.get(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, VariantExpected(Unique, sum_ty), ty);
       check(
@@ -441,7 +456,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Atom(Int) |> Typ.temp;
-      let sum_ty = Option.get(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -562,6 +578,46 @@ let x : A = 1 in
       "an annotation is checked against the alias it named, not a later one",
       {|type T = Int in let x : T = 1 in type T = Bool in !x|},
     ),
+    /* A type name unbound where it is written is the unknown type, so a
+       later binding of the name does not capture it. */
+    reports_errors(
+      1,
+      "an unbound name in an annotation is not captured by the first later alias",
+      {|let f = fun (x : T) -> x in type T = Int in type T = Bool in f(true)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in an annotation is not captured by the alias in scope at its use",
+      {|let f = fun (x : T) -> x in type T = Int in type T = Bool in f(1)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in an expected type is not captured by an alias in its scope",
+      {|((type T = Bool in 1) : T)|},
+    ),
+    reports_errors(
+      2,
+      "an unbound name in an annotation is not captured by a later type function variable",
+      {|let f : T -> T = fun x -> x in typfun T -> typfun T -> (f : T -> T)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in a constructor's type is not captured by a later alias",
+      {|type S = + A(T) in type T = Int in type T = Bool in A(true)|},
+    ),
+    /* A value of the name roots paths (`x.T`) but is not a type, so the
+       name is unbound as a type, and its type leaves the value's scope. */
+    reports_errors(
+      1,
+      "a type named as only a value is not captured by a later alias",
+      {|(let x : Int = 1 in fun (y : x) -> 1)(type x = Int in true)|},
+    ),
+    /* #2956: `let x = y` binds a value, not a type alias of `y`'s. */
+    reports_errors(
+      1,
+      "a let of a variable does not make a type alias of the variable's name",
+      {|let y = 1 in type y = Bool in let x = y in (true : x)|},
+    ),
     fully_consistent_typecheck(
       "a renamed type binder does not take a name written in its scope",
       {|type a = Int in type a = Bool in type a' = String in (true : a)|},
@@ -589,6 +645,55 @@ let x : A = 1 in
       1,
       "an annotation names the shadowing type variable, not the shadowed one",
       {|typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)|},
+    ),
+    reports_errors(
+      1,
+      "an alias under a poly binder shadowing its name in an annotation keeps its meaning",
+      {|typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)|},
+    ),
+    /* Dev reports nothing and runs to the stuck `true + 1`. */
+    reports_errors(
+      1,
+      "an alias under a poly binder shadowing a plain alias's name in an annotation keeps its meaning",
+      {|type T = Int in type X = T in
+let id : poly T -> T -> T = typfun T -> fun x -> x in
+let g : poly T -> T -> X = id in
+g@<Bool>(true) + 1|},
+    ),
+    /* A binder inside a type is named apart from the context it is written
+       in, so an alias bound later can share its name; the types below are
+       compared where that alias is in scope. Dev reports nothing for the
+       first two and runs the first to the stuck `true + 1`. */
+    reports_errors(
+      1,
+      "an alias bound after a poly binder of its name keeps its meaning under that binder",
+      {|let id : poly T -> T -> T = typfun T -> fun x -> x in
+type T = Int in type X = T in
+(id : poly T -> T -> X)@<Bool>(true) + 1|},
+    ),
+    reports_errors(
+      1,
+      "a type function variable bound after a poly binder of its name keeps its meaning under that binder",
+      {|type T = Int in
+let id : poly T -> T -> T = typfun T -> fun x -> x in
+typfun T -> type X = T in (id : poly T -> T -> X)|},
+    ),
+    reports_errors(
+      1,
+      "an alias bound after a rec binder of its name keeps its meaning under that binder",
+      {|fun (f : (rec T -> (T, T)) -> Int) ->
+type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
+    ),
+    reports_errors(
+      0,
+      "an alias bound after a rec binder of its name is still its definition under that binder",
+      {|fun (f : (rec T -> (Int, T)) -> Int) ->
+type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
+    ),
+    reports_errors(
+      1,
+      "an alias bound after a poly binder of its name keeps its meaning under that binder in a list",
+      {|fun (f : [poly T -> T]) -> typfun T -> type X = T in (f : [poly T -> X])|},
     ),
     reports_errors(
       1,
@@ -624,7 +729,16 @@ let x : A = 1 in
         FTemp.Typ.(
           poly(
             FTemp.TPat.var("T"),
-            arrow(var("T"), poly(FTemp.TPat.var("T#1"), var("T"))),
+            arrow(
+              var("T"),
+              poly(
+                Language.TPat.rename(
+                  TyVar_Util.renamed("T", 1),
+                  FTemp.TPat.var("T"),
+                ),
+                var("T"),
+              ),
+            ),
           )
         ),
       ),
@@ -658,8 +772,12 @@ let x : A = 1 in
       {|typfun T -> fun (t : T) -> type T = Int -> T in fun (g : T) -> (g, t)|},
       Some(
         FTemp.Typ.(
+          let t1 = TyVar_Util.renamed("T", 1);
           let local =
-            rec_(FTemp.TPat.var("T#1"), arrow(int(), var("T#1")));
+            rec_(
+              Language.TPat.rename(t1, FTemp.TPat.var("T")),
+              arrow(int(), Language.Typ.temp(Var(t1))),
+            );
           poly(
             FTemp.TPat.var("T"),
             arrow(var("T"), arrow(local, prod([local, var("T")]))),
@@ -1152,7 +1270,7 @@ let x : A = 1 in
         let exp = parse_exp("type x = Int(Float) in let y : x =  1");
         let s = statics(exp);
 
-        let errors = errors(s) |> List.map(((_, ms)) => Marks(ms));
+        let errors = errors(s) |> List.map(~f=((_, ms)) => Marks(ms));
 
         check(
           list(testable_issue),

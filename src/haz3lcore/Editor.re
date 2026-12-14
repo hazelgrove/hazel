@@ -1,6 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 open Language;
+open Poly;
 
 /* The `root` field records the sort of this editor's root context. We
    can't recover it from the zipper alone: an empty zipper has no surviving
@@ -214,7 +215,7 @@ module Update = {
             state.zipper,
           )
         : state.zipper;
-    let segment = zipper === state.zipper ? segment : None;
+    let segment = phys_equal(zipper, state.zipper) ? segment : None;
 
     /* 2. Recalculate syntax cache. `CachedSyntax.calculate` detects
      * input changes (info_map/dyn_map/elaborated refs) and chooses

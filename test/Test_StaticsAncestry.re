@@ -2,6 +2,7 @@ open Util;
 open Alcotest;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* the readers of a term's ancestors and parent give the same answers on
    the editor's compositional statics as on a whole-program analysis of
@@ -61,17 +62,17 @@ let point = (~off=0, src: string, needle: string): Point.t => {
     switch (lines) {
     | [] => fail("no " ++ needle)
     | [l, ...rest] =>
-      switch (Str.search_forward(Str.regexp_string(needle), l, 0)) {
-      | c => (
+      switch (String.substr_index(l, ~pattern=needle)) {
+      | Some(c) => (
           {
             row,
             col: c + off,
           }: Point.t
         )
-      | exception Not_found => find(row + 1, rest)
+      | None => find(row + 1, rest)
       }
     };
-  find(0, String.split_on_char('\n', src));
+  find(0, String.split(src, ~on='\n'));
 };
 
 let perform = (~root, ~statics, z: Zipper.t, a: Action.t): option(Zipper.t) =>
@@ -102,15 +103,15 @@ let grow = (~root, ~statics, ~n, src, needle, z) => {
       ? Some(z)
       : Option.bind(
           perform(~root, ~statics, z, Select(Term(Current))),
-          go(n - 1),
+          ~f=go(n - 1),
         );
-  switch (Option.bind(at(~root, ~statics, src, needle, z), go(n))) {
+  switch (Option.bind(at(~root, ~statics, src, needle, z), ~f=go(n))) {
   | None => "Cant_select"
   | Some(z) =>
     Printer.of_segment(~holes="?", ~refractors=[], z.selection.content)
-    |> String.split_on_char('\n')
-    |> List.map(String.trim)
-    |> String.concat(" ⏎ ")
+    |> String.split(~on='\n')
+    |> List.map(~f=String.strip)
+    |> String.concat(~sep=" ⏎ ")
   };
 };
 
@@ -118,17 +119,19 @@ let cmd_d = (~root, src, needle, expect: list(string), ()) => {
   let z = Zipper.unzip(CorpusUtil.seg_of(~root, src));
   let (editor, whole) = statics(~root, z);
   List.iteri(
-    (i, want) =>
-      List.iter(
-        ((what, statics)) =>
-          check(
-            string,
-            Printf.sprintf("Cmd+D x%d (%s)", i + 1, what),
-            want,
-            grow(~root, ~statics, ~n=i + 1, src, needle, z),
-          ),
-        [("compositional", editor), ("monolithic", whole)],
-      ),
+    ~f=
+      (i, want) =>
+        List.iter(
+          ~f=
+            ((what, statics)) =>
+              check(
+                string,
+                sprintf("Cmd+D x%d (%s)", i + 1, what),
+                want,
+                grow(~root, ~statics, ~n=i + 1, src, needle, z),
+              ),
+          [("compositional", editor), ("monolithic", whole)],
+        ),
     expect,
   );
 };
@@ -233,29 +236,35 @@ let own_ids = (term: Exp.t): list(Id.t) => {
     | Module(_) => [Exp.rep_id(term)]
     | _ => []
     };
-  List.sort_uniq(compare, List.filter(id => !List.mem(id, root), acc^));
+  List.dedup_and_sort(
+    ~compare=Poly.compare,
+    List.filter(~f=id => !List.mem(root, id, ~equal=Poly.equal), acc^),
+  );
 };
 
 /* an answer per own id, on either statics: the id shown with its class */
 let per_id = ((editor: CachedStatics.t, whole: CachedStatics.t), f) => {
   let own = own_ids(editor.term);
   let show = (map, id) =>
-    switch (Id.Map.find_opt(id, map)) {
+    switch (Id.Map.find(map, id)) {
     | Some(i) => Cls.show(Info.cls_of(i)) ++ " " ++ Id.str8(id)
     | None => "no info " ++ Id.str8(id)
     };
   let answers = (st: CachedStatics.t) =>
     List.map(
-      id =>
-        show(whole.info_map, id)
-        ++ ": "
-        ++ (
-          switch (f(st, id)) {
-          | Some(a) => List.mem(a, own) ? show(whole.info_map, a) : "-"
-          | None => "-"
-          | exception e => "raised " ++ Printexc.to_string(e)
-          }
-        ),
+      ~f=
+        id =>
+          show(whole.info_map, id)
+          ++ ": "
+          ++ (
+            switch (f(st, id)) {
+            | Some(a) =>
+              List.mem(own, a, ~equal=Poly.equal)
+                ? show(whole.info_map, a) : "-"
+            | None => "-"
+            | exception e => "raised " ++ Exn.to_string(e)
+            }
+          ),
       own,
     );
   (answers(editor), answers(whole));
@@ -272,7 +281,7 @@ let consumers = ((name, root, src), ()) => {
   same(
     name ++ ": parents",
     per_id(both, (st, id) =>
-      Option.bind(Statics.Map.lookup(id, st.info_map), Info.parent_id_of)
+      Option.bind(Statics.Map.lookup(id, st.info_map), ~f=Info.parent_id_of)
     ),
   );
   same(
@@ -283,9 +292,11 @@ let consumers = ((name, root, src), ()) => {
   );
   let pending = (st: CachedStatics.t) =>
     EvalWorklist.pending_ids(st.info_map)
-    |> List.filter(id => List.mem(id, own_ids(st.term)))
-    |> List.map(Id.str8)
-    |> List.sort(compare);
+    |> List.filter(~f=id =>
+         List.mem(own_ids(st.term), id, ~equal=Poly.equal)
+       )
+    |> List.map(~f=Id.str8)
+    |> List.sort(~compare=Poly.compare);
   check(
     list(string),
     name ++ ": pending evaluation",
@@ -297,39 +308,42 @@ let consumers = ((name, root, src), ()) => {
 /* a member's autoprobe target is its definition, as a top-level one is */
 let member_autoprobe = () =>
   List.iter(
-    ((root, src)) => {
-      let seg = CorpusUtil.seg_of(~root, src);
-      let (editor, whole) = statics(~root, Zipper.unzip(seg));
-      let id = CorpusUtil.tile("+", seg);
-      List.iter(
-        ((what, st: CachedStatics.t)) =>
-          check(
-            option(string),
-            "the member's definition (" ++ what ++ ")",
-            Some(Id.str8(id)),
-            Option.map(
-              Id.str8,
-              AutoProbePerform.toplevel_def_body_id(
-                ~statics=st.info_map,
-                ~id,
+    ~f=
+      ((root, src)) => {
+        let seg = CorpusUtil.seg_of(~root, src);
+        let (editor, whole) = statics(~root, Zipper.unzip(seg));
+        let id = CorpusUtil.tile("+", seg);
+        List.iter(
+          ~f=
+            ((what, st: CachedStatics.t)) =>
+              check(
+                option(string),
+                "the member's definition (" ++ what ++ ")",
+                Some(Id.str8(id)),
+                Option.map(
+                  AutoProbePerform.toplevel_def_body_id(
+                    ~statics=st.info_map,
+                    ~id,
+                  ),
+                  ~f=Id.str8,
+                ),
               ),
-            ),
-          ),
-        [("compositional", editor), ("monolithic", whole)],
-      );
-    },
+          [("compositional", editor), ("monolithic", whole)],
+        );
+      },
     [(Sort.Exp, e_src), (Sort.Mod, m_src)],
   );
 
 let tests = (
   "StaticsAncestry",
   List.map(
-    ((name, speed, f)) => (name, speed, DefStaticsCheck.armed(f)),
+    ~f=((name, speed, f)) => (name, speed, DefStaticsCheck.armed(f)),
     cmd_d_tests
     @ [test_case("a member's autoprobe target", `Quick, member_autoprobe)]
     @ List.map(
-        ((name, _, _) as p) =>
-          test_case("readers: " ++ name, `Quick, consumers(p)),
+        ~f=
+          ((name, _, _) as p) =>
+            test_case("readers: " ++ name, `Quick, consumers(p)),
         programs,
       ),
   ),

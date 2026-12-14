@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* Mod-root incrementality: go_incr(~root=Mod) ≡ go_mod_root, and a
    one-item edit re-parses one slice */
@@ -27,11 +28,12 @@ let probe = () => {
 
 let semi_ids = (seg: Segment.t): list(Id.t) =>
   List.filter_map(
-    (p: Piece.t) =>
-      switch (p) {
-      | Tile(t) when Tile.label(t) == [";"] => Some(t.id)
-      | _ => None
-      },
+    ~f=
+      (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) when Tile.label(t) == [";"] => Some(t.id)
+        | _ => None
+        },
     seg,
   );
 
@@ -39,11 +41,12 @@ let semi_ids = (seg: Segment.t): list(Id.t) =>
 let sep_ids = (seg: Segment.t): list(Id.t) =>
   semi_ids(seg)
   @ List.filter_map(
-      (p: Piece.t) =>
-        switch (p) {
-        | Grout({shape: Concave, id}) => Some(id)
-        | _ => None
-        },
+      ~f=
+        (p: Piece.t) =>
+          switch (p) {
+          | Grout({shape: Concave, id}) => Some(id)
+          | _ => None
+          },
       seg,
     );
 
@@ -57,36 +60,37 @@ let check_parity = (seg: Segment.t, incr: MakeTerm.t) => {
   };
   let agree = (~skip=_ => false, what, a, b) => {
     let diff =
-      Id.Map.merge(
-        (id, a, b) =>
-          switch (a, b) {
-          | (Some(a), Some(b)) =>
-            compare(a, b) == 0 || skip(id) ? None : Some("value")
-          | (Some(_), None) => Some("incr-only")
-          | (None, Some(_)) => Some("mono-only")
-          | (None, None) => None
-          },
-        a,
-        b,
+      Id.Map.merge(a, b, ~f=(~key as id, d) =>
+        switch (d) {
+        | `Both(a, b) =>
+          Poly.compare(a, b) == 0 || skip(id) ? None : Some("value")
+        | `Left(_) => Some("incr-only")
+        | `Right(_) => Some("mono-only")
+        }
       );
     if (!Id.Map.is_empty(diff)) {
       fail(
         what
         ++ " mismatch at "
-        ++ string_of_int(Id.Map.cardinal(diff))
+        ++ string_of_int(Id.Map.length(diff))
         ++ " ids, e.g. "
         ++ String.concat(
-             ", ",
-             Id.Map.bindings(diff)
+             ~sep=", ",
+             Id.Map.to_alist(diff)
              |> Util.ListUtil.take(5)
-             |> List.map(((id, why)) => Id.to_string(id) ++ " " ++ why),
+             |> List.map(~f=((id, why)) => Id.to_string(id) ++ " " ++ why),
            ),
       );
     };
   };
   agree("term_data", incr.term_data, mono.term_data);
   let seps = sep_ids(seg);
-  agree(~skip=id => List.mem(id, seps), "terms", incr.terms, mono.terms);
+  agree(
+    ~skip=id => List.mem(seps, id, ~equal=Poly.equal),
+    "terms",
+    incr.terms,
+    mono.terms,
+  );
 };
 
 let full_parity = () => {
@@ -161,12 +165,13 @@ let sem_at_root = () => {
     ) {
     | Module(items) =>
       List.map(
-        (m: Mod.t) =>
-          switch (m.term) {
-          | ModLet(_) => "let"
-          | ModExp(_) => "exp"
-          | _ => "other"
-          },
+        ~f=
+          (m: Mod.t) =>
+            switch (m.term) {
+            | ModLet(_) => "let"
+            | ModExp(_) => "exp"
+            | _ => "other"
+            },
         items,
       )
     | _ => []
@@ -279,20 +284,21 @@ let letin_member = ((name, src), ()) => {
 let grout_between_members = () => {
   let rec ungrout = (seg: Segment.t): Segment.t =>
     List.map(
-      (p: Piece.t) =>
-        switch (p) {
-        | Tile(t) when Tile.is_semi(t) =>
-          Piece.Grout({
-            id: t.id,
-            shape: Concave,
-          })
-        | Tile(t) =>
-          Tile({
-            ...t,
-            children: List.map(ungrout, t.children),
-          })
-        | p => p
-        },
+      ~f=
+        (p: Piece.t) =>
+          switch (p) {
+          | Tile(t) when Tile.is_semi(t) =>
+            Piece.Grout({
+              id: t.id,
+              shape: Concave,
+            })
+          | Tile(t) =>
+            Tile({
+              ...t,
+              children: List.map(~f=ungrout, t.children),
+            })
+          | p => p
+          },
       seg,
     );
   let seg =
@@ -303,11 +309,12 @@ let grout_between_members = () => {
     switch (e.term) {
     | ModuleExp(_, {term: Module(items), _}, _) =>
       List.filter(
-        (m: Mod.t) =>
-          switch (m.term) {
-          | ModLet(_) => true
-          | _ => false
-          },
+        ~f=
+          (m: Mod.t) =>
+            switch (m.term) {
+            | ModLet(_) => true
+            | _ => false
+            },
         items,
       )
       |> List.length
@@ -368,19 +375,20 @@ let chain_edit = ((needle, repl), ()) => {
 /* the stdlib's sources, where the repo has them */
 let stdlib = () =>
   List.iter(
-    ((path, src)) => {
-      let seg = parse_mod(src);
-      let fb = MakeTerm.Incr.fell_back^;
-      check_parity(
-        seg,
-        MakeTerm.Incr.go_incr(
-          ~root=Mod,
-          ~cache=MakeTerm.Incr.mk_cache(),
+    ~f=
+      ((path, src)) => {
+        let seg = parse_mod(src);
+        let fb = MakeTerm.Incr.fell_back^;
+        check_parity(
           seg,
-        ),
-      );
-      check(int, path ++ ": no fallback", fb, MakeTerm.Incr.fell_back^);
-    },
+          MakeTerm.Incr.go_incr(
+            ~root=Mod,
+            ~cache=MakeTerm.Incr.mk_cache(),
+            seg,
+          ),
+        );
+        check(int, path ++ ": no fallback", fb, MakeTerm.Incr.fell_back^);
+      },
     Test_ItemSpans.stdlib_corpus(),
   );
 
@@ -436,7 +444,7 @@ let missing_semi = ((root: Sort.t, src, semi, keys), ()) => {
       ),
     );
     check(int, "no fallback", fb, MakeTerm.Incr.fell_back^);
-    if (root == Sort.Mod) {
+    if (Sort.equal(root, Sort.Mod)) {
       check_parity(seg, r);
     } else {
       Test_MakeTermIncr.records_agree("go", MakeTerm.go(seg), r);
@@ -446,37 +454,39 @@ let missing_semi = ((root: Sort.t, src, semi, keys), ()) => {
   let (seg, _) = read(z);
   let rec grouted = (seg: Segment.t) =>
     List.exists(
-      (p: Piece.t) =>
-        switch (p) {
-        | Grout({shape: Concave, _}) => true
-        | Tile(t) => List.exists(grouted, t.children)
-        | _ => false
-        },
+      ~f=
+        (p: Piece.t) =>
+          switch (p) {
+          | Grout({shape: Concave, _}) => true
+          | Tile(t) => List.exists(~f=grouted, t.children)
+          | _ => false
+          },
       seg,
     );
   check(bool, "a grout stands in for the `;`", true, grouted(seg));
   ignore(
     List.fold_left(
-      (z, (needle, key, typed)) => {
-        /* a move can rebuild the pieces it crosses: read once before */
-        let z = step(z, Move(Point(at(needle), None)));
-        ignore(read(z));
-        let z = step(z, Insert(key));
-        let (seg, parsed) = read(z);
-        check(
-          int,
-          typed ++ ": its item and its modules' shells",
-          CorpusUtil.parses_for(
-            ~ends=Read,
-            ~root,
-            seg,
-            CorpusUtil.tile(typed, seg),
-          ),
-          parsed,
-        );
-        z;
-      },
-      z,
+      ~f=
+        (z, (needle, key, typed)) => {
+          /* a move can rebuild the pieces it crosses: read once before */
+          let z = step(z, Move(Point(at(needle), None)));
+          ignore(read(z));
+          let z = step(z, Insert(key));
+          let (seg, parsed) = read(z);
+          check(
+            int,
+            typed ++ ": its item and its modules' shells",
+            CorpusUtil.parses_for(
+              ~ends=Read,
+              ~root,
+              seg,
+              CorpusUtil.tile(typed, seg),
+            ),
+            parsed,
+          );
+          z;
+        },
+      ~init=z,
       keys,
     ),
   );
@@ -575,21 +585,23 @@ let tests = (
     ),
   ]
   @ List.map(
-      ((name, case)) =>
-        test_case(
-          "a missing `;`: " ++ name,
-          `Quick,
-          ModHarness.under_both(missing_semi(case)),
-        ),
+      ~f=
+        ((name, case)) =>
+          test_case(
+            "a missing `;`: " ++ name,
+            `Quick,
+            ModHarness.under_both(missing_semi(case)),
+          ),
       missing_semi_cases,
     )
   @ List.map(
-      ((name, src)) =>
-        test_case(
-          "let-in member: " ++ name,
-          `Quick,
-          letin_member((name, src)),
-        ),
+      ~f=
+        ((name, src)) =>
+          test_case(
+            "let-in member: " ++ name,
+            `Quick,
+            letin_member((name, src)),
+          ),
       [
         ("let-in member", "let f = let x = 1 in x;\nf"),
         (
