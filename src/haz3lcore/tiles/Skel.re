@@ -39,7 +39,7 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
     | (Form.Compound(CellJoin), Form.Compound(CellJoin)) =>
       both_infix()
       && Tile.mold(t1).out == Tile.mold(t2).out
-      && (Tile.mold(t1).out == Sort.Mod || Tile.mold(t1).out == Sort.Sig)
+      && Sort.is_member_list(Tile.mold(t1).out)
     /* sum-type + chains; label-based on purpose: unmolded + tokens
        get an infix Any-fallback mold and must chain too */
     | _ =>
