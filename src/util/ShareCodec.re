@@ -50,9 +50,21 @@ let impl: Lazy.t(Js.Unsafe.any) =
         copies.set(v, r);
         return r;
       }
-      const out = new Array(v.length);
-      copies.set(v, out);           /* before the fields: keeps sharing */
-      for (let i = 0; i < v.length; i++) out[i] = i === 0 ? v[0] : walk(v[i]);
+      /* (^ticket(1018)) copied only when a part became a reference: a
+         first post has none, and copying its every block (~3.6 MB of
+         Marshal on Gnome World) was a third of its encoding. A value is
+         acyclic (hash gives a cycle no hash), so it is remembered after
+         its fields; v itself, unchanged, keeps its sharing as the copy did */
+      let out = v;
+      copies.set(v, v);  /* (a cycle, which has no hash: met again, as is) */
+      for (let i = 1; i < v.length; i++) {
+        const c = walk(v[i]);
+        if (c !== v[i]) {
+          if (out === v) out = v.slice();
+          out[i] = c;
+        }
+      }
+      copies.set(v, out);
       if (h !== null && h[2] >= MIN) fresh.push(key(h));
       return out;
     };
