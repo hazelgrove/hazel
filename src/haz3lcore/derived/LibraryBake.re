@@ -84,12 +84,7 @@ type baked = {
    edit in the app). The definitions keep the items' ids, so the code that
    runs is the code an editor of [items] shows */
 let of_items =
-    (
-      ~strict: bool,
-      ~prev: option(DefStatics.t)=?,
-      ~hash: string,
-      items: list(Mod.t),
-    )
+    (~strict: bool, ~prev: option(DefStatics.t)=?, items: list(Mod.t))
     : result(baked, string) => {
   /* where the chain's context is read: the definitions are what it
      holds, so the tail itself is nothing (any number of names) */
@@ -122,7 +117,6 @@ let of_items =
         |> Result.map(~f=defs =>
              {
                baked: {
-                 hash,
                  entries: Marshal.to_string(added.entries, []),
                  defs: baked_defs(defs),
                },
@@ -150,11 +144,7 @@ let of_text =
   | Ok({segment, _}) =>
     switch (MakeTerm.Incr.term_of_mod(segment).term) {
     | Module(items) =>
-      of_items(
-        ~strict,
-        ~hash=Stdlib.Digest.to_hex(Stdlib.Digest.string(text)),
-        items,
-      )
+      of_items(~strict, items)
       |> Result.map(~f=({baked, errors, _}) => (baked, errors, segment))
     | _ => Error("the library did not parse as module items")
     }

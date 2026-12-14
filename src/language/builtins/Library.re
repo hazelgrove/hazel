@@ -15,8 +15,6 @@ type def = {
 /* the baked form: written by bake, read here; Marshal, so main thread,
    worker and baker must come from one build */
 type baked = {
-  /* of the concatenated source text */
-  hash: string,
   /* Marshal of what the library adds to the context, newest first */
   entries: string,
   /* in order */

@@ -25,7 +25,7 @@ let wanted = ref(false);
 let library = () =>
   Stdlib.Digest.string(
     !String.equal(LibraryDoc.source^, "")
-      ? LibraryDoc.source^ : LibraryDoc.shipped^,
+      ? LibraryDoc.source^ : Option.value(LibraryDoc.shipped^, ~default=""),
   );
 
 let last_library = ref("");

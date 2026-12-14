@@ -74,8 +74,9 @@ let load_sync = () =>
     }
   );
 
-/* installed, then [k] with the shipped source ("" if it didn't load) */
-let load = (k: string => unit) => {
+/* installed, then [k] with the shipped source (None if it didn't load:
+   only the library's document needs it, so that is no failure) */
+let load = (k: option(string) => unit) => {
   let source = ref(None);
   let installed = ref(false);
   let ready = () =>
@@ -98,9 +99,11 @@ let load = (k: string => unit) => {
     source_file,
     text => {
       if (Option.is_none(text)) {
-        missing(source_file);
+        Js.Unsafe.global##.console##error(
+          Js.string("stdlib: could not load " ++ source_file),
+        );
       };
-      source := Some(Option.value_map(text, ~default="", ~f=Js.to_string));
+      source := Some(Option.map(text, ~f=Js.to_string));
       ready();
     },
   );

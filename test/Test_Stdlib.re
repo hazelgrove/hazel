@@ -282,7 +282,7 @@ let tests = (
           bool,
           "none bakes",
           true,
-          Result.is_ok(LibraryBake.of_items(~strict=true, ~hash="", [])),
+          Result.is_ok(LibraryBake.of_items(~strict=true, [])),
         );
         switch (LibraryBake.of_text(~strict=true, "let a = 1")) {
         | Ok((baked, _, _)) =>
@@ -405,7 +405,7 @@ let tests = (
           L.installed := None;
           L.parsed := None;
           L.last_statics := None;
-          L.ship(text);
+          L.ship(Some(text));
         };
         Fun.protect(
           ~finally=
@@ -432,6 +432,15 @@ let tests = (
             L.restore();
             check(string, "applied", "let a = 2;\nlet b = 2", L.source^);
             same("a", "a", "2");
+            /* the shipped source didn't load: nothing to check it against */
+            L.ship(None);
+            L.restore();
+            check(
+              bool,
+              "kept while the shipped source is unknown",
+              true,
+              kept(),
+            );
             /* a newer library */
             boot("let a = 1;\nlet b = 3");
             L.restore();
@@ -501,7 +510,7 @@ let tests = (
             Exp.fresh(Module(items)),
           );
         let call = Option.value_exn(call^);
-        switch (LibraryBake.of_items(~strict=true, ~hash="t", items)) {
+        switch (LibraryBake.of_items(~strict=true, items)) {
         | Error(msg) => fail(msg)
         | Ok({baked, _}) =>
           Library.install_baked(baked);

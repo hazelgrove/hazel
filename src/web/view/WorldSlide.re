@@ -32,7 +32,7 @@ let enabled: Lazy.t(bool) =
 let enter =
     (~name: string, ~root: Sort.t, seg: Segment.t)
     : option((Segment.t, Id.t)) =>
-  String.equal(LibraryDoc.shipped^, "") || !Lazy.force(enabled)
+  Option.is_none(LibraryDoc.shipped^) || !Lazy.force(enabled)
     ? None
     : Option.bind(World.members_of(~root, seg), ~f=members =>
         Option.bind(World.slide_id(name), ~f=slide =>

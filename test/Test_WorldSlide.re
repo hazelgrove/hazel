@@ -18,7 +18,7 @@ let shipped = (f: unit => unit): unit => {
     LibraryDoc.source^,
     LibraryDoc.running_parse^,
   );
-  LibraryDoc.ship(Test_World.library_text());
+  LibraryDoc.ship(Some(Test_World.library_text()));
   Fun.protect(
     ~finally=
       () => {

@@ -7,8 +7,9 @@ open Poly;
    (re-baked, installed here and in the worker) and is kept in the browser
    until reset. */
 
-/* the shipped source, as loaded at boot (StdlibServed) */
-let shipped: ref(string) = ref("");
+/* the shipped source, as loaded at boot (StdlibServed); None if it didn't
+   load (the blob may have: the library runs, but can't be shown) */
+let shipped: ref(option(string)) = ref(None);
 
 /* where an edited library's source is kept (HazelDB) */
 let key = "stdlib:text";
@@ -32,10 +33,10 @@ let source: ref(string) = ref("");
    shows it, ids and all */
 let running_parse: ref(option(string)) = ref(None);
 
-let ship = (text: string): unit => {
+let ship = (text: option(string)): unit => {
   shipped := text;
-  source := text;
-  running_parse := Some(text);
+  source := Option.value(text, ~default="");
+  running_parse := text;
 };
 
 /* bumped by each install after boot: a slide shown again re-checks and
@@ -124,12 +125,7 @@ let apply_segment_now =
     switch (MakeTerm.semantic_term(~root=Mod, seg).term) {
     | Module(items) =>
       switch (
-        LibraryBake.of_items(
-          ~strict=false,
-          ~prev=?last_statics^,
-          ~hash=digest(text),
-          items,
-        )
+        LibraryBake.of_items(~strict=false, ~prev=?last_statics^, items)
       ) {
       | Error(msg) =>
         refused := Some(msg);
@@ -154,16 +150,20 @@ let apply_segment_now =
         parsed := Some((text, seg));
         if (text != source^) {
           source := text;
-          text == shipped^
-            ? HazelDB.kv_remove(key)
-            : HazelDB.kv_save_sexp(
-                key,
-                sexp_of_kept_edit,
-                {
-                  base: digest(shipped^),
-                  text,
-                },
-              );
+          /* kept only with the library it was made over */
+          switch (shipped^) {
+          | Some(base) when base == text => HazelDB.kv_remove(key)
+          | Some(base) =>
+            HazelDB.kv_save_sexp(
+              key,
+              sexp_of_kept_edit,
+              {
+                base: digest(base),
+                text,
+              },
+            )
+          | None => ()
+          };
         };
         incr(generation);
         Ok(true);
@@ -229,7 +229,7 @@ let apply_editor = (ed: CellEditor.Model.t): result(bool, string) =>
 
 let reset = (): unit => {
   kept := None;
-  ignore(apply(shipped^));
+  Option.iter(shipped^, ~f=text => ignore(apply(text)));
 };
 
 /* why no library is installed, if none is */
@@ -239,8 +239,8 @@ let failure: ref(option(string)) = ref(None);
    instead (slower), for this thread and the worker */
 let unserved = (why: string): unit =>
   switch (shipped^) {
-  | "" => failure := Some(why)
-  | text =>
+  | None => failure := Some(why)
+  | Some(text) =>
     switch (apply(~ship=true, text)) {
     | Ok(_) => generation := 0
     | Error(msg) => failure := Some(why ++ "; " ++ msg)
@@ -279,7 +279,11 @@ let targets = (~settings: Language.CoreSettings.t): Language.Sample.targets =>
   | (None, _) => Language.Sample.no_targets
   };
 
-let edited = (): bool => source^ != shipped^;
+let edited = (): bool =>
+  switch (shipped^) {
+  | Some(text) => source^ != text
+  | None => false
+  };
 
 /* at boot: an edit kept from an earlier session, applied in place of the
    shipped library it was made over. Made over another (or kept before
@@ -289,15 +293,17 @@ let restore = (): unit =>
   switch (HazelDB.kv_get(key)) {
   | None => ()
   | Some(_) =>
-    switch (HazelDB.kv_get_sexp(key, kept_edit_of_sexp)) {
-    | Some({base, text}) when base == digest(shipped^) =>
+    switch (shipped^, HazelDB.kv_get_sexp(key, kept_edit_of_sexp)) {
+    /* the shipped source didn't load: nothing to check the edit against,
+       so it waits, kept */
+    | (None, _) => ()
+    | (Some(shipped), Some({base, text})) when base == digest(shipped) =>
       switch (apply(text)) {
       /* before any slide is checked: nothing to re-check */
       | Ok(_) => generation := 0
       | Error(msg) => print_endline("stdlib: the kept edit fails: " ++ msg)
       }
-    | Some(_)
-    | None =>
+    | (Some(_), Some(_) | None) =>
       print_endline("stdlib: dropped an edit made over an older library");
       HazelDB.kv_remove(key);
     }
