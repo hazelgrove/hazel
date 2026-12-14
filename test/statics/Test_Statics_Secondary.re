@@ -165,12 +165,15 @@ let read_file = (path: string): string => {
   s;
 };
 
-/* Every program in hazel-programs, the docs slides among them. */
+/* Every program in hazel-programs, the docs slides among them: from the
+   repository root, or from _build/default/test, where dune runs the
+   tests. */
 let corpus_test = () => {
   let files =
-    ["hazel-programs", "../hazel-programs"]
-    |> List.concat_map(~f=find_hz)
-    |> List.dedup_and_sort(~compare=String.compare);
+    ["hazel-programs", "../../../hazel-programs"]
+    |> List.find(~f=Stdlib.Sys.file_exists)
+    |> Option.value_map(~default=[], ~f=find_hz)
+    |> List.sort(~compare=String.compare);
   let parsed = ref(0);
   let source_secondary = ref(0);
   let failures =
