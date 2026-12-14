@@ -122,7 +122,7 @@ build.
 more work than its budget. It counts work, not time, so a count is the same on
 every machine and run, in two ways: the steps the evaluator's trampoline takes,
 and the term nodes it builds (`IdTagged.built`: each term made fresh, copied or
-rewrapped), since a step that copies a whole value is one step but many nodes.
+rewrapped, and each node a `TermBase` `map_term` rebuilds), since a step that copies a whole value is one step but many nodes.
 It holds steps and nodes for:
 
 - a cold run of a small benchmark program (recursion, list traversals, case
