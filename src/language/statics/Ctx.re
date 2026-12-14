@@ -408,9 +408,34 @@ let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
   };
 };
 
+/* MEASUREMENT ONLY (branch measure/3265-gnome-world, not for merging): how
+   added_bindings finds the new bindings. 0: the stored sizes (#2469, this
+   branch); 1: List.length of both contexts (dev before #3265); 2: walking
+   to the old context's shared list (#3265), counting on a miss. */
+let added_bindings_mode = ref(0);
+
 let added_bindings = (ctx_after: t, ctx_before: t): t => {
   /* Precondition: new_ctx is old_ctx plus some new bindings */
-  let new_count = ctx_after.size - ctx_before.size;
+  let new_count =
+    switch (added_bindings_mode^) {
+    | 1 => List.length(ctx_after.entries) - List.length(ctx_before.entries)
+    | 2 =>
+      let rec walk = (n, entries) =>
+        if (phys_equal(entries, ctx_before.entries)) {
+          Some(n);
+        } else {
+          switch (entries) {
+          | [] => None
+          | [_, ...rest] => walk(n + 1, rest)
+          };
+        };
+      switch (walk(0, ctx_after.entries)) {
+      | Some(n) => n
+      | None =>
+        List.length(ctx_after.entries) - List.length(ctx_before.entries)
+      };
+    | _ => ctx_after.size - ctx_before.size
+    };
   switch (ListUtil.split_n_opt(new_count, ctx_after.entries)) {
   | Some((added, _)) => of_entries(~use_mode=ctx_after.use_mode, added)
   | _ => of_entries(~use_mode=ctx_after.use_mode, [])

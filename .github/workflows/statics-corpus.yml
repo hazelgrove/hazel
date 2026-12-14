@@ -1,0 +1,32 @@
+name: Statics corpus timing
+# MEASUREMENT ONLY (branch measure/3265-gnome-world): Hazel's statics from scratch on Gnome World, Gnome Dig and the
+# mega corpus, with each way of finding a pattern's new bindings (Ctx.added_bindings_mode: dev's two List.lengths,
+# #3265's walk, #2469's stored sizes), alternated in one job (test/Test_StaticsCorpusTiming.re).
+on:
+  push:
+    branches: [ "measure/3265-gnome-world" ]
+  workflow_dispatch:
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build the test bundle (no instrumentation)
+        run: dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
+      - name: Time the statics
+        run: |
+          ulimit -s unlimited || ulimit -s 1000000
+          STATICS_CORPUS=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+            ./_build/default/test/haz3ltest.bc.js test StaticsCorpusTiming 2>&1 | tee corpus.log
+          grep -E 'STATICS-CORPUS' corpus.log > corpus-lines.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: statics-corpus
+          path: |
+            corpus.log
+            corpus-lines.log
