@@ -562,12 +562,14 @@ let save_current' = (prefix: string, model: Model.t): unit => {
               }
             | _ => side.caret
             }
-          | _ => side.caret
+          | (None, Whole(_) | Divided(_))
+          | (Some(_), Whole(_)) => side.caret
           },
         probes:
           switch (stored) {
           | Some((z, _)) when !content_unchanged => z.refractors.manuals
-          | _ => side.probes
+          | Some(_)
+          | None => side.probes
           },
         /* the view can change without the text (a parked pin dropped) */
         pins:
@@ -714,7 +716,9 @@ let stored =
         z.refractors.manuals,
       ));
     };
-  | _ => None
+  | Some(CodePersist({editor: None, _}))
+  | Some(DrvPersist(_))
+  | None => None
   };
 
 /* [open_slide] over a stored text */

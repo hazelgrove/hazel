@@ -586,11 +586,16 @@ module Update = {
                 Program.document(code.program),
               ) =>
           model |> Updated.return_quiet(~recalculate=true)
-        | _ => model |> Updated.return_quiet
+        | Some(_)
+        | None => model |> Updated.return_quiet
         }
       | World(_) => model |> Updated.return_quiet
       /* not in the World: none wanted until it opens (on_load) */
-      | _ =>
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_)
+      | Tutorial(_) =>
         WorldSummaries.wanted := false;
         model |> Updated.return_quiet;
       }
@@ -1258,7 +1263,8 @@ module View = {
           e_go: shown => workspace(ShowLibrary(shown)),
           e_chip: workspace(ResetLibrary),
         })
-      | _ => None
+      | Some({kind: Drv(_), _})
+      | None => None
       };
     let outline =
       OutlineControl.view(

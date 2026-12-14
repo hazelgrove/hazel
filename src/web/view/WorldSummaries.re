@@ -71,7 +71,8 @@ let skipped = (name: string): bool =>
       ~f=((n, root, _)) => n == inner && root == Sort.Exp,
       Init.documentation_slides,
     )
-  | _ => false
+  | Some(_)
+  | None => false
   };
 
 /* the slides [doc] holds unloaded that have no summary yet */
@@ -123,7 +124,8 @@ let error_rows = (): list(Id.t) =>
             WorldTree.folder_id(Util.ListUtil.take(i + 1, path))
           )
           @ [WorldTree.slide_id(path)];
-        | _ => []
+        | Some(_)
+        | None => []
         },
     WorldDeck.names(),
   )

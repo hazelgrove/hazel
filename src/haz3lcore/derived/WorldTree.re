@@ -139,7 +139,10 @@ let unloaded = (brace: Id.t): Segment.t => [
 let is_unloaded = (t: Tile.t): bool =>
   switch (t.children) {
   | [[Grout(g), ..._]] => g.id == Id.derive(~salt="world-unloaded", t.id)
-  | _ => false
+  | []
+  | [[]]
+  | [[Tile(_) | Secondary(_) | Projector(_), ..._]]
+  | [_, _, ..._] => false
   };
 
 /* a slide not loaded shows folded, `⋯`: nothing to type into */
@@ -293,7 +296,8 @@ let body = (~slide: Id.t, seg: Segment.t): body =>
         | _ => Gone
         }
       | [Secondary(_), ...rest] => go(rest)
-      | _ => Gone
+      | []
+      | [Tile(_) | Projector(_) | Grout(_), ..._] => Gone
       };
     go(after);
   | Some([]) => Gone
@@ -316,7 +320,8 @@ let skeleton =
     | [Projector({syntax: Tile(b), _}), ..._] when is_brace(b) =>
       Some((b, true))
     | [Secondary(_), ...rest] => brace_after(rest)
-    | _ => None
+    | []
+    | [Tile(_) | Projector(_) | Grout(_), ..._] => None
     };
   let rec level = (ps: Segment.t, found) =>
     switch (ps) {
@@ -352,10 +357,12 @@ let opened = (~slide: Id.t, seg: Segment.t): bool =>
       switch (ps) {
       | [Tile(t), ..._] when is_brace(t) => is_unloaded(t)
       | [Secondary(_), ...rest] => go(rest)
-      | _ => false
+      | []
+      | [Tile(_) | Projector(_) | Grout(_), ..._] => false
       };
     go(after);
-  | _ => false
+  | Some([])
+  | None => false
   };
 
 /* [seg] with the slide [slide]'s body [members] */
@@ -423,15 +430,25 @@ let binds = (item: Language.Mod.t): list(string) =>
   switch (item.term) {
   | ModLet(p, _) => Language.Pat.bound_vars(p)
   | ModVal(x, _) => [x]
-  | _ => []
+  | ModuleMod(mp, _) => Option.to_list(Language.MPat.name(mp))
+  /* no value: a type, a statement, unfinished */
+  | ModType(_)
+  | ModExp(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => []
   };
 
 let def_of = (item: Language.Mod.t): option(Language.Exp.t) =>
   switch (item.term) {
   | ModLet(_, e)
   | ModVal(_, e)
+  | ModuleMod(_, e)
   | ModExp(e) => Some(e)
-  | _ => None
+  | ModType(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
   };
 
 /* sealed to the empty signature: its value has no members */
@@ -456,7 +473,7 @@ let rec equal_part = (a: part, b: part): bool =>
   | (Whole, Whole)
   | (Empty, Empty) => true
   | (Inside(c), Inside(c')) => equal_cut(c, c')
-  | _ => false
+  | (Whole | Empty | Inside(_), _) => false
   }
 and equal_cut = (a: cut, b: cut): bool => Id.Map.equal(equal_part, a, b);
 
@@ -474,7 +491,19 @@ let with_def =
       ...item,
       term: ModLet(p, f(def)),
     }
-  | _ => item
+  | ModuleMod(mp, def) => {
+      ...item,
+      term: ModuleMod(mp, f(def)),
+    }
+  | ModVal(x, def) => {
+      ...item,
+      term: ModVal(x, f(def)),
+    }
+  | ModExp(_)
+  | ModType(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => item
   };
 
 /* [e]'s module value with only what [c] keeps. [changed]: each module
@@ -560,7 +589,14 @@ let run_cut =
           switch (below, item.term) {
           | ([_, ..._], ModLet(_, def)) =>
             Option.map(~f=c => Inside(c), go(~top=false, below, def))
-          | _ => Some(Whole)
+          | ([], _)
+          | (
+              [_, ..._],
+              ModVal(_) | ModuleMod(_) | ModExp(_) | ModType(_) | Invalid(_) |
+              EmptyHole |
+              MultiHole(_),
+            ) =>
+            Some(Whole)
           };
         Option.map(
           ~f=
@@ -578,7 +614,15 @@ let run_cut =
                 );
               switch (part, item.term) {
               | (Inside(c), ModLet(_, def)) => want(apply(c, def))
-              | _ => Option.iter(~f=want, def_of(item))
+              | (Whole | Empty, _)
+              | (
+                  Inside(_),
+                  ModVal(_) | ModuleMod(_) | ModExp(_) | ModType(_) |
+                  Invalid(_) |
+                  EmptyHole |
+                  MultiHole(_),
+                ) =>
+                Option.iter(~f=want, def_of(item))
               };
               List.fold(
                 List.rev(ListUtil.take(n, items)),
@@ -657,7 +701,7 @@ let run_statics = (c: cut, s: CachedStatics.t): CachedStatics.t => {
             }),
             m,
           )
-        | _ => m
+        | (Some(_), Some(_) | None) => m
         }
       )
     );

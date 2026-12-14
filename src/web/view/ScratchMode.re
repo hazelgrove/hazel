@@ -621,7 +621,8 @@ module View = {
             ~selected=
               switch (selected) {
               | Some(Selection.Cell(s) | Stack(s) | Library(s)) => Some(s)
-              | _ => None
+              | Some(Drv(_) | LensMap(_) | TextBox)
+              | None => None
               },
             ~locked=false,
             ~lines=true,

@@ -269,7 +269,8 @@ let hydrate_current = (~settings, model: Model.t): Model.t => {
           model.scratchpads,
         ),
     };
-  | _ => load(~settings)
+  | Some((_, {kind: Drv(_), _}))
+  | None => load(~settings)
   };
 };
 
@@ -279,7 +280,8 @@ let tables = () => {
   let names = names();
   switch (tables_memo^) {
   | Some((n, t)) when phys_equal(n, names) => t
-  | _ =>
+  | Some(_)
+  | None =>
     let slides = Stdlib.Hashtbl.create(97);
     let folders = Stdlib.Hashtbl.create(31);
     List.iter(
@@ -352,7 +354,9 @@ let load_unfolded = (~settings: Settings.t, model: Model.t): Model.t =>
         model,
       );
     };
-  | _ => model
+  | {kind: Code({world: None, _}), _}
+  | {kind: Code(_), dormant: true, _}
+  | {kind: Drv(_), _} => model
   };
 
 /* per loaded slide, the members last written */
@@ -425,7 +429,8 @@ let save = (model: Model.t): unit =>
           },
         loaded,
       );
-    | _ => ()
+    | {kind: Code(_), dormant: true, _}
+    | {kind: Drv(_), _} => ()
     };
   });
 
@@ -510,7 +515,8 @@ let rebuild =
         (sp: Scratchpad.t) =>
           switch (sp.kind) {
           | Code(code) when !sp.dormant => Some(code)
-          | _ => None
+          | Code(_)
+          | Drv(_) => None
           },
       model.scratchpads,
     )
@@ -623,7 +629,8 @@ let rename_current = (~settings, name: string, model: Model.t): Model.t => {
             | Unloaded
             | Gone => None
             }
-          | _ => None
+          | Code(_)
+          | Drv(_) => None
           },
       model.scratchpads,
     );
@@ -678,9 +685,13 @@ let follow_zoom = (~settings, model: Model.t): Model.t =>
             current: i,
           },
         )
-      | _ => model
+      | Some(_)
+      | None => model
       };
-    | _ => model
+    | Some(_)
+    | None => model
     }
-  | _ => model
+  | {kind: Code({world: None, _}), _}
+  | {kind: Code(_), dormant: true, _}
+  | {kind: Drv(_), _} => model
   };

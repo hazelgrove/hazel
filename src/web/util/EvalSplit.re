@@ -593,7 +593,12 @@ let empty_piece =
       fun
       | Emptied(e, was) =>
         phys_equal(e, it.d_elab) && same_binding(was, Lazy.force(binding))
-      | _ => false,
+      | Plain(_)
+      | Shell(_)
+      | Roots(_)
+      | Node(_)
+      | Targets(_)
+      | Whole(_) => false,
     ~make=() =>
     (
       Emptied(it.d_elab, Lazy.force(binding)),

@@ -734,7 +734,21 @@ let rec pat_binder =
     let* b = pat_binder(~info_map, ~fuel=fuel - 1, base);
     let* items = binder_items(~info_map, ~fuel=fuel - 1, b);
     member_binder(~typ=false, items, name);
-  | _ => None
+  | Dot(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Label(_)
+  | TupLabel(_)
+  | Tuple(_)
+  | Projector(_)
+  | Ap(_)
+  | Asc(_) => None
   };
 
 /* a member access, by its label: the access (a Dot or ProdProjection),

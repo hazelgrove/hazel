@@ -48,7 +48,8 @@ let parsed: ref(option((string, Segment.t))) = ref(None);
 let segment = (text: string): Segment.t =>
   switch (parsed^) {
   | Some((t, seg)) when t == text => seg
-  | _ =>
+  | Some(_)
+  | None =>
     let seg =
       switch (LibraryBake.parse(text)) {
       | Ok({segment, _}) => segment
@@ -106,7 +107,8 @@ let last_statics: ref(option(DefStatics.t)) = ref(None);
 let apply_segment_now = (text: string, seg: Segment.t): result(bool, string) =>
   switch (installed^) {
   | Some(i) when phys_equal(i, seg) => Ok(false)
-  | _ =>
+  | Some(_)
+  | None =>
     /* read through completion, as statics reads a program: an open form
        (`let q = (1 + 2`) closes on its line instead of taking every later
        member, which would vanish from the library (or overflow the stack) */
@@ -132,7 +134,8 @@ let apply_segment_now = (text: string, seg: Segment.t): result(bool, string) =>
             switch (parsed^) {
             | Some((t, s)) when t == text && phys_equal(s, seg) =>
               Some(text)
-            | _ => None
+            | Some(_)
+            | None => None
             }
           );
         /* the editor made next shows this parse, and these ids */
@@ -241,7 +244,8 @@ let targets = (~settings: Language.CoreSettings.t): Language.Sample.targets =>
         ).
           targets,
     );
-  | _ => Language.Sample.no_targets
+  | (Some(_), None)
+  | (None, _) => Language.Sample.no_targets
   };
 
 let edited = (): bool => source^ != shipped^;

@@ -272,7 +272,8 @@ let update =
       | Some(name) when name != current.name =>
         WorldDeck.rename_current(~settings=settings.core, name, model)
         |> Updated.return
-      | _ => model |> return_quiet
+      | Some(_)
+      | None => model |> return_quiet
       };
     | AddDrvSlide
     | ResetCurrent

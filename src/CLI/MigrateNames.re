@@ -44,7 +44,10 @@ let plan = (~renames: renames, term: Exp.t): plan => {
       ~f=
         fun
         | Ctx.VarEntry(v) when v.name == name => Some(v.id)
-        | _ => None,
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => None,
       Lazy.force(Builtins.library_entries^),
     );
   let (info_map, _) =
@@ -588,7 +591,12 @@ let lesson = (~renames, ~verify, content: string): outcome => {
     | Code
     | Test
     | Solution => true
-    | _ => false;
+    | Title
+    | Prompt
+    | Hint
+    | Reference
+    | Hints
+    | Flags => false;
   let sections =
     List.filter_map(
       ~f=

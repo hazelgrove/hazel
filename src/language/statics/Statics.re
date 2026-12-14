@@ -4346,7 +4346,8 @@ and upat_to_info_map =
           let label_marks =
             switch (items, sub_items) {
             | (Some(items), None) => [not_found(items, name)]
-            | _ => []
+            | (Some(_), Some(_))
+            | (None, _) => []
             };
           let ty = Option.value(sub, ~default=unknown);
           let m =
@@ -4373,7 +4374,8 @@ and upat_to_info_map =
         let label_marks =
           switch (items, ctor_ty) {
           | (Some(items), None) => [not_found(items, name)]
-          | _ => []
+          | (Some(_), Some(_))
+          | (None, _) => []
           };
         let m =
           label_info(

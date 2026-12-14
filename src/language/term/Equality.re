@@ -662,7 +662,20 @@ let equality =
           | (Some(xs), Some(ys)) => Some(xs @ ys)
           | _ => None
           }
-        | _ => None
+        | Parens(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Wild
+        | ExplicitNonlabel
+        | Atom(_)
+        | ListLit(_)
+        | Cons(_)
+        | TupLabel(_)
+        | Tuple(_)
+        | Projector(_)
+        | Ap(_)
+        | Asc(_) => None
         };
       switch (path(p1)) {
       | Some(_) as names when names == path(p2) => Some(Alphas.empty)

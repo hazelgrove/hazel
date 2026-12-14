@@ -98,7 +98,8 @@ let slide_name = (deck: deck): string =>
 let world_of = (deck: option(deck)): option(Id.t) =>
   switch (Option.bind(deck, ~f=current)) {
   | Some({kind: Code({world, _}), _}) => world
-  | _ => None
+  | Some({kind: Drv(_), _})
+  | None => None
   };
 
 /* a world's rows folded by default: the slides other than the one open
@@ -1261,7 +1262,8 @@ let level =
   switch (enclosing, deck) {
   | (Some(e), Some(d)) when e.e_shown => Enclosing(e.e_above, slide_name(d))
   | (Some(e), Some(_)) => InSlide(e.e_above)
-  | _ => Plain
+  | (Some(_), None)
+  | (None, _) => Plain
   };
 
 /* the outline of the slide's whole program in Scratch and Documentation,
@@ -1396,7 +1398,8 @@ let view =
         switch (deck) {
         | Some((prefix, _)) when prefix == WorldDeck.prefix =>
           error_subtree @ WorldSummaries.error_rows()
-        | _ => error_subtree
+        | Some(_)
+        | None => error_subtree
         };
       /* in the library's world, the slide's module goes by the slide's
          name, and the program by the level above's crumb */
@@ -1532,7 +1535,8 @@ let view =
           | Some(e) => e.e_id != id && e.e_kind != Members
           | None => false
           }
-        | _ => false
+        | Some(Whole(_))
+        | None => false
         };
       let redraw = inject(Redraw);
       /* row mode's cursor for a line: its row's, or a new definition's

@@ -37,7 +37,8 @@ let (top_level, prims) =
       fun
       | Fn({custom_statics: Some(_), _})
       | Fn({name: "from_lvs", _}) => true
-      | _ => false,
+      | Fn(_)
+      | Const(_) => false,
     builtins,
   );
 

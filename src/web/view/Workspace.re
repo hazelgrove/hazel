@@ -752,7 +752,8 @@ let update_code =
     | Divided(d) when Option.is_some(Divided.cell(slide, d)) =>
       Stdlib.Hashtbl.remove(Persist.pending_caret, slide_key);
       cell_update(slide, Body, MainEditor(Perform(Move(Point(p, None)))));
-    | _ => code |> return_quiet
+    | Divided(_)
+    | Whole(_) => code |> return_quiet
     };
   | RestoreCaret(p) =>
     /* cleared here, not when scheduled: boot's calculate has a no-op
@@ -1251,7 +1252,7 @@ let calculate_program =
                 ~f=ds =>
                 item_of(ds, e)
               )
-            | _ => None
+            | (Normal | Defer | Force, Some(_) | None) => None
             };
           let project = (c: CellEditor.Model.t) =>
             Option.map(
@@ -1386,7 +1387,8 @@ let calculate_slide =
     switch (code.program) {
     | Divided(d) when Option.is_some(Divided.cell(slide, d)) =>
       schedule_action(RestoreCaret(p))
-    | _ => ()
+    | Divided(_)
+    | Whole(_) => ()
     }
   | (Some(p), None) => schedule_action(RestoreCaret(p))
   | (None, _) => ()
@@ -1478,7 +1480,8 @@ let calculate =
       LibraryDoc.apply_when_idle(~fire=() => schedule_action(ApplyLibrary))
     | None => ()
     }
-  | _ => ()
+  | Some(_)
+  | None => ()
   };
   let code =
     calculate_slide(

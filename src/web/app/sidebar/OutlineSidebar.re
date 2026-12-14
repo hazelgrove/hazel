@@ -2161,7 +2161,8 @@ let header_view =
                 ),
               ],
             )
-          | _ =>
+          | Some(_)
+          | None =>
             span(
               ~attrs=[
                 clss(["outline-crumb"] @ here),

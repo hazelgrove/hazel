@@ -72,7 +72,11 @@ and same_piece = (a: Piece.t, b: Piece.t): bool =>
       && List.for_all2_exn(~f=same_seg, t.children, u.children)
     | (Tile(_), _)
     | (_, Tile(_)) => false
-    | _ => a == b
+    | (
+        Grout(_) | Secondary(_) | Projector(_),
+        Grout(_) | Secondary(_) | Projector(_),
+      ) =>
+      a == b
     }
   );
 
@@ -89,7 +93,9 @@ let library_end = (~slide: Id.t, doc: Segment.t): (Id.t, list(Id.t)) =>
       (p: Piece.t) =>
         switch (p) {
         | Tile(t) => List.mem(tree_heads, t.id, ~equal=Poly.equal)
-        | _ => false
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false
         },
     doc,
   )

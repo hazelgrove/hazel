@@ -23,7 +23,20 @@ let rec pat_path_head = (p: Pat.t): option((Var.t, Id.t)) =>
   | Constructor(name, _) => Some((name, Pat.rep_id(p)))
   | Parens(p)
   | Dot(p, _) => pat_path_head(p)
-  | _ => None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Label(_)
+  | TupLabel(_)
+  | Tuple(_)
+  | Projector(_)
+  | Ap(_)
+  | Asc(_) => None
   };
 
 /* The module variables the annotations in [pat] and the paths of its

@@ -187,7 +187,9 @@ let tail_target = (p: t): option(Id.t) =>
              ~f=Option.some,
              e.e_body.editor.editor.state.zipper.refractors.tail_target,
            )
-         | _ => None
+         | Headless(_)
+         | Def(_)
+         | Run(_) => None
          }
        )
     |> Option.join

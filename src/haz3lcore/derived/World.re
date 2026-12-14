@@ -55,7 +55,9 @@ let slide_id = (name: string): option(Id.t) =>
         (p: Piece.t) =>
           switch (p) {
           | Tile(t) => Some(t.id)
-          | _ => None
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => None
           },
       seg,
     )
@@ -91,7 +93,9 @@ let body = (anchor: Id.t, members: Segment.t): Segment.t => {
         (p: Piece.t) =>
           switch (p) {
           | Secondary(_) => true
-          | _ => false
+          | Tile(_)
+          | Grout(_)
+          | Projector(_) => false
           },
       members,
     );
@@ -139,7 +143,9 @@ let last_content = (seg: Segment.t): option(Piece.t) =>
       (p: Piece.t) =>
         switch (p) {
         | Secondary(_) => false
-        | _ => true
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => true
         },
     List.rev(seg),
   );
@@ -198,9 +204,13 @@ let body_of = (from_slide: Segment.t): option(Segment.t) =>
         | Tile(t) when is_brace(t) =>
           switch (t.children) {
           | [body] => Some(body)
-          | _ => None
+          | []
+          | [_, _, ..._] => None
           }
-        | _ => None
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => None
         },
     from_slide,
   );
@@ -268,5 +278,13 @@ let run_elab = (~slide: Id.t, elab: Language.Exp.t): Language.Exp.t =>
 let members_of = (~root: Sort.t, seg: Segment.t): option(Segment.t) =>
   switch (root) {
   | Mod => Some(seg)
-  | _ => MemberForm.of_exp_root(seg)
+  | Exp
+  | Drv(_)
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Sig
+  | MPat => MemberForm.of_exp_root(seg)
   };

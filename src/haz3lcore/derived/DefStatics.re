@@ -426,7 +426,10 @@ let export_delta =
                 ) => [
               ctor_key(name),
             ]
-          | _ => [],
+          | ConstructorEntry(_)
+          | VarEntry(_)
+          | TVarEntry(_)
+          | LivelitEntry(_) => [],
         old @ new_,
       );
   List.is_empty(vars) && List.is_empty(tnames)

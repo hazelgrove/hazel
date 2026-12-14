@@ -13,7 +13,13 @@ let rec top_names = (items: list(Mod.t)): list(Var.t) =>
       switch (item.term) {
       | ModLet(p, _) => Pat.bound_vars(p)
       | ModuleMod(mp, _) => Option.to_list(MPat.name(mp))
-      | _ => []
+      /* no value: a type, a signature's member, unfinished */
+      | ModType(_)
+      | ModExp(_)
+      | ModVal(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => []
       };
     List.filter(~f=x => !List.mem(later, x, ~equal=Poly.equal), here) @ later;
   };
