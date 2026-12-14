@@ -445,6 +445,24 @@ let test_unannotated_binder_path =
 
 /* ===== TYPES ===== */
 
+/* A signature written inline is open syntax until statics closes it: the
+   binder elaborates with the closed one, as an ascription does. */
+let test_inline_signature =
+  fully_consistent_typecheck(
+    "An implicit binder may take a signature written inline",
+    {|let implicit I = { let x = 3 } in
+let f = fun (implicit S : { let x : Int }, y : Int) -> S.x + y in
+f(4)|},
+    Some(T.int()),
+  );
+
+let test_empty_inline_signature =
+  reports_errors(
+    0,
+    "An implicit binder of the empty signature checks",
+    {|fun (implicit S : {}) -> 1|},
+  );
+
 let test_annotation_form =
   fully_consistent_typecheck(
     "The annotation form types an implicit function",
@@ -545,6 +563,8 @@ let tests = (
     test_non_module_is_not_passed,
     test_unannotated_binder_path,
     test_annotation_form,
+    test_inline_signature,
+    test_empty_inline_signature,
     test_alpha_binders,
     test_implicit_vs_explicit_shape,
     test_non_module_instance,

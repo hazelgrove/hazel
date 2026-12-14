@@ -4700,7 +4700,14 @@ and upat_to_info_map =
         | Implicit(mp_ana) => Typ.implicit_sig(mp_ana)
         | _ => ana
         };
-      let (p, _, m) = go(~ctx, ~ana=ana_inner, MPat.to_pat(mp), m);
+      let (p, p_elab, m) = go(~ctx, ~ana=ana_inner, MPat.to_pat(mp), m);
+      /* The annotation as Asc elaborates it, closed: the written one may be
+         an open signature. */
+      let elab_ann =
+        switch (Pat.term_of(p_elab)) {
+        | Asc(_, ann) => ann
+        | _ => Typ.normalize(ctx, p.ty)
+        };
       /* The binder is an implicit instance in its scope (Implicits.re). */
       let ctx_bound =
         switch (MPat.name(mp)) {
@@ -4714,7 +4721,7 @@ and upat_to_info_map =
         | _ => [Mark.ImplicitBinderNotModule(p.ty)]
         };
       add(
-        ~elab_term=Implicit(MPat.map_typ(Typ.normalize(ctx), mp)) |> rewrap,
+        ~elab_term=Implicit(MPat.map_typ(_ => elab_ann, mp)) |> rewrap,
         ~elab_syn_ty=Implicit(MPat.with_typ(mp, p.ty)) |> Typ.temp,
         ~marks,
         ~ctx=ctx_bound,
