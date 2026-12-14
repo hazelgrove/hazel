@@ -287,6 +287,38 @@ let drv_root = () => {
   check(bool, "no skel: no terms", true, Id.Map.is_empty(terms));
 };
 
+/* with every item refusing to parse alone (refuse_items), go_incr and the
+   statics path fall back, counted, to the whole parse's record and term */
+let forced_fallback = ((root, src), ()) => {
+  let seg = CorpusUtil.seg_of(~root, src);
+  let whole =
+    Sort.equal(root, Sort.Mod)
+      ? MakeTerm.go_mod_root(seg) : MakeTerm.go(seg);
+  MakeTerm.Incr.refuse_items := true;
+  Stdlib.Fun.protect(
+    ~finally=() => MakeTerm.Incr.refuse_items := false,
+    () => {
+      let fb = MakeTerm.Incr.fell_back^;
+      let r =
+        MakeTerm.Incr.go_incr(~root, ~cache=MakeTerm.Incr.mk_cache(), seg);
+      check(bool, "go_incr fell back", true, MakeTerm.Incr.fell_back^ > fb);
+      records_agree("fallback", whole, r);
+      MakeTerm.Incr.last := None;
+      MakeTerm.Incr.term_cache := None;
+      let fb = MakeTerm.Incr.fell_back^;
+      let term = MakeTerm.Incr.term_of_root(~root, seg);
+      check(bool, "term_of fell back", true, MakeTerm.Incr.fell_back^ > fb);
+      check(bool, "fallback term", true, same(term, whole.term));
+    },
+  );
+  /* and the next parse is incremental again (at a Mod root, separator
+     entries in terms may differ from the whole parse's: Test_ModRoot) */
+  let fb = MakeTerm.Incr.fell_back^;
+  let r = MakeTerm.Incr.go_incr(~root, ~cache=MakeTerm.Incr.mk_cache(), seg);
+  check(int, "no fallback after", fb, MakeTerm.Incr.fell_back^);
+  check(bool, "after:term", true, same(r.term, whole.term));
+};
+
 let tests = (
   "MakeTermIncr",
   List.map(
@@ -308,6 +340,19 @@ let tests = (
     test_case("mega-1k parity", `Quick, corpus_case("mega-1k.hz")),
     test_case("independent of the previous parse", `Quick, independent),
     test_case("a Drv root parses at its sort", `Quick, drv_root),
+    test_case(
+      "a forced fallback is the whole parse",
+      `Quick,
+      forced_fallback((Exp, nested_src)),
+    ),
+    test_case(
+      "a forced fallback at a Mod root is the whole parse",
+      `Quick,
+      forced_fallback((
+        Mod,
+        "let x = 1;\nmodule M = {\n  let y = x\n};\nlet z = 2",
+      )),
+    ),
     /* a member level of only trivia is one slice, with no item */
     test_case(
       "empty module bodies",
