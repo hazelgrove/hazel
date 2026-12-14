@@ -337,11 +337,18 @@ and uexp_to_info_map =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
   /* A theorem's statement, a proposition, and its proof. The proof can't
      cite the theorem it proves, but sees the variables bound by the
-     statement's outer `forall`s, so a proof of `forall x -> P` reasons
-     about an arbitrary `x`. */
+     statement's outer `forall`s and `typfun`s, so a proof of
+     `forall x -> P` reasons about an arbitrary `x`. */
   let theorem_to_info_map = (stmt: Exp.t, proof: Proof.t, m: Map.t) => {
+    /* A statement under outer `typfun`s holds at every type. */
+    let rec stmt_typ = (stmt: Exp.t): Typ.t =>
+      switch (stmt |> Exp.term_of) {
+      | Parens(e1) => stmt_typ(e1)
+      | TypFun(utpat, body, _) => Poly(utpat, stmt_typ(body)) |> Typ.temp
+      | _ => Atom(Bool) |> Typ.temp
+      };
     let (stmt_info, stmt_elab, m) =
-      go(~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, stmt, m);
+      go(~in_theorem=true, ~ana=stmt_typ(stmt), stmt, m);
     /* Walks the binders the `Forall` rule does, threading the map so the
        binder patterns keep their info entries. */
     let rec proof_ctx_of_goal = (ctx, goal: Exp.t, m): (Ctx.t, Exp.t, Map.t) =>
@@ -365,6 +372,16 @@ and uexp_to_info_map =
             m,
           );
         proof_ctx_of_goal(fp'.ctx, fbody, m);
+      | TypFun(utpat, body, _) =>
+        let ctx =
+          switch (TPat.tyvar_of_utpat(utpat)) {
+          | Some(name) when !Ctx.is_base_typ(name) =>
+            let (ctx, _, _) = Typ.bind_tvar(ctx, ~name, utpat, Abstract);
+            ctx;
+          | Some(_)
+          | None => ctx
+          };
+        proof_ctx_of_goal(ctx, body, m);
       | _ => (ctx, goal, m)
       };
     let (proof_ctx, goal, m) = proof_ctx_of_goal(ctx, stmt, m);

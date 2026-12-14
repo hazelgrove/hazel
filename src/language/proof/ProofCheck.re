@@ -446,7 +446,25 @@ let rec peel_stmt_binders =
   | Some((p, body)) =>
     let ctx = bind(ctx, p, Typ.fresh(Unknown(Internal)));
     peel_stmt_binders(ctx, body);
-  | None => (ctx, goal)
+  | None =>
+    switch (ProofSyntax.typfun(goal)) {
+    | Some((utpat, body)) =>
+      let ctx =
+        switch (TPat.tyvar_of_utpat(utpat)) {
+        | Some(name) when !Ctx.is_base_typ(name) =>
+          SemanticCtx.map_ctx(
+            ctx => {
+              let (ctx, _, _) = Typ.bind_tvar(ctx, ~name, utpat, Abstract);
+              ctx;
+            },
+            ctx,
+          )
+        | Some(_)
+        | None => ctx
+        };
+      peel_stmt_binders(ctx, body);
+    | None => (ctx, goal)
+    }
   };
 
 // Rewrite steps
