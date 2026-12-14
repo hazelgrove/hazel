@@ -92,8 +92,12 @@ let count_leading_spaces = (seg: Segment.t): int =>
    piece — an infix or postfix operator, a comma, a stranded closer shard —
    which requires a left operand from the previous line, so it cannot start
    anything new (`+ 2` under an unclosed paren is a continuation, whatever
-   its indent). Grout and secondary carry no operator; a projector is
-   convex */
+   its indent). A projector is convex. Grout and secondary never
+   continue, for each caller its own reason: [lead] skips secondary and
+   concave grout as boundary debris, so what reaches here is convex;
+   [continuation_line] skips only spaces, so a comment or a concave grout
+   (standing in for a missing operator, not one the user wrote) can open
+   its line, and neither is evidence that the line continues */
 let continues = (head: Piece.t): bool =>
   switch (head) {
   | Tile(t) =>
