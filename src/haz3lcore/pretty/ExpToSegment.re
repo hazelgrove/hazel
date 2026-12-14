@@ -494,10 +494,20 @@ let rec parenthesize =
   //| Constructor(_) // Not indivisible because of the type annotation!
   | Deferral(_)
   | ExplicitNonlabel
-  | BuiltinFun(_)
   | Tuple([])
   | Label(_)
   | Undefined => exp
+  /* a primitive as the library member a program names it by */
+  | BuiltinFun(f) =>
+    switch (Builtins.prim_path(f)) {
+    | Some([m, ...xs]) =>
+      List.fold(xs, ~init=Exp.fresh(Var(m)), ~f=(e, x) =>
+        Exp.fresh(Dot(e, Exp.fresh(Label(x))))
+      )
+      |> (e => rewrap(e.term))
+    | Some([])
+    | None => exp
+    }
 
   // Forms that currently need to stripped before outputting
   | Closure(_, x)

@@ -75,6 +75,42 @@ let env_for_of =
   };
 };
 
+/* each primitive a member binds as it is (`let length =
+   $prim.string_length`), by the member's path; the first binding wins */
+let prim_paths = (defs: array(def)): Stdlib.Hashtbl.t(string, list(Var.t)) => {
+  let paths = Stdlib.Hashtbl.create(128);
+  let rec exp = (path, e: Exp.t) =>
+    switch (e.term) {
+    | Dot({term: Var(m), _}, {term: Label(p), _})
+        when String.equal(m, Builtins.prim) =>
+      if (!Stdlib.Hashtbl.mem(paths, p)) {
+        Stdlib.Hashtbl.replace(paths, p, path);
+      }
+    | Parens(e)
+    | Asc(e, _) => exp(path, e)
+    | Module(items) =>
+      List.iter(items, ~f=(item: Mod.t) =>
+        switch (item.term) {
+        | ModLet(p, e) =>
+          switch (Pat.bound_vars(p)) {
+          | [x] => exp(path @ [x], e)
+          | _ => ()
+          }
+        | ModVal(x, e) => exp(path @ [x], e)
+        | ModuleMod(_)
+        | ModType(_)
+        | ModExp(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => ()
+        }
+      )
+    | _ => ()
+    };
+  Array.iter(defs, ~f=d => exp([d.name], Marshal.from_string(d.elab, 0)));
+  paths;
+};
+
 /* [~edit]: over the shipped library, for Scratch, Documentation and the
    World only (Builtins.scope) */
 let install_baked = (~edit=false, b: baked): unit => {
@@ -85,6 +121,7 @@ let install_baked = (~edit=false, b: baked): unit => {
     ~names=Array.to_list(Array.map(~f=d => d.name, b.defs)),
     ~env_for=env_for_of(~modules, b.defs),
     ~modules,
+    ~prim_paths=lazy(prim_paths(b.defs)),
   );
 };
 

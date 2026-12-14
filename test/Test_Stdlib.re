@@ -327,6 +327,35 @@ let tests = (
         );
       },
     ),
+    /* a primitive's value prints as the member a program names it by */
+    test_case(
+      "a primitive shows as its library name",
+      `Quick,
+      () => {
+        let shown = src =>
+          eval(src)
+          |> ExpToSegment.exp_to_segment(
+               ~settings=
+                 ExpToSegment.Settings.of_core(
+                   ~inline=true,
+                   CoreSettings.off,
+                 ),
+             )
+          |> Printer.of_segment(~holes="?");
+        check(
+          string,
+          "String.length",
+          "String.length",
+          shown("String.length"),
+        );
+        check(
+          string,
+          "through a module value",
+          "String.length",
+          shown("let m = String in m.length"),
+        );
+      },
+    ),
     /* the app's build knows its blob: a served one from another build
        (a cached copy) would be misread, so it is refused */
     test_case(

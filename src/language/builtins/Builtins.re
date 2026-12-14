@@ -129,6 +129,9 @@ type library = {
   /* one context per mode, so memos keyed on context identity
      (Statics.mk, DefStatics) hit until the library changes */
   ctxs: Stdlib.Hashtbl.t(option(Operators.mode), Ctx.t),
+  /* the member binding each primitive (`let length = $prim.string_length`
+     in String), by path: what a program names it */
+  prim_paths: Lazy.t(Stdlib.Hashtbl.t(string, list(Var.t))),
 };
 
 let no_library = (): library => {
@@ -137,6 +140,7 @@ let no_library = (): library => {
   env_for: (~prim, _) => prim ? env_prim : env_base,
   modules: ref([]),
   ctxs: Stdlib.Hashtbl.create(5),
+  prim_paths: lazy(Stdlib.Hashtbl.create(1)),
 };
 
 /* which library a program sees: Exercises, Tutorial and grading pin the
@@ -179,6 +183,7 @@ let install_library =
       ~names: list(Var.t),
       ~env_for: (~prim: bool, list(Var.t)) => Environment.t(Exp.t),
       ~modules: ref(list((Var.t, Id.t))),
+      ~prim_paths: Lazy.t(Stdlib.Hashtbl.t(string, list(Var.t))),
     )
     : unit => {
   let l = {
@@ -190,6 +195,7 @@ let install_library =
     env_for,
     modules,
     ctxs: Stdlib.Hashtbl.create(5),
+    prim_paths,
   };
   if (edit) {
     edited := Some(l);
@@ -275,6 +281,18 @@ let predefined = (name: Var.t): bool =>
 let has_modules = (): bool =>
   !List.is_empty(shipped^.modules^)
   || Option.exists(edited^, ~f=l => !List.is_empty(l.modules^));
+
+/* the library member a primitive's value shows as (`String.length`, not
+   `string_length`, which no program can name) */
+let prim_path = (p: string): option(list(Var.t)) =>
+  switch (
+    Option.bind(edited^, ~f=l =>
+      Stdlib.Hashtbl.find_opt(Lazy.force(l.prim_paths), p)
+    )
+  ) {
+  | Some(path) => Some(path)
+  | None => Stdlib.Hashtbl.find_opt(Lazy.force(shipped^.prim_paths), p)
+  };
 
 let library_module_name = (v: Exp.t): option(Var.t) =>
   switch (v.term) {
