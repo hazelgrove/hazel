@@ -8,8 +8,9 @@ open Poly;
    B2T2 / Dot Product"), so the top bar's crumbs are the tree's folders.
    One program is live, in the current slide; switching moves it to the
    slide switched to, loading that slide's members on first visit. Each
-   slide is stored as its members, under the world's key, read from where
-   Documentation or Scratch kept it until then. */
+   slide is stored as its members, under its deck's keys
+   (Persist.content_key): Documentation, Scratch and the World read and
+   write one copy. */
 
 module Persist = ScratchPersist;
 module Scratchpad = ScratchModel.Scratchpad;
@@ -25,15 +26,8 @@ let path = (name: string): WorldTree.path =>
 
 let slide_id = (name: string): Id.t => WorldTree.slide_id(path(name));
 
-/* where a slide was kept before the tree: its deck's prefix and name */
-let legacy = (name: string): option((string, string)) =>
-  switch (path(name)) {
-  | ["Documentation", ...rest] when !List.is_empty(rest) =>
-    Some(("doc", String.concat(~sep, rest)))
-  | ["Scratch", ...rest] when !List.is_empty(rest) =>
-    Some(("scratch", String.concat(~sep, rest)))
-  | _ => None
-  };
+/* the slide's deck's prefix and name */
+let deck_slide = Persist.deck_slide;
 
 /* the slides: Documentation's code slides, then Scratch's (the decks'
    lists, read from storage: kept until a list changes or the World
@@ -72,9 +66,8 @@ let names = (): list(string) =>
     names;
   };
 
-/* the slide [name]'s members as stored: the world's copy, else where its
-   deck kept it, else its shipped text; a program with no member form is
-   one expression member */
+/* the slide [name]'s members as stored, else its shipped text; a program
+   with no member form is one expression member */
 let members = (name: string): (Segment.t, Refractors.RefractorList.t) => {
   let shipped = (p, n) => {
     let persisted =
@@ -86,30 +79,21 @@ let members = (name: string): (Segment.t, Refractors.RefractorList.t) => {
     (Zipper.unselect_and_zip(~erase_buffer=true, z), root, []);
   };
   let (seg, root, probes) =
-    switch (Persist.stored(prefix, name)) {
-    | Some(s) => s
-    | None =>
-      switch (legacy(name)) {
-      | Some((p, n)) =>
-        switch (Persist.stored(p, n)) {
-        | Some(s) => s
-        | None => shipped(p, n)
-        }
-      | None => ([], Sort.Mod, [])
-      }
+    switch (Persist.stored(prefix, name), deck_slide(name)) {
+    | (Some(s), _) => s
+    | (None, Some((p, n))) => shipped(p, n)
+    | (None, None) => ([], Sort.Mod, [])
     };
   (World.members_of(~root, seg) |> Option.value(~default=seg), probes);
 };
 
-/* [members]' sources' stamps (Persist.content_stamp): the same while
-   what it reads is */
-let content_stamp = (name: string): (int, int) => (
-  Persist.content_stamp(prefix, name),
-  switch (legacy(name)) {
-  | Some((p, n)) => Persist.content_stamp(p, n)
-  | None => 0
-  },
-);
+/* [members]' source's stamp (Persist.content_stamp): the same while what
+   it reads is */
+let content_stamp = (name: string): int =>
+  Persist.content_stamp(prefix, name);
+
+/* once, at boot: the World's old copies (Persist.adopt_world_copies) */
+let adopt_world_copies = () => Persist.adopt_world_copies(names());
 
 /* the slides whose members are in the program this session: what saves
    write (a slide not loaded holds an empty stand-in) */
@@ -198,18 +182,9 @@ let load = (~settings): Model.t => {
   };
 };
 
-/* the probes stored for the slide [name] still anchored in [members]
-   (the world's copy, else its deck's) */
-let stored_probes = (name: string, members: Segment.t) => {
-  let from = p_n =>
-    switch (p_n) {
-    | (p, n) => Persist.read_probes(p, n, members)
-    };
-  switch (from((prefix, name))) {
-  | [] => Option.value_map(legacy(name), ~default=[], ~f=from)
-  | probes => probes
-  };
-};
+/* the probes stored for the slide [name] still anchored in [members] */
+let stored_probes = (name: string, members: Segment.t) =>
+  Persist.read_probes(prefix, name, members);
 
 /* switched to the current slide: the live program moves there, with the
    slide's members loaded if they aren't yet */
@@ -592,7 +567,7 @@ let add_scratch = (~settings, model: Model.t): Model.t => {
 /* the current slide gone (its keys too), the one before it current */
 let delete_current = (~settings, model: Model.t): Model.t => {
   let name = List.nth_exn(model.scratchpads, model.current).name;
-  switch (legacy(name)) {
+  switch (deck_slide(name)) {
   | Some((p, n)) =>
     set_deck_names(p, List.filter(~f=m => m != n, deck_names(p)));
     Persist.forget_slide(prefix, name);
@@ -636,13 +611,12 @@ let rename_current = (~settings, name: string, model: Model.t): Model.t => {
           },
       model.scratchpads,
     );
-  switch (legacy(old), legacy(name), body) {
+  switch (deck_slide(old), deck_slide(name), body) {
   | (Some((p, n)), Some((p', n')), Some(body))
       when
         p == p' && name != old && !List.mem(names(), name, ~equal=Poly.equal) =>
     set_deck_names(p, List.map(~f=m => m == n ? n' : m, deck_names(p)));
     Persist.rename_slide(prefix, old, name);
-    Persist.rename_slide(p, n, n');
     Stdlib.Hashtbl.remove(loaded, old);
     Stdlib.Hashtbl.remove(
       Persist.world_roots,

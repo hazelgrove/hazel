@@ -8,7 +8,7 @@ open Poly;
 
 type made_from = {
   library: string,
-  content: (int, int),
+  content: int,
 };
 
 let table: Stdlib.Hashtbl.t(string, (made_from, WorldSummary.t)) =
@@ -65,7 +65,7 @@ let find = (name: string): option(WorldSummary.t) =>
 
 /* the perf corpora (expression programs): no summary */
 let skipped = (name: string): bool =>
-  switch (WorldDeck.legacy(name)) {
+  switch (WorldDeck.deck_slide(name)) {
   | Some(("doc", inner)) =>
     List.exists(
       ~f=((n, root, _)) => n == inner && root == Sort.Exp,

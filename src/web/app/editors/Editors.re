@@ -220,6 +220,7 @@ module Store = {
     |> ConfigurationMode.Model.unpersist(~settings);
 
   let load = (~settings, ~instructor_mode) => {
+    WorldDeck.adopt_world_copies();
     let has_share_params =
       Option.is_some(JsUtil.QueryParams.get_param("name"))
       && Option.is_some(JsUtil.QueryParams.get_param("share"));

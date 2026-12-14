@@ -16,10 +16,31 @@ module Model = ScratchModel.Model;
      <k>:side        → what the slide shows beyond its text
      <k>:items:…     → per-item slices and their roster (ItemPersist) */
 
+/* a World slide by its deck: "Documentation / B2T2 / Dot Product" is
+   Documentation's "B2T2 / Dot Product" */
+let deck_slide = (name: string): option((string, string)) =>
+  switch (SlidePath.segments(SlidePath.of_string(name))) {
+  | ["Documentation", ...rest] when !List.is_empty(rest) =>
+    Some((
+      ScratchModel.prefix(Documentation),
+      String.concat(~sep=" / ", rest),
+    ))
+  | ["Scratch", ...rest] when !List.is_empty(rest) =>
+    Some((ScratchModel.prefix(Scratch), String.concat(~sep=" / ", rest)))
+  | _ => None
+  };
+
 /* per-slide tables below key on this, never the bare name: a Scratch
-   and a Documentation slide may share a name */
+   and a Documentation slide may share a name. A World slide is its deck's
+   slide, stored once, under that deck's key */
 let content_key = (prefix: string, name: string): string =>
-  prefix ++ ":" ++ name;
+  switch (
+    String.equal(prefix, ScratchModel.prefix(World))
+      ? deck_slide(name) : None
+  ) {
+  | Some((p, n)) => p ++ ":" ++ n
+  | None => prefix ++ ":" ++ name
+  };
 
 /* the outline's folds per slide, by occurrence-qualified label path;
    modeled because <details> DOM state bleeds across slides and resets
@@ -462,6 +483,37 @@ let rename_slide = (prefix: string, old_name: string, new_name: string): unit =>
     forget_gates(old_ck);
     forget_gates(new_ck);
   };
+/* World slides were once stored apart, under "world:<path>". Each such
+   copy replaces its deck's slide, once, and the rest go. Nothing records
+   which copy is newer; the World's began as the deck's, so it wins */
+let adopt_world_copies = (names: list(string)): unit => {
+  let world = ScratchModel.prefix(World) ++ ":";
+  let copies =
+    List.filter_map(names, ~f=name =>
+      Option.bind(deck_slide(name), ~f=((p, n)) =>
+        Option.is_some(HazelDB.kv_get(world ++ name))
+          ? Some((world ++ name, p ++ ":" ++ n)) : None
+      )
+    );
+  if (!List.is_empty(copies)) {
+    HazelDB.kv_batch(() => {
+      List.iter(copies, ~f=((_, ck)) =>
+        HazelDB.kv_remove_where(k => Option.is_some(slide_suffix(ck, k)))
+      );
+      HazelDB.kv_rekey(k =>
+        List.find_map(copies, ~f=((old, ck)) =>
+          Option.map(slide_suffix(old, k), ~f=rest => ck ++ rest)
+        )
+      );
+      HazelDB.kv_remove_where(k =>
+        String.is_prefix(k, ~prefix=world)
+        && !String.equal(k, meta_key(ScratchModel.prefix(World)))
+      );
+    });
+    List.iter(copies, ~f=((_, ck)) => forget_gates(ck));
+  };
+};
+
 let stamp_equal = (a: save_stamp, b: save_stamp): bool =>
   switch (a, b) {
   | (Unstacked(x), Unstacked(y)) => Zipper.same_content(x, y)

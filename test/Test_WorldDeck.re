@@ -85,9 +85,15 @@ let deck = () =>
     Deck.save(m);
     check(
       bool,
-      "stored under the world's key",
+      "stored under Documentation's key",
       true,
-      Option.is_some(Web.ScratchPersist.stored(Deck.prefix, tables)),
+      Option.is_some(Web.ScratchPersist.stored("doc", "Tables")),
+    );
+    check(
+      bool,
+      "and nowhere else",
+      true,
+      Option.is_none(Web.HazelDB.kv_get("world:" ++ tables)),
     );
     let (name'', _) = current(Deck.load(~settings));
     check(string, "reloads at the slide it was on", tables, name'');
@@ -348,6 +354,54 @@ let summaries = () =>
     );
   });
 
+/* a World slide kept apart before one store: its copy replaces the
+   deck's, once */
+let adopt_world_copies = () => {
+  Web.HazelDB.kv_clear();
+  let kv = Web.HazelDB.kv_save;
+  kv("doc:Tables", "deck");
+  kv("doc:Tables:items:a", "deck item");
+  kv("world:" ++ tables, "world");
+  kv("world:" ++ tables ++ ":side", "world side");
+  kv("world:Documentation / Gone", "an old name");
+  kv("world:_meta", "meta");
+  Deck.forget_names();
+  Deck.adopt_world_copies();
+  let get = Web.HazelDB.kv_get;
+  check(
+    option(string),
+    "the World's copy",
+    Some("world"),
+    get("doc:Tables"),
+  );
+  check(
+    option(string),
+    "its side",
+    Some("world side"),
+    get("doc:Tables:side"),
+  );
+  check(
+    option(string),
+    "the deck's items gone",
+    None,
+    get("doc:Tables:items:a"),
+  );
+  check(option(string), "no world copy", None, get("world:" ++ tables));
+  check(
+    option(string),
+    "nor any other",
+    None,
+    get("world:Documentation / Gone"),
+  );
+  check(
+    option(string),
+    "the World's place kept",
+    Some("meta"),
+    get("world:_meta"),
+  );
+  Web.HazelDB.kv_clear();
+};
+
 /* a slide shipped after a deck was stored joins it once, after the
    shipped slide before it; one deleted since stays deleted */
 let shipped_slides = () => {
@@ -408,6 +462,11 @@ let tests = (
       "slides shipped since join a stored deck",
       `Quick,
       shipped_slides,
+    ),
+    test_case(
+      "the World's old copies replace their decks' once",
+      `Quick,
+      adopt_world_copies,
     ),
   ],
 );
