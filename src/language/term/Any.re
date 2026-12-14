@@ -61,6 +61,7 @@ let is_module_or_sig: t => bool =
   | Mod(_)
   | Sig(_)
   | MPat(_)
+  | Label(_)
   | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =

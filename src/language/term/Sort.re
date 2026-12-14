@@ -26,6 +26,7 @@ let is_drv =
   fun
   | Drv(_) => true
   | Any
+  | Label
   | Pat
   | Typ
   | TPat
