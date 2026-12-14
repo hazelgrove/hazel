@@ -293,6 +293,42 @@ let jit = ((name, path)) => {
   };
 };
 
+/* STATICS_CORPUS=eval-show: each slide's evaluated result, printed (up to
+   2,000 characters), to see what its last line evaluates to */
+let eval_show = ((name, path)) => {
+  let src =
+    switch (CorpusUtil.read_file(path)) {
+    | Some(src) => Some(src)
+    | None => CorpusUtil.read_file("../" ++ path)
+    };
+  switch (src) {
+  | None => print_endline("STATICS-RESULT-ERROR " ++ name ++ " unread")
+  | Some(src) =>
+    switch (PersistentZipper.parse_text(~source=name, ~root=Exp, src)) {
+    | None => print_endline("STATICS-RESULT-ERROR " ++ name ++ " parse")
+    | Some(z) =>
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let (_, elab) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+      switch (Evaluator.evaluate(~env=Builtins.env_init, elab)) {
+      | (result, _) =>
+        let shown =
+          String.concat(" ", String.split_on_char('\n', Exp.show(result)));
+        print_endline(
+          "STATICS-RESULT program="
+          ++ name
+          ++ " "
+          ++ String.sub(shown, 0, min(2000, String.length(shown))),
+        );
+      | exception exn =>
+        print_endline(
+          "STATICS-RESULT-ERROR " ++ name ++ " " ++ Printexc.to_string(exn),
+        )
+      };
+    }
+  };
+};
+
 let tests = (
   "StaticsCorpusTiming",
   [
@@ -302,6 +338,11 @@ let tests = (
       | Some("phases") => List.iter(phases, programs)
       | Some("maketerm-ab") => List.iter(maketerm_ab, programs)
       | Some("jit") => List.iter(jit, programs)
+      | Some("eval-show") =>
+        List.iter(
+          eval_show,
+          [List.nth(programs, 0), List.nth(programs, 1)],
+        )
       | Some("phases-gw") =>
         phases(("gnome-world", "hazel-programs/docs/livelits/gnome-world.hz"))
       | _ => ()
