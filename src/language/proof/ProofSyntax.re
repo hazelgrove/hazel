@@ -20,6 +20,13 @@ let forall = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | _ => None
   };
 
+/* `typfun a -> body` as `(a, body)`. */
+let typfun = (e: Exp.t): option((TPat.t, Exp.t)) =>
+  switch (shape(e)) {
+  | TypFun(a, body, _) => Some((a, body))
+  | _ => None
+  };
+
 /* `a ==> b` as `(a, b)`. */
 let implication = (e: Exp.t): option((Exp.t, Exp.t)) =>
   switch (shape(e)) {
