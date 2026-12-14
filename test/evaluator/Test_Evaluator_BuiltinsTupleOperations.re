@@ -191,9 +191,9 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
                   asc(
                     tuple_entries([labeled("x", int(1))]),
                     Typ.(
-                      prod([
-                        tup_label(label("label"), string()),
-                        tup_label(label("value"), unknown(Internal)),
+                      prod_entries([
+                        labeled("label", string()),
+                        labeled("value", unknown(Internal)),
                       ])
                     ),
                   ),

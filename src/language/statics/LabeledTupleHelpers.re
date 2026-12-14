@@ -72,9 +72,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
             | Arrow(_)
             | Sum(_)
             | Prod(_)
-            | ExplicitNonlabel
             | Label(_)
-            | TupLabel(_)
             | Parens(_)
             | Projector(_)
             | Poly(_)

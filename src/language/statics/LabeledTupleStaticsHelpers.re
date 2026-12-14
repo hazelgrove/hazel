@@ -68,9 +68,7 @@ let shape_mismatch_message =
     | List(_)
     | Arrow(_)
     | Sum(_)
-    | ExplicitNonlabel
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Rec(_)
