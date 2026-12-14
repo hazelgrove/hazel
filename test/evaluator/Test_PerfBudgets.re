@@ -209,7 +209,8 @@ let typed_test = () => {
      the point of the nodes budget above, but a step regression here
      should still fail */
   within_budget("typed rows", ~budget=215_000, steps);
-  /* 21,155 nodes on 2026-10-16, with #2679 */
+  /* 21,157 nodes on 2026-12-14, with #2679 and map_term's rebuilds
+     counted (21,155 without, 2026-10-16) */
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
 };
 
