@@ -355,6 +355,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
       ...i,
       ctx,
     });
+  | InfoLabel(i) =>
+    let+ ctx = f(i.ctx);
+    InfoLabel({
+      ...i,
+      ctx,
+    });
   | Secondary(i) =>
     let+ ctx = f(i.ctx);
     Secondary({

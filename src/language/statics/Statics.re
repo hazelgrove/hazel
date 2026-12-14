@@ -2375,6 +2375,7 @@ and uexp_to_info_map =
                 | InfoMod(_)
                 | InfoSig(_)
                 | InfoMPat(_)
+                | InfoLabel(_)
                 | Secondary(_) => Info.map_ctx(retail, info)
                 };
               Id.Map.set(m, ~key=id, ~data=info);
