@@ -37,11 +37,16 @@ let validate_label_name =
 
 /* The type of a labeled entry whose value has type `value_ty`. */
 let tup_label_type =
-    (~lab_name: option(string), ~label_is_empty_hole: bool, value_ty: Typ.t)
+    (
+      ~lab_name: option(string),
+      ~label_id: Id.t,
+      ~label_is_empty_hole: bool,
+      value_ty: Typ.t,
+    )
     : Typ.t => {
   let label: Typ.t =
     switch (lab_name) {
-    | Some(name) => Label(name) |> Typ.temp
+    | Some(name) => IdTagged.mk_internal([label_id], Label(name): Typ.term)
     | None when label_is_empty_hole => Unknown(SynSwitch) |> Typ.temp
     | None => Unknown(Internal) |> Typ.temp
     };
@@ -60,7 +65,13 @@ let tup_label_syn_type =
       ~malformed_source: Any.t,
     )
     : (Typ.t, list(Mark.t)) => {
-  let typ = tup_label_type(~lab_name, ~label_is_empty_hole, value_ty);
+  let typ =
+    tup_label_type(
+      ~lab_name,
+      ~label_id=Any.rep_id(malformed_source),
+      ~label_is_empty_hole,
+      value_ty,
+    );
   let error =
       (~malformed_labels=[], ~duplicate_labels=[], ~invalid_labels=[], ()) =>
     Mark.TupleLabelError({

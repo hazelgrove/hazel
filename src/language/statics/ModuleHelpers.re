@@ -488,7 +488,8 @@ let module_actual_type =
              );
            | None => Typ.temp(Unknown(Internal))
            };
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp;
+         let binder = term => IdTagged.mk_internal([Pat.rep_id(pat)], term);
+         binder(TupLabel(binder(Label(name): Typ.term), ty): Typ.term);
        });
   Prod(fields) |> Typ.temp;
 };

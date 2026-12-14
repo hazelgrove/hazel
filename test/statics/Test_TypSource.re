@@ -156,6 +156,64 @@ let unit_tests = [
       },
     )
   ),
+  test_case(
+    "a synthesised label comes from the label written",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("let f = fun (a=x, b=y) -> (c=x, d=y) in f");
+      let labels =
+        rep_infos(map)
+        |> List.filter_map(~f=((id, info): (Id.t, Info.t)) =>
+             switch (info) {
+             | InfoExp({user_term: {term: TupLabel(label, _), _}, _}) =>
+               Some((id, Exp.rep_id(label)))
+             | InfoPat({user_term: {term: TupLabel(label, _), _}, _}) =>
+               Some((id, Pat.rep_id(label)))
+             | _ => None
+             }
+           );
+      check(int, "labelled entries", 4, List.length(labels));
+      List.iter(labels, ~f=((id, label)) =>
+        check(ids, "label source", [label], sources_at(map, id, [0]))
+      );
+    },
+  ),
+  test_case(
+    "a module member's entry comes from its binder",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("module M = { let v = 1 } in M");
+      let module_ =
+        rep_infos(map)
+        |> List.find_map(~f=((id, info): (Id.t, Info.t)) =>
+             switch (info) {
+             | InfoExp({user_term: {term: Module(_), _}, _}) => Some(id)
+             | _ => None
+             }
+           )
+        |> Option.value_exn;
+      let v = binders_named("v", map);
+      check(ids, "entry", v, sources_at(map, module_, [0]));
+      check(ids, "label", v, sources_at(map, module_, [0, 0]));
+    },
+  ),
+  test_case(
+    "an unrolled recursive type comes from its alias",
+    `Quick,
+    () => {
+      let (e, map) =
+        check_exp(
+          "type L = + N + C(Int, L) in case (? : L) | C(_, t) => t | N => ? end",
+        );
+      let alias =
+        switch (e.term) {
+        | TyAlias(tp, _, _) => TPat.rep_id(tp)
+        | _ => Id.invalid
+        };
+      let t = List.hd_exn(binders_named("t", map));
+      check(ids, "source", [alias], sources_at(map, t, []));
+    },
+  ),
   test_case("builtin context types carry no ids", `Quick, () =>
     List.iter(Builtins.ctx_entries, ~f=entry =>
       switch (entry) {

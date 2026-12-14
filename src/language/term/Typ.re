@@ -1837,7 +1837,9 @@ type alias_def =
 let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   switch (TPat.tyvar_of_utpat(tpat)) {
   | Some(name) when List.exists(free_vars(def), ~f=TyVar.equal(name)) =>
-    Recursive(Rec(tpat, def) |> temp)
+    Recursive(
+      IdTagged.mk_internal(IdTagged.ids(tpat), Rec(tpat, def): term),
+    )
   | Some(_)
   | None => Plain
   };

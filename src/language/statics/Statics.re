@@ -1253,6 +1253,7 @@ and uexp_to_info_map =
                     ~elab_syn_ty=
                       LabeledTupleStaticsHelpers.tup_label_type(
                         ~lab_name,
+                        ~label_id=Exp.rep_id(label),
                         ~label_is_empty_hole,
                         value_info.elab_syn_ty,
                       ),
@@ -1443,6 +1444,7 @@ and uexp_to_info_map =
         ~elab_syn_ty=
           LabeledTupleStaticsHelpers.tup_label_type(
             ~lab_name,
+            ~label_id=Exp.rep_id(label),
             ~label_is_empty_hole,
             e.elab_syn_ty,
           ),
@@ -3679,6 +3681,7 @@ and upat_to_info_map =
         ~elab_syn_ty=
           LabeledTupleStaticsHelpers.tup_label_type(
             ~lab_name,
+            ~label_id=Pat.rep_id(label),
             ~label_is_empty_hole,
             p.elab_syn_ty,
           ),
@@ -3881,6 +3884,7 @@ and upat_to_info_map =
                     ~elab_syn_ty=
                       LabeledTupleStaticsHelpers.tup_label_type(
                         ~lab_name,
+                        ~label_id=Pat.rep_id(label),
                         ~label_is_empty_hole,
                         value_info.elab_syn_ty,
                       ),

@@ -114,7 +114,8 @@ let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
   ids =>
     Typ.valid_ids(ids)
     |> List.filter_map(~f=id =>
-         Id.Map.mem(map, id) ? Some(id) : Id.Map.find(Lazy.force(stamped), id)
+         Id.Map.mem(map, id)
+           ? Some(id) : Id.Map.find(Lazy.force(stamped), id)
        )
     |> List.map(~f=id =>
          Option.value(Id.Map.find(Lazy.force(surface), id), ~default=id)
