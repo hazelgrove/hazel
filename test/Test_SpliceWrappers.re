@@ -11,6 +11,69 @@ let exp_splice = (e: Exp.t): Exp.t => (Splice(e): Exp.term) |> Exp.temp;
 let pat_splice = (p: Pat.t): Pat.t => (Splice(p): Pat.term) |> Pat.fresh;
 let typ_splice = (t: Typ.t): Typ.t => (Splice(t): Typ.term) |> Typ.temp;
 
+/* Parse [code], wrap the tile spelled [tok] in a splice (empty if
+ * [~empty]), and run MakeTerm. Returns the splice's id and the term. */
+let parse_with_splice = (~empty, ~tok, code: string): (Id.t, Exp.t) => {
+  let seg =
+    switch (Parser.to_segment(code, ~root=Sort.Exp)) {
+    | Some(seg) => seg
+    | None => fail("Failed to parse: " ++ code)
+    };
+  let id = Id.mk();
+  let rec go_seg = (seg: Segment.t): Segment.t => List.map(go_piece, seg)
+  and go_piece = (p: Piece.t): Piece.t =>
+    switch (p) {
+    | Tile({label: [t], _}) when t == tok =>
+      Piece.mk_splice(~id, empty ? [] : [p])
+    | Tile(t) =>
+      Tile({
+        ...t,
+        children: List.map(go_seg, t.children),
+      })
+    | Splice(sp) => Piece.mk_splice(~id=sp.id, go_seg(sp.content))
+    | Projector(_)
+    | Grout(_)
+    | Secondary(_) => p
+    };
+  (id, MakeTerm.go(go_seg(seg)).term);
+};
+
+let let_pat = (e: Exp.t): Pat.t =>
+  switch (Exp.term_of(e)) {
+  | Let(p, _, _) => p
+  | _ => fail("expected a let")
+  };
+
+let let_def = (e: Exp.t): Exp.t =>
+  switch (Exp.term_of(e)) {
+  | Let(_, def, _) => def
+  | _ => fail("expected a let")
+  };
+
+let asc_typ = (p: Pat.t): Typ.t =>
+  switch (Pat.term_of(p)) {
+  | Asc(_, t) => t
+  | _ => fail("expected an ascribed pattern")
+  };
+
+let pat_splice_of = (id: Id.t, p: Pat.t): option(Pat.term) =>
+  switch (Pat.term_of(p)) {
+  | Splice(inner) when Pat.rep_id(p) == id => Some(Pat.term_of(inner))
+  | _ => None
+  };
+
+let typ_splice_of = (id: Id.t, t: Typ.t): option(Typ.term) =>
+  switch (Typ.term_of(t)) {
+  | Splice(inner) when Typ.rep_id(t) == id => Some(Typ.term_of(inner))
+  | _ => None
+  };
+
+let exp_splice_of = (id: Id.t, e: Exp.t): option(Exp.term) =>
+  switch (Exp.term_of(e)) {
+  | Splice(inner) when Exp.rep_id(e) == id => Some(Exp.term_of(inner))
+  | _ => None
+  };
+
 let tests = (
   "SpliceWrappers",
   [
@@ -101,6 +164,91 @@ let tests = (
           true,
           switch (found.term) {
           | Var("x") => true
+          | _ => false
+          },
+        );
+      },
+    ),
+    /* MakeTerm parses splice content at the sort of the slot the splice
+     * fills, so an empty splice (a lone grout) is a hole of that sort. */
+    test_case(
+      "MakeTerm: empty splice in a Pat slot",
+      `Quick,
+      () => {
+        let (id, e) =
+          parse_with_splice(~empty=true, ~tok="x", "let x = 1 in 2");
+        check(
+          bool,
+          "Splice(EmptyHole)",
+          true,
+          switch (pat_splice_of(id, let_pat(e))) {
+          | Some(EmptyHole) => true
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
+      "MakeTerm: empty splice in a Typ slot",
+      `Quick,
+      () => {
+        let (id, e) =
+          parse_with_splice(~empty=true, ~tok="Int", "let x : Int = 1 in 2");
+        check(
+          bool,
+          "Splice(Unknown(Hole(EmptyHole)))",
+          true,
+          switch (typ_splice_of(id, asc_typ(let_pat(e)))) {
+          | Some(Unknown(Hole(EmptyHole))) => true
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
+      "MakeTerm: empty splice in an Exp slot",
+      `Quick,
+      () => {
+        let (id, e) =
+          parse_with_splice(~empty=true, ~tok="1", "let x = 1 in 2");
+        check(
+          bool,
+          "Splice(EmptyHole)",
+          true,
+          switch (exp_splice_of(id, let_def(e))) {
+          | Some(EmptyHole) => true
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
+      "MakeTerm: non-empty Pat and Typ splices",
+      `Quick,
+      () => {
+        let (id, e) =
+          parse_with_splice(~empty=false, ~tok="x", "let x : Int = 1 in 2");
+        check(
+          bool,
+          "Splice(Var(x))",
+          true,
+          switch (Pat.term_of(let_pat(e))) {
+          | Asc(p, _) =>
+            switch (pat_splice_of(id, p)) {
+            | Some(Var("x")) => true
+            | _ => false
+            }
+          | _ => false
+          },
+        );
+        let (id, e) =
+          parse_with_splice(~empty=false, ~tok="Int", "let x : Int = 1 in 2");
+        check(
+          bool,
+          "Splice(Int)",
+          true,
+          switch (typ_splice_of(id, asc_typ(let_pat(e)))) {
+          | Some(Atom(Int)) => true
           | _ => false
           },
         );

@@ -1419,6 +1419,17 @@ and rul = (unsorted): Rul.t => {
 }
 
 and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
+  /* Wrapper content (a splice's or projector's) fills the slot the
+   * wrapper sits in, so it is parsed at that slot's sort, as tile kids
+   * are parsed at their mold's sort. Only in an Any slot does the
+   * content pick its own sort. This makes an empty splice (a lone
+   * grout) a hole of the slot's sort rather than an Exp hole. */
+  let go_wrapped = (content: Segment.t): Any.t => {
+    let s =
+      sort == Sort.Any
+        ? Segment.sort_of(Segment.skel(content), content) : sort;
+    go_s(s, Segment.skel(~sort=s, content), content);
+  };
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -1429,9 +1440,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       /* Splices are transparent wrappers: their content becomes the
        * single kid of the SPLICE_WRAP tile. The SPLICE_WRAP case at
        * term-construction time unwraps `body.term` straight through. */
-      let sk = Segment.skel(content);
-      let sort = Segment.sort_of(sk, content);
-      let inner = go_s(sort, sk, content);
+      let inner = go_wrapped(content);
       let wrapped =
         switch (inner) {
         | Grammar.Exp(e) =>
@@ -1449,9 +1458,10 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
             term: Splice(t),
             annotation: IdTagged.IdTag.mk([id], get_secondary([id])),
           })
-        /* Only Exp, Pat and Typ have a Splice term constructor. Content of
-         * any other sort passes through unwrapped, so the splice id gets no
-         * term of its own. Nothing creates such splices yet. */
+        /* Only Exp, Pat and Typ have a Splice term constructor. In a slot
+         * of any other sort the content passes through unwrapped, so the
+         * splice id gets no term of its own. Nothing creates such splices
+         * yet. */
         | Grammar.TPat(_)
         | Grammar.Rul(_)
         | Grammar.Drv(_)
@@ -1463,9 +1473,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       [wrapped];
     | Projector({id, kind, model, syntax} as pr) =>
       let _ = log_projector(pr);
-      let sk = Segment.skel(syntax);
-      let sort = Segment.sort_of(sk, syntax);
-      let inner = go_s(sort, sk, syntax);
+      let inner = go_wrapped(syntax);
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
