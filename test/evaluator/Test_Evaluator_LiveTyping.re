@@ -1197,5 +1197,50 @@ let _ = |}
         );
       },
     ),
-  ],
+  ]
+  /* A typfun parameter instantiated more than once takes the join of its
+     instantiations: the parts they agree on survive, the rest becomes `?`. */
+  @ List.map(
+      Test_Statics_Prelude.FTemp.Typ.[
+        ("Int", "Int", "Int", int()),
+        ("[Int]", "[Bool]", "[?]", list(unknown(Internal))),
+        (
+          "Int -> Int",
+          "Int -> Bool",
+          "Int -> ?",
+          arrow(int(), unknown(Internal)),
+        ),
+        (
+          "(Int, Int)",
+          "(Int, Bool)",
+          "(Int, ?)",
+          prod([int(), unknown(Internal)]),
+        ),
+        ("[Int]", "Int", "?", unknown(Internal)),
+      ],
+      ~f=((t1, t2, joined, expected)) =>
+      test_case(
+        Printf.sprintf("Instantiations %s and %s join to %s", t1, t2, joined),
+        `Quick,
+        () => {
+          let program =
+            Printf.sprintf(
+              {|let f = typfun a -> fun (x : a) -> x in
+let _ = f@<%s>(?) in
+f@<%s>(?)|},
+              t1,
+              t2,
+            );
+          check(
+            Alcotest.option(Test_Statics_Prelude.testable_typ),
+            program,
+            Some(expected),
+            pat_ty_normalized(
+              "x",
+              live_run(~pinned=false, program).live_map,
+            ),
+          );
+        },
+      )
+    ),
 );
