@@ -350,10 +350,13 @@ let reuse_check =
 
   /* The comparison's first step is the Merkle hash: the same build is the
      same elaboration with the same annotations, and costs one lookup once
-     both are hashed. Otherwise it walks: the cached elaboration is usually
-     a near-copy of the new one (the request is unmarshaled into fresh
-     objects, but unchanged code keeps its ids), so the hashed comparison
-     visits only what changed. It was a full walk of the subterm per check,
+     both are hashed, and is trusted with no confirming walk, so reuse
+     inherits the shortcut's bound (Equality.equality's ~hash_shortcut): a
+     hash collision, about 2^-64 per pair, would reuse a stale value.
+     Otherwise it walks: the cached elaboration is usually a near-copy of
+     the new one (the request is unmarshaled into fresh objects, but
+     unchanged code keeps its ids), so the hashed comparison visits only
+     what changed. It was a full walk of the subterm per check,
      and the reuse pass checks every node.
      fast_equal ignores annotations, but lexeme-only edits (e.g. an unknown
      operator @@ -> @@@) change display and stuck-application semantics, and

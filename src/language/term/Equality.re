@@ -115,7 +115,13 @@ let identity_alphas = (~equal: ('a, 'a) => bool, alphas: Alphas.t('a)): bool =>
    Identical terms are then always equal, even where the walk alone would
    say not: a NaN float against itself. Such a term is the same term, so
    that answer is the right one for a reuse check, but the shortcut does
-   not always agree with the walk. */
+   not always agree with the walk.
+   Equal hashes are trusted as identical terms, with no confirming walk:
+   the hash has about 64 well-mixed bits, so on non-adversarial input two
+   different subterms share one with odds of about 2^-64 per pair, and a
+   collision would only make the reuse check reuse a stale value until the
+   next edit to that code. Test_ValueHash's census of the corpus guards
+   against a weaker hash. */
 let equality =
     (
       ~hash_shortcut=false,
