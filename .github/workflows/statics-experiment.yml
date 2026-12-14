@@ -6,6 +6,11 @@ on:
   push:
     branches: [ "statics-adapton-experiment" ]
   workflow_dispatch:
+    inputs:
+      profile_only:
+        description: "only the CPU profiles (statics and MakeTerm), not the experiment"
+        type: boolean
+        default: false
 
 jobs:
   experiment:
@@ -19,11 +24,12 @@ jobs:
       - name: Build the test bundle (no instrumentation)
         run: dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
       - name: Run the experiment
+        if: ${{ !inputs.profile_only }}
         run: |
           ulimit -s unlimited || ulimit -s 1000000
           STATICS_EXPERIMENT=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
-      - name: Profile dev's statics alone (2,000 definitions, ten analyses)
+      - name: Profile dev's statics and MakeTerm alone (2,000 definitions, ten of each)
         if: always()
         run: |
           ulimit -s unlimited || ulimit -s 1000000

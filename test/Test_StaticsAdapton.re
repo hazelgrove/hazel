@@ -571,6 +571,37 @@ let profile = () => {
       mk_ms /. 10.,
     ),
   );
+  /* MakeTerm the same way: ten copies of the program, each with one literal
+     changed, parsed by FastParse into zippers beforehand (MakeTerm memoizes
+     on the zipper, so each copy is new to it), then MakeTerm on each */
+  let zippers =
+    List.init(10, ~f=i =>
+      switch (
+        FastParse.of_text(
+          ~root=Exp,
+          Str.global_replace(
+            Str.regexp_string("let a1 = 1 in"),
+            Printf.sprintf("let a1 = %d in", 1001 + i),
+            program_text(~large=false, 1000),
+          ),
+        )
+      ) {
+      | Some(seg) => Zipper.insert_segment(Zipper.init(), seg, ~root=Exp)
+      | None => failwith("profile: FastParse bailed")
+      }
+    );
+  let (_, mt_ms) =
+    time(() =>
+      List.iter(zippers, ~f=z =>
+        ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp))
+      )
+    );
+  print_endline(
+    Printf.sprintf(
+      "STATICS-PROFILE defs=2000 maketerm_ms_each=%.2f",
+      mt_ms /. 10.,
+    ),
+  );
 };
 
 let result =
