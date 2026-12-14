@@ -977,6 +977,14 @@ let adjacent_monotile_id = (d: Direction.t, z: t): option(Id.t) =>
   | _ => None
   };
 
+/* The id for a token that replaces the `d`-neighbor shard (used by every
+ * replace path: Insert's replace_shard, replace_shard_inplace and split,
+ * and Destruct). The rule: an id survives an edit only when the edit
+ * cannot leave part of the same tile behind. A monotile neighbor keeps
+ * its id. A multi-shard tile keeps its id only when a merge consumes all
+ * its shards (merge_id below). Any other single-shard edit gets a fresh
+ * id, so the tile's leftover shards never share an id with an unrelated
+ * tile. */
 let adjacent_monotile_or_new_id = (d, z) =>
   switch (adjacent_monotile_id(d, z)) {
   | Some(id) => id
