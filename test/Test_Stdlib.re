@@ -231,6 +231,37 @@ let tests = (
         };
       },
     ),
+    /* the stepper closes its program over the library: `List.length`
+       brings length, not the whole List */
+    test_case(
+      "the stepper starts from the member a program uses",
+      `Quick,
+      () => {
+        let (_, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            ctx(),
+            Test_Evaluator_Prelude.parse_exp("List.length([1, 2])"),
+          );
+        let start =
+          Web.StepperView.Update.calculate(
+            ~settings=Util.Calc.NewValue(CoreSettings.on),
+            ~ctx=Util.Calc.NewValue(Web.ProbeSteps.ctx()),
+            Util.Calc.NewValue(elab),
+            Web.StepperView.Model.init,
+          ).
+            cached_elab_subst
+          |> Util.Calc.get_saved(elab);
+        let size = (e: Exp.t) => String.length(Exp.show(e));
+        /* 1.4 KB in, 16 KB out; the whole List was 5 MB */
+        check(
+          bool,
+          "a few times the program",
+          true,
+          size(start) < 20 * size(elab),
+        );
+      },
+    ),
     /* the app's build knows its blob: a served one from another build
        (a cached copy) would be misread, so it is refused */
     test_case(

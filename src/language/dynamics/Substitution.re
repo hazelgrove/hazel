@@ -44,6 +44,26 @@ let rec names_fn = (v: Exp.t): bool =>
   | _ => false
   };
 
+/* `M.x` (or `M.N.x`), M a library module [env] binds: x's value. A closed
+   term then carries the member it uses, not M's every member */
+let rec library_member =
+        (env: Environment.t(Exp.t), e: Exp.t): option(Exp.t) =>
+  switch (e.term) {
+  | Var(x) =>
+    Option.filter(Environment.lookup(env, x), ~f=v =>
+      Option.is_some(Builtins.library_module_name(v))
+    )
+  | Dot(m, {term: Label(name), _}) =>
+    Option.bind(library_member(env, m), ~f=(v: Exp.t) =>
+      switch (v.term) {
+      | Module(items)
+      | Closure(_, {term: Module(items), _}) => Mod.member(items, name)
+      | _ => None
+      }
+    )
+  | _ => None
+  };
+
 let rec in_exp = (~fns=Inline, env: Environment.t(Exp.t), exp: Exp.t) =>
   Exp.map_term(
     ~f_typ=_ => in_typ(~fns, env),
@@ -115,6 +135,12 @@ let rec in_exp = (~fns=Inline, env: Environment.t(Exp.t), exp: Exp.t) =>
               && Option.is_some(Builtins.library_module_name(e)) =>
           Var(Option.value_exn(Builtins.library_module_name(e))) |> rewrap
         | Module(items) => Module(in_mod_items(~fns, env, items)) |> rewrap
+        | Dot(_) when Poly.(fns == Inline) =>
+          switch (library_member(env, e)) {
+          | Some(v) =>
+            v |> Exp.replace_all_ids |> in_exp(~fns, Environment.empty)
+          | None => cont(e)
+          }
 
         // Other cases: recurse
         | Invalid(_)
