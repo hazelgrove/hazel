@@ -7,6 +7,8 @@ open Util;
  */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type inner = {
+  /* a value the eval worker shipped may be pruned: closure environments
+     emptied, large parts elided as holes (see TermPrune.has_elision) */
   result: Exp.t,
   state: EvaluatorState.t,
 };

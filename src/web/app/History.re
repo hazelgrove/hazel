@@ -130,6 +130,12 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = Page.Update.t;
 
+  /* a snapshot restored: a flag copied out of the settings follows it
+     back */
+  let restore = (m: Page.Model.t) =>
+    Language.EvalWorklist.compute_enabled :=
+      m.globals.settings.show_eval_progress;
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   let update =
       (
@@ -146,7 +152,9 @@ module Update = {
       | [] =>
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        restore(x.model);
+        {
           ...x,
           /* its analysis waits for the debounce (Page.carry_over) */
           is_edit: true,
@@ -165,14 +173,16 @@ module Update = {
               ...model.redo_stack,
             ],
           },
-        }
+        };
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
       | [] =>
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        restore(x.model);
+        {
           ...x,
           is_edit: true,
           model: {
@@ -190,7 +200,7 @@ module Update = {
             ],
             redo_stack: rest,
           },
-        }
+        };
       }
     | action =>
       let current =
