@@ -89,6 +89,7 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
     | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
       Web.CursorInspector.typ_view(
         ~globals,
+        ~draw=Web.CursorInspector.bar_draw(),
         ~ctx,
         cls,
         ~marks,
@@ -98,6 +99,7 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
     | InfoTPat({cls, marks, message, ctx, warnings, user_term, _}) =>
       Web.CursorInspector.tpat_view(
         ~globals,
+        ~draw=Web.CursorInspector.bar_draw(),
         ~ctx,
         ~binder=user_term,
         cls,
@@ -646,6 +648,7 @@ let tests = (
             toggles(
               Web.CursorInspector.typ_view(
                 ~globals=panel_globals(~expanded=false, ()),
+                ~draw=Web.CursorInspector.bar_draw(),
                 ~ctx,
                 cls,
                 ~marks,
@@ -656,6 +659,52 @@ let tests = (
           )
         | _ => fail("expected a type")
         };
+      },
+    ),
+    test_case(
+      "a bar drawing prints on one line with the panel open",
+      `Quick,
+      () => {
+        /* the last `p`, of type P: the panel would expand P */
+        let p =
+          find(infos(long_shape), ~f=info =>
+            switch (info) {
+            | InfoExp({cls: Exp(Var), _}) => true
+            | _ => false
+            }
+          );
+        let view =
+          switch (p) {
+          | InfoExp({cls, message, _} as ie) =>
+            at_window_width(480, () =>
+              Web.CursorInspector.exp_view(
+                ~globals=panel_globals(~expanded=true, ()),
+                ~draw=Web.CursorInspector.bar_draw(),
+                cls,
+                message,
+                ie,
+              )
+            )
+          | _ => fail("expected an expression")
+          };
+        check(
+          int,
+          "no expansion",
+          0,
+          List.length(with_class("ci-alias-expansion", view)),
+        );
+        check(
+          int,
+          "no toggle",
+          0,
+          List.length(with_class("ci-expand", view)),
+        );
+        check(
+          bool,
+          "on one line",
+          false,
+          String.mem(raw_text(H.unsafe_convert_exn(view)), '\n'),
+        );
       },
     ),
     test_case(

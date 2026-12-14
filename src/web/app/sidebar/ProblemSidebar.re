@@ -43,17 +43,12 @@ let jump_to = (~globals: Globals.t, id: Id.t, _) =>
 /* A row prints on one line, as the bar does: the panel's layout, to the
    panel's width, is for the panel alone. */
 let problem_status_view = (~globals: Globals.t, ci: Language.Info.t): Node.t => {
-  let globals = {
-    ...globals,
-    settings: {
-      ...globals.settings,
-      inspector_expanded: false,
-    },
-  };
+  let draw = CursorInspector.bar_draw();
   switch (ci) {
   | InfoExp({cls, message, _} as ie) =>
     CursorInspector.exp_view(
       ~globals,
+      ~draw,
       ~show_type_colon=false,
       cls,
       message,
@@ -62,16 +57,26 @@ let problem_status_view = (~globals: Globals.t, ci: Language.Info.t): Node.t => 
   | InfoPat({cls, message, _} as ip) =>
     CursorInspector.pat_view(
       ~globals,
+      ~draw,
       ~show_type_colon=false,
       cls,
       message,
       ip,
     )
   | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
-    CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
+    CursorInspector.typ_view(
+      ~globals,
+      ~draw,
+      ~ctx,
+      cls,
+      ~marks,
+      ~message,
+      ~warnings,
+    )
   | InfoTPat({cls, marks, message, ctx, warnings, user_term, _}) =>
     CursorInspector.tpat_view(
       ~globals,
+      ~draw,
       ~ctx,
       ~binder=user_term,
       cls,
