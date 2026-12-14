@@ -394,30 +394,35 @@ let roots_piece =
       | None => []
       },
     );
+  /* an overlay's non-expression infos project to no entry, so they can
+     come and go under the same piece */
+  let keys =
+    List.fold_left(
+      ~f=
+        (n, (_, overlay, _)) =>
+          n
+          + List.length(
+              List.filter(
+                ~f=((id, _)) => !List.exists(~f=Id.equal(id), skip),
+                overlay,
+              ),
+            ),
+      ~init=0,
+      rows,
+    );
   let c =
     switch (before) {
     | Some((c, olds)) when same^ && List.length(olds) == List.length(rows) => {
         /* the same piece; the new infos make the next check cheap */
         ...c,
         source: Roots(skip, rows),
+        keys,
       }
     | _ =>
       encode(
         Roots(skip, rows),
         Roots(List.map(~f=((id, _, entries)) => (id, entries), rows)),
-        List.fold_left(
-          ~f=
-            (n, (_, overlay, _)) =>
-              n
-              + List.length(
-                  List.filter(
-                    ~f=((id, _)) => !List.exists(~f=Id.equal(id), skip),
-                    overlay,
-                  ),
-                ),
-          ~init=0,
-          rows,
-        ),
+        keys,
         key,
       )
     };
