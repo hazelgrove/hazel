@@ -811,6 +811,15 @@ let type_deps = [
     ),
   ),
   test_case(
+    "a shadowed alias still read through a value",
+    `Quick,
+    script(
+      "type T = Int in\nlet a : T = 1 in\ntype T = Bool in\nlet b = a in\nb + 1",
+      /* b's type names the first T, though the second shadows it */
+      [token("Int", "Float")],
+    ),
+  ),
+  test_case(
     "a constructor change",
     `Quick,
     script(
