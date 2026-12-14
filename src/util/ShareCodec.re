@@ -50,21 +50,9 @@ let impl: Lazy.t(Js.Unsafe.any) =
         copies.set(v, r);
         return r;
       }
-      /* (^ticket(1018)) copied only when a part became a reference: a
-         first post has none, and copied its every block anyway (~3.6 MB of
-         Marshal on Gnome World). A value is
-         remembered after its fields (a cycle, which has no hash, would
-         overflow the stack: the caller then posts it plain, as for a value
-         too deep); v itself, unchanged, keeps its sharing as the copy did */
-      let out = v;
-      for (let i = 1; i < v.length; i++) {
-        const c = walk(v[i]);
-        if (c !== v[i]) {
-          if (out === v) out = v.slice();
-          out[i] = c;
-        }
-      }
-      copies.set(v, out);
+      const out = new Array(v.length);
+      copies.set(v, out);           /* before the fields: keeps sharing */
+      for (let i = 0; i < v.length; i++) out[i] = i === 0 ? v[0] : walk(v[i]);
       if (h !== null && h[2] >= MIN) fresh.push(key(h));
       return out;
     };
