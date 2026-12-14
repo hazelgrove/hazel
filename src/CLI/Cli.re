@@ -31,9 +31,12 @@ let run_hazel = path => {
   print_endline(Print.print(evaluated));
 };
 
+/* Code indentation is recomputed by the pretty printer; a multiline
+   comment's continuation rows keep their place relative to its `#`. */
 let strip_leading_whitespace = (s: string): string => {
-  let lines = String.split(s, ~on='\n');
-  let stripped = List.map(~f=String.strip, lines);
+  let lines =
+    String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');
+  let stripped = List.map(~f=String.rstrip, lines);
   String.concat(~sep="\n", stripped);
 };
 
@@ -98,22 +101,26 @@ let analyze_hazel =
         term,
       );
 
-    /* Get errors with their infos for line numbers */
+    /* Get errors with their infos for line numbers. A term with several ids
+       is in the map once per id, so each diagnostic is kept once per term;
+       two terms under one fold print the same text, and both are kept. */
     let formatted_errors =
       Id.Map.fold(static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
         switch (
           Diagnostic.format_error_with_location(
             ~source=program,
             ~path,
+            ~info_map=static_map,
             measured,
             info,
           )
         ) {
         | None => acc
-        | Some(err) => [err, ...acc]
+        | Some(err) => [(err, Info.id_of(info)), ...acc]
         }
       )
-      |> List.dedup_and_sort(~compare=Poly.compare);
+      |> List.dedup_and_sort(~compare=Poly.compare)
+      |> List.map(~f=fst);
 
     let formatted_warnings =
       if (show_warnings) {
@@ -123,15 +130,17 @@ let analyze_hazel =
             Diagnostic.format_warning_with_location(
               ~source=program,
               ~path,
+              ~info_map=static_map,
               measured,
               info,
             )
           ) {
           | None => acc
-          | Some(w) => [w, ...acc]
+          | Some(w) => [(w, Info.id_of(info)), ...acc]
           }
         )
-        |> List.dedup_and_sort(~compare=Poly.compare);
+        |> List.dedup_and_sort(~compare=Poly.compare)
+        |> List.map(~f=fst);
       } else {
         [];
       };
