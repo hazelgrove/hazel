@@ -80,29 +80,24 @@ module Discharge = {
     };
 
   /* The fact among `among` (by default the facts in scope,
-   * `SemanticCtx.facts`) equal to `goal`, up to `strip_eq_true`: as
-   * written, or else once the definitions they name are unfolded where
-   * they differ. With `proven`, a theorem not proven is passed over: it
-   * can be reverted, but discharges nothing. */
+   * `SemanticCtx.facts`) equal to `goal`, up to `strip_eq_true`. With
+   * `proven`, a theorem not proven is passed over: it can be reverted, but
+   * discharges nothing. */
   let lookup =
       (~proven=false, ~among=?, ctx: SemanticCtx.t, goal: Exp.t)
       : option((Var.t, Id.t, Exp.t)) => {
     let among =
       Option.value_or_thunk(among, ~default=() => SemanticCtx.facts(ctx));
     let goal_nf = strip_eq_true(goal);
-    let find = same =>
-      List.find(among, ~f=((_name, id, fact)) =>
-        switch (proven, SemanticCtx.verdict(ctx, id)) {
-        | (true, Some(Unfinished)) => false
-        | (true, Some(Proven) | None)
-        | (false, _) =>
-          same(fact, goal) || same(strip_eq_true(fact), goal_nf)
-        }
-      );
-    switch (find(Exp.fast_equal)) {
-    | Some(_) as found => found
-    | None => find(MatchExp.equal_modulo(~defs=SemanticCtx.get_env(ctx)))
-    };
+    List.find(among, ~f=((_name, id, fact)) =>
+      switch (proven, SemanticCtx.verdict(ctx, id)) {
+      | (true, Some(Unfinished)) => false
+      | (true, Some(Proven) | None)
+      | (false, _) =>
+        Equality.ignoring_ascriptions.exp(fact, goal)
+        || Equality.ignoring_ascriptions.exp(strip_eq_true(fact), goal_nf)
+      }
+    );
   };
 
   let has_subterm = (matches: Exp.t => bool, e: Exp.t): bool => {
@@ -149,15 +144,15 @@ module Discharge = {
    * `true`. Only a goal whose free variables are all definitions
    * (`2 != 0`, `f(2) > 0`) is evaluated, and not one that calls a
    * recursive function: only explicit steps (`step`) run those. Both are
-   * judged on a copy with the definitions substituted. */
+   * judged on a copy with the builtins substituted. */
   let find = (~step: step_fn, ~ctx: SemanticCtx.t, goal: Exp.t) => {
     let substituted =
       lazy(Substitution.in_exp(SemanticCtx.get_env(ctx), goal));
     let is_closed = () =>
       List.is_empty(Exp.free_vars(Lazy.force(substituted)));
-    /* With its definitions substituted, every recursive function a goal
-     * can call (written in the goal, in a user's closure or in a builtin)
-     * is a `FixF` node in it. */
+    /* With its builtins substituted, every recursive function a goal can
+     * call (written in the goal, in a user's closure or in a builtin) is a
+     * `FixF` node in it. */
     let has_fixpoint = () =>
       has_subterm(
         e =>
@@ -226,7 +221,10 @@ let cited_fact = (~ctx: SemanticCtx.t, e: Exp.t): result(Exp.t, ProofMark.t) => 
     | Some(name) => cited_name(~ctx, name)
     | None => Ok(None)
     };
-  let fact = Option.value(named, ~default=e);
+  let fact =
+    Option.value_or_thunk(named, ~default=() =>
+      Definitions.read(SemanticCtx.get_env(ctx), e)
+    );
   switch (Discharge.lookup(ctx, fact)) {
   | Some(_) => Ok(fact)
   | None =>
@@ -330,7 +328,6 @@ module Gate = {
                snd(
                  ProofRule.Rewrite.matches(
                    ~statics=ProofStatics.empty,
-                   ~env,
                    rule,
                    goal,
                  ),
@@ -500,7 +497,7 @@ module Axiom = {
       | Some((var, inst)) =>
         ProofRule.Rewrite.seed(
           var,
-          inst,
+          Definitions.read(env, inst),
           ProofRule.Rewrite.empty_bindings(rule.bindings),
         )
         |> Option.map(~f=Option.some)
@@ -518,7 +515,6 @@ module Axiom = {
     let (l, r) =
       ProofRule.Rewrite.matches(
         ~statics,
-        ~env,
         ~bindings?,
         ~reverse=true,
         rule,
@@ -959,8 +955,6 @@ module Algebra = {
         | Atom(Bool(b)) => Some((ZBool, Bool.to_string(b)))
         | Atom(String(s)) =>
           string_literal(s) |> Option.map(~f=s => (ZString, s))
-        | Var(x) when Definitions.is_definition(env, x) =>
-          Option.bind(Definitions.unfold(env, x), ~f=term)
         | Var(x) =>
           let* sort = sort_of_var(e, x);
           let+ symbol = symbol(x, sort);
@@ -1078,6 +1072,8 @@ module Algebra = {
         goal: Exp.t,
       )
       : result((step_result, list(Obligation.t)), ProofMark.t) => {
+    let replacement =
+      Definitions.read(SemanticCtx.get_env(ctx), replacement);
     /* The statics first, with a syntactic fallback (a float literal or
      * float arithmetic at the head) for expressions the statics didn't
      * reach. */
@@ -1145,10 +1141,9 @@ module Algebra = {
 /* Full β: a redex contracts whatever its argument is, a diverging or
  * unfinished one included, since there is no function extensionality to
  * make that unsound. The redexes, at the root of the goal:
- *   - a lambda, or a named function, recursive or not, applied to
- *     anything. A recursive definition is unrolled once, and the goal
- *     names it again afterwards (`Definitions.fold`), so `len(x :: t)`
- *     steps to `1 + len(t)` whatever `t` is;
+ *   - a function, recursive or not, applied to anything. A fixpoint is
+ *     unrolled once, so `len(x :: t)` steps to `1 + len(t)` whatever `t`
+ *     is;
  *   - a `let` binding one variable;
  *   - a `case` whose scrutinee shows enough structure for an arm to be
  *     chosen: `x :: app(xs, ys)` matches `y :: t` with `t` bound to
@@ -1212,17 +1207,12 @@ module Beta = {
     };
 
   /* The root of `e` contracted, if it is a redex. */
-  let redex = (~env: Environment.t(Exp.t), e: Exp.t): option(Exp.t) => {
+  let redex = (e: Exp.t): option(Exp.t) => {
     open OptUtil.Syntax;
     let+ contracted =
       switch (Exp.term_of(ProofSyntax.unwrap(e))) {
       | Ap(Forward, f, arg) =>
-        let* head =
-          switch (ProofSyntax.exp_to_name(f)) {
-          | Some(name) => Definitions.unfold(env, name)
-          | None => Some(f)
-          };
-        let* (p, body) = lambda(head);
+        let* (p, body) = lambda(f);
         let+ body = substitute(p, arg, body);
         and_choose(body);
       | Let(p, def, body) =>
@@ -1285,29 +1275,28 @@ module Beta = {
 /* `step`: one evaluation step at the root of the goal, or, where
  * evaluation takes none, the redex there contracted (`Beta`). Evaluation
  * contracts a lambda or `let` itself whatever the argument, as a variable
- * pattern matches anything, but not a named function whose argument isn't
- * a value yet. The evaluator inlines the definitions it looks up, and the
- * goals it leaves name them again (`Definitions.fold`). */
+ * pattern matches anything, but not a fixpoint whose argument isn't a
+ * value yet. The goals it leaves have no closures (`Definitions.close`). */
 module Eval = {
   let check =
       (~step: step_fn, ~env: Environment.t(Exp.t), goal: Exp.t)
       : result((step_result, list(Obligation.t)), ProofMark.t) => {
-    let fold = Definitions.fold(env);
+    let close = Definitions.close(env);
     switch (step(~env, ~at=Root, goal)) {
     | Some({auto_incoming, auto_outgoing, outgoing}) =>
       Ok((
         {
           auto_incoming:
-            List.map(~f=((j, e)) => (j, fold(e)), auto_incoming),
+            List.map(~f=((j, e)) => (j, close(e)), auto_incoming),
           auto_outgoing:
-            List.map(~f=((e, j)) => (fold(e), j), auto_outgoing),
-          outgoing: fold(outgoing),
+            List.map(~f=((e, j)) => (close(e), j), auto_outgoing),
+          outgoing: close(outgoing),
         },
         [],
       ))
     | None =>
-      switch (Beta.redex(~env, goal)) {
-      | Some(contracted) => Ok((rewritten(fold(contracted)), []))
+      switch (Beta.redex(goal)) {
+      | Some(contracted) => Ok((rewritten(close(contracted)), []))
       | None => Error(ProofMark.NothingToStep)
       }
     };
@@ -1577,7 +1566,13 @@ and check_focus =
   let env = SemanticCtx.get_env(ctx);
   let target =
     Option.bind(incoming, ~f=goal =>
-      Occurrence.nth_env_target(~statics, ~env, selector, index, goal)
+      Occurrence.nth_env_target(
+        ~statics,
+        ~env,
+        Definitions.read(env, selector),
+        index,
+        goal,
+      )
       |> Option.map(~f=target => (goal, target))
     );
   switch (incoming, target) {
@@ -1751,18 +1746,17 @@ and check_forall = (~step, ~statics, ~ctx, ~id, incoming, pat, body) => {
   };
 }
 
-/* Implication intro: with goal `A ==> B` where `e` is A (modulo the
- * definitions in scope), hypothesize `e` and prove B. On any other goal
+/* Implication intro: with goal `A ==> B` where `e` is A, hypothesize `e`
+ * and prove B. On any other goal
  * the step is refused and the body keeps the goal; `have` introduces a
  * fact on any goal. A hole for `e` assumes nothing yet, so the goal
  * passes through unmarked, as for `have`. */
-and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
+and check_assume = (~step, ~statics, ~ctx, ~id, incoming, written, name, body) => {
+  let e = Definitions.read(SemanticCtx.get_env(ctx), written);
   let implication =
     switch (Option.bind(incoming, ~f=ProofSyntax.implication)) {
     | Some((a, _)) as implication
-        when
-          Exp.fast_equal(a, e)
-          || MatchExp.equal_modulo(~defs=SemanticCtx.get_env(ctx), a, e) => implication
+        when Equality.ignoring_ascriptions.exp(a, e) => implication
     | Some(_)
     | None => None
     };
@@ -1792,8 +1786,8 @@ and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
     (outgoing, record(~ctx, ~obligations, id, incoming, outgoing, m));
   | None =>
     let marks =
-      is_hole(e)
-        ? [] : [ProofMark.ExpectedImplicationGoal({assumption: e})];
+      is_hole(written)
+        ? [] : [ProofMark.ExpectedImplicationGoal({assumption: written})];
     check_subgoal(
       ~step,
       ~statics,
@@ -1835,7 +1829,9 @@ and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
  * premise never reads as ProvenModulo. The one shape this misreports is
  * `Seq(Have(...), tail)` with the goal closed in the tail, which is
  * outside the have's scope anyway and which the stepper never writes. */
-and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
+and check_have =
+    (~step, ~statics, ~ctx, ~id, incoming, written, name, sub, body) => {
+  let e = Definitions.read(SemanticCtx.get_env(ctx), written);
   let proves = (out, m, p) =>
     is_true(out)
     && ProofMap.proof_is_clean(m, p)
@@ -1981,6 +1977,7 @@ and check_revert =
     (~step, ~statics, ~ctx, ~id, incoming, e, instantiation, body) => {
   open Result.Syntax;
   let instantiate = (fact, (var, inst)) => {
+    let inst = Definitions.read(SemanticCtx.get_env(ctx), inst);
     let* x =
       ProofSyntax.exp_to_name(var)
       |> Result.of_option(
@@ -2089,6 +2086,7 @@ and check_split =
     )
     : (option(Exp.t), ProofMap.t) => {
   let tyctx = SemanticCtx.get_ctx(ctx);
+  let scrut = Definitions.read(SemanticCtx.get_env(ctx), scrut);
   let gate_obligations = Gate.scrutinee(~step, ~ctx, ~origin=id, scrut);
   let scrut_id = Exp.rep_id(scrut);
   /* The statics record the scrutinee's type when elaborating the

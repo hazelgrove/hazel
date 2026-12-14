@@ -464,8 +464,7 @@ module Update = {
     let gives_typed = (item: StepSearch.item) =>
       switch (item, box.search) {
       | (Use(use), Some(search)) =>
-        StepSearch.reaches(
-          goal,
+        Equality.ignoring_ascriptions.exp(
           StepSearch.comparable(use.result),
           search.wanted,
         )

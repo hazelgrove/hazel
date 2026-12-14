@@ -31,9 +31,13 @@
  * lists: the ones free in the expression. */
 type avoid = list(Var.t);
 
-let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
+/* With `keep_ids`, a value put in a variable's place has the variable's
+ * ids at its root, so whatever is known about the variable by its id
+ * (its type) is known about the value. */
+let rec in_exp =
+        (~keep_ids=false, env: Environment.t(Exp.t), exp: Exp.t): Exp.t => {
   let free = Exp.free_vars(exp);
-  go(free, prepare(env, free), exp);
+  go(~keep_ids, free, prepare(env, free), exp);
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each
@@ -62,7 +66,9 @@ and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
      );
 }
 
-and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
+and go =
+    (~keep_ids=false, avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) => {
+  let go = go(~keep_ids);
   Exp.map_term(
     ~f_typ=_ => in_typ(avoid, env),
     ~f_exp=
@@ -74,7 +80,17 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({term: Var(y), _}) when String.equal(y, x) => e
-          | Some(e) => Exp.replace_all_ids(e)
+          | Some(v) =>
+            let v = Exp.replace_all_ids(v);
+            keep_ids
+              ? {
+                ...v,
+                annotation: {
+                  ...v.annotation,
+                  ids: e.annotation.ids,
+                },
+              }
+              : v;
           | None => e
           }
 
@@ -161,7 +177,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         };
       },
     exp,
-  )
+  );
+}
 
 // Updates a pattern to avoid variable capture
 and in_pat =

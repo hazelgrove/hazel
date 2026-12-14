@@ -2,7 +2,7 @@
 type t = Exp.t;
 
 let fold = (env: Environment.t(Exp.t), e: Exp.t): t =>
-  Definitions.fold(env, Substitution.in_exp(Environment.empty, e));
+  Definitions.fold(env, Definitions.close(env, e));
 
 let as_written = (e: Exp.t): t => e;
 
@@ -18,4 +18,12 @@ let generalize =
       goal: Exp.t,
     )
     : (t, int) =>
-  Occurrence.generalize(~statics, ~env, ~index, selector, target, goal);
+  Occurrence.generalize(
+    ~statics,
+    ~env,
+    ~read=Definitions.read(env),
+    ~index,
+    selector,
+    target,
+    goal,
+  );

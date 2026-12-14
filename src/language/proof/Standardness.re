@@ -43,10 +43,9 @@ open Util;
  * Types come from binders, ascriptions, literals, operators and the
  * constructor types elaboration leaves in values, not from the statics'
  * type at a node: that is the type the node is analysed against, which
- * an operand of unknown type takes without being one. `e` names the
- * program's definitions, as goals do; a definition's value is judged
- * once, closed, where a name for it is met, and a recursive one at the
- * type of the argument it is applied to. */
+ * an operand of unknown type takes without being one. A recursive
+ * function applied is judged at the type of its argument, once for each
+ * fixpoint and type. */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type verdict =
@@ -107,8 +106,7 @@ type t = {
 let in_context =
     (~ctx: Ctx.t, ~env: Environment.t(Exp.t), ~is_standard: Var.t => bool): t => {
   open Result.Syntax;
-  let definitions = Stdlib.Hashtbl.create(8);
-  let definition_types = Stdlib.Hashtbl.create(8);
+  let fixpoints = ref([]);
   let is_builtin = (x: Var.t): bool =>
     Option.is_some(Environment.lookup(Builtins.env_init, x));
   let known = (t: Typ.t): option(Typ.t) =>
@@ -116,49 +114,6 @@ let in_context =
     | Unknown(_) => None
     | _ => Some(t)
     };
-  /* A definition's value, closed. Evaluation leaves a recursive function
-   * unrolled once: a lambda whose own calls are its fixpoint, inlined.
-   * That fixpoint is the definition. The statics name a recursive
-   * function `f+`, and its fixpoint's lambda has the same name. */
-  let definition_value = (x: Var.t): option(Exp.t) =>
-    Definitions.unfold(env, x)
-    |> Option.map(~f=(value: Exp.t) =>
-         switch (Exp.term_of(value)) {
-         | Fun(_, body, _, Some(name))
-             when
-               String.length(name) > 0
-               && Char.equal(name.[String.length(name) - 1], '+') =>
-           let rec lambda_name = (e: Exp.t) =>
-             switch (Exp.term_of(e)) {
-             | Parens(e)
-             | Asc(e, _) => lambda_name(e)
-             | Fun(_, _, _, name) => name
-             | _ => None
-             };
-           let found = ref(None);
-           let _: Exp.t =
-             Exp.map_term(
-               ~f_exp=
-                 (continue, e) =>
-                   switch (Exp.term_of(e)) {
-                   | FixF(_, f, _)
-                       when
-                         Option.is_none(found^)
-                         && Option.equal(
-                              String.equal,
-                              lambda_name(f),
-                              Some(name),
-                            ) =>
-                     found := Some(e);
-                     e;
-                   | _ => continue(e)
-                   },
-               body,
-             );
-           Option.value(~default=value, found^);
-         | _ => value
-         }
-       );
   let ctx_type = (x: Var.t): option(Typ.t) =>
     Ctx.lookup_var(ctx, x)
     |> Option.map(~f=(entry: Ctx.var_entry) =>
@@ -316,7 +271,7 @@ let in_context =
       switch (List.Assoc.find(scope.types, x, ~equal=String.equal)) {
       | Some(_) as t => t
       | None when List.mem(scope.bound, x, ~equal=String.equal) => None
-      | None when Definitions.is_definition(env, x) => definition_type(x)
+      | None when is_builtin(x) => builtin_type(x)
       | None => ctx_type(x)
       }
     | BinOp(Int(Plus | Minus | Times | Power | Divide), _, _) =>
@@ -369,7 +324,13 @@ let in_context =
       | Some((param, body, t, _)) =>
         switch (domain(param, t)) {
         | Some(dom) =>
-          fix_result(~declared=None, ~at=Some(dom), self, param, body)
+          fix_result(
+            ~declared=pattern_type(self),
+            ~at=Some(dom),
+            self,
+            param,
+            body,
+          )
           |> Option.map(~f=cod => Typ.temp(Arrow(dom, cod)))
         | None => None
         }
@@ -401,23 +362,12 @@ let in_context =
     | Cons(e, _) =>
       type_of(scope, e) |> Option.map(~f=t => Typ.temp(List(t)))
     | Ap(_, f, arg) =>
-      /* A definition applied, by its value. */
-      let f =
-        switch (Exp.term_of(f)) {
-        | Var(x)
-            when
-              !List.mem(scope.bound, x, ~equal=String.equal)
-              && !List.Assoc.mem(scope.types, x, ~equal=String.equal)
-              && Definitions.is_definition(env, x) =>
-          Option.value(~default=f, definition_value(x))
-        | _ => f
-        };
       switch (Exp.term_of(f)) {
       | FixF(self, f, _) =>
         switch (lambda(f)) {
         | Some((param, body, _, _)) =>
           fix_result(
-            ~declared=None,
+            ~declared=pattern_type(self),
             ~at=type_of(scope, arg),
             self,
             param,
@@ -437,7 +387,7 @@ let in_context =
           }
         | _ => None
         }
-      };
+      }
     | _ => None
     }
   /* The result type of a recursive function applied to an argument of
@@ -465,17 +415,6 @@ let in_context =
         }
       | None => None
       };
-    }
-  /* A definition's type, by its value. */
-  and definition_type = (x: Var.t): option(Typ.t) =>
-    switch (Stdlib.Hashtbl.find_opt(definition_types, x)) {
-    | Some(t) => t
-    | None =>
-      Stdlib.Hashtbl.add(definition_types, x, None);
-      let t =
-        Option.bind(definition_value(x), ~f=value => type_of(empty, value));
-      Stdlib.Hashtbl.replace(definition_types, x, t);
-      t;
     }
   and arm_types = (scope, scrut, rules) => {
     let scrut_ty = type_of(scope, scrut);
@@ -787,7 +726,6 @@ let in_context =
     | Var(x)
         when List.mem(scope.bound, x, ~equal=String.equal) || is_standard(x) =>
       Ok([])
-    | Var(x) when Definitions.is_definition(env, x) => definition(x)
     | Var(x) when is_builtin(x) => go(scope, Exp.fresh(BuiltinFun(x)))
     | Var(x) => Error("`" ++ x ++ "` isn't known to be standard")
     | Atom(_)
@@ -1073,19 +1011,10 @@ let in_context =
         when List.mem(scope.bound, x, ~equal=String.equal) || is_standard(x) =>
       fits(scope, type_of(scope, f), arg)
         ? go(scope, f) : outside_domain(x)
-    /* A lambda's conditions take the argument; any other definition is
-     * judged as a whole. */
-    | Var(x) when Definitions.is_definition(env, x) =>
-      switch (definition_value(x)) {
-      | Some({term: Fun(_) | BuiltinFun(_), _} as value) =>
-        apply(scope, value, arg)
-      | Some(_)
-      | None => definition(~at=type_of(scope, arg), x)
-      }
     | Var(x) when is_builtin(x) =>
       apply(scope, Exp.fresh(BuiltinFun(x)), arg)
     | FixF(self, f, fix_env) =>
-      fixpoint(~declared=None, ~at=type_of(scope, arg), self, f, fix_env)
+      fixpoint(~at=type_of(scope, arg), self, f, fix_env)
     | Constructor(_) => Ok([])
     | _ =>
       fits(scope, type_of(scope, f), arg)
@@ -1097,67 +1026,38 @@ let in_context =
    * its own calls take arguments of that type, as the induction on their
    * size needs. */
   and fixpoint =
-      (
-        ~declared: option(Typ.t),
-        ~at: option(Typ.t),
-        self: Pat.t,
-        f: Exp.t,
-        fix_env,
-      )
-      : result(list(Exp.t), string) =>
-    switch (lambda(f)) {
-    | Some((param, body, _, name)) =>
-      let cod = fix_result(~declared, ~at, self, param, body);
-      go(
-        {
-          ...empty,
-          types:
-            List.filter(
-              ~f=
-                ((n, _)) =>
-                  List.mem(Pat.bound_vars(self), n, ~equal=String.equal),
-              fix_scope(~at, ~cod, self, param).types,
-            ),
-        },
-        Exp.fresh(
-          FixF(self, Exp.fresh(Fun(param, body, at, name)), fix_env),
-        ),
-      );
-    | None => go(empty, Exp.fresh(FixF(self, f, fix_env)))
-    }
-  /* A definition's value, closed and judged once, at its argument's type
-   * `at` where it is applied. */
-  and definition =
-      (~at: option(option(Typ.t))=?, x: Var.t)
+      (~at: option(Typ.t), self: Pat.t, f: Exp.t, fix_env)
       : result(list(Exp.t), string) => {
-    let judge = value =>
-      switch (at, Exp.term_of(value)) {
-      | (Some(at), FixF(self, f, fix_env)) =>
-        fixpoint(~declared=ctx_type(x), ~at, self, f, fix_env)
-      | _ =>
-        let self_types =
-          switch (Exp.term_of(value), ctx_type(x)) {
-          | (FixF(p, _, _), Some(t)) =>
-            List.map(~f=name => (name, t), Pat.bound_vars(p))
-          | _ => []
-          };
-        go(
-          {
-            ...empty,
-            types: self_types,
-          },
-          value,
-        );
-      };
-    switch (Stdlib.Hashtbl.find_opt(definitions, (x, at))) {
-    | Some(verdict) => verdict
+    let fix = Exp.fresh(FixF(self, f, fix_env));
+    let same = (((fix', at'), _)) =>
+      Equality.ignoring_ascriptions.exp(fix, fix')
+      && Option.equal(Typ.fast_equal, at, at');
+    switch (List.find(fixpoints^, ~f=same)) {
+    | Some((_, verdict)) => verdict
     | None =>
       let verdict =
-        switch (definition_value(x)) {
-        | Some(value) => judge(value)
-        | None => Error("`" ++ x ++ "` has no definition")
+        switch (lambda(f)) {
+        | Some((param, body, _, name)) =>
+          let cod =
+            fix_result(~declared=pattern_type(self), ~at, self, param, body);
+          go(
+            {
+              ...empty,
+              types:
+                List.filter(
+                  ~f=
+                    ((n, _)) =>
+                      List.mem(Pat.bound_vars(self), n, ~equal=String.equal),
+                  fix_scope(~at, ~cod, self, param).types,
+                ),
+            },
+            Exp.fresh(
+              FixF(self, Exp.fresh(Fun(param, body, at, name)), fix_env),
+            ),
+          );
+        | None => go(empty, fix)
         };
-      Stdlib.Hashtbl.add(definitions, (x, at), verdict);
+      fixpoints := [((fix, at), verdict), ...fixpoints^];
       verdict;
     };
   };

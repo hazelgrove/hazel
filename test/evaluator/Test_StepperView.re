@@ -11,6 +11,10 @@ module Stepper = Web.StepperView;
 let parse_exp = Test_Evaluator_Prelude.parse_exp;
 let print = Test_ProofMap.print_exp;
 
+/* `goal` as its row shows it. */
+let shown_goal = (goal: Web.StepperPicker.Goal.t): Exp.t =>
+  Shown.exp(Web.StepperPicker.Goal.shown(goal, goal.written));
+
 let settings = CoreSettings.on;
 
 /* A cell evaluated and checked as the editor does it. */
@@ -111,9 +115,16 @@ module Fixture = {
   let goal = (f: t, row: Rows.t): Picker.Goal.t => local(f, row).goal;
 };
 
+/* `e` as the row shows it. */
+let shown = (row: Rows.t, e: Exp.t): Exp.t =>
+  switch (Rows.ctx(row)) {
+  | Some(ctx) => Shown.exp(Shown.fold(SemanticCtx.get_env(ctx), e))
+  | None => e
+  };
+
 let goal = (row: Rows.t): string =>
   switch (row.goal) {
-  | Some(g) => print(g)
+  | Some(g) => print(shown(row, g))
   | None => Alcotest.fail("the row has no goal")
   };
 
@@ -161,7 +172,7 @@ let facts = (row: Rows.t): list((string, string)) =>
   switch (Rows.ctx(row)) {
   | Some(ctx) =>
     SemanticCtx.facts(ctx)
-    |> List.map(~f=((name, _, e)) => (name, print(e)))
+    |> List.map(~f=((name, _, e)) => (name, print(shown(row, e))))
   | None => Alcotest.fail("the row has no scope")
   };
 
@@ -169,7 +180,7 @@ let facts = (row: Rows.t): list((string, string)) =>
 let offered = (goal: Picker.Goal.t): list(string) =>
   Picker.Goal.step_ids(goal)
   |> List.filter_map(~f=id => Exp.find_by_id(id, goal.written))
-  |> List.map(~f=print);
+  |> List.map(~f=e => print(Shown.exp(Picker.Goal.shown(goal, e))));
 
 let written = (p: Proof.t): string =>
   Proof(p)
@@ -1386,7 +1397,8 @@ module Picking = {
       Exp.map_term(
         ~f_exp=
           (cont, e) => {
-            if (found^ == None && print(e) == printed) {
+            if (found^ == None
+                && print(Shown.exp(Picker.Goal.shown(goal, e))) == printed) {
               found := Some(e);
             };
             cont(e);
@@ -1403,7 +1415,11 @@ module Picking = {
   let ghost = (~selected=None, goal) =>
     Picker.Ghost.mk(goal, ~selected)
     |> Option.map(~f=(g: Picker.Ghost.t) =>
-         (g.rule, written(Picker.focused(g.pick)), print(g.result))
+         (
+           g.rule,
+           written(Picker.focused(g.pick)),
+           print(Shown.exp(Picker.Goal.shown(goal, g.result))),
+         )
        );
 
   let ghost_t = option(triple(string, string, string));
@@ -1836,7 +1852,8 @@ module Regressions = {
         };
       switch (Picker.take_step(goal, 0)) {
       | Some(pick) => update(StepperPatch(Picker.write(row, pick)), cell)
-      | None => Alcotest.fail("no step offered at " ++ print(goal.written))
+      | None =>
+        Alcotest.fail("no step offered at " ++ print(shown_goal(goal)))
       };
     };
     let cell =
@@ -2482,8 +2499,18 @@ in
             "let f = fun x -> 100 / x in theorem t = forall y -> f(y) == f(y) proof ? in t",
           );
         let goal = Fixture.goal(f, first(f.rows));
-        check(string, "as written", "f(y) == f(y)", print(goal.written));
-        check(bool, "no function inlined", false, has(is_fun, goal.written));
+        check(
+          string,
+          "as written",
+          "f(y) == f(y)",
+          print(shown_goal(goal)),
+        );
+        check(
+          bool,
+          "no function inlined",
+          false,
+          has(is_fun, shown_goal(goal)),
+        );
       },
     ),
     test_case(
@@ -2496,7 +2523,12 @@ in
           );
         check(list(string), "rows", ["forall", "end"], kinds(f.rows));
         let goal = Fixture.goal(f, last(f.rows));
-        check(bool, "no function inlined", false, has(is_fun, goal.written));
+        check(
+          bool,
+          "no function inlined",
+          false,
+          has(is_fun, shown_goal(goal)),
+        );
       },
     ),
     test_case(
@@ -2563,7 +2595,7 @@ in
           string,
           "the pointwise goal",
           "sum(xs) == fold_left(_, sum, 0)(xs)",
-          print(goal.written),
+          print(shown_goal(goal)),
         );
         check(bool, "steps offered", true, offered(goal) != []);
       },
@@ -2805,7 +2837,7 @@ module Focusing = {
       )
     ) {
     | Some(node) => (
-        print(node),
+        print(Shown.exp(Picker.Goal.shown(goal, node))),
         Occurrence.index(node, goal.written) |> Option.value(~default=-1),
       )
     | None => Alcotest.fail("nothing underlined")
@@ -4209,7 +4241,12 @@ module Offers = {
           );
         let row = Writing.box_row(f);
         let goal = Fixture.goal(f, row);
-        check(string, "the goal", "(1 + 1) * 2 == 4", print(goal.written));
+        check(
+          string,
+          "the goal",
+          "(1 + 1) * 2 == 4",
+          print(shown_goal(goal)),
+        );
         let rec parens = (seg: Segment.t) =>
           List.find_map(seg, ~f=(p: Piece.t) =>
             switch (p) {
@@ -4268,7 +4305,7 @@ module Offers = {
           string,
           "the goal",
           "y:: (u:: t @ []) == y:: u:: t",
-          print(goal.written),
+          print(shown_goal(goal)),
         );
         let rec parens = (seg: Segment.t) =>
           List.find_map(seg, ~f=(p: Piece.t) =>
@@ -4580,7 +4617,12 @@ module Offers = {
       () => {
         let w = Writing.mk(adders);
         let goal = Fixture.goal(w.f, Writing.box_row(w.f));
-        check(string, "the goal", "add(x) == add2(x)", print(goal.written));
+        check(
+          string,
+          "the goal",
+          "add(x) == add2(x)",
+          print(shown_goal(goal)),
+        );
         check(
           list(string),
           "nothing types the sides as functions",
@@ -4766,7 +4808,7 @@ let is_bloom = fun (c: Crop) -> case c | Bloom => true | _ => false end in
                 switch (Stepper.Model.find(row.key, f.theorem.stepper)) {
                 | Some({box: Some(_), goal, _}) =>
                   Test_ProofMap.contains(
-                    print(goal.written),
+                    print(shown_goal(goal)),
                     "is_bloom(Seed)",
                   )
                 | _ => false

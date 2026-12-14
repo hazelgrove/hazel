@@ -64,7 +64,12 @@ let written_focus = (goal: Picker.Goal.t, n, ~exp: string): (string, int) =>
       at: Some({occurrence: Node(node), selector, index}),
       step: {term: EvalStep, _},
     }) =>
-    check(string, "focuses on", exp, Test_ProofMap.print_exp(node));
+    check(
+      string,
+      "focuses on",
+      exp,
+      Test_ProofMap.print_exp(Shown.exp(Picker.Goal.shown(goal, node))),
+    );
     (Test_ProofMap.print_exp(Shown.exp(selector)), index);
   | Some(_) => Alcotest.fail("taking the step writes something else")
   | None => Alcotest.fail("taking the step writes nothing")
@@ -105,7 +110,12 @@ let check_entry = (entry: ProofMap.entry, ~outgoing: option(string)) => {
           "outgoing goal",
           expected,
           Test_ProofMap.print_exp(
-            Test_ProofMap.require_exp("no outgoing goal", entry.outgoing),
+            Shown.exp(
+              Shown.fold(
+                SemanticCtx.get_env(entry.ctx),
+                Test_ProofMap.require_exp("no outgoing goal", entry.outgoing),
+              ),
+            ),
           ),
         ),
     outgoing,

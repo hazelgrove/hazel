@@ -97,15 +97,22 @@ let continues_delegation =
 module Proofs = {
   /* The steps a `step` proof step passes through silently. One proof
    * step is one meaningful reduction, so besides the stepper's auto-hidden
-   * steps it also passes through `VarLookup`s. */
+   * steps it also passes through a `VarLookup` or a fixpoint's unrolling
+   * when evaluation takes it next. */
   let advance_hidden = (~max_steps=?, ~env, e) => {
+    let is_lookup = (s: EvaluatorStep.step) => {
+      let kind = EvaluatorStep.get_step_kind(s);
+      Poly.equal(kind, VarLookup) || Poly.equal(kind, FixUnwrap);
+    };
     let hidden_step = e =>
       switch (EvaluatorStep.get_status(~settings=CoreSettings.on, e, env)) {
-      | AutoStep(s) => Some(s)
-      | AvailableSteps([s, ..._])
-          when Poly.equal(EvaluatorStep.get_step_kind(s), VarLookup) =>
-        Some(s)
-      | AvailableSteps(_) => None
+      | AutoStep(s) when !is_lookup(s) => Some(s)
+      | AutoStep(_)
+      | AvailableSteps(_) =>
+        switch (EvaluatorStep.all_steps(~settings=CoreSettings.on, e, env)) {
+        | [s, ..._] when is_lookup(s) => Some(s)
+        | _ => None
+        }
       };
     let rec advance = (~taken, e) =>
       switch (hidden_step(e), max_steps) {
@@ -183,7 +190,11 @@ module Proofs = {
   let check_theorem =
       (~statics: ProofStatics.t, ~scope: SemanticCtx.t, ~statement, proof)
       : ProofMap.t => {
-    let (ctx, goal) = ProofCheck.peel_stmt_binders(scope, statement);
+    let (ctx, goal) =
+      ProofCheck.peel_stmt_binders(
+        scope,
+        Definitions.read(SemanticCtx.get_env(scope), statement),
+      );
     check_proof(~statics, ~ctx, ~goal, proof);
   };
 

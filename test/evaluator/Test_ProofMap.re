@@ -194,16 +194,34 @@ module Harness = {
     (EvaluatorState.get_proof_map(state), proof_of_named(name, elab));
   };
 
+  /* `e` as the stepper shows it at the step `id`. */
+  let shown = (pm: ProofMap.t, id: Id.t, e: Exp.t): Exp.t =>
+    switch (ProofMap.lookup(id, pm)) {
+    | Some({ctx, _}) => Shown.exp(Shown.fold(SemanticCtx.get_env(ctx), e))
+    | None => e
+    };
+
+  /* The obligations recorded in `proof`, each goal as the stepper shows
+   * it. */
+  let shown_obligations = (pm: ProofMap.t, proof: Proof.t) =>
+    ProofMap.obligations_of_proof(pm, proof)
+    |> List.map(~f=(ob: Obligation.t) =>
+         {
+           ...ob,
+           goal: shown(pm, ob.origin, ob.goal),
+         }
+       );
+
   /* `run`, with the obligations recorded in the proof. */
   let obligations = (src: string): (ProofMap.t, Proof.t, list(Obligation.t)) => {
     let (pm, proof) = run(src);
-    (pm, proof, ProofMap.obligations_of_proof(pm, proof));
+    (pm, proof, shown_obligations(pm, proof));
   };
 
   let obligations_named =
       (name: string, src: string): (ProofMap.t, Proof.t, list(Obligation.t)) => {
     let (pm, proof) = run_named(name, src);
-    (pm, proof, ProofMap.obligations_of_proof(pm, proof));
+    (pm, proof, shown_obligations(pm, proof));
   };
 
   let incoming_of = (pm: ProofMap.t, p: Proof.t): Exp.t =>
@@ -243,12 +261,12 @@ module Harness = {
   /* Each step of `proof` with its incoming and outgoing goals, marks and
    * obligations, indented by nesting, for failure messages. */
   let dump = (pm: ProofMap.t, proof: Proof.t): string => {
-    let exp_str = (e: option(Exp.t)): string =>
-      switch (e) {
-      | Some(e) => trunc(print_exp(e))
-      | None => "<none>"
-      };
     let rec go = (indent: string, p: Proof.t): string => {
+      let exp_str = (e: option(Exp.t)): string =>
+        switch (e) {
+        | Some(e) => trunc(print_exp(shown(pm, Proof.rep_id(p), e)))
+        | None => "<none>"
+        };
       let (inc, out, marks, obs) =
         switch (ProofMap.lookup(Proof.rep_id(p), pm)) {
         | Some({incoming, outgoing, marks, obligations, _}) => (
@@ -258,7 +276,12 @@ module Harness = {
             |> List.map(~f=m => trunc(ProofMark.show(m)))
             |> String.concat(~sep="; "),
             obligations
-            |> List.map(~f=show_obligation)
+            |> List.map(~f=(ob: Obligation.t) =>
+                 show_obligation({
+                   ...ob,
+                   goal: shown(pm, ob.origin, ob.goal),
+                 })
+               )
             |> String.concat(~sep="; "),
           )
         | None => ("<no entry>", "", "", "")
@@ -667,7 +690,11 @@ let test_rewrite_zero_as_written = () => {
   check_exp(
     "the goal's own `0` is the one rewritten",
     "sum == fold_left(_, sum, 0 + 0)",
-    require_exp("expected outgoing", entry.outgoing),
+    Harness.shown(
+      pm,
+      Proof.rep_id(proof),
+      require_exp("expected outgoing", entry.outgoing),
+    ),
   );
 };
 

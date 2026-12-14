@@ -36,13 +36,7 @@ let match_check_terms =
     ),
     name,
     expected,
-    Language.MatchExp.match_exp(
-      ~statics,
-      ~defs=Language.Environment.empty,
-      ~exp_r_ctx=ctx_in,
-      exp_r',
-      exp',
-    ),
+    Language.MatchExp.match_exp(~statics, ~exp_r_ctx=ctx_in, exp_r', exp'),
   );
 
 let match_check = (~statics=?, ~ctx_in=?, exp_r, exp, expected, ()) =>

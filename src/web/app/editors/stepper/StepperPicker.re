@@ -280,12 +280,27 @@ module EvalSteps = {
    * hidden steps diverge can't hang the stepper. */
   let max_silent_steps = 64;
 
-  let checker_step = (~env, e: Exp.t): option(EvaluatorStep.step) => {
+  /* A definition's function applied is evaluated as it is by name: only
+   * once evaluation takes no step in its argument first. */
+  let checker_step = (~env, node: Exp.t): option(EvaluatorStep.step) => {
     open OptUtil.Syntax;
+    let calls_definition =
+      switch (Exp.term_of(ProofSyntax.unwrap(node))) {
+      | Ap(_, f, _) =>
+        Option.is_some(Definitions.named(env, ProofSyntax.unwrap(f)))
+      | _ => false
+      };
     let* (_, e) =
-      Evaluator.Proofs.advance_hidden(~max_steps=max_silent_steps, ~env, e);
+      Evaluator.Proofs.advance_hidden(
+        ~max_steps=max_silent_steps,
+        ~env,
+        node,
+      );
     switch (EvaluatorStep.get_status(~settings=CoreSettings.on, e, env)) {
-    | AvailableSteps(steps) => List.find(~f=EvaluatorStep.is_at_root, steps)
+    | AvailableSteps([first, ..._] as steps) =>
+      let* step = List.find(~f=EvaluatorStep.is_at_root, steps);
+      !calls_definition || phys_equal(step, first) ? Some(step) : None;
+    | AvailableSteps([])
     | AutoStep(_) => None
     };
   };
@@ -396,7 +411,7 @@ module EvalSteps = {
     let contractions =
       Occurrence.in_source_order(~stop=_ => false, goal)
       |> List.filter(~f=node =>
-           ProofCheck.Beta.redex(~env, node) != None
+           ProofCheck.Beta.redex(node) != None
            && checker_step(~env, node) == None
            && has_selector(node)
          )
@@ -672,11 +687,7 @@ module Goal = {
          );
     let step_ids = List.map(~f=(o: EvalSteps.offer) => o.source, eval_steps);
     let refls =
-      MatchExp.find_refls(
-        ~statics=Program.statics(program),
-        ~defs=env,
-        written,
-      )
+      MatchExp.find_refls(~statics=Program.statics(program), written)
       |> List.filter(~f=e =>
            !List.mem(step_ids, Exp.rep_id(e), ~equal=Id.equal)
            && Option.exists(refl_at(bare, e), ~f=offers(bare))
@@ -690,10 +701,9 @@ module Goal = {
 
   /* Whether `goal`'s offers hold for `written` in `ctx` and `program`:
    * the same goal, with the same facts, verdicts and binders in scope; the
-   * same text defining each name it or a fact uses, as a step can unfold
-   * any of them, and the names those use; and the same types for its
-   * parts. The checker reads those by id, and a goal kept from an earlier
-   * check may have ids of its own. */
+   * same text defining each name in scope, as the goal is shown with them
+   * folded; and the same types for its parts. The checker reads those by
+   * id, and a goal kept from an earlier check may have ids of its own. */
   let is_for =
       (goal: t, ~program: Program.t, ~ctx: SemanticCtx.t, written: Exp.t)
       : bool => {
@@ -703,22 +713,6 @@ module Goal = {
       | FixF(p, body, Some(_)) => Exp.fresh(FixF(p, body, None))
       | _ => e
       };
-    let names = (e: Exp.t): list(Var.t) => {
-      let found = ref([]);
-      let _: Exp.t =
-        Exp.map_term(
-          ~f_exp=
-            (continue, e) =>
-              switch (Exp.term_of(e)) {
-              | Var(x) =>
-                found := [x, ...found^];
-                e;
-              | _ => continue(e)
-              },
-          e,
-        );
-      found^;
-    };
     let same_entry = (a: Ctx.entry, b: Ctx.entry) =>
       switch (a, b) {
       | (TheoremEntry(a), TheoremEntry(b)) =>
@@ -758,34 +752,26 @@ module Goal = {
     };
     let before = env(goal);
     let after = SemanticCtx.get_env(ctx);
-    let rec same_definitions = (seen, todo) =>
-      switch (todo) {
-      | [] => true
-      | [x, ...todo] when List.mem(seen, x, ~equal=String.equal) =>
-        same_definitions(seen, todo)
-      | [x, ...todo] =>
-        switch (Environment.lookup(before, x), Environment.lookup(after, x)) {
-        | (None, None) => same_definitions([x, ...seen], todo)
-        | (Some(a), Some(b)) =>
-          (phys_equal(a, b) || Exp.fast_equal(text(a), text(b)))
-          && same_definitions([x, ...seen], names(text(b)) @ todo)
-        | (Some(_), None)
-        | (None, Some(_)) => false
-        }
-      };
-    let fact_names =
-      List.concat_map(
-        ~f=((_, _, fact)) => names(fact),
-        SemanticCtx.facts(ctx),
-      );
+    let same_definitions = () =>
+      Environment.fold(((x, _), xs) => [x, ...xs], [], before)
+      @ Environment.fold(((x, _), xs) => [x, ...xs], [], after)
+      |> List.for_all(~f=x =>
+           switch (
+             Environment.lookup(before, x),
+             Environment.lookup(after, x),
+           ) {
+           | (None, None) => true
+           | (Some(a), Some(b)) =>
+             phys_equal(a, b) || Exp.fast_equal(text(a), text(b))
+           | (Some(_), None)
+           | (None, Some(_)) => false
+           }
+         );
     Exp.fast_equal(goal.written, written)
     && (
       phys_equal(goal.ctx, ctx)
       || List.equal(same_entry, goal.ctx.ctx.entries, ctx.ctx.entries)
-      && (
-        phys_equal(before, after)
-        || same_definitions([], names(written) @ fact_names)
-      )
+      && (phys_equal(before, after) || same_definitions())
     )
     && (
       phys_equal(goal.program, program)

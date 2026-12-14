@@ -1,4 +1,3 @@
-open Language;
 open Test_ProofMap.Harness;
 
 /* Goals and facts name the program's definitions as written, and names
@@ -25,11 +24,6 @@ let check_marked = (~theorem="t", what, pred, src) => {
     has_mark_kind(pm, proof, pred),
   );
 };
-
-let captures: ProofMark.t => bool =
-  fun
-  | BinderCaptures(_) => true
-  | _ => false;
 
 let len = "let len = fun xs -> case xs | [] => 0 | x :: t => 1 + len(t) end in ";
 
@@ -99,16 +93,6 @@ let tests = (
         | _ => false,
         len
         ++ "theorem t = forall len: ([Int] -> Int) -> len([]) == 0 proof at len([]) do step end in t",
-      )
-    ),
-    Alcotest.test_case(
-      "case pattern: a variable the goal uses outside the scrutinee is marked",
-      `Quick,
-      () =>
-      check_marked(
-        "captures",
-        captures,
-        "let k = 0 in theorem t = forall xs: [Int] -> xs == [] || k == 0 proof induction xs | [] => ? | k :: rest => ? end in t",
       )
     ),
     Alcotest.test_case(

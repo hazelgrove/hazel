@@ -338,7 +338,6 @@ let test_discovery_skips_unassigned_binder = () => {
     false,
     ProofRule.Rewrite.is_active(
       ~statics=ProofStatics.of_info_map(info_map),
-      ~env=Environment.empty,
       rule,
       target,
     ),

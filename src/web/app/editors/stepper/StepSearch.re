@@ -122,12 +122,6 @@ let comparable = (e: Exp.t): Exp.t =>
        };
      });
 
-/* Whether `e` is the typed goal: as written, or else once the scope's
- * definitions they name are unfolded where they differ. */
-let reaches = (goal: Picker.Goal.t, e: Exp.t, wanted: Exp.t): bool =>
-  same(e, wanted)
-  || MatchExp.equal_modulo(~defs=Picker.Goal.env(goal), e, wanted);
-
 let rec unwrap = (e: Exp.t): Exp.t =>
   switch (Exp.term_of(e)) {
   | Parens(inner)
@@ -174,13 +168,15 @@ let differs = (compared: Exp.t, wanted: Exp.t): int =>
 let start =
     (goal: Picker.Goal.t, ~selected: option((Id.t, Exp.t)), ~wanted: Exp.t)
     : t => {
-  let wanted = comparable(wanted);
+  let read = e => comparable(Definitions.read(Picker.Goal.env(goal), e));
+  let wanted = read(wanted);
   let here = comparable(goal.written);
   {
     wanted,
-    selected:
-      Option.map(~f=((id, typed)) => (id, comparable(typed)), selected),
-    status: reaches(goal, here, wanted) ? Found([]) : Searching,
+    selected: Option.map(~f=((id, typed)) => (id, read(typed)), selected),
+    status:
+      Equality.ignoring_ascriptions.exp(here, wanted)
+        ? Found([]) : Searching,
     expanding: None,
     frontier: [
       {
@@ -358,12 +354,7 @@ let rule_uses =
                applies(side, compared)
                  ? {
                    let (l, r) =
-                     ProofRule.Rewrite.apply(
-                       ~statics,
-                       ~env=Picker.Goal.env(goal),
-                       rule,
-                       compared,
-                     );
+                     ProofRule.Rewrite.apply(~statics, rule, compared);
                    switch (direction == Direction.Right ? r : l) {
                    | Some(result) when keep(node, result) =>
                      Prepared.at(
@@ -434,7 +425,7 @@ let candidates =
          |> Option.bind(_, ~f=node => at(node, EvalStep))
        );
   let refls =
-    MatchExp.find_refls(~statics, ~defs=env, part_compared)
+    MatchExp.find_refls(~statics, part_compared)
     |> List.filter_map(~f=e => Exp.find_by_id(Exp.rep_id(e), part))
     |> List.filter_map(~f=node =>
          at(
@@ -532,7 +523,7 @@ let run =
       switch (reached) {
       | Some((e, compared)) when !List.exists(~f=same(compared), t.seen) =>
         let differs =
-          reaches(goal, compared, t.wanted)
+          Equality.ignoring_ascriptions.exp(compared, t.wanted)
             ? 0 : differs(compared, t.wanted);
         switch (differs, move) {
         | (0, _) =>
@@ -808,7 +799,13 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
       let index =
         index |> Option.map(~f=Annotated.term_of) |> Option.value(~default=0);
       switch (
-        Occurrence.nth_env_target(~statics, ~env, selector, index, from)
+        Occurrence.nth_env_target(
+          ~statics,
+          ~env,
+          Definitions.read(env, selector),
+          index,
+          from,
+        )
       ) {
       | Some(part) =>
         let (selector, index) =
