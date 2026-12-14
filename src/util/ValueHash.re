@@ -6,7 +6,8 @@
    which Equality treats as equal; so do all NaNs, which Equality's walk,
    using OCaml's `=`, does not, as Equality.equality's comment says).
    Hashing a value costs a walk of the parts not seen before; asking again
-   about an object already hashed is one lookup.
+   about an object already hashed is one lookup. The walk keeps its own
+   stack, so a value of any depth (a list of any length) has a hash.
 
    What it is for: recognizing that two terms are identical without
    walking them, where they come from different places -- the eval
@@ -27,13 +28,17 @@ let impl: Lazy.t(Js.Unsafe.any) =
       {js|(function () {
   const memo = new WeakMap();
   const BUSY = {}, NONE = {};
-  /* The objects marked BUSY on the current path, so that a walk cut short
-     by an exception (too deep) can clear them: left BUSY, they would read
-     as a cycle and never get a hash. */
-  const path = [];
+  /* The blocks being walked, innermost last: each block, the next field
+     to mix in, and its hash so far. An explicit stack, not recursion, so
+     that a value of any depth has a hash (an OCaml list is one block per
+     cell). Each is marked BUSY in memo while it is on the stack. */
+  const stack = [];
+  /* After an exception (a custom value's printed form throwing), clear
+     the walk's BUSY marks: left BUSY, they would read as a cycle and never
+     get a hash. */
   const unwind = () => {
-    for (const o of path) memo.delete(o);
-    path.length = 0;
+    for (const f of stack) memo.delete(f.v);
+    stack.length = 0;
   };
   const fnv = (s, a, b) => {
     for (let i = 0; i < s.length; i++) {
@@ -63,7 +68,12 @@ let impl: Lazy.t(Js.Unsafe.any) =
     h[0] = fin0(Math.imul(h[0] ^ x, 16777619));
     h[1] = fin1(Math.imul(h[1] ^ y, 2246822519) + 0x9e3779b9);
   };
-  const hash = v => {
+  /* A block not yet hashed, pushed onto the stack to be walked. */
+  const PUSHED = {};
+  /* One value met by the walk: its hash when that is known at once (a
+     leaf, or an object hashed before), null when it has none, or PUSHED
+     for a block, whose fields the walk then mixes in. */
+  const enter = v => {
     switch (typeof v) {
       case "number":
         return Number.isInteger(v) && Math.abs(v) < 2147483648
@@ -78,30 +88,46 @@ let impl: Lazy.t(Js.Unsafe.any) =
         const m = memo.get(v);
         if (m === BUSY || m === NONE) return null; /* a cycle, or no hash */
         if (m !== undefined) return m;
-        let h;
         if (Array.isArray(v)) {
           /* an OCaml block: [tag, field, ...]; an unforced lazy holds a
              function, which has no hash */
           memo.set(v, BUSY);
-          path.push(v);
-          h = [0x9747b28c ^ v.length, 0x85ebca6b ^ v.length];
-          for (let i = 0; i < v.length; i++) {
-            const c = hash(v[i]);
-            if (c === null) { path.pop(); memo.set(v, NONE); return null; }
-            mix(h, c[0], c[1]);
-          }
-          path.pop();
-        } else {
-          /* bytes, big integers and other custom values: by their printed
-             form and kind, or not at all */
-          if (typeof v.toString !== "function" || v.toString === Object.prototype.toString) { memo.set(v, NONE); return null; }
-          const kind = v.constructor && v.constructor.name ? v.constructor.name : "?";
-          h = fnv(kind + ":" + String(v), 0x165667b1, 0xc2b2ae35);
+          stack.push({v, i: 0, h: [0x9747b28c ^ v.length, 0x85ebca6b ^ v.length]});
+          return PUSHED;
         }
+        /* bytes, big integers and other custom values: by their printed
+           form and kind, or not at all */
+        if (typeof v.toString !== "function" || v.toString === Object.prototype.toString) { memo.set(v, NONE); return null; }
+        const kind = v.constructor && v.constructor.name ? v.constructor.name : "?";
+        const h = fnv(kind + ":" + String(v), 0x165667b1, 0xc2b2ae35);
         memo.set(v, h);
         return h;
       }
       default: return null; /* functions, symbols */
+    }
+  };
+  /* A post-order walk: a block's hash is remembered when its last field
+     is mixed in, then mixed into the block below it. A part with no hash
+     leaves every block on the stack, which contains it, with none. */
+  const hash = v => {
+    const r = enter(v);
+    if (r !== PUSHED) return r;
+    for (;;) {
+      const f = stack[stack.length - 1];
+      if (f.i < f.v.length) {
+        const c = enter(f.v[f.i++]);
+        if (c === null) {
+          for (const g of stack) memo.set(g.v, NONE);
+          stack.length = 0;
+          return null;
+        }
+        if (c !== PUSHED) mix(f.h, c[0], c[1]);
+      } else {
+        stack.pop();
+        memo.set(f.v, f.h);
+        if (stack.length === 0) return f.h;
+        mix(stack[stack.length - 1].h, f.h[0], f.h[1]);
+      }
     }
   };
   const same = (a, b) => {
@@ -110,7 +136,7 @@ let impl: Lazy.t(Js.Unsafe.any) =
       return x !== null && y !== null && x[0] === y[0] && x[1] === y[1];
     } catch (_) {
       unwind();
-      return false; /* too deep to walk: compare as before */
+      return false; /* a printed form threw: compare as before */
     }
   };
   /* the hash itself, for hash_of: null when the value has none */

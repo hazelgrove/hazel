@@ -336,6 +336,68 @@ let tests = (
       },
     ),
     test_case(
+      "a value of any depth has a hash: a long list",
+      `Quick,
+      () => {
+        /* An OCaml list is one block per cell, so a walk that recursed
+           per block overflowed the stack on a long one, and `same` then
+           answered false, at every enclosing term, every time. */
+        let n = 200_000;
+        let xs = List.init(n, ~f=Fn.id);
+        let ys = List.init(n, ~f=Fn.id);
+        let zs = List.init(n, ~f=i => i == n - 1 ? (-1) : i);
+        check(bool, "separate objects", false, phys_equal(xs, ys));
+        check(
+          bool,
+          "has a hash",
+          true,
+          Option.is_some(Util.ValueHash.hash_of(xs)),
+        );
+        check(bool, "same", true, Util.ValueHash.same(xs, ys));
+        check(
+          bool,
+          "the last cell differs",
+          false,
+          Util.ValueHash.same(xs, zs),
+        );
+      },
+    ),
+    test_case(
+      "the reuse check's comparison of a long list literal is by hash",
+      `Quick,
+      () => {
+        /* `let xs = [...] in let y = 1 in y` with 200,000 elements, and a
+           copy: the hash answers, so the reuse check needs no walk. */
+        let e =
+          Exp.map_term(
+            ~f_exp=
+              (continue, t: Exp.t) =>
+                switch (t.term) {
+                | ListLit(_) => {
+                    ...t,
+                    term:
+                      ListLit(
+                        List.init(200_000, ~f=i =>
+                          Exp.fresh(Atom(Int(Bigint.of_int(i))))
+                        ),
+                      ),
+                  }
+                | _ => continue(t)
+                },
+            elab("let xs = [0] in let y = 1 in y"),
+          );
+        let c = copy(e);
+        check(bool, "separate objects", false, phys_equal(e, c));
+        check(bool, "same by hash", true, Util.ValueHash.same(e, c));
+        check(
+          bool,
+          "the reuse check's comparison",
+          true,
+          Exp.fast_equal_hashed_with_annotations(e, c),
+        );
+      },
+    ),
+    test_case(
       "the hashed comparison agrees with fast_equal",
       `Quick,
       () => {
@@ -379,11 +441,9 @@ let tests = (
       "a walk cut short by an exception leaves no part unhashable",
       `Quick,
       () => {
-        /* Too deep a value overflows the stack partway down, and `same`
-           then answers false. (A real overflow is not tested: under the
-           test runner's --stack-size it crashes node instead of throwing.)
-           This value throws the first time it is printed, so the first
-           walk stops partway down the same way. The objects on its path
+        /* A custom value whose printed form throws stops the walk
+           partway down, and `same` then answers false. This value throws
+           the first time it is printed. The objects on the walk's path
            must not stay marked as being walked, or they would read as a
            cycle and never get a hash. */
         let flaky: Js_of_ocaml.Js.Unsafe.any =
