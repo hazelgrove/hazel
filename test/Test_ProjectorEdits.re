@@ -227,5 +227,16 @@ let tests = (
         ),
       "^^probe(([(a=1, b=2)]\n|> map(_, omit_labels(_, `a`))))",
     ),
+    probe_edit_case(
+      "probe rewrite to a parenthesized expression (~inline=false)",
+      "^^probe((1 + 2))",
+      _ =>
+        ProjectorInfo.utility.lift_syntax(
+          ~inline=false,
+          Fun.id,
+          Zipper.unselect_and_zip(parse("(3 + 4)")),
+        ),
+      "^^probe((3 + 4))",
+    ),
   ],
 );

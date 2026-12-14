@@ -388,17 +388,20 @@ let go =
     | None => Error(Cant_project)
     | Some(id) =>
       Util.AgentPulse.projector_commit := true;
-      /* Trim padding added by lift_syntax(~inline=false), then wrap.
-       * Only refractors (which sit on ordinary source syntax, with no
-       * storage wrapper) drop an existing paren layer first. A syntax
-       * projector's stored syntax gets an extra wrapper that mk_info
-       * removes, so its value keeps its own parens: stripping a card
-       * tuple's here would leave its next view a bare comma sequence. */
+      /* Trim padding (e.g. the trailing linebreak lift_syntax(~inline=false)
+       * adds), then refractors drop one existing paren layer, then wrap.
+       * Trimming first means a parenthesized segment is unwrapped whatever
+       * padding the renderer added. Refractors sit on ordinary source syntax
+       * with no storage wrapper; a syntax projector's stored syntax gets an
+       * extra wrapper that mk_info removes, so its value keeps its own
+       * parens: stripping a card tuple's here would leave its next view a
+       * bare comma sequence. */
       let is_refractor = ProjectorCore.Kind.is_refractor(kind);
       let trimmed_seg =
-        (is_refractor ? Segment.unparenthesize(seg) : seg)
+        seg
         |> Segment.trim_secondary(Right)
-        |> Segment.trim_secondary(Left);
+        |> Segment.trim_secondary(Left)
+        |> (s => is_refractor ? Segment.unparenthesize(s) : s);
       let parenthesized_piece = Segment.parenthesize(trimmed_seg);
       if (is_refractor) {
         let parenthesized_seg = [parenthesized_piece];
