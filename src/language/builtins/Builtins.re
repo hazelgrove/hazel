@@ -2,7 +2,7 @@ open BuiltinsUtil;
 
 /* Built-in functions for Hazel. */
 
-let fn_of: BuiltinFun.t => fn =
+let make_fn: BuiltinFun.t => fn =
   fun
   | Print => BuiltinsBase.print_fn
   | Fst => BuiltinsBase.fst_fn
@@ -16,6 +16,15 @@ let fn_of: BuiltinFun.t => fn =
   | Convert(c) => of_atom_builtin(Atom.converter(c))
   | Compare(cls) => BuiltinsADT.of_atom_compare(Atom.compare_of_cls(cls))
   | Mod(cls) => mod_fn(cls);
+
+/* Every builtin is built once, at startup, and shared after that, so a
+   builtin call doesn't rebuild its record, closures and types. */
+let fn_of: BuiltinFun.t => fn = {
+  let built = Hashtbl.Poly.create();
+  let fn_of = f => Hashtbl.findi_or_add(built, f, ~default=make_fn);
+  List.iter(BuiltinFun.all, ~f=f => ignore(fn_of(f): fn));
+  fn_of;
+};
 
 let builtins =
   List.map(BuiltinFun.all, ~f=f => Fn(f, fn_of(f)))
