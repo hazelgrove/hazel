@@ -431,27 +431,27 @@
   outline: 1px solid var(--menu-outline);
 }
 
-#page .type-source-a {
+#page .type-source-a > :not(.type-source) {
   background-color: var(--surface-highlight-a);
 }
 
-#page .type-source-b {
+#page .type-source-b > :not(.type-source) {
   background-color: var(--surface-highlight-b);
 }
 
-#page .type-source-c {
+#page .type-source-c > :not(.type-source) {
   background-color: var(--surface-highlight-c);
 }
 
-#page .type-source-d {
+#page .type-source-d > :not(.type-source) {
   background-color: var(--surface-highlight-d);
 }
 
-#page .type-source-e {
+#page .type-source-e > :not(.type-source) {
   background-color: var(--surface-highlight-e);
 }
 
-#page .type-source-f {
+#page .type-source-f > :not(.type-source) {
   background-color: var(--surface-highlight-f);
 }
 
