@@ -373,6 +373,7 @@ let rec go =
     LocalReformat.around_res(~enabled=settings.auto_reindent, z, z =>
       Buffer.go(
         ~root,
+        ~seg=?CachedSyntax.semantic_source(z, syntax),
         ~ci=Indicated.ci_for_completion(z, statics.info_map),
         a,
         z,
@@ -593,8 +594,9 @@ let rec go =
     )
     |> return(Cant_insert)
   | ApplyCompletion(Next) =>
+    let seg = CachedSyntax.semantic_source(z, syntax);
     switch (
-      CompletionQuery.chip_at_caret(~root, z)
+      CompletionQuery.chip_at_caret(~root, ~seg?, z)
       |> Option.bind(_, ~f=CompletionQuery.tab_text(z))
     ) {
     | None => Error(Cant_put_down)
@@ -619,7 +621,7 @@ let rec go =
         );
       /* Preserve the positions of existing operand holes and their spaces
          on both sides of the caret while the parser reassembles the tile. */
-      let protect_right = CompletionQuery.accepts_right_hole(~root, z);
+      let protect_right = CompletionQuery.accepts_right_hole(~root, ~seg?, z);
       let protect =
         List.map(
           ~f=
@@ -667,7 +669,7 @@ let rec go =
         },
       )
       |> return(Cant_put_down);
-    }
+    };
   | ApplyCompletion(All) => Ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id)

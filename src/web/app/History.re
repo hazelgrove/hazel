@@ -1,6 +1,72 @@
 open Util;
 
+/* compacted snapshots still hold zippers, frozen ctxs and master
+   segments: a deep stack runs out of memory on large programs */
 let capped_undo_stack_size = 250;
+
+/* snapshots drop derived caches (syntax, statics, eval states), which
+   would pin memory per edit; restore rebuilds them from the zipper:
+   syntax via the mark_old dummy, incrementally with the live editors'
+   parse and measure caches (Page.carry_over), which hit for every piece
+   the step didn't change. Statics and results are the live ones until
+   the typing debounce analyzes and re-evaluates, as after a keystroke */
+let dummy_syntax =
+  lazy(
+    Haz3lcore.CachedSyntax.mark_old(
+      Haz3lcore.CachedSyntax.init(
+        ~root=Exp,
+        Haz3lcore.Zipper.unzip(
+          ~direction=Left,
+          [
+            Haz3lcore.Piece.Grout({
+              id: Haz3lcore.Id.mk(),
+              shape: Convex,
+            }),
+          ],
+        ),
+      ),
+    )
+  );
+
+let compact_cell = (c: CellEditor.Model.t): CellEditor.Model.t => {
+  editor: {
+    editor: {
+      ...c.editor.editor,
+      /* its own incremental caches, for a restore with no live editor in
+         its place: restored editors sharing the dummy's would keep
+         evicting each other's */
+      syntax: {
+        ...Lazy.force(dummy_syntax),
+        m_cache: Haz3lcore.Measured.Incr.mk_cache(),
+        t_cache: Haz3lcore.MakeTerm.Incr.mk_cache(),
+      },
+    },
+    statics: Haz3lcore.CachedStatics.empty,
+    dynamics: Language.Dynamics.Map.empty,
+    context_menu: c.editor.context_menu,
+  },
+  /* what autosave keeps (stepper position, theorem progress) survives
+     undo; the value re-evaluates */
+  result: EvalResult.Model.unpersist(EvalResult.Model.persist(c.result)),
+};
+
+let compact_scratch =
+  ScratchMode.Model.map_code((_, code) =>
+    {
+      ...code,
+      editor: compact_cell(code.editor),
+    }
+  );
+
+let compact = (m: Page.Model.t): Page.Model.t => {
+  ...m,
+  editors:
+    switch (m.editors) {
+    | Scratch(sm) => Scratch(compact_scratch(sm))
+    | Documentation(sm) => Documentation(compact_scratch(sm))
+    | (Tutorial(_) | Exercises(_) | Config(_)) as e => e
+    },
+};
 
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -82,13 +148,19 @@ module Update = {
         model |> Updated.raise_invalid_action;
       | [x, ...rest] => {
           ...x,
+          /* its analysis waits for the debounce (Page.carry_over) */
+          is_edit: true,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current:
+              keep_environment(
+                ~from=model.current,
+                Page.carry_over(~from=model.current, x.model),
+              ),
             undo_stack: rest,
             redo_stack: [
               {
                 ...x,
-                model: model.current,
+                model: compact(model.current),
               },
               ...model.redo_stack,
             ],
@@ -102,12 +174,17 @@ module Update = {
         model |> Updated.raise_invalid_action;
       | [x, ...rest] => {
           ...x,
+          is_edit: true,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current:
+              keep_environment(
+                ~from=model.current,
+                Page.carry_over(~from=model.current, x.model),
+              ),
             undo_stack: [
               {
                 ...x,
-                model: model.current,
+                model: compact(model.current),
               },
               ...model.undo_stack,
             ],
@@ -128,7 +205,7 @@ module Update = {
         let new_stack = [
           {
             ...current,
-            model: model.current,
+            model: compact(model.current),
           },
           ...model.undo_stack,
         ];
@@ -150,9 +227,8 @@ module Update = {
         {
           ...current,
           model: {
+            ...model,
             current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
           },
         };
       };
@@ -176,9 +252,8 @@ module Update = {
       ~redo=model.redo_stack,
     );
     {
+      ...model,
       current,
-      undo_stack: model.undo_stack,
-      redo_stack: model.redo_stack,
     };
   };
 };

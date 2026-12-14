@@ -29,12 +29,6 @@ let parse_segment = (s: string): Segment.t =>
   | Some(seg) => seg
   };
 
-let parse_zipper = (s: string): Zipper.t =>
-  switch (Parser.to_zipper(~root=Exp, s)) {
-  | None => Alcotest.fail("failed to parse: " ++ s)
-  | Some(z) => z
-  };
-
 let of_delim' = (~token="let", ~plurality=3, ~is_complete=true, ()) =>
   Code.of_delim'((
     token,
@@ -57,13 +51,6 @@ let tests = (
         let seg = parse_segment("let x = 1 in x + 2");
         same("Measured.of_segment", () =>
           Measured.of_segment(
-            seg,
-            ProjectorCore.Shape.Map.empty,
-            Id.Map.empty,
-          )
-        );
-        same("Measured.of_program_segment", () =>
-          Measured.of_program_segment(
             seg,
             ProjectorCore.Shape.Map.empty,
             Id.Map.empty,
@@ -126,46 +113,6 @@ let tests = (
         check_misses("of_segment", (s, shapes, rows) =>
           Measured.of_segment(s, shapes, rows)
         );
-        check_misses("of_program_segment", Measured.of_program_segment);
-      },
-    ),
-    test_case(
-      "Measured whole-program cache survives small-caller churn",
-      `Quick,
-      () => {
-        let z = parse_zipper("let x = 1 in x + 2");
-        let moved =
-          switch (Zipper.move(Util.Direction.Left, z)) {
-          | Some(z') => z'
-          | None =>
-            switch (Zipper.move(Util.Direction.Right, z)) {
-            | Some(z') => z'
-            | None => Alcotest.fail("failed to move caret")
-            }
-          };
-        check(bool, "the caret moved", false, Zipper.equal(moved, z));
-        let mk_syntax = z =>
-          CachedSyntax.mk(~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty, z);
-        let first_program = mk_syntax(z).measured;
-        let small_seg = parse_segment("1 + 2");
-        /* Interleave more small measurements than both the old 16-entry
-           bound and the small-caller bound; the whole-program entry must
-           still hit on the moved caret. */
-        for (_ in 1 to Measured.small_cache_bound + 4) {
-          ignore(
-            Measured.of_segment(
-              small_seg,
-              ProjectorCore.Shape.Map.empty,
-              Id.Map.singleton(Id.mk(), 1),
-            ),
-          );
-        };
-        check(
-          bool,
-          "whole-program entry survives small-caller churn",
-          true,
-          phys_equal(first_program, mk_syntax(moved).measured),
-        );
       },
     ),
     test_case(
@@ -192,25 +139,6 @@ let tests = (
         check(
           bool,
           "the oldest small entry was evicted",
-          false,
-          phys_equal(first, measure(Id.Map.empty)),
-        );
-      },
-    ),
-    test_case(
-      "Measured program cache evicts past its bound",
-      `Quick,
-      () => {
-        let seg = parse_segment("let x = 1 in x + 2");
-        let measure = rows =>
-          Measured.of_program_segment(seg, Id.Map.empty, rows);
-        let first = measure(Id.Map.empty);
-        for (_ in 1 to Measured.program_cache_bound + 4) {
-          ignore(measure(Id.Map.singleton(Id.mk(), 1)));
-        };
-        check(
-          bool,
-          "the oldest program entry was evicted",
           false,
           phys_equal(first, measure(Id.Map.empty)),
         );

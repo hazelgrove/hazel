@@ -723,7 +723,7 @@ module View = {
       List.filter_map(
         ~f=
           ((id, insts)) =>
-            switch (Id.Map.find(measured.tiles, id)) {
+            switch (Haz3lcore.Measured.find_shards_by_id(id, measured)) {
             | Some(ms) => test_status_icon_view(~font_metrics, insts, ms)
             | None => None
             },

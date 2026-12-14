@@ -28,7 +28,7 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
     Perform.go(
       ~settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root=Exp, z),
       a,
       {
         zipper: z,

@@ -179,7 +179,7 @@ let analyze_hazel =
       /* Warnings alone do not fail the run; only errors set a non-zero exit
          code. This matches `cargo check` / `gcc -Wall` semantics and keeps
          `analyze -W` usable in CI without forcing every warning to be fatal. */
-      if (errors == []) {
+      if (List.is_empty(errors)) {
         `Ok();
       } else {
         `Error((false, "Static errors found"));
@@ -367,7 +367,12 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       if (auto) {
         /* Build syntax cache for MultiProbe */
         let syntax =
-          Haz3lcore.CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
+          Haz3lcore.CachedSyntax.mk(
+            ~root=Exp,
+            zipper,
+            ~info_map,
+            ~dyn_map=Id.Map.empty,
+          );
         let root_id =
           Haz3lcore.Segment.root_id(
             Haz3lcore.Segment.skel(segment),

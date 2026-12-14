@@ -99,7 +99,7 @@ module StaticsDebounce = {
   let timer_id: ref(option(Js_of_ocaml.Dom_html.timeout_id)) = ref(None);
   let force_on_next: ref(bool) = ref(false);
 
-  let pending = () => timer_id^ != None || force_on_next^;
+  let pending = () => Option.is_some(timer_id^) || force_on_next^;
 
   /* Call from calculate to get the statics_mode for this cycle.
      schedule_refresh should dispatch the mode's RefreshStatics action. */
@@ -178,8 +178,8 @@ module Update = {
      * instead of several. */
     let do_init = (editor: Editor.t) =>
       switch (
-        ctx == None
-        && ana == None
+        Option.is_none(ctx)
+        && Option.is_none(ana)
         && !is_dynamic_term
         && Sort.equal(editor.root, Sort.Exp)
           ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
@@ -259,7 +259,12 @@ module View = {
   type event;
 
   let view =
-      (~globals, ~overlays: list(Node.t)=[], ~cull=false, model: Model.t) => {
+      (
+        ~globals: Globals.t,
+        ~overlays: list(Node.t)=[],
+        ~cull=false,
+        model: Model.t,
+      ) => {
     let {
       editor:
         {
@@ -267,7 +272,6 @@ module View = {
             {
               measured,
               selection_ids,
-              segment,
               shape_map,
               refractor_rows,
               term_data,
@@ -279,21 +283,39 @@ module View = {
       _,
     }: Model.t = model;
     let info_map = model.statics.info_map;
+    let buffer_ids = Selection.is_buffer(z.selection) ? selection_ids : [];
+    let warning_ids =
+      globals.settings.core.display_warnings ? model.statics.warning_ids : [];
     let refine_sort = (id, mold_out) =>
       Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
     let code_text_view =
-      CodeViewable.view(
-        ~globals,
-        ~measured,
-        ~term_data,
-        ~buffer_ids=Selection.is_buffer(z.selection) ? selection_ids : [],
-        ~shape_map,
-        ~refractor_rows,
-        ~refine_sort,
-        segment,
+      div_c(
+        "code",
+        [
+          span_c(
+            "code-text",
+            Code.view_chunked(
+              ~measured,
+              ~settings=globals.settings,
+              ~shape_map,
+              ~refractor_rows,
+              ~font_metrics=globals.font_metrics,
+              ~term_data,
+              ~refine_sort,
+              ~statics_ident=Obj.repr(info_map),
+              ~buffer_ids,
+            ),
+          ),
+        ],
       );
-    /* shared by the error and warning arms */
-    let completion = Arms.lazy_completion(~root=model.editor.root, z);
+    /* shared by the error and warning arms (canonical completion
+       depends on the segment, which the memo key covers) */
+    let completion =
+      Arms.lazy_completion(
+        ~root=model.editor.root,
+        ~syntax=model.editor.syntax,
+        z,
+      );
     let error_decos =
       Arms.Errors.of_ids(
         ~refine_sort,
@@ -307,8 +329,6 @@ module View = {
           model.statics.error_ids,
         ),
       );
-    let warning_ids =
-      globals.settings.core.display_warnings ? model.statics.warning_ids : [];
     let warning_decos =
       Arms.Errors.of_ids(
         ~refine_sort,
@@ -323,6 +343,8 @@ module View = {
           warning_ids,
         ),
       );
+    // errors after warnings to prioritize errors over warnings
+    let nodes = [code_text_view, warning_decos, error_decos];
     let container_classes =
       ["code-container"]
       @ (globals.meta_down ? ["meta-down"] : [])
@@ -336,8 +358,7 @@ module View = {
         /* this editor's line ends, for the per-container offside stagger */
         ProbeStagger.row_ends_attr(measured),
       ],
-      // errors after warnings to prioritize errors over warnings
-      [code_text_view, warning_decos, error_decos] @ overlays,
+      nodes @ overlays,
     );
   };
 };

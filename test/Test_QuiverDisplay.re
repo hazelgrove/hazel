@@ -18,7 +18,7 @@ let font_metrics: FontMetrics.t = {
 let chips_of = (input: string): list((int, int, string)) => {
   let z =
     Test_Editing.perform(Zipper.init(), Test_Editing.mk(input ++ "¦"));
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   let engine_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let caret = Zipper.Caret.point(syntax.measured, z);
   QuiverDec.bubbles(

@@ -641,7 +641,7 @@ module Local = {
         after
         |> normalize_top_level_whitespace(~before=old)
         |> normalize_module_bodies(~before=old)
-        |> EditIdentity.restore(before == None ? after : old, _);
+        |> EditIdentity.restore(Option.is_none(before) ? after : old, _);
       Segment.ptr_eq(next, after)
         ? z
         : {
@@ -864,7 +864,8 @@ module Local = {
          (molded at splice time like everything else) — else every
          member insert fell to the quadratic parser */
       let (lead_sep, core, trail_sep) =
-        root == Sort.Mod ? split_separators(code) : (None, code, None);
+        Sort.equal(root, Sort.Mod)
+          ? split_separators(code) : (None, code, None);
       switch (
         fast
           ? PerfTimer.time("fast-parse", () =>
@@ -877,7 +878,8 @@ module Local = {
             )
           : None
       ) {
-      | Some(segment) when reserved_binder_garbage(code, segment) != None =>
+      | Some(segment)
+          when Option.is_some(reserved_binder_garbage(code, segment)) =>
         Error(
           Action.Failure.Composition_action_failure(
             "Inserted code does not parse as intended."
@@ -965,7 +967,8 @@ module Local = {
         switch (
           PerfTimer.time("typing-parse", () => Parser.to_segment(code, ~root))
         ) {
-        | Some(segment) when reserved_binder_garbage(code, segment) != None =>
+        | Some(segment)
+            when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code does not parse as intended."
@@ -1226,7 +1229,7 @@ module Local = {
           | None =>
             let z_after_projectors =
               try({
-                let fresh_syn = CachedSyntax.init(new_z);
+                let fresh_syn = CachedSyntax.init(~root=Exp, new_z);
                 let binding_node = path_to_node(new_node_map, path);
                 let def_id = Utils.get_inner_term_id(Def, binding_node);
                 switch (
@@ -1358,7 +1361,7 @@ module Local = {
                rewrite; any other bound-name count change makes old→new use
                site mapping ambiguous, so reject rather than silently leaving
                stale references. */
-            if (old_names != []
+            if (!List.is_empty(old_names)
                 && List.length(old_names) != List.length(new_names)) {
               Error(
                 Action.Failure.Composition_action_failure(
@@ -1408,7 +1411,7 @@ module Local = {
                    spellings but paths stay consistent after follow-up edits
                    (see [[GeneralTreeUtils.get_refs_to_after_pattern_edit]]). */
                 let final_z =
-                  old_names == []
+                  List.is_empty(old_names)
                     ? new_z
                     : GeneralTreeUtils.update_use_sites_of_pat(
                         ~z=new_z,

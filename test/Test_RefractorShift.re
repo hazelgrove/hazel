@@ -9,7 +9,7 @@ let id_a = Id.mk_str("a");
 let id_b = Id.mk_str("b");
 let id_c = Id.mk_str("c");
 
-/* Anchors at rows 1, 2 and 5, as secondary pieces. */
+/* Anchors at rows 1, 2 and 5, as secondary pieces, in one chunk. */
 let measured: Measured.t = {
   let at = (row): Measured.measurement => {
     origin: {
@@ -21,8 +21,8 @@ let measured: Measured.t = {
       col: 1,
     },
   };
-  {
-    ...Measured.empty,
+  let flat = {
+    ...Measured.empty_flat,
     secondary:
       Id.Map.of_alist_exn([
         (id_a, at(1)),
@@ -30,6 +30,13 @@ let measured: Measured.t = {
         (id_c, at(5)),
       ]),
   };
+  Measured.mk_chunked(
+    ~owner=0,
+    ~chunk_of_id=
+      Id.Map.of_alist_exn([(id_a, id_a), (id_b, id_a), (id_c, id_a)]),
+    ~split=Id.Map.empty,
+    [(id_a, [], flat, 6, false)],
+  );
 };
 
 let delta = (~caret_row, prev, curr) =>

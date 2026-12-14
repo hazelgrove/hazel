@@ -20,7 +20,7 @@ let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
     Perform.go(
       ~settings=Language.CoreSettings.off,
       ~statics=CachedStatics.empty,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root=Exp, z),
       ~root=Exp,
       a,
       {
@@ -64,7 +64,8 @@ let probed_str = (z: Zipper.t): string => {
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
   | None => "<none>"
   | Some(id) =>
-    let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+    let syntax =
+      CachedSyntax.mk(~root=Exp, ~info_map, ~dyn_map=Id.Map.empty, z);
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<id not in term_data: " ++ Id.to_string(id) ++ ">"
@@ -98,7 +99,8 @@ let param_anchor_str = (z: Zipper.t): string => {
     switch (ProbePerform.function_sugar_param_anchors(info_map, def_id)) {
     | [] => "<none>"
     | ids =>
-      let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+      let syntax =
+        CachedSyntax.mk(~root=Exp, ~info_map, ~dyn_map=Id.Map.empty, z);
       ids
       |> List.map(~f=id =>
            switch (TermData.segment(id, syntax.term_data)) {
@@ -289,7 +291,8 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
   let MakeTerm.{term, _} = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(~root=Exp, ~info_map, ~dyn_map=Id.Map.empty, zipper);
   let render = id =>
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
@@ -391,7 +394,8 @@ let all_probed_strs = (program: string): list(string) => {
   let MakeTerm.{term, _} = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(~root=Exp, ~info_map, ~dyn_map=Id.Map.empty, zipper);
   switch (AutoProbePerform.program_root_id(syntax)) {
   | None => []
   | Some(root_id) =>

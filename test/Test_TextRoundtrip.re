@@ -65,8 +65,10 @@ let slide_roundtrip_case = ((name, z): (string, Zipper.t)) =>
    but the fast path loads them in milliseconds.) */
 let doc_slide_cases =
   Web.Init.documentation_slides
-  |> List.map(~f=((name, p: PersistentZipper.t)) =>
-       (name, PersistentZipper.unpersist(p, ~root=Exp))
+  /* the Perf slides' scale is the incremental layers' business */
+  |> List.filter(~f=((name, _, _)) => !CorpusUtil.mega_scale(name))
+  |> List.map(~f=((name, root, p: PersistentZipper.t)) =>
+       (name, PersistentZipper.unpersist(p, ~root))
      )
   |> List.map(~f=slide_roundtrip_case);
 
