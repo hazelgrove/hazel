@@ -119,9 +119,8 @@
 .cell > .code-scroll > .code-editor {
   width: max-content;
   min-width: 100%;
-  /* Clipped here, vertical overflow adds no scrollable height to the box.
-   * With any, JsUtil.find_scroll_container would take the box for the
-   * code's vertical scroller. */
+  /* Clipped here, vertical overflow adds no scrollable height to the box,
+   * which overflow-y: hidden would otherwise let scrollIntoView scroll. */
   overflow-y: clip;
 }
 

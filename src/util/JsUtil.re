@@ -309,6 +309,15 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
 let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
   Js.Unsafe.coerce(element);
 
+/* The computed `overflow-x` / `overflow-y` of el. */
+let computed_overflow = (el: Js.t(Dom_html.element), axis: string): string =>
+  Js.Unsafe.get(Dom_html.window##getComputedStyle(el), "overflow" ++ axis)
+  |> Js.to_string;
+
+/* The nearest ancestor that overflows vertically and that the user can
+ * scroll that way. Overflow alone isn't enough: an `overflow: visible` or
+ * `clip` element reports the scrollHeight of what spills out of it, and
+ * nobody scrolls an `overflow-y: hidden` one (a cell's code box). */
 let rec find_scroll_container_node =
         (node: Js.t(Dom.node)): option(Js.t(Dom_html.element)) =>
   switch (Js.Opt.to_option(node##.parentNode)) {
@@ -318,7 +327,15 @@ let rec find_scroll_container_node =
     | Some(parent_element) =>
       let scroll_height = parent_element##.scrollHeight;
       let client_height = parent_element##.clientHeight;
-      if (scroll_height - client_height > 1) {
+      if (scroll_height
+          - client_height > 1
+          && (
+            switch (computed_overflow(parent_element, "Y")) {
+            | "auto"
+            | "scroll" => true
+            | _ => false
+            }
+          )) {
         Some(parent_element);
       } else {
         find_scroll_container_node(parent_node);
@@ -407,7 +424,10 @@ module CodeScroll = {
   let visible_x = (scroller: Js.t(Dom_html.element)): (float, float) => {
     let rect = scroller##getBoundingClientRect;
     let line_numbers =
-      scroller##querySelector(Js.string(".line-numbers")) |> Js.Opt.to_option;
+      scroller##querySelector(
+        Js.string(":scope > .code-editor > .line-numbers"),
+      )
+      |> Js.Opt.to_option;
     let left =
       switch (line_numbers) {
       | Some(line_numbers) => line_numbers##getBoundingClientRect##.right
@@ -424,6 +444,20 @@ module CodeScroll = {
       Js.Unsafe.set(scroller, Js.string("scrollLeft"), current +. delta);
     };
 
+  let reveal_delta =
+      (~left: float, ~right: float, ~el_left: float, ~el_right: float): float => {
+    let margin = (right -. left) *. 0.10;
+    let left_gap = el_left -. (left +. margin);
+    let right_gap = el_right -. (right -. margin);
+    if (Float.(left_gap < 0.)) {
+      left_gap;
+    } else if (Float.(right_gap > 0.)) {
+      right_gap;
+    } else {
+      0.;
+    };
+  };
+
   /* Scroll sideways so that el is visible, with a 10% margin. Does nothing
    * for an element outside a code scroller. */
   let scroll_into_view = (el: Js.t(Dom_html.element)): unit =>
@@ -431,15 +465,16 @@ module CodeScroll = {
     | None => ()
     | Some(scroller) =>
       let (left, right) = visible_x(scroller);
-      let margin = (right -. left) *. 0.10;
       let el_rect = el##getBoundingClientRect;
-      let left_gap = el_rect##.left -. (left +. margin);
-      let right_gap = el_rect##.right -. (right -. margin);
-      if (Float.(left_gap < 0.)) {
-        scroll_by(scroller, left_gap);
-      } else if (Float.(right_gap > 0.)) {
-        scroll_by(scroller, right_gap);
-      };
+      scroll_by(
+        scroller,
+        reveal_delta(
+          ~left,
+          ~right,
+          ~el_left=el_rect##.left,
+          ~el_right=el_rect##.right,
+        ),
+      );
     };
 };
 
@@ -593,10 +628,10 @@ let delay = (delay: float, callback: unit => unit) => {
   ();
 };
 
-/* Publish #main's content width as `--main-scroll-width` (read by the probe
- * drawer's stripe, proj-probe.css). Two passes: reset the var first so the
- * stripe's own prior width doesn't inflate the measurement, force layout,
- * then read scrollWidth. */
+/* Publish #main's content width as `--main-scroll-width` (read by a probe
+ * drawer's stripe outside a cell's code box, proj-probe.css). Two passes:
+ * reset the var first so the stripe's own prior width doesn't inflate the
+ * measurement, force layout, then read scrollWidth. */
 let update_main_scroll_width = () =>
   Js.Opt.iter(
     Dom_html.document##getElementById(Js.string("main")),
