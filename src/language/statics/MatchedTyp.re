@@ -34,7 +34,8 @@ let head_of_whnf = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   | ProdExtension(_)
   | Sig(_)
   | TypeMember(_)
-  | Escaped(_) => ty
+  | Escaped(_)
+  | Implicit(_) => ty
   };
 
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
@@ -142,3 +143,14 @@ let label = (ctx, ty): option((Typ.t, Typ.t)) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
   | _ => None
   };
+
+/* The components of an arrow domain that has implicit binders, each with
+   its binder (name and signature) if it is an implicit one; None when the
+   domain has no implicit component. */
+let implicit_components =
+    (ctx, dom): option(list((option((TyVar.t, Typ.t)), Typ.t))) => {
+  let dom = weak_head_normalize(ctx, dom);
+  has_implicit_binders(dom)
+    ? Some(List.map(~f=c => (component_binder(c), c), dom_items(dom)))
+    : None;
+};

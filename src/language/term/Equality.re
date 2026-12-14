@@ -580,6 +580,9 @@ let equality =
         None;
       }
     | (Asc(_), _) => None
+    | (Implicit(mp1), Implicit(mp2)) =>
+      mpat(alphas_exp, alphas_typ, mp1, mp2)
+    | (Implicit(_), _) => None
 
     // Variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) when exp_alpha => Some(Alphas.singleton(x, y))
@@ -711,6 +714,9 @@ let equality =
       | None => false
       }
     | (Poly(_, _), _) => false
+    | (Implicit(mp1), Implicit(mp2)) =>
+      Option.is_some(mpat(alphas_exp, alphas_typ, mp1, mp2))
+    | (Implicit(_), _) => false
 
     // Type variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) =>

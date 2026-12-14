@@ -107,7 +107,8 @@ let graph = ty => {
     | Label(_)
     | ProofOf(_)
     | TypeMember(_)
-    | Escaped(_) => put(Leaf(ty))
+    | Escaped(_)
+    | Implicit(_) => put(Leaf(ty))
     };
   };
   let root = build([], ty);

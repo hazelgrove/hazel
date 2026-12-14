@@ -25,7 +25,8 @@ let type_entries_kept = (ctx: Ctx.t): list(string) =>
       | TVarEntry({name, kind: Abstract, _}) => Some(TyVar.written(name))
       | VarEntry(_)
       | ConstructorEntry(_)
-      | LivelitEntry(_) => None,
+      | LivelitEntry(_)
+      | ImplicitEntry(_) => None,
   );
 
 let tests = (

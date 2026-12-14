@@ -52,6 +52,7 @@ let ctr_ana_typ =
     | ProdProjection(_)
     | ProdExtension(_)
     | Escaped(_)
+    | Implicit(_)
     | TypeMember(_)
     | Sig(_) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);

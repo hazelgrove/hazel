@@ -94,7 +94,7 @@ f@<Bool>(3)|},
       check(
         string,
         "printed",
-        "typfun T -> (fun (x:((Int))):(Int) -> x, (?:T))",
+        "typfun T -> (fun (x:(Int)):(Int) -> x, (?:T))",
         printed_with_ascriptions(
           parse_and_evaluate(
             {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
@@ -113,7 +113,7 @@ f@<Bool>(3)|},
       check(
         string,
         "printed",
-        "(fun (x:((Int))):(Int) -> x, fun (y:((Bool))):(Bool) -> y)",
+        "(fun (x:(Int)):(Int) -> x, fun (y:(Bool)):(Bool) -> y)",
         printed_with_ascriptions(
           parse_and_evaluate(
             {|type T1 = String in

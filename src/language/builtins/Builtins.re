@@ -59,7 +59,8 @@ let ctx_entries = {
               name: at(e.name),
             })
           | ConstructorEntry(_)
-          | LivelitEntry(_) => entry
+          | LivelitEntry(_)
+          | ImplicitEntry(_) => entry
           },
       ctx_entries,
     );
@@ -84,7 +85,8 @@ let ctx_entries = {
             typ: resolve(e.typ),
           })
         | TVarEntry({kind: Abstract, _})
-        | LivelitEntry(_) => entry
+        | LivelitEntry(_)
+        | ImplicitEntry(_) => entry
         },
     named,
   );

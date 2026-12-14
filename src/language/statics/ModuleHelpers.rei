@@ -34,3 +34,7 @@ let sealed:
     list(Sig.t)
   ) =>
   list(Sig.t);
+
+/* The module path an expression denotes, if it is one: a module variable
+   or a member of one. */
+let path_of_exp: (Ctx.t, Exp.t) => option(Typ.t);
