@@ -294,6 +294,58 @@ let summaries = () =>
            ~equal=Poly.equal,
          ),
     );
+    /* the slide fixed and saved (as an edit in the World saves it): its
+       summary is stale, and the next is made from what is stored */
+    let z = Zipper.unzip(CorpusUtil.seg_of(~root=Mod, "let fixed = 1"));
+    Web.ScratchPersist.save_items(Deck.prefix, errs, z);
+    Web.ScratchPersist.save_slide_kind(
+      Deck.prefix,
+      errs,
+      CodePersist({
+        editor:
+          Some({
+            editor:
+              Editor.Model.mk_persistent(
+                PersistentZipper.of_text("let fixed = 1\n"),
+                ~root=Mod,
+              ),
+            result: Web.EvalResult.Model.init |> Web.EvalResult.Model.persist,
+          }),
+        agent: Web.Agent.Persistent.persist(Web.Agent.Utils.init()),
+      }),
+    );
+    check(
+      bool,
+      "stale once saved",
+      true,
+      Option.is_none(Web.WorldSummaries.find(errs)),
+    );
+    check(
+      bool,
+      "missing again",
+      true,
+      List.mem(Web.WorldSummaries.missing(doc), errs, ~equal=Poly.equal),
+    );
+    ignore(go(10));
+    check(
+      option(int),
+      "without errors",
+      Some(0),
+      Option.map(
+        ~f=(s: WorldSummary.t) => s.errors,
+        Web.WorldSummaries.find(errs),
+      ),
+    );
+    check(
+      bool,
+      "its row unmarked",
+      false,
+      List.mem(
+        Web.WorldSummaries.error_rows(),
+        Deck.slide_id(errs),
+        ~equal=Poly.equal,
+      ),
+    );
   });
 
 let tests = (

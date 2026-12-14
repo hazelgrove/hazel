@@ -99,6 +99,16 @@ let members = (name: string): (Segment.t, Refractors.RefractorList.t) => {
   (World.members_of(~root, seg) |> Option.value(~default=seg), probes);
 };
 
+/* [members]' sources' stamps (Persist.content_stamp): the same while
+   what it reads is */
+let content_stamp = (name: string): (int, int) => (
+  Persist.content_stamp(prefix, name),
+  switch (legacy(name)) {
+  | Some((p, n)) => Persist.content_stamp(p, n)
+  | None => 0
+  },
+);
+
 /* the slides whose members are in the program this session: what saves
    write (a slide not loaded holds an empty stand-in) */
 let loaded: Stdlib.Hashtbl.t(string, unit) = Stdlib.Hashtbl.create(16);

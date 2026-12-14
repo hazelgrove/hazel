@@ -3,9 +3,15 @@ open Poly;
 
 /* what the World's unloaded slides are (WorldSummary), computed one a
    tick while the editor is idle (plans/world-tree.md, summaries). Held for
-   the session, against the library they were analyzed with */
+   the session, against the library and the stored slide they were made
+   from */
 
-let table: Stdlib.Hashtbl.t(string, (string, WorldSummary.t)) =
+type made_from = {
+  library: string,
+  content: (int, int),
+};
+
+let table: Stdlib.Hashtbl.t(string, (made_from, WorldSummary.t)) =
   Stdlib.Hashtbl.create(64);
 
 /* bumped as summaries arrive: views keyed on it redraw */
@@ -44,11 +50,17 @@ let idle = (): bool =>
   -. StaticsTiming.Browser.last_input() > 1000.
   && !CodeWithStatics.StaticsDebounce.pending();
 
-/* [name]'s summary, made against the library as it is */
+let made_from = (name: string): made_from => {
+  library: library(),
+  content: WorldDeck.content_stamp(name),
+};
+
+/* [name]'s summary, made from the library and the slide as they are */
 let find = (name: string): option(WorldSummary.t) =>
   switch (Stdlib.Hashtbl.find_opt(table, name)) {
-  | Some((lib, s)) when lib == library() => Some(s)
-  | _ => None
+  | Some((from, s)) when from == made_from(name) => Some(s)
+  | Some(_)
+  | None => None
   };
 
 /* the perf corpora (expression programs): no summary */
@@ -89,7 +101,7 @@ let step = (~settings: Language.CoreSettings.t, doc: Segment.t): bool =>
           Language.Builtins.ctx_init(Some(Language.Operators.default_mode)),
         fst(WorldDeck.members(name)),
       );
-    Stdlib.Hashtbl.replace(table, name, (library(), summary));
+    Stdlib.Hashtbl.replace(table, name, (made_from(name), summary));
     wanted := rest != [];
     let shows = summary.errors > 0;
     if (shows) {

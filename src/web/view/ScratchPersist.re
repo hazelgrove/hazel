@@ -236,13 +236,29 @@ let save_meta = (prefix: string, m: slide_meta): unit =>
 let load_meta = (prefix: string): option(slide_meta) =>
   HazelDB.kv_get_sexp(meta_key(prefix), slide_meta_of_sexp);
 
+/* per content key, a stamp each write of the slide's stored content (or
+   its keys moving or going) renews: what is derived from a slide as
+   stored is current while its stamps are (WorldSummaries) */
+let content_stamps: Stdlib.Hashtbl.t(string, int) =
+  Stdlib.Hashtbl.create(16);
+let last_stamp = ref(0);
+let restamp = (ck: string): unit => {
+  incr(last_stamp);
+  Stdlib.Hashtbl.replace(content_stamps, ck, last_stamp^);
+};
+let content_stamp = (prefix: string, name: string): int =>
+  Stdlib.Hashtbl.find_opt(content_stamps, content_key(prefix, name))
+  |> Option.value(~default=0);
+
 let save_slide_kind =
-    (prefix: string, name: string, kind: Scratchpad.kind_persistent): unit =>
+    (prefix: string, name: string, kind: Scratchpad.kind_persistent): unit => {
+  restamp(content_key(prefix, name));
   HazelDB.kv_save_sexp(
     content_key(prefix, name),
     Scratchpad.sexp_of_kind_persistent,
     kind,
   );
+};
 
 /* Load a slide blob. Tries the new schema first; on parse failure,
    falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
@@ -324,6 +340,7 @@ let save_items = (prefix: string, name: string, z: Zipper.t): unit => {
     Stdlib.Hashtbl.find_opt(last_item_saves, ck) |> Option.value(~default=[]);
   let saved = ItemPersist.save(~store=item_store(prefix, name), ~prev, seg);
   Stdlib.Hashtbl.replace(last_item_saves, ck, saved);
+  restamp(ck);
 };
 
 /* the keys a slide owns, exactly: its content key, its side keys, its item
@@ -358,6 +375,7 @@ let forget_gates = (ck: string): unit => {
   drop(last_agent_save_ts);
   drop(last_saved_content);
   drop(last_item_saves);
+  restamp(ck);
 };
 
 /* a deleted slide leaves nothing a later slide of the same name could
