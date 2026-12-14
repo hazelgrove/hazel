@@ -2042,6 +2042,7 @@ and calc_module_item =
         | Atom(_)
         | ListLit(_)
         | Constructor(_)
+        | Dot(_)
         | Cons(_)
         | Var(_)
         | Tuple(_)
