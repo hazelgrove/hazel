@@ -34,7 +34,8 @@ type cls =
   | ProdExtension
   | Sig
   | TypeMember
-  | Escaped;
+  | Escaped
+  | Implicit;
 
 include TermBase.Typ;
 
@@ -63,6 +64,95 @@ let all_ids_temp = {
       |> continue;
   ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
 };
+
+/* An implicit binder with its signature. It is named by its site, the
+   name inside the MPat, as the pattern binds it (Typ.bind_var) and as
+   resolve_vars names each mention of it. */
+let implicit_binder = (mp: MPat.t): option((TyVar.t, t)) =>
+  switch (MPat.binder(mp), MPat.var_id(mp)) {
+  | (Some((x, sig_)), Some(id)) =>
+    Some((
+      TyVar.at(x, Binder(id)),
+      Option.value(sig_, ~default=Unknown(Internal) |> temp),
+    ))
+  | (Some(_) | None, _) => None
+  };
+
+let implicit_sig = (mp: MPat.t): t =>
+  switch (implicit_binder(mp)) {
+  | Some((_, sig_)) => sig_
+  | None => Unknown(Internal) |> temp
+  };
+
+let rec strip_parens = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Parens(ty) => strip_parens(ty)
+  | _ => ty
+  };
+
+let component_binder = (c: t): option((TyVar.t, t)) =>
+  switch (term_of(strip_parens(c))) {
+  | Implicit(mp) => implicit_binder(mp)
+  | _ => None
+  };
+
+let dom_items = (dom: t): list(t) =>
+  switch (term_of(strip_parens(dom))) {
+  | Prod(ts) => ts
+  | _ => [dom]
+  };
+
+/* Rebuild a domain from its transformed items, keeping the tuple node. */
+let rebuild_dom = (dom: t, items: list(t)): t =>
+  switch (term_of(strip_parens(dom)), items) {
+  | (Prod(_), _) => {
+      ...strip_parens(dom),
+      term: Prod(items),
+    }
+  | (_, [item]) => item
+  | (_, items) => Prod(items) |> temp
+  };
+
+/* [dom] with its items (dom_items) replaced, keeping a tuple's node and
+   the parentheses around it. A lone item is the whole domain, parentheses
+   included. */
+let rec with_dom_items = (dom: t, items: list(t)): t =>
+  switch (term_of(strip_parens(dom)), term_of(dom), items) {
+  | (Prod(_), Parens(inner), _) => {
+      ...dom,
+      term: Parens(with_dom_items(inner, items)),
+    }
+  | (Prod(_), _, _) => {
+      ...dom,
+      term: Prod(items),
+    }
+  | (_, _, [item]) => item
+  | (_, _, items) => Prod(items) |> temp
+  };
+
+let implicit_binders = (dom: t): list((TyVar.t, t)) =>
+  List.filter_map(~f=component_binder, dom_items(dom));
+
+let has_implicit_binders = (dom: t): bool =>
+  !List.is_empty(implicit_binders(dom));
+
+let binder_names = (bs: list((TyVar.t, t))): list(TyVar.t) =>
+  List.map(~f=fst, bs);
+
+/* Each domain item paired with the binders of the items before it. */
+let dom_items_scoped = (dom: t): list((list((TyVar.t, t)), t)) =>
+  List.fold_left(
+    ~f=
+      ((before, acc), c) =>
+        (
+          before @ Option.to_list(component_binder(c)),
+          [(before, c), ...acc],
+        ),
+    ~init=([], []),
+    dom_items(dom),
+  )
+  |> snd
+  |> List.rev;
 
 let replace_temp = {
   let f:
@@ -136,7 +226,8 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | ProdExtension(_) => ProdExtension
   | Sig(_) => Sig
   | TypeMember(_) => TypeMember
-  | Escaped(_) => Escaped;
+  | Escaped(_) => Escaped
+  | Implicit(_) => Implicit;
 
 let show_cls: cls => string =
   fun
@@ -168,7 +259,8 @@ let show_cls: cls => string =
   | ProdExtension => "Tuple extension"
   | Sig => "Signature type"
   | TypeMember => "Type member"
-  | Escaped => "Escaped abstract type";
+  | Escaped => "Escaped abstract type"
+  | Implicit => "Implicit module binder";
 
 let rec is_arrow = (typ: t) => {
   switch (typ.term) {
@@ -193,6 +285,7 @@ let rec is_arrow = (typ: t) => {
   | Sig(_)
   | TypeMember(_)
   | Escaped(_) => false
+  | Implicit(_) => false
   };
 };
 
@@ -267,6 +360,7 @@ let rec strip_wrappers = (ty: t): t =>
   | ProdExtension(_)
   | Sig(_)
   | Escaped(_)
+  | Implicit(_)
   | TypeMember(_) => ty
   };
 
@@ -297,6 +391,7 @@ let rec match_tup_optional_label = (ty: t) =>
   | ProdExtension(_)
   | Sig(_)
   | Escaped(_)
+  | Implicit(_)
   | TypeMember(_) => None
   };
 let match_tup_label = ty => {
@@ -317,10 +412,7 @@ let rec free_vars =
         (~binder: binder=`TVar, ~bound=[], ~bound_roots=[], ty: t)
         : list(TyVar.t) => {
   let go = free_vars(~binder, ~bound, ~bound_roots);
-  let root_bound = v =>
-    Option.exists(TyVar.as_written(v), ~f=x =>
-      List.mem(bound_roots, x, ~equal=String.equal)
-    );
+  let root_bound = v => List.mem(bound_roots, v, ~equal=TyVar.equal);
   switch (term_of(ty)) {
   | Unknown(_)
   | Atom(_)
@@ -350,8 +442,24 @@ let rec free_vars =
   | Parens(ty)
   | Projector(_, ty) => go(ty)
   | List(ty) => go(ty)
+  | Arrow(dom, cod) when has_implicit_binders(dom) =>
+    /* An implicit binder roots paths in the later components and the
+       codomain, like a signature's value member in the later items. */
+    let (bound_roots, vs) =
+      List.fold_left(
+        ~f=
+          ((bound_roots, acc), c) =>
+            (
+              binder_names(Option.to_list(component_binder(c))) @ bound_roots,
+              acc @ free_vars(~binder, ~bound, ~bound_roots, c),
+            ),
+        ~init=(bound_roots, []),
+        dom_items(dom),
+      );
+    vs @ free_vars(~binder, ~bound, ~bound_roots, cod);
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => go(t1) @ go(t2)
+  | Implicit(mp) => go(implicit_sig(mp))
   | Sum(sm) => ConstructorMap.free_variables(go, sm)
   | Prod(tys) => List.concat_map(~f=go, tys)
   | ProdProjection(t1, _) =>
@@ -410,7 +518,10 @@ let rec free_vars =
               };
             let bound_roots =
               switch (member) {
-              | Some(Val(name, _)) => [name, ...bound_roots]
+              | Some(Val(name, _)) => [
+                  TyVar.of_written(name),
+                  ...bound_roots,
+                ]
               | Some(TypeManifest(_) | TypeAbstract(_))
               | None => bound_roots
               };
@@ -458,6 +569,7 @@ let rec count_unknowns = (ty: t): int =>
   | ProdProjection(ty1, _) => count_unknowns(ty1)
   | ProdExtension(ty1, ty2) => count_unknowns(ty1) + count_unknowns(ty2)
   | Escaped(_) => 0
+  | Implicit(mp) => count_unknowns(implicit_sig(mp))
   /* A hole item could declare anything, so it counts as one. */
   | Sig(s) =>
     List.fold_left(
@@ -498,7 +610,28 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
         | `Type
         | `Var => ty
         }
+      | Arrow(dom, cod)
+          when Poly.equal(binder, `Var) && has_implicit_binders(dom) =>
+        /* An implicit binder named like the module shadows it in the later
+           components and the codomain. */
+        let (shadowed, rev) =
+          List.fold_left(
+            ~f=
+              ((shadowed, acc), c) =>
+                (
+                  shadowed
+                  || Option.exists(component_binder(c), ~f=((name, _)) =>
+                       TyVar.equal(str, name)
+                     ),
+                  [shadowed ? c : go(c), ...acc],
+                ),
+            ~init=(false, []),
+            dom_items(dom),
+          );
+        Arrow(rebuild_dom(dom, List.rev(rev)), shadowed ? cod : go(cod))
+        |> rewrap;
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
+      | Implicit(mp) => Implicit(MPat.map_typ(go, mp)) |> rewrap
       | Prod(tys) => Prod(List.map(~f=go, tys)) |> rewrap
       | TupLabel(label, ty) => TupLabel(label, go(ty)) |> rewrap
       | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
@@ -563,6 +696,13 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
     go(ty);
   };
 
+/* [ty] with the paths rooted at the module [from] rooted at [to_]
+   instead: one binder's mentions read as another's. */
+let rename_root = (~from: TyVar.t, ~to_: TyVar.t, ty: t): t =>
+  TyVar.equal(from, to_)
+    ? ty
+    : subst(~binder=`Var, Var(to_) |> temp, Var(from) |> TPat.fresh, ty);
+
 /* [ty] with each of its type variables replaced by what [f] gives for it
    and the number of [ty]'s own binders (rec, forall) it is under. */
 let rec map_vars = (~depth=0, ~f: (int, TyVar.t, t) => t, ty: t): t =>
@@ -596,6 +736,7 @@ let rec map_vars = (~depth=0, ~f: (int, TyVar.t, t) => t, ty: t): t =>
         | ProdExtension(_)
         | TypeMember(_)
         | Escaped(_)
+        | Implicit(_)
         | Sig(_) => continue(ty)
         };
       },
@@ -769,6 +910,7 @@ let rec has_fun = (typ: t) =>
     )
   | Prod(tys) => List.exists(~f=has_fun, tys)
   | ProdExtension(t1, t2) => has_fun(t1) || has_fun(t2)
+  | Implicit(mp) => has_fun(implicit_sig(mp))
   | Sig(s) =>
     List.exists(
       ~f=
@@ -808,7 +950,8 @@ let non_contractive = (ty: t): option(TPat.t) => {
     | ProdExtension(_)
     | Sig(_)
     | TypeMember(_)
-    | Escaped(_) => None
+    | Escaped(_)
+    | Implicit(_) => None
     };
   go([], ty);
 };
@@ -882,7 +1025,8 @@ let forget_tokens = (ty: t): t =>
         | ProdExtension(_)
         | Sig(_)
         | TypeMember(_)
-        | Escaped(_) => continue(ty)
+        | Escaped(_)
+        | Implicit(_) => continue(ty)
         },
     ty,
   );
@@ -974,7 +1118,8 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
       | TVarEntry(_)
       | VarEntry(_)
       | ConstructorEntry(_)
-      | LivelitEntry(_) => None,
+      | LivelitEntry(_)
+      | ImplicitEntry(_) => None,
   );
 };
 
@@ -1093,6 +1238,35 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
           ProdProjection(root, resolve_locals(locals, ctx, label)) |> rewrap;
         | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
         | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
+        /* An implicit binder roots the paths of the later components and
+           the codomain, as a value member does those of the later items. */
+        | Arrow(dom, cod) when has_implicit_binders(dom) =>
+          let (locals, rev) =
+            List.fold_left(
+              ~f=
+                ((locals, acc), c) => {
+                  let binder =
+                    switch (term_of(strip_parens(c))) {
+                    | Implicit(mp) =>
+                      switch (MPat.name(mp), MPat.var_id(mp)) {
+                      | (Some(x), Some(id)) => [MemberValue(x, id)]
+                      | _ => []
+                      }
+                    | _ => []
+                    };
+                  (
+                    binder @ locals,
+                    [resolve_locals(locals, ctx, c), ...acc],
+                  );
+                },
+              ~init=(locals, []),
+              dom_items(dom),
+            );
+          Arrow(
+            with_dom_items(dom, List.rev(rev)),
+            resolve_locals(locals, ctx, cod),
+          )
+          |> rewrap;
         | Sig(Open(items)) =>
           Sig(Open(resolve_vars_in_items(locals, ctx, items))) |> rewrap
         /* closed items mention no sibling, so none scopes over another */
@@ -1120,7 +1294,8 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
         | Parens(_)
         | Projector(_)
         | ProdProjection(_)
-        | ProdExtension(_) => continue(ty)
+        | ProdExtension(_)
+        | Implicit(_) => continue(ty)
         };
       },
     ty,
@@ -1248,6 +1423,7 @@ let rec name_binders = (opened: list(TyVar.t), ty: t): t =>
         | ProdExtension(_)
         | TypeMember(_)
         | Escaped(_)
+        | Implicit(_)
         | Sig(_) => continue(ty)
         };
       },
@@ -1360,6 +1536,7 @@ let show_vars_in =
     | Arrow(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
     | Prod(tys) => List.concat_map(tys, ~f=occurrences(ctx))
+    | Implicit(mp) => occurrences(ctx, implicit_sig(mp))
     | Sig(s) =>
       let items = Sig.items(s);
       let binders =
@@ -1499,6 +1676,7 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Var(x) => Some(x)
   | TypeMember(_)
   | Escaped(_)
+  | Implicit(_)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -1549,6 +1727,7 @@ let rec past_ctrs =
       | Var(_)
       | TypeMember(_)
       | Escaped(_)
+      | Implicit(_)
       | Unknown(_)
       | Atom(_)
       | DrvQuoteTy(_)
@@ -1645,6 +1824,7 @@ let written_apart_by =
     | Var(_)
     | TypeMember(_)
     | Escaped(_)
+    | Implicit(_)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -1802,7 +1982,8 @@ let rec unroll = (ty: t): option(t) =>
   | ProdExtension(_)
   | Sig(_)
   | TypeMember(_)
-  | Escaped(_) => Some(ty)
+  | Escaped(_)
+  | Implicit(_) => Some(ty)
   };
 
 /* Whether two signatures' members have the same value names and the same
@@ -1925,7 +2106,8 @@ let rec path_root = (ty: t): option(TyVar.t) =>
   | Poly(_)
   | Sig(_)
   | TypeMember(_)
-  | Escaped(_) => None
+  | Escaped(_)
+  | Implicit(_) => None
   };
 
 let rec path_roots = (ty: t): list(Var.t) =>
@@ -1944,9 +2126,12 @@ let rec path_roots = (ty: t): list(Var.t) =>
   | Label(_)
   | TypeMember(_)
   | Escaped(_) => []
+  /* An implicit binder's own paths name it by its site, so they are no
+     written roots. */
   | Arrow(t1, t2)
   | ProdProjection(t1, t2)
   | ProdExtension(t1, t2) => path_roots(t1) @ path_roots(t2)
+  | Implicit(mp) => path_roots(implicit_sig(mp))
   | Prod(tys) => List.concat_map(~f=path_roots, tys)
   | Sum(sm) =>
     List.concat_map(
@@ -1995,7 +2180,8 @@ let rec leaf_rooted = (ty: t): bool =>
   | Rec(_)
   | Poly(_)
   | Sig(_)
-  | Escaped(_) => false
+  | Escaped(_)
+  | Implicit(_) => false
   };
 
 let module_rooted = (ctx: Ctx.t, ty: t): bool =>
@@ -2185,7 +2371,8 @@ let strengthen = (ty: t, ~path: t): t =>
   | Poly(_)
   | Sig(Open(_))
   | TypeMember(_)
-  | Escaped(_) => ty
+  | Escaped(_)
+  | Implicit(_) => ty
   };
 
 let path_sig = (ctx: Ctx.t, t: t): option(ClosedSig.t(Sig.t)) =>
@@ -2225,7 +2412,8 @@ let head_sig =
   | Rec(_)
   | Poly(_)
   | TypeMember(_)
-  | Escaped(_) => None
+  | Escaped(_)
+  | Implicit(_) => None
   };
 
 /* The items of [ty]'s signature, if it is one, each independent. */
@@ -2261,7 +2449,8 @@ let rec path_label = (ty: t): string =>
   | Sum(_)
   | Rec(_)
   | Poly(_)
-  | Sig(_) => "?"
+  | Sig(_)
+  | Implicit(_) => "?"
   };
 
 let rec avoid =
@@ -2393,6 +2582,32 @@ let rec avoid =
                   ClosedSig.items(items),
                 );
               Sig(Closed(ClosedSig.of_items(List.rev(rev)))) |> rewrap;
+            /* An implicit binder of an arrow domain is in scope for the
+               later components and the codomain: it does not escape
+               there. */
+            | Arrow(dom, cod) when has_implicit_binders(dom) =>
+              let unbind = bs =>
+                List.filter(
+                  ~f=x => !List.mem(binder_names(bs), x, ~equal=TyVar.equal),
+                  escaping,
+                );
+              let items =
+                List.map(
+                  ~f=
+                    ((before, c)) =>
+                      avoid(ctx, ~escape_to, ~escaping=unbind(before), c),
+                  dom_items_scoped(dom),
+                );
+              Arrow(
+                rebuild_dom(dom, items),
+                avoid(
+                  ctx,
+                  ~escape_to,
+                  ~escaping=unbind(implicit_binders(dom)),
+                  cod,
+                ),
+              )
+              |> rewrap;
             | _ => continue(ty)
             }
           };
@@ -2422,7 +2637,14 @@ let freshen_escaped = (~site: Id.t, ty: t): t =>
   );
 
 let leave_scope =
-    (~escape_to: escape_to, ~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
+    (
+      ~escape_to: escape_to,
+      ~keep: list(TyVar.t)=[],
+      ~inner: Ctx.t,
+      ~outer: Ctx.t,
+      ty: t,
+    )
+    : t =>
   avoid(
     inner,
     ~escape_to,
@@ -2431,11 +2653,29 @@ let leave_scope =
       |> List.filter_map(
            ~f=
              fun
-             | Ctx.VarEntry({name, _}) => Some(name)
+             | Ctx.VarEntry({name, _})
+                 when !List.mem(keep, name, ~equal=TyVar.equal) =>
+               Some(name)
              | _ => None,
          ),
     ty,
   );
+
+/* Bind an implicit module binder, named by its site, so it captures no
+   mention of its written name in the types ctx binds. */
+let bind_implicit = (ctx: Ctx.t, (name, sig_): (TyVar.t, t)): Ctx.t =>
+  Ctx.extend(
+    ctx,
+    VarEntry({
+      name,
+      id: Id.invalid,
+      typ: sig_,
+      custom_statics: None,
+    }),
+  );
+
+let bind_implicits = (ctx: Ctx.t, bs: list((TyVar.t, t))): Ctx.t =>
+  List.fold_left(~f=bind_implicit, ~init=ctx, bs);
 
 /* Bind the member declared by a closed signature item, if any, under the
    name of its binding site, which is what resolve_vars names each mention
@@ -2549,8 +2789,27 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Parens(t)
   | Projector(_, t) => normalize(ctx, t)
   | List(t) => List(normalize(ctx, t)) |> rewrap
+  | Arrow(dom, cod) when has_implicit_binders(dom) =>
+    /* Binders are in scope for the later components and the codomain. */
+    let (ctx', rev) =
+      List.fold_left(
+        ~f=
+          ((ctx, acc), c) => {
+            let c' = normalize(ctx, c);
+            let ctx =
+              switch (component_binder(c')) {
+              | Some(b) => bind_implicit(ctx, b)
+              | None => ctx
+              };
+            (ctx, [c', ...acc]);
+          },
+        ~init=(ctx, []),
+        dom_items(dom),
+      );
+    Arrow(rebuild_dom(dom, List.rev(rev)), normalize(ctx', cod)) |> rewrap;
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
+  | Implicit(mp) => Implicit(MPat.map_typ(normalize(ctx), mp)) |> rewrap
   | Prod(ts) =>
     let ts = List.map(~f=normalize(ctx), ts);
     let duplicate_labels =
@@ -2639,7 +2898,8 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
         | Label(_)
         | ExplicitNonlabel
         | TypeMember(_)
-        | Escaped(_) => None
+        | Escaped(_)
+        | Implicit(_) => None
         | Sig(s) =>
           List.find_map(
             ~f=
@@ -2726,8 +2986,46 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
           };
         same_member_names(mx, my) && members_equal(ctx, xs);
       | (List(x), List(y)) => go(ctx, x, y)
+      | (Arrow(x1, y1), Arrow(x2, y2))
+          when has_implicit_binders(x1) || has_implicit_binders(x2) =>
+        /* Same implicit positions and binder names; a binder is in scope
+           for the later components and the codomain, where the right one's
+           mentions are read as the left one's. */
+        let rec go_items = (ctx, xs, ys, y2) =>
+          switch (xs, ys) {
+          | ([], []) => Some((ctx, y2))
+          | ([c1, ...xs], [c2, ...ys]) =>
+            switch (component_binder(c1), component_binder(c2)) {
+            | (Some((n1, s1)), Some((n2, s2))) =>
+              let to_left = rename_root(~from=n2, ~to_=n1);
+              String.equal(TyVar.written(n1), TyVar.written(n2))
+              && go(ctx, s1, s2)
+                ? go_items(
+                    bind_implicit(ctx, (n1, s1)),
+                    xs,
+                    List.map(~f=to_left, ys),
+                    to_left(y2),
+                  )
+                : None;
+            | (None, None) =>
+              go(ctx, c1, c2) ? go_items(ctx, xs, ys, y2) : None
+            | _ => None
+            }
+          | _ => None
+          };
+        switch (go_items(ctx, dom_items(x1), dom_items(x2), y2)) {
+        | Some((ctx', y2)) => go(ctx', y1, y2)
+        | None => false
+        };
       | (Arrow(x1, y1), Arrow(x2, y2)) =>
         go(ctx, x1, x2) && go(ctx, y1, y2)
+      | (Implicit(mp1), Implicit(mp2)) =>
+        switch (implicit_binder(mp1), implicit_binder(mp2)) {
+        | (Some((n1, s1)), Some((n2, s2))) =>
+          String.equal(TyVar.written(n1), TyVar.written(n2))
+          && go(ctx, s1, s2)
+        | _ => false
+        }
       | (Prod(xs), Prod(ys)) =>
         List.length(xs) == List.length(ys)
         && List.for_all2_exn(xs, ys, ~f=go(ctx))
@@ -2817,7 +3115,26 @@ let rec close = (ctx: Ctx.t, ty: t): t => {
   | Parens(t) => Parens(close(ctx, t)) |> rewrap
   | Projector(d, t) => Projector(d, close(ctx, t)) |> rewrap
   | List(t) => List(close(ctx, t)) |> rewrap
+  | Arrow(dom, cod) when has_implicit_binders(dom) =>
+    /* A binder is in scope for the later components and the codomain. */
+    let (ctx', rev) =
+      List.fold_left(
+        ~f=
+          ((ctx, acc), c) => {
+            let c' = close(ctx, c);
+            let ctx =
+              switch (component_binder(c')) {
+              | Some(b) => bind_implicit(ctx, b)
+              | None => ctx
+              };
+            (ctx, [c', ...acc]);
+          },
+        ~init=(ctx, []),
+        dom_items(dom),
+      );
+    Arrow(rebuild_dom(dom, List.rev(rev)), close(ctx', cod)) |> rewrap;
   | Arrow(t1, t2) => Arrow(close(ctx, t1), close(ctx, t2)) |> rewrap
+  | Implicit(mp) => Implicit(MPat.map_typ(close(ctx), mp)) |> rewrap
   | Prod(ts) => Prod(List.map(~f=close(ctx), ts)) |> rewrap
   | TupLabel(l, t) => TupLabel(l, close(ctx, t)) |> rewrap
   | ProdProjection(t1, t2) =>
@@ -2978,7 +3295,8 @@ let reduced_path = (ctx: Ctx.t, ty: t): option(t) =>
     | Poly(_)
     | Sig(_)
     | TypeMember(_)
-    | Escaped(_) => Some(reduced)
+    | Escaped(_)
+    | Implicit(_) => Some(reduced)
     };
   | Unknown(_)
   | Atom(_)
@@ -2998,7 +3316,8 @@ let reduced_path = (ctx: Ctx.t, ty: t): option(t) =>
   | Poly(_)
   | Sig(_)
   | TypeMember(_)
-  | Escaped(_) => None
+  | Escaped(_)
+  | Implicit(_) => None
   };
 
 let rec meet =
@@ -3091,6 +3410,12 @@ let rec meet =
     };
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
+  /* Outside an arrow domain an implicit binder is its signature. */
+  | (Implicit(mp1), Implicit(mp2)) =>
+    let+ s = meet'(implicit_sig(mp1), implicit_sig(mp2));
+    Implicit(MPat.with_typ(mp1, s)) |> temp;
+  | (Implicit(mp), _) => meet'(implicit_sig(mp), ty2)
+  | (_, Implicit(mp)) => meet'(ty1, implicit_sig(mp))
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
     let tp = shared_binder(tp1, tp2);
     let o = open_binder(ctx, tp);
@@ -3116,6 +3441,17 @@ let rec meet =
       when LabeledTuple.equal_label(name1, name2) =>
     Some(ty1)
   | (Label(_), _) => None
+  | (Arrow(d1, c1), Arrow(d2, c2))
+      when
+        (has_implicit_binders(d1) || has_implicit_binders(d2))
+        && !(unknown_dom(ctx, d1) || unknown_dom(ctx, d2)) =>
+    /* Same implicit positions; the right side's binders are read as the
+       left's, which are in scope for the later components and the
+       codomain. An unknown domain meets any domain, binders included, in
+       the ordinary arm below. */
+    let* (ctx', items, c2) = meet_dom(~seen, ctx, d1, d2, c2);
+    let+ c = meet(~seen, ctx', c1, c2);
+    Arrow(rebuild_dom(d1, items), c) |> temp;
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
     let* ty1 = meet'(ty1, ty1');
     let+ ty2 = meet'(ty2, ty2');
@@ -3266,6 +3602,48 @@ let rec meet =
     Grammar.escaped_equal(e1, e2) ? Some(ty1) : None
   | (Escaped(_), _) => None
   };
+}
+
+/* An arrow domain that is unknown after alias expansion. */
+and unknown_dom = (ctx: Ctx.t, dom: t): bool =>
+  switch (term_of(weak_head_normalize(ctx, dom))) {
+  | Unknown(_) => true
+  | _ => false
+  }
+
+/* Pairwise meet of two arrow domains with implicit binders: same length,
+   implicit components at the same positions. Returns ctx with the left
+   binders bound, the met items, and the right codomain with its binders'
+   mentions read as the left's. */
+and meet_dom =
+    (~seen, ctx: Ctx.t, d1: t, d2: t, c2: t): option((Ctx.t, list(t), t)) => {
+  let rec go = (ctx, xs, ys, c2, acc) =>
+    switch (xs, ys) {
+    | ([], []) => Some((ctx, List.rev(acc), c2))
+    | ([x, ...xs], [y, ...ys]) =>
+      switch (
+        term_of(strip_parens(x)),
+        component_binder(x),
+        component_binder(y),
+      ) {
+      | (Implicit(mp1), Some((n1, s1)), Some((n2, s2))) =>
+        let* s = meet(~seen, ctx, s1, s2);
+        let to_left = rename_root(~from=n2, ~to_=n1);
+        go(
+          bind_implicit(ctx, (n1, s)),
+          xs,
+          List.map(~f=to_left, ys),
+          to_left(c2),
+          [Implicit(MPat.with_typ(mp1, s)) |> temp, ...acc],
+        );
+      | (_, None, None) =>
+        let* c = meet(~seen, ctx, x, y);
+        go(ctx, xs, ys, c2, [c, ...acc]);
+      | _ => None
+      }
+    | _ => None
+    };
+  go(ctx, dom_items(d1), dom_items(d2), c2, []);
 };
 
 let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
@@ -3295,6 +3673,11 @@ let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
       let* l = meet(ctx, lt, lf);
       let+ t = coercion(ctx, ~from=f, ~to_=t);
       TupLabel(l, t) |> temp;
+    /* Outside an arrow domain an implicit binder is its signature. */
+    | (Implicit(mpf), _) =>
+      coercion(ctx, ~from=implicit_sig(mpf), ~to_) |> Option.map(~f=_ => to_)
+    | (_, Implicit(mpt)) =>
+      coercion(ctx, ~from, ~to_=implicit_sig(mpt)) |> Option.map(~f=_ => to_)
     | _ => None
     }
   }
@@ -3402,6 +3785,18 @@ let rec match_synswitch = (t1: t, t2: t) => {
   | (Poly(_), _) => t1
   | (TypeMember(_), _)
   | (Sig(_), _) => t1
+  /* An implicit binder whose signature is still to be inferred takes the
+     expected one, a binder's or a plain module's. */
+  | (Implicit(mp), _) =>
+    let expected =
+      switch (term_of(t2)) {
+      | Implicit(mp2) => implicit_sig(mp2)
+      | _ => t2
+      };
+    Implicit(
+      MPat.with_typ(mp, match_synswitch(implicit_sig(mp), expected)),
+    )
+    |> rewrap1;
   };
 };
 
@@ -3455,7 +3850,8 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
       | ProdExtension(_)
       | Sig(_)
       | TypeMember(_)
-      | Escaped(_) => None
+      | Escaped(_)
+      | Implicit(_) => None
       }
     }
   | _ => None
@@ -3485,7 +3881,8 @@ let rec is_syn = (ty: t): bool =>
   | ExplicitNonlabel
   | TypeMember(_)
   | Escaped(_)
-  | Sig(_) => false
+  | Sig(_)
+  | Implicit(_) => false
   };
 
 let rec is_ana_atom = (ty: t) =>
@@ -3510,7 +3907,8 @@ let rec is_ana_atom = (ty: t) =>
   | Sum(_)
   | TypeMember(_)
   | Escaped(_)
-  | Sig(_) => None
+  | Sig(_)
+  | Implicit(_) => None
   };
 
 let rec is_syn_plus = (ty: t): bool =>
@@ -3536,7 +3934,8 @@ let rec is_syn_plus = (ty: t): bool =>
   | ProdExtension(_)
   | TypeMember(_)
   | Escaped(_)
-  | Sig(_) => false
+  | Sig(_)
+  | Implicit(_) => false
   };
 
 let rec is_arrow_like = (ty: t): bool =>
@@ -3571,6 +3970,7 @@ let rec needs_parens = (ty: t): bool =>
   | Arrow(_, _)
   | Prod(_)
   | Sum(_) => true /* disambiguate between (A + B) -> C and A + (B -> C) */
+  | Implicit(_) => true
   | Sig(_) => false /* already wrapped in {} */
   | Escaped(_) => false /* one atom: the path it came from */
   };
@@ -3632,6 +4032,15 @@ let rec print_written = (ty: t): string =>
   | Poly(tv, t) =>
     "poly " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | ProofOf(_e) => "yes <e> indeed"
+  | Implicit(mp) =>
+    "implicit "
+    ++ (
+      switch (MPat.binder(mp)) {
+      | Some((x, Some(s))) => x ++ " : " ++ print_written(s)
+      | Some((x, None)) => x
+      | None => "?"
+      }
+    )
   | Sig(s) =>
     let sig_item_str = (item: Sig.t) =>
       switch (item.term) {
@@ -3736,6 +4145,20 @@ let all_ids = (ty: t): list(Id.t) => {
     | TypeMember(_)
     | Escaped(_)
     | ProofOf(_) => ()
+    /* The binder's signature, as for a Sig's items below. The `:` of
+       `implicit S : SIG` is a shard of the binder's own tile, so the
+       ascription node's ids print nowhere and are not the type's. */
+    | Implicit(mp) =>
+      Option.iter(~f=collect_ann_ids, Option.bind(MPat.binder(mp), ~f=snd));
+      switch (IdTagged.term_of(mp)) {
+      | Asc(_) =>
+        let unprinted = Id.Set.of_list(mp.annotation.ids);
+        ids := List.filter(~f=id => !Id.Set.mem(unprinted, id), ids^);
+      | Var(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => ()
+      };
     /* Syntactic, not `Sig.members`: an item whose name is a hole still
        prints. */
     | Sig(s) =>
@@ -3896,5 +4319,7 @@ let rec diff =
   | (Sum(_), _) => get_ids()
   | (Sig(_), Sig(_)) when fast_equal(ty, ty') => []
   | (Sig(_), _) => get_ids()
+  | (Implicit(_), Implicit(_)) when fast_equal(ty, ty') => []
+  | (Implicit(_), _) => get_ids()
   };
 };

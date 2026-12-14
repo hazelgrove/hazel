@@ -36,7 +36,8 @@ type cls =
   | ProdExtension
   | Sig
   | TypeMember
-  | Escaped;
+  | Escaped
+  | Implicit;
 
 include (module type of {
   include TermBase.Typ;
@@ -110,12 +111,13 @@ type binder = [
    replace: every one for a type variable, only path roots for a module,
    only types for [`Type], only `TypeMember` leaves for a type member. A
    closed signature's members bind nothing: see [close]. A path root is
-   bound by a value member, which is named as written. */
+   bound by a written signature's value member, named as written, or by an
+   implicit binder, named by its site. */
 let free_vars:
   (
     ~binder: binder=?,
     ~bound: list(TyVar.t)=?,
-    ~bound_roots: list(string)=?,
+    ~bound_roots: list(TyVar.t)=?,
     t
   ) =>
   list(TyVar.t);
@@ -136,6 +138,10 @@ let contains_unknown: t => bool;
    it are that item's. Otherwise the items are substituted into
    independently. */
 let subst: (~binder: binder=?, t, TPat.t, t) => t;
+
+/* [ty] with the paths rooted at the module [from] rooted at [to_]
+   instead: one binder's mentions read as another's. */
+let rename_root: (~from: TyVar.t, ~to_: TyVar.t, t) => t;
 
 /* A type's own binders (rec, forall) are referred to by number, not name
    (TyVar.bound), wherever statics holds the type, so two types that differ
@@ -440,8 +446,17 @@ let freshen_escaped: (~site: Id.t, t) => t;
 
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
    being [outer] with some values bound: no type names one of those values
-   outside its scope (avoid). */
-let leave_scope: (~escape_to: escape_to, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+   outside its scope (avoid), except those [keep] names, which the type
+   itself binds (an arrow's implicit binders). */
+let leave_scope:
+  (
+    ~escape_to: escape_to,
+    ~keep: list(TyVar.t)=?,
+    ~inner: Ctx.t,
+    ~outer: Ctx.t,
+    t
+  ) =>
+  t;
 
 /* [ty], read where ctx is in scope, with every path rooted at one of the
    value or module members [roots], bound in ctx, rooted at that member's
@@ -449,6 +464,41 @@ let leave_scope: (~escape_to: escape_to, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
    closed item names no sibling by a variable. Such a path survives
    normalization only when the member it reaches is abstract. */
 let to_member_roots: (Ctx.t, list(string), t) => t;
+
+/* ==================== Implicit module binders ====================
+   `Implicit(mp)` is a component of an arrow domain that binds a module
+   variable, with the signature the MPat carries (`?` when unannotated), in
+   the later components of the domain and in the codomain. Everywhere else
+   the component behaves as its signature. */
+
+/* The signature an implicit binder's pattern carries, `?` when it is
+   unannotated or no binder. */
+let implicit_sig: MPat.t => t;
+
+let strip_parens: t => t;
+
+/* The binder a domain component introduces, if it is an implicit one:
+   named by its site, as the pattern binds it and as resolve_vars names
+   its mentions. */
+let component_binder: t => option((TyVar.t, t));
+
+/* The top-level components of an arrow domain: a tuple's items, else the
+   domain itself. */
+let dom_items: t => list(t);
+
+/* The implicit binders of an arrow domain, in order. */
+let implicit_binders: t => list((TyVar.t, t));
+
+let has_implicit_binders: t => bool;
+
+let binder_names: list((TyVar.t, t)) => list(TyVar.t);
+
+/* An implicit binder binds its site-named variable as a module of its
+   signature for the later components of the domain and the codomain. */
+let bind_implicit: (Ctx.t, (TyVar.t, t)) => Ctx.t;
+
+/* [bs] bound in order. */
+let bind_implicits: (Ctx.t, list((TyVar.t, t))) => Ctx.t;
 
 /* Members of a signature a type-level path may continue through
    (`M.P.T`), as path_head reads them: value members whose type is a

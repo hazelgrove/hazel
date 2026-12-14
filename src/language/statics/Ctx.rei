@@ -35,7 +35,13 @@ type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
-  | LivelitEntry(LivelitCtx.raw_livelit);
+  | LivelitEntry(LivelitCtx.raw_livelit)
+  /* Marks the VarEntry behind it as an implicit module instance
+     (Implicits.re); transparent to every lookup. */
+  | ImplicitEntry({
+      name: Var.t,
+      id: Id.t,
+    });
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t =
@@ -101,3 +107,10 @@ let filter_stepper_filter_variables: t => t;
 
 let pp_custom_statics: (Format.formatter, custom_statics) => unit;
 let pp_entry: (Format.formatter, entry) => unit;
+
+/* Mark the innermost binding of a name as an implicit instance. */
+let mark_implicit: (t, Var.t) => t;
+
+/* The implicit instances in scope, innermost first: the marked bindings
+   whose name still resolves to the marked entry. */
+let implicit_instances: t => list(var_entry);

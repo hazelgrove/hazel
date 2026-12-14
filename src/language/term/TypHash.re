@@ -190,6 +190,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | Projector(_)
   | ProofOf(_)
   | Escaped(_)
+  | Implicit(_)
   | Sig(_) => None
   };
 }
