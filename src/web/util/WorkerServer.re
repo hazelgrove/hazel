@@ -253,8 +253,12 @@ let evaluate_sync =
   };
 };
 
-/* The incremental cache from each document and key's last finished run.
-   The key's next request evaluates against it; responses leave it out. */
+/* The best incremental cache known for each document and key: its last
+   finished run's cache plus every entry a later run has computed since (so a
+   superseded run's progress carries into the next run, and a finished run
+   replaces it all). The key's next request evaluates against it; responses
+   leave it out. Every entry is checked again before reuse, so a merged entry
+   can cost reuse but never give a wrong result. */
 module Held = {
   let max_keys = 32;
   let table:
@@ -267,16 +271,42 @@ module Held = {
     Stdlib.Hashtbl.find_opt(table, (doc, key))
     |> Option.value(~default=Language.IncrEval.empty);
 
+  let set = (~doc: string, key: key, incr: Language.EvaluatorState.incr_eval) => {
+    if (Stdlib.Hashtbl.length(table) >= max_keys
+        && !Stdlib.Hashtbl.mem(table, (doc, key))) {
+      Stdlib.Hashtbl.reset(table);
+    };
+    Stdlib.Hashtbl.replace(table, (doc, key), incr);
+  };
+
+  /* Adds the entries a running evaluation has computed so far. [steps] is
+     that evaluation's work so far, so the cost gate (wants_incremental) sees
+     an expensive run that never finished. */
+  let add_stream =
+      (
+        ~doc: string,
+        key: key,
+        ~steps: int,
+        stream: Language.EvaluatorState.incr_eval,
+      ) =>
+    if (!Language.IncrEval.is_empty(stream)) {
+      let held = find(~doc, key);
+      set(
+        ~doc,
+        key,
+        {
+          ...Language.IncrEval.add_stream(stream, held),
+          steps: max(held.steps, steps),
+        },
+      );
+    };
+
   /* Keeps a finished run's cache and returns the response without it. */
   let keep =
       (~doc: string, key: key, response: Response.value): Response.value =>
     switch (response) {
     | Ok((result, state)) =>
-      if (Stdlib.Hashtbl.length(table) >= max_keys
-          && !Stdlib.Hashtbl.mem(table, (doc, key))) {
-        Stdlib.Hashtbl.reset(table);
-      };
-      Stdlib.Hashtbl.replace(table, (doc, key), state.incr_eval);
+      set(~doc, key, state.incr_eval);
       Ok((
         result,
         {
@@ -481,8 +511,14 @@ let post_stream_update =
     );
   };
 
-let flush_stream_update = (model, request_id, key, evaluation) => {
+let flush_stream_update = (model, request_id, ~doc, key, evaluation) => {
   let update = Language.Evaluator.drain_streaming_outbox(evaluation);
+  Held.add_stream(
+    ~doc,
+    key,
+    ~steps=Language.Evaluator.yielding_step_count(evaluation),
+    update.completed,
+  );
   post_stream_update(model, request_id, key, update);
 };
 
@@ -608,12 +644,19 @@ and run_scheduled_slice = model => {
       flush_stream_update(
         model,
         running.request_id,
+        ~doc=running.doc,
         running.key,
         running.evaluation,
       );
       finish_current_item(model, running, Ok(value));
     | EvaluationYielded(evaluation) =>
-      flush_stream_update(model, running.request_id, running.key, evaluation);
+      flush_stream_update(
+        model,
+        running.request_id,
+        ~doc=running.doc,
+        running.key,
+        evaluation,
+      );
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {
         finish_current_item(

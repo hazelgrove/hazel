@@ -317,6 +317,56 @@ let test_held_dropped_on_failure = () =>
     },
   );
 
+/* A run superseded before it finishes still leaves the entries it computed:
+ * each flushed slice adds them to the held cache, so the next run reuses them
+ * instead of starting from the last finished cache. */
+let test_held_keeps_superseded_progress = () =>
+  test_case(
+    "a superseded run's computed entries carry into the next run",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let exp1 = parse("let x = 1 + 2 in let y = x + 10 in y + 7");
+      let exp2 = set_addend(2, exp1);
+      let (key, v) = request(~key="a", exp1);
+      let held = () => WorkerServer.Held.find(~doc=v.doc, key);
+      let edit_reuses = () =>
+        Test_Evaluator_Incremental.has_reuse(
+          Test_Evaluator_Incremental.reuse_plan(~prev=held(), exp2),
+        );
+      /* Slices as the worker runs them, flushing each, until the edit has
+       * something to reuse; the run is then abandoned, never reaching
+       * Held.keep. Before the fix nothing was held until the run finished. */
+      let rec run_until_reusable = evaluation =>
+        switch (Evaluator.run_yielding_slice(~step_budget=1, evaluation)) {
+        | EvaluationCompleted(_) =>
+          fail("the run finished before the held cache had anything to reuse")
+        | EvaluationYielded(evaluation) =>
+          let update = Evaluator.drain_streaming_outbox(evaluation);
+          WorkerServer.Held.add_stream(
+            ~doc=v.doc,
+            key,
+            ~steps=Evaluator.yielding_step_count(evaluation),
+            update.completed,
+          );
+          if (!edit_reuses()) {
+            run_until_reusable(evaluation);
+          };
+        };
+      check(bool, "nothing is held at first", false, edit_reuses());
+      switch (WorkerServer.start_evaluation(~prev=held(), v)) {
+      | CompletedImmediately(_) => fail("expected a yielding evaluation")
+      | Yielding(evaluation) => run_until_reusable(evaluation)
+      };
+      check(
+        bool,
+        "the held cache records the abandoned run's work",
+        true,
+        held().steps > 0,
+      );
+    },
+  );
+
 let test_held_bound = () =>
   test_case(
     "the worker holds at most max_keys caches",
@@ -779,6 +829,7 @@ let tests = [
       test_held_by_document(),
       test_held_same_result(),
       test_held_dropped_on_failure(),
+      test_held_keeps_superseded_progress(),
       test_held_bound(),
     ],
   ),
