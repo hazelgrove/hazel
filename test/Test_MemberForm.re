@@ -24,13 +24,20 @@ let shape = (name, src, expected) =>
     )
   );
 
-/* the type errors and the tests' results a program has at [root] */
-let checked = (~ctx=DefStatics.ctx0(), ~root: Sort.t, seg: Segment.t) => {
+/* the type errors and the tests' results a program has at [root]; a
+   world ([~world]) holds the library's source, so it is checked and run
+   with `$prim` */
+let checked = (~world=false, ~root: Sort.t, seg: Segment.t) => {
   let term = MakeTerm.Incr.term_of_root(~root, seg);
+  let ctx =
+    world
+      ? Builtins.ctx_base(Some(Operators.default_mode)) : DefStatics.ctx0();
   let (map, elab) = Statics.mk_unmemoized(P.settings, ctx, term);
   let errors = List.length(Statics.Map.error_ids(map));
+  let env =
+    world ? Builtins.env_for(~scope=Source, elab) : Builtins.env_init();
   let tests =
-    switch (P.evaluate(map, elab)) {
+    switch (P.evaluate(~env, map, elab)) {
     | (_, state) => P.tests_of(state)
     | exception _ => [("evaluation", "raised")]
     };

@@ -57,7 +57,8 @@ let edit_op = (~open_=false, op: Web.OutlineEdit.def_op, path) =>
 let op = (o, path) => edit_op(o, path);
 let move = (~up, path) => edit_op(~open_=true, up ? MoveUp : MoveDown, path);
 
-let evaluate = (~prev=IncrEval.empty, info_map, elab) =>
+let evaluate =
+    (~prev=IncrEval.empty, ~env=Builtins.env_init(), info_map, elab) =>
   Evaluator.evaluate(
     ~prev,
     ~eval_info=
@@ -66,7 +67,7 @@ let evaluate = (~prev=IncrEval.empty, info_map, elab) =>
         ~targets=Id.Map.empty,
         info_map,
       ),
-    ~env=Builtins.env_init(),
+    ~env,
     elab,
   );
 

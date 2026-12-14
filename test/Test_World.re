@@ -138,13 +138,8 @@ let corpus = () => {
           incr(n);
           let mine = in_seg(seg);
           let (e0, t0) = Test_MemberForm.checked(~root, seg);
-          /* as the app checks a world: its library reaches $prim */
           let (e1, t1) =
-            Test_MemberForm.checked(
-              ~ctx=Builtins.ctx_base(Some(Operators.default_mode)),
-              ~root=Mod,
-              doc,
-            );
+            Test_MemberForm.checked(~world=true, ~root=Mod, doc);
           check(int, path ++ ": type errors", e0, e1);
           check(
             list(pair(string, string)),
