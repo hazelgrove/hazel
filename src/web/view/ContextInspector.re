@@ -73,7 +73,11 @@ let entry_key = (~name, ~sep, entry: Language.Ctx.entry): string =>
 /* An entry with a type: its name, a separator and the type on one line,
    cut off if it is long. A long one gets a toggle (not the row, whose
    click jumps to the binding) that shows the type whole, laid out under
-   the name, so the names stay in a column. */
+   the name, so the names stay in a column. Unfolding changes only the
+   layout, never the content: the type reads as written, with no alias
+   expanded (unlike the cursor inspector's full view, which adds
+   "= expansion"), since each alias has its own row showing its
+   definition. */
 let typ_entry_view =
     (
       ~globals: Globals.t,
