@@ -307,11 +307,7 @@ let update =
       | None => model |> return_quiet
       | Some(new_name) when new_name == current.name => model |> return_quiet
       | Some(new_name) =>
-        Persist.rename_slide(
-          ScratchModel.prefix(deck),
-          current.name,
-          new_name,
-        );
+        WorldDeck.rename_deck_slide(deck, current.name, new_name);
         Model.map_current(
           sp =>
             {
@@ -329,8 +325,8 @@ let update =
         );
       if (confirmed) {
         WorkerClient.cancel();
-        Persist.forget_slide(
-          ScratchModel.prefix(deck),
+        WorldDeck.forget_deck_slide(
+          deck,
           List.nth_exn(model.scratchpads, model.current).name,
         );
         let new_sp =

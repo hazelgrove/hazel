@@ -8,7 +8,7 @@ open Poly;
 
 type made_from = {
   library: string,
-  content: (int, int),
+  content: int,
 };
 
 let table: Stdlib.Hashtbl.t(string, (made_from, WorldSummary.t)) =

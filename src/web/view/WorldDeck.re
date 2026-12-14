@@ -8,8 +8,9 @@ open Poly;
    B2T2 / Dot Product"), so the top bar's crumbs are the tree's folders.
    One program is live, in the current slide; switching moves it to the
    slide switched to, loading that slide's members on first visit. Each
-   slide is stored as its members, under the world's key, read from where
-   Documentation or Scratch kept it until then. */
+   slide's content is stored once, under its deck's key (home), which
+   World, Documentation and Scratch all read and write; only the World's
+   view of it (caret, pins, folds) and its agent are under the world's. */
 
 module Persist = ScratchPersist;
 module Scratchpad = ScratchModel.Scratchpad;
@@ -25,7 +26,7 @@ let path = (name: string): WorldTree.path =>
 
 let slide_id = (name: string): Id.t => WorldTree.slide_id(path(name));
 
-/* where a slide was kept before the tree: its deck's prefix and name */
+/* the deck a slide belongs to: its prefix and name there */
 let legacy = (name: string): option((string, string)) =>
   switch (path(name)) {
   | ["Documentation", ...rest] when !List.is_empty(rest) =>
@@ -34,6 +35,19 @@ let legacy = (name: string): option((string, string)) =>
     Some(("scratch", String.concat(~sep, rest)))
   | _ => None
   };
+
+/* the World's name for the deck [deck]'s slide [n] (legacy's inverse) */
+let world_name = (deck: ScratchModel.deck, n: string): option(string) =>
+  switch (deck) {
+  | Documentation => Some("Documentation" ++ sep ++ n)
+  | Scratch => Some("Scratch" ++ sep ++ n)
+  | World => None
+  };
+
+/* where a slide's content is kept: its deck's key, one store for every
+   mode (a name in no deck, under the world's) */
+let home = (name: string): (string, string) =>
+  Option.value(legacy(name), ~default=(prefix, name));
 
 /* the slides: Documentation's code slides, then Scratch's (the decks'
    lists, read from storage: kept until a list changes or the World
@@ -72,9 +86,8 @@ let names = (): list(string) =>
     names;
   };
 
-/* the slide [name]'s members as stored: the world's copy, else where its
-   deck kept it, else its shipped text; a program with no member form is
-   one expression member */
+/* the slide [name]'s members as stored at its home, else its shipped
+   text; a program with no member form is one expression member */
 let members = (name: string): (Segment.t, Refractors.RefractorList.t) => {
   let shipped = (p, n) => {
     let persisted =
@@ -85,31 +98,26 @@ let members = (name: string): (Segment.t, Refractors.RefractorList.t) => {
     let z = PersistentZipper.unpersist(persisted.editor.zipper, ~root);
     (Zipper.unselect_and_zip(~erase_buffer=true, z), root, []);
   };
+  let (hp, hn) = home(name);
   let (seg, root, probes) =
-    switch (Persist.stored(prefix, name)) {
-    | Some(s) => s
-    | None =>
-      switch (legacy(name)) {
-      | Some((p, n)) =>
-        switch (Persist.stored(p, n)) {
-        | Some(s) => s
-        | None => shipped(p, n)
-        }
-      | None => ([], Sort.Mod, [])
-      }
+    switch (Persist.stored(hp, hn), legacy(name)) {
+    | (Some(s), _) => s
+    | (None, Some((p, n))) => shipped(p, n)
+    | (None, None) => ([], Sort.Mod, [])
     };
   (World.members_of(~root, seg) |> Option.value(~default=seg), probes);
 };
 
-/* [members]' sources' stamps (Persist.content_stamp): the same while
+/* [members]' source's stamp (Persist.content_stamp): the same while
    what it reads is */
-let content_stamp = (name: string): (int, int) => (
-  Persist.content_stamp(prefix, name),
-  switch (legacy(name)) {
-  | Some((p, n)) => Persist.content_stamp(p, n)
-  | None => 0
-  },
-);
+let content_stamp = (name: string): int => {
+  let (p, n) = home(name);
+  Persist.content_stamp(p, n);
+};
+
+/* per loaded slide, the members last written */
+let last_saved: Stdlib.Hashtbl.t(string, Segment.t) =
+  Stdlib.Hashtbl.create(16);
 
 /* the slides whose members are in the program this session: what saves
    write (a slide not loaded holds an empty stand-in) */
@@ -152,6 +160,7 @@ let stage_view = (name: string): unit => {
 /* the deck, its program with [current]'s members loaded */
 let load = (~settings): Model.t => {
   Stdlib.Hashtbl.reset(loaded);
+  Stdlib.Hashtbl.reset(last_saved);
   forget_names();
   let names = names();
   let current =
@@ -198,17 +207,10 @@ let load = (~settings): Model.t => {
   };
 };
 
-/* the probes stored for the slide [name] still anchored in [members]
-   (the world's copy, else its deck's) */
+/* the probes stored for the slide [name] still anchored in [members] */
 let stored_probes = (name: string, members: Segment.t) => {
-  let from = p_n =>
-    switch (p_n) {
-    | (p, n) => Persist.read_probes(p, n, members)
-    };
-  switch (from((prefix, name))) {
-  | [] => Option.value_map(legacy(name), ~default=[], ~f=from)
-  | probes => probes
-  };
+  let (p, n) = home(name);
+  Persist.read_probes(p, n, members);
 };
 
 /* switched to the current slide: the live program moves there, with the
@@ -361,16 +363,16 @@ let load_unfolded = (~settings: Settings.t, model: Model.t): Model.t =>
   | {kind: Drv(_), _} => model
   };
 
-/* per loaded slide, the members last written */
-let last_saved: Stdlib.Hashtbl.t(string, Segment.t) =
-  Stdlib.Hashtbl.create(16);
-
 /* the loaded slides other than the current one, where changed (an edit
    at the program level), as members at a module root; the current one,
    its view and the deck's place go through Persist.save_current */
 let save = (model: Model.t): unit =>
   HazelDB.kv_batch(() => {
-    Persist.save_current'(prefix, model);
+    Persist.save_current'(
+      ~content=home(List.nth_exn(model.scratchpads, model.current).name),
+      prefix,
+      model,
+    );
     switch (List.nth_exn(model.scratchpads, model.current)) {
     | {kind: Code({program, _}), dormant: false, name: current} =>
       let doc = lazy(Program.document(program));
@@ -404,10 +406,11 @@ let save = (model: Model.t): unit =>
                            ),
                        }
                      );
-                Persist.save_items(prefix, name, z);
+                let (p, n) = home(name);
+                Persist.save_items(p, n, z);
                 Persist.save_slide_kind(
-                  prefix,
-                  name,
+                  p,
+                  n,
                   CodePersist({
                     editor:
                       Some({
@@ -595,6 +598,7 @@ let delete_current = (~settings, model: Model.t): Model.t => {
   switch (legacy(name)) {
   | Some((p, n)) =>
     set_deck_names(p, List.filter(~f=m => m != n, deck_names(p)));
+    Persist.forget_slide(p, n);
     Persist.forget_slide(prefix, name);
     Stdlib.Hashtbl.remove(loaded, name);
     switch (names()) {
@@ -650,6 +654,24 @@ let rename_current = (~settings, name: string, model: Model.t): Model.t => {
     );
     rebuild(~settings, ~moved=[(name, body)], ~current=name, model);
   | _ => model
+  };
+};
+
+/* the deck [deck]'s slide [name] deleted there: its World view goes with
+   its content, so a later slide of that name starts afresh everywhere */
+let forget_deck_slide = (deck: ScratchModel.deck, name: string): unit => {
+  Persist.forget_slide(ScratchModel.prefix(deck), name);
+  Option.iter(world_name(deck, name), ~f=Persist.forget_slide(prefix));
+};
+
+/* the deck [deck]'s slide [old] renamed there: its World view moves too */
+let rename_deck_slide =
+    (deck: ScratchModel.deck, old: string, name: string): unit => {
+  Persist.rename_slide(ScratchModel.prefix(deck), old, name);
+  switch (world_name(deck, old), world_name(deck, name)) {
+  | (Some(o), Some(n)) => Persist.rename_slide(prefix, o, n)
+  | (None, _)
+  | (_, None) => ()
   };
 };
 

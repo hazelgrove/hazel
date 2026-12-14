@@ -358,21 +358,26 @@ module Update = {
     | (SwitchMode(World), World(_))
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
+    /* Scratch, Documentation and World share each slide's stored
+       content: a deck switched to may find it as another wrote it */
     | (SwitchMode(Scratch), _) =>
+      ScratchMode.Persist.forget_all_gates();
       Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
-      |> return
+      |> return;
     | (SwitchMode(Documentation), _) =>
+      ScratchMode.Persist.forget_all_gates();
       Model.Documentation(
         Store.load_documentation(~settings=globals.settings.core),
       )
-      |> return
+      |> return;
     | (SwitchMode(World), _) =>
+      ScratchMode.Persist.forget_all_gates();
       Model.World(
         WorldSummaries.on_load(
           WorldDeck.load(~settings=globals.settings.core),
         ),
       )
-      |> return
+      |> return;
     | (SwitchMode(Config), _) =>
       Model.Config(Store.load_config(~settings=globals.settings.core))
       |> return

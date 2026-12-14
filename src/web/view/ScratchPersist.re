@@ -434,6 +434,17 @@ let forget_gates = (ck: string): unit => {
   restamp(ck);
 };
 
+/* every save gate: a deck loaded (a mode switched to) may find its slides
+   as another mode wrote them, as World writes Documentation's and
+   Scratch's, so its first saves compare against nothing */
+let forget_all_gates = (): unit => {
+  Stdlib.Hashtbl.reset(last_side);
+  Stdlib.Hashtbl.reset(last_saved_agent);
+  Stdlib.Hashtbl.reset(last_agent_save_ts);
+  Stdlib.Hashtbl.reset(last_saved_content);
+  Stdlib.Hashtbl.reset(last_item_saves);
+};
+
 /* a deleted slide leaves nothing a later slide of the same name could
    pick up: stored keys, folds, pending restores, save gates */
 let forget_slide = (prefix: string, name: string): unit => {
@@ -469,7 +480,12 @@ let stamp_equal = (a: save_stamp, b: save_stamp): bool =>
   | _ => false
   };
 
-let save_current' = (prefix: string, model: Model.t): unit => {
+/* [content]: where the slide's content (items, text, probes) is kept, if
+   not under its own key (a World slide's is its deck's); its view and
+   agent stay under [prefix] */
+let save_current' =
+    (~content: option((string, string))=?, prefix: string, model: Model.t)
+    : unit => {
   let names = Model.scratchpad_names(model);
   save_meta(
     prefix,
@@ -487,7 +503,9 @@ let save_current' = (prefix: string, model: Model.t): unit => {
       | Divided(d) => Stacked(d)
       | Whole(editor) => Unstacked(editor.editor.editor.state.zipper)
       };
-    let ck = content_key(prefix, sp.name);
+    let (cp, cn) = Option.value(content, ~default=(prefix, sp.name));
+    let ck = content_key(cp, cn);
+    let vk = content_key(prefix, sp.name);
     let content_unchanged =
       switch (Stdlib.Hashtbl.find_opt(last_saved_content, ck)) {
       | Some(prev) => stamp_equal(prev, stamp)
@@ -497,7 +515,7 @@ let save_current' = (prefix: string, model: Model.t): unit => {
     /* a world slide's module, as the outline paths it */
     let root =
       Option.bind(world, ~f=slide => OutlineTree.label_path(slide, outline));
-    Option.iter(~f=Stdlib.Hashtbl.replace(world_roots, ck), root);
+    Option.iter(~f=Stdlib.Hashtbl.replace(world_roots, vk), root);
     let own = path =>
       switch (root) {
       | Some(root) => out_of_world(root, path)
@@ -556,12 +574,12 @@ let save_current' = (prefix: string, model: Model.t): unit => {
       Stdlib.Hashtbl.replace(last_saved_content, ck, stamp);
       /* text, without a live editor (syntax init and zipper sexps are
          slow) */
-      save_items(prefix, sp.name, z);
+      save_items(cp, cn, z);
       /* the slide blob carries the editor only; the conversation lives
          solely under the :agent key */
       save_slide_kind(
-        prefix,
-        sp.name,
+        cp,
+        cn,
         CodePersist({
           editor:
             Some(
@@ -621,12 +639,6 @@ let save_current' = (prefix: string, model: Model.t): unit => {
           | (None, Whole(_) | Divided(_))
           | (Some(_), Whole(_)) => side.caret
           },
-        probes:
-          switch (stored) {
-          | Some((z, _)) when !content_unchanged => z.refractors.manuals
-          | Some(_)
-          | None => side.probes
-          },
         /* the view can change without the text (a parked pin dropped) */
         pins:
           List.filter_map(
@@ -649,11 +661,23 @@ let save_current' = (prefix: string, model: Model.t): unit => {
         parked: view.parked,
       }
     );
+    /* the probes go with the content: they anchor to its ids */
+    write_side(cp, cn, side =>
+      {
+        ...side,
+        probes:
+          switch (stored) {
+          | Some((z, _)) when !content_unchanged => z.refractors.manuals
+          | Some(_)
+          | None => side.probes
+          },
+      }
+    );
     /* the agent model changes on every streamed chunk, so a physical
        equality gate saved (and serialized, several MB) many times a
        second while the model spoke; gate on the fields that persist */
     let unchanged =
-      switch (Stdlib.Hashtbl.find_opt(last_saved_agent, ck)) {
+      switch (Stdlib.Hashtbl.find_opt(last_saved_agent, vk)) {
       | Some(prev) =>
         let prev: Agent.Model.t = prev;
         phys_equal(prev, agent)
@@ -670,23 +694,24 @@ let save_current' = (prefix: string, model: Model.t): unit => {
       || Option.is_some(agent.pending_dispatch_send);
     let now = JsUtil.timestamp();
     let recently =
-      switch (Stdlib.Hashtbl.find_opt(last_agent_save_ts, ck)) {
+      switch (Stdlib.Hashtbl.find_opt(last_agent_save_ts, vk)) {
       | Some(t) => now -. t < 10000.
       | None => false
       };
     if (!unchanged && !(busy && recently)) {
       save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
-      Stdlib.Hashtbl.replace(last_saved_agent, ck, agent);
-      Stdlib.Hashtbl.replace(last_agent_save_ts, ck, now);
+      Stdlib.Hashtbl.replace(last_saved_agent, vk, agent);
+      Stdlib.Hashtbl.replace(last_agent_save_ts, vk, now);
     };
   | (false, Drv(m)) =>
+    let (cp, cn) = Option.value(content, ~default=(prefix, sp.name));
     save_slide_kind(
-      prefix,
-      sp.name,
+      cp,
+      cn,
       DrvPersist(
         DerivationExerciseMode.Model.persist(m, ~instructor_mode=false),
       ),
-    )
+    );
   };
 };
 

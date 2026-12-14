@@ -85,9 +85,15 @@ let deck = () =>
     Deck.save(m);
     check(
       bool,
-      "stored under the world's key",
+      "stored under Documentation's key",
       true,
-      Option.is_some(Web.ScratchPersist.stored(Deck.prefix, tables)),
+      Option.is_some(Web.ScratchPersist.stored("doc", "Tables")),
+    );
+    check(
+      bool,
+      "not under the world's",
+      true,
+      Option.is_none(Web.ScratchPersist.stored(Deck.prefix, tables)),
     );
     let (name'', _) = current(Deck.load(~settings));
     check(string, "reloads at the slide it was on", tables, name'');
@@ -133,6 +139,70 @@ let add_delete = () =>
         "Scratchpad 2",
         ~equal=Poly.equal,
       ),
+    );
+  });
+
+/* one store per slide: a World edit is Scratch's slide, and a slide
+   Scratch deletes is gone from the World too (a new one of its name
+   starts empty) */
+let one_store = () =>
+  Test_WorldSlide.shipped(() => {
+    Web.HazelDB.kv_clear();
+    let m = Deck.add_scratch(~settings, Deck.load(~settings));
+    let (name, code) = current(m);
+    let doc =
+      WorldTree.load(
+        ~slide=Deck.slide_id(name),
+        CorpusUtil.seg_of(~root=Mod, "let fixed = 1"),
+        Web.Program.document(code.program),
+      );
+    let m =
+      Model.with_current_kind(
+        Code(
+          Web.Workspace.with_segment(
+            ~settings=Web.Settings.Model.init,
+            code,
+            doc,
+          ),
+        ),
+        m,
+      );
+    Deck.save(m);
+    let text = name =>
+      Printer.of_segment(~holes="?", fst(Deck.members(name)));
+    check(
+      bool,
+      "the World's edit, in Scratch's store",
+      true,
+      switch (Web.ScratchPersist.stored("scratch", "Scratchpad 2")) {
+      | Some((seg, _, _)) =>
+        String.is_substring(
+          Printer.of_segment(~holes="?", seg),
+          ~substring="fixed",
+        )
+      | None => false
+      },
+    );
+    check(
+      bool,
+      "and the World reads it there",
+      true,
+      String.is_substring(text(name), ~substring="fixed"),
+    );
+    /* deleted in Scratch, as its DeleteSlide does */
+    Deck.forget_deck_slide(Scratch, "Scratchpad 2");
+    Deck.set_deck_names(
+      "scratch",
+      List.filter(~f=n => n != "Scratchpad 2", Deck.deck_names("scratch")),
+    );
+    let (name', _) =
+      current(Deck.add_scratch(~settings, Deck.load(~settings)));
+    check(string, "the name again", name, name');
+    check(
+      bool,
+      "an empty slide in the World",
+      false,
+      String.is_substring(text(name'), ~substring="fixed"),
     );
   });
 
@@ -297,10 +367,11 @@ let summaries = () =>
     /* the slide fixed and saved (as an edit in the World saves it): its
        summary is stale, and the next is made from what is stored */
     let z = Zipper.unzip(CorpusUtil.seg_of(~root=Mod, "let fixed = 1"));
-    Web.ScratchPersist.save_items(Deck.prefix, errs, z);
+    let (p, n) = Deck.home(errs);
+    Web.ScratchPersist.save_items(p, n, z);
     Web.ScratchPersist.save_slide_kind(
-      Deck.prefix,
-      errs,
+      p,
+      n,
       CodePersist({
         editor:
           Some({
@@ -400,6 +471,7 @@ let tests = (
   [
     test_case("load, switch, save, reload", `Quick, deck),
     test_case("adding and deleting a slide", `Quick, add_delete),
+    test_case("one store for World and Scratch", `Quick, one_store),
     test_case("renaming a slide", `Quick, rename),
     test_case("zooming into a slide follows it", `Quick, zoom_follows),
     test_case("opening a slide's ⋯ loads it", `Quick, unfold_loads),
