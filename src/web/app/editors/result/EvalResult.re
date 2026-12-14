@@ -928,6 +928,10 @@ module View = {
           ]
         | None => []
         };
-      ([CellCommon.report_footer_view([summary])], test_overlay);
+      let evaluation_failed = Option.is_some(Model.eval_error(model));
+      (
+        [CellCommon.report_footer_view(~evaluation_failed, [summary])],
+        test_overlay,
+      );
     };
 };

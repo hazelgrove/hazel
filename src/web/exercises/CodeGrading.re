@@ -1097,6 +1097,8 @@ module ImplGradingReport = {
         [score_node] @ textual_summary(report);
       };
     let evaluation_failed = Option.is_some(eval_error);
+    let report_footer_view =
+      CellCommon.report_footer_view(~evaluation_failed);
     let subcaption =
       globals.settings.instructor_mode
         ? ": Hidden Tests vs. Student's Implementation"
@@ -1119,7 +1121,7 @@ module ImplGradingReport = {
       ),
       ~footer=
         Some(
-          CellCommon.report_footer_view([
+          report_footer_view([
             div(
               ~attrs=[Attr.classes(["test-summary"])],
               [
