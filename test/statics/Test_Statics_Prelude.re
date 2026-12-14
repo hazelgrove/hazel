@@ -182,8 +182,141 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
-let statics = term =>
-  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+/* ===== CLOSED-SIGNATURE INVARIANT =====
+   Statics closes every signature it reads (Typ.close), and every operation
+   that reads a member's type raises Sig.OpenSignature on an open one
+   (Sig.closed). Nothing in the types enforces that statics never produces
+   an open signature (ClosedSig.of_items takes the caller's word), so this
+   checks it: every program the statics tests run through [statics] is
+   checked for an open signature in the types statics produced and in its
+   elaboration. */
+
+let is_open_sig = (ty: Typ.t): bool =>
+  switch (Typ.term_of(ty)) {
+  | Sig(Open(_)) => true
+  | Sig(Closed(_))
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_) => false
+  };
+
+/* A [~f_typ] for map_term that records whether it met an open signature,
+   at any depth: map_term reaches every type in a term, nested ones and
+   those inside signature items included. */
+let open_sig_spy = () => {
+  let found = ref(false);
+  let f_typ = (continue, ty: Typ.t) => {
+    if (is_open_sig(ty)) {
+      found := true;
+    };
+    continue(ty);
+  };
+  (found, f_typ);
+};
+
+let typ_has_open_sig = (ty: Typ.t): bool => {
+  let (found, f_typ) = open_sig_spy();
+  ignore(Typ.map_term(~f_typ, ty): Typ.t);
+  found^;
+};
+
+let exp_has_open_sig = (e: Exp.t): bool => {
+  let (found, f_typ) = open_sig_spy();
+  ignore(Exp.map_term(~f_typ, e): Exp.t);
+  found^;
+};
+
+let pat_has_open_sig = (p: Pat.t): bool => {
+  let (found, f_typ) = open_sig_spy();
+  ignore(Pat.map_term(~f_typ, p): Pat.t);
+  found^;
+};
+
+let member_has_open_sig = (m: Sig.member): bool =>
+  switch (m) {
+  | Val(_, ty)
+  | TypeManifest(_, ty) => typ_has_open_sig(ty)
+  };
+
+/* The fields of the info that hold an open signature. A type pattern's,
+   a module pattern's and a secondary's info hold no type; a derivation's
+   holds one only inside a mark, which is never read as a type. */
+let open_sig_fields = (info: Info.t): list(string) => {
+  let fields =
+    switch (info) {
+    | InfoExp({ana, elab_syn_ty, syn_ty, elab_term, _}) => [
+        ("ana", typ_has_open_sig(ana)),
+        ("elab_syn_ty", typ_has_open_sig(elab_syn_ty)),
+        ("syn_ty", typ_has_open_sig(syn_ty)),
+        ("elab_term", exp_has_open_sig(elab_term)),
+      ]
+    | InfoPat({ana, elab_syn_ty, syn_ty, ty, elab_term, _}) => [
+        ("ana", typ_has_open_sig(ana)),
+        ("elab_syn_ty", typ_has_open_sig(elab_syn_ty)),
+        ("syn_ty", typ_has_open_sig(syn_ty)),
+        ("ty", typ_has_open_sig(ty)),
+        ("elab_term", pat_has_open_sig(elab_term)),
+      ]
+    | InfoTyp({ty, _}) => [("ty", typ_has_open_sig(ty))]
+    | InfoMod({ty, _}) => [("ty", Option.exists(~f=typ_has_open_sig, ty))]
+    | InfoSig({member, _}) => [
+        ("member", Option.exists(~f=member_has_open_sig, member)),
+      ]
+    | InfoDrv(_)
+    | InfoTPat(_)
+    | InfoMPat(_)
+    | Secondary(_) => []
+    };
+  List.filter_map(~f=((name, open_)) => open_ ? Some(name) : None, fields);
+};
+
+/* Where statics produced an open signature: an info field, by its node's
+   id, or the elaboration. */
+let open_sig_sites = ((map, elab): (Statics.Map.t, Exp.t)): list(string) => {
+  let in_infos =
+    Id.Map.to_alist(map)
+    |> List.concat_map(~f=((id, info)) =>
+         open_sig_fields(info)
+         |> List.map(~f=field => Id.show(id) ++ "." ++ field)
+       );
+  exp_has_open_sig(elab) ? ["elaboration", ...in_infos] : in_infos;
+};
+
+let check_no_open_sig = (~what: string, result: (Statics.Map.t, Exp.t)) =>
+  switch (open_sig_sites(result)) {
+  | [] => ()
+  | sites =>
+    fail(
+      "Statics produced an open signature for "
+      ++ what
+      ++ " at: "
+      ++ String.concat(~sep=", ", sites),
+    )
+  };
+
+let statics_and_elab = term => {
+  let result =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  check_no_open_sig(~what=Exp.show(term), result);
+  result;
+};
+
+let statics = term => fst(statics_and_elab(term));
 
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */

@@ -3645,6 +3645,115 @@ let test_bare_sig_type_is_incomplete_manifest =
     },
   );
 
+/* ===== CLOSED-SIGNATURE INVARIANT =====
+   [statics] (Test_Statics_Prelude) checks every program these tests run
+   for an open signature in what statics produced. These pin that the walk
+   sees one where it is, and run it over the shipped doc slides too. */
+
+let test_open_sig_walk_finds_nested =
+  Alcotest.test_case(
+    "The open-signature walk finds an open signature at any depth",
+    `Quick,
+    () => {
+      module F = Language.IdTagged.FreshGrammar;
+      let written = F.Typ.sig_([F.Sig.sig_let(F.Pat.var("x"))]);
+      Alcotest.(check(bool))(
+        "written signature",
+        true,
+        typ_has_open_sig(written),
+      );
+      Alcotest.(check(bool))(
+        "nested in a list",
+        true,
+        typ_has_open_sig(F.Typ.list(written)),
+      );
+      Alcotest.(check(bool))(
+        "under a pattern annotation",
+        true,
+        exp_has_open_sig(
+          F.Exp.let_(
+            F.Pat.asc(F.Pat.var("y"), F.Typ.list(written)),
+            F.Exp.int(1),
+            F.Exp.int(2),
+          ),
+        ),
+      );
+      Alcotest.(check(bool))(
+        "closed",
+        false,
+        typ_has_open_sig(expected_typ(written)),
+      );
+    },
+  );
+
+/* Built by hand: the parser does not put a pattern inside a hole item. A
+   hole item once elaborated as written, keeping its pattern's signature
+   open (ef57a27206). */
+let test_hole_item_annotation_elaborated_closed =
+  Alcotest.test_case(
+    "A hole item's written signature annotation is closed in what statics produces",
+    `Quick,
+    () => {
+      module F = Language.IdTagged.FreshGrammar;
+      let annotated =
+        F.Pat.asc(
+          F.Pat.var("x"),
+          F.Typ.sig_([
+            F.Sig.sig_let(F.Pat.asc(F.Pat.var("y"), F.Typ.var("T"))),
+          ]),
+        );
+      let body =
+        F.Exp.module_([
+          F.Mod.mod_let(F.Pat.var("z"), F.Exp.int(1)),
+          F.Mod.multi_hole([Language.Grammar.Pat(annotated)]),
+        ]);
+      ignore(
+        statics_and_elab(
+          F.Exp.typ_ap(
+            F.Exp.typ_fun(F.TPat.var("T"), body, None),
+            F.Typ.int(),
+          ),
+        ),
+      );
+    },
+  );
+
+/* The module doc slides, read as the editor reads them. */
+let module_doc_slides = ["Modules", "Module Signatures"];
+
+let test_module_doc_slides_produce_no_open_sig =
+  Alcotest.test_case(
+    "Statics produces no open signature on the module doc slides",
+    `Quick,
+    () => {
+      let slides =
+        List.filter(
+          ~f=
+            ((name, _)) =>
+              List.mem(module_doc_slides, name, ~equal=String.equal),
+          Docslides.Slides.all_slides,
+        );
+      Alcotest.(check(int))(
+        "both slides found",
+        List.length(module_doc_slides),
+        List.length(slides),
+      );
+      List.iter(
+        ~f=
+          ((name, slide: Haz3lcore.PersistentZipper.t)) =>
+            check_no_open_sig(
+              ~what="the doc slide " ++ name,
+              Language.Statics.mk(
+                Language.CoreSettings.on,
+                Language.Builtins.ctx_init(Some(Int)),
+                parse_exp(slide.backup_text),
+              ),
+            ),
+        slides,
+      );
+    },
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -3945,5 +4054,8 @@ let tests = (
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
     test_bare_sig_type_is_incomplete_manifest,
+    test_open_sig_walk_finds_nested,
+    test_hole_item_annotation_elaborated_closed,
+    test_module_doc_slides_produce_no_open_sig,
   ],
 );

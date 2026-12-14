@@ -149,7 +149,10 @@ let has_hole_item = (items: list(t)): bool =>
 
 /* An open signature reached an operation that reads its members' types.
    Those read closed signatures only; Typ.close makes one where a type is
-   read from the syntax, so an open one here is a bug in that reading. */
+   read from the syntax, so an open one here is a bug in that reading: an
+   internal invariant, not a user error, so it is raised and never marked.
+   The statics tests check that statics produces none (Test_Statics_Prelude,
+   check_no_open_sig). */
 exception OpenSignature;
 
 /* The items of a signature in either reading, for a syntactic walk that

@@ -3,7 +3,10 @@
    and the items are independent of one another and of their order. The type
    is abstract so that a closed signature is built only where one is closed
    (Typ.close, a module's synthesized signature, the signature meet); that
-   the items are closed is the caller's word, and nothing here checks it. */
+   the items are closed is the caller's word, and nothing here checks it.
+   The statics tests check it instead: every program they run is walked for
+   an open signature in what statics produced (Test_Statics_Prelude,
+   check_no_open_sig). */
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t('a);
