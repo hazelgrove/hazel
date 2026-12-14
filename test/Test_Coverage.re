@@ -1195,7 +1195,10 @@ let labeled_tuple_additional_error = {
                 ana: FTemp.Typ.prod([]),
                 syn:
                   FTemp.Typ.(
-                    prod([list(unknown(Internal)), unknown(Internal)])
+                    prod([
+                      list(unknown(Internal)),
+                      tup_label(label("a"), unknown(Internal)),
+                    ])
                   ),
               }),
             ]),
