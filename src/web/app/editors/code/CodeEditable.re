@@ -774,11 +774,11 @@ module View = {
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
-    /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
-     * evaluation highlights are transient progress feedback, so keep them on
-     * while the worker is running. */
+    /* pending-eval highlights ("Eval progress"): transient feedback while
+       the worker re-evaluates after an edit */
     let incr_eval_overlay =
-      if (globals.settings.show_incremental_deco && pending_eval_ids != []) {
+      if (globals.settings.show_eval_progress
+          && !List.is_empty(pending_eval_ids)) {
         [
           Node.div(
             ~attrs=[Attr.classes(["code-deco", "incremental-deco"])],
