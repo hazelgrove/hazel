@@ -69,6 +69,8 @@ let agree = (name, text) =>
     let targets = List.filteri(all, ~f=(i, _) => i mod step == 0);
     /* Two starting carets: the top, and part way down. */
     let starts = [z0, nth_right(n / 3, z0)];
+    let checked = ref(0);
+    let direct = ref(0);
     List.iter(
       ~f=
         z =>
@@ -78,21 +80,26 @@ let agree = (name, text) =>
                 List.iter(
                   ~f=
                     (d: Util.Direction.t) => {
-                      let fast = Move.jump_to_side_of_id(d, z, id);
-                      let walked =
-                        Move.jump_to_side_of_id_by_walking(d, z, id);
-                      if (!Poly.equal(fast, walked)) {
-                        fail(
-                          sprintf(
-                            "%s: %s side of %s differs",
-                            name,
-                            switch (d) {
-                            | Left => "left"
-                            | Right => "right"
-                            },
-                            Id.to_string(id),
-                          ),
-                        );
+                      incr(checked);
+                      switch (Move.jump_to_side_of_id_direct(d, z, id)) {
+                      | None => ()
+                      | Some(_) as fast =>
+                        incr(direct);
+                        let walked =
+                          Move.jump_to_side_of_id_by_walking(d, z, id);
+                        if (!Poly.equal(fast, walked)) {
+                          fail(
+                            sprintf(
+                              "%s: %s side of %s differs",
+                              name,
+                              switch (d) {
+                              | Left => "left"
+                              | Right => "right"
+                              },
+                              Id.to_string(id),
+                            ),
+                          );
+                        };
                       };
                     },
                   [Util.Direction.Left, Right],
@@ -101,23 +108,26 @@ let agree = (name, text) =>
           ),
       starts,
     );
-    List.length(targets);
+    (checked^, direct^);
   };
 
+/* Sums the (checked, direct) counts of each slide. */
+let over_slides = (f, slides) =>
+  List.fold(
+    slides,
+    ~init=(0, 0),
+    ~f=((c, d), (name, text)) => {
+      let (c', d') = f(name, text);
+      (c + c', d + d');
+    },
+  );
+
 let slides_agree = (~limit=?, dir, ()) => {
-  let before = Move.direct_jumps^;
-  let checked =
-    slides(~limit?, dir)
-    |> List.fold(~init=0, ~f=(acc, (name, text)) => acc + agree(name, text));
+  let (checked, direct) = over_slides(agree, slides(~limit?, dir));
   check(bool, "some targets", true, checked > 0);
   /* The control: most jumps took the direct path, so the comparison is of
      it and not only of the walk against itself. */
-  check(
-    bool,
-    "direct path taken",
-    true,
-    Move.direct_jumps^ - before > checked,
-  );
+  check(bool, "direct path taken", true, direct * 2 > checked);
 };
 
 /* Single-token tiles are shards of their own, in document order. */
@@ -152,47 +162,46 @@ let shards_agree = (name, text) =>
     let step = max(1, n / 15);
     let targets = List.filteri(all, ~f=(i, _) => i mod step == 0);
     let starts = [z0, nth_right(n / 3, z0)];
+    let checked = ref(0);
+    let direct = ref(0);
     List.iter(
       ~f=
         z =>
           List.iter(
             ~f=
-              ((id, idx)) =>
-                if (!
-                      Poly.equal(
-                        Move.jump_to_shard(z, id, idx),
-                        Move.jump_to_shard_by_walking(z, id, idx),
-                      )) {
-                  fail(
-                    sprintf(
-                      "%s: shard %d of %s differs",
-                      name,
-                      idx,
-                      Id.to_string(id),
-                    ),
-                  );
-                },
+              ((id, idx)) => {
+                incr(checked);
+                switch (Move.jump_to_shard_direct(z, id, idx)) {
+                | None => ()
+                | Some(_) as fast =>
+                  incr(direct);
+                  if (!
+                        Poly.equal(
+                          fast,
+                          Move.jump_to_shard_by_walking(z, id, idx),
+                        )) {
+                    fail(
+                      sprintf(
+                        "%s: shard %d of %s differs",
+                        name,
+                        idx,
+                        Id.to_string(id),
+                      ),
+                    );
+                  };
+                };
+              },
             targets,
           ),
       starts,
     );
-    List.length(targets);
+    (checked^, direct^);
   };
 
 let slides_shards_agree = (dir, ()) => {
-  let before = Move.direct_jumps^;
-  let checked =
-    slides(dir)
-    |> List.fold(~init=0, ~f=(acc, (name, text)) =>
-         acc + shards_agree(name, text)
-       );
+  let (checked, direct) = over_slides(shards_agree, slides(dir));
   check(bool, "some targets", true, checked > 0);
-  check(
-    bool,
-    "direct path taken",
-    true,
-    Move.direct_jumps^ - before > checked,
-  );
+  check(bool, "direct path taken", true, direct * 2 > checked);
 };
 
 /* Select.shard_range selects a term's sibling run directly. From the end
@@ -212,26 +221,14 @@ let ranges_agree = (name, text) =>
     let targets = List.filteri(all, ~f=(i, _) => i mod step == 0);
     let z = Zipper.caret_to_end(z0);
     let z_start = Zipper.caret_to_start(z0);
-    List.iter(
-      ~f=
-        ((l, r)) => {
-          let walked = Select.shard_range_by_walking(l, r, z);
-          /* the range is to the right of the caret: only the direct path
-             finds it, and it must be what the walk finds from the end */
-          let before = Select.direct_ranges^;
-          let from_start = Select.shard_range(l, r, z_start);
-          if (Select.direct_ranges^ > before
-              && Option.is_some(walked)
-              && !Poly.equal(from_start, walked)) {
-            fail(
-              sprintf(
-                "%s: range right of caret from %s differs",
-                name,
-                Id.to_string(Piece.id(l)),
-              ),
-            );
-          };
-          if (!Poly.equal(Select.shard_range(l, r, z), walked)) {
+    let direct =
+      List.count(targets, ~f=((l, r)) => {
+        /* the range is to the right of the caret: only the direct path
+           finds it, and it must be what the walk finds from the end */
+        switch (Select.shard_range_direct(l, r, z_start)) {
+        | None => false
+        | Some(_) as from_start =>
+          if (!Poly.equal(from_start, Select.shard_range_by_walking(l, r, z))) {
             fail(
               sprintf(
                 "%s: range from %s differs",
@@ -240,29 +237,71 @@ let ranges_agree = (name, text) =>
               ),
             );
           };
-        },
-      targets,
-    );
-    List.length(targets);
+          true;
+        }
+      });
+    (List.length(targets), direct);
   };
 
 let slides_ranges_agree = (dir, ()) => {
-  let before = Select.direct_ranges^;
-  let checked =
-    slides(dir)
-    |> List.fold(~init=0, ~f=(acc, (name, text)) =>
-         acc + ranges_agree(name, text)
-       );
+  let (checked, direct) = over_slides(ranges_agree, slides(dir));
   check(bool, "some targets", true, checked > 0);
-  /* ranges_agree calls shard_range twice per target (from the start and
-     from the end), and whether it takes the direct path doesn't depend on
-     the caret, so this asks that over half the targets go direct. */
-  check(
-    bool,
-    "direct path taken",
-    true,
-    Select.direct_ranges^ - before > checked,
-  );
+  /* whether a range goes direct doesn't depend on the caret, so this asks
+     that over half the targets go direct */
+  check(bool, "direct path taken", true, direct * 2 > checked);
+};
+
+/* The direct paths apply to single-token tiles outside projectors; a fast
+   path that always fell back to the walk would fail here. */
+let direct_paths_apply = () => {
+  let text = "let f = fun x -> (x + [1, (2)]) in f(3)";
+  switch (PersistentZipper.parse_text(~source="direct", ~root=Exp, text)) {
+  | None => fail("failed to parse")
+  | Some(z0) =>
+    let shards = single_shards(Zipper.zip(z0));
+    check(bool, "some single-token tiles", true, List.length(shards) > 3);
+    List.iter(
+      shards,
+      ~f=((id, idx)) => {
+        check(
+          bool,
+          "jump_to_side_of_id_direct applies",
+          true,
+          Option.is_some(Move.jump_to_side_of_id_direct(Left, z0, id)),
+        );
+        check(
+          bool,
+          "jump_to_shard_direct applies",
+          true,
+          Option.is_some(Move.jump_to_shard_direct(z0, id, idx)),
+        );
+      },
+    );
+    let term_data = MakeTerm.from_zip_for_sem(z0, ~root=Exp).term_data;
+    let single_tile_ranges =
+      Id.Map.to_alist(term_data)
+      |> List.filter_map(~f=((id, _)) =>
+           switch (TermData.extreme_ids(id, term_data)) {
+           | Some((lid, rid)) when Id.equal(lid, rid) =>
+             TermData.extremes_shards(id, term_data)
+           | _ => None
+           }
+         );
+    check(
+      bool,
+      "some single-tile terms",
+      true,
+      List.length(single_tile_ranges) > 3,
+    );
+    List.iter(single_tile_ranges, ~f=((l, r)) =>
+      check(
+        bool,
+        "shard_range_direct applies",
+        true,
+        Option.is_some(Select.shard_range_direct(l, r, z0)),
+      )
+    );
+  };
 };
 
 /* A term bounded by a single tile: Select.tile is shard_range's direct
@@ -384,6 +423,11 @@ let jump_keeps_refractors = () =>
 let tests = (
   "Move.JumpToId",
   [
+    test_case(
+      "direct paths apply to single-token tiles",
+      `Quick,
+      direct_paths_apply,
+    ),
     test_case(
       "jumps keep the editor's refractors",
       `Quick,

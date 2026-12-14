@@ -550,13 +550,11 @@ let shard_range_by_walking = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   Zipper.do_until(local(Right), pr, z);
 };
 
-/* For tests: ranges selected without walking. */
-let direct_ranges = ref(0);
-
 /* A term's extremes are siblings in one segment, so its range is the
-   sibling run from l's piece through r's, taken in one rebuild. Other
-   shapes walk; unlike the walk, this also finds l right of the caret. */
-let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
+   sibling run from l's piece through r's, taken in one rebuild. None for
+   other shapes, which walk; unlike the walk, this also finds l right of
+   the caret. */
+let shard_range_direct = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let rec take = (acc, pieces: Segment.t) =>
     switch (pieces) {
     | [] => None
@@ -569,28 +567,28 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
       {relatives: {siblings: (ls, [p, ..._] as rs), _} as relatives, _} as placed,
     )
       when piece_matches_shard(p, l) =>
-    switch (take([], rs)) {
-    | Some((range, rest)) =>
-      incr(direct_ranges);
-      Some(
-        Zipper.replace_selection(
-          Right,
-          range,
-          {
-            ...placed,
-            relatives: {
-              ...relatives,
-              siblings: (ls, rest),
-            },
-          },
-        ),
-      );
-    | None => shard_range_by_walking(l, r, z)
-    }
+    let+ (range, rest) = take([], rs);
+    Zipper.replace_selection(
+      Right,
+      range,
+      {
+        ...placed,
+        relatives: {
+          ...relatives,
+          siblings: (ls, rest),
+        },
+      },
+    );
   | Some(_)
-  | None => shard_range_by_walking(l, r, z)
+  | None => None
   };
 };
+
+let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) =>
+  switch (shard_range_direct(l, r, z)) {
+  | Some(_) as range => range
+  | None => shard_range_by_walking(l, r, z)
+  };
 
 /* Select a term by its id using term_data extremes, without
  * needing to navigate to the term first. current_term ends here; `term`

@@ -121,17 +121,16 @@ let jump_to_side_of_id_by_walking = (d: Direction.t, z, id): option(t) => {
     ? Some(z) : do_until(local(ByToken, Direction.toggle(d)), at_piece, z);
 };
 
-/* For tests: jumps made without walking. */
-let direct_jumps = ref(0);
-
 /* Where the walk above ends, without walking: `local` steps into tiles but
    not projectors, so it stops at the one boundary beside the piece in its
-   own segment, which Zipper.unzip_to_id builds. Ids in projectors walk. */
+   own segment, which Zipper.unzip_to_id builds. None for ids in
+   projectors, which walk. */
+let jump_to_side_of_id_direct = (d: Direction.t, z, id): option(t) =>
+  Zipper.unzip_to_id(~side=d, id, z);
+
 let jump_to_side_of_id = (d: Direction.t, z, id): option(t) =>
-  switch (Zipper.unzip_to_id(~side=d, id, z)) {
-  | Some(_) as placed =>
-    incr(direct_jumps);
-    placed;
+  switch (jump_to_side_of_id_direct(d, z, id)) {
+  | Some(_) as placed => placed
   | None => jump_to_side_of_id_by_walking(d, z, id)
   };
 
@@ -188,16 +187,21 @@ let jump_to_shard_by_walking =
 
 /* As for jump_to_side_of_id: when the shard is a piece of its own (a
    single-token tile, or a split one), the walk stops just left of it.
-   Other cases, e.g. a boundary inside an intact multi-token tile, walk. */
-let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) =>
+   None in other cases, e.g. a boundary inside an intact multi-token tile,
+   which walk. */
+let jump_to_shard_direct = (z: t, tile_id: Id.t, shard_idx: int): option(t) =>
   switch (Zipper.unzip_to_piece(~side=Left, is_shard(tile_id, shard_idx), z)) {
   | Some(zp) =>
     switch (Zipper.generalized_neighbors(zp)) {
-    | (_, Some(p)) when is_shard(tile_id, shard_idx, p) =>
-      incr(direct_jumps);
-      Some(zp);
-    | (_, Some(_) | None) => jump_to_shard_by_walking(z, tile_id, shard_idx)
+    | (_, Some(p)) when is_shard(tile_id, shard_idx, p) => Some(zp)
+    | (_, Some(_) | None) => None
     }
+  | None => None
+  };
+
+let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) =>
+  switch (jump_to_shard_direct(z, tile_id, shard_idx)) {
+  | Some(_) as placed => placed
   | None => jump_to_shard_by_walking(z, tile_id, shard_idx)
   };
 
