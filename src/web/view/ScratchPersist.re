@@ -264,24 +264,25 @@ let offered_key = (prefix: string): string => prefix ++ ":_shipped";
 
 /* [prefix]'s stored deck, with each slide shipped since it was last
    offered one, after the shipped slide before it, and stored so. A slide
-   offered before and since deleted stays deleted */
+   offered before and since deleted stays deleted. A deck not stored yet
+   is the shipped slides: each counts as offered */
 let load_meta_with_shipped =
-    (prefix: string, ~shipped: list(string)): option(slide_meta) =>
+    (prefix: string, ~shipped: list(string)): option(slide_meta) => {
+  let offered =
+    HazelDB.kv_get_sexp(offered_key(prefix), offered_of_sexp)
+    |> Option.value(~default=[]);
+  if (!List.equal(String.equal, offered, shipped)) {
+    HazelDB.kv_save_sexp(offered_key(prefix), sexp_of_offered, shipped);
+  };
   Option.map(
     load_meta(prefix),
     ~f=meta => {
-      let offered =
-        HazelDB.kv_get_sexp(offered_key(prefix), offered_of_sexp)
-        |> Option.value(~default=[]);
       let has = (l, n) => List.mem(l, n, ~equal=String.equal);
       let fresh =
         List.filter(
           ~f=n => !has(meta.names, n) && !has(offered, n),
           shipped,
         );
-      if (!List.equal(String.equal, offered, shipped)) {
-        HazelDB.kv_save_sexp(offered_key(prefix), sexp_of_offered, shipped);
-      };
       let names =
         List.fold(
           fresh,
@@ -312,6 +313,7 @@ let load_meta_with_shipped =
       };
     },
   );
+};
 
 /* per content key, a stamp each write of the slide's stored content (or
    its keys moving or going) renews: what is derived from a slide as

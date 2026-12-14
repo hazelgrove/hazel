@@ -448,6 +448,29 @@ let shipped_slides = () => {
     ["a", "mine", "c", "d"],
     load(["a", "b", "c", "d"]),
   );
+  /* a new user's deck: stored on its first save, once a slide is gone */
+  Web.HazelDB.kv_clear();
+  check(
+    bool,
+    "nothing stored",
+    true,
+    Option.is_none(
+      P.load_meta_with_shipped("shiptest", ~shipped=["a", "b"]),
+    ),
+  );
+  P.save_meta(
+    "shiptest",
+    {
+      current: 0,
+      names: ["a"],
+    },
+  );
+  check(
+    list(string),
+    "deleted in the first session, stays so",
+    ["a"],
+    load(["a", "b"]),
+  );
 };
 
 let tests = (
