@@ -340,7 +340,15 @@ let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
       ds.merged, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
       switch (info) {
       | InfoExp({user_term: {term: EmptyHole, _}, _}) => Some(id)
-      | _ => acc
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoDrv(_)
+      | Secondary(_) => acc
       }
     )
     |> Option.value_exn;
@@ -808,6 +816,15 @@ let type_deps = [
       "type T = [Int] in\nlet a : T = [1] in\ntype T = Bool in\nlet z : T = true in\n9",
       /* the first T and a; the second T shadows it, so z stays clean */
       [token("Int", "Float") |> analyzed(2)],
+    ),
+  ),
+  test_case(
+    "a shadowed alias still read through a value",
+    `Quick,
+    script(
+      "type T = Int in\nlet a : T = 1 in\ntype T = Bool in\nlet b = a in\nb + 1",
+      /* b's type names the first T, though the second shadows it */
+      [token("Int", "Float")],
     ),
   ),
   test_case(

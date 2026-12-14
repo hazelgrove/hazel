@@ -362,15 +362,33 @@ let untag = (n: string): string =>
   String.is_prefix(n, ~prefix="#")
     ? String.sub(n, ~pos=1, ~len=String.length(n) - 1) : n;
 
-/* the type variables [ty] mentions, as written */
+/* a type binding has two keys: its site, which a resolved type names
+   it by, and its written name, which a written reference matches. an
+   alias shadows only the written key: a type below it can still name
+   the earlier binding's site, through a value of that type */
+let site_key = (v: TyVar.t): option(string) =>
+  switch (TyVar.site(v)) {
+  | Some(Binder(id)) => Some(TyVar.written(v) ++ "@" ++ Id.to_string(id))
+  | Some(Builtin)
+  | Some(Opened(_))
+  | None => None
+  };
+let binding_keys = (v: TyVar.t): list(string) => [
+  TyVar.written(v),
+  ...Option.to_list(site_key(v)),
+];
+
+/* the type variables [ty] mentions: a resolved one by its site */
 let tvar_names = (ty: Typ.t): list(string) =>
-  List.map(Typ.free_vars(ty), ~f=TyVar.written);
+  List.map(Typ.free_vars(ty), ~f=v =>
+    Option.value(site_key(v), ~default=TyVar.written(v))
+  );
 
 /* type-side names an export ENTRY involves (the ctor's typ mentions
    its sum name — case scrutinee infos mention the sum, not the ctor) */
 let tnames_of_entry = (e: Ctx.entry): list(string) =>
   switch (e) {
-  | TVarEntry({name, _}) => [TyVar.written(name)]
+  | TVarEntry({name, _}) => binding_keys(name)
   | ConstructorEntry({name, typ, _}) => [
       ctor_key(TyVar.written(name)),
       ...tvar_names(typ),
@@ -400,7 +418,24 @@ let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
   let f_typ = (cont, ty: Typ.t) => {
     switch (Typ.term_of(ty)) {
     | Var(v) => add([TyVar.written(v)])
-    | _ => ()
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => ()
     };
     cont(ty);
   };
@@ -431,14 +466,21 @@ let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
     | InfoPat({ty, elab_syn_ty, _}) =>
       add(tvar_names(ty));
       add(tvar_names(elab_syn_ty));
-    | _ => ()
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => ()
     }
   );
   List.dedup_and_sort(~compare=Poly.compare, acc^);
 };
 
 /* drop dirty type-side names this item's exports rebind in the same
-   namespace: an alias shadows a type, a constructor a constructor */
+   namespace: an alias shadows a type's written name (not its site), a
+   constructor a constructor */
 let tshadow = (exports: list(Ctx.entry), dirty: list(string)) => {
   let bound =
     List.filter_map(
@@ -469,10 +511,14 @@ let ttransit =
             | Ctx.TVarEntry({name, kind: Singleton(def), _}) =>
               List.exists(
                 ~f=v => List.mem(dirty, v, ~equal=Poly.equal),
-                tvar_names(def),
+                tvar_names(def)
+                @ List.map(Typ.free_vars(def), ~f=TyVar.written),
               )
-                ? [TyVar.written(name)] : []
-            | _ => []
+                ? binding_keys(name) : []
+            | TVarEntry({kind: Abstract, _})
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => []
             },
         exports,
       );
@@ -1485,7 +1531,13 @@ let type_member_unmet = (it: item): bool =>
               | _ => false,
             marks,
           )
-        | _ => false
+        | Some(
+            InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
+            InfoMPat(_) |
+            InfoDrv(_) |
+            Secondary(_),
+          )
+        | None => false
         },
     it.d_error_ids,
   );
@@ -1544,7 +1596,14 @@ let names_meet = (~ana_items: list(Sig.t), items: list(Mod.t)): bool => {
               vs,
               SSet.add(TyVar.written(n), ts),
             )
-          | _ => (
+          | ModType({term: Invalid(_) | EmptyHole | MultiHole(_), _}, _)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | ModLet(_)
+          | ModExp(_)
+          | ModuleMod(_)
+          | ModVal(_) => (
               List.fold_left(
                 ~f=(vs, x) => SSet.add(x, vs),
                 ~init=vs,
