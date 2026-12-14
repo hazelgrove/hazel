@@ -18,12 +18,12 @@ module Model = {
       List.map2(
         TutorialMode.Model.unpersist(~settings, ~instructor_mode),
         persistent.exercise_data |> List.map(snd),
-        TutorialSettings.lessons,
+        Lazy.force(TutorialSettings.lessons),
       );
     let current =
       ListUtil.findi_opt(
         (spec: Tutorial.spec) => spec.id == persistent.cur_exercise,
-        TutorialSettings.lessons,
+        Lazy.force(TutorialSettings.lessons),
       )
       |> Option.map(fst)
       |> Option.value(~default=0);
@@ -46,7 +46,7 @@ module StoreTutorialKey =
     type t = Haz3lcore.Id.t;
     /* Lesson 0, so keep "Basics / Holes" first in Slides.re. */
     let default = () =>
-      List.nth(TutorialSettings.lessons, 0) |> Tutorial.id_of;
+      List.nth(Lazy.force(TutorialSettings.lessons), 0) |> Tutorial.id_of;
     let key = Store.CurrentTutorial;
   });
 module Store = {
@@ -88,7 +88,8 @@ module Store = {
     let exercise = List.nth(model.exercises, model.current);
     save_exercise(exercise, ~instructor_mode);
     let key =
-      List.nth(TutorialSettings.lessons, model.current) |> Tutorial.id_of;
+      List.nth(Lazy.force(TutorialSettings.lessons), model.current)
+      |> Tutorial.id_of;
     StoreTutorialKey.save(key);
   };
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -101,7 +102,7 @@ module Store = {
           let key = Tutorial.id_of(spec);
           (key, load_exercise(~settings, key, spec, ~instructor_mode));
         },
-        TutorialSettings.lessons,
+        Lazy.force(TutorialSettings.lessons),
       );
     {
       cur_exercise,
@@ -117,7 +118,7 @@ module Store = {
             let key = Tutorial.id_of(spec);
             (key, load_exercise(~settings, key, spec, ~instructor_mode));
           },
-          TutorialSettings.lessons,
+          Lazy.force(TutorialSettings.lessons),
         ),
     }
     |> sexp_of_exercise_export
@@ -159,7 +160,7 @@ module Store = {
         let _ = init_exercise(~settings, spec, ~instructor_mode);
         ();
       },
-      TutorialSettings.lessons,
+      Lazy.force(TutorialSettings.lessons),
     );
   };
 };

@@ -81,7 +81,7 @@ let doc_slide_cases =
    its own source. A hole regrout does not re-insert fails here.
    `hazel tutorial-verify --verbose` prints the diff. */
 let tutorial_lesson_cases =
-  Web.TutorialText.all
+  Lazy.force(Web.TutorialText.all)
   |> List.concat_map((spec: Web.Tutorial.spec) =>
        [
          (spec.title ++ " (impl)", Sort.Exp, () => spec.your_impl),

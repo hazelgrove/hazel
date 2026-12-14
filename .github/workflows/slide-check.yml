@@ -1,0 +1,100 @@
+# (^ticket(1018)) Gnome World's slide in real Chrome: scripts/slide_check.mjs loads it, holds keys, and reports the
+# frame counters, the console and screenshots (the browser pane's smaller stack overflows on the big game slides).
+name: Game slide in Chrome
+
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: "keys held in turn, key:ms,... (q turns the water on or off)"
+        required: false
+        default: ""
+  push:
+    branches:
+      - "trial/1018-gnome-world"
+      - "trial/1018-gnome-world-water"
+      - "trial/1018-gnome-world-water2"
+      - "trial/1018-gnome-world-ffix"
+
+concurrency:
+  group: slide-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build Release, with names and source lines, so the load's profile names its functions
+        run: |
+          export DUNE_CACHE=enabled
+          sed -i 's/(flags (:standard)))))/(flags (:standard --pretty --debuginfo)))))/' src/web/dune
+          dune build src --profile release
+      - name: The game slides' static errors, and how long their type check takes (^ticket(1023))
+        run: |
+          export DUNE_CACHE=enabled
+          dune build src/CLI/cli.bc.js --profile release
+          cp hazel-programs/docs/livelits/gnome-dig.hz /tmp/gnome-dig.hz
+          # (the generator reads Gnome World's rules from a checkout CI lacks: the other layouts are committed beside it)
+          cp hazel-programs/docs/livelits/gnome-world.hz /tmp/gnome-world-current.hz
+          cp scripts/livelit-slides/layouts/gnome-world-none.hz /tmp/
+          for f in gnome-world-current gnome-world-none gnome-dig; do
+            echo "== $f"
+            /usr/bin/time -f "$f: %e s, %M KB" node --stack-size=65500 -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js analyze /tmp/$f.hz 2>&1 | head -60 || true
+          done
+      - name: Serve the build
+        run: |
+          nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
+          for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
+      - name: The slide, played
+        run: |
+          mkdir -p /tmp/sc && cd /tmp/sc && npm init -y > /dev/null && npm i --silent puppeteer-core@23.11.1
+          cp $GITHUB_WORKSPACE/scripts/slide_check.mjs /tmp/sc/
+          # (water, 12-14) the same play with the water off, then q and the water on: first standing while every block is awake
+          # (300 steps once made), then the same moves again
+          OFF="none:3000,ArrowRight:2500,ArrowRight:2500,x:1500,ArrowDown:1500,r:200,ArrowUp:1500,ArrowRight:3000,r:200,none:2000"
+          # (water2) c: 20 steps of the water both ways (the box round the awake blocks, and the whole window), compared to the bit
+          ON="q:200,none:3000,c:100,none:3000,none:3000,ArrowLeft:2500,x:1500,ArrowDown:3000,c:100,r:200,ArrowUp:1500,ArrowRight:3000,r:200,none:3000"
+          PLAN="${{ inputs.plan }}"; [ -n "$PLAN" ] || PLAN="$OFF,$ON"
+          PROFILE=1 node /tmp/sc/slide_check.mjs http://localhost:8111 $GITHUB_WORKSPACE/slide-check livelits-gnome-world "$PLAN" 2>&1 | tee $GITHUB_WORKSPACE/slide-check.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: slide-check
+          path: |
+            slide-check
+            slide-check.log
+            serve.log
+
+  Firefox:
+    # (Matthew's Firefox, 2026-12-12: "Exception during Calculate: Stack overflow") the game slides in Firefox, its stack
+    # smaller than Chrome's; a build with names and source lines, so an exception's stack names the recursion
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build Release, with names and source lines (--pretty --debuginfo)
+        run: |
+          export DUNE_CACHE=enabled
+          sed -i 's/(flags (:standard)))))/(flags (:standard --pretty --debuginfo)))))/' src/web/dune
+          grep -n "debuginfo" src/web/dune
+          dune build src --profile release
+      - name: Serve the build
+        run: |
+          nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
+          for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
+      - name: The game slides in Firefox
+        run: |
+          firefox --version; geckodriver --version | head -1
+          python3 scripts/slide_check_firefox.py --port 8111 --out ff-check livelits-gnome-world livelits-pinball-foreign-model 2>&1 | tee ff-check.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: slide-check-firefox
+          path: |
+            ff-check
+            ff-check.log
+            serve.log

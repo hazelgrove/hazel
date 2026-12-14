@@ -6,5 +6,6 @@
 - `make_ops.py <World draw module>`: one of Gnome world's drawing modules (`~/hazeljs-examples-ports/world/draw`,
   branch `draw-ports`) made pure: its buffer the list of numbers written so far, which each function takes and returns.
 - `make_dig.py <out.hz>`: the Gnome Dig slide (`gnome-dig.hz`), World's gnome drawn on a `<hazel-canvas>`.
+- `make_world.py <out.hz>`: the Gnome World slide (`gnome-world.hz`, ^ticket(1018)), built bit by bit from Gnome world's rules and drawing, its model foreign.
 
 Keep comments out of expressions, and a quote in a comment closed on its own line (hazelgrove/hazel#3017).

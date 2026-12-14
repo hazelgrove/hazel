@@ -1,0 +1,52 @@
+# (^ticket(1018), 12-14, trial branch only) Gnome World's load in Chrome, phase by phase: the benchmark timeline and
+# CPU profiles (pretty build), and the time to the first frame, three cold loads each, in the --pretty --debuginfo
+# build the speedrun uses and the plain release build build.hazel.org serves.
+name: Gnome World load timeline
+on:
+  push:
+    branches: ["trial/1018-gw-load"]
+  workflow_dispatch:
+jobs:
+  Load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [pretty, plain]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build Release
+        run: |
+          export DUNE_CACHE=enabled
+          if [ "${{ matrix.flavor }}" = pretty ]; then
+            sed -i 's/(flags (:standard)))))/(flags (:standard --pretty --debuginfo)))))/' src/web/dune
+          fi
+          dune build src --profile release
+          ls -la _build/default/src/web/www/*.js | head
+      - name: Serve
+        run: |
+          nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
+          for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
+      - name: Timeline
+        if: matrix.flavor == 'pretty'
+        timeout-minutes: 15
+        run: |
+          mkdir -p /tmp/sc && cd /tmp/sc && npm init -y > /dev/null && npm i --silent puppeteer-core@23.11.1
+          cp $GITHUB_WORKSPACE/scripts/load_timeline.mjs /tmp/sc/
+          PROFILE=1 BENCH=1 node /tmp/sc/load_timeline.mjs http://localhost:8111 $GITHUB_WORKSPACE/out livelits-gnome-world 2>&1 | tee $GITHUB_WORKSPACE/timeline.log
+      - name: Cold loads, no profile
+        timeout-minutes: 15
+        run: |
+          mkdir -p /tmp/sc && cd /tmp/sc && [ -d node_modules/puppeteer-core ] || { npm init -y > /dev/null && npm i --silent puppeteer-core@23.11.1; }
+          cp $GITHUB_WORKSPACE/scripts/load_timeline.mjs /tmp/sc/
+          REPEAT=4 node /tmp/sc/load_timeline.mjs http://localhost:8111 $GITHUB_WORKSPACE/out-cold livelits-gnome-world 2>&1 | grep -E "^== run|first frames" | tee $GITHUB_WORKSPACE/cold.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: gw-load-${{ matrix.flavor }}
+          path: |
+            out
+            timeline.log
+            cold.log

@@ -79,6 +79,9 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     ("Gnome Dig", [%blob "gnome-dig.hz"]),
     /* the same, its use's model kept foreign */
     ("Gnome Dig, Foreign Model", [%blob "gnome-dig-aside.hz"]),
+    /* (^ticket(1018)) Gnome World, bit by bit: its rules as a livelit, its
+       model foreign; level 1's land, the gnome's step and a scrolling camera */
+    ("Gnome World", [%blob "gnome-world.hz"]),
   ]
   |> List.map(((name, text)) =>
        (

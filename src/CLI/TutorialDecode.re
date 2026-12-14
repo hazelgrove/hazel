@@ -1,6 +1,6 @@
 /*
  * TutorialDecode: the inverse of Web.TutorialText. Reads the in-memory
- * Tutorial.spec list (Web.TutorialSettings.lessons) and emits the
+ * Tutorial.spec list (Lazy.force(Web.TutorialSettings.lessons)) and emits the
  * @prompt/@code/@test/@solution/... .hzt text format it was loaded from, using
  * MarkerParse to render the editor zippers as text.
  *
@@ -95,12 +95,12 @@ let print_matching = (substr: string): unit =>
         print_string(decode_spec(spec));
         print_endline("");
       },
-    Web.TutorialSettings.lessons,
+    Lazy.force(Web.TutorialSettings.lessons),
   );
 
 let write_all = (dir: string): unit => {
   ensure_dir(dir);
-  let specs = Web.TutorialSettings.lessons;
+  let specs = Lazy.force(Web.TutorialSettings.lessons);
   List.iteri(
     (i, spec) => {
       /* Only the leaf: kebab maps the SlidePath separator to dashes, so a
@@ -165,7 +165,7 @@ let verify = (verbose: bool): unit => {
           }
         ),
       (0, 0),
-      Web.TutorialSettings.lessons,
+      Lazy.force(Web.TutorialSettings.lessons),
     );
   Printf.printf(
     "\n%d/%d slides round-trip cleanly (%d mismatched)\n",

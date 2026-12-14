@@ -450,7 +450,7 @@ module Update = {
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_specs=TutorialSettings.lessons,
+        ~tutorial_specs=Lazy.force(TutorialSettings.lessons),
       );
       Store.load() |> return;
     | ExportForInit =>
