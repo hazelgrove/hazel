@@ -46,7 +46,7 @@ jobs:
           python3 - <<'PY'
           import json, os, statistics as st
           rows=[json.loads(l.split(' ',1)[1]) for l in open(os.environ['GITHUB_WORKSPACE']+'/ab.log') if l.startswith('PHASES')]
-          for k in ['first','modules_at','model','calc0','statics','post']:
+          for k in ['first','modules_at','theme','model','calc0','statics','post']:
             a=[r[k] for r in rows if r['label']=='base']; b=[r[k] for r in rows if r['label']=='fix']
             print(f"{k:11s} base median {st.median(a):7.0f}  fix median {st.median(b):7.0f}  change {st.median(b)-st.median(a):+6.0f} ms   base {a}  fix {b}")
           PY

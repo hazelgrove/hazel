@@ -86,7 +86,7 @@ for (let run = 1; run <= repeat; run++) {
     const at = (w) => { const m = one(w); return m ? Math.round(m.at) : -1; };
     const views = r.marks.filter((m) => m.what === "view" && m.at <= first).map((m) => Math.round(m.ms));
     const calcs = r.marks.filter((m) => m.what === "calculate" && m.at <= first).map((m) => Math.round(m.ms));
-    console.log(`PHASES ${JSON.stringify({ label: process.env.LABEL || "", first: Math.round(first), modules_at: at("boot: modules initialized"),
+    console.log(`PHASES ${JSON.stringify({ label: process.env.LABEL || "", first: Math.round(first), modules_at: at("boot: modules initialized"), theme: at("boot: model loaded") - at("boot: IndexedDB loaded"),
       model: ms("boot: model loaded"), calc0: ms("boot: first calculate, no dynamics"), statics: ms("statics"), views, calcs,
       post: ms("post to worker"), bytes: (one("post to worker") || {}).bytes })}`);
   }
