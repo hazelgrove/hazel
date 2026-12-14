@@ -757,10 +757,51 @@ let tests = (
       "dropping results keeps an open stepper and clears its caches",
       `Quick,
       () => {
+        /* A two-step tree whose every derived cache is filled. */
+        let cached_step =
+            (next_step: option(StepperBase.step_model))
+            : StepperBase.step_model => {
+          ...StepperBase.init_step,
+          expr: Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
+          hidden: Util.Calc.Calculated(false),
+          proof_validity: Util.Calc.Calculated(Some(true)),
+          editor_info_map: Util.Calc.Calculated(Language.Id.Map.empty),
+          next_step,
+        };
         let stepper: StepperView.Model.t = {
           cached_elab_subst:
             Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
-          root: StepperBase.init_step,
+          root: cached_step(Some(cached_step(None))),
+        };
+        let rec caches_cleared = (s: StepperBase.step_model): bool =>
+          Poly.equal(s.expr, Util.Calc.Pending)
+          && Poly.equal(s.editor, Util.Calc.Pending)
+          && Poly.equal(s.hidden, Util.Calc.Pending)
+          && Poly.equal(s.proof_validity, Util.Calc.Pending)
+          && Poly.equal(s.editor_info_map, Util.Calc.Pending)
+          && Option.for_all(s.next_step, ~f=caches_cleared);
+        let check_stepper = (label: string, s: StepperView.Model.t) => {
+          check(
+            bool,
+            label ++ ": steps kept (same persisted form)",
+            true,
+            Poly.equal(
+              StepperView.Model.persist(s),
+              StepperView.Model.persist(stepper),
+            ),
+          );
+          check(
+            bool,
+            label ++ ": elaboration cache cleared",
+            true,
+            Poly.equal(s.cached_elab_subst, Util.Calc.Pending),
+          );
+          check(
+            bool,
+            label ++ ": every step's caches cleared",
+            true,
+            caches_cleared(s.root),
+          );
         };
         let model: EvalResult.Model.t = {
           ...EvalResult.Model.init,
@@ -770,19 +811,7 @@ let tests = (
         };
         let dropped = EvalResult.Model.drop_results(model);
         switch (dropped.display) {
-        | Stepper(s) =>
-          check(
-            bool,
-            "stepper steps kept",
-            true,
-            phys_equal(s.root, stepper.root),
-          );
-          check(
-            bool,
-            "stepper elaboration cache cleared",
-            true,
-            Poly.equal(s.cached_elab_subst, Util.Calc.Pending),
-          );
+        | Stepper(s) => check_stepper("open stepper", s)
         | Evaluation(_) => fail("stepper was replaced by evaluation")
         };
         check(
@@ -796,6 +825,45 @@ let tests = (
           "pending eval ids dropped",
           true,
           List.is_empty(dropped.pending_eval_ids),
+        );
+        /* Theorem cells hold a stepper per theorem even with no stepper
+           open; those steps' caches are dropped too. */
+        let thm_id = Haz3lcore.Id.mk();
+        let thm: Theorems.Model.theorem = {
+          ...Theorems.Model.theorem_init("rev_rev"),
+          ctx: Util.Calc.Calculated(Language.Ctx.empty),
+          stepper_view: stepper,
+        };
+        let with_thm: EvalResult.Model.t = {
+          ...EvalResult.Model.init,
+          theorems: {
+            thm_map: Language.Id.Map.singleton(thm_id, thm),
+            thms: Util.Calc.Calculated([thm_id]),
+          },
+        };
+        let dropped = EvalResult.Model.drop_results(with_thm);
+        switch (Language.Id.Map.find(dropped.theorems.thm_map, thm_id)) {
+        | Some(t) =>
+          check(
+            bool,
+            "theorem context cleared",
+            true,
+            Poly.equal(t.ctx, Util.Calc.Pending),
+          );
+          check_stepper("theorem stepper", t.stepper_view);
+        | None => fail("theorem was dropped")
+        };
+        check(
+          bool,
+          "a cell with no stepper and no theorems drops to init",
+          true,
+          phys_equal(
+            EvalResult.Model.drop_results({
+              ...EvalResult.Model.init,
+              pending_eval_ids: [marker_id],
+            }),
+            EvalResult.Model.init,
+          ),
         );
       },
     ),
