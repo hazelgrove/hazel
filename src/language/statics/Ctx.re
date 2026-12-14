@@ -421,7 +421,7 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
     | 1 => List.length(ctx_after.entries) - List.length(ctx_before.entries)
     | 2 =>
       let rec walk = (n, entries) =>
-        if (phys_equal(entries, ctx_before.entries)) {
+        if (entries === ctx_before.entries) {
           Some(n);
         } else {
           switch (entries) {

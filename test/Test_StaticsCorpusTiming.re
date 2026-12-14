@@ -26,7 +26,7 @@ let term_of = (src: string): Exp.t => {
 let modes = [(1, "dev-lengths"), (2, "walk-3265"), (0, "size-2469")];
 
 let run = () =>
-  List.iter(programs, ~f=((name, path)) =>
+  List.iter(((name, path)) =>
     switch (CorpusUtil.read_file(path), CorpusUtil.read_file("../" ++ path)) {
     | (None, None) =>
       print_endline("STATICS-CORPUS-ERROR " ++ name ++ " unread")
@@ -35,7 +35,7 @@ let run = () =>
       switch (term_of(src)) {
       | exception exn =>
         print_endline(
-          "STATICS-CORPUS-ERROR " ++ name ++ " " ++ Exn.to_string(exn),
+          "STATICS-CORPUS-ERROR " ++ name ++ " " ++ Printexc.to_string(exn),
         )
       | e =>
         let ctx0 = Builtins.ctx_init(Some(Int));
@@ -51,7 +51,7 @@ let run = () =>
               let t0 = now();
               let (_, _, m) = analyze();
               let ms = now() -. t0;
-              sizes := [Id.Map.length(m), ...sizes^];
+              sizes := [Id.Map.cardinal(m), ...sizes^];
               if (round > 0) {
                 print_endline(
                   Printf.sprintf(
@@ -60,7 +60,7 @@ let run = () =>
                     String.length(src),
                     label,
                     round,
-                    Id.Map.length(m),
+                    Id.Map.cardinal(m),
                     ms,
                   ),
                 );
