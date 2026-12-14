@@ -137,15 +137,18 @@
           });
           setTimeout(function () { el.classList.add("fade"); }, 8000);
         };
-        /* The editor replaces the loading screen: that frame is drawn after
-           this task's animation frame callbacks. */
+        /* The editor replaces the loading screen: that frame is drawn right
+           after the next animation frame callback, which ends the list (and
+           draws it, in the same frame). Not a timeout after it: on the game
+           slides, the work after the first display holds a timeout back by
+           seconds after the frame is on screen. */
         var watch = new MutationObserver(function () {
           if (document.body.contains(loading)) return;
           watch.disconnect();
           window.hazelLoadPhase("drawing");
           el.classList.add("done");
           document.body.appendChild(el);
-          requestAnimationFrame(function () { setTimeout(finish, 0); });
+          requestAnimationFrame(finish);
         });
         watch.observe(document.body, { childList: true, subtree: true });
         render();
