@@ -52,7 +52,8 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    Default: local-first (try local sort, fall back to parent).
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
-   - Mod context falls back to Exp since bare expressions are valid module items */
+   - Mod context (local, or the parent's when Mod can't expand the token)
+     falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
@@ -66,16 +67,21 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
     switch (Form.Expansion.try_get(local_sort, t)) {
     | Some(_) => local_sort
     | None =>
-      /* In Mod context, try Exp since bare expressions are valid module items.
-         This mirrors remold_mod which also falls back to Exp. */
-      if (local_sort == Sort.Mod) {
-        switch (Form.Expansion.try_get(Exp, t)) {
-        | Some(_) => Exp
-        | None => parent_sort
-        };
-      } else {
-        parent_sort;
-      }
+      /* In Mod context, here or the parent's, try Exp since bare
+         expressions are valid module items. This mirrors remold_mod
+         which also falls back to Exp. With a Mod parent, Mod's own
+         expansions (`let`, `type`, `module`) still win over Exp's. */
+      let local_mod = local_sort == Sort.Mod;
+      let parent_mod_no_expansion =
+        parent_sort == Sort.Mod
+        && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
+      switch (
+        local_mod || parent_mod_no_expansion
+          ? Form.Expansion.try_get(Exp, t) : None
+      ) {
+      | Some(_) => Exp
+      | None => parent_sort
+      };
     };
   };
 };
@@ -549,37 +555,16 @@ let segment_text = (content: Segment.t): string =>
     content,
   );
 
-/* Text actually covered by the selection. A char-level selection keeps whole
- * pieces in `selection.content`, with the real boundaries recorded as Inner
- * offsets, so trim the unselected head/tail of the boundary tokens. */
-let selected_text = (z: t): string => {
-  let content = z.selection.content;
-  let text = segment_text(content);
-  let (left_offset, right_offset) = Zipper.char_selection_offsets(z);
-  let trim = (n: int, s: string) =>
-    Token.split_nth(s, max(0, min(n, Token.length(s))));
-  let drop_left =
-    switch (left_offset, content) {
-    | (Some(n), [p, ..._]) when Option.is_some(Piece.token_of(p)) => n + 1
-    | _ => 0
-    };
-  let drop_right =
-    switch (right_offset, List.last(content)) {
-    | (Some(n), Some(p)) =>
-      switch (Piece.token_of(p)) {
-      | Some(tok) => Token.length(tok) - (n + 1)
-      | None => 0
-      }
-    | _ => 0
-    };
-  let text = snd(trim(drop_left, text));
-  fst(trim(Token.length(text) - drop_right, text));
-};
+/* Text actually covered by the selection: a char-level selection keeps whole
+ * boundary pieces in `selection.content`, so trim their unselected parts. */
+let selected_text = (z: t): string =>
+  Zipper.trim_selected_text(z, segment_text(z.selection.content));
 
 /* Check if text is valid for wrapping in the given delimiter.
- * Rejects text containing the delimiter char or newlines. */
+ * Comments allow linebreaks; strings and labels remain single-line. */
 let is_valid_quote_content = (delim: string, text: string): bool =>
-  !String.contains(text, '\n') && !String.contains(text, delim.[0]);
+  (Token.is_comment_delim(delim) || !String.contains(text, '\n'))
+  && !String.contains(text, delim.[0]);
 
 /* Wrap selection in a quote delimiter (string, label, or comment).
  * Returns None if the text contains invalid characters, causing
@@ -662,8 +647,31 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
       Some(z)
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
+      let char =
+        if (auto_indent && char == "\n" && Token.is_comment(t)) {
+          let (prefix, _) = Token.split_nth(t, idx);
+          let lines = String.split(prefix, ~on='\n');
+          let indent =
+            if (List.length(lines) == 1) {
+              let measured =
+                Measured.of_segment(
+                  Zipper.unselect_and_zip(z),
+                  Id.Map.empty,
+                  Id.Map.empty,
+                );
+              switch (Zipper.generalized_neighbor(Right, z)) {
+              | Some(p) => Measured.find_p(p, measured).origin.col
+              | None => 0
+              };
+            } else {
+              Token.leading_spaces(List.last_exn(lines));
+            };
+          "\n" ++ String.make(indent, ' ');
+        } else {
+          char;
+        };
       let new_token = Token.insert_nth(idx, char, t);
-      let z = Caret.set(Inner(idx), z);
+      let z = Caret.set(Inner(idx + Token.length(char) - 1), z);
       Token.is_potential_token(new_token)
         ? z
           |> replace_shard_inplace(Right, new_token, ~root)
@@ -690,6 +698,8 @@ let go =
       ~root,
     )
     : option(t) => {
+  /* Grapheme segmentation keeps a CRLF pair together during paste. */
+  let char = char == "\r\n" ? "\n" : char;
   let+ z = go(~auto_indent, char, z, ~root);
   let z = Triggers.insert(~ci, z);
   let z =

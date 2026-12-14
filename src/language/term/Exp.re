@@ -393,6 +393,58 @@ let rec is_fun = (e: t) => {
   };
 };
 
+/* Whether the term is itself a module (not looking through parens). */
+let is_module = (e: t): bool =>
+  switch (e.term) {
+  | Module(_) => true
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | ListLit(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | TupLabel(_)
+  | Dot(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Fun(_)
+  | TypFun(_)
+  | Closure(_)
+  | BuiltinFun(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | ModuleExp(_) => false
+  };
+
 let rec is_tuple_of_functions = (e: t) =>
   is_fun(e)
   || (
