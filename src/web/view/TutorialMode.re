@@ -189,7 +189,7 @@ module Update = {
         editors:
           Tutorial.put_main_editor(~selection=pos, model.editors, new_editor),
       }
-      |> Updated.return;
+      |> Updated.return(~history_label="Reset tutorial editor");
     | ResetTutorial =>
       let new_editors =
         Tutorial.map(
@@ -201,7 +201,7 @@ module Update = {
         ...model,
         editors: new_editors,
       }
-      |> Updated.return;
+      |> Updated.return(~history_label="Reset tutorial");
     | Change_report_view =>
       Updated.return_quiet({
         ...model,

@@ -68,6 +68,7 @@ let return_quiet =
       ~scroll=Never,
       ~logged=false,
       ~historic=false,
+      ~history_label=?,
       model: 'a,
     ) => {
   {
@@ -77,7 +78,7 @@ let return_quiet =
     scroll,
     logged,
     historic,
-    history_label: None,
+    history_label,
   };
 };
 

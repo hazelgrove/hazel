@@ -167,20 +167,23 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return({
+      {
         ...model,
         title,
-      })
+      }
+      |> Updated.return(~history_label="Edit theorem title")
     | UpdateModuleName(module_name) =>
-      Updated.return({
+      {
         ...model,
         module_name,
-      })
+      }
+      |> Updated.return(~history_label="Rename theorem module")
     | UpdatePrompt(prompt) =>
-      Updated.return({
+      {
         ...model,
         prompt,
-      })
+      }
+      |> Updated.return(~history_label="Edit theorem prompt")
     };
   };
 

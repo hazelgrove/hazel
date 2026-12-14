@@ -308,15 +308,15 @@ module Update = {
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
     | (SwitchMode(Scratch), _) =>
       Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
-      |> return
+      |> return(~history_label="Open Scratch")
     | (SwitchMode(Documentation), _) =>
       Model.Documentation(
         Store.load_documentation(~settings=globals.settings.core),
       )
-      |> return
+      |> return(~history_label="Open Documentation")
     | (SwitchMode(Config), _) =>
       Model.Config(Store.load_config(~settings=globals.settings.core))
-      |> return
+      |> return(~history_label="Open Configuration")
     | (ShowConfig(config_type), _) =>
       let config =
         switch (model) {
@@ -326,7 +326,7 @@ module Update = {
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~history_label="Open configuration editor");
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
     | (SwitchMode(Tutorial), _) =>
       Model.Tutorial(
@@ -339,7 +339,7 @@ module Update = {
              ~instructor_mode=globals.settings.instructor_mode,
            ),
       )
-      |> return
+      |> return(~history_label="Open Tutorial")
     | (SwitchMode(Exercises), _) =>
       Model.Exercises(
         ExercisesMode.Store.load(
@@ -351,7 +351,7 @@ module Update = {
              ~instructor_mode=globals.settings.instructor_mode,
            ),
       )
-      |> return
+      |> return(~history_label="Open Exercises")
     };
   };
 

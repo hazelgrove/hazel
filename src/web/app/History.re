@@ -1,6 +1,7 @@
 open Util;
 
 let capped_undo_stack_size = 250;
+let default_history_label = "Change";
 
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -130,7 +131,12 @@ module Update = {
             ...current,
             model: model.current,
             history_label:
-              Some(Option.value(~default="Change", current.history_label)),
+              Some(
+                Option.value(
+                  ~default=default_history_label,
+                  current.history_label,
+                ),
+              ),
           },
           ...model.undo_stack,
         ];
@@ -296,7 +302,12 @@ module View = {
             ~f=
               (entry: Updated.t(Model.state)) =>
                 li([
-                  text(Option.value(~default="Change", entry.history_label)),
+                  text(
+                    Option.value(
+                      ~default=default_history_label,
+                      entry.history_label,
+                    ),
+                  ),
                 ]),
             visible,
           ),

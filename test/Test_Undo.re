@@ -192,6 +192,109 @@ let tests = (
       },
     ),
     test_case(
+      "scratchpad and settings actions have distinct history labels",
+      `Quick,
+      () => {
+        let scratchpad = apply(mk_model(), Editors(Scratch(AddSlide)));
+        let with_setting =
+          apply(scratchpad, Globals(Set(ToggleLineNumbers)));
+        check(
+          list(option(string)),
+          "history names both actions",
+          [Some("Toggle line numbers"), Some("Add scratchpad")],
+          labels(with_setting.undo_stack),
+        );
+        let undone = apply(with_setting, undo);
+        check(
+          list(option(string)),
+          "the setting label survives undo",
+          [Some("Toggle line numbers")],
+          labels(undone.redo_stack),
+        );
+      },
+    ),
+    test_case(
+      "code history labels agree with undoability",
+      `Quick,
+      () => {
+        let cases: list((Haz3lcore.Action.t, option(string))) = [
+          (Copy, None),
+          (Move(Local(Right, ByChar)), None),
+          (Select(All), None),
+          (Project(RemoveIndicated), Some("Remove projector")),
+          (Probe(ToggleManual), Some("Toggle manual probe")),
+          (Probe(RemoveAll), Some("Remove all probes")),
+          (
+            Structural(Update(Definition, "f", "1")),
+            Some("Update binding"),
+          ),
+          (Structural(Delete(Definition, "f")), Some("Delete binding")),
+          (
+            Structural(Insert(Before, "f", "let x = 1 in")),
+            Some("Insert binding"),
+          ),
+          (Cut, Some("Cut")),
+        ];
+        List.iter(
+          cases,
+          ~f=((action, expected)) => {
+            let label = CodeEditable.Update.history_label(action);
+            check(option(string), "action label", expected, label);
+            check(
+              bool,
+              "a label is present exactly when the action is undoable",
+              Haz3lcore.Action.is_historic(action),
+              Option.is_some(label),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "keyboard cut uses Cut for a selection and forward delete otherwise",
+      `Quick,
+      () => {
+        let perform_cut = (model: History.Model.t) => {
+          let zipper =
+            Page.Update.get_editor(model.current).editor.state.zipper;
+          let action =
+            CodeEditable.Update.keyboard_cut_action(zipper.selection);
+          apply(model, Globals(ActiveEditor(action)));
+        };
+        let edited =
+          mk_model() |> apply(_, insert("1")) |> apply(_, insert("2"));
+        let selected = apply(edited, Globals(ActiveEditor(Select(All))));
+        let cut = perform_cut(selected);
+        check(
+          option(string),
+          "a selected range is recorded as Cut",
+          Some("Cut"),
+          List.hd_exn(labels(cut.undo_stack)),
+        );
+        check(
+          string,
+          "undo restores the cut text",
+          text_of(edited),
+          text_of(apply(cut, undo)),
+        );
+
+        let start = apply(edited, Globals(ActiveEditor(Move(Start))));
+        let deleted = perform_cut(start);
+        check(
+          string,
+          "the character to the right is removed",
+          "2",
+          text_of(deleted),
+        );
+        check(
+          option(string),
+          "forward deletion is recorded as Delete",
+          Some("Delete"),
+          List.hd_exn(labels(deleted.undo_stack)),
+        );
+      },
+    ),
+    test_case(
       "a new edit clears the redo stack",
       `Quick,
       () => {

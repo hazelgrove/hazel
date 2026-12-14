@@ -183,6 +183,47 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
+  let history_label = (action: t) =>
+    switch (action) {
+    | Captions => "Toggle captions"
+    | SecondaryIcons => "Toggle secondary icons"
+    | Statics => "Toggle statics"
+    | Dynamics => "Toggle dynamics"
+    | ProbeAll => "Toggle probing all expressions"
+    | AutoReindent => "Toggle automatic reindentation"
+    | FormatShortcut(_) => "Change format shortcut"
+    | SelectionChunkiness => "Change selection granularity"
+    | Assist => "Toggle editor assistance"
+    | Elaborate => "Toggle elaboration"
+    | Benchmark => "Toggle benchmarks"
+    | ContextInspector => "Toggle context inspector"
+    | InstructorMode => "Toggle instructor mode"
+    | ShowLogPanel => "Toggle log panel"
+    | ShowDebugPanel => "Toggle debug panel"
+    | Evaluation(_) => "Change evaluation settings"
+    | Sidebar(ToggleShow) => "Toggle sidebar"
+    | Sidebar(SwitchPanel(_)) => "Switch sidebar panel"
+    | Sidebar(Problems(_)) => "Change problems panel settings"
+    | Sidebar(
+        ToggleDebugRaw | ToggleDebugExpanded(_) | ToggleWorkerEncoding(_),
+      ) => "Change sidebar debug settings"
+    | Sidebar(ToggleSettingsFolded(_)) => "Toggle settings section"
+    | ExplainThis(_) => "Change explanation settings"
+    | DisplayWarnings => "Toggle warnings"
+    | FlipAnimations => "Toggle editor animations"
+    | CompletionDisplay(_) => "Change completion display"
+    | AutoprobeMode
+    | SetAutoprobe(_) => "Change automatic probe mode"
+    | SampleStickyInPlace => "Toggle sticky samples"
+    | ToggleLineNumbers => "Toggle line numbers"
+    | ToggleRelativeLineNumbers => "Toggle relative line numbers"
+    | CapUndoStack => "Toggle undo history limit"
+    | ShowRowLines => "Toggle row guides"
+    | ShowIncrementalDeco => "Toggle incremental decorations"
+    | SetShortcutOverrides(_) => "Change keyboard shortcuts"
+    | SimpleIndication => "Toggle simple indication"
+    };
+
   let update = (~action, ~settings: Model.t): Updated.t(Model.t) => {
     (
       switch (action) {
@@ -539,6 +580,7 @@ module Update = {
     )
     |> Updated.return(
          ~scroll=Never,
+         ~history_label=history_label(action),
          ~historic=
            switch (action) {
            | Evaluation(ShowSettings) => false

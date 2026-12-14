@@ -39,8 +39,15 @@ module Update = {
     | Project(SetIndicated(_)) => Some("Add projector")
     | Project(RemoveIndicated) => Some("Remove projector")
     | Project(SetSyntax(_) | SetModel(_)) => Some("Edit projector")
-    | Probe(_) => Some("Edit probe")
-    | Structural(_) => Some("Structural edit")
+    | Probe(ToggleManual) => Some("Toggle manual probe")
+    | Probe(ToggleAuto) => Some("Toggle automatic probe")
+    | Probe(ToggleStatics) => Some("Toggle statics probe")
+    | Probe(StepInto(_)) => Some("Step into probe")
+    | Probe(Pin(_)) => Some("Toggle pinned probe sample")
+    | Probe(RemoveAll) => Some("Remove all probes")
+    | Structural(Update(_)) => Some("Update binding")
+    | Structural(Delete(_)) => Some("Delete binding")
+    | Structural(Insert(_)) => Some("Insert binding")
     | Copy
     | Move(_)
     | Select(_)
@@ -48,6 +55,12 @@ module Update = {
     | Project(Focus(_) | SampleFocus(_) | Escape(_) | EscapeToLineEnd(_)) =>
       None
     };
+
+  /* Keep the shortcut's forward-delete behavior with no selection.
+     A selected range uses the same Cut action as the menu. */
+  let keyboard_cut_action = (selection: Haz3lcore.Selection.t): Action.t =>
+    Haz3lcore.Selection.is_empty(selection)
+      ? Destruct(Local(Right, ByChar)) : Cut;
 
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
@@ -1092,12 +1105,14 @@ module View = {
               alt: Up,
               _,
             } =>
+            let action =
+              Update.keyboard_cut_action(model.editor.state.zipper.selection);
             Effect.Many([
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
-            ])
+              inject(Perform(action)),
+            ]);
           | {
               key: D("v" | "V"),
               sys: Mac,

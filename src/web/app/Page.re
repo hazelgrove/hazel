@@ -194,7 +194,10 @@ module Update = {
           },
         },
       }
-      |> Updated.return(~scroll=Never);
+      |> Updated.return(
+           ~scroll=Never,
+           ~history_label="Change assistant settings",
+         );
     | JumpToTile(id) =>
       let jump =
         Editors.Selection.jump_to_tile(
@@ -266,7 +269,7 @@ module Update = {
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_specs=TutorialSettings.lessons,
       );
-      Store.load() |> return;
+      Store.load() |> return(~history_label="Import workspace");
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
