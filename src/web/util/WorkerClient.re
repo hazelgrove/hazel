@@ -253,9 +253,10 @@ let setup_worker_message_handler = worker => {
     });
 };
 
-/* the standard library the app installed after an edit (a Marshal of
-   Library.baked); a worker starts with the shipped one, so a new or
-   restarted worker gets this first */
+/* the standard library the app installed (a Marshal of Library.baked):
+   the served blob at boot, else the shipped source baked here, then each
+   edit. A worker has no library of its own: a new or restarted worker
+   gets this first */
 let library: ref(option(string)) = ref(None);
 
 let post_library = (worker, blob: string) =>

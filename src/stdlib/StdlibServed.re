@@ -18,38 +18,32 @@ let timed = (name: string, f: unit => 'a): 'a => {
   r;
 };
 
-/* [url]'s text, or None; synchronous only off the main thread */
-let get = (~sync=false, url: string, k: option(Js.t(Js.js_string)) => unit) => {
+/* [url]'s text, or None */
+let get = (url: string, k: option(Js.t(Js.js_string)) => unit) => {
   let xhr = XmlHttpRequest.create();
-  let finish = () =>
-    k(xhr##.status == 200 ? Js.Opt.to_option(xhr##.responseText) : None);
-  xhr##_open(Js.string("GET"), Js.string(url), Js.bool(!sync));
-  if (!sync) {
-    xhr##.onreadystatechange :=
-      Js.wrap_callback(() =>
-        if (Poly.equal(xhr##.readyState, XmlHttpRequest.DONE)) {
-          finish();
-        }
-      );
-  };
+  xhr##_open(Js.string("GET"), Js.string(url), Js._true);
+  xhr##.onreadystatechange :=
+    Js.wrap_callback(() =>
+      if (Poly.equal(xhr##.readyState, XmlHttpRequest.DONE)) {
+        k(xhr##.status == 200 ? Js.Opt.to_option(xhr##.responseText) : None);
+      }
+    );
   xhr##send(Js.null);
-  if (sync) {
-    finish();
-  };
 };
 
 /* why the library isn't installed, if it isn't: shown at the program
    level, since every program then reads as unbound `List` */
 let failure: ref(option(string)) = ref(None);
 
-let fail = (why: string) => {
+let fail = (why: string): unit => {
   failure := Some(why);
   Js.Unsafe.global##.console##error(Js.string("stdlib: " ++ why));
 };
 
-/* the blob is base64: atob is fast in browsers and workers alike. A blob
-   from another build (a cached one) is refused: Marshal would misread it */
-let install = (b64: Js.t(Js.js_string)) => {
+/* the blob is base64. A blob from another build (a cached one) is
+   refused: Marshal would misread it. Installed, its decoded bytes (a
+   Marshal of Library.baked), for the worker */
+let install = (b64: Js.t(Js.js_string)): option(string) => {
   let raw =
     timed("atob", () => Js.to_bytestring(Js.Unsafe.global##atob(b64)));
   if (String.equal(
@@ -58,39 +52,41 @@ let install = (b64: Js.t(Js.js_string)) => {
       )) {
     let baked = timed("decode", () => Language.Library.decode(raw));
     timed("install", () => Language.Library.install_baked(baked));
+    Some(raw);
   } else {
     fail(blob_file ++ " is from another build of the app");
+    None;
   };
 };
 
-let missing = file => fail("could not load " ++ file);
+let missing = (file: string): unit => fail("could not load " ++ file);
 
-/* for the worker, before it takes requests */
-let load_sync = () =>
-  get(~sync=true, blob_file, b64 =>
-    switch (b64) {
-    | Some(b64) => install(b64)
-    | None => missing(blob_file)
-    }
-  );
-
-/* installed, then [k] with the shipped source ("" if it didn't load) */
-let load = (k: string => unit) => {
+/* installed on this thread, then [k] with the shipped source ("" if it
+   didn't load) and the installed blob's bytes (None if it wasn't). Only
+   the main thread loads: the worker gets the library it installed
+   (WorkerClient.install_library), so the code statics checked is the code
+   that runs */
+let load = (k: (string, option(string)) => unit) => {
   let source = ref(None);
-  let installed = ref(false);
+  let installed = ref(None);
   let ready = () =>
-    switch (source^) {
-    | Some(text) when installed^ => k(text)
-    | _ => ()
+    switch (source^, installed^) {
+    | (Some(text), Some(raw)) => k(text, raw)
+    | (None, _)
+    | (_, None) => ()
     };
   get(
     blob_file,
     b64 => {
-      switch (b64) {
-      | Some(b64) => install(b64)
-      | None => missing(blob_file)
-      };
-      installed := true;
+      installed :=
+        Some(
+          switch (b64) {
+          | Some(b64) => install(b64)
+          | None =>
+            missing(blob_file);
+            None;
+          },
+        );
       ready();
     },
   );

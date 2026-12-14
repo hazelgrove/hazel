@@ -153,24 +153,23 @@ let tests = (
       "a served blob from another build is refused",
       `Quick,
       () => {
+        /* why it was refused, and whether it handed back its bytes for
+           the worker */
         let install = (b64: string) => {
           StdlibServed.failure := None;
-          StdlibServed.install(Js_of_ocaml.Js.string(b64));
-          StdlibServed.failure^;
+          let raw = StdlibServed.install(Js_of_ocaml.Js.string(b64));
+          (StdlibServed.failure^, Option.is_some(raw));
         };
         check(
-          option(string),
+          pair(option(string), bool),
           "this build's",
-          None,
+          (None, true),
           install(StdlibBaked.blob),
         );
         /* base64 of "another" */
-        check(
-          bool,
-          "another's",
-          true,
-          Option.is_some(install("YW5vdGhlcg==")),
-        );
+        let (why, raw) = install("YW5vdGhlcg==");
+        check(bool, "another's: refused", true, Option.is_some(why));
+        check(bool, "another's: nothing for the worker", false, raw);
         StdlibServed.failure := None;
         StdlibBaked.install();
       },

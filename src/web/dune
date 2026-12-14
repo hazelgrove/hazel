@@ -106,7 +106,7 @@
  (modules Worker)
  (instrumentation
   (backend bisect_ppx))
- (libraries core workerServer stdlibServed)
+ (libraries core workerServer)
  (modes js)
  (preprocess
   (pps js_of_ocaml-ppx)))
