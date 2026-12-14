@@ -186,10 +186,81 @@ module Update = {
 };
 
 module View = {
+  open Js_of_ocaml;
   open Virtual_dom.Vdom;
   open Node;
 
   let visible_entries = 20;
+
+  let open_history = () =>
+    Dom_html.document##querySelector(
+      Js.string("details.edit-history[open]"),
+    );
+
+  let contains = (panel: Js.t(Dom_html.element), target) =>
+    Js.to_bool(
+      Js.Unsafe.meth_call(panel, "contains", [|Js.Unsafe.inject(target)|]),
+    );
+
+  /* The native disclosure owns its open state. Capture Escape before the
+   * editor handles it, and let outside pointer events reach their target. */
+  let dismissal_listeners =
+    lazy({
+      let add_listener = (event, handle) => {
+        let _: Dom_html.event_listener_id =
+          Dom_html.addEventListenerWithOptions(
+            Dom_html.document,
+            event,
+            ~capture=Js._true,
+            Dom_html.handler(handle),
+          );
+        ();
+      };
+      add_listener(
+        Dom_html.Event.make("pointerdown"),
+        evt => {
+          Js.Opt.iter(open_history(), panel =>
+            Js.Opt.iter(evt##.target, target =>
+              if (!contains(panel, target)) {
+                panel##removeAttribute(Js.string("open"));
+              }
+            )
+          );
+          Js._true;
+        },
+      );
+      add_listener(
+        Dom_html.Event.keydown,
+        evt => {
+          let is_escape =
+            Js.Optdef.to_option(evt##.key)
+            |> Option.value_map(~default=false, ~f=key =>
+                 String.equal(Js.to_string(key), "Escape")
+               );
+          if (is_escape) {
+            Js.Opt.iter(
+              open_history(),
+              panel => {
+                Js.Opt.iter(Dom_html.document##.activeElement, active =>
+                  if (contains(panel, active)) {
+                    Js.Opt.iter(
+                      panel##querySelector(Js.string("summary")),
+                      Haz3lcore.FocusEffect.focus_no_scroll,
+                    );
+                  }
+                );
+                panel##removeAttribute(Js.string("open"));
+                Dom.preventDefault(evt);
+                Dom_html.stopPropagation(evt);
+              },
+            );
+          };
+          Js._true;
+        },
+      );
+    });
+
+  let keep_editor_focus = Attr.on_mousedown(_ => Effect.Prevent_default);
 
   let history_section = (~inject, ~action, ~label, ~empty_message, entries) => {
     let button =
@@ -197,7 +268,21 @@ module View = {
         ~attrs=[
           Attr.create("type", "button"),
           List.is_empty(entries) ? Attr.disabled : Attr.empty,
-          Attr.on_click(_ => inject(action)),
+          keep_editor_focus,
+          Attr.on_click(evt
+            /* Keyboard activation stays in the panel. A pointer action
+             * returns focus after undo/redo has restored the active cell. */
+            =>
+              Js.Unsafe.coerce(evt)##.detail > 0
+                ? Effect.Many([
+                    Effect.of_sync_fun(
+                      Haz3lcore.FocusEffect.schedule_editor,
+                      (),
+                    ),
+                    inject(action),
+                  ])
+                : inject(action)
+            ),
         ],
         [text(label)],
       );
@@ -217,11 +302,12 @@ module View = {
     div([button, list]);
   };
 
-  let edit_history = (~inject, model: Model.t) =>
+  let edit_history = (~inject, model: Model.t) => {
+    Lazy.force(dismissal_listeners);
     details(
       ~attrs=[Attr.class_("edit-history")],
       [
-        summary([text("Edit history")]),
+        summary(~attrs=[keep_editor_focus], [text("Edit history")]),
         div(
           ~attrs=[Attr.class_("edit-history-panel")],
           [
@@ -243,6 +329,7 @@ module View = {
         ),
       ],
     );
+  };
 
   let view =
       (
