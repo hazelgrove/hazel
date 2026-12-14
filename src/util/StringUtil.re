@@ -163,8 +163,6 @@ let prefixes = (s: string): list(string) => {
   };
 };
 
-/* "WithLightness" -> "with_lightness": an underscore before each capital
-   but the first, then lowercase. */
 let levenshtein_distance = (a: string, b: string): int => {
   let a_len = String.length(a);
   let b_len = String.length(b);
