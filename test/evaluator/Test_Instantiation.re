@@ -11,7 +11,10 @@ open Poly;
  *
  * For the axiom step the binding is seeded into `MatchExp`'s match
  * context before matching, so `UnderdeterminedInstantiation` only fires
- * on metavariables still unresolved after seeding. */
+ * on metavariables still unresolved after seeding.
+ *
+ * The supplied expression's domain conditions become obligations, as a
+ * matched one's do. */
 
 let one_line = (s: string): string =>
   String.map(~f=c => c == '\n' ? ' ' : c, s);
@@ -130,6 +133,26 @@ let test_axiom_with_unknown_var = () => {
   };
 };
 
+/* --- The gates apply to the supplied expression ------------------------- */
+
+/* A domain error is an obligation: instantiating at `6 / d` incurs
+   `d != 0` through the ordinary scan. */
+let test_axiom_with_domain_condition = () => {
+  let (pm, proof) =
+    run_named(
+      "g",
+      src(
+        "theorem g = forall d: Int -> f(2) == 3 proof forall d => at f(2) do rewrite lem with n = 6 / d end end; at 3 == 3 do step end in g",
+      ),
+    );
+  check_has_obligation(
+    "instantiating at `6 / d` scans for the denominator",
+    "d != 0",
+    pm,
+    proof,
+  );
+};
+
 /* --- Every binder assigned ----------------------------------------------
 
    `z`'s binder `n` occurs only on its right-hand side, so citing it at a
@@ -213,6 +236,11 @@ let tests = (
       "axiom+with: unknown binder name is marked",
       `Quick,
       test_axiom_with_unknown_var,
+    ),
+    test_case(
+      "gate: domain condition becomes an obligation",
+      `Quick,
+      test_axiom_with_domain_condition,
     ),
     test_case(
       "a binder only in the conclusion must be assigned",

@@ -9,7 +9,7 @@ module Status = Web.Obligations.Status;
  * them: the status, with its count of open conditions, and the goals as
  * written.
  *
- * Reuses the Test_ProofMap harness. */
+ * Reuses the Test_ProofMap harness like Test_Definedness. */
 
 let eval_with_proof = Test_ProofMap.eval_with_proof;
 let proof_of = Test_ProofMap.proof_of;
@@ -38,6 +38,67 @@ let contains_substring = (haystack: string, needle: string): bool => {
 
 let str_check = (msg, expected, actual) =>
   Alcotest.check(Alcotest.string, msg, expected, actual);
+
+/* A sample program with two obligations in its proof:
+ *
+ *   z != 0   Pending    (open; nothing in scope covers it)
+ *   2 != 0   Evaluated  (ground; closed evaluation, channel 2)
+ */
+let repro = {|let f = fun x -> 100 / x in
+theorem t = forall y -> forall z -> f(y) + 4 / 2 + 8 / z == f(y) + 4 / 2 + 8 / z
+proof at f(y) + 4 / 2 + 8 / z == f(y) + 4 / 2 + 8 / z do rewrite refl end end
+in t|};
+
+/* --- status mapping ----------------------------------------------- */
+
+/* The header's status: proven; proven relying on the unfinished theorems
+ * a proof cites, which aren't counted as gaps; or incomplete, with a
+ * count of its open conditions. Only proven scores. */
+let test_status = () => {
+  let status = src => {
+    let (pm, proof) = Test_ProofMap.Harness.run_named("t", src);
+    Status.(label(of_proof(pm, proof)));
+  };
+  str_check(
+    "proven",
+    "proven",
+    status(
+      {|theorem t = 1 == 1 proof at 1 == 1 do rewrite refl end end in t|},
+    ),
+  );
+  str_check(
+    "an open condition",
+    "incomplete",
+    status(
+      {|theorem t = forall z: Int -> 8 / z == 8 / z proof rewrite refl end in t|},
+    ),
+  );
+  str_check(
+    "a hole",
+    "incomplete",
+    status({|theorem t = 1 + 1 == 2 proof ? in t|}),
+  );
+};
+
+/* End to end: the repro theorem's goal reaches `true` but one obligation
+ * is pending, so the chip is the ProvenModulo one, while the bool status
+ * stays `Some(true)`. */
+let test_repro_status_is_proven_modulo = () => {
+  let (pm, proof) = run(repro);
+  switch (ProofMap.full_status_of_proof(pm, proof)) {
+  | ProvenModulo(obs) =>
+    int_check("exactly one pending", 1, List.length(obs))
+  | Proven => Alcotest.fail("expected ProvenModulo, got Proven")
+  | Refuted => Alcotest.fail("expected ProvenModulo, got Refuted")
+  | Incomplete => Alcotest.fail("expected ProvenModulo, got Incomplete")
+  };
+  Alcotest.check(
+    Alcotest.option(bool),
+    "bool status is untouched",
+    Some(true),
+    ProofMap.status_of_proof(pm, proof),
+  );
+};
 
 /* A proof with no obligations at all is plain Proven; a hole is
  * Incomplete. */
@@ -112,6 +173,12 @@ in t|};
 let tests = (
   "Obligations",
   [
+    test_case("the header reads proven or incomplete", `Quick, test_status),
+    test_case(
+      "one pending obligation makes a proven theorem ProvenModulo",
+      `Quick,
+      test_repro_status_is_proven_modulo,
+    ),
     test_case(
       "obligation-free and hole proofs are Proven / Incomplete",
       `Quick,

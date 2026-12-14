@@ -22,6 +22,9 @@ type discharge =
 /* Why a step incurs the obligation. */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type kind =
+  /* A term the step introduces is defined: a divisor is nonzero, a
+   * list is nonempty (DomainConditions). */
+  | Definedness
   /* A cited rule's assumption, `A` of `A ==> …`, as the match
    * instantiated it. */
   | Premise;

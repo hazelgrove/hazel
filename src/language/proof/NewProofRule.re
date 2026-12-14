@@ -7,6 +7,13 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type conclusion =
   | Equality(Exp.t, Exp.t)
+  /* A boolean conclusion `P`, read as the equation `P == true` (see
+   * `BoolReading`). Not collapsed into `Equality(P, true)` because
+   * display states the reading rather than show an equation nobody
+   * wrote, and because the reverse (`true` |-> `P`) direction is gated
+   * separately (`Rewrite.matches`'s `~reverse`). `exp_to_rule` never
+   * produces this; only the reading does. */
+  | BoolFact(Exp.t)
   | Other(Exp.t);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -45,7 +52,8 @@ let rec implication = (exp: Exp.t): option((Exp.t, Exp.t)) =>
   | _ => None
   };
 
-/* The rule a statement states, read as written. */
+/* The rule a statement states, read as written: the boolean reading is
+ * applied only where a rule is used (`BoolReading`). */
 let exp_to_rule = (exp: Exp.t): t => {
   /* `A ==> B ==> concl` yields ([A, B], concl). */
   let rec peel_implications = (exp: Exp.t): (list(Exp.t), Exp.t) =>
@@ -68,11 +76,143 @@ let exp_to_rule = (exp: Exp.t): t => {
   };
 };
 
+/* The rule's conclusion as written: a `BoolFact` is the bare boolean,
+ * not the equation it is read as. */
 let conclusion_exp = (rule: t): Exp.t =>
   switch (rule.conclusion) {
   | Equality(e1, e2) => Exp.fresh(BinOp(Poly(Equals), e1, e2))
+  | BoolFact(e)
   | Other(e) => e
   };
+
+/* The boolean reading.
+ *
+ * A rule that holds says its conclusion denotes `true`, so a boolean
+ * conclusion `P` (a comparison, a connective, a Bool-typed application)
+ * can be read as the equation `P == true`, which
+ * makes it usable as a rewrite rule. So `... ==> (a * b != 0)` needs no
+ * trailing `== true`.
+ *
+ * The reading is applied where a rule is used (`ProofCheck`'s axiom
+ * step, the stepper's rule display and activity filter), never inside
+ * `exp_to_rule`: goal classification and `conclusion_exp` must see the
+ * proposition as written. */
+module BoolReading = {
+  /* A syntactic answer to "is this expression boolean-valued?". `Unclear`
+   * is the answer for a variable, an application, a `case` or an `if`,
+   * whose type only the statics knows. */
+  type shape =
+    | Boolean
+    | NotBoolean
+    | Unclear;
+
+  let rec shape = (e: Exp.t): shape => {
+    /* Spelled out rather than read off `Operators.semantics_of_bin_op` so
+     * that a new operator is a non-exhaustive-match warning here. */
+    let bin_op_is_bool = (op: Operators.op_bin): bool =>
+      switch (op) {
+      | Bool(And | Or | Implies)
+      | Poly(Equals | NotEquals) => true
+      | Int(op)
+      | SInt(op)
+      | Nat(op) =>
+        switch (op) {
+        | LessThan
+        | LessThanOrEqual
+        | GreaterThan
+        | GreaterThanOrEqual => true
+        | Plus
+        | Minus
+        | Times
+        | Power
+        | Divide => false
+        }
+      | Float(op) =>
+        switch (op) {
+        | LessThan
+        | LessThanOrEqual
+        | GreaterThan
+        | GreaterThanOrEqual
+        | Equals
+        | NotEquals => true
+        | Plus
+        | Minus
+        | Times
+        | Power
+        | Divide => false
+        }
+      | String(Concat) => false
+      };
+    let un_op_is_bool = (op: Operators.op_un): bool =>
+      switch (op) {
+      | Bool(Not) => true
+      | Int(Minus)
+      | Nat(Minus)
+      | SInt(Minus)
+      | Float(Minus) => false
+      };
+    switch (e |> Exp.term_of) {
+    /* Transparent wrappers. `exp_to_rule` does not peel these, so a
+     * parenthesised equation still classifies `Other`; peeling here means
+     * `... ==> (P)` reads the same as `... ==> P`. */
+    | Parens(e)
+    | Projector(_, e)
+    | Asc(e, _) => shape(e)
+    | Atom(Bool(_)) => Boolean
+    | Atom(Int(_) | Nat(_) | SInt(_) | Float(_) | String(_)) => NotBoolean
+    | UnOp(op, _) => un_op_is_bool(op) ? Boolean : NotBoolean
+    | BinOp(op, _, _) => bin_op_is_bool(op) ? Boolean : NotBoolean
+    | ListLit(_)
+    | Tuple(_)
+    | Cons(_, _)
+    | ListConcat(_, _)
+    | Fun(_, _, _, _)
+    | TypFun(_, _, _) => NotBoolean
+    | _ => Unclear
+    };
+  };
+
+  /* `Other(P)` becomes `BoolFact(P)` when `P` is a boolean proposition.
+   * `~statics` is type evidence for an `Unclear` shape; without it, as
+   * in the obligations panel, the reading is purely syntactic. Anything
+   * it can't settle stays `Other`, which can't rewrite. */
+  let apply = (~statics: option(ProofStatics.t)=None, rule: t): t => {
+    let is_bool_prop = (e: Exp.t): bool =>
+      switch (shape(e), statics) {
+      | (Boolean, _) => true
+      | (NotBoolean, _)
+      | (Unclear, None) => false
+      | (Unclear, Some(statics)) =>
+        switch (Option.map(~f=Typ.term_of, statics.typ(Exp.rep_id(e)))) {
+        | Some(Atom(Bool)) => true
+        | Some(_)
+        | None => false
+        }
+      };
+    switch (rule.conclusion) {
+    | Equality(_, _)
+    | BoolFact(_) => rule
+    | Other(e) =>
+      is_bool_prop(e)
+        ? {
+          ...rule,
+          conclusion: BoolFact(e),
+        }
+        : rule
+    };
+  };
+
+  /* The equation a `BoolFact` is read as, for display. */
+  let equation = (rule: t): option(Exp.t) =>
+    switch (rule.conclusion) {
+    | BoolFact(e) =>
+      Some(
+        Exp.fresh(BinOp(Poly(Equals), e, Exp.fresh(Atom(Bool(true))))),
+      )
+    | Equality(_, _)
+    | Other(_) => None
+    };
+};
 
 /* Rewriting with a rule: matching one side of its conclusion against an
  * expression (MatchExp) and instantiating the other side. */
@@ -124,7 +264,7 @@ module Rewrite = {
    * unassigned binders. `~bindings` overrides the initial (all
    * unassigned) match context, which is how a `with` clause is seeded. */
   let matches =
-      (~statics, ~env, ~bindings=?, rule: t, exp: Exp.t)
+      (~statics, ~env, ~bindings=?, ~reverse=false, rule: t, exp: Exp.t)
       : (
           option((Exp.t, MatchExp.match_ctx)),
           option((Exp.t, MatchExp.match_ctx)),
@@ -140,6 +280,17 @@ module Rewrite = {
     switch (rule.conclusion) {
     /* Right matches the LHS and rewrites to the RHS. */
     | Equality(a, b) => (via(b, a), via(a, b))
+    /* Read as `P == true`. Forward (`rewrite`) rewrites `P` to `true`.
+     *
+     * Reverse (`rewriteleft`) rewrites a `true` in the goal to `P`. That is
+     * sound, but `true` occurs everywhere, so offering it during rule
+     * discovery would make every boolean rule "active" at every `true`.
+     * Only an explicit citation, which names the rule, the direction and
+     * the occurrence, turns it on (`~reverse`). */
+    | BoolFact(p) => (
+        reverse ? via(Exp.fresh(Atom(Bool(true))), p) : None,
+        via(p, Exp.fresh(Atom(Bool(true)))),
+      )
     | Other(_) => (None, None)
     };
   };
@@ -147,8 +298,9 @@ module Rewrite = {
   /* The rewrites the checker accepts: those whose match assigned every
    * binder. */
   let apply =
-      (~statics, ~env, rule: t, exp: Exp.t): (option(Exp.t), option(Exp.t)) => {
-    let (l, r) = matches(~statics, ~env, rule, exp);
+      (~statics, ~env, ~reverse=false, rule: t, exp: Exp.t)
+      : (option(Exp.t), option(Exp.t)) => {
+    let (l, r) = matches(~statics, ~env, ~reverse, rule, exp);
     let determined = side =>
       switch (side) {
       | Some((w, mctx)) when !has_unassigned(mctx) => Some(w)

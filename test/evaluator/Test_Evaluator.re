@@ -32,8 +32,11 @@ let tests =
     Test_Evaluator_Incremental.tests,
     Test_Evaluator_IncrCorpus.tests,
     Test_ProofMap.tests,
+    Test_Definedness.tests,
+    Test_FunContracts.tests,
     Test_Obligations.tests,
     Test_Instantiation.tests,
+    Test_ClosureLibrary.tests,
     Test_Focus.tests,
     Test_FullBeta.tests,
   ];

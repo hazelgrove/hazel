@@ -19,6 +19,12 @@ let head = (p: Proof.t): Proof.t =>
   | _ => p
   };
 
+let focus_body = (p: Proof.t): Proof.t =>
+  switch (p.term) {
+  | Focus({body, _}) => body
+  | _ => Alcotest.fail("not a focus: " ++ Proof.show(p))
+  };
+
 let has = (pred, pm, proof) => has_mark_kind(pm, proof, pred);
 
 let nothing_to_step: ProofMark.t => bool =
@@ -77,6 +83,27 @@ let test_eval_refuses_a_root_that_is_not_a_redex = () => {
     "`1 + 2 == 3` can't step at its root",
     true,
     has(nothing_to_step, pm, proof),
+  );
+};
+
+let test_obligations_belong_to_the_inner_step = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "theorem t = forall y -> forall z -> (y / z == y / z) == true proof at y / z == y / z do rewrite refl end end; ? in t",
+    );
+  let focus = head(proof);
+  let obligations = p =>
+    switch (ProofMap.lookup(Proof.rep_id(p), pm)) {
+    | Some(entry) => List.length(entry.obligations)
+    | None => Alcotest.fail("no entry")
+    };
+  check(int, "the focus incurs none", 0, obligations(focus));
+  check(
+    bool,
+    "the rewrite incurs the divisor's",
+    true,
+    obligations(focus_body(focus)) > 0,
   );
 };
 
@@ -347,6 +374,11 @@ let tests = (
       "eval refuses a root that is not a redex",
       `Quick,
       test_eval_refuses_a_root_that_is_not_a_redex,
+    ),
+    test_case(
+      "obligations belong to the inner step",
+      `Quick,
+      test_obligations_belong_to_the_inner_step,
     ),
     test_case("eval under a binder", `Quick, test_eval_under_a_binder),
     test_case(

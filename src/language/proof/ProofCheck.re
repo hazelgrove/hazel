@@ -237,6 +237,17 @@ let cited_name =
   | None => Ok(None)
   };
 
+/* Domain errors (err) can be stated as booleans: the domain scan's
+ * conditions of the instantiations an axiom or lemma step's match bound
+ * are incurred as ordinary obligations. Eval steps have no gates: they
+ * preserve denotation. Common instantiations (x := y, x := 2,
+ * x := a + b) scan to nothing. */
+let instantiation_conditions =
+    (instantiations: list((Var.t, Exp.t))): list(Exp.t) =>
+  instantiations
+  |> List.concat_map(~f=((_, e)) => DomainConditions.scan(e))
+  |> DomainConditions.dedup;
+
 // Binders
 
 /* `ctx` without the facts that mention any of `names`, for a scope in
@@ -305,12 +316,15 @@ let rewritten = (outgoing: Exp.t): step_result => {
 /* `axiom <rule> end`: rewrite the goal with a rule in scope. */
 module Axiom = {
   /* The rewritten goal, with the rule's assumptions instantiated by the
-   * match (the conditions the step incurs as obligations).
+   * match (the conditions the step incurs as obligations) and the
+   * metavariable instantiations the match bound (for
+   * `instantiation_conditions`).
    *
    * Every binder of the rule must be assigned, by the match or by a
    * `with <var> = <exp>` clause (`~instantiation`), or the step is
    * refused (`UnderdeterminedInstantiation`). The `with` binding is
-   * seeded into the match context before matching. */
+   * seeded into the match context before matching and returned with the
+   * matched ones, so the same gates apply to it. */
   let apply =
       (
         ~statics: ProofStatics.t,
@@ -320,7 +334,7 @@ module Axiom = {
         ~instantiation: option((Var.t, Exp.t))=None,
         goal: Exp.t,
       )
-      : result((Exp.t, list(Exp.t)), ProofMark.t) => {
+      : result((Exp.t, list(Exp.t), list((Var.t, Exp.t))), ProofMark.t) => {
     open Result.Syntax;
     let env = NewSemanticCtx.get_env(ctx);
     let proof_ctx =
@@ -332,6 +346,10 @@ module Axiom = {
     let* rule =
       NewProofCtx.lookup_rule(equality, proof_ctx)
       |> Result.of_option(~error=ProofMark.UnknownEquality(equality));
+    /* A cited rule with a boolean conclusion `P` reads as `P == true`.
+     * `~statics` settles conclusions whose shape doesn't (a plain
+     * variable, a Bool-typed application). */
+    let rule = NewProofRule.BoolReading.apply(~statics=Some(statics), rule);
     let* bindings =
       switch (instantiation) {
       | None => Ok(None)
@@ -350,8 +368,18 @@ module Axiom = {
                }),
            )
       };
+    /* An explicit citation names the direction, so the boolean reading's
+     * `true |-> P` direction is offered here although rule discovery
+     * suppresses it. */
     let (l, r) =
-      NewProofRule.Rewrite.matches(~statics, ~env, ~bindings?, rule, goal);
+      NewProofRule.Rewrite.matches(
+        ~statics,
+        ~env,
+        ~bindings?,
+        ~reverse=true,
+        rule,
+        goal,
+      );
     let rewrite =
       switch (direction) {
       | Direction.Left => l
@@ -370,12 +398,17 @@ module Axiom = {
     | Some((w, mctx)) =>
       let conditions =
         List.map(~f=MatchExp.substitute_exp(mctx), rule.assumptions);
-      Ok((Exp.replace_all_ids(w), conditions));
+      let instantiations =
+        List.filter_map(
+          ~f=((n, (_, assigned))) => Option.map(~f=e => (n, e), assigned),
+          mctx,
+        );
+      Ok((Exp.replace_all_ids(w), conditions, instantiations));
     };
   };
 
-  /* The step as written: the rule's instantiated assumptions are its
-   * obligations. */
+  /* The step as written: the rule's instantiated assumptions and the
+   * instantiations' domain conditions are its obligations. */
   let check =
       (
         ~step: step_fn,
@@ -410,13 +443,23 @@ module Axiom = {
           )
         }
       };
-    let* (out, conditions) =
+    let* (out, conditions, instantiations) =
       apply(~statics, ~ctx, ~direction, ~equality, ~instantiation, goal);
+    /* A condition that is both a premise and a domain condition is
+     * shown once, as the premise the rule states. */
+    let premises = DomainConditions.dedup(conditions);
+    let domain_conditions =
+      instantiation_conditions(instantiations)
+      |> List.filter(~f=c => !List.exists(~f=Exp.fast_equal(c), premises));
     let obligations =
       List.map(
         ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Premise),
-        conditions,
-      );
+        premises,
+      )
+      @ List.map(
+          ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Definedness),
+          domain_conditions,
+        );
     Ok((rewritten(out), obligations));
   };
 };

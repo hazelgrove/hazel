@@ -1,5 +1,5 @@
 /* Small readers and conversions of the syntax proofs are written in,
- * for the checker. */
+ * shared by the checker and its definedness analyses. */
 
 // Reading through wrappers
 
