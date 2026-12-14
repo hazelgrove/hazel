@@ -113,7 +113,18 @@ type t = {
      refolded into its value. None on an unexpected elab shape */
   program_elab: option(Exp.t),
   sums: list(sum), /* the top chain's */
-  stands: option(stands) /* a Module root's members' */
+  stands: option(stands), /* a Module root's members' */
+  /* changes exactly when a calc of this document re-analyzed something
+     (caret motion and identical reparses keep it): the clamped mode's
+     eval-request trigger. Drawn from one counter, so no two documents'
+     generations collide */
+  gen: int,
+};
+
+let gens: ref(int) = ref(0);
+let fresh_gen = (): int => {
+  incr(gens);
+  gens^;
 };
 
 let rec strip = (e: Exp.t): Exp.t =>
@@ -2454,14 +2465,15 @@ let chain_root = (~prev: option(t), e: Exp.t) => {
   };
 };
 
-/* TEMP instrumentation (paired with CachedStatics.prof) */
+/* window.__staticsProf(true): per-phase ms of each statics tick, here
+   and in CachedStatics */
 let prof: ref(bool) = ref(false);
 let ptime = (label: string, f: unit => 'a): 'a =>
   if (prof^) {
     let t0 = Stdlib.Sys.time();
     let x = f();
     Printf.printf(
-      "[staticsProf]   calc.%-18s %6.1fms\n",
+      "[staticsProf] %-24s %6.1fms\n",
       label,
       (Stdlib.Sys.time() -. t0) *. 1000.,
     );
@@ -2494,7 +2506,8 @@ let calc =
     : t => {
   last_analyzed := 0;
   summed := 0;
-  let (nodes, root) = ptime("chain_root", () => chain_root(~prev, whole));
+  let (nodes, root) =
+    ptime("calc.chain_root", () => chain_root(~prev, whole));
   /* probe ids are an analysis input (witness stamping): only items whose
      maps contain a toggled probe id re-analyze */
   let probe_delta =
@@ -2523,7 +2536,7 @@ let calc =
     | _ => probe_dirty
     };
   let (items, changes) =
-    ptime("calc_chain", () =>
+    ptime("calc.calc_chain", () =>
       calc_chain(
         ~settings,
         ~propagate,
@@ -2547,7 +2560,7 @@ let calc =
   };
   /* a Module root's members list it as their parent */
   let (sums, merged, _) =
-    ptime("step_chain", () =>
+    ptime("calc.step_chain", () =>
       step_chain(
         ~probe_ids,
         ~container=[],
@@ -2628,6 +2641,11 @@ let calc =
     program_elab,
     sums,
     stands: Option.map(~f=((_, stands, _, _)) => stands, root),
+    gen:
+      switch (prev) {
+      | Some(p) when last_analyzed^ == 0 => p.gen
+      | _ => fresh_gen()
+      },
   };
 };
 
@@ -2659,11 +2677,6 @@ let after_calc: ref(option((CoreSettings.t, t) => unit)) = ref(None);
    exports without having propagated them, so a later incremental calc
    cannot recover the missed dirt (Test_PropagateClamp). */
 let clamp: ref(bool) = ref(false);
-
-/* increments only when a calc actually re-analyzed something (caret
-   motion and identical reparses stay clean): the clamped mode's
-   eval-request trigger */
-let semantic_gen: ref(int) = ref(0);
 
 /* the last calc per document, most recent first, so switching documents
    doesn't force a cold pass; keyed by the term's rep id, stable unless
@@ -2697,9 +2710,6 @@ let calc_auto =
   /* a probe change keeps the slot: calc re-analyzes just the affected items */
   let prev = List.Assoc.find(slots^, Exp.rep_id(whole), ~equal=Poly.equal);
   let t = calc(~settings, ~propagate, ~prev?, ~probe_ids, whole);
-  if (last_analyzed^ > 0 || Option.is_none(prev)) {
-    incr(semantic_gen);
-  };
   remember(t);
   /* a clamped result is stale downstream by design: nothing to check */
   if (propagate) {

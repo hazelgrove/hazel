@@ -16,14 +16,8 @@ let settings = CoreSettings.on;
 let copy_segment = (seg: Segment.t): Segment.t =>
   Marshal.from_bytes(Marshal.to_bytes(seg, []), 0);
 
-let derive = (~root, seg) => {
-  let term =
-    switch (root) {
-    | Sort.Exp => MakeTerm.go(seg).term
-    | _ => MakeTerm.go_mod_root(seg).term
-    };
-  DefStatics.calc(~settings, term);
-};
+let derive = (~root, seg) =>
+  DefStatics.calc(~settings, CorpusUtil.program_term(~root, seg));
 let summary = (~seg, ds) =>
   ResidentProgram.Summary.of_def_statics(
     ~generation=0,

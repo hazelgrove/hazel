@@ -5,7 +5,8 @@ open Poly;
 /* TEMPORARY measurement harness (not a gate): where does the 2.5s
    whole-zipper sexp autosave cost live, and what would PER-ITEM
    serialized persistence cost per edit? Prints timings; always
-   passes. Run: bash test/run_node.sh test 'SerBench' */
+   passes. Runs only with HAZEL_BENCH=1:
+   HAZEL_BENCH=1 bash test/run_node.sh test 'SerBench' */
 
 let now = (): float =>
   Js_of_ocaml.Js.Unsafe.meth_call(
@@ -90,10 +91,8 @@ let load = (name: string): option(Zipper.t) =>
   };
 
 let cases = [
-  test_case(
-    "serialization cost accounting",
-    `Slow,
-    () => {
+  test_case("serialization cost accounting", `Slow, () =>
+    if (CorpusUtil.bench_enabled) {
       switch (load("mega-1k.hz")) {
       | None => Alcotest.skip()
       | Some(z) => bench_zipper("mega-1k (27k chars)", z)
@@ -102,7 +101,7 @@ let cases = [
       | None => ()
       | Some(z) => bench_zipper("mega-4k (123k chars)", z)
       };
-    },
+    }
   ),
 ];
 

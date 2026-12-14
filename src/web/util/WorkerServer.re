@@ -1081,75 +1081,99 @@ let receive = (posted: Posted.t): received => {
   Stdlib.Hashtbl.reset(held);
   Stdlib.Hashtbl.iter(Stdlib.Hashtbl.replace(held), next);
   let piece = Stdlib.Hashtbl.find_opt(held);
-  let compose = (key, v: Posted.value): composition =>
-    switch (v.program) {
-    | Pieces(layout) =>
-      switch (EvalPieces.assemble(~piece, layout)) {
-      | Ok((expr, eval_info_map)) => Program(expr, eval_info_map)
-      | Error(keys) => Lacks(keys)
-      }
-    | Resident(r) =>
-      switch (resolve_resident(~key, r)) {
-      | Ok((expr, eval_info_map)) => Program(expr, eval_info_map)
-      | Error(why) => Refused(why)
-      | exception exn => Refused(Stdlib.Printexc.to_string(exn))
-      }
+  /* residents resolve only once no pieces are missing: a resent
+     request would resolve them again */
+  let resolve = (key, r): composition =>
+    switch (resolve_resident(~key, r)) {
+    | Ok((expr, eval_info_map)) => Program(expr, eval_info_map)
+    | Error(why) => Refused(why)
+    | exception exn => Refused(Stdlib.Printexc.to_string(exn))
     };
   switch (
     List.map(
-      ~f=((key, v: Posted.value)) => (key, v, compose(key, v)),
+      ~f=
+        ((key, v: Posted.value)) =>
+          (
+            key,
+            v,
+            switch (v.program) {
+            | Pieces(layout) =>
+              switch (EvalPieces.assemble(~piece, layout)) {
+              | Ok((expr, eval_info_map)) =>
+                Either.First(Program(expr, eval_info_map))
+              | Error(keys) => Either.First(Lacks(keys))
+              }
+            | Resident(r) => Either.Second(r)
+            },
+          ),
       posted.batch,
     )
   ) {
   | exception (EvalPieces.Malformed(why)) => Malformed(why)
-  | composed =>
+  | assembled =>
     let missing =
       List.concat_map(
         ~f=
           ((_, _, c)) =>
             switch (c) {
-            | Lacks(keys) => keys
-            | Program(_)
-            | Refused(_) => []
+            | Either.First(Lacks(keys)) => keys
+            | First(Program(_) | Refused(_))
+            | Second(_) => []
             },
-        composed,
+        assembled,
       );
-    !List.is_empty(missing)
-      ? Missing(missing)
-      : Composed({
-          request_id: posted.request_id,
-          batch:
-            List.filter_map(
-              ~f=
-                ((key, v: Posted.value, c)) =>
-                  switch (c) {
-                  | Program(expr, eval_info_map) =>
-                    Some((
-                      key,
-                      Evaluation.{
-                        expr,
-                        eval_info_map,
-                        prev: v.prev,
-                        stream: v.stream,
-                      },
-                    ))
-                  | Lacks(_)
-                  | Refused(_) => None
-                  },
-              composed,
-            ),
-          refused:
-            List.filter_map(
-              ~f=
-                ((key, _, c)) =>
-                  switch (c) {
-                  | Refused(why) => Some((key, why))
-                  | Program(_)
-                  | Lacks(_) => None
-                  },
-              composed,
-            ),
-        });
+    if (!List.is_empty(missing)) {
+      Missing(missing);
+    } else {
+      let composed =
+        List.map(
+          ~f=
+            ((key, v, c)) =>
+              (
+                key,
+                v,
+                switch (c) {
+                | Either.First(c) => c
+                | Second(r) => resolve(key, r)
+                },
+              ),
+          assembled,
+        );
+      Composed({
+        request_id: posted.request_id,
+        batch:
+          List.filter_map(
+            ~f=
+              ((key, v: Posted.value, c)) =>
+                switch (c) {
+                | Program(expr, eval_info_map) =>
+                  Some((
+                    key,
+                    Evaluation.{
+                      expr,
+                      eval_info_map,
+                      prev: v.prev,
+                      stream: v.stream,
+                    },
+                  ))
+                | Lacks(_)
+                | Refused(_) => None
+                },
+            composed,
+          ),
+        refused:
+          List.filter_map(
+            ~f=
+              ((key, _, c)) =>
+                switch (c) {
+                | Refused(why) => Some((key, why))
+                | Program(_)
+                | Lacks(_) => None
+                },
+            composed,
+          ),
+      });
+    };
   };
 };
 

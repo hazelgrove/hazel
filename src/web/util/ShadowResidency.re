@@ -15,12 +15,27 @@ open Poly;
  * (between Force frames the segment runs ahead of the debounced
  * statics, and shipping there would manufacture false mismatches). */
 
-/* OFF by default: shadow mode duplicates statics derivation and adds
-   worker messaging on every master-statics update — it's a
-   development/benchmark diagnostic, not a passenger users should pay
-   for. Enable via __w2shadowToggle(true); __w2flip(true) implies it
-   (the flip consumes the residency the shadow sync maintains). */
-let enabled: ref(bool) = ref(false);
+/* Off by default: shadow mode duplicates statics derivation and adds
+   worker messaging on every master-statics update, a development
+   diagnostic users shouldn't pay for. Flip also syncs: it consumes the
+   residency the shadow sync maintains. */
+type mode =
+  | Off
+  | Shadow
+  | Flip;
+let mode: ref(mode) = ref(Off);
+let enabled = (): bool =>
+  switch (mode^) {
+  | Off => false
+  | Shadow
+  | Flip => true
+  };
+let flipped = (): bool =>
+  switch (mode^) {
+  | Flip => true
+  | Off
+  | Shadow => false
+  };
 
 /* the resident key must MATCH the eval-request key for the same
    editor, or Resident payloads resolve against nothing: ScratchMode
@@ -80,41 +95,61 @@ let full_ships = ref(0);
 let item_ships = ref(0);
 let counters = (): (int, int, int) => (oks^, mismatches^, resyncs^);
 
-/* ===== W2b FLIP ===== when on: main clamps statics propagation to
-   the edited item (DefStatics.clamp), evals run from the worker's
-   resident program, and worker summaries GRAFT fresh cross-item
-   error/warning ids into main's cache (stale info elsewhere, per the
-   staleness contract). The shadow COMPARISON is off while flipped
-   (main's summary is stale-by-design). Turning the flip off busts the
-   DefStatics caches — a clamped chain cannot be caught up incrementally
-   (Test_PropagateClamp). */
-let flip_enabled: ref(bool) = ref(false);
-let set_flip = (b: bool): unit =>
-  if (b != flip_enabled^) {
-    flip_enabled := b;
-    if (b) {
-      enabled := true; /* the flip consumes the residency sync */
+/* dispatched after a mode change or a graft so a real recalculate pass
+   runs: statics re-derive under the new mode, and grafted error/warning
+   ids reach the view (a bare cache mutation is invisible until the
+   user's next edit). Registered by Main. */
+let schedule_recalc: ref(unit => unit) = ref(() => ());
+
+/* how syncs reach the worker; the tests loop them back */
+let post: ref(WorkerServer.SyncProgram.t => unit) = ref(WorkerClient.sync);
+
+/* ===== W2b FLIP ===== main clamps statics propagation to the edited
+   item (DefStatics.clamp), the master program evaluates from the
+   worker's resident program, and worker summaries GRAFT fresh
+   cross-item error/warning ids into main's cache (stale info
+   elsewhere, per the staleness contract). The shadow COMPARISON is off
+   while flipped (main's summary is stale by design). Entering or
+   leaving Flip busts the DefStatics caches: a clamped chain cannot be
+   caught up incrementally (Test_PropagateClamp). */
+let set_mode = (m: mode): unit =>
+  if (m != mode^) {
+    let was_flipped = flipped();
+    mode := m;
+    if (flipped() != was_flipped) {
+      Haz3lcore.DefStatics.clamp := flipped();
+      Haz3lcore.DefStatics.reset_caches();
     };
-    Haz3lcore.DefStatics.clamp := b;
-    /* fresh baseline either way: clamped chains must not stay in the
-       per-document table, reusable after toggle-off */
-    Haz3lcore.DefStatics.reset_caches();
-    print_endline("[w2-shadow] flip " ++ (b ? "ON" : "OFF"));
+    print_endline(
+      "[w2-shadow] mode "
+      ++ (
+        switch (m) {
+        | Off => "off"
+        | Shadow => "shadow"
+        | Flip => "flip"
+        }
+      ),
+    );
+    schedule_recalc^();
   };
 
+/* console: window.__w2flip(bool) sets Flip or Off,
+   window.__w2shadowToggle(bool) sets Shadow or Off */
 let () =
   Js_of_ocaml.Js.Unsafe.set(
     Js_of_ocaml.Js.Unsafe.global,
     "__w2flip",
-    Js_of_ocaml.Js.wrap_callback(b => set_flip(Js_of_ocaml.Js.to_bool(b))),
+    Js_of_ocaml.Js.wrap_callback(b =>
+      set_mode(Js_of_ocaml.Js.to_bool(b) ? Flip : Off)
+    ),
   );
-
-/* console access: window.__w2shadowToggle(bool) flips shadow mode */
 let () =
   Js_of_ocaml.Js.Unsafe.set(
     Js_of_ocaml.Js.Unsafe.global,
     "__w2shadowToggle",
-    Js_of_ocaml.Js.wrap_callback(b => enabled := Js_of_ocaml.Js.to_bool(b)),
+    Js_of_ocaml.Js.wrap_callback(b =>
+      set_mode(Js_of_ocaml.Js.to_bool(b) ? Shadow : Off)
+    ),
   );
 
 /* console access: window.__w2shadow() -> "oks/mismatches/resyncs" */
@@ -138,6 +173,21 @@ let () =
 
 let log = msg => print_endline("[w2-shadow] " ++ msg);
 
+/* the roots whose programs sync: those DefStatics analyzes */
+let syncable_root = (root: Haz3lcore.Sort.t): bool =>
+  switch (root) {
+  | Exp
+  | Mod => true
+  | Drv(_)
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Sig
+  | MPat => false
+  };
+
 let item_key = (slice: Haz3lcore.Segment.t): option(Id.t) =>
   Haz3lcore.ResidentProgram.item_id(slice);
 
@@ -150,11 +200,6 @@ let full_roster = (slices: list(Haz3lcore.Segment.t)) =>
        }
      );
 
-/* dispatched after a graft so a real recalculate pass runs and the
-   view rebuilds its error/warning ids — a bare cache mutation is
-   invisible until the user's next edit. Registered by Main. */
-let schedule_recalc: ref(unit => unit) = ref(() => ());
-
 /* FLIP mode: the worker's per-item error/warning ids are the truth
    for cross-item display. Grafting must be DURABLE and OBSERVABLE:
    the document's keyed DefStatics entry updates (else the next
@@ -164,9 +209,13 @@ let schedule_recalc: ref(unit => unit) = ref(() => ());
    dropped. Piece-anchored ids refresh from the worker; synthetic ids
    (derivation-local, filtered out of summaries) survive from main's
    own analysis. Known limitation: summaries carry ids only, so
-   in-editor markers for cross-item errors still need main statics. */
+   in-editor markers for cross-item errors still need main statics.
+   [restamp]: a recovery landed, so a Resident eval refused meanwhile
+   (generation mismatch) is asked again: a new statics generation is a
+   new sentinel, and the eval request fires on it. */
 let graft_summary =
     (
+      ~restamp=false,
       msg: WorkerServer.ServerMessage.summary_msg,
       theirs: Haz3lcore.ResidentProgram.Summary.t,
     )
@@ -203,6 +252,7 @@ let graft_summary =
       let t' = {
         ...t,
         Haz3lcore.DefStatics.items,
+        gen: restamp ? Haz3lcore.DefStatics.fresh_gen() : t.gen,
       };
       Haz3lcore.DefStatics.replace_slot_entry(t');
       schedule_recalc^();
@@ -213,50 +263,57 @@ let graft_summary =
    the CURRENT generation (same content, not a new program state) so
    an already-queued Resident eval for that generation resolves after
    the sync lands (postMessage FIFO). One recovery in flight at a
-   time; SyncOk clears the latch. */
-let resync_now = (reason: string): unit => {
-  mirror := None;
-  last_ds := None; /* an unchanged doc must still re-ship */
-  switch (last_auth^) {
-  | Some(a) when enabled^ && ! recovering^ =>
-    recovering := true;
-    incr(resyncs);
-    incr(full_ships);
-    log("recovery full sync (" ++ reason ++ ")");
-    let slices = Haz3lcore.MakeTerm.Incr.slices(~root=a.a_root, a.a_seg);
-    mirror :=
-      Some({
-        m_key: a.a_key,
-        m_root: a.a_root,
-        m_settings: a.a_settings,
-        m_slices: slices,
-        m_roster: full_roster(slices),
-        m_probes: a.a_probes,
+   time; SyncOk clears the latch, and so does a worker restart. */
+let resync_now = (reason: string): unit =>
+  if (! recovering^) {
+    /* the worker's state is unknown: whatever ships next is Full */
+    mirror := None;
+    switch (last_auth^) {
+    | Some(a) when enabled() =>
+      recovering := true;
+      incr(resyncs);
+      incr(full_ships);
+      log("recovery full sync (" ++ reason ++ ")");
+      let slices = Haz3lcore.MakeTerm.Incr.slices(~root=a.a_root, a.a_seg);
+      mirror :=
+        Some({
+          m_key: a.a_key,
+          m_root: a.a_root,
+          m_settings: a.a_settings,
+          m_slices: slices,
+          m_roster: full_roster(slices),
+          m_probes: a.a_probes,
+        });
+      last_piece_ids := Haz3lcore.ResidentProgram.piece_ids(a.a_seg);
+      post^({
+        version: WorkerServer.w2_protocol_version,
+        key: a.a_key,
+        generation: generation^,
+        probe_ids: a.a_probes,
+        payload: Full(a.a_root, a.a_settings, a.a_seg),
       });
-    WorkerClient.sync({
-      version: WorkerServer.w2_protocol_version,
-      key: a.a_key,
-      generation: generation^,
-      probe_ids: a.a_probes,
-      payload: Full(a.a_root, a.a_settings, a.a_seg),
-    });
-  | _ => ()
+    | _ => ()
+    };
   };
-};
 
 let on_summary = (msg: WorkerServer.ServerMessage.summary_msg): unit =>
   switch (msg.verdict) {
-  | NeedResync(reason) =>
+  | NeedResync(reason) when msg.generation == generation^ =>
     log("worker demands resync: " ++ reason);
     /* recover NOW from the cached authoritative program — waiting for
        the next semantic edit leaves the worker stale indefinitely and
        any queued Resident eval unservable. The latch stops a resync
        loop when the recovery itself is rejected (version skew). */
     resync_now(reason);
-  | SyncOk(theirs) when flip_enabled^ =>
+  | NeedResync(_) =>
+    /* a superseded sync's: a later one is in flight, and answers for
+       itself */
+    ()
+  | SyncOk(theirs) when flipped() =>
+    let restamp = recovering^;
     recovering := false;
     incr(oks);
-    graft_summary(msg, theirs);
+    graft_summary(~restamp, msg, theirs);
   | SyncOk(theirs) =>
     recovering := false;
     switch (List.Assoc.find(pending^, msg.generation, ~equal=Poly.equal)) {
@@ -350,9 +407,10 @@ let on_master_statics =
       ds: Haz3lcore.DefStatics.t,
     )
     : unit =>
-  if (enabled^) {
+  if (enabled()) {
     switch (last_ds^) {
-    | Some(prev) when phys_equal(prev, ds) => ()
+    /* shipped already, unless a recovery dropped the mirror */
+    | Some(prev) when phys_equal(prev, ds) && Option.is_some(mirror^) => ()
     | _ =>
       last_ds := Some(ds);
       let probes =
@@ -385,7 +443,7 @@ let on_master_statics =
             ),
             ...ListUtil.take(7, pending^),
           ];
-        WorkerClient.sync({
+        post^({
           version: WorkerServer.w2_protocol_version,
           key,
           generation: g,
@@ -459,4 +517,9 @@ let on_master_statics =
 /* a worker restart drops all residency while the mirror survives —
    without this hook an unchanged document never re-syncs and flipped
    evals fail with "no resident program" forever */
-let () = WorkerClient.on_restart := (() => resync_now("worker-restart"));
+let on_restart = (): unit => {
+  /* a new worker has no recovery in flight */
+  recovering := false;
+  resync_now("worker-restart");
+};
+let () = WorkerClient.on_restart := on_restart;

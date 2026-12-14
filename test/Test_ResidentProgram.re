@@ -13,11 +13,7 @@ open Poly;
 let settings = CoreSettings.on;
 
 let reference_summary = (~root, ~generation, seg: Segment.t) => {
-  let term =
-    switch (root) {
-    | Sort.Exp => MakeTerm.go(seg).term
-    | _ => MakeTerm.go_mod_root(seg).term
-    };
+  let term = CorpusUtil.program_term(~root, seg);
   ResidentProgram.Summary.of_def_statics(
     ~generation,
     ~piece_ids=ResidentProgram.piece_ids(seg),
@@ -90,7 +86,7 @@ let delta_case = (name, root, src, src') =>
         List.zip_exn(rp.items, items')
         |> List.filter_map(
              ~f=((old: ResidentProgram.item, nu: ResidentProgram.item)) =>
-             old.i_print == nu.i_print
+             CorpusUtil.same_text(old.i_seg, nu.i_seg)
                ? None : Some((old.i_id, nu.i_seg, nu.i_print))
            );
       check(
@@ -103,7 +99,7 @@ let delta_case = (name, root, src, src') =>
         List.zip_exn(rp.items, items')
         |> List.map(
              ~f=((old: ResidentProgram.item, nu: ResidentProgram.item)) =>
-             old.i_print == nu.i_print
+             CorpusUtil.same_text(old.i_seg, nu.i_seg)
                ? (old.i_id, old.i_print) : (nu.i_id, nu.i_print)
            );
       switch (

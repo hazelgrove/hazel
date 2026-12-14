@@ -13,10 +13,9 @@ let () =
   Js_of_ocaml.Js.Unsafe.set(
     Js_of_ocaml.Js.Unsafe.global,
     "__staticsProf",
-    Js_of_ocaml.Js.wrap_callback(b => {
-      Haz3lcore.CachedStatics.prof := Js_of_ocaml.Js.to_bool(b);
-      Haz3lcore.DefStatics.prof := Js_of_ocaml.Js.to_bool(b);
-    }),
+    Js_of_ocaml.Js.wrap_callback(b =>
+      Haz3lcore.DefStatics.prof := Js_of_ocaml.Js.to_bool(b)
+    ),
   );
 
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the

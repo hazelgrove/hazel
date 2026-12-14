@@ -49,11 +49,20 @@ let item_id = (seg: Segment.t): option(Id.t) =>
   | [p, ..._] => Some(Piece.id(p))
   };
 
-/* content fingerprint: the slice's text. Ids are NOT hashed — content
- * edits can keep piece ids stable, and text is the sync contract the
- * load path already round-trips. */
+/* content fingerprint: the slice's text AND its piece ids, since the
+ * summary ships ids (retyping a deleted token prints the same but has
+ * new ids). One string: Hashtbl.hash reads all of a string but only
+ * the first few elements of a list. */
 let fingerprint = (seg: Segment.t): int =>
-  Stdlib.Hashtbl.hash(Printer.of_segment(~holes="?", seg));
+  Stdlib.Hashtbl.hash(
+    String.concat(
+      ~sep="\n",
+      [
+        Printer.of_segment(~holes="?", seg),
+        ...List.map(~f=Id.to_string(~upper=false), Segment.ids(seg)),
+      ],
+    ),
+  );
 
 let items_of_segment = (~root: Sort.t, seg: Segment.t): list(item) =>
   MakeTerm.Incr.slices(~root, seg)

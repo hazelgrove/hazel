@@ -55,6 +55,102 @@ let expect_resync = (name, expected_reason, msg) =>
   | SyncOk(_) => Alcotest.fail(name ++ ": expected NeedResync")
   };
 
+module SR = Web.ShadowResidency;
+
+/* the flip's client side looped through handle_sync: each sync lands
+   in WorkerServer.resident_slot and its answer waits in [inbox] until
+   [deliver]. Flip is on for [f], with fresh residency state */
+let with_loopback = (f: ref(list(WorkerServer.ServerMessage.t)) => unit) => {
+  let inbox = ref([]);
+  let post = SR.post^;
+  let fresh = () => {
+    SR.mirror := None;
+    SR.last_ds := None;
+    SR.last_auth := None;
+    SR.recovering := false;
+    SR.pending := [];
+    WorkerServer.resident_slot := None;
+  };
+  fresh();
+  SR.post :=
+    (
+      sync => {
+        let (resident, msg) =
+          WorkerServer.handle_sync(WorkerServer.resident_slot^, sync);
+        WorkerServer.resident_slot := resident;
+        inbox := inbox^ @ [msg];
+      }
+    );
+  SR.set_mode(Flip);
+  Fun.protect(
+    ~finally=
+      () => {
+        SR.set_mode(Off);
+        SR.post := post;
+        fresh();
+      },
+    () => f(inbox),
+  );
+};
+
+let deliver = (inbox: ref(list(WorkerServer.ServerMessage.t))) => {
+  let msgs = inbox^;
+  inbox := [];
+  List.iter(
+    ~f=
+      fun
+      | WorkerServer.ServerMessage.Summary(s) => SR.on_summary(s)
+      | _ => Alcotest.fail("the loopback answered a non-summary"),
+    msgs,
+  );
+};
+
+/* the master program as Workspace syncs it: clamped statics, then the
+   sync */
+let master = (seg: Segment.t): DefStatics.t => {
+  let ds =
+    DefStatics.calc_auto(~settings, ~propagate=false, MakeTerm.go(seg).term);
+  SR.on_master_statics(
+    ~key=SR.master_key,
+    ~root=Sort.Exp,
+    ~settings,
+    seg,
+    ds,
+  );
+  ds;
+};
+
+let resolves_now = () =>
+  Result.is_ok(
+    WorkerServer.resolve_resident(
+      ~key=SR.master_key,
+      {
+        generation: SR.generation^,
+        probe_all: false,
+      },
+    ),
+  );
+
+let all_errors = (t: DefStatics.t) =>
+  List.concat_map(~f=(it: DefStatics.item) => it.d_error_ids, t.items);
+
+/* the program an eval request for [statics] asks the worker for */
+let requested = (statics: CachedStatics.t): WorkerServer.Request.program => {
+  let got = ref(None);
+  let _: Web.EvalResult.Model.t =
+    Web.EvalResult.Update.calculate(
+      ~settings,
+      ~queue_worker=Some(v => got := Some(v)),
+      ~is_edited=false,
+      statics,
+      Web.EvalResult.Model.init,
+    );
+  switch (got^) {
+  | Some(v) => v.program
+  | None => Alcotest.fail("no eval request")
+  };
+};
+
 let tests = [
   (
     "W2Protocol",
@@ -132,7 +228,7 @@ let tests = [
             List.zip_exn(rp.items, items')
             |> List.filter_map(
                  ~f=((old: ResidentProgram.item, nu: ResidentProgram.item)) =>
-                 old.i_print == nu.i_print
+                 CorpusUtil.same_text(old.i_seg, nu.i_seg)
                    ? None : Some((old.i_id, nu.i_seg, nu.i_print))
                );
           check(int, "one change", 1, List.length(changed));
@@ -140,7 +236,7 @@ let tests = [
             List.zip_exn(rp.items, items')
             |> List.map(
                  ~f=((old: ResidentProgram.item, nu: ResidentProgram.item)) =>
-                 old.i_print == nu.i_print
+                 CorpusUtil.same_text(old.i_seg, nu.i_seg)
                    ? (old.i_id, old.i_print) : (nu.i_id, nu.i_print)
                );
           let (resident', msg) =
@@ -418,6 +514,193 @@ let tests = [
             );
           check(int, "recalc is warm", 0, DefStatics.last_analyzed^);
           check(bool, "graft survives the warm recalc", true, has_fake(t'));
+        },
+      ),
+      test_case(
+        "with the flip on, only clamped statics ask for the resident program",
+        `Quick,
+        () =>
+        with_loopback(_ => {
+          /* #2480 review B1: a tutorial or exercise cell has its own
+             elaboration and no resident program under its key */
+          let cell =
+            CachedStatics.init(
+              ~settings,
+              ~is_dynamic_term=false,
+              ~stitch=x => x,
+              ~root=Sort.Exp,
+              CorpusUtil.typed_zipper(src),
+            );
+          switch (requested(cell)) {
+          | Pieces(_) => ()
+          | Resident(_) => Alcotest.fail("a cell asked for residency")
+          };
+          let program =
+            CachedStatics.init_compositional_term(
+              ~settings,
+              ~probe_ids=Id.Map.empty,
+              MakeTerm.go(parse(src)).term,
+            );
+          switch (requested(program)) {
+          | Resident(_) => ()
+          | Pieces(_) => Alcotest.fail("the clamped master shipped pieces")
+          };
+        })
+      ),
+      test_case(
+        "a recovery's SyncOk grafts, and re-asks a refused eval", `Quick, () =>
+        with_loopback(inbox => {
+          /* #2480 review B2 + B4 */
+          let seg = parse(src);
+          let ds = master(seg);
+          deliver(inbox);
+          let term = ds.term;
+          let entry = () =>
+            switch (DefStatics.cached(term)) {
+            | Some(t) => t
+            | None => Alcotest.fail("no cache entry")
+            };
+          check(
+            bool,
+            "the program has errors",
+            true,
+            all_errors(entry()) != [],
+          );
+          /* drop main's copy of them: only a graft brings them back */
+          DefStatics.replace_slot_entry({
+            ...entry(),
+            items:
+              List.map(
+                ~f=
+                  (it: DefStatics.item) =>
+                    {
+                      ...it,
+                      d_error_ids: [],
+                    },
+                entry().items,
+              ),
+          });
+          let gen = entry().gen;
+          /* a blank worker: restart */
+          WorkerServer.resident_slot := None;
+          SR.on_restart();
+          check(bool, "the restart re-ships", true, resolves_now());
+          deliver(inbox);
+          check(
+            bool,
+            "the recovery's summary grafted",
+            true,
+            all_errors(entry()) != [],
+          );
+          check(
+            bool,
+            "new statics generation, so a new sentinel and eval request",
+            true,
+            entry().gen != gen,
+          );
+        })
+      ),
+      test_case(
+        "a restart mid-recovery still re-ships to the new worker", `Quick, () =>
+        with_loopback(inbox => {
+          /* #2480 review B3: the worker dies before answering the
+             recovery; the latch must not outlive it */
+          let _ = master(parse(src));
+          deliver(inbox);
+          SR.on_summary({
+            version: WorkerServer.w2_protocol_version,
+            key: SR.master_key,
+            generation: SR.generation^,
+            verdict: NeedResync("roster-mismatch"),
+          });
+          check(bool, "recovering", true, SR.recovering^);
+          inbox := [];
+          WorkerServer.resident_slot := None;
+          SR.on_restart();
+          check(bool, "the new worker has the program", true, resolves_now());
+        })
+      ),
+      test_case("a superseded sync's NeedResync ships nothing", `Quick, () =>
+        with_loopback(inbox => {
+          let _ = master(parse(src));
+          deliver(inbox);
+          let resyncs = SR.resyncs^;
+          SR.on_summary({
+            version: WorkerServer.w2_protocol_version,
+            key: SR.master_key,
+            generation: SR.generation^ - 1,
+            verdict: NeedResync("roster-mismatch"),
+          });
+          check(int, "no recovery", resyncs, SR.resyncs^);
+          check(int, "nothing posted", 0, List.length(inbox^));
+        })
+      ),
+      test_case(
+        "a document's statics generation moves only with its own analysis",
+        `Quick,
+        () => {
+          /* #2480 review: semantic_gen was process-global */
+          let a = MakeTerm.go(parse(src)).term;
+          let b = MakeTerm.go(parse(src')).term;
+          let a1 = DefStatics.calc_auto(~settings, a);
+          let _ = DefStatics.calc_auto(~settings, b);
+          let a2 = DefStatics.calc_auto(~settings, a);
+          check(int, "warm recalc keeps the generation", a1.gen, a2.gen);
+          check(
+            bool,
+            "the sentinel is unchanged, so no eval request",
+            true,
+            Exp.fast_equal_with_lexemes(
+              CachedStatics.resident_sentinel(a1),
+              CachedStatics.resident_sentinel(a2),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "an id-only change changes the fingerprint",
+        `Quick,
+        () => {
+          /* #2480 review: the summary ships ids, so the roster check
+             must see them */
+          let (x, y) = (parse(src), parse(src));
+          check(
+            bool,
+            "same text",
+            true,
+            Printer.of_segment(x) == Printer.of_segment(y),
+          );
+          check(
+            bool,
+            "different fingerprints",
+            true,
+            ResidentProgram.fingerprint(x) != ResidentProgram.fingerprint(y),
+          );
+        },
+      ),
+      test_case(
+        "mode changes clamp, unclamp and recalculate",
+        `Quick,
+        () => {
+          let recalcs = ref(0);
+          let schedule = SR.schedule_recalc^;
+          SR.schedule_recalc := (() => incr(recalcs));
+          Fun.protect(
+            ~finally=
+              () => {
+                SR.set_mode(Off);
+                SR.schedule_recalc := schedule;
+              },
+            () => {
+              SR.set_mode(Flip);
+              check(bool, "flip clamps", true, DefStatics.clamp^);
+              check(bool, "flip syncs", true, SR.enabled());
+              SR.set_mode(Off);
+              check(bool, "off unclamps", false, DefStatics.clamp^);
+              check(bool, "off stops syncing", false, SR.enabled());
+              check(int, "each change recalculates", 2, recalcs^);
+            },
+          );
         },
       ),
     ],

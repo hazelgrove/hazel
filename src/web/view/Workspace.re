@@ -856,17 +856,14 @@ let calculate_program =
           /* W2 divided-mode sync: ship the assembled document (this is
              the coherent segment/statics moment while divided; the
              whole-program case ships before the eval batch below) */
-          switch (Divided.root(d)) {
-          | Exp
-          | Mod =>
+          if (ShadowResidency.syncable_root(Divided.root(d))) {
             ShadowResidency.on_master_statics(
               ~key=ShadowResidency.master_key,
               ~root=Divided.root(d),
               ~settings,
               spliced,
               ds,
-            )
-          | _ => ()
+            );
           };
           let statics = {
             ...
@@ -877,7 +874,8 @@ let calculate_program =
                    eval-request cadence (see CachedStatics) */
                 ~elaborated=?
                   clamped
-                    ? Some(Haz3lcore.CachedStatics.resident_sentinel()) : None,
+                    ? Some(Haz3lcore.CachedStatics.resident_sentinel(ds))
+                    : None,
                 term,
                 ds,
               ),
@@ -1131,23 +1129,20 @@ let calculate_program =
      postMessage order is the only thing keeping it current (the divided
      case ships at its statics site above) */
   switch (program) {
-  | Whole(editor) =>
-    switch (editor.editor.editor.root) {
-    | Exp
-    | Mod =>
-      switch (Haz3lcore.DefStatics.cached(editor.editor.statics.term)) {
-      | Some(ds) =>
-        ShadowResidency.on_master_statics(
-          ~key=ShadowResidency.master_key,
-          ~root=editor.editor.editor.root,
-          ~settings,
-          editor.editor.editor.syntax.segment,
-          ds,
-        )
-      | None => ()
-      }
-    | _ => ()
+  | Whole(editor)
+      when ShadowResidency.syncable_root(editor.editor.editor.root) =>
+    switch (Haz3lcore.DefStatics.cached(editor.editor.statics.term)) {
+    | Some(ds) =>
+      ShadowResidency.on_master_statics(
+        ~key=ShadowResidency.master_key,
+        ~root=editor.editor.editor.root,
+        ~settings,
+        editor.editor.editor.syntax.segment,
+        ds,
+      )
+    | None => ()
     }
+  | Whole(_)
   | Divided(_) => ()
   };
   let dispatch = (_key, action) => dispatch(action);

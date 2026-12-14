@@ -340,31 +340,21 @@ let init_tpat = (~settings: CoreSettings.t, ~ctx=?, z: Zipper.t): t =>
     },
   );
 
-/* TEMP instrumentation (strip after the statics-tick decomposition):
-   window.__staticsProf(true) prints per-phase ms for each tick */
-let prof: ref(bool) = ref(false);
-let ptick: ref(int) = ref(0);
-let ptime = (label: string, f: unit => 'a): 'a =>
-  if (prof^) {
-    let t0 = Stdlib.Sys.time();
-    let x = f();
-    Printf.printf(
-      "[staticsProf %d] %-24s %6.1fms\n",
-      ptick^,
-      label,
-      (Stdlib.Sys.time() -. t0) *. 1000.,
-    );
-    x;
-  } else {
-    f();
-  };
+let ptime = DefStatics.ptime;
 
 /* W2b: dynamics run worker-side from the resident program; this
-   SENTINEL is never evaluated — it exists so eval-request triggering
-   (keyed on elaborated changing) fires exactly when the statics
-   semantically changed */
-let resident_sentinel = (): DHExp.t =>
-  dh_err("w2-resident:" ++ string_of_int(DefStatics.semantic_gen^));
+   SENTINEL is never evaluated. It names [ds]'s generation, so the
+   eval request (keyed on [elaborated] changing) fires exactly when this
+   document's statics changed, and it tells EvalResult to ask for the
+   resident program instead of shipping pieces */
+let resident_prefix = "w2-resident:";
+let resident_sentinel = (ds: DefStatics.t): DHExp.t =>
+  dh_err(resident_prefix ++ string_of_int(ds.gen));
+let is_resident_sentinel = (e: DHExp.t): bool =>
+  switch (DHExp.term_of(e)) {
+  | Var(name) => String.is_prefix(name, ~prefix=resident_prefix)
+  | _ => false
+  };
 
 /* statics of [term] from its DefStatics run; [elaborated] stands in for
    the grafted elaboration */
@@ -404,7 +394,6 @@ let of_def_statics =
    stack). takes a term so callers holding a segment skip the zipper */
 let init_compositional_term =
     (~settings: CoreSettings.t, ~probe_ids, term: Exp.t): t => {
-  incr(ptick);
   let clamped = DefStatics.clamp^;
   let ds =
     ptime("calc_auto", () =>
@@ -414,11 +403,12 @@ let init_compositional_term =
     ~settings,
     ~probe_ids,
     ~elaborated=?
-      switch () {
-      | _ when clamped => Some(resident_sentinel())
-      | _ when !settings.dynamics && !settings.elaborate =>
-        Some(dh_err("Dynamics & Elaboration disabled"))
-      | _ => None
+      if (!settings.dynamics && !settings.elaborate) {
+        Some(dh_err("Dynamics & Elaboration disabled"));
+      } else if (clamped) {
+        Some(resident_sentinel(ds));
+      } else {
+        None;
       },
     term,
     ds,
