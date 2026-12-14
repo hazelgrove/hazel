@@ -298,6 +298,99 @@ let unit_tests = [
     },
   ),
   test_case(
+    "an extended product's entries come from the entries written",
+    `Quick,
+    () => {
+      let (_, map) =
+        check_exp("let u : (a=Int) ... (b=Bool) = (a=1, b=true) in u");
+      let typ_entry = name =>
+        rep_infos(map)
+        |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
+             switch (i) {
+             | InfoTyp({
+                 user_term: {term: TupLabel({term: Label(l), _}, _), _},
+                 _,
+               })
+                 when l == name =>
+               Some(k)
+             | _ => None
+             }
+           )
+        |> Option.value_exn;
+      let exp_entry = name =>
+        exp_where(map, e =>
+          switch (e.term) {
+          | TupLabel({term: Label(l), _}, _) => l == name
+          | _ => false
+          }
+        );
+      List.iter(
+        ["a", "b"],
+        ~f=name => {
+          check(
+            ids,
+            name ++ " entry",
+            [typ_entry(name)],
+            ana_sources_at(map, exp_entry(name), []),
+          );
+          check(
+            ids,
+            name ++ " label",
+            [typ_label(map, name)],
+            ana_sources_at(map, exp_entry(name), [0]),
+          );
+        },
+      );
+    },
+  ),
+  test_case(
+    "a recursive tuple of functions is expected as its pattern",
+    `Quick,
+    () => {
+      let (e, map) =
+        check_exp("let (f, g) = (fun x -> g(x), fun y -> f(y)) in f");
+      let (pattern, def) =
+        switch (e.term) {
+        | Let(p, def, _) => (
+            Pat.rep_id(Pat.strip_wrappers(p)),
+            Exp.rep_id(def),
+          )
+        | _ => Alcotest.fail("not a let")
+        };
+      check(ids, "product", [pattern], ana_sources_at(map, def, []));
+    },
+  ),
+  test_case(
+    "a binder renamed apart keeps the variables written",
+    `Quick,
+    () => {
+      let (_, map) =
+        check_exp(
+          "let f : poly B -> poly A -> B -> A = typfun B -> typfun A -> fun x -> fun y -> y in typfun A -> f@<A>",
+        );
+      let ap =
+        exp_where(map, e =>
+          switch (e.term) {
+          | TypAp(_) => true
+          | _ => false
+          }
+        );
+      let written_a =
+        rep_infos(map)
+        |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
+             switch (i) {
+             | InfoTyp({user_term: {term: Var(v), _}, _} as info)
+                 when
+                   TyVar.equal(v, TyVar.of_written("A"))
+                   && !List.exists(info.ancestors, ~f=a => Id.equal(a, ap)) =>
+               Some(k)
+             | _ => None
+             }
+           );
+      check(ids, "renamed", written_a, sources_at(map, ap, [0, 1]));
+    },
+  ),
+  test_case(
     "a synthesised label comes from the label written",
     `Quick,
     () => {
@@ -986,6 +1079,17 @@ let head_tag = (ty: Typ.t): string =>
   | _ => "other"
   };
 
+let part_tag = (ty: Typ.t): string =>
+  switch (strip(ty).term) {
+  | Label(name) => "label " ++ name
+  | TupLabel(label, _) =>
+    switch (strip(label).term) {
+    | Label(name) => "entry " ++ name
+    | _ => head_tag(ty)
+    }
+  | _ => head_tag(ty)
+  };
+
 let introduces = (map, source: Id.t): option(string) =>
   switch (Id.Map.find(map, source)) {
   | Some(Info.InfoExp({user_term: {term, _}, _})) =>
@@ -1031,7 +1135,14 @@ let holed = (sources: list(Id.t), e: Exp.t): Exp.t => {
         term: (Unknown(Hole(EmptyHole)): Typ.term),
       }
       : continue(t);
-  Exp.map_term(~f_exp, ~f_pat, ~f_typ, e);
+  let f_tpat = (continue, tp: TPat.t) =>
+    hit(IdTagged.ids(tp))
+      ? {
+        ...tp,
+        term: (EmptyHole: TPat.term),
+      }
+      : continue(tp);
+  Exp.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, e);
 };
 
 let written = (e: Exp.t): list(Id.t) => {
@@ -1179,7 +1290,7 @@ let property_tests = [
   ),
   property("removing every source removes the part", (s, e, map) =>
     List.iter(exp_positions(map), ~f=((id, path, node)) =>
-      switch (head_tag(node), sources_of(map, node)) {
+      switch (part_tag(node), sources_of(map, node)) {
       | ("unknown", _)
       | (_, []) => ()
       | (tag, sources) =>
@@ -1192,7 +1303,11 @@ let property_tests = [
             describe(s, id, path),
             true,
             switch (node_at(ty', path)) {
-            | Some(node') => head_tag(node') != tag
+            | Some(node') =>
+              part_tag(node') != tag
+              || List.exists(sources_of(map', node'), ~f=source =>
+                   !List.mem(sources, source, ~equal=Id.equal)
+                 )
             | None => true
             },
           )

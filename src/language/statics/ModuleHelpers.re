@@ -159,23 +159,30 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
   go(items);
 };
 
-let export_entry_id = (pat: Pat.t): Id.t =>
-  Id.derive(~salt="module export", Pat.rep_id(pat));
+type export_part =
+  | Whole
+  | Entry
+  | EntryLabel;
 
-let export_label_id = (pat: Pat.t): Id.t =>
-  Id.derive(~salt="module export label", Pat.rep_id(pat));
-
-let export_tuple_id = (module_id: Id.t): Id.t =>
-  Id.derive(~salt="module export tuple", module_id);
+let export_id = (part: export_part, id: Id.t): Id.t =>
+  Id.derive(
+    ~salt=
+      switch (part) {
+      | Whole => "module export tuple"
+      | Entry => "module export entry"
+      | EntryLabel => "module export label"
+      },
+    id,
+  );
 
 let export_surface =
     (~module_id: Id.t, items: list(Mod.t)): list((Id.t, Id.t)) => [
-  (export_tuple_id(module_id), module_id),
+  (export_id(Whole, module_id), module_id),
   ...value_exports(items)
      |> List.concat_map(~f=({pat, _}) =>
           [
-            (export_entry_id(pat), Pat.rep_id(pat)),
-            (export_label_id(pat), Pat.rep_id(pat)),
+            (export_id(Entry, Pat.rep_id(pat)), Pat.rep_id(pat)),
+            (export_id(EntryLabel, Pat.rep_id(pat)), Pat.rep_id(pat)),
           ]
         ),
 ];
@@ -186,11 +193,11 @@ let labeled_tuple_exp =
     exports
     |> List.map(~f=({name, pat}) =>
          IdTagged.fast_copy(
-           export_entry_id(pat),
+           export_id(Entry, Pat.rep_id(pat)),
            Exp.fresh(
              TupLabel(
                IdTagged.fast_copy(
-                 export_label_id(pat),
+                 export_id(EntryLabel, Pat.rep_id(pat)),
                  Exp.fresh(Label(name)),
                ),
                Exp.fresh(Var(name)),
@@ -198,7 +205,10 @@ let labeled_tuple_exp =
            ),
          )
        );
-  IdTagged.fast_copy(export_tuple_id(module_id), Exp.fresh(Tuple(fields)));
+  IdTagged.fast_copy(
+    export_id(Whole, module_id),
+    Exp.fresh(Tuple(fields)),
+  );
 };
 
 let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>

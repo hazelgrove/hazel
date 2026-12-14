@@ -166,7 +166,12 @@ let analyze_label_to_info_map =
          clear the mark AND patch the synthesized type so the cursor inspector
          shows Label(name) rather than Unknown(Internal). */
       let m = set_marks_exp(m, label, []);
-      let m = patch_syn_tys_exp(m, label, Label(name) |> Typ.temp);
+      let m =
+        patch_syn_tys_exp(
+          m,
+          label,
+          TypSourceId.sourced(Exp.rep_id(label), Label(name): Typ.term),
+        );
       set_label_sort_exp(m, label, true);
     | EmptyHole => set_label_sort_exp(m, label, true)
     | _ =>
@@ -269,8 +274,17 @@ let handle_tuple_operation =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
 
       let args_typ =
-        Typ.to_product(
-          [tup_info.elab_syn_ty] @ List.map(~f=__ => unknown, labs),
+        TypSourceId.sourced(
+          Exp.rep_id(arg),
+          Prod(
+            [tup_info.elab_syn_ty]
+            @ List.map(labs, ~f=lab =>
+                TypSourceId.sourced(
+                  Exp.rep_id(lab),
+                  Unknown(Internal): Typ.term,
+                )
+              ),
+          ): Typ.term,
         );
 
       let m =
