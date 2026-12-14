@@ -29,6 +29,7 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
 
      ))
   | Graph => (module Cook(GraphProj.M))
+  | Patchwork => (module Cook(PatchworkProj.M))
   | ObservablePlot => (module Cook(ObservablePlotProj.M))
   };
 
@@ -83,5 +84,6 @@ let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
   | Csv
   | Graph
   | ObservablePlot
+  | Patchwork
   | Exo(_) => String.equal(a, b)
   };
