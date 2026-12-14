@@ -1018,11 +1018,11 @@ let ^world = {
   let ww : Int = 896;
   let wh : Int = 208;
   # A tile as the rules read it in the gnome's window (World.tile): what is there (0 open, 1 to 7 ground, 8 masonry, 9 timber, 10 a boulder, 11 a platform), and later 32 if it can be climbed and 64 times its shape #
-  type Model = (play = Play, keys = Keys, camx = Float, camy = Float, clock = Float, last = Float, moving = Bool, water = Bool);
+  type Model = (play = Play, keys = Keys, camx = Float, camy = Float, clock = Float, last = Float, moving = Bool, water = Bool, wcheck = String);
   type Action = + Tick(Float) + KeyDown(String) + KeyUp(String);
   type Expansion = (x = Float, y = Float, gems = Float, hearts = Float);
   let no_keys : Keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false);
-  let init = Pure((play = Waiting, keys = no_keys, camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false));
+  let init = Pure((play = Waiting, keys = no_keys, camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = ""));
   # ---- the land, as the page makes it (landJS, world/make/Ground.hz land): each column's surface row and layers by the plan, a straight line between its points #
   let nth_i : ([Int], Int) -> Int = fun (xs, i) -> case xs | [] => 0 | x :: rest => if i <= 0 then x else nth_i(rest, i - 1) end;
   let len_i : [Int] -> Int = fun xs -> case xs | [] => 0 | _ :: rest => 1 + len_i(rest) end;
@@ -1415,18 +1415,13 @@ let ^world = {
       else (case news | [] => cs | nc :: more => app_ff(take_f(col, ra), app_ff(nc, drop_f(col, ra + nr))) :: splice_cols(rest, c + 1, cs0, more, ra, nr) end)
     end;
   # ---- a step of the water: the window's blocks round the gnome's tile (gc, gr); nothing to do when none is awake #
-  let water_step : (WaterSt, Land, Int, Int, Int) -> WaterSt = fun (ws, l, fr, gc, gr) ->
-    let sw = 0 - ws.sweep in
-    let bc0 = clampi((gc - 18) / 8, 0, 111) in
-    let bc1 = clampi((gc + 18) / 8, 0, 111) in
-    let br0 = clampi((gr - 12) / 8, 0, 25) in
-    let br1 = clampi((gr + 10) / 8, 0, 25) in
+  # (water2, 12-14) the passes over a box of blocks, bc0 to bc1 across and br0 to br1 down (the strip: its columns and the one either side, its rows and the one under); awk, the blocks awake near the gnome, for the HUD #
+  let water_box : (WaterSt, Land, Int, Int, Int, Int, Int, Int, Int) -> WaterSt = fun (ws, l, fr, sw, bc0, bc1, br0, br1, awk) ->
     let ra = (if ws.from > br0 * 8 then ws.from else br0 * 8) in
     let rb = (if br1 * 8 + 7 > wh - 2 then wh - 2 else br1 * 8 + 7) in
     let nb = bc1 - bc0 + 1 in
     let aw0 = awake_rows(take_c(wdrop_c(ws.wake, bc0), nb), br0, br1, fr) in
-    let awk = count_bb(aw0) in
-    if ra > rb || awk == 0 then (wat = ws.wat, roots = ws.roots, wake = ws.wake, from = ws.from, sweep = sw, awake = 0, tiles = 0) else
+    if ra > rb then (wat = ws.wat, roots = ws.roots, wake = ws.wake, from = ws.from, sweep = sw, awake = awk, tiles = 0) else
     (let cs0 = (if bc0 > 0 then bc0 * 8 - 1 else 0) in
      let cs1 = (if bc1 < 111 then bc1 * 8 + 8 else ww - 1) in
      let n = cs1 - cs0 + 1 in
@@ -1443,6 +1438,43 @@ let ^world = {
      let acc = wake_pts(dms, ams, ra, nofl, nofl, rb, lpad, nb, []) in
      let wk2 = (case acc | [] => ws.wake | _ => wake_apply(ws.wake, 0, bc0 - 1, nb + 2, acc, fr + 90) end) in
      (wat = splice_cols(ws.wat, 0, cs0, tr_f(ws_of(rows3), n), ra, nr), roots = ws.roots, wake = wk2, from = ws.from, sweep = sw, awake = awk, tiles = n * (nr - 1)));
+  # the first and the last true in a list of flags, from index i (0 - 1 if none) #
+  let first_t : ([Bool], Int) -> Int = fun (xs, i) -> case xs | [] => 0 - 1 | x :: rest => if x then i else first_t(rest, i + 1) end;
+  let last_t : ([Bool], Int, Int) -> Int = fun (xs, i, best) -> case xs | [] => best | x :: rest => last_t(rest, i + 1, if x then i else best) end;
+  let any_rows : [[Bool]] -> [Bool] = fun xs -> case xs | [] => [] | x :: rest => any_b(x) :: any_rows(rest) end;
+  let or_all : ([[Bool]], [Bool]) -> [Bool] = fun (xs, acc) -> case xs | [] => acc | x :: rest => or_all(rest, or_b(acc, x)) end;
+  # ---- a step of the water: the blocks round the gnome's tile (gc, gr), 18 columns each side, 12 rows over and 10 under; nothing to do when none is awake. (water2) The passes take only the box round the awake ones: a block asleep gives nothing and takes only beside one awake, so the water is the same, tile for tile, as the passes over the whole window (water_step_wide, kept for the check, C) #
+  let water_window : (Int, Int) -> (bc0 = Int, bc1 = Int, br0 = Int, br1 = Int) = fun (gc, gr) ->
+    (bc0 = clampi((gc - 18) / 8, 0, 111), bc1 = clampi((gc + 18) / 8, 0, 111), br0 = clampi((gr - 12) / 8, 0, 25), br1 = clampi((gr + 10) / 8, 0, 25));
+  let water_still : (WaterSt, Int) -> WaterSt = fun (ws, sw) -> (wat = ws.wat, roots = ws.roots, wake = ws.wake, from = ws.from, sweep = sw, awake = 0, tiles = 0);
+  let water_step_wide : (WaterSt, Land, Int, Int, Int) -> WaterSt = fun (ws, l, fr, gc, gr) ->
+    let sw = 0 - ws.sweep in
+    let b = water_window(gc, gr) in
+    let aw0 = awake_rows(take_c(wdrop_c(ws.wake, b.bc0), b.bc1 - b.bc0 + 1), b.br0, b.br1, fr) in
+    let awk = count_bb(aw0) in
+    if awk == 0 then water_still(ws, sw) else water_box(ws, l, fr, sw, b.bc0, b.bc1, b.br0, b.br1, awk);
+  let water_step : (WaterSt, Land, Int, Int, Int) -> WaterSt = fun (ws, l, fr, gc, gr) ->
+    let sw = 0 - ws.sweep in
+    let b = water_window(gc, gr) in
+    let nb = b.bc1 - b.bc0 + 1 in
+    let aw0 = awake_rows(take_c(wdrop_c(ws.wake, b.bc0), nb), b.br0, b.br1, fr) in
+    let awk = count_bb(aw0) in
+    if awk == 0 then water_still(ws, sw) else
+    (let cols = or_all(aw0, falses(nb)) in
+     let rows = any_rows(aw0) in
+     water_box(ws, l, fr, sw, b.bc0 + first_t(cols, 0), b.bc0 + last_t(cols, 0, 0), b.br0 + first_t(rows, 0), b.br0 + last_t(rows, 0, 0), awk));
+  # (water2) the check, C: k steps of the water both ways from the same water, the gnome still; the same to the bit, or how many steps differ #
+  let eq_f : ([Float], [Float]) -> Bool = fun (xs, ys) -> case xs | [] => (case ys | [] => true | _ => false end) | x :: xr => (case ys | [] => false | y :: yr => x ==. y && eq_f(xr, yr) end) end;
+  let eq_fc : ([[Float]], [[Float]]) -> Bool = fun (xs, ys) -> case xs | [] => (case ys | [] => true | _ => false end) | x :: xr => (case ys | [] => false | y :: yr => eq_f(x, y) && eq_fc(xr, yr) end) end;
+  let eq_ii : ([Int], [Int]) -> Bool = fun (xs, ys) -> case xs | [] => (case ys | [] => true | _ => false end) | x :: xr => (case ys | [] => false | y :: yr => x == y && eq_ii(xr, yr) end) end;
+  let eq_ic : ([[Int]], [[Int]]) -> Bool = fun (xs, ys) -> case xs | [] => (case ys | [] => true | _ => false end) | x :: xr => (case ys | [] => false | y :: yr => eq_ii(x, y) && eq_ic(xr, yr) end) end;
+  let water_check : (WaterSt, WaterSt, Land, Int, Int, Int, Int, Int, Int) -> (steps = Int, bad = Int, tiles = Int) = fun (a, b, l, fr, gc, gr, k, bad, tiles) ->
+    if k <= 0 then (steps = 0, bad = bad, tiles = tiles) else
+    (let a2 = water_step(a, l, fr, gc, gr) in
+     let b2 = water_step_wide(b, l, fr, gc, gr) in
+     let same = eq_fc(a2.wat, b2.wat) && eq_ic(a2.wake, b2.wake) && a2.sweep == b2.sweep in
+     let o = water_check(a2, b2, l, fr + 1, gc, gr, k - 1, bad + (if same then 0 else 1), tiles + a2.tiles) in
+     (steps = o.steps + 1, bad = o.bad, tiles = o.tiles));
   # a dug tile keeps the water its pores held, open now, and wakes the water round it (the page's digOut) #
   let water_dug : (WaterSt, Land, Int, Int, Int) -> WaterSt = fun (ws, l, c, r, fr) ->
     let w0 = wat_at(ws.wat, c, r) in
@@ -1844,14 +1876,16 @@ let ^world = {
   let layer = fun ops : [Float] ->
     Html.node("hazel-canvas", [Attr.create("width", "952"), Attr.create("height", "560"), Attr.style([("display", "block")]), Attr.ops_rev(ops)], []);
   # ---- the clock: a world step for each 1/60 s of the wall clock, at most 4 a frame #
-  let with_play : (Model, Play) -> Model = fun (m, p) -> (play = p, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water);
-  let with_keys : (Model, Keys) -> Model = fun (m, k) -> (play = m.play, keys = k, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water);
+  let with_play : (Model, Play) -> Model = fun (m, p) -> (play = p, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = m.wcheck);
+  let with_keys : (Model, Keys) -> Model = fun (m, k) -> (play = m.play, keys = k, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = m.wcheck);
+  # (water2) C: the check's answer, for the HUD #
+  let with_check : (Model, String) -> Model = fun (m, c) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = c);
   # Q: the water on or off #
-  let with_water_on : (Model, Bool) -> Model = fun (m, on) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = on);
+  let with_water_on : (Model, Bool) -> Model = fun (m, on) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = on, wcheck = m.wcheck);
   let tick1 : (Model, Float) -> Model = fun (m, now) ->
     case m.play
     | Waiting => (let w = new_game(7) in
-        (play = Playing(w), keys = m.keys, camx = cam_goal_x(w.g), camy = cam_goal_y(w.g), clock = now, last = m.last, moving = false, water = m.water))
+        (play = Playing(w), keys = m.keys, camx = cam_goal_x(w.g), camy = cam_goal_y(w.g), clock = now, last = m.last, moving = false, water = m.water, wcheck = m.wcheck))
     | Playing(w0) =>
       let w = (if m.water then with_water(w0) else w0) in
       let w2 = world_step(w, m.keys, now, m.water) in
@@ -1860,10 +1894,10 @@ let ^world = {
       let k2 = (left = k.left, right = k.right, up = k.up, down = k.down, dig = k.dig, dash = k.dash, jump = false, ride = false) in
       (play = Playing(w2), keys = k2,
        camx = m.camx +. (cam_goal_x(g2) -. m.camx) *. 0.12, camy = m.camy +. (cam_goal_y(g2) -. m.camy) *. 0.12,
-       clock = now, last = m.last, moving = g2.vx > 10 || g2.vx < 0 - 10, water = m.water)
+       clock = now, last = m.last, moving = g2.vx > 10 || g2.vx < 0 - 10, water = m.water, wcheck = m.wcheck)
     end;
   let step_ms = 1000. /. 60.;
-  let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = t, moving = m.moving, water = m.water);
+  let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = t, moving = m.moving, water = m.water, wcheck = m.wcheck);
   let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.);
   let ticks : (Model, Float) -> Model = fun (m, now) ->
     let gap = now -. m.last in
@@ -1886,7 +1920,14 @@ let ^world = {
   let update = fun m : Model -> fun a : Action ->
     case a
     | Tick(now) => Pure(ticks(m, now))
-    | KeyDown(k) => Pure(if k == "q" then with_water_on(m, !m.water) else with_keys(m, key_set(m.keys, k, true)))
+    | KeyDown(k) => Pure(if k == "q" then with_water_on(m, !m.water)
+        else if k == "c" then (case m.play
+          | Playing(w) => (case w.wet.wat | [] => m | _ =>
+              (let o = water_check(w.wet, w.wet, w.land, w.frame, w.g.x / 1000, (w.g.y - 1) / 1000, 20, 0, 0) in
+               with_check(m, "   check: " ++ string_of_int(o.steps) ++ " steps, " ++ string_of_int(o.tiles) ++ " tiles, " ++ (if o.bad == 0 then "same" else string_of_int(o.bad) ++ " DIFFER")))
+            end)
+          | _ => m end)
+        else with_keys(m, key_set(m.keys, k, true)))
     | KeyUp(k) => Pure(with_keys(m, key_set(m.keys, k, false)))
     end;
   let hearts_text : Int -> String = fun n -> if n <= 0 then "" else "❤️" ++ hearts_text(n - 1);
@@ -1899,7 +1940,7 @@ let ^world = {
        | Waiting => Html.div([Attr.style([("width", "952px"), ("height", "560px"), ("background", "#8fb7ff")])], [Html.text("Gnome World: making level 1")])
        | Playing(w) => Html.div([Attr.style([("position", "relative"), ("width", "952px"), ("height", "560px")])], [layer(world_ops(w, m)),
            Html.div([Attr.style([("position", "absolute"), ("left", "10px"), ("top", "8px"), ("padding", "4px 10px"), ("border-radius", "8px"), ("background", "rgba(255,255,255,0.78)"), ("font-size", "16px"), ("font-weight", "600")])],
-             [Html.text("💎 " ++ string_of_int(w.found) ++ " / " ++ string_of_int(w.total) ++ "   " ++ hearts_text(w.hearts) ++ (if w.carpet.on then "   🧞" else "") ++ (if m.water then "   💧 " ++ string_of_int(w.wet.awake) ++ " blocks, " ++ string_of_int(w.wet.tiles) ++ " tiles" else ""))]),
+             [Html.text("💎 " ++ string_of_int(w.found) ++ " / " ++ string_of_int(w.total) ++ "   " ++ hearts_text(w.hearts) ++ (if w.carpet.on then "   🧞" else "") ++ (if m.water then "   💧 " ++ string_of_int(w.wet.awake) ++ " blocks, " ++ string_of_int(w.wet.tiles) ++ " tiles" ++ m.wcheck else ""))]),
            Html.div([Attr.style([("position", "absolute"), ("right", "10px"), ("top", "8px"), ("border", "2px solid rgba(255,255,255,0.85)"), ("border-radius", "4px"), ("line-height", "0")])],
              [Html.node("hazel-canvas", [Attr.create("width", "224"), Attr.create("height", "52"), Attr.style([("display", "block")]), Attr.ops_rev(minimap_ops(w, m))], [])])])
        end)
@@ -1910,5 +1951,5 @@ let ^world = {
 
 # The game, its model foreign, under this key #
 let foreign = fun (key : String, snapshot) -> snapshot in
-let world = ^^livelit(^world(foreign("b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018", (play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false)))) in
+let world = ^^livelit(^world(foreign("b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018", (play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = )))) in
 world

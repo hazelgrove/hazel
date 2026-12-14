@@ -13,6 +13,7 @@ on:
     branches:
       - "trial/1018-gnome-world"
       - "trial/1018-gnome-world-water"
+      - "trial/1018-gnome-world-water2"
 
 concurrency:
   group: slide-check-${{ github.ref }}
@@ -53,7 +54,8 @@ jobs:
           # (water, 12-14) the same play with the water off, then q and the water on: first standing while every block is awake
           # (300 steps once made), then the same moves again
           OFF="none:3000,ArrowRight:2500,ArrowRight:2500,x:1500,ArrowDown:1500,r:200,ArrowUp:1500,ArrowRight:3000,r:200,none:2000"
-          ON="q:200,none:3000,none:3000,none:3000,ArrowLeft:2500,x:1500,ArrowDown:3000,r:200,ArrowUp:1500,ArrowRight:3000,r:200,none:3000"
+          # (water2) c: 20 steps of the water both ways (the box round the awake blocks, and the whole window), compared to the bit
+          ON="q:200,none:3000,c:100,none:3000,none:3000,ArrowLeft:2500,x:1500,ArrowDown:3000,c:100,r:200,ArrowUp:1500,ArrowRight:3000,r:200,none:3000"
           PLAN="${{ inputs.plan }}"; [ -n "$PLAN" ] || PLAN="$OFF,$ON"
           PROFILE=1 node /tmp/sc/slide_check.mjs http://localhost:8111 $GITHUB_WORKSPACE/slide-check livelits-gnome-world "$PLAN" 2>&1 | tee $GITHUB_WORKSPACE/slide-check.log
       - uses: actions/upload-artifact@v4
