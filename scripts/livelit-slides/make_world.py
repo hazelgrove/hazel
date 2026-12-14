@@ -1127,10 +1127,59 @@ order = [m for m, _ in named]
 for i, (m, t) in enumerate(named):
     later = {owner[x] for x in re.findall(r"\b(\w+)\s*\(", re.sub(r"#[^#\n]*#?", "", t)) if owner.get(x) not in (None, m)} - set(order[:i])
     assert not later, ("module", m, "calls into modules below it", later)
+# (^ticket(1018), Firefox's "Stack overflow" again, 12-14) the water's glue took the livelit's chain of members from 130
+# to 237, each member one let inside the one before it, and Firefox's stack ran out at 6 s (Chrome's did not): the glue's
+# plain members go in blocks of GLUE_BLOCK, `let (a, b, ..) = (let a = .. in let b = .. in (a, b, ..));`, each block one
+# member of the chain and its members a chain of their own, as hazel-jit's inBlocks does for a module of more than 80
+# lets. The livelit's own members (types, init, update, view, ..) and destructuring lets stay as they were
+GLUE_BLOCK = int(os.environ.get("GLUE_BLOCK", "16"))
+LIVELIT_MEMBERS = {"init", "update", "view", "subs", "expand", "shape"}
+def blocked(text, size):
+    if size <= 1: return text
+    out, run = [], []
+    def flush():
+        i = 0
+        while i < len(run):
+            grp = run[i:i + size]; i += size
+            if len(grp) == 1:
+                out.append("\n".join(grp[0][1])); continue
+            names = [n for n, _ in grp]
+            inner = []
+            for n, lines in grp:
+                code = list(lines)
+                k = max(j for j, l in enumerate(code) if l.strip() and not l.startswith("#"))
+                assert code[k].rstrip().endswith(";"), ("a glue member not ended by ;", n, code[k][-60:])
+                code[k] = code[k].rstrip()[:-1] + " in"
+                inner.append("\n".join(code))
+            tup = "(" + ", ".join(names) + ")"
+            out.append("# (a block of the glue's members, one let in the livelit's chain) #\nlet " + tup + " = (\n"
+                       + indent("\n".join(inner)) + "\n  " + tup + ");")
+        run.clear()
+    for names, lines in chunks_of(text):
+        first = next((l for l in lines if l.strip() and not l.startswith("#")), "")
+        plain = (len(names) == 1 and first.startswith("let " + names[0]) and names[0] not in LIVELIT_MEMBERS
+                 and not first.startswith("let ("))
+        if plain: run.append((names[0], lines))
+        else:
+            flush(); out.append("\n".join(lines))
+    flush()
+    return "\n".join(out)
+GLUE = blocked(GLUE, GLUE_BLOCK)
+# (12-14) the modules' members too, MODULE_BLOCK at a time: a module is one member of the livelit's chain, but its members
+# nest inside it, and Rules (111 members) and Ops were then the deepest chains the type check walked
+MODULE_BLOCK = int(os.environ.get("MODULE_BLOCK", "8"))
+def blocked_module(t, size):
+    t = t.rstrip()
+    ended = t.endswith(";")
+    b = blocked(t if ended else t + ";", size).rstrip()
+    return b if ended else b[:-1]
+if LAYOUT != "none":
+    named = [(m, blocked_module(qualify(t, m), MODULE_BLOCK)) for m, t in named]
+print("glue blocks of", GLUE_BLOCK, ":", sum(1 for l in GLUE.split("\n") if re.match(r"(let|type) ", l)), "members in the livelit's chain", file=sys.stderr)
 if LAYOUT == "none":
     body = ";\n".join(indent(t) for _, t in named) + ";\n" + indent(GLUE)
 else:
-    body = "".join("  module " + m + " = {\n" + indent(indent(qualify(t, m))) + "\n  };\n" for m, t in named) + indent(qualify(GLUE))
+    body = "".join("  module " + m + " = {\n" + indent(indent(t)) + "\n  };\n" for m, t in named) + indent(qualify(GLUE))
 out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + body + "\n} in\n\n" + use)
 print("layout", LAYOUT, [(m, len(t.split("\n"))) for m, t in named], file=sys.stderr)
 open(sys.argv[1], "w").write(out)

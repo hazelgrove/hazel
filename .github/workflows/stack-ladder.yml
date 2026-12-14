@@ -1,0 +1,41 @@
+# (^ticket(1018), Firefox's "Stack overflow" on Gnome World, 12-14) the smallest node stack each layout of the slide
+# type-checks and runs in, before the water (94cb784485) and after: where the water's added depth lands
+name: Gnome World stack ladder
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "trial/1018-gnome-world-ffix"
+
+concurrency:
+  group: stack-ladder-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Ladder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build the CLI
+        run: |
+          export DUNE_CACHE=enabled
+          dune build src/CLI/cli.bc.js --profile release
+      - name: Each layout's smallest stack, for analyze, run and jit --views
+        run: |
+          mkdir -p /tmp/lad
+          git show 94cb784485:hazel-programs/docs/livelits/gnome-world.hz > /tmp/lad/before-water.hz
+          git show 75f1afabc7:hazel-programs/docs/livelits/gnome-world.hz > /tmp/lad/with-water.hz
+          cp hazel-programs/docs/livelits/gnome-world.hz /tmp/lad/this-branch.hz
+          for cmd in analyze run; do
+            for f in before-water with-water this-branch; do
+              for s in 984 900 800 700 600 500 400 300; do
+                out=$(timeout 300 node --stack-size=$s -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js $cmd /tmp/lad/$f.hz 2>&1 | grep -v "SLOW PARSE" | tail -3 | tr '\n' ' ' | cut -c1-200)
+                if echo "$out" | grep -qi "stack\|RangeError\|overflow"; then echo "LADDER $cmd $f $s: OVERFLOW ($out)"; break; else echo "LADDER $cmd $f $s: ok ($out)"; fi
+              done
+            done
+          done
