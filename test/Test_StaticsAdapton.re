@@ -544,9 +544,37 @@ let experiment = () => {
 };
 
 /* (run when the test program starts, outside Alcotest's capture of a test's output, so the tally reaches CI's log) */
+/* a CPU profile's worth of dev's statics alone (node --cpu-prof): the small program of 2,000 definitions, analyzed
+   from scratch ten times, uexp_to_info_map and Statics.mk, so the profile shows where an analysis's time goes */
+let profile = () => {
+  let e = program_term(~large=false, 1000);
+  let (_, ms) =
+    time(() =>
+      for (_ in 1 to 10) {
+        ignore(whole(e));
+      }
+    );
+  let edited =
+    List.init(10, ~f=i => edit(e, i + 1, Atom(Int(Bigint.of_int(i + 1001)))));
+  let (_, mk_ms) =
+    time(() =>
+      List.iter(edited, ~f=e1 =>
+        ignore(Statics.mk(CoreSettings.on, ctx0, e1))
+      )
+    );
+  print_endline(
+    Printf.sprintf(
+      "STATICS-PROFILE defs=2000 whole_ms_each=%.2f mk_ms_each=%.2f",
+      ms /. 10.,
+      mk_ms /. 10.,
+    ),
+  );
+};
+
 let result =
   switch (Stdlib.Sys.getenv_opt("STATICS_EXPERIMENT")) {
   | Some("1") => experiment()
+  | Some("profile") => profile
   | _ => (() => ())
   };
 

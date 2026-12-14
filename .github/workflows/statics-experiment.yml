@@ -23,8 +23,18 @@ jobs:
           ulimit -s unlimited || ulimit -s 1000000
           STATICS_EXPERIMENT=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
+      - name: Profile dev's statics alone (2,000 definitions, ten analyses)
+        if: always()
+        run: |
+          ulimit -s unlimited || ulimit -s 1000000
+          STATICS_EXPERIMENT=profile node --stack-size=500000 --cpu-prof --cpu-prof-dir=prof --cpu-prof-interval 200 \
+            --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 \
+            | grep -E 'STATICS-PROFILE|rror' | tee profile.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: statics-experiment
-          path: statics.log
+          path: |
+            statics.log
+            profile.log
+            prof/
