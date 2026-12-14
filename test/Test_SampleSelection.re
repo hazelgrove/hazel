@@ -1542,6 +1542,69 @@ let perspective_extension_tests = [
   ),
 ];
 
+/* --- Test: Sample.mk content-derived id stability --- */
+
+let mk_id_stability_tests = [
+  test_case(
+    "Sample.mk: id is stable for fixed inputs and matches Stdlib.Hashtbl.hash_param",
+    `Quick,
+    () => {
+      let syntax_id = Id.v("11111111-2222-4333-8444-555555555555");
+      let f1 =
+        named_frame(Id.v("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"), "fact");
+      let f2: CallStack.frame = {
+        id: Id.v("01234567-89ab-4cde-8f01-23456789abcd"),
+        name: None,
+        fn_def_id: Some(Id.v("fedcba98-7654-4321-8fed-cba987654321")),
+      };
+      let dummy_val = IdTagged.FreshGrammar.Exp.empty_hole();
+      let mk_id = (stack: CallStack.t) =>
+        Sample.mk(
+          ~step_start=0,
+          ~step_end=1,
+          syntax_id,
+          dummy_val,
+          Environment.empty,
+          stack,
+          Sample.empty_capture_spec,
+        ).
+          id;
+      let cases = [
+        ("empty stack", [], 101466619),
+        ("single named frame", [f1], 904555577),
+        ("nested frames", [f2, f1], 474929837),
+      ];
+      let actuals =
+        List.map(
+          ~f=
+            ((label, stack, _)) => {
+              let actual = mk_id(stack);
+              let stdlib_hash =
+                Stdlib.Hashtbl.hash_param(
+                  64,
+                  256,
+                  (List.length(stack), syntax_id, stack),
+                );
+              check(
+                int,
+                label ++ ": matches Stdlib.Hashtbl.hash_param",
+                stdlib_hash,
+                actual,
+              );
+              (label, actual);
+            },
+          cases,
+        );
+      check(
+        list(pair(string, int)),
+        "pinned Sample.mk ids",
+        List.map(~f=((label, _, id)) => (label, id), cases),
+        actuals,
+      );
+    },
+  ),
+];
+
 let tests = (
   "SampleSelection",
   List.concat([
@@ -1557,5 +1620,6 @@ let tests = (
     recursive_tests,
     call_click_alignment_tests,
     perspective_extension_tests,
+    mk_id_stability_tests,
   ]),
 );
