@@ -805,12 +805,14 @@ let small = [
     ),
   ),
   test_case(
+    "a retyped annotation re-evaluates its definition",
+    `Quick,
+    script("let r : Int = 9 in\nr", [token("Int", "Bool")]),
+  ),
+  test_case(
     "a constructor doesn't shadow a dirty type",
     `Quick,
-    /* statics only: seeded eval keeps a stale 9 under a retyped
-       annotation, a gap of its own (let r : Int = 9 fails alike) */
     script(
-      ~eval=false,
       "type Circle = Int in\ntype Shape = Circle(Circle) + Square(Bool) in\nlet r : Circle = 9 in\nr",
       [token("Int", "Bool")],
     ),
@@ -834,9 +836,7 @@ let small = [
   test_case(
     "a lowercase module aliased by a let",
     `Quick,
-    /* statics only, as above */
     script(
-      ~eval=false,
       "let m = {\n  type T = Int;\n  let x = 9\n} in\nlet n = m in\nlet y : n.T = 9 in\ny",
       [token("Int", "Bool")],
     ),
@@ -936,6 +936,32 @@ let type_deps = [
       /* M's signature changes; U's definition mentions M, so y, which
          mentions only U, is stale too */
       [token(~at=`First, "Int", "Bool")],
+    ),
+  ),
+  /* the ascription's names are the module item's inputs too: retyping
+     the signature must re-check the members against it */
+  test_case(
+    "a signature alias's ascribed module",
+    `Quick,
+    script(
+      "type S = {let x : Int; let y : Int} in\nmodule M : S = { let x = 180; let y = 2 } in\nM.x",
+      [token(~at=`First, "Int", "Bool"), token(~at=`First, "Bool", "Int")],
+    ),
+  ),
+  test_case(
+    "a signature alias's ascribed let-bound module",
+    `Quick,
+    script(
+      "type S = {let x : Int; let y : Int} in\nlet m : S = { let x = 180; let y = 2 } in\nm.x",
+      [token(~at=`First, "Int", "Bool"), token(~at=`First, "Bool", "Int")],
+    ),
+  ),
+  test_case(
+    "a signature alias's ascribed member module",
+    `Quick,
+    script(
+      "type S = {let x : Int; let y : Int} in\nmodule O = {\n  module M : S = { let x = 180; let y = 2 }\n} in\nO.M.x",
+      [token(~at=`First, "Int", "Bool"), token(~at=`First, "Bool", "Int")],
     ),
   ),
 ];

@@ -92,22 +92,26 @@ let write = (w: write): unit =>
   };
 
 /* [f]'s writes land together, so an interrupted save can't leave half
-   of them (a rename's new definition beside its old use). nested calls
-   join the outer batch */
+   of them (a rename's new definition beside its old use). if [f] raises,
+   none of its writes land and the cache is put back as it was. nested
+   calls join the outer batch */
 let kv_batch = (f: unit => 'a): 'a =>
   switch (batched^) {
   | Some(_) => f()
   | None =>
+    let saved = cache^;
     batched := Some([]);
-    Fun.protect(
-      ~finally=
-        () => {
-          let ws = Option.value(batched^, ~default=[]);
-          batched := None;
-          commit(List.rev(ws));
-        },
-      f,
-    );
+    switch (f()) {
+    | result =>
+      let ws = Option.value(batched^, ~default=[]);
+      batched := None;
+      commit(List.rev(ws));
+      result;
+    | exception exn =>
+      batched := None;
+      cache := saved;
+      raise(exn);
+    };
   };
 
 let kv_save = (key: string, value: string): unit => {

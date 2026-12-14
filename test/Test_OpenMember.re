@@ -353,6 +353,27 @@ let crash_saves_whole = () => {
   );
 };
 
+/* the Sept 24 crash: a definition nested in an open cell's, opened in
+   turn, leaves the one cell (the outline sends its row to that cell) */
+let nested_in_open = () => {
+  let src = "let x = let z = 2 * 3 in ? in ?";
+  let m = refresh(Cells.run(mk(~root=Exp, src), Refresh));
+  let x = row(m, ["x"]);
+  let m = refresh(Cells.run(m, Cells.workspace(FocusToggle(x))));
+  let z = row(m, ["x", "z"]);
+  let count = m =>
+    switch (Cells.program(m)) {
+    | Divided(d) => List.length(Divided.cells(d))
+    | Whole(_) => 0
+    };
+  check(int, "x opens", 1, count(m));
+  let m = refresh(Cells.run(m, Cells.workspace(FocusToggle(z))));
+  check(int, "z's toggle keeps the one cell", 1, count(m));
+  let m = refresh(Cells.run(m, Cells.workspace(FocusEnsure(z))));
+  check(int, "z's open keeps the one cell", 1, count(m));
+  check(string, "the program", src, doc(m));
+};
+
 let tests = (
   "OpenMember",
   [
@@ -373,6 +394,11 @@ let tests = (
       "a crash in the undo's analysis saves the program whole",
       `Quick,
       crash_saves_whole,
+    ),
+    test_case(
+      "a definition nested in an open cell's",
+      `Quick,
+      nested_in_open,
     ),
   ],
 );

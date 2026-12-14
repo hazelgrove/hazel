@@ -57,11 +57,71 @@ let anchor = () => {
   );
 };
 
+/* stand-ins for DOM elements, counting the listeners on them */
+let fake = (): Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
+  Js_of_ocaml.Js.Unsafe.js_expr(
+    "({n: 0, isConnected: true,
+       addEventListener: function () { this.n++; },
+       removeEventListener: function () { this.n--; }})",
+  );
+let listeners = (el): int => Js_of_ocaml.Js.Unsafe.get(el, "n");
+
+/* one scroll listener however many cold reveals, moved when the
+   container changes */
+let one_listener = () => {
+  CaretReveal.listened := None;
+  let a = fake();
+  let b = fake();
+  CaretReveal.ensure_scroll_listener(a);
+  CaretReveal.ensure_scroll_listener(a);
+  check(int, "one on the container", 1, listeners(a));
+  CaretReveal.ensure_scroll_listener(b);
+  check(int, "none left on the old container", 0, listeners(a));
+  check(int, "one on the new container", 1, listeners(b));
+  CaretReveal.listened := None;
+};
+
+/* a burst reveal reuses the geometry only for the caret it was anchored
+   on: a caret in another cell re-anchors */
+let reanchor = () => {
+  let caret = fake();
+  let container = fake();
+  let g: CaretReveal.geom = {
+    container,
+    caret_el: caret,
+    editor_top: 0.,
+    height,
+    scroll_top: 0.,
+  };
+  check(bool, "same caret", true, CaretReveal.reuses(g, ~burst=true, caret));
+  check(
+    bool,
+    "another cell's caret",
+    false,
+    CaretReveal.reuses(g, ~burst=true, fake()),
+  );
+  check(
+    bool,
+    "after a pause",
+    false,
+    CaretReveal.reuses(g, ~burst=false, caret),
+  );
+  Js_of_ocaml.Js.Unsafe.set(container, "isConnected", Js_of_ocaml.Js._false);
+  check(
+    bool,
+    "a detached container",
+    false,
+    CaretReveal.reuses(g, ~burst=true, caret),
+  );
+};
+
 let tests = (
   "CaretReveal",
   [
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("the anchor", `Quick, anchor),
+    test_case("one scroll listener", `Quick, one_listener),
+    test_case("a caret in another cell re-anchors", `Quick, reanchor),
   ],
 );
