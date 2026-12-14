@@ -3,7 +3,7 @@ open Virtual_dom.Vdom;
 open Node;
 open Poly;
 // open ExplainThisUpdate;
-// open Util;
+open Util;
 /* The exercises mode interface for a single exercise. Composed of multiple editors and results. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
@@ -16,6 +16,7 @@ module Model = {
          2. The editors need to be `stitched` together before any cell calculations can be done */
     editors: Tutorial.p(Editor.t),
     cells: Tutorial.stitched(CellEditor.Model.t),
+    probe_edit: bool,
   };
   let of_spec = (~settings as _, ~instructor_mode as _: bool, spec) => {
     let editors =
@@ -34,6 +35,7 @@ module Model = {
       spec,
       editors,
       cells,
+      probe_edit: false,
     };
   };
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -140,6 +142,7 @@ module Update = {
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
+        probe_edit: CellEditor.Model.is_probe_action(action),
         editors:
           Tutorial.put_main_editor(
             ~selection=pos,
@@ -152,7 +155,11 @@ module Update = {
             model.cells,
             {
               ...cell,
-              editor: new_code_editor,
+              /* The source lives in editors. Keep the cell’s selection until stitching. */
+              editor: {
+                ...new_code_editor,
+                editor: cell.editor.editor,
+              },
             },
           ),
       };
@@ -247,7 +254,12 @@ module Update = {
     let cells =
       Tutorial.map2_stitched(
         (pos, {term, editor}: Tutorial.TermItem.t, cell: CellEditor.Model.t) =>
-          CellEditor.Model.with_stitched_editor(~is_edited, editor, cell)
+          CellEditor.Model.with_stitched_editor(
+            ~is_edited,
+            ~probe_edit=model.probe_edit,
+            editor,
+            cell,
+          )
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
@@ -327,6 +339,7 @@ module Update = {
       spec: model.spec,
       editors,
       cells,
+      probe_edit: false,
     };
   };
 };

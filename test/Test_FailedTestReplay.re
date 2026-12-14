@@ -381,9 +381,190 @@ let failure_marker = () => {
   );
 };
 
+let stitched_replay = () => {
+  let cell = run("test 4 + 1 == 3 end");
+  let opened = show(List.hd_exn(samples(cell)), cell) |> forward;
+  let stitch = (~source_edit, editor) =>
+    Cell.Model.with_stitched_editor(
+      ~is_edited=source_edit,
+      ~probe_edit=false,
+      editor,
+      opened,
+    )
+    |> calculate(~edited=source_edit);
+  let source = cell.editor.editor;
+  expect("5 == 3", stitch(~source_edit=false, source));
+  let closed = stitch(~source_edit=true, source);
+  check(
+    bool,
+    "source edit closes replay",
+    true,
+    Option.is_none(closed.result.probe_steps),
+  );
+  let removed = Zipper.update_ephemerals(_ => Id.Map.empty, zipper(cell));
+  let missing =
+    stitch(
+      ~source_edit=false,
+      {
+        ...source,
+        state: {
+          ...source.state,
+          zipper: removed,
+        },
+      },
+    );
+  check(
+    bool,
+    "losing the probe clears selection",
+    true,
+    Option.is_none(zipper(missing).refractors.stepping),
+  );
+};
+
+/* Drive each mode's real action routing. Evaluate the cell locally so the
+   test doesn't need a browser worker. */
+let read_only_replay = () => {
+  open Web;
+  let settings = {
+    ...Settings.Model.init,
+    instructor_mode: false,
+    core: CoreSettings.on,
+  };
+  let schedule_action = _ => ();
+  let cell = run("test 4 + 1 == 3 end");
+  let span = Sample.ref_of_sample(List.hd_exn(samples(cell)));
+  let exercise = (dispatch, get, put, model) => {
+    let act = (a, model) => {
+      let updated: Updated.t(_) = dispatch(a, model);
+      let next = calculate(~edited=updated.is_edit, get(updated.model));
+      put(next, updated.model);
+    };
+    let opened =
+      act(
+        Cell.Update.MainEditor(Perform(Probe(ShowSteps(span)))),
+        put(cell, model),
+      );
+    expect("4 + 1 == 3", get(opened));
+    let stepped =
+      act(ResultAction(ProbeStepperAction(StepForward(0))), opened);
+    expect("5 == 3", get(stepped));
+    let closed = act(MainEditor(Perform(Probe(HideSteps))), stepped);
+    check(
+      bool,
+      "read-only replay closes",
+      true,
+      Option.is_none(get(closed).result.probe_steps),
+    );
+    stepped;
+  };
+  {
+    module M = TutorialMode;
+    let model =
+      M.Model.of_spec(
+        ~settings=settings.core,
+        ~instructor_mode=false,
+        List.hd_exn(TutorialSettings.lessons),
+      );
+    let pos = Tutorial.HiddenTests;
+    let update = M.Update.update(~settings, ~schedule_action);
+    let stepped =
+      exercise(
+        (a, m) => update(Editor(pos, a), m),
+        (m: M.Model.t) => Tutorial.get_stitched(pos, m.cells),
+        (c, m: M.Model.t) =>
+          {
+            ...m,
+            cells: Tutorial.put_stitched(pos, m.cells, c),
+          },
+        model,
+      );
+    let probe =
+      update(
+        Editor(YourImpl, MainEditor(Perform(Probe(ToggleManual)))),
+        stepped,
+      );
+    check(bool, "probe action still autosaves", true, probe.is_edit);
+    let restitch = (m: M.Model.t, edited) =>
+      Cell.Model.with_stitched_editor(
+        ~is_edited=edited,
+        ~probe_edit=m.probe_edit,
+        cell.editor.editor,
+        Tutorial.get_stitched(pos, m.cells),
+      )
+      |> calculate(~edited);
+    expect("5 == 3", restitch(probe.model, probe.is_edit));
+    let edit =
+      update(
+        Editor(YourImpl, MainEditor(Perform(Insert("1")))),
+        probe.model,
+      );
+    let after_edit = restitch(edit.model, edit.is_edit);
+    check(
+      bool,
+      "editing another cell closes replay",
+      true,
+      Option.is_none(after_edit.result.probe_steps),
+    );
+  };
+  {
+    module M = CodeExerciseMode;
+    let spec =
+      CodeExercise.blank_spec(
+        ~title="test",
+        ~module_name="Test",
+        ~point_distribution={
+          test_validation: 10,
+          mutation_testing: 40,
+          impl_grading: 50,
+        },
+        ~required_tests=0,
+        ~provided_tests=0,
+        ~num_wrong_impls=0,
+      );
+    let pos = CodeExercise.Prelude;
+    ignore(
+      exercise(
+        (a, m) =>
+          M.Update.update(~settings, ~schedule_action, Editor(pos, a), m),
+        (m: M.Model.t) => CodeExercise.get_stitched(pos, m.cells),
+        (c, m: M.Model.t) =>
+          {
+            ...m,
+            cells: CodeExercise.put_stitched(pos, m.cells, c),
+          },
+        M.Model.of_spec(
+          ~settings=settings.core,
+          ~instructor_mode=false,
+          spec,
+        ),
+      ),
+    );
+  };
+
+  module M = DerivationExerciseMode;
+  let spec =
+    DerivationExercise.blank_spec(~title="test", ~module_name="Test");
+  let pos = DerivationExercise.Prelude;
+  ignore(
+    exercise(
+      (a, m) =>
+        M.Update.update(~settings, ~schedule_action, Editor(pos, a), m),
+      (m: M.Model.t) => DerivationExercise.get_stitched(pos, m.cells),
+      (c, m: M.Model.t) =>
+        {
+          ...m,
+          cells: DerivationExercise.put_stitched(pos, m.cells, c),
+        },
+      M.Model.of_spec(~settings=settings.core, ~instructor_mode=false, spec),
+    ),
+  );
+};
+
 let tests = (
   "FailedTestReplay",
   [
+    test_case("Stitched replay lifetime", `Quick, stitched_replay),
+    test_case("Read-only replay routing", `Quick, read_only_replay),
     test_case("Step and undo distinct failed runs", `Quick, replay),
     test_case(
       "Resolve a named function in the drawer",

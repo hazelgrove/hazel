@@ -47,17 +47,34 @@ module Model = {
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
 
+  /* Probe actions count as edits for autosave. Carry that distinction
+     through the next stitch, including cells other than the action target. */
+  let is_probe_action = (action: CodeEditable.Update.t) =>
+    switch (action) {
+    | Perform(a) =>
+      switch (Action.edit_kind(a)) {
+      | ProbeEdit => true
+      | SourceEdit
+      | NoEdit => false
+      }
+    | TAB
+    | ContextMenu(_)
+    | DebugConsole(_) => false
+    };
+
   /* Exercises and tutorials stitch a cell around a separate source editor.
      Keep its replay selection with the cell that supplied the samples. */
-  let with_stitched_editor = (~is_edited, editor: Editor.t, cell: t): t => {
+  let with_stitched_editor =
+      (~is_edited, ~probe_edit, editor: Editor.t, cell: t): t => {
     let previous = cell.editor.editor.state.zipper.refractors.stepping;
     let zipper =
       Zipper.update_refractors(editor.state.zipper, r =>
         {
           ...r,
-          stepping: is_edited ? None : previous,
+          stepping: previous,
         }
-      );
+      )
+      |> ProbePerform.settle_selection(~source_edit=is_edited && !probe_edit);
     {
       ...cell,
       editor: {

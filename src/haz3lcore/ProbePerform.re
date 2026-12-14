@@ -843,21 +843,24 @@ let go =
 
 /* an edit to the program closes a stepping drawer, as does losing its
    probe; probe actions on other probes leave it open */
-let settle_stepping = (a: Action.t, z: Zipper.t): Zipper.t =>
+let settle_selection = (~source_edit, z: Zipper.t) =>
   switch (z.refractors.stepping) {
-  | Some(span: Sample.span_ref)
-      when
-        !has_probe(span.probe_id, z)
-        || Action.is_edit(a)
-        && (
-          switch (a) {
-          | Probe(_) => false
-          | _ => true
-          }
-        ) =>
+  | Some(span) when source_edit || !has_probe(span.probe_id, z) =>
     hide_steps(z)
-  | _ => z
+  | Some(_)
+  | None => z
   };
+
+let settle_stepping = (a: Action.t, z: Zipper.t): Zipper.t =>
+  settle_selection(
+    ~source_edit=
+      switch (Action.edit_kind(a)) {
+      | SourceEdit => true
+      | ProbeEdit
+      | NoEdit => false
+      },
+    z,
+  );
 
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
   switch (List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)) {

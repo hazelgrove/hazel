@@ -48,6 +48,7 @@ module Model = {
     spec: DerivationExercise.spec,
     editors: DerivationExercise.p(Editor.t),
     cells: DerivationExercise.stitched(CellEditor.Model.t),
+    probe_edit: bool,
     verified_tree: DrvGrading.VerifiedTree.t,
     pos: DerivationExercise.pos,
     editing_flags,
@@ -72,6 +73,7 @@ module Model = {
       spec,
       editors,
       cells,
+      probe_edit: false,
       verified_tree,
       editing_flags: editing_flags_false,
     };
@@ -305,6 +307,7 @@ module Update = {
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
+        probe_edit: CellEditor.Model.is_probe_action(action),
         pos,
         editors:
           DerivationExercise.put_main_editor(
@@ -402,7 +405,12 @@ module Update = {
           (
             try({
               let cell = DerivationExercise.get_stitched(pos, model.cells);
-              CellEditor.Model.with_stitched_editor(~is_edited, editor, cell);
+              CellEditor.Model.with_stitched_editor(
+                ~is_edited,
+                ~probe_edit=model.probe_edit,
+                editor,
+                cell,
+              );
             }) {
             | Invalid_argument(_)
             | Stdlib.Not_found =>
@@ -522,6 +530,7 @@ module Update = {
       ...model,
       editors,
       cells,
+      probe_edit: false,
       verified_tree,
     };
   };
