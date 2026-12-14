@@ -157,15 +157,18 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,464 nodes on 2026-10-16 */
+  /* 17,466 nodes on 2026-12-14, map_term's rebuilds counted (17,464
+     without, 2026-10-16) */
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_200, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 90 nodes on 2026-10-16 */
+  /* 747 nodes on 2026-12-14, map_term's rebuilds counted: the re-run
+     copies subtrees with map_term, which the count missed (90 without,
+     2026-10-16) */
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=100,
+    ~budget=820,
     rerun,
   );
 };
