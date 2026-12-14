@@ -1165,11 +1165,21 @@ def blocked(text, size):
     flush()
     return "\n".join(out)
 GLUE = blocked(GLUE, GLUE_BLOCK)
+# (12-14) the modules' members too, MODULE_BLOCK at a time: a module is one member of the livelit's chain, but its members
+# nest inside it, and Rules (111 members) and Ops were then the deepest chains the type check walked
+MODULE_BLOCK = int(os.environ.get("MODULE_BLOCK", "8"))
+def blocked_module(t, size):
+    t = t.rstrip()
+    ended = t.endswith(";")
+    b = blocked(t if ended else t + ";", size).rstrip()
+    return b if ended else b[:-1]
+if LAYOUT != "none":
+    named = [(m, blocked_module(qualify(t, m), MODULE_BLOCK)) for m, t in named]
 print("glue blocks of", GLUE_BLOCK, ":", sum(1 for l in GLUE.split("\n") if re.match(r"(let|type) ", l)), "members in the livelit's chain", file=sys.stderr)
 if LAYOUT == "none":
     body = ";\n".join(indent(t) for _, t in named) + ";\n" + indent(GLUE)
 else:
-    body = "".join("  module " + m + " = {\n" + indent(indent(qualify(t, m))) + "\n  };\n" for m, t in named) + indent(qualify(GLUE))
+    body = "".join("  module " + m + " = {\n" + indent(indent(t)) + "\n  };\n" for m, t in named) + indent(qualify(GLUE))
 out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + body + "\n} in\n\n" + use)
 print("layout", LAYOUT, [(m, len(t.split("\n"))) for m, t in named], file=sys.stderr)
 open(sys.argv[1], "w").write(out)
