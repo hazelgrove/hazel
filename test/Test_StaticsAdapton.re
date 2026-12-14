@@ -64,6 +64,50 @@ let program_text = (~large=false, n: int): string => {
 let term_of_text = (text: string): Exp.t =>
   MakeTerm.from_zip_for_sem(Test_Editing.parse_text(text), ~root=Exp).term;
 
+/* the program of [program_text], built without parsing it whole: parsing one text costs far more than linear time in
+   its length (2,000 definitions took 35 minutes on CI), so each pair of lets is parsed alone, as
+   [let ai = i in let bi = ... in bi], and the pairs are linked, the last one's body ending the program */
+let program_term = (~large=false, n: int): Exp.t => {
+  let piece = i =>
+    term_of_text(
+      Printf.sprintf(
+        "let a%d = %d in\nlet b%d = %s in\nb%d\n",
+        i,
+        i,
+        i,
+        b_body(large, i),
+        i,
+      ),
+    );
+  let rec link = (i, last: option(Exp.t)) =>
+    if (i < 0) {
+      Option.value_exn(last);
+    } else {
+      let e = piece(i);
+      switch (e.term) {
+      | Let(pa, da, {term: Let(pb, db, body_b), annotation: ann_b}) =>
+        let rest =
+          switch (last) {
+          | Some(r) => r
+          | None => body_b
+          };
+        let inner: Exp.t = {
+          term: Let(pb, db, rest),
+          annotation: ann_b,
+        };
+        link(
+          i - 1,
+          Some({
+            term: Let(pa, da, inner),
+            annotation: e.annotation,
+          }),
+        );
+      | _ => failwith("program_term: a piece is not two lets")
+      };
+    };
+  link(n - 1, None);
+};
+
 /* the chain of top-level lets: (the let, its pattern, its definition), and the body at the end */
 let rec lets = (e: Exp.t, acc) =>
   switch (e.term) {
@@ -286,10 +330,13 @@ let edit = (e: Exp.t, k: int, new_term: Exp.term): Exp.t => {
   );
 };
 
+/* wall-clock milliseconds, to a fraction (Sys.time under jsoo counts whole milliseconds) */
+let now = (): float => Js_of_ocaml.Js.Unsafe.js_expr("performance.now()");
+
 let time = f => {
-  let t0 = Stdlib.Sys.time();
+  let t0 = now();
   let r = f();
-  (r, (Stdlib.Sys.time() -. t0) *. 1000.);
+  (r, now() -. t0);
 };
 
 let edits = (n: int) =>
@@ -343,7 +390,7 @@ let experiment = () => {
           ),
         );
       progress("parsing");
-      let e0 = term_of_text(program_text(~large, n));
+      let e0 = program_term(~large, n);
       progress("parsed");
       /* dev, from scratch and its own path (Statics.mk, its memo warm); and the association list up to 400 */
       guard("dev", () => {
