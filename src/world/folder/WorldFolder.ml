@@ -43,20 +43,23 @@ let fields line =
   in
   List.filter ~f:(fun f -> not (String.is_empty f)) (split [] "" 0)
 
+(* an [order] file's entries: stem, display name, [exp] *)
+let parse_order text =
+  text |> String.split ~on:'\n' |> List.map ~f:String.strip
+  |> List.filter ~f:(fun l ->
+      (not (String.is_empty l)) && not (Char.equal l.[0] '#'))
+  |> List.map ~f:(fun l ->
+      match fields l with
+      | [ stem ] -> (stem, stem, false)
+      | [ stem; "exp" ] -> (stem, stem, true)
+      | [ stem; name ] -> (stem, name, false)
+      | stem :: name :: flags ->
+          (stem, name, List.mem flags "exp" ~equal:String.equal)
+      | [] -> failwith "unreachable")
+
 let order_of dir =
   let file = Filename.concat dir "order" in
-  if not (Stdlib.Sys.file_exists file) then []
-  else
-    read_file file |> String.split ~on:'\n' |> List.map ~f:String.strip
-    |> List.filter ~f:(fun l ->
-        (not (String.is_empty l)) && not (Char.equal l.[0] '#'))
-    |> List.map ~f:(fun l ->
-        match fields l with
-        | [ stem ] -> (stem, stem, false)
-        | [ stem; name ] -> (stem, name, String.equal name "exp")
-        | stem :: name :: flags ->
-            (stem, name, List.mem flags "exp" ~equal:String.equal)
-        | [] -> failwith "unreachable")
+  if not (Stdlib.Sys.file_exists file) then [] else parse_order (read_file file)
 
 let ignored = [ "order"; "README.md" ]
 

@@ -25,10 +25,9 @@ let shape = (name, src, expected) =>
   );
 
 /* the type errors and the tests' results a program has at [root] */
-let checked = (~root: Sort.t, seg: Segment.t) => {
+let checked = (~ctx=DefStatics.ctx0(), ~root: Sort.t, seg: Segment.t) => {
   let term = MakeTerm.Incr.term_of_root(~root, seg);
-  let (map, elab) =
-    Statics.mk_unmemoized(P.settings, DefStatics.ctx0(), term);
+  let (map, elab) = Statics.mk_unmemoized(P.settings, ctx, term);
   let errors = List.length(Statics.Map.error_ids(map));
   let tests =
     switch (P.evaluate(map, elab)) {

@@ -98,7 +98,11 @@ let round_trip = () => {
 let run_alone = (doc: Segment.t) => {
   let term = MakeTerm.Incr.term_of_root(~root=Mod, doc);
   let (map, elab) =
-    Statics.mk_unmemoized(P.settings, DefStatics.ctx0(), term);
+    Statics.mk_unmemoized(
+      P.settings,
+      Builtins.ctx_base(Some(Operators.default_mode)),
+      term,
+    );
   let elab =
     World.run_elab(~slide=Option.value_exn(World.slide_id("Slide")), elab);
   switch (
@@ -134,7 +138,13 @@ let corpus = () => {
           incr(n);
           let mine = in_seg(seg);
           let (e0, t0) = Test_MemberForm.checked(~root, seg);
-          let (e1, t1) = Test_MemberForm.checked(~root=Mod, doc);
+          /* as the app checks a world: its library reaches $prim */
+          let (e1, t1) =
+            Test_MemberForm.checked(
+              ~ctx=Builtins.ctx_base(Some(Operators.default_mode)),
+              ~root=Mod,
+              doc,
+            );
           check(int, path ++ ": type errors", e0, e1);
           check(
             list(pair(string, string)),
@@ -155,6 +165,44 @@ let corpus = () => {
   print_endline(Printf.sprintf("%d slides in the world", n^));
 };
 
+/* the world folder's order files: a name, a display name, the exp flag */
+let order = () =>
+  check(
+    list(triple(string, string, bool)),
+    "parsed",
+    [
+      ("a", "a", false),
+      ("b", "Bee", false),
+      ("c", "c", true),
+      ("d", "Dee", true),
+      ("e", "E e", false),
+    ],
+    WorldFolder.parse_order(
+      "# a comment\na\nb  Bee\nc  exp\nd\tDee\texp\n\ne   E e\n",
+    ),
+  );
+
+/* the top folders the World code names (WorldSlide.tree_heads,
+   WorldDeck.legacy, Init's decks): renamed in the order file, library
+   edits in the World would stop applying */
+let top_folders = () =>
+  check(
+    list(string),
+    "Documentation and Scratch",
+    ["Documentation", "Scratch"],
+    List.filter_map(
+      ~f=
+        (s: WorldSlides.slide) =>
+          switch (s.path) {
+          | [top, _, ..._] => Some(top)
+          | [_]
+          | [] => None
+          },
+      WorldSlides.slides,
+    )
+    |> Util.ListUtil.dedup,
+  );
+
 let tests = (
   "World",
   [
@@ -174,6 +222,8 @@ let tests = (
       },
     ),
     test_case("assemble and split", `Quick, round_trip),
+    test_case("order files", `Quick, order),
+    test_case("the top folders", `Quick, top_folders),
     test_case("corpus slides in the library's world", `Slow, corpus),
   ],
 );
