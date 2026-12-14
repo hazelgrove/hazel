@@ -50,9 +50,10 @@ let same_as_to_zipper_with_holes = text => {
 
 /* A split lands just after the operand: 100 characters, then a space. The
    next piece begins with a token whose mold depends on its left neighbour. */
+let split_text = after => String.make(100, 'a') ++ " " ++ after;
 let split_case = (name, after) =>
   test_case("a split before " ++ name, `Quick, () =>
-    same_as_to_zipper_with_holes(String.make(100, 'a') ++ " " ++ after)
+    same_as_to_zipper_with_holes(split_text(after))
   );
 
 let file_case = file =>
@@ -108,6 +109,57 @@ let same_terms = (text, by_char, segmented) =>
     | (None, None) => true
     | (Some(_), None)
     | (None, Some(_)) => false
+    },
+  );
+
+/* The remold of the joined pieces is in to_segment_with_manuals, so the
+   parser's other callers get it too, not only the load fallback: to_term
+   loaded `a - b` as `a ¿ -b` without it. splice_paste remolds again as it
+   inserts the segment (Zipper.insert_segment), so it agrees with
+   to_zipper either way; its case keeps it that way. */
+let to_term_split_case = (name, after) =>
+  test_case(
+    "to_term, a split before " ++ name,
+    `Quick,
+    () => {
+      let text = split_text(after);
+      check(
+        bool,
+        "the same term as to_zipper",
+        true,
+        switch (
+          term_of(Haz3lcore.Parser.to_zipper(~root=Exp, text)),
+          Haz3lcore.Parser.to_term(text, ~root=Exp),
+        ) {
+        | (Some(a), Some(b)) => Language.Exp.fast_equal(a, b)
+        | (None, None) => true
+        | (Some(_), None)
+        | (None, Some(_)) => false
+        },
+      );
+    },
+  );
+let splice_paste_split_case = (name, after) =>
+  test_case(
+    "splice_paste, a split before " ++ name,
+    `Quick,
+    () => {
+      let text = split_text(after);
+      let show = Option.map(~f=Haz3lcore.MarkerParse.to_text);
+      let by_char = Haz3lcore.Parser.to_zipper(~root=Exp, text);
+      let pasted =
+        Haz3lcore.Parser.splice_paste(
+          text,
+          Haz3lcore.Zipper.init(),
+          ~root=Exp,
+        );
+      check(
+        option(string),
+        "pasted into an empty program: the same zipper as to_zipper, holes and all",
+        show(by_char),
+        show(pasted),
+      );
+      same_terms(text, by_char, pasted);
     },
   );
 
@@ -261,6 +313,8 @@ let tests = (
     split_case("a binary minus", "- b"),
     split_case("an application's parentheses", "(b)"),
     split_case("an ascription", ": Int"),
+    to_term_split_case("a binary minus", "- b"),
+    splice_paste_split_case("a binary minus", "- b"),
     file_case("hazel-programs/docs/reference/probes.hz"),
     file_case("hazel-programs/docs/reference/cards.hz"),
     file_case("hazel-programs/docs/reference/tables.hz"),
