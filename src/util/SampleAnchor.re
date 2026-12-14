@@ -68,34 +68,47 @@ let capture =
   };
 };
 
-/* Bring the indicated sample into a comfort band, minimal motion. Margin
- * adapts to width: small samples get a lookahead preview; one that fits is
- * shown fully; one wider than the viewport aligns its left edge (read from
- * the start). The viewport is that of the sample's code scroller, which is
- * what scrolls a sample sideways. Scrolls directly: smooth scrolling queues
- * badly. */
+/* How far to scroll sideways to bring a sample into a comfort band of the
+ * viewport, with minimal motion. Margin adapts to width: small samples get a
+ * lookahead preview; one that fits is shown fully; one wider than the
+ * viewport aligns its left edge (read from the start). */
+let horizontal_delta =
+    (~vp_left: float, ~vp_right: float, ~el_left: float, ~el_right: float)
+    : float => {
+  let width = vp_right -. vp_left;
+  let pad = 16.;
+  let lookahead = width *. 0.10;
+  let el_width = el_right -. el_left;
+  let m = Float.max(pad, Float.min(lookahead, width -. el_width -. pad));
+  if (Float.(el_width > width -. 2. *. pad)) {
+    el_left -. (vp_left +. pad);
+  } else if (Float.(el_left < vp_left +. m)) {
+    el_left -. (vp_left +. m);
+  } else if (Float.(el_right > vp_right -. m)) {
+    el_right -. (vp_right -. m);
+  } else {
+    0.;
+  };
+};
+
+/* Bring the indicated sample into its comfort band (horizontal_delta). The
+ * viewport is that of the sample's code scroller, which is what scrolls a
+ * sample sideways. Scrolls directly: smooth scrolling queues badly. */
 let scroll_horizontally = (el: Js.t(Dom_html.element)): unit =>
   switch (JsUtil.CodeScroll.containing(el)) {
   | None => ()
   | Some(scroller) =>
     let el_rect = el##getBoundingClientRect;
     let (vp_left, vp_right) = JsUtil.CodeScroll.visible_x(scroller);
-    let width = vp_right -. vp_left;
-    let pad = 16.;
-    let lookahead = width *. 0.10;
-    let el_width = el_rect##.right -. el_rect##.left;
-    let m = Float.max(pad, Float.min(lookahead, width -. el_width -. pad));
-    let delta =
-      if (Float.(el_width > width -. 2. *. pad)) {
-        el_rect##.left -. (vp_left +. pad);
-      } else if (Float.(el_rect##.left < vp_left +. m)) {
-        el_rect##.left -. (vp_left +. m);
-      } else if (Float.(el_rect##.right > vp_right -. m)) {
-        el_rect##.right -. (vp_right -. m);
-      } else {
-        0.;
-      };
-    JsUtil.CodeScroll.scroll_by(scroller, delta);
+    JsUtil.CodeScroll.scroll_by(
+      scroller,
+      horizontal_delta(
+        ~vp_left,
+        ~vp_right,
+        ~el_left=el_rect##.left,
+        ~el_right=el_rect##.right,
+      ),
+    );
   };
 
 let consume = (): unit =>
