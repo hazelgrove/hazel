@@ -204,8 +204,105 @@
           </div>
         </div>
         loading
+        <div id="load-timeline" aria-live="polite"></div>
       </div>
     </div>
+    <!-- The load's phases and their times, under the nut. Each phase runs from
+         one mark to the next: this script starts the first at navigation, and
+         Main.re marks the rest through hazelLoadPhase (see LoadTimeline.re).
+         Most of the load is long synchronous work on the main thread, so the
+         list repaints only where the page already yields (while the scripts
+         download and IndexedDB is read); the rest is filled in as it happens
+         and drawn with the editor's first frame. Bonsai's first frame replaces
+         the loading screen, so the list then moves to a corner of the page,
+         and fades (a click dismisses it). It is also kept as data on
+         window.hazelLoadTimeline and logged once as a table. Times are ms
+         after navigation (performance.now). -->
+    <script>
+      (function () {
+        var T = (window.hazelLoadTimeline = {
+          phases: [{ name: "downloading", start: 0, ms: null }],
+          total: null,
+          done: false,
+        });
+        var el = document.getElementById("load-timeline");
+        var loading = document.querySelector("#container .loading");
+        if (!el || !loading || !window.performance) return;
+        var secs = function (ms) { return (ms / 1000).toFixed(1) + " s"; };
+        var current = function () { return T.phases[T.phases.length - 1]; };
+        var row = function (cls, name, time) {
+          var a = document.createElement("span");
+          var b = document.createElement("span");
+          a.className = "name " + cls;
+          b.className = "time " + cls;
+          a.textContent = name;
+          b.textContent = time;
+          el.appendChild(a);
+          el.appendChild(b);
+        };
+        var render = function () {
+          var t = performance.now();
+          el.textContent = "";
+          T.phases.forEach(function (p) {
+            var running = p.ms === null;
+            row(running ? "running" : "", p.name, secs(running ? t - p.start : p.ms));
+          });
+          if (T.done) row("total", "total, first frame", secs(T.total));
+        };
+        var close = function (t) {
+          var p = current();
+          if (p.ms === null) p.ms = t - p.start;
+        };
+        var timer = setInterval(render, 100);
+        window.hazelLoadPhase = function (name) {
+          if (T.done) return;
+          var t = performance.now(), p = current();
+          /* The first mark comes once hazel.js has run: split the time
+             before it at the moment hazel.js finished downloading. */
+          if (p.name === "downloading") {
+            var r = performance.getEntriesByType("resource").filter(function (e) {
+              return /\/hazel\.js(\?|$)/.test(e.name);
+            })[0];
+            if (r && r.responseEnd > p.start && r.responseEnd < t) {
+              p.ms = r.responseEnd - p.start;
+              T.phases.push({ name: "starting scripts", start: r.responseEnd, ms: null });
+            } else p.name = "loading scripts";
+          }
+          close(t);
+          T.phases.push({ name: name, start: t, ms: null });
+          render();
+        };
+        var finish = function () {
+          var t = performance.now();
+          close(t);
+          T.total = t;
+          T.done = true;
+          clearInterval(timer);
+          render();
+          console.table(T.phases.map(function (p) {
+            return { phase: p.name, "start (s)": +(p.start / 1000).toFixed(2), "time (s)": +(p.ms / 1000).toFixed(2) };
+          }));
+          console.log("load: first frame at " + secs(t) + " (window.hazelLoadTimeline)");
+          el.addEventListener("click", function () { el.remove(); });
+          el.addEventListener("transitionend", function () {
+            if (el.classList.contains("fade")) el.remove();
+          });
+          setTimeout(function () { el.classList.add("fade"); }, 8000);
+        };
+        /* The editor replaces the loading screen: that frame is drawn after
+           this task's animation frame callbacks. */
+        var watch = new MutationObserver(function () {
+          if (document.body.contains(loading)) return;
+          watch.disconnect();
+          window.hazelLoadPhase("drawing");
+          el.classList.add("done");
+          document.body.appendChild(el);
+          requestAnimationFrame(function () { setTimeout(finish, 0); });
+        });
+        watch.observe(document.body, { childList: true, subtree: true });
+        render();
+      })();
+    </script>
   </body>
   <ninja-keys id="ninja-keys" placeholder="Find Action" hideBreadcrumbs></ninja-keys>
   <ninja-keys id="ninja-keys-rules" placeholder="Switch Rule" hideBreadcrumbs openHotkey=""></ninja-keys>
