@@ -6,53 +6,45 @@ open Util;
  * sample gathering for probe projectors */
 
 module TypeInstantiation = {
-  /* A type instantiation records when a type variable is instantiated
-   * with a concrete type during type application evaluation */
+  /* The type one type application instantiated a type variable to, and the
+   * call stack it ran under (which pinning filters on). */
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
-    tpat_id: Id.t, /* ID of the type pattern */
-    type_var: TyVar.t, /* The type variable, e.g. `a` */
-    instantiated_type: Typ.t, /* The concrete type (e.g., String) */
-    call_stack: list(Id.t), /* Call stack at instantiation time */
-    time: float /* Timestamp */
+    typ: Typ.t,
+    call_stack: list(Id.t),
   };
 };
 
 module TypeInstMap = {
-  /* Type applications recorded during evaluation, indexed by the
-   * TPat ids of the type parameters */
+  /* Type applications recorded during evaluation, indexed by the TPat ids
+   * of the type parameters, newest first. */
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = Id.Map.t(list(TypeInstantiation.t));
 
   let empty = Id.Map.empty;
-  let lookup = (id, map: t) => Id.Map.find(map, id);
 
-  let extend = (id, inst: TypeInstantiation.t, map: t) => {
-    Id.Map.update(map, id, ~f=opt =>
-      switch (opt) {
-      | Some(a) => a @ [inst]
-      | None => [inst]
-      }
+  let extend = (id, inst: TypeInstantiation.t, map: t): t =>
+    Id.Map.add_multi(map, ~key=id, ~data=inst);
+
+  /* All of [base]'s instantiations and then [ext]'s, keeping newest first. */
+  let append = (base: t, ext: t): t =>
+    Id.Map.merge_skewed(base, ext, ~combine=(~key as _, base, ext) =>
+      ext @ base
     );
-  };
-  let filter_type_instantiations_by_pin =
-      (sample_focus: Sample.Focus.t, closures: list(TypeInstantiation.t))
-      : list(TypeInstantiation.t) =>
-    switch (sample_focus.pinned_stack) {
-    | Some(pinned_stack) =>
-      List.filter(closures, ~f=(closure: TypeInstantiation.t) =>
-        ListUtil.is_suffix_of(
-          CallStack.ids_of_stack(pinned_stack),
-          closure.call_stack,
-        )
-      )
-    | None => closures
-    };
 
   let filter_by_focus = (sample_focus: Sample.Focus.t, map: t): t =>
-    Id.Map.map(map, ~f=closures =>
-      filter_type_instantiations_by_pin(sample_focus, closures)
-    );
+    switch (sample_focus.pinned_stack) {
+    | Some(pinned_stack) =>
+      let pinned = CallStack.ids_of_stack(pinned_stack);
+      Id.Map.map(
+        map,
+        ~f=
+          List.filter(~f=(inst: TypeInstantiation.t) =>
+            ListUtil.is_suffix_of(pinned, inst.call_stack)
+          ),
+      );
+    | None => map
+    };
 };
 
 module Info = {
@@ -170,29 +162,19 @@ let filter_by_focus = (sample_focus: Sample.Focus.t, dyn: t): t => {
  * with x = 1 the inner node observes `1 : String`. Statics would read that as
  * String -- the cast's type, not the operand's -- so the stuck casts come off
  * and the `1` that flowed there is the evidence. */
-let to_live_typing_map = (dyn: t): LiveTyping.Map.t =>
-  LiveTyping.Map.mk(
+let to_live_typing_map = (dyn: t): LiveTyping.Map.t => {
+  exp_probes:
     Id.Map.map(
       dyn.probe_map,
       ~f=
-        List.map(~f=(s: Sample.t): LiveTyping.sample =>
-          {
-            exp:
-              Substitution.in_exp(Environment.empty, s.value)
-              |> DHExp.strip_root_ascriptions,
-          }
+        List.map(~f=(s: Sample.t) =>
+          Substitution.in_exp(Environment.empty, s.value)
+          |> DHExp.strip_root_ascriptions
         ),
     ),
+  type_inst_probes:
     Id.Map.map(
       dyn.type_inst_map,
-      ~f=
-        List.map(
-          ~f=(inst: TypeInstantiation.t): LiveTyping.type_instantiation =>
-          {
-            tpat_id: inst.tpat_id,
-            type_var: inst.type_var,
-            instantiated_type: inst.instantiated_type,
-          }
-        ),
+      ~f=List.map(~f=(inst: TypeInstantiation.t) => inst.typ),
     ),
-  );
+};

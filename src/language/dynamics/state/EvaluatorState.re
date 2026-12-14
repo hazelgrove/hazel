@@ -57,7 +57,9 @@ type effect =
       rhs: DHExp.t,
       samples: PatternMatch.sample_closures,
     })
-  | RecordTypeInstantiation(CallStack.t => Dynamics.TypeInstantiation.t)
+  /* A type application instantiated the type variable bound by this TPat
+     id to this type. */
+  | RecordTypeInstantiation(Id.t, Typ.t)
   | RecordTheorem(Id.t, string, Environment.t(Exp.t), Exp.t)
   | RecordPrint(DHExp.t); /* Println for probes study */
 
@@ -122,21 +124,8 @@ let append = (base: t, ext: t): t => {
       ~init=base.tests,
       ext.tests,
     );
-  /* Type instantiations carry wall-clock times, not step stamps, so no
-   * shifting is needed — just merge the per-binder entry lists. */
   let type_insts =
-    Id.Map.fold(
-      ext.type_insts,
-      ~init=base.type_insts,
-      ~f=(~key as id, ~data as ext_entries, acc) => {
-        let existing =
-          switch (Id.Map.find(acc, id)) {
-          | Some(l) => l
-          | None => []
-          };
-        Id.Map.set(acc, ~key=id, ~data=existing @ ext_entries);
-      },
-    );
+    Dynamics.TypeInstMap.append(base.type_insts, ext.type_insts);
   let obs_trace =
     switch (ext.obs_trace) {
     | [] => base.obs_trace
@@ -203,12 +192,6 @@ let get_incr_eval = ({incr_eval, _}: t) => incr_eval;
 let add_incr_entry = (state: t, id: Id.t, entry: IncrEval.entry(t)): t => {
   ...state,
   incr_eval: IncrEval.add_entry(id, entry, state.incr_eval),
-};
-
-let add_type_inst = (state: t, inst: Dynamics.TypeInstantiation.t) => {
-  ...state,
-  type_insts:
-    Dynamics.TypeInstMap.extend(inst.tpat_id, inst, state.type_insts),
 };
 
 let update =
@@ -306,9 +289,20 @@ let update =
             step_count: state.step_count + 1,
           };
           (call_stack, state);
-        | RecordTypeInstantiation(type_inst_closure) => (
+        | RecordTypeInstantiation(tpat_id, typ) => (
             call_stack,
-            add_type_inst(state, type_inst_closure(call_stack)),
+            {
+              ...state,
+              type_insts:
+                Dynamics.TypeInstMap.extend(
+                  tpat_id,
+                  {
+                    typ,
+                    call_stack: CallStack.ids_of_stack(call_stack),
+                  },
+                  state.type_insts,
+                ),
+            },
           )
         | RecordPrint(value) =>
           /* Print happens in a single step */

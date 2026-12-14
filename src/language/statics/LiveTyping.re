@@ -5,39 +5,18 @@ open Util;
  * in a way that both Statics can depend on and can be constructed from Dynamics.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
-type sample = {exp: Exp.t};
-
-/* A type instantiation records when a type variable is instantiated
- * with a concrete type during type application evaluation */
-[@deriving (show({with_path: false}), sexp, yojson)]
-type type_instantiation = {
-  tpat_id: Id.t,
-  type_var: TyVar.t,
-  instantiated_type: Typ.t,
-};
-
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type entry = list(sample);
-
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type type_inst_entry = list(type_instantiation);
-
+  /* Per term id, the closed values observed there; per TPat id, the types
+     its type variable was instantiated to. */
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
-    exp_probes: Id.Map.t(entry),
-    type_inst_probes: Id.Map.t(type_inst_entry),
+    exp_probes: Id.Map.t(list(Exp.t)),
+    type_inst_probes: Id.Map.t(list(Typ.t)),
   };
 
   let empty = {
     exp_probes: Id.Map.empty,
     type_inst_probes: Id.Map.empty,
-  };
-
-  let mk = (exp_probes, type_inst_probes): t => {
-    exp_probes,
-    type_inst_probes,
   };
 
   let lookup = (id, map) => Id.Map.find(map.exp_probes, id);
@@ -61,8 +40,7 @@ let refine_typ_with_dynamics =
     | None
     | Some([]) => ty
     | Some(entry) =>
-      let exps = List.map(~f=(s: sample) => s.exp, entry);
-      let dyn_typs = OptUtil.traverse(calculate_dynamic_type, exps);
+      let dyn_typs = OptUtil.traverse(calculate_dynamic_type, entry);
       let dyn_typ = Option.bind(dyn_typs, ~f=Typ.meet_all(~empty=ty, ctx));
       switch (dyn_typ) {
       | None => ty
@@ -75,9 +53,9 @@ let refine_typ_with_dynamics =
 
 /* Helper to extend Ctx with type instantiations from probes */
 let extend_ctx_with_instantiations =
-    (ctx: Ctx.t, name, tpat_id: Id.t, insts: list(type_instantiation)): Ctx.t => {
+    (ctx: Ctx.t, name, tpat_id: Id.t, insts: list(Typ.t)): Ctx.t => {
   let new_ty =
-    Typ.join_all(ctx, List.map(~f=inst => inst.instantiated_type, insts))
+    Typ.join_all(ctx, insts)
     |> Option.value(~default=Unknown(Internal) |> Typ.temp);
   Ctx.extend_tvar(
     ctx,
