@@ -31,6 +31,6 @@ let module_dot: group =
     syntactic_form: [typ("M"), dot_typ(), typ("T")],
     colorings: [],
     expandable_id: None,
-    explanation: "Names a member of a module in a type. The left side is a path to the module: its name, a sub-module such as `M.P`, or a signature alias. The right side names one of its type members, or, in the middle of a longer path such as `M.P.T`, a sub-module.",
+    explanation: "Names a member of a module in a type. The left side is a path to the module: its name, a sub-module such as `M.P`, or a signature alias. The right side names one of its type members, or, in the middle of a longer path such as `M.P.T`, a sub-module. When the member is abstract in the module's signature, the path itself is the type: it is equal only to itself.",
     examples: [module_example],
   });

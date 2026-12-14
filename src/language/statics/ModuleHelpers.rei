@@ -4,8 +4,10 @@ let collect_module_refs_in_typ: (Ctx.t, Id.t, Typ.t) => CoCtx.t;
 let collect_pat_type_refs: (Ctx.t, Pat.t) => CoCtx.t;
 let declared_type_names: list(Mod.t) => list(Var.t);
 let type_declared_later: (Var.t, list(Mod.t)) => bool;
+let abstract_members: (~declared: list(Var.t), list(Sig.t)) => list(Var.t);
 let expected_members:
   (~ctx: Ctx.t, ~declared: list(Var.t), list(Sig.t)) => list(Sig.member);
+let expected_in_body: (Ctx.t, list(Sig.member)) => list(Sig.member);
 
 /* The pattern type and the signature members it checks. */
 type pat_expectation =
@@ -26,6 +28,7 @@ let sealed:
   (
     ~ctx: Ctx.t,
     ~expected: list(Sig.member),
+    ~abstract: list(Var.t),
     ~checked: list(Var.t),
     ~mismatched_types: list(Var.t),
     list(Sig.t)
