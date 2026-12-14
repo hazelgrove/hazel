@@ -66,7 +66,7 @@ let evaluate = (~prev=IncrEval.empty, info_map, elab) =>
         ~targets=Id.Map.empty,
         info_map,
       ),
-    ~env=Builtins.env_init(),
+    ~env=Builtins.env_for(elab),
     elab,
   );
 
@@ -461,7 +461,7 @@ let probe_capture_parity = (): unit => {
     let eval_info =
       EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
     let (_, state) =
-      Evaluator.evaluate(~eval_info, ~env=Builtins.env_init(), elab);
+      Evaluator.evaluate(~eval_info, ~env=Builtins.env_for(elab), elab);
     Id.Map.cardinal(EvaluatorState.get_probes(state));
   };
   let (map_m, elab_m) =
@@ -568,7 +568,7 @@ let modexp_probe_parity = (): unit => {
     let eval_info =
       EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
     let (_, state) =
-      Evaluator.evaluate(~eval_info, ~env=Builtins.env_init(), elab);
+      Evaluator.evaluate(~eval_info, ~env=Builtins.env_for(elab), elab);
     Id.Map.cardinal(EvaluatorState.get_probes(state));
   };
   let (map_m, elab_m) =

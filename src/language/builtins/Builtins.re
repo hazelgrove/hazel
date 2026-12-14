@@ -196,17 +196,8 @@ let env_for: Exp.t => Environment.t(Exp.t) = {
     };
 };
 
-/* the whole library, every definition evaluated */
-let env_init = (): Environment.t(Exp.t) =>
-  library_env_for^(
-    Util.Maps.StringMap.fold(
-      (x, (), acc) => [x, ...acc],
-      library_names^,
-      [],
-    ),
-  );
-
-/* whether env_init binds [name], without evaluating the library */
+/* whether [name] is bound before a program's own bindings (a builtin, or a
+   library name env_for would bind), without evaluating the library */
 let predefined = (name: Var.t): bool =>
   Option.is_some(Environment.lookup(env_base, name))
   || is_library_name(name);

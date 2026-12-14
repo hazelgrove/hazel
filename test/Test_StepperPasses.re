@@ -18,10 +18,10 @@ let elab = (s: string): Language.Exp.t =>
   | None => Alcotest.fail("could not parse: " ++ s)
   };
 
-let ctx =
+let ctx = (e: Language.Exp.t) =>
   Language.SemanticCtx.of_ctx_and_env(
     Language.Builtins.ctx_init(None),
-    Language.Builtins.env_init(),
+    Language.Builtins.env_for(e),
   );
 
 /* the analysis itself: a pass rebuilds the record around it (targets) */
@@ -34,7 +34,7 @@ let passes = () => {
   let calc = (exp, m) =>
     Web.StepperView.Update.calculate(
       ~settings=Util.Calc.OldValue(Language.CoreSettings.on),
-      ~ctx=Util.Calc.OldValue(ctx),
+      ~ctx=Util.Calc.OldValue(ctx(e)),
       exp,
       m,
     );

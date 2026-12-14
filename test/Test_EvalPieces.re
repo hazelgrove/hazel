@@ -674,7 +674,7 @@ let protocol = () => {
 /* evaluation reads the same from the composed program as from the
    whole: the value (the ⇓ probe's), the tests and every probe's samples */
 let evaluate = ((expr, eval_info): (Exp.t, EvalInfo.t)) =>
-  switch (Evaluator.evaluate(~eval_info, ~env=Builtins.env_init(), expr)) {
+  switch (Evaluator.evaluate(~eval_info, ~env=Builtins.env_for(expr), expr)) {
   | (value, state) => Ok((value, state))
   | exception exn => Error(Stdlib.Printexc.to_string(exn))
   };
@@ -993,7 +993,7 @@ let world_zoom_out = () => {
       Evaluator.evaluate(
         ~prev?,
         ~eval_info=info,
-        ~env=Builtins.env_init(),
+        ~env=Builtins.env_for(expr),
         expr,
       );
     (Parity.tests_of(state), state.incr_eval);

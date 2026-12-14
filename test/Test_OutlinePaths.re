@@ -924,7 +924,7 @@ let tallies = () => {
         Builtins.ctx_init(Some(Operators.default_mode)),
         term,
       );
-    let (_, state) = Evaluator.evaluate(~env=Builtins.env_init(), elab);
+    let (_, state) = Evaluator.evaluate(~env=Builtins.env_for(elab), elab);
     let results = EvaluatorState.get_tests(state);
     let test_status = id =>
       TestMap.lookup(id, results) |> Option.map(~f=TestMap.joint_status);

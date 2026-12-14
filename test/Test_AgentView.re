@@ -36,7 +36,7 @@ let run = (z: Zipper.t, st: CachedStatics.t) => {
   let (value, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init(),
+      ~env=Builtins.env_for(st.elaborated),
       st.elaborated,
     );
   (

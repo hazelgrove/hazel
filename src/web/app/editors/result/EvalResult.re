@@ -598,7 +598,7 @@ module Update = {
         Model.Stepper(
           StepperView.Update.calculate(
             ~settings,
-            ~ctx=OldValue(ProbeSteps.ctx()),
+            ~ctx=OldValue(ProbeSteps.ctx(Calc.get_value(elab))),
             elab,
             stepper,
           ),

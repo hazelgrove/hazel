@@ -81,7 +81,8 @@ let tests = (
       "a library module shows and ships as its name",
       `Quick,
       () => {
-        let env = Builtins.env_init();
+        /* the environment of a program that mentions List */
+        let env = Builtins.env_for(Exp.fresh(Var("List")));
         let list = Option.value_exn(Environment.lookup(env, "List"));
         check(
           bool,

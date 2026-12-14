@@ -22,7 +22,7 @@ let get_all_samples = (code: string): list(Sample.t) => {
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init(),
+      ~env=Builtins.env_for(elaborated),
       elaborated,
     );
   let probes = EvaluatorState.get_probes(state);
@@ -357,7 +357,7 @@ let step_into_frame_tests = [
         let (_, state) =
           Evaluator.evaluate(
             ~eval_info=EvalInfo.of_targets(targets),
-            ~env=Builtins.env_init(),
+            ~env=Builtins.env_for(elaborated),
             elaborated,
           );
         let samples =
@@ -514,7 +514,7 @@ in apply(add(_, 10), 5)|},
         let (_, state) =
           Evaluator.evaluate(
             ~eval_info=EvalInfo.of_targets(targets),
-            ~env=Builtins.env_init(),
+            ~env=Builtins.env_for(elaborated),
             elaborated,
           );
         switch (Id.Map.bindings(EvaluatorState.get_probes(state))) {
@@ -566,7 +566,7 @@ in apply(add(_, 10), 5)|},
       let (_, state) =
         Evaluator.evaluate(
           ~eval_info=EvalInfo.of_targets(targets),
-          ~env=Builtins.env_init(),
+          ~env=Builtins.env_for(elaborated),
           elaborated,
         );
       switch (Id.Map.bindings(EvaluatorState.get_probes(state))) {
