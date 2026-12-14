@@ -178,7 +178,11 @@ let routine_tests = [
     Some([]),
     "case true | true => 1 | false => 2 end",
   ),
-  judged("a case that may not cover", None, "case 1 | 0 => true end"),
+  judged(
+    "a case that may not cover is the type checker's to mark",
+    Some([]),
+    "case 1 | 0 => true end",
+  ),
   judged(
     "equality of functions",
     None,
@@ -322,11 +326,14 @@ let code_tests = [
       ),
     )
   ),
-  test_case("a case that misses a constructor", `Quick, () =>
+  test_case(
+    "a case that misses a constructor is the type checker's to mark",
+    `Quick,
+    () =>
     check(
       option(list(string)),
       "size",
-      None,
+      Some([]),
       routine_in(
         "type Term = + Var(Int) + Lam(Term) + Ap(Term, Term) in "
         ++ "let size = fun e -> case e | Var(n) => 1 | Lam(b) => 1 + size(b) end in",

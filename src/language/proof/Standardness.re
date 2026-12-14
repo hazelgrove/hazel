@@ -21,8 +21,8 @@ open Util;
  *   - a partial primitive, `a / b` or `int_mod(a, b)`, through its rule in
  *     `Axioms.standard_primitives`, `!!(a / b) == (b != 0)`: the rule a
  *     proof cites, its condition left as the routine's;
- *   - `if`, `let`, and a `case` that covers its scrutinee's type, whose
- *     parts are standard. A branch's conditions are needed only under
+ *   - `if`, `let` and `case` whose parts are standard. The type checker
+ *     marks a `case` that may not cover its scrutinee. A branch's conditions are needed only under
  *     its guard: those the guard implies are dropped (`Bounds`), so
  *     `if b == 0 then 0 else a / b` needs nothing, and the rest are
  *     conditional on it;
@@ -520,101 +520,6 @@ let in_context =
     | Some(t) => !Typ.has_fun(t) && !Typ.contains_unknown(t)
     | None => false
     };
-  let rec irrefutable = (p: Pat.t) =>
-    switch (Pat.term_of(p)) {
-    | Var(_)
-    | Wild => true
-    | Parens(p)
-    | Asc(p, _)
-    | Standard(p, _) => irrefutable(p)
-    | Tuple(ps) => List.for_all(~f=irrefutable, ps)
-    | _ => false
-    };
-  /* What `p` matches, as the statics' coverage check reads a pattern;
-   * None for a form the routine doesn't read. */
-  let rec constraint_of = (p: Pat.t): option(Coverage.Constraint.t) => {
-    open OptUtil.Syntax;
-    let all = ps => ps |> List.map(~f=constraint_of) |> OptUtil.sequence;
-    switch (Pat.term_of(p)) {
-    | Var(_)
-    | Wild => Some(Truth)
-    | Parens(p)
-    | Asc(p, _)
-    | Standard(p, _)
-    | Projector(_, p) => constraint_of(p)
-    | Atom(Int(n) | Nat(n)) => Some(BigInt(n))
-    | Atom(SInt(n)) => Some(SInt(n))
-    | Atom(Float(f)) => Some(Float(f))
-    | Atom(Bool(b)) =>
-      Some(b ? Coverage.Constraint.true_ : Coverage.Constraint.false_)
-    | Atom(String(s)) => Some(String(s))
-    | Constructor(c, _) => Some(Ap(c, None))
-    | Ap(ctr, arg) =>
-      switch (constraint_of(ctr)) {
-      | Some(Ap(c, None)) =>
-        let+ arg = constraint_of(arg);
-        Coverage.Constraint.Ap(c, Some(arg));
-      | _ => None
-      }
-    | Tuple(ps) =>
-      let+ cs = all(ps);
-      Coverage.Constraint.Tuple(cs);
-    | ListLit(ps) =>
-      let+ cs = all(ps);
-      List.fold_right(
-        cs,
-        ~f=Coverage.Constraint.cons,
-        ~init=Coverage.Constraint.nil,
-      );
-    | Cons(h, t) =>
-      let* h = constraint_of(h);
-      let+ t = constraint_of(t);
-      Coverage.Constraint.cons(h, t);
-    /* As the statics read it: adding a constant is a bijection on Int, and
-     * shifts a Nat's lower bound. */
-    | Add(p1, p2) =>
-      switch (Pat.Addition.const(p1), Pat.Addition.const(p2)) {
-      | (Some(c1), Some(c2)) =>
-        switch (Pat.Addition.plus(c1, c2)) {
-        | Some(Int(n) | Nat(n)) => Some(BigInt(n))
-        | Some(SInt(n)) => Some(SInt(n))
-        | Some(Float(_) | Bool(_) | String(_))
-        | None => None
-        }
-      | (Some(Nat(k)), None) =>
-        constraint_of(p2) |> Option.map(~f=Coverage.Constraint.plus_nat(k))
-      | (None, Some(Nat(k))) =>
-        constraint_of(p1) |> Option.map(~f=Coverage.Constraint.plus_nat(k))
-      | (Some(_), None) => constraint_of(p2)
-      | (None, Some(_)) => constraint_of(p1)
-      | (None, None) => None
-      }
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_) => None
-    };
-  };
-  /* Whether the rules' patterns cover every value of the scrutinee's
-   * type, by the statics' coverage check. Unknown parts of the type
-   * aren't taken as covered. */
-  let covers = (scope, scrut, pats: list(Pat.t)) =>
-    List.exists(~f=irrefutable, pats)
-    || (
-      switch (
-        type_of(scope, scrut),
-        pats |> List.map(~f=constraint_of) |> OptUtil.sequence,
-      ) {
-      | (Some(t), Some(constraints)) =>
-        Poly.equal(
-          Coverage.check(~strict_unknown=true, constraints, t).exhaustiveness,
-          Exhaustive,
-        )
-      | _ => false
-      }
-    );
   let mentions = (names, condition) => Exp.occurs_free_any(names, condition);
   /* Conditions under a binder of `names` hold only for some values of
    * them, so they can't be lifted out. */
@@ -877,92 +782,83 @@ let in_context =
         Error("an `if` on a non-Bool");
       };
     | Match(scrut, rules) =>
-      if (!covers(scope, scrut, List.map(~f=fst, rules))) {
-        Error("a `case` that may not cover its scrutinee");
-      } else {
-        let* cs = go(scope, scrut);
-        let scrut_ty = type_of(scope, scrut);
-        /* On a number, a rule is reached only past the literals of the
-         * rules before it, and a variable pattern is the scrutinee, so
-         * its conditions are about the scrutinee. */
-        let rec unwrapped = (p: Pat.t) =>
-          switch (Pat.term_of(p)) {
-          | Parens(p)
-          | Asc(p, _) => unwrapped(p)
-          | _ => p
-          };
-        let is_literal = (p: Pat.t) =>
-          switch (Pat.term_of(unwrapped(p))) {
-          | Atom(Int(_) | Nat(_)) => true
-          | _ => false
-          };
-        let compared = (op, p) =>
-          Exp.fresh(BinOp(Poly(op), scrut, Exp.of_pat(unwrapped(p))));
-        let+ (cs, _) =
-          List.fold_left(
-            ~f=
-              (acc, (p, rhs)) => {
-                let* (acc, past) = acc;
-                let names = Pat.bound_vars(p);
-                let guard =
-                  switch (
-                    past @ (is_literal(p) ? [compared(Equals, p)] : [])
-                  ) {
-                  | [] => None
-                  | [g, ...gs] =>
-                    Some(
-                      List.fold_left(
-                        ~f=(g, g') => Exp.fresh(BinOp(Bool(And), g, g')),
-                        ~init=g,
-                        gs,
-                      ),
-                    )
-                  };
-                let guards =
-                  Option.value_map(guard, ~default=scope.guards, ~f=g =>
-                    Bounds.assume(scope.guards, g, true)
-                  );
-                let rhs_scope =
-                  within(
-                    {
-                      ...scope,
-                      guards,
-                    },
-                    names,
-                    pattern_types(p, scrut_ty),
-                  );
-                let rhs_scope =
-                  switch (
-                    Pat.term_of(unwrapped(p)),
-                    Bounds.variable(scrut),
-                  ) {
-                  | (Var(m), Some(x)) => {
-                      ...rhs_scope,
-                      guards: Bounds.alias(rhs_scope.guards, m, x),
-                    }
-                  | _ => rhs_scope
-                  };
-                let* rhs_cs = go(rhs_scope, rhs);
-                let rhs_cs =
-                  switch (Pat.term_of(unwrapped(p))) {
-                  | Var(m) => instantiate(m, scrut, rhs_cs)
-                  | _ => rhs_cs
-                  };
-                let* rhs_cs = lift(names, rhs_cs);
-                let rhs_cs =
-                  switch (guard) {
-                  | Some(g) => guarded(~guards, g, rhs_cs)
-                  | None => rhs_cs
-                  };
-                let past =
-                  is_literal(p) ? past @ [compared(NotEquals, p)] : past;
-                Ok((acc @ rhs_cs, past));
-              },
-            ~init=Ok((cs, [])),
-            rules,
-          );
-        cs;
-      }
+      let* cs = go(scope, scrut);
+      let scrut_ty = type_of(scope, scrut);
+      /* On a number, a rule is reached only past the literals of the
+       * rules before it, and a variable pattern is the scrutinee, so
+       * its conditions are about the scrutinee. */
+      let rec unwrapped = (p: Pat.t) =>
+        switch (Pat.term_of(p)) {
+        | Parens(p)
+        | Asc(p, _) => unwrapped(p)
+        | _ => p
+        };
+      let is_literal = (p: Pat.t) =>
+        switch (Pat.term_of(unwrapped(p))) {
+        | Atom(Int(_) | Nat(_)) => true
+        | _ => false
+        };
+      let compared = (op, p) =>
+        Exp.fresh(BinOp(Poly(op), scrut, Exp.of_pat(unwrapped(p))));
+      let+ (cs, _) =
+        List.fold_left(
+          ~f=
+            (acc, (p, rhs)) => {
+              let* (acc, past) = acc;
+              let names = Pat.bound_vars(p);
+              let guard =
+                switch (past @ (is_literal(p) ? [compared(Equals, p)] : [])) {
+                | [] => None
+                | [g, ...gs] =>
+                  Some(
+                    List.fold_left(
+                      ~f=(g, g') => Exp.fresh(BinOp(Bool(And), g, g')),
+                      ~init=g,
+                      gs,
+                    ),
+                  )
+                };
+              let guards =
+                Option.value_map(guard, ~default=scope.guards, ~f=g =>
+                  Bounds.assume(scope.guards, g, true)
+                );
+              let rhs_scope =
+                within(
+                  {
+                    ...scope,
+                    guards,
+                  },
+                  names,
+                  pattern_types(p, scrut_ty),
+                );
+              let rhs_scope =
+                switch (Pat.term_of(unwrapped(p)), Bounds.variable(scrut)) {
+                | (Var(m), Some(x)) => {
+                    ...rhs_scope,
+                    guards: Bounds.alias(rhs_scope.guards, m, x),
+                  }
+                | _ => rhs_scope
+                };
+              let* rhs_cs = go(rhs_scope, rhs);
+              let rhs_cs =
+                switch (Pat.term_of(unwrapped(p))) {
+                | Var(m) => instantiate(m, scrut, rhs_cs)
+                | _ => rhs_cs
+                };
+              let* rhs_cs = lift(names, rhs_cs);
+              let rhs_cs =
+                switch (guard) {
+                | Some(g) => guarded(~guards, g, rhs_cs)
+                | None => rhs_cs
+                };
+              let past =
+                is_literal(p) ? past @ [compared(NotEquals, p)] : past;
+              Ok((acc @ rhs_cs, past));
+            },
+          ~init=Ok((cs, [])),
+          rules,
+        );
+      cs;
     | Let(p, def, body) =>
       switch (ProofSyntax.pat_to_name(p)) {
       | Some(x) =>
