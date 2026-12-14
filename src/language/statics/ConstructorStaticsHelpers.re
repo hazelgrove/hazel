@@ -72,15 +72,16 @@ let syn_marks_ctr =
       [Mark.FreeConstructor(name)],
     )
   | None =>
-    switch (ctr_ana_typ(ctx, ana, name)) {
-    | Some(ty) => (ty, [])
-    | None =>
-      switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some({typ, _}) => (typ, [])
-      | None => (
-          free_constructor_syn_ty(name),
-          [Mark.FreeConstructor(name)],
-        )
-      }
+    switch (ctr_ana_typ(ctx, ana, name), Ctx.lookup_ctr(ctx, name)) {
+    | (Some(ty), Some({typ, _})) when Typ.equal_up_to_aliases(ctx, typ, ty) => (
+        typ,
+        [],
+      )
+    | (Some(ty), _) => (ty, [])
+    | (None, Some({typ, _})) => (typ, [])
+    | (None, None) => (
+        free_constructor_syn_ty(name),
+        [Mark.FreeConstructor(name)],
+      )
     }
   };

@@ -469,6 +469,31 @@ end
       {|let s : +A({let x : Int}) = A({let x = 42}) in 0|},
       Some(int()),
     ),
+    Alcotest.test_case(
+      "analysed constructor synthesises its declared type",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp(
+              {|type Shape = + Circle(Float) + Square(Float) in let s : + Circle(Float) + Square(Float) = Circle(1.) in 0|},
+            ),
+          );
+        let ctr =
+          info_where(
+            map,
+            fun
+            | Constructor("Circle", _) => true
+            | _ => false,
+          );
+        Alcotest.check(
+          testable_typ,
+          "syn type",
+          arrow(float(), var("Shape")),
+          ctr.syn_ty,
+        );
+      },
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
