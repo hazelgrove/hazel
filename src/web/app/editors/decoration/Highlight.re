@@ -742,18 +742,25 @@ let color_tile =
     || Id.Map.mem(syntax.measured.projectors, id);
   };
   let segment = TermData.segment(id, syntax.term_data);
+  let term_ids =
+    Option.value_map(
+      Id.Map.find(syntax.terms, id),
+      ~default=[id],
+      ~f=Language.Any.ids,
+    );
   let roots =
     Option.value_map(
       Id.Map.find(syntax.term_data, id),
       ~default=[],
-      ~f=({skel, base_seg, _}: TermData.data) =>
-      Aba.get_as(Aba.map_a(List.nth_exn(base_seg), Skel.root(skel)))
-      |> List.filter_map(
-           ~f=
-             fun
-             | Piece.Tile(t) => Some(t)
-             | _ => None,
-         )
+      ~f=({base_seg, _}: TermData.data) =>
+      List.filter_map(
+        base_seg,
+        ~f=
+          fun
+          | Piece.Tile(t) when List.mem(term_ids, t.id, ~equal=Id.equal) =>
+            Some(t)
+          | _ => None,
+      )
     );
   let shards = (t: Tile.t) =>
     Id.Map.mem(syntax.measured.tiles, t.id)
