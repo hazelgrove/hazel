@@ -59,3 +59,29 @@ let init_or_noop_from_str =
   | Some(_) => Projector(ProjectorCore.mk(kind, syntax, model_str))
   };
 };
+
+/* Whether replacing model a with b is invisible to undo: equal models, or
+ * ones differing only in a repaint counter. */
+let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
+  switch (kind) {
+  | Probe => ProbeProj.same_for_history(a, b)
+  | Fold
+  | Statics
+  | Slider
+  | SliderF
+  | Checkbox
+  | TextArea
+  | Livelit
+  | Card
+  | Keybinding
+  | Color
+  | Table
+  | Csv
+  | Player
+  | Knob
+  | NotePicker
+  | RhythmGrid
+  | XYPad
+  | SamplePicker
+  | ScalePicker => String.equal(a, b)
+  };
