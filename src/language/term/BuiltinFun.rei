@@ -27,7 +27,6 @@ type num_fn =
   | FloatMax
   | FloatClamp;
 
-/* Each is named string_<name>. */
 type string_fn =
   | Length
   | Trim
@@ -54,7 +53,6 @@ type labels_fn =
   | OmitLabels
   | OmitAllLabels;
 
-/* Each is named color_<name>. */
 type color_fn =
   | Lighten
   | Darken

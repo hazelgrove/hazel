@@ -1,5 +1,3 @@
-open Util;
-
 /* The builtin functions a BuiltinFun term can name. Programs refer to a
    builtin by its string name (to_string), which is how it is bound in the
    initial context; everything after elaboration refers to it by this type.
@@ -30,7 +28,6 @@ type num_fn =
   | FloatMax
   | FloatClamp;
 
-/* Each is named string_<name>. */
 [@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
 type string_fn =
   | Length
@@ -59,7 +56,6 @@ type labels_fn =
   | OmitLabels
   | OmitAllLabels;
 
-/* Each is named color_<name>. */
 [@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
 type color_fn =
   | Lighten
@@ -90,23 +86,127 @@ type t =
   /* Mod(cls), e.g. int_mod: the remainder, an error when dividing by zero. */
   | Mod(Atom.num_cls);
 
-/* Each builtin's name is its constructor's in snake_case, under its group's
-   prefix. Renaming a constructor renames the builtin programs call. */
 let to_string: t => string =
   fun
-  | (Print | Fst | Snd | InvertOrd) as f => StringUtil.snake_case(show(f))
-  | Num(f) => StringUtil.snake_case(show_num_fn(f))
-  | String(f) => "string_" ++ StringUtil.snake_case(show_string_fn(f))
-  | Labels(f) => StringUtil.snake_case(show_labels_fn(f))
-  | Color(f) => "color_" ++ StringUtil.snake_case(show_color_fn(f))
+  | Print => "print"
+  | Fst => "fst"
+  | Snd => "snd"
+  | InvertOrd => "invert_ord"
+  | Num(f) =>
+    switch (f) {
+    | IsFinite => "is_finite"
+    | IsInfinite => "is_infinite"
+    | IsNan => "is_nan"
+    | Abs => "abs"
+    | AbsFloat => "abs_float"
+    | Ceil => "ceil"
+    | Floor => "floor"
+    | Exp => "exp"
+    | Log => "log"
+    | Log10 => "log10"
+    | Sqrt => "sqrt"
+    | Sin => "sin"
+    | Cos => "cos"
+    | Tan => "tan"
+    | Asin => "asin"
+    | Acos => "acos"
+    | Atan => "atan"
+    | Monus => "monus"
+    | Round => "round"
+    | FloatMin => "float_min"
+    | FloatMax => "float_max"
+    | FloatClamp => "float_clamp"
+    }
+  | String(f) =>
+    switch (f) {
+    | Length => "string_length"
+    | Trim => "string_trim"
+    | Escaped => "string_escaped"
+    | Unescaped => "string_unescaped"
+    | Uppercase => "string_uppercase"
+    | Lowercase => "string_lowercase"
+    | Capitalize => "string_capitalize"
+    | Uncapitalize => "string_uncapitalize"
+    | Join => "string_join"
+    | Sub => "string_sub"
+    | Split => "string_split"
+    | Match => "string_match"
+    | Replace => "string_replace"
+    | Search => "string_search"
+    }
+  | Labels(f) =>
+    switch (f) {
+    | GroupByLabel => "group_by_label"
+    | ToLvs => "to_lvs"
+    | FromLvs => "from_lvs"
+    | ProjectLabels => "project_labels"
+    | SelectLabels => "select_labels"
+    | OmitLabels => "omit_labels"
+    | OmitAllLabels => "omit_all_labels"
+    }
+  | Color(f) =>
+    switch (f) {
+    | Lighten => "color_lighten"
+    | Darken => "color_darken"
+    | Saturate => "color_saturate"
+    | Rotate => "color_rotate"
+    | WithLightness => "color_with_lightness"
+    | Fade => "color_fade"
+    | Lightness => "color_lightness"
+    | Mix => "color_mix"
+    }
   | Op(op) => Operators.op_name(op)
-  | Convert(c) => {
-      let (from, to_) = Atom.classes_of_conversion(c);
-      Atom.cls_string_lower(to_) ++ "_of_" ++ Atom.cls_string_lower(from);
+  | Convert(c) =>
+    switch (c) {
+    | SIntOfInt => "sint_of_int"
+    | NatOfInt => "nat_of_int"
+    | FloatOfInt => "float_of_int"
+    | BoolOfInt => "bool_of_int"
+    | StringOfInt => "string_of_int"
+    | IntOfSInt => "int_of_sint"
+    | NatOfSInt => "nat_of_sint"
+    | FloatOfSInt => "float_of_sint"
+    | BoolOfSInt => "bool_of_sint"
+    | StringOfSInt => "string_of_sint"
+    | IntOfNat => "int_of_nat"
+    | SIntOfNat => "sint_of_nat"
+    | FloatOfNat => "float_of_nat"
+    | BoolOfNat => "bool_of_nat"
+    | StringOfNat => "string_of_nat"
+    | IntOfFloat => "int_of_float"
+    | SIntOfFloat => "sint_of_float"
+    | NatOfFloat => "nat_of_float"
+    | BoolOfFloat => "bool_of_float"
+    | StringOfFloat => "string_of_float"
+    | IntOfBool => "int_of_bool"
+    | SIntOfBool => "sint_of_bool"
+    | NatOfBool => "nat_of_bool"
+    | FloatOfBool => "float_of_bool"
+    | StringOfBool => "string_of_bool"
+    | IntOfString => "int_of_string"
+    | SIntOfString => "sint_of_string"
+    | NatOfString => "nat_of_string"
+    | FloatOfString => "float_of_string"
+    | BoolOfString => "bool_of_string"
     }
   | Compare(cls) =>
-    Atom.cls_string_lower(Atom.cls_of_comparable_cls(cls)) ++ "_compare"
-  | Mod(cls) => Atom.cls_string_lower(Atom.cls_of_num_cls(cls)) ++ "_mod";
+    switch (cls) {
+    | Int => "int_compare"
+    | SInt => "sint_compare"
+    | Nat => "nat_compare"
+    | Float => "float_compare"
+    | String => "string_compare"
+    }
+  | Mod(cls) =>
+    switch (cls) {
+    | Int => "int_mod"
+    | SInt => "sint_mod"
+    | Nat => "nat_mod"
+    | Float => "float_mod"
+    };
 
-let of_string = (name: string): option(t) =>
-  List.find(all, ~f=b => String.equal(to_string(b), name));
+let of_string: string => option(t) = {
+  let by_name =
+    String.Map.of_alist_exn(List.map(all, ~f=f => (to_string(f), f)));
+  Map.find(by_name);
+};
