@@ -35,7 +35,13 @@ let rec peel_binders = (exp: Exp.t): (list(Ctx.entry), Exp.t) =>
       |> OptUtil.get(() => []);
     let (bindings, core) = peel_binders(e);
     (bindings' @ bindings, core);
-  | None => ([], exp)
+  /* Binders range over values of unknown type, so a statement proved
+   * for a type parameter applies at any type. */
+  | None =>
+    switch (ProofSyntax.typfun(exp)) {
+    | Some((_, e)) => peel_binders(e)
+    | None => ([], exp)
+    }
   };
 
 /* The rule a statement states, read as written. */
@@ -92,6 +98,7 @@ let rec instantiate_binder = (x: Var.t, e: Exp.t, prop: Exp.t): option(Exp.t) =>
       instantiate_binder(x, e, body)
       |> Option.map(~f=b => Exp.fresh(Forall(pat, b)))
     }
+  | TypFun(_, body, _) => instantiate_binder(x, e, body)
   | _ => None
   };
 };

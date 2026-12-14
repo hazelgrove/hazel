@@ -150,6 +150,7 @@ let (suite, exit_with_test_status) =
     @ [Test_ProverKnownBugs.tests]
     @ [Test_ProverDocs.tests]
     @ [Test_TheoremNamespace.tests]
+    @ [Test_PolymorphicTheorems.tests]
     @ [Test_CheckedProofs.tests]
     @ [Test_AlgebraSteps.tests],
   );
