@@ -443,6 +443,42 @@ let test_cancel_drops_in_flight = () =>
     },
   );
 
+/* a request reposted under its id (a resend of every piece) keeps its row
+   and adds the repost's bytes */
+let test_resend_bytes = () =>
+  test_case(
+    "a reposted request's bytes are added to its row",
+    `Quick,
+    () => {
+      let request: WorkerServer.Request.t = {
+        request_id: 99,
+        batch: [("k", supersede_value())],
+      };
+      let encoded =
+        WorkerServer.Active.encode_request(
+          Evaluate(Web.WorkerClient.posted_of(~full=true, request)),
+        );
+      let size = WorkerServer.Active.size_request(encoded);
+      Web.EvalMetrics.sync(~enabled=true);
+      Web.EvalMetrics.history := [];
+      Web.EvalMetrics.record_sent(~request, ~encoded);
+      Web.EvalMetrics.record_sent(~request, ~encoded);
+      let rows = Web.EvalMetrics.history^;
+      Web.EvalMetrics.history := [];
+      Web.EvalMetrics.sync(~enabled=false);
+      check(int, "one row", 1, List.length(rows));
+      check(
+        bool,
+        "both posts' bytes",
+        true,
+        Core.Byte_units.equal(
+          List.hd_exn(rows).req_bytes,
+          Core.Byte_units.Infix.(size + size),
+        ),
+      );
+    },
+  );
+
 /* The cost gate: a request takes the incremental path when its program is
  * large or its previous evaluation was expensive. Uses id-preserving edits —
  * re-parsing would mint fresh ids and nothing could be reused regardless of
@@ -651,6 +687,7 @@ let tests = [
       test_eval_time_round_trips(),
       test_span_yojson(),
       test_slim_entries(),
+      test_resend_bytes(),
       test_isomorphic(~name="Marshal", (module WorkerServer.MarshalEncoding)),
       test_isomorphic(~name="Direct", (module WorkerServer.DirectEncoding)),
       test_isomorphic(~name="Sexp", (module WorkerServer.SexpEncoding)),
