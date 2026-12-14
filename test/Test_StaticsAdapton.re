@@ -392,6 +392,48 @@ let experiment = () => {
       progress("parsing");
       let e0 = program_term(~large, n);
       progress("parsed");
+      /* parsing, beside type checking, on the same program: the editor's linear text parser (FastParse: the Menhir
+         parse, woven back into tiles), the tiles put into a zipper (remold and regrout), MakeTerm's term, and the
+         statics from scratch, uexp_to_info_map and dev's Statics.mk */
+      guard("parse", () => {
+        let text = program_text(~large, n);
+        let (seg, fastparse_ms) =
+          time(() => FastParse.of_text(~root=Exp, text));
+        switch (seg) {
+        | None =>
+          print_endline(
+            Printf.sprintf(
+              "STATICS-ADAPTON-ERROR shape=%s n=%d defs=%d parse FastParse bailed: %s",
+              shape,
+              n,
+              2 * n,
+              Option.value(FastParse.bail_note^, ~default="?"),
+            ),
+          )
+        | Some(seg) =>
+          let (z, zipper_ms) =
+            time(() => Zipper.insert_segment(Zipper.init(), seg, ~root=Exp));
+          let (e, maketerm_ms) =
+            time(() => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+          let (_, statics_ms) = time(() => whole(e));
+          let (_, mk_ms) = time(() => Statics.mk(CoreSettings.on, ctx0, e));
+          print_endline(
+            Printf.sprintf(
+              "STATICS-PARSE shape=%s n=%d defs=%d text_kb=%.1f fastparse_ms=%.2f zipper_ms=%.2f maketerm_ms=%.2f statics_ms=%.2f mk_ms=%.2f",
+              shape,
+              n,
+              2 * n,
+              Float.of_int(String.length(text)) /. 1024.,
+              fastparse_ms,
+              zipper_ms,
+              maketerm_ms,
+              statics_ms,
+              mk_ms,
+            ),
+          );
+        };
+      });
+      progress("parse timed");
       /* dev, from scratch and its own path (Statics.mk, its memo warm); and the association list up to 400 */
       guard("dev", () => {
         Adapton.reset();
