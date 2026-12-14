@@ -155,27 +155,32 @@ let of_atom_builtin = (b: Atom.builtin): fn => {
   };
 };
 
-/* The mod builtin for one class, from Atom.mod_of_cls. Its DivideByZero hole
-   holds the whole call. */
-let of_atom_mod_builtin = (cls: Atom.cls, Atom.Mod(kind, rem)): fn => {
-  arg: Prod([Atom(cls) |> Typ.fresh, Atom(cls) |> Typ.fresh]),
-  ret: Atom(cls),
-  imp:
-    binary((d1, d2) => {
-      let-unbox m = (Atom(kind), d1);
-      let-unbox n = (Atom(kind), d2);
-      Some(
-        switch (rem(m, n)) {
-        | Ok(r) => Atom(Atom.repack(kind, r)) |> Exp.fresh
-        | Error(err) =>
-          Fresh.Exp.(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun(Mod(cls)), tuple([d1, d2])),
-              err,
-            )
-          )
-        },
-      );
-    }),
-  custom_statics: None,
+/* The mod builtin for one class. Its DivideByZero hole holds the whole
+   call. */
+let mod_fn = (cls: Atom.num_cls): fn => {
+  let atom = Atom.cls_of_num_cls(cls);
+  switch (Atom.mod_of_cls(cls)) {
+  | Mod(kind, rem) => {
+      arg: Prod([Atom(atom) |> Typ.fresh, Atom(atom) |> Typ.fresh]),
+      ret: Atom(atom),
+      imp:
+        binary((d1, d2) => {
+          let-unbox m = (Atom(kind), d1);
+          let-unbox n = (Atom(kind), d2);
+          Some(
+            switch (rem(m, n)) {
+            | Ok(r) => Atom(Atom.repack(kind, r)) |> Exp.fresh
+            | Error(err) =>
+              Fresh.Exp.(
+                dynamic_error_hole(
+                  ap(Forward, builtin_fun(Mod(cls)), tuple([d1, d2])),
+                  err,
+                )
+              )
+            },
+          );
+        }),
+      custom_statics: None,
+    }
+  };
 };

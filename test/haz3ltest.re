@@ -1,13 +1,5 @@
 open Junit_alcotest;
 
-Stdlib.Printexc.register_printer(exn => {
-  switch (exn) {
-  | Language.EvaluatorError.Exception(msg) =>
-    Some(Language.EvaluatorError.show(msg))
-  | _ => None
-  }
-});
-
 /* run_and_report always runs Alcotest with and_exit=false so it can produce a
    report, and hands the exit back as a function. ~and_exit=true makes that
    function exit with the test status rather than raise Test_error. */

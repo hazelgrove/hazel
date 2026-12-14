@@ -455,10 +455,8 @@ let sort_column =
     : option(list(transform)) => {
   let compare_fn =
     Option.bind(column_type, ~f=atom_cls_of_typ)
-    |> Option.bind(~f=cls =>
-         Atom.compare_of_cls(cls)
-         |> Option.map(~f=_ => BuiltinFun.to_string(Compare(cls)))
-       );
+    |> Option.bind(~f=Atom.comparable_cls_of_cls)
+    |> Option.map(~f=cls => BuiltinFun.to_string(Compare(cls)));
   switch (compare_fn) {
   | Some(compare_fn_name) =>
     let cmp_call =

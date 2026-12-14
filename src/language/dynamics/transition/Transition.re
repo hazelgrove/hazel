@@ -816,20 +816,7 @@ module Transition = (EV: EV_MODE) => {
               is_value: true,
             });
           } else {
-            let builtin =
-              Builtins.fn_of(ident)
-              |> Option.map(~f=(fn: BuiltinsUtil.fn) => fn.imp)
-              |> OptUtil.get(() => {
-                   /* This exception should never be raised because there is
-                      no way for the user to create a BuiltinFun. They are all
-                      inserted into the context before evaluation. */
-                   raise(
-                     EvaluatorError.Exception(
-                       InvalidBuiltin(BuiltinFun.to_string(ident)),
-                     ),
-                   )
-                 });
-            switch (builtin(d2')) {
+            switch (Builtins.fn_of(ident).imp(d2')) {
             | Some(expr) =>
               Step({
                 expr,

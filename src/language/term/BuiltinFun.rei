@@ -76,17 +76,16 @@ type t =
   | Labels(labels_fn)
   | Color(color_fn)
   /* A binary operator as a function, e.g. int_plus. */
-  | Op(Operators.op_bin)
-  /* Convert(from, to_), e.g. Convert(Float, Int) is int_of_float. */
-  | Convert(Atom.cls, Atom.cls)
+  | Op(Operators.op_bin_atom)
+  /* A conversion, e.g. Convert(IntOfFloat) is int_of_float. */
+  | Convert(Atom.conversion)
   /* Compare(cls), e.g. int_compare, returning an Ord. */
-  | Compare(Atom.cls)
+  | Compare(Atom.comparable_cls)
   /* Mod(cls), e.g. int_mod: the remainder, an error when dividing by zero. */
-  | Mod(Atom.cls);
+  | Mod(Atom.num_cls);
 
 /* The name a program uses for the builtin. */
 let to_string: t => string;
 
-/* Inverse of to_string. A name can parse to a variant with no
-   implementation (e.g. poly_eq, int_of_int); Builtins.fn_of is None there. */
+/* Inverse of to_string. */
 let of_string: string => option(t);

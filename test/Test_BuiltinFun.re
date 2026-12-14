@@ -20,13 +20,13 @@ let tests = (
           string,
           "conversion",
           "sint_of_int",
-          BuiltinFun.to_string(Convert(Int, SInt)),
+          BuiltinFun.to_string(Convert(SIntOfInt)),
         );
         check(
           string,
           "conversion",
           "string_of_nat",
-          BuiltinFun.to_string(Convert(Nat, String)),
+          BuiltinFun.to_string(Convert(StringOfNat)),
         );
         check(
           string,
@@ -47,8 +47,20 @@ let tests = (
         )
       )
     ),
-    test_case("of_string: names of no variant", `Quick, () =>
-      List.iter(["mod", "string_nope", ""], ~f=s =>
+    test_case("of_string: names of no builtin", `Quick, () =>
+      List.iter(
+        [
+          "mod",
+          "string_nope",
+          "",
+          "poly_eq",
+          "nat_minus",
+          "int_of_int",
+          "bool_compare",
+          "bool_mod",
+          "string_mod",
+        ],
+        ~f=s =>
         check(option(builtin_fun), s, None, BuiltinFun.of_string(s))
       )
     ),

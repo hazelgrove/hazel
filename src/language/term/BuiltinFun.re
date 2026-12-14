@@ -82,13 +82,13 @@ type t =
   | Labels(labels_fn)
   | Color(color_fn)
   /* A binary operator as a function, e.g. int_plus. */
-  | Op(Operators.op_bin)
-  /* Convert(from, to_), e.g. Convert(Float, Int) is int_of_float. */
-  | Convert(Atom.cls, Atom.cls)
+  | Op(Operators.op_bin_atom)
+  /* A conversion, e.g. Convert(IntOfFloat) is int_of_float. */
+  | Convert(Atom.conversion)
   /* Compare(cls), e.g. int_compare, returning an Ord. */
-  | Compare(Atom.cls)
+  | Compare(Atom.comparable_cls)
   /* Mod(cls), e.g. int_mod: the remainder, an error when dividing by zero. */
-  | Mod(Atom.cls);
+  | Mod(Atom.num_cls);
 
 /* Each builtin's name is its constructor's in snake_case, under its group's
    prefix. Renaming a constructor renames the builtin programs call. */
@@ -100,10 +100,13 @@ let to_string: t => string =
   | Labels(f) => StringUtil.snake_case(show_labels_fn(f))
   | Color(f) => "color_" ++ StringUtil.snake_case(show_color_fn(f))
   | Op(op) => Operators.op_name(op)
-  | Convert(from, to_) =>
-    Atom.cls_string_lower(to_) ++ "_of_" ++ Atom.cls_string_lower(from)
-  | Compare(cls) => Atom.cls_string_lower(cls) ++ "_compare"
-  | Mod(cls) => Atom.cls_string_lower(cls) ++ "_mod";
+  | Convert(c) => {
+      let (from, to_) = Atom.classes_of_conversion(c);
+      Atom.cls_string_lower(to_) ++ "_of_" ++ Atom.cls_string_lower(from);
+    }
+  | Compare(cls) =>
+    Atom.cls_string_lower(Atom.cls_of_comparable_cls(cls)) ++ "_compare"
+  | Mod(cls) => Atom.cls_string_lower(Atom.cls_of_num_cls(cls)) ++ "_mod";
 
 let of_string = (name: string): option(t) =>
   List.find(all, ~f=b => String.equal(to_string(b), name));
