@@ -51,12 +51,12 @@ let impl: Lazy.t(Js.Unsafe.any) =
         return r;
       }
       /* (^ticket(1018)) copied only when a part became a reference: a
-         first post has none, and copying its every block (~3.6 MB of
-         Marshal on Gnome World) was a third of its encoding. A value is
-         acyclic (hash gives a cycle no hash), so it is remembered after
-         its fields; v itself, unchanged, keeps its sharing as the copy did */
+         first post has none, and copied its every block anyway (~3.6 MB of
+         Marshal on Gnome World). A value is
+         remembered after its fields (a cycle, which has no hash, would
+         overflow the stack: the caller then posts it plain, as for a value
+         too deep); v itself, unchanged, keeps its sharing as the copy did */
       let out = v;
-      copies.set(v, v);  /* (a cycle, which has no hash: met again, as is) */
       for (let i = 1; i < v.length; i++) {
         const c = walk(v[i]);
         if (c !== v[i]) {
