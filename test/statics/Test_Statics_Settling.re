@@ -457,6 +457,14 @@ let tests = (
       "Unexpected label a; no labels were expected",
     ),
     marked_with(
+      "A tuple that does not fit keeps an unexpected label in its type",
+      "(?, a=?) : ()",
+      [
+        "Expecting type () but got inconsistent type (?, a=?)",
+        "Unexpected label a; no labels were expected",
+      ],
+    ),
+    marked_with(
       "The value of a misplaced label is checked against its place's type",
       {|let x : (Int, Int) = (a="s", 2) in x|},
       [
