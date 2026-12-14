@@ -200,7 +200,16 @@ let unwrap = (x: t('a)) => (
   },
 );
 
-/* A term as an elaboration holds it: without its secondary (below). */
+/* Whether x has secondary: whitespace or comments around it in the
+   source. */
+let has_secondary = (x: t('a)): bool =>
+  switch (x.annotation.secondary) {
+  | ([], []) => false
+  | _ => true
+  };
+
+/* x without its secondary: the whitespace and comments around it in the
+   source. x itself when it has none. */
 let strip_secondary = (x: t('a)): t('a) =>
   x.annotation.secondary == IdTag.empty_secondary
     ? x
@@ -211,23 +220,6 @@ let strip_secondary = (x: t('a)): t('a) =>
           secondary: IdTag.empty_secondary,
         },
       };
-
-/* unwrap, for building an elaboration: the rewrapped term keeps its ids
-   but not the source's whitespace and comments (secondary). Nothing reads
-   an elaboration's secondary -- only FastParse prints with it, from parsed
-   source -- and it was about a third of every program sent to the eval
-   worker, a run of pieces, each with its own id, at every node. */
-let unwrap_elab = (x: t('a)) => (
-  x.term,
-  term' =>
-    Annotated.{
-      term: term',
-      annotation: {
-        ...x.annotation,
-        secondary: IdTag.empty_secondary,
-      },
-    },
-);
 let rep_id = ({annotation: {ids, _}, _}: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 

@@ -416,6 +416,197 @@ let prepend_pat_mark =
   };
 };
 
+/* Elaborations without the source's whitespace and comments (secondary).
+   Nothing reads an elaboration's secondary: only FastParse prints with it,
+   from parsed source. */
+
+type node_fn = {
+  on_node:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a),
+
+};
+
+exception Has_secondary;
+
+let found_secondary = {
+  on_node: (continue, x) =>
+    IdTagged.has_secondary(x) ? raise(Has_secondary) : continue(x),
+};
+
+let cleared_secondary = {
+  on_node: (continue, x) => continue(IdTagged.strip_secondary(x)),
+};
+
+/* x with no secondary at any node, by `map`; x itself when it has none, so
+   that a type an elaboration carries is still shared with the statics map
+   that holds it too. */
+let without_secondary =
+    (
+      map:
+        (node_fn, Annotated.t('t, IdTagged.IdTag.t)) =>
+        Annotated.t('t, IdTagged.IdTag.t),
+      x,
+    ) =>
+  switch (map(found_secondary, x)) {
+  | _ => x
+  | exception Has_secondary => map(cleared_secondary, x)
+  };
+
+let typ_without_secondary =
+  without_secondary((g, ty) =>
+    Typ.map_term(
+      ~f_exp=g.on_node,
+      ~f_pat=g.on_node,
+      ~f_typ=g.on_node,
+      ~f_tpat=g.on_node,
+      ~f_rul=g.on_node,
+      ~f_mod=g.on_node,
+      ~f_sig=g.on_node,
+      ~f_mpat=g.on_node,
+      ty,
+    )
+  );
+
+let tpat_without_secondary =
+  without_secondary((g, tp) =>
+    TPat.map_term(
+      ~f_exp=g.on_node,
+      ~f_pat=g.on_node,
+      ~f_typ=g.on_node,
+      ~f_tpat=g.on_node,
+      ~f_rul=g.on_node,
+      ~f_mod=g.on_node,
+      ~f_sig=g.on_node,
+      ~f_mpat=g.on_node,
+      tp,
+    )
+  );
+
+let pat_without_secondary =
+  without_secondary((g, p) =>
+    Pat.map_term(
+      ~f_exp=g.on_node,
+      ~f_pat=g.on_node,
+      ~f_typ=g.on_node,
+      ~f_tpat=g.on_node,
+      ~f_rul=g.on_node,
+      ~f_mod=g.on_node,
+      ~f_sig=g.on_node,
+      ~f_mpat=g.on_node,
+      p,
+    )
+  );
+
+let exp_without_secondary =
+  without_secondary((g, e) =>
+    Exp.map_term(
+      ~f_exp=g.on_node,
+      ~f_pat=g.on_node,
+      ~f_typ=g.on_node,
+      ~f_tpat=g.on_node,
+      ~f_rul=g.on_node,
+      ~f_mod=g.on_node,
+      ~f_sig=g.on_node,
+      ~f_mpat=g.on_node,
+      e,
+    )
+  );
+
+let mod_without_secondary =
+  without_secondary((g, m) =>
+    Mod.map_term(
+      ~f_exp=g.on_node,
+      ~f_pat=g.on_node,
+      ~f_typ=g.on_node,
+      ~f_tpat=g.on_node,
+      ~f_rul=g.on_node,
+      ~f_mod=g.on_node,
+      ~f_sig=g.on_node,
+      ~f_mpat=g.on_node,
+      m,
+    )
+  );
+
+let mpat_without_secondary =
+  without_secondary((g, mp) =>
+    MPat.map_term(
+      ~f_exp=g.on_node,
+      ~f_pat=g.on_node,
+      ~f_typ=g.on_node,
+      ~f_tpat=g.on_node,
+      ~f_rul=g.on_node,
+      ~f_mod=g.on_node,
+      ~f_sig=g.on_node,
+      ~f_mpat=g.on_node,
+      mp,
+    )
+  );
+
+/* An elaboration node, its children elaborated, without secondary: its
+   own, and that of the types, type patterns, labels and module syntax it
+   carries, which no rule elaborates on their own. d itself when it has
+   none. */
+let elab_exp_node = (d: Exp.t): Exp.t => {
+  let d = IdTagged.strip_secondary(d);
+  let (term, rewrap) = Exp.unwrap(d);
+  let typ = typ_without_secondary;
+  switch (term) {
+  | Asc(e, t) =>
+    let t' = typ(t);
+    phys_equal(t, t') ? d : Asc(e, t') |> rewrap;
+  | TypAp(e, t) =>
+    let t' = typ(t);
+    phys_equal(t, t') ? d : TypAp(e, t') |> rewrap;
+  | Use(t, e) =>
+    let t' = typ(t);
+    phys_equal(t, t') ? d : Use(t', e) |> rewrap;
+  | Fun(p, e, Some(t), n) =>
+    let t' = typ(t);
+    phys_equal(t, t') ? d : Fun(p, e, Some(t'), n) |> rewrap;
+  | Constructor(c, Some(Some(t))) =>
+    let t' = typ(t);
+    phys_equal(t, t') ? d : Constructor(c, Some(Some(t'))) |> rewrap;
+  | TypFun(tp, e, n) =>
+    let tp' = tpat_without_secondary(tp);
+    phys_equal(tp, tp') ? d : TypFun(tp', e, n) |> rewrap;
+  | TyAlias(tp, t, e) =>
+    let tp' = tpat_without_secondary(tp);
+    let t' = typ(t);
+    phys_equal(tp, tp') && phys_equal(t, t')
+      ? d : TyAlias(tp', t', e) |> rewrap;
+  | TupLabel(l, e) =>
+    let l' = exp_without_secondary(l);
+    phys_equal(l, l') ? d : TupLabel(l', e) |> rewrap;
+  | Module(items) =>
+    let items' = List.map(~f=mod_without_secondary, items);
+    List.for_all2_exn(items, items', ~f=phys_equal)
+      ? d : Module(items') |> rewrap;
+  | ModuleExp(mp, def, body) =>
+    let mp' = mpat_without_secondary(mp);
+    phys_equal(mp, mp') ? d : ModuleExp(mp', def, body) |> rewrap;
+  | _ => d
+  };
+};
+
+/* elab_exp_node, for patterns. */
+let elab_pat_node = (p: Pat.t): Pat.t => {
+  let p = IdTagged.strip_secondary(p);
+  let (term, rewrap) = Pat.unwrap(p);
+  switch (term) {
+  | Asc(q, t) =>
+    let t' = typ_without_secondary(t);
+    phys_equal(t, t') ? p : Asc(q, t') |> rewrap;
+  | Constructor(c, Some(Some(t))) =>
+    let t' = typ_without_secondary(t);
+    phys_equal(t, t') ? p : Constructor(c, Some(Some(t'))) |> rewrap;
+  | TupLabel(l, q) =>
+    let l' = pat_without_secondary(l);
+    phys_equal(l, l') ? p : TupLabel(l', q) |> rewrap;
+  | _ => p
+  };
+};
+
 let elab_ascription_salt = "elab-ascription";
 
 /* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
