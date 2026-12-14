@@ -333,7 +333,13 @@ let external_precedence_pat = (dp: Pat.t) =>
   | MultiHole(_) => Precedence.min
   };
 
-let external_precedence_typ = (tp: Typ.t) =>
+/* How a type's printed form is bounded: by delimiters of its own, or by
+   the precedence of its outermost operator. */
+type typ_bound =
+  | Delimited
+  | Bare(Precedence.t);
+
+let typ_bound = (tp: Typ.t): typ_bound =>
   switch (Typ.term_of(tp)) {
   // Indivisible forms never need parentheses around them
   | Unknown(Hole(Invalid(_)))
@@ -345,32 +351,38 @@ let external_precedence_typ = (tp: Typ.t) =>
   | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel
-  | TupLabel(_) => Precedence.max
-  | ProdProjection(_) => Precedence.dot
-  | ProdExtension(_) => Precedence.ap
+  | TupLabel(_) => Bare(Precedence.max)
+  | ProdProjection(_) => Bare(Precedence.dot)
+  | ProdExtension(_) => Bare(Precedence.ap)
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
   | ProofOf(_)
-  | List(_) => Precedence.max
+  | List(_)
+  | Prod([]) => Delimited // the atomic () unit-type token (#2296)
 
   // Other forms
-  | Prod([]) => Precedence.max // the atomic () unit-type token (#2296)
-  | Prod(_) => Precedence.comma
-  | Arrow(_, _) => Precedence.type_arrow
+  | Prod([_, ..._]) => Bare(Precedence.comma)
+  | Arrow(_, _) => Bare(Precedence.type_arrow)
   /* Empty sum prints as the atomic token Void. */
-  | Sum([]) => Precedence.max
+  | Sum([]) => Bare(Precedence.max)
   /* Loosest, deliberately: a bare sum reparses differently in most
      operator slots (Arrow(Sum(..), t) printed bare comes back as the
      sum swallowing the arrow — caught by the Menhir fuzz property), so
      Defensive mode always parenthesizes sums in operand position. */
-  | Sum(_) => Precedence.min
-  | Rec(_, _) => Precedence.let_
-  | Poly(_, _) => Precedence.let_
+  | Sum(_) => Bare(Precedence.min)
+  | Rec(_, _) => Bare(Precedence.let_)
+  | Poly(_, _) => Bare(Precedence.let_)
 
   // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | Unknown(Hole(MultiHole(_))) => Precedence.min
-  | Sig(_) => Precedence.min
+  | Unknown(Hole(MultiHole(_))) => Bare(Precedence.min)
+  | Sig(_) => Bare(Precedence.min)
+  };
+
+let external_precedence_typ = (tp: Typ.t): Precedence.t =>
+  switch (typ_bound(tp)) {
+  | Delimited => Precedence.max
+  | Bare(precedence) => precedence
   };
 
 /* Conditional parenthesization helpers.
@@ -851,31 +863,13 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    // Hack[Matt]: always add parens to get the arrows right
+    // Hack[Matt]: always add parens to get the arrows right, unless the
+    // type already has delimiters of its own
     let t = parenthesize_typ(t);
     let t =
-      switch (Typ.term_of(t)) {
-      // A type with its own delimiters needs no extra pair
-      | Parens(_)
-      | List(_)
-      | Projector(_)
-      | ProofOf(_)
-      | Prod([]) => t
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | Arrow(_)
-      | Sum(_)
-      | Prod([_, ..._])
-      | ExplicitNonlabel
-      | Label(_)
-      | TupLabel(_)
-      | Rec(_)
-      | Poly(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_) => t |> paren_typ_at(Precedence.max)
+      switch (typ_bound(t)) {
+      | Delimited => t
+      | Bare(_) => t |> paren_typ_at(Precedence.max)
       };
     Asc(parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc), t)
     |> rewrap;
