@@ -15,12 +15,14 @@ let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
     };
   };
 
+let label_of = (get_label, e) => Option.map(get_label(e), ~f=fst);
+
 // The label of each element, or None for an unlabeled one.
 let get_labels:
   'a 'b.
   ('a => option((label, 'b)), list('a)) => list(option(label))
  =
-  (get_label, es) => List.map(es, ~f=e => Option.map(get_label(e), ~f=fst));
+  (get_label, es) => List.map(es, ~f=label_of(get_label));
 
 // Keeps the labels in x that exist in y. Maintains the order from x.
 let intersect = (xs: list(label), ys: list(label)) => {
@@ -31,20 +33,23 @@ let intersect = (xs: list(label), ys: list(label)) => {
 // Can also be modified to get unique labels.
 let get_duplicate_labels_base: list(label) => list(label) =
   labels => {
-    let (duplicates, _seen) =
+    // Duplicates are returned in the order each is first seen again;
+    // sets track membership in O(n log n) while the list preserves order.
+    let (duplicates, _dupe_set, _seen) =
       List.fold_left(
         ~f=
-          ((dupes, seen), label) =>
-            if (List.exists(~f=l => String.equal(label, l), seen)) {
-              List.exists(~f=l => String.equal(label, l), dupes)
-                ? (dupes, seen) : (dupes @ [label], seen);
+          ((dupes, dupe_set, seen), label) =>
+            if (Set.mem(seen, label)) {
+              Set.mem(dupe_set, label)
+                ? (dupes, dupe_set, seen)
+                : ([label, ...dupes], Set.add(dupe_set, label), seen);
             } else {
-              (dupes, seen @ [label]);
+              (dupes, dupe_set, Set.add(seen, label));
             },
-        ~init=([], []),
+        ~init=([], String.Set.empty, String.Set.empty),
         labels,
       );
-    duplicates;
+    List.rev(duplicates);
   };
 
 let get_duplicate_labels:
@@ -52,7 +57,9 @@ let get_duplicate_labels:
   ('a => option((label, 'b)), list('a)) => list(label)
  =
   (get_label, es) => {
-    get_labels(get_label, es) |> List.filter_opt |> get_duplicate_labels_base;
+    es
+    |> List.filter_map(~f=label_of(get_label))
+    |> get_duplicate_labels_base;
   };
 
 /**

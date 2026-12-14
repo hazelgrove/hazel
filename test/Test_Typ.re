@@ -2121,6 +2121,42 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* Typ.is_syn_switch is true only for a bare Unknown(SynSwitch); unlike
+   Typ.is_syn it does not look through Parens, TupLabel or Projector. */
+let is_syn_switch_tests = {
+  let syn = Typ.temp(Unknown(SynSwitch): Typ.term);
+  let case = (name, ty: Typ.term, expected) =>
+    test_case(name, `Quick, () =>
+      check(bool, name, expected, Typ.is_syn_switch(Typ.temp(ty)))
+    );
+  (
+    "Typ.is_syn_switch",
+    [
+      case("bare SynSwitch", Unknown(SynSwitch), true),
+      case("hole", Unknown(Hole(EmptyHole)), false),
+      case("internal", Unknown(Internal), false),
+      case("int", Atom(Atom.Int), false),
+      case("parenthesized SynSwitch", Parens(syn), false),
+      case(
+        "labeled SynSwitch",
+        TupLabel(Typ.temp(Label("a"): Typ.term), syn),
+        false,
+      ),
+      case(
+        "SynSwitch under a projector",
+        Projector(
+          {
+            kind: ProjectorKind.Fold,
+            model: "",
+          },
+          syn,
+        ),
+        false,
+      ),
+    ],
+  );
+};
+
 let tests = [
   meet_tests,
   normalize_binder_tests,
@@ -2136,4 +2172,5 @@ let tests = [
   diff_tests,
   recursive_def_tests,
   unroll_tests,
+  is_syn_switch_tests,
 ];

@@ -294,7 +294,7 @@ let core_mark_err_view =
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
     | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
+    | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
         ...List.intersperse(
              {
@@ -709,14 +709,50 @@ let exp_mark_err_view =
   | InexhaustiveMatch(_, inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =
-      switch (
-        Mark.highest(inner_marks),
-        Statics.ana_skip_explicit_nonlabel(ana).term,
-      ) {
-      | (Some(NoMeet(PolyEq, tys)), _) => Some(Typ.of_source(tys))
-      | (Some(NoMeet(_, tys)), Unknown(SynSwitch)) =>
-        Some(Typ.of_source(tys))
-      | _ => None
+      switch (Mark.highest(inner_marks)) {
+      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
+      | Some(NoMeet(Id | List, tys)) =>
+        Typ.is_syn_switch(Statics.ana_skip_explicit_nonlabel(ana))
+          ? Some(Typ.of_source(tys)) : None
+      | Some(
+          BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+          InvalidUseMode(_) |
+          BadTrivAp(_) |
+          DotOperatorRequiresTuple |
+          TupleExtensionRequiresTuples |
+          LabelNotFound(_) |
+          BadOperator(_) |
+          BadLivelitModel(_) |
+          BadTheorem(_) |
+          IsLivelitName(_) |
+          ExpectationMismatch(_) |
+          BadToken(_) |
+          BadLabel(_) |
+          InvalidLabel(_) |
+          UnexpectedLabelSort(_) |
+          ExplicitNonlabel |
+          TPatShadowsType(_) |
+          TPatNotAVar(_) |
+          TypFreeTypeVariable(_) |
+          TypDuplicateConstructor(_) |
+          TypDuplicateLabels(_) |
+          TypWantTypeFoundAp |
+          TypWantLabel |
+          TypWantProduct(_) |
+          TypWantConstructorFoundType(_) |
+          TypWantConstructorFoundAp |
+          TypParseFailure |
+          TupleLabelError(_) |
+          IsDeferral(_) |
+          FreeConstructor(_) |
+          CompareFun(_) |
+          Redundant |
+          ExpectedConstructor |
+          IsMulti |
+          DuplicateLabel(_) |
+          DuplicateVar(_),
+        )
+      | None => None
       };
     switch (additional) {
     | None =>

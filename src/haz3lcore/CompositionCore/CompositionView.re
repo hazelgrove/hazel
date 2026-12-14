@@ -88,7 +88,9 @@ module Local = {
       |> Option.exists(~f=(z': Zipper.t) =>
            switch (z'.selection.content) {
            | [Piece.Projector(pr)] => pr.kind == ProjectorCore.Kind.Fold
-           | _ => false
+           | []
+           | [Tile(_) | Grout(_) | Secondary(_)]
+           | [_, _, ..._] => false
            }
          );
 

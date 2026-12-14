@@ -171,6 +171,14 @@ let test_stop_sets_ignore_and_clears_awaiting = () => {
   );
 };
 
+let is_agent = (m: Message.Model.t): bool =>
+  switch (m.role) {
+  | Agent(_) => true
+  | ToolResult(_)
+  | User
+  | System(_) => false
+  };
+
 let test_handle_llm_response_ignored_for_stopped_flight = () => {
   let agent = with_busy_main(~seq=2, Agent.Utils.init());
   let chat_id = agent.chat_system.current;
@@ -182,11 +190,7 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
       Chat.Utils.linearize(
         ChatSystem.Utils.find_chat(chat_id, after_stop.chat_system),
       ),
-      ~f=(m: Message.Model.t) =>
-      switch (m.role) {
-      | Message.Model.Agent(_) => true
-      | _ => false
-      }
+      ~f=is_agent,
     );
   let late = mk_reply(~content="late_reply_should_not_appear", []);
   let scheduled2 = ref([]);
@@ -206,13 +210,7 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
     Chat.Utils.linearize(
       ChatSystem.Utils.find_chat(chat_id, after_late.chat_system),
     );
-  let n_after =
-    List.count(msgs, ~f=(m: Message.Model.t) =>
-      switch (m.role) {
-      | Message.Model.Agent(_) => true
-      | _ => false
-      }
-    );
+  let n_after = List.count(msgs, ~f=is_agent);
   check(
     bool,
     "no new agent message from ignored flight",

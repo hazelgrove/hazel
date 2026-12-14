@@ -8,6 +8,8 @@ type probe_model = {
 };
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
+/* Equal up to dropdown_redraw, which only forces a repaint. */
+let same_for_history: (string, string) => bool;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type action =
   | ChangeLength(int, int)

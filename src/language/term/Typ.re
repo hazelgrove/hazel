@@ -209,6 +209,30 @@ let rec has_fun = (typ: t) =>
   | Sig(_) => false
   };
 
+/* Whether the type is itself a signature (not looking through parens). */
+let is_sig = (typ: t): bool =>
+  switch (typ.term) {
+  | Sig(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Prod(_)
+  | Var(_)
+  | Sum(_)
+  | Poly(_)
+  | ProofOf(_)
+  | Rec(_)
+  | Parens(_)
+  | Projector(_)
+  | TupLabel(_)
+  | Arrow(_)
+  | ProdProjection(_)
+  | ProdExtension(_) => false
+  };
+
 let is_void = (typ: t) =>
   switch (typ.term) {
   | Sum(ctrs) => ConstructorMap.is_empty(ctrs)
@@ -2028,6 +2052,31 @@ let rec is_syn = (ty: t): bool =>
   | Projector(_, x) => is_syn(x)
   | Unknown(SynSwitch) => true
   | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Var(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | ExplicitNonlabel
+  | Sig(_) => false
+  };
+
+/* Exactly a synthetic unknown, with no look-through (cf. is_syn). */
+let is_syn_switch = (ty: t): bool =>
+  switch (ty |> term_of) {
+  | Unknown(SynSwitch) => true
+  | Unknown(Hole(_) | Internal)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
