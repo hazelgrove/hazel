@@ -154,7 +154,10 @@ module ServerMessage = {
     | Resend(resend)
     /* The worker's coverage counters so far, after each Result; see
      * CoverageHook. */
-    | Coverage(string);
+    | Coverage(string)
+    /* the worker's own fetch of the library failed: the main thread posts
+       its copy */
+    | NoLibrary;
 };
 
 /* Candidate encodings for the worker payloads; `Marshal` is active (see

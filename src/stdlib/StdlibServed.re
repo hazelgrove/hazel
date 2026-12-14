@@ -47,6 +47,9 @@ let fail = (why: string) => {
   Js.Unsafe.global##.console##error(Js.string("stdlib: " ++ why));
 };
 
+/* the blob installed, decoded (a Marshal of Library.baked) */
+let installed_blob: ref(option(string)) = ref(None);
+
 /* the blob is base64: atob is fast in browsers and workers alike. A blob
    from another build (a cached one) is refused: Marshal would misread it */
 let install = (b64: Js.t(Js.js_string)) => {
@@ -58,6 +61,7 @@ let install = (b64: Js.t(Js.js_string)) => {
       )) {
     let baked = timed("decode", () => Language.Library.decode(raw));
     timed("install", () => Language.Library.install_baked(baked));
+    installed_blob := Some(raw);
   } else {
     fail(blob_file ++ " is from another build of the app");
   };

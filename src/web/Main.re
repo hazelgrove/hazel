@@ -429,6 +429,7 @@ let when_loaded = (k: unit => unit): unit => {
     };
   };
   StdlibServed.load(text => {
+    Option.iter(~f=WorkerClient.serve, StdlibServed.installed_blob^);
     LibraryDoc.ship(text);
     Option.iter(~f=LibraryDoc.unserved, StdlibServed.failure^);
     ready();

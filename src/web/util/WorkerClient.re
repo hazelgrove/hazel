@@ -218,6 +218,12 @@ let cancel = (): unit => {
    where the ack timeout is (the handler is installed before it) */
 let resend: ref(latest => unit) = ref(_ => ());
 
+/* the worker's own fetch of the library failed: set below, where the
+   library's copies are kept */
+let no_library:
+  ref(Js.t(Worker.worker(Active.request, Active.response)) => unit) =
+  ref(_ => ());
+
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {
@@ -249,6 +255,7 @@ let setup_worker_message_handler = worker => {
           },
         )
       | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+      | ServerMessage.NoLibrary => no_library^(worker)
       };
       Js._true;
     });
@@ -302,6 +309,30 @@ let ship_library = (blob: string): unit => {
   shipped := Some(blob);
   library := None;
   Option.iter(~f=w => post(w, ShipLibrary(blob)), worker_ref.contents);
+};
+
+/* the shipped library as the main thread installed it from the served
+   blob, for a worker whose own fetch failed */
+let served: ref(option(string)) = ref(None);
+/* a worker asked before the main thread had a copy */
+let wants_library = ref(false);
+
+let send_library = worker =>
+  switch (Option.first_some(shipped^, served^)) {
+  | Some(blob) =>
+    wants_library := false;
+    post(worker, ShipLibrary(blob));
+    Option.iter(~f=b => post(worker, InstallLibrary(b)), library^);
+  | None => wants_library := true
+  };
+
+no_library := send_library;
+
+let serve = (blob: string): unit => {
+  served := Some(blob);
+  if (wants_library^) {
+    Option.iter(~f=send_library, worker_ref.contents);
+  };
 };
 
 let restart_worker = (): unit => {
