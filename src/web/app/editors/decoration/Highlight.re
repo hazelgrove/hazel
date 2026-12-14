@@ -734,7 +734,25 @@ let color =
   | None => []
   };
 
-let color_tile =
+let projector_hiding =
+    (syntax: CachedSyntax.t, id: Id.t): option(Base.projector) => {
+  let rec holds = (piece: Piece.t): bool =>
+    Id.equal(Piece.id(piece), id)
+    || (
+      switch (piece) {
+      | Tile(t) => List.exists(t.children, ~f=List.exists(~f=holds))
+      | Projector(pr) => holds(pr.syntax)
+      | Secondary(_)
+      | Grout(_) => false
+      }
+    );
+  Id.Map.data(syntax.projectors)
+  |> List.find(~f=(pr: Base.projector) =>
+       Id.Map.mem(syntax.measured.projectors, pr.id) && holds(pr.syntax)
+     );
+};
+
+let color_visible_tile =
     (
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
@@ -804,6 +822,26 @@ let color_tile =
   | None => []
   };
 };
+
+let color_tile =
+    (
+      ~syntax: CachedSyntax.t,
+      ~font_metrics: FontMetrics.t,
+      clss: list(string),
+      id: Id.t,
+    ) =>
+  switch (projector_hiding(syntax, id)) {
+  | Some(pr) =>
+    of_segment(
+      ~measured=syntax.measured,
+      ~shape_map=syntax.shape_map,
+      ~font_metrics,
+      ~shape_init=Some(Convex),
+      ~clss,
+      [Projector(pr)],
+    )
+  | None => color_visible_tile(~syntax, ~font_metrics, clss, id)
+  };
 
 let colors =
     (
