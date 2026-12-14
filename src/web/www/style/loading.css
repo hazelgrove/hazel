@@ -137,13 +137,14 @@
   top: auto;
   left: auto;
   right: 1rem;
-  bottom: 1rem;
+  bottom: 2.5rem; /* clear of the status bar */
   transform: none;
   margin: 0;
   padding: 0.5em 0.9em;
   background-color: var(--ui-bkg);
   border: 1px solid var(--border-success);
   border-radius: 0.5em;
+  opacity: 0.9;
   z-index: 1000;
   cursor: pointer;
   transition: opacity 1.5s;
