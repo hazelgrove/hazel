@@ -11,6 +11,10 @@ on:
         description: "only the CPU profiles (statics and MakeTerm), not the experiment"
         type: boolean
         default: false
+      shapes:
+        description: "which program shapes, comma-separated: small, large, chain"
+        type: string
+        default: "small,large"
 
 jobs:
   experiment:
@@ -27,7 +31,7 @@ jobs:
         if: ${{ !inputs.profile_only }}
         run: |
           ulimit -s unlimited || ulimit -s 1000000
-          STATICS_EXPERIMENT=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+          STATICS_SHAPES="${{ inputs.shapes }}" STATICS_EXPERIMENT=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
       - name: Profile dev's statics and MakeTerm alone (2,000 definitions, ten of each)
         if: always()

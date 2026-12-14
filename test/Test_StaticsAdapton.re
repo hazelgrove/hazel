@@ -21,26 +21,34 @@ open Language;
 
 /* each b_i small (a_i + b_(i-1)) or large: a sum of six conditional terms over a_i and b_(i-1), about 60 nodes,
    still an Int whatever a_i's type (an error at a non-Int operand stays local), still mentioning only those two */
+/* the chain shape: each b has its predecessor's type, b_0 = a_0 and
+   b_i = if a_i > 0 then b_(i-1) else b_(i-1), so a Float at a_0 changes
+   every b's type, a type change that cascades through the whole program */
+let chain = ref(false);
+
 let b_body = (large: bool, i: int): string => {
   let a = Printf.sprintf("a%d", i);
   let prev = i == 0 ? "0" : Printf.sprintf("b%d", i - 1);
-  large
-    ? String.concat(
-        ~sep=" + ",
-        List.init(6, ~f=j =>
-          Printf.sprintf(
-            "(if %s > %d then %s * %d - %s else %s + %d)",
-            a,
-            j,
-            a,
-            j + 2,
-            prev,
-            prev,
-            j,
+  chain^
+    ? i == 0
+        ? a : Printf.sprintf("(if %s > 0 then %s else %s)", a, prev, prev)
+    : large
+        ? String.concat(
+            ~sep=" + ",
+            List.init(6, ~f=j =>
+              Printf.sprintf(
+                "(if %s > %d then %s * %d - %s else %s + %d)",
+                a,
+                j,
+                a,
+                j + 2,
+                prev,
+                prev,
+                j,
+              )
+            ),
           )
-        ),
-      )
-    : Printf.sprintf("%s + %s", a, prev);
+        : Printf.sprintf("%s + %s", a, prev);
 };
 
 let program_text = (~large=false, n: int): string => {
@@ -250,6 +258,7 @@ let check_step =
 };
 
 type trie_run = {
+  empty: H.t(Ctx.entry),
   depth: int,
   ids: array(string),
   lp:
@@ -285,10 +294,72 @@ let setup_trie = (~k: int, e: Exp.t): trie_run => {
     );
   ignore(Adapton.Loop.run(lp));
   {
+    empty,
     depth,
     ids,
     lp,
   };
+};
+
+/* After an edit is repaired: every definition's analysis on the Adapton side, node by node, against the whole edited
+   program's (uexp_to_info_map from scratch): the same nodes, the same types (an expression's synthesized and expected
+   types, a pattern's type, by Typ.fast_equal) and the same error status. Each definition's analysis is read back by
+   forcing its thunk with the current arguments: a cache hit if the repair left it up to date, so any analysis that runs
+   during the check is counted as stale. The let itself and the hole standing for its body are skipped: the whole
+   program's let node has the body's type, and the hole is not in it. */
+let tys_of = (i: Info.t): list(Typ.t) =>
+  switch (i) {
+  | InfoExp({syn_ty, ana, _}) => [syn_ty, ana]
+  | InfoPat({ty, _}) => [ty]
+  | _ => []
+  };
+
+let verify = (r: trie_run, e1: Exp.t) => {
+  let (_, _, wm) =
+    Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], e1, Id.Map.empty);
+  let ls = Array.of_list(fst(lets(e1, [])));
+  let before = analyses^;
+  let compared = ref(0)
+  and ty_diff = ref(0)
+  and err_diff = ref(0)
+  and only_here = ref(0);
+  Array.iteri(
+    ls,
+    ~f=(j, (let_e: Exp.t, p, def)) => {
+      let prev = j == 0 ? r.empty : version(r.depth, r.ids[j - 1]);
+      let (m, _) =
+        Adapton.memo(
+          Adapton.Symbol.text("analyze-" ++ r.ids[j]),
+          analyze_trie,
+          (prev, let_e.annotation, p, def),
+        );
+      let skip = Exp.rep_id(let_e);
+      Id.Map.fold(m, ~init=(), ~f=(~key, ~data, ()) =>
+        if (!Id.equal(key, skip)) {
+          switch (Id.Map.find(wm, key)) {
+          | None => incr(only_here)
+          | Some(w) =>
+            incr(compared);
+            if (!Bool.equal(Info.is_error(w), Info.is_error(data))) {
+              incr(err_diff);
+            };
+            let (a, b) = (tys_of(w), tys_of(data));
+            if (List.length(a) != List.length(b)
+                || List.exists2_exn(a, b, ~f=(x, y) => !Typ.fast_equal(x, y))) {
+              incr(ty_diff);
+            };
+          };
+        }
+      );
+    },
+  );
+  (
+    compared^,
+    ty_diff^,
+    err_diff^,
+    only_here^ - Array.length(ls),
+    analyses^ - before,
+  );
 };
 
 /* an edit to definition [j]: its step given the new definition, as the editor knows which let it edited; then the
@@ -357,12 +428,19 @@ let program_names = (ctx_w: Ctx.t) =>
 
 let experiment = () => {
   let mismatches = ref(0);
+  /* STATICS_SHAPES: which shapes, small, large and chain (default the first two) */
+  let shapes =
+    switch (Stdlib.Sys.getenv_opt("STATICS_SHAPES")) {
+    | Some(s) when String.length(s) > 0 => String.split(s, ~on=',')
+    | _ => ["small", "large"]
+    };
   List.iter(
-    List.concat_map([false, true], ~f=large =>
-      List.map([50, 200, 500, 1000, 2500], ~f=n => (large, n))
+    List.concat_map(shapes, ~f=shape =>
+      List.map([50, 200, 500, 1000, 2500], ~f=n => (shape, n))
     ),
-    ~f=((large, n)) => {
-      let shape = large ? "large" : "small";
+    ~f=((shape, n)) => {
+      let large = String.equal(shape, "large");
+      chain := String.equal(shape, "chain");
       let guard = (what, f) =>
         try(f()) {
         | exn =>
@@ -494,8 +572,18 @@ let experiment = () => {
           Printf.sprintf("trie kc=%d", kc),
           () => {
             Adapton.reset();
-            let r = setup_trie(~k=kc, e0);
+            let (r, setup_ms) = time(() => setup_trie(~k=kc, e0));
             progress(Printf.sprintf("trie kc=%d set up", kc));
+            print_endline(
+              Printf.sprintf(
+                "STATICS-ADAPTON-SETUP shape=%s n=%d defs=%d kc=%d first_run_ms=%.2f",
+                shape,
+                n,
+                2 * n,
+                kc,
+                setup_ms,
+              ),
+            );
             let ls0 = Array.of_list(fst(lets(e0, [])));
             List.iter(
               edits(n),
@@ -512,6 +600,29 @@ let experiment = () => {
                            program_names(whole(e1)),
                          )) {
                   incr(mismatches);
+                };
+                /* node by node, at K = 0, up to 2,000 definitions */
+                if (kc == 0 && 2 * n <= 2000) {
+                  let (compared, ty_diff, err_diff, extra, stale) =
+                    verify(r, e1);
+                  if (ty_diff + err_diff + extra + stale > 0) {
+                    incr(mismatches);
+                  };
+                  print_endline(
+                    Printf.sprintf(
+                      "STATICS-VERIFY shape=%s n=%d defs=%d edit=%s k=%d nodes=%d type_differs=%d error_differs=%d extra_nodes=%d stale=%d",
+                      shape,
+                      n,
+                      2 * n,
+                      kind,
+                      k,
+                      compared,
+                      ty_diff,
+                      err_diff,
+                      extra,
+                      stale,
+                    ),
+                  );
                 };
                 edit_trie(r, 2 * k, ls0[2 * k]);
                 print_endline(
