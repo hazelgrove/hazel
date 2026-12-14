@@ -555,7 +555,9 @@ let profile = () => {
       }
     );
   let edited =
-    List.init(10, ~f=i => edit(e, i + 1, Atom(Int(Bigint.of_int(i + 1001)))));
+    List.init(10, ~f=i =>
+      edit(e, i + 1, Atom(Int(Bigint.of_int(i + 1001))))
+    );
   let (_, mk_ms) =
     time(() =>
       List.iter(edited, ~f=e1 =>
