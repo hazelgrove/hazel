@@ -421,5 +421,71 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "carry over pairs slides that share a name in order",
+      `Quick,
+      () => {
+        /* share links can add a slide whose name is taken
+           (ScratchMode.integrate_share): the second slide of a name takes
+           the second live slide's statics, not the first's */
+        let sm =
+          switch (mk_model().current.editors) {
+          | Scratch(sm) => sm
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_)
+          | Config(_) => fail("the undo model starts in Scratch mode")
+          };
+        let errors = n => List.init(n, ~f=_ => Haz3lcore.Id.mk());
+        let slide = n => {
+          let sp =
+            List.nth_exn(
+              ScratchMode.Model.map_code(
+                (_, code: ScratchMode.Scratchpad.code) =>
+                  {
+                    ...code,
+                    editor: {
+                      ...code.editor,
+                      editor: {
+                        ...code.editor.editor,
+                        statics: {
+                          ...Haz3lcore.CachedStatics.empty,
+                          error_ids: errors(n),
+                        },
+                      },
+                    },
+                  },
+                sm,
+              ).
+                scratchpads,
+              sm.current,
+            );
+          {
+            ...sp,
+            name: "dup",
+          };
+        };
+        let model = (slides): ScratchMode.Model.t => {
+          current: 0,
+          scratchpads: slides,
+        };
+        let carried =
+          ScratchMode.Model.with_caches_of(
+            ~from=model([slide(1), slide(2)]),
+            model([slide(0), slide(0)]),
+          );
+        let error_count = (sp: ScratchMode.Scratchpad.t) =>
+          switch (sp.kind) {
+          | Code({editor, _}) => List.length(editor.editor.statics.error_ids)
+          | Drv(_) => fail("a code slide")
+          };
+        check(
+          list(int),
+          "each slide of the name keeps its own live statics",
+          [1, 2],
+          List.map(~f=error_count, carried.scratchpads),
+        );
+      },
+    ),
   ],
 );

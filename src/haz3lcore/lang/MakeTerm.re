@@ -2284,18 +2284,23 @@ module Incr = {
   /* an item that won't parse alone, or whose parse lost its body hole or
      separator */
   exception Unparseable_item(string);
+  /* for tests: every item refuses to parse alone, so a test can check what
+     the fallback builds. Its give-ups are expected, so they go unsaid */
+  let refuse_items = ref(false);
   /* a give-up the whole parse stands in for: a division that doesn't
      recompose (Recompose) or an item that won't parse alone
      (Unparseable_item). Said on the console; any other exception is a
      bug, and raises */
   let fall_back = (where: string, exn: exn): unit => {
     incr(fell_back);
-    print_endline(
-      "WARN: MakeTerm.Incr."
-      ++ where
-      ++ " fell back to a whole parse: "
-      ++ Exn.to_string(exn),
-    );
+    if (! refuse_items^) {
+      print_endline(
+        "WARN: MakeTerm.Incr."
+        ++ where
+        ++ " fell back to a whole parse: "
+        ++ Exn.to_string(exn),
+      );
+    };
   };
 
   /* [attempt] on an item's pieces; if they're nonconvex (the item's body
@@ -2331,6 +2336,9 @@ module Incr = {
   let parse_item =
       (~masks=Id.Map.empty, ~hooks=Id.Map.empty, pieces: Segment.t)
       : (Exp.t, option(Id.t)) => {
+    if (refuse_items^) {
+      raise(Unparseable_item("refused (refuse_items)"));
+    };
     let attempt = (ps: Segment.t) =>
       switch (Segment.skel(ps)) {
       | skel =>
@@ -2383,6 +2391,9 @@ module Incr = {
         pieces: Segment.t,
       )
       : (list(Mod.t), list(Id.t)) => {
+    if (refuse_items^) {
+      raise(Unparseable_item("refused (refuse_items)"));
+    };
     let attempt = (ps: Segment.t): option(list(Mod.t)) =>
       switch (Segment.skel(ps)) {
       | skel =>
