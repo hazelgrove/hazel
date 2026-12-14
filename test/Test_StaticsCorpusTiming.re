@@ -150,6 +150,50 @@ let phases = ((name, path)) => {
   };
 };
 
+/* STATICS_CORPUS=maketerm-ab: MakeTerm with the completion's old appends and
+   the new, alternated in one job, five rounds after a warm-up, each round on
+   its own parse (MakeTerm memoizes on the zipper) */
+let maketerm_ab = ((name, path)) => {
+  let src =
+    switch (CorpusUtil.read_file(path)) {
+    | Some(src) => Some(src)
+    | None => CorpusUtil.read_file("../" ++ path)
+    };
+  switch (src) {
+  | None => print_endline("STATICS-MAKETERM-ERROR " ++ name ++ " unread")
+  | Some(src) =>
+    for (round in 0 to 5) {
+      List.iter(
+        ((old, label)) => {
+          CanonicalCompletion.old_appends := old;
+          switch (PersistentZipper.parse_text(~source=name, ~root=Exp, src)) {
+          | None =>
+            print_endline("STATICS-MAKETERM-ERROR " ++ name ++ " parse")
+          | Some(z) =>
+            let t0 = now();
+            let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+            let ms = now() -. t0;
+            if (round > 0) {
+              print_endline(
+                Printf.sprintf(
+                  "STATICS-MAKETERM program=%s mode=%s round=%d ms=%.1f size=%d",
+                  name,
+                  label,
+                  round,
+                  ms,
+                  String.length(Marshal.to_string(term, [])),
+                ),
+              );
+            };
+          };
+        },
+        [(true, "old-appends"), (false, "reversed")],
+      );
+    };
+    CanonicalCompletion.old_appends := false;
+  };
+};
+
 let tests = (
   "StaticsCorpusTiming",
   [
@@ -157,6 +201,7 @@ let tests = (
       switch (Sys.getenv_opt("STATICS_CORPUS")) {
       | Some("1") => List.iter(time_program, programs)
       | Some("phases") => List.iter(phases, programs)
+      | Some("maketerm-ab") => List.iter(maketerm_ab, programs)
       | Some("phases-gw") =>
         phases(("gnome-world", "hazel-programs/docs/livelits/gnome-world.hz"))
       | _ => ()

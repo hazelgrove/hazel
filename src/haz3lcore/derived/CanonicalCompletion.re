@@ -1905,6 +1905,10 @@ let verify_holes =
    suggestion set is the trace, so joint application reproduces the
    computed result by construction. Each pass strictly reduces the
    incomplete-tile count; recursion continues exactly while it does. */
+/* MEASUREMENT ONLY (branch measure/3265-gnome-world): true copies the
+   segment so far at every piece, as before the fix, to time both in one job */
+let old_appends = ref(false);
+
 let rec complete_segment =
         (
           ~use_indent_heuristic=true,
@@ -2465,7 +2469,10 @@ and complete_segment_deep =
        );
 
   /* the level of the line so far, and whether its indentation still runs */
-  let (seg_with_completed_children, child_insertions, child_records, _) =
+  /* the accumulators are built newest first and reversed once at the end:
+     appending each piece to the segment so far copied it every time, which
+     made completing a long segment (a program's top level) quadratic */
+  let (seg_rev, ins_rev, rec_rev, _) =
     List.fold_left(
       ((seg_acc, ins_acc, rec_acc, (level, run)), piece) => {
         let at =
@@ -2482,13 +2489,23 @@ and complete_segment_deep =
               ...t,
               children: completed_children,
             });
-          (
-            seg_acc @ [new_tile],
-            ins_acc @ tile_insertions,
-            rec_acc @ tile_records,
-            at,
-          );
-        | p => (seg_acc @ [p], ins_acc, rec_acc, at)
+          old_appends^
+            ? (
+              seg_acc @ [new_tile],
+              ins_acc @ tile_insertions,
+              rec_acc @ tile_records,
+              at,
+            )
+            : (
+              [new_tile, ...seg_acc],
+              List.rev_append(tile_insertions, ins_acc),
+              List.rev_append(tile_records, rec_acc),
+              at,
+            );
+        | p =>
+          old_appends^
+            ? (seg_acc @ [p], ins_acc, rec_acc, at)
+            : ([p, ...seg_acc], ins_acc, rec_acc, at)
         };
       },
       (
@@ -2502,6 +2519,10 @@ and complete_segment_deep =
       ),
       seg,
     );
+  let (seg_with_completed_children, child_insertions, child_records) =
+    old_appends^
+      ? (seg_rev, ins_rev, rec_rev)
+      : (List.rev(seg_rev), List.rev(ins_rev), List.rev(rec_rev));
 
   let top_result =
     complete_segment(
