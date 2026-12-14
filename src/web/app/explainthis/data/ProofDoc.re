@@ -81,7 +81,7 @@ let axiom = (~name_id: Id.t): Simple.t => {
     abstract: ([mk_axiom([slot(nm)])], [(Piece.id(nm), name_id)]),
     explanation:
       sprintf(
-        "Uses the [*fact*](%s) — a theorem or a builtin rule — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A name means the nearest fact with that name. A rule with `==>` conditions adds them as side conditions of this step. Add `with x = e` when matching can't determine one of the rule's variables.",
+        "Uses the [*fact*](%s) — a theorem or a builtin rule — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A fact that is a proposition `P` rather than an equation reads as `P == true`, so it rewrites `P` to `true`. A name means the nearest fact with that name. A rule with `==>` conditions adds them as side conditions of this step. Add `with x = e` when matching can't determine one of the rule's variables.",
         name_id |> Id.to_string,
       ),
     examples: [
@@ -138,7 +138,7 @@ let axiomrev = (~name_id: Id.t): Simple.t => {
     abstract: ([mk_axiom_rev([slot(nm)])], [(Piece.id(nm), name_id)]),
     explanation:
       sprintf(
-        "`rewrite` right to left: on a goal that matches the [*fact*](%s)'s right side, replaces the goal with its left side; inside an `at`, rewrites just the focused part.",
+        "`rewrite` right to left: on a goal that matches the [*fact*](%s)'s right side, replaces the goal with its left side; inside an `at`, rewrites just the focused part. On a fact that is a proposition `P`, it rewrites `true` to `P`; since `true` is everywhere, that is only done for a fact you name.",
         name_id |> Id.to_string,
       ),
     examples: [
