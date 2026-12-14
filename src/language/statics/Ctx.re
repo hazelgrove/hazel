@@ -73,13 +73,100 @@ let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
     },
   );
 
-let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
-  List.find_map(
+/* An index of one shared tail of entries: the builtin ctx, which every
+ * statics ctx is a user prefix consed onto (Builtins registers it). A
+ * lookup scans the prefix and, on reaching that exact list, answers from
+ * the index, which holds each name's FIRST entry of each kind -- what the
+ * scan would have found. A ctx not ending in it (Ctx.filter_shadowed
+ * builds one, say) is scanned to the end as before. A name that misses (a
+ * lookup as a type variable, say, of what turns out to be a variable) used
+ * to scan every builtin.
+ *
+ * INVARIANT: the index is only right because Builtins.ctx_entries is built
+ * once, at module initialization, and never changes afterwards; the lookup
+ * recognizes it by physical equality. Anything that makes the builtin ctx
+ * dynamic (per-project livelits, builtins defined in configuration) must
+ * call index_tail again with the new list. */
+type tail_index = {
+  tail: list(entry),
+  tvars: Stdlib.Hashtbl.t(TyVar.t, kind),
+  vars: Stdlib.Hashtbl.t(string, var_entry),
+  ctrs: Stdlib.Hashtbl.t(string, var_entry),
+};
+
+let tail_index: ref(option(tail_index)) = ref(None);
+
+let index_tail = (tail: list(entry)): unit => {
+  let tvars = Stdlib.Hashtbl.create(64);
+  let vars = Stdlib.Hashtbl.create(256);
+  let ctrs = Stdlib.Hashtbl.create(256);
+  let first = (tbl, name, v) =>
+    if (!Stdlib.Hashtbl.mem(tbl, name)) {
+      Stdlib.Hashtbl.add(tbl, name, v);
+    };
+  List.iter(
     ~f=
+      fun
+      | TVarEntry(v) => first(tvars, v.name, v.kind)
+      | VarEntry(v) => first(vars, v.name, v)
+      | ConstructorEntry(v) => first(ctrs, v.name, v)
+      | LivelitEntry(_) => (),
+    tail,
+  );
+  tail_index :=
+    Some({
+      tail,
+      tvars,
+      vars,
+      ctrs,
+    });
+};
+
+/* Whether lookups in CTX reach the indexed tail (for tests). */
+let ends_in_indexed_tail = (ctx: t): bool =>
+  switch (tail_index^) {
+  | None => false
+  | Some(ix) =>
+    let rec go = entries =>
+      phys_equal(entries, ix.tail)
+      || (
+        switch (entries) {
+        | [] => false
+        | [_, ...rest] => go(rest)
+        }
+      );
+    go(ctx.entries);
+  };
+
+/* The first entry for which ENTRY answers, or the index's answer on
+   reaching the indexed tail. Before Builtins registers the tail there is no
+   index and this is the plain scan. */
+let lookup_first =
+    (ctx: t, ~entry: entry => option('a), ~index: tail_index => option('a))
+    : option('a) => {
+  let ix = tail_index^;
+  let rec go = (entries: list(entry)) =>
+    switch (ix, entries) {
+    | (Some(ix), _) when phys_equal(entries, ix.tail) => index(ix)
+    | (_, []) => None
+    | (_, [e, ...rest]) =>
+      switch (entry(e)) {
+      | None => go(rest)
+      | found => found
+      }
+    };
+  go(ctx.entries);
+};
+
+let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
+  lookup_first(
+    ctx,
+    ~entry=
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
-    ctx.entries,
+    ~index=ix =>
+    Stdlib.Hashtbl.find_opt(ix.tvars, name)
   );
 
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
@@ -108,12 +195,14 @@ let get_id: entry => Id.t =
   | LivelitEntry({name, _}) => Id.mk_str(name);
 
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
-  List.find_map(
-    ~f=
+  lookup_first(
+    ctx,
+    ~entry=
       fun
       | VarEntry(v) when String.equal(v.name, name) => Some(v)
       | _ => None,
-    ctx.entries,
+    ~index=ix =>
+    Stdlib.Hashtbl.find_opt(ix.vars, name)
   );
 
 /* the NEWEST binding of a capitalized name, whichever kind: a module (or
@@ -137,13 +226,66 @@ let newest_var_or_ctr =
   );
 
 let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
-  List.find_map(
-    ~f=
+  lookup_first(
+    ctx,
+    ~entry=
       fun
-      | ConstructorEntry(t) when String.equal(t.name, name) => Some(t)
+      | ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
       | _ => None,
-    ctx.entries,
+    ~index=ix =>
+    Stdlib.Hashtbl.find_opt(ix.ctrs, name)
   );
+
+/* Physical identity of entry lists, for memo tables keyed by list cells. */
+module PhysEntries =
+  Stdlib.Hashtbl.Make({
+    type t = list(entry);
+    let equal = phys_equal;
+    /* By the head entry's binding site: cheap, and it never looks into
+       types or livelit definitions. */
+    let hash: t => int =
+      fun
+      | [] => 0
+      | [
+          VarEntry({id, _}) | ConstructorEntry({id, _}) | TVarEntry({id, _}),
+          ..._,
+        ] =>
+        Stdlib.Hashtbl.hash(id)
+      | [LivelitEntry({name, _}), ..._] => Stdlib.Hashtbl.hash(name);
+  });
+
+/* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
+   (physically: a ctx some analysis consed onto it) to the same ctx with
+   that tail swapped for ONTO, and anything else to None. It is for
+   repairing every ctx of an analyzed subtree at once, so the rebuilt
+   prefixes are memoized and shared: mapping them all costs the number of
+   distinct prefix cells, not the sum of their lengths. */
+let retail = (~from: list(entry), ~onto: list(entry)): (t => option(t)) => {
+  let memo = PhysEntries.create(64);
+  let rec go = (entries: list(entry)): option(list(entry)) =>
+    if (phys_equal(entries, from)) {
+      Some(onto);
+    } else {
+      switch (PhysEntries.find_opt(memo, entries)) {
+      | Some(r) => r
+      | None =>
+        let r =
+          switch (entries) {
+          | [] => None
+          | [e, ...rest] => Option.map(go(rest), ~f=rest => [e, ...rest])
+          };
+        PhysEntries.add(memo, entries, r);
+        r;
+      };
+    };
+  ctx =>
+    Option.map(go(ctx.entries), ~f=entries =>
+      {
+        ...ctx,
+        entries,
+      }
+    );
+};
 
 let is_alias = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {

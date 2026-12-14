@@ -169,7 +169,7 @@ module M: Projector = {
       };
     div(
       ~attrs=[Attr.classes(["type-cell"])],
-      [seg |> view_seg(~single_line=true, ~classes, Sort.Typ)],
+      [seg |> view_seg(~classes, Sort.Typ)],
     );
   };
 
