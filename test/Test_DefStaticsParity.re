@@ -340,7 +340,15 @@ let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
       ds.merged, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
       switch (info) {
       | InfoExp({user_term: {term: EmptyHole, _}, _}) => Some(id)
-      | _ => acc
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoDrv(_)
+      | Secondary(_) => acc
       }
     )
     |> Option.value_exn;

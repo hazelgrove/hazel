@@ -418,7 +418,24 @@ let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
   let f_typ = (cont, ty: Typ.t) => {
     switch (Typ.term_of(ty)) {
     | Var(v) => add([TyVar.written(v)])
-    | _ => ()
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => ()
     };
     cont(ty);
   };
@@ -449,7 +466,13 @@ let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
     | InfoPat({ty, elab_syn_ty, _}) =>
       add(tvar_names(ty));
       add(tvar_names(elab_syn_ty));
-    | _ => ()
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => ()
     }
   );
   List.dedup_and_sort(~compare=Poly.compare, acc^);
@@ -492,7 +515,10 @@ let ttransit =
                 @ List.map(Typ.free_vars(def), ~f=TyVar.written),
               )
                 ? binding_keys(name) : []
-            | _ => []
+            | TVarEntry({kind: Abstract, _})
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => []
             },
         exports,
       );
@@ -1505,7 +1531,13 @@ let type_member_unmet = (it: item): bool =>
               | _ => false,
             marks,
           )
-        | _ => false
+        | Some(
+            InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
+            InfoMPat(_) |
+            InfoDrv(_) |
+            Secondary(_),
+          )
+        | None => false
         },
     it.d_error_ids,
   );
@@ -1564,7 +1596,14 @@ let names_meet = (~ana_items: list(Sig.t), items: list(Mod.t)): bool => {
               vs,
               SSet.add(TyVar.written(n), ts),
             )
-          | _ => (
+          | ModType({term: Invalid(_) | EmptyHole | MultiHole(_), _}, _)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | ModLet(_)
+          | ModExp(_)
+          | ModuleMod(_)
+          | ModVal(_) => (
               List.fold_left(
                 ~f=(vs, x) => SSet.add(x, vs),
                 ~init=vs,
