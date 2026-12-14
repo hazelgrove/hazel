@@ -269,4 +269,8 @@ let spec_of = (i: int, (rel, raw): (string, string)): Tutorial.spec => {
   };
 };
 
-let all: list(Tutorial.spec) = List.mapi(spec_of, Tutorialslides.Slides.all);
+/* (^ticket(1018)) parsed when the tutorial is first opened, not as the
+   page's scripts start: every lesson's code, tests and solution through the
+   parser took ~0.3 s of every load, a livelit slide's too */
+let all: Lazy.t(list(Tutorial.spec)) =
+  lazy(List.mapi(spec_of, Tutorialslides.Slides.all));
