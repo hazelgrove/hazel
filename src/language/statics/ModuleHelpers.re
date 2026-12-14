@@ -214,21 +214,6 @@ let missing_items =
      );
 };
 
-/* The items of [have] the analyzed signature declares. */
-let declared_items =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
-  let want = Sig.members(ana_items);
-  have
-  |> List.filter(~f=item =>
-       switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(TypeManifest(t, _)) =>
-         Option.is_some(Sig.find_type_def(want, t))
-       | None => false
-       }
-     );
-};
-
 /* Whether an item has a hole where a member could be bound: a hole item, a
    hole in a binding position of a `let` pattern, or a hole module or type
    name. Holes in definitions and annotations do not count. */
@@ -249,24 +234,6 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
         },
     items,
   );
-
-/* Members the module exports that the analyzed signature does not declare;
-   none when a hole item in the signature could declare them. */
-let extra_members =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Var.t) =>
-  if (Sig.has_hole_item(ana_items)) {
-    [];
-  } else {
-    let have = Sig.members(have);
-    let want = Sig.members(ana_items);
-    let extra_values =
-      Sig.value_names(have)
-      |> List.filter(~f=x => Option.is_none(Sig.find_value(want, x)));
-    let extra_types =
-      Sig.type_names(have)
-      |> List.filter(~f=t => Option.is_none(Sig.find_type_def(want, t)));
-    extra_values @ extra_types;
-  };
 
 /* The module's type under the signature it is checked against: each
    member [checked] against the signature on its item at the type
