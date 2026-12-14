@@ -564,12 +564,10 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
       piece_matches_shard(p, r)
         ? Some((List.rev([p, ...acc]), rest)) : take([p, ...acc], rest)
     };
-  let z' = Zipper.unselect(z);
-  switch (
-    Zipper.unzip_to_id(~side=Left, Piece.id(l), Zipper.zip(z'))
-    |> Option.map(~f=(placed: t) => placed.relatives)
-  ) {
-  | Some({siblings: (ls, [p, ..._] as rs), _} as relatives)
+  switch (Zipper.unzip_to_id(~side=Left, Piece.id(l), z)) {
+  | Some(
+      {relatives: {siblings: (ls, [p, ..._] as rs), _} as relatives, _} as placed,
+    )
       when piece_matches_shard(p, l) =>
     switch (take([], rs)) {
     | Some((range, rest)) =>
@@ -579,12 +577,11 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
           Right,
           range,
           {
-            ...z',
+            ...placed,
             relatives: {
               ...relatives,
               siblings: (ls, rest),
             },
-            caret: Outer,
           },
         ),
       );

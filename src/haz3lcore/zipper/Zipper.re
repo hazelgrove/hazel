@@ -39,12 +39,13 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   refractors: Refractor.init,
 };
 
-/* Unzips [seg] with the caret on [side] of the first piece, in document
-   order, that [matches], descending through tiles only. None if that piece
-   is inside a projector's syntax or absent; Move then walks. */
-let unzip_to_piece =
-    (~side: Direction.t=Left, matches: Piece.t => bool, seg: Segment.t)
-    : option(t) => {
+/* The relatives of [seg] with the caret on [side] of the first piece, in
+   document order, that [matches], descending through tiles only. None if
+   that piece is inside a projector's syntax or absent. unzip_to_piece
+   (below) puts them in an editor's zipper. */
+let relatives_to_piece =
+    (~side: Direction.t, matches: Piece.t => bool, seg: Segment.t)
+    : option(Relatives.t) => {
   exception Not_through_tiles;
   let rec has_match_deep = (seg: Segment.t): bool =>
     List.exists(
@@ -115,21 +116,11 @@ let unzip_to_piece =
     go([], seg);
   };
   switch (in_seg(seg, [])) {
-  | Some(relatives) =>
-    Some({
-      selection: Selection.mk([]),
-      relatives,
-      caret: Outer,
-      refractors: Refractor.init,
-    })
+  | Some(_) as found => found
   | None => None
   | exception Not_through_tiles => None
   };
 };
-
-let unzip_to_id =
-    (~side: Direction.t=Left, id: Id.t, seg: Segment.t): option(t) =>
-  unzip_to_piece(~side, p => Id.equal(Piece.id(p), id), seg);
 
 let regrout = (d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
@@ -696,6 +687,24 @@ let normalize_and_destroy_selection = (z: t): t =>
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
+
+/* [z] unselected, with the caret on [side] of the first piece, in document
+   order, that [matches], descending through tiles only; [z]'s refractors
+   carry over. None if that piece is inside a projector's syntax or absent;
+   Move then walks. */
+let unzip_to_piece =
+    (~side: Direction.t=Left, matches: Piece.t => bool, z: t): option(t) => {
+  let+ relatives = relatives_to_piece(~side, matches, unselect_and_zip(z));
+  {
+    ...z,
+    selection: Selection.mk([]),
+    relatives,
+    caret: Outer,
+  };
+};
+
+let unzip_to_id = (~side: Direction.t=Left, id: Id.t, z: t): option(t) =>
+  unzip_to_piece(~side, p => Id.equal(Piece.id(p), id), z);
 
 /* The buffer extremes in one structural rebuild, not a token walk */
 let caret_to_start = (z: t): t => {

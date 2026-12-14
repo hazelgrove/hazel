@@ -332,9 +332,63 @@ let single_tile_terms = () => {
   };
 };
 
+/* Repositioning the caret keeps the editor's refractors: a jump that
+   rebuilt the zipper from the program alone would drop this probe. */
+let jump_keeps_refractors = () =>
+  switch (
+    PersistentZipper.parse_text(
+      ~source="refractors",
+      ~root=Exp,
+      "let f = fun x -> x + 1 in f(3)",
+    )
+  ) {
+  | None => fail("failed to parse")
+  | Some(z0) =>
+    let targets = ids(Zipper.zip(z0));
+    let z =
+      Zipper.add_manual(List.nth_exn(targets, 0), Probe, z0)
+      |> Zipper.caret_to_end;
+    check(
+      bool,
+      "the probe is set",
+      false,
+      Poly.equal(z.refractors, Zipper.Refractor.init),
+    );
+    List.iter(
+      targets,
+      ~f=id => {
+        switch (Zipper.unzip_to_id(~side=Left, id, z)) {
+        | Some(placed) =>
+          check(
+            bool,
+            "unzip_to_id keeps refractors",
+            true,
+            Poly.equal(placed.refractors, z.refractors),
+          )
+        | None => fail("unzip_to_id missed a piece outside projectors")
+        };
+        switch (Move.jump_to_side_of_id(Right, z, id)) {
+        | Some(moved) =>
+          check(
+            bool,
+            "jump_to_side_of_id keeps refractors",
+            true,
+            Poly.equal(moved.refractors, z.refractors),
+          )
+        | None => fail("jump_to_side_of_id missed a piece")
+        };
+      },
+    );
+  };
+
 let tests = (
   "Move.JumpToId",
   [
+    test_case(
+      "jumps keep the editor's refractors",
+      `Quick,
+      jump_keeps_refractors,
+    ),
     test_case(
       "single-tile terms: Select.tile is the range",
       `Quick,
