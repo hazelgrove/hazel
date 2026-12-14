@@ -147,6 +147,72 @@ let tests = (
         };
       },
     ),
+    /* a kept edit is a whole library: over a newer shipped one it would
+       hide what changed, so it is dropped */
+    test_case(
+      "a kept edit applies only over the library it was made over",
+      `Quick,
+      () => {
+        module L = Web.LibraryDoc;
+        let saved = (
+          L.shipped^,
+          L.source^,
+          L.running_parse^,
+          L.installed^,
+          L.parsed^,
+          L.last_statics^,
+        );
+        let kept = () => Option.is_some(Web.HazelDB.kv_get(L.key));
+        /* a session's start, shipping [text] */
+        let boot = text => {
+          L.installed := None;
+          L.parsed := None;
+          L.last_statics := None;
+          L.ship(text);
+        };
+        Fun.protect(
+          ~finally=
+            () => {
+              let (sh, so, rp, i, p, ls) = saved;
+              L.shipped := sh;
+              L.source := so;
+              L.running_parse := rp;
+              L.installed := i;
+              L.parsed := p;
+              L.last_statics := ls;
+              Web.HazelDB.kv_remove(L.key);
+              StdlibBaked.install();
+            },
+          () => {
+            boot("let a = 1;\nlet b = 2");
+            switch (L.apply("let a = 2;\nlet b = 2")) {
+            | Ok(changed) => check(bool, "applied", true, changed)
+            | Error(msg) => fail(msg)
+            };
+            check(bool, "kept", true, kept());
+            /* the next session, same library: the edit applies */
+            boot("let a = 1;\nlet b = 2");
+            L.restore();
+            check(string, "applied", "let a = 2;\nlet b = 2", L.source^);
+            same("a", "a", "2");
+            /* a newer library */
+            boot("let a = 1;\nlet b = 3");
+            L.restore();
+            check(bool, "dropped", false, kept());
+            check(
+              string,
+              "the shipped one",
+              "let a = 1;\nlet b = 3",
+              L.source^,
+            );
+            /* kept before edits recorded their library */
+            Web.HazelDB.kv_save(L.key, "let a = 2;\nlet b = 2");
+            L.restore();
+            check(bool, "an unrecorded one, dropped", false, kept());
+          },
+        );
+      },
+    ),
     /* an edit applies as statics reads it: an open form in one member
        (`let q = (1 + 2`) closes on its line, so the members after it are
        still the library's, and their names still run */

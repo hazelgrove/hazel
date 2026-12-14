@@ -13,6 +13,17 @@ let shipped: ref(string) = ref("");
 /* where an edited library's source is kept (HazelDB) */
 let key = "stdlib:text";
 
+/* an edit is a whole copy of the library, so it is kept with the shipped
+   library it was made over: a newer one replaces it (restore) */
+[@deriving sexp]
+type kept_edit = {
+  base: string,
+  text: string,
+};
+
+let digest = (text: string): string =>
+  Stdlib.Digest.to_hex(Stdlib.Digest.string(text));
+
 /* the source as last applied */
 let source: ref(string) = ref("");
 
@@ -105,7 +116,7 @@ let apply_segment_now = (text: string, seg: Segment.t): result(bool, string) =>
         LibraryBake.of_items(
           ~strict=false,
           ~prev=?last_statics^,
-          ~hash=Stdlib.Digest.to_hex(Stdlib.Digest.string(text)),
+          ~hash=digest(text),
           items,
         )
       ) {
@@ -129,7 +140,15 @@ let apply_segment_now = (text: string, seg: Segment.t): result(bool, string) =>
         if (text != source^) {
           source := text;
           text == shipped^
-            ? HazelDB.kv_remove(key) : HazelDB.kv_save(key, text);
+            ? HazelDB.kv_remove(key)
+            : HazelDB.kv_save_sexp(
+                key,
+                sexp_of_kept_edit,
+                {
+                  base: digest(shipped^),
+                  text,
+                },
+              );
         };
         incr(generation);
         Ok(true);
@@ -227,17 +246,26 @@ let targets = (~settings: Language.CoreSettings.t): Language.Sample.targets =>
 
 let edited = (): bool => source^ != shipped^;
 
-/* at boot: an edit kept from an earlier session, applied over the shipped
-   library */
+/* at boot: an edit kept from an earlier session, applied in place of the
+   shipped library it was made over. Made over another (or kept before
+   edits recorded theirs), it is dropped: applied, it would hide everything
+   the newer library changed */
 let restore = (): unit =>
   switch (HazelDB.kv_get(key)) {
-  | Some(text) when text != shipped^ =>
-    switch (apply(text)) {
-    /* before any slide is checked: nothing to re-check */
-    | Ok(_) => generation := 0
-    | Error(msg) => print_endline("stdlib: the kept edit fails: " ++ msg)
+  | None => ()
+  | Some(_) =>
+    switch (HazelDB.kv_get_sexp(key, kept_edit_of_sexp)) {
+    | Some({base, text}) when base == digest(shipped^) =>
+      switch (apply(text)) {
+      /* before any slide is checked: nothing to re-check */
+      | Ok(_) => generation := 0
+      | Error(msg) => print_endline("stdlib: the kept edit fails: " ++ msg)
+      }
+    | Some(_)
+    | None =>
+      print_endline("stdlib: dropped an edit made over an older library");
+      HazelDB.kv_remove(key);
     }
-  | _ => ()
   };
 
 /* statics only, against the builtins alone (the library never sees
