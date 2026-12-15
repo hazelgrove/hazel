@@ -263,7 +263,10 @@ module Update = {
         ...model,
         globals: {
           ...model.globals,
-          font_metrics: fm,
+          /* (^ticket(1018)) the same metrics keep the same record, which
+             the code chunks' views are memoized by (Code.ChunkViews) */
+          font_metrics:
+            fm == model.globals.font_metrics ? model.globals.font_metrics : fm,
         },
       }
       |> Updated.return_quiet(~scroll=IfCaretVisible)

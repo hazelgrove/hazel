@@ -495,7 +495,10 @@ let view_chunked =
          e.cv_flat === Obj.repr(ch.c_flat)
          && e.cv_final == final
          && (!e.cv_buffered || e.cv_buffer === Obj.repr(buffer_ids))
-         && e.cv_fm === Obj.repr(font_metrics)
+         && (
+           e.cv_fm === Obj.repr(font_metrics)
+           || (Obj.obj(e.cv_fm): FontMetrics.t) == font_metrics
+         )
          && e.cv_settings === Obj.repr(settings);
        switch (ChunkViews.find(measured.owner, ch.c_anchor)) {
        | Some(e)

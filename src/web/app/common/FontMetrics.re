@@ -12,6 +12,12 @@ let init = {
   col_width: 10.,
 };
 
+/* (^ticket(1018)) the metrics measured at boot, before the first view
+   (Main.measure_font_at_boot), so the first view is drawn at the font's
+   real size: from [init], the size observer's first report changed every
+   code chunk's view, and Gnome World's whole editor was drawn again */
+let at_boot: ref(t) = ref(init);
+
 let get_goal =
     (~font_metrics: t, text_box: Js.t(Dom_html.element), loc: Point.t)
     : Point.t => {

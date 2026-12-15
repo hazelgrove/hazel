@@ -145,7 +145,7 @@ module Model = {
   };
 
   let init =
-      (~settings=Settings.Model.init, ~font_metrics=FontMetrics.init, ()) => {
+      (~settings=Settings.Model.init, ~font_metrics=FontMetrics.at_boot^, ()) => {
     settings,
     font_metrics,
     meta_down: false,
