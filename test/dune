@@ -11,7 +11,8 @@
   junit_alcotest
   bisect_ppx.runtime
   str
-  virtual_dom.vdom_test_helpers)
+  virtual_dom.vdom_test_helpers
+  adapton)
  (modes js)
  (preprocess
   (pps ppx_deriving.show ppx_sexp_conv)))
