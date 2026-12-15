@@ -97,6 +97,7 @@ let handle_llm_response =
           scroll: Updated.merge_scroll(acc.scroll, step.scroll),
           logged: acc.logged || step.logged,
           historic: acc.historic || step.historic,
+          typed_text: None,
           history_label:
             acc.historic || step.historic ? Some("Assistant edit") : None,
         };

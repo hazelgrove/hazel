@@ -8,10 +8,20 @@ module Model = {
   type state = Page.Model.t;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
+  type snapshot = {
+    page: state,
+    group: int,
+  };
+
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type entry = Updated.t(snapshot);
+
+  [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
     current: state,
-    undo_stack: list(Updated.t(state)),
-    redo_stack: list(Updated.t(state)),
+    undo_stack: list(entry),
+    redo_stack: list(entry),
+    typing_group: int,
   };
 
   let equal = phys_equal;
@@ -20,12 +30,14 @@ module Model = {
     current: Page.Store.load(),
     undo_stack: [],
     redo_stack: [],
+    typing_group: 0,
   };
 
   let reset = (~font_metrics=?, ()) => {
     current: Page.Model.reset(~font_metrics?, ()),
     undo_stack: [],
     redo_stack: [],
+    typing_group: 0,
   };
 };
 
@@ -84,12 +96,16 @@ module Update = {
       | [x, ...rest] => {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current: keep_environment(~from=model.current, x.model.page),
+            typing_group: model.typing_group + 1,
             undo_stack: rest,
             redo_stack: [
               {
                 ...x,
-                model: model.current,
+                model: {
+                  ...x.model,
+                  page: model.current,
+                },
               },
               ...model.redo_stack,
             ],
@@ -104,11 +120,15 @@ module Update = {
       | [x, ...rest] => {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current: keep_environment(~from=model.current, x.model.page),
+            typing_group: model.typing_group + 1,
             undo_stack: [
               {
                 ...x,
-                model: model.current,
+                model: {
+                  ...x.model,
+                  page: model.current,
+                },
               },
               ...model.undo_stack,
             ],
@@ -125,11 +145,26 @@ module Update = {
           action,
           model.current,
         );
+      /* Keep per-key snapshots for shortcuts and log replay. Navigation
+         ends a typing run even when it does not push its own snapshot.
+         Background measurements and saves do not interrupt typing. */
+      let typing_group =
+        switch (action) {
+        | Refresh
+        | Save
+        | Globals(SetFontMetrics(_) | UpdateVisibleRows(_) | SetMetaDown(_)) =>
+          model.typing_group
+        | _ when Option.is_some(current.typed_text) => model.typing_group
+        | _ => model.typing_group + 1
+        };
       if (current.historic) {
-        let new_stack = [
+        let new_stack: list(Model.entry) = [
           {
             ...current,
-            model: model.current,
+            model: {
+              page: model.current,
+              group: typing_group,
+            },
             history_label:
               Some(
                 Option.value(
@@ -150,6 +185,7 @@ module Update = {
           ...current,
           model: {
             current: current.model,
+            typing_group,
             undo_stack,
             redo_stack: [],
           },
@@ -158,9 +194,9 @@ module Update = {
         {
           ...current,
           model: {
+            ...model,
             current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
+            typing_group,
           },
         };
       };
@@ -184,9 +220,8 @@ module Update = {
       ~redo=model.redo_stack,
     );
     {
+      ...model,
       current,
-      undo_stack: model.undo_stack,
-      redo_stack: model.redo_stack,
     };
   };
 };
@@ -197,6 +232,61 @@ module View = {
   open Node;
 
   let visible_entries = 20;
+
+  type row = {
+    label: string,
+    steps: int,
+  };
+
+  /* Undo stores newest first, redo oldest first. Keep each row's
+     distance from the current state, counting the underlying edits. */
+  let history_rows = (~undo, entries: list(Model.entry)) => {
+    let rec collect = (left, steps, entries: list(Model.entry), rows) =>
+      switch (entries) {
+      | [] => (List.rev(rows), false)
+      | _ when left == 0 => (List.rev(rows), true)
+      | [entry, ...rest] =>
+        let (label, count, rest) =
+          switch (entry.typed_text) {
+          | None => (
+              Option.value(
+                entry.history_label,
+                ~default=default_history_label,
+              ),
+              1,
+              rest,
+            )
+          | Some(_) =>
+            let (run, rest) =
+              List.split_while(entries, ~f=(e: Model.entry) =>
+                e.model.group == entry.model.group
+                && Option.is_some(e.typed_text)
+              );
+            let parts =
+              List.filter_map(run, ~f=(e: Model.entry) => e.typed_text);
+            let text = String.concat(undo ? List.rev(parts) : parts);
+            (
+              "Typed " ++ Yojson.Safe.to_string(`String(text)),
+              List.length(run),
+              rest,
+            );
+          };
+        let steps = steps + count;
+        collect(
+          left - 1,
+          steps,
+          rest,
+          [
+            {
+              label,
+              steps,
+            },
+            ...rows,
+          ],
+        );
+      };
+    collect(visible_entries, 0, entries, []);
+  };
 
   let open_history = () =>
     Dom_html.document##querySelector(
@@ -268,8 +358,12 @@ module View = {
 
   let keep_editor_focus = Attr.on_mousedown(_ => Effect.Prevent_default);
 
-  let history_section = (~inject, ~action, ~label, ~empty_message, entries) => {
-    let (visible, remaining) = List.split_n(entries, visible_entries);
+  let history_section = (~inject, ~undo, entries) => {
+    let (action, label, empty_message) =
+      undo
+        ? (Page.Update.Globals(Undo), "Undo", "No edits to undo.")
+        : (Page.Update.Globals(Redo), "Redo", "No edits to redo.");
+    let (visible, has_more) = history_rows(~undo, entries);
     let button =
       button(
         ~attrs=[
@@ -296,25 +390,10 @@ module View = {
     let list =
       switch (visible) {
       | [] => p([text(empty_message)])
-      | _ =>
-        ol(
-          List.map(
-            ~f=
-              (entry: Updated.t(Model.state)) =>
-                li([
-                  text(
-                    Option.value(
-                      ~default=default_history_label,
-                      entry.history_label,
-                    ),
-                  ),
-                ]),
-            visible,
-          ),
-        )
+      | _ => ol(List.map(visible, ~f=row => li([text(row.label)])))
       };
     let limit_note =
-      List.is_empty(remaining)
+      !has_more
         ? []
         : [
           p(
@@ -341,20 +420,8 @@ module View = {
         div(
           ~attrs=[Attr.class_("edit-history-panel")],
           [
-            history_section(
-              ~inject,
-              ~action=Page.Update.Globals(Undo),
-              ~label="Undo",
-              ~empty_message="No edits to undo.",
-              model.undo_stack,
-            ),
-            history_section(
-              ~inject,
-              ~action=Page.Update.Globals(Redo),
-              ~label="Redo",
-              ~empty_message="No edits to redo.",
-              model.redo_stack,
-            ),
+            history_section(~inject, ~undo=true, model.undo_stack),
+            history_section(~inject, ~undo=false, model.redo_stack),
           ],
         ),
       ],

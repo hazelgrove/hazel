@@ -28,6 +28,7 @@ let mk_model = (): History.Model.t => {
     current: page,
     undo_stack: [],
     redo_stack: [],
+    typing_group: 0,
   };
 };
 
@@ -57,10 +58,14 @@ let text_of = (model: History.Model.t): string =>
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 let labels = entries =>
-  List.map(
-    ~f=(entry: Updated.t(History.Model.state)) => entry.history_label,
-    entries,
-  );
+  List.map(~f=(entry: History.Model.entry) => entry.history_label, entries);
+
+let rows = (~undo, entries) => {
+  let (visible, _) = History.View.history_rows(~undo, entries);
+  List.map(visible, ~f=(row: History.View.row) => (row.label, row.steps));
+};
+
+let row_list = list(pair(string, int));
 
 let tests = (
   "Undo",
@@ -188,6 +193,85 @@ let tests = (
           "the remaining redo entry kept its original label",
           [Some("Paste")],
           labels(redone.redo_stack),
+        );
+      },
+    ),
+    test_case(
+      "typing makes one row while shortcuts still undo individual keys",
+      `Quick,
+      () => {
+        let typed =
+          List.fold(
+            ["m", "a", "p", "(", "f", ")"], ~init=mk_model(), ~f=(m, key) =>
+            apply(m, insert(key))
+          );
+        check(
+          row_list,
+          "the typed keys appear in order",
+          [("Typed \"map(f)\"", 6)],
+          rows(~undo=true, typed.undo_stack),
+        );
+        let partial = typed |> apply(_, undo) |> apply(_, undo);
+        check(
+          row_list,
+          "remaining keys",
+          [("Typed \"map(\"", 4)],
+          rows(~undo=true, partial.undo_stack),
+        );
+        check(
+          row_list,
+          "redo is in typing order",
+          [("Typed \"f)\"", 2)],
+          rows(~undo=false, partial.redo_stack),
+        );
+        let restored = partial |> apply(_, redo) |> apply(_, redo);
+        check(
+          row_list,
+          "redo rejoins the original group",
+          [("Typed \"map(f)\"", 6)],
+          rows(~undo=true, restored.undo_stack),
+        );
+        let branch = apply(partial, insert("x"));
+        check(
+          row_list,
+          "new typing after undo starts a separate group",
+          [("Typed \"x\"", 1), ("Typed \"map(\"", 5)],
+          rows(~undo=true, branch.undo_stack),
+        );
+        check(int, "new typing discards redo", 0, redo_len(branch));
+      },
+    ),
+    test_case(
+      "navigation and paste break typing groups but viewport changes do not",
+      `Quick,
+      () => {
+        let edited =
+          mk_model()
+          |> apply(_, insert("1"))
+          |> apply(
+               _,
+               Globals(
+                 UpdateVisibleRows({
+                   first: 0,
+                   last: 10,
+                 }),
+               ),
+             )
+          |> apply(_, insert("2"))
+          |> apply(_, Globals(ActiveEditor(Move(Start))))
+          |> apply(_, insert("3"))
+          |> apply(_, paste("4"))
+          |> apply(_, insert("5"));
+        check(
+          row_list,
+          "row distances count all keystrokes",
+          [
+            ("Typed \"5\"", 1),
+            ("Paste", 2),
+            ("Typed \"3\"", 3),
+            ("Typed \"12\"", 5),
+          ],
+          rows(~undo=true, edited.undo_stack),
         );
       },
     ),

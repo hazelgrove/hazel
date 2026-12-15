@@ -31,6 +31,8 @@ type t('a) = {
   historic: bool, // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
   [@default None]
   history_label: option(string),
+  [@default None]
+  typed_text: option(string),
 };
 
 let ( let* ) = (updated: t('a), f) => {
@@ -48,6 +50,7 @@ let return =
       ~logged=true,
       ~historic=true,
       ~history_label=?,
+      ~typed_text=?,
       model: 'a,
     ) => {
   {
@@ -58,6 +61,7 @@ let return =
     logged,
     historic,
     history_label,
+    typed_text,
   };
 };
 
@@ -79,6 +83,7 @@ let return_quiet =
     logged,
     historic,
     history_label,
+    typed_text: None,
   };
 };
 

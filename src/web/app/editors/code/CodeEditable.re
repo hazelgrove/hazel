@@ -88,6 +88,11 @@ module Update = {
       |> Updated.return(
            ~historic=Action.is_historic(action),
            ~history_label=?history_label(action),
+           ~typed_text=?
+             switch (action) {
+             | Insert(text) => Some(text)
+             | _ => None
+             },
            /* With probe_all on, a placed probe's samples already exist
             * (they show instantly), but ambient samples carry no env
             * (CachedStatics.compute_targets), so re-evaluate to give the
