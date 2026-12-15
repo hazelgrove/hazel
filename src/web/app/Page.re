@@ -434,13 +434,8 @@ module Update = {
       let binders =
         chain
         |> List.filter_map(~f=id =>
-             switch (Id.Map.find(info_map, id)) {
-             | Some(
-                 Language.Info.InfoPat({user_term: {term: Var(x), _}, _}),
-               ) =>
-               Some((id, x))
-             | _ => None
-             }
+             Language.TypSource.binder_name(info_map, id)
+             |> Option.map(~f=x => (id, x))
            );
       model
       |> with_type_sources(type_sources =>

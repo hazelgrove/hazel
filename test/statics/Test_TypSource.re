@@ -102,6 +102,9 @@ let sources_at = (map, id, path) =>
 
 let ids = testable(Fmt.list(Fmt.using(Id.to_string, Fmt.string)), same_set);
 
+let chain =
+  list(Alcotest.testable(Fmt.using(Id.to_string, Fmt.string), Id.equal));
+
 let exps_where = (map, keep: Exp.t => bool) =>
   rep_infos(map)
   |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
@@ -723,6 +726,129 @@ let unit_tests = [
     },
   ),
   test_case(
+    "the binding chain enters a module member",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("module M = { let v = 1 } in M.v");
+      let dot =
+        exp_where(map, e =>
+          switch (e.term) {
+          | Dot(_) => true
+          | _ => false
+          }
+        );
+      check(
+        chain,
+        "chain",
+        binders_named("v", map) @ binders_named("M", map),
+        TypSource.binders(map, dot),
+      );
+    },
+  ),
+  test_case(
+    "the binding chain enters a module type member",
+    `Quick,
+    () => {
+      let (_, map) =
+        check_exp(
+          "module N = { type U = Int; let u : U = 1 } in let x : N.U = N.u in x",
+        );
+      let projection =
+        rep_infos(map)
+        |> List.find_map_exn(~f=((k, i): (Id.t, Info.t)) =>
+             switch (i) {
+             | InfoTyp({user_term: {term: ProdProjection(_), _}, _}) =>
+               Some(k)
+             | _ => None
+             }
+           );
+      check(
+        chain,
+        "chain",
+        [tpat_named(map, "U")] @ binders_named("N", map),
+        TypSource.binders(map, projection),
+      );
+    },
+  ),
+  test_case(
+    "the binding chain enters a type function's variable",
+    `Quick,
+    () => {
+      let (_, map) =
+        check_exp("let id = typfun a -> fun (x : a) -> x in id@<Int>");
+      let ap =
+        exp_where(map, e =>
+          switch (e.term) {
+          | TypAp(_) => true
+          | _ => false
+          }
+        );
+      check(
+        chain,
+        "chain",
+        [tpat_named(map, "a")] @ binders_named("id", map),
+        TypSource.binders(map, ap),
+      );
+    },
+  ),
+  test_case(
+    "the binding chain enters a constructor's type declaration",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("type T = + A + B(Int) in B(1)");
+      let ctr =
+        exp_where(map, e =>
+          switch (e.term) {
+          | Constructor("B", _) => true
+          | _ => false
+          }
+        );
+      check(
+        chain,
+        "chain",
+        [tpat_named(map, "T")],
+        TypSource.binders(map, ctr),
+      );
+    },
+  ),
+  test_case(
+    "the binding chain enters a type alias",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("type T = Int in let x : T = 1 in x");
+      let use =
+        rep_infos(map)
+        |> List.find_map_exn(~f=((k, i): (Id.t, Info.t)) =>
+             switch (i) {
+             | InfoTyp({user_term: {term: Var(v), _}, _})
+                 when TyVar.equal(v, TyVar.of_written("T")) =>
+               Some(k)
+             | _ => None
+             }
+           );
+      check(
+        chain,
+        "chain",
+        [tpat_named(map, "T")],
+        TypSource.binders(map, use),
+      );
+    },
+  ),
+  test_case(
+    "the binding chain follows a destructured component",
+    `Quick,
+    () => {
+      let (_, map) = check_exp("let x = 1 in let (a, b) = (x, true) in a");
+      let use = List.hd_exn(var_uses("a", map));
+      check(
+        chain,
+        "chain",
+        binders_named("a", map) @ binders_named("x", map),
+        TypSource.binders(map, use),
+      );
+    },
+  ),
+  test_case(
     "the binding chain looks through annotated and parenthesised binders",
     `Quick,
     () =>
@@ -995,6 +1121,9 @@ let corpus = [
   "let f = fun x -> x + 1 in f(2)",
   "let id = typfun a -> fun (x : a) -> x in id@<Int>(1)",
   "let (a, b) = (1, true) in a",
+  "let x = 1 in let (a, b) = (x, true) in a",
+  "module M = { let v = 1 } in M.v",
+  "type T = + A + B(Int) in B(1)",
   "case 1 | 0 => true | _ => false end",
   "type T = Int in let x : T = 1 in x",
   "1 :: [2]",
@@ -1215,7 +1344,82 @@ let describe = (s, id, path) =>
     String.concat(~sep=",", List.map(path, ~f=string_of_int)),
   );
 
+let lineage = (map, id) =>
+  switch (Id.Map.find(map, id)) {
+  | Some(info) => [id, ...Info.ancestors_of(info)]
+  | None => [id]
+  };
+
+let jump_point = (map, id) =>
+  switch (Id.Map.find(map, id)) {
+  | Some(
+      Info.InfoExp({
+        user_term: {term: Var(_) | Constructor(_) | Dot(_) | TypAp(_), _},
+        _,
+      }),
+    ) =>
+    true
+  | _ => false
+  };
+
+let binding_site = (map, binder) =>
+  switch (Id.Map.find(map, binder)) {
+  | Some(Info.InfoPat({ancestors, _}))
+  | Some(Info.InfoTPat({ancestors, _})) => TypSource.owner(map, ancestors)
+  | _ => None
+  };
+
+let covers = (map, binder, source) => {
+  let under = id => List.mem(lineage(map, source), id, ~equal=Id.equal);
+  let expected =
+    switch (Id.Map.find(map, binder)) {
+    | Some(Info.InfoPat({ana, _})) =>
+      List.concat_map(positions(ana), ~f=((_, node)) =>
+        sources_of(map, node)
+      )
+    | _ => []
+    };
+  under(binder)
+  || List.mem(expected, source, ~equal=Id.equal)
+  || (
+    switch (binding_site(map, binder)) {
+    | Some({
+        user_term: {term: Let(_, _, body) | TyAlias(_, _, body), _} as e,
+        _,
+      }) =>
+      under(Exp.rep_id(e)) && !under(Exp.rep_id(body))
+    | Some({user_term, _}) => under(Exp.rep_id(user_term))
+    | None => false
+    }
+  );
+};
+
 let property_tests = [
+  property("a jump point reaches its sources through its trail", (s, _, map) =>
+    List.iter(exp_positions(map), ~f=((id, path, node)) =>
+      if (jump_point(map, id)) {
+        let trail = TypSource.binders(map, id);
+        let expected =
+          switch (Id.Map.find(map, id)) {
+          | Some(Info.InfoExp({ana, _})) =>
+            Option.value_map(node_at(ana, path), ~default=[], ~f=node =>
+              sources_of(map, node)
+            )
+          | _ => []
+          };
+        List.iter(sources_of(map, node), ~f=source =>
+          check(
+            bool,
+            describe(s, id, path) ++ " " ++ Id.str8(source),
+            true,
+            List.mem(lineage(map, source), id, ~equal=Id.equal)
+            || List.mem(expected, source, ~equal=Id.equal)
+            || List.exists(trail, ~f=binder => covers(map, binder, source)),
+          )
+        );
+      }
+    )
+  ),
   property("every source is written syntax", (s, e, map) =>
     check(
       list(string),
