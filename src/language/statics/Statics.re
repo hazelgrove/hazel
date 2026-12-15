@@ -267,6 +267,7 @@ and uexp_to_info_map =
     (
       ~ctx: Ctx.t,
       ~ana=syn,
+      ~coercible=false,
       ~is_in_filter=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
@@ -302,7 +303,8 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
-    let mismatch = expectation_mismatch_mark(ctx, ana, elab_syn_ty);
+    let mismatch =
+      expectation_mismatch_mark(~coercible, ctx, ana, elab_syn_ty);
     let marks =
       switch (mismatch) {
       | None => marks
@@ -316,7 +318,10 @@ and uexp_to_info_map =
         () =>
           switch (ana) {
           | {term: Unknown(SynSwitch), _} => Message.Exp(Default)
-          | _ => Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
+          | _ =>
+            Message.Exp(
+              Common(syn_ana_ok_common(~coercible, ctx, ana, syn_ty)),
+            )
           },
         message,
       );
@@ -324,13 +329,24 @@ and uexp_to_info_map =
        so the failure goes no further up, and the elaboration is ascribed
        with it so it still synthesizes its elab syn type on its own. A
        synthetic ana, such as a function position's, leaves the rule's type
-       as it is. */
+       as it is. At a coercion site, a type that only coerces to ana (a
+       module with members ana does not declare) settles on the coerced type
+       the same way, unmarked: the ascription is the sealing cast. */
     let (elab_syn_ty, elab_term) =
       switch (mismatch) {
       | Some(_) when !Typ.is_syn_plus(ana) =>
         let settled = ana_skip_explicit_nonlabel(ana);
         (settled, ascribe(ctx, elab_term, elab_syn_ty, Some(settled)));
-      | _ => (elab_syn_ty, elab_term)
+      | Some(_) => (elab_syn_ty, elab_term)
+      | None when coercible =>
+        let ana' = ana_skip_explicit_nonlabel(ana);
+        switch (Typ.meet(ctx, ana', elab_syn_ty)) {
+        | Some(_) => (elab_syn_ty, elab_term)
+        | None =>
+          let coerced = fixed_typ(~coercible, ctx, ana', elab_syn_ty);
+          (coerced, ascribe(ctx, elab_term, elab_syn_ty, Some(coerced)));
+        };
+      | None => (elab_syn_ty, elab_term)
       };
     let self_id = Exp.rep_id(user_term);
     let probe_targets =
@@ -369,6 +385,7 @@ and uexp_to_info_map =
       (
         ~ctx=ctx,
         ~ana=syn,
+        ~coercible=false,
         ~is_in_filter=is_in_filter,
         ~ancestors=ancestors_inclusive,
         uexp: Exp.t,
@@ -378,6 +395,7 @@ and uexp_to_info_map =
     uexp_to_info_map(
       ~ctx,
       ~ana,
+      ~coercible,
       ~is_in_filter,
       ~ancestors,
       ~probe_ids,
@@ -450,7 +468,10 @@ and uexp_to_info_map =
         |> def_rewrap
       | (_, _) => def
       };
-    let (def_rec_probe, _, _) = go(~ctx=p_syn.ctx, ~ana=def_ana, def, m);
+    /* The definition is coerced to the binder's annotation: every analysis
+       of it below is a coercion site. */
+    let (def_rec_probe, _, _) =
+      go(~ctx=p_syn.ctx, ~ana=def_ana, ~coercible=true, def, m);
     let rec_check_ty =
       switch (Typ.term_of(Typ.weak_head_normalize(ctx, def_ana))) {
       | Unknown(SynSwitch) => def_rec_probe.elab_syn_ty
@@ -459,10 +480,12 @@ and uexp_to_info_map =
     let is_rec = is_recursive(p, def, rec_check_ty);
     let (def, def_elab, def_ty, m) =
       if (!is_rec) {
-        let (def, def_elab, m) = go(~ctx, ~ana=def_ana, def, m);
+        let (def, def_elab, m) =
+          go(~ctx, ~ana=def_ana, ~coercible=true, def, m);
         (def, def_elab, def.elab_syn_ty, m);
       } else {
-        let (def_base, _, _) = go(~ctx=p_syn.ctx, ~ana=def_ana, def, m);
+        let (def_base, _, _) =
+          go(~ctx=p_syn.ctx, ~ana=def_ana, ~coercible=true, def, m);
         /* Analyze pattern to incorporate def type into ctx */
         let (p_ana', _, _) =
           go_pat(
@@ -473,7 +496,8 @@ and uexp_to_info_map =
             m,
           );
         let def_ctx = p_ana'.ctx;
-        let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=def_ana, def, m);
+        let (def_base2, _, _) =
+          go(~ctx=def_ctx, ~ana=def_ana, ~coercible=true, def, m);
         let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) =>
           switch (Typ.term_of(ty_p)) {
           | Unknown(SynSwitch) when !Typ.equal(ty_fn1, ty_fn2) => ty_fn1
@@ -498,7 +522,8 @@ and uexp_to_info_map =
           | ((_, _), _) =>
             ana_ty_fn((def_base.elab_syn_ty, def_base2.elab_syn_ty), def_ana)
           };
-        let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
+        let (def, def_elab, m) =
+          go(~ctx=def_ctx, ~ana, ~coercible=true, def, m);
         /* The pattern is bound at the definition's type with the pattern at
            its own type; the analysis under the recursive binding places the
            definition's marks and elaborates it. */
@@ -763,7 +788,7 @@ and uexp_to_info_map =
     switch (term) {
     | Closure(env, e) =>
       // TODO: implement closure type checking properly - see how dynamic type assignment does it
-      let (e, e_elab, m) = go(~ana, e, m);
+      let (e, e_elab, m) = go(~ana, ~coercible, e, m);
       add(
         ~elab_term=Closure(env, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -828,7 +853,7 @@ and uexp_to_info_map =
     | Asc(e, t2) =>
       let (t, t_ty, m) =
         utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, t2, m);
-      let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
+      let (e, e_elab, m) = go(~ana=t_ty, ~coercible=true, ~ctx=t.ctx, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
       let e_elab = without_inserted_ascription(e_elab);
@@ -1125,7 +1150,7 @@ and uexp_to_info_map =
         m,
       );
     | DynamicErrorHole(e, err) =>
-      let (e, e_elab, m) = go(~ana, e, m);
+      let (e, e_elab, m) = go(~ana, ~coercible, e, m);
       add(
         ~elab_term=DynamicErrorHole(e_elab, err) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -1136,7 +1161,7 @@ and uexp_to_info_map =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, e, m);
+      let (e, e_elab, m) = go(~ana, ~coercible, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -1147,7 +1172,7 @@ and uexp_to_info_map =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, e, m);
+      let (e, e_elab, m) = go(~ana, ~coercible, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -1511,7 +1536,7 @@ and uexp_to_info_map =
             ((es, es_elab, m), ana, (inferred_label, e: Exp.t)) =>
               switch (e.term) {
               | TupLabel({term: ExplicitNonlabel, _}, _) =>
-                let (e_info, elab, m) = go(~ana, e, m);
+                let (e_info, elab, m) = go(~ana, ~coercible, e, m);
                 let (e_info, m) =
                   LabeledTupleStaticsHelpers.apply_inferred_label_exp(
                     ~inferred_label,
@@ -1523,7 +1548,7 @@ and uexp_to_info_map =
                 let (labmode, val_mode) =
                   LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
                 let (value_info, value_elab, m) =
-                  go(~ana=val_mode, value, m);
+                  go(~ana=val_mode, ~coercible, value, m);
                 /* An unexpected label is marked on its entry, not on the
                    label as well. */
                 let (lab_name, label_invalid, entry_marks, m) =
@@ -1632,7 +1657,7 @@ and uexp_to_info_map =
                   );
                 (es @ [e_info], es_elab @ [elab], m);
               | _ =>
-                let (e_info, elab, m) = go(~ana, e, m);
+                let (e_info, elab, m) = go(~ana, ~coercible, e, m);
                 let (e_info, m) =
                   LabeledTupleStaticsHelpers.apply_inferred_label_exp(
                     ~inferred_label,
@@ -1711,7 +1736,7 @@ and uexp_to_info_map =
         m,
       );
     | TupLabel({term: ExplicitNonlabel, _} as label, e) =>
-      let (e, elab_inner, m) = go(~ana, e, m);
+      let (e, elab_inner, m) = go(~ana, ~coercible, e, m);
       /* Add info for the ExplicitNonlabel directly */
       let (_, elab_label, m) =
         add(
@@ -1743,7 +1768,7 @@ and uexp_to_info_map =
     | TupLabel(label, e) =>
       let (labmode, val_mode) =
         LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
-      let (e, elab_child, m) = go(~ana=val_mode, e, m);
+      let (e, elab_child, m) = go(~ana=val_mode, ~coercible, e, m);
       let (lab_name, m) =
         switch (label.term) {
         | Label(name) =>
@@ -2155,7 +2180,7 @@ and uexp_to_info_map =
       );
     | Filter(Filter({pat: cond, act}), body) =>
       let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
-      let (body, body_elab, m) = go(~ana, body, m);
+      let (body, body_elab, m) = go(~ana, ~coercible, body, m);
       add(
         ~elab_term=
           Filter(
@@ -2178,7 +2203,7 @@ and uexp_to_info_map =
         m,
       );
     | Filter(Residue(i, act), body) =>
-      let (body, body_elab, m) = go(~ana, body, m);
+      let (body, body_elab, m) = go(~ana, ~coercible, body, m);
       add(
         ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
@@ -2377,7 +2402,7 @@ and uexp_to_info_map =
         | None =>
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
-          let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+          let (arg, arg_elab, m) = go(~ana=ty_in, ~coercible=true, arg, m);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -2538,7 +2563,10 @@ and uexp_to_info_map =
       let mode_pat = Option.value(~default=mode_pat, typ);
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=mode_pat, p, m);
-      let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
+      /* The body is the function's result: at a coercion site it is sealed
+         to the expected codomain, as a functor body is to its result
+         signature. The parameter stays exact. */
+      let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, ~coercible, e, m);
       /* Second pass: re-analyze the pattern to attach the body's co_ctx.
          Use `p'.ty` (the ana-meet'd type) rather than `p'.elab_syn_ty`.
          For bare `Var`/`EmptyHole` patterns `elab_syn_ty` is `?`, which
@@ -2548,6 +2576,8 @@ and uexp_to_info_map =
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=p'.ty, p, m);
       let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);
+      /* At a coercion site the body is sealed to the codomain: its own add
+         settles it on the coerced type and casts its elaboration. */
       let elab_syn_ty_fun =
         Arrow(leave(p.ty), leave(e.elab_syn_ty)) |> Typ.temp;
       /* Irrefutable patterns exhaust any type: skip the coverage check
@@ -3538,11 +3568,6 @@ and uexp_to_info_map =
                 ],
               );
             };
-          let extra_marks =
-            switch (ModuleHelpers.extra_members(~ana_items, have_items)) {
-            | [] => []
-            | names => [Mark.ModuleExtraMembers(names)]
-            };
           let sealed =
             ModuleHelpers.sealed(
               ~ctx,
@@ -3551,19 +3576,22 @@ and uexp_to_info_map =
               ~mismatched_types=c.mismatched_types,
               have_items,
             );
-          /* The module with its marked members put right: the extra ones
-             left out and the missing ones as the signature declares them. */
-          let without_marked =
-            ModuleHelpers.declared_items(~ana_items, sealed)
-            @ ModuleHelpers.missing_items(~ana_items, sealed);
+          /* The module with its missing members as the signature declares
+             them. Members the signature does not declare are not marked
+             here and stay: the module's own add() seals them away at a
+             coercion site (Typ.coercion) and reports the mismatch anywhere
+             else. */
+          let with_missing =
+            sealed @ ModuleHelpers.missing_items(~ana_items, sealed);
           (
             sealed,
-            missing_marks @ extra_marks,
+            missing_marks,
             Option.is_none(
               expectation_mismatch_mark(
+                ~coercible,
                 ctx,
                 ana,
-                Sig(Closed(ClosedSig.of_items(without_marked))) |> Typ.temp,
+                Sig(Closed(ClosedSig.of_items(with_missing))) |> Typ.temp,
               ),
             ),
           );
@@ -3576,8 +3604,8 @@ and uexp_to_info_map =
         ~elab_term=Module(c.items) |> rewrap,
         ~elab_syn_ty,
         ~marks,
-        /* Its missing and extra members, each marked, may be all that keep
-           it from fitting. */
+        /* Its missing members, marked, may be all that keep it from
+           fitting. */
         ~mark_mismatch=!fits_without_marked,
         ~co_ctx=c.co_ctx,
         ~probe_targets=c.probe_targets,
