@@ -161,7 +161,13 @@ let modval_defs = (items: list(t)): list(TermBase.Exp.t) =>
       (item: t) =>
         switch (item.term) {
         | ModVal(_, d) => Some(d)
-        | _ => None
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_, _)
+        | ModType(_, _)
+        | ModExp(_)
+        | ModuleMod(_, _) => None
         },
     items,
   );
@@ -188,20 +194,19 @@ let with_modval_defs =
    return None while any value item is still pending. */
 let value_bindings =
     (items: list(t)): option(list((Var.t, TermBase.Exp.t))) =>
-  items
-  |> List.filter(~f=(item: t) =>
-       switch (item.term) {
-       | ModType(_, _) => false
-       | _ => true
-       }
-     )
-  |> List.map(~f=(item: t) =>
-       switch (item.term) {
-       | ModVal(x, d) => Some((x, d))
-       | _ => None
-       }
-     )
-  |> Util.OptUtil.sequence;
+  List.fold_right(items, ~init=Some([]), ~f=(item: t, bindings) =>
+    switch (item.term) {
+    | ModType(_, _) => bindings
+    | ModVal(x, d) =>
+      Option.map(bindings, ~f=bindings => [(x, d), ...bindings])
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModLet(_, _)
+    | ModExp(_)
+    | ModuleMod(_, _) => None
+    }
+  );
 
 /* The bindings of two module values paired by name: None unless both are
    values binding the same names. */
@@ -216,7 +221,7 @@ let paired_bindings =
          |> Option.map(~f=v2 => (v1, v2))
        )
     |> Util.OptUtil.sequence
-  | _ => None
+  | (Some(_) | None, Some(_) | None) => None
   };
 
 /* Member [name] of a module, which may be stuck on an item: its value, if an
@@ -241,7 +246,14 @@ let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
           (item: t) =>
             switch (item.term) {
             | ModVal(x, d) when String.equal(x, name) => Some(d)
-            | _ => None
+            | ModVal(_, _)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_, _)
+            | ModType(_, _)
+            | ModExp(_)
+            | ModuleMod(_, _) => None
             },
         evaluated,
       );
@@ -255,7 +267,13 @@ let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
       (item: t) =>
         switch (item.term) {
         | ModVal(x, _) => !String.equal(x, name)
-        | _ => true
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_, _)
+        | ModType(_, _)
+        | ModExp(_)
+        | ModuleMod(_, _) => true
         },
     items,
   )

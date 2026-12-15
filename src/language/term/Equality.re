@@ -483,7 +483,11 @@ let equality =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       List.length(xs1) == List.length(xs2)
       && List.for_all2_exn(~f=any', xs1, xs2)
-    | _ => false
+    | (Var(_), _)
+    | (Asc(_), _)
+    | (EmptyHole, _)
+    | (Invalid(_), _)
+    | (MultiHole(_), _) => false
     };
   }
   and mod_ =
@@ -503,7 +507,22 @@ let equality =
     let binds = (x, p: Pat.t) =>
       switch (Annotated.term_of(p)) {
       | Var(y) => String.equal(x, y)
-      | _ => false
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) => false
       };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => true
