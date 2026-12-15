@@ -63,8 +63,12 @@ module Action = {
     | FinishImportAll(option(string))
     | ExportForInit
     | ActiveEditor(Haz3lcore.Action.t)
-    | Undo // These two currently happen at the editor level, and are just
-    | Redo // global actions so they can be accessed by the command palette
+    /* History handles single steps from shortcuts and the command palette,
+       and counted steps from the edit history panel. */
+    | Undo
+    | Redo
+    | UndoSteps(int)
+    | RedoSteps(int)
     | Log(log)
     | SetMetaDown(bool)
     | SetSettingsFilter(string)

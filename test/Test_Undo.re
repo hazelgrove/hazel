@@ -67,6 +67,15 @@ let rows = (~undo, entries) => {
 
 let row_list = list(pair(string, int));
 
+let jump = (~undo, index, model: History.Model.t) => {
+  let entries = undo ? model.undo_stack : model.redo_stack;
+  let (visible, _) = History.View.history_rows(~undo, entries);
+  apply(
+    model,
+    History.View.row_action(~undo, List.nth_exn(visible, index)),
+  );
+};
+
 let tests = (
   "Undo",
   [
@@ -272,6 +281,125 @@ let tests = (
             ("Typed \"12\"", 5),
           ],
           rows(~undo=true, edited.undo_stack),
+        );
+      },
+    ),
+    test_case(
+      "row jumps include the selected group and preserve intermediate states",
+      `Quick,
+      () => {
+        let original = mk_model();
+        let first =
+          original |> apply(_, insert("1")) |> apply(_, insert("2"));
+        let pasted = apply(first, paste("3"));
+        let edited =
+          pasted |> apply(_, insert("4")) |> apply(_, insert("5"));
+        let middle = jump(~undo=true, 1, edited);
+        check(
+          string,
+          "undo through paste",
+          text_of(first),
+          text_of(middle),
+        );
+        check(
+          row_list,
+          "redo rows start with the paste",
+          [("Paste", 1), ("Typed \"45\"", 3)],
+          rows(~undo=false, middle.redo_stack),
+        );
+        let start = jump(~undo=true, 0, middle);
+        check(
+          string,
+          "undo first group",
+          text_of(original),
+          text_of(start),
+        );
+        let restored = jump(~undo=false, 2, start);
+        check(
+          string,
+          "redo all groups",
+          text_of(edited),
+          text_of(restored),
+        );
+        check(int, "redo exhausted", 0, redo_len(restored));
+        let last_group = jump(~undo=true, 0, restored);
+        check(
+          string,
+          "undo only the last group",
+          text_of(pasted),
+          text_of(last_group),
+        );
+        check(
+          string,
+          "single redo still restores the intermediate key",
+          text_of(apply(edited, undo)),
+          text_of(apply(last_group, redo)),
+        );
+      },
+    ),
+    test_case(
+      "jumping across scratchpads keeps live modifiers and resets viewport",
+      `Quick,
+      () => {
+        let first = mk_model();
+        let second = apply(first, Editors(Scratch(AddSlide)));
+        let edited =
+          second
+          |> apply(_, insert("1"))
+          |> apply(_, Globals(SetMetaDown(true)))
+          |> apply(
+               _,
+               Globals(
+                 UpdateVisibleRows({
+                   first: 1,
+                   last: 10,
+                 }),
+               ),
+             );
+        let jumped = jump(~undo=true, 1, edited);
+        check(
+          string,
+          "original editor",
+          Editors.Model.editor_key(first.current.editors),
+          Editors.Model.editor_key(jumped.current.editors),
+        );
+        check(
+          bool,
+          "modifier still held",
+          true,
+          jumped.current.globals.meta_down,
+        );
+        check(
+          bool,
+          "old viewport discarded",
+          true,
+          Option.is_none(jumped.current.globals.visible_rows),
+        );
+        let restored = jump(~undo=false, 1, jumped);
+        check(
+          string,
+          "restored editor text",
+          text_of(edited),
+          text_of(restored),
+        );
+      },
+    ),
+    test_case(
+      "invalid jump counts are rejected",
+      `Quick,
+      () => {
+        let edited = apply(mk_model(), insert("1"));
+        List.iter(
+          [
+            Page.Update.Globals(UndoSteps(0)),
+            Globals(UndoSteps(-1)),
+            Globals(UndoSteps(2)),
+            Globals(RedoSteps(1)),
+          ],
+          ~f=action =>
+          check_raises("invalid jump", Updated.InvalidAction, () =>
+            ignore(apply(edited, action))
+          )
         );
       },
     ),

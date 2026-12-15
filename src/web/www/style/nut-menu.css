@@ -59,6 +59,21 @@
   font: inherit;
 }
 
+.edit-history-section li button {
+  inline-size: 100%;
+  padding: 0.2em 0.35em;
+  border: 0;
+  background-color: transparent;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.edit-history-section li button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
 .edit-history-section button:enabled:hover {
   background-color: var(--surface-raised);
   cursor: pointer;

@@ -357,6 +357,8 @@ module Update = {
     | Log(_)
     | Undo
     | Redo
+    | UndoSteps(_)
+    | RedoSteps(_)
     | RethrowException
     | ClearException
     | RestoreLastKnownGood =>

@@ -77,6 +77,62 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = Page.Update.t;
 
+  /* Move the same snapshots as repeated shortcuts, but log, calculate and
+     render only once. A jump across settings and code must retain all the
+     requests for autosave, recalculation and scrolling. */
+  let navigate = (~undo, steps, model: Model.t): Updated.t(Model.t) => {
+    let rec move =
+            (
+              remaining,
+              acc: Updated.t(Model.state),
+              source: list(Model.entry),
+              dest,
+            ) =>
+      switch (source) {
+      | [] => raise(InvalidAction)
+      | [entry, ...rest] =>
+        let dest = [
+          {
+            ...entry,
+            model: {
+              ...entry.model,
+              page: acc.model,
+            },
+          },
+          ...dest,
+        ];
+        let next = {
+          ...entry,
+          model: keep_environment(~from=acc.model, entry.model.page),
+          is_edit: acc.is_edit || entry.is_edit,
+          recalculate: acc.recalculate || entry.recalculate,
+          scroll: merge_scroll(acc.scroll, entry.scroll),
+          logged: acc.logged || entry.logged,
+        };
+        if (remaining == 1) {
+          {
+            ...next,
+            model:
+              Model.{
+                current: next.model,
+                typing_group: model.typing_group + 1,
+                undo_stack: undo ? rest : dest,
+                redo_stack: undo ? dest : rest,
+              },
+          };
+        } else {
+          move(remaining - 1, next, rest, dest);
+        };
+      };
+    if (steps <= 0) {
+      raise(InvalidAction);
+    };
+    let initial = Updated.return_quiet(model.current);
+    undo
+      ? move(steps, initial, model.undo_stack, model.redo_stack)
+      : move(steps, initial, model.redo_stack, model.undo_stack);
+  };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   let update =
       (
@@ -88,54 +144,10 @@ module Update = {
       )
       : Updated.t(Model.t) =>
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model.page),
-            typing_group: model.typing_group + 1,
-            undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model: {
-                  ...x.model,
-                  page: model.current,
-                },
-              },
-              ...model.redo_stack,
-            ],
-          },
-        }
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model.page),
-            typing_group: model.typing_group + 1,
-            undo_stack: [
-              {
-                ...x,
-                model: {
-                  ...x.model,
-                  page: model.current,
-                },
-              },
-              ...model.undo_stack,
-            ],
-            redo_stack: rest,
-          },
-        }
-      }
+    | Globals(Undo) => navigate(~undo=true, 1, model)
+    | Globals(Redo) => navigate(~undo=false, 1, model)
+    | Globals(UndoSteps(n)) => navigate(~undo=true, n, model)
+    | Globals(RedoSteps(n)) => navigate(~undo=false, n, model)
     | action =>
       let current =
         Page.Update.update(
@@ -358,39 +370,60 @@ module View = {
 
   let keep_editor_focus = Attr.on_mousedown(_ => Effect.Prevent_default);
 
+  let row_action = (~undo, row): Page.Update.t =>
+    undo ? Globals(UndoSteps(row.steps)) : Globals(RedoSteps(row.steps));
+
   let history_section = (~inject, ~undo, entries) => {
     let (action, label, empty_message) =
       undo
         ? (Page.Update.Globals(Undo), "Undo", "No edits to undo.")
         : (Page.Update.Globals(Redo), "Redo", "No edits to redo.");
     let (visible, has_more) = history_rows(~undo, entries);
-    let button =
+    let activate = (~row, action) =>
+      Attr.on_click(evt => {
+        /* Pointer activation restores the editor. A keyboard jump may
+           remove the focused row, so focus the persistent disclosure. */
+        if (Js.Unsafe.coerce(evt)##.detail > 0) {
+          Haz3lcore.FocusEffect.schedule_editor();
+        } else if (row) {
+          Js.Opt.iter(open_history(), panel =>
+            Js.Opt.iter(
+              panel##querySelector(Js.string("summary")),
+              Haz3lcore.FocusEffect.focus_no_scroll,
+            )
+          );
+        };
+        inject(action);
+      });
+    let step_button =
       button(
         ~attrs=[
           Attr.create("type", "button"),
           List.is_empty(entries) ? Attr.disabled : Attr.empty,
           keep_editor_focus,
-          Attr.on_click(evt
-            /* Keyboard activation stays in the panel. A pointer action
-             * returns focus after undo/redo has restored the active cell. */
-            =>
-              Js.Unsafe.coerce(evt)##.detail > 0
-                ? Effect.Many([
-                    Effect.of_sync_fun(
-                      Haz3lcore.FocusEffect.schedule_editor,
-                      (),
-                    ),
-                    inject(action),
-                  ])
-                : inject(action)
-            ),
+          activate(~row=false, action),
         ],
         [text(label)],
       );
+    let row_button = row => {
+      let description = label ++ " through " ++ row.label;
+      li([
+        button(
+          ~attrs=[
+            Attr.create("type", "button"),
+            Attr.create("aria-label", description),
+            Attr.title(description),
+            keep_editor_focus,
+            activate(~row=true, row_action(~undo, row)),
+          ],
+          [text(row.label)],
+        ),
+      ]);
+    };
     let list =
       switch (visible) {
       | [] => p([text(empty_message)])
-      | _ => ol(List.map(visible, ~f=row => li([text(row.label)])))
+      | _ => ol(List.map(visible, ~f=row_button))
       };
     let limit_note =
       !has_more
@@ -407,7 +440,7 @@ module View = {
         ];
     div(
       ~attrs=[Attr.class_("edit-history-section")],
-      [button, list] @ limit_note,
+      [step_button, list] @ limit_note,
     );
   };
 
