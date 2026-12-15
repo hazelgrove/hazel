@@ -477,7 +477,25 @@ and uexp_to_info_map =
         let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) =>
           switch (Typ.term_of(ty_p)) {
           | Unknown(SynSwitch) when !Typ.equal(ty_fn1, ty_fn2) => ty_fn1
-          | _ => ty_p
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => ty_p
           };
         let ana =
           switch (
@@ -2018,7 +2036,24 @@ and uexp_to_info_map =
           |> Option.map(~f=(t: Typ.t) =>
                switch (t.term) {
                | TupLabel(_, typ) => typ
-               | _ => t
+               | Unknown(_)
+               | Atom(_)
+               | DrvQuoteTy(_)
+               | Var(_)
+               | List(_)
+               | Arrow(_)
+               | Sum(_)
+               | Prod(_)
+               | ExplicitNonlabel
+               | Label(_)
+               | Parens(_)
+               | Projector(_)
+               | Rec(_)
+               | Poly(_)
+               | ProofOf(_)
+               | ProdProjection(_)
+               | ProdExtension(_)
+               | Sig(_) => t
                }
              );
         /* The element named: the label at the element's type, the dot at
@@ -3236,7 +3271,8 @@ and uexp_to_info_map =
                     m,
                   ),
                 )
-              | _ => ([], m)
+              | Some(_)
+              | None => ([], m)
               };
             let (c, m) = go_rest(~ctx=a.ctx_scope, m);
             let co_ctx = CoCtx.union([a.typ_refs, c.co_ctx]);
@@ -3384,12 +3420,7 @@ and uexp_to_info_map =
               );
             let exps =
               List.filter(
-                ~f=
-                  (any: Any.t) =>
-                    switch (any) {
-                    | Exp(_) => true
-                    | _ => false
-                    },
+                ~f=(any: Any.t) => Option.is_some(Any.is_exp(any)),
                 tms_elab,
               );
             (
@@ -3707,12 +3738,7 @@ and upat_to_info_map =
          syntax, which an elaborated term does not carry. */
       let pats =
         List.filter(
-          ~f=
-            (any: Any.t) =>
-              switch (any) {
-              | Pat(_) => true
-              | _ => false
-              },
+          ~f=(any: Any.t) => Option.is_some(Any.is_pat(any)),
           tms_elab,
         );
       add(
@@ -4536,7 +4562,22 @@ and resolved_utyp_to_info_map =
     | Var(name) => !names_type(name)
     | ProdProjection(t, _)
     | Parens(t) => root_names_no_type(t)
-    | _ => false
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdExtension(_)
+    | Sig(_) => false
     };
   let module_path = (t: Typ.t) =>
     Option.is_some(Typ.path_sig(ctx, t)) || root_names_no_type(t);
@@ -4564,7 +4605,12 @@ and resolved_utyp_to_info_map =
       let whole_path =
         switch (expects) {
         | ProductExpected => Typ.path_sig(ctx, ty)
-        | _ => None
+        | TypeExpected
+        | LabelExpected(_)
+        | LabelProjectionExpected(_)
+        | ModuleMemberExpected(_)
+        | ConstructorExpected(_)
+        | VariantExpected(_) => None
         };
       /* The projected type, or [missing] when the label names nothing. */
       let projected = (found: option(Typ.t), missing) =>
@@ -4598,7 +4644,15 @@ and resolved_utyp_to_info_map =
               SubModule,
               Typ.sig_module_member_names(ctx, items),
             )
-          | _ => (TypeMember, Sig.type_names(Sig.members(items)))
+          | TypeExpected
+          | LabelExpected(_)
+          | LabelProjectionExpected(_)
+          | ModuleMemberExpected(_)
+          | ConstructorExpected(_)
+          | VariantExpected(_) => (
+              TypeMember,
+              Sig.type_names(Sig.members(items)),
+            )
           };
         projected(
           Sig.find_type_def(Sig.members(items), l),
@@ -4675,7 +4729,24 @@ and resolved_utyp_to_info_map =
       let root =
         switch (ty.term) {
         | Var(name) => Some((name, Ctx.newest_tvar_or_var(ctx, name)))
-        | _ => None
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => None
         };
       switch (Typ.path_sig(ctx, ty), root) {
       | (Some(items), Some((name, Some(`TVar(_))))) =>
@@ -4700,7 +4771,24 @@ and resolved_utyp_to_info_map =
               signature: typ,
             }),
           )
-        | _ =>
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) =>
           err(
             TypWantModule({
               name: TyVar.written(name),
@@ -4848,7 +4936,25 @@ and resolved_utyp_to_info_map =
       | Label(_)
       | TupLabel(_, _) when !List.is_empty(duplicate_labels) =>
         LabelExpected(Duplicate, duplicate_labels)
-      | _ => TypeExpected
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => TypeExpected
       };
     let (ts, m) =
       map_m((t: Typ.t) => go(~expects=expects_of(t), t), ts, m);
@@ -4871,7 +4977,12 @@ and resolved_utyp_to_info_map =
               hole,
             },
           )
-        | _ =>
+        | TypeExpected
+        | LabelExpected(_)
+        | LabelProjectionExpected(_)
+        | ModuleMemberExpected(_)
+        | ConstructorExpected(_)
+        | VariantExpected(_) =>
           ModuleMemberExpected(
             TypeMember,
             {
@@ -4886,7 +4997,12 @@ and resolved_utyp_to_info_map =
         ModuleMemberExpected(
           switch (expects) {
           | ProductExpected => SubModule
-          | _ => TypeMember
+          | TypeExpected
+          | LabelExpected(_)
+          | LabelProjectionExpected(_)
+          | ModuleMemberExpected(_)
+          | ConstructorExpected(_)
+          | VariantExpected(_) => TypeMember
           },
           {
             listed: [],

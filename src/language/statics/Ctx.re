@@ -115,7 +115,10 @@ let lookup_var = (ctx: t, name: string): option(var_entry) =>
       fun
       | VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
         Some(v)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -168,7 +171,10 @@ let newest_tvar_or_var =
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(`TVar(v))
       | VarEntry(v) when TyVar.equal(v.name, name) => Some(`Var(v))
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 

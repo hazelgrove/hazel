@@ -46,7 +46,14 @@ let declared_type_names = (items: list(Mod.t)): list(Var.t) =>
   |> List.filter_map(~f=(item: Mod.t) =>
        switch (item.term) {
        | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
-       | _ => None
+       | Invalid(_)
+       | EmptyHole
+       | MultiHole(_)
+       | ModLet(_)
+       | ModType(_)
+       | ModExp(_)
+       | ModuleMod(_)
+       | ModVal(_) => None
        }
      )
   |> Util.ListUtil.dedup_f(String.equal);

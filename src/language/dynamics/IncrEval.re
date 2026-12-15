@@ -157,14 +157,14 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
   let collect_subtree = (root: Exp.t): unit => {
     let f_exp = (continue, e: Exp.t): Exp.t => {
       acc := [Exp.rep_id(e), ...acc^];
-      /* Module items carry surface ids of their own. */
-      switch (e.term) {
-      | Module(items) => acc := List.map(~f=Mod.rep_id, items) @ acc^
-      | _ => ()
-      };
       continue(e);
     };
-    let _ = TermBase.Exp.map_term(~f_exp, root);
+    /* Module items carry surface ids of their own. */
+    let f_mod = (continue, item: Mod.t): Mod.t => {
+      acc := [Mod.rep_id(item), ...acc^];
+      continue(item);
+    };
+    let _ = TermBase.Exp.map_term(~f_exp, ~f_mod, root);
     ();
   };
   Id.Map.iter(incr.entries, ~f=entry => collect_subtree(entry.prev_elab));
