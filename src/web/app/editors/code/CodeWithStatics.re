@@ -105,6 +105,9 @@ module Model = {
    one mode is active at a time, so a single timer/flag is shared across
    all modes. */
 module StaticsDebounce = StaticsTiming.Make(StaticsTiming.Browser);
+/* (^ticket(1018)) the page's first worker request waits for the statics'
+   refresh (WorkerClient.hold_first_post) */
+WorkerClient.hold_first_post := StaticsDebounce.pending;
 
 module Update = {
   // There are no events for a read-only editor

@@ -27,7 +27,11 @@ const after = (r, first) => {
   const q = (p) => gaps.length ? Math.round(gaps[Math.min(gaps.length - 1, Math.floor(p * gaps.length))]) : -1;
   const calcs_after = m.filter((x) => x.what === "calculate" && x.at > first && x.at < end).map((x) => Math.round(x.ms));
   const views_after = m.filter((x) => x.what === "view" && x.at > first && x.at < end).map((x) => Math.round(x.ms));
-  return { result_after: res ? Math.round(res.at + res.ms - first) : -1, posts, calcs_after, views_after,
+  // the answer to the last request posted (the one the page shows), on the page
+  const lastId = Math.max(-1, ...m.filter((x) => x.what === "post to worker").map((x) => x.id));
+  const resLast = m.find((x) => x.what === "worker message handled" && x.kind === "result" && x.id === lastId);
+  return { result_after: res ? Math.round(res.at + res.ms - first) : -1,
+    result_last_after: resLast ? Math.round(resLast.at + resLast.ms - first) : -1, posts, calcs_after, views_after,
     lt5_n: lt.length, lt5_ms: Math.round(lt.reduce((a, e) => a + e.ms, 0)), lt5_max: Math.round(Math.max(0, ...lt.map((e) => e.ms))),
     fr5_n: fr.length, fr5_p50: q(0.5), fr5_p95: q(0.95), fr5_max: gaps.length ? Math.round(gaps[gaps.length - 1]) : -1,
     fr5_over50: gaps.filter((g) => g > 50).length,
@@ -112,7 +116,7 @@ for (let run = 1; run <= repeat; run++) {
     const views = r.marks.filter((m) => m.what === "view" && m.at <= first).map((m) => Math.round(m.ms));
     const calcs = r.marks.filter((m) => m.what === "calculate" && m.at <= first).map((m) => Math.round(m.ms));
     console.log(`PHASES ${JSON.stringify({ label: process.env.LABEL || "", first: Math.round(first), modules_at: at("boot: modules initialized"), theme: at("boot: model loaded") - at("boot: IndexedDB loaded"),
-      model: ms("boot: model loaded"), calc0: ms("boot: first calculate, no dynamics"), statics: ms("statics"), views, calcs,
+      model: ms("boot: model loaded"), calc0: Math.max(ms("boot: first calculate, no dynamics"), ms("boot: first calculate")), statics: ms("statics"), views, calcs,
       post: ms("post to worker"), bytes: (one("post to worker") || {}).bytes, ...after(r, first) })}`);
   }
   if (run === 1) {

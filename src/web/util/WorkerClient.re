@@ -586,15 +586,23 @@ resend :=
    0.7-1.1 s), and the first frame does not need its answer: a game livelit
    draws from the compiled run. So the first request waits for two animation
    frames after the view that made it, and, if a livelit has subscribed (a
-   game's tick), for two more after its first message; at most [first_wait_ms]
-   after the first of those frames. A request made meanwhile replaces it, as
+   game's tick), for two more after its first message, and while the statics
+   wait to be worked out again (below); at most [first_wait_ms] after the
+   first of those frames. A request made meanwhile replaces it, as
    it would replace one in flight; the timeouts start at the post. */
 type first_post =
   | NotYet
   | Waiting
   | Posted;
 let first_post = ref(NotYet);
-let first_wait_ms = 2000.;
+let first_wait_ms = 4000.;
+/* (^ticket(1018)) and while the program's statics wait to be worked out
+   again (CodeWithStatics.StaticsDebounce, set there): the boot's analysis
+   ran without dynamics, so its refresh, a second after the first frame,
+   elaborates the program anew and makes the request that counts, every
+   piece new. Held, the first request is replaced by it, and the main
+   thread posts one (on Gnome World, 0.6-0.8 s) rather than two. */
+let hold_first_post: ref(unit => bool) = ref(() => false);
 
 let post_latest = () =>
   switch (latest_request^) {
@@ -627,7 +635,9 @@ let after_first_frame = (k: unit => unit): unit => {
           };
           let livelits_drawn =
             Haz3lcore.LivelitProj.subscribed^ == 0 || since_delivered^ >= 2;
-          if (frames^ >= 2 && livelits_drawn || now -. t0 > first_wait_ms) {
+          let held = hold_first_post^;
+          let ready = frames^ >= 2 && livelits_drawn && !held();
+          if (ready || now -. t0 > first_wait_ms) {
             ignore(Dom_html.window##setTimeout(Js.wrap_callback(k), 0.));
           } else {
             next();

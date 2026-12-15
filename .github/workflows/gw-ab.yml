@@ -7,7 +7,7 @@ on:
     branches: ["trial/1018-gw-load2", "trial/1018-gw-ab-*"]
   workflow_dispatch:
 env:
-  BASE: a0eeb82d80
+  BASE: 1d4bd086a7
 jobs:
   AB:
     runs-on: ubuntu-latest
@@ -48,7 +48,7 @@ jobs:
           rows=[json.loads(l.split(' ',1)[1]) for l in open(os.environ['GITHUB_WORKSPACE']+'/ab.log') if l.startswith('PHASES')]
           def show(k, a, b):
             print(f"{k:16s} base median {st.median(a):7.0f}  fix median {st.median(b):7.0f}  change {st.median(b)-st.median(a):+6.0f} ms   base {a}  fix {b}")
-          for k in ['first','modules_at','theme','model','calc0','statics','post','result_after','lt5_ms','lt5_max','fr5_n','fr5_p50','fr5_p95','fr5_max','fr5_over50','load_total']:
+          for k in ['first','modules_at','theme','model','calc0','statics','post','result_after','result_last_after','lt5_ms','lt5_max','fr5_n','fr5_p50','fr5_p95','fr5_max','fr5_over50','load_total']:
             a=[r.get(k,-1) for r in rows if r['label']=='base']; b=[r.get(k,-1) for r in rows if r['label']=='fix']
             if a and b: show(k, a, b)
           names=[n for r in rows if r.get('load') for n in r['load']]
