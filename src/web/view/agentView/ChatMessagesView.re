@@ -1167,7 +1167,8 @@ let view =
         | [single] =>
           // Solo tool call — no batch decoration
           single
-        | _ => div_c("agent-tool-call-batch", nodes)
+        | []
+        | [_, _, ..._] => div_c("agent-tool-call-batch", nodes)
         };
       let humanize_tokens = (n: int): string =>
         if (n >= 1000) {
