@@ -1,6 +1,3 @@
-include (module type of {
-  include Sexplib.Std;
-});
 module IndicatedG: {
   type exp = Language.Grammar.exp_t(bool);
   type pat = Language.Grammar.pat_t(bool);
