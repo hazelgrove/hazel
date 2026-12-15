@@ -30,11 +30,15 @@ module Local = {
         | _ => None
         }
       | InfoMod({user_term, _}) =>
-        switch (Mod.def(user_term)) {
-        | Some(Exp(def)) => Some(Exp.rep_id(def))
-        | _ => None
-        }
-      | _ => None
+        Option.bind(Mod.def(user_term), ~f=Any.is_exp)
+        |> Option.map(~f=Exp.rep_id)
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => None
       };
   };
 

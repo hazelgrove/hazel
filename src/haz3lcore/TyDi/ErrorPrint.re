@@ -91,7 +91,7 @@ let member_not_found_parts =
   @ (
     switch (members) {
     | [] => []
-    | _ => [
+    | [_, ..._] => [
         Text("; its " ++ what ++ "s are "),
         ...Util.ListUtil.join(
              Text(", "),
@@ -127,7 +127,7 @@ let label_not_found_parts =
   @ (
     switch (labels) {
     | [] => [Text(" not found; the tuple has no labels")]
-    | _ => [
+    | [_, ..._] => [
         Text(" not found; the tuple's labels are "),
         ...Util.ListUtil.join(
              Text(", "),

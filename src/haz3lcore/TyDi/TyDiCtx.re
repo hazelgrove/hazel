@@ -124,7 +124,24 @@ let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
          | TypeManifest(_) => None
          }
        )
-  | _ => []
+  | Sig(Open(_))
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_) => []
   };
 
 /* Suggest qualified member access: for variables with labeled tuple or
@@ -178,7 +195,25 @@ let bound_qualified_aps =
                    strategy: Exp(Common(FromCtxAp(ty_out))),
                  },
                )
-             | _ => None
+             | Unknown(_)
+             | Atom(_)
+             | DrvQuoteTy(_)
+             | Var(_)
+             | List(_)
+             | Arrow(_)
+             | Sum(_)
+             | Prod(_)
+             | ExplicitNonlabel
+             | Label(_)
+             | TupLabel(_)
+             | Parens(_)
+             | Projector(_)
+             | Rec(_)
+             | Poly(_)
+             | ProofOf(_)
+             | ProdProjection(_)
+             | ProdExtension(_)
+             | Sig(_) => None
              }
            )
       | _ => [],

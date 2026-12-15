@@ -1409,7 +1409,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | {annotation: {ids, _}, term: MultiHole(_)} =>
         adopted_ids := ids @ adopted_ids^;
         (Sig(Open(flatten_sig(body))), ids);
-      | _ => ret(Sig(Open(flatten_sig(body))))
+      | {term: Invalid(_) | SigLet(_) | SigType(_) | SigModule(_), _} =>
+        ret(Sig(Open(flatten_sig(body))))
       }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):

@@ -1065,22 +1065,19 @@ let decide =
           ),
         )
       | Dot(left, lab) =>
-        switch (cls) {
-        | Exp(ModuleProjection) =>
-          get_message(
-            DotExp.module_dot_exp(
-              ~member_id=Exp.rep_id(lab),
-              ~module_id=Exp.rep_id(left),
-            ),
-          )
-        | _ =>
-          get_message(
-            DotExp.dot_exp(
-              ~lab_id=Exp.rep_id(lab),
-              ~tup_id=Exp.rep_id(left),
-            ),
-          )
-        }
+        cls == Exp(ModuleProjection)
+          ? get_message(
+              DotExp.module_dot_exp(
+                ~member_id=Exp.rep_id(lab),
+                ~module_id=Exp.rep_id(left),
+              ),
+            )
+          : get_message(
+              DotExp.dot_exp(
+                ~lab_id=Exp.rep_id(lab),
+                ~tup_id=Exp.rep_id(left),
+              ),
+            )
       | Tuple(terms) =>
         let n = List.length(terms);
         let basic = group =>
@@ -1460,10 +1457,9 @@ let decide =
       | Constructor(v, _) =>
         /* A capitalized name statics resolved to a variable (a module
            bound by `module M = …`) is a variable, not a constructor. */
-        switch (cls) {
-        | Exp(Var) => get_message(TerminalExp.var_exps(v))
-        | _ => get_message(TerminalExp.ctr(v))
-        }
+        cls == Exp(Var)
+          ? get_message(TerminalExp.var_exps(v))
+          : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
       | Projector(_, e) => get_message_exp(e.term)

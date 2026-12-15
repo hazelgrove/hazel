@@ -525,7 +525,13 @@ module rec Exp: {
             let item = cont(item);
             switch (item.term) {
             | ModExp(e) => Mod.of_exp(e)
-            | _ => item
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModType(_)
+            | ModuleMod(_)
+            | ModVal(_) => item
             };
           },
         e,

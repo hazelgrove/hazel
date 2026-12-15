@@ -843,7 +843,13 @@ and remold_mpat_uni =
           let (remolded_mpat, shape, rest) =
             remold_mpat_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_typ] @ remolded_mpat, shape, rest);
-        | _ =>
+        | (
+            _,
+            {
+              sort: Drv(_) | Any | Pat | TPat | Rul | Exp | Mod | Sig | MPat,
+              _,
+            },
+          ) =>
           let (remolded, shape, rest) =
             remold_mpat_uni(snd(Tile.shapes(t)), tl, parent_sorts);
           ([Tile(t), ...remolded], shape, rest);

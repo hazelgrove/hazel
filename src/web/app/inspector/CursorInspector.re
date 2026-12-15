@@ -613,7 +613,24 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
         view_type(path),
         text("is of unknown type, so it may be a module"),
       ]
-    | _ => [
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => [
         view_type(path),
         text("is a module with signature"),
         view_type(signature),
@@ -1236,7 +1253,14 @@ let mod_view =
     let subject =
       switch (user_term.term) {
       | ModType({term: Var(name), _}, _) => code(TyVar.written(name))
-      | _ =>
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ModLet(_)
+      | ModType(_)
+      | ModExp(_)
+      | ModuleMod(_)
+      | ModVal(_) =>
         switch (Option.bind(Mod.binder(user_term), ~f=Pat.is_var)) {
         | Some(name) => code(name)
         | None => text(Cls.show(cls))

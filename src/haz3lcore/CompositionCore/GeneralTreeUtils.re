@@ -306,7 +306,14 @@ let get_refs_to_after_pattern_edit =
           ((n, _)) => List.mem(old_names, n, ~equal=String.equal),
           co_ctx,
         )
-      | _ => []
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => []
       };
     let body_refs =
       VarMap.filter(
@@ -352,15 +359,33 @@ let get_refs_to_after_pattern_edit =
     };
   | (InfoMod(pre_item), InfoMod(item_after)) =>
     let body_coctx = item_after.scope_co_ctx;
-    switch (pre_item.user_term.term, item_after.user_term.term) {
-    | (ModLet(p_old, _), ModLet(p_new, def))
-        when is_sugar(p_old) && is_sugar(p_new) =>
-      refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
-    | _ =>
+    let unaffected = () =>
       VarMap.filter(
         ((var_name, _)) => !VarMap.contains(pre_item.co_ctx, var_name),
         body_coctx,
-      )
+      );
+    switch (pre_item.user_term.term) {
+    | ModLet(p_old, _) when is_sugar(p_old) =>
+      switch (item_after.user_term.term) {
+      | ModLet(p_new, def) when is_sugar(p_new) =>
+        refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ModLet(_)
+      | ModType(_)
+      | ModExp(_)
+      | ModuleMod(_)
+      | ModVal(_) => unaffected()
+      }
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModLet(_)
+    | ModType(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModVal(_) => unaffected()
     };
   | _ =>
     raise(
