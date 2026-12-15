@@ -118,7 +118,8 @@ let check_html =
     node =>
       if (!
             String.starts_with(
-              ~prefix="<span class=\"code-chunk\">",
+              /* (^ticket(1018)) and its content-visibility style */
+              ~prefix="<span class=\"code-chunk\" style=",
               serialize(~inner=false, node),
             )) {
         fail(name ++ ": a chunk is not one span.code-chunk");
