@@ -685,6 +685,13 @@ let request =
     latest_request := Some(latest);
     /* The request id doubles as the metrics row id, so the two panels
      * correlate. */
+    /* no animation frames to wait for (the tests, under node): at once */
+    if (!
+          Js.Optdef.test(
+            Js.Unsafe.get(Js.Unsafe.global, "requestAnimationFrame"),
+          )) {
+      first_post := Posted;
+    };
     switch (first_post^) {
     | Posted => post_latest()
     | Waiting => () /* the wait posts the latest */
