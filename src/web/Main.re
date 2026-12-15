@@ -518,24 +518,21 @@ switch (JsUtil.Fragment.get_current()) {
     /* (^ticket(1018)) the font's metrics, before the model (its globals
        take them) and the first view: a specimen like FontSpecimen's, for
        the moment it takes to measure it */
-    Util.BenchMarks.time("boot: font measured", () =>
-      switch (Js.Opt.to_option(Dom_html.document##.body)) {
-      | Some(body) =>
-        let specimen = Dom_html.createSpan(Dom_html.document);
-        specimen##.id := Js.string("font-specimen");
-        specimen##.className := Js.string("code");
-        specimen##.textContent := Js.some(Js.string("X"));
-        Dom.appendChild(body, specimen);
-        let (col_width, row_height) = JsUtil.font_metrics_from_specimen();
-        Dom.removeChild(body, specimen);
-        FontMetrics.at_boot :=
-          FontMetrics.{
-            row_height,
-            col_width,
-          };
-      | None => ()
-      }
-    );
+    Util.BenchMarks.time("boot: font measured", () => {
+      let body = Dom_html.document##.body;
+      let specimen = Dom_html.createSpan(Dom_html.document);
+      specimen##.id := Js.string("font-specimen");
+      specimen##.className := Js.string("code");
+      specimen##.textContent := Js.some(Js.string("X"));
+      Dom.appendChild(body, specimen);
+      let (col_width, row_height) = JsUtil.font_metrics_from_specimen();
+      Dom.removeChild(body, specimen);
+      FontMetrics.at_boot :=
+        FontMetrics.{
+          row_height,
+          col_width,
+        };
+    });
     LoadTimeline.phase("loading program");
     let model =
       Util.BenchMarks.time("boot: model loaded", () =>
