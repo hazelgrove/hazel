@@ -1,0 +1,183 @@
+# ADVENT OF PROOF 2026, Q4: WAKE UP BABE! THE FUTURE IS NOT NOW #
+# Problem by Nachi Valliappan, University of Edinburgh, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# A toy modal logic with one atom P, "later" Dia and implication. #
+type Form = + P + Dia(Form) + Imp(Form, Form) in
+
+# A Hilbert-style derivation, and the formula it proves. Modus ponens #
+# and monotonicity name the formula they eliminate. #
+type Deriv =
+  + Axs(Form, Form, Form)
+  + Axk(Form, Form)
+  + Mp(Form, Deriv, Deriv)
+  + Mon(Form, Deriv, Deriv)
+  + Axl(Form)
+in
+let proves = fun (d, f) ->
+  case d
+  | Axs(a, b, c) => f == Imp(Imp(a, Imp(b, c)), Imp(Imp(a, b), Imp(a, c)))
+  | Axk(a, b) => f == Imp(a, Imp(b, a))
+  | Mp(a, p, q) => proves(p, Imp(a, f)) && proves(q, a)
+  | Mon(a, p, q) =>
+    case f
+    | P => false
+    | Dia(b) => proves(p, Imp(a, b)) && proves(q, Dia(a))
+    | Imp(x, y) => false
+    end
+  | Axl(a) => f == Imp(Dia(Dia(a)), Dia(a))
+  end
+in
+
+# The model: three timestamps in order, with rain only at five. #
+type Time = + Four + Five + Six in
+let before = fun (n, m) ->
+  case n
+  | Four => case m | Four => false | Five => true | Six => true end
+  | Five => case m | Four => false | Five => false | Six => true end
+  | Six => false
+  end
+in
+let rained = fun n -> case n | Four => false | Five => true | Six => false end in
+
+# Truth at a timestamp. Dia(a) holds at n when a holds at some later #
+# timestamp. #
+let sat = fun (n, f) ->
+  case f
+  | P => rained(n)
+  | Dia(a) =>
+    (before(n, Four) && sat(Four, a))
+    || ((before(n, Five) && sat(Five, a)) || (before(n, Six) && sat(Six, a)))
+  | Imp(a, b) => !sat(n, a) || sat(n, b)
+  end
+in
+
+# Lemmas #
+
+theorem sat_imp = forall n: Time -> forall a: Form -> forall b: Form ->
+  sat(n, Imp(a, b)) == (!sat(n, a) || sat(n, b)) proof
+  at sat(n, Imp(a, b)) do step end; rewrite refl end
+in
+
+theorem sat_dia_four = forall a: Form -> sat(Four, Dia(a)) == (sat(Five, a) || sat(Six, a)) proof
+  at sat(Four, Dia(a)) do step end;
+  at before(Four, Four) do step end;
+  at before(Four, Five) do step end;
+  at before(Four, Six) do step end;
+  algebra true end
+in
+
+theorem sat_dia_five = forall a: Form -> sat(Five, Dia(a)) == sat(Six, a) proof
+  at sat(Five, Dia(a)) do step end;
+  at before(Five, Four) do step end;
+  at before(Five, Five) do step end;
+  at before(Five, Six) do step end;
+  algebra true end
+in
+
+theorem sat_dia_six = forall a: Form -> sat(Six, Dia(a)) == false proof
+  at sat(Six, Dia(a)) do step end;
+  at before(Six, Four) do step end;
+  at before(Six, Five) do step end;
+  at before(Six, Six) do step end;
+  algebra true end
+in
+
+# Soundness: whatever a derivation proves holds at every timestamp. #
+theorem soundness = forall d: Deriv -> forall f: Form -> forall n: Time ->
+  proves(d, f) ==> sat(n, f) proof
+  generalize n => generalize f =>
+  induction d
+  | Axs(a, b, c) => forall f => forall n =>
+    at proves(Axs(a, b, c), f) do step end;
+    assume h = f == Imp(Imp(a, Imp(b, c)), Imp(Imp(a, b), Imp(a, c))) =>
+    at f do rewrite h end end;
+    at sat(n, Imp(Imp(a, Imp(b, c)), Imp(Imp(a, b), Imp(a, c)))) do rewrite sat_imp end end;
+    at sat(n, Imp(a, Imp(b, c))) do rewrite sat_imp end end;
+    at sat(n, Imp(b, c)) do rewrite sat_imp end end;
+    at sat(n, Imp(Imp(a, b), Imp(a, c))) do rewrite sat_imp end end;
+    at sat(n, Imp(a, b)) do rewrite sat_imp end end;
+    at sat(n, Imp(a, c)) do rewrite sat_imp end end;
+    algebra true end
+  | Axk(a, b) => forall f => forall n =>
+    at proves(Axk(a, b), f) do step end;
+    assume h = f == Imp(a, Imp(b, a)) =>
+    at f do rewrite h end end;
+    at sat(n, Imp(a, Imp(b, a))) do rewrite sat_imp end end;
+    at sat(n, Imp(b, a)) do rewrite sat_imp end end;
+    algebra true end
+  | Mp(a, p, q) => forall f => forall n =>
+    at proves(Mp(a, p, q), f) do step end;
+    algebra proves(p, Imp(a, f)) ==> proves(q, a) ==> sat(n, f) end;
+    assume hpf = proves(p, Imp(a, f)) =>
+    assume hqa = proves(q, a) =>
+    have hp = sat(n, Imp(a, f)) proof rewrite ih_p end =>
+    have hq = sat(n, a) proof rewrite ih_q end =>
+    revert hq => revert hp =>
+    at sat(n, Imp(a, f)) do rewrite sat_imp end end;
+    algebra true end
+  | Mon(a, p, q) => forall f => forall n =>
+    cases f
+    | P => at proves(Mon(a, p, q), P) do step end; rewrite false_impl end
+    | Imp(x, y) => at proves(Mon(a, p, q), Imp(x, y)) do step end; rewrite false_impl end
+    | Dia(b) =>
+      at proves(Mon(a, p, q), Dia(b)) do step end;
+      algebra proves(p, Imp(a, b)) ==> proves(q, Dia(a)) ==> sat(n, Dia(b)) end;
+      assume hpab = proves(p, Imp(a, b)) =>
+      assume hqa = proves(q, Dia(a)) =>
+      have hq = sat(n, Dia(a)) proof rewrite ih_q end =>
+      have h5 = sat(Five, Imp(a, b)) proof rewrite ih_p end =>
+      have h6 = sat(Six, Imp(a, b)) proof rewrite ih_p end =>
+      revert h6 => revert h5 => revert hq =>
+      at sat(Five, Imp(a, b)) do rewrite sat_imp end end;
+      at sat(Six, Imp(a, b)) do rewrite sat_imp end end;
+      cases n
+      | Four => at sat(Four, Dia(a)) do rewrite sat_dia_four end end; at sat(Four, Dia(b)) do rewrite sat_dia_four end end; algebra true end
+      | Five => at sat(Five, Dia(a)) do rewrite sat_dia_five end end; at sat(Five, Dia(b)) do rewrite sat_dia_five end end; algebra true end
+      | Six => at sat(Six, Dia(a)) do rewrite sat_dia_six end end; at sat(Six, Dia(b)) do rewrite sat_dia_six end end; algebra true end
+      end
+    end
+  | Axl(a) => forall f => forall n =>
+    at proves(Axl(a), f) do step end;
+    assume h = f == Imp(Dia(Dia(a)), Dia(a)) =>
+    at f do rewrite h end end;
+    at sat(n, Imp(Dia(Dia(a)), Dia(a))) do rewrite sat_imp end end;
+    cases n
+    | Four =>
+      at sat(Four, Dia(Dia(a))) do rewrite sat_dia_four end end;
+      at sat(Five, Dia(a)) do rewrite sat_dia_five end end;
+      at sat(Six, Dia(a)) do rewrite sat_dia_six end end;
+      at sat(Four, Dia(a)) do rewrite sat_dia_four end end;
+      algebra true end
+    | Five =>
+      at sat(Five, Dia(Dia(a))) do rewrite sat_dia_five end end;
+      at sat(Six, Dia(a)) do rewrite sat_dia_six end end;
+      at sat(Five, Dia(a)) do rewrite sat_dia_five end end;
+      algebra true end
+    | Six =>
+      at sat(Six, Dia(Dia(a))) do rewrite sat_dia_six end end;
+      at sat(Six, Dia(a)) do rewrite sat_dia_six end end;
+      algebra true end
+    end
+  end
+in
+
+# Challenge #
+
+# Not every formula A has a derivation of "later A implies A": at four, #
+# it rains later but not now. A family of derivations is a function #
+# from formulas. #
+theorem future_is_not_now = forall pf: (Form -> Deriv) ->
+  (forall a: Form -> proves(pf(a), Imp(Dia(a), a))) ==> false proof
+  assume all = forall a: Form -> proves(pf(a), Imp(Dia(a), a)) =>
+  have hp = proves(pf(P), Imp(Dia(P), P)) proof rewrite all end =>
+  have sp = sat(Four, Imp(Dia(P), P)) proof rewrite soundness with d = pf(P) end =>
+  revert sp =>
+  at sat(Four, Imp(Dia(P), P)) do rewrite sat_imp end end;
+  at sat(Four, Dia(P)) do rewrite sat_dia_four end end;
+  at sat(Four, P) do step end; at rained(Four) do step end;
+  at sat(Five, P) do step end; at rained(Five) do step end;
+  at sat(Six, P) do step end; at rained(Six) do step end;
+  algebra true end
+in
+sat(Four, Imp(Dia(P), P))
