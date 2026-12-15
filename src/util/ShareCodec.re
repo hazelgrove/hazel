@@ -63,12 +63,45 @@ let impl: Lazy.t(Js.Unsafe.any) =
 
   /* worker: the values themselves, by hash */
   const table = new Map();
+  /* (^ticket(1018)) the decoded values not kept yet, with the sets of the
+     new ones among them: keeping hashes every new value (on Gnome World's
+     first request, 3.2 MB, 0.5-0.9 s of the worker's), and only a later
+     reference needs it, so it waits for flush (after the worker posts its
+     result) or for a reference not in the table */
+  let pending = [];
+  /* keep the new values: the ones just unmarshaled, not those already
+     kept (which their parents now share) */
+  const flush = () => {
+    const todo = pending;
+    pending = [];
+    for (const [out, resolved] of todo) {
+      try {
+        const keep = v => {
+          if (!Array.isArray(v) || !resolved.has(v)) return;
+          resolved.delete(v);
+          const h = hash(v);
+          if (h !== null && h[2] >= MIN && !table.has(key(h))) table.set(key(h), v);
+          for (let i = 1; i < v.length; i++) keep(v[i]);
+        };
+        keep(out);
+      } catch (_) {
+        /* too deep to keep: what was kept stays (entries are keyed by their
+           content, so they stay right, and another piece of the same post
+           may refer to them); a reference to a value not kept fails, and
+           the client posts in full, the tables reset */
+      }
+    }
+  };
   const decode = root => {
     const resolved = new Set();
     const resolve = v => {
       if (!Array.isArray(v)) return v;
       if (isRef(v)) {
-        const o = table.get(v[2] + ":" + v[3]);
+        let o = table.get(v[2] + ":" + v[3]);
+        if (o === undefined && pending.length > 0) {
+          flush();
+          o = table.get(v[2] + ":" + v[3]);
+        }
         if (o === undefined) throw new Error("ShareCodec: unknown reference");
         return o;
       }
@@ -78,30 +111,15 @@ let impl: Lazy.t(Js.Unsafe.any) =
       return v;
     };
     const out = resolve(root);
-    /* keep the new values: the ones just unmarshaled, not those already
-       kept (which their parents now share) */
-    try {
-      const keep = v => {
-        if (!Array.isArray(v) || !resolved.has(v)) return;
-        resolved.delete(v);
-        const h = hash(v);
-        if (h !== null && h[2] >= MIN && !table.has(key(h))) table.set(key(h), v);
-        for (let i = 1; i < v.length; i++) keep(v[i]);
-      };
-      keep(out);
-    } catch (_) {
-      /* too deep to keep: what was kept stays (entries are keyed by their
-         content, so they stay right, and another piece of the same post
-         may refer to them); a reference to a value not kept fails, and
-         the client posts in full, the tables reset */
-    }
+    pending.push([out, resolved]);
     return out;
   };
 
   return {
     encode, decode,
     resetClient: () => sent.clear(), clientSize: () => sent.size,
-    resetWorker: () => table.clear(), workerSize: () => table.size,
+    resetWorker: () => { table.clear(); pending = []; }, workerSize: () => table.size,
+    flushWorker: flush,
   };
 })|js},
       ),
@@ -127,4 +145,8 @@ module Worker = {
   let decode = (v: 'a): 'a => call("decode", [|Js.Unsafe.inject(v)|]);
   let reset = (): unit => call("resetWorker", [||]);
   let size = (): int => call("workerSize", [||]);
+  /* (^ticket(1018)) keep the values decoded since the last flush, for the
+     references of later requests (decode keeps them too, when a reference
+     needs one) */
+  let flush = (): unit => call("flushWorker", [||]);
 };

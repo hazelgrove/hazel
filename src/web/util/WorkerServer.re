@@ -1082,6 +1082,7 @@ let is_result = (msg: ServerMessage.t): bool =>
   | _ => false
   };
 let post_message = (msg: ServerMessage.t): unit => {
+  let answered = is_result(msg);
   /* (^ticket(718)) its samples' first-order values as data (Wire), checked
      made terms again while the timeline is kept */
   let as_data = ref((0, 0));
@@ -1146,6 +1147,11 @@ let post_message = (msg: ServerMessage.t): unit => {
       },
     );
   wtime("post " ++ kind, () => Js_of_ocaml.Worker.post_message(encoded));
+  /* (^ticket(1018)) the request's pieces kept for later references, now
+     that its result is posted, not before its evaluation */
+  if (answered) {
+    wtime("shared values kept", () => Util.ShareCodec.Worker.flush());
+  };
 };
 
 /* the timeline so far, and start over (not itself on it) */
