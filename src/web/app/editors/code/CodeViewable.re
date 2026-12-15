@@ -60,6 +60,17 @@ let lay_out = (~width: int, segment: Segment.t): Segment.t =>
   | Invalid_argument(_) => segment
   };
 
+/* How many columns of code fit across the window: its width less a
+   panel's padding and scrollbar (64px), and a few columns for the words a
+   type follows (":", "lifted to"). Both inspectors lay types out to it. */
+let window_columns = (globals: Globals.t): int => {
+  let px = float_of_int(Js_of_ocaml.Dom_html.window##.innerWidth) -. 64.;
+  /* a zero column width (before the font is measured) would divide to
+     infinity */
+  let col_width = Float.max(1., globals.font_metrics.col_width);
+  int_of_float(px /. col_width) - 4;
+};
+
 let view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) =>
   typ |> TypToSegment.typ_to_segment(~settings) |> view_segment(~globals);
 

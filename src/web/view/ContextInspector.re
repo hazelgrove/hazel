@@ -32,26 +32,51 @@ let line_columns = 27;
 /* An unfolded entry lays its type out to this many columns. Gamma's box
    has no width of its own (it is as wide as its entries), so an unfolded
    entry widens it: up to 60 columns, fewer on a narrow window. */
-let unfold_columns = (globals: Globals.t): int => {
-  let px = float_of_int(Js_of_ocaml.Dom_html.window##.innerWidth) -. 64.;
-  max(
-    line_columns,
-    min(60, int_of_float(px /. globals.font_metrics.col_width) - 4),
-  );
-};
+let unfold_columns = (globals: Globals.t): int =>
+  max(line_columns, min(60, CodeViewable.window_columns(globals)));
 
-/* Laid-out types, by entry and width. Only unfolded entries are laid out,
-   each once while its type stays the same object (as statics keeps an
-   unchanged context's types), so a big context costs nothing until an
-   entry is opened. */
+/* The caches below are by entry (entry_key), one row per entry, and a row
+   holds while the entry's type stays the same object, as statics keeps an
+   unchanged context's types. So a redraw prints no type again, and a big
+   context lays nothing out until an entry is opened. */
+
+/* Each entry's type on one line, and whether the entry is long: too long
+   for its line, so it gets a toggle. */
+let one_line:
+  Stdlib.Hashtbl.t(string, (Language.Typ.t, Haz3lcore.Segment.t, bool)) =
+  Stdlib.Hashtbl.create(256);
+
+let on_one_line =
+    (~key, ~name, ~sep, typ: Language.Typ.t): (Haz3lcore.Segment.t, bool) =>
+  switch (Stdlib.Hashtbl.find_opt(one_line, key)) {
+  | Some((typ', seg, long)) when phys_equal(typ', typ) => (seg, long)
+  | Some(_)
+  | None =>
+    let seg =
+      Haz3lcore.TypToSegment.typ_to_segment(~settings=print_settings, typ);
+    let columns =
+      Util.Unicode.length(name)
+      + String.length(sep)
+      + 2
+      + Util.Unicode.length(
+          Haz3lcore.Printer.of_segment(~is_single_line=true, seg),
+        );
+    let long = columns > line_columns;
+    Stdlib.Hashtbl.replace(one_line, key, (typ, seg, long));
+    (seg, long);
+  };
+
+/* Each unfolded entry's type laid out, with the width it was laid out to:
+   a row is used only when both its type and its width match. */
 let laid_out:
-  Stdlib.Hashtbl.t((string, int), (Language.Typ.t, Haz3lcore.Segment.t)) =
+  Stdlib.Hashtbl.t(string, (Language.Typ.t, int, Haz3lcore.Segment.t)) =
   Stdlib.Hashtbl.create(16);
 
 let lay_out = (~key, ~width, typ: Language.Typ.t): Haz3lcore.Segment.t =>
-  switch (Stdlib.Hashtbl.find_opt(laid_out, (key, width))) {
-  | Some((typ', seg)) when phys_equal(typ', typ) => seg
-  | _ =>
+  switch (Stdlib.Hashtbl.find_opt(laid_out, key)) {
+  | Some((typ', width', seg)) when phys_equal(typ', typ) && width' == width => seg
+  | Some(_)
+  | None =>
     let seg =
       typ
       |> Haz3lcore.TypToSegment.typ_to_segment(
@@ -61,7 +86,7 @@ let lay_out = (~key, ~width, typ: Language.Typ.t): Haz3lcore.Segment.t =>
            },
          )
       |> CodeViewable.lay_out(~width);
-    Stdlib.Hashtbl.replace(laid_out, (key, width), (typ, seg));
+    Stdlib.Hashtbl.replace(laid_out, key, (typ, width, seg));
     seg;
   };
 
@@ -86,16 +111,7 @@ let typ_entry_view =
     )
     : Node.t => {
   let key = entry_key(~name, ~sep, entry);
-  let seg =
-    Haz3lcore.TypToSegment.typ_to_segment(~settings=print_settings, typ);
-  let columns =
-    Util.Unicode.length(name)
-    + String.length(sep)
-    + 2
-    + Util.Unicode.length(
-        Haz3lcore.Printer.of_segment(~is_single_line=true, seg),
-      );
-  let long = columns > line_columns;
+  let (seg, long) = on_one_line(~key, ~name, ~sep, typ);
   let unfolded =
     long && List.mem(globals.context_unfolded, key, ~equal=String.equal);
   let toggle =
@@ -179,7 +195,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         div(~attrs=[clss(["unfold", "none"])], []),
         div_name([alias_view(Language.TyVar.written(name))]),
         div(~attrs=[clss(["seperator"])], [text("::")]),
-        Kind.view(~globals, Abstract),
+        div(~attrs=[clss(["kind-view"])], [text("Type")]),
       ],
     )
   | LivelitEntry({name, expansion_t, _}) =>

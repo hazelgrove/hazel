@@ -129,16 +129,10 @@ let print_settings = (globals: Globals.t) =>
     }
     : code_view_settings;
 
-/* The panel's width in columns of code: the window's, less the panel's
-   padding and scrollbar, and a few columns for the words a type follows
-   (":", "lifted to"). */
-let panel_columns = (globals: Globals.t): int => {
-  let px = float_of_int(Js_of_ocaml.Dom_html.window##.innerWidth) -. 64.;
-  /* a zero column width (before the font is measured) would divide to
-     infinity */
-  let col_width = Float.max(1., globals.font_metrics.col_width);
-  max(30, int_of_float(px /. col_width) - 4);
-};
+/* The panel's width in columns of code: the window's (less padding, a
+   scrollbar and the words a type follows), at least 30. */
+let panel_columns = (globals: Globals.t): int =>
+  max(30, CodeViewable.window_columns(globals));
 
 /* In the panel, a term or type is laid out to the panel's width, broken
    over lines and indented, so it scrolls down and never across. A layout
