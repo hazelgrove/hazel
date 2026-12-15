@@ -121,6 +121,22 @@ let replace_typ_atom = (~from: Atom.cls, ~to_: Atom.cls, exp: Exp.t): Exp.t => {
   TermBase.Exp.map_term(~f_typ, exp);
 };
 
+/* Replace the type label `from` with `to_` everywhere in `exp`, keeping
+ * every id, as an in-place label edit in a type would. */
+let replace_typ_label = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
+  let target = Typ.temp(Label(from));
+  let f_typ = (continue, t: Typ.t): Typ.t =>
+    if (Typ.fast_equal(t, target)) {
+      {
+        ...t,
+        term: Label(to_),
+      };
+    } else {
+      continue(t);
+    };
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
 /* The id of the last node of `exp` (in map_term's walk order) satisfying
  * `pred`; fails the test, naming `what`, if there is none. */
 let find_exp_id = (~what: string, pred: Exp.t => bool, exp: Exp.t): Id.t => {
@@ -2018,6 +2034,8 @@ let test_annotation_edit_matches_cold_run = () =>
       "let r : Int = ? in r",
       "let y : ? = 9 in let r : Int = y in r",
       "case 9 | (x : Int) => x end",
+      "case 9 | 0 => 0 | (x : Int) => x end",
+      "case (9 : ?) | (9 : Int) => 10 | _ => 20 end",
       "let (a : Int, b) = (9, 1) in a",
       "let ((a : Int, b), c) = ((9, 1), 2) in a",
       "type T = Int in let r : T = 9 in r",
@@ -2087,6 +2105,61 @@ let test_pattern_ascription_edit_invalidates_uses = () =>
     ~expected="true",
     "let t : ? = (true, true) in let (a, b) : (Int, Int) = t in a",
   );
+
+/* A multi-rule `case` where editing a pattern ascription (directly, or via
+ * a type alias) changes which rule matches: the `case` node's own
+ * elaboration changes, so it is not reused and the seeded run matches the
+ * cold run in both directions. */
+let test_case_ascription_edit_changes_matching_rule = () => {
+  let check_case_switch = (~check_root_not_reused: bool, src: string) => {
+    let exp1 = parse_exp(src);
+    let exp2 = replace_typ_label(~from="a", ~to_="c", exp1);
+    let (r1, _, incr1) = eval_incr(exp1);
+    check(
+      dhexp_typ,
+      "initial run matches rule 1: " ++ src,
+      parse_exp("10"),
+      r1,
+    );
+    let (r2_cold, _, incr2) = eval_incr(exp2);
+    check(
+      dhexp_typ,
+      "edited cold run falls through to rule 2: " ++ src,
+      parse_exp("20"),
+      r2_cold,
+    );
+    let (r2_seeded, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+    check(
+      dhexp_typ,
+      "edited seeded run matches cold run: " ++ src,
+      r2_cold,
+      r2_seeded,
+    );
+    if (check_root_not_reused) {
+      check(
+        bool,
+        "case node is not reused when ascription changes rule: " ++ src,
+        false,
+        directly_reused(Exp.rep_id(exp1), plan2),
+      );
+    };
+    let (r1_back, _, _) = eval_incr(~prev=incr2, exp1);
+    check(
+      dhexp_typ,
+      "reverting the edit switches back to rule 1: " ++ src,
+      r1,
+      r1_back,
+    );
+  };
+  check_case_switch(
+    ~check_root_not_reused=true,
+    "case ((a=1, b=2) : ?) | ((1, 2) : (a=Int, b=Int)) => 10 | _ => 20 end",
+  );
+  check_case_switch(
+    ~check_root_not_reused=false,
+    "type T = (a=Int, b=Int) in case ((a=1, b=2) : ?) | ((1, 2) : T) => 10 | _ => 20 end",
+  );
+};
 
 /* Regression (#2462): directly under a `Closure`, a function value is left
  * unwrapped, since the enclosing `Closure` supplies its environment. Here
@@ -2364,6 +2437,11 @@ let tests = (
       "ASCRIPTION: editing a pattern ascription invalidates its uses",
       `Quick,
       test_pattern_ascription_edit_invalidates_uses,
+    ),
+    test_case(
+      "ASCRIPTION: editing a case pattern ascription changes which rule matches",
+      `Quick,
+      test_case_ascription_edit_changes_matching_rule,
     ),
     test_case(
       "Reuse keeps a function value's environment",
