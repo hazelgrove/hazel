@@ -370,6 +370,12 @@
   .context-inspector {
     scroll-snap-type: y mandatory;
   }
+  /* An unfolded entry can be taller than the box. Snapping to each entry's
+     end would carry a step down from its top past its whole body (Firefox,
+     PR #2698), so while one is unfolded the box scrolls freely. */
+  .context-inspector:has(.context-entry.unfolded) {
+    scroll-snap-type: none;
+  }
 }
 
 .context-inspector .context-entry {
