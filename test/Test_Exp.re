@@ -1,0 +1,95 @@
+open Alcotest;
+open Language;
+module F = IdTagged.FreshGrammar;
+
+let ids_of_exp = (e: Exp.t): list(Id.t) => {
+  let found = ref([]);
+  let _ =
+    Grammar.map_exp_annotation(
+      (a: IdTagged.IdTag.t) => {
+        found := a.ids @ found^;
+        a;
+      },
+      e,
+    );
+  found^;
+};
+
+let ids_of_typ = (t: Typ.t): list(Id.t) => {
+  let found = ref([]);
+  let _ =
+    Grammar.map_typ_annotation(
+      (a: IdTagged.IdTag.t) => {
+        found := a.ids @ found^;
+        a;
+      },
+      t,
+    );
+  found^;
+};
+
+let check_disjoint = (msg, original, copy) =>
+  check(
+    list(string),
+    msg,
+    [],
+    List.filter_map(copy, ~f=id =>
+      List.mem(original, id, ~equal=Id.equal) ? Some(Id.show(id)) : None
+    ),
+  );
+
+let labeled_prod = () =>
+  F.Typ.prod_entries([
+    F.Typ.labeled("a", F.Typ.int()),
+    F.Typ.labeled("b", F.Typ.int()),
+  ]);
+
+let tests = (
+  "Exp",
+  [
+    test_case(
+      "replace_all_ids refreshes labels and their = annotations",
+      `Quick,
+      () => {
+        /* (fun (a=x) -> ((a=1, b=2) : (a=Int, b=Int)).a)((a=3)) */
+        let e =
+          F.Exp.ap(
+            Forward,
+            F.Exp.fn(
+              F.Pat.tuple_entries([F.Pat.labeled("a", F.Pat.var("x"))]),
+              F.Exp.dot(
+                F.Exp.asc(
+                  F.Exp.tuple_entries([
+                    F.Exp.labeled("a", F.Exp.int(1)),
+                    F.Exp.labeled("b", F.Exp.int(2)),
+                  ]),
+                  labeled_prod(),
+                ),
+                F.Label.label("a"),
+              ),
+              None,
+              None,
+            ),
+            F.Exp.tuple_entries([F.Exp.labeled("a", F.Exp.int(3))]),
+          );
+        check_disjoint(
+          "no ids shared with the original",
+          ids_of_exp(e),
+          ids_of_exp(Exp.replace_all_ids(e)),
+        );
+      },
+    ),
+    test_case(
+      "replace_all_ids_typ refreshes labels and their = annotations",
+      `Quick,
+      () => {
+        let t = labeled_prod();
+        check_disjoint(
+          "no ids shared with the original",
+          ids_of_typ(t),
+          ids_of_typ(Exp.replace_all_ids_typ(t)),
+        );
+      },
+    ),
+  ],
+);

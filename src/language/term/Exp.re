@@ -549,6 +549,14 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
+  /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
+     so re-idded results still display faithfully. Secondary and
+     shard provenance stay dropped: display of results is
+     AutoFormat and the tile-id references are invalidated. */
+  let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...IdTagged.IdTag.mk_internal([Id.mk()]),
+    lexeme: tag.lexeme,
+  };
   let f:
     'a.
     (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
@@ -556,19 +564,28 @@ let (replace_all_ids, replace_all_ids_typ) = {
     (continue, exp) =>
       {
         ...exp,
-        annotation: {
-          /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
-             so re-idded results still display faithfully. Secondary and
-             shard provenance stay dropped: display of results is
-             AutoFormat and the tile-id references are invalidated. */
-          ...IdTagged.IdTag.mk_internal([Id.mk()]),
-          lexeme: exp.annotation.lexeme,
-        },
+        annotation: fresh(exp.annotation),
       }
       |> continue;
   (
-    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_label=f,
+      ~f_eq=fresh,
+    ),
+    Typ.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_label=f,
+      ~f_eq=fresh,
+    ),
   );
 };
 

@@ -24,6 +24,7 @@ let continue = x => x;
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
        ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
        t
      ) =>
@@ -91,15 +92,17 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
+/* map_eq maps a labeled entry's `=` annotation, which no term holds */
 let map_tuple_entry =
     (
+      map_eq: IdTagged.IdTag.t => IdTagged.IdTag.t,
       map_label: label_t => label_t,
       map_value: 'e => 'e,
       entry: Grammar.tuple_entry(IdTagged.IdTag.t, 'e),
     )
     : Grammar.tuple_entry(IdTagged.IdTag.t, 'e) =>
   switch (entry) {
-  | Labeled(eq, l, v) => Labeled(eq, map_label(l), map_value(v))
+  | Labeled(eq, l, v) => Labeled(map_eq(eq), map_label(l), map_value(v))
   | Unlabeled(v) => Unlabeled(map_value(v))
   };
 
@@ -118,6 +121,7 @@ module rec Any: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -137,6 +141,7 @@ module rec Any: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x: any_t,
       ) => {
@@ -154,6 +159,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -170,6 +176,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -186,6 +193,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -202,6 +210,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -218,6 +227,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -237,6 +247,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -253,6 +264,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -269,6 +281,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -285,6 +298,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_label,
+            ~f_eq,
             ~f_any,
             x,
           ),
@@ -312,6 +326,7 @@ and Exp: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -335,6 +350,7 @@ and Exp: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -349,6 +365,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let pat_map_term =
@@ -362,6 +379,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let typ_map_term =
@@ -375,6 +393,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let tpat_map_term =
@@ -388,6 +407,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let any_map_term =
@@ -401,6 +421,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let mpat_map_term =
@@ -414,6 +435,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let label_map_term =
@@ -427,6 +449,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let flt_map_term =
@@ -468,7 +491,10 @@ and Exp: {
         | TypFun(tp, e, f) => TypFun(tpat_map_term(tp), exp_map_term(e), f)
         | Tuple(xs) =>
           Tuple(
-            List.map(~f=map_tuple_entry(label_map_term, exp_map_term), xs),
+            List.map(
+              ~f=map_tuple_entry(f_eq, label_map_term, exp_map_term),
+              xs,
+            ),
           )
         | TupleExtension(e1, e2) =>
           TupleExtension(exp_map_term(e1), exp_map_term(e2))
@@ -488,7 +514,10 @@ and Exp: {
         | DeferredAp(e, es) =>
           DeferredAp(
             exp_map_term(e),
-            List.map(~f=map_tuple_entry(label_map_term, exp_map_term), es),
+            List.map(
+              ~f=map_tuple_entry(f_eq, label_map_term, exp_map_term),
+              es,
+            ),
           )
         | If(e1, e2, e3) =>
           If(exp_map_term(e1), exp_map_term(e2), exp_map_term(e3))
@@ -529,6 +558,7 @@ and Exp: {
                   ~f_sig,
                   ~f_mpat,
                   ~f_label,
+                  ~f_eq,
                   ~f_any,
                 ),
               items,
@@ -562,6 +592,7 @@ and Pat: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -583,6 +614,7 @@ and Pat: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -597,6 +629,7 @@ and Pat: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let typ_map_term =
@@ -610,6 +643,7 @@ and Pat: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let any_map_term =
@@ -623,6 +657,7 @@ and Pat: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let label_map_term =
@@ -636,6 +671,7 @@ and Pat: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({term, _} as exp: t) => {
@@ -655,7 +691,10 @@ and Pat: {
         | Cons(e1, e2) => Cons(pat_map_term(e1), pat_map_term(e2))
         | Tuple(xs) =>
           Tuple(
-            List.map(~f=map_tuple_entry(label_map_term, pat_map_term), xs),
+            List.map(
+              ~f=map_tuple_entry(f_eq, label_map_term, pat_map_term),
+              xs,
+            ),
           )
         | Parens(e) => Parens(pat_map_term(e))
         | Projector(data, p) => Projector(data, pat_map_term(p))
@@ -684,6 +723,7 @@ and Typ: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -707,6 +747,7 @@ and Typ: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -721,6 +762,7 @@ and Typ: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let any_map_term =
@@ -734,6 +776,7 @@ and Typ: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let tpat_map_term =
@@ -747,6 +790,7 @@ and Typ: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let exp_map_term =
@@ -760,6 +804,7 @@ and Typ: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let label_map_term =
@@ -773,6 +818,7 @@ and Typ: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({term, _} as exp: t) => {
@@ -792,7 +838,10 @@ and Typ: {
           Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
         | Prod(xs) =>
           Prod(
-            List.map(~f=map_tuple_entry(label_map_term, typ_map_term), xs),
+            List.map(
+              ~f=map_tuple_entry(f_eq, label_map_term, typ_map_term),
+              xs,
+            ),
           )
         | Parens(e) => Parens(typ_map_term(e))
         | Projector(data, t) => Projector(data, typ_map_term(t))
@@ -850,6 +899,7 @@ and Typ: {
                   ~f_sig,
                   ~f_mpat,
                   ~f_label,
+                  ~f_eq,
                   ~f_any,
                 ),
               items,
@@ -877,6 +927,7 @@ and TPat: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -900,6 +951,7 @@ and TPat: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -914,6 +966,7 @@ and TPat: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({term, _} as exp: t) => {
@@ -952,6 +1005,7 @@ and Rul: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -973,6 +1027,7 @@ and Rul: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -987,6 +1042,7 @@ and Rul: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let pat_map_term =
@@ -1000,6 +1056,7 @@ and Rul: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let any_map_term =
@@ -1013,6 +1070,7 @@ and Rul: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({term, _} as exp: t) => {
@@ -1051,6 +1109,7 @@ and Mod: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -1072,6 +1131,7 @@ and Mod: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -1086,6 +1146,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let pat_map_term =
@@ -1099,6 +1160,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let typ_map_term =
@@ -1112,6 +1174,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let tpat_map_term =
@@ -1125,6 +1188,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let any_map_term =
@@ -1138,6 +1202,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let mpat_map_term =
@@ -1151,6 +1216,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({term, _} as m: t) => {
@@ -1186,6 +1252,7 @@ and Sig: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -1207,6 +1274,7 @@ and Sig: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -1221,6 +1289,7 @@ and Sig: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let typ_map_term =
@@ -1234,6 +1303,7 @@ and Sig: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let tpat_map_term =
@@ -1247,6 +1317,7 @@ and Sig: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let any_map_term =
@@ -1260,6 +1331,7 @@ and Sig: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({term, _} as s: t) => {
@@ -1294,6 +1366,7 @@ and MPat: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -1315,6 +1388,7 @@ and MPat: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -1330,6 +1404,7 @@ and MPat: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let typ_map_term =
@@ -1343,6 +1418,7 @@ and MPat: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec rec_call = ({term, _} as mp: t) => {
@@ -1376,6 +1452,7 @@ and Label: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -1397,6 +1474,7 @@ and Label: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
         x,
       ) => {
@@ -1411,6 +1489,7 @@ and Label: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({term, _} as l: t) => {
@@ -1442,6 +1521,7 @@ and StepperFilterKind: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -1474,6 +1554,7 @@ and StepperFilterKind: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_label=continue,
+        ~f_eq=Fun.id,
         ~f_any=continue,
       ) => {
     let exp_map_term =
@@ -1487,6 +1568,7 @@ and StepperFilterKind: {
         ~f_sig,
         ~f_mpat,
         ~f_label,
+        ~f_eq,
         ~f_any,
       );
     (
