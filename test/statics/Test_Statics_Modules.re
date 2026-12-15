@@ -673,23 +673,24 @@ let test_module_rebound_qualified_follows_later =
     Some(int()),
   );
 
-/* Known bug, as with any shadowed type name: an outer sum's constructor is
-   accepted where the module's sum of the same name is expected, and the
-   match then gets stuck. `type Dir = + A + B in type Dir = + N + E in let d :
-   Dir = A in 1` is accepted the same way, without modules. Issue #2751 is fixed on dev (#2732), which this
-   branch does not contain yet; drop the skip once it does. */
-let test_known_bug_shadowed_sum_name =
-  skip_known_bug(
-    "An outer sum's constructor passes as a module's sum of the same name",
+/* As with any shadowed type name (#2751, fixed by #2732): an outer sum's
+   constructor is not accepted where the module's sum of the same name is
+   expected. The opened Dir is renamed apart from the outer one, so f(A) is
+   the one error. */
+let test_error_shadowed_sum_name =
+  reports_errors(
+    1,
+    "An outer sum's constructor does not pass as a module's sum of the same name",
     {|type Dir = + A + B in module Common = { type Dir = + N + E } in let f = fun (d : Dir) -> case d | N => 1 | E => 2 end in f(A)|},
   );
 
-/* Known bug, the same family (#2751, fixed on dev by #2732): a module rebound
-   with a different Dir lets a value of the old Dir pass as the new one, and it
-   runs to `N:(S + W)`. */
-let test_known_bug_rebound_module_sum =
-  skip_known_bug(
-    "A rebound module name lets an old sum's value pass as the new one",
+/* The same family: a module rebound with a different Dir does not let a
+   value of the old Dir pass as the new one (it used to run to
+   `N:(S + W)`). */
+let test_error_rebound_module_sum =
+  reports_errors(
+    1,
+    "A rebound module name does not let an old sum's value pass as the new one",
     {|module Inner = { type Dir = + N + E } in let x : Inner.Dir = N in module Inner = { type Dir = + S + W } in let y : Inner.Dir = x in y|},
   );
 
@@ -1305,8 +1306,8 @@ let tests = (
     test_module_sum_expected_type_picks_constructor,
     test_error_nested_module_sum_constructors,
     test_module_rebound_qualified_follows_later,
-    test_known_bug_shadowed_sum_name,
-    test_known_bug_rebound_module_sum,
+    test_error_shadowed_sum_name,
+    test_error_rebound_module_sum,
     test_error_module_sum_not_exhaustive,
     test_module_sum_redefined_later_wins,
     test_error_module_sum_redefined_not_exhaustive,
