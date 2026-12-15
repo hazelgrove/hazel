@@ -49,6 +49,28 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   );
 };
 
+/* A segment laid out to a width, broken over lines and indented, so it
+   reads down and not across. A layout that fails (the prettifier's Failure
+   or Invalid_argument) leaves the segment as it was, on one line, rather
+   than losing the view; other exceptions, such as running out of stack or
+   memory, are not hidden. */
+let lay_out = (~width: int, segment: Segment.t): Segment.t =>
+  try(PrettySegment.prettify(~width, segment)) {
+  | Failure(_)
+  | Invalid_argument(_) => segment
+  };
+
+/* How many columns of code fit across the window: its width less a
+   panel's padding and scrollbar (64px), and a few columns for the words a
+   type follows (":", "lifted to"). Both inspectors lay types out to it. */
+let window_columns = (globals: Globals.t): int => {
+  let px = float_of_int(Js_of_ocaml.Dom_html.window##.innerWidth) -. 64.;
+  /* a zero column width (before the font is measured) would divide to
+     infinity */
+  let col_width = Float.max(1., globals.font_metrics.col_width);
+  int_of_float(px /. col_width) - 4;
+};
+
 let view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) =>
   typ |> TypToSegment.typ_to_segment(~settings) |> view_segment(~globals);
 

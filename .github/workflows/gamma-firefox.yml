@@ -1,0 +1,53 @@
+# (PR #2698) Gamma in real Firefox, where it snaps its scroll (scroll-snap-type: y mandatory, each entry aligned
+# at its end): scripts/gamma_scroll_firefox.py unfolds a long entry and checks that its first line can be scrolled
+# into view. Also the Static checks, which ci.yml skips while the PR is a draft.
+name: Gamma in Firefox
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "context-inspector-long-types"
+
+concurrency:
+  group: gamma-firefox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build Release
+        run: |
+          export DUNE_CACHE=enabled
+          make release
+      - name: Serve the build
+        run: |
+          cd _build/default/src/web/www
+          nohup python3 -m http.server 8000 --bind 127.0.0.1 > $GITHUB_WORKSPACE/serve.log 2>&1 &
+          for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/', timeout=2)" && break; sleep 1; done
+      - name: Unfold ColorRoles in Gamma and scroll to its first line
+        run: |
+          firefox --version; geckodriver --version | head -1
+          python3 scripts/gamma_scroll_firefox.py --port 8000 --out gamma-ff 2>&1 | tee gamma-ff.log
+          exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: gamma-firefox
+          path: |
+            gamma-ff
+            gamma-ff.log
+            serve.log
+
+  Static:
+    uses: ./.github/workflows/checks.yml
+    with:
+      run-static: true
+      run-full: false
+      upload-coverage: false
