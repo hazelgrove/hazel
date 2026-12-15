@@ -32,9 +32,14 @@
 
 open Engine
 
+(* Every node carries its subtree's number of keys, first, so that [Proj.Field 0] is the size of a branch and of a leaf
+   alike: [size] reads it from the root in one projected get, and a lookup's projected gets (a child's handle, a leaf's
+   value under a key) do not see it change. The sizes are aux data, as a level tree's are: a new version's nodes on its
+   key's path are made anew anyway, so keeping them costs nothing extra. *)
 type 'v node =
-  | Branch of 'v node cell * 'v node cell  (** the subtrees for bit 0 and bit 1, by handle *)
-  | Leaf of (Symbol.t * 'v) Stdlib.List.t  (** at the full depth: the keys here and their values, sorted by key *)
+  | Branch of int * 'v node cell * 'v node cell  (** the keys below; the subtrees for bit 0 and bit 1, by handle *)
+  | Leaf of int * (Symbol.t * 'v) Stdlib.List.t
+      (** at the full depth: the number of keys here; the keys and their values, sorted by key *)
 
 (** A version of a map: its name, its depth and its root's cell. *)
 type 'v t = { name : Symbol.t; depth : int; root : 'v node cell }
@@ -63,8 +68,8 @@ let depth_for ?current n =
 (* the empty map's cells at [path] and below, every one, the leaves first *)
 let rec empty_node name depth path : 'v node cell =
   let contents =
-    if String.length path - 1 = depth then Leaf []
-    else Branch (empty_node name depth (path ^ "0"), empty_node name depth (path ^ "1"))
+    if String.length path - 1 = depth then Leaf (0, [])
+    else Branch (0, empty_node name depth (path ^ "0"), empty_node name depth (path ^ "1"))
   in
   cell (node_name name path) contents
 
@@ -85,21 +90,25 @@ let rec update k op = function
       else if c = 0 then match op with Set v -> (k, v) :: rest | Remove -> rest
       else kv :: update k op rest
 
-(* the version [name]'s cell at [path] on [k]'s path, from [old], the previous version's cell there; a put of contents
-   equal to what the cell holds already changes nothing and signals nothing *)
-let rec version_node name path k op (old : 'v node cell) : 'v node cell =
-  let contents =
+(* the version [name]'s cell at [path] on [k]'s path, from [old], the previous version's cell there, and the change in
+   the number of keys below it (1, 0 or -1); a put of contents equal to what the cell holds already changes nothing and
+   signals nothing *)
+let rec version_node name path k op (old : 'v node cell) : 'v node cell * int =
+  let contents, delta =
     match get old with
-    | Leaf kvs -> Leaf (update k op kvs)
-    | Branch (l, r) ->
+    | Leaf (n, kvs) ->
+        let kvs' = update k op kvs in
+        let d = Stdlib.List.length kvs' - n in
+        (Leaf (n + d, kvs'), d)
+    | Branch (n, l, r) ->
         let b = bit k (String.length path - 1) in
         let path' = path ^ if b = 0 then "0" else "1" in
-        let child = version_node name path' k op (if b = 0 then l else r) in
-        if b = 0 then Branch (child, r) else Branch (l, child)
+        let child, d = version_node name path' k op (if b = 0 then l else r) in
+        ((if b = 0 then Branch (n + d, child, r) else Branch (n + d, l, child)), d)
   in
-  cell (node_name name path) contents
+  (cell (node_name name path) contents, delta)
 
-let change m ~name k op = { m with name; root = version_node name "/" k op m.root }
+let change m ~name k op = { m with name; root = fst (version_node name "/" k op m.root) }
 
 (** [add m ~name k v]: [m] with [k] bound to [v], a new version named [name]: the cells on [k]'s path, [depth + 1] of
     them, the rest shared with [m]. Made again with the same name and an equal value, it changes nothing; with a new
@@ -115,14 +124,18 @@ let remove m ~name k : 'v t = change m ~name k Remove
     projected get: from a branch the child taken, from the leaf the value under [k]. *)
 let find (m : 'v t) (k : Symbol.t) : 'v option =
   let rec go node i =
-    if i = m.depth then (get_at node [ Proj.Field 0; Proj.key k ] : 'v option)
-    else go (get_at node [ Proj.Field (bit k i) ] : 'v node cell) (i + 1)
+    if i = m.depth then (get_at node [ Proj.Field 1; Proj.key k ] : 'v option)
+    else go (get_at node [ Proj.Field (1 + bit k i) ] : 'v node cell) (i + 1)
   in
   go m.root 0
 
+(** [size m]: the number of keys bound in [m], read from its root's stored count by one projected get, so a reader of
+    the size is signaled only when the count changes, not when a value does. *)
+let size (m : 'v t) : int = get_at m.root [ Proj.Field 0 ]
+
 (** Every binding, in path order (bit 0 first) and within a leaf by key: it reads every cell, [2^depth] leaves. *)
 let bindings (m : 'v t) : (Symbol.t * 'v) Stdlib.List.t =
-  let rec go node acc = match get node with Leaf kvs -> kvs :: acc | Branch (l, r) -> go l (go r acc) in
+  let rec go node acc = match get node with Leaf (_, kvs) -> kvs :: acc | Branch (_, l, r) -> go l (go r acc) in
   Stdlib.List.concat (go m.root [])
 
 (* ---- filtering, keeping every path *)
@@ -131,11 +144,17 @@ let bindings (m : 'v t) : (Symbol.t * 'v) Stdlib.List.t =
     (none shortened): a cell for each of [m]'s. *)
 let filter (m : 'v t) ~name (keep : Symbol.t -> 'v -> bool) : 'v t =
   let rec go (old : 'v node cell) path =
-    let contents =
+    let contents, n =
       match get old with
-      | Leaf kvs -> Leaf (Stdlib.List.filter (fun (k, v) -> keep k v) kvs)
-      | Branch (l, r) -> Branch (go l (path ^ "0"), go r (path ^ "1"))
+      | Leaf (_, kvs) ->
+          let kvs' = Stdlib.List.filter (fun (k, v) -> keep k v) kvs in
+          let n = Stdlib.List.length kvs' in
+          (Leaf (n, kvs'), n)
+      | Branch (_, l, r) ->
+          let l', nl = go l (path ^ "0") in
+          let r', nr = go r (path ^ "1") in
+          (Branch (nl + nr, l', r'), nl + nr)
     in
-    cell (node_name name path) contents
+    (cell (node_name name path) contents, n)
   in
-  { m with name; root = go m.root "/" }
+  { m with name; root = fst (go m.root "/") }

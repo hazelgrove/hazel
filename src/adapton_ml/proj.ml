@@ -52,7 +52,10 @@ let rec assoc k l =
 let rec apply (p : t) (v : Obj.t) : Obj.t option =
   match p with
   | [] -> Some v
-  | s :: rest -> Option.bind (step s v) (apply rest)
+  | [ s ] -> step s v
+  | s :: rest -> ( match step s v with None -> None | Some x -> apply rest x)
+(* (no [Option.bind (step s v) (apply rest)]: its partial application was a closure allocated at every step of every
+   projected get) *)
 
 and step s v =
   match s with

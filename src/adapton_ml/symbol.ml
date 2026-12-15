@@ -48,10 +48,60 @@ let geometric_pack (h : int64) =
   done;
   !out
 
+(* The printed form is written into one scratch buffer, reused by every [make], and hashed where it lies: a new symbol
+   allocates its record, its kind and its hash's box, no string (a fresh Buffer, its growth and its contents copied
+   were about 30 words a symbol). *)
+let scratch = ref (Bytes.create 256)
+let pos = ref 0
+
+let room n =
+  if !pos + n > Bytes.length !scratch then begin
+    let b = Bytes.create (max (2 * Bytes.length !scratch) (!pos + n)) in
+    Bytes.blit !scratch 0 b 0 !pos;
+    scratch := b
+  end
+
+let put_char c =
+  room 1;
+  Bytes.unsafe_set !scratch !pos c;
+  incr pos
+
+let put_string s =
+  let n = String.length s in
+  room n;
+  Bytes.blit_string s 0 !scratch !pos n;
+  pos := !pos + n
+
+(* [string_of_int n]'s digits *)
+let rec put_int n =
+  if n < 0 then
+    if n = min_int then put_string (string_of_int n)
+    else begin
+      put_char '-';
+      put_int (-n)
+    end
+  else begin
+    if n >= 10 then put_int (n / 10);
+    put_char (Char.unsafe_chr (48 + (n mod 10)))
+  end
+
+let rec write = function
+  | Nat n -> put_int n
+  | Text s -> put_string s
+  | Call (f, a) ->
+      write f.kind;
+      put_char '(';
+      write a.kind;
+      put_char ')'
+  | Tag (f, a) ->
+      write f.kind;
+      put_char '-';
+      write a.kind
+
 let make kind =
-  let b = Buffer.create 16 in
-  print b kind;
-  let h64 = Siphash.hash (Buffer.contents b) in
+  pos := 0;
+  write kind;
+  let h64 = Siphash.hash_sub !scratch !pos in
   { h = Int64.to_int h64; level = geometric_pack h64; kind }
 
 (** A natural number as a symbol (Fumola: [3]). *)
