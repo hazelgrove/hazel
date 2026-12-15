@@ -12,8 +12,9 @@
 # `pull_request` listens ONLY to `ready_for_review` on purpose: normal PR
 # pushes already trigger `push` (listening to opened/synchronize would run
 # twice on every commit), while converting a draft PR to ready produces no
-# `push` event and must re-run `Static checks` + `Fast checks` on the head
-# commit so the dev ruleset's required checks are satisfied.
+# `push` event and must run `Static checks`, which a draft's push run skips, on
+# the head commit so the dev ruleset's required checks are satisfied. It runs
+# only that: the push run already ran `Fast checks` on the same commit.
 #
 # There is no `paths` filter on purpose: CSS-only and docs-only commits must
 # still report the required checks so PRs never stall entering the merge queue.
@@ -29,18 +30,21 @@ on:
   merge_group:
 
 concurrency:
-  # Feature branches and same-repo ready_for_review runs share a per-branch
-  # group with cancel-in-progress so superseded pushes (or a draft run when the
-  # PR becomes ready) stop immediately. Merge-queue runs and pushes to dev get
-  # unique, non-cancelling groups so they are never cancelled or queue-evicted.
-  # Fork PRs hitting ready_for_review are skipped below and get a unique group
-  # so they cannot cancel an in-repo branch of the same name.
+  # Feature-branch pushes share a per-branch group with cancel-in-progress so
+  # superseded pushes stop immediately. Same-repo ready_for_review runs get a
+  # per-branch group of their own: sharing the push group would cancel a push
+  # run still checking the same commit, leaving a cancelled (red) suite on the
+  # PR. Merge-queue runs and pushes to dev get unique, non-cancelling groups so
+  # they are never cancelled or queue-evicted. Fork PRs hitting ready_for_review
+  # are skipped below and get a unique group so they cannot cancel an in-repo
+  # branch of the same name.
   group: >-
     ${{
     github.event_name == 'merge_group' && format('ci-merge-group-{0}', github.run_id) ||
     (github.event_name == 'push' && github.ref == 'refs/heads/dev') && format('ci-dev-{0}', github.run_id) ||
     (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('ci-fork-skip-{0}', github.run_id) ||
-    format('ci-branch-{0}', github.event_name == 'pull_request' && github.head_ref || github.ref_name)
+    github.event_name == 'pull_request' && format('ci-ready-{0}', github.head_ref) ||
+    format('ci-branch-{0}', github.ref_name)
     }}
   cancel-in-progress: >-
     ${{
@@ -107,5 +111,6 @@ jobs:
     uses: ./.github/workflows/checks.yml
     with:
       run-static: ${{ needs.classify.outputs.run-static != 'false' }}
+      run-fast: ${{ github.event_name != 'pull_request' }}
       run-full: ${{ github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
     secrets: inherit

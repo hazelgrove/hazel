@@ -3,9 +3,9 @@
 # entry points differ only in what triggers them.
 #
 # Three jobs, no `needs:` between them: they start together, and any can be
-# re-run alone. Callers toggle `Static checks` and `Full tests` via inputs
-# (draft PRs run only `Fast checks`; `Full tests` runs only on `dev` and in the
-# merge queue). `Static checks` (formatting and strict warnings) is split from
+# re-run alone. Callers toggle each via inputs (draft PRs run only `Fast
+# checks`, marking one ready runs only `Static checks`; `Full tests` runs only
+# on `dev` and in the merge queue). `Static checks` (formatting and strict warnings) is split from
 # `Fast checks` (the quick suite) even though each job re-installs the
 # toolchain: the warnings check builds in the release profile and the quick
 # suite in the dev profile, so they share no build output, and running them
@@ -21,6 +21,13 @@ on:
         description: >
           Run Static checks (formatting and strict warnings). Off for draft
           PRs; re-run when a PR is marked ready for review.
+        type: boolean
+        default: true
+      run-fast:
+        description: >
+          Run Fast checks (the quick suite). Off only for the run ci.yml makes
+          when a PR is marked ready for review: the branch's push run already
+          ran them on that commit.
         type: boolean
         default: true
       run-full:
@@ -72,6 +79,7 @@ jobs:
 
   Fast:
     name: Fast checks
+    if: ${{ inputs.run-fast }}
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
