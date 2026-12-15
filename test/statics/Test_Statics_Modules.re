@@ -1055,11 +1055,11 @@ let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
 x|},
   );
 
-/* [P.A]'s [B] is [M]'s item, Int, but is read against the later alias
-   [B], Bool: false errors. */
+/* [P.A]'s [B] is [M]'s item, Int. [M]'s [B] is opened after [M], so the
+   later alias [B], Bool, is renamed apart and does not capture it. */
 let test_nested_module_type_keeps_enclosing_item =
-  skip_known_bug(
-    ~fixed_errors=0,
+  reports_errors(
+    0,
     "A nested module's type naming an item of its enclosing module is not captured by a later alias",
     {|module M = { type B = Int; module P = { type A = B } } in
 type B = Bool in
@@ -1068,11 +1068,11 @@ z + 1|},
   );
 
 /* [L]'s [A] is [M]'s item, Int. A recursive type item is exported without
-   its earlier items expanded, so the later alias [A], Bool, captures it:
-   false errors. */
+   its earlier items expanded, but [M]'s [A] is opened after [M], so the
+   later alias [A], Bool, is renamed apart and does not capture it. */
 let test_module_recursive_type_keeps_earlier_item =
-  skip_known_bug(
-    ~fixed_errors=0,
+  reports_errors(
+    0,
     "A module's recursive type naming an earlier item of the module is not captured by a later alias",
     {|module M = { type A = Int; type L = Nil + Cons(A, L) } in
 type A = Bool in
