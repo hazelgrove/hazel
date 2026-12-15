@@ -7,7 +7,7 @@ on:
     branches: ["trial/1018-gw-load2", "trial/1018-gw-ab-*"]
   workflow_dispatch:
 env:
-  BASE: a0eeb82d80
+  BASE: 73b05d145e
 jobs:
   AB:
     runs-on: ubuntu-latest

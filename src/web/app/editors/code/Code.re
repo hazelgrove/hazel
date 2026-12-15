@@ -471,9 +471,20 @@ let view_chunked =
     |> Array.of_list;
   let drv_sorts = (drv: list((Id.t, Sort.t))) =>
     drv |> List.map(((id, s)) => refine_sort(id, s)) |> Array.of_list;
+  /* (^ticket(1018)) a chunk off screen is not laid out or painted until it
+     comes near (content-visibility), standing in at its measured height: a
+     big editor's first frame laid out every line of it */
+  let skip_style = (ch: Measured.chunk) =>
+    Attr.create(
+      "style",
+      Printf.sprintf(
+        "content-visibility:auto;contain-intrinsic-block-size:auto %.2fpx",
+        float_of_int(ch.c_height) *. font_metrics.row_height,
+      ),
+    );
   let render = (ch: Measured.chunk, final: bool): t =>
     span(
-      ~attrs=[Attr.class_("code-chunk")],
+      ~attrs=[Attr.class_("code-chunk"), skip_style(ch)],
       view_tokens(
         ~measured,
         ~settings,
