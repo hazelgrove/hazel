@@ -62,6 +62,18 @@ module TempGrammar =
         lexeme: None,
       };
   });
+
+/* The function tests build their terms directly, so none of them has to
+   take a parsed term apart. Each call mints fresh ids. */
+let fun_ = (p: Pat.t, body: Exp.t, t: option(Typ.t)): Exp.t =>
+  IdTagged.FreshGrammar.Exp.fn(p, body, t, None);
+let var_x = (): Exp.t => IdTagged.FreshGrammar.Exp.var("x");
+let pat_x = (): Pat.t => IdTagged.FreshGrammar.Pat.var("x");
+let typ_int = (): Typ.t => IdTagged.FreshGrammar.Typ.int();
+/* (p : t), as the parser builds a written parameter ascription. */
+let ascribed = (p: Pat.t, t: Typ.t): Pat.t =>
+  IdTagged.FreshGrammar.Pat.(parens(asc(p, t)));
+
 let tests = (
   "ExpToSegment",
   [
@@ -83,9 +95,17 @@ let tests = (
     test_case(
       "A variant's tuple payload is in its application's parentheses",
       `Quick,
-      () =>
-      switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
-      | Some({term: Asc(_, {term: Parens(t), _}), _}) =>
+      () => {
+        let t =
+          IdTagged.FreshGrammar.Typ.(
+            sum([
+              Variant(
+                "R",
+                ConstructorMap.empty_variant_ann,
+                Some(prod([float(), float()])),
+              ),
+            ])
+          );
         check(
           string,
           "type",
@@ -93,9 +113,8 @@ let tests = (
           print_seg(
             TypToSegment.typ_to_segment(~settings=exp_to_segment_settings, t),
           ),
-        )
-      | _ => Alcotest.fail("Failed to parse the ascription")
-      }
+        );
+      },
     ),
     test_case(
       "A function's parameter type wraps each ascription in one pair of parentheses",
@@ -104,87 +123,44 @@ let tests = (
       /* Elaboration keeps the written ascription in the pattern and also
          records the parameter type on the Fun; both print as ascriptions. */
       =>
-        switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
-        | Some(
-            {
-              term:
-                Fun(
-                  {term: Parens({term: Asc(_, t), _}), _} as p,
-                  body,
-                  None,
-                  name,
-                ),
-              _,
-            } as e,
-          ) =>
-          check(
-            string,
-            "function",
-            "fun (x:(Int)):(Int) -> x",
-            print_seg(
-              exp_to_segment({
-                ...e,
-                term: Fun(p, body, Some(t), name),
-              }),
+        check(
+          string,
+          "function",
+          "fun (x:(Int)):(Int) -> x",
+          print_seg(
+            exp_to_segment(
+              fun_(ascribed(pat_x(), typ_int()), var_x(), Some(typ_int())),
             ),
-          )
-        | _ => Alcotest.fail("Failed to parse the function")
-        }
+          ),
+        )
       ),
     test_case(
       "A function's ascriptions are omitted when show_ascriptions is false",
       `Quick,
       () =>
-      switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
-      | Some({term: Fun(p, body, None, name), _} as e) =>
-        let t =
-          switch (p.term) {
-          | Parens({term: Asc(_, t), _}) => t
-          | _ => Alcotest.fail("Expected an ascribed pattern")
-          };
-        check(
-          string,
-          "function",
-          "fun (x) -> x",
-          print_seg(
-            ExpToSegment.exp_to_segment(
-              ~settings={
-                ...exp_to_segment_settings,
-                show_ascriptions: false,
-              },
-              {
-                ...e,
-                term: Fun(p, body, Some(t), name),
-              },
-            ),
+      check(
+        string,
+        "function",
+        "fun (x) -> x",
+        print_seg(
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...exp_to_segment_settings,
+              show_ascriptions: false,
+            },
+            fun_(ascribed(pat_x(), typ_int()), var_x(), Some(typ_int())),
           ),
-        );
-      | _ => Alcotest.fail("Failed to parse the function")
-      }
+        ),
+      )
     ),
     test_case(
       "A function's parameter type alone prints as one ascription", `Quick, () =>
-      switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
-      | Some(
-          {
-            term:
-              Fun({term: Parens({term: Asc(p, t), _}), _}, body, _, name),
-            _,
-          } as e,
-        ) =>
-        check(
-          string,
-          "function",
-          "fun x:(Int) -> x",
-          print_seg(
-            exp_to_segment({
-              ...e,
-              term: Fun(p, body, Some(t), name),
-            }),
-          ),
-        )
-      | _ => Alcotest.fail("Failed to parse the function")
-      }
+      check(
+        string,
+        "function",
+        "fun x:(Int) -> x",
+        print_seg(exp_to_segment(fun_(pat_x(), var_x(), Some(typ_int())))),
+      )
     ),
     test_case("A function without a parameter type is unchanged", `Quick, () =>
       switch (Parser.to_term("fun x -> x", ~root=Exp)) {
@@ -201,75 +177,50 @@ let tests = (
     test_case(
       "An elaborated function with an unknown parameter type prints it",
       `Quick,
-      () =>
-      switch (Parser.to_term("fun x -> x", ~root=Exp)) {
-      | Some({term: Fun(p, body, _, name), _} as e) =>
-        /* Elaboration always fills the Fun's type slot, with Unknown when
-           the parameter is unannotated; this is the shape the result view
-           prints. */
+      ()
+      /* Elaboration always fills the Fun's type slot, with Unknown when the
+         parameter is unannotated; this is the shape the result view
+         prints. */
+      =>
         check(
           string,
           "function",
           "fun x:(?) -> x",
           print_seg(
-            exp_to_segment({
-              ...e,
-              term: Fun(p, body, Some(Typ.fresh(Unknown(Internal))), name),
-            }),
+            exp_to_segment(
+              fun_(pat_x(), var_x(), Some(Typ.fresh(Unknown(Internal)))),
+            ),
           ),
         )
-      | _ => Alcotest.fail("Failed to parse the function")
-      }
-    ),
+      ),
     test_case(
       "A function the printer parenthesizes prints its parameter type",
       `Quick,
-      () =>
-      switch (
-        Parser.to_term("fun x -> x", ~root=Exp),
-        Parser.to_term("f(1)", ~root=Exp),
-      ) {
-      | (
-          Some({term: Fun(p, body, _, name), _} as f),
-          Some({term: Ap(dir, _, arg), _} as ap),
-        ) =>
+      () => {
         /* An applied function, as the stepper shows it: the printer wraps
            the Fun in parentheses and folds its parameter type into p. */
-        let f: Exp.t = {
-          ...f,
-          term: Fun(p, body, Some(Typ.fresh(Atom(Atom.Int))), name),
-        };
+        let f = fun_(pat_x(), var_x(), Some(typ_int()));
         check(
           string,
           "application",
           "(fun x:(Int) -> x)(1)",
           print_seg(
-            exp_to_segment({
-              ...ap,
-              term: Ap(dir, f, arg),
-            }),
+            exp_to_segment(
+              IdTagged.FreshGrammar.Exp.(ap(Forward, f, int(1))),
+            ),
           ),
         );
-      | _ => Alcotest.fail("Failed to parse the function or application")
-      }
+      },
     ),
-    test_case("Parenthesizing a function twice is stable", `Quick, () =>
-      switch (Parser.to_term("fun (x : Int) -> x", ~root=Exp)) {
-      | Some(
-          {
-            term:
-              Fun({term: Parens({term: Asc(p, t), _}), _}, body, _, name),
-            _,
-          } as e,
-        ) =>
-        /* Put the parameter type in the Fun's type slot so that
-           parenthesize folds it into the pattern. */
-        let e: Exp.t = {
-          ...e,
-          term: Fun(p, body, Some(t), name),
-        };
-        /* exp_to_segment parenthesizes once itself, so printing e shows
-           one pass and printing an already parenthesized e shows two. */
+    test_case(
+      "Parenthesizing a function twice is stable",
+      `Quick,
+      () => {
+        /* The parameter type is in the Fun's type slot, so parenthesize folds
+           it into the pattern. */
+        let e = fun_(pat_x(), var_x(), Some(typ_int()));
+        /* exp_to_segment parenthesizes once itself, so printing e shows one
+           pass and printing an already parenthesized e shows two. */
         let one_pass = print_seg(exp_to_segment(e));
         let two_passes =
           print_seg(
@@ -284,8 +235,7 @@ let tests = (
           );
         check(string, "one pass", "fun x:(Int) -> x", one_pass);
         check(string, "two passes", one_pass, two_passes);
-      | _ => Alcotest.fail("Failed to parse the function")
-      }
+      },
     ),
     test_case(
       "A pattern ascription with a tuple type prints one pair of parentheses",
@@ -307,28 +257,17 @@ let tests = (
     test_case(
       "A function's tuple parameter type prints one pair of parentheses",
       `Quick,
-      () =>
-      switch (Parser.to_term("fun ((a, b) : (Int, Int)) -> a", ~root=Exp)) {
-      | Some(
-          {
-            term:
-              Fun({term: Parens({term: Asc(p, t), _}), _}, body, _, name),
-            _,
-          } as e,
-        ) =>
+      () => {
+        open IdTagged.FreshGrammar;
+        let p = Pat.tuple([Pat.var("a"), Pat.var("b")]);
+        let t = Typ.prod([typ_int(), typ_int()]);
         check(
           string,
           "function",
           "fun (a, b):(Int, Int) -> a",
-          print_seg(
-            exp_to_segment({
-              ...e,
-              term: Fun(p, body, Some(t), name),
-            }),
-          ),
-        )
-      | _ => Alcotest.fail("Failed to parse the function")
-      }
+          print_seg(exp_to_segment(fun_(p, Exp.var("a"), Some(t)))),
+        );
+      },
     ),
     test_case(
       "An ascription to an already delimited type adds no parentheses",
