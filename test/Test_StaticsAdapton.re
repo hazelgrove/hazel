@@ -126,6 +126,237 @@ let rec lets = (e: Exp.t, acc) =>
 let ctx0 = Builtins.ctx_init(None);
 let analyses = ref(0);
 
+/* ---- Aggregation by reduction over the level tree of definitions (report 100's fair comparison) ----
+   DefStatics sums every item with the chain below it, in a second pass. Here the same outputs are reductions over the
+   level tree of definitions: a thunk per tree node combines its left subtree, its own definition and its right
+   subtree, so an edit re-runs only the thunks on its path to the root, and each output is its own tree of thunks, cut
+   off on its own. A list is kept as a tree (a rope): concatenating is one node. */
+type rope =
+  | RE
+  | RL(list(Id.t))
+  | RC(rope, rope);
+let rcat = (a: rope, b: rope): rope =>
+  switch (a, b) {
+  | (RE, x)
+  | (x, RE) => x
+  | _ => RC(a, b)
+  };
+let rleaf = (l: list(Id.t)): rope => List.is_empty(l) ? RE : RL(l);
+let rec rflat = (r: rope, acc: list(Id.t)): list(Id.t) =>
+  switch (r) {
+  | RE => acc
+  | RL(l) => l @ acc
+  | RC(a, b) => rflat(a, rflat(b, acc))
+  };
+
+/* sorted lists of names, as sets: a canonical form, so equal sets compare equal */
+let rec s_union = (a: list(string), b: list(string), acc: list(string)) =>
+  switch (a, b) {
+  | ([], rest)
+  | (rest, []) => List.rev_append(acc, rest)
+  | ([x, ...a'], [y, ...b']) =>
+    let c = String.compare(x, y);
+    c == 0
+      ? s_union(a', b', [x, ...acc])
+      : c < 0 ? s_union(a', b, [x, ...acc]) : s_union(a, b', [y, ...acc]);
+  };
+let rec s_diff = (a: list(string), b: list(string), acc: list(string)) =>
+  switch (a, b) {
+  | ([], _) => List.rev(acc)
+  | (rest, []) => List.rev_append(acc, rest)
+  | ([x, ...a'], [y, ...b']) =>
+    let c = String.compare(x, y);
+    c == 0
+      ? s_diff(a', b', acc)
+      : c < 0 ? s_diff(a', b, [x, ...acc]) : s_diff(a, b', acc);
+  };
+
+/* a stretch of the program's names: the names it uses from above it (DefStatics' s_free), the value names it binds,
+   whether it holds a hole, the binders settled as unused within it, and the binders not yet used or rebound in it */
+type names = {
+  nm_free: list(string),
+  nm_bound: list(string),
+  nm_holes: bool,
+  nm_sealed: rope,
+  nm_pending: list((string, list(Id.t))),
+};
+let names_empty = {
+  nm_free: [],
+  nm_bound: [],
+  nm_holes: false,
+  nm_sealed: RE,
+  nm_pending: [],
+};
+/* as DefStatics' summarize and own_unused: a binder is unused when no item below uses its name before a rebinding,
+   its name does not start with _, and nothing below holds a hole */
+let names_leaf = (it: DefStatics.item): names => {
+  nm_free: List.dedup_and_sort(it.d_free, ~compare=String.compare),
+  nm_bound:
+    List.dedup_and_sort(
+      DefStatics.var_names(it.d_exports),
+      ~compare=String.compare,
+    ),
+  nm_holes: List.mem(it.d_free, "$hole", ~equal=String.equal),
+  nm_sealed: RE,
+  nm_pending:
+    List.concat_map(it.d_exports, ~f=(entry: Ctx.entry) =>
+      switch (entry) {
+      | VarEntry({name, id, _}) =>
+        let name = TyVar.written(name);
+        List.mem(it.d_used, name, ~equal=String.equal)
+        || String.length(name) > 0
+        && Char.equal(name.[0], '_')
+          ? [] : [(name, [id, ...DefStatics.fun_wrapper_ids(it.d_node, id)])];
+      | _ => []
+      }
+    ),
+};
+let names_cat = (l: names, r: names): names => {
+  let (sealed, pending) =
+    r.nm_holes
+      ? ([], [])
+      : List.fold_left(
+          l.nm_pending,
+          ~init=([], []),
+          ~f=((sealed, pending), (name, ids)) =>
+          List.mem(r.nm_free, name, ~equal=String.equal)
+            ? (sealed, pending)
+            : List.mem(r.nm_bound, name, ~equal=String.equal)
+                ? (ids @ sealed, pending) : (sealed, [(name, ids), ...pending])
+        );
+  {
+    nm_free: s_union(l.nm_free, s_diff(r.nm_free, l.nm_bound, []), []),
+    nm_bound: s_union(l.nm_bound, r.nm_bound, []),
+    nm_holes: l.nm_holes || r.nm_holes,
+    nm_sealed:
+      rcat(
+        r.nm_holes ? RE : rcat(l.nm_sealed, rleaf(sealed)),
+        r.nm_sealed,
+      ),
+    nm_pending: List.rev_append(pending, r.nm_pending),
+  };
+};
+
+/* a tree node of a reduction: its left subtree's result, its own definition's (read from a cell), its right
+   subtree's, in that order; top-level functions, so the thunks keep their identity */
+let rope_node =
+    (
+      (l, c, r): (
+        option(Adapton.thunk(rope)),
+        Adapton.cell(rope),
+        option(Adapton.thunk(rope)),
+      ),
+    )
+    : rope => {
+  let a = Option.value_map(l, ~default=RE, ~f=Adapton.force);
+  let m = Adapton.get(c);
+  let b = Option.value_map(r, ~default=RE, ~f=Adapton.force);
+  rcat(rcat(a, m), b);
+};
+let names_node =
+    (
+      (l, c, r): (
+        option(Adapton.thunk(names)),
+        Adapton.cell(names),
+        option(Adapton.thunk(names)),
+      ),
+    )
+    : names => {
+  let a = Option.value_map(l, ~default=names_empty, ~f=Adapton.force);
+  let m = Adapton.get(c);
+  let b = Option.value_map(r, ~default=names_empty, ~f=Adapton.force);
+  names_cat(names_cat(a, m), b);
+};
+
+/* a reduction's tree, shaped as the loop's (Adapton.Loop.tree): in each range, the definition whose symbol has the
+   highest level (the first, on a tie) is the node, the ranges either side its subtrees. Each definition is the node
+   of one thunk: node.(c), with its children's definitions left.(c) and right.(c) (-1: none) */
+type agg('s) = {
+  ag_root: option(Adapton.thunk('s)),
+  ag_node: array(option(Adapton.thunk('s))),
+  ag_left: array(int),
+  ag_right: array(int),
+  ag_top: int,
+  ag_cells: array(Adapton.cell('s)),
+};
+let agg_make =
+    (
+      prefix: string,
+      f:
+        (
+          (
+            option(Adapton.thunk('s)),
+            Adapton.cell('s),
+            option(Adapton.thunk('s)),
+          )
+        ) =>
+        's,
+      syms: array(Adapton.Symbol.t),
+      ids: array(string),
+    )
+    : agg('s) => {
+  let n = Array.length(syms);
+  let cells: array(Adapton.cell('s)) =
+    Array.map(ids, ~f=id =>
+      Adapton.cell_at(Adapton.Symbol.text(prefix ++ "-" ++ id))
+    );
+  let node = Array.create(~len=n, None);
+  let left = Array.create(~len=n, -1);
+  let right = Array.create(~len=n, -1);
+  let rec go = (lo: int, hi: int) =>
+    if (lo >= hi) {
+      (None, (-1));
+    } else {
+      let split = ref(lo);
+      for (c in lo + 1 to hi - 1) {
+        if (Adapton.Symbol.level(syms[c])
+            > Adapton.Symbol.level(syms[split^])) {
+          split := c;
+        };
+      };
+      let c = split^;
+      let (l, li) = go(lo, c);
+      let (r, ri) = go(c + 1, hi);
+      let t =
+        Adapton.thunk(
+          Adapton.Symbol.call(Adapton.Symbol.text(prefix), syms[c]),
+          f,
+          (l, cells[c], r),
+        );
+      node[c] = Some(t);
+      left[c] = li;
+      right[c] = ri;
+      (Some(t), c);
+    };
+  let (root, top) = go(0, n);
+  {
+    ag_root: root,
+    ag_node: node,
+    ag_left: left,
+    ag_right: right,
+    ag_top: top,
+    ag_cells: cells,
+  };
+};
+let agg_force = (a: agg('s), empty: 's): 's =>
+  Option.value_map(a.ag_root, ~default=empty, ~f=Adapton.force);
+/* definition k and everything below it (DefStatics' sum for item k), on demand: k's own, its right subtree, then, for
+   each ancestor with k on its left, that ancestor's own and its right subtree: O(log n) subtrees, each a cached force */
+let agg_suffix = (a: agg('s), k: int, cat: ('s, 's) => 's, empty: 's): 's => {
+  let sub = (i: int) =>
+    i < 0
+      ? empty
+      : Option.value_map(a.ag_node[i], ~default=empty, ~f=Adapton.force);
+  let here = (c: int) => cat(Adapton.get(a.ag_cells[c]), sub(a.ag_right[c]));
+  let rec go = (c: int, outer: 's) =>
+    c < 0
+      ? outer
+      : k == c
+          ? cat(here(c), outer)
+          : k < c ? go(a.ag_left[c], cat(here(c), outer)) : go(a.ag_right[c], outer);
+  go(a.ag_top, empty);
+};
+
 /* one definition's statics: the let alone, its body a hole; the info, and the context at the hole */
 /* on the modular-editors (per-item) branch: whether a definition is analyzed by DefStatics' own item analysis
    (calc_plain_item: the hollow item through Statics.mk_unmemoized, elaboration included), so that Adapton replaces
@@ -147,7 +378,15 @@ let analyze = ((ctx, ann, p, def): (Ctx.t, IdTagged.IdTag.t, Pat.t, Exp.t)) => {
           ~ctx_in=ctx,
           e,
         );
-      (it.d_map, it.d_ctx_out);
+      (
+        it.d_map,
+        it.d_ctx_out,
+        Some((
+          rleaf(it.d_error_ids),
+          rleaf(it.d_warning_ids),
+          names_leaf(it),
+        )),
+      );
     }
     : {
   let (_, _, m) =
@@ -157,7 +396,7 @@ let analyze = ((ctx, ann, p, def): (Ctx.t, IdTagged.IdTag.t, Pat.t, Exp.t)) => {
     | Some(info) => Info.ctx_of(info)
     | None => ctx
     };
-  (m, ctx_out);
+  (m, ctx_out, None);
     };
 };
 
@@ -168,7 +407,7 @@ let incremental = (e: Exp.t): Ctx.t => {
     ~init=ctx0,
     ~f=(ctx, (let_e: Exp.t, p, def)) => {
       let name = Adapton.Symbol.text(Id.to_string(Exp.rep_id(let_e)));
-      let (_, ctx') =
+      let (_, ctx', _) =
         Adapton.memo(name, analyze, (ctx, let_e.annotation, p, def));
       ctx';
     },
@@ -215,9 +454,9 @@ let analyze_trie =
       | None => ctx
       }
     );
-  let (m, ctx_out) = analyze((ctx, ann, p, def));
+  let (m, ctx_out, extra) = analyze((ctx, ann, p, def));
   let fresh = List.length(ctx_out.entries) - List.length(ctx.entries);
-  (m, List.take(ctx_out.entries, fresh));
+  (m, List.take(ctx_out.entries, fresh), extra);
 };
 
 /* The trie's versions are named by the lets: the context after let [id] is the version ctx-<id>. The definitions are
@@ -242,12 +481,26 @@ let check_step =
   let prev = Adapton.get(before);
   /* the analysis in a thunk of its own: re-running a chunk, or a step only to copy a leaf beside an edited binding,
      reuses it */
-  let (_, entries) =
+  let (m, entries, extra) =
     Adapton.memo(
       Adapton.Symbol.text("analyze-" ++ id),
       analyze_trie,
       (prev, ann, p, def),
     );
+  /* (item mode) this definition's part of each aggregate, put in a cell the reductions read, and its infos, a cell
+     per node id: DefStatics' merged map. A put of an equal value is matched and signals nothing */
+  switch (extra) {
+  | Some((errs, warns, nms)) =>
+    ignore(Adapton.cell(Adapton.Symbol.text("err-" ++ id), errs));
+    ignore(Adapton.cell(Adapton.Symbol.text("warn-" ++ id), warns));
+    ignore(Adapton.cell(Adapton.Symbol.text("names-" ++ id), nms));
+    Id.Map.iteri(m, ~f=(~key, ~data: Info.t) =>
+      ignore(
+        Adapton.cell(Adapton.Symbol.text("info-" ++ Id.to_string(key)), data),
+      )
+    );
+  | None => ()
+  };
   let vars =
     List.filter_map(List.rev(entries), ~f=(entry: Ctx.entry) =>
       switch (entry) {
@@ -318,6 +571,29 @@ let setup_trie = (~k: int, e: Exp.t): trie_run => {
   };
 };
 
+/* (item mode) the three reductions over the definitions, and their first run */
+type aggs = {
+  a_errs: agg(rope),
+  a_warns: agg(rope),
+  a_names: agg(names),
+};
+let agg_force_all = (a: aggs) => (
+  agg_force(a.a_errs, RE),
+  agg_force(a.a_warns, RE),
+  agg_force(a.a_names, names_empty),
+);
+let setup_aggs = (r: trie_run): aggs => {
+  let syms = Array.map(r.ids, ~f=id => Adapton.Symbol.text("def-" ++ id));
+  let a = {
+    a_errs: agg_make("err", rope_node, syms, r.ids),
+    a_warns: agg_make("warn", rope_node, syms, r.ids),
+    a_names: agg_make("names", names_node, syms, r.ids),
+  };
+  ignore(agg_force_all(a));
+  a;
+};
+let sort_ids = (l: list(Id.t)) => List.sort(l, ~compare=Id.compare);
+
 /* After an edit is repaired: every definition's analysis on the Adapton side, node by node, against the whole edited
    program's (uexp_to_info_map from scratch): the same nodes, the same types (an expression's synthesized and expected
    types, a pattern's type, by Typ.fast_equal) and the same error status. Each definition's analysis is read back by
@@ -344,7 +620,7 @@ let verify = (r: trie_run, e1: Exp.t) => {
     ls,
     ~f=(j, (let_e: Exp.t, p, def)) => {
       let prev = j == 0 ? r.empty : version(r.depth, r.ids[j - 1]);
-      let (m, _) =
+      let (m, _, _) =
         Adapton.memo(
           Adapton.Symbol.text("analyze-" ++ r.ids[j]),
           analyze_trie,
@@ -392,6 +668,25 @@ let counts_fields = () => {
     c.forces,
     c.misses,
     c.reevaluations,
+    c.reuses,
+  );
+};
+
+let counts_fields_p = (p: string) => {
+  let c: Adapton.stats = Adapton.stats();
+  Printf.sprintf(
+    "%sputs=%d %sgets=%d %sforces=%d %smisses=%d %sreevals=%d %sreuses=%d",
+    p,
+    c.Adapton.puts,
+    p,
+    c.gets,
+    p,
+    c.forces,
+    p,
+    c.misses,
+    p,
+    c.reevaluations,
+    p,
     c.reuses,
   );
 };
@@ -608,29 +903,37 @@ let experiment = () => {
          per-item/5-per-item-statics): DefStatics.calc from scratch, then each edit with ~prev, its bookkeeping
          deciding which items to re-analyze; last_analyzed counts them */
       guard("defstatics", () => {
+        DefStatics.clock := now;
+        DefStatics.sum_ms := 0.;
+        DefStatics.graft_ms := 0.;
         let (ds0, first_ms) =
           time(() => DefStatics.calc(~settings=CoreSettings.on, e0));
         let first_analyzed = DefStatics.last_analyzed^;
         print_endline(
           Printf.sprintf(
-            "STATICS-DEFSTATICS-SETUP shape=%s n=%d defs=%d first_run_ms=%.2f analyzed=%d",
+            "STATICS-DEFSTATICS-SETUP shape=%s n=%d defs=%d first_run_ms=%.2f analyzed=%d sum_ms=%.2f graft_ms=%.2f",
             shape,
             n,
             2 * n,
             first_ms,
             first_analyzed,
+            DefStatics.sum_ms^,
+            DefStatics.graft_ms^,
           ),
         );
         List.iter(
           edits(n),
           ~f=((kind, k, new_term)) => {
             let e1 = edit(e0, k, new_term);
+            DefStatics.sum_ms := 0.;
+            DefStatics.graft_ms := 0.;
             let (ds1, ds_ms) =
               time(() =>
                 DefStatics.calc(~settings=CoreSettings.on, ~prev=ds0, e1)
               );
             let analyzed = DefStatics.last_analyzed^;
             let summed = DefStatics.summed^;
+            let (sum_ms, graft_ms) = (DefStatics.sum_ms^, DefStatics.graft_ms^);
             /* (its errors against a cold run's, outside the clock: the same ids, or a difference counted) */
             let cold = DefStatics.calc(~settings=CoreSettings.on, e1);
             let same =
@@ -640,7 +943,7 @@ let experiment = () => {
               );
             print_endline(
               Printf.sprintf(
-                "STATICS-DEFSTATICS shape=%s n=%d defs=%d edit=%s k=%d ds_ms=%.2f analyzed=%d summed=%d errors_agree=%b",
+                "STATICS-DEFSTATICS shape=%s n=%d defs=%d edit=%s k=%d ds_ms=%.2f analyzed=%d summed=%d sum_ms=%.2f graft_ms=%.2f errors_agree=%b",
                 shape,
                 n,
                 2 * n,
@@ -649,6 +952,8 @@ let experiment = () => {
                 ds_ms,
                 analyzed,
                 summed,
+                sum_ms,
+                graft_ms,
                 same,
               ),
             );
@@ -667,7 +972,11 @@ let experiment = () => {
             let tag = im ? "STATICS-ADAPTON-ITEM" : "STATICS-ADAPTON-TRIE";
             Adapton.reset();
             Adapton.reset_stats();
-            let (r, setup_ms) = time(() => setup_trie(~k=kc, e0));
+            let ((r, aggs), setup_ms) =
+              time(() => {
+                let r = setup_trie(~k=kc, e0);
+                (r, im ? Some(setup_aggs(r)) : None);
+              });
             let setup_counts = counts_fields();
             progress(Printf.sprintf("trie kc=%d set up", kc));
             print_endline(
@@ -692,6 +1001,90 @@ let experiment = () => {
                 Adapton.reset_stats();
                 let (_, trie_ms) = time(() => edit_trie(r, 2 * k, edited));
                 let edit_counts = counts_fields();
+                /* (item mode) the aggregates brought up to date, timed apart; then the edited definition's own
+                   sum (it and everything below it), on demand; then, outside the clock, all of it against
+                   DefStatics' cold run of the edited program */
+                let edit_counts =
+                  switch (aggs) {
+                  | None => edit_counts
+                  | Some(a) =>
+                    Adapton.reset_stats();
+                    let ((errs, warns, nms), agg_ms) =
+                      time(() => agg_force_all(a));
+                    let agg_counts = counts_fields_p("agg_");
+                    let j = 2 * k;
+                    let ((s_errs, s_nms), sfx_ms) =
+                      time(() =>
+                        (
+                          agg_suffix(a.a_errs, j, rcat, RE),
+                          agg_suffix(a.a_names, j, names_cat, names_empty),
+                        )
+                      );
+                    let cold = DefStatics.calc(~settings=CoreSettings.on, e1);
+                    /* the program's tail expression is an item of DefStatics' chain; here it is not a step, so
+                       its names are added at the end */
+                    let tail = {
+                      ...names_empty,
+                      nm_free:
+                        List.dedup_and_sort(
+                          vars_of(snd(lets(e1, []))),
+                          ~compare=String.compare,
+                        ),
+                    };
+                    let fin = names_cat(nms, tail);
+                    let unused =
+                      fin.nm_holes
+                        ? []
+                        : rflat(fin.nm_sealed, [])
+                          @ List.concat_map(fin.nm_pending, ~f=snd);
+                    let errs_ok =
+                      Poly.equal(
+                        sort_ids(rflat(errs, [])),
+                        sort_ids(DefStatics.all_error_ids(cold)),
+                      );
+                    let warns_ok =
+                      Poly.equal(
+                        sort_ids(rflat(warns, []) @ unused),
+                        sort_ids(DefStatics.all_warning_ids(cold)),
+                      );
+                    let (free_ok, sfx_ok) =
+                      switch (cold.sums, List.nth(cold.sums, j)) {
+                      | ([top, ..._], Some(sj)) => (
+                          Poly.equal(
+                            List.filter(fin.nm_free, ~f=x =>
+                              !String.equal(x, "$hole")
+                            ),
+                            List.filter(top.s_free, ~f=x =>
+                              !String.equal(x, "$hole")
+                            ),
+                          ),
+                          Poly.equal(
+                            sort_ids(rflat(s_errs, [])),
+                            sort_ids(sj.s_errors),
+                          )
+                          && Bool.equal(
+                               names_cat(s_nms, tail).nm_holes,
+                               sj.s_holes,
+                             ),
+                        )
+                      | _ => (false, false)
+                      };
+                    if (!(errs_ok && warns_ok && free_ok && sfx_ok)) {
+                      incr(mismatches);
+                    };
+                    Printf.sprintf(
+                      "%s agg_ms=%.3f sfx_ms=%.3f %s errs=%d errs_agree=%b warns_agree=%b free_agree=%b suffix_agree=%b",
+                      edit_counts,
+                      agg_ms,
+                      sfx_ms,
+                      agg_counts,
+                      List.length(rflat(errs, [])),
+                      errs_ok,
+                      warns_ok,
+                      free_ok,
+                      sfx_ok,
+                    );
+                  };
                 let count = analyses^;
                 if (kc == 0
                     && !
@@ -726,6 +1119,7 @@ let experiment = () => {
                   );
                 };
                 edit_trie(r, 2 * k, ls0[2 * k]);
+                Option.iter(aggs, ~f=a => ignore(agg_force_all(a)));
                 print_endline(
                   Printf.sprintf(
                     "%s shape=%s n=%d defs=%d edit=%s k=%d kc=%d chunks=%d trie_ms=%.2f reanalyzed=%d %s",

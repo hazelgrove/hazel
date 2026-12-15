@@ -36,7 +36,7 @@ jobs:
         run: |
           lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' ' | sed 's/^/STATICS-MACHINE /'
           ulimit -s unlimited || ulimit -s 1000000
-          STATICS_SHAPES="${{ inputs.shapes }}" STATICS_VERIFY="${{ inputs.verify || '0' }}" STATICS_EXPERIMENT=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+          STATICS_SHAPES="${{ inputs.shapes }}" STATICS_VERIFY="${{ inputs.verify || '0' }}" STATICS_EXPERIMENT=1 node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
       - name: Profile dev's statics and MakeTerm alone (2,000 definitions, ten of each)
         if: always()

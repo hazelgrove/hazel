@@ -600,6 +600,11 @@ let last_analyzed: ref(int) = ref(0);
 
 /* sums computed in the last calc, a test counter */
 let summed: ref(int) = ref(0);
+/* (report 100's measurement) a clock the experiment sets, and the time the last calc spent in its summing pass
+   (step_chain) and, within that, in grafting elaborations */
+let clock: ref(unit => float) = ref(() => 0.);
+let sum_ms: ref(float) = ref(0.);
+let graft_ms: ref(float) = ref(0.);
 
 let map_union = (a: Statics.Map.t, b: Statics.Map.t): Statics.Map.t =>
   Id.Map.merge_skewed(a, b, ~combine=(~key as _, _x, y) => y);
@@ -915,6 +920,7 @@ let summarize =
   /* the root's elab_term is the whole suffix: a hollow one reads as
      unchanged whatever happens downstream. a member's, its module of the
      members from it down */
+  let graft_t0 = clock^();
   let s_elab =
     switch (src, it.d_hole, elab) {
     | (Some(_), _, _) =>
@@ -942,6 +948,7 @@ let summarize =
     | (None, None, _) => Some(it.d_elab)
     | (None, Some(_), None) => None
     };
+  graft_ms := graft_ms^ +. (clock^() -. graft_t0);
   /* the RAW info, from the item's own map: the chain's holds the patch.
      a member's is its own, its parent the module: it is not patched */
   let raw =
@@ -1180,7 +1187,7 @@ let top_sum = (sums: list(sum)): option(sum) =>
    again, their overlays rewritten. [container]: the first item's parent.
    also returns the keys where the map may have changed (None: built
    afresh) */
-let step_chain =
+let step_chain_impl =
     (
       ~probe_ids,
       ~container: list(Id.t),
@@ -1293,6 +1300,15 @@ let step_chain =
       ),
     );
   };
+};
+
+/* step_chain_impl, its time added to sum_ms */
+let step_chain = (~probe_ids, ~container, ~srcs, ~prev, items, changes) => {
+  let t0 = clock^();
+  let r =
+    step_chain_impl(~probe_ids, ~container, ~srcs, ~prev, items, changes);
+  sum_ms := sum_ms^ +. (clock^() -. t0);
+  r;
 };
 
 /* [map] at [ks] from [wrap]: an item's own entries over its chain's. A
