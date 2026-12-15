@@ -14,7 +14,10 @@ type projection =
   | ConstructorArg(string)
   | TupleLabel(option(string))
   /* The type matters: the match casts the value to it, so changing the
-   * ascription changes what the variable is bound to. */
+   * ascription changes what the variable is bound to. `pat_provenance` sees
+   * the elaborated pattern, whose ascribed type is normalized by `Statics`
+   * (`Typ.normalize`), so editing a type alias that the ascription names
+   * changes this projection and invalidates reuse. */
   | Ascribed(Typ.t);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
