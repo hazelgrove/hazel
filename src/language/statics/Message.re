@@ -46,7 +46,7 @@ type underdetermined_typ =
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ok_typ =
   | Variant(Constructor.t, Typ.t)
-  | TypeAlias(string, Typ.t)
+  | TypeAlias(TyVar.t, Typ.t)
   | WHNormalizedTo({
       unnormalized: Typ.t,
       whnormalized: Typ.t,
@@ -59,8 +59,9 @@ type ok_typ =
 type ok_tpat =
   | Empty
   | Var(string)
-  /* A type alias's name, and its definition as written: the cursor
-     inspector's full view shows both (#2674). */
+  /* A type alias's name, and its definition, each name in it resolved
+     where the alias is bound, the alias itself as an abstract type: the
+     cursor inspector's full view shows both (#2674). */
   | Alias(string, Typ.t);
 
 /* Single inspector payload for all sorts (non-error branch); errors use marks. */

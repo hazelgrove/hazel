@@ -29,16 +29,16 @@ let assert_elab_ids_present = u => {
   let _ =
     Grammar.map_exp_annotation(
       ({ids, _}: IdTagged.IdTag.t) => {
-        if (Id.equal(List.hd(ids), Id.invalid)) {
+        if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(
             "Invalid elaborated id in expression: " ++ Exp.show(elab),
           );
         };
-        switch (Statics.Map.lookup(List.hd(ids), info_map)) {
+        switch (Statics.Map.lookup(List.hd_exn(ids), info_map)) {
         | Some(_) => ()
         | None =>
           Alcotest.fail(
-            "No info found for elaborated id: " ++ Id.show(List.hd(ids)),
+            "No info found for elaborated id: " ++ Id.show(List.hd_exn(ids)),
           )
         };
       },
@@ -61,8 +61,8 @@ let adt_node_ids = exp => {
       go(arg);
     | Tuple(es) =>
       ids := [Exp.rep_id(e), ...ids^];
-      List.iter(go, es);
-    | ListLit(es) => List.iter(go, es)
+      List.iter(~f=go, es);
+    | ListLit(es) => List.iter(~f=go, es)
     | TupLabel(label, body) =>
       go(label);
       go(body);
@@ -101,7 +101,7 @@ let adt_node_ids = exp => {
     | FixF(_, body, _env) => go(body)
     | DeferredAp(fn, es) =>
       go(fn);
-      List.iter(go, es);
+      List.iter(~f=go, es);
     | _ => ()
     };
   go(exp);
@@ -853,23 +853,11 @@ in 1|},
         exp => {
         switch (dhexp_of_uexp(exp)) {
         | _ => true
-        | exception (Failure(msg) as e) =>
-          switch (msg) {
-          | _
-              when
-                List.exists(
-                  (==)(msg),
-                  [
-                    "normalize exceeded 1000 recursive calls", // https://github.com/hazelgrove/hazel/issues/1627
-                    "weak_head_normalize exceeded 1000 recursive calls",
-                  ],
-                ) =>
-            print_endline("Known failure: " ++ Printexc.to_string(e));
-            true;
-          | _ => raise(e)
-          }
+        /* normalize no longer throws at its cap (#1627), so no failure is
+           known: let any through. */
+        | exception (Failure(_) as e) => raise(e)
         | exception e =>
-          print_endline("Skipping statics: " ++ Printexc.to_string(e));
+          print_endline("Skipping statics: " ++ Exn.to_string(e));
           true;
         }
       }),

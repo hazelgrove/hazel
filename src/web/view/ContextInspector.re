@@ -45,12 +45,12 @@ let unfold_columns = (globals: Globals.t): int => {
    unchanged context's types), so a big context costs nothing until an
    entry is opened. */
 let laid_out:
-  Hashtbl.t((string, int), (Language.Typ.t, Haz3lcore.Segment.t)) =
-  Hashtbl.create(16);
+  Stdlib.Hashtbl.t((string, int), (Language.Typ.t, Haz3lcore.Segment.t)) =
+  Stdlib.Hashtbl.create(16);
 
 let lay_out = (~key, ~width, typ: Language.Typ.t): Haz3lcore.Segment.t =>
-  switch (Hashtbl.find_opt(laid_out, (key, width))) {
-  | Some((typ', seg)) when typ' === typ => seg
+  switch (Stdlib.Hashtbl.find_opt(laid_out, (key, width))) {
+  | Some((typ', seg)) when phys_equal(typ', typ) => seg
   | _ =>
     let seg =
       typ
@@ -61,7 +61,7 @@ let lay_out = (~key, ~width, typ: Language.Typ.t): Haz3lcore.Segment.t =>
            },
          )
       |> CodeViewable.lay_out(~width);
-    Hashtbl.replace(laid_out, (key, width), (typ, seg));
+    Stdlib.Hashtbl.replace(laid_out, (key, width), (typ, seg));
     seg;
   };
 
@@ -96,7 +96,8 @@ let typ_entry_view =
         Haz3lcore.Printer.of_segment(~is_single_line=true, seg),
       );
   let long = columns > line_columns;
-  let unfolded = long && List.mem(key, globals.context_unfolded);
+  let unfolded =
+    long && List.mem(globals.context_unfolded, key, ~equal=String.equal);
   let toggle =
     long
       ? div(
@@ -159,6 +160,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
     )
   | TVarEntry({name, kind: Singleton(ty), _}) =>
     /* an alias, with what it stands for */
+    let name = Language.TyVar.written(name);
     typ_entry_view(
       ~globals,
       ~name,
@@ -166,7 +168,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       ~sep="::",
       entry,
       ty,
-    )
+    );
   | TVarEntry({name, kind: Abstract, _}) =>
     div(
       ~attrs=[
@@ -175,7 +177,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       ],
       [
         div(~attrs=[clss(["unfold", "none"])], []),
-        div_name([alias_view(name)]),
+        div_name([alias_view(Language.TyVar.written(name))]),
         div(~attrs=[clss(["seperator"])], [text("::")]),
         Kind.view(~globals, Abstract),
       ],
@@ -197,7 +199,7 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
   div(
     ~attrs=[clss(["context-inspector"])],
     List.map(
-      context_entry_view(~globals),
+      ~f=context_entry_view(~globals),
       ctx
       |> Language.Ctx.filter_shadowed
       |> Language.Ctx.filter_stepper_filter_variables
@@ -212,7 +214,7 @@ let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) =>
   |> Language.Ctx.filter_stepper_filter_variables
   |> (x => x.entries)
   |> List.rev
-  |> List.map(context_entry_view(~globals));
+  |> List.map(~f=context_entry_view(~globals));
 
 let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
   let clss =

@@ -23,9 +23,10 @@ let is_drv_exp: t => option(DrvTermBase.Exp.t) =
 let drv_hole = (tms: list(TermBase.Any.t)): DrvTermBase.type_hole =>
   tms
   |> List.filter_map(
-       fun
-       | Grammar.Drv(exp) => Some(exp)
-       | _ => None,
+       ~f=
+         fun
+         | Grammar.Drv(exp) => Some(exp)
+         | _ => None,
      )
   |> (
     fun
@@ -79,3 +80,11 @@ let rep_id =
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
+
+/* The term with the type variables in its types printed apart (see
+   Typ.written_apart_by). */
+let written_apart =
+  Typ.written_apart_by(
+    ~exp_binder=Exp.tpat_binder, (~f_exp, ~f_typ, ~f_tpat, any) =>
+    map_term(~f_exp, ~f_typ, ~f_tpat, any)
+  );

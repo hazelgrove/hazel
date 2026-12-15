@@ -6,6 +6,7 @@ open Haz3lcore;
 
 let view =
     (
+      ~extras=?,
       ~globals: Globals.t,
       ~measured,
       ~term_data,
@@ -18,6 +19,7 @@ let view =
     : Node.t => {
   let code =
     Code.view(
+      ~extras?,
       ~measured,
       ~settings=globals.settings,
       ~shape_map,
@@ -31,11 +33,12 @@ let view =
   div_c("code", [span_c("code-text", code)]);
 };
 
-let view_segment = (~globals: Globals.t, segment: Segment.t) => {
+let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   let shape_map = ProjectorCore.Shape.Map.empty; // assume no projectors
   let refractor_rows = Id.Map.empty; //assume no refractors
   let term_data = TermData.empty; //assume no indication/selection decoratinos
   view(
+    ~extras?,
     ~globals,
     ~measured=Measured.of_segment(segment, shape_map, refractor_rows),
     ~term_data,
@@ -47,11 +50,14 @@ let view_segment = (~globals: Globals.t, segment: Segment.t) => {
 };
 
 /* A segment laid out to a width, broken over lines and indented, so it
-   reads down and not across. A layout that fails leaves the segment as it
-   was, on one line, rather than losing the view. */
+   reads down and not across. A layout that fails (the prettifier's Failure
+   or Invalid_argument) leaves the segment as it was, on one line, rather
+   than losing the view; other exceptions, such as running out of stack or
+   memory, are not hidden. */
 let lay_out = (~width: int, segment: Segment.t): Segment.t =>
   try(PrettySegment.prettify(~width, segment)) {
-  | _ => segment
+  | Failure(_)
+  | Invalid_argument(_) => segment
   };
 
 let view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) =>

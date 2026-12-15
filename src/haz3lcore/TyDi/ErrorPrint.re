@@ -1,4 +1,5 @@
 open Language;
+open Poly;
 
 /* Print static errors to a string */
 
@@ -17,25 +18,59 @@ module Print = {
     Printer.of_segment(~holes, ~caret=None, segment);
   };
 
-  let term = (term: Any.t): string => {
-    let settings =
-      ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
-    term |> ExpToSegment.any_to_pretty(~settings) |> seg(~holes="");
+  let settings =
+    ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+
+  /* User-written terms: an empty hole is shown as nothing. */
+  let term = (term: Any.t): string =>
+    term
+    |> Any.written_apart
+    |> ExpToSegment.any_to_pretty(~settings)
+    |> seg(~holes="");
+
+  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
+     type variable's tag follows its name, as `T~3f2` or `T'`. Types in
+     messages go through the editor's own type printer (parenthesized
+     tuples, etc.); an unknown type or type hole is shown as "?". */
+  let typ_among =
+      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
+    let (segment, shown) =
+      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+    let tagged: ZipperBase.MapPiece.updater =
+      fun
+      | Tile(t) as piece =>
+        switch (Id.Map.find_opt(t.id, shown)) {
+        | Some({written, tag: Some(tag), _}) =>
+          let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
+          [
+            Tile({
+              ...t,
+              form,
+              sort,
+            }),
+          ];
+        | Some({tag: None, _})
+        | None => [piece]
+        }
+      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+    segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
   };
 
-  let typ = (ty: Typ.t): string => term(Typ(ty));
+  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
-let prn = Printf.sprintf;
+let prn = sprintf;
 
 let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let expectation = (ana: Typ.t, syn: Typ.t) =>
+  let expectation = (ana: Typ.t, syn: Typ.t) => {
+    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
-      Print.typ(ana),
-      Print.typ(syn),
+      Print.typ_among(shown, ana),
+      Print.typ_among(shown, syn),
     );
+  };
   switch (m) {
   | BadLabel(_)
   | InvalidLabel(_, _) => "Invalid label"
@@ -53,7 +88,11 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
     prn(
       "Expecting branches to have consistent types but got types: %s",
-      List.map(Print.typ, Typ.of_source(tys)) |> String.concat(", "),
+      {
+        let tys = Typ.of_source(tys);
+        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+        |> String.concat(~sep=", ");
+      },
     )
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
@@ -85,7 +124,7 @@ let drv_error: DrvInfo.error => string =
     prn(
       "Expecting terms to have a derivation sort of %s but got potential derivation sorts: %s",
       DrvSort.to_string(expect),
-      List.map(DrvSort.to_string, actuals) |> String.concat(", "),
+      List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
 let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
@@ -101,12 +140,12 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | BuiltinError(ProjectLabelsMissingLabels(labels)) =>
     prn(
       "Projected tuple does not have the following labels: %s",
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | BuiltinError(MissingLabels(labels)) =>
     prn(
       "Tuple does not have the following labels: %s",
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
@@ -198,13 +237,13 @@ let typ_mark_string: Mark.t => string =
     prn(
       "Label %s is not valid. Valid labels are: %s",
       name,
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | TypDuplicateLabels(labels, ty) =>
     prn(
       "Duplicate labels in type %s: %s",
       Print.typ(ty),
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
   | TypWantProduct(ty) =>
@@ -273,8 +312,8 @@ let all = (info_map: Statics.Map.t): list(string) => {
     info_map,
     [],
   )
-  |> List.sort_uniq(compare)
-  |> List.map(info => {
+  |> List.dedup_and_sort(~compare=Poly.compare)
+  |> List.map(~f=info => {
        let term = term_string_of(info);
        format_error(term, string_of_marks(info, Info.marks_of(info)));
      });
