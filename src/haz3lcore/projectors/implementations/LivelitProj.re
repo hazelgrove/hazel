@@ -420,6 +420,12 @@ let shape_values_walked = ref(0);
    ensure_subs): set by a link, ?ticks=commit or ?ticks=transient (DeepLink) */
 let tick_gesture: ref(HazelDOM.gesture) = ref(HazelDOM.Transient);
 
+/* (^ticket(1018)) livelits subscribed, ever, and the subscription messages
+   delivered to them, ever: WorkerClient holds the page's first request until
+   a subscribed livelit's first message, its first frame */
+let subscribed = ref(0);
+let delivered = ref(0);
+
 /* (^ticket(994)) a use whose state is aside: its shape from the stored
    state, not from the placeholder in the text (set inside M, where the
    store is) */
@@ -1741,6 +1747,7 @@ module M: Projector = {
       ()
     | (_, None) => ()
     | (prev, Some(m)) =>
+      incr(subscribed);
       Option.iter(((_, hs)) => SubManager.cleanup(hs), prev);
       let deliver = (msg: DHExp.t): Ui_effect.t(unit) =>
         switch (Hashtbl.find_opt(subs_inject, id)) {
@@ -1763,6 +1770,7 @@ module M: Projector = {
           let e = inj(tick_gesture^, msg);
           let dt = Util.BenchMarks.now() -. t0;
           incr(tick_count);
+          incr(delivered);
           tick_ms := tick_ms^ +. dt;
           if (dt > tick_max_ms^) {
             tick_max_ms := dt;

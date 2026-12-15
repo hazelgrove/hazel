@@ -581,6 +581,63 @@ resend :=
       }
   );
 
+/* (^ticket(1018)) The page's first request is posted after its first frame.
+   Its post encodes every piece on the main thread (on Gnome World, 3.6 MB in
+   0.7-1.1 s), and the first frame does not need its answer: a game livelit
+   draws from the compiled run. So the first request waits for two animation
+   frames after the view that made it, and, if a livelit has subscribed (a
+   game's tick), for two more after its first message; at most [first_wait_ms]
+   after the first of those frames. A request made meanwhile replaces it, as
+   it would replace one in flight; the timeouts start at the post. */
+type first_post =
+  | NotYet
+  | Waiting
+  | Posted;
+let first_post = ref(NotYet);
+let first_wait_ms = 2000.;
+
+let post_latest = () =>
+  switch (latest_request^) {
+  | Some(latest) =>
+    post_evaluate(~metrics=true, get_worker(), latest.request);
+    start_eval_timeout(latest);
+    start_ack_timeout(~cold_start=false, latest);
+  | None => ()
+  };
+
+let after_first_frame = (k: unit => unit): unit => {
+  let frames = ref(0);
+  let since_delivered = ref(0);
+  let started = ref(None);
+  let rec next = () =>
+    ignore(
+      Dom_html.window##requestAnimationFrame(
+        Js.wrap_callback(_ => {
+          let now = Util.JsUtil.precise_timestamp();
+          let t0 =
+            switch (started^) {
+            | Some(t) => t
+            | None =>
+              started := Some(now);
+              now;
+            };
+          incr(frames);
+          if (Haz3lcore.LivelitProj.delivered^ > 0) {
+            incr(since_delivered);
+          };
+          let livelits_drawn =
+            Haz3lcore.LivelitProj.subscribed^ == 0 || since_delivered^ >= 2;
+          if (frames^ >= 2 && livelits_drawn || now -. t0 > first_wait_ms) {
+            ignore(Dom_html.window##setTimeout(Js.wrap_callback(k), 0.));
+          } else {
+            next();
+          };
+        }),
+      ),
+    );
+  next();
+};
+
 let request =
     (
       batch: Request.batch,
@@ -618,7 +675,15 @@ let request =
     latest_request := Some(latest);
     /* The request id doubles as the metrics row id, so the two panels
      * correlate. */
-    post_evaluate(~metrics=true, get_worker(), latest.request);
-    start_eval_timeout(latest);
-    start_ack_timeout(~cold_start=false, latest);
+    switch (first_post^) {
+    | Posted => post_latest()
+    | Waiting => () /* the wait posts the latest */
+    | NotYet =>
+      first_post := Waiting;
+      Util.BenchMarks.mark("first worker request held for the first frame");
+      after_first_frame(() => {
+        first_post := Posted;
+        post_latest();
+      });
+    };
   };
