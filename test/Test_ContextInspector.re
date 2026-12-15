@@ -27,9 +27,11 @@ let alias_entry = (ctx: Ctx.t, name: string): Ctx.entry =>
 let key = (ctx: Ctx.t, name: string): string =>
   Web.ContextInspector.entry_key(~name, ~sep="::", alias_entry(ctx, name));
 
-/* [text] without its whitespace */
+/* [text] without its whitespace, and without the zero-width spaces the
+   code view draws after a line */
 let compact = (text: string): string =>
-  String.filter(text, ~f=c => !Char.is_whitespace(c));
+  String.filter(text, ~f=c => !Char.is_whitespace(c))
+  |> String.substr_replace_all(~pattern="\u{200B}", ~with_="");
 
 /* Gamma's row for the alias [name], drawn with the entries [unfolded]
    unfolded, and the actions its clicks inject */
