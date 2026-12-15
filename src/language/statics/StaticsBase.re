@@ -586,7 +586,22 @@ let rec misfit_part =
       /* Forms that differ, and written-side type variables/aliases,
          projections/extensions, projectors, signatures, and proof types, are
          marked whole. Type application should be added with #2254. */
-      | _ => None
+      | (
+          List(_) | Arrow(_) | TupLabel(_) | Prod(_) | Sum(_) | Rec(_) | Poly(_) |
+          Unknown(_) |
+          Atom(_) |
+          DrvQuoteTy(_) |
+          Var(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          Projector(_) |
+          ProofOf(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          Sig(_),
+          _,
+        ) =>
+        None
       };
     Some(Option.value(within, ~default=(ann, ana)));
   };
@@ -609,7 +624,12 @@ let append_mark_typ =
         m,
       ),
     )
-  | Some(_)
+  | Some(
+      InfoExp(_) | InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
   | None => None
   };
 

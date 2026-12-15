@@ -48,7 +48,14 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
         when Id.equal(Typ.rep_id(tuple), id) =>
       Some(parent)
-    | _ => None
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => None
     }
   | [] => None
   };
