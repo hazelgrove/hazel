@@ -68,7 +68,19 @@ let rec typ_of_pat = (p: TermBase.Pat.t): option(TermBase.Typ.t) =>
   | Parens(p)
   | Projector(_, p)
   | TupLabel(_, p) => typ_of_pat(p)
-  | _ => None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | Label(_)
+  | Ap(_) => None
   };
 
 /* What a written item declares. */
@@ -95,7 +107,15 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | EmptyHole
   | MultiHole(_)
   | Invalid(_) => Incomplete
-  | _ => NotAName
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | Label(_)
+  | Ap(_) => NotAName
   };
 
 let read_mpat = (mp: TermBase.MPat.t): reading =>
@@ -216,7 +236,18 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
         }
       | None => p
       }
-    | _ => p
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | Label(_)
+    | Ap(_) => p
     };
   let mpat_map = (mp: TermBase.MPat.t): TermBase.MPat.t =>
     switch (mp.term) {

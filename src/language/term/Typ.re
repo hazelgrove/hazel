@@ -520,10 +520,32 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t1, t2) =>
         let t1 =
-          switch (binder, term_of(t1)) {
-          | (`Var, Var(y)) when TyVar.equal(str, y) => s
-          | (`Type, Var(_)) => t1
-          | _ => go(t1)
+          switch (term_of(t1)) {
+          | Var(y) =>
+            switch (binder) {
+            | `Var when TyVar.equal(str, y) => s
+            | `Type => t1
+            | `Var
+            | `TVar => go(t1)
+            }
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => go(t1)
           };
         ProdProjection(t1, go(t2)) |> rewrap;
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
@@ -822,7 +844,10 @@ let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
         | VarEntry({name, _})
             when String.equal(TyVar.written(name), written) =>
           Some(name)
-        | _ => None,
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => None,
     )
   };
 
@@ -963,7 +988,11 @@ and resolve_vars_in_items =
     let id =
       switch (item.term) {
       | SigType(tp, _) => TPat.rep_id(tp)
-      | _ => IdTagged.rep_id(item)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | SigLet(_)
+      | SigModule(_) => IdTagged.rep_id(item)
       };
     let member =
       (
@@ -1717,18 +1746,41 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
     | ProdProjection(t, label) =>
       let (_, rewrap) = unwrap(ty);
       let default = Unknown(Internal) |> rewrap;
-      switch (label.term, path_head(~rec_counter=rec_counter + 1, ctx, t)) {
-      | (Label(l), Some({term: Sig(s), _})) =>
-        /* `M.T`: type member of a module path or of a signature alias. */
-        switch (Sig.find_type_def(Sig.closed_members(s), l)) {
-        | Some(ty') =>
-          weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty')
+      let head = path_head(~rec_counter=rec_counter + 1, ctx, t);
+      switch (label.term) {
+      | Label(l) =>
+        switch (head) {
+        | Some({term: Sig(s), _}) =>
+          /* `M.T`: type member of a module path or of a signature alias. */
+          switch (Sig.find_type_def(Sig.closed_members(s), l)) {
+          | Some(ty') =>
+            weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty')
+          | None => default
+          }
+        | Some({term: Prod(tys), _}) =>
+          /* `P.x`: label of a labeled tuple type. */
+          project_type(tys, l) |> Option.value(~default)
+        | Some(_)
         | None => default
         }
-      | (Label(l), Some({term: Prod(tys), _})) =>
-        /* `P.x`: label of a labeled tuple type. */
-        project_type(tys, l) |> Option.value(~default)
-      | _ => default // It would be better to do this via a more direct error recovery mechanism in statics
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => default // It would be better to do this via a more direct error recovery mechanism in statics
       };
     | Prod(ts) =>
       let (_, rewrap) = unwrap(ty);
@@ -1745,13 +1797,63 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
 
       let t1 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t1);
       let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
-      switch (t1.term, t2.term) {
-      | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
-      | _ =>
-        // It would be better to do this via a more direct error recovery mechanism in statics
-        Unknown(Internal) |> rewrap
+      // It would be better to do this via a more direct error recovery mechanism in statics
+      let unknown = Unknown(Internal) |> rewrap;
+      switch (t1.term) {
+      | Prod(tys1) =>
+        switch (t2.term) {
+        | Prod(tys2) => product_extension(tys1, tys2) |> rewrap
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => unknown
+        }
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => unknown
       };
-    | _ => ty
+    | TupLabel(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | Sig(_) => ty
     };
   }
 /* What the left of a projection denotes, weak-head normalized: a module
@@ -1769,7 +1871,24 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
       let ty = head_type(~rec_counter, ctx, ty);
       switch (term_of(ty)) {
       | Sig(_) => Some(ty)
-      | _ => None
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_) => None
       };
     };
     switch (term_of(t)) {
@@ -1793,10 +1912,25 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
         };
       | Some({term: Prod(tys), _}) =>
         project_type(tys, l) |> Option.map(~f=head_type(~rec_counter, ctx))
-      | _ => None
+      | Some(_)
+      | None => None
       }
     | ProdProjection(_) => None
-    | _ => Some(head_type(~rec_counter, ctx, t))
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdExtension(_)
+    | Sig(_) => Some(head_type(~rec_counter, ctx, t))
     };
   }
 /* Weak head normal form, a recursive type unrolled to its head; a
@@ -1809,7 +1943,24 @@ and head_type = (~rec_counter, ctx: Ctx.t, ty: t): t => {
     | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
     | None => ty
     }
-  | _ => ty
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ty
   };
 };
 
@@ -1832,21 +1983,40 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
 let path_sig = (ctx: Ctx.t, t: t): option(ClosedSig.t(Sig.t)) =>
   switch (path_head(~rec_counter=0, ctx, t)) {
   | Some({term: Sig(s), _}) => Some(Sig.closed(s))
-  | _ => None
+  | Some(_)
+  | None => None
   | exception Out_of_fuel => None
   };
 
 let path_prod = (ctx: Ctx.t, t: t): option(list(t)) =>
   switch (path_head(~rec_counter=0, ctx, t)) {
   | Some({term: Prod(tys), _}) => Some(tys)
-  | _ => None
+  | Some(_)
+  | None => None
   | exception Out_of_fuel => None
   };
 
 let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
   switch (term_of(head_type(ctx, ty))) {
   | Sig(s) => Some(Sig.closed(s))
-  | _ => None
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_) => None
   };
 
 /* [ty] with each path whose root is a signature itself (`{type T =
@@ -1868,15 +2038,51 @@ let rec project_sigs = (ty: t): t =>
               let members = Sig.closed_members(s);
               switch (Sig.find_value(members, l)) {
               | Some({term: Sig(_), _} as sub) => Some(sub)
-              | _ => Sig.find_type_def(members, l)
+              | Some(_)
+              | None => Sig.find_type_def(members, l)
               };
-            | _ => None
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Sum(_)
+            | Prod(_)
+            | ExplicitNonlabel
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Rec(_)
+            | Poly(_)
+            | ProofOf(_)
+            | ProdProjection(_)
+            | ProdExtension(_) => None
             };
           switch (member) {
           | Some(member) => member
           | None => ProdProjection(root, label) |> rewrap
           };
-        | _ => continue(ty)
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => continue(ty)
         };
       },
     ty,
@@ -1891,7 +2097,10 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
            | Ctx.VarEntry({name, typ, _})
                when Option.is_some(as_sig(inner, typ)) =>
              Some((`Var, name, typ))
-           | _ => None,
+           | VarEntry(_)
+           | ConstructorEntry(_)
+           | TVarEntry(_)
+           | LivelitEntry(_) => None,
        )
   ) {
   | [] => ty
@@ -1937,7 +2146,22 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
     | Sig(_)
     | Unknown(_) => true
     | Prod(_) => through_tuple
-    | _ => false
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_) => false
     };
   let continuing = (~through_tuple, names, find) =>
     List.filter(
@@ -2075,7 +2299,8 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
             ~f=
               fun
               | ConstructorMap.Variant(_, _, Some(t)) => go(~members, ctx, t)
-              | _ => None,
+              | ConstructorMap.Variant(_, _, None)
+              | BadEntry(_) => None,
             sm,
           )
         | Prod(tys) => List.find_map(~f=go(~members, ctx), tys)

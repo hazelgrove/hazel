@@ -316,7 +316,22 @@ let function_sugar =
   let (inner, ret_ty) =
     switch (term_of(pat)) {
     | Asc(inner, ret_ty) => (inner, Some(ret_ty))
-    | _ => (pat, None)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_) => (pat, None)
     };
   let rec spine = (pat: t, args: list(t)) =>
     switch (term_of(pat)) {
@@ -329,7 +344,22 @@ let function_sugar =
     | Var(_)
     | Asc({term: Var(_), _}, _) when !List.is_empty(args) =>
       Some((pat, args, ret_ty))
-    | _ => None
+    | Var(_)
+    | Asc(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_) => None
     };
   spine(inner, []);
 };
