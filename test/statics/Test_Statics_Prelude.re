@@ -3,6 +3,7 @@ open Language;
 open Poly;
 
 let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+let testable_exp = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
 
 [@deriving show({with_path: false})]
 type issue =
