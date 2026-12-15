@@ -4,7 +4,7 @@ let fast_equal = Equality.syntactic.rul;
 let equal = fast_equal;
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.rul;
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
 type cls =
   | Rule;
 

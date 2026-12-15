@@ -1065,7 +1065,7 @@ let decide =
           ),
         )
       | Dot(left, lab) =>
-        cls == Exp(ModuleProjection)
+        Cls.equal(cls, Exp(ModuleProjection))
           ? get_message(
               DotExp.module_dot_exp(
                 ~member_id=Exp.rep_id(lab),
@@ -1457,7 +1457,7 @@ let decide =
       | Constructor(v, _) =>
         /* A capitalized name statics resolved to a variable (a module
            bound by `module M = …`) is a variable, not a constructor. */
-        cls == Exp(Var)
+        Cls.equal(cls, Exp(Var))
           ? get_message(TerminalExp.var_exps(v))
           : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
@@ -1654,12 +1654,12 @@ let decide =
       };
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
-    | Var(v) when cls == Typ(ModuleRef) =>
+    | Var(v) when Cls.equal(cls, Typ(ModuleRef)) =>
       get_message(ModulePathTyp.module_ref(TyVar.written(v)))
     | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
-    | ProdProjection(_) when cls == Typ(ModuleProjection) =>
+    | ProdProjection(_) when Cls.equal(cls, Typ(ModuleProjection)) =>
       get_message(DotTyp.module_dot)
     | ProdProjection(_) => get_message(DotTyp.dot)
     | Sig(_) => message_single(SigTyp.single)
