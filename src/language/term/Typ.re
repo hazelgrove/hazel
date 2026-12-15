@@ -714,7 +714,8 @@ let rec has_fun = (typ: t) =>
       ~f=
         fun
         | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
-        | _ => false,
+        | Variant(_, _, None)
+        | BadEntry(_) => false,
       sm,
     )
   | Prod(tys) => List.exists(~f=has_fun, tys)
@@ -1857,7 +1858,45 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
       | (Label(l), Some({term: Prod(tys), _})) =>
         /* `P.x`: label of a labeled tuple type. */
         project_type(tys, l) |> Option.value(~default)
-      | _ => default // It would be better to do this via a more direct error recovery mechanism in statics
+      | (
+          Label(_),
+          None |
+          Some({
+            term:
+              Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |
+              Arrow(_) |
+              Sum(_) |
+              ExplicitNonlabel |
+              Label(_) |
+              TupLabel(_) |
+              Parens(_) |
+              Projector(_) |
+              Rec(_) |
+              Poly(_) |
+              ProofOf(_) |
+              ProdProjection(_) |
+              ProdExtension(_) |
+              TypeMember(_),
+            _,
+          }),
+        )
+      | (
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+          Sum(_) |
+          Prod(_) |
+          ExplicitNonlabel |
+          TupLabel(_) |
+          Parens(_) |
+          Projector(_) |
+          Rec(_) |
+          Poly(_) |
+          ProofOf(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          Sig(_) |
+          TypeMember(_),
+          None | Some(_),
+        ) => default // It would be better to do this via a more direct error recovery mechanism in statics
       };
     | Prod(ts) =>
       let (_, rewrap) = unwrap(ty);
@@ -1876,11 +1915,57 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
       let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
       switch (t1.term, t2.term) {
       | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
-      | _ =>
+      | (
+          Prod(_),
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+          Sum(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          TupLabel(_) |
+          Parens(_) |
+          Projector(_) |
+          Rec(_) |
+          Poly(_) |
+          ProofOf(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          Sig(_) |
+          TypeMember(_),
+        )
+      | (
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+          Sum(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          TupLabel(_) |
+          Parens(_) |
+          Projector(_) |
+          Rec(_) |
+          Poly(_) |
+          ProofOf(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          Sig(_) |
+          TypeMember(_),
+          _,
+        ) =>
         // It would be better to do this via a more direct error recovery mechanism in statics
         Unknown(Internal) |> rewrap
       };
-    | _ => ty
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | Sig(_)
+    | TypeMember(_) => ty
     };
   }
 /* What the left of a projection denotes, weak-head normalized: a module
@@ -2034,7 +2119,9 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
          ~f=
            fun
            | Ctx.VarEntry({name, _}) => Some(name)
-           | _ => None,
+           | ConstructorEntry(_)
+           | TVarEntry(_)
+           | LivelitEntry(_) => None,
        );
   let escapes = root => List.mem(escaping, root, ~equal=TyVar.equal);
   let rec go = ty =>
@@ -2048,9 +2135,46 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
             | (ProdProjection(_), Some(root')) when TyVar.equal(root, root') =>
               let (_, rewrap) = unwrap(ty);
               Unknown(Internal) |> rewrap;
-            | _ => go(denoted)
+            | (ProdProjection(_), None | Some(_))
+            | (
+                Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |
+                Arrow(_) |
+                Sum(_) |
+                Prod(_) |
+                ExplicitNonlabel |
+                Label(_) |
+                TupLabel(_) |
+                Parens(_) |
+                Projector(_) |
+                Rec(_) |
+                Poly(_) |
+                ProofOf(_) |
+                ProdExtension(_) |
+                Sig(_) |
+                TypeMember(_),
+                None | Some(_),
+              ) =>
+              go(denoted)
             };
-          | _ => continue(ty)
+          | (ProdProjection(_), None | Some(_))
+          | (
+              Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+              Sum(_) |
+              Prod(_) |
+              ExplicitNonlabel |
+              Label(_) |
+              TupLabel(_) |
+              Parens(_) |
+              Projector(_) |
+              Rec(_) |
+              Poly(_) |
+              ProofOf(_) |
+              ProdExtension(_) |
+              Sig(_) |
+              TypeMember(_),
+              None | Some(_),
+            ) =>
+            continue(ty)
           },
       ty,
     );
@@ -2301,7 +2425,25 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         go(o.ctx, o.enter(x), o.enter(y));
       /* Atoms, Unknowns, Labels: compared again now that their heads are
          alias-resolved. */
-      | _ => fast_equal(a, b)
+      | (
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+          Sum(_) |
+          Prod(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          TupLabel(_) |
+          Parens(_) |
+          Projector(_) |
+          Rec(_) |
+          Poly(_) |
+          ProofOf(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          Sig(_) |
+          TypeMember(_),
+          _,
+        ) =>
+        fast_equal(a, b)
       };
     };
   go(~depth=0, ctx, a, b);
@@ -2840,7 +2982,23 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
       | TypeMember(_) => None
       }
     }
-  | _ => None
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_)
+  | TypeMember(_) => None
   };
 };
 
