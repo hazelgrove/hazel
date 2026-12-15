@@ -272,10 +272,13 @@ let start = default_model => {
   let%sub size =
     BonsaiUtil.SizeObserver.observer(
       () => JsUtil.get_elem_by_id("font-specimen"),
+      /* (^ticket(1018)) the metrics measured at boot: on_change reports the
+         default first, and a 10x10 one set the page's metrics to 10x10 and
+         drew the whole editor again, and again when the real size came */
       ~default=
         BonsaiUtil.SizeObserver.Size.{
-          width: 10.,
-          height: 10.,
+          width: FontMetrics.at_boot^.col_width,
+          height: FontMetrics.at_boot^.row_height,
         },
     );
   let%sub () =
