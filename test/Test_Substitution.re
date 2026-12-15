@@ -160,26 +160,23 @@ let tests = (
       "fun y -> fun y' -> (a, b, y)",
       "fun y'' -> fun y''' -> (y, y', y'')",
     ),
-    /* A renamed binder avoids the expression's free names whatever made
-       it rename: an inserted name the environment already lists, a
-       binding it shadows, or an enclosing binder of the same name. */
     named_case(
-      "a binder renamed for an already-listed name avoids free names",
+      "a binder renamed for a name the environment also binds avoids free names",
       [("a", "x"), ("x", "1")],
       "fun x -> (x, x', a)",
       "fun x'' -> (x'', x', x)",
     ),
     named_case(
-      "a binder shadowing a binding avoids free names",
+      "a binder shadowing a binding renames nothing",
       [("x", "1")],
       "fun x -> (x, x')",
-      "fun x'' -> (x'', x')",
+      "fun x -> (x, x')",
     ),
     named_case(
-      "a binder shadowing an enclosing binder avoids free names",
+      "a binder shadowing an enclosing binder renames nothing",
       [],
       "fun x -> fun x -> x'",
-      "fun x -> fun x'' -> x'",
+      "fun x -> fun x -> x'",
     ),
     named_case(
       "a free name of the expression renames no binder",
@@ -238,6 +235,74 @@ let tests = (
         );
       },
     ),
+    /* `fun x -> f` with f's value inside, as evaluation leaves it: a
+       closure whose environment has a free `x`. */
+    test_case(
+      "a closure in the expression has its environment's free names renamed away from",
+      `Quick,
+      () => {
+        let closure =
+          Exp.closure(
+            Environment.of_list([("z", Exp.var("x"))]),
+            Exp.fn(Pat.var("w"), Exp.var("z"), None, None),
+          );
+        check(
+          named,
+          "fun x -> f",
+          Test_Evaluator_Prelude.parse_exp("fun x' -> fun w -> x"),
+          Substitution.in_exp(
+            Environment.empty,
+            Exp.fn(Pat.var("x"), closure, None, None),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a closure's binder that its environment's free name would capture is renamed",
+      `Quick,
+      () => {
+        let closure =
+          Exp.closure(
+            Environment.of_list([("x", Exp.var("y"))]),
+            Exp.fn(
+              Pat.var("y"),
+              Exp.tuple([Exp.var("x"), Exp.var("y")]),
+              None,
+              None,
+            ),
+          );
+        check(
+          named,
+          "fun y -> h",
+          Test_Evaluator_Prelude.parse_exp("fun y'' -> fun y' -> (y, y')"),
+          Substitution.in_exp(
+            Environment.empty,
+            Exp.fn(Pat.var("y"), closure, None, None),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "substituting again with every name bound to itself renames nothing",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let once =
+          Substitution.in_exp(
+            Environment.of_bindings([("f", parse("fun y -> x"))]),
+            parse("fun x -> (f, fun y -> y)"),
+          );
+        check(
+          named,
+          "again",
+          once,
+          Substitution.in_exp(
+            Environment.of_bindings([("x", Exp.var("x"))]),
+            once,
+          ),
+        );
+      },
+    ),
     /* f0 = fun _ -> 0, and f(k+1) = fun _ -> fk as a closure over the
        environment that binds fk. Each inserted value is normalised once,
        so this takes time polynomial in the chain's length. Normalising
@@ -282,16 +347,13 @@ let tests = (
         let depth = 40;
         let name = k => "f" ++ Int.to_string(k);
         let names = k => k == 1 ? [name(0)] : [name(k - 1), name(k - 2)];
-        let pat = (~prime, k) => {
-          let p = x => Pat.var(prime ? x ++ "'" : x);
-          k == 1 ? p(name(0)) : Pat.tuple(List.map(~f=p, names(k)));
-        };
-        let body = (~prime, k) => {
-          let v = x => Exp.var(prime ? x ++ "'" : x);
-          k == 1 ? v(name(0)) : Exp.tuple(List.map(~f=v, names(k)));
-        };
-        let fun_ = (~prime, k) =>
-          Exp.fn(pat(~prime, k), body(~prime, k), None, None);
+        let pat = k =>
+          k == 1
+            ? Pat.var(name(0)) : Pat.tuple(List.map(~f=Pat.var, names(k)));
+        let body = k =>
+          k == 1
+            ? Exp.var(name(0)) : Exp.tuple(List.map(~f=Exp.var, names(k)));
+        let fun_ = k => Exp.fn(pat(k), body(k), None, None);
         let rec chain = k =>
           k == 0
             ? Environment.of_list([
@@ -301,13 +363,13 @@ let tests = (
               let env = chain(k - 1);
               Environment.extend(
                 env,
-                (name(k), Exp.closure(env, fun_(~prime=false, k))),
+                (name(k), Exp.closure(env, fun_(k))),
               );
             };
         check(
           named,
           "f" ++ Int.to_string(depth),
-          fun_(~prime=true, depth),
+          fun_(depth),
           Substitution.in_exp(chain(depth), Exp.var(name(depth))),
         );
       },
