@@ -15,6 +15,10 @@ on:
         description: "which program shapes, comma-separated: small, large, chain"
         type: string
         default: "small,large"
+      verify:
+        description: "the node-by-node check after every edit (1), or none, for timing (0)"
+        type: string
+        default: "0"
 
 jobs:
   experiment:
@@ -31,7 +35,7 @@ jobs:
         if: ${{ !inputs.profile_only }}
         run: |
           ulimit -s unlimited || ulimit -s 1000000
-          STATICS_SHAPES="${{ inputs.shapes }}" STATICS_EXPERIMENT=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+          STATICS_SHAPES="${{ inputs.shapes }}" STATICS_VERIFY="${{ inputs.verify || '0' }}" STATICS_EXPERIMENT=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
       - name: Profile dev's statics and MakeTerm alone (2,000 definitions, ten of each)
         if: always()

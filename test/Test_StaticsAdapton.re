@@ -428,6 +428,12 @@ let program_names = (ctx_w: Ctx.t) =>
 
 let experiment = () => {
   let mismatches = ref(0);
+  /* STATICS_VERIFY=0: no node-by-node check (a timing run) */
+  let verify_on =
+    switch (Stdlib.Sys.getenv_opt("STATICS_VERIFY")) {
+    | Some("0") => false
+    | _ => true
+    };
   /* STATICS_SHAPES: which shapes, small, large and chain (default the first two) */
   let shapes =
     switch (Stdlib.Sys.getenv_opt("STATICS_SHAPES")) {
@@ -601,8 +607,9 @@ let experiment = () => {
                          )) {
                   incr(mismatches);
                 };
-                /* node by node, at K = 0, up to 2,000 definitions */
-                if (kc == 0 && 2 * n <= 2000) {
+                /* node by node, at K = 0, up to 2,000 definitions; off when STATICS_VERIFY=0, for timing runs:
+                   the whole-program analyses it keeps make every later size's dev slower (2x at 5,000) */
+                if (kc == 0 && 2 * n <= 2000 && verify_on) {
                   let (compared, ty_diff, err_diff, extra, stale) =
                     verify(r, e1);
                   if (ty_diff + err_diff + extra + stale > 0) {
