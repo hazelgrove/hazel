@@ -214,8 +214,18 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
+/* Adds each linebreak's level in `seg` to `into`. `go` only ever `set`s into
+   the accumulator and never reads it, so threading it down through the
+   children is the same as merging each child's map back up. Keep it that way:
+   a lookup in `into` would see a different map under the two shapes. */
 let rec go =
-        (~not_top, ~target_id: option(Id.t)=?, base: int, seg: Segment.t)
+        (
+          ~not_top,
+          ~target_id: option(Id.t)=?,
+          ~into=Id.Map.empty,
+          base: int,
+          seg: Segment.t,
+        )
         : Id.Map.t(int) => {
   let complete_trimmed_seg = complete_segment(trim_non_content(seg));
   let context = compute_context(complete_trimmed_seg);
@@ -291,7 +301,7 @@ let rec go =
             | Some(id) when Id.equal(w.id, id) =>
               raise(Found_indent(indent))
             | Some(_) => (indent, map) /* target mode: skip map add */
-            | None => (indent, Id.Map.add(w.id, indent, map))
+            | None => (indent, Id.Map.set(map, ~key=w.id, ~data=indent))
             };
           | Secondary(_)
           | Grout(_)
@@ -310,13 +320,7 @@ let rec go =
             | None =>
               let map =
                 List.fold_left(
-                  ~f=
-                    (acc, child) =>
-                      Id.Map.union(
-                        (_, a, _) => Some(a),
-                        go(~not_top=true, level, child),
-                        acc,
-                      ),
+                  ~f=(into, child) => go(~not_top=true, ~into, level, child),
                   ~init=map,
                   t.children,
                 );
@@ -324,7 +328,7 @@ let rec go =
             }
           };
         },
-      ~init=(base, Id.Map.empty),
+      ~init=(base, into),
       complete_trimmed_seg,
       context,
     );
@@ -349,13 +353,7 @@ let level_map = (seg: Segment.t): Id.Map.t(int) =>
   seg
   |> partitions
   |> List.fold_left(
-       ~f=
-         (map, part) =>
-           Id.Map.union(
-             (_, a, _) => Some(a),
-             go(~not_top=false, 0, part),
-             map,
-           ),
+       ~f=(into, part) => go(~not_top=false, ~into, 0, part),
        ~init=Id.Map.empty,
      );
 
@@ -420,8 +418,7 @@ let fix_leading_indentation =
     switch (seg) {
     | [] => []
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      let indent =
-        Id.Map.find_opt(w.id, indent_map) |> Option.value(~default=0);
+      let indent = Id.Map.find(indent_map, w.id) |> Option.value(~default=0);
       let rest_without_leading_spaces = drop_leading_spaces(rest);
       let spaces =
         List.init(indent, ~f=_ =>
@@ -432,6 +429,124 @@ let fix_leading_indentation =
     };
   Segment.map_deep(level, seg);
 };
+
+/* === Multiline comments follow their first row ===
+   A multiline comment stores its continuation rows at absolute columns,
+   so whatever moves the row its opening `#` sits on must move the rest
+   of the comment by the same amount. Comments are matched by id. */
+
+let is_multiline_comment = (w: Secondary.t): bool =>
+  Secondary.is_comment(w)
+  && String.contains(Secondary.get_string(w.content), '\n');
+
+/* Walk pieces in textual order tracking the column; at each multiline
+   comment, on_comment(w, col) gives the text to continue from. `restart`
+   resets the column (once) at the first piece it accepts. Grout and
+   projectors count as one column: callers only compare walks. */
+let walk_columns =
+    (
+      ~restart: Piece.t => bool=_ => false,
+      ~on_comment: (Secondary.t, int) => string,
+      seg: Segment.t,
+    )
+    : unit => {
+  let col = ref(0);
+  let restarted = ref(false);
+  let rec go_seg = (seg: Segment.t) => List.iter(seg, ~f=go_piece)
+  and go_piece = (p: Piece.t) => {
+    if (! restarted^ && restart(p)) {
+      restarted := true;
+      col := 0;
+    };
+    switch (p) {
+    | Secondary(w) when Secondary.is_linebreak(w) => col := 0
+    | Secondary(w) when is_multiline_comment(w) =>
+      let text = on_comment(w, col^);
+      col := Token.columns(Util.ListUtil.last(String.split(text, ~on='\n')));
+    | Secondary(w) => col := col^ + Secondary.columns(w)
+    | Grout(_)
+    | Projector(_) => col := col^ + 1
+    | Tile(t) =>
+      List.iteri(
+        t.shards,
+        ~f=(i, shard) => {
+          col := col^ + Token.columns(Tile.token(t, shard));
+          switch (List.nth(t.children, i)) {
+          | Some(child) => go_seg(child)
+          | None => ()
+          };
+        },
+      )
+    };
+  };
+  go_seg(seg);
+};
+
+/* Column of each multiline comment's opening `#` */
+let comment_columns =
+    (~restart: option(Piece.t => bool)=?, seg: Segment.t): Id.Map.t(int) => {
+  let cols = ref(Id.Map.empty);
+  walk_columns(
+    ~restart?,
+    seg,
+    ~on_comment=(w, col) => {
+      cols := Id.Map.set(cols^, ~key=w.id, ~data=col);
+      Secondary.get_string(w.content);
+    },
+  );
+  cols^;
+};
+
+/* New text for each multiline comment whose `#` sits at a different
+   column than in `before`. Later rows see earlier comments already moved,
+   so a comment opening on another's continuation row moves with it. */
+let realigned_comments =
+    (~before: Id.Map.t(int), seg: Segment.t): Id.Map.t(string) => {
+  let texts = ref(Id.Map.empty);
+  walk_columns(
+    seg,
+    ~on_comment=(w, col) => {
+      let text = Secondary.get_string(w.content);
+      switch (Id.Map.find(before, w.id)) {
+      | Some(old) when old != col =>
+        let text = Token.shift_continuation_rows(col - old, text);
+        texts := Id.Map.set(texts^, ~key=w.id, ~data=text);
+        text;
+      | _ => text
+      };
+    },
+  );
+  texts^;
+};
+
+let set_comment_texts = (texts: Id.Map.t(string), seg: Segment.t): Segment.t =>
+  Id.Map.is_empty(texts)
+    ? seg
+    : Segment.map_deep(
+        List.map(~f=(p: Piece.t) =>
+          switch (p) {
+          | Secondary(w) =>
+            switch (Id.Map.find(texts, w.id)) {
+            | Some(text) =>
+              Piece.Secondary({
+                ...w,
+                content: Comment(text),
+              })
+            | None => p
+            }
+          | Tile(_)
+          | Grout(_)
+          | Projector(_) => p
+          }
+        ),
+        seg,
+      );
+
+/* Move each multiline comment's continuation rows by how far its `#`
+   moved since `before` (columns from comment_columns) */
+let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t =>
+  Id.Map.is_empty(before)
+    ? seg : set_comment_texts(realigned_comments(~before, seg), seg);
 
 /* Fix indentation in a segment using the provided indent map.
    Also strips trailing spaces before linebreaks. */
@@ -454,4 +569,5 @@ let make_indent_spaces = (indent_level: int): Segment.t =>
  * reformat action; related cleanup: the Format/PrettyPrint menu +
  * keybinding split. */
 let reindent_segment = (seg: Segment.t): Segment.t =>
-  fix_indentation_in_segment(level_map(seg), seg);
+  fix_indentation_in_segment(level_map(seg), seg)
+  |> follow_comments(~before=comment_columns(seg));

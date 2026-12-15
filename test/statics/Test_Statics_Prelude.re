@@ -147,25 +147,34 @@ let statics = term =>
 type errors_map = Id.Map.t(list(Mark.t));
 
 let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
-  Id.Map.fold(
-    (id, info: Info.t, acc) =>
-      switch (Info.marks_of(info)) {
-      | [] => acc
-      | ms => [(id, ms), ...acc]
-      },
-    map,
-    [],
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+    switch (Info.marks_of(info)) {
+    | [] => acc
+    | ms => [(id, ms), ...acc]
+    }
   );
 
 let collect_errors = (map: Statics.Map.t): errors_map =>
-  Id.Map.filter_map(
-    (_: Uuidm.t, info: Info.t) =>
-      switch (Info.marks_of(info)) {
-      | [] => None
-      | ms => Some(ms)
-      },
-    map,
+  Id.Map.filter_map(map, ~f=(info: Info.t) =>
+    switch (Info.marks_of(info)) {
+    | [] => None
+    | ms => Some(ms)
+    }
   );
+
+/* The Info of an expression in `map` of the form `matches` picks out. */
+let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
+  switch (
+    Id.Map.fold(map, ~init=None, ~f=(~key as _, ~data as info: Info.t, found) =>
+      switch (info) {
+      | InfoExp(info) when matches(info.user_term.term) => Some(info)
+      | _ => found
+      }
+    )
+  ) {
+  | Some(info) => info
+  | None => fail("no expression of the expected form")
+  };
 
 let parse_exp = (s: string) => {
   switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
@@ -310,6 +319,17 @@ let fully_consistent_typecheck =
   );
 };
 
+/* Pins how many nodes report errors, for programs expected to report some. */
+let reports_errors = (count: int, name, serialized) =>
+  test_case(name, `Quick, () =>
+    Alcotest.check(
+      Alcotest.int,
+      "errors",
+      count,
+      List.length(errors(statics(parse_exp(serialized)))),
+    )
+  );
+
 /* Pins the synthesized type while leaving marks unconstrained, for programs
    that are expected to report errors. */
 let synthesizes = (~normalize=false, name, serialized, expected) =>
@@ -327,16 +347,26 @@ let synthesizes = (~normalize=false, name, serialized, expected) =>
     },
   );
 
-let skip_known_bug = (message: string, expression: string) =>
-  test_case("Known Bug: " ++ message, `Quick, () => {
-    [@warning "-21"]
-    {
+/* A known bug: skipped. With [~fixed_errors], the number of nodes the
+   program reports errors on once the bug is fixed, it fails instead when
+   the program reports that many, so the branch that fixes the bug makes it
+   an ordinary test. Without it, statics is not run, so a bug that crashes
+   statics stays skipped. */
+let skip_known_bug =
+    (~fixed_errors: option(int)=?, message: string, expression: string) =>
+  test_case(
+    "Known Bug: " ++ message,
+    `Quick,
+    () => {
       let uexp = parse_exp(expression);
-      Alcotest.skip();
-      let _ = statics(uexp);
-      ();
-    }
-  });
+      switch (fixed_errors) {
+      | Some(count) when List.length(errors(statics(uexp))) == count =>
+        Alcotest.fail(message ++ " is fixed: make it an ordinary test")
+      | Some(_)
+      | None => Alcotest.skip()
+      };
+    },
+  );
 
 // FactoryInfoError
 module FIError =

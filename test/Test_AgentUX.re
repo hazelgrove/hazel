@@ -397,6 +397,57 @@ let agent_workbench_tests = [
       );
     },
   ),
+  test_case(
+    "UpdateActiveSubtask renames the subtask's key, ordering and pointer",
+    `Quick,
+    () => {
+      module U = AgentWorkbench.Update.Action;
+      let apply_wb = (model, action) =>
+        switch (AgentWorkbench.Update.update(~model, ~action)) {
+        | AgentWorkbench.Update.Action.Success(m) => m
+        | AgentWorkbench.Update.Action.Failure(msg) => fail(msg)
+        };
+      let backend = a => U.BackendAction(a);
+      let s1 =
+        AgentWorkbench.Utils.SubtaskUtils.mk(~title="s1", ~description="a");
+      let s2 =
+        AgentWorkbench.Utils.SubtaskUtils.mk(~title="s2", ~description="b");
+      let task =
+        AgentWorkbench.Utils.TaskUtils.mk(
+          ~title="Parent",
+          ~description="p",
+          ~subtasks=[s1, s2],
+        );
+      let model =
+        AgentWorkbench.Utils.MainUtils.init()
+        |> apply_wb(_, backend(U.BackendAction.CreateNewTask(task)))
+        |> apply_wb(_, backend(U.BackendAction.SetActiveSubtask("s1")))
+        |> apply_wb(
+             _,
+             backend(
+               U.BackendAction.UpdateActiveSubtask(Some("s1b"), None),
+             ),
+           );
+      let t =
+        AgentWorkbench.Utils.TaskUtils.find_task(model, "Parent")
+        |> OptUtil.get_or_fail("task Parent");
+      check(list(string), "ordering", ["s1b", "s2"], t.subtask_ordering);
+      check(
+        list(string),
+        "keys",
+        ["s1b", "s2"],
+        Maps.StringMap.keys(t.subtasks),
+      );
+      check(option(string), "active", Some("s1b"), t.active_subtask);
+      check(
+        option(string),
+        "title inside the entry",
+        Some("s1b"),
+        Maps.StringMap.find(t.subtasks, "s1b")
+        |> Option.map(~f=(s: AgentWorkbench.Model.subtask) => s.title),
+      );
+    },
+  ),
 ];
 
 let chat_messages_for_openrouter_tests = [
@@ -1790,9 +1841,51 @@ let streaming_markdown_tests = [
   ),
 ];
 
+/* -------------------------------------------------------------------------- */
+/* ChatSystem.Utils.delete_chat */
+
+let chat_system_tests = {
+  let two_chats = () => {
+    let sys = ChatSystem.Utils.init(~system_prompt="s", ~dev_notes="d");
+    ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
+  };
+  [
+    test_case(
+      "ChatSystem.delete_chat: deleting the first chat switches to a chat that exists",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let (second, _) = Id.Map.max_elt_exn(sys.chat_map);
+        let sys' = ChatSystem.Utils.delete_chat(first, sys);
+        check_bool(
+          "deleted chat is gone",
+          false,
+          Id.Map.mem(sys'.chat_map, first),
+        );
+        check_bool(
+          "current is a remaining chat",
+          true,
+          Id.equal(sys'.current, second),
+        );
+      },
+    ),
+    test_case(
+      "ChatSystem.delete_chat: deleting the only chat does not raise",
+      `Quick,
+      () => {
+        let sys = ChatSystem.Utils.init(~system_prompt="s", ~dev_notes="d");
+        let sys' = ChatSystem.Utils.delete_chat(sys.current, sys);
+        check_bool("no chats left", true, Id.Map.is_empty(sys'.chat_map));
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Agent UX",
   slash_command_tests
+  @ chat_system_tests
   @ slash_menu_tests
   @ dialogue_slice_tests
   @ chat_context_meter_tests
