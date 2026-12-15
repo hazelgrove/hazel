@@ -251,7 +251,7 @@ let check_step =
   let vars =
     List.filter_map(List.rev(entries), ~f=(entry: Ctx.entry) =>
       switch (entry) {
-      | VarEntry({name, _}) => Some((name, entry))
+      | VarEntry({name, _}) => Some((TyVar.written(name), entry))
       | _ => None
       }
     );
@@ -410,7 +410,7 @@ let trie_names = (trie: H.t(Ctx.entry)): list(string) =>
 let names = (ctx: Ctx.t): list(string) =>
   List.filter_map(ctx.entries, ~f=(entry: Ctx.entry) =>
     switch (entry) {
-    | VarEntry({name, _}) => Some(name)
+    | VarEntry({name, _}) => Some(TyVar.written(name))
     | _ => None
     }
   );
