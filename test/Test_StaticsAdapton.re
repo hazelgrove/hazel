@@ -364,6 +364,21 @@ let verify = (r: trie_run, e1: Exp.t) => {
 
 /* an edit to definition [j]: its step given the new definition, as the editor knows which let it edited; then the
    loop's root forced, which repairs only the paths the change marked */
+/* the engine's counts since Adapton.reset_stats, as log fields (Matthew, 2026-12-15: the counts at the crossover,
+   each counter per repair); this adapton-ml counts in every run, so reading them costs the timed spans nothing */
+let counts_fields = () => {
+  let c: Adapton.stats = Adapton.stats();
+  Printf.sprintf(
+    "puts=%d gets=%d forces=%d misses=%d reevals=%d reuses=%d",
+    c.Adapton.puts,
+    c.gets,
+    c.forces,
+    c.misses,
+    c.reevaluations,
+    c.reuses,
+  );
+};
+
 let edit_trie = (r: trie_run, j: int, (let_e: Exp.t, p, def)) => {
   Adapton.Loop.replace(r.lp, j, (let_e.annotation, p, def, r.ids[j]));
   ignore(Adapton.Loop.run(r.lp));
@@ -578,16 +593,19 @@ let experiment = () => {
           Printf.sprintf("trie kc=%d", kc),
           () => {
             Adapton.reset();
+            Adapton.reset_stats();
             let (r, setup_ms) = time(() => setup_trie(~k=kc, e0));
+            let setup_counts = counts_fields();
             progress(Printf.sprintf("trie kc=%d set up", kc));
             print_endline(
               Printf.sprintf(
-                "STATICS-ADAPTON-SETUP shape=%s n=%d defs=%d kc=%d first_run_ms=%.2f",
+                "STATICS-ADAPTON-SETUP shape=%s n=%d defs=%d kc=%d first_run_ms=%.2f %s",
                 shape,
                 n,
                 2 * n,
                 kc,
                 setup_ms,
+                setup_counts,
               ),
             );
             let ls0 = Array.of_list(fst(lets(e0, [])));
@@ -597,7 +615,9 @@ let experiment = () => {
                 let e1 = edit(e0, k, new_term);
                 let edited = Array.of_list(fst(lets(e1, [])))[2 * k];
                 analyses := 0;
+                Adapton.reset_stats();
                 let (_, trie_ms) = time(() => edit_trie(r, 2 * k, edited));
+                let edit_counts = counts_fields();
                 let count = analyses^;
                 if (kc == 0
                     && !
@@ -634,7 +654,7 @@ let experiment = () => {
                 edit_trie(r, 2 * k, ls0[2 * k]);
                 print_endline(
                   Printf.sprintf(
-                    "STATICS-ADAPTON-TRIE shape=%s n=%d defs=%d edit=%s k=%d kc=%d chunks=%d trie_ms=%.2f reanalyzed=%d",
+                    "STATICS-ADAPTON-TRIE shape=%s n=%d defs=%d edit=%s k=%d kc=%d chunks=%d trie_ms=%.2f reanalyzed=%d %s",
                     shape,
                     n,
                     2 * n,
@@ -644,6 +664,7 @@ let experiment = () => {
                     Adapton.Loop.chunk_count(r.lp),
                     trie_ms,
                     count,
+                    edit_counts,
                   ),
                 );
               },
