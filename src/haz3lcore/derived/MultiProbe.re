@@ -263,11 +263,13 @@ let collect_terms_for_row =
     )
     : list((Id.t, int)) =>
   List.filter_map(pieces, ~f=piece =>
-    switch (TermData.extreme_measures(Piece.id(piece), data, measured)) {
-    | Some((_, end_loc)) when end_loc.row == current_row =>
-      Some((Piece.id(piece), end_loc.col))
-    | _ => None
-    }
+    TermData.extreme_measures(Piece.id(piece), data, measured)
+    |> Option.filter(~f=((_, end_loc: Measured.Point.t)) =>
+         end_loc.row == current_row
+       )
+    |> Option.map(~f=((_, end_loc: Measured.Point.t)) =>
+         (Piece.id(piece), end_loc.col)
+       )
   );
 
 let compare_by_col_desc =
@@ -467,12 +469,11 @@ let extract_candidate_with_end =
     : option((Id.t, list(Id.t))) =>
   ListUtil.find_with_rest(
     id =>
-      switch (term_end_position(id, env)) {
-      | Some((row_value, col_value))
-          when row_value == target_row && col_value == target_col =>
-        Some(id)
-      | _ => None
-      },
+      term_end_position(id, env)
+      |> Option.filter(~f=((row, col)) =>
+           row == target_row && col == target_col
+         )
+      |> Option.map(~f=_ => id),
     ids,
   );
 
