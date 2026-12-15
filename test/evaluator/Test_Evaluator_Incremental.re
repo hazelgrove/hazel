@@ -2111,15 +2111,22 @@ let test_pattern_ascription_edit_invalidates_uses = () =>
  * elaboration changes, so it is not reused and the seeded run matches the
  * cold run in both directions. */
 let test_case_ascription_edit_changes_matching_rule = () => {
-  let check_case_switch = (~check_root_not_reused: bool, src: string) => {
+  let check_case_switch = (src: string) => {
     let exp1 = parse_exp(src);
     let exp2 = replace_typ_label(~from="a", ~to_="c", exp1);
+    let case_id = Exp.rep_id(snd(statics_and_elab(exp1)));
     let (r1, _, incr1) = eval_incr(exp1);
     check(
       dhexp_typ,
       "initial run matches rule 1: " ++ src,
       parse_exp("10"),
       r1,
+    );
+    check(
+      bool,
+      "case node is reused when unchanged: " ++ src,
+      true,
+      directly_reused(case_id, reuse_plan(~prev=incr1, exp1)),
     );
     let (r2_cold, _, incr2) = eval_incr(exp2);
     check(
@@ -2135,14 +2142,12 @@ let test_case_ascription_edit_changes_matching_rule = () => {
       r2_cold,
       r2_seeded,
     );
-    if (check_root_not_reused) {
-      check(
-        bool,
-        "case node is not reused when ascription changes rule: " ++ src,
-        false,
-        directly_reused(Exp.rep_id(exp1), plan2),
-      );
-    };
+    check(
+      bool,
+      "case node is not reused when ascription changes rule: " ++ src,
+      false,
+      directly_reused(case_id, plan2),
+    );
     let (r1_back, _, _) = eval_incr(~prev=incr2, exp1);
     check(
       dhexp_typ,
@@ -2152,11 +2157,9 @@ let test_case_ascription_edit_changes_matching_rule = () => {
     );
   };
   check_case_switch(
-    ~check_root_not_reused=true,
     "case ((a=1, b=2) : ?) | ((1, 2) : (a=Int, b=Int)) => 10 | _ => 20 end",
   );
   check_case_switch(
-    ~check_root_not_reused=false,
     "type T = (a=Int, b=Int) in case ((a=1, b=2) : ?) | ((1, 2) : T) => 10 | _ => 20 end",
   );
 };
