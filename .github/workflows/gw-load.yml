@@ -4,7 +4,7 @@
 name: Gnome World load timeline
 on:
   push:
-    branches: ["trial/1018-gw-load"]
+    branches: ["trial/1018-gw-diag*"]
   workflow_dispatch:
 jobs:
   Load:

@@ -4,10 +4,10 @@
 name: Gnome World load A/B
 on:
   push:
-    branches: ["trial/1018-gw-load"]
+    branches: ["trial/1018-gw-load2", "trial/1018-gw-ab-*"]
   workflow_dispatch:
 env:
-  BASE: 8d15f56b9a
+  BASE: a0eeb82d80
 jobs:
   AB:
     runs-on: ubuntu-latest
@@ -46,9 +46,18 @@ jobs:
           python3 - <<'PY'
           import json, os, statistics as st
           rows=[json.loads(l.split(' ',1)[1]) for l in open(os.environ['GITHUB_WORKSPACE']+'/ab.log') if l.startswith('PHASES')]
-          for k in ['first','modules_at','theme','model','calc0','statics','post']:
-            a=[r[k] for r in rows if r['label']=='base']; b=[r[k] for r in rows if r['label']=='fix']
-            print(f"{k:11s} base median {st.median(a):7.0f}  fix median {st.median(b):7.0f}  change {st.median(b)-st.median(a):+6.0f} ms   base {a}  fix {b}")
+          def show(k, a, b):
+            print(f"{k:16s} base median {st.median(a):7.0f}  fix median {st.median(b):7.0f}  change {st.median(b)-st.median(a):+6.0f} ms   base {a}  fix {b}")
+          for k in ['first','modules_at','theme','model','calc0','statics','post','result_after','lt5_ms','lt5_max','fr5_n','fr5_p50','fr5_p95','fr5_max','fr5_over50','load_total']:
+            a=[r.get(k,-1) for r in rows if r['label']=='base']; b=[r.get(k,-1) for r in rows if r['label']=='fix']
+            if a and b: show(k, a, b)
+          names=[n for r in rows if r.get('load') for n in r['load']]
+          for n in dict.fromkeys(names):
+            a=[(r.get('load') or {}).get(n) or 0 for r in rows if r['label']=='base']; b=[(r.get('load') or {}).get(n) or 0 for r in rows if r['label']=='fix']
+            show('load: '+n[:10], a, b)
+          for lab in ['base','fix']:
+            for r in rows:
+              if r['label']==lab: print(lab, 'views', r['views'], 'calcs', r['calcs'], 'posts', r.get('posts'), 'after: calcs', r.get('calcs_after'), 'views', r.get('views_after'))
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
