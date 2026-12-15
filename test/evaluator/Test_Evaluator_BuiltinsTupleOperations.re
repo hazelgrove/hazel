@@ -2,9 +2,28 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* A builtin applied to labeled arguments, which statics rejects, stays
+   unapplied */
+let stays_unapplied = (builtin, src) =>
+  test_case(src, `Quick, () =>
+    switch (parse_and_evaluate(src).term) {
+    | Ap(_, {term: BuiltinFun(name), _}, _)
+        when String.equal(name, builtin) =>
+      ()
+    | _ => fail("the builtin was applied")
+    }
+  );
+
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
+    stays_unapplied(
+      "group_by_label",
+      {|group_by_label(table=[(a="x", b=1)], key=`a`)|},
+    ),
+    stays_unapplied("fst", "fst((a=1, b=2))"),
+    stays_unapplied("fst", "fst((?=1, 2))"),
+    stays_unapplied("string_concat", {|string_concat(("a", b="c"))|}),
     test_case("Projection from list of labeled tuples", `Quick, () =>
       check(
         dhexp_typ,

@@ -35,7 +35,7 @@ type unboxed_fun =
 type unbox_request('a) =
   | Atom(Atom.kind('a)): unbox_request('a)
   | Label: unbox_request(string)
-  | Tuple(int): unbox_request(list(DHExp.t))
+  | Tuple(int): unbox_request(list(DHExp.t)) // Positional: indet if any entry may carry a label
   | TupleEntriesN(int): unbox_request(list(TupleEntry.t(DHExp.t)))
   | ListLit: unbox_request(list(DHExp.t)) // Unboxes to a known length list LITERAL. Not all list final forms land in this category (e.g. Cons: 1 :: ?)
   | ListLitn(int): unbox_request(list(DHExp.t)) // This request is used for performance reasons to prevent matching lists of the wrong length and for matching list lits against cons expressions
@@ -126,8 +126,12 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | (Cons, ListLit([])) => DoesNotMatch
     | (Cons, Cons(x, xs)) => Matches((x, xs))
     /* Tuples  */
+    /* Positional: statics rejects a labeled entry here, so it stays indet */
     | (Tuple(n), Tuple(t)) when List.length(t) == n =>
-      Matches(List.map(~f=TupleEntry.value, t))
+      switch (OptUtil.traverse(TupleEntry.unlabeled_value, t)) {
+      | Some(vs) => Matches(vs)
+      | None => IndetMatch
+      }
     | (Tuple(_), Tuple(_)) => IndetMatch
     | (TupleEntriesN(n), Tuple(t)) when List.length(t) == n => Matches(t)
     | (TupleEntriesN(_), Tuple(_)) => IndetMatch

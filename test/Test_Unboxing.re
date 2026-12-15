@@ -166,6 +166,34 @@ let tests = (
           unbox(Atom(Int), F.Exp.int(8)),
         )
       }),
+      /* Tuple(n) is positional: statics rejects labeled entries there */
+      test_indet_match(
+        "Labeled entries do not unbox positionally",
+        list(dhexp_typ),
+        Tuple(2),
+        F.Exp.(
+          tuple_entries([labeled("a", int(1)), labeled("b", int(2))])
+        ),
+      ),
+      test_indet_match(
+        "An unknown label does not unbox positionally",
+        list(dhexp_typ),
+        Tuple(2),
+        F.Exp.(
+          tuple_entries([
+            labeled'(F.Label.empty_hole(), int(1)),
+            Unlabeled(int(2)),
+          ])
+        ),
+      ),
+      test_case("Unlabeled entries unbox positionally", `Quick, () =>
+        check(
+          unboxed_testable(list(dhexp_typ)),
+          "both values",
+          Matches([F.Exp.int(1), F.Exp.int(2)]),
+          unbox(Tuple(2), F.Exp.tuple([F.Exp.int(1), F.Exp.int(2)])),
+        )
+      ),
       test_case(
         "Pivot request",
         `Quick,
