@@ -121,9 +121,7 @@
   font-size: 0.7em;
   white-space: nowrap;
   overflow: hidden;
-  /* only slightly darker than the top bar background: legible if you look,
-     invisible if you don't */
-  color: oklch(from var(--ui-bkg) 82% c h);
+  color: var(--text-muted);
 }
 /* In Exercises mode the score badge (test-panel.css) occupies the top bar's
    right corner; keep the build info clear of it. */
@@ -148,7 +146,7 @@
   -ms-user-select: text;
 }
 #top-bar #build-info:has(.build-info-label:hover) {
-  color: oklch(from var(--ui-bkg) 45% c h);
+  color: var(--text-strong);
 }
 #top-bar #build-info:focus {
   outline: none;
