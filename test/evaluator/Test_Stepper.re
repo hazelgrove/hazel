@@ -25,6 +25,57 @@ let module_bind_steps = (x: string, exp: Exp.t) =>
        }
      );
 
+/* The type binder of each type function in [exp], with the binder sites
+   its body's types name, in order. */
+let type_functions = (exp: Exp.t): list((Id.t, list(Id.t))) => {
+  let found = ref([]);
+  let sites_in = (body: Exp.t): list(Id.t) => {
+    let sites = ref([]);
+    ignore(
+      Exp.map_term(
+        ~f_typ=
+          (cont, ty: Typ.t) => {
+            switch (ty.term) {
+            | Var(x) =>
+              switch (TyVar.site(x)) {
+              | Some(Binder(site)) => sites := [site, ...sites^]
+              | Some(Builtin | Opened(_))
+              | None => ()
+              }
+            | _ => ()
+            };
+            cont(ty);
+          },
+        body,
+      ),
+    );
+    List.rev(sites^);
+  };
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (cont, e: Exp.t) => {
+          switch (e.term) {
+          | TypFun(tp, body, _) =>
+            found := [(TPat.rep_id(tp), sites_in(body)), ...found^]
+          | _ => ()
+          };
+          cont(e);
+        },
+      exp,
+    ),
+  );
+  List.rev(found^);
+};
+
+let rec step_to_end = (fuel, exp) =>
+  switch (steps(exp)) {
+  | [first, ..._] when fuel > 0 =>
+    EvaluatorStep.take_step(first)
+    |> Option.value_map(~default=exp, ~f=step_to_end(fuel - 1))
+  | _ => exp
+  };
+
 let tests = (
   "Evaluator.Stepper",
   [
@@ -290,6 +341,46 @@ let tests = (
             {|{ let x = 1 + 1; (); let y = x * 2 }|},
           ],
         );
+      },
+    ),
+    /* Substitution copies a type function once per mention. Each copy
+       binds its own type variable, and its mentions (the parameter's
+       annotation and the function's type) name that copy's binder: an
+       id-keyed view (jump to binding, highlighting) then stays within one
+       copy. */
+    test_case(
+      "Each copy of a type function has its own binder, linked to its mentions",
+      `Quick,
+      () => {
+        let result =
+          elaborate(
+            parse_exp("let f = typfun t -> fun (x : t) -> x in (f, f)"),
+          )
+          |> Exp.replace_all_ids
+          |> step_to_end(10);
+        switch (type_functions(result)) {
+        | [(first, first_sites), (second, second_sites)] =>
+          check(neg(id), "the copies' binders differ", first, second);
+          check(
+            list(id),
+            "the first copy's mentions",
+            [first, first],
+            first_sites,
+          );
+          check(
+            list(id),
+            "the second copy's mentions",
+            [second, second],
+            second_sites,
+          );
+        | found =>
+          fail(
+            Printf.sprintf(
+              "expected two type functions, got %d",
+              List.length(found),
+            ),
+          )
+        };
       },
     ),
   ],

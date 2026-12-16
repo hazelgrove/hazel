@@ -577,6 +577,14 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
+  /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens) so re-idded
+     results still display faithfully. Secondary and shard provenance stay
+     dropped: display of results is AutoFormat and the tile-id references are
+     invalidated. */
+  let fresh_annotation = (id, annotation: IdTagged.IdTag.t) => {
+    ...IdTagged.IdTag.mk_internal([id]),
+    lexeme: annotation.lexeme,
+  };
   let f:
     'a.
     (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
@@ -584,41 +592,131 @@ let (replace_all_ids, replace_all_ids_typ) = {
     (continue, exp) =>
       {
         ...exp,
-        annotation: {
-          /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
-             so re-idded results still display faithfully. Secondary and
-             shard provenance stay dropped: display of results is
-             AutoFormat and the tile-id references are invalidated. */
-          ...IdTagged.IdTag.mk_internal([Id.mk()]),
-          lexeme: exp.annotation.lexeme,
-        },
+        annotation: fresh_annotation(Id.mk(), exp.annotation),
       }
       |> continue;
-  /* A type pattern keeps its id: it is the site its binder's mentions
-     name (Typ.named_at), and copies of one binder are one definition. */
-  let keep_tpat = (continue, tp) => continue(tp);
-  (
+  let keep:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+   =
+    (continue, x) => continue(x);
+  /* A mention names its binder by the type pattern's id (Typ.named_at). Each
+     type pattern of the term gets a fresh id too, and the mentions in the
+     term that name it move with it, so the copies substitution makes each
+     have their own binders, still linked to their mentions. A mention of a
+     binder outside the term keeps its site. */
+  let collect = (binders, continue, tp: TPat.t) => {
+    binders := Id.Map.set(binders^, ~key=TPat.rep_id(tp), ~data=Id.mk());
+    continue(tp);
+  };
+  let moved = (binders, x: TyVar.t): TyVar.t =>
+    switch (TyVar.site(x)) {
+    | Some(Binder(id)) =>
+      switch (Id.Map.find(binders, id)) {
+      | Some(id') => TyVar.at(TyVar.written(x), Binder(id'))
+      | None => x
+      }
+    | Some(Builtin | Opened(_))
+    | None => x
+    };
+  let f_tpat = (binders, continue, tp: TPat.t) => {
+    let term: TPat.term =
+      switch (tp.term) {
+      | Var(x) => Var(moved(binders, x))
+      | (Invalid(_) | EmptyHole | MultiHole(_)) as term => term
+      };
+    continue({
+      Annotated.term,
+      annotation:
+        fresh_annotation(
+          Id.Map.find_exn(binders, TPat.rep_id(tp)),
+          tp.annotation,
+        ),
+    });
+  };
+  let f_typ = (binders, continue, ty: Typ.t) => {
+    let term: Typ.term =
+      switch (ty.term) {
+      | Var(x) => Var(moved(binders, x))
+      | (
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
+          Prod(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          TupLabel(_) |
+          Parens(_) |
+          Projector(_) |
+          Rec(_) |
+          Poly(_) |
+          ProofOf(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          Sig(_)
+        ) as term => term
+      };
+    f(
+      continue,
+      {
+        ...ty,
+        term,
+      },
+    );
+  };
+  let replace_all_ids = (e: t): t => {
+    let binders = ref(Id.Map.empty);
+    ignore(
+      map_term(
+        ~f_exp=keep,
+        ~f_pat=keep,
+        ~f_typ=keep,
+        ~f_tpat=collect(binders),
+        ~f_rul=keep,
+        ~f_mod=keep,
+        ~f_sig=keep,
+        ~f_mpat=keep,
+        e,
+      ),
+    );
     map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=keep_tpat,
+      ~f_typ=f_typ(binders^),
+      ~f_tpat=f_tpat(binders^),
       ~f_rul=f,
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
-    ),
+      e,
+    );
+  };
+  let replace_all_ids_typ = (ty: Typ.t): Typ.t => {
+    let binders = ref(Id.Map.empty);
+    ignore(
+      Typ.map_term(
+        ~f_exp=keep,
+        ~f_pat=keep,
+        ~f_typ=keep,
+        ~f_tpat=collect(binders),
+        ~f_rul=keep,
+        ~f_mod=keep,
+        ~f_sig=keep,
+        ~f_mpat=keep,
+        ty,
+      ),
+    );
     Typ.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=keep_tpat,
+      ~f_typ=f_typ(binders^),
+      ~f_tpat=f_tpat(binders^),
       ~f_rul=f,
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
-    ),
-  );
+      ty,
+    );
+  };
+  (replace_all_ids, replace_all_ids_typ);
 };
 
 let unfix = (e: t, p: Pat.t) => {
