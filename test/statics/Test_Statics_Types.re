@@ -568,6 +568,101 @@ let x : A = 1 in
       "an annotation is checked against the alias it named, not a later one",
       {|type T = Int in let x : T = 1 in type T = Bool in !x|},
     ),
+    /* A shadowing alias between binder and use is renamed (Typ.unshadow), so
+       an earlier variable's type keeps its unresolved alias reference and
+       normalizes to the outer definition while a variable typed after the
+       shadowing alias keeps the renamed alias and normalizes to the inner
+       definition. */
+    test_case(
+      "a shadowed alias keeps its unresolved reference and meaning at the use site",
+      `Quick,
+      () => {
+        let info_map =
+          statics(
+            parse_exp(
+              {|type T = Int in
+let x : T = 1 in
+type T = Bool in
+let y : T = true in
+(x, y)|},
+            ),
+          );
+        check(
+          list(testable_issue),
+          "no static errors",
+          [],
+          List.map(errors(info_map), ~f=((_, ms)) => Marks(ms)),
+        );
+        let unique_var_info = (name: string): Info.exp => {
+          let target = FTemp.Exp.var(name);
+          let matches =
+            Id.Map.fold(
+              info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+              switch (info) {
+              | InfoExp(exp_info)
+                  when Equality.syntactic.exp(exp_info.user_term, target) => [
+                  exp_info,
+                  ...acc,
+                ]
+              | InfoExp(_)
+              | InfoDrv(_)
+              | InfoPat(_)
+              | InfoTyp(_)
+              | InfoTPat(_)
+              | InfoMod(_)
+              | InfoSig(_)
+              | InfoMPat(_)
+              | Secondary(_) => acc
+              }
+            );
+          switch (matches) {
+          | [info] => info
+          | [] => fail("expected one use of " ++ name ++ ", found none")
+          | [_, _, ..._] =>
+            fail(
+              "expected one use of "
+              ++ name
+              ++ ", found "
+              ++ Int.to_string(List.length(matches)),
+            )
+          };
+        };
+        let x = unique_var_info("x");
+        let y = unique_var_info("y");
+        let outer_t = FTemp.Typ.var("T");
+        let inner_t = Typ.temp(Var(TyVar_Util.renamed("T", 1)));
+        check(
+          testable_typ,
+          "outer variable's raw type is the unresolved outer alias",
+          outer_t,
+          x.elab_syn_ty,
+        );
+        check(
+          testable_typ,
+          "outer variable's type normalizes to the outer alias at the use site",
+          FTemp.Typ.int(),
+          Typ.normalize(x.ctx, x.elab_syn_ty),
+        );
+        check(
+          testable_typ,
+          "inner variable's raw type is the renamed shadowing alias",
+          inner_t,
+          y.elab_syn_ty,
+        );
+        check(
+          testable_typ,
+          "inner variable's type normalizes to the shadowing alias at the use site",
+          FTemp.Typ.bool(),
+          Typ.normalize(y.ctx, y.elab_syn_ty),
+        );
+        check(
+          testable_typ,
+          "shadowing alias is also in scope at the outer variable's use site",
+          FTemp.Typ.bool(),
+          Typ.normalize(x.ctx, y.elab_syn_ty),
+        );
+      },
+    ),
     /* A type name unbound where it is written is the unknown type, so a
        later binding of the name does not capture it. */
     reports_errors(
