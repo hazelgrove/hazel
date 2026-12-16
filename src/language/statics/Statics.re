@@ -3577,7 +3577,7 @@ and upat_to_info_map =
         | Some(_) => m
         | _ =>
           let info = prepend_pat_mark(fn', Mark.ExpectedConstructor, ());
-          add_info(IdTagged.ids(fn), InfoPat(info), m);
+          add_info(Pat.info_ids(fn), InfoPat(info), m);
         };
       };
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.elab_syn_ty);

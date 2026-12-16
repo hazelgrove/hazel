@@ -313,7 +313,27 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
       )
     | None => m
     }
-  | TPat(_)
+  | TPat(tp) =>
+    switch (Map.lookup(TPat.rep_id(tp), m)) {
+    | Some(Info.InfoTPat(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoTPat({
+          ...info,
+          marks: info.marks @ extra,
+          message: None,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
   | Rul(_)
   | Drv(_)
   | Mod(_)
