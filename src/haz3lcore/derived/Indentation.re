@@ -414,19 +414,27 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
    the count the indent map assigns. */
 let fix_leading_indentation =
     (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t => {
-  let rec level = (seg: Segment.t): Segment.t =>
-    switch (seg) {
-    | [] => []
-    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      let indent = Id.Map.find(indent_map, w.id) |> Option.value(~default=0);
-      let rest_without_leading_spaces = drop_leading_spaces(rest);
-      let spaces =
-        List.init(indent, ~f=_ =>
-          Piece.Secondary(Secondary.mk_space(Id.mk()))
+  /* accumulates in reverse, like strip_trailing_whitespace: a segment
+     can be thousands of pieces long (a large list value) */
+  let level = (seg: Segment.t): Segment.t => {
+    let rec go = (acc: Segment.t, seg: Segment.t): Segment.t =>
+      switch (seg) {
+      | [] => List.rev(acc)
+      | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
+        let indent =
+          Id.Map.find(indent_map, w.id) |> Option.value(~default=0);
+        let spaces =
+          List.init(indent, ~f=_ =>
+            Piece.Secondary(Secondary.mk_space(Id.mk()))
+          );
+        go(
+          List.rev_append(spaces, [p, ...acc]),
+          drop_leading_spaces(rest),
         );
-      [Piece.Secondary(w), ...spaces] @ level(rest_without_leading_spaces);
-    | [p, ...rest] => [p, ...level(rest)]
-    };
+      | [p, ...rest] => go([p, ...acc], rest)
+      };
+    go([], seg);
+  };
   Segment.map_deep(level, seg);
 };
 

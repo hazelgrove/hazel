@@ -114,20 +114,18 @@ let hd_opt = xs => List.hd(xs);
  * if `xs` has `n` or more elements
  */
 let split_n_opt = (n: int, xs: list('x)): option((list('x), list('x))) => {
-  let rec go = (n: int, xs: list('x)) =>
+  let rec go = (acc, n: int, xs: list('x)) =>
     if (n < 0) {
       None;
     } else if (n == 0) {
-      Some(([], xs));
+      Some((List.rev(acc), xs));
     } else {
       switch (xs) {
       | [] => None
-      | [x, ...xs] =>
-        go(n - 1, xs)
-        |> Option.map(~f=((prefix, suffix)) => ([x, ...prefix], suffix))
+      | [x, ...xs] => go([x, ...acc], n - 1, xs)
       };
     };
-  go(n, xs);
+  go([], n, xs);
 };
 
 let split_n = (n: int, xs: list('x)): (list('x), list('x)) =>

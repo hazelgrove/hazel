@@ -1219,6 +1219,42 @@ let level_map_tests = [
       );
     },
   ),
+  test_case(
+    "fix_leading_indentation on nested code with linebreaks",
+    `Quick,
+    () => {
+      let src = "let f =\n      fun x ->\nif x < 0 then\n         [\n1,\n    2\n]\n  else\n3\n   in\n      f(3)";
+      let seg =
+        src
+        |> Parser.to_zipper(~root=Exp)
+        |> Option.value_exn
+        |> Zipper.unselect_and_zip;
+      let levels = Indentation.level_map(seg);
+      let fixed = Indentation.fix_leading_indentation(levels, seg);
+      let printed =
+        Printer.of_segment(
+          ~holes=convex_char,
+          ~concave_holes=concave_char,
+          fixed,
+        );
+      check(
+        string,
+        "reindented nested text",
+        "let f =\n  fun x ->\n    if x < 0 then\n      [\n        1,\n        2\n      ]\n    else\n      3\nin\nf(3)",
+        printed,
+      );
+      let non_space_ids = (s: Segment.t) =>
+        s
+        |> Segment.map_deep(List.filter(~f=p => !Piece.is_space(p)))
+        |> Segment.ids;
+      check(
+        bool,
+        "non-space piece order and ids preserved",
+        true,
+        List.equal(Id.equal, non_space_ids(seg), non_space_ids(fixed)),
+      );
+    },
+  ),
 ];
 
 let tests = [

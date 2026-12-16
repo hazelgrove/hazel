@@ -229,17 +229,20 @@ let all_piece_ids = (seg: Segment.t): Id.Map.t(unit) =>
 let snapshot_pieces = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(all_piece_ids(Zipper.unselect_and_zip(z))) : None;
 
-let rec collect_lb_indents = (seg: Segment.t): list((Id.t, int)) =>
-  switch (seg) {
-  | [] => []
-  | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-    let (spaces, rest) = Segment.split_space_run(rest);
-    [(w.id, List.length(spaces)), ...collect_lb_indents(rest)];
-  | [Tile(t), ...rest] =>
-    List.concat_map(~f=collect_lb_indents, t.children)
-    @ collect_lb_indents(rest)
-  | [_, ...rest] => collect_lb_indents(rest)
-  };
+let collect_lb_indents = (seg: Segment.t): list((Id.t, int)) => {
+  let rec go = (acc: list((Id.t, int)), seg: Segment.t): list((Id.t, int)) =>
+    switch (seg) {
+    | [] => acc
+    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
+      let (spaces, rest) = Segment.split_space_run(rest);
+      go([(w.id, List.length(spaces)), ...acc], rest);
+    | [Tile(t), ...rest] =>
+      let acc = List.fold_left(~f=go, ~init=acc, t.children);
+      go(acc, rest);
+    | [_, ...rest] => go(acc, rest)
+    };
+  List.rev(go([], seg));
+};
 
 let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t => {
   let rec level = (seg: Segment.t): Segment.t =>
