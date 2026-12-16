@@ -165,6 +165,28 @@ module ExplicitNonlabelSlots = {
         "Match is not exhaustive",
       ],
     ),
+    LetPatternLabels.marks(
+      "A singleton explicitly unlabeled parameter rejects a label",
+      "let f = fun (_=x) -> x in f(a=1)",
+      ["Unexpected label a; no labels were expected"],
+    ),
+    LetPatternLabels.marks(
+      "An explicitly unlabeled case pattern misfits a labeled scrutinee",
+      "case (a=1, b=2) | (_=x, _=y) => x end",
+      [
+        "Expecting type (a=Int, b=Int) but got inconsistent type (_=?, _=?)",
+        "Expecting type (a=Int, b=Int) but got inconsistent type (_=?, _=?)",
+      ],
+    ),
+    LetPatternLabels.marks(
+      "A plain pattern passes on an explicitly unlabeled type's entries",
+      {|let [(x, y)] = (_=1, _=2) :: [("a", "b")] in x|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Expecting type Int but got inconsistent type String",
+        "Match is not exhaustive",
+      ],
+    ),
   ];
 };
 
@@ -205,6 +227,18 @@ module DeferredApLabels = {
     LetPatternLabels.no_marks(
       "An unknown parameter entry takes the label its type lacks",
       "let f = fun (x : (?, b=Int)) -> 1 in f(a=1, _)",
+    ),
+    LetPatternLabels.no_marks(
+      "A parameter of unknown entries takes labels",
+      "let f = fun (x, y) -> x in f(a=1, _)",
+    ),
+    LetPatternLabels.no_marks(
+      "An unknown parameter takes a labeled argument",
+      "let f = fun x -> x in f(a=_)",
+    ),
+    LetPatternLabels.no_marks(
+      "A hole function takes labeled arguments",
+      "?(a=1, _)",
     ),
   ];
 };
