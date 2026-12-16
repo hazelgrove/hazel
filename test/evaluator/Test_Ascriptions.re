@@ -142,10 +142,39 @@ let label_tests = [
   ),
 ];
 
+/* A label is a value of its own singleton label type. */
+let label_value_tests = [
+  test_case(
+    "a label cast to its own label type passes",
+    `Quick,
+    () => {
+      let v = LabelLit("a") |> DHExp.fresh;
+      check(
+        bool,
+        "the same object",
+        true,
+        phys_equal(push(v, Label("a") |> Typ.temp), v),
+      );
+    },
+  ),
+  test_case(
+    "a label cast to another label type stays stuck",
+    `Quick,
+    () => {
+      let v = LabelLit("a") |> DHExp.fresh;
+      switch (DHExp.term_of(push(v, Label("b") |> Typ.temp))) {
+      | Asc(_) => ()
+      | _ => fail("the cast went through")
+      };
+    },
+  ),
+];
+
 let tests = (
   "Ascriptions",
   memo_tests
   @ label_tests
+  @ label_value_tests
   @ [
     test_case(
       "a value that already has the type is given back, not copied",
