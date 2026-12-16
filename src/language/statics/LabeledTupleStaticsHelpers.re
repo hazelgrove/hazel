@@ -37,6 +37,18 @@ let check_label =
 /* Compute expected labels from an analysis type. */
 let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
+  /* An unannotated pattern such as (a, b) synthesizes unlabeled unknowns:
+     they say nothing about labels, so the tuple keeps its own */
+  | Prod([_, ..._] as ts)
+      when
+        List.for_all(ts, ~f=t =>
+          switch (t) {
+          | Unlabeled({term: Unknown(SynSwitch), _}) => true
+          | Unlabeled(_)
+          | Labeled(_) => false
+          }
+        ) =>
+    None
   | Prod(ts) =>
     Some(
       List.filter_map(

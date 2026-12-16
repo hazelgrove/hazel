@@ -61,6 +61,32 @@ module ShapeMessages = {
   ];
 };
 
+/* An unannotated tuple pattern takes its labels from the definition, as
+   it does from a variable's type (7h3kk1d, #2049) */
+module LetPatternLabels = {
+  let no_marks = (name, src) =>
+    test_case(name, `Quick, () =>
+      check(
+        Alcotest.list(Alcotest.string),
+        "marks",
+        [],
+        List.concat_map(~f=snd, errors(statics(parse_exp(src))))
+        |> List.map(~f=Mark.show),
+      )
+    );
+
+  let tests = [
+    no_marks(
+      "A tuple pattern takes a literal definition's labels",
+      "let (a, b) = (a=1, b=2) in a",
+    ),
+    no_marks(
+      "A tuple pattern takes a variable definition's labels",
+      "let t = (a=1, b=2) in let (a, b) = t in a",
+    ),
+  ];
+};
+
 module TupleExtension = {
   let tests = [
     fully_consistent_typecheck(
@@ -957,6 +983,7 @@ let tests = (
     ),
   ]
   @ ShapeMessages.tests
+  @ LetPatternLabels.tests
   @ TupleExtension.tests
   @ ProductProjection.tests
   @ ExplicitlyUnlabeledTuples.tests,
