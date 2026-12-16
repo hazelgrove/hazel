@@ -1101,15 +1101,15 @@ r + go(0)|};
   );
 };
 
-/* Statics-level invariant: distinct TupLabel siblings of an elaborated
- * Tuple must have distinct rep_ids. The IncrEval cache is keyed by
+/* Statics-level invariant: the values of an elaborated Tuple's labeled
+ * entries must have distinct rep_ids. The IncrEval cache is keyed by
  * rep_id; if two siblings collide on the same id, the cache silently
  * "last-write-wins" and one sibling's value gets returned for the
  * other's lookup whenever reuse fires below the parent.
  *
  * Regression for an earlier bug in Statics.uexp_to_info_map's Tuple arm:
- * the elaborated TupLabel was wrapped using the *outer Tuple's* rewrap
- * (the top-level shadow), so every elaborated TupLabel in a tuple
+ * each elaborated labeled entry was wrapped using the *outer Tuple's*
+ * rewrap (the top-level shadow), so every labeled entry in a tuple
  * inherited the Tuple's id. This test pins that down by checking the
  * elaboration directly, independent of the evaluator. */
 let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
@@ -1141,7 +1141,7 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   | [id0, id1] =>
     check(
       bool,
-      "TupLabel siblings have distinct rep_ids (no cache-key collision)",
+      "labeled entries have distinct rep_ids (no cache-key collision)",
       true,
       !Id.equal(id0, id1),
     )
@@ -2019,7 +2019,7 @@ let tests = (
       test_pbt_regression_unit_pat_dup_label_dh_let,
     ),
     test_case(
-      "Tuple elab gives distinct rep_ids to TupLabel siblings",
+      "Tuple elab gives distinct rep_ids to labeled entries",
       `Quick,
       test_tuple_elab_gives_distinct_tuplabel_ids,
     ),

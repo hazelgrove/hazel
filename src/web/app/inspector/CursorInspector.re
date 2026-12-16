@@ -1183,7 +1183,8 @@ let label_info_view = ({user_term, cls, marks, dot_labels, _}: Info.label) =>
       text(" not found in tuple's labels: "),
       ...List.map(~f=label_view, labels),
     ])
-  /* Label statics produce only the marks above */
+  /* A label's own info carries only the marks above: BadLabel goes on the
+     terms a malformed label holds, whose infos own its tiles */
   | Some(
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |

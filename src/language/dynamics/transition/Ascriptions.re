@@ -140,9 +140,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             entry,
           )
         );
-      unchanged(
-        List.map(~f=TupleEntry.value, es),
-        List.map(~f=TupleEntry.value, es'),
+      List.for_all2_exn(es, es', ~f=(entry, entry') =>
+        phys_equal(TupleEntry.value(entry), TupleEntry.value(entry'))
       )
         ? Some(e)
         : Some(

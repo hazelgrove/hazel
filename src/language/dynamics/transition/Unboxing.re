@@ -88,7 +88,8 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | (LabeledTupleProjection(l), Tuple(ds)) =>
       switch (TupleEntry.find(l, ds)) {
       | Some(_) => Matches(Entries(ds))
-      | None => IndetMatch // TODO Should this be DoesNotMatch?
+      /* an entry whose label is unknown may yet be filled with it */
+      | None => IndetMatch
       }
     | (LabeledTupleProjection(_), ListLit(ds)) => Matches(Elements(ds))
     | (TupleElementPivot(l), Tuple(ds)) =>

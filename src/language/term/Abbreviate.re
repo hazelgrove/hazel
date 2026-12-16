@@ -270,11 +270,11 @@ module AbbrevSequence = {
         List.fold(items, ~init=1, ~f=(acc, i) =>
           max(acc, kind.min_cost(i))
         );
-      /* Check if all items are TupLabels (record-like). If so, use even
+      /* Check if all items are labeled entries (record-like). If so, use even
          distribution so all field names become visible simultaneously. */
       let all_labeled: bool = List.for_all(~f=kind.labeled, items);
       /* Useful cost: same as min — items are shown when they can render
-         at least their minimum structural form. For TupLabels (min=3) that's
+         at least their minimum structural form. For labeled entries (min=3) that's
          "…=…", for Parens (min=3) that's "(…)", for atomics it's the value. */
       let useful_item: int = min_item;
       /* Pre-decide how many items to show */
@@ -283,7 +283,7 @@ module AbbrevSequence = {
       if (show_count <= 0) {
         /* Tier 2: try showing items as bare ellipses (cost 1 each).
            This adds intermediates like (…, …+2) between (…) and (…= …, …+2)
-           for composite items like TupLabels that have high structural min. */
+           for composite items like labeled entries that have high structural min. */
         let fallback_count: int =
           min_item > 1
             ? items_to_show(

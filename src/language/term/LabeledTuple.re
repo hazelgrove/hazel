@@ -149,7 +149,7 @@ let rec rearrange_base:
 /**
  * Rearranges the elements of the list to match up the labels and adds missing labels.
  * This function is essentially another way to call `rearrange_base` using raw lists.
- * It utilizes functions to extract labels from `TupLabels` and a constructor for new `TupLabels`.
+ * It takes functions to extract an item's label and a constructor for a newly labeled item.
  * The function maintains the same ids if possible, ensuring that the rearranged list
  * preserves the original structure as closely as possible while accommodating any new labels.
  */
