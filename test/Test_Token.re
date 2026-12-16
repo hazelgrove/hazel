@@ -20,6 +20,20 @@ let tests = (
     label_quoting("Foo.bar", "`Foo.bar`"),
     label_quoting("in", "`in`"),
     label_quoting("a b", "`a b`"),
+    label_quoting("theorem", "`theorem`"),
+    label_quoting("forall", "`forall`"),
+    label_quoting("end", "`end`"),
+    test_case(
+      "every word a form delimits with is quoted as a label", `Quick, () =>
+      check(
+        list(string),
+        "form delimiters that would print as bare labels",
+        [],
+        List.filter(FormId.delims, ~f=t =>
+          Token.is_wordish(t) && Token.is_label_name(t)
+        ),
+      )
+    ),
     test_case("keywords and qualified names are not label names", `Quick, () =>
       check(
         list(bool),

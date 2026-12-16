@@ -458,8 +458,55 @@ let is_ctr = unicode_match(capitalized_name_regexp);
 /* A tuple or projection label written without quotes. Module-qualified
    names lex as projections and keywords as keywords, so either needs the
    quotes (#2512). */
+/* Every word a form uses as a delimiter (FormId.delims, which this module
+   cannot see; a test keeps the two in step). Written as a label, such a
+   word would lex as its form, so a label named one is quoted. */
+let form_words = [
+  "case",
+  "consistent",
+  "debug",
+  "else",
+  "end",
+  "eval",
+  "fix",
+  "forall",
+  "fun",
+  "hide",
+  "hint",
+  "if",
+  "in",
+  "let",
+  "matched_arrow",
+  "matched_prod",
+  "matched_sum",
+  "module",
+  "of_alfa_exp",
+  "of_alfa_pat",
+  "of_alfa_tpat",
+  "of_alfa_typ",
+  "of_ctx",
+  "of_jdmt",
+  "of_prop",
+  "pause",
+  "poly",
+  "proof_object",
+  "proof_of",
+  "rec",
+  "test",
+  "then",
+  "theorem",
+  "type",
+  "typfun",
+  "use",
+  "val",
+  "valid",
+  "with",
+];
+
 let is_label_name = t =>
-  (is_unqualified_var(t) || is_ctr(t)) && !is_keyword(t);
+  (is_unqualified_var(t) || is_ctr(t))
+  && !is_keyword(t)
+  && !List.mem(form_words, t, ~equal=String.equal);
 
 let quote_label_when_necessary = (l: string): string =>
   is_label_name(l) ? l : label_quote(l);
