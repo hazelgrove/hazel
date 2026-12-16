@@ -1065,8 +1065,10 @@ let exp_view =
     | (Some(m), None) =>
       exp_mark_err_view(~globals, ~show_type_colon, cls, m, info)
     | (Some(m), Some(mismatch)) =>
+      /* As ErrorPrint joins them. */
       div_err([
         exp_mark_err_view(~globals, ~show_type_colon, cls, m, info),
+        text("; "),
         exp_mark_err_view(~globals, ~show_type_colon, cls, mismatch, info),
       ])
     | (None, _) =>

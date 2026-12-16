@@ -400,6 +400,42 @@ let tests = (
   "CursorInspector",
   [module_path_links, module_member_views, ...module_diagnostic_tests]
   @ [
+    /* A member mismatch beside missing or extra members reads as
+       ErrorPrint has it, joined by "; " (#2493/F37). */
+    test_case(
+      "a module's members and member mismatch read as one message",
+      `Quick,
+      () => {
+        let module_info =
+          find(
+            infos(
+              "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+            ),
+            ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Module(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        List.iter(
+          [false, true],
+          ~f=sidebar => {
+            let shown = ref("");
+            ignore(inspect(~sidebar, ~text_out=shown, module_info));
+            check(
+              bool,
+              (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
+              true,
+              String.is_substring(shown^, ~substring="does not declare: z ;")
+              && String.is_substring(
+                   shown^,
+                   ~substring="inconsistent with expected type",
+                 ),
+            );
+          },
+        );
+      },
+    ),
     test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
