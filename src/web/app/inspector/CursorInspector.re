@@ -1061,9 +1061,15 @@ let exp_view =
       failwith("CursorInspector.exp_view: expected Message.Exp(...)")
     }
   | true =>
-    switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_err_view(~globals, ~show_type_colon, cls, m, info)
-    | None =>
+    switch (Mark.highest(marks), Mark.beside_members(marks)) {
+    | (Some(m), None) =>
+      exp_mark_err_view(~globals, ~show_type_colon, cls, m, info)
+    | (Some(m), Some(mismatch)) =>
+      div_err([
+        exp_mark_err_view(~globals, ~show_type_colon, cls, m, info),
+        exp_mark_err_view(~globals, ~show_type_colon, cls, mismatch, info),
+      ])
+    | (None, _) =>
       div_err([
         text("(internal) expression marks indicate error but no syn mark"),
       ])

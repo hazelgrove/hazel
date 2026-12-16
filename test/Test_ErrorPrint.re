@@ -287,4 +287,25 @@ let tests = [
       ),
     ],
   ),
+  (
+    "ErrorPrint.Modules",
+    [
+      /* A member that doesn't fit is reported beside the extra or missing
+         ones, which come first (2493/F17). */
+      test_case(
+        "a mismatched member is reported beside an extra one", `Quick, () =>
+        check_has(
+          "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+          "Module has members its signature does not declare: z; Expecting type { let x:Bool }",
+        )
+      ),
+      test_case(
+        "a mismatched member is reported beside a missing one", `Quick, () =>
+        check_has(
+          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m",
+          "Module is missing members required by its signature: y; Expecting type { let x:Bool; let y:Int }",
+        )
+      ),
+    ],
+  ),
 ];

@@ -459,7 +459,15 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     }
   | InfoExp({ctx, ana, cls, _}) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
+    | Some(m) =>
+      exp_mark_to_string(~cls, ctx, ana, m)
+      ++ (
+        switch (Mark.beside_members(marks)) {
+        | Some(mismatch) =>
+          "; " ++ exp_mark_to_string(~cls, ctx, ana, mismatch)
+        | None => ""
+        }
+      )
     | None => "(static error)"
     }
   | InfoPat({ctx, ana, cls, _}) => pat_marks_to_string(~cls, ctx, ana, marks)

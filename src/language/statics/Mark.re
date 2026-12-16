@@ -162,6 +162,17 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
+/* A module's missing or extra members are its first error; a member that
+   doesn't fit its signature is reported beside them, as the Module arm in
+   Statics marks both. The mismatch, when there is one beside them. */
+let beside_members = (marks: list(t)): option(t) =>
+  switch (highest(marks)) {
+  | Some(m) when is_modulemissingmembers(m) || is_moduleextramembers(m) =>
+    List.find(marks, ~f=is_expectationmismatch)
+  | Some(_)
+  | None => None
+  };
+
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
    Exp/Pat look at the highest-ranked mark, while Typ looks for any BadToken or
