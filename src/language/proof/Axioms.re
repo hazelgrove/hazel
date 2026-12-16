@@ -45,10 +45,29 @@ let forall = (x: string, body: Exp.t): Exp.t =>
 let foralls = (xs: list(string), body: Exp.t): Exp.t =>
   List.fold_right(~f=forall, xs, ~init=body);
 
+/* Closure-lemma builders. They use the operators user code parses to,
+ * so the lemmas match user goals and the conditions DomainConditions
+ * builds: `*`/`+`/`**`/`>`/`<`/`>=` parse to the Int class and `!=` to
+ * Poly(NotEquals). There are no SInt or Nat versions of the lemmas. */
+let mul = (a: Exp.t, b: Exp.t): Exp.t =>
+  BinOp(Int(Times), a, b) |> Exp.fresh;
+let add = (a: Exp.t, b: Exp.t): Exp.t =>
+  BinOp(Int(Plus), a, b) |> Exp.fresh;
+let pow = (a: Exp.t, b: Exp.t): Exp.t =>
+  BinOp(Int(Power), a, b) |> Exp.fresh;
+let neq0 = (a: Exp.t): Exp.t =>
+  DomainConditions.neq_zero(DomainConditions.int_zero(), a);
+let gt0 = (a: Exp.t): Exp.t =>
+  BinOp(Int(GreaterThan), a, DomainConditions.int_zero()) |> Exp.fresh;
+let lt0 = (a: Exp.t): Exp.t =>
+  BinOp(Int(LessThan), a, DomainConditions.int_zero()) |> Exp.fresh;
+let geq0 = DomainConditions.geq_zero_int;
+
 let a = var("a");
 let b = var("b");
 let c = var("c");
 
+let int = (n: int): Exp.t => Atom(Int(Bigint.of_int(n))) |> Exp.fresh;
 let nat = (n: int): Exp.t => Atom(Nat(Bigint.of_int(n))) |> Exp.fresh;
 let nat_add = (a: Exp.t, b: Exp.t): Exp.t =>
   BinOp(Nat(Plus), a, b) |> Exp.fresh;
@@ -201,6 +220,51 @@ let axioms: list((string, Exp.t)) = [
         app(cons(var("x"), var("xs")), var("m")),
         cons(var("x"), app(var("xs"), var("m"))),
       ),
+    ),
+  ),
+  /* --- Closure lemmas ---------------------------------------------------
+   *
+   * Conditional rewrite rules with boolean conclusions. A cited rule
+   * concluding `P` reads as `P == true` (`ProofRule.BoolReading`),
+   * so rewriting `P` to `true` incurs the antecedents as obligations,
+   * which are discharged like any other (applying `nonzero_mul` incurs
+   * `a != 0` and `b != 0`).
+   *
+   * Soundness: a guard proven true has defined operands, so the
+   * conclusion's arithmetic is defined and the (in)equality holds over
+   * exact bigint arithmetic (`*`/`+` are total; `**` errors only on a
+   * negative exponent, which `b >= 0` excludes; a > 0 and b >= 0 give
+   * a ** b >= 1 > 0). With a guard undefined or false the obligation
+   * can't be discharged, so the rule can't be applied.
+   *
+   * `b >= 0 ==> a ** b >= 0` is false for negative bases
+   * ((-2) ** 3 == -8), hence the positive-base `pow_pos`. */
+  (
+    "nonzero_mul",
+    foralls(["a", "b"], neq0(a) ==>> (neq0(b) ==>> neq0(mul(a, b)))),
+  ),
+  ("nonzero_of_pos", forall("a", gt0(a) ==>> neq0(a))),
+  ("nonzero_of_neg", forall("a", lt0(a) ==>> neq0(a))),
+  (
+    "pos_mul",
+    foralls(["a", "b"], gt0(a) ==>> (gt0(b) ==>> gt0(mul(a, b)))),
+  ),
+  (
+    "pos_add",
+    foralls(["a", "b"], gt0(a) ==>> (gt0(b) ==>> gt0(add(a, b)))),
+  ),
+  (
+    "pow_pos",
+    foralls(["a", "b"], gt0(a) ==>> (geq0(b) ==>> gt0(pow(a, b)))),
+  ),
+  /* Written `1 + b`, the form `length` unfolds to. `algebra` can't
+   * see this, since it reads a power with a variable exponent as an
+   * unknown. */
+  (
+    "pow_succ",
+    foralls(
+      ["a", "b"],
+      geq0(b) ==>> eq(pow(a, add(int(1), b)), mul(a, pow(a, b))),
     ),
   ),
   /* --- Nat -------------------------------------------------------------
