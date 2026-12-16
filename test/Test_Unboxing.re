@@ -228,6 +228,27 @@ let tests = (
           );
         },
       ),
+      test_does_not_match(
+        "Pivot request with no entry under the label",
+        pair(Alcotest.string, list(Alcotest.pass)),
+        TupleElementPivot("a"),
+        F.Exp.(tuple_entries([labeled("b", string("bval"))])),
+      ),
+      test_indet_match(
+        "Pivot request beside a label not known yet",
+        pair(Alcotest.string, list(Alcotest.pass)),
+        TupleElementPivot("a"),
+        F.Exp.(
+          tuple_entries([
+            Labeled(
+              IdTagged.IdTag.fresh(),
+              Language.Label.temp(EmptyHole),
+              string("aval"),
+            ),
+            labeled("b", string("bval")),
+          ])
+        ),
+      ),
       test_case(
         "Dot projection of a labeled entry with a cast value",
         `Quick,

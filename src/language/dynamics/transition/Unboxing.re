@@ -81,26 +81,31 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | (LabeledTupleProjection(l), Tuple(ds)) =>
       switch (TupleEntry.find(l, ds)) {
       | Some(_) => Matches(expr) // Choosing to just return the original expression here
-      | _ => IndetMatch // TODO Should this be DoesNotMatch?
+      | None => IndetMatch // TODO Should this be DoesNotMatch?
       }
     | (LabeledTupleProjection(_), ListLit(_)) => Matches(expr)
     | (TupleElementPivot(l), Tuple(ds)) =>
-      let found_pivot: option((string, list(TupleEntry.t(Exp.t)))) =
-        ListUtil.find_with_rest(
-          entry =>
-            switch (
-              TupleEntry.known_label_name(entry),
-              DHExp.strip_ascriptions(TupleEntry.value(entry)).term,
-            ) {
-            | (Some(name), Atom(String(e))) when String.equal(name, l) =>
-              Some(e)
-            | _ => None
-            },
-          ds,
-        );
-      switch (found_pivot) {
+      let pivot_value = entry =>
+        switch (TupleEntry.label_status(entry)) {
+        | Named(name) when String.equal(name, l) =>
+          Some(TupleEntry.value(entry))
+        | Named(_)
+        | NoLabel
+        | UnknownLabel => None
+        };
+      let label_unknown = entry =>
+        switch (TupleEntry.label_status(entry)) {
+        | UnknownLabel => true
+        | Named(_)
+        | NoLabel => false
+        };
+      switch (ListUtil.find_with_rest(pivot_value, ds)) {
+      | Some((pivot, rest)) =>
+        let* name = unbox(Atom(String), DHExp.strip_ascriptions(pivot));
+        Matches((name, rest));
+      /* A label not known yet could still name the pivot */
+      | None when List.exists(~f=label_unknown, ds) => IndetMatch
       | None => DoesNotMatch
-      | Some(a) => Matches(a)
       };
     | (TupleEntries, Tuple(ds)) => Matches(ds)
     /* Base types are always already unboxed because of the ITCastID rule*/
