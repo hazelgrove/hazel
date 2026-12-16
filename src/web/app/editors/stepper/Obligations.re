@@ -31,6 +31,7 @@ module Status = {
       | Some(AxiomStep({equality, _})) => ProofSyntax.exp_to_name(equality)
       | Some(
           Invalid(_) | EmptyHole | MultiHole(_) | Seq(_) | Parens(_) |
+          ImpliedBy(_) |
           AlgebriteStep(_) |
           EvalStep |
           Focus(_) |
@@ -115,6 +116,7 @@ module Exits = {
         proof_contains(~origin, a) || proof_contains(~origin, b)
       | Focus({body, _})
       | Parens(body)
+      | ImpliedBy(body)
       | Forall(_, body)
       | Assume(_, _, body)
       | Generalize(_, body)
@@ -169,6 +171,7 @@ module Exits = {
       /* Parens are not a scope. Nor is a focus: a wrapper inside one would
          have the focused subterm for its goal. */
       | Parens(inner)
+      | ImpliedBy(inner)
       | Focus({body: inner, _}) => scope_body_containing(inner)
       | EmptyHole
       | Invalid(_)

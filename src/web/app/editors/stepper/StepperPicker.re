@@ -108,6 +108,7 @@ module Terms = {
     | Invalid(_)
     | MultiHole(_)
     | Seq(_, _)
+    | ImpliedBy(_)
     | Cases(_, _)
     | Induction(_, _)
     | AxiomStep(_)
@@ -212,6 +213,7 @@ module Patches = {
     | MultiHole(_)
     | Seq(_)
     | Parens(_)
+    | ImpliedBy(_)
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep
@@ -243,6 +245,7 @@ module Patches = {
     | Cases(_, cases)
     | Induction(_, cases) => set_cases(step, cases @ [new_case])
     | Invalid(_)
+    | ImpliedBy(_)
     | EmptyHole
     | MultiHole(_)
     | Seq(_)

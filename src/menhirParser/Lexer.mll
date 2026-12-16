@@ -184,6 +184,7 @@ rule token =
     | "." { DOT }
     (* Poly ops*)
     | "==>" { IMPLIES }
+    | "<==" { IMPLIED_BY }
     | "==" { DOUBLE_EQUAL }
     | "!=" { NOT_EQUAL }
     (* Int ops*)

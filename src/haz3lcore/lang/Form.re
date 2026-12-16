@@ -317,6 +317,9 @@ let rows_of: family => list(row) =
   | ProofForall => [mk_pre_c(L, P.fun_, Proof, [Pat])]
   | ProofGeneralize => [mk_pre_c(L, P.fun_, Proof, [Exp])]
   | ProofRevert => [mk_pre_c(L, P.fun_, Proof, [Exp])]
+  /* `<== <proof>` relates only the step after it, not the rest of a `;`
+     chain. */
+  | ProofImpliedBy => [mk_pre_c(L, P.impl, Proof, [])]
   | ProofAxiom => [mk_op_c(L, Proof, [Exp])]
   | ProofRevertWith => [mk_pre_c(L, P.fun_, Proof, [Exp, Exp, Exp])]
   | ProofAxiomWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]

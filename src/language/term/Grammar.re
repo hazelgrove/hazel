@@ -182,6 +182,10 @@ and proof_term('a) =
    * stepper all look through. It delimits a wrapping form like
    * `forall x => ...` inside a larger proof, such as the left of a `;`. */
   | Parens(proof_t('a))
+  /* `<== <proof>`: the step's outgoing goal is asked to imply its incoming
+   * one rather than equal it. A `rewrite` citing an implication
+   * `A ==> B` then turns the goal `B` into `A`. */
+  | ImpliedBy(proof_t('a))
   /* The rewrite steps act at the root of the incoming goal; `Focus`
    * points them at a subterm.
    *
@@ -445,6 +449,7 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
         | MultiHole(l) => MultiHole(List.map(~f=map_any_annotation(f), l))
         | Seq(p1, p2) => Seq(proof(p1), proof(p2))
         | Parens(p) => Parens(proof(p))
+        | ImpliedBy(p) => ImpliedBy(proof(p))
         | AxiomStep({direction, equality, instantiation}) =>
           AxiomStep({
             direction,
@@ -1330,6 +1335,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let parens = (~ann=?, p): proof_t(DefaultAnnotation.t) => {
       term: Parens(p),
+      annotation: default_annotation(ann),
+    };
+    let implied_by = (~ann=?, p): proof_t(DefaultAnnotation.t) => {
+      term: ImpliedBy(p),
       annotation: default_annotation(ann),
     };
     let axiom_step =

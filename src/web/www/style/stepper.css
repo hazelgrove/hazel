@@ -792,6 +792,15 @@
 
 /* A row with no goal keeps the ≡ slot for column alignment but doesn't
  * show it. */
+/* An inferred relation is grey, a written one black. */
+.cell-result .equiv {
+  color: var(--text-muted);
+}
+
+.cell-result .equiv.written {
+  color: var(--text-default);
+}
+
 .equiv.equiv-hidden {
   visibility: hidden;
 }

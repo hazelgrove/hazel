@@ -5343,6 +5343,9 @@ and proof_to_info_map =
   | Parens(p) =>
     let (p, m) = go(p, m);
     add(Parens(p), m);
+  | ImpliedBy(p) =>
+    let (p, m) = go(p, m);
+    add(ImpliedBy(p), m);
   | AxiomStep({direction, equality, instantiation}) =>
     /* The equality slot names a fact; it can't be an arbitrary
        expression. */

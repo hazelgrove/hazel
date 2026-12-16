@@ -14,6 +14,8 @@ type entry = {
   auto_incoming: list((string, Exp.t)),
   auto_outgoing: list((Exp.t, string)),
   outgoing: option(Exp.t),
+  /* How `outgoing` relates to `incoming`: equal, or implying it. */
+  relation: Relation.t,
   marks: list(ProofMark.t),
   /* Obligations incurred by this step (e.g. an `assume`'s hypothesis),
    * with their discharge provenance. Empty for most steps. */
@@ -86,6 +88,7 @@ let rec cases_closed = (pm: t, proof: Proof.t): bool =>
     | MultiHole(_)
     | Seq(_)
     | Parens(_)
+    | ImpliedBy(_)
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep

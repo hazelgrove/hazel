@@ -746,6 +746,7 @@ and Proof: {
     | EmptyHoleProof => empty_hole()
     | ProofSeq(p1, p2) => seq(of_menhir_ast(p1), of_menhir_ast(p2))
     | ParenProof(p) => parens(of_menhir_ast(p))
+    | ProofImpliedBy(p) => implied_by(of_menhir_ast(p))
     | ProofForall(p, body) =>
       forall(Pat.of_menhir_ast(p), of_menhir_ast(body))
     | ProofAssumeNamed(x, e, body) =>
@@ -803,6 +804,7 @@ and Proof: {
     | MultiHole(_) => EmptyHoleProof
     | Seq(p1, p2) => ProofSeq(of_core(p1), of_core(p2))
     | Parens(p) => ParenProof(of_core(p))
+    | ImpliedBy(p) => ProofImpliedBy(of_core(p))
     | Forall(p, body) => ProofForall(Pat.of_core(p), of_core(body))
     | Assume(e, x, body) =>
       ProofAssumeNamed(Pat.of_core(x), Exp.of_core(e), of_core(body))

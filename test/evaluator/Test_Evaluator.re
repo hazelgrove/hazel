@@ -40,6 +40,7 @@ let tests =
     Test_StructuralRecursion.tests,
     Test_Obligations.tests,
     Test_BoolFacts.tests,
+    Test_Relations.tests,
     Test_Generalize.tests,
     Test_Revert.tests,
     Test_CasesInduction.tests,
