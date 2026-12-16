@@ -78,9 +78,9 @@ let observed_main:
     option((Js.t(Dom_html.element), Js.t(ResizeObserver.resizeObserver))),
   ) =
   ref(None);
-let observed_width: ref(option(float)) = ref(None);
 
 let observe = main => {
+  let last_width: ref(option(float)) = ref(None);
   let on_resize = (entries, _) =>
     for (i in 0 to entries##.length - 1) {
       Js.Optdef.iter(
@@ -88,8 +88,8 @@ let observe = main => {
         entry => {
           let rect = entry##.contentRect;
           let width = rect##.right -. rect##.left;
-          if (!Option.equal(Float.equal, observed_width^, Some(width))) {
-            observed_width := Some(width);
+          if (!Option.equal(Float.equal, last_width^, Some(width))) {
+            last_width := Some(width);
             measure();
           };
         },
