@@ -1114,7 +1114,15 @@ module Transition = (EV: EV_MODE) => {
           | _ => Indet
           };
         | Matches(Elements(ds)) =>
-          let mapped = List.map(~f=d => generated(Dot(d, l)), ds);
+          /* Each projection gets its own copy of the label, made as
+             generated makes the projection: no two terms share an id */
+          let copy_label = () =>
+            IdTagged.fast_copy(
+              Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
+              l,
+            );
+          let mapped =
+            List.map(~f=d => generated(Dot(d, copy_label())), ds);
           let ls = generated(ListLit(mapped));
           Step({
             expr: ls,
