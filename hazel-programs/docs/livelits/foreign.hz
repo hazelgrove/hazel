@@ -60,12 +60,18 @@ let ^tape = {
 
   let update = fun m : Model -> fun a : Action -> Pure(case a | Grow(n) => grow(m, n) end);
 
-  # The view draws the newest 64 rows, one line of text each #
+  # The view draws the newest 40 rows, one line of text each: the row's #
+  # number, then its cells #
   let line : [Bool] -> String = fun cells ->
     case cells | [] => "" | c :: rest => (if c then "█" else " ") ++ line(rest) end;
 
-  let newest : (Grid, Int) -> Grid = fun (g, n) ->
-    case g | [] => [] | row :: rest => if n <= 0 then [] else row :: newest(rest, n - 1) end;
+  let number : Int -> String = fun k ->
+    (if k < 10 then "    " else if k < 100 then "   " else if k < 1000 then "  " else if k < 10000 then " " else "")
+    ++ string_of_int(k) ++ "  ";
+
+  # (the grid's newest n rows, each with its number; k is the first one's) #
+  let newest : (Grid, Int, Int) -> [(Int, [Bool])] = fun (g, n, k) ->
+    case g | [] => [] | row :: rest => if n <= 0 then [] else (k, row) :: newest(rest, n - 1, k - 1) end;
 
   let view = fun m : Model -> Pure(
     Html.div([Attr.style([("font-family", "system-ui, sans-serif")])], [
@@ -75,13 +81,13 @@ let ^tape = {
         Html.text(string_of_int(length(m) * 128) ++ " cells in the store")
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column-reverse"), ("font-family", "monospace"),
-                            ("font-size", "8px"), ("line-height", "5px"), ("white-space", "pre"), ("margin-top", "8px")])],
-        map(newest(m, 64), fun row -> Html.div([], [Html.text(line(row))])))
+                            ("font-size", "10px"), ("line-height", "10px"), ("white-space", "pre"), ("margin-top", "8px")])],
+        map(newest(m, 40, length(m)), fun (k, row) -> Html.div([], [Html.text(number(k) ++ line(row))])))
     ]));
 
   let expand = Functional(fun m : Model -> fun (_stale : Float) -> m);
 
-  let shape = Block(80, 15)
+  let shape = Block(80, 19)
 } in
 
 # ---- The use: a key, and a snapshot of one row of one cell ---- #
