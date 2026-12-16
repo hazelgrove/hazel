@@ -497,7 +497,6 @@ let rec parenthesize =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let paren_at = paren_at(~parenthesization);
   let paren_assoc_at = paren_assoc_at(~parenthesization);
-  let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
   let should_auto_wrap_tuple = parenthesization == Defensive;
@@ -540,7 +539,7 @@ let rec parenthesize =
     |> rewrap
   | Fun(p, e, typ, n) =>
     Fun(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       typ, // this typ is currently never output
       n,
@@ -548,7 +547,7 @@ let rec parenthesize =
     |> rewrap
   | Forall(p, e) =>
     Forall(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
     )
     |> rewrap
@@ -611,21 +610,21 @@ let rec parenthesize =
     |> rewrap
   | Let(p, e1, e2) =>
     Let(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      parenthesize(e1) |> paren_at(Precedence.min),
+      parenthesize_pat(p),
+      parenthesize(e1),
       parenthesize(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Theorem(name, thm, e) =>
     Theorem(
       name,
-      parenthesize(thm) |> paren_at(Precedence.min),
+      parenthesize(thm),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | FixF(p, e, c) =>
     FixF(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       c // TODO: Parenthesize through closure
     )
@@ -650,7 +649,7 @@ let rec parenthesize =
     Ap(
       Forward,
       parenthesize(e1) |> paren_assoc_at(Precedence.ap),
-      parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min),
+      parenthesize(~already_paren=true, e2),
     )
     |> rewrap
   | Ap(Reverse, e1, e2) =>
@@ -676,8 +675,8 @@ let rec parenthesize =
     |> rewrap
   | If(e1, e2, e3) =>
     If(
-      parenthesize(e1) |> paren_at(Precedence.min),
-      parenthesize(e2) |> paren_at(Precedence.min),
+      parenthesize(e1),
+      parenthesize(e2),
       parenthesize(e3) |> paren_assoc_at(Precedence.if_),
     )
     |> rewrap
@@ -694,14 +693,10 @@ let rec parenthesize =
     )
     |> rewrap
   | Asc(e, _) => parenthesize(e) // skip ascription if not showing
-  | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
-  | HintedTest(e, hint) =>
-    HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
-  | Parens(e) =>
-    Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
-    |> rewrap
-  | Projector(data, e) =>
-    Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
+  | Test(e) => Test(parenthesize(e)) |> rewrap
+  | HintedTest(e, hint) => HintedTest(parenthesize(e), hint) |> rewrap
+  | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
+  | Projector(data, e) => Projector(data, parenthesize(e)) |> rewrap
   | Cons(e1, e2) =>
     Cons(
       parenthesize(e1) |> paren_at(Precedence.cons),
@@ -749,11 +744,11 @@ let rec parenthesize =
     |> rewrap
   | Match(e, rs) =>
     Match(
-      parenthesize(e) |> paren_at(Precedence.min),
+      parenthesize(e),
       rs
       |> List.map(~f=((p, e)) =>
            (
-             parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+             parenthesize_pat(p),
              parenthesize(e) |> paren_assoc_at(Precedence.case_),
            )
          ),
@@ -806,15 +801,8 @@ and parenthesize_pat =
   // Other forms
   | Wild => pat
   | ExplicitNonlabel => pat
-  | Parens(p) =>
-    Parens(
-      parenthesize_pat(~already_paren=true, p)
-      |> paren_pat_at(Precedence.min),
-    )
-    |> rewrap
-  | Projector(data, p) =>
-    Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
-    |> rewrap
+  | Parens(p) => Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
+  | Projector(data, p) => Projector(data, parenthesize_pat(p)) |> rewrap
   | Cons(p1, p2) =>
     Cons(
       parenthesize_pat(p1) |> paren_pat_at(Precedence.cons),
@@ -845,8 +833,7 @@ and parenthesize_pat =
   | Ap(p1, p2) =>
     Ap(
       parenthesize_pat(p1) |> paren_pat_assoc_at(Precedence.ap),
-      parenthesize_pat(~already_paren=true, p2)
-      |> paren_pat_at(Precedence.min),
+      parenthesize_pat(~already_paren=true, p2),
     )
     |> rewrap
   | MultiHole(xs) =>
@@ -971,10 +958,7 @@ and parenthesize_typ =
        application's parentheses */
     Sum(
       ConstructorMap.map(
-        ts =>
-          ts
-          |> Option.map(~f=parenthesize_typ(~already_paren=true))
-          |> Option.map(~f=paren_typ_at(Precedence.min)),
+        ts => ts |> Option.map(~f=parenthesize_typ(~already_paren=true)),
         ts,
       ),
     )
