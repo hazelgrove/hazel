@@ -1880,8 +1880,29 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
                | (Labeled(_, l1, x), Labeled(_, l2, y)) =>
                  Equality.semantic.any(Label(l1), Label(l2))
                  && go(ctx, x, y)
-               | (Labeled(_), Unlabeled(_))
-               | (Unlabeled(_), Labeled(_)) => false
+               | (
+                   Labeled(
+                     _,
+                     {
+                       term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+                       _,
+                     },
+                     _,
+                   ),
+                   Unlabeled(_),
+                 )
+               | (
+                   Unlabeled(_),
+                   Labeled(
+                     _,
+                     {
+                       term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+                       _,
+                     },
+                     _,
+                   ),
+                 ) =>
+                 false
                }
              )
       | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
@@ -1974,8 +1995,22 @@ let rec meet =
     | (Unlabeled(t2), Labeled(eq, {term: ExplicitNonlabel, _} as l, t1)) =>
       let+ t = meet'(t1, t2);
       Grammar.Labeled(eq, l, t);
-    | (Unlabeled(t), Labeled(_) as e)
-    | (Labeled(_) as e, Unlabeled(t)) =>
+    | (
+        Unlabeled(t),
+        Labeled(
+          _,
+          {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
+          _,
+        ) as e,
+      )
+    | (
+        Labeled(
+          _,
+          {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
+          _,
+        ) as e,
+        Unlabeled(t),
+      ) =>
       Option.map(entry_unknown(t), ~f=_ => e)
     };
   switch (term_of(ty1), term_of(ty2)) {
@@ -2118,13 +2153,27 @@ let rec match_synswitch = (t1: t, t2: t) => {
         Labeled(eq, l1, match_synswitch(ty1, ty2))
       | (Unlabeled(ty1), Labeled(_, {term: ExplicitNonlabel, _}, ty2)) =>
         Unlabeled(match_synswitch(ty1, ty2))
-      | (Unlabeled(ty1), Labeled(eq, l2, ty2)) =>
+      | (
+          Unlabeled(ty1),
+          Labeled(
+            eq,
+            {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _} as l2,
+            ty2,
+          ),
+        ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
         | Some(Internal | Hole(_))
         | None => e1
         }
-      | (Labeled(_), Unlabeled(_)) => e1
+      | (
+          Labeled(
+            _,
+            {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
+            _,
+          ),
+          Unlabeled(_),
+        ) => e1
       };
     Prod(List.map2_exn(tys1, tys2, ~f=match_entry)) |> rewrap1;
   | (Prod(_), _) => t1
@@ -2584,7 +2633,7 @@ let rec diff =
     diff(~ctx?, t1, t2)
     @ (
       switch (Label.status(l1), Label.status(l2)) {
-      | (_, UnknownLabel)
+      | (Named(_) | NoLabel | UnknownLabel, UnknownLabel)
       | (NoLabel, NoLabel) => []
       | (Named(n1), Named(n2)) when String.equal(n1, n2) => []
       | (Named(_) | NoLabel | UnknownLabel, Named(_) | NoLabel) =>

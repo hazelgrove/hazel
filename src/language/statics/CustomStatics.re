@@ -110,7 +110,52 @@ let analyze_label_to_info_map =
     let m = set_marks_exp(m, label, []);
     (Some(name), patch_syn_tys_exp(m, label, Label(name) |> Typ.temp));
   | EmptyHole => (None, m)
-  | _ => (None, append_mark_exp(m, label, [BadLabel(Exp(label))]))
+  | Invalid(_)
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | DeferredAp(_)
+  | Undefined
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | TupleExtension(_)
+  | Match(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Fun(_)
+  | TypFun(_)
+  | Use(_)
+  | BuiltinFun(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_)
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Tuple(_)
+  | Constructor(_)
+  | Ap(_)
+  | Module(_)
+  | ModuleExp(_) => (
+      None,
+      append_mark_exp(m, label, [BadLabel(Exp(label))]),
+    )
   };
 };
 
@@ -140,7 +185,7 @@ let labels_to_info_map =
           )
         | (Some(_), Some(_))
         | (Some(_), None)
-        | (None, _) => (lab_name, m)
+        | (None, Some(_) | None) => (lab_name, m)
         };
       (labels @ [lab_name], m);
     },
@@ -475,11 +520,12 @@ let group_by_label_statics =
       let (label, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, pivot_label, m);
       let m =
-        switch (pivot_label.term, expected_labels) {
-        | (LabelLit(name), Some(expected))
+        switch (label, expected_labels) {
+        | (Some(name), Some(expected))
             when !List.mem(expected, name, ~equal=String.equal) =>
           append_mark_exp(m, pivot_label, [InvalidLabel(name, expected)])
-        | _ => m
+        | (Some(_), Some(_) | None)
+        | (None, Some(_) | None) => m
         };
 
       let m =
@@ -526,7 +572,8 @@ let group_by_label_statics =
             pivot_label,
             [BuiltinError(PivotLabelIsNotString(ty))],
           )
-        | _ => m
+        | Some(_)
+        | None => m
         };
 
       add(

@@ -1350,19 +1350,50 @@ and uexp_to_info_map =
         | Prod(ts) =>
           let (typ, label_marks) = field(ts);
           (Option.value(typ, ~default=unknown), [], label_marks);
-        | List({term: Prod(ts), _}) =>
-          let (typ, label_marks) = field(ts);
-          (
-            typ
-            |> Option.map(~f=typ => List(typ) |> Typ.fresh)
-            |> Option.value(~default=unknown),
-            [],
-            label_marks,
-          );
-        | List({term: Unknown(_), _}) => (List(unknown) |> Typ.temp, [], [])
+        | List(elem) =>
+          switch (elem.term) {
+          | Prod(ts) =>
+            let (typ, label_marks) = field(ts);
+            (
+              typ
+              |> Option.map(~f=typ => List(typ) |> Typ.fresh)
+              |> Option.value(~default=unknown),
+              [],
+              label_marks,
+            );
+          | Unknown(_) => (List(unknown) |> Typ.temp, [], [])
+          | Parens(_)
+          | Projector(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Label(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => (unknown, [Mark.DotOperatorRequiresTuple], [])
+          }
         /* a hole may be filled with a tuple */
         | Unknown(_) => (unknown, [], [])
-        | _ => (unknown, [Mark.DotOperatorRequiresTuple], [])
+        | Parens(_)
+        | Projector(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | Arrow(_)
+        | Sum(_)
+        | Label(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => (unknown, [Mark.DotOperatorRequiresTuple], [])
         };
       let label_marks =
         switch (l.term) {
