@@ -589,8 +589,14 @@ let rec get_num_of_functions = (e: t) =>
   } else {
     switch (e.term) {
     | Parens(e)
-    | Projector(_, e)
-    | Dot(e, _) => get_num_of_functions(e)
+    | Projector(_, e) => get_num_of_functions(e)
+    /* the functions of the projected entry, as is_tuple_of_functions
+       looks through it */
+    | Dot(e, l) =>
+      switch (dot_entry(e, l)) {
+      | Some(exp) => get_num_of_functions(exp)
+      | None => None
+      }
     | Tuple(es) => is_tuple_of_functions(e) ? Some(List.length(es)) : None
     | Invalid(_)
     | EmptyHole

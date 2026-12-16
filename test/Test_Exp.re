@@ -139,5 +139,29 @@ let tests = (
         );
       },
     ),
+    /* (a=(fun x -> x, fun y -> y), b=1).a holds the two functions of a,
+       not none for the tuple holding b=1 */
+    test_case(
+      "A projection counts the functions of the entry it projects",
+      `Quick,
+      () => {
+        let e =
+          switch (
+            Haz3lcore.Parser.to_term(
+              "(a=(fun x -> x, fun y -> y), b=1).a",
+              ~root=Exp,
+            )
+          ) {
+          | Some(e) => e
+          | None => fail("parse failure")
+          };
+        check(
+          option(int),
+          "functions",
+          Some(2),
+          Exp.get_num_of_functions(e),
+        );
+      },
+    ),
   ],
 );
