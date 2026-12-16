@@ -1640,6 +1640,34 @@ let pending_delimiter_tests = [
       |> Printer.of_zipper(~holes="", ~concave_holes=""),
     )
   ),
+  /* F2 (current behaviour): only Insert triggers LeadingDelimiter, so
+     Backspace leaving `in` at line start does not dedent it */
+  test_case(
+    "Backspace leaving `in` at line start does not dedent it", `Quick, () =>
+    check(
+      string,
+      "Backspace does not trigger rule 2",
+      "let x =\n  1\n  ¦in x",
+      [bsp, bsp]
+      |> perform(parse_with_caret("let x =\n  1\n  y ¦in x"))
+      |> Test_Editing.printer,
+    )
+  ),
+  /* F3 (current behaviour): rule 2 moves any line whose leading delimiter
+     changes, including lines away from the caret, even with auto_reindent
+     off */
+  typed(
+    ~name="typing `(` above moves a distant `)` line to column 0",
+    ~init="¦\n  1\n  )",
+    ~typed="(",
+    ~expected="(¦\n  1\n)",
+  ),
+  typed(
+    ~name="typing `let x =` above moves a distant `in` line to column 0",
+    ~init="¦\n  1\n  in x",
+    ~typed="let x =",
+    ~expected="let x =¦\n  1\nin x",
+  ),
 ];
 
 let tests = [
