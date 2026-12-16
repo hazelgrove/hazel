@@ -224,6 +224,33 @@ let rec has_fun = (typ: t) =>
   | Sig(_) => false
   };
 
+/* Whether the type is itself a signature (not looking through parens). */
+let is_sig = (typ: t): bool =>
+  switch (typ.term) {
+  | Sig(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Prod(_)
+  | Var(_)
+  | Sum(_)
+  | Poly(_)
+  | ProofOf(_)
+  | Rec(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Parens(_)
+  | Projector(_)
+  | TupLabel(_)
+  | Arrow(_)
+  | ProdProjection(_)
+  | ProdExtension(_) => false
+  };
+
 let is_void = (typ: t) =>
   switch (typ.term) {
   | Sum(ctrs) => ConstructorMap.is_empty(ctrs)

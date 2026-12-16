@@ -72,8 +72,7 @@ let probed_str = (z: Zipper.t): string => {
         z,
       );
     switch (TermData.segment(id, syntax.term_data)) {
-    | Some(seg) =>
-      Printer.of_segment(~holes=" ", ~indent="", ~is_single_line=false, seg)
+    | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<id not in term_data: " ++ Id.to_string(id) ++ ">"
     };
   };
@@ -115,13 +114,7 @@ let param_anchor_str = (z: Zipper.t): string => {
       ids
       |> List.map(~f=id =>
            switch (TermData.segment(id, syntax.term_data)) {
-           | Some(seg) =>
-             Printer.of_segment(
-               ~holes=" ",
-               ~indent="",
-               ~is_single_line=false,
-               seg,
-             )
+           | Some(seg) => Printer.of_segment(~holes=" ", seg)
            | None => "<id not in term_data>"
            }
          )
@@ -317,8 +310,7 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     );
   let render = id =>
     switch (TermData.segment(id, syntax.term_data)) {
-    | Some(seg) =>
-      Printer.of_segment(~holes=" ", ~indent="", ~is_single_line=true, seg)
+    | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<not-in-syntax>"
     };
   let binding_id =
@@ -430,15 +422,7 @@ let all_probed_strs = (program: string): list(string) => {
     ProbeTargets.ids_from_term(~syntax, ~info_map, root_id)
     |> List.filter_map(~f=id =>
          switch (TermData.segment(id, syntax.term_data)) {
-         | Some(seg) =>
-           Some(
-             Printer.of_segment(
-               ~holes=" ",
-               ~indent="",
-               ~is_single_line=true,
-               seg,
-             ),
-           )
+         | Some(seg) => Some(Printer.of_segment(~holes=" ", seg))
          | None => None
          }
        )
