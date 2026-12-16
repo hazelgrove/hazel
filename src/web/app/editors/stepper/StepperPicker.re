@@ -81,6 +81,9 @@ module Terms = {
   let generalize = (~exp: Exp.t): TermBase.Proof.term =>
     Generalize(embed_exp(exp), Proof.fresh(EmptyHole));
 
+  let witness = (~exp: Exp.t): TermBase.Proof.term =>
+    Witness(embed_exp(exp), Proof.fresh(EmptyHole));
+
   /* `have <name> = <exp> proof ? => ?`: the subproof starts as a hole
    * too. The name is in the text, where the step's bar edits it. */
   let have = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
@@ -102,6 +105,7 @@ module Terms = {
     | Alias(_, e, _)
     | Revert(e, _, _)
     | Generalize(e, _)
+    | Witness(e, _)
     | Have(e, _, _, _) => Some(Exp.rep_id(e))
     | Forall(p, _) => Some(Pat.rep_id(p))
     | EmptyHole
@@ -220,6 +224,7 @@ module Patches = {
     | Assume(_)
     | Alias(_)
     | Generalize(_)
+    | Witness(_)
     | Revert(_)
     | Have(_) => None
     };
@@ -255,6 +260,7 @@ module Patches = {
     | Assume(_)
     | Alias(_)
     | Generalize(_)
+    | Witness(_)
     | Revert(_)
     | Have(_) => None
     };
@@ -1320,13 +1326,24 @@ module Strategies = {
           },
         ]
       };
+    let witness =
+      switch (ProofCheck.peel_exists(written)) {
+      | None => []
+      | Some(_) => [
+          {
+            label: "Witness",
+            tooltip: "Writes `witness v =>`: for a goal exists x -> P, names the value v that x stands for and proves P with v in place of x",
+            writes: Terms.witness(~exp=Exp.fresh(EmptyHole)),
+          },
+        ]
+      };
     [
       {
         label: "Forall",
         tooltip: "Writes `forall x =>`: names the argument, to prove the body for any x",
         writes: Terms.forall(),
       },
-      ...assume,
+      ...assume @ witness,
     ]
     |> List.filter(~f=s =>
          check(goal, written, Proof.fresh(s.writes)) != None

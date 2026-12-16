@@ -259,6 +259,7 @@ let rec find_have = (p: Proof.t): option(Proof.t) =>
   | Assume(_, _, b)
   | Alias(_, _, b)
   | Generalize(_, b)
+  | Witness(_, b)
   | Revert(_, _, b)
   | Parens(b) => find_have(b)
   | Cases(_, cases)
