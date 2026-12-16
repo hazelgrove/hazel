@@ -128,7 +128,7 @@ let builtins: list(BuiltinsUtil.fn) = [
 
             let entry = (label: TermBase.label_term, v) =>
               Grammar.Labeled(
-                IdTagged.IdTag.temp(),
+                IdTagged.IdTag.fresh(),
                 IdTagged.fresh(label),
                 v,
               );
