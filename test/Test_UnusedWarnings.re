@@ -397,5 +397,25 @@ let tests = (
       "let x = (a=1, b=2) in let y = 3 in x ... (a=y)",
       [],
     ),
+    check_unused(
+      "malformed label: variable used left of = in a tuple",
+      "let x = 1 in (x + 1 = 2, 3)",
+      [],
+    ),
+    check_unused(
+      "malformed label: variable used left of = in a singleton",
+      "let x = 1 in (x + 1 = 2)",
+      [],
+    ),
+    check_unused(
+      "malformed label: variable used as a projected label",
+      "let x = 1 in (a=1).(x + 1)",
+      [],
+    ),
+    check_unused(
+      "malformed label: variable used left of = in a deferred argument",
+      "let x = 1 in let f = fun (a=y, b=z) -> y + z in f(x + 1 = 2, _)",
+      [],
+    ),
   ],
 );

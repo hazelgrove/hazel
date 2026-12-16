@@ -1192,16 +1192,22 @@ and uexp_to_info_map =
                   Unlabeled(value_info.syn_ty),
                 )
               };
-            let (entry_tys, elab, m) =
+            let (entry_tys, elab, label_co_ctx, m) =
               switch (entry) {
               | Unlabeled(_) =>
                 switch (inferred_label) {
                 | Some(name) => (
                     with_label(Some(Label.temp(Label(name)))),
                     TupleEntry.labeled(name, value_elab),
+                    CoCtx.empty,
                     m,
                   )
-                | None => (with_label(None), Unlabeled(value_elab), m)
+                | None => (
+                    with_label(None),
+                    Unlabeled(value_elab),
+                    CoCtx.empty,
+                    m,
+                  )
                 }
               | Labeled(eq, l, _) =>
                 let (marks, label_ty) =
@@ -1210,7 +1216,7 @@ and uexp_to_info_map =
                     ~duplicate_labels,
                     l,
                   );
-                let (_, m) =
+                let (label_co_ctx, m) =
                   label_to_info_map(
                     ~ctx,
                     ~ancestors=ancestors_inclusive,
@@ -1227,26 +1233,38 @@ and uexp_to_info_map =
                   | EmptyHole
                   | MultiHole(_) => Labeled(eq, l, value_elab)
                   };
-                (with_label(label_ty), elab, m);
+                (with_label(label_ty), elab, label_co_ctx, m);
               };
-            (infos @ [(value_info, entry_tys)], elabs @ [elab], m);
+            (
+              infos @ [(value_info, entry_tys, label_co_ctx)],
+              elabs @ [elab],
+              m,
+            );
           },
         );
-      let value_infos = List.map(~f=fst, entry_infos);
+      let value_infos =
+        List.map(~f=((value_info, _, _)) => value_info, entry_infos);
       let prod_of = tys =>
         Prod(Typ.remove_duplicate_labels(~duplicate_labels, tys)) |> Typ.temp;
       add(
         ~elab_term=Tuple(es_elab) |> rewrap,
         ~elab_syn_ty=
           prod_of(
-            List.map(~f=((_, (elab_ty, _))) => elab_ty, entry_infos),
+            List.map(~f=((_, (elab_ty, _), _)) => elab_ty, entry_infos),
           ),
         ~syn_ty=
-          prod_of(List.map(~f=((_, (_, syn_ty))) => syn_ty, entry_infos)),
+          prod_of(
+            List.map(~f=((_, (_, syn_ty), _)) => syn_ty, entry_infos),
+          ),
         /* Its unexpected entries, each marked, may be all that keep it from
            fitting. */
         ~mark_mismatch=!fits_without_unexpected,
-        ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, value_infos)),
+        ~co_ctx=
+          CoCtx.union(
+            List.map(entry_infos, ~f=((value_info, _, label_co_ctx)) =>
+              CoCtx.union([value_info.co_ctx, label_co_ctx])
+            ),
+          ),
         ~probe_targets=
           SubexpProbeTargets.union_all(
             List.map(~f=Info.exp_probe_targets, value_infos),
@@ -1360,7 +1378,7 @@ and uexp_to_info_map =
         | EmptyHole
         | MultiHole(_) => label_marks
         };
-      let (_, m) =
+      let (label_co_ctx, m) =
         label_to_info_map(
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -1373,7 +1391,7 @@ and uexp_to_info_map =
         ~elab_term=Dot(e1_elab, l) |> rewrap,
         ~elab_syn_ty,
         ~marks=dot_marks,
-        ~co_ctx=info_e1.co_ctx,
+        ~co_ctx=CoCtx.union([info_e1.co_ctx, label_co_ctx]),
         ~probe_targets=info_e1.probe_targets,
         m,
       );
@@ -1723,8 +1741,8 @@ and uexp_to_info_map =
         );
       let duplicate_labels =
         LabeledTuple.get_duplicate_labels(TupleEntry.get_label, args);
-      let m =
-        List.fold(args, ~init=m, ~f=(m, arg) =>
+      let (label_co_ctxs, m) =
+        List.fold(args, ~init=([], m), ~f=((co_ctxs, m), arg) =>
           switch (arg) {
           | Grammar.Labeled(_, l, _) =>
             let (marks, _) =
@@ -1733,18 +1751,20 @@ and uexp_to_info_map =
                 ~duplicate_labels,
                 l,
               );
-            snd(
+            let (co_ctx, m) =
               label_to_info_map(
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
                 ~marks,
                 l,
                 m,
-              ),
-            );
-          | Unlabeled(_) => m
+              );
+            ([co_ctx, ...co_ctxs], m);
+          | Unlabeled(_) => (co_ctxs, m)
           }
         );
+      /* The variables the function and the argument labels use */
+      let fn_co_ctx = CoCtx.union([fn.co_ctx, ...label_co_ctxs]);
 
       let (info, elab, m) =
         switch (custom_statics) {
@@ -1753,7 +1773,10 @@ and uexp_to_info_map =
             ~elab_term=DeferredAp(fn_elab, args) |> rewrap,
             ~ctx,
             ~ancestors=ancestors_inclusive,
-            ~fn_info=fn,
+            ~fn_info={
+              ...fn,
+              co_ctx: fn_co_ctx,
+            },
             kind,
             (module
              {
@@ -1839,7 +1862,7 @@ and uexp_to_info_map =
                 |> rewrap,
               ~elab_syn_ty=Arrow(ty_in', ty_out) |> Typ.temp,
               ~marks,
-              ~co_ctx=CoCtx.union([fn.co_ctx, arg_co_ctx]),
+              ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=
                 SubexpProbeTargets.union_all([
                   fn.probe_targets,
@@ -1871,7 +1894,7 @@ and uexp_to_info_map =
                   }),
                 ),
               ],
-              ~co_ctx=CoCtx.union([fn.co_ctx, arg_co_ctx]),
+              ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=
                 SubexpProbeTargets.union_all([
                   fn.probe_targets,
