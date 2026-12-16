@@ -545,14 +545,17 @@ let rec parenthesize =
     } else {
       Parens(inner) |> Exp.fresh;
     };
-  | Tuple([Labeled(_, l, e)]) =>
+  | Tuple([Labeled(eq, l, e)]) =>
     /* A singleton tuple has no comma: its `=` is its only tile, so it draws
        the tuple's id, as MakeTerm gives it (list_element). Otherwise a mark
        on the tuple, as from a failed cast, has nowhere to be drawn. */
     let inner =
       Tuple([
         Labeled(
-          IdTagged.IdTag.mk_internal(IdTagged.ids(exp)),
+          {
+            ...eq,
+            ids: IdTagged.ids(exp),
+          },
           l,
           parenthesize(e) |> paren_at(Precedence.comma),
         ),
@@ -811,6 +814,34 @@ and parenthesize_pat =
       parenthesize_pat(p2) |> paren_pat_assoc_at(Precedence.cons),
     )
     |> rewrap
+  /* A singleton tuple's `=` draws the tuple's id, as in parenthesize */
+  | Tuple([Unlabeled(p)]) =>
+    let inner =
+      Tuple([
+        Labeled(
+          IdTagged.IdTag.mk_internal(IdTagged.ids(pat)),
+          Label.temp(ExplicitNonlabel),
+          parenthesize_pat(p) |> paren_pat_at(Precedence.comma),
+        ),
+      ])
+      |> rewrap;
+    already_paren || !should_auto_wrap_tuple
+      ? inner : Parens(inner) |> Pat.fresh;
+  | Tuple([Labeled(eq, l, p)]) =>
+    let inner =
+      Tuple([
+        Labeled(
+          {
+            ...eq,
+            ids: IdTagged.ids(pat),
+          },
+          l,
+          parenthesize_pat(p) |> paren_pat_at(Precedence.comma),
+        ),
+      ])
+      |> rewrap;
+    already_paren || !should_auto_wrap_tuple
+      ? inner : Parens(inner) |> Pat.fresh;
   | Tuple(ps) =>
     let inner =
       Tuple(
@@ -919,6 +950,22 @@ and parenthesize_typ =
     } else {
       Parens(inner) |> Typ.fresh;
     };
+  | Prod([Labeled(eq, l, t)]) =>
+    /* A singleton tuple's `=` draws the tuple's id, as in parenthesize */
+    let inner =
+      Prod([
+        Labeled(
+          {
+            ...eq,
+            ids: IdTagged.ids(typ),
+          },
+          l,
+          parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+        ),
+      ])
+      |> rewrap;
+    already_paren || !should_auto_wrap_tuple
+      ? inner : Parens(inner) |> Typ.fresh;
   | Prod(ts) =>
     let inner =
       Prod(

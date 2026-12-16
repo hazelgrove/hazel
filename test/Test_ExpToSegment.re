@@ -383,6 +383,57 @@ let tests = (
         );
       },
     ),
+    /* Patterns and types print their singletons the same way */
+    test_case(
+      "A singleton pattern or type's = tile carries the tuple's id",
+      `Quick,
+      () => {
+        let occurrences = (id, segment) =>
+          Segment.ids(segment)
+          |> List.filter(~f=Id.equal(id))
+          |> List.map(~f=Id.to_string);
+        let in_let = (p: Pat.t) =>
+          exp_to_segment(
+            IdTagged.FreshGrammar.Exp.(let_(p, empty_hole(), var("x"))),
+          );
+        let labeled_pat =
+          IdTagged.FreshGrammar.Pat.(
+            tuple_entries([labeled("a", var("x"))])
+          );
+        let unlabeled_pat = IdTagged.FreshGrammar.Pat.(tuple([var("x")]));
+        let labeled_typ =
+          IdTagged.FreshGrammar.Typ.(prod_entries([labeled("b", int())]));
+        List.iter(
+          [
+            (
+              "labeled pattern",
+              Pat.rep_id(labeled_pat),
+              in_let(labeled_pat),
+            ),
+            (
+              "unlabeled pattern",
+              Pat.rep_id(unlabeled_pat),
+              in_let(unlabeled_pat),
+            ),
+            (
+              "labeled type",
+              Typ.rep_id(labeled_typ),
+              TypToSegment.typ_to_segment(
+                ~settings=exp_to_segment_settings,
+                labeled_typ,
+              ),
+            ),
+          ],
+          ~f=((name, id, segment)) =>
+          check(
+            list(string),
+            name,
+            [Id.to_string(id)],
+            occurrences(id, segment),
+          )
+        );
+      },
+    ),
     test_case(
       "Deferred application",
       `Quick,

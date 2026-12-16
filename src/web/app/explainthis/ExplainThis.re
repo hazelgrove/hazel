@@ -761,9 +761,6 @@ let get_color_map_deduction =
     )
   );
 
-/* The labeled entry whose `=` tile is indicated. The `=` belongs to its
-   tuple, so the tuple's info is what the cursor finds; a singleton's `=` is
-   the tuple's only tile. */
 /* The labeled entry whose `=` the cursor is on */
 let entry_at_eq =
     (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
@@ -780,12 +777,17 @@ let entry_at_eq =
     entries,
   );
 
+/* The labeled entry whose `=` tile is indicated. The `=` belongs to its
+   tuple, so the tuple's info is what the cursor finds; a singleton's `=` is
+   the tuple's only tile. */
 let indicated_labeled_entry =
     (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
     : option((Label.t, 'v)) =>
   switch (entries) {
   | [Labeled(_, l, v)] => Some((l, v))
-  | _ => entry_at_eq(~indicated, entries)
+  | []
+  | [Unlabeled(_)]
+  | [_, _, ..._] => entry_at_eq(~indicated, entries)
   };
 
 let decide =

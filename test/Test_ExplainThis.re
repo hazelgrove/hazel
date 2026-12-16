@@ -944,6 +944,39 @@ let labeled_entry_docs = () => {
     "elsewhere it explains the partial application",
     "DeferredApExp",
     partial_ap(~indicate=_ => None),
+  ); /* A singleton's `=` is its only tile, so it explains its entry */
+  Alcotest.(check(string))(
+    "a singleton tuple explains its labeled entry",
+    "LabeledExp",
+    labeled_entry_group(
+      ~src="(a=1)",
+      ~entries_of=
+        fun
+        | Tuple(entries) => Some(entries)
+        | _ => None,
+      ~indicate=_ =>
+      None
+    ),
+  );
+  /* A partial application's parentheses are its own tiles, so only its
+     `=` explains a singleton argument */
+  let singleton_ap =
+    labeled_entry_group(
+      ~src="let g = fun (x : Int) -> x in g(x=_)",
+      ~entries_of=
+        fun
+        | DeferredAp(_, entries) => Some(entries)
+        | _ => None,
+    );
+  Alcotest.(check(string))(
+    "a singleton partial application's `=` explains its labeled argument",
+    "LabeledExp",
+    singleton_ap(~indicate=ids => List.hd(ids)),
+  );
+  Alcotest.(check(string))(
+    "elsewhere it explains the singleton partial application",
+    "DeferredApExp",
+    singleton_ap(~indicate=_ => None),
   );
 };
 
