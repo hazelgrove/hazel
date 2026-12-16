@@ -999,6 +999,13 @@ let grout_tests = [
     ~acts=string_to_ltr_actions("1\"a\"") @ mv_l(4),
     ~indicated="~ [R,S]",
   ),
+  /* Mirror of the above (`1⊔"a"`, caret between the grout and `"a"`):
+     the right slot still goes to the operand under inward bias. */
+  ind_acts(
+    ~name="Concave grout left, operand right (no space): operand wins",
+    ~acts=string_to_ltr_actions("1\"a\"") @ mv_l(3),
+    ~indicated="\"a\" [R,S]",
+  ),
   /* Between operator and operand: inward bias picks operand (Convex) */
   ind_acts(
     ~name="Operator left, operand right: inward picks operand",
