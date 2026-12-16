@@ -1336,6 +1336,93 @@ let ex5 = list_of_mylist(x) in
           );
         },
       ),
+      menhir_maketerm_equivalent_test(
+        "undefined projected as a label is an invalid label",
+        {|t.undefined|},
+      ),
+      test_case(
+        "A literal label in a pattern is an invalid label",
+        `Quick,
+        () => {
+          let p =
+            Conversion.Pat.of_menhir_ast(
+              TuplePat([
+                TupLabelPat(AtomPat(Bool(true)), VarPat("x")),
+                VarPat("y"),
+              ]),
+            );
+          check(
+            Alcotest.(option(string)),
+            "the literal as an invalid label",
+            Some("true"),
+            switch (p.term) {
+            | Tuple([Labeled(_, {term: Invalid(s), _}, _), _]) => Some(s)
+            | _ => None
+            },
+          );
+        },
+      ),
+      test_case(
+        "A label of several terms prints back as a chain",
+        `Quick,
+        () => {
+          module G = Conversion.IndicatedG;
+          let exp =
+            G.Exp.tuple_entries([
+              G.Exp.labeled'(
+                G.Label.multi_hole([
+                  Exp(G.Exp.var("a")),
+                  Exp(G.Exp.var("b")),
+                ]),
+                G.Exp.int(1),
+              ),
+              Unlabeled(G.Exp.int(2)),
+            ]);
+          check(
+            Alcotest.bool,
+            "a ⧖ b = 1",
+            true,
+            AST.equal_exp(
+              Conversion.Exp.of_core(exp),
+              TupleExp([
+                TupLabel(
+                  BinHole(Var("a"), Var("b")),
+                  Atom(Int(Bigint.of_int(1))),
+                ),
+                Atom(Int(Bigint.of_int(2))),
+              ]),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "An indicated labeled entry is indicated at its =",
+        `Quick,
+        () => {
+          let e =
+            Conversion.Exp.of_menhir_ast(
+              TupleExp([
+                IndicationExp(
+                  TupLabel(Label("a"), Atom(Int(Bigint.of_int(1)))),
+                ),
+                Atom(Int(Bigint.of_int(2))),
+              ]),
+            );
+          check(
+            Alcotest.(list(bool)),
+            "the = and nothing else in the entry",
+            [true, false, false],
+            switch (e.term) {
+            | Tuple([Labeled(eq, l, v), _]) => [
+                eq,
+                l.annotation,
+                v.annotation,
+              ]
+            | _ => fail("expected a labeled tuple")
+            },
+          );
+        },
+      ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
     ],
