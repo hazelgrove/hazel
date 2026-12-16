@@ -253,8 +253,10 @@ let evaluate_sync =
   };
 };
 
-/* The incremental cache from each document and key's last finished run.
-   The key's next request evaluates against it; responses leave it out. */
+/* The incremental cache for each document and key: completed entries are
+   merged in as slices stream, replaced with the live set when a run finishes,
+   and cleared on error. The key's next request evaluates against it; responses
+   leave it out. */
 module Held = {
   let max_keys = 32;
   let table:
@@ -267,16 +269,45 @@ module Held = {
     Stdlib.Hashtbl.find_opt(table, (doc, key))
     |> Option.value(~default=Language.IncrEval.empty);
 
+  let set =
+      (~doc: string, key: key, incr_eval: Language.EvaluatorState.incr_eval) => {
+    if (Stdlib.Hashtbl.length(table) >= max_keys
+        && !Stdlib.Hashtbl.mem(table, (doc, key))) {
+      Stdlib.Hashtbl.reset(table);
+    };
+    Stdlib.Hashtbl.replace(table, (doc, key), incr_eval);
+  };
+
+  /* Merges completed entries streamed by an in-flight slice into the held
+     cache so a superseded run still leaves reusable progress behind. */
+  let merge_stream =
+      (~doc: string, key: key, completed: Language.EvaluatorState.incr_eval) =>
+    if (!Language.IncrEval.is_empty(completed)) {
+      let prev = find(~doc, key);
+      let steps =
+        Util.Id.Map.fold(
+          completed.entries,
+          ~init=prev.steps,
+          ~f=(
+               ~key as _,
+               ~data: Language.IncrEval.entry(Language.EvaluatorState.t),
+               acc,
+             ) =>
+          Int.max(acc, data.state.step_count)
+        );
+      let merged = {
+        ...Language.IncrEval.add_stream(completed, prev),
+        steps,
+      };
+      set(~doc, key, merged);
+    };
+
   /* Keeps a finished run's cache and returns the response without it. */
   let keep =
       (~doc: string, key: key, response: Response.value): Response.value =>
     switch (response) {
     | Ok((result, state)) =>
-      if (Stdlib.Hashtbl.length(table) >= max_keys
-          && !Stdlib.Hashtbl.mem(table, (doc, key))) {
-        Stdlib.Hashtbl.reset(table);
-      };
-      Stdlib.Hashtbl.replace(table, (doc, key), state.incr_eval);
+      set(~doc, key, state.incr_eval);
       Ok((
         result,
         {
@@ -487,6 +518,7 @@ let post_stream_update =
 let flush_stream_update = (model, request_id, key, evaluation) => {
   let update = Language.Evaluator.drain_streaming_outbox(evaluation);
   post_stream_update(model, request_id, key, update);
+  update;
 };
 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
@@ -608,15 +640,23 @@ and run_scheduled_slice = model => {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
     | EvaluationCompleted(value) =>
-      flush_stream_update(
-        model,
-        running.request_id,
-        running.key,
-        running.evaluation,
+      ignore(
+        flush_stream_update(
+          model,
+          running.request_id,
+          running.key,
+          running.evaluation,
+        ),
       );
       finish_current_item(model, running, Ok(value));
     | EvaluationYielded(evaluation) =>
-      flush_stream_update(model, running.request_id, running.key, evaluation);
+      let update =
+        flush_stream_update(
+          model,
+          running.request_id,
+          running.key,
+          evaluation,
+        );
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {
         finish_current_item(
@@ -625,6 +665,7 @@ and run_scheduled_slice = model => {
           Error(Language.ProgramResult.Timeout),
         );
       } else {
+        Held.merge_stream(~doc=running.doc, running.key, update.completed);
         let model = {
           ...model,
           runtime:

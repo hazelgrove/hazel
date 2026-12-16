@@ -743,6 +743,135 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
+let two_fib_src =
+  "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\n"
+  ++ "let a = fib(19) in\n"
+  ++ "let b = fib(19) in\n"
+  ++ "a + b + 1";
+
+let test_held_merges_streamed_progress = (): test_case(_) =>
+  test_case(
+    "streamed progress from an abandoned run is held and reused",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let exp1 = Test_Evaluator_Prelude.parse_exp(two_fib_src);
+      let (_, req1) = request(~key="a", exp1);
+      check(
+        bool,
+        "small enough that the size gate alone would skip incremental",
+        true,
+        Id.Map.length(req1.eval_info_map.statics)
+        < WorkerServer.incremental_min_statics,
+      );
+      let (first_fib_id, second_fib_id) =
+        switch (req1.expr.term) {
+        | Let(
+            _,
+            _,
+            {term: Let(_, first_def, {term: Let(_, second_def, _), _}), _},
+          ) => (
+            fib_19_id(first_def),
+            fib_19_id(second_def),
+          )
+        | _ => fail("expected nested lets for two fib(19) calls")
+        };
+
+      /* Step until the first fib(19) streams, then abandon the run mid-flight
+         before the second fib(19) can finish. */
+      let initial =
+        Evaluator.start_yielding_evaluation(
+          ~prev=WorkerServer.Held.find(~doc="", "a"),
+          ~eval_info=req1.eval_info_map,
+          ~env=Builtins.env_init,
+          req1.expr,
+        );
+      let rec step_until_first_streams = (evaluation, slices_left) =>
+        if (slices_left <= 0) {
+          fail("timed out waiting for first fib(19) to stream");
+        } else {
+          switch (
+            Evaluator.run_yielding_slice(
+              ~step_budget=WorkerServer.slice_step_budget,
+              evaluation,
+            )
+          ) {
+          | EvaluationCompleted(_) =>
+            fail("expected evaluation to yield before completing both calls")
+          | EvaluationYielded(evaluation) =>
+            let update = Evaluator.drain_streaming_outbox(evaluation);
+            WorkerServer.Held.merge_stream(~doc="", "a", update.completed);
+            if (!Id.Map.mem(update.completed.entries, first_fib_id)) {
+              step_until_first_streams(evaluation, slices_left - 1);
+            };
+          };
+        };
+      step_until_first_streams(initial, 5000);
+
+      let held = WorkerServer.Held.find(~doc="", "a");
+      check(
+        bool,
+        Printf.sprintf(
+          "streamed progress advances steps past cost gate (%d steps)",
+          held.steps,
+        ),
+        true,
+        held.steps >= WorkerServer.incremental_min_prev_steps,
+      );
+      check(
+        bool,
+        "second fib(19) was not completed before abandoning",
+        false,
+        Id.Map.mem(held.entries, second_fib_id),
+      );
+
+      let exp2 = set_addend(2, exp1);
+      let item2 = request(~key="a", exp2);
+      let (_, plan2) =
+        WorkerServer.predict_reuse_for_request(~prev=held, item2);
+      check(
+        bool,
+        "edited program reuses the streamed first fib(19)",
+        true,
+        Id.Map.mem(plan2.entries, first_fib_id),
+      );
+
+      let reused =
+        result_of(WorkerServer.evaluate_sync(~prev=held, snd(item2)));
+      let fresh =
+        result_of(
+          WorkerServer.evaluate_sync(~prev=IncrEval.empty, snd(item2)),
+        );
+      check(
+        bool,
+        "evaluating against streamed held cache matches a fresh run",
+        true,
+        Exp.fast_equal(reused, fresh),
+      );
+
+      /* Held.keep still replaces the merged cache (pruning dead ids) and
+         clears it on failure. */
+      let _ = run_held(request(~key="a", parse("1 + 2")));
+      check(
+        bool,
+        "finished run replaces merged cache and prunes old ids",
+        false,
+        Id.Map.mem(
+          WorkerServer.Held.find(~doc="", "a").entries,
+          first_fib_id,
+        ),
+      );
+      let _ =
+        WorkerServer.Held.keep(~doc="", "a", Error(ProgramResult.Timeout));
+      check(
+        bool,
+        "failure still clears the held cache",
+        true,
+        nothing_held("a"),
+      );
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -780,6 +909,7 @@ let tests = [
       test_held_same_result(),
       test_held_dropped_on_failure(),
       test_held_bound(),
+      test_held_merges_streamed_progress(),
     ],
   ),
 ];
