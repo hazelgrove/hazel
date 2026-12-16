@@ -70,12 +70,12 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
     div(
       ~attrs=[
         Attr.on_click(_ => globals.inject_global(jump_to(entry))),
-        clss(["context-entry", "code"]),
+        clss(["context-entry", "code", "hypothesis-entry"]),
       ],
       [
         div_name([text(name)]),
         div(~attrs=[clss(["seperator"])], [text(":")]),
-        text("theorem"),
+        div(~attrs=[clss(["prop"])], [text("theorem")]),
       ],
     )
   };
