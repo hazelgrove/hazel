@@ -84,7 +84,7 @@ let invoked_projector = (name: string, syntax: Segment.t): option(Piece.t) => {
 /* Re-pin the refractor triggers a ~collect_refractors parse consumed from
    the source. FastParse reports (id, verbatim token) but stays below the
    action layer, so the token is parsed back into a kind here. Shared by
-   every fast-first parse: text-slide loading and paste. */
+   every fast-first parse: text-slide loading, paste, and agent inserts. */
 let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
   List.fold_left(
     ~f=

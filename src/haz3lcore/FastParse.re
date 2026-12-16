@@ -561,9 +561,9 @@ let strip_appended_hole = (seg: Segment.t): option(Segment.t) =>
   };
 
 /* Full result: the segment plus the refractor triggers the weave consumed.
-   Only callers that re-pin those triggers (text-slide loading, paste) need
-   this; everything else takes of_text below. Error carries the bail
-   reason (the most specific note the attempt recorded), so result-based
+   Only callers that re-pin those triggers (text-slide loading, paste, agent
+   inserts) need this; everything else takes of_text below. Error carries the
+   bail reason (the most specific note the attempt recorded), so result-based
    callers never read the bail_note ref. */
 let parsed_of_text =
     (

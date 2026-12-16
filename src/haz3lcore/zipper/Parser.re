@@ -241,12 +241,14 @@ let group_pasted_targets =
   if (targets == []) {
     z;
   } else {
+    let sort = Ancestors.sort(root, z.relatives.ancestors);
     let changed = ref(false);
     let z =
       Zipper.update_siblings(
         ((l, r)) => {
           let orig = l @ r;
-          let (seg, _) = Segment.group_refractor_targets(targets, orig);
+          let (seg, _) =
+            Segment.group_refractor_targets(~sort, targets, orig);
           if (seg == orig) {
             (l, r);
           } else {

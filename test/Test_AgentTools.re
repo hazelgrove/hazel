@@ -3714,6 +3714,257 @@ let statics_refractor_tests = (
   ],
 );
 
+let eval_with_probes = (z: Zipper.t): (Exp.t, Sample.Map.t) => {
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (_, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let targets =
+    List.fold(z.refractors.manuals, ~init=Id.Map.empty, ~f=(acc, (id, _)) =>
+      Id.Map.add(id, Sample.{refs: []}, acc)
+    );
+  let (result, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  (result, EvaluatorState.get_probes(state));
+};
+
+let int_of_exp = (e: Exp.t): option(int) =>
+  switch (e.term) {
+  | Atom(Int(n)) => Bigint.to_int(n)
+  | _ => None
+  };
+
+let probe_int_samples = (probes: Sample.Map.t): list(list(option(int))) =>
+  Id.Map.bindings(probes)
+  |> List.map(~f=((_, samples)) =>
+       List.map(samples, ~f=(s: Sample.t) => int_of_exp(s.value))
+     );
+
+let apply_ok = (code: string, a: Action.Structural.t): Zipper.t =>
+  switch (run_agent_action(code, a)) {
+  | Ok(z) => z
+  | Error(err) =>
+    Alcotest.fail(
+      "Agent action failed: "
+      ++ Action.Failure.show(err)
+      ++ "\nCode: "
+      ++ code,
+    )
+  };
+
+let refractor_trigger_tests = (
+  "AgentTools.RefractorTriggers",
+  [
+    test_case(
+      "update_definition with ^^probe(1 + 2) * 3 groups and probes 1 + 2",
+      `Quick,
+      () => {
+        let z =
+          apply_ok(
+            "let x = 1 in x",
+            Update(Definition, "x", "^^probe(1 + 2) * 3"),
+          );
+        check_rendered(
+          "rendered",
+          "let x = (^^probe(1 + 2)) * 3 in x",
+          render_zipper(z),
+        );
+        check(
+          list(string),
+          "manual kinds",
+          ["probe"],
+          List.map(z.refractors.manuals, ~f=((_, entry)) =>
+            ProjectorCore.Kind.name(entry.kind)
+          ),
+        );
+        let (result, probes) = eval_with_probes(z);
+        check(option(int), "evaluates to 9", Some(9), int_of_exp(result));
+        check(
+          list(list(option(int))),
+          "probe samples 1 + 2",
+          [[Some(3)]],
+          probe_int_samples(probes),
+        );
+      },
+    ),
+    test_case(
+      "update_definition adding ^^probe over identical syntax keeps fresh manual id",
+      `Quick,
+      () => {
+        let z =
+          apply_ok(
+            "let x = 1 + 2 in x",
+            Update(Definition, "x", "^^probe(1 + 2)"),
+          );
+        check_rendered(
+          "rendered",
+          "let x = ^^probe(1 + 2) in x",
+          render_zipper(z),
+        );
+        let (result, probes) = eval_with_probes(z);
+        check(option(int), "evaluates to 3", Some(3), int_of_exp(result));
+        check(
+          list(list(option(int))),
+          "probe samples 1 + 2",
+          [[Some(3)]],
+          probe_int_samples(probes),
+        );
+      },
+    ),
+    test_case(
+      "insert_after let fragment with ^^probe(1 + 2) * 3 keeps grouping and manual",
+      `Quick,
+      () => {
+        let z =
+          apply_ok(
+            "let x = 1 in x",
+            Insert(After, "x", "let y = ^^probe(1 + 2) * 3 in"),
+          );
+        check_rendered(
+          "rendered",
+          "let x = 1 in let y = (^^probe(1 + 2)) * 3 in x",
+          render_zipper(z),
+        );
+        check(
+          list(string),
+          "manual kinds",
+          ["probe"],
+          List.map(z.refractors.manuals, ~f=((_, entry)) =>
+            ProjectorCore.Kind.name(entry.kind)
+          ),
+        );
+        let (result, probes) = eval_with_probes(z);
+        check(option(int), "evaluates to 1", Some(1), int_of_exp(result));
+        check(
+          list(list(option(int))),
+          "probe samples 1 + 2",
+          [[Some(3)]],
+          probe_int_samples(probes),
+        );
+      },
+    ),
+    test_case(
+      "update_definition with ^^statics in a fun body keeps grouping and manual",
+      `Quick,
+      () => {
+        let z =
+          apply_ok(
+            "let f = fun x -> x in f(2)",
+            Update(Definition, "f", "fun x -> ^^statics(x + 1) * 2"),
+          );
+        check_rendered(
+          "rendered",
+          "let f = fun x -> (^^statics(x + 1)) * 2 in f(2)",
+          render_zipper(z),
+        );
+        check(
+          list(string),
+          "manual kinds",
+          ["statics"],
+          List.map(z.refractors.manuals, ~f=((_, entry)) =>
+            ProjectorCore.Kind.name(entry.kind)
+          ),
+        );
+        let (result, _) = eval_with_probes(z);
+        check(option(int), "evaluates to 6", Some(6), int_of_exp(result));
+      },
+    ),
+    test_case(
+      "Mod-root member update with ^^probe(1 + 2) * 3 keeps grouping and manual",
+      `Quick,
+      () => {
+        let z =
+          apply_ok(
+            "let m = { let x = 1 } in m.x",
+            Update(BindingClause, "m/x", "let x = ^^probe(1 + 2) * 3"),
+          );
+        check_rendered(
+          "rendered",
+          "let m = { let x = (^^probe(1 + 2)) * 3 } in m.x",
+          render_zipper(z),
+        );
+        check(
+          list(string),
+          "manual kinds",
+          ["probe"],
+          List.map(z.refractors.manuals, ~f=((_, entry)) =>
+            ProjectorCore.Kind.name(entry.kind)
+          ),
+        );
+        let (result, probes) = eval_with_probes(z);
+        check(option(int), "evaluates to 9", Some(9), int_of_exp(result));
+        check(
+          list(list(option(int))),
+          "probe samples 1 + 2",
+          [[Some(3)]],
+          probe_int_samples(probes),
+        );
+      },
+    ),
+    test_case(
+      "Mod-root member insert_after with ^^probe(1 + 2) * 3 keeps grouping and manual",
+      `Quick,
+      () => {
+        let z =
+          apply_ok(
+            "let m = { let x = 1 } in m",
+            Insert(After, "m/x", "let y = ^^probe(1 + 2) * 3"),
+          );
+        check_rendered(
+          "rendered",
+          "let m = { let x = 1; let y = (^^probe(1 + 2)) * 3 } in m",
+          render_zipper(z),
+        );
+        check(
+          list(string),
+          "manual kinds",
+          ["probe"],
+          List.map(z.refractors.manuals, ~f=((_, entry)) =>
+            ProjectorCore.Kind.name(entry.kind)
+          ),
+        );
+        let (_, probes) = eval_with_probes(z);
+        check(
+          list(list(option(int))),
+          "probe samples 1 + 2",
+          [[Some(3)]],
+          probe_int_samples(probes),
+        );
+      },
+    ),
+    test_case(
+      "introduce regroups an edge ^^probe target against tighter surrounding syntax",
+      `Quick,
+      () => {
+        let z =
+          switch (
+            CompositionGo.Local.PerformUtils.introduce(
+              ~fast=true,
+              mk_zipper("2 * "),
+              "^^probe(1 + 2)",
+            )
+          ) {
+          | Ok(z) => z
+          | Error(err) =>
+            Alcotest.fail("introduce failed: " ++ Action.Failure.show(err))
+          };
+        check_rendered("rendered", "2 * (^^probe(1 + 2))", render_zipper(z));
+        let (result, probes) = eval_with_probes(z);
+        check(option(int), "evaluates to 6", Some(6), int_of_exp(result));
+        check(
+          list(list(option(int))),
+          "probe samples 1 + 2",
+          [[Some(3)]],
+          probe_int_samples(probes),
+        );
+      },
+    ),
+  ],
+);
+
 /* ============================================================
    AGENT TOOLS WITH SYNTAX PROJECTORS / LIVELITS IN PROGRAM TEXT
    Projector concrete syntax: ^^<kind>(<exp>) — see Test_ExpToSegment roundtrip tests.
@@ -5456,6 +5707,7 @@ let tests = [
   composition_view_print_tests,
   composition_utils_tests,
   statics_refractor_tests,
+  refractor_trigger_tests,
   agent_tools_with_projectors_tests,
   general_tree_refs_tests,
   sequential_operations_tests,

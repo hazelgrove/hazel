@@ -849,24 +849,27 @@ module Local = {
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
         fast
-          ? PerfTimer.time("fast-parse", () =>
-              FastParse.of_text(
-                ~materialize=Triggers.invoked_projector,
-                ~collect_refractors=false,
-                ~root,
-                String.strip(core),
-              )
+          ? Some(
+              PerfTimer.time("fast-parse", () =>
+                FastParse.parsed_of_text(
+                  ~materialize=Triggers.invoked_projector,
+                  ~collect_refractors=true,
+                  ~root,
+                  String.strip(core),
+                )
+              ),
             )
           : None
       ) {
-      | Some(segment) when reserved_binder_garbage(code, segment) != None =>
+      | Some(Ok({segment, _}))
+          when reserved_binder_garbage(code, segment) != None =>
         Error(
           Action.Failure.Composition_action_failure(
             "Inserted code does not parse as intended."
             ++ reserved_word_note(code),
           ),
         )
-      | Some(segment) =>
+      | Some(Ok({segment, refractors, targets})) =>
         /* Source tokens + formatting verbatim, molds from ExpToSegment +
            splice-time remold. No size cap needed on this path. */
         let sep_tile = (): Piece.t =>
@@ -894,6 +897,11 @@ module Local = {
           } else {
             segment;
           };
+        /* Skip identity reuse when refractors were collected: the collected
+           refractors and targets name the fresh piece ids from FastParse. */
+        let segment =
+          refractors == []
+            ? EditIdentity.reuse(z.selection.content, segment) : segment;
         let z' =
           PerfTimer.time("splice", ()
             /* Keep a generated terminal hole after the inserted separator
@@ -901,10 +909,7 @@ module Local = {
             =>
               Zipper.replace_selection(
                 Right,
-                pad_fusing_edges(
-                  z,
-                  EditIdentity.reuse(z.selection.content, segment),
-                ),
+                pad_fusing_edges(z, segment),
                 z,
               )
               |> Zipper.unselect
@@ -912,20 +917,21 @@ module Local = {
                    keep_edge_ws ? Left : Right,
                    ~root=splice_root,
                  )
+              |> Parser.group_pasted_targets(~root=splice_root, targets)
+              |> Triggers.apply_refractors(refractors)
             );
         Ok(z');
-      | None =>
-        if (fast) {
-          /* console-visible fallback telemetry (dev): which construct
-             pushed us onto the quadratic path, and roughly how bad */
-          print_endline(
-            "FastParse fallback ("
-            ++ string_of_int(String.length(code))
-            ++ " chars): "
-            ++ Option.value(FastParse.bail_note^, ~default="no note"),
-          );
-        };
+      | Some(Error(why)) =>
+        /* console-visible fallback telemetry (dev): which construct
+           pushed us onto the quadratic path, and roughly how bad */
+        print_endline(
+          "FastParse fallback ("
+          ++ string_of_int(String.length(code))
+          ++ " chars): "
+          ++ why,
+        );
         introduce_slow(~root, ~splice_root, z, code);
+      | None => introduce_slow(~root, ~splice_root, z, code)
       };
     }
     and introduce_slow =
