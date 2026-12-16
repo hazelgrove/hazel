@@ -224,6 +224,29 @@ let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
   | _ => m
   };
 
+/* Mark a label that has no mark yet; a marked one is left as it is */
+let mark_label_unless_marked = (m: Map.t, l: Label.t, mark: Mark.t): Map.t =>
+  switch (Map.lookup(Label.rep_id(l), m)) {
+  | Some(Info.InfoLabel(info)) when List.is_empty(info.marks) =>
+    Map.add_info(
+      IdTagged.ids(info.user_term),
+      InfoLabel({
+        ...info,
+        marks: [mark],
+      }),
+      m,
+    )
+  | Some(
+      InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+      InfoTPat(_) |
+      InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
+  | None => m
+  };
+
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */
 let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
@@ -267,7 +290,14 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         }),
         m,
       )
-    | _ => m
+    | Some(
+        InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
     }
   | TPat(_)
   | Rul(_)

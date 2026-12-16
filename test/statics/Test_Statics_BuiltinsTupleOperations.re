@@ -1464,8 +1464,74 @@ module PositionalArguments = {
           [unexpected("pivot")],
         )
       ),
+      test_case(
+        "A deferred group_by_label reports each named argument's label",
+        `Quick,
+        () =>
+        reports(
+          "group_by_label(table=_, pivot=`a`)",
+          [unexpected("pivot"), unexpected("table")],
+        )
+      ),
+      /* group_by_label's argument type is a product, so the general label
+         check marks its labels already (2782/F40) */
+      test_case("A deferred group_by_label marks each label once", `Quick, () =>
+        check(
+          Alcotest.list(Alcotest.int),
+          "marks on each marked node",
+          [1, 1],
+          marked(statics(parse_exp("group_by_label(table=_, pivot=`a`)")))
+          |> List.map(~f=info => List.length(Language.Info.marks_of(info))),
+        )
+      ),
+      test_case("Duplicate argument labels are each marked once", `Quick, () =>
+        reports(
+          "project_labels(tup=(a=1), tup=`a`)",
+          ["Duplicate label", "Duplicate label"],
+        )
+      ),
+      test_case("An unknown argument label is not reported", `Quick, () =>
+        List.iter(
+          ["project_labels(?=(a=1), `a`)", "project_labels(?=_, `a`)"],
+          ~f=program =>
+          reports(program, [])
+        )
+      ),
+      test_case(
+        "A builtin value at the head of a deferred call gets the builtin's statics",
+        `Quick,
+        () =>
+        check(
+          Alcotest.list(Alcotest.string),
+          "reported as for the written call",
+          messages(statics(parse_exp("project_labels(tup=(a=1), _)"))),
+          Language.IdTagged.FreshGrammar.Exp.(
+            messages(
+              statics(
+                Language.IdTagged.fresh(
+                  Language.Grammar.DeferredAp(
+                    builtin_fun("project_labels"),
+                    [
+                      labeled("tup", tuple_entries([labeled("a", int(1))])),
+                      Language.Grammar.Unlabeled(deferral(InAp)),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          ),
+        )
+      ),
       test_case("to_lvs takes a labeled singleton tuple", `Quick, () =>
-        reports("to_lvs(x=(a=1))", [])
+        List.iter(["to_lvs(x=(a=1))", "to_lvs(a=_)"], ~f=program =>
+          reports(program, [])
+        )
+      ),
+      test_case("omit_all_labels takes a labeled singleton tuple", `Quick, () =>
+        List.iter(
+          ["omit_all_labels(x=(a=1))", "omit_all_labels(x=_)"], ~f=program =>
+          reports(program, [])
+        )
       ),
     ];
 };

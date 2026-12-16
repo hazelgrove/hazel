@@ -186,13 +186,20 @@ let positional_arguments =
     (entries: list(TupleEntry.t(Exp.t))): list(Exp.t) =>
   List.map(~f=TupleEntry.value, entries);
 
+/* A label the general label check already marked (as a group_by_label
+   argument is, its argument type being a product) gets nothing more: one
+   error per label (2782/F40) */
 let mark_argument_labels =
     (entries: list(TupleEntry.t(Exp.t)), m: Map.t): Map.t =>
   List.fold(entries, ~init=m, ~f=(m, entry) =>
     switch (entry) {
     | Labeled(_, {term: Label(name), _} as l, _) =>
-      append_mark_any(m, Label(l), [InvalidLabel(name, [])])
-    | Labeled(_)
+      mark_label_unless_marked(m, l, InvalidLabel(name, []))
+    | Labeled(
+        _,
+        {term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _},
+        _,
+      )
     | Unlabeled(_) => m
     }
   );
@@ -216,7 +223,50 @@ let mark_argument_labels_of =
 let argument_entries = (arg: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   switch (arg.term) {
   | Tuple(entries) => Some(entries)
-  | _ => None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_)
+  | Parens(_)
+  | Projector(_) => None
   };
 
 // Generic tuple operation handler
