@@ -1,5 +1,17 @@
 %{
 open AST
+
+let exp_label = function
+  | LabelName l -> Label l
+  | IllSortedLabel t -> InvalidExp t
+
+let pat_label = function
+  | LabelName l -> LabelPat l
+  | IllSortedLabel t -> InvalidPat t
+
+let typ_label = function
+  | LabelName l -> LabelType l
+  | IllSortedLabel t -> InvalidTyp t
 %}
 
 
@@ -248,14 +260,14 @@ binExp:
     | e1 = exp; CONCAVE_HOLE; e2 = exp { BinHole (e1, e2) }
 
 label:
-    | l = IDENT { l }
-    | l = QUOTED_LABEL { l }
+    | l = IDENT { LabelName l }
+    | l = QUOTED_LABEL { LabelName l }
     (* Ill-sorted labels appear in error-demo slides: (1="hello") *)
-    | i = INT { Bigint.to_string(i) }
+    | i = INT { IllSortedLabel (Bigint.to_string i) }
 
 tupTypeEntry:
     | t = typ {t}
-    | l = label; SINGLE_EQUAL; t = typ { TupLabelType(LabelType(l), t) }
+    | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
     | WILD; SINGLE_EQUAL; t = typ { TupLabelType(ExplicitNonlabel, t) }
 
 %inline tupleType:
@@ -305,7 +317,7 @@ typ:
     | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
-    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(LabelType(l), t)])) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(typ_label(l), t)])) }
     | OPEN_PAREN; WILD; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(ExplicitNonlabel, t)])) }
     | t1 = typ; TUPLE_EXTENSION; t2 = typ { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
     | t1 = typ; DOT; t2 = typ { ProdProjection(t1, t2) }
@@ -313,7 +325,7 @@ typ:
 
 tupPatEntry:
     | p = pat {p}
-    | l = label; SINGLE_EQUAL; p = pat { TupLabelPat(LabelPat(l), p) }
+    | l = label; SINGLE_EQUAL; p = pat { TupLabelPat(pat_label(l), p) }
 
 nonAscriptingPat:
     | OPEN_TRIPLE_CURLY; p = pat; CLOSE_TRIPLE_CURLY { IndicationPat(p) }
@@ -321,7 +333,7 @@ nonAscriptingPat:
        including fun params and ap heads/args, passes through. *)
     | PROJECTOR_INVOKE; OPEN_PAREN; p = pat; CLOSE_PAREN; { p }
     | OPEN_PAREN; p = pat; CLOSE_PAREN { ParenPat(p) }
-    | OPEN_PAREN; l = label; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(LabelPat(l), p)])) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(pat_label(l), p)])) }
     | OPEN_PAREN; WILD; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(ExplicitNonlabel, p)])) }
     | OPEN_PAREN; p = tupPatEntry; COMMA; pats = separated_list(COMMA, tupPatEntry); CLOSE_PAREN { ParenPat(TuplePat(p :: pats)) }
     |  P_PAT; s = STRING { InvalidPat(s) }
@@ -359,7 +371,7 @@ nonAscriptingPat:
 funAscElem:
     | p = funHoleChain; { p }
     (* Labeled parameter: fun label=l, value=v -> ... *)
-    | l = label; SINGLE_EQUAL; p = funAscElem; { TupLabelPat(LabelPat(l), p) }
+    | l = label; SINGLE_EQUAL; p = funAscElem; { TupLabelPat(pat_label(l), p) }
 
 (* Concave grout between parameters (`fun x ⧖ y -> e`): looser than
    cons, as in `pat`, and left-nested like the other sorts' chains. A
@@ -494,7 +506,7 @@ unExp:
 
 tupExpEntry:
     | e = exp {e}
-    | l = label; SINGLE_EQUAL; e = exp {TupLabel(Label(l), e)}
+    | l = label; SINGLE_EQUAL; e = exp {TupLabel(exp_label(l), e)}
     | WILD; SINGLE_EQUAL; e = exp {TupLabel(ExplicitNonlabel, e)}
 
 exp:
@@ -521,7 +533,7 @@ exp:
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
     | OPEN_PAREN; e = exp; CLOSE_PAREN { ParenExp(e) }
     | OPEN_PAREN; e = tupExpEntry; COMMA; l = separated_list(COMMA, tupExpEntry); CLOSE_PAREN { ParenExp(TupleExp(e :: l)) }
-    | OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ParenExp(TupleExp([TupLabel(Label(l), e)])) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ParenExp(TupleExp([TupLabel(exp_label(l), e)])) }
     | OPEN_PAREN; WILD; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ParenExp(TupleExp([TupLabel(ExplicitNonlabel, e)])) }
     | UNIT { TupleExp([]) }
     | c = case { c }
@@ -530,7 +542,7 @@ exp:
     | f = exp; OPEN_PAREN; a = tupExpEntry; COMMA; tl = separated_nonempty_list(COMMA, tupExpEntry); CLOSE_PAREN { ApExp(f, TupleExp(a :: tl)) }
     | e1 = exp; PIPELINE; e2 = exp { PipelineExp(e1, e2) }
     | f = exp; UNIT { ApExp(f, TupleExp([])) }
-    | f = exp; OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(f, TupleExp([TupLabel(Label(l), e)])) }
+    | f = exp; OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)

@@ -1271,6 +1271,71 @@ let ex5 = list_of_mylist(x) in
         Fresh.Exp.(dot(var("m"), Label.label("X"))),
         {|m.X|},
       ),
+      menhir_maketerm_equivalent_test(
+        "A labeled deferral makes a partial application",
+        {|f(a=_)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "A labeled deferral among other arguments",
+        {|f(1, a=_)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "An integer label is an invalid label",
+        {|(1="hello", 2)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "An integer label in a pattern is an invalid label",
+        {|let (1=x, b=y) = ? in x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "An integer label in a type is an invalid label",
+        {|let x : (1=Int, b=Int) = ? in x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "A literal projected label is an invalid label",
+        {|t.1|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "A base type name projected from a type is a label",
+        {|let x : ((a=Int, b=Int).Int) = ? in x|},
+      ),
+      test_case(
+        "Invalid labels survive of_core",
+        `Quick,
+        () => {
+          module G = Conversion.IndicatedG;
+          let exp =
+            G.Exp.tuple_entries([
+              G.Exp.labeled'(G.Label.invalid("1"), G.Exp.int(1)),
+              Unlabeled(
+                G.Exp.asc(
+                  G.Exp.empty_hole(),
+                  G.Typ.prod_entries([
+                    G.Typ.labeled'(G.Label.invalid("2"), G.Typ.int()),
+                    Unlabeled(G.Typ.int()),
+                  ]),
+                ),
+              ),
+              Unlabeled(
+                G.Exp.fn(
+                  G.Pat.tuple_entries([
+                    G.Pat.labeled'(G.Label.invalid("3"), G.Pat.var("x")),
+                    Unlabeled(G.Pat.var("y")),
+                  ]),
+                  G.Exp.var("x"),
+                  None,
+                  None,
+                ),
+              ),
+            ]);
+          let temp = Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp());
+          alco_check(
+            "of_menhir_ast(of_core(e)) is e",
+            temp(exp),
+            temp(Conversion.Exp.(of_menhir_ast(of_core(exp)))),
+          );
+        },
+      ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
     ],

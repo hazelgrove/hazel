@@ -313,31 +313,37 @@ module rec Exp: {
       /* e1 |> e2 reads as applying e2 to e1 (MakeTerm: Ap(Reverse, r, l)) */
       ap(Language.Operators.Reverse, of_menhir_ast(e2), of_menhir_ast(e1))
     | ApExp(e1, args) =>
-      switch (args) {
-      | TupleExp(l) =>
-        List.mem(l, AST.Deferral, ~equal=Poly.equal)
-          ? {
-            term:
-              DeferredAp(
-                of_menhir_ast(e1),
-                List.map(~f=entry_of_menhir_ast, l),
-              ),
-            annotation: false,
-          }
-          : ap(
-              Language.Operators.Forward,
-              of_menhir_ast(e1),
-              of_menhir_ast(args),
-            )
-      | Deferral => deferred_ap(of_menhir_ast(e1), [of_menhir_ast(args)])
-
-      | _ =>
-        ap(
-          Language.Operators.Forward,
-          of_menhir_ast(e1),
-          of_menhir_ast(args),
-        )
-      }
+      /* As MakeTerm reads it: a `_` argument, labeled or not, makes the
+         application partial, and each such `_` is an InAp deferral */
+      let f = of_menhir_ast(e1);
+      let arg = of_menhir_ast(args);
+      let is_deferral = (e: IndicatedG.exp) =>
+        switch (e.term) {
+        | Language.Grammar.Deferral(_) => true
+        | _ => false
+        };
+      let in_ap = (e: IndicatedG.exp) =>
+        is_deferral(e) ? deferral(~ann=e.annotation, InAp) : e;
+      let entry_is_deferral = (
+        fun
+        | Language.Grammar.Labeled(_, _, e)
+        | Unlabeled(e) => is_deferral(e)
+      );
+      let entry_in_ap = (
+        fun
+        | Language.Grammar.Labeled(eq, l, e) =>
+          Language.Grammar.Labeled(eq, l, in_ap(e))
+        | Unlabeled(e) => Unlabeled(in_ap(e))
+      );
+      switch (arg.term) {
+      | _ when is_deferral(arg) => deferred_ap(f, [in_ap(arg)])
+      | Language.Grammar.Tuple(entries)
+          when List.exists(entries, ~f=entry_is_deferral) => {
+          term: DeferredAp(f, List.map(entries, ~f=entry_in_ap)),
+          annotation: false,
+        }
+      | _ => ap(Language.Operators.Forward, f, arg)
+      };
     | BinExp(e1, op, e2) =>
       bin_op(
         Operators.of_menhir_ast(op),
@@ -407,7 +413,50 @@ module rec Exp: {
       (exp: AST.exp): Language.Grammar.tuple_entry(bool, IndicatedG.exp) =>
     switch (exp) {
     | TupLabel(l, e) => labeled'(label_of_menhir_ast(l), of_menhir_ast(e))
-    | _ => Unlabeled(of_menhir_ast(exp))
+    | ParenExp(_)
+    | Atom(_)
+    | Var(_)
+    | LivelitName(_)
+    | Constructor(_)
+    | ListExp(_)
+    | TupleExp(_)
+    | BinExp(_)
+    | UnOp(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Fun(_)
+    | ForallExp(_)
+    | CaseExp(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Dot(_)
+    | ApExp(_)
+    | PipelineExp(_)
+    | FixF(_)
+    | Asc(_)
+    | EmptyHole
+    | BinHole(_)
+    | Filter(_)
+    | BuiltinFun(_)
+    | Undefined
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Deferral
+    | TypFun(_)
+    | Cons(_)
+    | ListConcat(_)
+    | If(_)
+    | InvalidExp(_)
+    | TypAp(_)
+    | DynamicErrorHole(_)
+    | TyAlias(_)
+    | Use(_)
+    | IndicationExp(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => Unlabeled(of_menhir_ast(exp))
     }
   /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (exp: AST.exp): Language.Grammar.label_t(bool) =>
@@ -418,7 +467,50 @@ module rec Exp: {
     | ExplicitNonlabel
     | Deferral => IndicatedG.Label.explicit_non_label()
     | EmptyHole => IndicatedG.Label.empty_hole()
-    | _ => IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
+    | InvalidExp(s) => IndicatedG.Label.invalid(s)
+    | IndicationExp(l) => {
+        ...label_of_menhir_ast(l),
+        annotation: true,
+      }
+    /* a literal is one token, which MakeTerm keeps as an invalid label */
+    | Atom(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
+    | ParenExp(_)
+    | LivelitName(_)
+    | Constructor(_, Some(_))
+    | ListExp(_)
+    | TupleExp(_)
+    | BinExp(_)
+    | UnOp(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Fun(_)
+    | ForallExp(_)
+    | CaseExp(_)
+    | TupLabel(_)
+    | Dot(_)
+    | ApExp(_)
+    | PipelineExp(_)
+    | FixF(_)
+    | Asc(_)
+    | BinHole(_)
+    | Filter(_)
+    | BuiltinFun(_)
+    | Undefined
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | TypFun(_)
+    | Cons(_)
+    | ListConcat(_)
+    | If(_)
+    | TypAp(_)
+    | DynamicErrorHole(_)
+    | TyAlias(_)
+    | Use(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
     };
 
   let rec pat_of_mpat = (mp: Language.Grammar.mpat_t(bool)): AST.pat => {
@@ -638,16 +730,66 @@ and Typ: {
     switch (typ) {
     | TupLabelType(l, t) =>
       labeled'(label_of_menhir_ast(l), of_menhir_ast(t))
-    | _ => Unlabeled(of_menhir_ast(typ))
+    | ParenTyp(_)
+    | IntType
+    | SIntType
+    | StringType
+    | FloatType
+    | BoolType
+    | NatType
+    | VoidType
+    | SumTyp(_)
+    | UnknownType(_)
+    | TupleType(_)
+    | ArrayType(_)
+    | ArrowType(_)
+    | BinHoleTyp(_)
+    | TypVar(_)
+    | InvalidTyp(_)
+    | PolyType(_)
+    | RecType(_)
+    | ProofOfType(_)
+    | LabelType(_)
+    | ExplicitNonlabel
+    | IndicationTyp(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => Unlabeled(of_menhir_ast(typ))
     }
   /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
     switch (typ) {
     | TypVar(s)
     | LabelType(s) => IndicatedG.Label.label(s)
+    /* base type names lex as types, but MakeTerm reads them as names */
+    | IntType => IndicatedG.Label.label("Int")
+    | SIntType => IndicatedG.Label.label("SInt")
+    | StringType => IndicatedG.Label.label("String")
+    | FloatType => IndicatedG.Label.label("Float")
+    | BoolType => IndicatedG.Label.label("Bool")
+    | NatType => IndicatedG.Label.label("Nat")
+    | VoidType => IndicatedG.Label.label("Void")
     | ExplicitNonlabel => IndicatedG.Label.explicit_non_label()
     | UnknownType(EmptyHole) => IndicatedG.Label.empty_hole()
-    | _ => IndicatedG.Label.multi_hole([Typ(of_menhir_ast(typ))])
+    | InvalidTyp(s) => IndicatedG.Label.invalid(s)
+    | IndicationTyp(l) => {
+        ...label_of_menhir_ast(l),
+        annotation: true,
+      }
+    | ParenTyp(_)
+    | SumTyp(_)
+    | UnknownType(Internal)
+    | TupleType(_)
+    | ArrayType(_)
+    | ArrowType(_)
+    | BinHoleTyp(_)
+    | PolyType(_)
+    | RecType(_)
+    | ProofOfType(_)
+    | TupLabelType(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => IndicatedG.Label.multi_hole([Typ(of_menhir_ast(typ))])
     };
 
   let of_core_type_provenance =
@@ -813,7 +955,22 @@ and Pat: {
     switch (pat) {
     | TupLabelPat(l, p) =>
       labeled'(label_of_menhir_ast(l), of_menhir_ast(p))
-    | _ => Unlabeled(of_menhir_ast(pat))
+    | ParenPat(_)
+    | AscPat(_)
+    | EmptyHolePat
+    | BinHolePat(_)
+    | WildPat
+    | AtomPat(_)
+    | VarPat(_)
+    | ConstructorPat(_)
+    | TuplePat(_)
+    | ConsPat(_)
+    | ListPat(_)
+    | ApPat(_)
+    | InvalidPat(_)
+    | LabelPat(_)
+    | IndicationPat(_)
+    | ExplicitNonlabel => Unlabeled(of_menhir_ast(pat))
     }
   /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (pat: AST.pat): Language.Grammar.label_t(bool) =>
@@ -824,7 +981,22 @@ and Pat: {
     | ExplicitNonlabel
     | WildPat => IndicatedG.Label.explicit_non_label()
     | EmptyHolePat => IndicatedG.Label.empty_hole()
-    | _ => IndicatedG.Label.multi_hole([Pat(of_menhir_ast(pat))])
+    | InvalidPat(s) => IndicatedG.Label.invalid(s)
+    | IndicationPat(l) => {
+        ...label_of_menhir_ast(l),
+        annotation: true,
+      }
+    | ParenPat(_)
+    | AscPat(_)
+    | BinHolePat(_)
+    | AtomPat(_)
+    | ConstructorPat(_, Some(_))
+    | TuplePat(_)
+    | ConsPat(_)
+    | ListPat(_)
+    | ApPat(_)
+    | TupLabelPat(_) =>
+      IndicatedG.Label.multi_hole([Pat(of_menhir_ast(pat))])
     };
   let rec of_core = (pat: IndicatedG.pat): AST.pat => {
     switch (pat.term) {

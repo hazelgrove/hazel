@@ -73,6 +73,12 @@ type typ_provenance =
   | Internal
   | EmptyHole;
 
+/* A label as the parser reads it: a name, quoted or not, or a token of
+   another sort (the `1` of `(1="hello")`), which reads as an invalid label */
+type label_token =
+  | LabelName(string)
+  | IllSortedLabel(string);
+
 [@deriving (show({with_path: false}), sexp, eq)]
 type tpat =
   | InvalidTPat(string)
