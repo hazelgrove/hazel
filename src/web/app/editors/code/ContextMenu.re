@@ -66,6 +66,7 @@ let pos_style =
 module Shortcuts = {
   let manual_probe = () => Os.is_mac^ ? "⌘E" : "Ctrl+E";
   let goto_definition = "F12";
+  let goto_next_use = "Shift+F12";
   let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
   let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
   let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
@@ -179,7 +180,9 @@ let jump_to_binding_data =
 
 /* A definition with uses: its first use. A use before the last of its
    definition's: the next one. The uses are the terms whose "Goto
-   definition" leads to that definition, in the order they appear. */
+   definition" leads to that definition, in the order they appear.
+   Each item is shown only when Uses.cycle (Shift+F12) would take the
+   same step, which is why both carry the Shift+F12 hint. */
 let jump_to_uses_data =
     (
       ~info_map: Language.Statics.Map.t,
@@ -196,7 +199,14 @@ let jump_to_uses_data =
       Uses.around(~order=Uses.order(z), info_map, ci);
     let item = (found, label, goal) =>
       Option.is_some(found)
-        ? [action_item(label, Action.Move(Goal(goal)))] : [];
+        ? [
+          action_item(
+            ~shortcut=Shortcuts.goto_next_use,
+            label,
+            Action.Move(Goal(goal)),
+          ),
+        ]
+        : [];
     item(first, "Goto first use", Action.FirstUseOfIndicatedBinding)
     @ item(next, "Goto next use", Action.NextUseOfIndicatedVar);
   };
