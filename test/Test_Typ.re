@@ -2455,6 +2455,55 @@ let id_refresh_tests = {
           );
         },
       ),
+      /* (a=Int) -> (a=Int), one singleton product twice, its = holding the
+         product's ids as a printed singleton's does */
+      test_case(
+        "uniquify_ids keeps a singleton product's = on its product's ids",
+        `Quick,
+        () => {
+          let tag = IdTagged.IdTag.fresh();
+          let single = () =>
+            F.Typ.prod_entries(
+              ~ann=tag,
+              [F.Typ.labeled(~ann=tag, "a", F.Typ.int())],
+            );
+          let (ty, _) = Typ.uniquify_ids(F.Typ.arrow(single(), single()));
+          let eq_owned =
+            switch (ty.term) {
+            | Arrow(t1, t2) =>
+              List.map([t1, t2], ~f=(t: Typ.t) =>
+                switch (t.term) {
+                | Prod(entries) =>
+                  List.equal(
+                    Id.equal,
+                    TupleEntry.eq_ids(entries),
+                    IdTagged.ids(t),
+                  )
+                | _ => fail("expected a product")
+                }
+              )
+            | _ => fail("expected an arrow")
+            };
+          check(
+            list(bool),
+            "each = on its own product's ids",
+            [true, true],
+            eq_owned,
+          );
+          check(
+            Alcotest.bool,
+            "the two products apart",
+            false,
+            switch (ty.term) {
+            | Arrow(t1, t2) =>
+              List.exists(IdTagged.ids(t1), ~f=id =>
+                List.mem(IdTagged.ids(t2), id, ~equal=Id.equal)
+              )
+            | _ => fail("expected an arrow")
+            },
+          );
+        },
+      ),
       test_case(
         "show_vars_in gives a label and an = tile ids",
         `Quick,
