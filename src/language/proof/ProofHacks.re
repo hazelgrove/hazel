@@ -187,17 +187,22 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
         MatchedTyp.prod(ctx, l1, TupleEntry.get_label, ty, (_, entry) =>
           entry
         );
-      /* an entry fits a field with no label or its own label */
-      let entry_var_entry = (entry, field: TupleEntry.t(Typ.t)) =>
+      /* Only two different known labels clash: an unlabeled entry fits by
+         position, and an unknown label may yet be filled to fit */
+      let entry_var_entry = (entry, field: TupleEntry.t(Typ.t)) => {
+        let fits = () =>
+          dhpat_var_entry(TupleEntry.value(entry), TupleEntry.value(field));
         switch (
-          TupleEntry.known_label_name(entry),
-          Typ.match_tup_label(field),
+          TupleEntry.label_status(entry),
+          TupleEntry.label_status(field),
         ) {
-        | (Some(l), Some((l', _))) when !LabeledTuple.equal_label(l, l') =>
-          None
-        | _ =>
-          dhpat_var_entry(TupleEntry.value(entry), TupleEntry.value(field))
+        | (Named(l), Named(l')) =>
+          LabeledTuple.equal_label(l, l') ? fits() : None
+        | (Named(_), NoLabel | UnknownLabel)
+        | (NoLabel | UnknownLabel, Named(_) | NoLabel | UnknownLabel) =>
+          fits()
         };
+      };
       let* l = List.map2_exn(l1, ts, ~f=entry_var_entry) |> OptUtil.sequence;
       Some(List.concat(l));
     | Cons(dhp1, dhp2) =>
