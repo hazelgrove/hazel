@@ -131,14 +131,29 @@ let label_tests = [
     "let f = fun (x : (?=Int)) -> x in f((?=1) : ?)",
   ),
   cast_case(
-    "an unknown label against a position without one passes",
-    ~expect="(?=1, 2)",
+    "an unknown label against a typed position without one stays stuck",
+    ~expect="(?=1, 2):(Int, Int)",
     "let f = fun (x : (Int, Int)) -> x in f((?=1, 2) : ?)",
   ),
   cast_case(
-    "a labeled value to an unlabeled tuple type passes",
-    ~expect="(a=1, b=2)",
+    "a labeled value to an unlabeled tuple type stays stuck",
+    ~expect="(a=1, b=2):(Int, Int)",
     "let f = fun (x : (Int, Int)) -> x in f((a=1, b=2) : ?)",
+  ),
+  cast_case(
+    "a labeled value to a tuple type of unknowns passes",
+    ~expect="(a=1, b=2)",
+    "let f = fun (x : (?, ?)) -> x in f((a=1, b=2) : ?)",
+  ),
+  cast_case(
+    "an unknown label against an unknown position passes",
+    ~expect="(?=1, 2)",
+    "let f = fun (x : (?, Int)) -> x in f((?=1, 2) : ?)",
+  ),
+  cast_case(
+    "an unlabeled value against an unknown label passes",
+    ~expect="(1, 2)",
+    "let f = fun (x : (Int, ?=Int)) -> x in f((1, 2) : ?)",
   ),
   cast_case(
     "an unlabeled value to a labeled tuple type passes",

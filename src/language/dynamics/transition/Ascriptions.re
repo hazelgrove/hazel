@@ -122,15 +122,17 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                  | (Named(l), Named(l')) => !LabeledTuple.equal_label(l, l')
                  | (UnknownLabel, Named(_) | UnknownLabel)
                  | (Named(_), UnknownLabel) => true
-                 | (NoLabel, Named(_) | NoLabel | UnknownLabel)
-                 | (Named(_) | UnknownLabel, NoLabel) => false
+                 | (NoLabel, Named(_) | NoLabel | UnknownLabel) => false
+                 | (Named(_) | UnknownLabel, NoLabel) =>
+                   Option.is_none(Typ.match_tup_optional_label(ty))
                  }
                ) =>
       /* Labels that differ leave the ascription stuck, as a size mismatch
          does. So does a label not known yet against a label: filling it in
          could make them differ, and a cast that goes through must still go
-         through once its holes are filled. A position without a label on
-         either side takes any label. */
+         through once its holes are filled. A value's position without a
+         label takes any label; a type's takes one only if its type is
+         unknown, as in statics. */
       let es' =
         List.map2_exn(es, tys, ~f=(entry, ty) =>
           TupleEntry.map(
