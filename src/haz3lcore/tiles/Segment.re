@@ -850,9 +850,16 @@ and remold_mod = (shape, seg: t): t =>
         switch (remold_operand(Exp, shape, t, tl)) {
         | None => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
         | Some(t) =>
-          let (remolded, shape, rest) =
-            remold_exp_uni(snd(Tile.shapes(t)), tl, [Mod]);
-          [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
+          /* an operator with a label on its right, as `.` in `{ .a }`,
+             molds what follows as a label first */
+          let (label, shape, tl) =
+            switch (Tile.nibs(t)) {
+            | (_, {shape: Concave(_) as shape, sort: Label}) =>
+              remold_label_uni(shape, tl)
+            | _ => ([], snd(Tile.shapes(t)), tl)
+            };
+          let (remolded, shape, rest) = remold_exp_uni(shape, tl, [Mod]);
+          [Piece.Tile(t), ...label] @ remolded @ remold_mod(shape, rest);
         }
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);

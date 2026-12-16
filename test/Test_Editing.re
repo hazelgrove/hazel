@@ -3444,6 +3444,12 @@ let label_sort_tests = {
         @ List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
       )
     ),
+    test_case("A dot starting a module item takes a label", `Quick, () =>
+      check_sorts(~token="a", ~expected=[Label], mk("{ .a¦ }"))
+    ),
+    test_case("A dot starting a later module item takes a label", `Quick, () =>
+      check_sorts(~token="a", ~expected=[Label], mk("{ let x = 1; .a¦ }"))
+    ),
     test_case("Deleting the = remolds the label", `Quick, () =>
       check_sorts(
         ~token="x",
