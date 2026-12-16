@@ -123,5 +123,53 @@ in [apply(fun a -> a + 1, 1), apply(fun a -> a * 2, 2)]|},
       {|let f = fun x -> ^^probe(x + 1)
 in ^^probe(f(^^probe(f(1))))|},
     ),
+    parity(
+      "tuple-bound mutual recursion",
+      {|let (f, g) = (^^probe(fun n -> if n == 0 then 0 else g(n - 1)), fun n -> f(n)) in f(3)|},
+    ),
+    test_case(
+      "rejects duplicate open span under same (id, stack)",
+      `Quick,
+      () => {
+        let syntax_id = Id.mk();
+        let value = Exp.fresh(Tuple([]));
+        let events: list(ObsTrace.event) = [
+          SpanOpen({
+            syntax_id,
+            stack: [],
+            step: 0,
+          }),
+          SpanOpen({
+            syntax_id,
+            stack: [],
+            step: 1,
+          }),
+          SpanClose({
+            syntax_id,
+            value,
+            env: Environment.empty,
+            spec: Sample.empty_capture_spec,
+            step: 2,
+          }),
+          SpanClose({
+            syntax_id,
+            value,
+            env: Environment.empty,
+            spec: Sample.empty_capture_spec,
+            step: 3,
+          }),
+        ];
+        check_raises(
+          "duplicate SpanOpen",
+          Failure(
+            "ObsTrace.assemble: span opened twice for "
+            ++ Id.to_string(syntax_id)
+            ++ " under the same call stack",
+          ),
+          () =>
+          ignore(ObsTrace.assemble(events))
+        );
+      },
+    ),
   ],
 );

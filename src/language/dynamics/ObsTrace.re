@@ -14,11 +14,12 @@ open Util;
  *   attaches to the matching OPEN span, so its lifetime is bracket-scoped
  *   — no side table. While a node's span is open, the node is not
  *   evaluated again under the same call-stack instance, so at most one
- *   span per (id, stack) key is open and the match is unambiguous. A node
- *   can still be evaluated more than once in sequence: a recursive let
- *   with a tuple pattern re-evaluates its fixpoint, under the fixpoint's
- *   id, at each lookup of a bound name (Transition's FixF), and each run
- *   mints its own sample. Those spans close before the next opens.
+ *   span per (id, stack) key is open and the match is unambiguous (checked
+ *   by `assemble`, the replay run by Test_ObsTraceShadow). A node can
+ *   still be evaluated more than once in sequence: a recursive let with a
+ *   tuple pattern re-evaluates its fixpoint, under the fixpoint's id, at
+ *   each lookup of a bound name (Transition's FixF), and each run mints
+ *   its own sample. Those spans close before the next opens.
  *
  * Events are transient evaluation data: carried on EvaluatorState,
  * merged by `append` (segments splice at top-level boundaries with
@@ -145,9 +146,34 @@ let fold_step = (acc: fold, ev: event): fold =>
     }
   };
 
-/* Batch-assemble a probe map from a chronological event sequence. */
+/* Batch-assemble a probe map from a chronological event sequence, checking
+ * that at most one span per (id, stack) is open at once and that no spans
+ * remain open at the end of the trace (the replay run by
+ * Test_ObsTraceShadow). */
 let assemble = (events: list(event)): Sample.Map.t => {
-  let final = List.fold_left(~f=fold_step, ~init, events);
+  let step = (acc: fold, ev: event): fold => {
+    switch (ev) {
+    | SpanOpen({syntax_id, stack, _}) =>
+      if (List.exists(
+            ~f=
+              o =>
+                Id.equal(o.syntax_id, syntax_id)
+                && CallStack.equal(o.stack, stack),
+            acc.opens,
+          )) {
+        failwith(
+          "ObsTrace.assemble: span opened twice for "
+          ++ Id.to_string(syntax_id)
+          ++ " under the same call stack",
+        );
+      }
+    | CallEnter(_)
+    | SpanClose(_)
+    | Minted(_) => ()
+    };
+    fold_step(acc, ev);
+  };
+  let final = List.fold_left(~f=step, ~init, events);
   switch (final.opens) {
   | [] => final.probes
   | _ => failwith("ObsTrace.assemble: spans left open at end of trace")
