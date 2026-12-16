@@ -58,7 +58,7 @@ module EvaluatorEVMode: {
 
 module Eval = Transition(EvaluatorEVMode);
 
-let rec evaluate_trampoline =
+let rec evaluate =
         // Constants
         (
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
@@ -82,13 +82,7 @@ let rec evaluate_trampoline =
    * running. */
 
   let evaluate =
-    evaluate_trampoline(
-      ~prev,
-      ~track_reuse,
-      ~reused_ids,
-      ~eval_info,
-      ~outbox,
-    );
+    evaluate(~prev, ~track_reuse, ~reused_ids, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
   /* Outbox publication keys only on proper program nodes
    * (EvalInfo.is_program_node).
@@ -372,6 +366,11 @@ let rec evaluate_trampoline =
   eval_5_state_merge(~call_stack, ~state=parent_state, ~expr_id, env, exp);
 };
 
+[@deriving (show({with_path: false}), sexp, yojson)]
+type limited_result =
+  | LimitedCompleted((Exp.t, EvaluatorState.t))
+  | StepLimitExceeded;
+
 let completed = (state: EvaluatorState.t): EvaluatorState.t => {
   ...state,
   incr_eval: {
@@ -379,6 +378,9 @@ let completed = (state: EvaluatorState.t): EvaluatorState.t => {
     steps: state.step_count,
   },
 };
+
+let finish = (~env, e: DHExp.t): Exp.t =>
+  e |> Substitution.in_exp(env) |> Exp.replace_all_ids;
 
 /* Shared setup for all evaluation entry points: run the reuse pass to find
  * reusable cache entries, then build the (unstarted) evaluation trampoline. */
@@ -430,7 +432,7 @@ let prepare_evaluation =
           ()
         );
   let result =
-    evaluate_trampoline(
+    evaluate(
       ~prev,
       ~track_reuse,
       ~eval_info,
@@ -446,37 +448,104 @@ let prepare_evaluation =
   (state, result);
 };
 
-let finish = (~env, e: DHExp.t): Exp.t =>
-  e |> Substitution.in_exp(env) |> Exp.replace_all_ids;
+let evaluate_and_limit =
+    (
+      ~step_limit: int,
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      ~reuse_map: option(IncrEval.reuse_map)=?,
+      ~outbox: option(ref(IncrEval.outbox(EvaluatorState.t)))=?,
+      d: DHExp.t,
+    )
+    : limited_result => {
+  let (state, result) =
+    prepare_evaluation(~prev, ~eval_info, ~env, ~reuse_map, ~outbox, d);
+  switch (
+    Trampoline.Yielding.run_slice(
+      ~step_budget=step_limit,
+      result |> Trampoline.Yielding.start,
+    )
+  ) {
+  | SliceDone(x, _) =>
+    LimitedCompleted((finish(~env, x), completed(state^)))
+  | SliceYielded(_) => StepLimitExceeded
+  };
+};
 
-// Normal Evaluation
+type yielding_evaluation = {
+  env: Environment.t(Exp.t),
+  state: ref(EvaluatorState.t),
+  outbox: ref(IncrEval.outbox(EvaluatorState.t)),
+  continuation: Trampoline.Yielding.continuation(DHExp.t),
+};
 
-let evaluate =
+type yielding_result =
+  | EvaluationCompleted((Exp.t, EvaluatorState.t))
+  | EvaluationYielded(yielding_evaluation);
+
+let start_yielding_evaluation =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
+      ~reuse_map: option(IncrEval.reuse_map)=?,
+      ~reuse_stream: option(IncrEval.t(EvaluatorState.t))=?,
       d: DHExp.t,
     )
-    : (Exp.t, EvaluatorState.t) => {
+    : yielding_evaluation => {
+  let outbox = ref(IncrEval.empty_outbox);
   let (state, result) =
     prepare_evaluation(
       ~prev,
       ~eval_info,
       ~env,
-      ~reuse_map=None,
-      ~outbox=None,
+      ~reuse_map,
+      ~reuse_stream,
+      ~outbox=Some(outbox),
       d,
     );
-  /* Must be sequenced before reading `state`: running the trampoline is what
-     populates it, and tuple components are evaluated right-to-left. */
-  let value = finish(~env, Trampoline.run(result));
-  (value, completed(state^));
+  {
+    env,
+    state,
+    outbox,
+    continuation: Trampoline.Yielding.start(result),
+  };
 };
 
-/* evaluate_counting_trampoline_steps under a step limit: None if the
+let drain_streaming_outbox =
+    (evaluation: yielding_evaluation): IncrEval.outbox(EvaluatorState.t) => {
+  let outbox = evaluation.outbox^;
+  evaluation.outbox := IncrEval.empty_outbox;
+  outbox;
+};
+
+let run_yielding_slice =
+    (~step_budget: int, evaluation: yielding_evaluation): yielding_result =>
+  switch (
+    Trampoline.Yielding.run_slice(~step_budget, evaluation.continuation)
+  ) {
+  | SliceDone(x, _) =>
+    EvaluationCompleted((
+      finish(~env=evaluation.env, x),
+      completed(evaluation.state^),
+    ))
+  | SliceYielded(continuation) =>
+    EvaluationYielded({
+      ...evaluation,
+      continuation,
+    })
+  };
+
+let yielding_step_count = (evaluation: yielding_evaluation): int => {
+  let Trampoline.Yielding.Continuation(_, _, step_counter) =
+    evaluation.continuation;
+  step_counter;
+};
+
+/* evaluate_counting_work under a step limit: None if the
    program has not finished after step_limit steps (bench/perf_work.re). */
-let evaluate_counting_trampoline_steps_limited =
+let evaluate_counting_work_limited =
     (
       ~step_limit: int,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
@@ -513,7 +582,7 @@ let evaluate_counting_trampoline_steps_limited =
    the same with or without reuse, and this is not. Deterministic for a
    given program and cache, so tests can hold it to a budget
    (Test_PerfBudgets) where a time would vary with the machine. */
-let evaluate_counting_trampoline_steps =
+let evaluate_counting_work =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
@@ -522,7 +591,7 @@ let evaluate_counting_trampoline_steps =
     )
     : ((Exp.t, EvaluatorState.t), int) =>
   switch (
-    evaluate_counting_trampoline_steps_limited(
+    evaluate_counting_work_limited(
       ~step_limit=Int.max_value,
       ~prev,
       ~eval_info,
@@ -532,107 +601,28 @@ let evaluate_counting_trampoline_steps =
   ) {
   | Some(result) => result
   /* an unbounded slice runs to the end */
-  | None => failwith("evaluate_counting_trampoline_steps: slice yielded")
+  | None => failwith("evaluate_counting_work: slice yielded")
   };
 
-module Limited = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type result =
-    | LimitedCompleted((Exp.t, EvaluatorState.t))
-    | StepLimitExceeded;
-
-  let evaluate =
-      (
-        ~step_limit: int,
-        ~prev: EvaluatorState.incr_eval=IncrEval.empty,
-        ~eval_info: EvalInfo.t=EvalInfo.empty,
-        ~env,
-        ~reuse_map: option(IncrEval.reuse_map)=?,
-        ~outbox: option(ref(IncrEval.outbox(EvaluatorState.t)))=?,
-        d: DHExp.t,
-      )
-      : result => {
-    let (state, result) =
-      prepare_evaluation(~prev, ~eval_info, ~env, ~reuse_map, ~outbox, d);
-    switch (
-      Trampoline.Yielding.run_slice(
-        ~step_budget=step_limit,
-        result |> Trampoline.Yielding.start,
-      )
-    ) {
-    | SliceDone(x, _) =>
-      LimitedCompleted((finish(~env, x), completed(state^)))
-    | SliceYielded(_) => StepLimitExceeded
-    };
-  };
-};
-
-module Yielding = {
-  type t = {
-    env: Environment.t(Exp.t),
-    state: ref(EvaluatorState.t),
-    outbox: ref(IncrEval.outbox(EvaluatorState.t)),
-    continuation: Trampoline.Yielding.continuation(DHExp.t),
-  };
-
-  type result =
-    | EvaluationCompleted((Exp.t, EvaluatorState.t))
-    | EvaluationYielded(t);
-
-  let start =
-      (
-        ~prev: EvaluatorState.incr_eval=IncrEval.empty,
-        ~eval_info: EvalInfo.t=EvalInfo.empty,
-        ~env,
-        ~reuse_map: option(IncrEval.reuse_map)=?,
-        ~reuse_stream: option(IncrEval.t(EvaluatorState.t))=?,
-        d: DHExp.t,
-      )
-      : t => {
-    let outbox = ref(IncrEval.empty_outbox);
-    let (state, result) =
-      prepare_evaluation(
-        ~prev,
-        ~eval_info,
-        ~env,
-        ~reuse_map,
-        ~reuse_stream,
-        ~outbox=Some(outbox),
-        d,
-      );
-    {
-      env,
-      state,
-      outbox,
-      continuation: Trampoline.Yielding.start(result),
-    };
-  };
-
-  let drain_outbox = (evaluation: t): IncrEval.outbox(EvaluatorState.t) => {
-    let outbox = evaluation.outbox^;
-    evaluation.outbox := IncrEval.empty_outbox;
-    outbox;
-  };
-
-  let run_slice = (~step_budget: int, evaluation: t): result =>
-    switch (
-      Trampoline.Yielding.run_slice(~step_budget, evaluation.continuation)
-    ) {
-    | SliceDone(x, _) =>
-      EvaluationCompleted((
-        finish(~env=evaluation.env, x),
-        completed(evaluation.state^),
-      ))
-    | SliceYielded(continuation) =>
-      EvaluationYielded({
-        ...evaluation,
-        continuation,
-      })
-    };
-
-  let step_count = (evaluation: t): int => {
-    let Trampoline.Yielding.Continuation(_, _, step_counter) =
-      evaluation.continuation;
-    step_counter;
-  };
+let evaluate =
+    (
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : (Exp.t, EvaluatorState.t) => {
+  let (state, result) =
+    prepare_evaluation(
+      ~prev,
+      ~eval_info,
+      ~env,
+      ~reuse_map=None,
+      ~outbox=None,
+      d,
+    );
+  /* Must be sequenced before reading `state`: running the trampoline is what
+     populates it, and tuple components are evaluated right-to-left. */
+  let value = finish(~env, Trampoline.run(result));
+  (value, completed(state^));
 };

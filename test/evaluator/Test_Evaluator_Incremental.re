@@ -72,7 +72,7 @@ let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t =
 
 let eval_limited =
     (~prev=IncrEval.empty, ~eval_info, ~step_limit, elab: Exp.t) =>
-  Evaluator.Limited.evaluate(
+  Evaluator.evaluate_and_limit(
     ~step_limit,
     ~prev,
     ~eval_info,
