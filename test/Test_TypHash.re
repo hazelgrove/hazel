@@ -278,6 +278,49 @@ let tests = (
       t(Prod([ty_bool(), ty_int(), t(Prod([ty_bool(), ty_int()]))])),
     ),
     differ(
+      "nested empty tuple vs unary self-prefix tuple",
+      t(Prod([t(Prod([]))])),
+      t(Prod([ty_int(), t(Prod([ty_int()]))])),
+    ),
+    differ(
+      "two tuples that end in a copy of their own first part",
+      t(Prod([ty_int(), t(Prod([ty_int()]))])),
+      t(Prod([ty_bool(), t(Prod([ty_bool()]))])),
+    ),
+    differ(
+      "two tuples with a non-final self-prefix",
+      t(
+        Prod([
+          ty_int(),
+          ty_bool(),
+          t(Prod([ty_int(), ty_bool()])),
+          ty_int(),
+        ]),
+      ),
+      t(
+        Prod([
+          ty_bool(),
+          ty_int(),
+          t(Prod([ty_bool(), ty_int()])),
+          ty_int(),
+        ]),
+      ),
+    ),
+    {
+      /* Closing combine with bare of_int(length) after the fold let
+         Unknown(_) = tag(1) = of_int(1026) mimic a 1026-tuple's closing
+         mix mid-fold, so placing that 1026-tuple next cancelled to zero. */
+      let with_unknown = mk => {
+        let prefix = List.init(1026, ~f=_ => mk());
+        t(Prod(prefix @ [t(Unknown(Internal)), t(Prod(prefix))]));
+      };
+      differ(
+        "1026-tuple followed by Unknown and itself does not cancel",
+        with_unknown(ty_int),
+        with_unknown(ty_bool),
+      );
+    },
+    differ(
       "one more field",
       t(Prod([ty_int(), ty_bool()])),
       t(Prod([ty_int(), ty_bool(), ty_int()])),

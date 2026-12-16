@@ -91,6 +91,15 @@ let bad : S = v in
 let w : ? = L in
 (bad, f(w))|},
   ),
+  cast_case(
+    "a failing cast fails on nested self-prefix tuples after a passing one",
+    ~expect="D(5):(C(Int, Bool, (Int, Bool)) + D(Int))",
+    {|type S = C((Int, Bool, (Int, Bool))) + D(Int) in
+let warm : S = D(0) in
+let v : ? = (type S = C((Bool, Int, (Bool, Int))) + D(Int) in D(5)) in
+let y : S = v in
+y|},
+  ),
 ];
 
 let tests = (

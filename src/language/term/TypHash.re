@@ -95,12 +95,19 @@ let of_tyvar = (x: TyVar.t): t =>
     },
   );
 let tag = (n: int): t => of_int(n * 1009 + 17);
-/* The closing mix keeps a type's hash apart from the running hash of a
-   parent with the same tag and first parts. Without it, (A, B, (A, B))
-   mixed (A, B)'s hash into a running hash equal to it, and the xor
-   cancelled: every such tuple hashed to (0, 0, 0). */
+/* Mixing a domain-separated arity into the initial state keeps a parent's
+   running hash apart from any smaller child with the same tag and prefix.
+   Without it, (A, B, (A, B)) mixed (A, B)'s hash into an equal running
+   hash and the xor cancelled to (0, 0, 0); mixing the arity only at the
+   end still let a bare tag leaf (Unknown = tag(1) = of_int(1026),
+   ExplicitNonlabel = tag(9) = of_int(9098)) close an inner prefix mid-fold.
+   Bit 29 (0x20000000) keeps arities disjoint from tags and interned names. */
 let combine = (n: int, parts: list(t)): t =>
-  mix(List.fold(parts, ~init=tag(n), ~f=mix), of_int(List.length(parts)));
+  List.fold(
+    parts,
+    ~init=mix(tag(n), of_int(0x20000000 lor List.length(parts))),
+    ~f=mix,
+  );
 
 /* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
    [hash] gives None and callers compute as if there were no cache. */
