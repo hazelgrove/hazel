@@ -49,5 +49,34 @@ let tests = (
         ),
       )
     ),
+    /* the row shows a = 1, not (a=1) */
+    test_case(
+      "A labeled argument's row shows its label and bare value",
+      `Quick,
+      () => {
+        let v = IdTagged.FreshGrammar.Exp.int(1);
+        let (name, value) =
+          Haz3lcore.ProbeProj.call_arg_row(
+            ~var_info=None,
+            TupleEntry.labeled("a", v),
+          );
+        check(option(string), "name", Some("a"), name);
+        check(Alcotest.bool, "the value itself", true, phys_equal(value, v));
+      },
+    ),
+    test_case(
+      "A positional argument's row shows its parameter's name",
+      `Quick,
+      () => {
+        let v = IdTagged.FreshGrammar.Exp.int(1);
+        let (name, value) =
+          Haz3lcore.ProbeProj.call_arg_row(
+            ~var_info=Some("x"),
+            Unlabeled(v),
+          );
+        check(option(string), "name", Some("x"), name);
+        check(Alcotest.bool, "the value itself", true, phys_equal(value, v));
+      },
+    ),
   ],
 );
