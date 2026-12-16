@@ -22,15 +22,10 @@ jobs:
         run: |
           lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' ' | sed 's/^/STATICS-MACHINE /'
           ulimit -s unlimited || ulimit -s 1000000
-          STATICS_SHAPES="small,large" STATICS_VERIFY="0" STATICS_EXPERIMENT=1 node --trace-gc --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+          STATICS_SHAPES="small,large" STATICS_VERIFY="0" STATICS_EXPERIMENT=validate node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
-      - name: Validate all paired observations
-        shell: bash
-        run: |
-          grep -E '^STATICS-(MACHINE|DEFSTATICS |ADAPTON-ITEM |ADAPTON-ERROR)' statics.log
-          test "$(grep -c '^STATICS-ADAPTON-ITEM .* eager_agree=true' statics.log)" = 60
-          test "$(grep -c '^STATICS-DEFSTATICS .* errors_agree=true' statics.log)" = 60
-          ! grep -E 'STATICS-ADAPTON-ERROR|_agree=false' statics.log
+      - name: Require completed validation
+        run: grep '^VALIDATION-PASS ' statics.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

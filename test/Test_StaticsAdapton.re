@@ -442,13 +442,43 @@ let vars_of = (e: Exp.t): list(string) => {
 };
 
 /* one definition's statics, its context looked up in the trie: the info, and the entries its pattern binds */
-/* Fixed-scope experiment only. The generated lets have unique names and
-   literal edits never change resolution. Index names on the first ordered
-   traversal. Cache only identities here, always read values via the DCG. */
-let slots: Stdlib.Hashtbl.t(string, string) = Stdlib.Hashtbl.create(256);
+/* Nonrecursive, linear lets with variable patterns. Each expression reads a
+   resolution cell keyed by its stable root and spelling, then the binding
+   cell keyed by the selected let. Rebuild the lexical index outside timing. */
+let binder = (p: Pat.t) =>
+  switch (p.term) {
+  | Var(x) => x
+  | _ => failwith("single variable pattern required")
+  };
 let slot = id => Adapton.Symbol.text("binding-" ++ id);
-let read_slot = x => {
-  let id = Stdlib.Hashtbl.find(slots, x);
+let route = (e: Exp.t, x) =>
+  Adapton.Symbol.text("resolve-" ++ Id.to_string(Exp.rep_id(e)) ++ ":" ++ x);
+let resolve = (~publish, e) => {
+  let env = Stdlib.Hashtbl.create(64);
+  let edges = ref([]);
+  let visit = (d: Exp.t) =>
+    ignore(TermBase.Exp.map_term(~f_exp=(cont, u: Exp.t) => {
+      switch (u.term) {
+      | Var(x) =>
+        let id = Stdlib.Hashtbl.find(env, x);
+        edges := [(Exp.rep_id(u), id), ...edges^];
+        if (publish) {
+          ignore(Adapton.cell(route(d, x), id));
+        };
+      | _ => ()
+      };
+      cont(u);
+    }, d));
+  let (ls, tail) = lets(e, []);
+  List.iter(ls, ~f=((node: Exp.t, p, d)) => {
+    visit(d);
+    Stdlib.Hashtbl.replace(env, binder(p), Id.to_string(Exp.rep_id(node)));
+  });
+  visit(tail);
+  edges^;
+};
+let read_slot = (d, x) => {
+  let id: string = Adapton.get(Adapton.cell_at(route(d, x)));
   Some(Adapton.get(Adapton.cell_at(slot(id))));
 };
 
@@ -458,7 +488,7 @@ let analyze_trie =
     ) => {
   let ctx =
     List.fold_left(vars_of(def), ~init=ctx0, ~f=(ctx, x) =>
-      switch (read_slot(x)) {
+      switch (read_slot(def, x)) {
       | Some(entry) => Ctx.extend(ctx, entry)
       | None => ctx
       }
@@ -559,10 +589,7 @@ let check_step =
     );
   switch (vars) {
   | [(name, entry)] =>
-    switch (Stdlib.Hashtbl.find_opt(slots, name)) {
-    | None => Stdlib.Hashtbl.add(slots, name, id)
-    | Some(old) => assert(String.equal(old, id))
-    };
+    assert(String.equal(name, binder(p)));
     ignore(Adapton.cell(slot(id), entry));
   | _ => failwith("expected a single generated binder")
   };
@@ -584,7 +611,7 @@ type trie_run = {
 /* the first run: the empty map, built once, and the loop over the definitions run in order */
 let setup_trie = (~k: int, e: Exp.t): trie_run => {
   let ls = Array.of_list(fst(lets(e, [])));
-  Stdlib.Hashtbl.clear(slots);
+  ignore(resolve(~publish=true, e));
   let depth = 0;
   let empty = H.empty(~name=Adapton.Symbol.text("ctx"), ~depth);
   let ids =
@@ -624,7 +651,7 @@ let analyze_tail =
     ((_trie, tail): (H.t(Ctx.entry), Exp.t)): DefStatics.item => {
   let ctx =
     List.fold_left(vars_of(tail), ~init=ctx0, ~f=(ctx, x) =>
-      switch (read_slot(x)) {
+      switch (read_slot(tail, x)) {
       | Some(entry) => Ctx.extend(ctx, entry)
       | None => ctx
       }
@@ -731,7 +758,7 @@ let verify = (r: trie_run, e1: Exp.t) => {
   Array.iteri(
     ls,
     ~f=(j, (let_e: Exp.t, p, def)) => {
-      let prev = j == 0 ? r.empty : version(r.depth, r.ids[j - 1]);
+      let prev = r.empty;
       let (m, _, _) =
         Adapton.memo(
           Adapton.Symbol.text("analyze-" ++ r.ids[j]),
@@ -1270,7 +1297,7 @@ let experiment = () => {
                     );
                   };
                 let count = analyses^;
-                if (Stdlib.Hashtbl.length(slots) != 2 * n) {
+                if (Stdlib.Hashtbl.length(eager_index) != 2 * n) {
                   incr(mismatches);
                 };
                 /* node by node, at K = 0, up to 2,000 definitions; off when STATICS_VERIFY=0, for timing runs:
@@ -1395,8 +1422,141 @@ let profile = () => {
   );
 };
 
+/* A rename must preserve the selected let of every occurrence, including
+   unedited occurrences. A failed candidate never touches the live graph. */
+let rename = (e: Exp.t, j, fresh) => {
+  let before = resolve(~publish=false, e);
+  let (target, _, _) = List.nth_exn(fst(lets(e, [])), j);
+  let id = Id.to_string(Exp.rep_id(target));
+  let uses = List.filter_map(before, ~f=((u, key)) =>
+    String.equal(key, id) ? Some(u) : None
+  );
+  let next = TermBase.Exp.map_term(~f_exp=(cont, u: Exp.t) => {
+    let v: Exp.t = cont(u);
+    switch (v.term) {
+    | Let(p, d, body) when Id.equal(Exp.rep_id(u), Exp.rep_id(target)) =>
+      {...v, term: Let({...p, term: Var(fresh)}, d, body)}
+    | Var(_) when List.mem(uses, Exp.rep_id(u), ~equal=Id.equal) =>
+      {...v, term: Var(fresh)}
+    | _ => v
+    };
+  }, e);
+  if (Poly.equal(before, resolve(~publish=false, next))) {
+    Some((next, List.length(uses)));
+  } else {
+    None;
+  };
+};
+
+let validation = () => {
+  let steps = ref(0);
+  let total = ref(0);
+  let rejects = ref(0);
+  let check = (label, ok) => if (!ok) {failwith(label);};
+  let exercise = (e0, n, large) => {
+    item_mode := true;
+    Adapton.reset();
+    let r = setup_trie(~k=0, e0);
+    let ag = setup_aggs(r);
+    eager_pass(r, snd(lets(e0, [])));
+    let current = ref(e0);
+    let baseline = ref(DefStatics.calc(~settings=CoreSettings.on, e0));
+    let apply = (label, e, uses) => {
+      let old = Array.of_list(fst(lets(current^, [])));
+      let (ls, tail) = lets(e, []);
+      ignore(resolve(~publish=true, e));
+      analyses := 0;
+      List.iteri(ls, ~f=(i, (node: Exp.t, p, d)) => {
+        let (_, op, od) = old[i];
+        if (!(Poly.equal(op, p) && Poly.equal(od, d))) {
+          Adapton.Loop.replace(r.lp, i, (node.annotation, p, d, r.ids[i]));
+        };
+      });
+      ignore(Adapton.Loop.run(r.lp));
+      let (errs, warns, nms) = agg_force_all(ag);
+      eager_pass(r, tail);
+      let warm = DefStatics.calc(~settings=CoreSettings.on, ~prev=baseline^, e);
+      let cold = DefStatics.calc(~settings=CoreSettings.on, e);
+      let ids = (a, b) => Poly.equal(sort_ids(a), sort_ids(b));
+      let fin = names_cat(nms, {...names_empty, nm_free: vars_of(tail)});
+      let unused = rflat(fin.nm_sealed, []) @ List.concat_map(fin.nm_pending, ~f=snd);
+      check("errors", ids(rflat(errs, []), DefStatics.all_error_ids(cold)));
+      check("warnings", ids(rflat(warns, []) @ unused, DefStatics.all_warning_ids(cold)));
+      let compare_sum = (a: DefStatics.sum, b: DefStatics.sum) => {
+        check("sum errors", ids(a.s_errors, b.s_errors));
+        check("sum warnings", ids(a.s_warnings @ a.s_unused, b.s_warnings @ b.s_unused));
+        check("free", Poly.equal(a.s_free, b.s_free));
+        check("holes", Bool.equal(a.s_holes, b.s_holes));
+        check("overlay", ids(List.map(a.s_overlay, ~f=fst), List.map(b.s_overlay, ~f=fst)));
+        switch (a.s_elab, b.s_elab) {
+        | (Some(x), Some(y)) => check("elaboration", Exp.fast_equal(x, y))
+        | _ => failwith("missing elaboration")
+        };
+      };
+      check("length", List.length(cold.sums) == Array.length(eager_sums^));
+      List.iteri(cold.sums, ~f=(i, b) =>
+        compare_sum(Option.value_exn(eager_sums^[i]), b)
+      );
+      List.iter2_exn(warm.sums, cold.sums, ~f=compare_sum);
+      let (count, ty, err, extra, stale) = verify(r, e);
+      print_endline(Printf.sprintf("VALIDATE n=%d large=%b op=%s uses=%d nodes=%d ty=%d err=%d extra=%d stale=%d", n, large, label, uses, count, ty, err, extra, stale));
+      check("node parity", count > 0 && ty == 0 && err == 0 && extra == 0 && stale == 0);
+      total := total^ + count;
+      incr(steps);
+      baseline := warm;
+      current := e;
+    };
+    let change = (label, j, name) => {
+      let (next, uses) = Option.value_exn(rename(current^, j, name));
+      check("no uses", uses > 0);
+      apply(label, next, uses);
+    };
+    let reject = (j, name) => {
+      check("capture", Option.is_none(rename(current^, j, name)));
+      incr(rejects);
+    };
+    if (n > 0) {
+      reject(2, "b0");
+      change("shadow", 2, "a0");
+      change("outer", 0, "outername");
+      change("inner", 2, "innername");
+      change("tail", 2 * n - 1, "lastresult");
+      change("middle", 2 * (n / 2), "middlename");
+      apply("restore", e0, 0);
+      let rng = Stdlib.Random.State.make([|173, n|]);
+      for (i in 0 to 7) {
+        change("random", Stdlib.Random.State.int(rng, 2 * n), "fresh" ++ Int.to_string(i));
+      };
+      apply("undo", e0, 0);
+    } else {
+      reject(2, "y");
+      change("outer", 0, "outername");
+      change("inner", 2, "innername");
+      apply("undo", e0, 0);
+      let rebind = TermBase.Exp.map_term(~f_exp=(cont, u: Exp.t) => {
+        let v: Exp.t = cont(u);
+        switch (v.term) {
+        | Let(p, d, b) when String.equal(binder(p), "x") && !Id.equal(Exp.rep_id(u), Exp.rep_id(e0)) =>
+          {...v, term: Let({...p, term: Var("z")}, d, b)}
+        | _ => v
+        };
+      }, e0);
+      apply("rebind", rebind, 0);
+      apply("restore-shadow", e0, 0);
+    };
+  };
+  exercise(term_of_text("let x = 1 in let y = x + x in let x = 1.5 in let w = x + y in w"), 0, false);
+  List.iter([false, true], ~f=large =>
+    List.iter([5, 50, 200, 500], ~f=n => exercise(program_term(~large, n), n, large))
+  );
+  print_endline(Printf.sprintf("VALIDATION-PASS steps=%d rejected=%d nodes=%d", steps^, rejects^, total^));
+  () => ();
+};
+
+
 let result =
   switch (Stdlib.Sys.getenv_opt("STATICS_EXPERIMENT")) {
+  | Some("validate") => validation()
   | Some("1") => experiment()
   | Some("profile") => profile
   | _ => (() => ())
