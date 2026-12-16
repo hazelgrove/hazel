@@ -1,0 +1,68 @@
+# ADVENT OF PROOF 2026, Q5: THE DIAGONAL HALTING PROBLEM #
+# Problem by Codrin Iftode, Radboud University, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# A computation halts with a value or loops. Numbers code partial #
+# computable functions, and phi(e)(x) runs the function coded by e #
+# on x. The coding is opaque, so every theorem holds for any phi. #
+type Comp = + Halt(Int) + Loop in
+
+# Challenge #
+
+# e halts when phi(e)(e) halts with some value, and loops when it #
+# halts with none. #
+
+# 1. Nothing both halts and loops. #
+theorem halt_and_loop_false = forall phi: (Int -> Int -> Comp) -> forall e: Int ->
+  (exists x: Int -> phi(e)(e) == Halt(x))
+  ==> (forall x: Int -> !(phi(e)(e) == Halt(x)))
+  ==> false proof
+  assume halts = exists x: Int -> phi(e)(e) == Halt(x) =>
+  assume loops = forall x: Int -> !(phi(e)(e) == Halt(x)) =>
+  obtain x with hx = halts =>
+  have nx = !(phi(e)(e) == Halt(x)) proof rewrite loops end =>
+  revert nx =>
+  at phi(e)(e) do rewrite hx end end;
+  at Halt(x) == Halt(x) do rewrite refl end end;
+  algebra true end
+in
+
+# 2. Everything halts or loops. #
+theorem halt_or_loop = forall phi: (Int -> Int -> Comp) -> forall e: Int ->
+  (exists x: Int -> phi(e)(e) == Halt(x))
+  || (forall x: Int -> !(phi(e)(e) == Halt(x))) proof
+  cases phi(e)(e)
+  | Halt(y) =>
+    have halts = exists x: Int -> Halt(y) == Halt(x) proof
+      witness y => rewrite refl end =>
+    revert halts =>
+    algebra true end
+  | Loop =>
+    have loops = forall x: Int -> !(Loop == Halt(x)) proof
+      forall x => at Loop == Halt(x) do step end; step =>
+    revert loops =>
+    algebra true end
+  end
+in
+
+# 3. No e enumerates the numbers that loop: its domain, the n where #
+# phi(e)(n) halts, differs from them at n = e. #
+theorem turing = forall phi: (Int -> Int -> Comp) -> forall e: Int ->
+  (forall n: Int ->
+    (exists x: Int -> phi(e)(n) == Halt(x))
+    == (forall x: Int -> !(phi(n)(n) == Halt(x))))
+  ==> false proof
+  assume enum = forall n: Int ->
+    (exists x: Int -> phi(e)(n) == Halt(x))
+    == (forall x: Int -> !(phi(n)(n) == Halt(x))) =>
+  have at_e = (exists x: Int -> phi(e)(e) == Halt(x))
+    == (forall x: Int -> !(phi(e)(e) == Halt(x))) proof rewrite enum end =>
+  have either = (exists x: Int -> phi(e)(e) == Halt(x))
+    || (forall x: Int -> !(phi(e)(e) == Halt(x))) proof rewrite halt_or_loop end =>
+  have neither = (exists x: Int -> phi(e)(e) == Halt(x))
+    ==> (forall x: Int -> !(phi(e)(e) == Halt(x)))
+    ==> false proof rewrite halt_and_loop_false end =>
+  revert neither => revert either => revert at_e =>
+  algebra true end
+in
+turing
