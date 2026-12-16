@@ -426,7 +426,23 @@ let rec free_vars =
       || List.mem(bound, v, ~equal=TyVar.equal)
       || root_bound(v)
         ? [] : [v]
-    | (_, _) => go(t1)
+    | (
+        _,
+        Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
+        Prod(_) |
+        ExplicitNonlabel |
+        Label(_) |
+        TupLabel(_) |
+        Parens(_) |
+        Projector(_) |
+        Rec(_) |
+        Poly(_) |
+        ProofOf(_) |
+        ProdProjection(_) |
+        ProdExtension(_) |
+        Sig(_),
+      ) =>
+      go(t1)
     }
   | TupLabel(_, ty) => go(ty)
   | Rec(x, ty)
@@ -1797,18 +1813,31 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
       let head = path_head(~rec_counter=rec_counter + 1, ctx, t);
       switch (label.term) {
       | Label(l) =>
-        switch (head) {
-        | Some({term: Sig(s), _}) =>
+        switch (Option.map(head, ~f=term_of)) {
+        | Some(Sig(s)) =>
           /* `M.T`: type member of a module path or of a signature alias. */
           switch (Sig.find_type_def(Sig.closed_members(s), l)) {
           | Some(ty') =>
             weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty')
           | None => default
           }
-        | Some({term: Prod(tys), _}) =>
+        | Some(Prod(tys)) =>
           /* `P.x`: label of a labeled tuple type. */
           project_type(tys, l) |> Option.value(~default)
-        | Some(_)
+        | Some(
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+            Sum(_) |
+            ExplicitNonlabel |
+            Label(_) |
+            TupLabel(_) |
+            Parens(_) |
+            Projector(_) |
+            Rec(_) |
+            Poly(_) |
+            ProofOf(_) |
+            ProdProjection(_) |
+            ProdExtension(_),
+          )
         | None => default
         }
       | Unknown(_)
@@ -1949,8 +1978,13 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
       | None => None
       }
     | ProdProjection(p, {term: Label(l), _}) =>
-      switch (path_head(~rec_counter=rec_counter + 1, ctx, p)) {
-      | Some({term: Sig(s), _}) =>
+      switch (
+        Option.map(
+          path_head(~rec_counter=rec_counter + 1, ctx, p),
+          ~f=term_of,
+        )
+      ) {
+      | Some(Sig(s)) =>
         let members = Sig.closed_members(s);
         switch (Option.bind(Sig.find_value(members, l), ~f=module_type)) {
         | Some(ty) => Some(ty)
@@ -1958,9 +1992,22 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
           Sig.find_type_def(members, l)
           |> Option.map(~f=head_type(~rec_counter, ctx))
         };
-      | Some({term: Prod(tys), _}) =>
+      | Some(Prod(tys)) =>
         project_type(tys, l) |> Option.map(~f=head_type(~rec_counter, ctx))
-      | Some(_)
+      | Some(
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+          Sum(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          TupLabel(_) |
+          Parens(_) |
+          Projector(_) |
+          Rec(_) |
+          Poly(_) |
+          ProofOf(_) |
+          ProdProjection(_) |
+          ProdExtension(_),
+        )
       | None => None
       }
     | ProdProjection(_) => None
@@ -2029,17 +2076,45 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
   };
 
 let path_sig = (ctx: Ctx.t, t: t): option(ClosedSig.t(Sig.t)) =>
-  switch (path_head(~rec_counter=0, ctx, t)) {
-  | Some({term: Sig(s), _}) => Some(Sig.closed(s))
-  | Some(_)
+  switch (Option.map(path_head(~rec_counter=0, ctx, t), ~f=term_of)) {
+  | Some(Sig(s)) => Some(Sig.closed(s))
+  | Some(
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+      Sum(_) |
+      Prod(_) |
+      ExplicitNonlabel |
+      Label(_) |
+      TupLabel(_) |
+      Parens(_) |
+      Projector(_) |
+      Rec(_) |
+      Poly(_) |
+      ProofOf(_) |
+      ProdProjection(_) |
+      ProdExtension(_),
+    )
   | None => None
   | exception Out_of_fuel => None
   };
 
 let path_prod = (ctx: Ctx.t, t: t): option(list(t)) =>
-  switch (path_head(~rec_counter=0, ctx, t)) {
-  | Some({term: Prod(tys), _}) => Some(tys)
-  | Some(_)
+  switch (Option.map(path_head(~rec_counter=0, ctx, t), ~f=term_of)) {
+  | Some(Prod(tys)) => Some(tys)
+  | Some(
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+      Sum(_) |
+      ExplicitNonlabel |
+      Label(_) |
+      TupLabel(_) |
+      Parens(_) |
+      Projector(_) |
+      Rec(_) |
+      Poly(_) |
+      ProofOf(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      Sig(_),
+    )
   | None => None
   | exception Out_of_fuel => None
   };
@@ -2085,8 +2160,28 @@ let rec project_sigs = (ty: t): t =>
             | Sig(s) =>
               let members = Sig.closed_members(s);
               switch (Sig.find_value(members, l)) {
-              | Some({term: Sig(_), _} as sub) => Some(sub)
-              | Some(_)
+              | Some(sub) =>
+                switch (term_of(sub)) {
+                | Sig(_) => Some(sub)
+                | Unknown(_)
+                | Atom(_)
+                | DrvQuoteTy(_)
+                | Var(_)
+                | List(_)
+                | Arrow(_)
+                | Sum(_)
+                | Prod(_)
+                | ExplicitNonlabel
+                | Label(_)
+                | TupLabel(_)
+                | Parens(_)
+                | Projector(_)
+                | Rec(_)
+                | Poly(_)
+                | ProofOf(_)
+                | ProdProjection(_)
+                | ProdExtension(_) => Sig.find_type_def(members, l)
+                }
               | None => Sig.find_type_def(members, l)
               };
             | Unknown(_)
