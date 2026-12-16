@@ -51,7 +51,7 @@ let ^tape = {
 
   let update = fun m : Model -> fun a : Action -> Pure(case a | Grow(n) => grow(m, n) end);
 
-  # The view draws the newest 48 rows, one line of text each #
+  # The view draws the newest 64 rows, one line of text each #
   let line : [Bool] -> String = fun cells ->
     case cells | [] => "" | c :: rest => (if c then "█" else " ") ++ line(rest) end;
 
@@ -66,13 +66,13 @@ let ^tape = {
         Html.text(string_of_int(length(m) * 128) ++ " cells in the store")
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column-reverse"), ("font-family", "monospace"),
-                            ("font-size", "10px"), ("line-height", "6px"), ("white-space", "pre"), ("margin-top", "8px")])],
-        map(newest(m, 48), fun row -> Html.div([], [Html.text(line(row))])))
+                            ("font-size", "8px"), ("line-height", "5px"), ("white-space", "pre"), ("margin-top", "8px")])],
+        map(newest(m, 64), fun row -> Html.div([], [Html.text(line(row))])))
     ]));
 
   let expand = Functional(fun m : Model -> fun (_stale : Float) -> m);
 
-  let shape = Block(80, 18)
+  let shape = Block(80, 12)
 } in
 
 # ---- The use: a key, and a snapshot of one row of one cell ---- #
