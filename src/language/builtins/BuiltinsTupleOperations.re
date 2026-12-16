@@ -143,8 +143,8 @@ let builtins: list(BuiltinsUtil.fn) = [
                 (Named("value"), v),
               ] =>
               Some(entry(EmptyHole, v))
-            | [(Named("label"), bad_label), (Named("value"), v)] =>
-              Some(entry(MultiHole([Exp(bad_label)]), v))
+            /* A label that is not (yet) a string literal leaves the call
+               indeterminate rather than guessing a label */
             | _ => None
             };
           },

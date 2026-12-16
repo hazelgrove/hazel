@@ -24,6 +24,7 @@ let tests = (
     stays_unapplied("fst", "fst((a=1, b=2))"),
     stays_unapplied("fst", "fst((?=1, 2))"),
     stays_unapplied("string_concat", {|string_concat(("a", b="c"))|}),
+    stays_unapplied("from_lvs", {|from_lvs([(label=1, value=3)])|}),
     test_case("Projection from list of labeled tuples", `Quick, () =>
       check(
         dhexp_typ,
