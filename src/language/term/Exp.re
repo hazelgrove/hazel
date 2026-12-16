@@ -315,9 +315,53 @@ let info_ids = (e: t): list(Id.t) =>
 
 /* The entry of tuple e named by the label l */
 let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
-  switch (strip_wrappers(e).term, l.term) {
-  | (Tuple(entries), Label(name)) => TupleEntry.find(name, entries)
-  | _ => None
+  switch (strip_wrappers(e).term) {
+  | Tuple(entries) =>
+    Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | TupleExtension(_)
+  | Dot(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Fun(_)
+  | TypFun(_)
+  | Closure(_)
+  | BuiltinFun(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
 
 // Typfun should be treated as a function here as this is only used to

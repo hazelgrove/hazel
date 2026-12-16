@@ -217,7 +217,20 @@ let rec get_num_of_vars = (pat: t) =>
 let info_ids = (p: t): list(Id.t) =>
   switch (p.term) {
   | Tuple(entries) => IdTagged.ids(p) @ TupleEntry.eq_ids(entries)
-  | _ => IdTagged.ids(p)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_)
+  | Asc(_) => IdTagged.ids(p)
   };
 
 let rec bindings = (dp: t): Binding.s =>

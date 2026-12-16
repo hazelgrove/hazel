@@ -799,7 +799,17 @@ let equality =
         | Grammar.Labeled(_, {term: ExplicitNonlabel, _}, v)
             when ignore_explicit_unlabelling =>
           Grammar.Unlabeled(v)
-        | entry => entry;
+        | Labeled(
+            _,
+            {
+              term:
+                ExplicitNonlabel | Label(_) | Invalid(_) | EmptyHole |
+                MultiHole(_),
+              _,
+            },
+            _,
+          ) as entry
+        | Unlabeled(_) as entry => entry;
       switch (normalize(entry1), normalize(entry2)) {
       | (Labeled(_, l1, v1), Labeled(_, l2, v2)) =>
         label(alphas_exp, alphas_typ, l1, l2) && value(v1, v2)

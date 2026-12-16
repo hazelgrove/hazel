@@ -407,7 +407,22 @@ let get_label =
 let info_ids = (ty: t): list(Id.t) =>
   switch (ty.term) {
   | Prod(entries) => IdTagged.ids(ty) @ TupleEntry.eq_ids(entries)
-  | _ => IdTagged.ids(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => IdTagged.ids(ty)
   };
 
 /* A product entry labeled by statics rather than written by the user */
@@ -1547,9 +1562,26 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
       weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty);
 
     (
-      switch (normalized_ty.term, label.term) {
-      | (Prod(tys), Label(l)) => project_type(tys, l)
-      | _ => None // It would be better to do this via a more direct error recovery mechanism in statics
+      /* It would be better to recover from a projection that finds nothing
+         more directly in statics */
+      switch (normalized_ty.term) {
+      | Prod(tys) => Option.bind(Label.name(label), ~f=project_type(tys))
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => None
       }
     )
     |> Option.value(~default=Unknown(Internal) |> rewrap);
@@ -1648,7 +1680,12 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
           fun
           | Grammar.Labeled(_, {term: ExplicitNonlabel, _}, t) =>
             Grammar.Unlabeled(normalize(ctx, t))
-          | entry => TupleEntry.map(normalize(ctx), entry),
+          | Labeled(
+              _,
+              {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
+              _,
+            ) as entry
+          | Unlabeled(_) as entry => TupleEntry.map(normalize(ctx), entry),
         ts,
       );
     let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
@@ -1886,10 +1923,16 @@ let meet_label = (l1: Label.t, l2: Label.t): option(Label.t) =>
   switch (l1.term, l2.term) {
   | (Label(n1), Label(n2)) =>
     LabeledTuple.equal_label(n1, n2) ? Some(l1) : None
-  | (EmptyHole | Invalid(_) | MultiHole(_), _) => Some(l2)
-  | (_, EmptyHole | Invalid(_) | MultiHole(_)) => Some(l1)
+  | (
+      EmptyHole | Invalid(_) | MultiHole(_),
+      Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_),
+    ) =>
+    Some(l2)
+  | (Label(_) | ExplicitNonlabel, EmptyHole | Invalid(_) | MultiHole(_)) =>
+    Some(l1)
   | (ExplicitNonlabel, ExplicitNonlabel) => Some(l1)
-  | (ExplicitNonlabel | Label(_), _) => None
+  | (ExplicitNonlabel, Label(_))
+  | (Label(_), ExplicitNonlabel) => None
   };
 
 let rec meet =
@@ -2060,7 +2103,10 @@ let rec match_synswitch = (t1: t, t2: t) => {
           Labeled(_, l2, ty2),
         ) =>
         Grammar.Labeled(eq, l2, match_synswitch(ty1, ty2))
-      | (Labeled(eq, l1, ty1), Labeled(_, _, ty2)) =>
+      | (
+          Labeled(eq, {term: Label(_) | ExplicitNonlabel, _} as l1, ty1),
+          Labeled(_, _, ty2),
+        ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
       | (Unlabeled(ty1), Unlabeled(ty2)) =>
         Unlabeled(match_synswitch(ty1, ty2))
@@ -2517,15 +2563,15 @@ let rec diff =
             Option.is_some(entry_unknown(v))
           | (Named(_) | NoLabel, Labeled(_)) => false
           };
-        switch (e2) {
-        | _ when printed_knows_less => values_diff()
-        | Grammar.Labeled(_, l, _) when !same_label =>
-          Label.ids(l) @ values_diff()
-        /* The printed entry dropped a label: it has no label to mark, so the
-           whole entry is */
-        | Unlabeled(v) when !same_label => all_ids(v)
-        | Labeled(_)
-        | Unlabeled(_) => values_diff()
+        if (printed_knows_less || same_label) {
+          values_diff();
+        } else {
+          switch (e2) {
+          | Grammar.Labeled(_, l, _) => Label.ids(l) @ values_diff()
+          /* The printed entry dropped a label: it has no label to mark, so
+             the whole entry is */
+          | Unlabeled(v) => all_ids(v)
+          };
         };
       },
     )
