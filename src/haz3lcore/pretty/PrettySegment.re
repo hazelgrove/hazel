@@ -448,13 +448,17 @@ let is_compound_prefix = (p: Piece.t): bool =>
    than `op`. */
 let takes_into_body = (op: Piece.t, p: Piece.t): bool =>
   switch (p, infix_precedence(op)) {
-  | (Tile(t), Some(op_prec))
-      when Tile.is_multidelimiter(t) && Tile.is_complete(t) =>
-    switch (Tile.shapes(t)) {
-    | (_, Concave(prec)) => prec > op_prec
-    | (_, Convex) => false
-    }
-  | _ => false
+  | (Tile(t), Some(op_prec)) =>
+    Tile.is_multidelimiter(t)
+    && Tile.is_complete(t)
+    && (
+      switch (Tile.shapes(t)) {
+      | (_, Concave(prec)) => prec > op_prec
+      | (_, Convex) => false
+      }
+    )
+  | (Tile(_), None)
+  | (Grout(_) | Secondary(_) | Projector(_), Some(_) | None) => false
   };
 
 /* A "trailing hole" is either an implicit empty hole (Convex Grout) or
@@ -724,15 +728,15 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
      grouped apart, so that the header stays on one line when the body
      breaks, and the keyword closing a body always starts a line. */
   let keywords = (~closer: doc): doc => {
-    let rec go = (acc: doc, idx: int, slots: list((Sort.t, Segment.t))): doc =>
+    let rec go = (acc: doc, slots: list((int, (Sort.t, Segment.t)))): doc =>
       switch (slots) {
       | [] => acc
-      | [(sort, child), ...slots] =>
-        let acc =
+      | [(s_idx, (sort, child)), ...slots] =>
+        let is_rules =
           switch (sort) {
-          | Rul =>
-            cats([Group(acc), Space, rules_doc(child), Break, shard(idx)])
-          | Drv(_)
+          | Rul => true
+          | Drv(Exp) => Tile.is_case(t)
+          | Drv(Jdmt | Ctx | Prop | Pat | Typ | TPat)
           | Any
           | Pat
           | Typ
@@ -741,18 +745,31 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           | Mod
           | Sig
           | MPat
-          | Hyp =>
-            cats([
-              acc,
-              Space,
-              Nest(indent_unit, child_doc(s, child)),
-              slots == [] ? closer : Break,
-              shard(idx),
-            ])
+          | Hyp => false
           };
-        go(acc, idx + 1, slots);
+        let acc =
+          is_rules
+            ? cats([
+                Group(acc),
+                Space,
+                rules_doc(child),
+                Break,
+                shard(s_idx),
+              ])
+            : cats([
+                acc,
+                Space,
+                Nest(indent_unit, child_doc(s, child)),
+                slots == [] ? closer : Break,
+                shard(s_idx),
+              ]);
+        go(acc, slots);
       };
-    go(shard(0), 1, Tile.sorted_children(t));
+    switch (t.shards) {
+    | [] => Empty
+    | [first, ...rest_shards] =>
+      go(shard(first), List.zip_exn(rest_shards, Tile.sorted_children(t)))
+    };
   };
 
   /* The Group keeps the tile flat when it fits, even when the surrounding
@@ -977,11 +994,10 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       let delim_doc =
         cats([shard(0), lead, inner, trail, shard(last_shard_idx)]);
       switch (rest) {
-      | [] => delim_doc
       | [next, ..._] when is_paren_or_bracket(next) =>
         /* application args stay attached: f@<T>(x), f@<T>@<U> */
         cats([delim_doc, segment_to_doc(s, rest)])
-      | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
+      | _ => tile_with_rest(delim_doc)
       };
     | _ => fallback()
     }
