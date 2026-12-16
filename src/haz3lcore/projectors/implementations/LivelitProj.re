@@ -16,6 +16,7 @@ module Shape = {
     | Ap(_dir, {term: LivelitName(llname), _}, model) =>
       Some((llname, model))
     | Ap(_)
+    /* Unreachable after Exp.strip_wrappers; listed for exhaustiveness. */
     | Parens(_)
     | Projector(_)
     | Invalid(_)
@@ -174,9 +175,9 @@ module M: Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type action = unit;
 
-  let get_model = (info: info) =>
+  let exp_statics = (info: info): option(Info.exp) =>
     switch (info.statics) {
-    | Some(InfoExp({user_term, _})) => livelit_app(user_term)
+    | Some(InfoExp(exp)) => Some(exp)
     | Some(InfoDrv(_))
     | Some(InfoPat(_))
     | Some(InfoTyp(_))
@@ -185,6 +186,12 @@ module M: Projector = {
     | Some(InfoSig(_))
     | Some(InfoMPat(_))
     | Some(Secondary(_))
+    | None => None
+    };
+
+  let get_model = (info: info) =>
+    switch (exp_statics(info)) {
+    | Some({user_term, _}) => livelit_app(user_term)
     | None => None
     };
 
@@ -207,24 +214,25 @@ module M: Projector = {
     };
 
   let placeholder = (_model, info) => {
-    switch (get_model(info), info.statics) {
-    | (Some((llname, _)), Some(InfoExp(exp))) =>
-      /* Get the livelit size */
-      switch (Ctx.lookup_livelit(exp.ctx, llname)) {
-      | Some(ll) => ll.size
-      | None =>
-        /* Default size */
-        ProjectorCore.Shape.inline(32)
+    let default = ProjectorCore.Shape.inline(32);
+    switch (exp_statics(info)) {
+    | Some(exp) =>
+      switch (livelit_app(exp.user_term)) {
+      | Some((llname, _)) =>
+        /* Get the livelit size */
+        switch (Ctx.lookup_livelit(exp.ctx, llname)) {
+        | Some(ll) => ll.size
+        | None => default
+        }
+      | None => default
       }
-    | _ =>
-      /* Default size */
-      ProjectorCore.Shape.inline(32)
+    | None => default
     };
   };
 
   let update = (_model, _info, action) =>
     switch (action) {
-    | _ => print_endline("Warning - LivelitProj.update: No action")
+    | () => print_endline("Warning - LivelitProj.update: No action")
     };
 
   let focus_pointer = (id: Id.t) => {
@@ -242,9 +250,9 @@ module M: Projector = {
 
   let view = ({info, parent, _}: View.args(model, action)) => {
     let ctx =
-      switch (info.statics) {
-      | Some(InfoExp(exp)) => exp.ctx
-      | _ => Ctx.empty
+      switch (exp_statics(info)) {
+      | Some(exp) => exp.ctx
+      | None => Ctx.empty
       };
 
     let node =
