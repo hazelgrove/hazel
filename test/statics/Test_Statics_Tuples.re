@@ -87,6 +87,44 @@ module LetPatternLabels = {
   ];
 };
 
+/* Only an unlabeled entry takes the label of the field it lines up with;
+   one written with _ or ? keeps what it wrote (2782/F3) */
+module InferredLabels = {
+  let inferred_label_of_one = (name, src, expected) =>
+    test_case(name, `Quick, () =>
+      check(
+        Alcotest.option(Alcotest.string),
+        "inferred label",
+        expected,
+        info_where(
+          statics(parse_exp(src)),
+          fun
+          | Atom(Int(n)) => Bigint.equal(n, Bigint.of_int(1))
+          | _ => false,
+        ).
+          inferred_label,
+      )
+    );
+
+  let tests = [
+    inferred_label_of_one(
+      "An unlabeled entry takes the field's label",
+      "(1, b=2) : (a=Int, b=Int)",
+      Some("a"),
+    ),
+    inferred_label_of_one(
+      "An entry written with _ takes no label",
+      "(_=1, b=2) : (a=Int, b=Int)",
+      None,
+    ),
+    inferred_label_of_one(
+      "An entry written with ? takes no label",
+      "(?=1, b=2) : (a=Int, b=Int)",
+      None,
+    ),
+  ];
+};
+
 module TupleExtension = {
   let tests = [
     fully_consistent_typecheck(
@@ -984,6 +1022,7 @@ let tests = (
   ]
   @ ShapeMessages.tests
   @ LetPatternLabels.tests
+  @ InferredLabels.tests
   @ TupleExtension.tests
   @ ProductProjection.tests
   @ ExplicitlyUnlabeledTuples.tests,

@@ -28,6 +28,12 @@ let label_status: t('e) => label_status =
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
   Label.statuses_agree(label_status(e1), label_status(e2));
 
+let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
+  switch (entry) {
+  | Unlabeled(_) => Some(name)
+  | Labeled(_) => None
+  };
+
 /* known_label_name in the shape LabeledTuple's helpers take */
 let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
   known_label_name(entry) |> Option.map(~f=name => (name, entry));

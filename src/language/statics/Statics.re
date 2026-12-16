@@ -977,7 +977,7 @@ and uexp_to_info_map =
             TupleEntry.get_label(e)
             |> Option.map(~f=((label, _)) => (label, (inferred, e))),
           ana,
-          (name, (_, e)) => (Some(name), e),
+          (name, (_, e)) => (TupleEntry.inferred_label(name, e), e),
         );
       let (inferred_es, ana_tys, fits_without_unexpected) =
         switch (List.exists(es, ~f=unexpected)) {
@@ -1032,7 +1032,9 @@ and uexp_to_info_map =
                          ),
                 ana,
                 (name, (inferred, e)) =>
-                  unexpected(e) ? (inferred, e) : (Some(name), e),
+                  unexpected(e)
+                    ? (inferred, e)
+                    : (TupleEntry.inferred_label(name, e), e),
               );
             let own_label_on =
                 (e: TupleEntry.t(Exp.t), ty: TupleEntry.t(Typ.t))
@@ -3249,7 +3251,7 @@ and upat_to_info_map =
             TupleEntry.get_label(p)
             |> Option.map(~f=((label, _)) => (label, (inferred, p))),
           ana,
-          (name, (_, p)) => (Some(name), p),
+          (name, (_, p)) => (TupleEntry.inferred_label(name, p), p),
         );
       let new_labels =
         List.map(inferred_ps, ~f=((inferred, p)) =>

@@ -9,6 +9,11 @@ let labels_agree: (t('e1), t('e2)) => option(bool);
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
 let get_label: t('e) => option((LabeledTuple.label, t('e)));
+/* The label an entry placed at a field named `name` is inferred to have:
+   only an unlabeled entry takes it. One whose label slot was written,
+   even as _ or ?, keeps what it wrote. */
+let inferred_label:
+  (LabeledTuple.label, t('e)) => option(LabeledTuple.label);
 let value: t('e) => 'e;
 let unlabeled_value: t('e) => option('e);
 let map: ('e1 => 'e2, t('e1)) => t('e2);
