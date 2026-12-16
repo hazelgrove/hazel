@@ -1434,6 +1434,67 @@ let consecutive_broken_prefixes = () => {
   );
 };
 
+/* 2936/F7: in an unclosed module after `let a = 1` with no `;`, a bare
+   expression or keyword prefix at member indent stays inside the module
+   (`}in` lands after it, not in the missing-`;` grout); dedenting to col 0
+   still ends the module */
+let unclosed_member_sep_not_junction = () => {
+  let root = Sort.Exp;
+  let complete_str = (z: Zipper.t) =>
+    Printer.of_segment(
+      ~holes="?",
+      ~concave_holes="~",
+      CanonicalCompletion.complete_items(
+        ~sort=root,
+        MakeTerm.semantic_source(z),
+      ).
+        completed_seg,
+    );
+  let base = typed(~root, Zipper.init(), "module M = {\nlet a = 1");
+  List.iter(
+    ~f=
+      ((name, keys)) => {
+        let z = Util.ListUtil.last(type_line(~root, base, keys));
+        let got = complete_str(z);
+        check(
+          string,
+          name ++ ": `}in` after member",
+          "module M = {\n  let a = 1\n  ~" ++ keys ++ "}in?",
+          got,
+        );
+      },
+    [("`fun x -> x`", "fun x -> x"), ("`1 + 2`", "1 + 2")],
+  );
+  let zs = type_line(~root, base, "type T = Int");
+  List.iter(
+    ~f=
+      k => {
+        let pfx = String.sub("type", ~pos=0, ~len=k);
+        let got = complete_str(List.nth_exn(zs, k));
+        check(
+          string,
+          Stdlib.Printf.sprintf("%S: `}in` after prefix", pfx),
+          "module M = {\n  let a = 1\n  ~" ++ pfx ++ "}in?",
+          got,
+        );
+      },
+    [1, 2, 3],
+  );
+  /* dedented to col 0: layout partition still ends the module before it */
+  let dedented =
+    CorpusUtil.seg_of(~root, "module M = {\n  let a = 1\nfun x -> x");
+  check(
+    string,
+    "dedented to col 0 ends the module",
+    "module M = {\n  let a = 1}in\nfun x -> x",
+    Printer.of_segment(
+      ~holes="?",
+      ~concave_holes="~",
+      CanonicalCompletion.complete_items(~sort=root, dedented).completed_seg,
+    ),
+  );
+};
+
 /* ---- the member-line rule reads members the editor molded as members:
    typed into an existing module, as above. Text read whole (loaded or
    pasted) molds the `let` below an unfinished member as an expression's,
@@ -1539,6 +1600,11 @@ let tests = (
       "consecutive broken fresh-line prefixes each start their own line",
       `Quick,
       consecutive_broken_prefixes,
+    ),
+    test_case(
+      "unclosed module: missing `;` grout is not a junction for `}in`",
+      `Quick,
+      unclosed_member_sep_not_junction,
     ),
   ]
   @ List.map(

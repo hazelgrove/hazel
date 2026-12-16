@@ -389,6 +389,27 @@ let clippable_sort = (s: Sort.t): bool =>
   | _ => false
   };
 
+/* [ps] leaves an unclosed member list open (an unclosed `{` not matched by
+   a naked `}` after it): a concave grout after [ps] sits inside that member
+   list, where it is a member separator (`MemberLines.is_member_sep`), never
+   a junction for dropping a closer or an enclosing form's shard. */
+let has_open_members = (ps: Segment.t): bool =>
+  List.fold_left(
+    ~f=
+      (depth, p: Piece.t) =>
+        switch (p) {
+        | Tile(t) when opens_members(t) => depth + 1
+        | Tile(t) when closes_members(t) => max(0, depth - 1)
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => depth
+        },
+    ~init=0,
+    ps,
+  )
+  > 0;
+
 /* === Junction drop (middle shards) ===
  * When exactly one interior shard is missing and the displaced child
  * contains exactly ONE sort-legal concave-grout junction, the child
@@ -448,13 +469,21 @@ let middle_split_plan =
                ? legal(j) |> Option.map(~f=lr => (pc, lr)) : None
            );
       let junctions =
-        indexed
-        |> List.filter_map(~f=((j, pc): (int, Piece.t)) =>
-             switch (pc) {
-             | Grout({shape: Concave, _}) => legal(j)
-             | _ => None
-             }
-           );
+        at_members(l_nib.sort)
+          ? []
+          : indexed
+            |> List.filter_map(~f=((j, pc): (int, Piece.t)) =>
+                 switch (pc) {
+                 | Grout({shape: Concave, _}) =>
+                   switch (legal(j)) {
+                   | Some((left, _) as lr) when !has_open_members(left) =>
+                     Some(lr)
+                   | Some(_)
+                   | None => None
+                   }
+                 | _ => None
+                 }
+               );
       switch (token_sites, junctions) {
       | ([(pc, (left, right))], _) =>
         Some((m, left, right, prefix_of_witness(pc, m)))
@@ -840,35 +869,43 @@ let opener_schedule =
         switch (l_nib.shape) {
         | Convex => None
         | Concave(_) =>
-          let slice = (a, b) =>
-            ListUtil.split_n(b, subseg) |> fst |> ListUtil.split_n(a) |> snd;
-          let has_content =
-            List.exists(
-              ~f=
-                fun
-                | Piece.Tile(_) => true
-                | _ => false,
-            );
-          let candidates =
-            List.init(max(idx - at, 0), ~f=k => at + k)
-            |> List.filter(~f=j =>
-                 switch (List.nth_exn(subseg, j)) {
-                 | Piece.Grout({shape: Concave, _}) => true
-                 | _ => false
-                 }
-               )
-            |> List.filter(~f=j => {
-                 let left = slice(at, j);
-                 let right = slice(j + 1, idx);
-                 has_content(left)
-                 && has_content(right)
-                 && span_fits_sort(left, l_nib.sort)
-                 && span_fits_sort(right, r_nib.sort);
-               });
-          switch (candidates) {
-          | [j] => Some(j)
-          | _ => None
-          };
+          if (at_members(l_nib.sort) || at_members(r_nib.sort)) {
+            None;
+          } else {
+            let slice = (a, b) =>
+              ListUtil.split_n(b, subseg)
+              |> fst
+              |> ListUtil.split_n(a)
+              |> snd;
+            let has_content =
+              List.exists(
+                ~f=
+                  fun
+                  | Piece.Tile(_) => true
+                  | _ => false,
+              );
+            let candidates =
+              List.init(max(idx - at, 0), ~f=k => at + k)
+              |> List.filter(~f=j =>
+                   switch (List.nth_exn(subseg, j)) {
+                   | Piece.Grout({shape: Concave, _}) => true
+                   | _ => false
+                   }
+                 )
+              |> List.filter(~f=j => {
+                   let left = slice(at, j);
+                   let right = slice(j + 1, idx);
+                   !has_open_members(left)
+                   && has_content(left)
+                   && has_content(right)
+                   && span_fits_sort(left, l_nib.sort)
+                   && span_fits_sort(right, r_nib.sort);
+                 });
+            switch (candidates) {
+            | [j] => Some(j)
+            | _ => None
+            };
+          }
         };
       };
     /* Leading witness: the first content piece of the opener span is
@@ -1496,26 +1533,36 @@ let find_trailing_site =
     switch (r_nib.shape) {
     | Convex => None
     | Concave(_) =>
-      let legal =
-        List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
-        |> List.filter(~f=j =>
-             switch (List.nth_exn(seg, j)) {
-             | Piece.Grout({shape: Concave, _}) => true
-             | _ => false
-             }
-           )
-        |> List.filter(~f=j => {
-             let left = slice(cursor, j, seg);
-             let right = slice(j + 1, strong_end, seg);
-             has_content(left)
-             && has_content(right)
-             && span_fits_sort(left, l_nib.sort)
-             && span_fits_sort(right, r_nib.sort);
-           });
-      switch (legal) {
-      | [j] => Some(TrailJunction(j))
-      | _ => None
-      };
+      /* At a member level (either [t]'s own member list or inside an
+         unclosed `{` before the grout), a concave grout is a missing `;`
+         (`MemberLines.is_member_sep`), never a junction for dropping a
+         closer or an enclosing shard: layout alone decides where the
+         module ends. */
+      if (at_members(l_nib.sort)) {
+        None;
+      } else {
+        let legal =
+          List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
+          |> List.filter(~f=j =>
+               switch (List.nth_exn(seg, j)) {
+               | Piece.Grout({shape: Concave, _}) => true
+               | _ => false
+               }
+             )
+          |> List.filter(~f=j => {
+               let left = slice(cursor, j, seg);
+               let right = slice(j + 1, strong_end, seg);
+               !has_open_members(left)
+               && has_content(left)
+               && has_content(right)
+               && span_fits_sort(left, l_nib.sort)
+               && span_fits_sort(right, r_nib.sort);
+             });
+        switch (legal) {
+        | [j] => Some(TrailJunction(j))
+        | _ => None
+        };
+      }
     }
   };
 };
