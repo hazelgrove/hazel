@@ -42,6 +42,7 @@ let (suite, exit_with_test_status) =
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,
+      Test_ProbeProj.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
       Test_Menhir.concave_marker_group,

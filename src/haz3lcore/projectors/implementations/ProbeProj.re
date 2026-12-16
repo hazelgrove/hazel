@@ -1126,8 +1126,17 @@ let get_arg_var_info =
     switch (arg.term) {
     | Var(name) => [Some(name)]
     | Parens(inner) => [extract_var(inner)]
+    /* The argument value has its labeled entries in the function's order,
+       not as written, so a written name is shown only for an entry
+       matched by position */
     | Tuple(elements) =>
-      List.map(~f=entry => extract_var(TupleEntry.value(entry)), elements)
+      List.map(
+        elements,
+        ~f=
+          fun
+          | Unlabeled(e) => extract_var(e)
+          | Labeled(_) => None,
+      )
     | _ => [None]
     }
   | _ => []
