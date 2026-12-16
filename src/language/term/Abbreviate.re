@@ -557,6 +557,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       | Deferral(pos) =>
         available := available^ - 1;
         Deferral(pos);
+      | Wildcard(w) => wrap_or(Wildcard(w), Exp.wildcard_token(w))
       | Undefined => wrap_or(Undefined, "undefined")
       | Atom(Bool(b)) => wrap_or(Atom(Bool(b)), string_of_bool(b))
       | Atom(Int(n) | Nat(n)) =>

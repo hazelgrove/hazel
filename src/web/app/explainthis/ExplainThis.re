@@ -883,6 +883,12 @@ let decide =
         get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
+      | Wildcard(AnyExp) =>
+        Markdown(
+          "In a stepper filter's pattern, `$e` matches any expression.",
+        )
+      | Wildcard(AnyValue) =>
+        Markdown("In a stepper filter's pattern, `$v` matches any value.")
       | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
       | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))

@@ -559,6 +559,12 @@ let tests =
       ),
       full_parser_test("Integer Literal", int(8), "8"),
       full_parser_test(
+        "Wildcards",
+        bin_op(Int(Plus), wildcard(AnyExp), wildcard(AnyValue)),
+        "$e + $v",
+      ),
+      full_parser_test("A $-name is a variable", var("$x"), "$x"),
+      full_parser_test(
         "Fun",
         fn(Pat.var("x"), var("x"), None, None),
         "fun x -> x",

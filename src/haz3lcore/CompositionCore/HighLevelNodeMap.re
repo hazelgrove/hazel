@@ -96,6 +96,7 @@ module Utils = {
     | MultiHole(_)
     | DynamicErrorHole(_, _)
     | Deferral(_)
+    | Wildcard(_)
     | Atom(_)
     | Constructor(_, _)
     | LivelitName(_)

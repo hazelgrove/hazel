@@ -161,12 +161,11 @@ let equality =
       exp'(e1, e2)
 
     // Expression Wildcards:
-    | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
+    | (Wildcard(AnyValue), _) when Option.is_some(use_expr_wildcards) =>
       let check_value = Option.value_exn(use_expr_wildcards);
       check_value(Option.value(env2, ~default=Environment.empty), e2);
     | (EmptyHole, _) when Option.is_some(use_expr_wildcards) => true
-    | (Constructor("$e", _), _) when Option.is_some(use_expr_wildcards) =>
-      true
+    | (Wildcard(AnyExp), _) when Option.is_some(use_expr_wildcards) => true
 
     /* These variable cases are quite complicated because they account for a lot of concerns.
         * 1. Alpha equivalence :  if either of the variables are bound, we need to check if they are alpha equivalent.
@@ -355,6 +354,8 @@ let equality =
     | (Undefined, _) => false
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
+    | (Wildcard(w1), Wildcard(w2)) => w1 == w2
+    | (Wildcard(_), _) => false
     | (Atom(c1), Atom(c2)) => Atom.same(c1, c2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)

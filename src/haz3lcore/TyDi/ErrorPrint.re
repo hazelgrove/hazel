@@ -159,6 +159,8 @@ let exp_mark_to_string =
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"
   | IsDeferral(_) => "Unused deferral"
+  | IsWildcard(w) =>
+    "Wildcard " ++ Exp.wildcard_token(w) ++ " is only allowed in a filter"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"
