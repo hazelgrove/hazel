@@ -440,6 +440,16 @@ let tests = (
           | _ => false
           },
         );
+        /* and is the same module (2493/F20) */
+        check(
+          bool,
+          "parses back to an equal module",
+          true,
+          Parser.to_term(printed, ~root=Exp)
+          |> Option.value_map(~default=false, ~f=parsed =>
+               Language.Exp.fast_equal(parsed, m)
+             ),
+        );
       },
     ),
     test_case("Unit type", `Quick, () => {

@@ -524,6 +524,14 @@ let equality =
       | Ap(_)
       | Asc(_) => false
       };
+    let binds_mpat = (x, mp: TermBase.MPat.t) =>
+      switch (Annotated.term_of(mp)) {
+      | Var(y) => String.equal(x, y)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Asc(_) => false
+      };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
@@ -548,6 +556,12 @@ let equality =
     | (ModExp(_), _) => false
     | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
       mpat'(mp1, mp2) && exp'(e1, e2)
+    /* An evaluated binding with a capitalized name prints as, and so
+       equals, the literal `module X = e` (ExpToSegment). */
+    | (ModVal(x1, e1), ModuleMod(mp2, e2)) =>
+      binds_mpat(x1, mp2) && exp'(e1, e2)
+    | (ModuleMod(mp1, e1), ModVal(x2, e2)) =>
+      binds_mpat(x2, mp1) && exp'(e1, e2)
     | (ModuleMod(_, _), _) => false
     | (ModVal(x1, e1), ModVal(x2, e2)) =>
       String.equal(x1, x2) && exp'(e1, e2)
