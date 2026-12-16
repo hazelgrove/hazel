@@ -498,6 +498,45 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         make_term(abbreviate_exp(e));
       };
 
+    /* `forall p -> e` and `exists p -> e`, whose keywords are both six
+     * characters. */
+    let handle_quantifier =
+        (
+          ~keyword: string,
+          ~make_term: (Pat.t, Exp.t) => Exp.term,
+          p: Pat.t,
+          e: Exp.t,
+        )
+        : Exp.term =>
+      if (available^ < 6) {
+        available := available^ - ellipsis_cost;
+        Invalid(flat_ellipses);
+      } else if (available^ <= 6) {
+        Invalid(keyword);
+      } else if (available^ <= 7) {
+        Invalid(keyword ++ "…");
+      } else if (available^ <= 8) {
+        Invalid(keyword ++ "…→");
+      } else if (available^ <= 9) {
+        Invalid(keyword ++ "…→…");
+      } else {
+        available := available^ - 7;
+        let p' = abbreviate_pat(p);
+        if (available^ > 4) {
+          // " -> "
+          available := available^ - 4;
+          make_term(p', abbreviate_exp(e));
+        } else {
+          make_term(
+            p',
+            {
+              ...e,
+              term: indet_term,
+            },
+          );
+        };
+      };
+
     let term: Exp.term =
       switch (exp |> Exp.term_of) {
       | Fun(_p, _e, _, Some(s)) => Invalid("<" ++ s ++ ">")
@@ -1125,35 +1164,19 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         }
 
       | Forall(p, e) =>
-        if (available^ < 6) {
-          available := available^ - ellipsis_cost;
-          Invalid(flat_ellipses);
-        } else if (available^ <= 6) {
-          Invalid("forall");
-        } else if (available^ <= 7) {
-          Invalid("forall…");
-        } else if (available^ <= 8) {
-          Invalid("forall…→");
-        } else if (available^ <= 9) {
-          Invalid("forall…→…");
-        } else {
-          available := available^ - 7;
-          let p' = abbreviate_pat(p);
-          if (available^ > 4) {
-            // " -> "
-            available := available^ - 4;
-            let e' = abbreviate_exp(e);
-            Forall(p', e');
-          } else {
-            Forall(
-              p',
-              {
-                ...e,
-                term: indet_term,
-              },
-            );
-          };
-        }
+        handle_quantifier(
+          ~keyword="forall",
+          ~make_term=(p, e) => Forall(p, e),
+          p,
+          e,
+        )
+      | Exists(p, e) =>
+        handle_quantifier(
+          ~keyword="exists",
+          ~make_term=(p, e) => Exists(p, e),
+          p,
+          e,
+        )
 
       | Closure(env, exp) =>
         handle_unary(

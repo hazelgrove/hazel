@@ -322,6 +322,8 @@ and uexp_to_info_map =
       m,
     );
   };
+  let quantifier_warnings =
+    in_theorem ? [] : [Warning.Exp(QuantifierOutsideTheorem)];
   let map_m_go = (m, anas, es) => {
     let (pairs, m) =
       map_m2(
@@ -528,6 +530,24 @@ and uexp_to_info_map =
       Unknown(Internal) |> Typ.temp,
     );
 
+  /* `forall p -> e` and `exists p -> e`: a Bool, with `p` bound in `e`. */
+  let quantifier = (make_term, p, e) => {
+    let (p', _, _) = go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, p, m);
+    let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+    /* Re-analyze the binder with the body's co_ctx so its unused warning
+       sees uses in the body. */
+    let (p, p_elab, m) = go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, p, m);
+    add(
+      ~elab_term=make_term(p_elab, e_elab) |> rewrap,
+      ~elab_syn_ty=Atom(Bool) |> Typ.temp,
+      ~marks=[],
+      ~warnings=quantifier_warnings,
+      ~co_ctx=CoCtx.mk(ctx, p.ctx, e.co_ctx),
+      ~probe_targets=
+        SubexpProbeTargets.union_all([p.probe_targets, e.probe_targets]),
+      m,
+    );
+  };
   // This is the case where we aren't a singleton labeled tuple
   let default_case = () => {
     switch (term) {
@@ -2322,25 +2342,8 @@ and uexp_to_info_map =
           SubexpProbeTargets.union_all([p.probe_targets, e.probe_targets]),
         m,
       );
-    | Forall(p, e) =>
-      let (p', _, _) =
-        go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, p, m);
-      let (e, e_elab, m) =
-        go(~ctx=p'.ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
-      /* Re-analyze the binder with the body's co_ctx so its unused warning
-         sees uses in the body. */
-      let (p, p_elab, m) =
-        go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, p, m);
-      add(
-        ~elab_term=Forall(p_elab, e_elab) |> rewrap,
-        ~elab_syn_ty=Atom(Bool) |> Typ.temp,
-        ~marks=[],
-        ~warnings=in_theorem ? [] : [Warning.Exp(ForallOutsideTheorem)],
-        ~co_ctx=CoCtx.mk(ctx, p.ctx, e.co_ctx),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([p.probe_targets, e.probe_targets]),
-        m,
-      );
+    | Forall(p, e) => quantifier((p, e) => Forall(p, e), p, e)
+    | Exists(p, e) => quantifier((p, e) => Exists(p, e), p, e)
     | TypFun(utpat, body, tfname) =>
       let (name_expected_opt, item) =
         MatchedTyp.poly_pair_tolerant(ctx, ana);

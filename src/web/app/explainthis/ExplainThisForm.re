@@ -105,6 +105,7 @@ type example_id =
   | Theorem
   | Explore
   | Forall
+  | Exists
   | Yes
   | UseExp1
   | TypFunAp
@@ -308,6 +309,7 @@ type form_id =
   | DotTyp
   | Label
   | ForallExp
+  | ExistsExp
   | LabelledSumTyp
   | SumTypUnaryConstructorDef
   | SumTypNullaryConstructorDef

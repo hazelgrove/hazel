@@ -244,6 +244,17 @@ let replace =
               )
               |> rewrap;
             }
+          | Exists(p, e) =>
+            if (is_bound(p)) {
+              check_capture(exp, restrict_blacklist(p, blacklist_vars));
+              exp;
+            } else {
+              Exists(
+                p,
+                replace_exp(e, restrict_blacklist(p, blacklist_vars)),
+              )
+              |> rewrap;
+            }
           /* Variables: check if in blacklist */
           | Var(x) when List.mem(blacklist_vars, x, ~equal=String.equal) =>
             captured := true;

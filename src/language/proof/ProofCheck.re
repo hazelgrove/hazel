@@ -1273,6 +1273,7 @@ module Beta = {
       | LivelitName(_)
       | Var(_)
       | Theorem(_)
+      | Exists(_)
       | Forall(_)
       | FixF(_)
       | TyAlias(_)

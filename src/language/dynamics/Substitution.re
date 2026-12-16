@@ -117,6 +117,9 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
+        | Exists(pat, e) =>
+          let (env', pat') = in_pat(avoid, env, env, pat);
+          Exists(pat', go(avoid, env', e)) |> rewrap;
 
         // Other cases: recurse
         | Invalid(_)

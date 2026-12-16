@@ -65,6 +65,7 @@ and exp_term('a) =
    * derives from the explore's. Evaluates to `()`. */
   | Explore(exp_t('a), proof_t('a))
   | Forall(pat_t('a), exp_t('a))
+  | Exists(pat_t('a), exp_t('a))
   | FixF(pat_t('a), exp_t('a), option(Environment.t(exp_t('a))))
   | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
   | Use(typ_t('a), exp_t('a))
@@ -344,6 +345,8 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
           Explore(map_exp_annotation(f, e), map_proof_annotation(f, pf))
         | Forall(p, e) =>
           Forall(map_pat_annotation(f, p), map_exp_annotation(f, e))
+        | Exists(p, e) =>
+          Exists(map_pat_annotation(f, p), map_exp_annotation(f, e))
         | FixF(p, e, _) =>
           FixF(map_pat_annotation(f, p), map_exp_annotation(f, e), None)
         | TyAlias(p, t, e) =>
@@ -919,6 +922,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let forall = (~ann=?, p, e): exp_t(DefaultAnnotation.t) => {
       term: Forall(p, e),
+      annotation: default_annotation(ann),
+    };
+    let exists = (~ann=?, p, e): exp_t(DefaultAnnotation.t) => {
+      term: Exists(p, e),
       annotation: default_annotation(ann),
     };
     let fix_f = (~ann=?, p, e, env): exp_t(DefaultAnnotation.t) => {
