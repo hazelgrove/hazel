@@ -126,6 +126,11 @@ let message =
         ++ " in the goal. Matches count from 0.",
       ),
     ]
+  | ImpliedByInFocus => [
+      text(
+        "A step inside `at` must give back a part equal to the one it was given. Move `<==` outside the `at`.",
+      ),
+    ]
   | NothingToStep => [
       text(
         "Nothing to evaluate at the root of the goal. Focus on a subterm with `at`.",

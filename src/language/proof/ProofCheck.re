@@ -42,6 +42,7 @@ let record =
       ~auto_incoming: list((string, Exp.t))=[],
       ~auto_outgoing: list((Exp.t, string))=[],
       ~obligations: list(Obligation.t)=[],
+      ~relation=Relation.Equal,
       id: Id.t,
       incoming: option(Exp.t),
       outgoing: option(Exp.t),
@@ -55,12 +56,20 @@ let record =
       auto_incoming,
       auto_outgoing,
       outgoing,
+      relation,
       marks,
       obligations,
       ctx,
     },
     m,
   );
+
+/* The relation a checked proof recorded between its goals. */
+let relation_of = (m: ProofMap.t, p: Proof.t): Relation.t =>
+  switch (ProofMap.lookup(Proof.rep_id(p), m)) {
+  | Some({relation, _}) => relation
+  | None => Equal
+  };
 
 let is_true = ProofMap.is_bool(true);
 
@@ -491,12 +500,16 @@ module Axiom = {
       (
         ~statics: ProofStatics.t,
         ~ctx: SemanticCtx.t,
+        ~expected=Relation.Equal,
         ~direction: Direction.t,
         ~equality: string,
         ~instantiation: option((Var.t, Exp.t))=None,
         goal: Exp.t,
       )
-      : result((Exp.t, list(Exp.t), list((Var.t, Exp.t))), ProofMark.t) => {
+      : result(
+          (Exp.t, list(Exp.t), list((Var.t, Exp.t)), Relation.t),
+          ProofMark.t,
+        ) => {
     open Result.Syntax;
     let env = SemanticCtx.get_env(ctx);
     let proof_ctx =
@@ -508,6 +521,14 @@ module Axiom = {
     let* rule =
       ProofCtx.lookup_rule(equality, proof_ctx)
       |> Result.of_option(~error=ProofMark.UnknownEquality(equality));
+    /* Asked to imply the goal, a rule `A ==> B` turns the goal `B` into
+     * `A`: its assumptions become the goal instead of obligations. */
+    let implication =
+      switch (expected, direction) {
+      | (ImpliedBy, Right) => Some(ProofRule.implication(rule))
+      | (ImpliedBy, Left)
+      | (Equal, _) => None
+      };
     /* A cited rule with a boolean conclusion `P` reads as `P == true`.
      * `~statics` settles conclusions whose shape doesn't (a plain
      * variable, a Bool-typed application). */
@@ -533,21 +554,30 @@ module Axiom = {
     /* An explicit citation names the direction, so the boolean reading's
      * `true |-> P` direction is offered here although rule discovery
      * suppresses it. */
-    let (l, r) =
-      ProofRule.Rewrite.matches(
-        ~statics,
-        ~env,
-        ~bindings?,
-        ~reverse=true,
-        rule,
-        goal,
-      );
-    let rewrite =
-      switch (direction) {
-      | Direction.Left => l
-      | Direction.Right => r
+    let rewrite = (relation: Relation.t, rule: ProofRule.t) => {
+      let (l, r) =
+        ProofRule.Rewrite.matches(
+          ~statics,
+          ~env,
+          ~bindings?,
+          ~reverse=true,
+          rule,
+          goal,
+        );
+      (
+        switch (direction) {
+        | Direction.Left => l
+        | Direction.Right => r
+        }
+      )
+      |> Option.map(~f=m => (relation, rule, m));
+    };
+    let matched =
+      switch (Option.bind(implication, ~f=rewrite(ImpliedBy))) {
+      | Some(_) as m => m
+      | None => rewrite(Equal, rule)
       };
-    switch (rewrite) {
+    switch (matched) {
     | None =>
       Error(
         RuleDoesNotApply({
@@ -555,9 +585,9 @@ module Axiom = {
           direction,
         }),
       )
-    | Some((_, mctx)) when ProofRule.Rewrite.has_unassigned(mctx) =>
+    | Some((_, _, (_, mctx))) when ProofRule.Rewrite.has_unassigned(mctx) =>
       Error(UnderdeterminedInstantiation({equality: equality}))
-    | Some((w, mctx)) =>
+    | Some((relation, rule, (w, mctx))) =>
       let conditions =
         List.map(~f=MatchExp.substitute_exp(mctx), rule.assumptions);
       let instantiations =
@@ -565,7 +595,7 @@ module Axiom = {
           ~f=((n, (_, assigned))) => Option.map(~f=e => (n, e), assigned),
           mctx,
         );
-      Ok((Exp.replace_all_ids(w), conditions, instantiations));
+      Ok((Exp.replace_all_ids(w), conditions, instantiations, relation));
     };
   };
 
@@ -577,12 +607,13 @@ module Axiom = {
         ~statics: ProofStatics.t,
         ~ctx: SemanticCtx.t,
         ~origin: Id.t,
+        ~expected: Relation.t,
         ~direction: Direction.t,
         ~equality: Exp.t,
         ~instantiation: option((Exp.t, Exp.t)),
         goal: Exp.t,
       )
-      : result((step_result, list(Obligation.t)), ProofMark.t) => {
+      : result((step_result, list(Obligation.t), Relation.t), ProofMark.t) => {
     open Result.Syntax;
     let* equality =
       ProofSyntax.exp_to_name(equality)
@@ -605,8 +636,16 @@ module Axiom = {
           )
         }
       };
-    let* (out, conditions, instantiations) =
-      apply(~statics, ~ctx, ~direction, ~equality, ~instantiation, goal);
+    let* (out, conditions, instantiations, relation) =
+      apply(
+        ~statics,
+        ~ctx,
+        ~expected,
+        ~direction,
+        ~equality,
+        ~instantiation,
+        goal,
+      );
     let cited = Ctx.lookup_theorem(SemanticCtx.get_ctx(ctx), equality);
     let holds_at_every_term =
       switch (cited) {
@@ -654,6 +693,7 @@ module Axiom = {
           (domain_conditions, standardness),
         )
       @ citation,
+      relation,
     ));
   };
 };
@@ -1345,7 +1385,8 @@ let check_rewrite =
       ~id: Id.t,
       incoming: option(Exp.t),
       apply:
-        Exp.t => result((step_result, list(Obligation.t)), ProofMark.t),
+        Exp.t =>
+        result((step_result, list(Obligation.t), Relation.t), ProofMark.t),
     )
     : (option(Exp.t), ProofMap.t) =>
   switch (incoming) {
@@ -1362,7 +1403,7 @@ let check_rewrite =
     )
   | Some(goal) =>
     switch (apply(goal)) {
-    | Ok(({auto_incoming, auto_outgoing, outgoing}, obligations)) =>
+    | Ok(({auto_incoming, auto_outgoing, outgoing}, obligations, relation)) =>
       let outgoing = Some(outgoing);
       (
         outgoing,
@@ -1371,6 +1412,7 @@ let check_rewrite =
           ~auto_incoming,
           ~auto_outgoing,
           ~obligations,
+          ~relation,
           id,
           incoming,
           outgoing,
@@ -1383,6 +1425,12 @@ let check_rewrite =
       )
     }
   };
+
+let equal_step = ((result, obligations)) => (
+  result,
+  obligations,
+  Relation.Equal,
+);
 
 /* What each case of a split gets besides its pattern's bindings: for
  * `cases`, the case equation `scrut == pat` as `case_eq`; for
@@ -1400,6 +1448,7 @@ let rec check =
           ~step: step_fn,
           ~statics: ProofStatics.t,
           ~ctx: SemanticCtx.t,
+          ~expected=Relation.Equal,
           incoming: option(Exp.t),
           proof: Proof.t,
         )
@@ -1427,14 +1476,20 @@ let rec check =
       ),
     )
   | Seq(p1, p2) =>
-    let (out1, m1) = check(~step, ~statics, ~ctx, incoming, p1);
-    let (out2, m2) = check(~step, ~statics, ~ctx, out1, p2);
-    (out2, record(~ctx, id, incoming, out2, ProofMap.union(m1, m2)));
+    let (out1, m1) = check(~step, ~statics, ~ctx, ~expected, incoming, p1);
+    let (out2, m2) = check(~step, ~statics, ~ctx, ~expected, out1, p2);
+    let m = ProofMap.union(m1, m2);
+    let relation = Relation.compose(relation_of(m, p1), relation_of(m, p2));
+    (out2, record(~ctx, ~relation, id, incoming, out2, m));
   /* The parens node records the inner step's outgoing too, so the UI can
    * key off either id. */
   | Parens(p) =>
-    let (out, m) = check(~step, ~statics, ~ctx, incoming, p);
-    (out, record(~ctx, id, incoming, out, m));
+    let (out, m) = check(~step, ~statics, ~ctx, ~expected, incoming, p);
+    (out, record(~ctx, ~relation=relation_of(m, p), id, incoming, out, m));
+  | ImpliedBy(p) =>
+    let (out, m) =
+      check(~step, ~statics, ~ctx, ~expected=ImpliedBy, incoming, p);
+    (out, record(~ctx, ~relation=ImpliedBy, id, incoming, out, m));
   | AxiomStep({direction, equality, instantiation}) =>
     check_rewrite(
       ~ctx,
@@ -1445,24 +1500,21 @@ let rec check =
         ~statics,
         ~ctx,
         ~origin=id,
+        ~expected,
         ~direction,
         ~equality,
         ~instantiation,
       ),
     )
   | AlgebriteStep(replacement) =>
-    check_rewrite(
-      ~ctx,
-      ~id,
-      incoming,
-      Algebra.check(~step, ~statics, ~ctx, ~origin=id, ~replacement),
+    check_rewrite(~ctx, ~id, incoming, goal =>
+      Algebra.check(~step, ~statics, ~ctx, ~origin=id, ~replacement, goal)
+      |> Result.map(~f=equal_step)
     )
   | EvalStep =>
-    check_rewrite(
-      ~ctx,
-      ~id,
-      incoming,
-      Eval.check(~step, ~env=SemanticCtx.get_env(ctx)),
+    check_rewrite(~ctx, ~id, incoming, goal =>
+      Eval.check(~step, ~env=SemanticCtx.get_env(ctx), goal)
+      |> Result.map(~f=equal_step)
     )
   | Focus({index, selector, body}) =>
     check_focus(
@@ -1556,8 +1608,8 @@ and check_subgoal =
 /* `at <selector> index <n> do <body> end`: the body is a chain of its
  * own whose incoming goal is the selected occurrence, and the focus's
  * outgoing is the goal with that occurrence replaced by the body's
- * outgoing. Every step of the body relates its goals by `==`, so by
- * congruence the replaced goal equals the incoming one. The body's
+ * outgoing. The body has to relate its goals by `==`: by congruence the
+ * replaced goal then equals the incoming one. A `<==` body is marked. The body's
  * outgoing keeps its ids in the result; its ids are the occurrence's own
  * or fresh, since every rewrite step freshens what it writes.
  *
@@ -1663,12 +1715,23 @@ and check_focus =
         Some(Occurrence.exp(target)),
         body,
       );
-    let outgoing =
-      switch (out_body) {
-      | Some(out) => Some(Occurrence.replace(target, goal, out))
-      | None => incoming
-      };
-    (outgoing, record(~ctx, id, incoming, outgoing, m));
+    switch (out_body, relation_of(m, body)) {
+    | (Some(out), Equal) =>
+      let outgoing = Some(Occurrence.replace(target, goal, out));
+      (outgoing, record(~ctx, id, incoming, outgoing, m));
+    | (Some(_), ImpliedBy) => (
+        incoming,
+        record(
+          ~ctx,
+          ~marks=[ProofMark.ImpliedByInFocus],
+          id,
+          incoming,
+          incoming,
+          m,
+        ),
+      )
+    | (None, _) => (incoming, record(~ctx, id, incoming, incoming, m))
+    };
   };
 }
 
@@ -1895,6 +1958,7 @@ and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
     record(
       ~ctx,
       ~obligations=sub_obligations @ body_obligations,
+      ~relation=relation_of(m_body, body),
       id,
       incoming,
       out_body,
@@ -2069,7 +2133,17 @@ and check_alias = (~step, ~statics, ~ctx, ~id, incoming, x, e, body) => {
       };
     let (out_body, m) =
       check(~step, ~statics, ~ctx=body_ctx, incoming, body);
-    (out_body, record(~ctx, id, incoming, out_body, m));
+    (
+      out_body,
+      record(
+        ~ctx,
+        ~relation=relation_of(m, body),
+        id,
+        incoming,
+        out_body,
+        m,
+      ),
+    );
   };
 }
 

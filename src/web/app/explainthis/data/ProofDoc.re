@@ -71,6 +71,33 @@ let seq = (~fst_id: Id.t, ~snd_id: Id.t): Simple.t => {
   };
 };
 
+let implied_by = (~body_id: Id.t): Simple.t => {
+  let bd = proof("step");
+  {
+    group_id: ProofImpliedByStep,
+    form_id: ProofImpliedByStep,
+    abstract: (
+      [mk_implied_by([]), space(), bd],
+      [(Piece.id(bd), body_id)],
+    ),
+    explanation:
+      sprintf(
+        "Lets the [*step*](%s) replace the goal with one that implies it, rather than one equal to it: a chain that reaches `true` from there still proves the goal. A `rewrite` citing an implication `A ==> B` here turns the goal `B` into `A`: `A` is the goal now, not a side condition. The values the rule's variables are set to must still be standard, as for any `rewrite`. Inside an `at`, a step must give back a part equal to the one it was given, so `<==` is refused there.",
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofImpliedBy1,
+        term:
+          mk_example(
+            "theorem t = forall b: Bool -> forall c: Bool -> (b ==> c) ==> b ==> c proof assume h = b ==> c => assume hb = b => <== rewrite h end; rewrite hb end in 0",
+          ),
+        message: "`<== rewrite h` turns the goal `c` into `b`, which implies it by `h`. Then `hb` rewrites `b` to `true`.",
+      },
+    ],
+  };
+};
+
 // Citation: rewrite / rewriteleft, with and without `with`
 
 let axiom = (~name_id: Id.t): Simple.t => {
@@ -580,6 +607,7 @@ let rec single = (p: Proof.t): Simple.t =>
   /* Grouping only: explain the form inside the parens. */
   | Parens(inner) => single(inner)
   | Seq(p1, p2) => seq(~fst_id=Proof.rep_id(p1), ~snd_id=Proof.rep_id(p2))
+  | ImpliedBy(body) => implied_by(~body_id=Proof.rep_id(body))
   | AxiomStep({direction, equality, instantiation}) =>
     let name_id = Exp.rep_id(equality);
     switch (direction, instantiation) {

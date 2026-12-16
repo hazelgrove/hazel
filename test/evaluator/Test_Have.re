@@ -260,7 +260,8 @@ let rec find_have = (p: Proof.t): option(Proof.t) =>
   | Alias(_, _, b)
   | Generalize(_, b)
   | Revert(_, _, b)
-  | Parens(b) => find_have(b)
+  | Parens(b)
+  | ImpliedBy(b) => find_have(b)
   | Cases(_, cases)
   | Induction(_, cases) =>
     List.fold_left(

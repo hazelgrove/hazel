@@ -123,6 +123,7 @@ open AST
 
 (* Prover forms *)
 %token IMPLIES
+%token IMPLIED_BY
 %token FORALL
 %token THEOREM
 %token PROOF
@@ -161,6 +162,9 @@ open AST
 
 /* Flat sequences - tighter than structural forms */
 %right SEMI_COLON
+
+/* `<== <proof>` binds tighter than `;`: `<== a; b` relates `a` alone. */
+%nonassoc PROOF_RELATION
 
 /* Module item expression reduction: higher than SEMI_COLON so that inside
    module bodies, the parser reduces exp to modItemExp rather than shifting
@@ -546,6 +550,7 @@ proof:
     | QUESTION { EmptyHoleProof }
     | pf1 = proof; SEMI_COLON; pf2 = proof { ProofSeq(pf1, pf2) }
     | OPEN_PAREN; pf = proof; CLOSE_PAREN { ParenProof(pf) }
+    | IMPLIED_BY; pf = proof { ProofImpliedBy(pf) } %prec PROOF_RELATION
     | FORALL; p = pat; EQUAL_ARROW; pf = proof { ProofForall(p, pf) } %prec PROOF_PRE
     | ASSUME; x = name; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAssumeNamed(VarPat(x), e, pf) } %prec PROOF_PRE
     | ALIAS; x = pat; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAlias(x, e, pf) } %prec PROOF_PRE

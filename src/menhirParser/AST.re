@@ -196,6 +196,8 @@ and proof =
   | EmptyHoleProof
   | ProofSeq(proof, proof)
   | ParenProof(proof)
+  /* `<== <proof>` */
+  | ProofImpliedBy(proof)
   | ProofForall(pat, proof)
   /* `assume <name> = <exp> => <proof>`: hypothesize <exp> as the fact
      <name>. */

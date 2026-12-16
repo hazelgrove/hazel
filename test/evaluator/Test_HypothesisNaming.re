@@ -63,6 +63,7 @@ let rec find_revert = (p: Proof.t): option(Proof.t) =>
     | None => find_revert(b)
     }
   | Parens(b)
+  | ImpliedBy(b)
   | Forall(_, b)
   | Assume(_, _, b)
   | Alias(_, _, b)
