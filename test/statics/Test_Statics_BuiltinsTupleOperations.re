@@ -1405,6 +1405,59 @@ module PositionalArguments = {
       ]
     )
     @ [
+      /* A stuck call keeps the builtin value as its head, and the result
+         pane checks it again (#3289) */
+      test_case(
+        "A builtin value at the head gets the builtin's statics",
+        `Quick,
+        () => {
+          let call = args =>
+            messages(
+              statics(
+                Language.IdTagged.FreshGrammar.Exp.(
+                  ap(Forward, builtin_fun("project_labels"), tuple(args))
+                ),
+              ),
+            );
+          check(
+            Alcotest.list(Alcotest.string),
+            "a backtick label argument is a label",
+            [],
+            Language.IdTagged.FreshGrammar.Exp.(
+              call([
+                tuple_entries([
+                  labeled("a", int(1)),
+                  labeled("b", int(2)),
+                ]),
+                label_lit("a"),
+                empty_hole(),
+              ])
+            ),
+          );
+          check(
+            Alcotest.list(Alcotest.string),
+            "a named argument's label is reported",
+            [unexpected("tup")],
+            Language.IdTagged.FreshGrammar.Exp.(
+              messages(
+                statics(
+                  ap(
+                    Forward,
+                    builtin_fun("project_labels"),
+                    tuple_entries([
+                      labeled(
+                        "tup",
+                        tuple_entries([labeled("a", int(1))]),
+                      ),
+                      Language.Grammar.Unlabeled(label_lit("a")),
+                    ]),
+                  ),
+                ),
+              )
+            ),
+          );
+        },
+      ),
       test_case("group_by_label reports a named argument's label", `Quick, () =>
         reports(
           "group_by_label([(a=\"x\", b=1)], pivot=`a`)",

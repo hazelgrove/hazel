@@ -11,6 +11,21 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+/* The custom statics of a call's head: a builtin named by a variable, or
+   the builtin value itself, which a stuck call keeps as its head after
+   evaluation (#3289) */
+let custom_statics_of_head =
+    (ctx: Ctx.t, fn: Exp.t): option(Ctx.custom_statics) =>
+  switch (Exp.strip_wrappers(fn).term) {
+  | Var(v) =>
+    Ctx.lookup_var(ctx, v)
+    |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
+  | BuiltinFun(name) =>
+    Ctx.lookup_var(Builtins.ctx_init(None), name)
+    |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
+  | _ => None
+  };
+
 let rec any_to_info_map =
         (
           ~ctx: Ctx.t,
@@ -1529,13 +1544,7 @@ and uexp_to_info_map =
         }
       | _ =>
         /* If this is a builtin with custom statics */
-        let custom_statics =
-          switch (Exp.strip_wrappers(fn).term) {
-          | Var(v) =>
-            Ctx.lookup_var(ctx, v)
-            |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
-          | _ => None
-          };
+        let custom_statics = custom_statics_of_head(ctx, fn);
 
         /* This logic lets us treat constructors differently to functions in
            terms of error localization */
@@ -1638,13 +1647,7 @@ and uexp_to_info_map =
       };
     | DeferredAp(fn, args) =>
       /* If this is a builtin with custom statics */
-      let custom_statics =
-        switch (Exp.strip_wrappers(fn).term) {
-        | Var(v) =>
-          Ctx.lookup_var(ctx, v)
-          |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
-        | _ => None
-        };
+      let custom_statics = custom_statics_of_head(ctx, fn);
 
       /* This logic lets us treat constructors differently to functions in
          terms of error localization */
