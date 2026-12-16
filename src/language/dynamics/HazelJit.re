@@ -712,6 +712,8 @@ let rec model_literal = (e: Exp.t): bool =>
     | _ => false
     };
   | Parens(e)
+  /* (a use showing its syntax holds it as one splice) */
+  | Splice(e)
   | Asc(e, _) => model_literal(e)
   | _ => false
   };

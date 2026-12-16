@@ -124,9 +124,13 @@ let warn = (why: string) => {
    as Statics folds a probed use's (UserLivelit.instrument_view), for this compiled run only: the model bound once to
    %model, a parameter when it is a literal, and def.view(%model) sampled at the projector's id. A use already folded
    (probed) has another shape and is left as it is. */
+/* (a Splice too: a use showing its syntax, the eye, holds it as one splice. Not seen through, a revealed use's model
+   was no parameter of the run, so a foreign use's checkpoint had nowhere to give the store's state, and the next
+   click wrote the whole store into the text; Matthew's Foreign slide, 2026-12-16) */
 let rec strip = (e: Exp.t): Exp.t =>
   switch (Exp.term_of(e)) {
   | Parens(e)
+  | Splice(e)
   | Asc(e, _) => strip(e)
   | _ => e
   };
@@ -227,6 +231,7 @@ let set = (e: Exp.t, term: Exp.term): Exp.t => {
 let rec with_model = (e: Exp.t, m: Exp.t): option(Exp.t) =>
   switch (Exp.term_of(e)) {
   | Parens(x) => Option.map(x => set(e, Parens(x)), with_model(x, m))
+  | Splice(x) => Option.map(x => set(e, Splice(x)), with_model(x, m))
   | Asc(x, t) => Option.map(x => set(e, Asc(x, t)), with_model(x, m))
   | Match(scrut, [(p, body), ...rest]) =>
     Option.map(
@@ -240,6 +245,7 @@ let rec with_model = (e: Exp.t, m: Exp.t): option(Exp.t) =>
 and with_arg = (e: Exp.t, m: Exp.t): option(Exp.t) =>
   switch (Exp.term_of(e)) {
   | Parens(x) => Option.map(x => set(e, Parens(x)), with_arg(x, m))
+  | Splice(x) => Option.map(x => set(e, Splice(x)), with_arg(x, m))
   | Asc(x, t) => Option.map(x => set(e, Asc(x, t)), with_arg(x, m))
   | Ap(Forward, f, _) => Some(set(e, Ap(Forward, f, m)))
   | _ => None
