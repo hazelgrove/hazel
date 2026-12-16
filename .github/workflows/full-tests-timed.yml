@@ -22,7 +22,7 @@ jobs:
         run: |
           lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' '
       - name: Run tests (as checks.yml's Full tests does, with 330 minutes)
-        run: make ci
+        run: HAZEL_STAMP="$GITHUB_WORKSPACE/stamped.log" make ci
         timeout-minutes: 330
       - name: hazel-jit's trail
         if: ${{ always() }}
@@ -31,26 +31,28 @@ jobs:
         if: ${{ always() }}
         run: |
           python3 - <<'PY' | tee timing.txt >> "$GITHUB_STEP_SUMMARY"
-          import glob, xml.etree.ElementTree as ET
-          files = glob.glob("_build/default/test/junit_tests*.xml")
-          if not files:
-              print("no junit report: the run did not finish"); raise SystemExit
-          suites, cases = {}, []
-          for f in files:
-              for ts in ET.parse(f).getroot().iter("testsuite"):
-                  for tc in ts.iter("testcase"):
-                      t = float(tc.get("time") or 0)
-                      s = tc.get("classname") or ts.get("name") or "?"
-                      suites[s] = suites.get(s, 0.0) + t
-                      cases.append((t, s, tc.get("name")))
-          total = sum(suites.values())
-          print(f"## Full tests, timed: {len(cases)} tests, {total / 60:.1f} minutes in tests\n")
+          import re, os
+          if not os.path.exists("stamped.log"):
+              print("no stamped log"); raise SystemExit
+          rows, prev = [], None
+          for line in open("stamped.log", encoding="utf-8", errors="replace"):
+              m = re.match(r"(\d+) (.*)", line)
+              if not m: continue
+              t, rest = int(m.group(1)), m.group(2)
+              if prev is None: prev = t
+              r = re.search(r"\[(OK|FAIL|SKIP)\]\s+(\S+)\s+(\d+)\s+(.*?)\.*\s*$", rest)
+              if r:
+                  rows.append((t - prev, r.group(2), r.group(4).strip(), r.group(1))); prev = t
+          suites = {}
+          for d, s, n, k in rows: suites[s] = suites.get(s, 0) + d
+          total = sum(suites.values()) or 1
+          print(f"## Full tests, timed by the clock: {len(rows)} result lines, {total / 60:.1f} minutes between them\n")
           print("| suite | minutes | share |\n|---|---|---|")
-          for s, t in sorted(suites.items(), key=lambda kv: -kv[1])[:25]:
-              print(f"| {s} | {t / 60:.1f} | {100 * t / total:.0f}% |")
-          print("\n| test | suite | seconds |\n|---|---|---|")
-          for t, s, n in sorted(cases, reverse=True)[:40]:
-              print(f"| {n} | {s} | {t:.0f} |")
+          for s, d in sorted(suites.items(), key=lambda kv: -kv[1])[:30]:
+              print(f"| {s} | {d / 60:.1f} | {100 * d / total:.0f}% |")
+          print("\n| test | suite | seconds | result |\n|---|---|---|---|")
+          for d, s, n, k in sorted(rows, reverse=True)[:50]:
+              print(f"| {n} | {s} | {d} | {k} |")
           PY
           cat timing.txt
       - uses: actions/upload-artifact@v4
@@ -59,6 +61,7 @@ jobs:
           name: full-tests-timed
           path: |
             timing.txt
+            stamped.log
             _build/default/test/junit_tests*.xml
             _build/default/test/hazel-jit-trail.txt
           if-no-files-found: ignore

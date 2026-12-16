@@ -22,4 +22,13 @@ if [ -z "$IDB_STUB" ] || [ -z "$TEST_JS" ]; then
   : "${TEST_JS:=$BUILD_DIR/haz3ltest.bc.js}"
 fi
 
+# (trial/1018-ci-timing) HAZEL_STAMP=<file>: every output line stamped with the clock as it arrives, kept in the
+# file, so the gaps between the tests' result lines say how long each took (junit's times are all zero)
+if [ -n "$HAZEL_STAMP" ]; then
+  set -o pipefail
+  node --stack-size=8192 --require "$IDB_STUB" "$TEST_JS" "$@" 2>&1 \
+    | awk '{ print systime(), $0; fflush() }' | tee "$HAZEL_STAMP"
+  exit $?
+fi
+
 exec node --stack-size=8192 --require "$IDB_STUB" "$TEST_JS" "$@"
