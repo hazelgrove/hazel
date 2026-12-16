@@ -314,6 +314,12 @@ let tests =
             );
           },
         ),
+        test_case("Labeled tuple pattern", `Quick, () => {
+          introduction_test(
+            "let x : (a=Int, Int) -> Int = fun ? -> 1 in x",
+            "let x : (a=Int, Int) -> Int = fun (a=?, ?) -> 1 in x",
+          )
+        }),
         test_case("Tuple Pattern already parenthesized", `Quick, () => {
           introduction_test(
             "let x : (Int, Int) -> Int = fun (?) -> 1 in x",
