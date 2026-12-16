@@ -1259,21 +1259,23 @@ let test_unchecked_member_fits_beside_extra =
   Alcotest.test_case(
     "A constructor-pattern member that fits leaves only the extra member reported",
     `Quick,
-    () =>
-    Alcotest.(check(bool))(
-      "only extra-member marks",
-      true,
-      List.for_all(
-        ~f=
-          fun
-          | Language.Mark.ModuleExtraMembers(["z"]) => true
-          | _ => false,
-        marks_of(
-          {|type T = + A(Bool) in let m : { let x : Bool } = { let A(x) = A(true); let z = 2 } in m.x && true|},
+    ()
+    /* A node is listed once per id it has, so marks repeat. */
+    =>
+      Alcotest.(check(list(string)))(
+        "only the extra-member mark",
+        [Language.Mark.show(ModuleExtraMembers(["z"]))],
+        List.dedup_and_sort(
+          ~compare=String.compare,
+          List.map(
+            ~f=Language.Mark.show,
+            marks_of(
+              {|type T = + A(Bool) in let m : { let x : Bool } = { let A(x) = A(true); let z = 2 } in m.x && true|},
+            ),
+          ),
         ),
-      ),
-    )
-  );
+      )
+    );
 
 let test_type_member_mismatch_mark =
   has_mark_test(
