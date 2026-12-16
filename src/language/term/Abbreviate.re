@@ -1259,6 +1259,15 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         available := available^ - 10; // "module " " = "
         ModuleMod(abbreviate_mpat(mp), abbreviate_exp(e));
       }
+    /* A capitalized name prints as a `module` item (ExpToSegment). */
+    | ModVal(x, e) when Token.is_ctr(x) =>
+      if (available^ <= 9) {
+        Invalid(flat_ellipses);
+      } else {
+        available := available^ - 10; // "module " " = "
+        let x' = abbreviate_str(available^, x);
+        ModVal(x', abbreviate_exp(e));
+      }
     | ModVal(x, e) =>
       if (available^ <= 5) {
         Invalid(flat_ellipses);

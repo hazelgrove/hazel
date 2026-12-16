@@ -642,6 +642,27 @@ let module_abbreviation_tests = [
       );
     },
   ),
+  /* An evaluated member with a capitalized name prints as the `module`
+     item it came from, and is abbreviated as that item is (2493/F19). */
+  test_case(
+    "module value abbreviation counts a module member's keyword against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let rendered = (item, budget) =>
+        render_exp(
+          run_abbreviation(~available=budget, Exp.module_([item])),
+        );
+      List.iter(List.range(6, 20), ~f=budget => {
+        check(
+          Alcotest.string,
+          Printf.sprintf("within %d", budget),
+          rendered(Mod.module_mod(MPat.var("N"), Exp.int(1)), budget),
+          rendered(Language.Mod.fresh(ModVal("N", Exp.int(1))), budget),
+        )
+      });
+    },
+  ),
   /* ===== MODULE EXPRESSION (ModuleExp) ABBREVIATION TESTS ===== */
   test_case(
     "ModuleExp abbreviates def and body",
