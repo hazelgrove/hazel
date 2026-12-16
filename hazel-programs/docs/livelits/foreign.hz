@@ -1,89 +1,100 @@
-# Foreign: data beside the program, queried by ordinary Hazel #
+# Foreign: data beside the program #
 
-# A livelit's model is normally written in the program: each change #
-# rewrites the use's text, and Hazel checks and runs it again. A #
-# FOREIGN use keeps its data beside the program instead, in the #
-# editor's store, under a key the text names: #
+# This tape is a cellular automaton: each click adds rows of 128 cells. #
+# After a few clicks it holds tens of thousands of cells. Written into #
+# the program's text, as a livelit's model normally is, every click #
+# would rewrite all of them, and Hazel would check and run it all again. #
 
-#     ^birds(foreign(key, snapshot)) #
+# So this use is FOREIGN. The text below names a key and a small #
+# snapshot; the editor keeps the live data beside the program, under #
+# that key: #
 
-# The data is an ordinary Hazel value: here a labeled tuple holding a #
-# title and a list of pairs, a small database. The program reads it #
-# with ordinary Hazel: a labeled field (db.rows), a tuple's component #
-# (fst), a position in a list (nth), and list functions (filter, #
-# length; with the standard library, PR 2687, List.filter and so on). #
-# Later, when the data lives in another database or machine, the same #
-# forms can be translated to that system's queries; for now the #
-# database is a Hazel value. #
+#     ^tape(foreign(key, snapshot)) #
 
-# ---- The data: a title, and a list of sightings (bird, how many) ---- #
+type Grid = [[Bool]] in
 
-type Db = (title = String, rows = [(String, Float)]) in
+# foreign is this slide's own function, not a builtin: to the program #
+# it is the identity on its snapshot. The editor recognizes a use #
+# written with it #
 
-# ---- The livelit: buttons that add a sighting, and the table ---- #
+let foreign = fun (key : String, snapshot) -> snapshot in
 
-let ^birds = {
-  type Model = Db;
-  type Action = + Saw(String);
+# ---- The livelit: rows of cells, newest first ---- #
 
-  # What a use means to the program: the data, asked for with how #
-  # stale an answer may be, in seconds #
-  type Expansion = Float -> Db;
+let ^tape = {
+  type Model = Grid;
+  type Action = + Grow(Int);
 
-  # The store starts from init, not from the use's snapshot, so the two #
-  # agree here #
-  let init = Pure((title = "sightings", rows = [("wren", 1.), ("robin", 1.)]));
+  # To the program, a use is the grid, asked for with how stale an #
+  # answer may be, in seconds #
+  type Expansion = Float -> Grid;
 
-  let update = fun m : Model -> fun a : Action ->
-    Pure(case a | Saw(b) => (title = m.title, rows = (b, 1.) :: m.rows) end);
+  # Rule 30: a cell's next state, from its left neighbor, itself and #
+  # its right neighbor #
+  let rule : (Bool, Bool, Bool) -> Bool = fun (a, b, c) -> if a then !(b || c) else b || c;
 
-  let button = fun b : String -> Html.button([Attr.on_click(Saw(b))], [Html.text("saw a " ++ b)]);
+  # The row after a row; a is the cell to the left #
+  let next : (Bool, [Bool]) -> [Bool] = fun (a, cells) ->
+    case cells
+    | [] => []
+    | b :: rest => (case rest | [] => rule(a, b, false) | c :: _ => rule(a, b, c) end) :: next(b, rest)
+    end;
+
+  let grow : (Grid, Int) -> Grid = fun (g, n) ->
+    if n <= 0 then g else
+    case g | [] => g | row :: _ => grow(next(false, row) :: g, n - 1) end;
+
+  # The first row: 128 cells, one alive in the middle #
+  let first : Int -> [Bool] = fun i -> if i >= 128 then [] else (i == 64) :: first(i + 1);
+
+  let init = Pure([first(0)]);
+
+  let update = fun m : Model -> fun a : Action -> Pure(case a | Grow(n) => grow(m, n) end);
+
+  # The view draws the newest 48 rows, one line of text each #
+  let line : [Bool] -> String = fun cells ->
+    case cells | [] => "" | c :: rest => (if c then "█" else " ") ++ line(rest) end;
+
+  let newest : (Grid, Int) -> Grid = fun (g, n) ->
+    case g | [] => [] | row :: rest => if n <= 0 then [] else row :: newest(rest, n - 1) end;
 
   let view = fun m : Model -> Pure(
-    Html.div([Attr.style([("display", "flex"), ("gap", "0.5em"), ("align-items", "center"), ("font-family", "system-ui, sans-serif")])], [
-      button("robin"), button("wren"), button("heron"),
-      Html.text(string_of_int(length(m.rows)) ++ " rows in the store")
+    Html.div([Attr.style([("font-family", "system-ui, sans-serif")])], [
+      Html.div([Attr.style([("display", "flex"), ("gap", "0.5em"), ("align-items", "center")])], [
+        Html.button([Attr.on_click(Grow(1))], [Html.text("1 row")]),
+        Html.button([Attr.on_click(Grow(100))], [Html.text("100 rows")]),
+        Html.text(string_of_int(length(m) * 128) ++ " cells in the store")
+      ]),
+      Html.div([Attr.style([("display", "flex"), ("flex-direction", "column-reverse"), ("font-family", "monospace"),
+                            ("font-size", "10px"), ("line-height", "6px"), ("white-space", "pre"), ("margin-top", "8px")])],
+        map(newest(m, 48), fun row -> Html.div([], [Html.text(line(row))])))
     ]));
 
   let expand = Functional(fun m : Model -> fun (_stale : Float) -> m);
 
-  let shape = Inline(60)
+  let shape = Block(80, 18)
 } in
 
-# ---- foreign: the slide's own function, not a builtin ---- #
-# To the program it is the identity on its snapshot, so the text stays #
-# a valid, checked program; the editor recognizes a use written with #
-# it, and keeps the live data under the key (a UUID written here) #
+# ---- The use: a key, and a snapshot of one row of one cell ---- #
+# Click the livelit's buttons. This text never changes #
 
-let foreign = fun (key : String, snapshot) -> snapshot in
+let tape = ^^livelit(^tape(foreign("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true]]))) in
 
-# ---- A use: its data foreign, its snapshot two rows ---- #
+# ---- The program reads the data: ordinary Hazel ---- #
+# tape(1.) asks for the grid no more than 1 second old. After a click, #
+# the editor runs the compiled program again with the store's grid #
+# given to this use: a checkpoint. The text is not written #
 
-let sightings = ^^livelit(^birds(foreign("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", (title = "sightings", rows = [("wren", 1.), ("robin", 1.)])))) in
+let grid = tape(1.) in
+let rows = length(grid) in
+let alive = length(filter(nth(grid, 0), fun c -> c)) in
+let summary = string_of_int(rows) ++ " rows; " ++ string_of_int(alive) ++ " cells alive in the newest" in
 
-# ---- Asking: how fresh ---- #
-# sightings(1.) asks for the data no more than 1 second old. The editor reads #
-# the number where the use's variable is applied (the shortest, if #
-# there are several). After a click whose last checkpoint is at least #
-# that old, it makes a CHECKPOINT: the program's compiled run with the #
-# store's data given to this use, a few milliseconds; the text is not #
-# written. Without any such number the data never leaves the store #
+# ---- Seeing the answer change ---- #
+# A checkpoint redraws livelits, so a second one shows the summary: #
+# its model is a splice, (summary), read again at each checkpoint #
 
-let db = sightings(1.) in
-
-# ---- Querying: ordinary Hazel over the value ---- #
-
-let rows = db.rows in
-let newest = fst(nth(rows, 0)) in
-let robins = length(filter(rows, fun (b, _n) -> b == "robin")) in
-let summary = db.title ++ ": " ++ string_of_int(length(rows)) ++ " in all, " ++ string_of_int(robins) ++ " robins, the newest a " ++ newest in
-
-# ---- Seeing the answers as the data changes ---- #
-# A checkpoint redraws livelits, not the program's value at the bottom, #
-# so this one shows the summary: its value is a splice, (summary), the #
-# program's own expression, read again from each checkpoint's run #
-
-let ^answer = {
+let ^show = {
   type Model = (value = SpliceRef);
   type Action = + Nothing;
   type Expansion = Float;
@@ -103,6 +114,6 @@ let ^answer = {
   let shape = Inline(70)
 } in
 
-let _shown = ^^livelit(^answer(foreign("6e2a9c47-3f58-4b1d-a0c6-8d4e7b2f1012", (value = (summary))))) in
+let _shown = ^^livelit(^show(foreign("6e2a9c47-3f58-4b1d-a0c6-8d4e7b2f1012", (value = (summary))))) in
 
 summary
