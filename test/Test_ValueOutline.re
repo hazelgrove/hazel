@@ -393,6 +393,7 @@ let test_reset_restores_drawer = () => {
     shown: [("", 24)],
     drawer_rows: Some(5),
     drawer_width: Some(40),
+    widths: [(99, 30)],
   };
   let saved = ProbeProj.Settings.s^;
   let reset =
@@ -458,17 +459,70 @@ let test_drawer_width_floor = () => {
   /* a later sample narrowed inline still draws at the floor in the drawer */
   switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(root_leaf)) {
   | ([sample, ..._], _) =>
-    Stdlib.Hashtbl.replace(ProbeProj.SampleLength.lengths, sample.id, 5);
-    let w =
-      ProbeProj.DrawerHeight.sample_width(
-        ProbeProj.init_probe_model,
-        ~first=None,
-        sample,
-      );
-    Stdlib.Hashtbl.remove(ProbeProj.SampleLength.lengths, sample.id);
+    let model = {
+      ...ProbeProj.init_probe_model,
+      widths: [(sample.id, 5)],
+    };
+    let w = ProbeProj.DrawerHeight.sample_width(model, ~first=None, sample);
     check(int, "a narrow later sample stops at the floor", min_width, w);
   | ([], _) => fail("no sample")
   };
+};
+
+let test_sample_width_in_model = () => {
+  let (module P) = ProjectorInit.to_module(Probe);
+  let str = sexp => Sexplib.Sexp.to_string(sexp);
+  let info: ProjectorBase.info = {
+    id: Id.invalid,
+    syntax: [],
+    statics: None,
+    dynamics: None,
+    elaborated: None,
+    utility: u,
+  };
+  let saved = ProbeProj.Settings.s^;
+  Fun.protect(
+    ~finally=() => ProbeProj.Settings.s := saved,
+    () =>
+      switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(root_leaf)) {
+      | ([sample, ..._], _) =>
+        let updated_str =
+          P.update(
+            str(ProbeProj.sexp_of_probe_model(ProbeProj.init_probe_model)),
+            info,
+            str(ProbeProj.sexp_of_action(ChangeLength(sample.id, 34))),
+          );
+        let roundtripped =
+          updated_str
+          |> Sexplib.Sexp.of_string
+          |> ProbeProj.probe_model_of_sexp;
+        check(
+          int,
+          "later sample width round-trips through sexp",
+          34,
+          ProbeProj.DrawerHeight.sample_width(
+            roundtripped,
+            ~first=Some(sample.id + 1),
+            sample,
+          ),
+        );
+        let reset =
+          P.update(
+            updated_str,
+            info,
+            str(ProbeProj.sexp_of_action(ResetSettings)),
+          )
+          |> Sexplib.Sexp.of_string
+          |> ProbeProj.probe_model_of_sexp;
+        check(
+          list(pair(int, int)),
+          "ResetSettings clears per-sample widths",
+          [],
+          reset.widths,
+        );
+      | ([], _) => fail("no sample")
+      },
+  );
 };
 
 /* A long list inside a record; a root tuple too wide to open; a root
@@ -653,6 +707,7 @@ let tests = (
       test_reset_restores_drawer,
     ),
     test_case("drawer width floor", `Quick, test_drawer_width_floor),
+    test_case("sample width in model", `Quick, test_sample_width_in_model),
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),

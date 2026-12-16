@@ -558,10 +558,24 @@ let tests = (
       () => {
         let m1 = with_probe();
         let n = undo_len(m1);
+        let m2 = apply(m1, probe_local(m1, ToggleWindowMode));
+        let m3 = apply(m2, probe_local(m2, ResetSettings));
+        check(int, "pushed nothing", n, undo_len(m3));
+      },
+    ),
+    test_case(
+      "ChangeLength is an undo step and undo restores the probe",
+      `Quick,
+      () => {
+        let m1 = with_probe();
         let m2 = apply(m1, probe_local(m1, ChangeLength(0, 40)));
-        let m3 = apply(m2, probe_local(m2, ToggleWindowMode));
-        let m4 = apply(m3, probe_local(m3, ResetSettings));
-        check(int, "pushed nothing", n, undo_len(m4));
+        check(int, "pushed an entry", undo_len(m1) + 1, undo_len(m2));
+        check(
+          string,
+          "undo restores the probe",
+          probe_model(m1),
+          probe_model(apply(m2, undo)),
+        );
       },
     ),
     test_case(

@@ -282,7 +282,7 @@ module Window = {
 /* A reference to an observation span (equivalently: to a sample — every
  * sample IS a span close). Identity, not projection: the probed syntax id
  * plus the call-stack instance it evaluated at. Edit-stable for the same
- * reason SampleLength's content hash is: built from syntax ids, so it
+ * reason per-sample width keys' content hash is: built from syntax ids, so it
  * re-matches automatically across whole-program re-evaluations, and dies
  * (drops) when no counterpart exists. Focus stores these alongside the
  * legacy coordinate projections, which derive from them and are slated

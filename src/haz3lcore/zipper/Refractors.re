@@ -14,13 +14,15 @@ open Util;
  * | Sample focus    | Refractors.sample_focus       | Per-editor | No         |
  * | Display settings | ProbeProj.Settings.s           | Global     | No         |
  * | Window offsets   | ProbeProj.Settings.offset      | Per-probe  | No         |
- * | Sample lengths   | ProbeProj.SampleLength.lengths | Per-sample | No         |
+ * | Probe view state | ProbeProj.probe_model          | Per-probe  | Yes        |
  *
  * Per-editor state is stored in the zipper and flows through model updates.
- * Global/per-probe state in ProbeProj.re uses mutable refs for simplicity.
+ * Per-probe display state (renderer, drawer mode, folds, sizes) lives in the
+ * probe's projector model and is persisted with manual probes. Global/transient
+ * state in ProbeProj.Settings uses mutable refs.
  *
- * Only `manuals` is persisted (serialized to localStorage/files). Multi probes
- * are recomputed on each edit, and display state is transient. */
+ * Only `manuals` (and their probe models) is persisted (serialized to
+ * localStorage/files). Multi probes are recomputed on each edit. */
 
 /* Simplified entry type for refractors.
  * Unlike projectors, we don't need to store the full ProjectorCore.t:

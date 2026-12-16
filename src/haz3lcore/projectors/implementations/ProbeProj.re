@@ -37,6 +37,9 @@ type probe_model = {
   /* the drawer's sample width, once the first sample is resized */
   [@default None]
   drawer_width: option(int),
+  /* per-sample explicit widths (sample.id -> columns), most recent first */
+  [@default []]
+  widths: list((int, int)),
 };
 
 let init_probe_model: probe_model = {
@@ -49,6 +52,7 @@ let init_probe_model: probe_model = {
   shown: [],
   drawer_rows: None,
   drawer_width: None,
+  widths: [],
 };
 
 /* Any deserialization failure resets to defaults (transient UI state). */
@@ -354,22 +358,28 @@ module WindowState = {
   };
 };
 
-module SampleLength = {
-  let lengths: Stdlib.Hashtbl.t(int, int) = Stdlib.Hashtbl.create(100);
+module SampleWidth = {
+  let max_entries = 64;
 
-  let reset = () => {
-    Stdlib.Hashtbl.clear(lengths);
-  };
+  let find = (model: probe_model, sample_id: int): option(int) =>
+    List.Assoc.find(model.widths, ~equal=Int.equal, sample_id);
 
-  let is_explicit = (sample: Sample.t): bool =>
-    Stdlib.Hashtbl.mem(lengths, sample.id);
+  let is_explicit = (model: probe_model, sample: Sample.t): bool =>
+    Option.is_some(find(model, sample.id));
 
-  let get = (window: Sample.Window.mode, sample: Sample.t): int =>
-    Stdlib.Hashtbl.find_opt(lengths, sample.id)
+  let get =
+      (model: probe_model, window: Sample.Window.mode, sample: Sample.t): int =>
+    find(model, sample.id)
     |> Option.value(~default=window == Single ? 150 : 12);
 
-  let set = (id: int, length: int): unit =>
-    Stdlib.Hashtbl.replace(lengths, id, length);
+  let set = (model: probe_model, id: int, length: int): list((int, int)) =>
+    ListUtil.take(
+      max_entries,
+      [
+        (id, length),
+        ...List.Assoc.remove(model.widths, ~equal=Int.equal, id),
+      ],
+    );
 };
 
 let select_samples =
@@ -456,7 +466,7 @@ module DrawerHeight = {
       ValueOutline.min_width,
       first == Some(sample.id)
         ? probe_wide
-        : Stdlib.Hashtbl.find_opt(SampleLength.lengths, sample.id)
+        : SampleWidth.find(model, sample.id)
           |> Option.value(~default=probe_wide),
     );
   };
@@ -885,10 +895,10 @@ let value_view =
     switch (display) {
     | Inline =>
       let length =
-        if (!SampleLength.is_explicit(sample) && num_total == 1) {
+        if (!SampleWidth.is_explicit(ctx.model, sample) && num_total == 1) {
           150;
         } else {
-          SampleLength.get(settings.window, sample);
+          SampleWidth.get(ctx.model, settings.window, sample);
         };
       let (seg, length) = abbreviated_seg_of(utility, length, sample.value);
       (Some(seg), [length_cls(length)]);
@@ -1869,7 +1879,7 @@ let round_up = (ctx: probe_ctx, sample): int => {
   let (_, cur) =
     abbreviated_seg_of(
       ctx.utility,
-      SampleLength.get(ctx.settings.window, sample),
+      SampleWidth.get(ctx.model, ctx.settings.window, sample),
       sample.value,
     );
   let goal = cur + 1;
@@ -1891,7 +1901,7 @@ let round_down = (ctx: probe_ctx, sample: Sample.t): int => {
   let (_, cur) =
     abbreviated_seg_of(
       ctx.utility,
-      SampleLength.get(ctx.settings.window, sample),
+      SampleWidth.get(ctx.model, ctx.settings.window, sample),
       sample.value,
     );
   let goal = max(1, cur - 1);
@@ -2686,10 +2696,10 @@ module M: Projector = {
 
   let update = (model: model, info: info, a: action): model => {
     switch (a) {
-    | ChangeLength(id, len) =>
-      SampleLength.set(id, len);
-      Settings.version := Settings.version^ + 1;
-      model;
+    | ChangeLength(id, len) => {
+        ...model,
+        widths: SampleWidth.set(model, id, len),
+      }
     | ToggleWindowMode =>
       Settings.go(ToggleWindow);
       model;
@@ -2745,13 +2755,13 @@ module M: Projector = {
       };
     | ResetSettings =>
       Settings.reset_mode();
-      SampleLength.reset();
       {
         ...model,
         folds: init_model.folds,
         shown: init_model.shown,
         drawer_rows: init_model.drawer_rows,
         drawer_width: init_model.drawer_width,
+        widths: init_model.widths,
       };
     | ToggleModal(pm) =>
       /* activation: a view that lives in the drawer opens it (chevron /
