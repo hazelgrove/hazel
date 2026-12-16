@@ -1546,6 +1546,100 @@ let pending_delimiter_tests = [
     ~typed="| B =>",
     ~expected="case x\n| A =>\n  1\n| B =>¦?",
   ),
+  /* F1: an enclosing tile's typed closer ends any unfinished inner tile's
+     pending child, so the closer lands at the enclosing tile's level */
+  typed(
+    ~name="unfinished let in case arm: `end` dedents to case level",
+    ~init="¦",
+    ~typed="case x\n| A =>\nlet y =\n1\nend",
+    ~expected="case x\n| A =>\n  let y =\n    1\nend¦",
+  ),
+  typed(
+    ~name="unfinished let in parens: `)` dedents to paren level",
+    ~init="¦",
+    ~typed="(let y =\n1\n)",
+    ~expected="(let y =\n  1\n)¦",
+  ),
+  typed(
+    ~name="unfinished let in list: `]` dedents to list level",
+    ~init="¦",
+    ~typed="[\nlet y =\n1\n]",
+    ~expected="[\n  let y =\n    1\n]¦",
+  ),
+  typed(
+    ~name="unfinished let in if-then: `else` dedents to if level",
+    ~init="¦",
+    ~typed="if c then\nlet y =\n1\nelse",
+    ~expected="if c then\n  let y =\n    1\nelse¦?",
+  ),
+  typed(
+    ~name="unfinished let in test: `end` dedents to test level",
+    ~init="¦",
+    ~typed="test\nlet y =\n1\nend",
+    ~expected="test\n  let y =\n    1\nend¦",
+  ),
+  typed(
+    ~name="unfinished if in parens: `)` dedents to paren level",
+    ~init="¦",
+    ~typed="(\nif c then\n1\n)",
+    ~expected="(\n  if c then\n    1\n)¦",
+  ),
+  typed(
+    ~name="unfinished if in case arm: `end` dedents to case level",
+    ~init="¦",
+    ~typed="case x\n| A =>\nif c then\n1\nend",
+    ~expected="case x\n| A =>\n  if c then\n    1\nend¦",
+  ),
+  typed(
+    ~name="nested unfinished lets in case arm: `end` dedents to case level",
+    ~init="¦",
+    ~typed="case x\n| A =>\nlet y =\nlet z =\n1\nend",
+    ~expected="case x\n| A =>\n  let y =\n    let z =\n      1\nend¦",
+  ),
+  typed(
+    ~name=
+      "unfinished let with blank line above `end`: blank line stays inside",
+    ~init="¦",
+    ~typed="case x\n| A =>\nlet y =\n1\n\nend",
+    ~expected="case x\n| A =>\n  let y =\n    1\n    \nend¦",
+  ),
+  test_case(
+    "Format: unfinished let in case arm puts `end` at case level", `Quick, () =>
+    check(
+      string,
+      "Format puts `end` at column 0",
+      "case x\n| A =>\n  let y =\n    1\nend",
+      [Action.Format(Indent)]
+      |> perform(parse_with_caret("case x\n| A =>\nlet y =\n1\nend¦"))
+      |> Printer.of_zipper(~holes="", ~concave_holes=""),
+    )
+  ),
+  /* F4: a comment directly above a case rule stays in the open let's
+     pending child (matching where Enter placed it) while the rule goes
+     to arm level */
+  typed(
+    ~name="comment above a rule after an open let stays in the let",
+    ~init="¦",
+    ~typed="case x\n| A =>\nlet y =\n1\n# c #\n| B =>",
+    ~expected="case x\n| A =>\n  let y =\n    1\n    # c #\n| B =>¦?",
+  ),
+  test_case(
+    "Format: comment above a rule after an open let stays in the let",
+    `Quick,
+    () =>
+    check(
+      string,
+      "Format keeps `# c #` at let body level and `| B =>` at arm level",
+      "case x\n| A =>\n  let y =\n    1\n    # c #\n| B => 2\nend",
+      [Action.Format(Indent)]
+      |> perform(
+           parse_with_caret(
+             "case x\n| A =>\nlet y =\n1\n# c #\n| B => 2\nend¦",
+           ),
+         )
+      |> Printer.of_zipper(~holes="", ~concave_holes=""),
+    )
+  ),
 ];
 
 let tests = [

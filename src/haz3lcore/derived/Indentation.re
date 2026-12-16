@@ -70,10 +70,16 @@ let compute_context =
 let split_at_rule = (rest: Segment.t): (Segment.t, Segment.t) => {
   let rec back_off = (acc: Segment.t, after: Segment.t) =>
     switch (acc) {
-    | [Piece.Secondary(w) as p, ...acc]
-        when Secondary.is_space(w) || Secondary.is_linebreak(w) =>
+    | [] => ([], after)
+    | [Piece.Secondary({content: Whitespace(s), _}) as p, ...acc]
+        when String.equal(s, Token.space) || String.equal(s, Token.linebreak) =>
       back_off(acc, [p, ...after])
-    | _ => (List.rev(acc), after)
+    /* Comments stay in the open tile's pending child (matching where
+       Enter placed them while typing it), along with any other content. */
+    | [Piece.Secondary({content: Whitespace(_) | Comment(_), _}), ..._]
+    | [Piece.Tile(_), ..._]
+    | [Piece.Grout(_), ..._]
+    | [Piece.Projector(_), ..._] => (List.rev(acc), after)
     };
   let rec scan = (acc: Segment.t, xs: Segment.t) =>
     switch (xs) {
@@ -87,6 +93,26 @@ let split_at_rule = (rest: Segment.t): (Segment.t, Segment.t) => {
     };
   scan([], rest);
 };
+
+/* Peel off the single final linebreak of a trimmed segment (if any).
+   When a child is followed by a typed shard of its enclosing tile
+   (`not_top && !pending_close`), that final linebreak starts the typed
+   shard's line and belongs to the enclosing tile, not to any unfinished
+   inner tile's pending child. Blank lines above it stay in the prefix,
+   so a blank line just above a typed closer stays inside the block. */
+let split_trailing_linebreak = (seg: Segment.t): (Segment.t, Segment.t) =>
+  switch (List.rev(seg)) {
+  | [Piece.Secondary({content: Whitespace(s), _}) as p, ...rest]
+      when String.equal(s, Token.linebreak) => (
+      List.rev(rest),
+      [p],
+    )
+  | []
+  | [Piece.Secondary({content: Whitespace(_) | Comment(_), _}), ..._]
+  | [Piece.Tile(_), ..._]
+  | [Piece.Grout(_), ..._]
+  | [Piece.Projector(_), ..._] => (seg, [])
+  };
 
 /* This does not strictly 'complete' a segment but rather does a
  * rough version of it that suffices for indentation calculation.
@@ -280,8 +306,14 @@ let rec go =
         )
         : Id.Map.t(int) => {
   let completed = ref([]);
+  let trimmed = trim_non_content(seg);
   let complete_trimmed_seg =
-    complete_segment(~completed, trim_non_content(seg));
+    if (not_top && !pending_close) {
+      let (prefix, trailing_lb) = split_trailing_linebreak(trimmed);
+      complete_segment(~completed, prefix) @ trailing_lb;
+    } else {
+      complete_segment(~completed, trimmed);
+    };
   let pending = List.fold_left(~f=Id.Set.add, ~init=pending, completed^);
   /* children of `t`, each with whether a typed shard follows it */
   let children = (t: Tile.t) => {
@@ -321,6 +353,11 @@ let rec go =
           | Secondary(w) when Secondary.is_linebreak(w) =>
             let indent =
               switch (prev, next) {
+              /* The last line of a child whose next shard is typed:
+                 this linebreak starts that shard's line, at the
+                 enclosing tile's level (even when an unfinished inner
+                 incrementor like `if c then` precedes it). */
+              | (_, None) when not_top && !pending_close => base
               | (_, Some(next)) when Piece.is_comma(next) => base + 2
               | (Some(prev), _) when Piece.is_comma(prev) => base + 2
               /* module members: reset to member level, one step inside
