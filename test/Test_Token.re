@@ -23,6 +23,10 @@ let tests = (
     label_quoting("theorem", "`theorem`"),
     label_quoting("forall", "`forall`"),
     label_quoting("end", "`end`"),
+    /* a form word still molds as a label where its form does not apply */
+    test_case("a form word is still a label name", `Quick, () =>
+      check(Alcotest.bool, "val", true, Token.is_label_name("val"))
+    ),
     test_case(
       "every word a form delimits with is quoted as a label", `Quick, () =>
       check(
@@ -30,7 +34,8 @@ let tests = (
         "form delimiters that would print as bare labels",
         [],
         List.filter(FormId.delims, ~f=t =>
-          Token.is_wordish(t) && Token.is_label_name(t)
+          Token.is_wordish(t)
+          && String.equal(Token.quote_label_when_necessary(t), t)
         ),
       )
     ),

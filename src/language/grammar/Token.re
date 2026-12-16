@@ -460,7 +460,9 @@ let is_ctr = unicode_match(capitalized_name_regexp);
    quotes (#2512). */
 /* Every word a form uses as a delimiter (FormId.delims, which this module
    cannot see; a test keeps the two in step). Written as a label, such a
-   word would lex as its form, so a label named one is quoted. */
+   word may lex as its form, so a label named one prints quoted. It still
+   molds as a label where its form does not apply (val outside a
+   signature). */
 let form_words = [
   "case",
   "consistent",
@@ -504,12 +506,11 @@ let form_words = [
 ];
 
 let is_label_name = t =>
-  (is_unqualified_var(t) || is_ctr(t))
-  && !is_keyword(t)
-  && !List.mem(form_words, t, ~equal=String.equal);
+  (is_unqualified_var(t) || is_ctr(t)) && !is_keyword(t);
 
 let quote_label_when_necessary = (l: string): string =>
-  is_label_name(l) ? l : label_quote(l);
+  is_label_name(l) && !List.mem(form_words, l, ~equal=String.equal)
+    ? l : label_quote(l);
 
 /* Atom type names recognized by MakeTerm as Atom(...) in Typ sort,
  * plus "Void" and the Drv* names recognized as DrvQuoteTy(sort).
