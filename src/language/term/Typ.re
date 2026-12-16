@@ -2325,8 +2325,11 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
         switch (term_of(ty)) {
         | Parens(t)
         | Projector(_, t)
-        | TupLabel(_, t)
-        | ProdProjection(t, _) => go(~members, ctx, t)
+        | TupLabel(_, t) => go(~members, ctx, t)
+        | ProdProjection(_)
+        | ProdExtension(_) =>
+          let ty' = weak_head_normalize(ctx, ty);
+          fast_equal(ty, ty') ? None : go(~members, ctx, ty');
         | Arrow(_)
         | Poly(_)
         | ProofOf(_) =>
@@ -2368,11 +2371,6 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
             sm,
           )
         | Prod(tys) => List.find_map(~f=go(~members, ctx), tys)
-        | ProdExtension(t1, t2) =>
-          switch (go(~members, ctx, t1)) {
-          | Some(f) => Some(f)
-          | None => go(~members, ctx, t2)
-          }
         };
       };
   go(~depth=0, ~members=[], ctx, ty);
@@ -2617,8 +2615,120 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
   go(ctx, [], [], items);
 };
 
-/* A type path or extension reduced to its weak head, if that makes
-   progress: none when [ty] is neither or does not reduce. */
+let is_label = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | Label(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | ExplicitNonlabel
+  | Var(_)
+  | ProofOf(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | TupLabel(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sum(_)
+  | Rec(_)
+  | Poly(_)
+  | Sig(_)
+  | TypeMember(_) => false
+  };
+
+/* Whether [ty] is a named type path (`M.T`, `M.P.T`): a chain of `.Label`
+   projections rooted at a `Var`, unwrapping `Parens` and `Projector`.
+   Anonymous projections such as `(a=Int, b=Bool).a` are not type paths. */
+let is_type_path = (ty: t): bool => {
+  let rec has_var_root = (ty: t): bool =>
+    switch (term_of(ty)) {
+    | Var(_) => true
+    | Parens(ty)
+    | Projector(_, ty) => has_var_root(ty)
+    | ProdProjection(ty, label) => is_label(label) && has_var_root(ty)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | ProofOf(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | TupLabel(_)
+    | ProdExtension(_)
+    | Sum(_)
+    | Rec(_)
+    | Poly(_)
+    | Sig(_)
+    | TypeMember(_) => false
+    };
+  let rec go = (ty: t): bool =>
+    switch (term_of(ty)) {
+    | Parens(ty)
+    | Projector(_, ty) => go(ty)
+    | ProdProjection(ty, label) => is_label(label) && has_var_root(ty)
+    | Var(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | ProofOf(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | TupLabel(_)
+    | ProdExtension(_)
+    | Sum(_)
+    | Rec(_)
+    | Poly(_)
+    | Sig(_)
+    | TypeMember(_) => false
+    };
+  go(ty);
+};
+
+/* A named type reference in [meet]: a type variable (`Var`) or a named
+   type path (`M.T`, `M.P.T`). Both follow the same preservation rule. */
+type named_type =
+  | NamedVar(TyVar.t)
+  | NamedPath(t);
+
+let equal_named = (n1: named_type, n2: named_type): bool =>
+  switch (n1, n2) {
+  | (NamedVar(v1), NamedVar(v2)) => TyVar.equal(v1, v2)
+  | (NamedPath(p1), NamedPath(p2)) => fast_equal(p1, p2)
+  | (NamedVar(_), NamedPath(_))
+  | (NamedPath(_), NamedVar(_)) => false
+  };
+
+let expand_named =
+    (~expanded: list(t), ctx: Ctx.t, named: named_type): option(t) =>
+  switch (named) {
+  | NamedVar(name) =>
+    let ty = Var(name) |> temp;
+    if (List.exists(expanded, ~f=fast_equal(ty))) {
+      None;
+    } else {
+      Ctx.lookup_alias(ctx, name);
+    };
+  | NamedPath(path) =>
+    if (List.exists(expanded, ~f=fast_equal(path))) {
+      None;
+    } else {
+      let reduced = weak_head_normalize(ctx, path);
+      fast_equal(path, reduced) ? None : Some(reduced);
+    }
+  };
+
+/* An anonymous projection or extension reduced to its weak head, if that
+   makes progress: none when [ty] is neither or does not reduce. Used when
+   an abstract/unexpandable named type meets an anonymous projection or
+   extension (e.g. `U` vs `(a = U).a`). */
 let reduced_path = (ctx: Ctx.t, ty: t): option(t) =>
   switch (term_of(ty)) {
   | ProdProjection(_)
@@ -2666,223 +2776,346 @@ let reduced_path = (ctx: Ctx.t, ty: t): option(t) =>
   | TypeMember(_) => None
   };
 
-let rec meet =
-        (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
-  let meet' = meet(~seen, ctx);
-  /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
-     meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
-     only way back to it is through heads that matched (Amadio and Cardelli),
-     and the recursive type is its meet. The result is [ty_rec] itself when
-     the meet is exactly its unrolling. */
-  let through_unrolling =
-      (
-        ty_rec: t,
-        ty: t,
-        meet_unrolled: (~seen: list((t, t)), t) => option(t),
-      )
-      : option(t) =>
-    if (List.exists(seen, ~f=((r, o)) => equal(r, ty_rec) && equal(o, ty))) {
-      Some(ty_rec);
-    } else {
-      let* ty_rec' = unroll(ty_rec);
-      let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
-      equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
-    };
-  switch (term_of(ty1), term_of(ty2)) {
-  | (_, Parens(ty2))
-  | (_, Projector(_, ty2)) => meet'(ty1, ty2)
-  | (Parens(ty1), _)
-  | (Projector(_, ty1), _) => meet'(ty1, ty2)
-  | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) => meet'(ty1', ty2)
-  | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) => meet'(ty1, ty2')
-  | (Unknown(p1), Unknown(p2)) =>
-    Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
-  | (Unknown(_), _) => Some(ty2)
-  | (_, Unknown(_)) => Some(ty1)
-  | (Var(n1), Var(n2)) =>
-    if (TyVar.equal(n1, n2)) {
-      Some(ty1);
-    } else {
-      let ty1' = Ctx.lookup_alias(ctx, n1);
-      let ty2' = Ctx.lookup_alias(ctx, n2);
-      switch (ty1', ty2') {
-      | (Some(ty1), Some(ty2)) => meet'(ty1, ty2)
-      | (Some(ty1), None) => meet'(ty1, ty2)
-      | (None, Some(ty2)) => meet'(ty1, ty2)
-      | (None, None) => None
+let meet = (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
+  let rec go =
+          (
+            ~seen: list((t, t)),
+            ~expanded1: list(t),
+            ~expanded2: list(t),
+            ctx: Ctx.t,
+            ty1: t,
+            ty2: t,
+          )
+          : option(t) => {
+    let meet' = go(~seen, ~expanded1=[], ~expanded2=[], ctx);
+    /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
+       meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
+       only way back to it is through heads that matched (Amadio and Cardelli),
+       and the recursive type is its meet. The result is [ty_rec] itself when
+       the meet is exactly its unrolling. */
+    let through_unrolling =
+        (
+          ty_rec: t,
+          ty: t,
+          meet_unrolled: (~seen: list((t, t)), t) => option(t),
+        )
+        : option(t) =>
+      if (List.exists(seen, ~f=((r, o)) =>
+            equal(r, ty_rec) && equal(o, ty)
+          )) {
+        Some(ty_rec);
+      } else {
+        let* ty_rec' = unroll(ty_rec);
+        let+ ty_meet =
+          meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
+        equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
       };
-    }
-  /* An abstract type variable has no alias to expand; a path on the other
-     side may still denote it (`m.T` with `type T = a`), so the path is
-     reduced and met again, once it makes progress. */
-  | (Var(name), _) =>
-    switch (Ctx.lookup_alias(ctx, name)) {
-    | Some(ty_name) =>
-      let+ ty_meet = meet'(ty_name, ty2);
-      equal(ty_name, ty_meet) ? ty1 : ty_meet;
-    | None =>
-      let* ty2 = reduced_path(ctx, ty2);
-      meet'(ty1, ty2);
-    }
-  | (_, Var(name)) =>
-    switch (Ctx.lookup_alias(ctx, name)) {
-    | Some(ty_name) =>
-      let+ ty_meet = meet'(ty_name, ty1);
-      equal(ty_name, ty_meet) ? ty2 : ty_meet;
-    | None =>
-      let* ty1 = reduced_path(ctx, ty1);
-      meet'(ty1, ty2);
-    }
-  /* Note: Ordering of Unknown, Var, and Rec above is load-bearing! */
-  | (ProdProjection(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
-  | (_, ProdProjection(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
-  | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
-  | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
-  | (Rec(tp1, body1), Rec(tp2, body2)) =>
-    let tp = shared_binder(tp1, tp2);
-    let o = open_binder(ctx, tp);
-    let+ ty_body = meet(~seen, o.ctx, o.enter(body1), o.enter(body2));
-    Rec(tp, o.leave(ty_body)) |> temp;
-  /* A recursive type meets a structural one through its unrolling; a
-     non-contractive type has no unrolling and meets nothing. */
-  | (Rec(_), _) =>
-    through_unrolling(ty1, ty2, (~seen, ty1') => meet(~seen, ctx, ty1', ty2))
-  | (_, Rec(_)) =>
-    through_unrolling(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
-  | (Poly(tp1, body1), Poly(tp2, body2)) =>
-    let tp = shared_binder(tp1, tp2);
-    let o = open_binder(ctx, tp);
-    let+ ty_body = meet(~seen, o.ctx, o.enter(body1), o.enter(body2));
-    Poly(tp, o.leave(ty_body)) |> temp;
-  | (Poly(_), _) => None
-  | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => Some(ty1)
-  | (Atom(_), _) => None
-  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => Some(ty1)
-  | (DrvQuoteTy(_), _) => None
-  | (Label(name1), Label(name2))
-      when LabeledTuple.equal_label(name1, name2) =>
-    Some(ty1)
-  | (Label(_), _) => None
-  | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
-    let* ty1 = meet'(ty1, ty1');
-    let+ ty2 = meet'(ty2, ty2');
-    Arrow(ty1, ty2) |> temp;
-  | (Arrow(_), _) => None
-  | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
-    let* lab = meet'(lab1, lab2);
-    let+ ty = meet'(ty1', ty2');
-    TupLabel(lab, ty) |> temp;
-  | (TupLabel(_), _) => None
-  | (Prod(tys1), Prod(tys2)) =>
-    let tys1 =
-      remove_duplicate_labels(
-        ~duplicate_labels=
-          LabeledTuple.get_duplicate_labels(match_tup_label, tys1),
-        tys1,
-      );
-    let tys2 =
-      remove_duplicate_labels(
-        ~duplicate_labels=
-          LabeledTuple.get_duplicate_labels(match_tup_label, tys2),
-        tys2,
-      );
-
-    if (List.length(tys1) != List.length(tys2)) {
-      None;
-    } else {
-      let* tys = ListUtil.map2_opt(meet', tys1, tys2);
-      let+ tys = OptUtil.sequence(tys);
-      Prod(tys) |> temp;
-    };
-  | (Prod(_), _) => None
-  | (Sum(sm1), Sum(sm2)) =>
-    let+ sm' = ConstructorMap.meet(equal, meet(~seen, ctx), sm1, sm2);
-    Sum(sm') |> temp;
-  | (Sum(_), _) => None
-  | (List(ty1), List(ty2)) =>
-    let+ ty = meet'(ty1, ty2);
-    List(ty) |> temp;
-  | (List(_), _) => None
-  | (ProofOf(e1), ProofOf(e2)) =>
-    Equality.semantic.exp(e1, e2) ? Some(ty1) : None
-  | (ProofOf(_), _) => None
-  /* Signatures are met through their independent members, so a leaf only
-     meets itself. */
-  | (TypeMember(x), TypeMember(y)) => String.equal(x, y) ? Some(ty1) : None
-  | (TypeMember(_), _) => None
-  // We would prefer for this to be a sort difference and never appear in a meet.
-  // These get marked in statics but that does not remove them from the utyp's propagated on parents.
-  | (ExplicitNonlabel, _) => None
-  | (Sig(Closed(xs)), Sig(Closed(ys))) =>
-    /* Exact consistency: the same value-member names and the same
-       type-member names (order-insensitive), members pairwise consistent,
-       except that a hole item on one side stands for the members the
-       other side has beyond it. The result is built from the left
-       operand's items, so each keeps its form, and its type as written
-       where the meet refines nothing; then the right's members the left
-       lacks; then a hole, if both sides keep one. */
-    /* Member types are compared independent; a left item kept as written
-       keeps its leaves, which name members the result has. */
-    let x_written = ClosedSig.items(xs);
-    let xs = resolved_items(Closed(xs));
-    let ys = resolved_items(Closed(ys));
-    let x_items =
-      List.zip_exn(x_written, xs)
-      |> List.filter(~f=((_, item)) =>
-           Option.is_some(Sig.member_of_item(item))
-         );
-    let mx = Sig.members(List.map(~f=snd, x_items));
-    let my = Sig.members(ys);
-    let hole_x = Sig.has_hole_item(xs);
-    let hole_y = Sig.has_hole_item(ys);
-    let within = (a: list(Sig.member), b: list(Sig.member)) =>
-      List.for_all(
-        ~f=x => Option.is_some(Sig.find_value(b, x)),
-        Sig.value_names(a),
-      )
-      && List.for_all(
-           ~f=t => Option.is_some(Sig.find_type_def(b, t)),
-           Sig.type_names(a),
-         );
-    if (!(hole_y || within(mx, my)) || !(hole_x || within(my, mx))) {
-      None;
-    } else {
-      /* Rebuilt from the left operand's items so each keeps its form, and
-         its type as written where the meet refines nothing. */
-      let meet_item = ((written, item): (Sig.t, Sig.t)) =>
-        switch (Sig.member_of_item(item)) {
-        | Some(m) =>
-          let (t1, t2) =
-            switch (m) {
-            | Val(x, t1) => (t1, Sig.find_value(my, x))
-            | TypeManifest(n, t1) => (t1, Sig.find_type_def(my, n))
-            };
-          switch (t2) {
-          | None => Some(written)
-          | Some(t2) =>
-            let+ t = meet'(t1, t2);
-            equal(t, t1) ? written : Sig.map_typ(_ => t, item);
-          };
-        | None => Some(written)
+    let meet_named_pair = (n1: named_type, n2: named_type): option(t) =>
+      if (equal_named(n1, n2)) {
+        Some(ty1);
+      } else {
+        let ty1' = expand_named(~expanded=expanded1, ctx, n1);
+        let ty2' = expand_named(~expanded=expanded2, ctx, n2);
+        switch (ty1', ty2') {
+        | (Some(ty1'), Some(ty2')) =>
+          go(
+            ~seen,
+            ~expanded1=[ty1, ...expanded1],
+            ~expanded2=[ty2, ...expanded2],
+            ctx,
+            ty1',
+            ty2',
+          )
+        | (Some(ty1'), None) =>
+          go(
+            ~seen,
+            ~expanded1=[ty1, ...expanded1],
+            ~expanded2,
+            ctx,
+            ty1',
+            ty2,
+          )
+        | (None, Some(ty2')) =>
+          go(
+            ~seen,
+            ~expanded1,
+            ~expanded2=[ty2, ...expanded2],
+            ctx,
+            ty1,
+            ty2',
+          )
+        | (None, None) => None
         };
-      let+ items = OptUtil.traverse(meet_item, x_items);
-      let extra =
-        my
-        |> List.filter(~f=(m: Sig.member) =>
-             switch (m) {
-             | Val(x, _) => Option.is_none(Sig.find_value(mx, x))
-             | TypeManifest(n, _) =>
-               Option.is_none(Sig.find_type_def(mx, n))
-             }
-           )
-        |> List.map(~f=Sig.item_of_member);
-      let hole = hole_x && hole_y ? [TempGrammar.Sig.empty_hole()] : [];
-      Sig(Closed(ClosedSig.of_items(items @ extra @ hole))) |> temp;
+      };
+    let meet_named_left = (n1: named_type): option(t) =>
+      switch (expand_named(~expanded=expanded1, ctx, n1)) {
+      | Some(ty_def) =>
+        let+ ty_meet =
+          go(
+            ~seen,
+            ~expanded1=[ty1, ...expanded1],
+            ~expanded2,
+            ctx,
+            ty_def,
+            ty2,
+          );
+        equal(ty_def, ty_meet) ? ty1 : ty_meet;
+      | None =>
+        let* ty2 = reduced_path(ctx, ty2);
+        go(~seen, ~expanded1, ~expanded2, ctx, ty1, ty2);
+      };
+    let meet_named_right = (n2: named_type): option(t) =>
+      switch (expand_named(~expanded=expanded2, ctx, n2)) {
+      | Some(ty_def) =>
+        let+ ty_meet =
+          go(
+            ~seen,
+            ~expanded1=[ty2, ...expanded2],
+            ~expanded2=expanded1,
+            ctx,
+            ty_def,
+            ty1,
+          );
+        equal(ty_def, ty_meet) ? ty2 : ty_meet;
+      | None =>
+        let* ty1 = reduced_path(ctx, ty1);
+        go(~seen, ~expanded1, ~expanded2, ctx, ty1, ty2);
+      };
+    switch (term_of(ty1), term_of(ty2)) {
+    | (_, Parens(ty2))
+    | (_, Projector(_, ty2)) =>
+      go(~seen, ~expanded1, ~expanded2, ctx, ty1, ty2)
+    | (Parens(ty1), _)
+    | (Projector(_, ty1), _) =>
+      go(~seen, ~expanded1, ~expanded2, ctx, ty1, ty2)
+    | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) =>
+      go(~seen, ~expanded1, ~expanded2, ctx, ty1', ty2)
+    | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) =>
+      go(~seen, ~expanded1, ~expanded2, ctx, ty1, ty2')
+    | (Unknown(p1), Unknown(p2)) =>
+      Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
+    | (Unknown(_), _) => Some(ty2)
+    | (_, Unknown(_)) => Some(ty1)
+    | (Var(n1), Var(n2)) => meet_named_pair(NamedVar(n1), NamedVar(n2))
+    | (Var(n1), ProdProjection(_)) when is_type_path(ty2) =>
+      meet_named_pair(NamedVar(n1), NamedPath(ty2))
+    | (ProdProjection(_), Var(n2)) when is_type_path(ty1) =>
+      meet_named_pair(NamedPath(ty1), NamedVar(n2))
+    | (ProdProjection(_), ProdProjection(_))
+        when is_type_path(ty1) && is_type_path(ty2) =>
+      meet_named_pair(NamedPath(ty1), NamedPath(ty2))
+    | (Var(name), _) => meet_named_left(NamedVar(name))
+    | (_, Var(name)) => meet_named_right(NamedVar(name))
+    | (ProdProjection(_), _) when is_type_path(ty1) =>
+      meet_named_left(NamedPath(ty1))
+    | (_, ProdProjection(_)) when is_type_path(ty2) =>
+      meet_named_right(NamedPath(ty2))
+    /* Note: Ordering of Unknown, named types (Var / type paths), and Rec above is load-bearing! */
+    | (ProdProjection(_), _) =>
+      go(
+        ~seen,
+        ~expanded1,
+        ~expanded2,
+        ctx,
+        weak_head_normalize(ctx, ty1),
+        ty2,
+      )
+    | (_, ProdProjection(_)) =>
+      go(
+        ~seen,
+        ~expanded1,
+        ~expanded2,
+        ctx,
+        ty1,
+        weak_head_normalize(ctx, ty2),
+      )
+    | (ProdExtension(_), _) =>
+      go(
+        ~seen,
+        ~expanded1,
+        ~expanded2,
+        ctx,
+        weak_head_normalize(ctx, ty1),
+        ty2,
+      )
+    | (_, ProdExtension(_)) =>
+      go(
+        ~seen,
+        ~expanded1,
+        ~expanded2,
+        ctx,
+        ty1,
+        weak_head_normalize(ctx, ty2),
+      )
+    | (Rec(tp1, body1), Rec(tp2, body2)) =>
+      let tp = shared_binder(tp1, tp2);
+      let o = open_binder(ctx, tp);
+      let+ ty_body =
+        go(
+          ~seen,
+          ~expanded1=[],
+          ~expanded2=[],
+          o.ctx,
+          o.enter(body1),
+          o.enter(body2),
+        );
+      Rec(tp, o.leave(ty_body)) |> temp;
+    /* A recursive type meets a structural one through its unrolling; a
+       non-contractive type has no unrolling and meets nothing. */
+    | (Rec(_), _) =>
+      through_unrolling(ty1, ty2, (~seen, ty1') =>
+        go(~seen, ~expanded1=[], ~expanded2=[], ctx, ty1', ty2)
+      )
+    | (_, Rec(_)) =>
+      through_unrolling(ty2, ty1, (~seen, ty2') =>
+        go(~seen, ~expanded1=[], ~expanded2=[], ctx, ty1, ty2')
+      )
+    | (Poly(tp1, body1), Poly(tp2, body2)) =>
+      let tp = shared_binder(tp1, tp2);
+      let o = open_binder(ctx, tp);
+      let+ ty_body =
+        go(
+          ~seen,
+          ~expanded1=[],
+          ~expanded2=[],
+          o.ctx,
+          o.enter(body1),
+          o.enter(body2),
+        );
+      Poly(tp, o.leave(ty_body)) |> temp;
+    | (Poly(_), _) => None
+    | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => Some(ty1)
+    | (Atom(_), _) => None
+    | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) =>
+      Some(ty1)
+    | (DrvQuoteTy(_), _) => None
+    | (Label(name1), Label(name2))
+        when LabeledTuple.equal_label(name1, name2) =>
+      Some(ty1)
+    | (Label(_), _) => None
+    | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
+      let* ty1 = meet'(ty1, ty1');
+      let+ ty2 = meet'(ty2, ty2');
+      Arrow(ty1, ty2) |> temp;
+    | (Arrow(_), _) => None
+    | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
+      let* lab = meet'(lab1, lab2);
+      let+ ty = meet'(ty1', ty2');
+      TupLabel(lab, ty) |> temp;
+    | (TupLabel(_), _) => None
+    | (Prod(tys1), Prod(tys2)) =>
+      let tys1 =
+        remove_duplicate_labels(
+          ~duplicate_labels=
+            LabeledTuple.get_duplicate_labels(match_tup_label, tys1),
+          tys1,
+        );
+      let tys2 =
+        remove_duplicate_labels(
+          ~duplicate_labels=
+            LabeledTuple.get_duplicate_labels(match_tup_label, tys2),
+          tys2,
+        );
+
+      if (List.length(tys1) != List.length(tys2)) {
+        None;
+      } else {
+        let* tys = ListUtil.map2_opt(meet', tys1, tys2);
+        let+ tys = OptUtil.sequence(tys);
+        Prod(tys) |> temp;
+      };
+    | (Prod(_), _) => None
+    | (Sum(sm1), Sum(sm2)) =>
+      let+ sm' = ConstructorMap.meet(equal, meet', sm1, sm2);
+      Sum(sm') |> temp;
+    | (Sum(_), _) => None
+    | (List(ty1), List(ty2)) =>
+      let+ ty = meet'(ty1, ty2);
+      List(ty) |> temp;
+    | (List(_), _) => None
+    | (ProofOf(e1), ProofOf(e2)) =>
+      Equality.semantic.exp(e1, e2) ? Some(ty1) : None
+    | (ProofOf(_), _) => None
+    /* Signatures are met through their independent members, so a leaf only
+       meets itself. */
+    | (TypeMember(x), TypeMember(y)) =>
+      String.equal(x, y) ? Some(ty1) : None
+    | (TypeMember(_), _) => None
+    // We would prefer for this to be a sort difference and never appear in a meet.
+    // These get marked in statics but that does not remove them from the utyp's propagated on parents.
+    | (ExplicitNonlabel, _) => None
+    | (Sig(Closed(xs)), Sig(Closed(ys))) =>
+      /* Exact consistency: the same value-member names and the same
+         type-member names (order-insensitive), members pairwise consistent,
+         except that a hole item on one side stands for the members the
+         other side has beyond it. The result is built from the left
+         operand's items, so each keeps its form, and its type as written
+         where the meet refines nothing; then the right's members the left
+         lacks; then a hole, if both sides keep one. */
+      /* Member types are compared independent; a left item kept as written
+         keeps its leaves, which name members the result has. */
+      let x_written = ClosedSig.items(xs);
+      let xs = resolved_items(Closed(xs));
+      let ys = resolved_items(Closed(ys));
+      let x_items =
+        List.zip_exn(x_written, xs)
+        |> List.filter(~f=((_, item)) =>
+             Option.is_some(Sig.member_of_item(item))
+           );
+      let mx = Sig.members(List.map(~f=snd, x_items));
+      let my = Sig.members(ys);
+      let hole_x = Sig.has_hole_item(xs);
+      let hole_y = Sig.has_hole_item(ys);
+      let within = (a: list(Sig.member), b: list(Sig.member)) =>
+        List.for_all(
+          ~f=x => Option.is_some(Sig.find_value(b, x)),
+          Sig.value_names(a),
+        )
+        && List.for_all(
+             ~f=t => Option.is_some(Sig.find_type_def(b, t)),
+             Sig.type_names(a),
+           );
+      if (!(hole_y || within(mx, my)) || !(hole_x || within(my, mx))) {
+        None;
+      } else {
+        /* Rebuilt from the left operand's items so each keeps its form, and
+           its type as written where the meet refines nothing. */
+        let meet_item = ((written, item): (Sig.t, Sig.t)) =>
+          switch (Sig.member_of_item(item)) {
+          | Some(m) =>
+            let (t1, t2) =
+              switch (m) {
+              | Val(x, t1) => (t1, Sig.find_value(my, x))
+              | TypeManifest(n, t1) => (t1, Sig.find_type_def(my, n))
+              };
+            switch (t2) {
+            | None => Some(written)
+            | Some(t2) =>
+              let+ t = meet'(t1, t2);
+              equal(t, t1) ? written : Sig.map_typ(_ => t, item);
+            };
+          | None => Some(written)
+          };
+        let+ items = OptUtil.traverse(meet_item, x_items);
+        let extra =
+          my
+          |> List.filter(~f=(m: Sig.member) =>
+               switch (m) {
+               | Val(x, _) => Option.is_none(Sig.find_value(mx, x))
+               | TypeManifest(n, _) =>
+                 Option.is_none(Sig.find_type_def(mx, n))
+               }
+             )
+          |> List.map(~f=Sig.item_of_member);
+        let hole = hole_x && hole_y ? [TempGrammar.Sig.empty_hole()] : [];
+        Sig(Closed(ClosedSig.of_items(items @ extra @ hole))) |> temp;
+      };
+    | (Sig(Open(_)), _)
+    | (_, Sig(Open(_))) => raise(Sig.OpenSignature)
+    | (Sig(_), _) => None
     };
-  | (Sig(Open(_)), _)
-  | (_, Sig(Open(_))) => raise(Sig.OpenSignature)
-  | (Sig(_), _) => None
   };
+  go(~seen, ~expanded1=[], ~expanded2=[], ctx, ty1, ty2);
 };
 
 let rec match_synswitch = (t1: t, t2: t) => {

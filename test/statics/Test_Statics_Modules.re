@@ -2744,18 +2744,38 @@ let test_evaluated_module_binding_recloses_earlier_members =
     () => {
       module F = Language.IdTagged.FreshGrammar;
       let modval = (x, e) => Language.Mod.fresh(ModVal(x, e));
+      let p1 = modval("P", parse_exp("{ type T = Int }"));
+      let p1_var =
+        Language.Typ.named_at(
+          Language.TyVar.of_written("P"),
+          Language.Mod.rep_id(p1),
+        );
       let exp =
         F.Exp.module_([
-          modval("P", parse_exp("{ type T = Int }")),
+          p1,
           modval("f", parse_exp("fun (y : P.T) -> y")),
           modval("P", parse_exp("{ type T = Bool }")),
           F.Mod.mod_let(F.Pat.var("z"), parse_exp("f(true)")),
         ]);
       Alcotest.(check(bool))(
-        "f(true) is Bool against Int",
+        "f(true) is Bool against the earlier P.T",
         true,
         switch (statics(exp) |> errors |> List.concat_map(~f=snd)) {
-        | [m] => is_int_vs(Bool, m)
+        | [
+            ExpectationMismatch({
+              ana:
+                {
+                  term:
+                    ProdProjection(
+                      {term: Var(p), _},
+                      {term: Label("T"), _},
+                    ),
+                  _,
+                },
+              syn: {term: Atom(Bool), _},
+            }),
+          ] =>
+          Language.TyVar.equal(p, p1_var)
         | _ => false
         },
       );
@@ -3206,6 +3226,68 @@ let test_member_through_path_synthesizes_path =
         dots,
       );
     },
+  );
+
+let test_meet_preserves_path_in_if_and_list =
+  Alcotest.test_case(
+    "Meet preserves named type paths in if, list literals, and aliases",
+    `Quick,
+    () => {
+      let m_t = prod_projection(var("M"), label("T"));
+      let check_node_type = (label_, source, pred, expected) =>
+        List.iter(
+          ~f=
+            (info: Language.Info.exp) =>
+              Alcotest.check(
+                testable_typ,
+                label_,
+                expected,
+                info.elab_syn_ty,
+              ),
+          exp_infos_at(source, pred),
+        );
+      let is_if: Language.Info.t => bool =
+        fun
+        | InfoExp({user_term: {term: If(_), _}, _}) => true
+        | _ => false;
+      let is_list_lit: Language.Info.t => bool =
+        fun
+        | InfoExp({user_term: {term: ListLit(_), _}, _}) => true
+        | _ => false;
+      check_node_type(
+        "if true then M.x else M.x",
+        {|module M = { type T = Bool; let x : T = true } in if true then M.x else M.x|},
+        is_if,
+        m_t,
+      );
+      check_node_type(
+        "[M.x, M.x]",
+        {|module M = { type T = Bool; let x : T = true } in [M.x, M.x]|},
+        is_list_lit,
+        list(m_t),
+      );
+      check_node_type(
+        "if true then M.x else true",
+        {|module M = { type T = Bool; let x : T = true } in if true then M.x else true|},
+        is_if,
+        m_t,
+      );
+      check_node_type(
+        "type U = M.T against Bool",
+        {|module M = { type T = Bool } in type U = M.T in if true then (true : U) else true|},
+        is_if,
+        var("U"),
+      );
+    },
+  );
+
+let test_preserved_function_path_cannot_be_compared =
+  single_mark_test(
+    "A list of functions typed through a module path cannot be compared with ==",
+    {|module M = { type F = Int -> Int; let f : F = fun x -> x } in [M.f, M.f] == []|},
+    fun
+    | Language.Mark.CompareFun(_) => true
+    | _ => false,
   );
 
 let test_member_through_path_mismatch_names_path =
@@ -4069,6 +4151,8 @@ let tests = (
     test_path_through_newer_type_not_avoided,
     test_member_typed_through_its_path,
     test_member_through_path_synthesizes_path,
+    test_meet_preserves_path_in_if_and_list,
+    test_preserved_function_path_cannot_be_compared,
     test_member_through_path_mismatch_names_path,
     test_sub_module_member_through_path,
     test_member_of_a_literal_stands_alone,

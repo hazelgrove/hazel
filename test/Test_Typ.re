@@ -243,6 +243,219 @@ let meet_tests = (
         );
       },
     ),
+    /* Named type paths (Var-rooted .Label chains) follow the same meet
+       preservation rule as Var aliases: equal paths are kept, meeting a
+       non-named type keeps the path when nothing refines and drops it when
+       refined, distinct named types expand symmetrically, and cyclic paths
+       terminate. */
+    test_case(
+      "Typ meet preserves named type paths uniformly with Var aliases",
+      `Quick,
+      () => {
+        let mod_var = (ctx, name, items) =>
+          Ctx.extend(
+            ctx,
+            VarEntry({
+              name: TyVar.of_written(name),
+              id: Id.invalid,
+              typ:
+                Typ.temp(
+                  Sig(
+                    Closed(
+                      ClosedSig.of_items(
+                        List.map(items, ~f=((t, def)) =>
+                          IdTagged.FreshGrammar.Sig.sig_type(
+                            IdTagged.FreshGrammar.TPat.var(t),
+                            def,
+                          )
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              custom_statics: None,
+            }),
+          );
+        let path = (root, field) =>
+          prod_projection(var(root), label(field));
+        let m_t = path("M", "T");
+        let m_p = path("M", "P");
+        let n_t = path("N", "T");
+        let ctx =
+          Builtins.ctx_init(None)
+          |> mod_var(
+               _,
+               "M",
+               [("T", bool()), ("P", prod([int(), unknown(Internal)]))],
+             )
+          |> mod_var(_, "N", [("T", bool())])
+          |> Ctx.extend_alias(_, TyVar.of_written("A"), Id.invalid, bool())
+          |> Ctx.extend_alias(_, TyVar.of_written("U"), Id.invalid, m_t);
+        check(
+          option(typ),
+          "meet(M.T, M.T) = M.T",
+          Some(m_t),
+          Typ.meet(ctx, m_t, m_t),
+        );
+        check(
+          option(typ),
+          "meet(M.T, Bool) = M.T",
+          Some(m_t),
+          Typ.meet(ctx, m_t, bool()),
+        );
+        check(
+          option(typ),
+          "meet(Bool, M.T) = M.T",
+          Some(m_t),
+          Typ.meet(ctx, bool(), m_t),
+        );
+        let refined = prod([int(), bool()]);
+        check(
+          option(typ),
+          "refinement drops M.P: (Int, ?) vs (Int, Bool)",
+          Some(refined),
+          Typ.meet(ctx, m_p, refined),
+        );
+        check(
+          option(typ),
+          "refinement drops M.P (swapped)",
+          Some(refined),
+          Typ.meet(ctx, refined, m_p),
+        );
+        check(
+          option(typ),
+          "meet(M.T, N.T) = Bool",
+          Some(bool()),
+          Typ.meet(ctx, m_t, n_t),
+        );
+        check(
+          option(typ),
+          "meet(M.T, A) = Bool",
+          Some(bool()),
+          Typ.meet(ctx, m_t, var("A")),
+        );
+        check(
+          option(typ),
+          "meet(A, M.T) = Bool",
+          Some(bool()),
+          Typ.meet(ctx, var("A"), m_t),
+        );
+        check(
+          option(typ),
+          "type U = M.T: meet(U, Bool) = U",
+          Some(var("U")),
+          Typ.meet(ctx, var("U"), bool()),
+        );
+        check(
+          option(typ),
+          "type U = M.T: meet(Bool, U) = U",
+          Some(var("U")),
+          Typ.meet(ctx, bool(), var("U")),
+        );
+        check(
+          option(typ),
+          "type U = M.T: meet(U, M.T) = M.T",
+          Some(m_t),
+          Typ.meet(ctx, var("U"), m_t),
+        );
+        check(
+          option(typ),
+          "type U = M.T: meet(M.T, U) = M.T",
+          Some(m_t),
+          Typ.meet(ctx, m_t, var("U")),
+        );
+      },
+    ),
+    test_case(
+      "Typ meet terminates on cyclic named paths",
+      `Quick,
+      () => {
+        let path = (root, field) =>
+          prod_projection(var(root), label(field));
+        let p_a = path("P", "a");
+        let q_b = path("Q", "b");
+        let m_t = path("m", "T");
+        let ctx_self =
+          Ctx.extend_alias(
+            Builtins.ctx_init(None),
+            TyVar.of_written("P"),
+            Id.invalid,
+            prod([tup_label(label("a"), p_a)]),
+          );
+        check(
+          option(typ),
+          "self-cyclic tuple path meets itself",
+          Some(p_a),
+          Typ.meet(ctx_self, p_a, p_a),
+        );
+        check(
+          option(typ),
+          "self-cyclic tuple path vs Int terminates",
+          None,
+          Typ.meet(ctx_self, p_a, int()),
+        );
+        let ctx_mut =
+          Builtins.ctx_init(None)
+          |> Ctx.extend_alias(
+               _,
+               TyVar.of_written("P"),
+               Id.invalid,
+               prod([tup_label(label("a"), q_b)]),
+             )
+          |> Ctx.extend_alias(
+               _,
+               TyVar.of_written("Q"),
+               Id.invalid,
+               prod([tup_label(label("b"), p_a)]),
+             );
+        check(
+          option(typ),
+          "mutually cyclic tuple paths terminate",
+          None,
+          Typ.meet(ctx_mut, p_a, q_b),
+        );
+        check(
+          option(typ),
+          "mutually cyclic tuple path vs Int terminates",
+          None,
+          Typ.meet(ctx_mut, p_a, int()),
+        );
+        let ctx_mod =
+          Ctx.extend(
+            Builtins.ctx_init(None),
+            VarEntry({
+              name: TyVar.of_written("m"),
+              id: Id.invalid,
+              typ:
+                Typ.temp(
+                  Sig(
+                    Closed(
+                      ClosedSig.of_items([
+                        IdTagged.FreshGrammar.Sig.sig_type(
+                          IdTagged.FreshGrammar.TPat.var("T"),
+                          m_t,
+                        ),
+                      ]),
+                    ),
+                  ),
+                ),
+              custom_statics: None,
+            }),
+          );
+        check(
+          option(typ),
+          "cyclic module path meets itself",
+          Some(m_t),
+          Typ.meet(ctx_mod, m_t, m_t),
+        );
+        check(
+          option(typ),
+          "cyclic module path vs Int terminates",
+          Some(int()),
+          Typ.meet(ctx_mod, m_t, int()),
+        );
+      },
+    ),
   ],
 );
 
@@ -2401,6 +2614,103 @@ let fun_in_tests = {
             "through the alias",
             Some([]),
             members(Typ.fun_in(ctx, F.Typ.var("F"))),
+          );
+        },
+      ),
+      test_case(
+        "a module type path and tuple projection normalize before checking",
+        `Quick,
+        () => {
+          let ctx =
+            Ctx.extend(
+              ctx,
+              VarEntry({
+                name: TyVar.of_written("M"),
+                id: Id.invalid,
+                typ: cs([st("F", to_int), st("T", ti), sv("f", to_int)]),
+                custom_statics: None,
+              }),
+            )
+            |> Ctx.extend_alias(
+                 _,
+                 TyVar.of_written("P"),
+                 Id.invalid,
+                 F.Typ.prod([
+                   F.Typ.tup_label(F.Typ.label("a"), ti),
+                   F.Typ.tup_label(F.Typ.label("b"), to_int),
+                 ]),
+               );
+          check(
+            option(list(string)),
+            "M.F is a function",
+            Some([]),
+            members(
+              Typ.fun_in(
+                ctx,
+                F.Typ.prod_projection(F.Typ.var("M"), F.Typ.label("F")),
+              ),
+            ),
+          );
+          check(
+            option(list(string)),
+            "M.T is Int, not M's function value",
+            None,
+            members(
+              Typ.fun_in(
+                ctx,
+                F.Typ.prod_projection(F.Typ.var("M"), F.Typ.label("T")),
+              ),
+            ),
+          );
+          check(
+            option(list(string)),
+            "P.a is Int, not P.b's function",
+            None,
+            members(
+              Typ.fun_in(
+                ctx,
+                F.Typ.prod_projection(F.Typ.var("P"), F.Typ.label("a")),
+              ),
+            ),
+          );
+          check(
+            option(list(string)),
+            "P.b is a function",
+            Some([]),
+            members(
+              Typ.fun_in(
+                ctx,
+                F.Typ.prod_projection(F.Typ.var("P"), F.Typ.label("b")),
+              ),
+            ),
+          );
+          check(
+            option(list(string)),
+            "overridden function in extension is not a function",
+            None,
+            members(
+              Typ.fun_in(
+                ctx,
+                F.Typ.prod_extension(
+                  F.Typ.prod([F.Typ.tup_label(F.Typ.label("a"), to_int)]),
+                  F.Typ.prod([F.Typ.tup_label(F.Typ.label("a"), ti)]),
+                ),
+              ),
+            ),
+          );
+          check(
+            option(list(string)),
+            "added function in extension is a function",
+            Some([]),
+            members(
+              Typ.fun_in(
+                ctx,
+                F.Typ.prod_extension(
+                  F.Typ.prod([F.Typ.tup_label(F.Typ.label("a"), ti)]),
+                  F.Typ.prod([F.Typ.tup_label(F.Typ.label("b"), to_int)]),
+                ),
+              ),
+            ),
           );
         },
       ),
