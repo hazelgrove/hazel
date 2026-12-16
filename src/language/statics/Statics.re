@@ -3111,11 +3111,12 @@ and uexp_to_info_map =
             ~f=((name, j)) => j < index ? Some(name) : None,
             last_declared,
           );
-        Typ.normalize(
+        Typ.normalize_to_type_members(
           ~expand=
             n => List.exists(~f=String.equal(TyVar.written(n)), declared),
           ctx,
-          Typ.to_type_members(ctx, before, ty),
+          before,
+          ty,
         );
       };
       /* Each item with the names it exports: those it binds that no later

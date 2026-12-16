@@ -3880,6 +3880,62 @@ let test_module_items_sharing_an_id =
     },
   );
 
+/* Projections and extensions over earlier type members normalize to their
+   definitions when closing a signature or exporting a module (2794/F3, F10),
+   rather than turning the root into a TypeMember leaf and collapsing to ?. */
+let test_sig_close_projection_on_earlier_type_member =
+  single_mark_test(
+    "Signature closing normalizes S.U on an earlier type member",
+    {|fun (m : { type S = { type U = Bool }; let x : S.U }) -> m.x + 1|},
+    is_int_vs(Bool),
+  );
+
+let test_module_export_projection_on_earlier_type_member =
+  single_mark_test(
+    "Module export normalizes S.U on an earlier type member",
+    {|module M = { type S = { type U = Bool }; let x : S.U = true } in M.x + 1|},
+    is_int_vs(Bool),
+  );
+
+let test_module_export_tuple_projection_on_earlier_type_member =
+  single_mark_test(
+    "Module export normalizes R.a on an earlier tuple type member",
+    {|module M = { type R = (a = Bool); let x : R.a = true } in M.x + 1|},
+    is_int_vs(Bool),
+  );
+
+let test_module_export_tuple_extension_on_earlier_type_member =
+  single_mark_test(
+    "Module export normalizes R ... (...) on an earlier tuple type member",
+    {|module M = { type R = (a = Bool); let x : R ... (b = Int) = (a = true, b = 1) } in M.x.a + 1|},
+    is_int_vs(Bool),
+  );
+
+let test_sig_close_tuple_projection_and_extension_on_earlier_type_member =
+  Alcotest.test_case(
+    "Signature closing normalizes R.a and R ... (...) on earlier type members",
+    `Quick,
+    () => {
+      let check_mismatch = (label_, src) =>
+        Alcotest.(check(bool))(
+          label_,
+          true,
+          switch (marks_of(src)) {
+          | [m] => is_int_vs(Bool, m)
+          | _ => false
+          },
+        );
+      check_mismatch(
+        "R.a",
+        {|fun (m : { type R = (a = Bool); let x : R.a }) -> m.x + 1|},
+      );
+      check_mismatch(
+        "R ... (...)",
+        {|fun (m : { type R = (a = Bool); let x : R ... (b = Int) }) -> m.x.a + 1|},
+      );
+    },
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -4196,5 +4252,10 @@ let tests = (
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
     test_module_items_sharing_an_id,
+    test_sig_close_projection_on_earlier_type_member,
+    test_module_export_projection_on_earlier_type_member,
+    test_module_export_tuple_projection_on_earlier_type_member,
+    test_module_export_tuple_extension_on_earlier_type_member,
+    test_sig_close_tuple_projection_and_extension_on_earlier_type_member,
   ],
 );

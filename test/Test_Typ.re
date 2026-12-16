@@ -2478,6 +2478,84 @@ let sig_tests = {
         },
       ),
       test_case(
+        "close normalizes projections and extensions on earlier type members",
+        `Quick,
+        () => {
+          let s_u = F.Typ.prod_projection(F.Typ.var("S"), F.Typ.label("U"));
+          let r_a = F.Typ.prod_projection(F.Typ.var("R"), F.Typ.label("a"));
+          let tup_a = F.Typ.prod([F.Typ.tup_label(F.Typ.label("a"), tb)]);
+          let tup_b = F.Typ.prod([F.Typ.tup_label(F.Typ.label("b"), ti)]);
+          let tup_ab =
+            F.Typ.prod([
+              F.Typ.tup_label(F.Typ.label("a"), tb),
+              F.Typ.tup_label(F.Typ.label("b"), ti),
+            ]);
+          check(
+            typ,
+            "S.U normalizes to Bool",
+            cs([st("S", cs([st("U", tb)])), sv("x", tb)]),
+            close(ctx, sg([st("S", sg([st("U", tb)])), sv("x", s_u)])),
+          );
+          check(
+            typ,
+            "R.a normalizes to Bool",
+            cs([st("R", tup_a), sv("x", tb)]),
+            close(ctx, sg([st("R", tup_a), sv("x", r_a)])),
+          );
+          check(
+            typ,
+            "R ... (b = Int) normalizes to (a = Bool, b = Int)",
+            cs([st("R", tup_a), sv("x", tup_ab)]),
+            close(
+              ctx,
+              sg([
+                st("R", tup_a),
+                sv("x", F.Typ.prod_extension(F.Typ.var("R"), tup_b)),
+              ]),
+            ),
+          );
+          check(
+            typ,
+            "mixed S -> S.U keeps S as leaf and normalizes S.U",
+            cs([
+              st("S", cs([st("U", tb)])),
+              sv("f", F.Typ.arrow(F.Typ.type_member("S"), tb)),
+            ]),
+            close(
+              ctx,
+              sg([
+                st("S", sg([st("U", tb)])),
+                sv("f", F.Typ.arrow(F.Typ.var("S"), s_u)),
+              ]),
+            ),
+          );
+          let outer_ctx =
+            Ctx.extend_alias(
+              ctx,
+              Typ.named_at(TyVar.of_written("T"), Id.mk()),
+              Id.invalid,
+              tb,
+            );
+          check(
+            typ,
+            "outer T shadowed by later type T expands before and stays leaf after",
+            cs([
+              sv("x", tb),
+              st("T", ti),
+              sv("y", F.Typ.type_member("T")),
+            ]),
+            close(
+              outer_ctx,
+              sg([
+                sv("x", F.Typ.var("T")),
+                st("T", ti),
+                sv("y", F.Typ.var("T")),
+              ]),
+            ),
+          );
+        },
+      ),
+      test_case(
         "pretty printing",
         `Quick,
         () => {

@@ -2463,6 +2463,16 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
+let normalize_to_type_members =
+    (~expand: TyVar.t => bool, ctx: Ctx.t, earlier: list(string), ty: t): t => {
+  let kept =
+    List.filter_map(earlier, ~f=label =>
+      lookup_written(ctx, TyVar.of_written(label))
+    );
+  let expand = n => !List.mem(kept, n, ~equal=TyVar.equal) && expand(n);
+  normalize(~expand, ctx, ty) |> to_type_members(ctx, earlier);
+};
+
 type sig_item_closed =
   | Item(Sig.t)
   | Duplicate(Sig.member)
@@ -2552,8 +2562,7 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
       | MultiHole(_) => close(ctx)
       };
     Sig.map_typ(
-      ty =>
-        normalize(~expand, ctx, to_type_members(ctx, earlier, closed(ty))),
+      ty => normalize_to_type_members(~expand, ctx, earlier, closed(ty)),
       item,
     );
   };

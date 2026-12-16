@@ -446,6 +446,14 @@ let close: (Ctx.t, t) => t;
    `TypeMember` leaf. */
 let to_type_members: (Ctx.t, list(string), t) => t;
 
+/* [ty], normalized in [ctx] before converting the earlier type members
+   [labels] names into `TypeMember` leaves: each member's current binding in
+   [ctx] is withheld from alias expansion (so direct references stay leaves,
+   while projections and extensions over it still normalize to their
+   definitions), then turned into its `TypeMember` leaf. */
+let normalize_to_type_members:
+  (~expand: TyVar.t => bool, Ctx.t, list(string), t) => t;
+
 /* The type an alias [tp] defined as [def] stands for: [def] closed with
    the alias's own name abstract, then recursive as recursive_def says. */
 let alias_def: (Ctx.t, TPat.t, t) => t;
