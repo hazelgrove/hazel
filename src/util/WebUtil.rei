@@ -41,24 +41,6 @@ module TextArea: {
   let set_caret_to_end: t => unit;
 };
 module EmptyHole: {
-  let s_y: float;
-  let s_x: float;
-  let tip_width: float;
-  let tr_bl_north: list(SvgUtil.Path.cmd);
-  let tl_br_north: list(SvgUtil.Path.cmd);
-  let tr_bl_south: list(SvgUtil.Path.cmd);
-  let tl_br_south: list(SvgUtil.Path.cmd);
-  let bl_tr_north: list(SvgUtil.Path.cmd);
-  let bl_tr_south: list(SvgUtil.Path.cmd);
-  let br_tl_north: list(SvgUtil.Path.cmd);
-  let br_tl_south: list(SvgUtil.Path.cmd);
-  let left_tip_path_convex: list(SvgUtil.Path.cmd);
-  let right_tip_path_convex: list(SvgUtil.Path.cmd);
-  let left_tip_path_concave: list(SvgUtil.Path.cmd);
-  let right_tip_path_concave: list(SvgUtil.Path.cmd);
-  let path:
-    (list(SvgUtil.Path.cmd), list(SvgUtil.Path.cmd)) =>
-    list(SvgUtil.Path.cmd);
   let path_convex: list(SvgUtil.Path.cmd);
   let path_concave: list(SvgUtil.Path.cmd);
 };
