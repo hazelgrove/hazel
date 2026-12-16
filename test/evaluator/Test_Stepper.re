@@ -169,6 +169,41 @@ let rec step_to_end = (fuel, exp) =>
   | _ => exp
   };
 
+/* Evaluated and stepped, a program whose result holds two copies of
+   something with binders: no site its types name lacks a binder, no two
+   binders share an id, and the copies name [sites] different binders. */
+let copies_keep_their_binders = (name, ~sites, program) =>
+  test_case(name, `Quick, () => {
+    List.iter(
+      [
+        ("evaluated", parse_and_evaluate(program)),
+        (
+          "stepped",
+          elaborate(parse_exp(program))
+          |> Exp.replace_all_ids
+          |> step_to_end(10),
+        ),
+      ],
+      ~f=((how, result)) => {
+        check(list(id), how ++ ": dangling sites", [], dangling(result));
+        check(
+          list(id),
+          how ++ ": binders sharing an id",
+          [],
+          List.find_all_dups(binders(result), ~compare=Id.compare),
+        );
+        check(
+          int,
+          how ++ ": the copies name different binders",
+          sites,
+          List.length(
+            List.dedup_and_sort(named_sites(result), ~compare=Id.compare),
+          ),
+        );
+      },
+    )
+  });
+
 let tests = (
   "Evaluator.Stepper",
   [
@@ -493,48 +528,16 @@ let tests = (
     ),
     /* A path's root names a value binder, which moves with its copy too
        (#2493/F32) */
-    test_case(
+    copies_keep_their_binders(
       "Each copy's path roots name its own value binder",
-      `Quick,
-      () => {
-        let program = "let f = fun (m : { ? }) -> fun (x : m.T) -> x in (f, f)";
-        List.iter(
-          [
-            ("evaluated", parse_and_evaluate(program)),
-            (
-              "stepped",
-              elaborate(parse_exp(program))
-              |> Exp.replace_all_ids
-              |> step_to_end(10),
-            ),
-          ],
-          ~f=((how, result)) => {
-            check(
-              list(id),
-              how ++ ": dangling sites",
-              [],
-              dangling(result),
-            );
-            check(
-              list(id),
-              how ++ ": binders sharing an id",
-              [],
-              List.find_all_dups(binders(result), ~compare=Id.compare),
-            );
-            check(
-              int,
-              how ++ ": the copies name different binders",
-              2,
-              List.length(
-                List.dedup_and_sort(
-                  named_sites(result),
-                  ~compare=Id.compare,
-                ),
-              ),
-            );
-          },
-        );
-      },
+      ~sites=2,
+      "let f = fun (m : { ? }) -> fun (x : m.T) -> x in (f, f)",
+    ),
+    /* A value used twice is copied, closure or not (#2493/F34) */
+    copies_keep_their_binders(
+      "Each copy of a module has its own type binder",
+      ~sites=2,
+      "let m = { type T = Int; let f = fun (x : T) -> x } in (m, m)",
     ),
   ],
 );

@@ -658,16 +658,72 @@ let (replace_all_ids, replace_all_ids_typ) = {
      (Typ.bind_var). Each binder of the term gets a fresh id too, and the
      mentions in the term that name it move with it, so the copies
      substitution makes each have their own binders, still linked to their
-     mentions. A mention of a binder outside the term keeps its site. */
+     mentions. A mention of a binder outside the term keeps its site.
+
+     Evaluation can copy a value that holds binders (a module used twice,
+     `(m, m)`), so one binder id can occur more than once. Each occurrence
+     gets its own fresh id, and a mention takes the occurrence whose path
+     from the root shares the longest prefix with its own: the one in its
+     own copy, as a copy gets a fresh root id where it is made. Paths are
+     taken around each node, so they don't depend on the order map_term
+     visits a node's children in. */
+  let path = ref([]);
+  let around:
+    'a.
+    (
+      (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a),
+      IdTagged.t('a) => IdTagged.t('a),
+      IdTagged.t('a)
+    ) =>
+    IdTagged.t('a)
+   =
+    (f, continue, x) => {
+      let outer = path^;
+      path := [IdTagged.rep_id(x), ...outer];
+      let x = f(continue, x);
+      path := outer;
+      x;
+    };
+  /* Each binder id's occurrences: the path to each, innermost first, and
+     the occurrence's fresh id. Paths are only compared, root first, when
+     an id occurs more than once. */
   let collect = (rep_id, binders, continue, x) => {
-    binders := Id.Map.set(binders^, ~key=rep_id(x), ~data=Id.mk());
+    let occurrence = (path^, Id.mk());
+    binders :=
+      Id.Map.update(binders^, rep_id(x), ~f=occurrences =>
+        [occurrence, ...Option.value(occurrences, ~default=[])]
+      );
     continue(x);
   };
+  let rec shared = (xs: list(Id.t), ys: list(Id.t)): int =>
+    switch (xs, ys) {
+    | ([x, ...xs], [y, ...ys]) when Id.equal(x, y) => 1 + shared(xs, ys)
+    | ([], _)
+    | (_, [])
+    | ([_, ..._], [_, ..._]) => 0
+    };
+  /* The fresh id of the occurrence of binder [id] nearest the current
+     path, if the term binds it. */
+  let fresh_for = (binders, id: Id.t): option(Id.t) =>
+    switch (Id.Map.find(binders, id)) {
+    | None => None
+    | Some([(_, fresh)]) => Some(fresh)
+    | Some(occurrences) =>
+      let here = List.rev(path^);
+      List.max_elt(
+        List.map(occurrences, ~f=((at, fresh)) =>
+          (shared(List.rev(at), here), fresh)
+        ),
+        ~compare=((n, _), (m, _)) =>
+        Int.compare(n, m)
+      )
+      |> Option.map(~f=snd);
+    };
   let rebind:
     'a.
     (
       IdTagged.t('a) => Id.t,
-      Id.Map.t(Id.t),
+      Id.Map.t(list((list(Id.t), Id.t))),
       IdTagged.t('a) => IdTagged.t('a),
       IdTagged.t('a)
     ) =>
@@ -678,14 +734,14 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ...x,
         annotation:
           fresh_annotation(
-            Id.Map.find_exn(binders, rep_id(x)),
+            Option.value_exn(fresh_for(binders, rep_id(x))),
             x.annotation,
           ),
       });
   let moved = (binders, x: TyVar.t): TyVar.t =>
     switch (TyVar.site(x)) {
     | Some(Binder(id)) =>
-      switch (Id.Map.find(binders, id)) {
+      switch (fresh_for(binders, id)) {
       | Some(id') => TyVar.at(TyVar.written(x), Binder(id'))
       | None => x
       }
@@ -702,7 +758,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       Annotated.term,
       annotation:
         fresh_annotation(
-          Id.Map.find_exn(binders, TPat.rep_id(tp)),
+          Option.value_exn(fresh_for(binders, TPat.rep_id(tp))),
           tp.annotation,
         ),
     });
@@ -736,56 +792,58 @@ let (replace_all_ids, replace_all_ids_typ) = {
     );
   };
   let replace_all_ids = (e: t): t => {
+    path := [];
     let binders = ref(Id.Map.empty);
     ignore(
       map_term(
-        ~f_exp=keep,
-        ~f_pat=collect(Pat.rep_id, binders),
-        ~f_typ=keep,
-        ~f_tpat=collect(TPat.rep_id, binders),
-        ~f_rul=keep,
-        ~f_mod=collect(Mod.rep_id, binders),
-        ~f_sig=collect(Sig.rep_id, binders),
-        ~f_mpat=keep,
+        ~f_exp=around(keep),
+        ~f_pat=around(collect(Pat.rep_id, binders)),
+        ~f_typ=around(keep),
+        ~f_tpat=around(collect(TPat.rep_id, binders)),
+        ~f_rul=around(keep),
+        ~f_mod=around(collect(Mod.rep_id, binders)),
+        ~f_sig=around(collect(Sig.rep_id, binders)),
+        ~f_mpat=around(keep),
         e,
       ),
     );
     map_term(
-      ~f_exp=f,
-      ~f_pat=rebind(Pat.rep_id, binders^),
-      ~f_typ=f_typ(binders^),
-      ~f_tpat=f_tpat(binders^),
-      ~f_rul=f,
-      ~f_mod=rebind(Mod.rep_id, binders^),
-      ~f_sig=rebind(Sig.rep_id, binders^),
-      ~f_mpat=f,
+      ~f_exp=around(f),
+      ~f_pat=around(rebind(Pat.rep_id, binders^)),
+      ~f_typ=around(f_typ(binders^)),
+      ~f_tpat=around(f_tpat(binders^)),
+      ~f_rul=around(f),
+      ~f_mod=around(rebind(Mod.rep_id, binders^)),
+      ~f_sig=around(rebind(Sig.rep_id, binders^)),
+      ~f_mpat=around(f),
       e,
     );
   };
   let replace_all_ids_typ = (ty: Typ.t): Typ.t => {
+    path := [];
     let binders = ref(Id.Map.empty);
     ignore(
       Typ.map_term(
-        ~f_exp=keep,
-        ~f_pat=collect(Pat.rep_id, binders),
-        ~f_typ=keep,
-        ~f_tpat=collect(TPat.rep_id, binders),
-        ~f_rul=keep,
-        ~f_mod=collect(Mod.rep_id, binders),
-        ~f_sig=collect(Sig.rep_id, binders),
-        ~f_mpat=keep,
+        ~f_exp=around(keep),
+        ~f_pat=around(collect(Pat.rep_id, binders)),
+        ~f_typ=around(keep),
+        ~f_tpat=around(collect(TPat.rep_id, binders)),
+        ~f_rul=around(keep),
+        ~f_mod=around(collect(Mod.rep_id, binders)),
+        ~f_sig=around(collect(Sig.rep_id, binders)),
+        ~f_mpat=around(keep),
         ty,
       ),
     );
     Typ.map_term(
-      ~f_exp=f,
-      ~f_pat=rebind(Pat.rep_id, binders^),
-      ~f_typ=f_typ(binders^),
-      ~f_tpat=f_tpat(binders^),
-      ~f_rul=f,
-      ~f_mod=rebind(Mod.rep_id, binders^),
-      ~f_sig=rebind(Sig.rep_id, binders^),
-      ~f_mpat=f,
+      ~f_exp=around(f),
+      ~f_pat=around(rebind(Pat.rep_id, binders^)),
+      ~f_typ=around(f_typ(binders^)),
+      ~f_tpat=around(f_tpat(binders^)),
+      ~f_rul=around(f),
+      ~f_mod=around(rebind(Mod.rep_id, binders^)),
+      ~f_sig=around(rebind(Sig.rep_id, binders^)),
+      ~f_mpat=around(f),
       ty,
     );
   };
