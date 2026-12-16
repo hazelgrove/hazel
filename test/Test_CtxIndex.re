@@ -239,6 +239,22 @@ let tests = (
         );
       },
     ),
+    /* Asked the wrong way round, the later context first, nothing is
+       added: the old list is not found, and the count is negative. */
+    test_case(
+      "added_bindings: the arguments swapped",
+      `Quick,
+      () => {
+        let before = Builtins.ctx_init(Some(Int));
+        let after = Ctx.extend(Ctx.extend(before, var("x")), var("y"));
+        check(
+          int,
+          "nothing",
+          0,
+          List.length(Ctx.added_bindings(before, after).entries),
+        );
+      },
+    ),
     /* From the empty context, everything is new. */
     test_case(
       "added_bindings: from the empty ctx",
