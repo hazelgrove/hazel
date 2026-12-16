@@ -1821,8 +1821,15 @@ and uexp_to_info_map =
               );
             /* An argument whose label cannot be its field's, such as an
                explicit _ at a labeled field, misfits the input type as it
-               would in a tuple. A label already marked unexpected is not
+               would in a tuple. An open field (an unlabeled unknown) may
+               take any label, and a label already marked unexpected is not
                reported again. */
+            let open_field = field =>
+              switch (Typ.match_tup_optional_label(field)) {
+              | Some((None, _)) => true
+              | Some((Some(_), _))
+              | None => false
+              };
             let marked_unexpected = arg =>
               switch (TupleEntry.known_label_name(arg), expected_labels) {
               | (Some(name), Some(expected)) =>
@@ -1833,7 +1840,8 @@ and uexp_to_info_map =
             let misplaced =
               List.exists2_exn(fields, args, ~f=(field, arg) =>
                 switch (TupleEntry.labels_agree(field, arg)) {
-                | Some(false) => !marked_unexpected(arg)
+                | Some(false) =>
+                  !open_field(field) && !marked_unexpected(arg)
                 | Some(true)
                 | None => false
                 }

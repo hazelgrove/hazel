@@ -189,6 +189,10 @@ module DeferredApLabels = {
       f ++ "f(c=1, _)",
       ["Unexpected label c; expecting labels a, b"],
     ),
+    LetPatternLabels.no_marks(
+      "An unknown parameter entry takes the label its type lacks",
+      "let f = fun (x : (?, b=Int)) -> 1 in f(a=1, _)",
+    ),
   ];
 };
 
