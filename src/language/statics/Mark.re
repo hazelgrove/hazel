@@ -166,12 +166,10 @@ let highest = (marks: list(t)): option(t) =>
    doesn't fit its signature is reported beside them, as the Module arm in
    Statics marks both. The mismatch, when there is one beside them. */
 let beside_members = (marks: list(t)): option(t) =>
-  switch (highest(marks)) {
-  | Some(m) when is_modulemissingmembers(m) || is_moduleextramembers(m) =>
-    List.find(marks, ~f=is_expectationmismatch)
-  | Some(_)
-  | None => None
-  };
+  Option.bind(highest(marks), ~f=m =>
+    is_modulemissingmembers(m) || is_moduleextramembers(m)
+      ? List.find(marks, ~f=is_expectationmismatch) : None
+  );
 
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
