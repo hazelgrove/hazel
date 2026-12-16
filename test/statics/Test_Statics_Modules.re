@@ -3601,9 +3601,144 @@ let test_sig_annotation_not_captured_by_module_item =
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
 
+/* ===== CLOSED OUTPUT ===== */
+
+/* A signature is open as written and closed once statics reads it
+   (Typ.close); what statics hands on reads member types only through
+   closed ones (Sig.closed raises on an open one). So no type statics
+   produces, in the info map, its contexts or the elaborated term, is an
+   open signature. The QCheck generator only reaches signatures from part
+   4, so these programs place signatures by hand: as an annotation, nested
+   in one, as an alias, as a parameter's type, as a projected type. */
+let open_signatures = (source: string): list(string) => {
+  let (info_map, elab) =
+    Language.Statics.mk(
+      Language.CoreSettings.on,
+      Language.Builtins.ctx_init(Some(Int)),
+      parse_exp(source),
+    );
+  let found = ref([]);
+  let check = (where: string, ty: Language.Typ.t) =>
+    ignore(
+      Language.Typ.map_term(
+        ~f_typ=
+          (continue, t: Language.Typ.t) => {
+            switch (t.term) {
+            | Sig(Open(_)) => found := [where, ...found^]
+            | Sig(Closed(_))
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Sum(_)
+            | Prod(_)
+            | ExplicitNonlabel
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Rec(_)
+            | Poly(_)
+            | ProofOf(_)
+            | ProdProjection(_)
+            | ProdExtension(_) => ()
+            };
+            continue(t);
+          },
+        ty,
+      ),
+    );
+  let check_ctx = (where, ctx: Language.Ctx.t) =>
+    List.iter(ctx.entries, ~f=entry =>
+      switch (entry) {
+      | VarEntry({typ, _})
+      | ConstructorEntry({typ, _}) => check(where ++ " context", typ)
+      | TVarEntry({kind: Singleton(typ), _}) =>
+        check(where ++ " context", typ)
+      | TVarEntry({kind: Abstract, _})
+      | LivelitEntry(_) => ()
+      }
+    );
+  Language.Id.Map.iteri(info_map, ~f=(~key as _, ~data as info) =>
+    switch (info) {
+    | InfoExp({ana, elab_syn_ty, syn_ty, ctx, _}) =>
+      List.iter(~f=check("expression"), [ana, elab_syn_ty, syn_ty]);
+      check_ctx("expression", ctx);
+    | InfoPat({ana, elab_syn_ty, syn_ty, ty, ctx, _}) =>
+      List.iter(~f=check("pattern"), [ana, elab_syn_ty, syn_ty, ty]);
+      check_ctx("pattern", ctx);
+    | InfoTyp({ty, ctx, _}) =>
+      check("type", ty);
+      check_ctx("type", ctx);
+    | InfoMod({ty, ctx, _}) =>
+      Option.iter(ty, ~f=check("module item"));
+      check_ctx("module item", ctx);
+    | InfoSig({member, ctx, _}) =>
+      switch (member) {
+      | Some(Val(_, ty) | TypeManifest(_, ty)) =>
+        check("signature member", ty)
+      | None => ()
+      };
+      check_ctx("signature item", ctx);
+    | InfoTPat({ctx, _}) => check_ctx("type pattern", ctx)
+    | InfoMPat({ctx, _}) => check_ctx("module pattern", ctx)
+    | Secondary({ctx, _}) => check_ctx("secondary", ctx)
+    | InfoDrv(_) => ()
+    }
+  );
+  ignore(
+    Language.Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          check("elaborated term", t);
+          continue(t);
+        },
+      elab,
+    ),
+  );
+  List.dedup_and_sort(~compare=String.compare, found^);
+};
+
+let closed_output_test = (name, source) =>
+  Alcotest.test_case(name, `Quick, () =>
+    Alcotest.(
+      check(list(string), "open signatures", [], open_signatures(source))
+    )
+  );
+
+let closed_output_tests = [
+  closed_output_test(
+    "An annotated module's signature is closed",
+    {|module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M.x|},
+  ),
+  closed_output_test(
+    "A nested signature is closed",
+    {|module M : { let x : Int; module P : { let y : Int } } = { let x = 1; module P = { let y = 2 } } in M.P.y|},
+  ),
+  closed_output_test(
+    "A signature alias is closed",
+    {|type S = { type T = Int; let x : T } in module M : S = { type T = Int; let x = 1 } in M.x|},
+  ),
+  closed_output_test(
+    "A parameter's signature is closed",
+    {|let f = fun (m : { type T = Int; let x : T }) -> m.x in f({ type T = Int; let x = 1 })|},
+  ),
+  closed_output_test(
+    "A signature member of a signature is closed",
+    {|let m : { type S = { let x : Int } } = { type S = { let x : Int } } in m|},
+  ),
+  closed_output_test(
+    "A projected type's signature is closed",
+    {|module M = { type T = Int; let x : T = 1 } in let y : M.T = M.x in y|},
+  ),
+];
+
 let tests = (
   "Statics.Modules",
-  [
+  closed_output_tests
+  @ [
     /* Well-typed tests */
     test_empty_module,
     test_single_binding,
