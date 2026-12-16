@@ -764,23 +764,28 @@ let get_color_map_deduction =
 /* The labeled entry whose `=` tile is indicated. The `=` belongs to its
    tuple, so the tuple's info is what the cursor finds; a singleton's `=` is
    the tuple's only tile. */
+/* The labeled entry whose `=` the cursor is on */
+let entry_at_eq =
+    (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
+    : option((Label.t, 'v)) =>
+  List.find_map(
+    ~f=
+      (entry: TupleEntry.t('v)) =>
+        switch (entry, indicated) {
+        | (Labeled(eq, l, v), Some(id))
+            when List.exists(~f=Id.equal(id), eq.ids) =>
+          Some((l, v))
+        | (Labeled(_) | Unlabeled(_), _) => None
+        },
+    entries,
+  );
+
 let indicated_labeled_entry =
     (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
     : option((Label.t, 'v)) =>
   switch (entries) {
   | [Labeled(_, l, v)] => Some((l, v))
-  | _ =>
-    List.find_map(
-      ~f=
-        (entry: TupleEntry.t('v)) =>
-          switch (entry, indicated) {
-          | (Labeled(eq, l, v), Some(id))
-              when List.exists(~f=Id.equal(id), eq.ids) =>
-            Some((l, v))
-          | (Labeled(_) | Unlabeled(_), _) => None
-          },
-      entries,
-    )
+  | _ => entry_at_eq(~indicated, entries)
   };
 
 let decide =
@@ -1325,43 +1330,57 @@ let decide =
         | (None, _) => basic(AppExp.funaps(~x_id, ~arg_id))
         };
       | DeferredAp(x, args) =>
-        let args = List.map(~f=TupleEntry.value, args);
-        let x_id = IdTagged.rep_id(x);
-        let supplied_id = Id.mk();
-        let deferred_id = {
-          let deferral = List.find_exn(args, ~f=Exp.is_deferral);
-          IdTagged.rep_id(deferral);
-        };
-        /* Unlike every other branch, this one hand-builds its color map rather
-           than deriving it from the explanation's links, so it rides along on
-           the decision. Only the code highlighter reads it; the sidebar renders
-           this doc exactly like any other. */
-        let color_map = {
-          let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
-          let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
-          let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
-          let add = (mapping, arg: Exp.t) => {
-            let arg_id = IdTagged.rep_id(arg);
-            Haz3lcore.Id.Map.set(
-              mapping,
-              ~key=arg_id,
-              ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
-            );
+        /* A partial application's arguments are its own entries, so their
+           `=` tiles are its own: on one, explain the entry, as a tuple does */
+        switch (entry_at_eq(~indicated, args)) {
+        | Some((l, e)) =>
+          get_message(
+            TupLabelExp.labeled_exps(
+              ~label_id=Label.rep_id(l),
+              ~exp_id=Exp.rep_id(e),
+            ),
+          )
+        | None =>
+          let args = List.map(~f=TupleEntry.value, args);
+          let x_id = IdTagged.rep_id(x);
+          let supplied_id = Id.mk();
+          let deferred_id = {
+            let deferral = List.find_exn(args, ~f=Exp.is_deferral);
+            IdTagged.rep_id(deferral);
           };
-          let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-          let mapping = List.fold_left(~f=add, ~init=mapping, args);
-          (mapping, List.length(args) + 1);
-        };
-        switch (
-          get_message(AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id))
-        ) {
-        | Doc(doc) =>
-          Doc({
-            ...doc,
-            color_map: Some(color_map),
-          })
-        | other => other
-        };
+          /* Unlike every other branch, this one hand-builds its color map rather
+             than deriving it from the explanation's links, so it rides along on
+             the decision. Only the code highlighter reads it; the sidebar renders
+             this doc exactly like any other. */
+          let color_map = {
+            let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
+            let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
+            let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
+            let add = (mapping, arg: Exp.t) => {
+              let arg_id = IdTagged.rep_id(arg);
+              Haz3lcore.Id.Map.set(
+                mapping,
+                ~key=arg_id,
+                ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
+              );
+            };
+            let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
+            let mapping = List.fold_left(~f=add, ~init=mapping, args);
+            (mapping, List.length(args) + 1);
+          };
+          switch (
+            get_message(
+              AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),
+            )
+          ) {
+          | Doc(doc) =>
+            Doc({
+              ...doc,
+              color_map: Some(color_map),
+            })
+          | other => other
+          };
+        }
       | If(cond, then_, else_) =>
         let cond_id = IdTagged.rep_id(cond);
         let then_id = IdTagged.rep_id(then_);

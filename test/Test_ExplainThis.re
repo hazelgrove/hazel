@@ -870,20 +870,27 @@ let narrow_color_map_tests = [
   ),
 ];
 
-/* A labeled entry's `=` belongs to its tuple, so the indicated tile decides
-   whether the cursor gets the labeled-entry doc or the tuple doc. */
-let labeled_entry_group = (~indicate: list(Id.t) => option(Id.t)): string => {
-  let info_map = info_map_of("(a=1, b=2)");
+/* A labeled entry's `=` belongs to the term whose entries it is in (a
+   tuple, or a partial application's arguments), so the indicated tile
+   decides whether the cursor gets the labeled-entry doc or that term's. */
+let labeled_entry_group =
+    (
+      ~src: string,
+      ~entries_of: Exp.term => option(list(TupleEntry.t(Exp.t))),
+      ~indicate: list(Id.t) => option(Id.t),
+    )
+    : string => {
+  let info_map = info_map_of(src);
   let tuple =
     Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
       switch (acc, info) {
-      | (None, Info.InfoExp({user_term: {term: Tuple(entries), _}, _})) =>
-        Some((info, entries))
+      | (None, Info.InfoExp({user_term: {term, _}, _})) =>
+        entries_of(term) |> Option.map(~f=entries => (info, entries))
       | _ => acc
       }
     );
   switch (tuple) {
-  | None => Alcotest.fail("no tuple info")
+  | None => Alcotest.fail("no info for a term with entries")
   | Some((info, entries)) =>
     switch (
       ET.decide(
@@ -902,15 +909,41 @@ let labeled_entry_group = (~indicate: list(Id.t) => option(Id.t)): string => {
 };
 
 let labeled_entry_docs = () => {
+  let tuple =
+    labeled_entry_group(
+      ~src="(a=1, b=2)",
+      ~entries_of=
+        fun
+        | Tuple(entries) => Some(entries)
+        | _ => None,
+    );
   Alcotest.(check(string))(
     "the second `=` explains its labeled entry",
     "LabeledExp",
-    labeled_entry_group(~indicate=ids => List.nth(ids, 1)),
+    tuple(~indicate=ids => List.nth(ids, 1)),
   );
   Alcotest.(check(string))(
     "a comma explains the tuple",
     "Tuple2Exp",
-    labeled_entry_group(~indicate=_ => None),
+    tuple(~indicate=_ => None),
+  );
+  let partial_ap =
+    labeled_entry_group(
+      ~src="let g = fun (x : Int, y : Int) -> x + y in g(x=1, _)",
+      ~entries_of=
+        fun
+        | DeferredAp(_, entries) => Some(entries)
+        | _ => None,
+    );
+  Alcotest.(check(string))(
+    "a partial application's `=` explains its labeled argument",
+    "LabeledExp",
+    partial_ap(~indicate=ids => List.hd(ids)),
+  );
+  Alcotest.(check(string))(
+    "elsewhere it explains the partial application",
+    "DeferredApExp",
+    partial_ap(~indicate=_ => None),
   );
 };
 
