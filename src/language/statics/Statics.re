@@ -1348,6 +1348,8 @@ and uexp_to_info_map =
             label_marks,
           );
         | List({term: Unknown(_), _}) => (List(unknown) |> Typ.temp, [], [])
+        /* a hole may be filled with a tuple */
+        | Unknown(_) => (unknown, [], [])
         | _ => (unknown, [Mark.DotOperatorRequiresTuple], [])
         };
       let label_marks =
@@ -1794,12 +1796,49 @@ and uexp_to_info_map =
                 | [x] => x
                 | xs => Typ.to_product(xs)
               );
+            /* An argument whose label cannot be its field's, such as an
+               explicit _ at a labeled field, misfits the input type as it
+               would in a tuple. A label already marked unexpected is not
+               reported again. */
+            let marked_unexpected = arg =>
+              switch (TupleEntry.known_label_name(arg), expected_labels) {
+              | (Some(name), Some(expected)) =>
+                !List.mem(expected, name, ~equal=String.equal)
+              | (Some(_), None)
+              | (None, _) => false
+              };
+            let misplaced =
+              List.exists2_exn(fields, args, ~f=(field, arg) =>
+                switch (TupleEntry.labels_agree(field, arg)) {
+                | Some(false) => !marked_unexpected(arg)
+                | Some(true)
+                | None => false
+                }
+              );
+            let marks =
+              misplaced
+                ? [
+                  Mark.ExpectationMismatch({
+                    ana: ty_in,
+                    syn:
+                      Prod(
+                        TupleEntry.with_values(
+                          args,
+                          List.map(args_infos, ~f=(info: Info.exp) =>
+                            info.syn_ty
+                          ),
+                        ),
+                      )
+                      |> Typ.temp,
+                  }),
+                ]
+                : [];
             add(
               ~elab_term=
                 DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
                 |> rewrap,
               ~elab_syn_ty=Arrow(ty_in', ty_out) |> Typ.temp,
-              ~marks=[],
+              ~marks,
               ~co_ctx=CoCtx.union([fn.co_ctx, arg_co_ctx]),
               ~probe_targets=
                 SubexpProbeTargets.union_all([
@@ -1991,8 +2030,11 @@ and uexp_to_info_map =
         | (Tuple(ds), Prod(tys)) =>
           Tuple(
             LabeledTuple.rearrange(
-              Typ.get_label, TupleEntry.get_label, tys, ds, (t, entry) =>
-              TupleEntry.labeled(t, TupleEntry.value(entry))
+              Typ.get_label,
+              TupleEntry.get_label,
+              tys,
+              ds,
+              TupleEntry.with_inferred_label,
             ),
           )
           |> def_rewrap

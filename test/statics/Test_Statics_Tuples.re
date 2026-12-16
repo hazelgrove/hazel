@@ -123,6 +123,83 @@ module LetPatternLabels = {
   ];
 };
 
+/* An explicit _ takes no label and lines up with an unlabeled entry */
+module ExplicitNonlabelSlots = {
+  let tests = [
+    LetPatternLabels.marks(
+      "A labeled definition misfits an explicitly unlabeled pattern",
+      "let (_=a, b) = (a=1, 2) in a",
+      ["Expecting type (_=?, ?) but got inconsistent type (a=Int, Int)"],
+    ),
+    LetPatternLabels.marks(
+      "A function keeps its explicitly unlabeled parameter",
+      "let f = fun (_=a, _=b) -> a in f(a=1, b=2)",
+      [
+        "Unexpected label a; no labels were expected",
+        "Unexpected label b; no labels were expected",
+      ],
+    ),
+    LetPatternLabels.no_marks(
+      "A function with an explicitly unlabeled parameter takes a tuple",
+      "let f = fun (_=a, _=b) -> a in f(1, 2)",
+    ),
+    LetPatternLabels.marks(
+      "An explicitly unlabeled pattern passes on its entries' types",
+      {|let [(_=x, _=y)] = (1, 2) :: [("a", "b")] in x|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Expecting type Int but got inconsistent type String",
+        "Match is not exhaustive",
+      ],
+    ),
+  ];
+};
+
+/* A written label survives a definition's rearrangement (2782/F2) */
+module LetDefinitionLabels = {
+  let tests = [
+    LetPatternLabels.marks(
+      "A malformed label in a definition is reported",
+      "let (a=x, b=y) = 1+2=3, 4 in x",
+      ["Invalid label"],
+    ),
+  ];
+};
+
+/* A partial application checks its arguments' labels as a call does
+   (2782/F5) */
+module DeferredApLabels = {
+  let f = "let f = fun (a=x:Int, b=y:Int) -> x in ";
+  let tests = [
+    LetPatternLabels.marks(
+      "An explicit _ argument misfits a labeled parameter",
+      f ++ "f(_=1, _)",
+      ["Missing label a; expecting labels a, b"],
+    ),
+    LetPatternLabels.no_marks(
+      "Unlabeled arguments take labels",
+      f ++ "f(1, _)",
+    ),
+    LetPatternLabels.no_marks(
+      "A labeled argument finds its field",
+      f ++ "f(b=1, _)",
+    ),
+    LetPatternLabels.marks(
+      "An unexpected label is reported once",
+      f ++ "f(c=1, _)",
+      ["Unexpected label c; expecting labels a, b"],
+    ),
+  ];
+};
+
+/* A hole may be filled with a tuple, whatever its label (2782/F14) */
+module DotOnHoles = {
+  let tests = [
+    LetPatternLabels.no_marks("A hole label projects from a hole", "?.?"),
+    LetPatternLabels.no_marks("A label projects from a hole", "?.a"),
+  ];
+};
+
 /* Only an unlabeled entry takes the label of the field it lines up with;
    one written with _ or ? keeps what it wrote (2782/F3) */
 module InferredLabels = {
@@ -1058,6 +1135,10 @@ let tests = (
   ]
   @ ShapeMessages.tests
   @ LetPatternLabels.tests
+  @ ExplicitNonlabelSlots.tests
+  @ LetDefinitionLabels.tests
+  @ DeferredApLabels.tests
+  @ DotOnHoles.tests
   @ InferredLabels.tests
   @ TupleExtension.tests
   @ ProductProjection.tests

@@ -1805,14 +1805,6 @@ let meet_label = (l1: Label.t, l2: Label.t): option(Label.t) =>
   | (ExplicitNonlabel | Label(_), _) => None
   };
 
-/* an explicitly unlabeled entry is an unlabeled one */
-let unlabel_explicit = (entry: TupleEntry.t(t)): TupleEntry.t(t) =>
-  switch (entry) {
-  | Labeled(_, {term: ExplicitNonlabel, _}, t) => Unlabeled(t)
-  | Labeled(_)
-  | Unlabeled(_) => entry
-  };
-
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
@@ -1836,8 +1828,9 @@ let rec meet =
       equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
     };
   /* entries meet in place: products are not reordered by label here */
-  let meet_entry = (e1, e2): option(TupleEntry.t(t)) =>
-    switch (unlabel_explicit(e1), unlabel_explicit(e2)) {
+  let meet_entry =
+      (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): option(TupleEntry.t(t)) =>
+    switch (e1, e2) {
     | (Labeled(eq, l1, t1), Labeled(_, l2, t2)) =>
       let* l = meet_label(l1, l2);
       let+ t = meet'(t1, t2);
@@ -1845,6 +1838,12 @@ let rec meet =
     | (Unlabeled(t1), Unlabeled(t2)) =>
       let+ t = meet'(t1, t2);
       Grammar.Unlabeled(t);
+    /* an explicit _ lines up with an unlabeled entry, and is kept: unlike
+       an unknown entry, it takes no label */
+    | (Labeled(eq, {term: ExplicitNonlabel, _} as l, t1), Unlabeled(t2))
+    | (Unlabeled(t2), Labeled(eq, {term: ExplicitNonlabel, _} as l, t1)) =>
+      let+ t = meet'(t1, t2);
+      Grammar.Labeled(eq, l, t);
     | (Unlabeled({term: Unknown(_), _}), Labeled(_) as e)
     | (Labeled(_) as e, Unlabeled({term: Unknown(_), _})) => Some(e)
     | (Labeled(_), Unlabeled(_))
@@ -1978,6 +1977,14 @@ let rec match_synswitch = (t1: t, t2: t) => {
       | (Labeled(eq, l1, ty1), Labeled(_, _, ty2)) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
       | (Unlabeled(ty1), Unlabeled(ty2)) =>
+        Unlabeled(match_synswitch(ty1, ty2))
+      /* an explicit _ lines up with an unlabeled entry */
+      | (
+          Labeled(eq, {term: ExplicitNonlabel, _} as l1, ty1),
+          Unlabeled(ty2),
+        ) =>
+        Labeled(eq, l1, match_synswitch(ty1, ty2))
+      | (Unlabeled(ty1), Labeled(_, {term: ExplicitNonlabel, _}, ty2)) =>
         Unlabeled(match_synswitch(ty1, ty2))
       | (Unlabeled({term: Unknown(SynSwitch), _}), Labeled(_)) => e2
       | (Unlabeled(_), Labeled(_))

@@ -202,10 +202,12 @@ let rec ty_comparable = (d1, d2) => {
     List.length(ds1) == List.length(ds2)
     && List.for_all2_exn(ds1, ds2, ~f=(e1, e2) =>
          switch (TupleEntry.labels_agree(e1, e2)) {
-         | Some(false) => false
-         /* an unknown label may become the other's, like a hole */
-         | Some(true)
-         | None => ty_comparable(TupleEntry.value(e1), TupleEntry.value(e2))
+         | Some(true) =>
+           ty_comparable(TupleEntry.value(e1), TupleEntry.value(e2))
+         /* an unknown label could be filled to disagree, so no answer is
+            safe until it is known */
+         | Some(false)
+         | None => false
          }
        )
   | (Tuple(_), _) => false

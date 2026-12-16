@@ -9,6 +9,21 @@ let tests = (
     test_case("Unknown tuple labels keep equality indeterminate", `Quick, () =>
       parse_and_evaluate_test("(?=1) == (?=1)", "(?=1) == (?=1)")
     ),
+    /* filling the ? labels apart would make the tuples incomparable */
+    test_case(
+      "An unknown label keeps equality indeterminate wherever it is",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "(a=1, ?=2) == (a=3, ?=2)",
+          "(a=1, ?=2) == (a=3, ?=2)",
+        );
+        parse_and_evaluate_test(
+          "(?=2, a=1) == (?=2, a=3)",
+          "(?=2, a=1) == (?=2, a=3)",
+        );
+      },
+    ),
     test_case(
       "Basic Polymorphic",
       `Quick,

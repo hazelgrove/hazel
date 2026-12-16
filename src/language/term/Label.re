@@ -58,6 +58,19 @@ let statuses_agree = (s1: status, s2: status): option(bool) =>
   | (NoLabel, Named(_)) => Some(false)
   };
 
+/* Same kind of label with the same text; a malformed label's pieces are
+   not compared */
+let equal = (l1: t, l2: t): bool =>
+  switch (l1.term, l2.term) {
+  | (Label(s1), Label(s2))
+  | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+  | (EmptyHole, EmptyHole)
+  | (MultiHole(_), MultiHole(_))
+  | (ExplicitNonlabel, ExplicitNonlabel) => true
+  | (Label(_) | Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
+    false
+  };
+
 let agree = (l1: t, l2: t): option(bool) =>
   statuses_agree(status(l1), status(l2));
 
@@ -82,15 +95,3 @@ let show_cls: cls => string =
   | MultiHole => "Broken label"
   | Label => "Label"
   | ExplicitNonlabel => "Explicitly unlabeled entry";
-
-/* Same kind of label with the same text; a malformed label's pieces are
-   not compared */
-let equal = (l1: t, l2: t): bool =>
-  equal_cls(cls_of_term(l1.term), cls_of_term(l2.term))
-  && (
-    switch (l1.term, l2.term) {
-    | (Label(s1), Label(s2))
-    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
-    | _ => true
-    }
-  );

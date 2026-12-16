@@ -183,6 +183,28 @@ let monotonicity_tests =
 
 let structural_tests = [
   test_case(
+    "a label inside a broken expression is abbreviated",
+    `Quick,
+    (): unit => {
+      let long = "averyveryverylonglabelname";
+      let label: Any.t = Label(IdTagged.FreshGrammar.Label.label(long));
+      let original: Exp.t = IdTagged.FreshGrammar.Exp.multi_hole([label]);
+      switch (run_abbreviation(~available=6, original).term) {
+      | MultiHole([Label(l)]) =>
+        check(
+          Alcotest.bool,
+          "label shortened",
+          true,
+          switch (label_text(l)) {
+          | Some(text) => String.length(text) < String.length(long)
+          | None => false
+          },
+        )
+      | _ => fail("expected a multihole holding one label")
+      };
+    },
+  ),
+  test_case(
     "labeled tuples: greedy distribution with count annotation",
     `Quick,
     (): unit => {
