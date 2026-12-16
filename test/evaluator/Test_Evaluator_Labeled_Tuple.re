@@ -16,9 +16,11 @@ let tests = (
         parse_and_evaluate_test(program, program);
       },
     ),
-    test_case("Typed let preserves an unknown field label", `Quick, () =>
+    /* The cast stays: filling the hole with a label other than a would
+       make it fail */
+    test_case("Typed let keeps the cast of an unknown field label", `Quick, () =>
       parse_and_evaluate_test(
-        "(?=1, b=2).a",
+        "((?=1, b=2) : (a=Int, b=Int)).a",
         "let t : (a=Int, b=Int) = (?=1, b=2) in t.a",
       )
     ),

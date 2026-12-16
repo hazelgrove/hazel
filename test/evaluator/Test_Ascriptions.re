@@ -94,7 +94,8 @@ let w : ? = L in
 ];
 
 /* (Cyrus, #2982) A cast to a tuple type whose labels differ from the
-   value's fails, as one of another size does. */
+   value's fails, as one of another size does. A position without a label
+   takes any label. */
 let label_tests = [
   cast_case(
     "a cast to a tuple type with a different label fails",
@@ -105,6 +106,39 @@ let label_tests = [
     "a cast to a tuple type with the same labels passes",
     ~expect="(a=2)",
     "let f = fun (x : (a=Int)) -> x in f((a=2) : ?)",
+  ),
+  /* A cast that goes through must still go through once the program's
+     holes are filled in, so a label not known yet against a label stays
+     stuck: filling it could make the two differ. */
+  cast_case(
+    "a value's unknown label against a label stays stuck",
+    ~expect="(?=1):(b=Int)",
+    "let f = fun (x : (b=Int)) -> x in f((?=1) : ?)",
+  ),
+  cast_case(
+    "a type's unknown label against a label stays stuck",
+    ~expect="(a=1):(?=Int)",
+    "let f = fun (x : (?=Int)) -> x in f((a=1) : ?)",
+  ),
+  cast_case(
+    "an unknown label stays stuck beside agreeing labels",
+    ~expect="(?=1, c=2):(b=Int, c=Int)",
+    "(?=1, c=2) : (b=Int, c=Int)",
+  ),
+  cast_case(
+    "an unknown label against a position without one passes",
+    ~expect="(?=1, 2)",
+    "let f = fun (x : (Int, Int)) -> x in f((?=1, 2) : ?)",
+  ),
+  cast_case(
+    "a labeled value to an unlabeled tuple type passes",
+    ~expect="(a=1, b=2)",
+    "let f = fun (x : (Int, Int)) -> x in f((a=1, b=2) : ?)",
+  ),
+  cast_case(
+    "an unlabeled value to a labeled tuple type passes",
+    ~expect="(1, 2)",
+    "let f = fun (x : (a=Int, b=Int)) -> x in f((1, 2) : ?)",
   ),
 ];
 
