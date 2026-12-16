@@ -2,27 +2,22 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-/* Steps that substitute into a body (let, function application, case
-   selection) record which variables they substitute, so the stepper can
-   show them next to the step. */
+/* Steps that substitute into a body (let, theorem, fixpoint unroll, type
+   function application, function application, case selection) record which
+   variables they substitute, so the stepper can show them next to the step. */
 
 let step_kind =
   testable(Fmt.using(Transition.show_step_kind, Fmt.string), Poly.equal);
 
 /* The kinds of the steps the stepper takes on `s`, in order, always taking
    the first available step. */
-let step_kinds = (s: string): list(Transition.step_kind) => {
+let step_kinds =
+    (~settings=CoreSettings.on, s: string): list(Transition.step_kind) => {
   let rec go = (fuel, exp) =>
     if (fuel == 0) {
       [];
     } else {
-      switch (
-        EvaluatorStep.get_status(
-          ~settings=CoreSettings.on,
-          exp,
-          Environment.empty,
-        )
-      ) {
+      switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
       | AutoStep(step)
       | AvailableSteps([step, ..._]) => [
           EvaluatorStep.get_step_kind(step),
@@ -37,16 +32,44 @@ let step_kinds = (s: string): list(Transition.step_kind) => {
   go(200, elaborate(parse_exp(s)));
 };
 
-let first_kind = (p: Transition.step_kind => bool, s: string) =>
-  switch (List.find(~f=p, step_kinds(s))) {
+let first_kind =
+    (~settings=CoreSettings.on, p: Transition.step_kind => bool, s: string) =>
+  switch (List.find(~f=p, step_kinds(~settings, s))) {
   | Some(k) => k
   | None => Alcotest.fail("No matching step in: " ++ s)
   };
+
+let with_fixpoints: CoreSettings.t = {
+  ...CoreSettings.on,
+  evaluation: {
+    ...CoreSettings.on.evaluation,
+    show_fixpoints: true,
+  },
+};
 
 let let_bind_of =
   first_kind(
     fun
     | Transition.LetBind(_) => true
+    | _ => false,
+  );
+let theorem_bind_of =
+  first_kind(
+    fun
+    | Transition.TheoremBind(_) => true
+    | _ => false,
+  );
+let fix_unwrap_of =
+  first_kind(
+    ~settings=with_fixpoints,
+    fun
+    | Transition.FixUnwrap(_) => true
+    | _ => false,
+  );
+let typ_fun_ap_of =
+  first_kind(
+    fun
+    | Transition.TypFunAp(_) => true
     | _ => false,
   );
 let fun_ap_of =
@@ -210,6 +233,76 @@ let tests = (
            ~hover_vars=["hd", "tl"],
          )
     ),
+    test_case("Theorem binding one variable names it", `Quick, () =>
+      theorem_bind_of("theorem t1 = 1 == 1 in 0")
+      |> check_step(
+           ~kind=TheoremBind(["t1"]),
+           ~justification="theorem substitution for t1",
+           ~hover_vars=[],
+         )
+    ),
+    test_case(
+      "Theorem binding zero or several variables matches LetBind rule",
+      `Quick,
+      () => {
+        check_step(
+          ~kind=TheoremBind([]),
+          ~justification="theorem substitution",
+          ~hover_vars=[],
+          TheoremBind([]),
+        );
+        check_step(
+          ~kind=TheoremBind(["t1", "t2"]),
+          ~justification="theorem substitution for ...",
+          ~hover_vars=["t1", "t2"],
+          TheoremBind(["t1", "t2"]),
+        );
+      },
+    ),
+    test_case(
+      "Fixpoint unroll lists its recursive variable on hover", `Quick, () =>
+      fix_unwrap_of(
+        "let f : Int -> Int = fun n -> if n == 0 then 0 else f(n - 1) in f(1)",
+      )
+      |> check_step(
+           ~kind=FixUnwrap(["f"]),
+           ~justification="unroll fixpoint",
+           ~hover_vars=["f"],
+         )
+    ),
+    test_case(
+      "Mutual fixpoint unroll lists all bound variables in pattern order",
+      `Quick,
+      () =>
+      fix_unwrap_of(
+        "let (f, g) : (Int -> Int, Int -> Int) = (fun n -> if n == 0 then 0 else g(n - 1), fun n -> if n == 0 then 0 else f(n - 1)) in f(1)",
+      )
+      |> check_step(
+           ~kind=FixUnwrap(["f", "g"]),
+           ~justification="unroll fixpoint",
+           ~hover_vars=["f", "g"],
+         )
+    ),
+    test_case(
+      "Type function application lists its type parameter on hover", `Quick, () =>
+      typ_fun_ap_of("(typfun a -> fun (x : a) -> x)@<Int>(1)")
+      |> check_step(
+           ~kind=TypFunAp(["a"]),
+           ~justification="apply type function",
+           ~hover_vars=["a"],
+         )
+    ),
+    test_case(
+      "Type function application with no type variable has no hover",
+      `Quick,
+      () =>
+      check_step(
+        ~kind=TypFunAp([]),
+        ~justification="apply type function",
+        ~hover_vars=[],
+        TypFunAp([]),
+      )
+    ),
     test_case("Case selection binding nothing has no hover", `Quick, () =>
       case_apply_of("case 1 | 1 => true | _ => false end")
       |> check_step(
@@ -253,13 +346,10 @@ let tests = (
             InvalidStep,
             VarLookup,
             Seq,
-            TheoremBind,
             RecordTheorem,
             WrapClosure,
-            FixUnwrap,
             FixClosure,
             UpdateTest,
-            TypFunAp,
             DeferredAp,
             AscriptionTypAp,
             AscriptionAp,

@@ -32,7 +32,7 @@ let tests = (
         [
           FunAp(["x"]),
           DeferredAp,
-          TypFunAp,
+          TypFunAp(["a"]),
           BuiltinAp("string_length"),
           LetBind(["x"]),
           CaseApply([]),
@@ -40,7 +40,7 @@ let tests = (
           BinOp(Operators.Int(Operators.Plus)),
           Seq,
           VarLookup,
-          FixUnwrap,
+          FixUnwrap(["f"]),
         ],
       )
     }),
@@ -101,7 +101,7 @@ let tests = (
               DeferredAp,
               WrapClosure,
               FixClosure,
-              FixUnwrap,
+              FixUnwrap(["f"]),
               CompleteClosure,
               RemoveParens,
               CaseApply([]),
