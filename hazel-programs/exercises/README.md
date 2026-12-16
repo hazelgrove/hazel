@@ -74,7 +74,10 @@ A marker line at column 0 — `@name` (or `@name <hint>` for `@bug` and
 the tutorial lessons' (`HztText.re`); the blank lines around a program are
 not part of it, its indentation is. Every column-0 `@name` line is a marker,
 so an unknown marker name or a repeated marker other than `@bug`/`@syntax`
-fails to load (a Hazel line starting with list append should write `@ xs`).
+fails to load. A column-0 body line starting with `@@` is escaped and read
+with one leading `@` removed (the exporter doubles any leading `@` in section
+bodies; a hand-written Hazel line starting with list append may also write
+`@ xs`).
 Sections may come in any order, except that `@bug`s and `@syntax`es keep
 theirs. Text before the first marker is ignored.
 

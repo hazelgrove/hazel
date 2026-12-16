@@ -144,6 +144,18 @@ let marker_tests = [
       );
     },
   ),
+  test_case(
+    "@@ at column 0 unescapes to @ body text",
+    `Quick,
+    () => {
+      let spec =
+        TutorialText.of_text(
+          ~rel="escape.hzt",
+          "@title\nBasics / Escape\n@prompt\n@@title\n@@@code\n@code\n1\n",
+        );
+      check(string, "prompt unescapes @@", "@title\n@@code", spec.prompt);
+    },
+  ),
 ];
 
 let tests = [

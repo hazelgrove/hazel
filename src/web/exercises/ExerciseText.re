@@ -361,7 +361,7 @@ let section = (~arg="", m: marker, body: string): string => {
   ++ name_of(m)
   ++ (String.is_empty(arg) ? "" : " " ++ arg)
   ++ "\n"
-  ++ body
+  ++ HztText.escape_body(body)
   ++ "\n";
 };
 

@@ -369,6 +369,38 @@ let format_tests = [
     },
   ),
   test_case(
+    "column-0 @ body lines escape and round-trip cleanly",
+    `Quick,
+    () => {
+      let solution =
+        HztText.zipper_of(
+          ~source="escape test",
+          "let xs = [1]\n@ [2]\nin xs",
+        );
+      let spec: CodeExercise.spec = {
+        ...blank,
+        prompt: "Before\n@test\n@syntax x\n@@y\nAfter",
+        correct_impl: solution,
+        hidden_tests: {
+          ...blank.hidden_tests,
+          hints: ["@hints"],
+        },
+      };
+      let e = Exercise.Code(spec);
+      let (rel, src) =
+        switch (ExerciseText.to_file(e)) {
+        | Some(file) => file
+        | None => fail("expected file")
+        };
+      check(
+        string,
+        "describe",
+        describe(e),
+        describe(ExerciseText.of_text(~rel, src)),
+      );
+    },
+  ),
+  test_case(
     "a theorem exercise round-trips through text",
     `Quick,
     () => {

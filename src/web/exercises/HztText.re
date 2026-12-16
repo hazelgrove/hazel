@@ -11,8 +11,12 @@
  *
  * Every column-0 `@name` line is a marker: an unknown name (or an argument
  * for a marker that takes none) or a second section for a non-repeatable
- * marker is an error. A program line starting with Hazel's list append
- * should write `@ xs` (space after `@`), which is not marker-shaped.
+ * marker is an error. A column-0 line starting with `@@` is an escape: it
+ * is always body text with one leading `@` dropped (`@@test` reads as
+ * `@test`, `@@@y` as `@@y`), and writers double the leading `@` on every
+ * column-0 body line that starts with `@` (`escape_body`). A hand-written
+ * program line starting with Hazel's list append may also write `@ xs`
+ * (space after `@`), which is not marker-shaped.
  */
 
 type section('m) = {
@@ -27,6 +31,22 @@ let is_hspace = (c: char): bool =>
   Char.equal(c, ' ') || Char.equal(c, '\t');
 
 let is_blank = (line: string): bool => String.is_empty(String.strip(line));
+
+/* A column-0 line starting with `@@` is an escaped body line (never a
+   marker): drop one leading `@`. */
+let unescape_line = (line: string): option(string) =>
+  String.is_prefix(line, ~prefix="@@")
+    ? Some(String.sub(line, ~pos=1, ~len=String.length(line) - 1)) : None;
+
+/* Inverse of `unescape_line` for writers: double the leading `@` on every
+   column-0 body line that starts with `@`. */
+let escape_body = (body: string): string =>
+  body
+  |> String.split(~on='\n')
+  |> List.map(~f=line =>
+       String.is_prefix(line, ~prefix="@") ? "@" ++ line : line
+     )
+  |> String.concat(~sep="\n");
 
 /* `@name` / `@name arg` at column 0 split into (name, arg), or None if the
    line is not shaped like a marker line. */
@@ -77,43 +97,55 @@ let sections =
     |> List.fold_result(
          ~f=
            ((acc, cur, seen), line) =>
-             switch (split_marker_line(line)) {
-             | None =>
+             switch (unescape_line(line)) {
+             | Some(body_line) =>
                Ok((
                  acc,
                  {
                    ...cur,
-                   lines: [line, ...cur.lines],
+                   lines: [body_line, ...cur.lines],
                  },
                  seen,
                ))
-             | Some((name, arg)) =>
-               switch (marker_of(name, arg)) {
+             | None =>
+               switch (split_marker_line(line)) {
                | None =>
-                 if (!String.is_empty(arg)
-                     && Option.is_some(marker_of(name, ""))) {
-                   Error("@" ++ name ++ " does not take an argument");
-                 } else {
-                   Error("unknown marker @" ++ name);
+                 Ok((
+                   acc,
+                   {
+                     ...cur,
+                     lines: [line, ...cur.lines],
+                   },
+                   seen,
+                 ))
+               | Some((name, arg)) =>
+                 switch (marker_of(name, arg)) {
+                 | None =>
+                   if (!String.is_empty(arg)
+                       && Option.is_some(marker_of(name, ""))) {
+                     Error("@" ++ name ++ " does not take an argument");
+                   } else {
+                     Error("unknown marker @" ++ name);
+                   }
+                 | Some(marker) =>
+                   let seen =
+                     List.is_empty(acc)
+                     && !List.for_all(cur.lines, ~f=is_blank)
+                       ? [cur.marker, ...seen] : seen;
+                   if (!repeatable(marker) && List.mem(seen, marker, ~equal)) {
+                     Error("@" ++ name ++ " appears twice");
+                   } else {
+                     Ok((
+                       close(cur, acc),
+                       {
+                         marker,
+                         arg,
+                         lines: [],
+                       },
+                       [marker, ...seen],
+                     ));
+                   };
                  }
-               | Some(marker) =>
-                 let seen =
-                   List.is_empty(acc)
-                   && !List.for_all(cur.lines, ~f=is_blank)
-                     ? [cur.marker, ...seen] : seen;
-                 if (!repeatable(marker) && List.mem(seen, marker, ~equal)) {
-                   Error("@" ++ name ++ " appears twice");
-                 } else {
-                   Ok((
-                     close(cur, acc),
-                     {
-                       marker,
-                       arg,
-                       lines: [],
-                     },
-                     [marker, ...seen],
-                   ));
-                 };
                }
              },
          ~init=(
