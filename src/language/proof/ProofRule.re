@@ -76,6 +76,24 @@ let conclusion_exp = (rule: t): Exp.t =>
   | Other(e) => e
   };
 
+/* A rule concluding `l R r`, for an order relation `R` of Int, read as
+ * rewriting `l` to `r` by `R`. */
+let order = (rule: t): option((Relation.t, t)) =>
+  switch (Exp.term_of(conclusion_exp(rule))) {
+  | BinOp(Int(op), l, r) =>
+    Relation.of_comparison(op)
+    |> Option.map(~f=relation =>
+         (
+           relation,
+           {
+             ...rule,
+             conclusion: Equality(l, r),
+           },
+         )
+       )
+  | _ => None
+  };
+
 // Instantiating a binder
 
 /* Eliminate the quantifier over `x` in a proposition by substituting

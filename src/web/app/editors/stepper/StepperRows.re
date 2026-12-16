@@ -104,7 +104,7 @@ let is_alias = (step: Proof.t) =>
   | _ => false
   };
 
-/* The one step a focus or a `<==` is drawn as, on that step's line: a
+/* The one step a focus or a relation prefix is drawn as, on that step's line: a
  * step with no nested rows of its own. */
 let single_step = (wrapper: Proof.t): option(Proof.t) => {
   let leaf = (body: Proof.t) => {
@@ -118,7 +118,7 @@ let single_step = (wrapper: Proof.t): option(Proof.t) => {
     | MultiHole(_)
     | Seq(_)
     | Parens(_)
-    | ImpliedBy(_)
+    | Related(_)
     | Focus(_)
     | Cases(_)
     | Induction(_)
@@ -132,7 +132,7 @@ let single_step = (wrapper: Proof.t): option(Proof.t) => {
   };
   switch (wrapper.term) {
   | Focus({body, _})
-  | ImpliedBy(body) => leaf(body)
+  | Related(_, body) => leaf(body)
   | _ => None
   };
 };
@@ -153,7 +153,7 @@ let passes_goal_through = (step: Proof.t): bool =>
   | MultiHole(_)
   | Seq(_)
   | Parens(_)
-  | ImpliedBy(_)
+  | Related(_)
   | AxiomStep(_)
   | AlgebriteStep(_)
   | EvalStep
@@ -200,7 +200,7 @@ let rec chain =
     /* The checker starts a focus's body from the occurrence it selected. */
     | Focus({body, _}) =>
       lookup(body) |> Option.bind(_, ~f=(e: ProofMap.entry) => e.incoming)
-    | ImpliedBy(_) => single_step(step) == None ? None : goal
+    | Related(_) => single_step(step) == None ? None : goal
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep => goal
@@ -232,7 +232,7 @@ let rec chain =
     | EmptyHole
     | Invalid(_)
     | MultiHole(_) => row(Hole)
-    | ImpliedBy(_)
+    | Related(_)
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep => row(Step(Leaf))
@@ -352,26 +352,67 @@ let reached = (rows: list(t)): option(Exp.t) =>
   | None => None
   };
 
-/* How a row's goal relates to the goal of the row above it: by the
- * relation of the step above, and whether that relation is written, as a
- * `<==`, or inferred. A chain's first row has no step above it. */
-let relation_to_above = (above: option(t)): (Relation.t, bool) =>
+/* How a row's goal relates to the goal of the row above it, by the step
+ * above. A chain's first row has no step above it. */
+type relation_to_above = {
+  relation: Relation.t,
+  /* Written as a prefix like `<==`, rather than inferred. */
+  written: bool,
+  /* Not allowed where it is, by the checker's marks. */
+  wrong: bool,
+};
+
+let equal = {
+  relation: Equal,
+  written: false,
+  wrong: false,
+};
+
+let relation_to_above = (above: option(t)): relation_to_above =>
   switch (above) {
-  | Some({kind: Step(_), entry: Some(entry), step, _}) => (
-      entry.relation,
-      Proof.cls_of_term(step.term) == ImpliedBy,
-    )
+  | Some({kind: Step(_), entry: Some(entry), step, _}) =>
+    let wrong = List.exists(~f=ProofMark.is_relation, entry.marks);
+    switch (step.term) {
+    | Related(relation, _) => {
+        relation,
+        written: true,
+        wrong,
+      }
+    | EmptyHole
+    | Invalid(_)
+    | MultiHole(_)
+    | Seq(_)
+    | Parens(_)
+    | AxiomStep(_)
+    | AlgebriteStep(_)
+    | EvalStep
+    | Focus(_)
+    | Forall(_)
+    | Assume(_)
+    | Have(_)
+    | Generalize(_)
+    | Revert(_)
+    | Alias(_)
+    | Cases(_)
+    | Induction(_) => {
+        relation: entry.relation,
+        written: false,
+        wrong,
+      }
+    };
   | Some({kind: Step(_) | Hole | End, _})
-  | None => (Equal, false)
+  | None => equal
   };
 
-/* The relation of a chain's steps taken together. */
+/* The relation of a chain's steps taken together. Past steps that don't
+ * compose, which the checker marks, it is the relation before them. */
 let relation = (rows: list(t)): Relation.t =>
   List.fold_left(
     ~f=
       (r, row) =>
         switch (row.kind, row.entry) {
-        | (Step(_), Some(entry)) => Relation.compose(r, entry.relation)
+        | (Step(_), Some(entry)) =>
+          Laws.compose(r, entry.relation) |> Option.value(~default=r)
         | (Step(_), None)
         | (Hole | End, _) => r
         },

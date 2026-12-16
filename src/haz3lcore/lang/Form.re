@@ -317,9 +317,14 @@ let rows_of: family => list(row) =
   | ProofForall => [mk_pre_c(L, P.fun_, Proof, [Pat])]
   | ProofGeneralize => [mk_pre_c(L, P.fun_, Proof, [Exp])]
   | ProofRevert => [mk_pre_c(L, P.fun_, Proof, [Exp])]
-  /* `<== <proof>` relates only the step after it, not the rest of a `;`
-     chain. */
-  | ProofImpliedBy => [mk_pre_c(L, P.impl, Proof, [])]
+  /* A relation prefix, like `<== <proof>`, relates only the step after
+     it, not the rest of a `;` chain. */
+  | ProofImpliedBy
+  | ProofEqualTo
+  | ProofLe
+  | ProofLt
+  | ProofGe
+  | ProofGt => [mk_pre_c(L, P.impl, Proof, [])]
   | ProofAxiom => [mk_op_c(L, Proof, [Exp])]
   | ProofRevertWith => [mk_pre_c(L, P.fun_, Proof, [Exp, Exp, Exp])]
   | ProofAxiomWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]
@@ -368,7 +373,9 @@ let defs_of_rows = (fam: family): list(def) => {
 /* Priority between families that share a label. Four labels each
  * belong to two families — ["(", ")"] to Parens/Ap, ["-"] to
  * Minus/UnaryMinus, ["+"] to Plus/SumSingle, ["|-"] to
- * Entail/UnaryEntail. Where both families have a row at the same out
+ * Entail/UnaryEntail. (The comparisons' labels are also relation
+ * prefixes, like ProofLe, but those have rows only at Proof, where the
+ * operators have none.) Where both families have a row at the same out
  * sort, classify_label stores the lower-ranked family and remold
  * offers candidates in rank order (ties keep family declaration
  * order); the intended orders are pinned in

@@ -1074,6 +1074,10 @@ end|}),
       {|theorem x = 1 proof <== rewrite y end; step in x|},
     ),
     roundtrip_test(
+      {|Theorem: order steps|},
+      {|theorem x = 1 proof at y do <= rewrite y end; < step; >= rewriteleft y end; > step; == step end in x|},
+    ),
+    roundtrip_test(
       {|Theorem: a <== of a chain|},
       {|theorem x = 1 proof <== ( rewrite y end; step ) in x|},
     ),

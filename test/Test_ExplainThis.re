@@ -904,7 +904,9 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
   | EmptyHole => [Proof.fresh(EmptyHole)]
   | MultiHole => [Proof.fresh(MultiHole([]))]
   | Seq => [Proof.fresh(Seq(hole_proof(), hole_proof()))]
-  | ImpliedBy => [Proof.fresh(ImpliedBy(hole_proof()))]
+  | Related =>
+    [Relation.Equal, ImpliedBy, Le, Lt, Ge, Gt]
+    |> List.map(~f=r => Proof.fresh(Related(r, hole_proof())))
   | AxiomStep =>
     [Util.Direction.Right, Util.Direction.Left]
     |> List.concat_map(~f=direction =>
@@ -961,7 +963,7 @@ let example_free = (cls: Proof.cls): bool =>
   | EmptyHole
   | MultiHole => true
   | Seq
-  | ImpliedBy
+  | Related
   | AxiomStep
   | AlgebriteStep
   | EvalStep

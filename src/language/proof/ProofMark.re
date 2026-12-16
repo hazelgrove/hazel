@@ -69,9 +69,24 @@ type t =
       selector: Exp.t,
       index: int,
     })
-  /* Focus: a step in the body only implies the selected part, so the
-   * part it reaches can't be put back in its place. */
-  | ImpliedByInFocus
+  /* A step relates its goals by `actual` where its prefix, or the focus
+   * it is in, asks for `expected`. */
+  | RelationMismatch({
+      expected: Relation.t,
+      actual: Relation.t,
+    })
+  /* Two steps in sequence relate their goals in ways no law composes,
+   * like `<=` then `>=`. Both are marked. */
+  | RelationsInconsistent({
+      first: Relation.t,
+      second: Relation.t,
+    })
+  /* Focus: no law lifts the body's step out of `around`, the node of the
+   * goal the selected part is in. */
+  | NotLiftable({
+      relation: Relation.t,
+      around: Exp.t,
+    })
   /* Eval: the root of the goal isn't a redex, even after the steps the
    * stepper hides (variable lookups and the like). */
   | NothingToStep
@@ -103,6 +118,34 @@ type t =
    * `InductionNotExhaustive` because the remedy is to annotate the
    * binder, not to add a case. */
   | InductionScrutineeUntyped;
+
+/* Whether the mark is about how a step relates its goals. */
+let is_relation: t => bool =
+  fun
+  | RelationMismatch(_)
+  | RelationsInconsistent(_)
+  | NotLiftable(_) => true
+  | MissingIncoming
+  | MalformedProofTerm
+  | MalformedEqualityName
+  | UnknownEquality(_)
+  | CitesCaptured(_)
+  | RuleDoesNotApply(_)
+  | UnderdeterminedInstantiation(_)
+  | UnknownInstantiationVar(_)
+  | RevertFactNotQuantified(_)
+  | FloatAlgebrite
+  | AlgebraUnevaluated(_)
+  | AlgebraUnverified
+  | PatternNotFound(_)
+  | NothingToStep
+  | ExpectedForallGoal
+  | ExpectedImplicationGoal(_)
+  | BinderCaptures(_)
+  | MalformedGeneralize
+  | UnknownFactReverted
+  | InductionNotExhaustive
+  | InductionScrutineeUntyped => false;
 
 let compare = (a: t, b: t): int =>
   Int.compare(Variants.to_rank(a), Variants.to_rank(b));

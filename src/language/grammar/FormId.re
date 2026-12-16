@@ -150,6 +150,11 @@ type family =
   | ProofGeneralize
   | ProofRevert
   | ProofImpliedBy
+  | ProofEqualTo
+  | ProofLe
+  | ProofLt
+  | ProofGe
+  | ProofGt
   | ProofAxiom
   | ProofRevertWith
   | ProofAxiomWith
@@ -283,6 +288,11 @@ let label_of_family: family => Label.t =
   | SigLet => ["let"]
   | ProofForall => ["forall", "=>"]
   | ProofImpliedBy => ["<=="]
+  | ProofEqualTo => ["=="]
+  | ProofLe => ["<="]
+  | ProofLt => ["<"]
+  | ProofGe => [">="]
+  | ProofGt => [">"]
   | ProofGeneralize => ["generalize", "=>"]
   | ProofRevert => ["revert", "=>"]
   | ProofAxiom => ["rewrite", "end"]
@@ -316,6 +326,16 @@ let has_label_of = (f: t, fam: family): bool =>
 /* Every delimiter token of the grammar's compound forms. */
 let delims: list(Token.t) =
   all_of_family |> List.concat_map(~f=label_of_family) |> Token.sort_uniq;
+
+/* The prefix that writes a step's relation (`Grammar.Related`). */
+let relation_family: Relation.t => family =
+  fun
+  | Equal => ProofEqualTo
+  | ImpliedBy => ProofImpliedBy
+  | Le => ProofLe
+  | Lt => ProofLt
+  | Ge => ProofGe
+  | Gt => ProofGt;
 
 /* The surface family of each binary operator; bin_op_to_string
  * below reads operator spellings off these maps and the label

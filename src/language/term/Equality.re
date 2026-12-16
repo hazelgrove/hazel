@@ -1042,8 +1042,9 @@ let equality =
       | (MultiHole(_), _) => false
       | (Seq(a1, a2), Seq(b1, b2)) => proof'(a1, b1) && proof'(a2, b2)
       | (Seq(_, _), _) => false
-      | (ImpliedBy(x), ImpliedBy(y)) => proof'(x, y)
-      | (ImpliedBy(_), _) => false
+      | (Related(r1, x), Related(r2, y)) =>
+        Relation.equal(r1, r2) && proof'(x, y)
+      | (Related(_), _) => false
       | (
           AxiomStep({direction: d1, equality: q1, instantiation: n1}),
           AxiomStep({direction: d2, equality: q2, instantiation: n2}),

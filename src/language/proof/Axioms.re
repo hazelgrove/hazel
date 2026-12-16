@@ -169,6 +169,58 @@ let standard_primitives:
   ];
 };
 
+/* The laws of Int's order that chains and focuses use (`Laws`), stated
+ * for `<=` and `<`: read backwards, each says the same of `>=` and `>`.
+ *
+ * Each holds even with every non-standard term read as one more value,
+ * related by `<=` only to itself and by `<` to nothing, under which
+ * `+`, `-` and negation of it give it again. So, like `refl`, they need
+ * nothing of the terms they are instantiated with (`hold_at_every_term`).
+ * Totality, `a <= b || b <= a`, fails there, and is not among them. */
+let order_laws: list((string, Exp.t)) = {
+  let le = (a, b) => BinOp(Int(LessThanOrEqual), a, b) |> Exp.fresh;
+  let lt = (a, b) => BinOp(Int(LessThan), a, b) |> Exp.fresh;
+  let sub = (a, b) => BinOp(Int(Minus), a, b) |> Exp.fresh;
+  let negate = a => UnOp(Int(Minus), a) |> Exp.fresh;
+  let law = (name, binders, premise, conclusion) => (
+    name,
+    foralls(binders, premise ==>> conclusion),
+  );
+  [
+    law("le_of_eq", ["a", "b"], eq(a, b), le(a, b)),
+    law("le_of_lt", ["a", "b"], lt(a, b), le(a, b)),
+    law("le_trans", ["a", "b", "c"], le(a, b), le(b, c) ==>> le(a, c)),
+    law("le_lt_trans", ["a", "b", "c"], le(a, b), lt(b, c) ==>> lt(a, c)),
+    law("lt_le_trans", ["a", "b", "c"], lt(a, b), le(b, c) ==>> lt(a, c)),
+    law("lt_trans", ["a", "b", "c"], lt(a, b), lt(b, c) ==>> lt(a, c)),
+    law(
+      "add_mono_l",
+      ["a", "b", "c"],
+      le(a, b),
+      le(add(a, c), add(b, c)),
+    ),
+    law(
+      "add_mono_r",
+      ["a", "b", "c"],
+      le(a, b),
+      le(add(c, a), add(c, b)),
+    ),
+    law(
+      "sub_mono_l",
+      ["a", "b", "c"],
+      le(a, b),
+      le(sub(a, c), sub(b, c)),
+    ),
+    law(
+      "sub_anti_r",
+      ["a", "b", "c"],
+      le(a, b),
+      le(sub(c, b), sub(c, a)),
+    ),
+    law("neg_anti", ["a", "b"], le(a, b), le(negate(b), negate(a))),
+  ];
+};
+
 /* The builtin rules that hold at every term, a term without a value
  * included, so citing one needs nothing of its instantiation. No
  * `true == false` follows from them: every other rule still needs its
@@ -191,6 +243,7 @@ let hold_at_every_term = [
   "impl_true",
   "true_impl",
   "false_impl",
+  ...List.map(~f=fst, order_laws),
 ];
 
 let axioms: list((string, Exp.t)) = [
@@ -338,5 +391,5 @@ let v: ProofCtx.t =
   List.fold_left(
     ~f=(ctx, (name, exp)) => ProofCtx.add_exp(name, exp, ctx),
     ~init=[],
-    axioms @ standardness_axioms,
+    axioms @ order_laws @ standardness_axioms,
   );
