@@ -35,6 +35,8 @@ let tests =
     Test_Evaluator_IncrCorpus.tests,
     Test_ProofMap.tests,
     Test_Definedness.tests,
+    Test_ClosureLibrary.tests,
+    Test_FunContracts.tests,
     Test_StructuralRecursion.tests,
     Test_Obligations.tests,
     Test_BoolFacts.tests,
