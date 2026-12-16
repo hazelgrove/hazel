@@ -469,6 +469,15 @@ let rec parenthesize =
     parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_label =
+    parenthesize_label(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_entry = f =>
+    parenthesize_entry(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      f,
+    );
   let paren_at = paren_at(~parenthesization);
   let paren_assoc_at = paren_assoc_at(~parenthesization);
   let paren_pat_at = paren_pat_at(~parenthesization);
@@ -556,7 +565,7 @@ let rec parenthesize =
             ...eq,
             ids: IdTagged.ids(exp),
           },
-          l,
+          parenthesize_label(l),
           parenthesize(e) |> paren_at(Precedence.comma),
         ),
       ])
@@ -573,7 +582,7 @@ let rec parenthesize =
         es
         |> List.map(
              ~f=
-               TupleEntry.map(e =>
+               parenthesize_entry(e =>
                  parenthesize(e) |> paren_at(Precedence.comma)
                ),
            ),
@@ -586,7 +595,8 @@ let rec parenthesize =
       Parens(inner) |> Exp.fresh;
     };
   | Dot(e, l) =>
-    Dot(parenthesize(e) |> paren_at(Precedence.dot), l) |> rewrap
+    Dot(parenthesize(e) |> paren_at(Precedence.dot), parenthesize_label(l))
+    |> rewrap
   | TupleExtension(l, r) =>
     TupleExtension(
       parenthesize(l) |> paren_at(Precedence.dot),
@@ -662,7 +672,7 @@ let rec parenthesize =
       es
       |> List.map(
            ~f=
-             TupleEntry.map(e =>
+             parenthesize_entry(e =>
                parenthesize(e) |> paren_at(Precedence.comma)
              ),
          ),
@@ -783,6 +793,15 @@ and parenthesize_pat =
     parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_label =
+    parenthesize_label(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_entry = f =>
+    parenthesize_entry(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      f,
+    );
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_pat_assoc_at = paren_pat_assoc_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
@@ -835,7 +854,7 @@ and parenthesize_pat =
             ...eq,
             ids: IdTagged.ids(pat),
           },
-          l,
+          parenthesize_label(l),
           parenthesize_pat(p) |> paren_pat_at(Precedence.comma),
         ),
       ])
@@ -848,7 +867,7 @@ and parenthesize_pat =
         ps
         |> List.map(
              ~f=
-               TupleEntry.map(p =>
+               parenthesize_entry(p =>
                  parenthesize_pat(p) |> paren_pat_at(Precedence.comma)
                ),
            ),
@@ -905,6 +924,15 @@ and parenthesize_typ =
     : Typ.t => {
   let parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_label =
+    parenthesize_label(~parenthesization, ~show_filters, ~show_ascriptions);
+  let parenthesize_entry = f =>
+    parenthesize_entry(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      f,
+    );
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_at = paren_at(~parenthesization);
@@ -959,7 +987,7 @@ and parenthesize_typ =
             ...eq,
             ids: IdTagged.ids(typ),
           },
-          l,
+          parenthesize_label(l),
           parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
         ),
       ])
@@ -972,7 +1000,7 @@ and parenthesize_typ =
         ts
         |> List.map(
              ~f=
-               TupleEntry.map(t =>
+               parenthesize_entry(t =>
                  parenthesize_typ(t) |> paren_typ_at(Precedence.comma)
                ),
            ),
@@ -984,7 +1012,7 @@ and parenthesize_typ =
   | ProdProjection(t, l) =>
     ProdProjection(
       parenthesize_typ(t) |> paren_typ_at(Precedence.type_dot),
-      l,
+      parenthesize_label(l),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
@@ -1202,9 +1230,74 @@ and parenthesize_any =
   | Mod(_) => any
   | Sig(_) => any
   | MPat(_) => any
-  | Label(_) => any
+  | Label(l) =>
+    Label(
+      parenthesize_label(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        l,
+      ),
+    )
   | Any(_) => any
-  };
+  }
+/* A label's own parts are only a malformed one's kids */
+and parenthesize_label =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      l: Label.t,
+    )
+    : Label.t =>
+  switch (l.term) {
+  | Invalid(_)
+  | EmptyHole
+  | Label(_)
+  | ExplicitNonlabel => l
+  | MultiHole(kids) => {
+      ...l,
+      term:
+        MultiHole(
+          List.map(
+            kids,
+            ~f=
+              parenthesize_any(
+                ~parenthesization,
+                ~show_ascriptions,
+                ~show_filters,
+              ),
+          ),
+        ),
+    }
+  }
+/* An entry with its label parenthesized and its value by [f] */
+and parenthesize_entry:
+  'v.
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    'v => 'v,
+    TupleEntry.t('v)
+  ) =>
+  TupleEntry.t('v)
+ =
+  (~parenthesization, ~show_filters, ~show_ascriptions, f, entry) =>
+    switch (entry) {
+    | Labeled(eq, l, v) =>
+      Labeled(
+        eq,
+        parenthesize_label(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          l,
+        ),
+        f(v),
+      )
+    | Unlabeled(v) => Unlabeled(f(v))
+    };
 
 let should_add_space = (s1, s2) =>
   switch () {

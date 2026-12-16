@@ -383,6 +383,46 @@ let tests = (
         );
       },
     ),
+    /* A malformed label, as `x + y` in `(x + y = 1)`, holds terms that
+       print with the parentheses they need */
+    test_case(
+      "A malformed label's terms are parenthesized",
+      `Quick,
+      () => {
+        let sum_times_3 =
+          IdTagged.FreshGrammar.Exp.(
+            bin_op(
+              Int(Times),
+              bin_op(Int(Plus), int(1), int(2)),
+              int(3),
+            )
+          );
+        let label =
+          IdTagged.FreshGrammar.Label.multi_hole([Exp(sum_times_3)]);
+        check(
+          string,
+          "tuple entry",
+          "((1 + 2) * 3=4)",
+          print_seg(
+            exp_to_segment(
+              IdTagged.FreshGrammar.Exp.(
+                tuple_entries([labeled'(label, int(4))])
+              ),
+            ),
+          ),
+        );
+        check(
+          string,
+          "projection",
+          "x. (1 + 2) * 3",
+          print_seg(
+            exp_to_segment(
+              IdTagged.FreshGrammar.Exp.(dot(var("x"), label)),
+            ),
+          ),
+        );
+      },
+    ),
     /* Patterns and types print their singletons the same way */
     test_case(
       "A singleton pattern or type's = tile carries the tuple's id",
