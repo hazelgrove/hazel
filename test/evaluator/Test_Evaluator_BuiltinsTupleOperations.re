@@ -181,6 +181,30 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         );
       },
     ),
+    test_case("from_lvs gives each entry's = its own id", `Quick, () =>
+      switch (
+        parse_and_evaluate(
+          {|from_lvs([(label="col1", value=3), (label="col2", value=true)])|},
+        ).
+          term
+      ) {
+      | Tuple(entries) =>
+        let ids = TupleEntry.eq_ids(entries);
+        check(
+          Alcotest.bool,
+          "no = id is invalid",
+          false,
+          List.mem(ids, Id.invalid, ~equal=Id.equal),
+        );
+        check(
+          Alcotest.int,
+          "the = ids are distinct",
+          List.length(ids),
+          List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+        );
+      | _ => fail("from_lvs did not build a tuple")
+      }
+    ),
     test_case(
       "From labeled values with empty list",
       `Quick,

@@ -1242,6 +1242,11 @@ module OmitAllLabels = {
       Some(prod([int()])),
     ),
     fully_consistent_typecheck(
+      "omit_all_labels drops a labeled singleton argument's label",
+      {|omit_all_labels(x=(a=1))|},
+      Some(prod([prod_entries([labeled("a", int())])])),
+    ),
+    fully_consistent_typecheck(
       "Omit all labels with type alias and autolabels",
       {|type Entry =(name=String, age=Int, quiz1=Int, quiz2=Int, midterm=Int, quiz3=Int, quiz4=Int, final=Int) in
         omit_all_labels(("bob",   12, 8, 9, 77, 7, 9, 87) : Entry)|},
@@ -1507,6 +1512,24 @@ module PositionalArguments = {
           [1, 1],
           marked(statics(parse_exp("group_by_label(table=_, pivot=`a`)")))
           |> List.map(~f=info => List.length(Language.Info.marks_of(info))),
+        )
+      ),
+      test_case(
+        "A deferred group_by_label marks each label as unexpected", `Quick, () =>
+        check(
+          Alcotest.list(
+            Alcotest.testable(
+              Fmt.using(Language.Mark.show, Fmt.string),
+              equal_mark,
+            ),
+          ),
+          "marks",
+          [InvalidLabel("pivot", []), InvalidLabel("table", [])],
+          marked(statics(parse_exp("group_by_label(table=_, pivot=`a`)")))
+          |> List.concat_map(~f=Language.Info.marks_of)
+          |> List.sort(~compare=(a, b) =>
+               String.compare(Language.Mark.show(a), Language.Mark.show(b))
+             ),
         )
       ),
       test_case("Duplicate argument labels are each marked once", `Quick, () =>
