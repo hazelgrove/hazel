@@ -245,6 +245,9 @@ and proof_term('a) =
    * the sub-proof's goal is `forall x -> G`. Used before `induction` to get
    * quantified induction hypotheses. */
   | Generalize(exp_t('a), proof_t('a))
+  /* `witness <exp> => <proof>`: with goal `exists x -> P`, prove
+   * `P[<exp>/x]`. The step needs `<exp>` standard. */
+  | Witness(exp_t('a), proof_t('a))
   /* `revert <exp> => <proof>`: move an in-scope fact back into the goal,
    * the converse of `assume`. With goal `G` and in-scope fact `F`, the
    * sub-proof's goal is `F ==> G`. No obligation: `F` holds here, so
@@ -492,6 +495,7 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
         | Assume(e, name, body) => Assume(exp(e), pat(name), proof(body))
         | Alias(x, e, body) => Alias(pat(x), exp(e), proof(body))
         | Generalize(e, body) => Generalize(exp(e), proof(body))
+        | Witness(e, body) => Witness(exp(e), proof(body))
         | Revert(e, i, body) => Revert(exp(e), inst(i), proof(body))
         | Have(e, name, sub, body) =>
           Have(exp(e), pat(name), proof(sub), proof(body))
@@ -1410,6 +1414,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let generalize = (~ann=?, e, body): proof_t(DefaultAnnotation.t) => {
       term: Generalize(e, body),
+      annotation: default_annotation(ann),
+    };
+    let witness = (~ann=?, e, body): proof_t(DefaultAnnotation.t) => {
+      term: Witness(e, body),
       annotation: default_annotation(ann),
     };
     let revert =

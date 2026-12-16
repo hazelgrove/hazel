@@ -41,6 +41,7 @@ module Status = {
           Assume(_) |
           Alias(_) |
           Generalize(_) |
+          Witness(_) |
           Revert(_) |
           Have(_),
         )
@@ -122,6 +123,7 @@ module Exits = {
       | Forall(_, body)
       | Assume(_, _, body)
       | Generalize(_, body)
+      | Witness(_, body)
       | Alias(_, _, body)
       | Revert(_, _, body) => proof_contains(~origin, body)
       | Have(_, _, sub, body) =>
@@ -151,6 +153,7 @@ module Exits = {
       | Forall(_, body)
       | Assume(_, _, body)
       | Generalize(_, body)
+      | Witness(_, body)
       | Alias(_, _, body)
       | Revert(_, _, body) =>
         proof_contains(~origin, body) ? Some(body) : None

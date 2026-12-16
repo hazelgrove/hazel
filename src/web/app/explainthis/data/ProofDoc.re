@@ -396,6 +396,34 @@ let assume = (~name_id: Id.t, ~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
   };
 };
 
+let witness = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (e, bd) = (exp("v"), proof_body());
+  {
+    group_id: ProofWitnessStep,
+    form_id: ProofWitnessStep,
+    abstract: (
+      [mk_witness([slot(e)]), space(), bd],
+      [(Piece.id(e), exp_id), (Piece.id(bd), body_id)],
+    ),
+    explanation:
+      sprintf(
+        "Proves an `exists x -> P` goal by naming the [*value*](%s) `x` stands for: the [*rest of the proof*](%s) proves `P` with that value in place of `x`. The value must be standard, since `exists` ranges over standard values.",
+        exp_id |> Id.to_string,
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofWitness1,
+        term:
+          mk_example(
+            "theorem t = exists (k : Int) -> 2 * k == 6 proof witness 3 => algebra true end in 0",
+          ),
+        message: "`witness 3` leaves the goal `2 * 3 == 6`.",
+      },
+    ],
+  };
+};
+
 let generalize = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
   let (e, bd) = (exp("x"), proof_body());
   {
@@ -612,6 +640,8 @@ let rec single = (p: Proof.t): Simple.t =>
     )
   | Generalize(e, body) =>
     generalize(~exp_id=Exp.rep_id(e), ~body_id=Proof.rep_id(body))
+  | Witness(e, body) =>
+    witness(~exp_id=Exp.rep_id(e), ~body_id=Proof.rep_id(body))
   | Revert(e, None, body) =>
     revert(~exp_id=Exp.rep_id(e), ~body_id=Proof.rep_id(body))
   | Revert(e, Some((v, i)), body) =>

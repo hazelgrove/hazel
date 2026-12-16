@@ -142,6 +142,7 @@ module Harness = {
       | Assume(_, _, body)
       | Alias(_, _, body)
       | Generalize(_, body)
+      | Witness(_, body)
       | Revert(_, _, body) => find_marked_sub(pm, body)
       | Have(_, _, sub, body) =>
         switch (find_marked_sub(pm, sub)) {

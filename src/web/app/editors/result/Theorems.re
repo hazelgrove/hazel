@@ -418,6 +418,7 @@ module Export = {
     | Assume(_)
     | Alias(_)
     | Generalize(_)
+    | Witness(_)
     | Revert(_)
     | Have(_) => Some(p)
     };
