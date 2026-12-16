@@ -3,10 +3,9 @@
    hash, and so the level, that the same symbol gets there. *)
 
 (* One loop, every round written out once, its state in local refs no closure captures: so ocamlopt keeps the four
-   words unboxed, and a hash allocates nothing but its result (it was about 360 words a symbol, a boxed Int64 for each
-   step of each round, when the round was a closure over the refs). The blocks are the string's 8-byte words, then the
-   last block (the remaining bytes and the length's low byte at the top), then three finishing rounds, the first with
-   0xff in v2. *)
+   words unboxed, and a hash allocates nothing but its result (a round as a closure over the refs boxes an Int64 at
+   each step). The blocks are the string's 8-byte words, then the last block (the remaining bytes and the length's low
+   byte at the top), then three finishing rounds, the first with 0xff in v2. *)
 (** The hash of the first [len] bytes of [s]. *)
 let hash_sub (s : Bytes.t) (len : int) : int64 =
   let v0 = ref 0x736f6d6570736575L and v1 = ref 0x646f72616e646f6dL in

@@ -49,8 +49,7 @@ let geometric_pack (h : int64) =
   !out
 
 (* The printed form is written into one scratch buffer, reused by every [make], and hashed where it lies: a new symbol
-   allocates its record, its kind and its hash's box, no string (a fresh Buffer, its growth and its contents copied
-   were about 30 words a symbol). *)
+   allocates its record, its kind and its hash's box, no string. *)
 let scratch = ref (Bytes.create 256)
 let pos = ref 0
 

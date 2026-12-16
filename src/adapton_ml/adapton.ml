@@ -16,6 +16,7 @@ module Counters = Counters
 module Random = Random
 module List = List
 module Level_tree = Level_tree
+module List_tree = List_tree
 module Proj = Proj
 module Hash_trie = Hash_trie
 module Loop = Loop
