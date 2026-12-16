@@ -1209,7 +1209,7 @@ and uexp_to_info_map =
                     m,
                   )
                 }
-              | Labeled(eq, l, _) =>
+              | Labeled(_, l, _) =>
                 let (marks, label_ty) =
                   LabeledTupleStaticsHelpers.check_label(
                     ~expected_labels,
@@ -1224,15 +1224,8 @@ and uexp_to_info_map =
                     l,
                     m,
                   );
-                /* only an explicit non-label is dropped from the value */
                 let elab: TupleEntry.t(Exp.t) =
-                  switch (l.term) {
-                  | ExplicitNonlabel => Unlabeled(value_elab)
-                  | Label(_)
-                  | Invalid(_)
-                  | EmptyHole
-                  | MultiHole(_) => Labeled(eq, l, value_elab)
-                  };
+                  TupleEntry.with_elaborated_value(entry, value_elab);
                 (with_label(label_ty), elab, label_co_ctx, m);
               };
             (
@@ -1866,7 +1859,10 @@ and uexp_to_info_map =
                 : [];
             add(
               ~elab_term=
-                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
+                DeferredAp(
+                  fn_elab,
+                  TupleEntry.with_elaborated_values(args, args_elabs),
+                )
                 |> rewrap,
               ~elab_syn_ty=Arrow(ty_in', ty_out) |> Typ.temp,
               ~marks,
@@ -1891,7 +1887,10 @@ and uexp_to_info_map =
               );
             add(
               ~elab_term=
-                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
+                DeferredAp(
+                  fn_elab,
+                  TupleEntry.with_elaborated_values(args, args_elabs),
+                )
                 |> rewrap,
               ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
               ~marks=[
@@ -3433,7 +3432,7 @@ and upat_to_info_map =
                   )
                 | None => (None, Unlabeled(value_elab), m)
                 }
-              | Labeled(eq, l, _) =>
+              | Labeled(_, l, _) =>
                 let (marks, label_ty) =
                   LabeledTupleStaticsHelpers.check_label(
                     ~expected_labels,
@@ -3459,15 +3458,8 @@ and upat_to_info_map =
                     l,
                     m,
                   );
-                /* only an explicit non-label is dropped from the value */
                 let elab: TupleEntry.t(Pat.t) =
-                  switch (l.term) {
-                  | ExplicitNonlabel => Unlabeled(value_elab)
-                  | Label(_)
-                  | Invalid(_)
-                  | EmptyHole
-                  | MultiHole(_) => Labeled(eq, l, value_elab)
-                  };
+                  TupleEntry.with_elaborated_value(entry, value_elab);
                 (label_ty, elab, m);
               };
             let entry_tys: (TupleEntry.t(Typ.t), TupleEntry.t(Typ.t)) =

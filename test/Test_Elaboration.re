@@ -484,6 +484,36 @@ module PlainTests = {
         );
       },
     ),
+    test_case(
+      "A partial application's explicit _ is dropped from its elaboration",
+      `Quick,
+      () => {
+        let elab =
+          dhexp_of_uexp(
+            parse_exp("let f = fun (x : Int, y : Int) -> x in f(_=1, _)"),
+          );
+        let args =
+          switch (DHExp.term_of(elab)) {
+          | Let(_, _, body) =>
+            switch (DHExp.term_of(body)) {
+            | DeferredAp(_, args) => args
+            | _ => fail("expected a partial application")
+            }
+          | _ => fail("expected a let")
+          };
+        check(
+          list(bool),
+          "every argument unlabeled",
+          [true, true],
+          List.map(args, ~f=(arg: TupleEntry.t(Exp.t)) =>
+            switch (arg) {
+            | Unlabeled(_) => true
+            | Labeled(_) => false
+            }
+          ),
+        );
+      },
+    ),
     test_case("Single integer", `Quick, single_integer),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
