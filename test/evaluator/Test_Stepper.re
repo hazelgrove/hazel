@@ -539,5 +539,12 @@ let tests = (
       ~sites=2,
       "let m = { type T = Int; let f = fun (x : T) -> x } in (m, m)",
     ),
+    /* A type application copies the type for each mention, all ids shared
+       (#2493/F36) */
+    copies_keep_their_binders(
+      "Each copy of a signature a type application makes has its own binder",
+      ~sites=0,
+      "let id = typfun A -> fun (x : (A, A)) -> x in id@<{ type T = Int; let x : T }>",
+    ),
   ],
 );

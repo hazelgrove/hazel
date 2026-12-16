@@ -661,13 +661,19 @@ let (replace_all_ids, replace_all_ids_typ) = {
      mentions. A mention of a binder outside the term keeps its site.
 
      Evaluation can copy a value that holds binders (a module used twice,
-     `(m, m)`), so one binder id can occur more than once. Each occurrence
-     gets its own fresh id, and a mention takes the occurrence whose path
-     from the root shares the longest prefix with its own: the one in its
-     own copy, as a copy gets a fresh root id where it is made. Paths are
-     taken around each node, so they don't depend on the order map_term
-     visits a node's children in. */
-  let path = ref([]);
+     `(m, m)`), and a type substitution can copy a type that does (a
+     signature put in for each mention of a type variable), so one binder
+     id can occur more than once, copies sharing all their ids. Each
+     occurrence gets its own fresh id, and a mention takes the occurrence
+     whose path from the root shares the longest prefix with its own: the
+     one in its own copy. A path names each node by when the walk reaches
+     it, which tells copies apart where ids don't. Both passes walk the
+     same tree with map_term, so they reach the nodes in the same order;
+     paths are only compared when an id occurs more than once. */
+  /* Each node is named on a path by when the walk reaches it: copies
+     share ids, so ids would not tell them apart. */
+  let visited = ref(0);
+  let path: ref(list(int)) = ref([]);
   let around:
     'a.
     (
@@ -679,7 +685,8 @@ let (replace_all_ids, replace_all_ids_typ) = {
    =
     (f, continue, x) => {
       let outer = path^;
-      path := [IdTagged.rep_id(x), ...outer];
+      visited := visited^ + 1;
+      path := [visited^, ...outer];
       let x = f(continue, x);
       path := outer;
       x;
@@ -695,9 +702,9 @@ let (replace_all_ids, replace_all_ids_typ) = {
       );
     continue(x);
   };
-  let rec shared = (xs: list(Id.t), ys: list(Id.t)): int =>
+  let rec shared = (xs: list(int), ys: list(int)): int =>
     switch (xs, ys) {
-    | ([x, ...xs], [y, ...ys]) when Id.equal(x, y) => 1 + shared(xs, ys)
+    | ([x, ...xs], [y, ...ys]) when Int.equal(x, y) => 1 + shared(xs, ys)
     | ([], _)
     | (_, [])
     | ([_, ..._], [_, ..._]) => 0
@@ -723,7 +730,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     'a.
     (
       IdTagged.t('a) => Id.t,
-      Id.Map.t(list((list(Id.t), Id.t))),
+      Id.Map.t(list((list(int), Id.t))),
       IdTagged.t('a) => IdTagged.t('a),
       IdTagged.t('a)
     ) =>
@@ -792,6 +799,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     );
   };
   let replace_all_ids = (e: t): t => {
+    visited := 0;
     path := [];
     let binders = ref(Id.Map.empty);
     ignore(
@@ -807,6 +815,9 @@ let (replace_all_ids, replace_all_ids_typ) = {
         e,
       ),
     );
+    /* The second pass reaches the nodes in the same order. */
+    visited := 0;
+    path := [];
     map_term(
       ~f_exp=around(f),
       ~f_pat=around(rebind(Pat.rep_id, binders^)),
@@ -820,6 +831,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     );
   };
   let replace_all_ids_typ = (ty: Typ.t): Typ.t => {
+    visited := 0;
     path := [];
     let binders = ref(Id.Map.empty);
     ignore(
@@ -835,6 +847,9 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ty,
       ),
     );
+    /* The second pass reaches the nodes in the same order. */
+    visited := 0;
+    path := [];
     Typ.map_term(
       ~f_exp=around(f),
       ~f_pat=around(rebind(Pat.rep_id, binders^)),
