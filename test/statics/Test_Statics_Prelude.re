@@ -28,8 +28,9 @@ let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   | (ToLvsMissingLabelsOnTuple(t1), ToLvsMissingLabelsOnTuple(t2)) =>
     Typ.fast_equal(t1, t2)
   | (ProjectLabelsMissingLabels(l1), ProjectLabelsMissingLabels(l2)) =>
-    l1 == l2
-  | (MissingLabels(l1), MissingLabels(l2)) => l1 == l2
+    List.equal(String.equal, l1, l2)
+  | (MissingLabels(l1), MissingLabels(l2)) =>
+    List.equal(String.equal, l1, l2)
   | (PivotLabelIsNotString(t1), PivotLabelIsNotString(t2)) =>
     Typ.fast_equal(t1, t2)
   | (ArgumentMustBeTuple, ArgumentMustBeTuple) => true
@@ -52,8 +53,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
     | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
     | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
-      l1 == l2 && ls1 == ls2
-    | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) => l1 == l2
+      String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
+    | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) =>
+      String.equal(l1, l2)
     | (IsMulti, IsMulti) => true
     | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
     | (
@@ -83,7 +85,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
     | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
     | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
-      String.equal(l1, l2) && ls1 == ls2
+      String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
     | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
     | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
     | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)

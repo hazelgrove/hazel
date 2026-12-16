@@ -3801,9 +3801,6 @@ and resolved_utyp_to_info_map =
         ok(Message.TypeAlias(name, Typ.weak_head_normalize(ctx, utyp)))
       }
     | (TypeExpected, Label(_)) => ok(Message.Type(utyp))
-    | (ConstructorExpected(_), Label(_))
-    | (VariantExpected(_), Label(_)) =>
-      err(TypWantConstructorFoundType(utyp))
     | (ConstructorExpected(_), _)
     | (VariantExpected(_), _) => err(TypWantConstructorFoundType(utyp))
     | (_, Parens(t)) => status_for_node(~expects, t)
