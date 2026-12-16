@@ -1716,8 +1716,10 @@ let decide =
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
-    | ProdExtension(_)
-    | Parens(_)
+    | ProdExtension(_) =>
+      Prose("A product type with the entries of another product type added")
+    /* bypassed above */
+    | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
     | Projector(_) => NoDoc
     | DrvQuoteTy(Jdmt) =>
