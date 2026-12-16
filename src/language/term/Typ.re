@@ -51,7 +51,17 @@ let all_ids_temp = {
         annotation: IdTagged.IdTag.temp(),
       }
       |> continue;
-  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
+  ty =>
+    map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_label=f,
+      ~f_eq=_ => IdTagged.IdTag.temp(),
+      ty,
+    );
 };
 
 let replace_temp = {
@@ -68,6 +78,7 @@ let replace_temp = {
       ~f_tpat=f,
       ~f_rul=f,
       ~f_label=f,
+      ~f_eq=IdTagged.IdTag.replace_temp,
       ty,
     );
 };
@@ -87,19 +98,61 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
+  let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) =
+    node => {
+      ...node,
+      annotation: {
+        ...node.annotation,
+        ids: List.map(~f=distinct, node.annotation.ids),
+      },
+    };
   let f:
     'a.
     (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
    =
-    (cont, node) =>
-      cont({
-        ...node,
-        annotation: {
-          ...node.annotation,
-          ids: List.map(~f=distinct, node.annotation.ids),
-        },
-      });
-  let ty = map_term(~f_typ=f, ~f_tpat=f, ~f_label=f, ty);
+    (cont, node) => cont(made_distinct(node));
+  /* The products being walked, innermost first: each one's ids as given and
+     as made distinct. A singleton product's `=` holds its product's ids, as
+     the only tile that draws it, and goes on holding them. */
+  let products = ref([]);
+  let f_typ = (cont, node: t): t => {
+    let node' = made_distinct(node);
+    switch (node.term) {
+    | Prod(_) =>
+      let outer = products^;
+      products := [(IdTagged.ids(node), IdTagged.ids(node')), ...outer];
+      let node' = cont(node');
+      products := outer;
+      node';
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => cont(node')
+    };
+  };
+  let f_eq = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...tag,
+    ids:
+      switch (products^) {
+      | [(given, distinct_ids), ..._]
+          when List.equal(Id.equal, tag.ids, given) => distinct_ids
+      | [_, ..._]
+      | [] => List.map(~f=distinct, tag.ids)
+      },
+  };
+  let ty = map_term(~f_typ, ~f_tpat=f, ~f_label=f, ~f_eq, ty);
   (ty, replaced^);
 };
 
@@ -982,7 +1035,16 @@ let show_vars_in =
         continue(replaced);
       };
     let (ty, repeats) =
-      map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty)
+      map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=f,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_label=f,
+        ~f_eq=IdTagged.IdTag.replace_temp,
+        ty,
+      )
       |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
        temporary id, nor a builtin's. A repeated binder's site is that of

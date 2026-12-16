@@ -91,5 +91,29 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "replace_all_ids refreshes labels and their = annotations in a filter",
+      `Quick,
+      () => {
+        /* eval (a=1, b=2) in 0 */
+        let e =
+          F.Exp.filter(
+            Filter({
+              act: (Eval, All),
+              pat:
+                F.Exp.tuple_entries([
+                  F.Exp.labeled("a", F.Exp.int(1)),
+                  F.Exp.labeled("b", F.Exp.int(2)),
+                ]),
+            }),
+            F.Exp.int(0),
+          );
+        check_disjoint(
+          "no ids shared with the original",
+          ids_of_exp(e),
+          ids_of_exp(Exp.replace_all_ids(e)),
+        );
+      },
+    ),
   ],
 );

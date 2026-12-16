@@ -2212,7 +2212,95 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* Every id of a type, as often as it occurs */
+let ids_of_typ = (t: Typ.t): list(Id.t) => {
+  let found = ref([]);
+  let _ =
+    Grammar.map_typ_annotation(
+      (a: IdTagged.IdTag.t) => {
+        found := a.ids @ found^;
+        a;
+      },
+      t,
+    );
+  found^;
+};
+
+let id_refresh_tests = {
+  module F = IdTagged.FreshGrammar;
+  let id_list = list(testable_id);
+  let invalid_ids = ty =>
+    List.filter(ids_of_typ(ty), ~f=Id.equal(Id.invalid));
+  let repeated_ids = ty => {
+    let ids = ids_of_typ(ty);
+    List.filter(ids, ~f=id => List.count(ids, ~f=Id.equal(id)) > 1);
+  };
+  /* (a=Int, b=Int).a, its labels and their `=` tiles having ids */
+  let labeled = () =>
+    F.Typ.prod_projection(
+      F.Typ.prod_entries([
+        F.Typ.labeled("a", F.Typ.int()),
+        F.Typ.labeled("b", F.Typ.int()),
+      ]),
+      F.Label.label("a"),
+    );
+  (
+    "Typ id refreshes",
+    [
+      test_case(
+        "all_ids_temp makes a label's and an = tile's ids temporary",
+        `Quick,
+        () =>
+        check(
+          id_list,
+          "only temporary ids",
+          ids_of_typ(Typ.all_ids_temp(labeled())),
+          invalid_ids(Typ.all_ids_temp(labeled())),
+        )
+      ),
+      test_case(
+        "replace_temp gives a label and an = tile fresh ids",
+        `Quick,
+        () => {
+          let ty = Typ.replace_temp(Typ.all_ids_temp(labeled()));
+          check(id_list, "no temporary ids", [], invalid_ids(ty));
+          check(id_list, "no repeated ids", [], repeated_ids(ty));
+        },
+      ),
+      test_case(
+        "uniquify_ids makes repeated = tile ids distinct",
+        `Quick,
+        () => {
+          let eq = IdTagged.IdTag.fresh();
+          let ty =
+            F.Typ.prod_entries([
+              F.Typ.labeled(~ann=eq, "a", F.Typ.int()),
+              F.Typ.labeled(~ann=eq, "b", F.Typ.int()),
+            ]);
+          check(
+            id_list,
+            "no repeated ids",
+            [],
+            repeated_ids(fst(Typ.uniquify_ids(ty))),
+          );
+        },
+      ),
+      test_case(
+        "show_vars_in gives a label and an = tile ids",
+        `Quick,
+        () => {
+          let ty = Typ.all_ids_temp(labeled());
+          let (shown, _) = Typ.show_vars_in([ty], ty);
+          check(id_list, "no temporary ids", [], invalid_ids(shown));
+          check(id_list, "no repeated ids", [], repeated_ids(shown));
+        },
+      ),
+    ],
+  );
+};
+
 let tests = [
+  id_refresh_tests,
   meet_tests,
   normalize_binder_tests,
   up_to_aliases_tests,

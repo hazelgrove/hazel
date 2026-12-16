@@ -51,8 +51,9 @@ let all_ids_temp: t => t;
 
 let replace_temp: t => t;
 
-/* ty with each type and type pattern node's ids its own: an id an earlier
-   node holds is replaced by a fresh one. With it, the id each fresh id
+/* ty with each type, type pattern, label and `=` tile's ids its own: an id
+   an earlier node holds is replaced by a fresh one, save that a singleton
+   product's `=` keeps holding its product's ids. With it, the id each fresh id
    replaces. A type built from source repeats ids: statics puts one alias
    body in every position that mentions the alias, and instantiating a
    polymorphic type copies its nodes. */
