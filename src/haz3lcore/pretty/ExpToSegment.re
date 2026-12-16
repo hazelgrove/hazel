@@ -545,6 +545,25 @@ let rec parenthesize =
     } else {
       Parens(inner) |> Exp.fresh;
     };
+  | Tuple([Labeled(_, l, e)]) =>
+    /* A singleton tuple has no comma: its `=` is its only tile, so it draws
+       the tuple's id, as MakeTerm gives it (list_element). Otherwise a mark
+       on the tuple, as from a failed cast, has nowhere to be drawn. */
+    let inner =
+      Tuple([
+        Labeled(
+          IdTagged.IdTag.mk_internal(IdTagged.ids(exp)),
+          l,
+          parenthesize(e) |> paren_at(Precedence.comma),
+        ),
+      ])
+      |> rewrap;
+
+    if (already_paren || !should_auto_wrap_tuple) {
+      inner;
+    } else {
+      Parens(inner) |> Exp.fresh;
+    };
   | Tuple(es) =>
     let inner =
       Tuple(

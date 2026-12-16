@@ -343,6 +343,46 @@ let tests = (
         );
       },
     ),
+    /* A singleton tuple has no comma, so its `=` is the one tile that can
+       draw a mark on it, as on a value a cast failed on */
+    test_case(
+      "A labeled singleton tuple's = tile carries the tuple's id",
+      `Quick,
+      () => {
+        let tuple =
+          IdTagged.FreshGrammar.Exp.(tuple_entries([labeled("a", int(2))]));
+        let hidden_ascription = {
+          ...exp_to_segment_settings,
+          show_ascriptions: false,
+        };
+        List.iter(
+          [
+            ("alone", exp_to_segment(tuple)),
+            (
+              "under a hidden ascription",
+              ExpToSegment.exp_to_segment(
+                ~settings=hidden_ascription,
+                IdTagged.FreshGrammar.(
+                  Exp.asc(
+                    tuple,
+                    Typ.prod_entries([Typ.labeled("b", Typ.int())]),
+                  )
+                ),
+              ),
+            ),
+          ],
+          ~f=((name, segment)) =>
+          check(
+            list(string),
+            name,
+            [Id.to_string(Exp.rep_id(tuple))],
+            Segment.ids(segment)
+            |> List.filter(~f=Id.equal(Exp.rep_id(tuple)))
+            |> List.map(~f=Id.to_string),
+          )
+        );
+      },
+    ),
     test_case(
       "Deferred application",
       `Quick,
