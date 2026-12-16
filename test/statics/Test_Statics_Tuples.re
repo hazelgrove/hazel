@@ -190,6 +190,69 @@ module ExplicitNonlabelSlots = {
   ];
 };
 
+/* A term inside a malformed label is checked like any other, probes
+   included (2782/F6) */
+module ProbesInLabels = {
+  let tests = [
+    test_case(
+      "A probed term inside a malformed label is a probe target",
+      `Quick,
+      () => {
+        let term = parse_exp("let x = 1 in (x + 1 = 2)");
+        let ctx = Builtins.ctx_init(Some(Int));
+        let x_uses =
+          Id.Map.fold(
+            statics(term),
+            ~init=[],
+            ~f=(~key as id, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoExp({user_term: {term: Var("x"), _}, _}) => [id, ...acc]
+            | InfoDrv(_)
+            | InfoExp(_)
+            | InfoPat(_)
+            | InfoTyp(_)
+            | InfoTPat(_)
+            | InfoMod(_)
+            | InfoSig(_)
+            | InfoMPat(_)
+            | InfoLabel(_)
+            | Secondary(_) => acc
+            }
+          );
+        let x_id =
+          switch (x_uses) {
+          | [id] => id
+          | _ => fail("expected one use of x")
+          };
+        let (m, _) =
+          Statics.mk(
+            ~probe_ids=Id.Map.singleton(x_id, ()),
+            CoreSettings.on,
+            ctx,
+            term,
+          );
+        check(
+          Alcotest.bool,
+          "x's info lists itself as probed",
+          true,
+          switch (Statics.Map.lookup(x_id, m)) {
+          | Some(InfoExp(info)) =>
+            SubexpProbeTargets.equal(
+              info.probe_targets,
+              SubexpProbeTargets.add_self(
+                ~is_probed=true,
+                x_id,
+                SubexpProbeTargets.empty,
+              ),
+            )
+          | _ => false
+          },
+        );
+      },
+    ),
+  ];
+};
+
 /* A written label survives a definition's rearrangement (2782/F2) */
 module LetDefinitionLabels = {
   let tests = [
@@ -1243,6 +1306,7 @@ let tests = (
   @ ShapeMessages.tests
   @ LetPatternLabels.tests
   @ ExplicitNonlabelSlots.tests
+  @ ProbesInLabels.tests
   @ LetDefinitionLabels.tests
   @ DeferredApLabels.tests
   @ DotOnHoles.tests

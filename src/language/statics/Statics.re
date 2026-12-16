@@ -1220,6 +1220,7 @@ and uexp_to_info_map =
                   label_to_info_map(
                     ~ctx,
                     ~ancestors=ancestors_inclusive,
+                    ~probe_ids,
                     ~marks,
                     l,
                     m,
@@ -1375,6 +1376,7 @@ and uexp_to_info_map =
         label_to_info_map(
           ~ctx,
           ~ancestors=ancestors_inclusive,
+          ~probe_ids,
           ~marks=label_marks,
           ~dot_labels,
           l,
@@ -1748,6 +1750,7 @@ and uexp_to_info_map =
               label_to_info_map(
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
+                ~probe_ids,
                 ~marks,
                 l,
                 m,
@@ -3454,6 +3457,7 @@ and upat_to_info_map =
                   label_to_info_map(
                     ~ctx,
                     ~ancestors=ancestors_inclusive,
+                    ~probe_ids,
                     ~marks,
                     l,
                     m,
