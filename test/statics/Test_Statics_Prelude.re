@@ -420,3 +420,118 @@ module FTemp =
     type t = IdTagged.IdTag.t;
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
+
+/* A signature is open as written, and statics closes it (Typ.close)
+   wherever the type it is part of is well formed: no type statics uses,
+   in the info map, its contexts or the elaborated term, is an open
+   signature. Where a type is a sort error (a signature in a label's
+   place, or where a sum expects a constructor) it is left as written, and
+   nothing reads it. A proof type's proposition is held as written too.
+   The checker looks where the types statics uses are; the types marks hold
+   for their messages are not among them. The QCheck generator only reaches
+   signatures from part 4, so these programs place signatures by hand. */
+let open_signatures_of = (term: Exp.t): list(string) => {
+  let (info_map, elab) =
+    Language.Statics.mk(
+      Language.CoreSettings.on,
+      Language.Builtins.ctx_init(Some(Int)),
+      term,
+    );
+  let found = ref([]);
+  let rec check = (where: string, ty: Language.Typ.t) =>
+    ignore(
+      Language.Typ.map_term(
+        ~f_typ=
+          (continue, t: Language.Typ.t) =>
+            switch (t.term) {
+            | Sig(Open(_)) =>
+              found := [where, ...found^];
+              continue(t);
+            | TupLabel(label, body) when !Language.Typ.is_label_form(label) =>
+              check(where, body);
+              t;
+            | Sum(variants) =>
+              List.iter(variants, ~f=variant =>
+                switch (variant) {
+                | Variant(_, _, Some(ty)) => check(where, ty)
+                | Variant(_, _, None)
+                | BadEntry(_) => ()
+                }
+              );
+              t;
+            | ProofOf(_) => t
+            | Sig(Closed(_))
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Prod(_)
+            | ExplicitNonlabel
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Rec(_)
+            | Poly(_)
+            | ProdProjection(_)
+            | ProdExtension(_) => continue(t)
+            },
+        ty,
+      ),
+    );
+  let check_ctx = (where, ctx: Language.Ctx.t) =>
+    List.iter(ctx.entries, ~f=entry =>
+      switch (entry) {
+      | VarEntry({typ, _})
+      | ConstructorEntry({typ, _}) => check(where ++ " context", typ)
+      | TVarEntry({kind: Singleton(typ), _}) =>
+        check(where ++ " context", typ)
+      | TVarEntry({kind: Abstract, _})
+      | LivelitEntry(_) => ()
+      }
+    );
+  Language.Id.Map.iteri(info_map, ~f=(~key as _, ~data as info) =>
+    switch (info) {
+    | InfoExp({ana, elab_syn_ty, syn_ty, ctx, _}) =>
+      List.iter(~f=check("expression"), [ana, elab_syn_ty, syn_ty]);
+      check_ctx("expression", ctx);
+    | InfoPat({ana, elab_syn_ty, syn_ty, ty, ctx, _}) =>
+      List.iter(~f=check("pattern"), [ana, elab_syn_ty, syn_ty, ty]);
+      check_ctx("pattern", ctx);
+    | InfoTyp({ty, ctx, _}) =>
+      check("type", ty);
+      check_ctx("type", ctx);
+    | InfoMod({ty, ctx, _}) =>
+      Option.iter(ty, ~f=check("module item"));
+      check_ctx("module item", ctx);
+    | InfoSig({member, ctx, _}) =>
+      switch (member) {
+      | Some(Val(_, ty) | TypeManifest(_, ty)) =>
+        check("signature member", ty)
+      | None => ()
+      };
+      check_ctx("signature item", ctx);
+    | InfoTPat({ctx, _}) => check_ctx("type pattern", ctx)
+    | InfoMPat({ctx, _}) => check_ctx("module pattern", ctx)
+    | Secondary({ctx, _}) => check_ctx("secondary", ctx)
+    | InfoDrv(_) => ()
+    }
+  );
+  ignore(
+    Language.Exp.map_term(
+      /* check walks the whole type, skipping what the model leaves alone */
+      ~f_typ=
+        (_, t) => {
+          check("elaborated term", t);
+          t;
+        },
+      elab,
+    ),
+  );
+  List.dedup_and_sort(~compare=String.compare, found^);
+};
+
+let open_signatures = (source: string): list(string) =>
+  open_signatures_of(parse_exp(source));

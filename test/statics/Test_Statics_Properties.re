@@ -27,6 +27,32 @@ let qcheck_statics_does_not_crash =
     }
   });
 
+/* Statics closes every signature where the type it is part of is well
+   formed (see open_signatures_of): checked here on generated programs, which
+   write signatures in annotations, ascriptions and aliases. */
+let qcheck_statics_outputs_closed_signatures =
+  QCheck.Test.make(
+    ~name="Statics leaves no open signature where a type is well formed",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    exp => {
+    switch (open_signatures_of(exp)) {
+    | [] => true
+    | found =>
+      QCheck.Test.fail_reportf(
+        "open signatures in: %s",
+        String.concat(~sep=", ", found),
+      )
+    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
+    | exception (Failure(f) as e) =>
+      if (is_known_statics_failure(f)) {
+        true;
+      } else {
+        raise(e);
+      }
+    }
+  });
+
 let safe_statics = (~ctx=?, ~ana=?, exp) => {
   let ctx =
     switch (ctx) {
@@ -603,6 +629,7 @@ let tests = (
     recursive_member_recheck,
     recursive_equality_checks,
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
+    QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
     QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),
     qcheck_subexp_synthesis_agrees_disabled,
