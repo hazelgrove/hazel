@@ -38,8 +38,8 @@ let string_to_rank = (s: string): option(rank) =>
 let rec exp_to_card = (term: Exp.t): option(card) =>
   switch (term.term) {
   | Parens(inner) => exp_to_card(inner)
-  | Tuple([t1, t2]) =>
-    switch (TupleEntry.value(t1).term, TupleEntry.value(t2).term) {
+  | Tuple([Unlabeled(t1), Unlabeled(t2)]) =>
+    switch (t1.term, t2.term) {
     | (Constructor(suit, _), Constructor(rank, _)) =>
       switch (string_to_suit(suit), string_to_rank(rank)) {
       | (Some(s), Some(r)) => Some((s, r))
@@ -53,8 +53,8 @@ let rec exp_to_card = (term: Exp.t): option(card) =>
 let rec pat_to_card = (term: Pat.t): option(card) =>
   switch (term.term) {
   | Parens(p) => pat_to_card(p)
-  | Tuple([p1, p2]) =>
-    switch (TupleEntry.value(p1).term, TupleEntry.value(p2).term) {
+  | Tuple([Unlabeled(p1), Unlabeled(p2)]) =>
+    switch (p1.term, p2.term) {
     | (Constructor(suit, _), Constructor(rank, _)) =>
       let* s = string_to_suit(suit);
       let* r = string_to_rank(rank);
