@@ -169,7 +169,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             && Option.equal(String.equal, type_name(later), Some(name))
           )
         && (is_type_member(name) || Sig.has_hole_item(Sig.items(s)));
-      let items =
+      let substituted = () =>
         List.foldi(
           items,
           ~init=([], []),
@@ -244,58 +244,70 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         )
         |> fst
         |> List.rev;
+      /* Substitution keeps each item's kind, so whether the module is a
+         value is read before it: a module still evaluating is not walked. */
       let picked =
-        Mod.value_bindings(items)
-        |> Option.map(~f=bindings => {
-             let declared =
-               members
-               |> List.map(~f=((x, ty)) => {
-                    let d =
-                      switch (
-                        Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
-                      ) {
-                      | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
-                      | None => DHExp.fresh(EmptyHole)
-                      };
-                    Mod.fresh(ModVal(x, d));
-                  });
-             let undeclared =
-               Sig.has_hole_item(Sig.items(s))
-                 ? bindings
-                   |> List.filter(~f=((x, _)) =>
-                        !
-                          List.exists(
-                            ~f=((y, _)) => String.equal(x, y),
-                            members,
+        switch (Mod.value_bindings(items)) {
+        | None => None
+        | Some(_) =>
+          let items = substituted();
+          Mod.value_bindings(items)
+          |> Option.map(~f=bindings => {
+               let declared =
+                 members
+                 |> List.map(~f=((x, ty)) => {
+                      let d =
+                        switch (
+                          Util.ListUtil.assoc_opt_by(
+                            String.equal,
+                            x,
+                            bindings,
                           )
-                      )
-                   |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
-                 : [];
-             let type_members =
-               Sig.closed_members(s)
-               |> List.filter_map(~f=(m: Sig.member) =>
-                    switch (m) {
-                    | TypeManifest(name, ty) =>
-                      Some(
-                        Mod.fresh(
-                          ModType(
-                            TPat.fresh(Var(TyVar.of_written(name))),
-                            ty,
+                        ) {
+                        | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
+                        | None => DHExp.fresh(EmptyHole)
+                        };
+                      Mod.fresh(ModVal(x, d));
+                    });
+               let undeclared =
+                 Sig.has_hole_item(Sig.items(s))
+                   ? bindings
+                     |> List.filter(~f=((x, _)) =>
+                          !
+                            List.exists(
+                              ~f=((y, _)) => String.equal(x, y),
+                              members,
+                            )
+                        )
+                     |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
+                   : [];
+               let type_members =
+                 Sig.closed_members(s)
+                 |> List.filter_map(~f=(m: Sig.member) =>
+                      switch (m) {
+                      | TypeManifest(name, ty) =>
+                        Some(
+                          Mod.fresh(
+                            ModType(
+                              TPat.fresh(Var(TyVar.of_written(name))),
+                              ty,
+                            ),
                           ),
-                        ),
-                      )
-                    | Val(_) => None
-                    }
-                  );
-             let extra_types =
-               List.filteri(items, ~f=(i, item) =>
-                 switch (type_name(item)) {
-                 | Some(name) => kept_type(i, name) && !is_type_member(name)
-                 | None => false
-                 }
-               );
-             type_members @ extra_types @ declared @ undeclared;
-           });
+                        )
+                      | Val(_) => None
+                      }
+                    );
+               let extra_types =
+                 List.filteri(items, ~f=(i, item) =>
+                   switch (type_name(item)) {
+                   | Some(name) =>
+                     kept_type(i, name) && !is_type_member(name)
+                   | None => false
+                   }
+                 );
+               type_members @ extra_types @ declared @ undeclared;
+             });
+        };
       switch (picked) {
       | Some(items') =>
         Some(
