@@ -6539,6 +6539,23 @@ let fold_tests = [
     },
   ),
   test_case(
+    "A selected tuple label doesn't fold",
+    `Quick,
+    () => {
+      let z = parse_zipper("(§a¦=1, b=2)");
+      check(
+        bool,
+        "fold refused",
+        true,
+        switch (perform_one(fold, z)) {
+        | Error(Cant_project) => true
+        | Ok(_)
+        | Error(_) => false
+        },
+      );
+    },
+  ),
+  test_case(
     "A whole selected term folds",
     `Quick,
     () => {
