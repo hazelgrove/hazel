@@ -126,6 +126,11 @@ let label_tests = [
     "(?=1, c=2) : (b=Int, c=Int)",
   ),
   cast_case(
+    "an unknown label against an unknown label stays stuck",
+    ~expect="(?=1):(?=Int)",
+    "let f = fun (x : (?=Int)) -> x in f((?=1) : ?)",
+  ),
+  cast_case(
     "an unknown label against a position without one passes",
     ~expect="(?=1, 2)",
     "let f = fun (x : (Int, Int)) -> x in f((?=1, 2) : ?)",
