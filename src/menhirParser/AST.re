@@ -207,6 +207,7 @@ and proof =
      so it stays citable after its own name is shadowed. */
   | ProofAlias(pat, exp, proof)
   | ProofGeneralize(exp, proof)
+  | ProofWitness(exp, proof)
   | ProofRevert(exp, proof)
   /* The extra (var, exp) pair is the `with <var> = <exp>` clause. */
   | ProofRevertWith(exp, exp, exp, proof)

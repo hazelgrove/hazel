@@ -126,6 +126,7 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
     | Assume(_)
     | Alias(_)
     | Generalize(_)
+    | Witness(_)
     | Revert(_)
     | Have(_) => None
     };
@@ -141,6 +142,7 @@ let passes_goal_through = (step: Proof.t): bool =>
   | Assume(_)
   | Revert(_)
   | Generalize(_)
+  | Witness(_)
   | Cases(_)
   | Induction(_) => true
   | EmptyHole
@@ -219,6 +221,7 @@ let rec chain =
     | Assume(_)
     | Revert(_)
     | Generalize(_)
+    | Witness(_)
     | Have(_)
     | Alias(_)
     | Cases(_)
@@ -259,7 +262,8 @@ let rec chain =
     | Forall(_, body)
     | Assume(_, _, body)
     | Revert(_, _, body)
-    | Generalize(_, body) => row(Step(Body(nested(body))))
+    | Generalize(_, body)
+    | Witness(_, body) => row(Step(Body(nested(body))))
     | Alias(_, _, body) => row(Step(Body(rest(body))))
     | Cases(_, cases)
     | Induction(_, cases) =>

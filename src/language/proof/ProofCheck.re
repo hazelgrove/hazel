@@ -435,6 +435,15 @@ let peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
   | _ => None
   };
 
+/* The variable and body of an `exists x -> P` goal. */
+let rec peel_exists = (goal: Exp.t): option((Var.t, Exp.t)) =>
+  switch (goal |> Exp.term_of) {
+  | Parens(inner) => peel_exists(inner)
+  | Exists(p, body) =>
+    ProofSyntax.pat_to_name(p) |> Option.map(~f=x => (x, body))
+  | _ => None
+  };
+
 /* Introduce a theorem statement's outer binders: extend the semantic ctx
  * with each binder's variables, and return the remaining core goal,
  * which keeps any `==>` antecedents (those are introduced with
@@ -1577,6 +1586,8 @@ let rec check =
     check_have(~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body)
   | Generalize(e, body) =>
     check_generalize(~step, ~statics, ~ctx, ~id, incoming, e, body)
+  | Witness(v, body) =>
+    check_witness(~step, ~statics, ~ctx, ~id, incoming, v, body)
   | Revert(e, instantiation, body) =>
     check_revert(~step, ~statics, ~ctx, ~id, incoming, e, instantiation, body)
   | Alias(x, e, body) =>
@@ -2081,6 +2092,51 @@ and check_generalize = (~step, ~statics, ~ctx, ~id, incoming, e, body) => {
     );
   };
 }
+
+/* Existential intro: with goal `exists x -> P`, the body proves `P[v/x]`.
+ * Quantifiers range over standard values, so the step needs `v`
+ * standard. A witness that doesn't work leaves the body unprovable; it
+ * says nothing about the goal. */
+and check_witness = (~step, ~statics, ~ctx, ~id, incoming, v, body) =>
+  switch (incoming, Option.bind(incoming, ~f=peel_exists)) {
+  | (None, _) =>
+    pass_through(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~marks=[ProofMark.MissingIncoming],
+      None,
+      body,
+    )
+  | (Some(_), _) when is_hole(v) =>
+    pass_through(~step, ~statics, ~ctx, ~id, ~marks=[], incoming, body)
+  | (Some(_), None) =>
+    pass_through(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~marks=[ProofMark.ExpectedExistsGoal],
+      incoming,
+      body,
+    )
+  | (Some(_), Some((x, inner))) =>
+    let obligations =
+      Gate.obligations(~step, ~ctx, ~origin=id, Gate.standard(~ctx, [v]));
+    let instance =
+      Substitution.in_exp(Environment.of_bindings([(x, v)]), inner);
+    check_subgoal(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~obligations,
+      incoming,
+      Some(instance),
+      body,
+    );
+  }
 
 /* Move an in-scope fact back into the goal, the inverse of assume's
  * implication intro. With incoming goal `G` and an in-scope fact `F`

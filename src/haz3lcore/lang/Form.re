@@ -319,6 +319,7 @@ let rows_of: family => list(row) =
   | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)]
   | ProofForall => [mk_pre_c(L, P.fun_, Proof, [Pat])]
   | ProofGeneralize => [mk_pre_c(L, P.fun_, Proof, [Exp])]
+  | ProofWitness => [mk_pre_c(L, P.fun_, Proof, [Exp])]
   | ProofRevert => [mk_pre_c(L, P.fun_, Proof, [Exp])]
   | ProofAxiom => [mk_op_c(L, Proof, [Exp])]
   | ProofRevertWith => [mk_pre_c(L, P.fun_, Proof, [Exp, Exp, Exp])]

@@ -132,6 +132,7 @@ let message =
       ),
     ]
   | ExpectedForallGoal => [text("Expected a `forall` goal here.")]
+  | ExpectedExistsGoal => [text("Expected an `exists x -> …` goal here.")]
   | ExpectedImplicationGoal({assumption}) => [
       text("`assume` needs a goal of the form "),
       view_exp_box(assumption),

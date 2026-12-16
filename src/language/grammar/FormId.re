@@ -151,6 +151,7 @@ type family =
      with`). `assume` and `have` have only their named forms. */
   | ProofForall
   | ProofGeneralize
+  | ProofWitness
   | ProofRevert
   | ProofAxiom
   | ProofRevertWith
@@ -288,6 +289,7 @@ let label_of_family: family => Label.t =
   | SigLet => ["let"]
   | ProofForall => ["forall", "=>"]
   | ProofGeneralize => ["generalize", "=>"]
+  | ProofWitness => ["witness", "=>"]
   | ProofRevert => ["revert", "=>"]
   | ProofAxiom => ["rewrite", "end"]
   | ProofRevertWith => ["revert", "with", "=", "=>"]

@@ -1923,6 +1923,8 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
       ret(Alias(x, e, body))
     | ([(_id, (F(Compound(ProofGeneralize)), [Exp(e)]))], []) =>
       ret(Generalize(e, body))
+    | ([(_id, (F(Compound(ProofWitness)), [Exp(e)]))], []) =>
+      ret(Witness(e, body))
     | ([(_id, (F(Compound(ProofRevert)), [Exp(e)]))], []) =>
       ret(Revert(e, None, body))
     | (

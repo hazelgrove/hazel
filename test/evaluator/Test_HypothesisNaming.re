@@ -66,7 +66,8 @@ let rec find_revert = (p: Proof.t): option(Proof.t) =>
   | Forall(_, b)
   | Assume(_, _, b)
   | Alias(_, _, b)
-  | Generalize(_, b) => find_revert(b)
+  | Generalize(_, b)
+  | Witness(_, b) => find_revert(b)
   | Have(_, _, sub, b) =>
     switch (find_revert(sub)) {
     | Some(_) as r => r

@@ -74,6 +74,9 @@ type t =
   | NothingToStep
   /* Forall: incoming goal isn't a `forall`/`fun`-binder. */
   | ExpectedForallGoal
+  /* Witness: incoming goal isn't `exists x -> ...` with a single variable
+   * `x`. */
+  | ExpectedExistsGoal
   /* Assume: incoming goal isn't `<assumption> ==> ...`. */
   | ExpectedImplicationGoal({assumption: Exp.t})
   /* Induction: a variable the case pattern binds is

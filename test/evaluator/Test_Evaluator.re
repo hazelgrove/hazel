@@ -41,6 +41,7 @@ let tests =
     Test_Obligations.tests,
     Test_BoolFacts.tests,
     Test_Generalize.tests,
+    Test_Existentials.tests,
     Test_Revert.tests,
     Test_CasesInduction.tests,
     Test_Instantiation.tests,

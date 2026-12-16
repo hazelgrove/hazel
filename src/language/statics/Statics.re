@@ -5604,6 +5604,24 @@ and proof_to_info_map =
     let (_, e, m) = go_exp(e, m);
     let (body, m) = go(~ctx=body_ctx, body, m);
     add(Generalize(e, body), m);
+  | Witness(v, body) =>
+    /* `v` stands for the goal's binder, so it is analysed at that
+       binder's type, recorded when the statement was walked. */
+    let rec peel = (g: Exp.t) =>
+      switch (Exp.term_of(g)) {
+      | Parens(inner) => peel(inner)
+      | Exists(gp, inner) => Some((gp, inner))
+      | _ => None
+      };
+    let peeled = Option.bind(goal, ~f=peel);
+    let ana =
+      Option.bind(peeled, ~f=((gp, _)) =>
+        Map.lookup_pat(IdTagged.rep_id(gp), m)
+        |> Option.map(~f=(info: Info.pat) => info.ty)
+      );
+    let (_, v, m) = go_exp(~ana?, v, m);
+    let (body, m) = go(~goal=?Option.map(~f=snd, peeled), body, m);
+    add(Witness(v, body), m);
   | Revert(e, instantiation, body) =>
     /* `revert F => body` moves the in-scope fact `F`, given by name or as
        a proposition, back into the goal. The body is checked in the
