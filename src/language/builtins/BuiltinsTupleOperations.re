@@ -33,36 +33,30 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp:
       binary((d: DHExp.t, lab: DHExp.t) => {
-        switch (lab.term) {
-        | LabelLit(name) =>
-          let-unbox l = (ListLit, d);
-          let unboxed:
-            option(list((LabeledTuple.label, list(TermBase.exp_t)))) =
-            List.map(
-              ~f=
-                e => {
-                  let-unbox (name, es) = (TupleElementPivot(name), e);
-                  Some((name, Tuple(es) |> Exp.fresh));
-                },
-              l,
-            )
-            |> Util.OptUtil.sequence
-            |> Option.map(~f=List.rev)  // We have to reverse because ListUtil.group_by
-            |> Option.map(~f=ListUtil.group_by(fst))
-            |> Option.map(
-                 ~f=List.map(~f=PairUtil.map_snd(List.map(~f=snd))),
-               );
-          Option.map(
-            unboxed,
+        let-unbox name = (Label, lab);
+        let-unbox l = (ListLit, d);
+        let unboxed:
+          option(list((LabeledTuple.label, list(TermBase.exp_t)))) =
+          List.map(
             ~f=
-              List.map(~f=((name: string, es)) =>
-                TupleEntry.labeled(name, Fresh.Exp.list_lit(es))
-              ),
+              e => {
+                let-unbox (name, es) = (TupleElementPivot(name), e);
+                Some((name, Tuple(es) |> Exp.fresh));
+              },
+            l,
           )
-          |> Option.map(~f=Exp.to_tuple);
-
-        | _ => None
-        }
+          |> Util.OptUtil.sequence
+          |> Option.map(~f=List.rev)  // We have to reverse because ListUtil.group_by
+          |> Option.map(~f=ListUtil.group_by(fst))
+          |> Option.map(~f=List.map(~f=PairUtil.map_snd(List.map(~f=snd))));
+        Option.map(
+          unboxed,
+          ~f=
+            List.map(~f=((name: string, es)) =>
+              TupleEntry.labeled(name, Fresh.Exp.list_lit(es))
+            ),
+        )
+        |> Option.map(~f=Exp.to_tuple);
       }),
     custom_statics: Some(GroupByLabel),
   },
