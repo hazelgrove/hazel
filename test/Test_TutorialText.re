@@ -109,7 +109,45 @@ string_mean(["1", "2", "3"])|},
   ),
 ];
 
+let fails_to_load = (src: string): bool =>
+  try(
+    {
+      ignore(TutorialText.of_text(~rel="t.hzt", src));
+      false;
+    }
+  ) {
+  | Failure(_) => true
+  };
+
+let marker_tests = [
+  test_case(
+    "unknown or repeated markers fail to load",
+    `Quick,
+    () => {
+      check(
+        bool,
+        "unknown @hnt marker",
+        true,
+        fails_to_load("@title\nBasics / T\n@hnt\nwatch out\n@code\n1\n"),
+      );
+      check(
+        bool,
+        "marker with unexpected argument",
+        true,
+        fails_to_load("@title foo\n@code\n1\n"),
+      );
+      check(
+        bool,
+        "repeated @title marker",
+        true,
+        fails_to_load("@title\nBasics / A\n@title\nBasics / B\n@code\n1\n"),
+      );
+    },
+  ),
+];
+
 let tests = [
   ("TutorialText.title_of", title_of_tests),
   ("TutorialText.indentation", indentation_tests),
+  ("TutorialText.markers", marker_tests),
 ];

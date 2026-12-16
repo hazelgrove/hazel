@@ -597,6 +597,70 @@ let format_tests = [
           "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 module=\n",
         ),
       );
+      check(
+        bool,
+        "two @title sections",
+        true,
+        fails_to_load(
+          "@title\nFirst\n@title\nSecond\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n",
+        ),
+      );
+      check(
+        bool,
+        "two @code sections",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@code\n1\n@code\n2\n",
+        ),
+      );
+      check(
+        bool,
+        "duplicate @points key",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nimpl_grading=1 impl_grading=2\n",
+        ),
+      );
+      check(
+        bool,
+        "negative required_tests",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests=-1\n",
+        ),
+      );
+      check(
+        bool,
+        "negative theorem max",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nmax=-5\n@theorem\n¿\n",
+        ),
+      );
+      check(
+        bool,
+        "misspelled @sytnax marker",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@sytnax x\n(IsRecursive f)\n",
+        ),
+      );
+      check(
+        bool,
+        "unknown @starter marker",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@starter\n1\n",
+        ),
+      );
+      check(
+        bool,
+        "two @bug sections still load",
+        false,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@bug a\n1\n@bug b\n2\n",
+        ),
+      );
     },
   ),
   test_case(

@@ -121,18 +121,39 @@ let marker_of_name = (name: string): option(marker) =>
   | _ => None
   };
 
+let is_repeatable =
+  fun
+  | Title
+  | Prompt
+  | Code
+  | Test
+  | Solution
+  | Hint
+  | Reference
+  | Hints
+  | Flags => false;
+
 /* Every content line tagged with the section it fell in, in file order.
-   Lesson markers take no argument: `@title foo` is a line of text. */
-let tag_lines = (content: string): list((marker, string)) =>
-  HztText.sections(
-    ~marker_of=
-      (name, arg) => String.is_empty(arg) ? marker_of_name(name) : None,
-    ~default=Code,
-    content,
-  )
-  |> List.concat_map(~f=({marker, lines, _}: HztText.section(marker)) =>
-       List.map(lines, ~f=line => (marker, line))
-     );
+   Lesson markers take no argument and may not repeat: `@title foo`, an
+   unknown `@marker`, or a duplicate marker fails to load. */
+let tag_lines = (~rel: string, content: string): list((marker, string)) =>
+  switch (
+    HztText.sections(
+      ~marker_of=
+        (name, arg) => String.is_empty(arg) ? marker_of_name(name) : None,
+      ~equal=equal_marker,
+      ~repeatable=is_repeatable,
+      ~default=Code,
+      content,
+    )
+  ) {
+  | Ok(sections) =>
+    List.concat_map(
+      sections, ~f=({marker, lines, _}: HztText.section(marker)) =>
+      List.map(lines, ~f=line => (marker, line))
+    )
+  | Error(msg) => failwith("TutorialText: " ++ rel ++ ": " ++ msg)
+  };
 
 /* One section's lines, newline-terminated, in file order; "" if it has none. */
 let body = (tagged: list((marker, string)), m: marker): string =>
@@ -142,8 +163,8 @@ let body = (tagged: list((marker, string)), m: marker): string =>
      )
   |> String.concat(~sep="");
 
-let parse_sections = (content: string): sections => {
-  let body = body(tag_lines(content));
+let parse_sections = (~rel: string, content: string): sections => {
+  let body = body(tag_lines(~rel, content));
   let trimmed_opt = (section: string): option(string) =>
     switch (String.strip(section)) {
     | "" => None
@@ -238,7 +259,7 @@ let zipper_of = (~label: string, ~rel: string, text: string) =>
   HztText.zipper_of(~source=label ++ " of " ++ rel, text);
 
 let spec_of = (i: int, (rel, raw): (string, string)): Tutorial.spec => {
-  let s = parse_sections(raw);
+  let s = parse_sections(~rel, raw);
   /* Indentation is stored as whitespace in the editor, so preserve the
      leading spaces authored in the lesson source. */
   let code = String.strip(s.code);
@@ -265,6 +286,9 @@ let spec_of = (i: int, (rel, raw): (string, string)): Tutorial.spec => {
     show_report: s.show_report,
   };
 };
+
+let of_text = (~rel: string, raw: string): Tutorial.spec =>
+  spec_of(0, (rel, raw));
 
 let all: list(Tutorial.spec) =
   List.mapi(~f=spec_of, Tutorialslides.Slides.all);

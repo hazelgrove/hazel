@@ -5,6 +5,11 @@
    hazel-programs/tutorial/README.md; the inverse direction (spec -> text)
    lives in src/CLI/TutorialDecode.re. */
 
+/* Parse a single .hzt lesson source; `rel` names it in error messages and
+   derives its module name and fallback title. Fails on unknown or repeated
+   markers. */
+let of_text: (~rel: string, string) => Tutorial.spec;
+
 /* Every lesson in Tutorialslides.Slides.all, in that list's order. */
 let all: list(Tutorial.spec);
 

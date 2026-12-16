@@ -9,8 +9,10 @@
  * Every line after it, up to the next marker line, is the section's body.
  * Lines before the first marker belong to the reader's default section.
  *
- * Only names the reader knows are markers, so a program line that happens
- * to begin with `@` (Hazel's list append) is body text.
+ * Every column-0 `@name` line is a marker: an unknown name (or an argument
+ * for a marker that takes none) or a second section for a non-repeatable
+ * marker is an error. A program line starting with Hazel's list append
+ * should write `@ xs` (space after `@`), which is not marker-shaped.
  */
 
 type section('m) = {
@@ -48,15 +50,19 @@ let split_marker_line = (line: string): option((string, string)) => {
 
 /* The file's sections in order. `marker_of(name, arg)` says whether
    `@name` (with the rest of its line, `arg`) opens a section, and which.
+   Any marker-shaped line (`@name` at column 0) that `marker_of` rejects, or
+   that repeats a marker for which `repeatable` is false, returns `Error`.
    A file with text before its first marker starts with a `default`
    section; one without starts with its first marker. */
 let sections =
     (
       ~marker_of: (string, string) => option('m),
+      ~equal: ('m, 'm) => bool,
+      ~repeatable: 'm => bool,
       ~default: 'm,
       content: string,
     )
-    : list(section('m)) => {
+    : result(list(section('m)), string) => {
   let close = (cur, acc) => [
     {
       ...cur,
@@ -64,33 +70,51 @@ let sections =
     },
     ...acc,
   ];
-  let (acc, cur) =
+  let result =
     content
     |> Util.StringUtil.replace(Util.StringUtil.regexp("\r\n?"), _, "\n")
     |> String.split(~on='\n')
-    |> List.fold(
+    |> List.fold_result(
          ~f=
-           ((acc, cur), line) =>
-             switch (
-               Option.bind(split_marker_line(line), ~f=((name, arg)) =>
-                 marker_of(name, arg) |> Option.map(~f=m => (m, arg))
-               )
-             ) {
-             | Some((marker, arg)) => (
-                 close(cur, acc),
-                 {
-                   marker,
-                   arg,
-                   lines: [],
-                 },
-               )
-             | None => (
+           ((acc, cur, seen), line) =>
+             switch (split_marker_line(line)) {
+             | None =>
+               Ok((
                  acc,
                  {
                    ...cur,
                    lines: [line, ...cur.lines],
                  },
-               )
+                 seen,
+               ))
+             | Some((name, arg)) =>
+               switch (marker_of(name, arg)) {
+               | None =>
+                 if (!String.is_empty(arg)
+                     && Option.is_some(marker_of(name, ""))) {
+                   Error("@" ++ name ++ " does not take an argument");
+                 } else {
+                   Error("unknown marker @" ++ name);
+                 }
+               | Some(marker) =>
+                 let seen =
+                   List.is_empty(acc)
+                   && !List.for_all(cur.lines, ~f=is_blank)
+                     ? [cur.marker, ...seen] : seen;
+                 if (!repeatable(marker) && List.mem(seen, marker, ~equal)) {
+                   Error("@" ++ name ++ " appears twice");
+                 } else {
+                   Ok((
+                     close(cur, acc),
+                     {
+                       marker,
+                       arg,
+                       lines: [],
+                     },
+                     [marker, ...seen],
+                   ));
+                 };
+               }
              },
          ~init=(
            [],
@@ -99,13 +123,16 @@ let sections =
              arg: "",
              lines: [],
            },
+           [],
          ),
        );
-  switch (List.rev(close(cur, acc))) {
-  /* an empty preamble is not a section */
-  | [{lines, _}, ...rest] when List.for_all(lines, ~f=is_blank) => rest
-  | all => all
-  };
+  Result.map(result, ~f=((acc, cur, _seen)) =>
+    switch (List.rev(close(cur, acc))) {
+    /* an empty preamble is not a section */
+    | [{lines, _}, ...rest] when List.for_all(lines, ~f=is_blank) => rest
+    | all => all
+    }
+  );
 };
 
 /* Prose (a title, a markdown prompt): the lines, trimmed as a whole. */

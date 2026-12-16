@@ -72,9 +72,11 @@ zero
 A marker line at column 0 — `@name` (or `@name <hint>` for `@bug` and
 `@syntax`) — opens a section that runs to the next marker line. The syntax is
 the tutorial lessons' (`HztText.re`); the blank lines around a program are
-not part of it, its indentation is. Sections may come in any order, except
-that `@bug`s and `@syntax`es keep theirs. Text before the first marker is
-ignored.
+not part of it, its indentation is. Every column-0 `@name` line is a marker,
+so an unknown marker name or a repeated marker other than `@bug`/`@syntax`
+fails to load (a Hazel line starting with list append should write `@ xs`).
+Sections may come in any order, except that `@bug`s and `@syntax`es keep
+theirs. Text before the first marker is ignored.
 
 | marker | code exercise field | notes |
 |---|---|---|
@@ -104,9 +106,9 @@ A file with `@lemmas` or `@theorem` is a **theorem** exercise instead:
 - `module=` is only needed when the module name (the name an instructor
   export is saved under) is not the one the filename gives:
   `oddly-recursive.hzt` is `Ex_OddlyRecursive`.
-- A source that is malformed (no `id=`, an unknown flag, a bad number or
-  predicate) fails when exercises are loaded; the tests load every bundled
-  exercise.
+- A source that is malformed (no `id=`, an unknown or repeated marker, a
+  duplicate, unknown, or negative setting, or a bad predicate) fails when
+  exercises are loaded; the tests load every bundled exercise.
 
 ## Authoring in the app
 

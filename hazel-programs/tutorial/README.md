@@ -50,6 +50,9 @@ Marker lines are *exactly*:
 | `@flags` | misc | space-separated: `wrapper`, `show_report`, `version=N`, `id=<uuid>` |
 
 - **No markers** → the whole file is `@code`.
+- Every column-0 `@name` line is a marker: an unknown marker, a marker with an
+  argument (e.g. `@title foo`), or a repeated marker fails to load. A Hazel
+  line starting with list append should write `@ xs` (space after `@`).
 - Holes are `¿` — the editor's implicit Grout, and what you are asking the
   student to fill. Probes and projectors round-trip as `^^probe(...)`.
   - In *expression* position `?` is an explicit hole *tile*, which the student

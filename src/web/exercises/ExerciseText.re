@@ -84,6 +84,29 @@ let is_code_only =
   | Theorem
   | Preamble => false;
 
+/* Markers that may open more than one section in a file. */
+let is_repeatable =
+  fun
+  | Bug
+  | Syntax => true
+  | Title
+  | Flags
+  | Points
+  | Prompt
+  | Prelude
+  | Code
+  | YourTests
+  | Solution
+  | Test
+  | Hints
+  | Lemmas
+  | Theorem
+  | Preamble => false;
+
+let is_nat_string = (s: string): bool =>
+  !String.is_empty(s)
+  && String.for_all(s, ~f=c => Char.(c >= '0' && c <= '9'));
+
 let marker_of = (name: string, arg: string): option(marker) =>
   List.find(all_of_marker, ~f=m =>
     !String.is_empty(name)
@@ -145,7 +168,19 @@ let drop_trailing_empty = (xs: list(string)): list(string) => {
 
 let of_text = (~rel: string, text: string): Exercise.t => {
   let fail = msg => failwith("ExerciseText: " ++ rel ++ ": " ++ msg);
-  let sections = HztText.sections(~marker_of, ~default=Preamble, text);
+  let sections =
+    switch (
+      HztText.sections(
+        ~marker_of,
+        ~equal=equal_marker,
+        ~repeatable=is_repeatable,
+        ~default=Preamble,
+        text,
+      )
+    ) {
+    | Ok(s) => s
+    | Error(msg) => fail(msg)
+    };
   let all = m =>
     List.filter(sections, ~f=(s: HztText.section(marker)) =>
       equal_marker(s.marker, m)
@@ -155,12 +190,14 @@ let of_text = (~rel: string, text: string): Exercise.t => {
   let has = m => !List.is_empty(all(m));
   let settings = (m, ~keys) =>
     HztText.tokens(lines(m))
-    |> List.map(~f=tok =>
+    |> List.fold_left(~init=[], ~f=(acc, tok) =>
          switch (HztText.key_value(tok)) {
-         | Some((k, v)) when List.mem(keys, k, ~equal=String.equal) => (
-             k,
-             v,
-           )
+         | Some((k, v)) when List.mem(keys, k, ~equal=String.equal) =>
+           if (List.Assoc.mem(acc, k, ~equal=String.equal)) {
+             fail("@" ++ name_of(m) ++ ": " ++ k ++ "= appears twice");
+           } else {
+             [(k, v), ...acc];
+           }
          | Some(_)
          | None =>
            fail(
@@ -172,14 +209,16 @@ let of_text = (~rel: string, text: string): Exercise.t => {
              ++ tok,
            )
          }
-       );
+       )
+    |> List.rev;
   let int_setting = (kvs, key, ~default) =>
     switch (List.Assoc.find(kvs, key, ~equal=String.equal)) {
     | None => default
     | Some(v) =>
-      switch (Int.of_string_opt(v)) {
-      | Some(n) => n
-      | None => fail(key ++ "=" ++ v ++ " is not a number")
+      switch (is_nat_string(v) ? Int.of_string_opt(v) : None) {
+      | Some(n) when n >= 0 => n
+      | Some(_)
+      | None => fail(key ++ "=" ++ v ++ " is not a non-negative integer")
       }
     };
   let is_theorem = has(Lemmas) || has(Theorem);
