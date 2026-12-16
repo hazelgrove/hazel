@@ -230,24 +230,38 @@ let fresh_term = (program: Program.t): Language.Exp.t => {
 let ctx_in = (code: code): option(Language.Ctx.t) =>
   Option.map(~f=_ => WorldSlide.ctx(), code.world);
 
+/* top-level ids at which `$prim` is stripped from a world's context */
+let hide_prim_at = (code: code): list(Id.t) =>
+  Option.value_map(code.world, ~default=[], ~f=slide =>
+    WorldSlide.boundary(~slide, Program.document(code.program))
+  );
+
 /* [term]'s statics; none with statics off */
 let statics_of =
-    (~settings: Settings.t, ~ctx_in=?, ~probe_ids, term: Language.Exp.t)
+    (
+      ~settings: Settings.t,
+      ~ctx_in=?,
+      ~hide_prim_at=[],
+      ~probe_ids,
+      term: Language.Exp.t,
+    )
     : CachedStatics.t =>
   settings.core.statics
     ? CachedStatics.init_compositional_term(
         ~settings=settings.core,
         ~ctx_in?,
+        ~hide_prim_at,
         ~probe_ids,
         term,
       )
     : CachedStatics.empty;
 let fresh_info_map =
-    (~settings: Settings.t, ~ctx_in=?, program: Program.t)
+    (~settings: Settings.t, ~ctx_in=?, ~hide_prim_at=[], program: Program.t)
     : Language.Statics.Map.t =>
   statics_of(
     ~settings,
     ~ctx_in?,
+    ~hide_prim_at,
     ~probe_ids=Program.probe_ids(program),
     fresh_term(program),
   ).
@@ -292,6 +306,10 @@ let with_segment =
     statics_of(
       ~settings,
       ~ctx_in=?ctx_in(code),
+      ~hide_prim_at=
+        Option.value_map(code.world, ~default=[], ~f=slide =>
+          WorldSlide.boundary(~slide, new_seg)
+        ),
       ~probe_ids=
         CachedStatics.probe_ids_of_zipper(fresh.editor.editor.state.zipper),
       MakeTerm.semantic_term(
@@ -343,13 +361,20 @@ let with_segment =
 /* the program as an item edit sees it: parsed from the current
    document, which the statics may lag */
 let item_ctx =
-    (~settings: Settings.t, ~ctx_in=?, ~folds, program: Program.t)
+    (
+      ~settings: Settings.t,
+      ~ctx_in=?,
+      ~hide_prim_at=[],
+      ~folds,
+      program: Program.t,
+    )
     : ItemEdit.ctx => {
   let outline = Program.outline(program);
   {
     mod_root: Program.root(program) == Haz3lcore.Sort.Mod,
     outline,
-    info_map: lazy(fresh_info_map(~settings, ~ctx_in?, program)),
+    info_map:
+      lazy(fresh_info_map(~settings, ~ctx_in?, ~hide_prim_at, program)),
     is_open: id => OutlineTree.expanded(~folds, id, outline),
   };
 };
@@ -730,7 +755,12 @@ let update_code =
     let statics = Program.statics(code.program);
     let info_map =
       Id.Map.is_empty(statics.info_map)
-        ? fresh_info_map(~settings, ~ctx_in=?ctx_in(code), code.program)
+        ? fresh_info_map(
+            ~settings,
+            ~ctx_in=?ctx_in(code),
+            ~hide_prim_at=hide_prim_at(code),
+            code.program,
+          )
         : statics.info_map;
     realize(~info_map, code.view, code) |> return(~historic=false);
   | RestorePins =>
@@ -984,16 +1014,18 @@ let calculate_program =
     )
     : Program.t => {
   let ctx = Option.map(~f=_ => WorldSlide.ctx(), world);
+  let uses_library = ref(false);
   let worker_request = ref([]);
   let queue_worker =
     Some(
       (req_value: WorkerServer.Request.value) => {
-        /* a world runs the library's own items, which reach `$prim` */
+        /* a world runs with `$prim` only when its cut retains library
+           items; user-only cuts run against Edited */
         let req_value =
           Option.is_some(world)
             ? {
               ...req_value,
-              library: Source,
+              library: uses_library^ ? Source : Edited,
             }
             : req_value;
         worker_request := worker_request^ @ [("", req_value)];
@@ -1007,7 +1039,23 @@ let calculate_program =
     };
   /* a world runs what its view shows and what that needs, the library
      from the bake; the library's probes are its own items' */
-  let run = Option.map(~f=_ => WorldSlide.run_statics(~zoom), world);
+  let run =
+    Option.map(
+      ~f=
+        (slide, s: CachedStatics.t) => {
+          let (run_statics, run) = WorldSlide.run_statics(~zoom, s);
+          uses_library :=
+            (
+              switch (run) {
+              | Some({whole, cut}) =>
+                WorldSlide.cut_uses_library(~slide, ~cut, whole)
+              | None => true
+              }
+            );
+          (run_statics, run);
+        },
+      world,
+    );
   let library_targets =
     Option.is_none(world)
       ? LibraryDoc.targets(~settings) : Language.Sample.no_targets;
@@ -1015,6 +1063,10 @@ let calculate_program =
     switch (program) {
     | Whole(editor) =>
       Stdlib.Hashtbl.reset(calc_entry_memo);
+      let hide_prim_at =
+        Option.value_map(world, ~default=[], ~f=slide =>
+          WorldSlide.boundary(~slide, Program.document(program))
+        );
       Program.Whole(
         CellEditor.Update.calculate(
           ~settings,
@@ -1025,6 +1077,7 @@ let calculate_program =
           ~statics_mode,
           ~compositional=true,
           ~ctx?,
+          ~hide_prim_at,
           ~run?,
           ~show_value=false,
           ~extra_targets=library_targets,
@@ -1066,11 +1119,15 @@ let calculate_program =
           | None => acc
           }
         );
-      let (d, ds) =
+      let (d, ds, hide_prim_at) =
         if (statics_mode == StaticsMode.Force
             || !Divided.has_fresh_statics(d)
             || !Id.Map.equal((==), probe_ids, Divided.statics(d).pins)) {
           let spliced = Divided.document(d);
+          let hide_prim_at =
+            Option.value_map(world, ~default=[], ~f=slide =>
+              WorldSlide.boundary(~slide, spliced)
+            );
           /* read as a whole editor's statics read it: an open form in a
              cell takes none of the items after it */
           let term =
@@ -1081,7 +1138,9 @@ let calculate_program =
               spliced,
             );
           let prev_items =
-            switch (Haz3lcore.DefStatics.cached(~ctx_in=?ctx, term)) {
+            switch (
+              Haz3lcore.DefStatics.cached(~ctx_in=?ctx, ~hide_prim_at, term)
+            ) {
             | Some(p) => p.items
             | None => []
             };
@@ -1089,6 +1148,7 @@ let calculate_program =
             Haz3lcore.DefStatics.calc_auto(
               ~settings,
               ~ctx_in=?ctx,
+              ~hide_prim_at,
               ~probe_ids,
               term,
             );
@@ -1130,9 +1190,18 @@ let calculate_program =
                  }
                ),
             Some(ds),
+            Lazy.from_val(hide_prim_at),
           );
         } else {
-          (d, None);
+          (
+            d,
+            None,
+            lazy(
+              Option.value_map(world, ~default=[], ~f=slide =>
+                WorldSlide.boundary(~slide, Divided.document(d))
+              )
+            ),
+          );
         };
       /* a stepping drawer's probe keeps its function values, in the
          program's run as in a whole editor's */
@@ -1266,6 +1335,7 @@ let calculate_program =
               Option.bind(
                 Haz3lcore.DefStatics.cached(
                   ~ctx_in=?ctx,
+                  ~hide_prim_at=Lazy.force(hide_prim_at),
                   Divided.statics(d).term,
                 ),
                 ~f=ds =>

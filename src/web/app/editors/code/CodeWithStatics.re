@@ -130,6 +130,7 @@ module Update = {
         ~statics_mode: StaticsMode.t=Normal,
         ~compositional=false,
         ~ctx=?,
+        ~hide_prim_at=[],
         /* stack cells: the whole-program item analysis scoped to this
            cell, used instead of a private init on recompute frames */
         ~projected: option(CachedStatics.t)=?,
@@ -196,6 +197,7 @@ module Update = {
                             ~stitch,
                             ~root=editor.root,
                             ~ctx?,
+                            ~hide_prim_at,
                             ~shared=editor.syntax.t_cache,
                             ~source=?
                               CachedSyntax.semantic_source(

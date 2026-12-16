@@ -101,6 +101,11 @@ let library_end = (~slide: Id.t, doc: Segment.t): (Id.t, list(Id.t)) =>
   )
     ? (WorldTree.root_anchor, tree_heads) : (slide, [slide]);
 
+/* top-level module ids where user code begins: `$prim` is stripped from
+   here on */
+let boundary = (~slide: Id.t, doc: Segment.t): list(Id.t) =>
+  snd(library_end(~slide, doc));
+
 /* the library's items, if [doc] isn't the one that runs */
 let library_edit = (~slide: Id.t, doc: Segment.t): option(Segment.t) => {
   let (anchor, heads) = library_end(~slide, doc);
@@ -156,6 +161,34 @@ let run_statics =
         )
       },
   );
+
+/* whether [cut] retains any top-level item before the user boundary in
+   [whole]: only then does the run execute library source (which needs
+   `$prim`) */
+let cut_uses_library =
+    (~slide: Id.t, ~cut: WorldTree.cut, whole: Language.Exp.t): bool => {
+  let items = DefStatics.items_of(whole);
+  let heads =
+    List.exists(
+      ~f=
+        (i: Language.Mod.t) =>
+          List.mem(tree_heads, Language.Mod.rep_id(i), ~equal=Id.equal),
+      items,
+    )
+      ? tree_heads : [slide];
+  let rec go = (items: list(Language.Mod.t)) =>
+    switch (items) {
+    | [] => false
+    | [i, ...rest] =>
+      let id = Language.Mod.rep_id(i);
+      if (List.mem(heads, id, ~equal=Id.equal)) {
+        false;
+      } else {
+        Id.Map.mem(id, cut) || go(rest);
+      };
+    };
+  go(items);
+};
 
 /* what a slide is on its own (export, a share link): a world's members,
    at a module root */

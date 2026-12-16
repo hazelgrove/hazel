@@ -217,6 +217,7 @@ module Update = {
         ~statics_mode=StaticsMode.Normal,
         ~compositional=false,
         ~ctx=?,
+        ~hide_prim_at=[],
         ~projected: option(Haz3lcore.CachedStatics.t)=?,
         ~extra_dynamics: option(Language.Dynamics.Map.t)=?,
         /* probes outside the program, in code it runs (the library's) */
@@ -246,6 +247,7 @@ module Update = {
         ~statics_mode?,
         ~compositional,
         ~ctx?,
+        ~hide_prim_at,
         ~projected?,
         ~stitch,
         ~ana?,

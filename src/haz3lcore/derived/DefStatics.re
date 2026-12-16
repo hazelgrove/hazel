@@ -105,6 +105,11 @@ type t = {
   term: Exp.t, /* the whole term these items were computed from */
   /* the context it starts from: the builtins and the standard library */
   ctx_in: Ctx.t,
+  /* top-level item ids at which `$prim` is stripped from ctx */
+  hide_prim_at: list(Id.t),
+  /* (ctx before strip, ctx after strip) at the boundary, so clean
+     downstream items keep phys_equal hits */
+  prim_strip: option((Ctx.t, Ctx.t)),
   probe_ids: Id.Map.t(unit),
   merged: Statics.Map.t, /* union of the items' maps, kept incrementally */
   /* each item's elab grafted into its predecessor's body hole: recursion
@@ -1887,7 +1892,7 @@ and calc_module_item =
       def,
       members,
     );
-  let (items_m, changes) =
+  let (items_m, changes, _) =
     calc_chain(
       ~settings,
       ~probe_ids,
@@ -2153,7 +2158,7 @@ and calc_member_chain =
       )
     | _ => ([], None, Id.Map.empty)
     };
-  let (links, changes) =
+  let (links, changes, _) =
     calc_chain(
       ~settings,
       ~probe_ids,
@@ -2240,6 +2245,8 @@ and calc_chain =
       ~probe_ids,
       ~probe_dirty: item => bool,
       ~member: option(member_level)=?,
+      ~hide_prim_at: list(Id.t)=[],
+      ~prev_strip: option((Ctx.t, Ctx.t))=None,
       ~keep_ctx: bool,
       ~prevs: list(item),
       ~dirty_vars: list(string),
@@ -2247,7 +2254,7 @@ and calc_chain =
       ~ctx_in: Ctx.t,
       nodes: list(Exp.t),
     )
-    : (list(item), list((Id.t, delta))) => {
+    : (list(item), list((Id.t, delta)), option((Ctx.t, Ctx.t))) => {
   /* with no previous run nothing can be clean, so the dirty names (sorted
      lists grown per item) go untracked */
   let track = !List.is_empty(prevs);
@@ -2258,10 +2265,35 @@ and calc_chain =
   let prev_ids =
     track ? id_set(List.map(~f=(q: item) => q.d_id, prevs)) : Id.Set.empty;
   let moved: ref(Id.Map.t(item)) = ref(Id.Map.empty);
+  let is_boundary = (id: Id.t): bool =>
+    !List.is_empty(hide_prim_at)
+    && List.mem(hide_prim_at, id, ~equal=Id.equal);
+  let strip_prim = (ctx: Ctx.t): (Ctx.t, option((Ctx.t, Ctx.t))) => {
+    let stripped =
+      switch (prev_strip) {
+      | Some((before, after)) when phys_equal(before, ctx) => after
+      | Some(_)
+      | None => Ctx.remove_var(Builtins.prim, ctx)
+      };
+    (stripped, Some((ctx, stripped)));
+  };
   /* q's exports leave the chain here */
   let vacate = (q: item, dirty_vars, dirty_tnames) =>
     seed_delta(export_delta(q.d_exports, []), dirty_vars, dirty_tnames);
-  let rec go = (ps, ns, ctx, renames, dirty_vars, dirty_tnames, acc, changes) =>
+  let rec go =
+          (
+            ps,
+            ns,
+            ctx,
+            hidden,
+            prev_hidden,
+            strip_cache,
+            renames,
+            dirty_vars,
+            dirty_tnames,
+            acc,
+            changes,
+          ) =>
     switch (ps, ns) {
     | (ps, []) =>
       /* remaining prev items were deleted */
@@ -2270,11 +2302,24 @@ and calc_chain =
           Id.Set.mem(q.d_id, node_ids)
             ? cs : [(q.d_id, Whole(q.d_map, None)), ...cs]
         );
-      (List.rev(acc), changes);
+      (List.rev(acc), changes, strip_cache);
     | ([q, ...pt], _) when !Id.Set.mem(q.d_id, node_ids) =>
+      let prev_hidden = prev_hidden || is_boundary(q.d_id);
       let (dirty_vars, dirty_tnames) = vacate(q, dirty_vars, dirty_tnames);
       let changes = [(q.d_id, Whole(q.d_map, None)), ...changes];
-      go(pt, ns, ctx, renames, dirty_vars, dirty_tnames, acc, changes);
+      go(
+        pt,
+        ns,
+        ctx,
+        hidden,
+        prev_hidden,
+        strip_cache,
+        renames,
+        dirty_vars,
+        dirty_tnames,
+        acc,
+        changes,
+      );
     | ([q, ...pt], [n, ..._])
         when
           !Id.equal(q.d_id, Exp.rep_id(n))
@@ -2283,25 +2328,52 @@ and calc_chain =
       /* the node sits deeper in prev, so q moved later: pop it aside.
          its exports go dirty for the span it crosses; its old map stays
          until the move-in replaces it */
+      let prev_hidden = prev_hidden || is_boundary(q.d_id);
       moved := Id.Map.add(q.d_id, q, moved^);
       let (dirty_vars, dirty_tnames) = vacate(q, dirty_vars, dirty_tnames);
-      go(pt, ns, ctx, renames, dirty_vars, dirty_tnames, acc, changes);
+      go(
+        pt,
+        ns,
+        ctx,
+        hidden,
+        prev_hidden,
+        strip_cache,
+        renames,
+        dirty_vars,
+        dirty_tnames,
+        acc,
+        changes,
+      );
     | (ps, [n, ...nt]) =>
       let n = rename_tvars(renames, n);
       let nid = Exp.rep_id(n);
-      let (prev_it, moved_in, ps) =
+      let (ctx, hidden, strip_cache) =
+        if (!hidden && is_boundary(nid)) {
+          let (ctx, sc) = strip_prim(ctx);
+          (ctx, true, sc);
+        } else {
+          (ctx, hidden, strip_cache);
+        };
+      let (prev_it, moved_in, ps, prev_hidden) =
         switch (ps) {
-        | [q, ...pt] when Id.equal(q.d_id, nid) => (Some(q), false, pt)
+        | [q, ...pt] when Id.equal(q.d_id, nid) => (
+            Some(q),
+            false,
+            pt,
+            prev_hidden || is_boundary(q.d_id),
+          )
         | _ =>
           switch (Id.Map.find_opt(nid, moved^)) {
-          | Some(q) => (Some(q), true, ps)
-          | None => (None, false, ps) /* inserted */
+          | Some(q) => (Some(q), true, ps, prev_hidden)
+          | None => (None, false, ps, prev_hidden) /* inserted */
           }
         };
+      let crossed = !moved_in && hidden != prev_hidden;
       let clean =
         switch (prev_it) {
         | Some(q) =>
           !moved_in
+          && !crossed
           && head_equal(q.d_node, n)
           && !stale(q, dirty_vars, dirty_tnames)
           && !probe_dirty(q)
@@ -2331,6 +2403,9 @@ and calc_chain =
           ps,
           nt,
           ctx_out,
+          hidden,
+          prev_hidden,
+          strip_cache,
           renames_after(renames, n, it.d_exports),
           incoming,
           List.dedup_and_sort(
@@ -2350,7 +2425,7 @@ and calc_chain =
             /* a moved item's ctx gained or lost the names it crossed,
                which the dirty sets don't hold: nothing nested in it is
                reusable */
-            ~prev=?moved_in ? None : prev_it,
+            ~prev=?moved_in || crossed ? None : prev_it,
             ~dirty_vars,
             ~dirty_tnames,
             ~member?,
@@ -2377,6 +2452,9 @@ and calc_chain =
             ps,
             nt,
             it.d_ctx_out,
+            hidden,
+            prev_hidden,
+            strip_cache,
             renames_after(renames, n, it.d_exports),
             dirty_vars,
             dirty_tnames,
@@ -2428,6 +2506,9 @@ and calc_chain =
             ps,
             nt,
             ctx_out,
+            hidden,
+            prev_hidden,
+            strip_cache,
             renames_after(renames, n, it.d_exports),
             dirty_vars,
             dirty_tnames,
@@ -2437,7 +2518,19 @@ and calc_chain =
         };
       };
     };
-  go(prevs, nodes, ctx_in, [], dirty_vars, dirty_tnames, [], []);
+  go(
+    prevs,
+    nodes,
+    ctx_in,
+    false,
+    false,
+    None,
+    [],
+    dirty_vars,
+    dirty_tnames,
+    [],
+    [],
+  );
 };
 
 /* the seed ctx must be PHYSICALLY stable across calc calls: reuse
@@ -2484,6 +2577,7 @@ let calc =
     (
       ~settings,
       ~ctx_in: Ctx.t=ctx0(),
+      ~hide_prim_at: list(Id.t)=[],
       ~prev: option(t)=?,
       ~probe_ids=Id.Map.empty,
       whole: Exp.t,
@@ -2491,11 +2585,16 @@ let calc =
     : t => {
   last_analyzed := 0;
   summed := 0;
-  /* a new starting context (the library changed) dirties every item;
-     library edits are rare enough that this beats diffing its exports */
+  /* a new starting context (the library changed) or `$prim` boundary
+     dirties every item; library edits are rare enough that this beats
+     diffing its exports */
   let prev =
     switch (prev) {
-    | Some(p) when phys_equal(p.ctx_in, ctx_in) => Some(p)
+    | Some(p)
+        when
+          phys_equal(p.ctx_in, ctx_in)
+          && List.equal(Id.equal, p.hide_prim_at, hide_prim_at) =>
+      Some(p)
     | _ => None
     };
   let (nodes, root) = chain_root(~prev, whole);
@@ -2526,12 +2625,14 @@ let calc =
       )
     | _ => probe_dirty
     };
-  let (items, changes) =
+  let (items, changes, prim_strip) =
     calc_chain(
       ~settings,
       ~probe_ids,
       ~probe_dirty,
       ~member=?Option.map(~f=((_, _, _, mc)) => mc, root),
+      ~hide_prim_at,
+      ~prev_strip=Option.bind(prev, ~f=(p: t) => p.prim_strip),
       ~keep_ctx=true,
       ~prevs=Option.value_map(prev, ~default=[], ~f=(p: t) => p.items),
       ~dirty_vars=[],
@@ -2615,6 +2716,8 @@ let calc =
     items,
     term: whole,
     ctx_in,
+    hide_prim_at,
+    prim_strip,
     probe_ids,
     merged,
     elab,
@@ -2653,11 +2756,18 @@ let slots: ref(list((Id.t, t))) = ref([]);
 let slots_cap = 8;
 
 let calc_auto =
-    (~settings, ~ctx_in=?, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
+    (
+      ~settings,
+      ~ctx_in=?,
+      ~hide_prim_at=[],
+      ~probe_ids=Id.Map.empty,
+      whole: Exp.t,
+    )
+    : t => {
   /* a probe change keeps the slot: calc re-analyzes just the affected items */
   let key = Exp.rep_id(whole);
   let prev = List.Assoc.find(slots^, key, ~equal=Poly.equal);
-  let t = calc(~settings, ~ctx_in?, ~prev?, ~probe_ids, whole);
+  let t = calc(~settings, ~ctx_in?, ~hide_prim_at, ~prev?, ~probe_ids, whole);
   slots :=
     [
       (key, t),
@@ -2677,8 +2787,13 @@ let last = (whole: Exp.t): option(t) =>
 
 /* the last calc of [whole]'s document, if still cached and against the
    current library */
-let cached = (~ctx_in=ctx0(), whole: Exp.t): option(t) =>
+let cached =
+    (~ctx_in=ctx0(), ~hide_prim_at: list(Id.t)=[], whole: Exp.t): option(t) =>
   switch (last(whole)) {
-  | Some(t) when phys_equal(t.ctx_in, ctx_in) => Some(t)
+  | Some(t)
+      when
+        phys_equal(t.ctx_in, ctx_in)
+        && List.equal(Id.equal, t.hide_prim_at, hide_prim_at) =>
+    Some(t)
   | _ => None
   };

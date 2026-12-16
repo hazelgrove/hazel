@@ -374,8 +374,22 @@ let of_def_statics =
    set, and no whole-program recursion runs (it can overflow the browser
    stack). takes a term so callers holding a segment skip the zipper */
 let init_compositional_term =
-    (~settings: CoreSettings.t, ~ctx_in=?, ~probe_ids, term: Exp.t): t => {
-  let ds = DefStatics.calc_auto(~settings, ~ctx_in?, ~probe_ids, term);
+    (
+      ~settings: CoreSettings.t,
+      ~ctx_in=?,
+      ~hide_prim_at: list(Id.t)=[],
+      ~probe_ids,
+      term: Exp.t,
+    )
+    : t => {
+  let ds =
+    DefStatics.calc_auto(
+      ~settings,
+      ~ctx_in?,
+      ~hide_prim_at,
+      ~probe_ids,
+      term,
+    );
   of_def_statics(
     ~settings,
     ~probe_ids,
@@ -396,6 +410,7 @@ let init_compositional =
       ~stitch,
       ~root,
       ~ctx=?,
+      ~hide_prim_at: list(Id.t)=[],
       ~probe_ids=?,
       ~shared=?,
       ~source=?,
@@ -422,7 +437,14 @@ let init_compositional =
       | None => probe_ids_of_zipper(z)
       };
     {
-      ...init_compositional_term(~settings, ~ctx_in=?ctx, ~probe_ids, term),
+      ...
+        init_compositional_term(
+          ~settings,
+          ~ctx_in=?ctx,
+          ~hide_prim_at,
+          ~probe_ids,
+          term,
+        ),
       pins: probe_ids_of_zipper(z),
       /* what was typechecked, for the inspector's implied hole */
       completion:

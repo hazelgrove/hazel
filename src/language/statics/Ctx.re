@@ -304,6 +304,19 @@ let filter_internal = (ctx: t): t =>
      )
   |> of_entries(~use_mode=ctx.use_mode);
 
+/* drop every VarEntry with [name], preserving use_mode */
+let remove_var = (name: Var.t, ctx: t): t =>
+  ctx.entries
+  |> List.filter(~f=entry =>
+       switch (entry) {
+       | VarEntry(v) => !String.equal(v.name, name)
+       | ConstructorEntry(_)
+       | TVarEntry(_)
+       | LivelitEntry(_) => true
+       }
+     )
+  |> of_entries(~use_mode=ctx.use_mode);
+
 let is_base_typ = (name: string): bool =>
   List.exists(~f=String.equal(name), Token.base_typs);
 

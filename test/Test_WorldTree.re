@@ -52,6 +52,10 @@ let checked = (~path, seg) => {
     DefStatics.calc(
       ~settings=P.settings,
       ~ctx_in=Builtins.ctx_base(Some(Operators.default_mode)),
+      ~hide_prim_at=[
+        WorldTree.folder_id(["Documentation"]),
+        WorldTree.folder_id(["Scratch"]),
+      ],
       term,
     );
   let folders =
@@ -330,6 +334,189 @@ let corpus = () => {
   );
 };
 
+/* `$prim` is visible in library items before the top folders, and
+   stripped at the boundary so slides get Free("$prim") and stay stuck
+   while clean downstream items keep phys_equal hits across edits */
+let prim_boundary = () => {
+  let heads = [
+    WorldTree.folder_id(["Documentation"]),
+    WorldTree.folder_id(["Scratch"]),
+  ];
+  let doc_path = ["Documentation", "User"];
+  let scratch_path = ["Scratch", "Clean"];
+  let w =
+    WorldTree.assemble(
+      ~library=
+        mod_seg(
+          {|let lib_len = $prim.string_length;
+module String = { let length = $prim.string_length }|},
+        ),
+      [
+        (
+          doc_path,
+          Some(
+            mod_seg(
+              {|let ok = lib_len("abcd");
+test ok == 4 end;
+let bad = $prim.string_length("abcd");
+bad|},
+            ),
+          ),
+        ),
+        (
+          scratch_path,
+          Some(
+            mod_seg(
+              {|let ok = String.length("abcd");
+test ok == 4 end;
+let bad = $prim.string_length("abcd");
+test bad == 4 end;
+bad|},
+            ),
+          ),
+        ),
+      ],
+    )
+    |> Option.value_exn;
+  let ctx_in = Builtins.ctx_base(Some(Operators.default_mode));
+  let term = MakeTerm.Incr.term_of_root(~root=Mod, w);
+  let ds =
+    DefStatics.calc(~settings=P.settings, ~ctx_in, ~hide_prim_at=heads, term);
+  let ids_of = path =>
+    switch (WorldTree.body(~slide=WorldTree.slide_id(path), w)) {
+    | Loaded(m) => Segment.ids(m)
+    | Unloaded
+    | Gone => fail("missing slide")
+    };
+  let doc_ids = ids_of(doc_path);
+  let scratch_ids = ids_of(scratch_path);
+  let lib_errors =
+    List.filter(
+      ~f=
+        id =>
+          !List.mem(doc_ids, id, ~equal=Id.equal)
+          && !List.mem(scratch_ids, id, ~equal=Id.equal),
+      DefStatics.all_error_ids(ds),
+    );
+  check(int, "library item has no errors", 0, List.length(lib_errors));
+  let has_free_prim = ids =>
+    List.exists(
+      ~f=
+        id =>
+          switch (Statics.Map.lookup_exp(id, ds.merged)) {
+          | Some(info) =>
+            List.mem(info.marks, Mark.Free("$prim"), ~equal=Poly.equal)
+          | None => false
+          },
+      ids,
+    );
+  check(
+    bool,
+    "Documentation slide gets Free(\"$prim\")",
+    true,
+    has_free_prim(doc_ids),
+  );
+  check(
+    bool,
+    "Scratch slide gets Free(\"$prim\")",
+    true,
+    has_free_prim(scratch_ids),
+  );
+  /* incremental edit in Scratch keeps the stripped ctx cached so clean
+     Documentation item stays phys_equal */
+  let (w2, edited) =
+    CorpusUtil.edit_token(
+      ~at=`Last,
+      ~keep_id=true,
+      ~needle="4",
+      ~repl="5",
+      w,
+    );
+  check(bool, "edited Scratch slide", true, edited);
+  let ds2 =
+    DefStatics.calc(
+      ~settings=P.settings,
+      ~ctx_in,
+      ~hide_prim_at=heads,
+      ~prev=ds,
+      MakeTerm.Incr.term_of_root(~root=Mod, w2),
+    );
+  let item_by_id = (id, t: DefStatics.t) =>
+    List.find_exn(
+      ~f=(it: DefStatics.item) => Id.equal(it.d_id, id),
+      t.items,
+    );
+  let doc_id = WorldTree.folder_id(["Documentation"]);
+  check(
+    bool,
+    "clean post-boundary Documentation folder keeps phys_equal hit",
+    true,
+    phys_equal(item_by_id(doc_id, ds), item_by_id(doc_id, ds2)),
+  );
+  /* running Scratch cut (which drops unbaked lib_len) under Edited keeps
+     $prim stuck while baked String.length passes */
+  let whole = Option.value_exn(DefStatics.whole_elab(ds));
+  let scratch_trail = [
+    WorldTree.folder_id(["Scratch"]),
+    WorldTree.slide_id(scratch_path),
+  ];
+  let cut =
+    Option.value_exn(
+      WorldTree.run_cut(
+        ~cached=Builtins.is_library_name,
+        ~trail=scratch_trail,
+        whole,
+      ),
+    );
+  let elab = WorldTree.apply(cut, whole);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=
+        EvalInfo.of_info_map(
+          ~probe_all=false,
+          ~targets=Id.Map.empty,
+          ds.merged,
+        ),
+      ~env=Builtins.env_for(~scope=Edited, elab),
+      elab,
+    );
+  check(
+    list(string),
+    "baked String.length passes while $prim stays stuck",
+    ["Indet", "Pass"],
+    List.sort(~compare, List.map(~f=snd, P.tests_of(state))),
+  );
+  /* running Documentation cut (which retains lib_len) under Source lets
+     lib_len run */
+  let doc_trail = [
+    WorldTree.folder_id(["Documentation"]),
+    WorldTree.slide_id(doc_path),
+  ];
+  let doc_elab =
+    WorldTree.run_elab(
+      ~cached=Builtins.is_library_name,
+      ~trail=doc_trail,
+      whole,
+    );
+  let (_, doc_state) =
+    Evaluator.evaluate(
+      ~eval_info=
+        EvalInfo.of_info_map(
+          ~probe_all=false,
+          ~targets=Id.Map.empty,
+          ds.merged,
+        ),
+      ~env=Builtins.env_for(~scope=Source, doc_elab),
+      doc_elab,
+    );
+  check(
+    list(string),
+    "library item above boundary runs under Source",
+    ["Pass"],
+    List.map(~f=snd, P.tests_of(doc_state)),
+  );
+};
+
 let tests = (
   "WorldTree",
   [
@@ -338,6 +525,7 @@ let tests = (
     test_case("a slide runs alone", `Quick, runs),
     test_case("a slide runs with what it needs", `Quick, on_demand),
     test_case("a slide's summary", `Quick, summary),
+    test_case("$prim hidden at library/user boundary", `Quick, prim_boundary),
     test_case("the corpus in one document", `Slow, corpus),
   ],
 );

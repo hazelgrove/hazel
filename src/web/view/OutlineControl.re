@@ -510,6 +510,7 @@ let create =
       Workspace.item_ctx(
         ~settings,
         ~ctx_in=?Workspace.ctx_in(code),
+        ~hide_prim_at=Workspace.hide_prim_at(code),
         ~folds=[],
         program,
       );
@@ -677,6 +678,7 @@ let drop =
     Workspace.item_ctx(
       ~settings,
       ~ctx_in=?Workspace.ctx_in(code),
+      ~hide_prim_at=Workspace.hide_prim_at(code),
       ~folds=[],
       program,
     );
@@ -751,6 +753,7 @@ let update =
       Workspace.item_ctx(
         ~settings,
         ~ctx_in=?Workspace.ctx_in(code),
+        ~hide_prim_at=Workspace.hide_prim_at(code),
         ~folds=Persist.folds(prefix, name),
         program,
       );
@@ -911,6 +914,7 @@ let update =
       Workspace.item_ctx(
         ~settings,
         ~ctx_in=?Workspace.ctx_in(code),
+        ~hide_prim_at=Workspace.hide_prim_at(code),
         ~folds=[],
         program,
       );
@@ -1048,6 +1052,7 @@ let update =
                 Workspace.fresh_info_map(
                   ~settings,
                   ~ctx_in=?Workspace.ctx_in(code),
+                  ~hide_prim_at=Workspace.hide_prim_at(code),
                   program,
                 ),
               SlideView.pin(~outline, f.f_id, code.view),
