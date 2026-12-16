@@ -118,11 +118,28 @@ let bound_constructor_aps =
  * TODO: Only goes one level deep. Nested qualified access (A.B.x) would
  * require recursive expansion. See also: List(Prod) types could generate
  * qualified suggestions where field types are wrapped in List(...). */
-let bound_qualified = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+
+/* Whether `name.` can start a suggestion the caller will keep. The only
+ * caller, TyDi.set_buffer, keeps a suggestion only if it starts with the
+ * token left of the caret; a qualified one is `name.label...`, so that
+ * needs the token and `name.` to be prefixes one of the other. Checked
+ * before the entry's type is normalized, which is the cost here, for every
+ * variable in scope on every keystroke. No prefix: keep everything. */
+let could_qualify = (~prefix: option(string), name: string): bool =>
+  switch (prefix) {
+  | None => true
+  | Some(tok) =>
+    let head = name ++ ".";
+    String.is_prefix(head, ~prefix=tok)
+    || String.is_prefix(tok, ~prefix=head);
+  };
+
+let bound_qualified =
+    (~prefix=?, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({typ, name, _}) =>
+      | Ctx.VarEntry({typ, name, _}) when could_qualify(~prefix, name) =>
         switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
         | Prod(ts) =>
           List.filter_map(
@@ -150,11 +167,11 @@ let bound_qualified = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
  * E.g., if String has (length=String->Int) and we expect Int,
  * suggest "String.length(". */
 let bound_qualified_aps =
-    (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (~prefix=?, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({typ, name, _}) =>
+      | Ctx.VarEntry({typ, name, _}) when could_qualify(~prefix, name) =>
         switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
         | Prod(ts) =>
           List.filter_map(
@@ -200,7 +217,7 @@ let typ_context_entries = (ctx: Ctx.t): list(TyDiSuggestion.t) =>
  * optimization is a single-pass refactor that classifies entries into
  * buckets in one traversal, and/or pre-caching results for the fixed
  * builtin context. */
-let suggest_variable = (ci: Info.t): list(TyDiSuggestion.t) => {
+let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Info.ctx_of(ci);
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
@@ -208,8 +225,8 @@ let suggest_variable = (ci: Info.t): list(TyDiSuggestion.t) => {
     bound_variables(ana, ctx)
     @ bound_livelits(ana, ctx)
     @ bound_aps(ana, ctx)
-    @ bound_qualified(ana, ctx)
-    @ bound_qualified_aps(ana, ctx)
+    @ bound_qualified(~prefix?, ana, ctx)
+    @ bound_qualified_aps(~prefix?, ana, ctx)
     @ bound_constructors(x => Exp(Common(x)), ana, ctx)
     @ bound_constructor_aps(x => Exp(Common(x)), ana, ctx)
   | InfoPat({ana, co_ctx, _}) =>
@@ -243,7 +260,8 @@ let suggest_variable = (ci: Info.t): list(TyDiSuggestion.t) => {
  *
  */
 
-let suggest_lookahead_variable = (ci: Info.t): list(TyDiSuggestion.t) => {
+let suggest_lookahead_variable =
+    (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let restrategize = (suffix, {content, strategy}) => {
     content: content ++ suffix,
     strategy,
@@ -254,11 +272,11 @@ let suggest_lookahead_variable = (ci: Info.t): list(TyDiSuggestion.t) => {
   | InfoExp({ana, _}) =>
     let exp_refs = ty =>
       bound_variables(ty, ctx)
-      @ bound_qualified(ty, ctx)
+      @ bound_qualified(~prefix?, ty, ctx)
       @ bound_constructors(x => Exp(Common(x)), ty, ctx);
     let exp_aps = ty =>
       bound_aps(ty, ctx)
-      @ bound_qualified_aps(ty, ctx)
+      @ bound_qualified_aps(~prefix?, ty, ctx)
       @ bound_constructor_aps(x => Exp(Common(x)), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
