@@ -142,20 +142,12 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
     };
   };
 
-/* the keywords the parent still owes between the caret's level and its
-   next shard */
+/* the caret's siblings are the parent's child, closed by the parent's
+   next shard, so only the parent can owe a keyword there; grandparents'
+   keywords come after this tile */
 let owed = (ancestors: Ancestors.t): list(Token.t) =>
-  switch (ancestors) {
-  | [(a: Ancestor.t, _), ..._] =>
-    switch (ListUtil.last_opt(fst(a.shards)), snd(a.shards)) {
-    | (Some(l), [r, ..._]) =>
-      Ancestor.label(a) |> List.filteri(~f=(i, _) => l < i && i < r)
-    /* no right shard: an ancestor with nothing to its right owes
-       nothing here, by design */
-    | _ => []
-    }
-  | [] => []
-  };
+  Ancestors.local_missing_shards(ancestors)
+  |> List.map(~f=(t: Tile.t) => Tile.token(t, Tile.l_shard(t)));
 
 let remold = ({siblings, ancestors}: t, root: Sort.t): t => {
   let s = Ancestors.sort(root, ancestors);
