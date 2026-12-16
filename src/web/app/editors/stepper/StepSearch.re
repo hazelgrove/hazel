@@ -805,7 +805,7 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
     | MultiHole(_)
     | Seq(_)
     | Parens(_)
-    | ImpliedBy(_)
+    | Related(_)
     | EvalStep
     | AxiomStep(_)
     | AlgebriteStep(_)
@@ -888,7 +888,7 @@ module Bridge = {
     | AlgebriteStep(_) => true
     | Focus({body, _})
     | Parens(body)
-    | ImpliedBy(body) => is_rewrite(StepperRows.unparen(body))
+    | Related(_, body) => is_rewrite(StepperRows.unparen(body))
     | EmptyHole
     | Invalid(_)
     | MultiHole(_)

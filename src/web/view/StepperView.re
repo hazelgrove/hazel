@@ -1139,9 +1139,12 @@ module View = {
     | Focus(_) =>
       Rows.single_step(step)
       |> Option.value_map(~default="focus", ~f=justification)
-    | ImpliedBy(_) =>
+    | Related(relation, _) =>
       Rows.single_step(step)
-      |> Option.value_map(~default="<==", ~f=justification)
+      |> Option.value_map(
+           ~default=Relation.token(relation),
+           ~f=justification,
+         )
     | Forall(_) => "forall"
     | Assume(_) => "assume"
     | Revert(_) => "revert"
@@ -1243,13 +1246,14 @@ module View = {
         (
           ~hidden=false,
           ~pending=false,
-          (relation, written): (Relation.t, bool),
+          {relation, written, wrong}: Rows.relation_to_above,
         ) =>
       Node.div(
         ~attrs=[
           Attr.classes(
             ["equiv"]
             @ (written ? ["written"] : [])
+            @ (wrong ? ["wrong"] : [])
             @ (hidden ? ["equiv-hidden"] : []),
           ),
         ],
@@ -1287,7 +1291,7 @@ module View = {
           ~pending: bool=false,
           /* How the goal relates to the one above it, and whether the
            * relation is written or inferred. */
-          ~relation: (Relation.t, bool)=(Equal, false),
+          ~relation: Rows.relation_to_above=Rows.equal,
           /* The program is being checked again: drawn faded if the check
            * takes a while. */
           ~checking: bool=false,
@@ -1369,14 +1373,14 @@ module View = {
         [div_c("step-display", [equiv] @ content)],
       );
 
-    let equiv_hidden = () => glyph(~hidden=true, (Equal, false));
+    let equiv_hidden = () => glyph(~hidden=true, Rows.equal);
 
     /* The `true` a chain aims at. */
     /* The `true` a step reaches when its arms take its goal over. */
     let reached_true = (~globals) =>
       quiet(
         ~clss="split-true",
-        ~equiv=glyph((Equal, false)),
+        ~equiv=glyph(Rows.equal),
         [
           div_c(
             "step-output",
@@ -1390,7 +1394,14 @@ module View = {
     let target = (~globals, ~relation=Relation.Equal, ()) =>
       quiet(
         ~clss="target-step",
-        ~equiv=glyph(~pending=true, (relation, false)),
+        ~equiv=
+          glyph(
+            ~pending=true,
+            {
+              ...Rows.equal,
+              relation,
+            },
+          ),
         [
           div_c(
             "step-output",
@@ -1528,7 +1539,7 @@ module View = {
         @ [
           Row.quiet(
             ~clss="condition-closed",
-            ~equiv=Row.glyph((Equal, false)),
+            ~equiv=Row.glyph(Rows.equal),
             [div_c("step-output", [code(Exp(truth))])],
           ),
         ];
@@ -1571,7 +1582,7 @@ module View = {
         | (Pending, _) => [
             Row.quiet(
               ~clss="condition-goal",
-              ~equiv=Row.glyph((Equal, false)),
+              ~equiv=Row.glyph(Rows.equal),
               [div_c("step-output", [code(Exp(goal))])],
             ),
             Row.quiet(

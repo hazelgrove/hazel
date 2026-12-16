@@ -500,7 +500,8 @@ module Axiom = {
       (
         ~statics: ProofStatics.t,
         ~ctx: SemanticCtx.t,
-        ~expected=Relation.Equal,
+        ~expected: option(Relation.t),
+        ~reading: Relation.t,
         ~direction: Direction.t,
         ~equality: string,
         ~instantiation: option((Var.t, Exp.t))=None,
@@ -521,18 +522,6 @@ module Axiom = {
     let* rule =
       ProofCtx.lookup_rule(equality, proof_ctx)
       |> Result.of_option(~error=ProofMark.UnknownEquality(equality));
-    /* Asked to imply the goal, a rule `A ==> B` turns the goal `B` into
-     * `A`: its assumptions become the goal instead of obligations. */
-    let implication =
-      switch (expected, direction) {
-      | (ImpliedBy, Right) => Some(ProofRule.implication(rule))
-      | (ImpliedBy, Left)
-      | (Equal, _) => None
-      };
-    /* A cited rule with a boolean conclusion `P` reads as `P == true`.
-     * `~statics` settles conclusions whose shape doesn't (a plain
-     * variable, a Bool-typed application). */
-    let rule = ProofRule.BoolReading.apply(~statics=Some(statics), rule);
     let* bindings =
       switch (instantiation) {
       | None => Ok(None)
@@ -554,7 +543,7 @@ module Axiom = {
     /* An explicit citation names the direction, so the boolean reading's
      * `true |-> P` direction is offered here although rule discovery
      * suppresses it. */
-    let rewrite = (relation: Relation.t, rule: ProofRule.t) => {
+    let rewrite = ((relation: Relation.t, rule: ProofRule.t)) => {
       let (l, r) =
         ProofRule.Rewrite.matches(
           ~statics,
@@ -572,22 +561,74 @@ module Axiom = {
       )
       |> Option.map(~f=m => (relation, rule, m));
     };
-    let matched =
-      switch (Option.bind(implication, ~f=rewrite(ImpliedBy))) {
-      | Some(_) as m => m
-      | None => rewrite(Equal, rule)
+    /* Asked to imply the goal, a rule `A ==> B` turns the goal `B` into
+     * `A`: its assumptions become the goal instead of obligations. */
+    let implication =
+      switch (reading, direction) {
+      | (ImpliedBy, Right) => [
+          (Relation.ImpliedBy, ProofRule.implication(rule)),
+        ]
+      | (ImpliedBy, Left)
+      | (Equal | Le | Lt | Ge | Gt, _) => []
       };
-    switch (matched) {
-    | None =>
+    /* A rule `l R r` rewrites `l` to `r` by `R`, or `r` to `l` by its
+     * converse. */
+    let order =
+      ProofRule.order(rule)
+      |> Option.bind(~f=((stated, rule)) =>
+           (
+             switch (direction) {
+             | Direction.Right => Some(stated)
+             | Direction.Left => Relation.flip(stated)
+             }
+           )
+           |> Option.map(~f=relation => (relation, rule))
+         )
+      |> Option.to_list;
+    /* A cited rule with a boolean conclusion `P` reads as `P == true`.
+     * `~statics` settles conclusions whose shape doesn't (a plain
+     * variable, a Bool-typed application). */
+    let equal = [
+      (
+        Relation.Equal,
+        ProofRule.BoolReading.apply(~statics=Some(statics), rule),
+      ),
+    ];
+    /* The readings in the order they are tried. Without a written order
+     * relation, the order reading comes last, so a step infers it only
+     * where nothing else applies. */
+    let readings =
+      switch (reading) {
+      | Le
+      | Lt
+      | Ge
+      | Gt => order @ equal
+      | Equal
+      | ImpliedBy => implication @ equal @ order
+      };
+    let matched = List.filter_map(readings, ~f=rewrite);
+    let fits = ((relation, _, _)) =>
+      Option.for_all(expected, ~f=Laws.fits(relation));
+    switch (List.find(matched, ~f=fits), matched, expected) {
+    | (None, [(actual, _, _), ..._], Some(expected)) =>
+      Error(
+        RelationMismatch({
+          expected,
+          actual,
+        }),
+      )
+    | (None, [], _)
+    | (None, [_, ..._], None) =>
       Error(
         RuleDoesNotApply({
           equality,
           direction,
         }),
       )
-    | Some((_, _, (_, mctx))) when ProofRule.Rewrite.has_unassigned(mctx) =>
+    | (Some((_, _, (_, mctx))), _, _)
+        when ProofRule.Rewrite.has_unassigned(mctx) =>
       Error(UnderdeterminedInstantiation({equality: equality}))
-    | Some((relation, rule, (w, mctx))) =>
+    | (Some((relation, rule, (w, mctx))), _, _) =>
       let conditions =
         List.map(~f=MatchExp.substitute_exp(mctx), rule.assumptions);
       let instantiations =
@@ -607,7 +648,8 @@ module Axiom = {
         ~statics: ProofStatics.t,
         ~ctx: SemanticCtx.t,
         ~origin: Id.t,
-        ~expected: Relation.t,
+        ~expected: option(Relation.t),
+        ~reading: Relation.t,
         ~direction: Direction.t,
         ~equality: Exp.t,
         ~instantiation: option((Exp.t, Exp.t)),
@@ -641,6 +683,7 @@ module Axiom = {
         ~statics,
         ~ctx,
         ~expected,
+        ~reading,
         ~direction,
         ~equality,
         ~instantiation,
@@ -1440,15 +1483,52 @@ type case_facts =
   | CaseEquation
   | InductiveHypotheses;
 
+/* The step of `p` that settles its relation: its first step, or with
+ * `~last` its last, that doesn't relate its goals by `==`. */
+let rec settling_step = (~last, m: ProofMap.t, p: Proof.t): Proof.t =>
+  switch (p.term) {
+  | Parens(inner) => settling_step(~last, m, inner)
+  | Seq(p1, p2) =>
+    let (near, far) = last ? (p2, p1) : (p1, p2);
+    settling_step(
+      ~last,
+      m,
+      Relation.equal(relation_of(m, near), Equal) ? far : near,
+    );
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_)
+  | Related(_)
+  | AxiomStep(_)
+  | AlgebriteStep(_)
+  | EvalStep
+  | Focus(_)
+  | Forall(_)
+  | Assume(_)
+  | Have(_)
+  | Generalize(_)
+  | Revert(_)
+  | Alias(_)
+  | Cases(_)
+  | Induction(_) => p
+  };
+
 /* Threads `incoming` through the proof tree, returning the outgoing goal
  * (if the proof propagates) and a proof map with an entry at every proof
- * sub-term id. */
+ * sub-term id.
+ *
+ * `expected` is the relation the proof is asked to relate its goals by,
+ * `None` to let it give any. `reading` is the relation a `rewrite` reads
+ * its rule by first (`Axiom.apply`). A step that relates its goals in a
+ * way `expected` doesn't allow is marked and passes its incoming goal
+ * through, by `==`. */
 let rec check =
         (
           ~step: step_fn,
           ~statics: ProofStatics.t,
           ~ctx: SemanticCtx.t,
-          ~expected=Relation.Equal,
+          ~expected=Some(Relation.ImpliedBy),
+          ~reading=Relation.Equal,
           incoming: option(Exp.t),
           proof: Proof.t,
         )
@@ -1476,20 +1556,87 @@ let rec check =
       ),
     )
   | Seq(p1, p2) =>
-    let (out1, m1) = check(~step, ~statics, ~ctx, ~expected, incoming, p1);
-    let (out2, m2) = check(~step, ~statics, ~ctx, ~expected, out1, p2);
+    /* A strict chain needs only one strict step. */
+    let expected = Option.map(~f=Relation.non_strict, expected);
+    let (out1, m1) =
+      check(~step, ~statics, ~ctx, ~expected, ~reading, incoming, p1);
+    let (out2, m2) =
+      check(~step, ~statics, ~ctx, ~expected, ~reading, out1, p2);
     let m = ProofMap.union(m1, m2);
-    let relation = Relation.compose(relation_of(m, p1), relation_of(m, p2));
-    (out2, record(~ctx, ~relation, id, incoming, out2, m));
+    let (first, second) = (relation_of(m, p1), relation_of(m, p2));
+    switch (Laws.compose(first, second)) {
+    | Some(relation) => (
+        out2,
+        record(~ctx, ~relation, id, incoming, out2, m),
+      )
+    | None =>
+      let mark =
+        ProofMark.RelationsInconsistent({
+          first,
+          second,
+        });
+      let m =
+        m
+        |> ProofMap.add_mark(
+             mark,
+             Proof.rep_id(settling_step(~last=true, m, p1)),
+           )
+        |> ProofMap.add_mark(
+             mark,
+             Proof.rep_id(settling_step(~last=false, m, p2)),
+           );
+      (incoming, record(~ctx, id, incoming, incoming, m));
+    };
   /* The parens node records the inner step's outgoing too, so the UI can
    * key off either id. */
   | Parens(p) =>
-    let (out, m) = check(~step, ~statics, ~ctx, ~expected, incoming, p);
-    (out, record(~ctx, ~relation=relation_of(m, p), id, incoming, out, m));
-  | ImpliedBy(p) =>
     let (out, m) =
-      check(~step, ~statics, ~ctx, ~expected=ImpliedBy, incoming, p);
-    (out, record(~ctx, ~relation=ImpliedBy, id, incoming, out, m));
+      check(~step, ~statics, ~ctx, ~expected, ~reading, incoming, p);
+    (out, record(~ctx, ~relation=relation_of(m, p), id, incoming, out, m));
+  /* A body with a hole or an error of its own hasn't settled its
+   * relation, so only a written relation `expected` doesn't allow is
+   * marked. */
+  | Related(written, p) =>
+    let (out, m) =
+      check(
+        ~step,
+        ~statics,
+        ~ctx,
+        ~expected=Some(written),
+        ~reading=written,
+        incoming,
+        p,
+      );
+    let actual = relation_of(m, p);
+    let settled = !Proof.has_hole(p) && ProofMap.proof_is_clean(m, p);
+    let mismatch =
+      if (settled && !Laws.fits(actual, written)) {
+        Some(
+          ProofMark.RelationMismatch({
+            expected: written,
+            actual,
+          }),
+        );
+      } else {
+        switch (expected) {
+        | Some(expected) when !Laws.fits(written, expected) =>
+          Some(
+            RelationMismatch({
+              expected,
+              actual: written,
+            }),
+          )
+        | Some(_)
+        | None => None
+        };
+      };
+    switch (mismatch) {
+    | None => (out, record(~ctx, ~relation=written, id, incoming, out, m))
+    | Some(mark) => (
+        incoming,
+        record(~ctx, ~marks=[mark], id, incoming, incoming, m),
+      )
+    };
   | AxiomStep({direction, equality, instantiation}) =>
     check_rewrite(
       ~ctx,
@@ -1501,6 +1648,7 @@ let rec check =
         ~ctx,
         ~origin=id,
         ~expected,
+        ~reading,
         ~direction,
         ~equality,
         ~instantiation,
@@ -1521,6 +1669,7 @@ let rec check =
       ~step,
       ~statics,
       ~ctx,
+      ~expected,
       ~id,
       incoming,
       index |> Option.map(~f=Annotated.term_of) |> Option.value(~default=0),
@@ -1644,7 +1793,7 @@ and check_subgoal =
  * A selector with no such occurrence is marked, the goal passes through,
  * and the body is checked with no goal. */
 and check_focus =
-    (~step, ~statics, ~ctx, ~id, incoming, index, selector, body)
+    (~step, ~statics, ~ctx, ~expected, ~id, incoming, index, selector, body)
     : (option(Exp.t), ProofMap.t) => {
   let env = SemanticCtx.get_env(ctx);
   let target =
@@ -1665,7 +1814,7 @@ and check_focus =
       body,
     )
   | (Some(_), None) =>
-    let (_, m) = check(~step, ~statics, ~ctx, None, body);
+    let (_, m) = check(~step, ~statics, ~ctx, ~expected=None, None, body);
     (
       incoming,
       record(
@@ -1707,29 +1856,76 @@ and check_focus =
         ~init=ctx,
         Occurrence.binders(Exp.rep_id(Occurrence.node(target)), goal),
       );
+    /* The nodes a step on the target lifts through (`Laws.lift`): none
+     * for a run, whose operands aren't one node of the goal, or for a
+     * target whose id other nodes share, as they'd be replaced too. */
+    let path =
+      switch (
+        target,
+        Occurrence.paths(Exp.rep_id(Occurrence.node(target)), goal),
+      ) {
+      | (Node(_), [path]) => Some(path)
+      | (Node(_), [] | [_, _, ..._])
+      | (Run(_), _) => None
+      };
+    let needed =
+      switch (expected, path) {
+      | (Some(expected), Some(path)) => Laws.needed(path, expected)
+      | (Some(_), None)
+      | (None, _) => None
+      };
     let (out_body, m) =
       check(
         ~step,
         ~statics,
         ~ctx=body_ctx,
+        ~expected=needed,
+        ~reading=Option.value(needed, ~default=Equal),
         Some(Occurrence.exp(target)),
         body,
       );
-    switch (out_body, relation_of(m, body)) {
-    | (Some(out), Equal) =>
-      let outgoing = Some(Occurrence.replace(target, goal, out));
-      (outgoing, record(~ctx, id, incoming, outgoing, m));
-    | (Some(_), ImpliedBy) => (
-        incoming,
-        record(
-          ~ctx,
-          ~marks=[ProofMark.ImpliedByInFocus],
-          id,
-          incoming,
-          incoming,
-          m,
-        ),
+    let relation = relation_of(m, body);
+    let lifted =
+      (
+        switch (relation, path) {
+        | (Equal, _) => Ok(Relation.Equal)
+        | (ImpliedBy | Le | Lt | Ge | Gt, Some(path)) =>
+          Laws.lift(relation, path)
+          |> Result.map_error(~f=around =>
+               ProofMark.NotLiftable({
+                 relation,
+                 around,
+               })
+             )
+        | (ImpliedBy | Le | Lt | Ge | Gt, None) =>
+          Error(
+            NotLiftable({
+              relation,
+              around: goal,
+            }),
+          )
+        }
       )
+      |> Result.bind(~f=lifted =>
+           switch (expected) {
+           | Some(expected) when !Laws.fits(lifted, expected) =>
+             Error(
+               ProofMark.RelationMismatch({
+                 expected,
+                 actual: lifted,
+               }),
+             )
+           | Some(_)
+           | None => Ok(lifted)
+           }
+         );
+    switch (out_body, lifted) {
+    | (Some(out), Ok(relation)) =>
+      let outgoing = Some(Occurrence.replace(target, goal, out));
+      (outgoing, record(~ctx, ~relation, id, incoming, outgoing, m));
+    | (Some(_), Error(mark)) =>
+      let marks = ProofMap.proof_is_clean(m, body) ? [mark] : [];
+      (incoming, record(~ctx, ~marks, id, incoming, incoming, m));
     | (None, _) => (incoming, record(~ctx, id, incoming, incoming, m))
     };
   };

@@ -126,10 +126,28 @@ let message =
         ++ " in the goal. Matches count from 0.",
       ),
     ]
-  | ImpliedByInFocus => [
+  | RelationMismatch({expected, actual}) => [
       text(
-        "A step inside `at` must give back a part equal to the one it was given. Move `<==` outside the `at`.",
+        "Expected "
+        ++ Relation.glyph(expected)
+        ++ " here, but this step gives "
+        ++ Relation.glyph(actual)
+        ++ ".",
       ),
+    ]
+  | RelationsInconsistent({first, second}) => [
+      text(
+        "A "
+        ++ Relation.glyph(first)
+        ++ " step then a "
+        ++ Relation.glyph(second)
+        ++ " step don't relate the goals they start and end with.",
+      ),
+    ]
+  | NotLiftable({relation, around}) => [
+      text("No law lifts a " ++ Relation.glyph(relation) ++ " step out of "),
+      view_exp_box(around),
+      text(". A step there has to give back an equal part."),
     ]
   | NothingToStep => [
       text(

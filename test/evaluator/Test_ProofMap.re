@@ -138,7 +138,7 @@ module Harness = {
         | None => find_marked_sub(pm, p2)
         }
       | Parens(body)
-      | ImpliedBy(body)
+      | Related(_, body)
       | Forall(_, body)
       | Assume(_, _, body)
       | Alias(_, _, body)
@@ -793,7 +793,7 @@ let test_axiom_direction_roundtrip = () => {
     | MultiHole(_)
     | EvalStep
     | Focus(_)
-    | ImpliedBy(_)
+    | Related(_)
     | Parens(_) => None
     };
   let direction_of = (e: Exp.t) =>

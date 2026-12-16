@@ -390,7 +390,7 @@ let external_precedence_proof = (p: Proof.t) =>
   | Cases(_, _)
   | Induction(_, _) => Precedence.max
   | Seq(_, _) => Precedence.semi
-  | ImpliedBy(_) => Precedence.impl
+  | Related(_) => Precedence.impl
   | Forall(_, _)
   | Assume(_, _, _)
   | Alias(_, _, _)
@@ -1167,9 +1167,9 @@ and parenthesize_proof =
       | _ => p1
       };
     Seq(p1, go(p2)) |> rewrap;
-  /* `<==` relates only the step after it, so a longer body needs
-     parens. */
-  | ImpliedBy(p) =>
+  /* A relation prefix relates only the step after it, so a longer body
+     needs parens. */
+  | Related(r, p) =>
     let p = go(p);
     let p =
       switch (parenthesization) {
@@ -1177,7 +1177,7 @@ and parenthesize_proof =
         Proof.fresh(Parens(p))
       | _ => p
       };
-    ImpliedBy(p) |> rewrap;
+    Related(r, p) |> rewrap;
   | Forall(x, body) => Forall(go_pat(x), go(body)) |> rewrap
   | Assume(e, name, body) =>
     Assume(go_exp(e), go_pat(name), go(body)) |> rewrap
@@ -3560,9 +3560,9 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     let+ s1 = go(p1)
     and+ s2 = go(p2);
     wrap(p, s1 @ [mk_form(CellJoin, id, [])] @ s2);
-  | ImpliedBy(body) =>
+  | Related(r, body) =>
     let+ b = go(body);
-    wrap(p, [mk_form(ProofImpliedBy, id, [])] @ b);
+    wrap(p, [mk_form(FormId.relation_family(r), id, [])] @ b);
   | Forall(x, body) =>
     let+ x = pat_to_pretty(~settings, x)
     and+ b = go(body);

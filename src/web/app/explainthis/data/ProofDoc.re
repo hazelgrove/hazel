@@ -71,30 +71,76 @@ let seq = (~fst_id: Id.t, ~snd_id: Id.t): Simple.t => {
   };
 };
 
-let implied_by = (~body_id: Id.t): Simple.t => {
+let related = (~relation: Relation.t, ~body_id: Id.t): Simple.t => {
   let bd = proof("step");
+  let step = body_id |> Id.to_string;
+  let (explanation, examples) =
+    switch (relation) {
+    | Equal => (
+        sprintf(
+          "Asks the [*step*](%s) to give back a goal equal to the one it was given, as a step does without a prefix.",
+          step,
+        ),
+        [
+          {
+            sub_id: ProofRelated1,
+            term:
+              mk_example(
+                "theorem t = 1 + 4 == 5 proof at 1 + 4 do == step end; step in 0",
+              ),
+            message: "Evaluating `1 + 4` gives `5`, which is equal to it, as `==` asks.",
+          },
+        ],
+      )
+    | ImpliedBy => (
+        sprintf(
+          "Lets the [*step*](%s) replace the goal with one that implies it, rather than one equal to it: a chain that reaches `true` from there still proves the goal. A `rewrite` citing an implication `A ==> B` here turns the goal `B` into `A`: `A` is the goal now, not a side condition. The values the rule's variables are set to must still be standard, as for any `rewrite`. Inside an `at`, `<==` is refused unless the `at` selects the whole goal.",
+          step,
+        ),
+        [
+          {
+            sub_id: ProofRelated1,
+            term:
+              mk_example(
+                "theorem t = forall b: Bool -> forall c: Bool -> (b ==> c) ==> b ==> c proof assume h = b ==> c => assume hb = b => <== rewrite h end; rewrite hb end in 0",
+              ),
+            message: "`<== rewrite h` turns the goal `c` into `b`, which implies it by `h`. Then `hb` rewrites `b` to `true`.",
+          },
+        ],
+      )
+    | Le
+    | Lt
+    | Ge
+    | Gt =>
+      let token = Relation.token(relation);
+      (
+        sprintf(
+          "Asks the [*step*](%s) for an Int term that the one it was given is `%s`. A `rewrite` citing `l %s r` turns `l` into `r`. Inside an `at`, the laws of `+`, `-` and negation, then of the comparison the part is in, lift the step out, so the goal becomes one that implies it. Without the prefix, an `at` asks its steps for the relation it needs.",
+          step,
+          token,
+          token,
+        ),
+        [
+          {
+            sub_id: ProofRelated1,
+            term:
+              mk_example(
+                "theorem sq = forall a: Int -> 0 <= a * a proof ? in theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do >= rewriteleft sq end end; at 0 + 1 do step end; step in 0",
+              ),
+            message: "`0 <= a * a` read backwards gives `x * x >= 0`, so `>= rewriteleft sq` turns `x * x` into `0`. The goal it leaves, `0 < 0 + 1`, implies the one before, and evaluates to `true`.",
+          },
+        ],
+      );
+    };
   {
-    group_id: ProofImpliedByStep,
-    form_id: ProofImpliedByStep,
+    group_id: ProofRelatedStep,
+    form_id: ProofRelatedStep,
     abstract: (
-      [mk_implied_by([]), space(), bd],
+      [mk_related(relation, []), space(), bd],
       [(Piece.id(bd), body_id)],
     ),
-    explanation:
-      sprintf(
-        "Lets the [*step*](%s) replace the goal with one that implies it, rather than one equal to it: a chain that reaches `true` from there still proves the goal. A `rewrite` citing an implication `A ==> B` here turns the goal `B` into `A`: `A` is the goal now, not a side condition. The values the rule's variables are set to must still be standard, as for any `rewrite`. Inside an `at`, a step must give back a part equal to the one it was given, so `<==` is refused there.",
-        body_id |> Id.to_string,
-      ),
-    examples: [
-      {
-        sub_id: ProofImpliedBy1,
-        term:
-          mk_example(
-            "theorem t = forall b: Bool -> forall c: Bool -> (b ==> c) ==> b ==> c proof assume h = b ==> c => assume hb = b => <== rewrite h end; rewrite hb end in 0",
-          ),
-        message: "`<== rewrite h` turns the goal `c` into `b`, which implies it by `h`. Then `hb` rewrites `b` to `true`.",
-      },
-    ],
+    explanation,
+    examples,
   };
 };
 
@@ -607,7 +653,8 @@ let rec single = (p: Proof.t): Simple.t =>
   /* Grouping only: explain the form inside the parens. */
   | Parens(inner) => single(inner)
   | Seq(p1, p2) => seq(~fst_id=Proof.rep_id(p1), ~snd_id=Proof.rep_id(p2))
-  | ImpliedBy(body) => implied_by(~body_id=Proof.rep_id(body))
+  | Related(relation, body) =>
+    related(~relation, ~body_id=Proof.rep_id(body))
   | AxiomStep({direction, equality, instantiation}) =>
     let name_id = Exp.rep_id(equality);
     switch (direction, instantiation) {

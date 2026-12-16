@@ -790,9 +790,8 @@
   z-index: var(--projector-overlay-z);
 }
 
-/* A row with no goal keeps the ≡ slot for column alignment but doesn't
- * show it. */
-/* An inferred relation is grey, a written one black. */
+/* An inferred relation is grey, a written one black, and one the checker
+ * doesn't allow where it is red, not faded with the goal under it. */
 .cell-result .equiv {
   color: var(--text-muted);
 }
@@ -801,6 +800,14 @@
   color: var(--text-default);
 }
 
+.cell-result .equiv.wrong,
+.step-border.after-broken > .step-display > .equiv.wrong {
+  color: var(--text-error-strong);
+  opacity: 1;
+}
+
+/* A row with no goal keeps the ≡ slot for column alignment but doesn't
+ * show it. */
 .equiv.equiv-hidden {
   visibility: hidden;
 }

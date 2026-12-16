@@ -160,7 +160,7 @@ type example_id =
   | ModuleKeywordDecl1
   /* Prover forms */
   | ProofSeq1
-  | ProofImpliedBy1
+  | ProofRelated1
   | ProofAxiom1
   | ProofAxiomWith1
   | ProofAxiomRev1
@@ -334,7 +334,7 @@ type form_id =
   | ProofMultiHole
   | ProofInvalid
   | ProofSeqStep
-  | ProofImpliedByStep
+  | ProofRelatedStep
   | ProofAxiomStep
   | ProofAxiomRevStep
   | ProofRewriteStep

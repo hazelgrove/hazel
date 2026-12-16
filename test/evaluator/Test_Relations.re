@@ -3,7 +3,9 @@ open Language;
 open Test_ProofMap.Harness;
 open Poly;
 
-/* `<== <step>`: the step may replace the goal with one that implies it. */
+/* `<== <step>`: the step may replace the goal with one that implies it.
+ * `<= <step>`, `< <step>`, `>= <step>`, `> <step>`: an Int term related
+ * to the one the step was given, lifted out of a focus by laws. */
 
 let reaches_true = (pm, proof) =>
   ProofMap.status_of_proof(pm, proof) == Some(true);
@@ -84,7 +86,7 @@ let test_prefix_binds_tighter_than_seq = () => {
     | _ => p
     };
   switch (under_binders(proof).term) {
-  | Seq({term: ImpliedBy(_), _}, _) => ()
+  | Seq({term: Related(ImpliedBy, _), _}, _) => ()
   | _ => Alcotest.fail("expected `(<== a); b`")
   };
 };
@@ -111,7 +113,7 @@ let test_converse_is_refused = () => {
   check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
 };
 
-/* Must not prove: inside `at`, a step must give back an equal part. */
+/* Must not prove: no law lifts `<==` out of an `&&`. */
 let test_focus_refuses_implied_by = () => {
   let (pm, proof) =
     run_named(
@@ -123,7 +125,13 @@ let test_focus_refuses_implied_by = () => {
     bool,
     "the focus is marked",
     true,
-    has_mark_kind(pm, proof, m => m == ProofMark.ImpliedByInFocus),
+    has_mark_kind(
+      pm,
+      proof,
+      fun
+      | ProofMark.NotLiftable({relation: ImpliedBy, _}) => true
+      | _ => false,
+    ),
   );
   check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
 };
@@ -170,7 +178,7 @@ let test_rows_carry_the_relation = () => {
     );
   let rec above = (rows: list(Rows.t)) =>
     switch (rows) {
-    | [{step: {term: ImpliedBy(_), _}, _} as row, next, ..._] => (
+    | [{step: {term: Related(ImpliedBy, _), _}, _} as row, next, ..._] => (
         row,
         next,
       )
@@ -182,13 +190,216 @@ let test_rows_carry_the_relation = () => {
     bool,
     "the row below reads a written ⇐",
     true,
-    Rows.relation_to_above(Some(implied_by)) == (ImpliedBy, true),
+    Rows.relation_to_above(Some(implied_by))
+    == {
+         relation: ImpliedBy,
+         written: true,
+         wrong: false,
+       },
   );
   check(
     bool,
     "the steps taken together relate by ⇐",
     true,
     Rows.relation(steps) == ImpliedBy,
+  );
+};
+
+let sq = {|theorem sq = forall a: Int -> 0 <= a * a proof ? in
+theorem le_succ = forall a: Int -> a <= a + 1 proof ? in
+theorem pred_lt = forall a: Int -> a > a - 1 proof ? in
+|};
+
+let has_mismatch = (~expected, ~actual, pm, proof) =>
+  has_mark_kind(pm, proof, m =>
+    m
+    == ProofMark.RelationMismatch({
+         expected,
+         actual,
+       })
+  );
+
+/* In `0 < x * x + 1`, `x * x >= 0` lifts through `+ 1` and `0 < _` to
+ * `0 < 0 + 1` implying the goal. */
+let test_order_step_lifts_out_of_focus = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do >= rewriteleft sq end end; at 0 + 1 do step end; step in t|},
+    );
+  check_mark_free("the proof", pm, proof);
+  check(bool, "the goal reaches true", true, reaches_true(pm, proof));
+};
+
+/* Unwritten, the focus asks its step for the relation it needs. */
+let test_focus_infers_the_relation = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do rewriteleft sq end end; at 0 + 1 do step end; step in t|},
+    );
+  check_mark_free("the proof", pm, proof);
+  check(bool, "the goal reaches true", true, reaches_true(pm, proof));
+};
+
+/* Must not prove: `<=` where the focus needs `>=`. */
+let test_written_mismatch = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do <= rewrite le_succ end end in t|},
+    );
+  check(
+    bool,
+    "the step is marked",
+    true,
+    has_mismatch(~expected=Ge, ~actual=Le, pm, proof),
+  );
+  check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
+};
+
+/* Must not prove: unwritten, a rule that only gives `<=` doesn't apply
+ * where the focus needs `>=`. */
+let test_inferred_mismatch = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do rewrite le_succ end end in t|},
+    );
+  check(
+    bool,
+    "the step is marked",
+    true,
+    has_mismatch(~expected=Ge, ~actual=Le, pm, proof),
+  );
+  check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
+};
+
+/* Must not prove: an order step on the whole goal. */
+let test_order_step_on_the_goal = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof >= rewriteleft sq end in t|},
+    );
+  check(
+    bool,
+    "the step is marked",
+    true,
+    has_mismatch(~expected=ImpliedBy, ~actual=Ge, pm, proof),
+  );
+  check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
+};
+
+/* Must not prove: a written `>` isn't met by an equal step. */
+let test_strict_needs_a_strict_step = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      {|theorem t = 0 < 1 + 1 proof at 1 + 1 do > step end in t|},
+    );
+  check(
+    bool,
+    "the step is marked",
+    true,
+    has_mismatch(~expected=Gt, ~actual=Equal, pm, proof),
+  );
+  check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
+};
+
+/* Must not prove: `p > p - 1` gives only `p + c >= p - 1 + c`, as `c`
+ * may not evaluate. */
+let test_strict_lifts_as_non_strict = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall p: Int -> forall c: Int -> p + c >= p + c proof at p + c do > at p do > rewrite pred_lt end end end in t|},
+    );
+  check(
+    bool,
+    "the inner focus is marked",
+    true,
+    has_mismatch(~expected=Gt, ~actual=Ge, pm, proof),
+  );
+};
+
+/* Must not prove: `*` has no law, as its other operand may be
+ * negative. */
+let test_no_law_lifts_through_times = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> forall y: Int -> 0 <= x * (y + 1) proof at y + 1 do >= rewriteleft le_succ end end in t|},
+    );
+  check(
+    bool,
+    "the focus is marked",
+    true,
+    has_mark_kind(
+      pm,
+      proof,
+      fun
+      | ProofMark.NotLiftable({relation: Ge, _}) => true
+      | _ => false,
+    ),
+  );
+  check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
+};
+
+/* `<=` then `>=` relate nothing: both steps are marked. */
+let test_inconsistent_steps = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> forall y: Int -> 0 <= x * (y + 1) proof at y + 1 do <= rewrite le_succ end; >= rewriteleft le_succ end end in t|},
+    );
+  let marked =
+    ProofMap.error_ids(pm)
+    |> List.filter(~f=id =>
+         List.exists(
+           ~f=
+             fun
+             | ProofMark.RelationsInconsistent({first: Le, second: Ge}) =>
+               true
+             | _ => false,
+           ProofMap.marks_of(id, pm),
+         )
+       );
+  check(int, "both steps are marked", 2, List.length(marked));
+  check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
+};
+
+/* The row below a mismatched step shows its written relation, red. */
+let test_rows_mark_a_wrong_relation = () => {
+  let f =
+    Fixture.mk(
+      sq
+      ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do <= rewrite le_succ end end in t|},
+    );
+  let rows = Rows.all(f.rows);
+  check(
+    bool,
+    "a row reads a wrong ≤",
+    true,
+    List.exists(
+      ~f=
+        row =>
+          Rows.relation_to_above(Some(row))
+          == {
+               relation: Le,
+               written: true,
+               wrong: true,
+             },
+      rows,
+    ),
   );
 };
 
@@ -221,7 +432,7 @@ let tests = (
       test_converse_is_refused,
     ),
     test_case(
-      "must not prove: <== inside at is refused",
+      "must not prove: no law lifts <== out of &&",
       `Quick,
       test_focus_refuses_implied_by,
     ),
@@ -234,6 +445,52 @@ let tests = (
       "stepper rows carry a <== step's relation",
       `Quick,
       test_rows_carry_the_relation,
+    ),
+    test_case(
+      ">= lifts out of a focus to imply the goal",
+      `Quick,
+      test_order_step_lifts_out_of_focus,
+    ),
+    test_case(
+      "a focus infers the relation its step needs",
+      `Quick,
+      test_focus_infers_the_relation,
+    ),
+    test_case(
+      "must not prove: <= where the focus needs >=",
+      `Quick,
+      test_written_mismatch,
+    ),
+    test_case(
+      "must not prove: an unwritten <= where the focus needs >=",
+      `Quick,
+      test_inferred_mismatch,
+    ),
+    test_case(
+      "must not prove: an order step on the whole goal",
+      `Quick,
+      test_order_step_on_the_goal,
+    ),
+    test_case(
+      "must not prove: > with an equal step",
+      `Quick,
+      test_strict_needs_a_strict_step,
+    ),
+    test_case(
+      "must not prove: a strict step lifts through + as non-strict",
+      `Quick,
+      test_strict_lifts_as_non_strict,
+    ),
+    test_case(
+      "must not prove: no law lifts out of *",
+      `Quick,
+      test_no_law_lifts_through_times,
+    ),
+    test_case("<= then >= are both marked", `Quick, test_inconsistent_steps),
+    test_case(
+      "stepper rows mark a wrong relation",
+      `Quick,
+      test_rows_mark_a_wrong_relation,
     ),
   ],
 );

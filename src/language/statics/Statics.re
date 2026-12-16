@@ -5343,9 +5343,9 @@ and proof_to_info_map =
   | Parens(p) =>
     let (p, m) = go(p, m);
     add(Parens(p), m);
-  | ImpliedBy(p) =>
+  | Related(r, p) =>
     let (p, m) = go(p, m);
-    add(ImpliedBy(p), m);
+    add(Related(r, p), m);
   | AxiomStep({direction, equality, instantiation}) =>
     /* The equality slot names a fact; it can't be an arbitrary
        expression. */
@@ -5596,6 +5596,18 @@ let initial_theorems: list(Ctx.theorem_entry) =
     /* Nat. */
     "nat_succ_ne_zero",
     "nat_add_sub",
+    /* Int's order (`Axioms.order_laws`). */
+    "le_of_eq",
+    "le_of_lt",
+    "le_trans",
+    "le_lt_trans",
+    "lt_le_trans",
+    "lt_trans",
+    "add_mono_l",
+    "add_mono_r",
+    "sub_mono_l",
+    "sub_anti_r",
+    "neg_anti",
     /* Standardness of partial primitives (`Axioms.standard_primitives`). */
     "div_standard",
     "sint_div_standard",

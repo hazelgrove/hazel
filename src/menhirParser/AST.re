@@ -1,5 +1,15 @@
 open Sexplib.Std;
 
+/* A proof step's relation prefix (`Relation` in the language). */
+[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+type proof_relation =
+  | EqualTo
+  | ImpliedBy
+  | Le
+  | Lt
+  | Ge
+  | Gt;
+
 [@deriving (show({with_path: false}), sexp, qcheck, eq)]
 type wildcard =
   | AnyExp
@@ -196,8 +206,8 @@ and proof =
   | EmptyHoleProof
   | ProofSeq(proof, proof)
   | ParenProof(proof)
-  /* `<== <proof>` */
-  | ProofImpliedBy(proof)
+  /* `<relation> <proof>`, like `<== <proof>` */
+  | ProofRelated(proof_relation, proof)
   | ProofForall(pat, proof)
   /* `assume <name> = <exp> => <proof>`: hypothesize <exp> as the fact
      <name>. */
