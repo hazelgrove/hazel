@@ -112,8 +112,8 @@ let keep_inner_caret = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
 
 /* Re-indenting moves rows: carry each multiline comment's continuation
    rows along with the row its `#` is on (Indentation.follow_comments) */
-let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
-  let cols = Indentation.comment_columns(Zipper.unselect_and_zip(before));
+let follow_comments_seg = (~before_seg: Segment.t, z: Zipper.t): Zipper.t => {
+  let cols = Indentation.comment_columns(before_seg);
   let texts =
     Id.Map.is_empty(cols)
       ? Id.Map.empty
@@ -126,6 +126,9 @@ let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
     : ZipperBase.MapSegment.go(Indentation.set_comment_texts(texts), z)
       |> keep_inner_caret(~before=z);
 };
+
+let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t =>
+  follow_comments_seg(~before_seg=Zipper.unselect_and_zip(before), z);
 
 /* Per newly-completed tile, a plan per child:
    - Fix: child contains no incomplete tiles (deeply settled), so its
@@ -325,7 +328,7 @@ let go_region =
             set_lb_indents(targets |> Id.Map.of_list),
             z,
           )
-          |> follow_comments(~before=z);
+          |> follow_comments_seg(~before_seg=full);
     };
   };
 
@@ -368,7 +371,7 @@ let go_with_seg =
       } else {
         let z =
           ZipperBase.MapSegment.go(apply_plans(~indent_map=levels, plans), z)
-          |> follow_comments(~before=z);
+          |> follow_comments_seg(~before_seg=full);
         (z, Zipper.unselect_and_zip(z));
       };
     };

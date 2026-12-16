@@ -237,6 +237,7 @@ let go =
       Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
         Id.Map.find(levels, lb)
       );
-    ZipperBase.MapSegment.go(LocalReformat.set_lb_indents(targets), z);
+    ZipperBase.MapSegment.go(LocalReformat.set_lb_indents(targets), z)
+    |> LocalReformat.follow_comments_seg(~before_seg=full);
   };
 };

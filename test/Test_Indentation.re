@@ -1668,6 +1668,40 @@ let pending_delimiter_tests = [
     ~typed="let x =",
     ~expected="let x =¦\n  1\nin x",
   ),
+  /* F13: multiline comment continuation rows follow any line moved by rule 2 */
+  typed(
+    ~name="multiline comment follows a distant closer moved by rule 2",
+    ~init="¦\n  1\n  ) # a\n    b #",
+    ~typed="(",
+    ~expected="(¦\n  1\n) # a\n  b #",
+  ),
+  typed_with(
+    ~settings=reindent_on,
+    ~name="multiline comment follows a typed rule moved by rule 2",
+    ~init="case x\n| A =>\n  1\n  | B =¦ # a\n         b #",
+    ~typed=">",
+    ~expected="case x\n| A =>\n  1\n| B =>¦ # a\n       b #?",
+  ),
+  typed(
+    ~name="multiline comment follows a typed `in` moved by rule 2",
+    ~init="let x =\n  1\n  i¦ # a\n     b #",
+    ~typed="n",
+    ~expected="let x =\n  1\nin¦ # a\n   b #?",
+  ),
+  typed(
+    ~name="multiline comment follows a lost delimiter moved back by rule 2",
+    ~init="let x =\n  1\nin¦ # a\n    b #",
+    ~typed="p",
+    ~expected="let x =\n  1\n  ~inp¦ # a\n      b #",
+  ),
+  typed_with(
+    ~settings=reindent_on,
+    ~name=
+      "multiline comment is not double-shifted when LocalReformat and rule 2 both run",
+    ~init="let x =\n1\n  i¦ # a\n     b #",
+    ~typed="n",
+    ~expected="let x =\n  1\nin¦ # a\n   b #?",
+  ),
 ];
 
 let tests = [
