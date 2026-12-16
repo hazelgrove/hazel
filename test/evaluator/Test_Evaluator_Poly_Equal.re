@@ -25,6 +25,32 @@ let tests = (
       },
     ),
     test_case(
+      "An unknown label inside a constructor keeps equality indeterminate",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          ~ignore_constructor_types=true,
+          "Some(a=1, ?=2) == Some(a=3, ?=2)",
+          "type T = + Some((a=Int, b=Int)) in Some((a=1, ?=2)) == Some((a=3, ?=2))",
+        );
+        parse_and_evaluate_test(
+          ~ignore_constructor_types=true,
+          "Some(?=2, a=1) == Some(?=2, a=3)",
+          "type T = + Some((b=Int, a=Int)) in Some((?=2, a=1)) == Some((?=2, a=3))",
+        );
+      },
+    ),
+    test_case(
+      "Labels that differ inside a constructor keep equality indeterminate",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        "Some(a=1, b=2) == Some(a=3, c=2)",
+        "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",
+      )
+    ),
+    test_case(
       "Basic Polymorphic",
       `Quick,
       () => {

@@ -309,15 +309,20 @@ let rec poly_equal = (d1, d2): option(bool) => {
     ListUtil.forall2_opt(poly_equal, ds1, ds2)
   | (ListLit(_), ListLit(_)) => Some(false)
   | (ListLit(_), _) => None
-  | (Tuple(ds1), Tuple(ds2)) when List.length(ds1) == List.length(ds2) =>
+  /* Check every label before any value: an unknown label could be filled
+     to pair different values, so a value already unequal decides nothing */
+  | (Tuple(ds1), Tuple(ds2))
+      when
+        List.length(ds1) == List.length(ds2)
+        && List.for_all2_exn(ds1, ds2, ~f=(e1, e2) =>
+             Option.equal(
+               Bool.equal,
+               TupleEntry.labels_agree(e1, e2),
+               Some(true),
+             )
+           ) =>
     ListUtil.forall2_opt(
-      (e1, e2) =>
-        switch (TupleEntry.labels_agree(e1, e2)) {
-        | Some(true) =>
-          poly_equal(TupleEntry.value(e1), TupleEntry.value(e2))
-        | Some(false)
-        | None => None
-        },
+      (e1, e2) => poly_equal(TupleEntry.value(e1), TupleEntry.value(e2)),
       ds1,
       ds2,
     )
