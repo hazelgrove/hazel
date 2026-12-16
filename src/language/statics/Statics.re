@@ -3377,7 +3377,7 @@ and upat_to_info_map =
         ~elab_term=Tuple(ps_elabs) |> rewrap,
         m,
       );
-    | Label(name) =>
+    | LabelLit(name) =>
       add(
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[UnexpectedLabelSort(name)],

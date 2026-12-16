@@ -1511,7 +1511,7 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
     | Constructor(_)
     | Cons(_)
     | Tuple(_)
-    | Label(_)
+    | LabelLit(_)
     | Parens(_)
     | Projector(_)
     | Ap(_)
@@ -1529,7 +1529,7 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Parens(_)
   | Projector(_)
   | Ap(_) => None

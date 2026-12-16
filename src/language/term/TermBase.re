@@ -683,7 +683,7 @@ and Pat: {
         | Wild
         | Atom(_)
         | Constructor(_)
-        | Label(_)
+        | LabelLit(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | ListLit(ts) => ListLit(List.map(~f=pat_map_term, ts))

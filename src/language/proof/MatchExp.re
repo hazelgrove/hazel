@@ -349,8 +349,8 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
     let* alphas2 = match_pat(x2, y2);
     Some(alphas1 @ alphas2);
   | (Ap(_, _), _) => None
-  | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some([])
-  | (Label(_), _) => None
+  | (LabelLit(l1), LabelLit(l2)) when String.equal(l1, l2) => Some([])
+  | (LabelLit(_), _) => None
   }
 
 // TODO complete

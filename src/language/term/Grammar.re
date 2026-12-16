@@ -104,7 +104,8 @@ and pat_term('a) =
   | Cons(pat_t('a), pat_t('a))
   | Var(Var.t)
   | Tuple(list(tuple_entry('a, pat_t('a))))
-  | Label(string)
+  /* A backtick label matched as a value, e.g. `a` in a case arm */
+  | LabelLit(string)
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Ap(pat_t('a), pat_t('a))
@@ -374,7 +375,7 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) =
               l,
             ),
           )
-        | Label(l) => Label(l)
+        | LabelLit(l) => LabelLit(l)
         | Parens(p) => Parens(map_pat_annotation(f, p))
         | Projector(data, p) => Projector(data, map_pat_annotation(f, p))
         | Ap(p1, p2) =>
@@ -947,8 +948,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Tuple(entries),
       annotation: default_annotation(ann),
     };
-    let label = (~ann=?, l): pat_t(DefaultAnnotation.t) => {
-      term: Label(l),
+    let label_lit = (~ann=?, l): pat_t(DefaultAnnotation.t) => {
+      term: LabelLit(l),
       annotation: default_annotation(ann),
     };
     /* An entry labeled with a name; ~ann is the `=` tile's */

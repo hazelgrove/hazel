@@ -1397,9 +1397,9 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
       switch (pat.term) {
       | Wild => Wild
       | Var(v) => Var(abbreviate_str(available^, v))
-      | Label(v) =>
+      | LabelLit(v) =>
         switch (abbreviate_label(v)) {
-        | `Label(s) => Label(s)
+        | `Label(s) => LabelLit(s)
         | `Invalid(s) => Invalid(s)
         }
       | Atom(Int(n)) => wrap_or(Atom(Int(n)), Bigint.to_string(n))

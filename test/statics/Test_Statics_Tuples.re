@@ -803,7 +803,10 @@ let tests = (
         FIError.(
           Exp.(
             let_(
-              Pat.label(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a"),
+              Pat.label_lit(
+                ~ann=Some(Marks([UnexpectedLabelSort("a")])),
+                "a",
+              ),
               int(1),
               int(2),
             )

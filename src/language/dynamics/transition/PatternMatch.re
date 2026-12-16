@@ -52,7 +52,7 @@ let match_pattern =
     | None => IndetMatch
     }
   | Var(x) => Matches([(x, d)])
-  | Label(name) =>
+  | LabelLit(name) =>
     let* name' = Unboxing.unbox(Label, d);
     LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
   | Tuple(ps) =>

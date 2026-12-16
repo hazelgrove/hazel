@@ -118,7 +118,7 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
       | Var => var("x")
       | Tuple => tuple([])
       | Cons => cons(empty_hole(), empty_hole())
-      | Label => label("label")
+      | LabelLit => label_lit("label")
       | Parens => parens(empty_hole())
       | ApCons => ap(constructor("A", None), empty_hole())
       | ApFunc => ap(empty_hole(), empty_hole())

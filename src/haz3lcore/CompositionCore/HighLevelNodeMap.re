@@ -221,7 +221,7 @@ module Namer = {
     switch (pat.term) {
     | Var(name)
     | Constructor(name, _)
-    | Label(name) => name
+    | LabelLit(name) => name
     | Parens(pat)
     | Asc(pat, _) => mk_name_from_pat(pat)
     | Cons(pat1, pat2) =>

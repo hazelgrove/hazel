@@ -1083,7 +1083,7 @@ let decide =
           )
         | Invalid(_)
         | Parens(_)
-        | Label(_)
+        | LabelLit(_)
         | Projector(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
@@ -1278,7 +1278,7 @@ let decide =
             ~fallback=basic,
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
-        | Label(_)
+        | LabelLit(_)
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
@@ -1529,7 +1529,7 @@ let decide =
       | _ => basic(ListPat.cons(~hd_id, ~tl_id))
       };
     | Var(v) => get_message(TerminalPat.var(v))
-    | Label(name) => get_message(LabelTerm.labels(name))
+    | LabelLit(name) => get_message(LabelTerm.labels(name))
     | Tuple(entries) =>
       switch (indicated_labeled_entry(~indicated, entries)) {
       /* the cursor is on this labeled entry's `=` */

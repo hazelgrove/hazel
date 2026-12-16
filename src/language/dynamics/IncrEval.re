@@ -262,7 +262,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Wild
     | Invalid(_)
     | Atom(_)
-    | Label(_)
+    | LabelLit(_)
     | Constructor(_) => []
     | Var(name) => [
         (

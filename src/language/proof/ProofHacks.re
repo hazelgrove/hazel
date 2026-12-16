@@ -91,7 +91,7 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Cons(e1, e2) => rewrap(Cons(exp_to_pat(e1), exp_to_pat(e2)))
   | Var(x) => rewrap(Var(x))
   | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(exp_to_pat), xs)))
-  | LabelLit(l) => rewrap(Label(l))
+  | LabelLit(l) => rewrap(LabelLit(l))
   | Parens(e) => rewrap(Parens(exp_to_pat(e)))
   | Projector(data, e) => rewrap(Projector(data, exp_to_pat(e)))
   | Ap(_, e1, e2) => rewrap(Ap(exp_to_pat(e1), exp_to_pat(e2)))
@@ -151,7 +151,7 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | Projector(data, e) => rewrap(Projector(data, pat_to_exp(e)))
   | Ap(e1, e2) => rewrap(Ap(Forward, pat_to_exp(e1), pat_to_exp(e2)))
   | Asc(e, t1) => rewrap(Asc(pat_to_exp(e), t1))
-  | Label(l) => rewrap(LabelLit(l))
+  | LabelLit(l) => rewrap(LabelLit(l))
   };
 };
 
@@ -180,7 +180,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
           custom_statics: None,
         });
       Some([entry]);
-    | Label(name) =>
+    | LabelLit(name) =>
       Typ.equal(ty, Label(name) |> Typ.temp) ? Some([]) : None
     | Tuple(l1) =>
       let (l1, ts) =
@@ -263,7 +263,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
     get_inductive_hypotheses_inner(m, t, e1)
     @ get_inductive_hypotheses_inner(m, t, e2)
   | Asc(e, _) => get_inductive_hypotheses_inner(m, t, e)
-  | Label(_) => []
+  | LabelLit(_) => []
   };
 }
 and get_inductive_hypotheses_inner' = (m, t, pat) => {
@@ -290,7 +290,7 @@ and get_inductive_hypotheses_inner = (m, t, pat) =>
   | Cons(_)
   | Var(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Ap(_) => get_inductive_hypotheses_inner'(m, t, pat)
   };
 

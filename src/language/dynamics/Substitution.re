@@ -149,7 +149,7 @@ and in_pat =
   | EmptyHole => (env_acc, p)
   | MultiHole(_) => (env_acc, p)
   | Constructor(_, _) => (env_acc, p)
-  | Label(_) => (env_acc, p)
+  | LabelLit(_) => (env_acc, p)
 
   // Containers: recurse one at a time
   | Parens(p1) =>

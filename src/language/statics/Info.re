@@ -473,7 +473,7 @@ let is_label = (info: t): bool =>
   switch (info) {
   | InfoTyp({user_term: {term: Label(_), _}, _})
   | InfoExp({user_term: {term: LabelLit(_), _}, _})
-  | InfoPat({user_term: {term: Label(_), _}, _})
+  | InfoPat({user_term: {term: LabelLit(_), _}, _})
   | InfoLabel(_) => true
   | _ => false
   };

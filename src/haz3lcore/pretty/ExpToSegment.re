@@ -311,7 +311,7 @@ let external_precedence_pat = (dp: Pat.t) =>
   | Var(_)
   | Atom(Bool(_) | Int(_) | SInt(_) | Float(_) | String(_) | Nat(_))
   | Constructor(_)
-  | Label(_) => Precedence.max
+  | LabelLit(_) => Precedence.max
 
   // Same goes for forms which are already surrounded
   | ListLit(_)
@@ -806,7 +806,7 @@ and parenthesize_pat =
       |> rewrap;
     already_paren || !should_auto_wrap_tuple
       ? inner : Parens(inner) |> Pat.fresh;
-  | Label(_) => pat
+  | LabelLit(_) => pat
   | ListLit(ps) =>
     ListLit(
       ps
@@ -2716,7 +2716,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
           ),
         ),
     );
-  | Label(l) =>
+  | LabelLit(l) =>
     wrap(
       pat,
       text_to_pretty(

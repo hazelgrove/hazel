@@ -797,7 +797,7 @@ and Pat: {
     | ConsPat(p1, p2) => cons(of_menhir_ast(p1), of_menhir_ast(p2))
     | EmptyHolePat => empty_hole()
     | WildPat => wild()
-    | LabelPat(s) => label(s)
+    | LabelPat(s) => label_lit(s)
     | TupLabelPat(_) => tuple_entries([entry_of_menhir_ast(pat)])
     | ListPat(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | IndicationPat(p) => {
@@ -851,7 +851,7 @@ and Pat: {
       )
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
-    | Label(s) => LabelPat(s)
+    | LabelLit(s) => LabelPat(s)
     | Projector(_, p) => of_core(p)
     };
   }

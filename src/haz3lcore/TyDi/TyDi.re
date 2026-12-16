@@ -122,7 +122,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     )
   | InfoLabel(_)
   | InfoExp({cls: Exp(LabelLit), _})
-  | InfoPat({cls: Pat(Label), _})
+  | InfoPat({cls: Pat(LabelLit), _})
   | InfoTyp({cls: Typ(Label), _}) => []
   | _ =>
     /* When the expected type is unknown (e.g., no type annotation),

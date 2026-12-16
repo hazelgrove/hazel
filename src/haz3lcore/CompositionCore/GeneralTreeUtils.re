@@ -249,7 +249,7 @@ let rec var_names_of_pat = (pat: Pat.t): list(string) => {
   | Wild
   | Atom(_)
   | Constructor(_, _)
-  | Label(_)
+  | LabelLit(_)
   | Projector(_, _) => []
   };
 };

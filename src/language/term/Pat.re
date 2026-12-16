@@ -9,7 +9,7 @@ type cls =
   | Constructor
   | Cons
   | Var
-  | Label
+  | LabelLit
   | Tuple
   | Parens
   | Projector
@@ -57,7 +57,7 @@ let rec strip_wrappers = (p: t): t =>
   | Cons(_)
   | Var(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Ap(_)
   | Asc(_) => p
   };
@@ -77,7 +77,7 @@ let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   | Cons(_)
   | Var(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Ap(_) => None
   };
 
@@ -92,7 +92,7 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | Constructor(_) => Constructor
   | Cons(_) => Cons
   | Var(_) => Var
-  | Label(_) => Label
+  | LabelLit(_) => LabelLit
   | Tuple(_) => Tuple
   | Parens(_) => Parens
   | Projector(_) => Projector
@@ -115,7 +115,7 @@ let show_cls: cls => string =
   | Constructor => "Constructor"
   | Cons => "Cons"
   | Var => "Variable binding"
-  | Label => "Label"
+  | LabelLit => "Label literal"
   | Tuple => "Tuple"
   | Parens => "Parenthesized pattern"
   | Projector => "Projector"
@@ -137,7 +137,7 @@ let rec is_var = (pat: t): option(Var.t) => {
   | ListLit(_)
   | Cons(_, _)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Constructor(_)
   | Ap(_) => None
   };
@@ -155,7 +155,7 @@ let rec is_tuple_of_vars = (pat: t) =>
       |> List.for_all(~f=entry =>
            entry |> TupleEntry.value |> is_var |> Option.is_some
          )
-    | Label(_)
+    | LabelLit(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -182,7 +182,7 @@ let rec get_var = (pat: t) => {
   | Atom(_)
   | ListLit(_)
   | Cons(_, _)
-  | Label(_)
+  | LabelLit(_)
   | Tuple(_)
   | Constructor(_)
   | Ap(_) => None
@@ -198,7 +198,7 @@ let rec get_num_of_vars = (pat: t) =>
     | Projector(_, pat)
     | Asc(pat, _) => get_num_of_vars(pat)
     | Tuple(pats) => is_tuple_of_vars(pat) ? Some(List.length(pats)) : None
-    | Label(_)
+    | LabelLit(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -227,7 +227,7 @@ let rec bindings = (dp: t): Binding.s =>
   | Wild
   | Invalid(_)
   | Atom(_)
-  | Label(_)
+  | LabelLit(_)
   | Constructor(_) => []
   | Asc(y, _)
   | Parens(y)

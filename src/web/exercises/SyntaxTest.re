@@ -43,7 +43,7 @@ let rec find_in_let =
   | (Var(_), _)
   | (Tuple(_), _)
   | (
-      EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) | Label(_) |
+      EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) | LabelLit(_) |
       ListLit(_) |
       Constructor(_) |
       Cons(_, _) |
@@ -149,7 +149,7 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
   | Invalid(_)
   | MultiHole(_)
   | Atom(_)
-  | Label(_)
+  | LabelLit(_)
   | Constructor(_) => false
   | Cons(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)
