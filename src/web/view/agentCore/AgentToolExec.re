@@ -80,7 +80,8 @@ let mk_diff =
       | None =>
         switch (CachedStatics.for_zipper(~settings, z, old_statics)) {
         | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
-        | _ => CompositionGo.Public.mk_statics(z)
+        | Some(_)
+        | None => CompositionGo.Public.mk_statics(z)
         }
       };
     switch (
