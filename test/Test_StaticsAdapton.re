@@ -934,6 +934,16 @@ let experiment = () => {
             let analyzed = DefStatics.last_analyzed^;
             let summed = DefStatics.summed^;
             let (sum_ms, graft_ms) = (DefStatics.sum_ms^, DefStatics.graft_ms^);
+            /* (the same edit twice more, from the same previous result: calc is a function of its arguments,
+               so a difference in time between the three is the machine's, a collection say, not the algorithm's) */
+            let (_, ds_ms2) =
+              time(() =>
+                DefStatics.calc(~settings=CoreSettings.on, ~prev=ds0, e1)
+              );
+            let (_, ds_ms3) =
+              time(() =>
+                DefStatics.calc(~settings=CoreSettings.on, ~prev=ds0, e1)
+              );
             /* (its errors against a cold run's, outside the clock: the same ids, or a difference counted) */
             let cold = DefStatics.calc(~settings=CoreSettings.on, e1);
             let same =
@@ -943,7 +953,7 @@ let experiment = () => {
               );
             print_endline(
               Printf.sprintf(
-                "STATICS-DEFSTATICS shape=%s n=%d defs=%d edit=%s k=%d ds_ms=%.2f analyzed=%d summed=%d sum_ms=%.2f graft_ms=%.2f errors_agree=%b",
+                "STATICS-DEFSTATICS shape=%s n=%d defs=%d edit=%s k=%d ds_ms=%.2f analyzed=%d summed=%d sum_ms=%.2f graft_ms=%.2f errors_agree=%b ds_ms2=%.2f ds_ms3=%.2f",
                 shape,
                 n,
                 2 * n,
@@ -955,6 +965,8 @@ let experiment = () => {
                 sum_ms,
                 graft_ms,
                 same,
+                ds_ms2,
+                ds_ms3,
               ),
             );
           },
