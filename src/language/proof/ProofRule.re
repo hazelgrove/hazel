@@ -76,6 +76,29 @@ let conclusion_exp = (rule: t): Exp.t =>
   | Other(e) => e
   };
 
+/* The statement under the binders: the assumptions as a `==>` chain onto
+ * the conclusion. */
+let core_exp = (rule: t): Exp.t =>
+  List.fold_right(
+    ~f=(a, acc) => Exp.fresh(BinOp(Bool(Implies), a, acc)),
+    rule.assumptions,
+    ~init=conclusion_exp(rule),
+  );
+
+/* The whole statement read as one boolean fact, so that `A ==> l == r`
+ * rewrites an instance of itself to `true`. */
+let whole_statement = (rule: t): option(t) =>
+  switch (rule.conclusion) {
+  | Equality(_, _)
+  | BoolFact(_) =>
+    Some({
+      bindings: rule.bindings,
+      assumptions: [],
+      conclusion: BoolFact(core_exp(rule)),
+    })
+  | Other(_) => None
+  };
+
 // Instantiating a binder
 
 /* Eliminate the quantifier over `x` in a proposition by substituting
