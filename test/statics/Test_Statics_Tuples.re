@@ -63,17 +63,20 @@ module ShapeMessages = {
 
 /* An unannotated tuple pattern takes its labels from the definition, as
    it does from a variable's type (7h3kk1d, #2049) */
+/* An open entry of the analyzed type (an unknown one, or one with an
+   unknown label) may take a label the type lacks; an explicitly unlabeled
+   one may not (2782/F38) */
 module LetPatternLabels = {
-  let no_marks = (name, src) =>
+  let marks = (name, src, expected) =>
     test_case(name, `Quick, () =>
       check(
         Alcotest.list(Alcotest.string),
-        "marks",
-        [],
-        List.concat_map(~f=snd, errors(statics(parse_exp(src))))
-        |> List.map(~f=Mark.show),
+        "messages",
+        expected,
+        messages(statics(parse_exp(src))),
       )
     );
+  let no_marks = (name, src) => marks(name, src, []);
 
   let tests = [
     no_marks(
@@ -83,6 +86,39 @@ module LetPatternLabels = {
     no_marks(
       "A tuple pattern takes a variable definition's labels",
       "let t = (a=1, b=2) in let (a, b) = t in a",
+    ),
+    no_marks(
+      "A partly labeled tuple pattern takes the label it lacks",
+      "let (a, b=b) = (a=1, b=2) in a",
+    ),
+    no_marks(
+      "A nested tuple pattern takes a literal definition's labels",
+      "let ((a, b), c) = ((a=1, b=2), c=3) in a",
+    ),
+    no_marks("A tuple of unknowns takes labels", "(a=1, b=2) : (?, ?)"),
+    no_marks(
+      "An unknown entry takes the label its type lacks",
+      "(a=1, b=2) : (?, b=Int)",
+    ),
+    no_marks(
+      "An entry with an unknown label takes the label its type lacks",
+      "(a=1, b=2) : (?=Int, b=Int)",
+    ),
+    marks(
+      "Explicitly unlabeled patterns take no labels",
+      "let (_=a, _=b) = (a=1, b=2) in a",
+      [
+        "Unexpected label a; no labels were expected",
+        "Unexpected label b; no labels were expected",
+      ],
+    ),
+    marks(
+      "More labels than open entries are marked",
+      "let (_=a, b) = (a=1, b=2) in a",
+      [
+        "Unexpected label a; no labels were expected",
+        "Unexpected label b; no labels were expected",
+      ],
     ),
   ];
 };

@@ -70,7 +70,7 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
     switch (inferred_label) {
     | Some(label) => [label]
     | None =>
-      LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana)
+      LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)
       |> Option.value(~default=[])
     };
   let entries = (labels, strategy) =>

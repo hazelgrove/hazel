@@ -34,29 +34,61 @@ let check_label =
   | MultiHole(_) => ([], Some(Label.temp(EmptyHole)))
   };
 
-/* Compute expected labels from an analysis type. */
-let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
+/* The known labels of the product [ana], if it is one, and how many of
+   its entries are open: an unknown one, or one with an unknown label (not
+   an explicitly unlabeled one), which may take any label */
+let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
-  /* An unannotated pattern such as (a, b) synthesizes unlabeled unknowns:
-     they say nothing about labels, so the tuple keeps its own */
-  | Prod([_, ..._] as ts)
-      when
-        List.for_all(ts, ~f=t =>
-          switch (t) {
-          | Unlabeled({term: Unknown(SynSwitch), _}) => true
-          | Unlabeled(_)
-          | Labeled(_) => false
-          }
-        ) =>
-    None
   | Prod(ts) =>
-    Some(
+    let names =
       List.filter_map(
         ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
         ts,
-      ),
-    )
-  | _ => None
+      );
+    let open_entries =
+      List.count(ts, ~f=t =>
+        switch (Typ.match_tup_optional_label(t)) {
+        | Some((None, _)) => true
+        | Some((Some(_), _))
+        | None => false
+        }
+      );
+    Some((names, open_entries));
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
+/* The known labels of the product [ana], if it is one */
+let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
+  product_labels(ctx, ana) |> Option.map(~f=fst);
+
+/* The labels a tuple with the written [labels], analyzed against [ana],
+   may have, if they are known. An open entry of [ana] may take a label
+   [ana] lacks: while the tuple has no more such labels than [ana] has open
+   entries, this is None and the tuple's type says whether they fit. None
+   too when [ana] is not a product. */
+let expected_labels_of_ana =
+    (ctx: Ctx.t, ana: Typ.t, ~labels: list(string)): option(list(string)) =>
+  switch (product_labels(ctx, ana)) {
+  | Some((names, open_entries)) =>
+    let lacked =
+      List.count(labels, ~f=l => !List.mem(names, l, ~equal=String.equal));
+    open_entries > 0 && lacked <= open_entries ? None : Some(names);
+  | None => None
   };
 
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their

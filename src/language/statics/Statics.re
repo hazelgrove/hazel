@@ -969,7 +969,11 @@ and uexp_to_info_map =
 
     | Tuple(es) =>
       let expected_labels =
-        LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana);
+        LabeledTupleStaticsHelpers.expected_labels_of_ana(
+          ctx,
+          ana,
+          ~labels=List.filter_map(~f=TupleEntry.known_label_name, es),
+        );
       let original_labels = List.map(~f=TupleEntry.known_label_name, es);
       /* Entries whose label the expected tuple does not have are marked on
          their labels (InvalidLabel), and expect nothing. If the tuple fits
@@ -1668,7 +1672,11 @@ and uexp_to_info_map =
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       let expected_labels =
-        LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in);
+        LabeledTupleStaticsHelpers.expected_labels_of_ana(
+          ctx,
+          ty_in,
+          ~labels=List.filter_map(~f=TupleEntry.known_label_name, args),
+        );
       let duplicate_labels =
         LabeledTuple.get_duplicate_labels(TupleEntry.get_label, args);
       let m =
@@ -3242,7 +3250,11 @@ and upat_to_info_map =
 
     | Tuple(ps) =>
       let expected_labels =
-        LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana);
+        LabeledTupleStaticsHelpers.expected_labels_of_ana(
+          ctx,
+          ana,
+          ~labels=List.filter_map(~f=TupleEntry.known_label_name, ps),
+        );
       let original_labels = List.map(~f=TupleEntry.known_label_name, ps);
       /* Line the entries up with the analyzed type; an unlabeled entry
          matched to a labeled field records the label it is inferred to have */
@@ -3314,6 +3326,17 @@ and upat_to_info_map =
                     ~duplicate_labels,
                     l,
                   );
+                /* The pattern's type keeps an explicit non-label: unlike a
+                   plain entry, it takes no label from what it matches
+                   (LabeledTupleStaticsHelpers.expected_labels_of_ana) */
+                let label_ty =
+                  switch (l.term) {
+                  | ExplicitNonlabel => Some(Label.temp(ExplicitNonlabel))
+                  | Label(_)
+                  | Invalid(_)
+                  | EmptyHole
+                  | MultiHole(_) => label_ty
+                  };
                 let (_, m) =
                   label_to_info_map(
                     ~ctx,
