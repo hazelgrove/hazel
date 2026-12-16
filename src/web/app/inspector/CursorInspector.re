@@ -1253,7 +1253,55 @@ let mod_view =
   switch (Mark.highest(marks)) {
   | Some(InexhaustiveMatch(_, example)) =>
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
-  | Some(_) => div_err([text("Type error")])
+  | Some(
+      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      LabelNotFound(_) |
+      ModuleMissingMembers(_) |
+      ModuleExtraMembers(_) |
+      ModuleMemberNotFound(_) |
+      ModuleMemberIsType(_) |
+      SigDuplicateMember(_) |
+      SigLetNotAName |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      ModuleTypeMemberMismatch(_) |
+      BadToken(_) |
+      BadLabel(_) |
+      InvalidLabel(_) |
+      UnexpectedLabelSort(_) |
+      ExplicitNonlabel |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TypFreeTypeVariable(_) |
+      TypDuplicateConstructor(_) |
+      TypDuplicateLabels(_) |
+      TypWantTypeFoundAp |
+      TypWantLabel |
+      TypWantProduct(_) |
+      ModuleTypeMemberNotFound(_) |
+      TypWantModule(_) |
+      TypFreePathRoot(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      TupleLabelError(_) |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      IsMulti |
+      DuplicateLabel(_) |
+      DuplicateVar(_),
+    ) =>
+    div_err([text("Type error")])
   | None =>
     /* The member the item declares, `x : Int` or `T = Bool`; an item
        binding a pattern that is not a name shows its class instead (the
@@ -1383,7 +1431,54 @@ let sig_view =
     div_err([
       text("Not a member name: a signature declares members one at a time"),
     ])
-  | Some(_) => div_err([text("Signature error")])
+  | Some(
+      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      LabelNotFound(_) |
+      ModuleMissingMembers(_) |
+      ModuleExtraMembers(_) |
+      ModuleMemberNotFound(_) |
+      ModuleMemberIsType(_) |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      ModuleTypeMemberMismatch(_) |
+      BadToken(_) |
+      BadLabel(_) |
+      InvalidLabel(_) |
+      UnexpectedLabelSort(_) |
+      ExplicitNonlabel |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TypFreeTypeVariable(_) |
+      TypDuplicateConstructor(_) |
+      TypDuplicateLabels(_) |
+      TypWantTypeFoundAp |
+      TypWantLabel |
+      TypWantProduct(_) |
+      ModuleTypeMemberNotFound(_) |
+      TypWantModule(_) |
+      TypFreePathRoot(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      TupleLabelError(_) |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      IsMulti |
+      DuplicateLabel(_) |
+      DuplicateVar(_),
+    ) =>
+    div_err([text("Signature error")])
   };
 
 let view_of_info = (~globals, ci): list(Node.t) => {
