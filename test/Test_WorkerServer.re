@@ -319,7 +319,7 @@ let test_held_dropped_on_failure = () =>
 
 let test_held_bound = () =>
   test_case(
-    "the worker holds at most max_keys caches",
+    "the worker holds at most max_keys caches with LRU eviction",
     `Quick,
     () => {
       WorkerServer.Held.clear();
@@ -351,11 +351,49 @@ let test_held_bound = () =>
       );
       check(
         bool,
-        "and the others are dropped",
+        "only the least-recently-used key is evicted",
         true,
-        List.for_all(
-          List.init(max, ~f=i => string_of_int(i + 1)),
-          ~f=nothing_held,
+        nothing_held("2"),
+      );
+      check(
+        bool,
+        "the refreshed first key is still held",
+        false,
+        nothing_held("1"),
+      );
+      check(
+        bool,
+        "the newest key is still held",
+        false,
+        nothing_held(string_of_int(max)),
+      );
+      /* Held.find alone promotes a key past the next eviction. */
+      ignore(WorkerServer.Held.find(~doc="", "3"));
+      keep("two more");
+      check(
+        bool,
+        "find promotes a key past eviction",
+        false,
+        nothing_held("3"),
+      );
+      check(
+        bool,
+        "the next least-recently-used key is evicted instead",
+        true,
+        nothing_held("4"),
+      );
+      check(
+        bool,
+        "the newly kept key is held",
+        false,
+        nothing_held("two more"),
+      );
+      check(
+        bool,
+        "and all remaining keys stay held",
+        true,
+        List.for_all(List.init(max - 4, ~f=i => string_of_int(i + 5)), ~f=k =>
+          !nothing_held(k)
         ),
       );
     },

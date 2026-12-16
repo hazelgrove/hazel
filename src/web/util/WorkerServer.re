@@ -255,27 +255,27 @@ let evaluate_sync =
 
 /* The incremental cache for each document and key: completed entries are
    merged in as slices stream, replaced with the live set when a run finishes,
-   and cleared on error. The key's next request evaluates against it; responses
-   leave it out. */
+   and cleared on error. Bounded to `max_keys` entries with LRU eviction. The
+   key's next request evaluates against it; responses leave it out. */
 module Held = {
   let max_keys = 32;
-  let table:
-    Stdlib.Hashtbl.t((string, key), Language.EvaluatorState.incr_eval) =
-    Stdlib.Hashtbl.create(8);
+  module Table = Core.Hash_queue.Make(Core.Tuple.Hashable_t(String, String));
+  let table: Table.t(Language.EvaluatorState.incr_eval) =
+    Table.create(~size=8, ());
 
-  let clear = () => Stdlib.Hashtbl.reset(table);
+  let clear = () => Table.clear(table);
 
   let find = (~doc: string, key: key): Language.EvaluatorState.incr_eval =>
-    Stdlib.Hashtbl.find_opt(table, (doc, key))
+    Table.lookup_and_move_to_back(table, (doc, key))
     |> Option.value(~default=Language.IncrEval.empty);
 
   let set =
       (~doc: string, key: key, incr_eval: Language.EvaluatorState.incr_eval) => {
-    if (Stdlib.Hashtbl.length(table) >= max_keys
-        && !Stdlib.Hashtbl.mem(table, (doc, key))) {
-      Stdlib.Hashtbl.reset(table);
+    ignore(Table.remove(table, (doc, key)));
+    if (Table.length(table) >= max_keys) {
+      Table.drop_front(table);
     };
-    Stdlib.Hashtbl.replace(table, (doc, key), incr_eval);
+    Table.enqueue_back_exn(table, (doc, key), incr_eval);
   };
 
   /* Merges completed entries streamed by an in-flight slice into the held
@@ -316,7 +316,7 @@ module Held = {
         },
       ));
     | Error(_) =>
-      Stdlib.Hashtbl.remove(table, (doc, key));
+      ignore(Table.remove(table, (doc, key)));
       response;
     };
 };
