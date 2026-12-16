@@ -6726,6 +6726,118 @@ let goto_uses_tests = [
       );
     },
   ),
+  test_case(
+    "keyboard: editor bindings take precedence over Shift+F-key debug console",
+    `Quick,
+    () => {
+      let mk_key = (~shift, name): Key.t => {
+        key: Key.D(name),
+        code: name,
+        sys: Key.PC,
+        shift,
+        meta: Key.Up,
+        ctrl: Key.Up,
+        alt: Key.Up,
+      };
+      let shift_f11 = mk_key(~shift=Key.Down, "F11");
+      let shift_f1 = mk_key(~shift=Key.Down, "F1");
+      let shift_f12 = mk_key(~shift=Key.Down, "F12");
+      let shift_f10 = mk_key(~shift=Key.Down, "F10");
+      check(
+        option(string),
+        "Shift+F11 is a debug console key",
+        Some("F11"),
+        Web.Keyboard.debug_console_key(shift_f11),
+      );
+      check(
+        option(string),
+        "Shift+F1 is a debug console key",
+        Some("F1"),
+        Web.Keyboard.debug_console_key(shift_f1),
+      );
+      check(
+        option(string),
+        "plain F1 is not a debug console key",
+        None,
+        Web.Keyboard.debug_console_key(mk_key(~shift=Key.Up, "F1")),
+      );
+      check(
+        bool,
+        "Shift+F11 is unbound in Keyboard.handle_key_event",
+        true,
+        Option.is_none(Web.Keyboard.handle_key_event(shift_f11)),
+      );
+      let model =
+        Web.CodeWithStatics.Model.mk(
+          Editor.Model.mk(~root=Exp, parse_zipper("let ¦x = 1 in x")),
+        );
+      let dispatch = (k: Key.t) =>
+        Web.CodeEditable.Selection.handle_key_event(~selection=(), model, k);
+      check(
+        bool,
+        "Shift+F12 dispatches Perform(CycleUsesOfIndicatedBinding)",
+        true,
+        switch (dispatch(shift_f12)) {
+        | Some(Web.CodeEditable.Update.Perform(a)) =>
+          Action.equal(a, Move(Goal(CycleUsesOfIndicatedBinding)))
+        | Some(
+            Web.CodeEditable.Update.TAB |
+            Web.CodeEditable.Update.ContextMenu(_) |
+            Web.CodeEditable.Update.DebugConsole(_),
+          )
+        | None => false
+        },
+      );
+      check(
+        bool,
+        "Shift+F11 falls back to DebugConsole",
+        true,
+        switch (dispatch(shift_f11)) {
+        | Some(Web.CodeEditable.Update.DebugConsole("F11")) => true
+        | Some(
+            Web.CodeEditable.Update.DebugConsole(_) |
+            Web.CodeEditable.Update.Perform(_) |
+            Web.CodeEditable.Update.TAB |
+            Web.CodeEditable.Update.ContextMenu(_),
+          )
+        | None => false
+        },
+      );
+      check(
+        bool,
+        "Shift+F1 falls back to DebugConsole",
+        true,
+        switch (dispatch(shift_f1)) {
+        | Some(Web.CodeEditable.Update.DebugConsole("F1")) => true
+        | Some(
+            Web.CodeEditable.Update.DebugConsole(_) |
+            Web.CodeEditable.Update.Perform(_) |
+            Web.CodeEditable.Update.TAB |
+            Web.CodeEditable.Update.ContextMenu(_),
+          )
+        | None => false
+        },
+      );
+      check(
+        bool,
+        "Shift+F10 still opens ContextMenu",
+        true,
+        switch (dispatch(shift_f10)) {
+        | Some(Web.CodeEditable.Update.ContextMenu(Open)) => true
+        | Some(
+            Web.CodeEditable.Update.ContextMenu(
+              Toggle | Close | Up | Down | EnterSubmenu(_) | BackSubmenu |
+              SetSelected(_),
+            ) |
+            Web.CodeEditable.Update.Perform(_) |
+            Web.CodeEditable.Update.TAB |
+            Web.CodeEditable.Update.DebugConsole(_),
+          )
+        | None => false
+        },
+      );
+    },
+  ),
   /* With a selection: the move unselects to the focus, then goes from
      there; if there is nowhere to go it still unselects (no Cant_move),
      as Goto definition does */

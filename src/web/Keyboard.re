@@ -3,6 +3,16 @@ open Util;
 
 let is_f_key = s => StringUtil.(match(regexp("^F[0-9][0-9]*$"), s));
 
+/* Shift-only F-key fallback for the debug console, used only when
+ * handle_key_event does not bind the key. */
+let debug_console_key = (k: Key.t): option(string) =>
+  switch (k) {
+  | {key: D(key), sys: Mac | PC, shift: Down, meta: Up, ctrl: Up, alt: Up, _}
+      when is_f_key(key) =>
+    Some(key)
+  | {key: D(_) | U(_), sys: Mac | PC, _} => None
+  };
+
 let meta = (): string => {
   let sys = Util.Os.is_mac^ ? Util.Key.Mac : PC;
   switch (sys) {

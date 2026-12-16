@@ -460,20 +460,13 @@ module Selection = {
     /* Shift+F10 opens context menu (VS Code convention) */
     | {key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _} =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
-    | {
-        key: D(key),
-        sys: Mac | PC,
-        shift: Down,
-        meta: Up,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-        /* Shift+F12 is Go to Next Use */
-        when Keyboard.is_f_key(key) && key != "F12" =>
-      Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
+      switch (Keyboard.handle_key_event(k)) {
+      | Some(a) => Some(Update.Perform(a))
+      | None =>
+        Keyboard.debug_console_key(k)
+        |> Option.map(~f=key => Update.DebugConsole(key))
+      };
 
   let handle_key_event = (~selection, model: Model.t, key: Key.t) =>
     /* Context menu key dispatch (Escape/ArrowUp/ArrowDown/Enter) is handled
