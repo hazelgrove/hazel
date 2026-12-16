@@ -1087,45 +1087,42 @@ module Transition = (EV: EV_MODE) => {
       switch (l.term) {
       | Label(name) =>
         switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
-        | Matches(d1'') =>
-          switch (DHExp.term_of(d1'')) {
-          | Tuple(ds) =>
-            let projected =
-              List.filter_map(ds, ~f=entry =>
-                Option.equal(
-                  String.equal,
-                  TupleEntry.known_label_name(entry),
-                  Some(name),
-                )
-                  ? Some(TupleEntry.value(entry)) : None
-              );
+        | Matches(Entries(ds)) =>
+          let projected =
+            List.filter_map(ds, ~f=entry =>
+              Option.equal(
+                String.equal,
+                TupleEntry.known_label_name(entry),
+                Some(name),
+              )
+                ? Some(TupleEntry.value(entry)) : None
+            );
 
-            switch (projected) {
-            | [exp] =>
-              Step({
-                expr: exp,
-                side_effects: [],
-                kind: Dot,
-                /* d1 is req_final so all tuple elements are already values.
-                   Must be true to avoid re-entering evaluate on the projected
-                   value, which would trigger duplicate probe samples when the
-                   value carries a probe target ID. */
-                is_value: true,
-              })
-            | _ => Indet
-            };
-          | ListLit(ds) =>
-            let mapped = List.map(~f=d => generated(Dot(d, l)), ds);
-            let ls = generated(ListLit(mapped));
+          switch (projected) {
+          | [exp] =>
             Step({
-              expr: ls,
+              expr: exp,
               side_effects: [],
               kind: Dot,
-              is_value: false,
-            });
+              /* d1 is req_final so all tuple elements are already values.
+                 Must be true to avoid re-entering evaluate on the projected
+                 value, which would trigger duplicate probe samples when the
+                 value carries a probe target ID. */
+              is_value: true,
+            })
           | _ => Indet
-          }
-        | _ => Indet
+          };
+        | Matches(Elements(ds)) =>
+          let mapped = List.map(~f=d => generated(Dot(d, l)), ds);
+          let ls = generated(ListLit(mapped));
+          Step({
+            expr: ls,
+            side_effects: [],
+            kind: Dot,
+            is_value: false,
+          });
+        | IndetMatch
+        | DoesNotMatch => Indet
         }
 
       | Invalid(_)

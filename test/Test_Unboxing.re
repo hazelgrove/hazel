@@ -261,11 +261,20 @@ let tests = (
                 Unlabeled(asc(int(3), Typ.unknown(Internal))),
               ])
             );
+          let actual =
+            switch (unbox(LabeledTupleProjection("j"), orig)) {
+            | Matches(Entries(entries)) =>
+              Matches(Exp.tuple_entries(entries))
+            | Matches(Elements(elements)) =>
+              Matches(Exp.list_lit(elements))
+            | IndetMatch => IndetMatch
+            | DoesNotMatch => DoesNotMatch
+            };
           check(
             unboxed_testable(exp),
             "Dot projection of a labeled entry with a cast value",
             Matches(orig),
-            unbox(LabeledTupleProjection("j"), orig),
+            actual,
           );
         },
       ),

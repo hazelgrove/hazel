@@ -32,6 +32,12 @@ type unboxed_fun =
   | BuiltinFun(string)
   | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
 
+/* What a labeled projection reaches into: a tuple's entries, or the
+   elements of a list, each projected in turn */
+type projection_target =
+  | Entries(list(TupleEntry.t(DHExp.t)))
+  | Elements(list(DHExp.t));
+
 type unbox_request('a) =
   | Atom(Atom.kind('a)): unbox_request('a)
   | Label: unbox_request(string)
@@ -46,7 +52,8 @@ type unbox_request('a) =
   | Fun: unbox_request(unboxed_fun)
   | TupleElementPivot(LabeledTuple.label)
     : unbox_request((LabeledTuple.label, list(TupleEntry.t(DHExp.t))))
-  | LabeledTupleProjection(LabeledTuple.label): unbox_request(DHExp.t)
+  | LabeledTupleProjection(LabeledTuple.label)
+    : unbox_request(projection_target)
   | TupleEntries: unbox_request(list(TupleEntry.t(DHExp.t)));
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -80,10 +87,10 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | (Label, LabelLit(l)) => Matches(l)
     | (LabeledTupleProjection(l), Tuple(ds)) =>
       switch (TupleEntry.find(l, ds)) {
-      | Some(_) => Matches(expr) // Choosing to just return the original expression here
+      | Some(_) => Matches(Entries(ds))
       | None => IndetMatch // TODO Should this be DoesNotMatch?
       }
-    | (LabeledTupleProjection(_), ListLit(_)) => Matches(expr)
+    | (LabeledTupleProjection(_), ListLit(ds)) => Matches(Elements(ds))
     | (TupleElementPivot(l), Tuple(ds)) =>
       let pivot_value = entry =>
         switch (TupleEntry.label_status(entry)) {
