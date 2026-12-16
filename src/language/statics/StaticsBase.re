@@ -256,20 +256,27 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
     switch (Map.lookup(Pat.rep_id(p), m)) {
     | Some(Info.InfoPat(info)) =>
       Map.add_info(
-        IdTagged.ids(info.user_term),
+        Pat.info_ids(info.user_term),
         InfoPat({
           ...info,
           marks: info.marks @ extra,
         }),
         m,
       )
-    | _ => m
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
     }
   | Typ(t) =>
     switch (Map.lookup(Typ.rep_id(t), m)) {
     | Some(Info.InfoTyp(info)) =>
       Map.add_info(
-        IdTagged.ids(info.user_term),
+        Typ.info_ids(info.user_term),
         InfoTyp({
           ...info,
           marks: info.marks @ extra,
@@ -277,7 +284,14 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         }),
         m,
       )
-    | _ => m
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
     }
   | Label(l) =>
     switch (Map.lookup(Label.rep_id(l), m)) {
