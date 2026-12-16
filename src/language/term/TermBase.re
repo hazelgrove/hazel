@@ -435,6 +435,7 @@ and Exp: {
         | Label(_)
         | ExplicitNonlabel
         | Deferral(_)
+        | Wildcard(_)
         | Var(_)
         | LivelitName(_)
         | Undefined => term
