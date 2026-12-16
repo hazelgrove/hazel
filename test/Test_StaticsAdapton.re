@@ -206,7 +206,8 @@ let names_leaf = (it: DefStatics.item): names => {
         List.mem(it.d_used, name, ~equal=String.equal)
         || String.length(name) > 0
         && Char.equal(name.[0], '_')
-          ? [] : [(name, [id, ...DefStatics.fun_wrapper_ids(it.d_node, id)])];
+          ? []
+          : [(name, [id, ...DefStatics.fun_wrapper_ids(it.d_node, id)])];
       | _ => []
       }
     ),
@@ -216,23 +217,19 @@ let names_cat = (l: names, r: names): names => {
     r.nm_holes
       ? ([], [])
       : List.fold_left(
-          l.nm_pending,
-          ~init=([], []),
-          ~f=((sealed, pending), (name, ids)) =>
+          l.nm_pending, ~init=([], []), ~f=((sealed, pending), (name, ids)) =>
           List.mem(r.nm_free, name, ~equal=String.equal)
             ? (sealed, pending)
             : List.mem(r.nm_bound, name, ~equal=String.equal)
-                ? (ids @ sealed, pending) : (sealed, [(name, ids), ...pending])
+                ? (ids @ sealed, pending)
+                : (sealed, [(name, ids), ...pending])
         );
   {
     nm_free: s_union(l.nm_free, s_diff(r.nm_free, l.nm_bound, []), []),
     nm_bound: s_union(l.nm_bound, r.nm_bound, []),
     nm_holes: l.nm_holes || r.nm_holes,
     nm_sealed:
-      rcat(
-        r.nm_holes ? RE : rcat(l.nm_sealed, rleaf(sealed)),
-        r.nm_sealed,
-      ),
+      rcat(r.nm_holes ? RE : rcat(l.nm_sealed, rleaf(sealed)), r.nm_sealed),
     nm_pending: List.rev_append(pending, r.nm_pending),
   };
 };
@@ -347,13 +344,16 @@ let agg_suffix = (a: agg('s), k: int, cat: ('s, 's) => 's, empty: 's): 's => {
     i < 0
       ? empty
       : Option.value_map(a.ag_node[i], ~default=empty, ~f=Adapton.force);
-  let here = (c: int) => cat(Adapton.get(a.ag_cells[c]), sub(a.ag_right[c]));
+  let here = (c: int) =>
+    cat(Adapton.get(a.ag_cells[c]), sub(a.ag_right[c]));
   let rec go = (c: int, outer: 's) =>
     c < 0
       ? outer
       : k == c
           ? cat(here(c), outer)
-          : k < c ? go(a.ag_left[c], cat(here(c), outer)) : go(a.ag_right[c], outer);
+          : k < c
+              ? go(a.ag_left[c], cat(here(c), outer))
+              : go(a.ag_right[c], outer);
   go(a.ag_top, empty);
 };
 
@@ -373,11 +373,7 @@ let analyze = ((ctx, ann, p, def): (Ctx.t, IdTagged.IdTag.t, Pat.t, Exp.t)) => {
   item_mode^
     ? {
       let it =
-        DefStatics.calc_plain_item(
-          ~settings=CoreSettings.on,
-          ~ctx_in=ctx,
-          e,
-        );
+        DefStatics.calc_plain_item(~settings=CoreSettings.on, ~ctx_in=ctx, e);
       (
         it.d_map,
         it.d_ctx_out,
@@ -390,14 +386,14 @@ let analyze = ((ctx, ann, p, def): (Ctx.t, IdTagged.IdTag.t, Pat.t, Exp.t)) => {
       );
     }
     : {
-  let (_, _, m) =
-    Statics.uexp_to_info_map(~ctx, ~ancestors=[], e, Id.Map.empty);
-  let ctx_out =
-    switch (Id.Map.find(m, Exp.rep_id(hole))) {
-    | Some(info) => Info.ctx_of(info)
-    | None => ctx
-    };
-  (m, ctx_out, None);
+      let (_, _, m) =
+        Statics.uexp_to_info_map(~ctx, ~ancestors=[], e, Id.Map.empty);
+      let ctx_out =
+        switch (Id.Map.find(m, Exp.rep_id(hole))) {
+        | Some(info) => Info.ctx_of(info)
+        | None => ctx
+        };
+      (m, ctx_out, None);
     };
 };
 
@@ -457,7 +453,9 @@ let read_slot = x => {
 };
 
 let analyze_trie =
-    ((_trie, ann, p, def): (H.t(Ctx.entry), IdTagged.IdTag.t, Pat.t, Exp.t)) => {
+    (
+      (_trie, ann, p, def): (H.t(Ctx.entry), IdTagged.IdTag.t, Pat.t, Exp.t),
+    ) => {
   let ctx =
     List.fold_left(vars_of(def), ~init=ctx0, ~f=(ctx, x) =>
       switch (read_slot(x)) {
@@ -529,12 +527,12 @@ let check_step =
     switch (Stdlib.Hashtbl.find_opt(eager_index, id)) {
     | Some(i) =>
       let same =
-        switch (Array.get(eager_items^, i)) {
+        switch (eager_items^[i]) {
         | Some(q) => phys_equal(q, it)
         | None => false
         };
       if (!same) {
-        Array.set(eager_items^, i, Some(it));
+        eager_items^[i] = Some(it);
         eager_dirty := Int.max(eager_dirty^, i);
       };
     | None => ()
@@ -544,7 +542,10 @@ let check_step =
     ignore(Adapton.cell(Adapton.Symbol.text("names-" ++ id), nms));
     Id.Map.iteri(m, ~f=(~key, ~data: Info.t) =>
       ignore(
-        Adapton.cell(Adapton.Symbol.text("info-" ++ Id.to_string(key)), data),
+        Adapton.cell(
+          Adapton.Symbol.text("info-" ++ Id.to_string(key)),
+          data,
+        ),
       )
     );
   | None => ()
@@ -619,7 +620,8 @@ let setup_trie = (~k: int, e: Exp.t): trie_run => {
 
 /* the program's tail expression, analyzed as an item in the names it looks up: a thunk, re-run when one of them
    changes */
-let analyze_tail = ((_trie, tail): (H.t(Ctx.entry), Exp.t)): DefStatics.item => {
+let analyze_tail =
+    ((_trie, tail): (H.t(Ctx.entry), Exp.t)): DefStatics.item => {
   let ctx =
     List.fold_left(vars_of(tail), ~init=ctx0, ~f=(ctx, x) =>
       switch (read_slot(x)) {
@@ -640,23 +642,23 @@ let eager_pass = (r: trie_run, tail: Exp.t): unit => {
       (r.empty, tail),
     );
   let tail_same =
-    switch (Array.get(eager_items^, n)) {
+    switch (eager_items^[n]) {
     | Some(q) => phys_equal(q, tail_item)
     | None => false
     };
   if (!tail_same) {
-    Array.set(eager_items^, n, Some(tail_item));
+    eager_items^[n] = Some(tail_item);
     eager_dirty := n;
   };
   for (j in eager_dirty^ downto 0) {
-    switch (Array.get(eager_items^, j)) {
+    switch (eager_items^[j]) {
     | Some(it) =>
-      let below = j == n ? None : Array.get(eager_sums^, j + 1);
+      let below = j == n ? None : eager_sums^[j + 1];
       let parent =
         j == 0
           ? []
           : (
-            switch (Array.get(eager_items^, j - 1)) {
+            switch (eager_items^[j - 1]) {
             | Some(q) => [q.DefStatics.d_id]
             | None => []
             }
@@ -669,7 +671,7 @@ let eager_pass = (r: trie_run, tail: Exp.t): unit => {
           it,
           below,
         );
-      Array.set(eager_sums^, j, Some(s));
+      eager_sums^[j] = Some(s);
       eager_overlay :=
         List.fold_left(
           s.DefStatics.s_overlay, ~init=eager_overlay^, ~f=(m, (key, data)) =>
@@ -885,19 +887,22 @@ let experiment = () => {
       let large = String.equal(shape, "large");
       chain := String.equal(shape, "chain");
       let guard = (what, f) =>
-        if (String.equal(what, "parse") || String.equal(what, "dev")) {()} else
-        try(f()) {
-        | exn =>
-          print_endline(
-            Printf.sprintf(
-              "STATICS-ADAPTON-ERROR shape=%s n=%d defs=%d %s %s",
-              shape,
-              n,
-              2 * n,
-              what,
-              Exn.to_string(exn),
-            ),
-          )
+        if (String.equal(what, "parse") || String.equal(what, "dev")) {
+          ();
+        } else {
+          try(f()) {
+          | exn =>
+            print_endline(
+              Printf.sprintf(
+                "STATICS-ADAPTON-ERROR shape=%s n=%d defs=%d %s %s",
+                shape,
+                n,
+                2 * n,
+                what,
+                Exn.to_string(exn),
+              ),
+            )
+          };
         };
       let t_start = Stdlib.Sys.time();
       let progress = what =>
@@ -1044,7 +1049,10 @@ let experiment = () => {
               );
             let analyzed = DefStatics.last_analyzed^;
             let summed = DefStatics.summed^;
-            let (sum_ms, graft_ms) = (DefStatics.sum_ms^, DefStatics.graft_ms^);
+            let (sum_ms, graft_ms) = (
+              DefStatics.sum_ms^,
+              DefStatics.graft_ms^,
+            );
             /* (the same edit twice more, from the same previous result: calc is a function of its arguments,
                so a difference in time between the three is the machine's, a collection say, not the algorithm's) */
             let (_, ds_ms2) =
@@ -1059,8 +1067,14 @@ let experiment = () => {
             let cold = DefStatics.calc(~settings=CoreSettings.on, e1);
             let same =
               Poly.equal(
-                List.sort(DefStatics.all_error_ids(ds1), ~compare=Id.compare),
-                List.sort(DefStatics.all_error_ids(cold), ~compare=Id.compare),
+                List.sort(
+                  DefStatics.all_error_ids(ds1),
+                  ~compare=Id.compare,
+                ),
+                List.sort(
+                  DefStatics.all_error_ids(cold),
+                  ~compare=Id.compare,
+                ),
               );
             print_endline(
               Printf.sprintf(
@@ -1209,7 +1223,7 @@ let experiment = () => {
                     let eager_ok = {
                       let bad = ref(0);
                       List.iteri(cold.sums, ~f=(i, c: DefStatics.sum) =>
-                        switch (Array.get(eager_sums^, i)) {
+                        switch (eager_sums^[i]) {
                         | Some(q) =>
                           if (!(
                                 Poly.equal(

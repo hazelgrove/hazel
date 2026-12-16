@@ -5,20 +5,6 @@ name: Statics experiment
 on:
   push:
     branches: [ "statics-direct-binding-study" ]
-  workflow_dispatch:
-    inputs:
-      profile_only:
-        description: "only the CPU profiles (statics and MakeTerm), not the experiment"
-        type: boolean
-        default: false
-      shapes:
-        description: "which program shapes, comma-separated: small, large, chain"
-        type: string
-        default: "small,large"
-      verify:
-        description: "the node-by-node check after every edit (1), or none, for timing (0)"
-        type: string
-        default: "0"
 
 jobs:
   experiment:
@@ -32,11 +18,11 @@ jobs:
       - name: Build the test bundle (no instrumentation)
         run: dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
       - name: Run the experiment
-        if: ${{ !inputs.profile_only }}
+        shell: bash
         run: |
           lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' ' | sed 's/^/STATICS-MACHINE /'
           ulimit -s unlimited || ulimit -s 1000000
-          STATICS_SHAPES="${{ inputs.shapes }}" STATICS_VERIFY="${{ inputs.verify || '0' }}" STATICS_EXPERIMENT=1 node --trace-gc --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+          STATICS_SHAPES="small,large" STATICS_VERIFY="0" STATICS_EXPERIMENT=1 node --trace-gc --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
       - name: Validate all paired observations
         shell: bash
