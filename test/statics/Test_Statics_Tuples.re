@@ -120,6 +120,19 @@ module LetPatternLabels = {
         "Unexpected label b; no labels were expected",
       ],
     ),
+    no_marks(
+      "A tuple pattern's labels fill an annotation's unknown entries",
+      "let (a=x, b=y) : (?, ?) = (1, 2) in x + y",
+    ),
+    marks(
+      "More lacked labels than unknown entries are marked",
+      "(a=1, c=2) : (?, b=Int)",
+      [
+        "Missing label b; expecting label b",
+        "Unexpected label a; expecting label b",
+        "Unexpected label c; expecting label b",
+      ],
+    ),
   ];
 };
 
