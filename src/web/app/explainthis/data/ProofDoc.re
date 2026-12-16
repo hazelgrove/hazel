@@ -517,9 +517,9 @@ let have =
         sub_id: ProofHave1,
         term:
           mk_example(
-            "theorem t = forall a: Bool -> forall b: Bool -> a && b ==> b && a proof assume h = a && b => have ba = b && a proof rewrite and_comm end; rewrite h end => rewrite ba end in 0",
+            "theorem t = forall z: Int -> z > 0 ==> z * z != 0 proof assume pos = z > 0 => have nz = z != 0 proof rewrite nonzero_of_pos end => rewrite nonzero_mul end in 0",
           ),
-        message: "The subproof turns `b && a` into the assumption `h` with the builtin rule `and_comm`, and the rest of the proof can use it as `ba`.",
+        message: "The subproof derives `z != 0` from the assumption with the builtin rule `nonzero_of_pos`, and the rest of the proof can use it as `nz`. That fact closes both side conditions `z != 0` of `rewrite nonzero_mul`.",
       },
     ],
   };
