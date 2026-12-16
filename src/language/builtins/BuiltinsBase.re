@@ -288,7 +288,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
             ),
           );
         } else {
-          Some(float((Float.modf(m /. n) |> Float.Parts.fractional) *. n));
+          Some(float(Float.mod_float(m, n)));
         };
       }),
     custom_statics: None,
