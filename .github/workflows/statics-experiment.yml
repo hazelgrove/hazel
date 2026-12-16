@@ -4,7 +4,7 @@ name: Statics experiment
 # and kept as an artifact. The regular checks skip it (it runs only when STATICS_EXPERIMENT=1).
 on:
   push:
-    branches: [ "statics-adapton-experiment", "statics-defstatics-adapton" ]
+    branches: [ "statics-direct-binding-study" ]
   workflow_dispatch:
     inputs:
       profile_only:
@@ -38,18 +38,15 @@ jobs:
           ulimit -s unlimited || ulimit -s 1000000
           STATICS_SHAPES="${{ inputs.shapes }}" STATICS_VERIFY="${{ inputs.verify || '0' }}" STATICS_EXPERIMENT=1 node --trace-gc --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
-      - name: Profile dev's statics and MakeTerm alone (2,000 definitions, ten of each)
-        if: always()
+      - name: Validate all paired observations
+        shell: bash
         run: |
-          ulimit -s unlimited || ulimit -s 1000000
-          STATICS_EXPERIMENT=profile node --stack-size=500000 --cpu-prof --cpu-prof-dir=prof --cpu-prof-interval 200 \
-            --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 \
-            | grep -E 'STATICS-PROFILE|rror' | tee profile.log
+          grep -E '^STATICS-(MACHINE|DEFSTATICS |ADAPTON-ITEM |ADAPTON-ERROR)' statics.log
+          test "$(grep -c '^STATICS-ADAPTON-ITEM .* eager_agree=true' statics.log)" = 60
+          test "$(grep -c '^STATICS-DEFSTATICS .* errors_agree=true' statics.log)" = 60
+          ! grep -E 'STATICS-ADAPTON-ERROR|_agree=false' statics.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: statics-experiment
-          path: |
-            statics.log
-            profile.log
-            prof/
+          name: direct-bindings
+          path: statics.log
