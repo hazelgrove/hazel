@@ -473,6 +473,21 @@ module Edit = {
 
   let tests = [
     test_case(
+      "an edit that changes nothing keeps the proof's hand layout",
+      `Quick,
+      () => {
+        /* The examples write fold_cons's first focus on one line, where
+           the printer would make it a block. */
+        let z = Lazy.force(examples_zipper);
+        check(
+          string,
+          "fold_cons",
+          serialize(z),
+          serialize(patch(~replacement=p => p, "fold_cons", z)),
+        );
+      },
+    ),
+    test_case(
       "a step added to a proof of several adds one line",
       `Quick,
       () => {
