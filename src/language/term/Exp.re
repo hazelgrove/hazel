@@ -600,15 +600,36 @@ let (replace_all_ids, replace_all_ids_typ) = {
     (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
    =
     (continue, x) => continue(x);
-  /* A mention names its binder by the type pattern's id (Typ.named_at). Each
-     type pattern of the term gets a fresh id too, and the mentions in the
-     term that name it move with it, so the copies substitution makes each
-     have their own binders, still linked to their mentions. A mention of a
-     binder outside the term keeps its site. */
-  let collect = (binders, continue, tp: TPat.t) => {
-    binders := Id.Map.set(binders^, ~key=TPat.rep_id(tp), ~data=Id.mk());
-    continue(tp);
+  /* A mention names its binder by the binder's id: a type pattern's
+     (Typ.named_at), or, for the root of a path like `m.T`, the value
+     binder's, a pattern's, a module item's or a signature item's
+     (Typ.bind_var). Each binder of the term gets a fresh id too, and the
+     mentions in the term that name it move with it, so the copies
+     substitution makes each have their own binders, still linked to their
+     mentions. A mention of a binder outside the term keeps its site. */
+  let collect = (rep_id, binders, continue, x) => {
+    binders := Id.Map.set(binders^, ~key=rep_id(x), ~data=Id.mk());
+    continue(x);
   };
+  let rebind:
+    'a.
+    (
+      IdTagged.t('a) => Id.t,
+      Id.Map.t(Id.t),
+      IdTagged.t('a) => IdTagged.t('a),
+      IdTagged.t('a)
+    ) =>
+    IdTagged.t('a)
+   =
+    (rep_id, binders, continue, x) =>
+      continue({
+        ...x,
+        annotation:
+          fresh_annotation(
+            Id.Map.find_exn(binders, rep_id(x)),
+            x.annotation,
+          ),
+      });
   let moved = (binders, x: TyVar.t): TyVar.t =>
     switch (TyVar.site(x)) {
     | Some(Binder(id)) =>
@@ -667,24 +688,24 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ignore(
       map_term(
         ~f_exp=keep,
-        ~f_pat=keep,
+        ~f_pat=collect(Pat.rep_id, binders),
         ~f_typ=keep,
-        ~f_tpat=collect(binders),
+        ~f_tpat=collect(TPat.rep_id, binders),
         ~f_rul=keep,
-        ~f_mod=keep,
-        ~f_sig=keep,
+        ~f_mod=collect(Mod.rep_id, binders),
+        ~f_sig=collect(Sig.rep_id, binders),
         ~f_mpat=keep,
         e,
       ),
     );
     map_term(
       ~f_exp=f,
-      ~f_pat=f,
+      ~f_pat=rebind(Pat.rep_id, binders^),
       ~f_typ=f_typ(binders^),
       ~f_tpat=f_tpat(binders^),
       ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
+      ~f_mod=rebind(Mod.rep_id, binders^),
+      ~f_sig=rebind(Sig.rep_id, binders^),
       ~f_mpat=f,
       e,
     );
@@ -694,24 +715,24 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ignore(
       Typ.map_term(
         ~f_exp=keep,
-        ~f_pat=keep,
+        ~f_pat=collect(Pat.rep_id, binders),
         ~f_typ=keep,
-        ~f_tpat=collect(binders),
+        ~f_tpat=collect(TPat.rep_id, binders),
         ~f_rul=keep,
-        ~f_mod=keep,
-        ~f_sig=keep,
+        ~f_mod=collect(Mod.rep_id, binders),
+        ~f_sig=collect(Sig.rep_id, binders),
         ~f_mpat=keep,
         ty,
       ),
     );
     Typ.map_term(
       ~f_exp=f,
-      ~f_pat=f,
+      ~f_pat=rebind(Pat.rep_id, binders^),
       ~f_typ=f_typ(binders^),
       ~f_tpat=f_tpat(binders^),
       ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
+      ~f_mod=rebind(Mod.rep_id, binders^),
+      ~f_sig=rebind(Sig.rep_id, binders^),
       ~f_mpat=f,
       ty,
     );

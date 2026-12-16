@@ -25,40 +25,133 @@ let module_bind_steps = (x: string, exp: Exp.t) =>
        }
      );
 
+/* The binder sites the types in [exp] name, in order */
+let named_sites = (exp: Exp.t): list(Id.t) => {
+  let sites = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_typ=
+        (cont, ty: Typ.t) => {
+          switch (ty.term) {
+          | Var(x) =>
+            switch (TyVar.site(x)) {
+            | Some(Binder(site)) => sites := [site, ...sites^]
+            | Some(Builtin | Opened(_))
+            | None => ()
+            }
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => ()
+          };
+          cont(ty);
+        },
+      exp,
+    ),
+  );
+  List.rev(sites^);
+};
+
+/* The ids of the binders in [exp] a site can name: type patterns, and the
+   value binders paths are rooted at (patterns, module items, signature
+   items) */
+let binders = (exp: Exp.t): list(Id.t) => {
+  let found = ref([]);
+  let add = (rep_id, cont, x) => {
+    found := [rep_id(x), ...found^];
+    cont(x);
+  };
+  ignore(
+    Exp.map_term(
+      ~f_tpat=add(TPat.rep_id),
+      ~f_pat=add(Pat.rep_id),
+      ~f_mod=add(Mod.rep_id),
+      ~f_sig=add(Sig.rep_id),
+      exp,
+    ),
+  );
+  found^;
+};
+
+/* The sites [exp]'s types name that no binder in it has */
+let dangling = (exp: Exp.t): list(Id.t) => {
+  let bound = binders(exp);
+  List.filter(named_sites(exp), ~f=site =>
+    !List.mem(bound, site, ~equal=Id.equal)
+  );
+};
+
 /* The type binder of each type function in [exp], with the binder sites
    its body's types name, in order. */
 let type_functions = (exp: Exp.t): list((Id.t, list(Id.t))) => {
   let found = ref([]);
-  let sites_in = (body: Exp.t): list(Id.t) => {
-    let sites = ref([]);
-    ignore(
-      Exp.map_term(
-        ~f_typ=
-          (cont, ty: Typ.t) => {
-            switch (ty.term) {
-            | Var(x) =>
-              switch (TyVar.site(x)) {
-              | Some(Binder(site)) => sites := [site, ...sites^]
-              | Some(Builtin | Opened(_))
-              | None => ()
-              }
-            | _ => ()
-            };
-            cont(ty);
-          },
-        body,
-      ),
-    );
-    List.rev(sites^);
-  };
   ignore(
     Exp.map_term(
       ~f_exp=
         (cont, e: Exp.t) => {
           switch (e.term) {
           | TypFun(tp, body, _) =>
-            found := [(TPat.rep_id(tp), sites_in(body)), ...found^]
-          | _ => ()
+            found := [(TPat.rep_id(tp), named_sites(body)), ...found^]
+          | Fun(_)
+          | FixF(_)
+          | Parens(_)
+          | Projector(_)
+          | Asc(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | DrvQuote(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Tuple(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | TupLabel(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Let(_)
+          | Theorem(_)
+          | ProofObject(_)
+          | Forall(_)
+          | TyAlias(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Test(_)
+          | HintedTest(_)
+          | Filter(_)
+          | Closure(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Module(_)
+          | ModuleExp(_) => ()
           };
           cont(e);
         },
@@ -381,6 +474,66 @@ let tests = (
             ),
           )
         };
+      },
+    ),
+    /* A copy is re-idded after its closures are expanded, so what they hold
+       is re-idded with it (#2493/F31) */
+    test_case(
+      "A module's type mentions stay linked through its closures", `Quick, () =>
+      check(
+        list(id),
+        "dangling sites",
+        [],
+        dangling(
+          parse_and_evaluate(
+            "let m = { type T = Int; let f = fun (x : T) -> x; let g = fun (y : Int) -> f(y) } in fun (u : Int) -> m",
+          ),
+        ),
+      )
+    ),
+    /* A path's root names a value binder, which moves with its copy too
+       (#2493/F32) */
+    test_case(
+      "Each copy's path roots name its own value binder",
+      `Quick,
+      () => {
+        let program = "let f = fun (m : { ? }) -> fun (x : m.T) -> x in (f, f)";
+        List.iter(
+          [
+            ("evaluated", parse_and_evaluate(program)),
+            (
+              "stepped",
+              elaborate(parse_exp(program))
+              |> Exp.replace_all_ids
+              |> step_to_end(10),
+            ),
+          ],
+          ~f=((how, result)) => {
+            check(
+              list(id),
+              how ++ ": dangling sites",
+              [],
+              dangling(result),
+            );
+            check(
+              list(id),
+              how ++ ": binders sharing an id",
+              [],
+              List.find_all_dups(binders(result), ~compare=Id.compare),
+            );
+            check(
+              int,
+              how ++ ": the copies name different binders",
+              2,
+              List.length(
+                List.dedup_and_sort(
+                  named_sites(result),
+                  ~compare=Id.compare,
+                ),
+              ),
+            );
+          },
+        );
       },
     ),
   ],

@@ -385,8 +385,7 @@ module TakeStep = {
       ~in_closure?,
       env,
       d,
-    )
-    |> Option.map(~f=DHExp.replace_all_ids);
+    );
 };
 
 let take_step = TakeStep.take_step;

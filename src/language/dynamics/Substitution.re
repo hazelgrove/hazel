@@ -31,12 +31,17 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({term: Var(y), _}) when String.equal(y, x) => e
-          | Some(e) => e |> Exp.replace_all_ids |> in_exp(Environment.empty)
+          /* Each copy gets its own ids, given after its closures are
+             expanded: re-iding first would miss what they hold (#2493/F31) */
+          | Some(e) => e |> in_exp(Environment.empty) |> Exp.replace_all_ids
           | None => e
           }
 
         // Forms with environments: look up in new environment
-        | Closure(env, e) => in_exp(env, e)
+        /* A closure can be expanded at several places, as a value used twice
+           is; each expansion gets its own ids, as a substituted variable's
+           copy does, so binders stay distinct (#2493/F32) */
+        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(env), t);
           let (env', p') = in_pat(env, env, p);
