@@ -42,6 +42,57 @@ let meet_tests = (
       },
     ),
     test_case(
+      "A hole under a projector may stand for a labeled entry",
+      `Quick,
+      () => {
+        let fold = t =>
+          projector(
+            {
+              kind: Fold,
+              model: "",
+            },
+            t,
+          );
+        let known = prod_entries([labeled("a", int()), Unlabeled(int())]);
+        let folded = prod([fold(unknown(Internal)), int()]);
+        check(
+          option(typ),
+          "folded hole meets labeled entry",
+          Some(known),
+          Typ.meet(Ctx.empty, folded, known),
+        );
+        check(
+          option(typ),
+          "labeled entry meets folded hole",
+          Some(known),
+          Typ.meet(Ctx.empty, known, folded),
+        );
+        let may_be_labeled = t =>
+          Option.is_some(Typ.match_tup_optional_label(Unlabeled(t)));
+        check(
+          Alcotest.bool,
+          "a folded hole may be labeled",
+          true,
+          may_be_labeled(fold(unknown(Internal))),
+        );
+        check(
+          Alcotest.bool,
+          "a parenthesized hole may not",
+          false,
+          may_be_labeled(parens(unknown(Internal))),
+        );
+        check(
+          typ,
+          "a folded synswitch entry takes the label it is matched with",
+          prod_entries([labeled("a", int())]),
+          Typ.match_synswitch(
+            prod([fold(unknown(SynSwitch))]),
+            prod_entries([labeled("a", int())]),
+          ),
+        );
+      },
+    ),
+    test_case(
       "Typ meet on polymorphic types",
       `Quick,
       () => {
@@ -1469,6 +1520,83 @@ let diff_tests = (
             prod([labeled("a", int_typ())]),
             prod([Labeled(IdTagged.IdTag.fresh(), hole, int_typ())]),
           ),
+        );
+        check(
+          list(testable_id),
+          "a printed unknown entry under a projector is not marked",
+          [],
+          Typ.diff(
+            prod([labeled("a", int_typ())]),
+            prod([
+              Unlabeled(
+                Typ.fresh(
+                  Projector(
+                    {
+                      kind: Fold,
+                      model: "",
+                    },
+                    Typ.fresh(Unknown(Internal)),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "diff projections whose labels differ",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let project = l => F.Typ.prod_projection(F.Typ.var("T"), l);
+        let named = F.Label.label("a");
+        let hole = F.Label.empty_hole();
+        let explicit = F.Label.explicit_non_label();
+        check(
+          list(testable_id),
+          "a printed unknown label is not marked",
+          [],
+          Typ.diff(project(F.Label.label("a")), project(hole)),
+        );
+        check(
+          list(testable_id),
+          "a printed name statics did not know is marked",
+          Label.ids(named),
+          Typ.diff(project(F.Label.empty_hole()), project(named)),
+        );
+        check(
+          list(testable_id),
+          "a printed _ statics did not know is marked",
+          Label.ids(explicit),
+          Typ.diff(project(F.Label.empty_hole()), project(explicit)),
+        );
+        check(
+          list(testable_id),
+          "the same name is not marked",
+          [],
+          Typ.diff(project(F.Label.label("a")), project(named)),
+        );
+      },
+    ),
+    test_case(
+      "diff names each id of a replaced labeled product once",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let ids =
+          Typ.diff(
+            F.Typ.int(),
+            F.Typ.prod_projection(
+              F.Typ.prod_entries([F.Typ.labeled("a", F.Typ.int())]),
+              F.Label.label("a"),
+            ),
+          );
+        check(
+          list(testable_id),
+          "no id named twice",
+          [],
+          List.filter(ids, ~f=id => List.count(ids, ~f=Id.equal(id)) > 1),
         );
       },
     ),

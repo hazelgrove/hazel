@@ -354,6 +354,31 @@ let rec strip_wrappers = (ty: t): t =>
   | Sig(_) => ty
   };
 
+/* The provenance of an unlabeled product entry's type if it is unknown,
+   seen through projectors. Parentheses are not seen through: a
+   parenthesized unknown is the type of an unlabeled entry, and takes no
+   label. */
+let rec entry_unknown = (ty: t): option(TermBase.type_provenance) =>
+  switch (term_of(ty)) {
+  | Unknown(p) => Some(p)
+  | Projector(_, ty) => entry_unknown(ty)
+  | Parens(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
 /* A product entry that is labeled or may be: its label if known, and its
    type. An unknown entry or one with an unknown label may be labeled. */
 let match_tup_optional_label =
@@ -363,11 +388,7 @@ let match_tup_optional_label =
   | Labeled(_, {term: EmptyHole | Invalid(_) | MultiHole(_), _}, t) =>
     Some((None, t))
   | Labeled(_, {term: ExplicitNonlabel, _}, _) => None
-  | Unlabeled(t) =>
-    switch (term_of(strip_wrappers(t))) {
-    | Unknown(_) => Some((None, strip_wrappers(t)))
-    | _ => None
-    }
+  | Unlabeled(t) => Option.map(entry_unknown(t), ~f=_ => (None, t))
   };
 /* A product entry's label and type, if it is labeled */
 let match_tup_label =
@@ -1910,10 +1931,9 @@ let rec meet =
     | (Unlabeled(t2), Labeled(eq, {term: ExplicitNonlabel, _} as l, t1)) =>
       let+ t = meet'(t1, t2);
       Grammar.Labeled(eq, l, t);
-    | (Unlabeled({term: Unknown(_), _}), Labeled(_) as e)
-    | (Labeled(_) as e, Unlabeled({term: Unknown(_), _})) => Some(e)
-    | (Labeled(_), Unlabeled(_))
-    | (Unlabeled(_), Labeled(_)) => None
+    | (Unlabeled(t), Labeled(_) as e)
+    | (Labeled(_) as e, Unlabeled(t)) =>
+      Option.map(entry_unknown(t), ~f=_ => e)
     };
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
@@ -2052,8 +2072,12 @@ let rec match_synswitch = (t1: t, t2: t) => {
         Labeled(eq, l1, match_synswitch(ty1, ty2))
       | (Unlabeled(ty1), Labeled(_, {term: ExplicitNonlabel, _}, ty2)) =>
         Unlabeled(match_synswitch(ty1, ty2))
-      | (Unlabeled({term: Unknown(SynSwitch), _}), Labeled(_)) => e2
-      | (Unlabeled(_), Labeled(_))
+      | (Unlabeled(ty1), Labeled(eq, l2, ty2)) =>
+        switch (entry_unknown(ty1)) {
+        | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
+        | Some(Internal | Hole(_))
+        | None => e1
+        }
       | (Labeled(_), Unlabeled(_)) => e1
       };
     Prod(List.map2_exn(tys1, tys2, ~f=match_entry)) |> rewrap1;
@@ -2332,7 +2356,8 @@ let pretty_print = (ty: t): string => print_written(written_apart(ty));
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
-/* Every id in a type, including the variant_ann ids on Sum constructors. */
+/* Every id in a type: its nodes', labels' and `=` tiles', and the
+   variant_ann ids on Sum constructors. */
 let all_ids = (ty: t): list(Id.t) => {
   let ids = ref([]);
   let _ =
@@ -2360,25 +2385,14 @@ let all_ids = (ty: t): list(Id.t) => {
     | ProdExtension(t1, t2) =>
       collect_ann_ids(t1);
       collect_ann_ids(t2);
-    | ProdProjection(t, l) =>
-      collect_ann_ids(t);
-      ids := Label.ids(l) @ ids^;
+    | ProdProjection(t, _)
     | List(t)
     | Parens(t)
     | Projector(_, t)
     | Rec(_, t)
     | Poly(_, t) => collect_ann_ids(t)
     | Prod(ts) =>
-      List.iter(
-        ~f=
-          fun
-          | Grammar.Labeled(_, l, t) => {
-              ids := Label.ids(l) @ ids^;
-              collect_ann_ids(t);
-            }
-          | Unlabeled(t) => collect_ann_ids(t),
-        ts,
-      )
+      List.iter(~f=entry => collect_ann_ids(TupleEntry.value(entry)), ts)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2499,8 +2513,9 @@ let rec diff =
         let printed_knows_less =
           switch (TupleEntry.label_status(e2), e2) {
           | (UnknownLabel, _) => true
-          | (_, Unlabeled({term: Unknown(_), _})) => true
-          | (Named(_) | NoLabel, Labeled(_) | Unlabeled(_)) => false
+          | (Named(_) | NoLabel, Unlabeled(v)) =>
+            Option.is_some(entry_unknown(v))
+          | (Named(_) | NoLabel, Labeled(_)) => false
           };
         switch (e2) {
         | _ when printed_knows_less => values_diff()
@@ -2518,11 +2533,17 @@ let rec diff =
   | (Prod(_), _) => get_ids()
   | (List(t1), List(t2)) => diff(~ctx?, t1, t2)
   | (List(_), _) => get_ids()
+  /* As with a printed `?`, a printed unknown label is not marked */
   | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
     diff(~ctx?, t1, t2)
     @ (
-      Option.equal(String.equal, Label.name(l1), Label.name(l2))
-        ? [] : Label.ids(l2)
+      switch (Label.status(l1), Label.status(l2)) {
+      | (_, UnknownLabel)
+      | (NoLabel, NoLabel) => []
+      | (Named(n1), Named(n2)) when String.equal(n1, n2) => []
+      | (Named(_) | NoLabel | UnknownLabel, Named(_) | NoLabel) =>
+        Label.ids(l2)
+      }
     )
   | (ProdProjection(_, _), _) => get_ids()
   | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
