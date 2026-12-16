@@ -594,6 +594,515 @@ let recursive_equality_checks =
     },
   );
 
+/* Walk a type looking for any unclosed `Sig(Open(_))` node. `ProofOf(_)` and
+   `Unknown(_)` are treated as leaves, matching `Typ.close` in `Typ.re`. */
+let rec has_open_sig_in_typ = (ty: Typ.t): bool =>
+  switch (ty.term) {
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | ProofOf(_) => false
+  | List(t)
+  | Parens(t)
+  | Projector(_, t)
+  | Rec(_, t)
+  | Poly(_, t) => has_open_sig_in_typ(t)
+  | Arrow(t1, t2)
+  | TupLabel(t1, t2)
+  | ProdProjection(t1, t2)
+  | ProdExtension(t1, t2) =>
+    has_open_sig_in_typ(t1) || has_open_sig_in_typ(t2)
+  | Prod(ts) => List.exists(~f=has_open_sig_in_typ, ts)
+  | Sum(sm) =>
+    List.exists(
+      ~f=
+        fun
+        | ConstructorMap.Variant(_, _, Some(t)) => has_open_sig_in_typ(t)
+        | ConstructorMap.Variant(_, _, None) => false
+        | ConstructorMap.BadEntry(t) => has_open_sig_in_typ(t),
+      sm,
+    )
+  | Sig(Open(_)) => true
+  | Sig(Closed(items)) =>
+    List.exists(~f=has_open_sig_in_sig_item, ClosedSig.items(items))
+  }
+and has_open_sig_in_sig_item = (item: Sig.t): bool =>
+  switch (item.term) {
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => false
+  | SigLet(p) => has_open_sig_in_pat(p)
+  | SigType(_, ty) => has_open_sig_in_typ(ty)
+  | SigModule(mp) => has_open_sig_in_mpat(mp)
+  }
+and has_open_sig_in_pat = (p: Pat.t): bool =>
+  switch (p.term) {
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | Var(_)
+  | Label(_) => false
+  | Constructor(_, Some(Some(t))) => has_open_sig_in_typ(t)
+  | Constructor(_, Some(None) | None) => false
+  | ListLit(ps)
+  | Tuple(ps) => List.exists(~f=has_open_sig_in_pat, ps)
+  | Cons(p1, p2)
+  | TupLabel(p1, p2)
+  | Ap(p1, p2) => has_open_sig_in_pat(p1) || has_open_sig_in_pat(p2)
+  | Parens(p)
+  | Projector(_, p) => has_open_sig_in_pat(p)
+  | Asc(p, t) => has_open_sig_in_pat(p) || has_open_sig_in_typ(t)
+  }
+and has_open_sig_in_mpat = (mp: MPat.t): bool =>
+  switch (mp.term) {
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Var(_) => false
+  | Asc(inner, t) => has_open_sig_in_mpat(inner) || has_open_sig_in_typ(t)
+  };
+
+let open_sig_violations_in_ctx = (location: string, ctx: Ctx.t): list(string) =>
+  List.filter_map(ctx.entries, ~f=entry =>
+    switch (entry) {
+    | Ctx.VarEntry({name, typ, _}) =>
+      has_open_sig_in_typ(typ)
+        ? Some(
+            Printf.sprintf(
+              "%s: Ctx.VarEntry(%s) contains Sig(Open(_)): %s",
+              location,
+              TyVar.written(name),
+              QCheck_Util.show_core_typ(typ),
+            ),
+          )
+        : None
+    | Ctx.ConstructorEntry({name, typ, _}) =>
+      has_open_sig_in_typ(typ)
+        ? Some(
+            Printf.sprintf(
+              "%s: Ctx.ConstructorEntry(%s) contains Sig(Open(_)): %s",
+              location,
+              TyVar.written(name),
+              QCheck_Util.show_core_typ(typ),
+            ),
+          )
+        : None
+    | Ctx.TVarEntry({name, kind: Singleton(typ), _}) =>
+      has_open_sig_in_typ(typ)
+        ? Some(
+            Printf.sprintf(
+              "%s: Ctx.TVarEntry(%s) contains Sig(Open(_)): %s",
+              location,
+              TyVar.written(name),
+              QCheck_Util.show_core_typ(typ),
+            ),
+          )
+        : None
+    | Ctx.TVarEntry({kind: Abstract, _}) => None
+    | Ctx.LivelitEntry({name, model_t, expansion_t, action_t, _}) =>
+      has_open_sig_in_typ(model_t)
+      || has_open_sig_in_typ(expansion_t)
+      || has_open_sig_in_typ(action_t)
+        ? Some(
+            Printf.sprintf(
+              "%s: Ctx.LivelitEntry(%s) contains Sig(Open(_))",
+              location,
+              name,
+            ),
+          )
+        : None
+    }
+  );
+
+let rec open_sig_violations_in_elab_exp = (e: Language.Exp.t): list(string) => {
+  let check_ty = (label, ty) =>
+    has_open_sig_in_typ(ty)
+      ? [
+        Printf.sprintf(
+          "elab %s (%s) contains Sig(Open(_)): %s",
+          label,
+          Id.to_string(Exp.rep_id(e)),
+          QCheck_Util.show_core_typ(ty),
+        ),
+      ]
+      : [];
+  let check_env = (env: Environment.t(Language.Exp.t)) => {
+    let rec go =
+      fun
+      | Environment.Empty => []
+      | Environment.E({binding: (_, bound), prev_env, _}) =>
+        open_sig_violations_in_elab_exp(bound) @ go(prev_env);
+    go(env);
+  };
+  switch (e.term) {
+  | Invalid(_)
+  | EmptyHole
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | LivelitName(_)
+  | Var(_)
+  | BuiltinFun(_) => []
+  | MultiHole(tms) => List.concat_map(~f=open_sig_violations_in_elab_any, tms)
+  | DynamicErrorHole(e1, _)
+  | TypFun(_, e1, _)
+  | ProofObject(e1)
+  | Test(e1)
+  | Parens(e1)
+  | Projector(_, e1)
+  | UnOp(_, e1) => open_sig_violations_in_elab_exp(e1)
+  | ListLit(es)
+  | Tuple(es) => List.concat_map(~f=open_sig_violations_in_elab_exp, es)
+  | Constructor(_, Some(Some(ty))) => check_ty("Constructor", ty)
+  | Constructor(_, Some(None) | None) => []
+  | Fun(p, body, ty_opt, _) =>
+    open_sig_violations_in_elab_pat(p)
+    @ open_sig_violations_in_elab_exp(body)
+    @ Option.value_map(ty_opt, ~default=[], ~f=check_ty("Fun"))
+  | TupLabel(e1, e2)
+  | Dot(e1, e2)
+  | Ap(_, e1, e2)
+  | Seq(e1, e2)
+  | HintedTest(e1, e2)
+  | Cons(e1, e2)
+  | ListConcat(e1, e2)
+  | BinOp(_, e1, e2)
+  | TupleExtension(e1, e2) =>
+    open_sig_violations_in_elab_exp(e1) @ open_sig_violations_in_elab_exp(e2)
+  | Let(p, e1, e2)
+  | Theorem(p, e1, e2) =>
+    open_sig_violations_in_elab_pat(p)
+    @ open_sig_violations_in_elab_exp(e1)
+    @ open_sig_violations_in_elab_exp(e2)
+  | Forall(p, e1) =>
+    open_sig_violations_in_elab_pat(p) @ open_sig_violations_in_elab_exp(e1)
+  | FixF(p, e1, env_opt) =>
+    open_sig_violations_in_elab_pat(p)
+    @ open_sig_violations_in_elab_exp(e1)
+    @ Option.value_map(env_opt, ~default=[], ~f=check_env)
+  | TyAlias(_, ty, e1) =>
+    check_ty("TyAlias", ty) @ open_sig_violations_in_elab_exp(e1)
+  | Use(ty, e1) => check_ty("Use", ty) @ open_sig_violations_in_elab_exp(e1)
+  | TypAp(e1, ty) =>
+    open_sig_violations_in_elab_exp(e1) @ check_ty("TypAp", ty)
+  | DeferredAp(e1, es) =>
+    open_sig_violations_in_elab_exp(e1)
+    @ List.concat_map(~f=open_sig_violations_in_elab_exp, es)
+  | If(e1, e2, e3) =>
+    open_sig_violations_in_elab_exp(e1)
+    @ open_sig_violations_in_elab_exp(e2)
+    @ open_sig_violations_in_elab_exp(e3)
+  | Filter(Filter({pat, _}), e1) =>
+    open_sig_violations_in_elab_exp(pat)
+    @ open_sig_violations_in_elab_exp(e1)
+  | Filter(Residue(_), e1) => open_sig_violations_in_elab_exp(e1)
+  | Closure(env, e1) => check_env(env) @ open_sig_violations_in_elab_exp(e1)
+  | Match(scrut, rules) =>
+    open_sig_violations_in_elab_exp(scrut)
+    @ List.concat_map(rules, ~f=((p, body)) =>
+        open_sig_violations_in_elab_pat(p)
+        @ open_sig_violations_in_elab_exp(body)
+      )
+  | Asc(e1, ty) => open_sig_violations_in_elab_exp(e1) @ check_ty("Asc", ty)
+  | Module(items) =>
+    List.concat_map(~f=open_sig_violations_in_elab_mod, items)
+  | ModuleExp(mp, e1, e2) =>
+    open_sig_violations_in_elab_mpat(mp)
+    @ open_sig_violations_in_elab_exp(e1)
+    @ open_sig_violations_in_elab_exp(e2)
+  };
+}
+and open_sig_violations_in_elab_mod = (m: Mod.t): list(string) =>
+  switch (m.term) {
+  | Invalid(_)
+  | EmptyHole => []
+  | MultiHole(tms) => List.concat_map(~f=open_sig_violations_in_elab_any, tms)
+  | ModLet(p, e) =>
+    open_sig_violations_in_elab_pat(p) @ open_sig_violations_in_elab_exp(e)
+  | ModType(_, ty) =>
+    has_open_sig_in_typ(ty)
+      ? [
+        Printf.sprintf(
+          "elab ModType (%s) contains Sig(Open(_)): %s",
+          Id.to_string(Mod.rep_id(m)),
+          QCheck_Util.show_core_typ(ty),
+        ),
+      ]
+      : []
+  | ModExp(e)
+  | ModVal(_, e) => open_sig_violations_in_elab_exp(e)
+  | ModuleMod(mp, e) =>
+    open_sig_violations_in_elab_mpat(mp) @ open_sig_violations_in_elab_exp(e)
+  }
+and open_sig_violations_in_elab_pat = (p: Pat.t): list(string) =>
+  has_open_sig_in_pat(p)
+    ? [
+      Printf.sprintf(
+        "elab Pat (%s) contains Sig(Open(_))",
+        Id.to_string(Pat.rep_id(p)),
+      ),
+    ]
+    : []
+and open_sig_violations_in_elab_mpat = (mp: MPat.t): list(string) =>
+  has_open_sig_in_mpat(mp)
+    ? [
+      Printf.sprintf(
+        "elab MPat (%s) contains Sig(Open(_))",
+        Id.to_string(MPat.rep_id(mp)),
+      ),
+    ]
+    : []
+and open_sig_violations_in_elab_any = (any: Any.t): list(string) =>
+  switch (any) {
+  | Exp(e) => open_sig_violations_in_elab_exp(e)
+  | Pat(p) => open_sig_violations_in_elab_pat(p)
+  | Typ(t) =>
+    has_open_sig_in_typ(t)
+      ? [
+        Printf.sprintf(
+          "elab Typ (%s) contains Sig(Open(_)): %s",
+          Id.to_string(Typ.rep_id(t)),
+          QCheck_Util.show_core_typ(t),
+        ),
+      ]
+      : []
+  | Mod(m) => open_sig_violations_in_elab_mod(m)
+  | Sig(s) =>
+    has_open_sig_in_sig_item(s)
+      ? [
+        Printf.sprintf(
+          "elab Sig (%s) contains Sig(Open(_))",
+          Id.to_string(Sig.rep_id(s)),
+        ),
+      ]
+      : []
+  | MPat(mp) => open_sig_violations_in_elab_mpat(mp)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Any(_) => []
+  };
+
+let open_sig_violations_in_info = (id: Id.t, info: Info.t): list(string) => {
+  let id_str = Id.to_string(id);
+  let check_ty = (field, ty) =>
+    has_open_sig_in_typ(ty)
+      ? [
+        Printf.sprintf(
+          "%s (%s) contains Sig(Open(_)): %s",
+          field,
+          id_str,
+          QCheck_Util.show_core_typ(ty),
+        ),
+      ]
+      : [];
+  switch (info) {
+  | Info.InfoTyp({ty, ctx, _}) =>
+    check_ty("InfoTyp.ty", ty)
+    @ open_sig_violations_in_ctx("InfoTyp(" ++ id_str ++ ")", ctx)
+  | Info.InfoExp({elab_syn_ty, ana, ctx, _}) =>
+    check_ty("InfoExp.elab_syn_ty", elab_syn_ty)
+    @ check_ty("InfoExp.ana", ana)
+    @ open_sig_violations_in_ctx("InfoExp(" ++ id_str ++ ")", ctx)
+  | Info.InfoPat({ty, ana, ctx, _}) =>
+    check_ty("InfoPat.ty", ty)
+    @ check_ty("InfoPat.ana", ana)
+    @ open_sig_violations_in_ctx("InfoPat(" ++ id_str ++ ")", ctx)
+  | Info.InfoTPat({ctx, _}) =>
+    open_sig_violations_in_ctx("InfoTPat(" ++ id_str ++ ")", ctx)
+  | Info.InfoMod({ty, ctx, _}) =>
+    Option.value_map(ty, ~default=[], ~f=check_ty("InfoMod.ty"))
+    @ open_sig_violations_in_ctx("InfoMod(" ++ id_str ++ ")", ctx)
+  | Info.InfoSig({member, ctx, _}) =>
+    Option.value_map(
+      member,
+      ~default=[],
+      ~f=
+        fun
+        | Sig.Val(_, ty) => check_ty("InfoSig.member(Val)", ty)
+        | Sig.TypeManifest(_, ty) =>
+          check_ty("InfoSig.member(TypeManifest)", ty),
+    )
+    @ open_sig_violations_in_ctx("InfoSig(" ++ id_str ++ ")", ctx)
+  | Info.InfoMPat({ctx, _}) =>
+    open_sig_violations_in_ctx("InfoMPat(" ++ id_str ++ ")", ctx)
+  | Info.Secondary({ctx, _}) =>
+    open_sig_violations_in_ctx("Secondary(" ++ id_str ++ ")", ctx)
+  | Info.InfoDrv({status, _}) =>
+    switch (status) {
+    | DrvInfo.InHole(DrvInfo.VarNoJoin(_, ty)) =>
+      check_ty("InfoDrv.VarNoJoin", ty)
+    | DrvInfo.NotInHole
+    | DrvInfo.InHole(
+        DrvInfo.BadToken(_) | DrvInfo.MultiHole | DrvInfo.FreeVar |
+        DrvInfo.NoJoin(_, _),
+      ) =>
+      []
+    }
+  };
+};
+
+let open_sig_violations =
+    (info_map: Statics.Map.t, elab: Language.Exp.t): list(string) => {
+  let info_violations =
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      open_sig_violations_in_info(id, info) @ acc
+    );
+  info_violations @ open_sig_violations_in_elab_exp(elab);
+};
+
+let check_no_open_sigs = (exp: Language.Exp.t): unit =>
+  switch (safe_statics(exp)) {
+  | `Skip => ()
+  | `Ok(info_map, elab) =>
+    Alcotest.(
+      check(
+        list(string),
+        "statics output contains no Sig(Open(_))",
+        [],
+        open_sig_violations(info_map, elab),
+      )
+    )
+  };
+
+let qcheck_statics_outputs_closed_sigs =
+  QCheck.Test.make(
+    ~name="Statics outputs contain no unclosed signatures",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    exp => {
+      check_no_open_sigs(exp);
+      true;
+    },
+  );
+
+let closed_sig_output_checks =
+  Alcotest.test_case(
+    "statics closes signatures across info map, ctx, and elaboration",
+    `Quick,
+    () => {
+      module F = IdTagged.FreshGrammar;
+      let open_sig =
+        F.Typ.sig_([
+          F.Sig.sig_let(F.Pat.asc(F.Pat.var("x"), F.Typ.int())),
+        ]);
+      let closed_sig = Typ.close(Ctx.empty, open_sig);
+      Alcotest.check(
+        Alcotest.bool,
+        "has_open_sig_in_typ flags unclosed Sig(Open(_))",
+        true,
+        has_open_sig_in_typ(open_sig),
+      );
+      Alcotest.check(
+        Alcotest.bool,
+        "has_open_sig_in_typ flags nested Sig(Open(_))",
+        true,
+        has_open_sig_in_typ(
+          F.Typ.poly(
+            F.TPat.var("A"),
+            F.Typ.arrow(F.Typ.var("A"), open_sig),
+          ),
+        ),
+      );
+      Alcotest.check(
+        Alcotest.bool,
+        "has_open_sig_in_typ flags Sig(Open(_)) inside closed signature",
+        true,
+        has_open_sig_in_typ(
+          Typ.fresh(
+            Sig(
+              Closed(
+                ClosedSig.of_items([
+                  F.Sig.sig_type(F.TPat.var("S"), open_sig),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+      Alcotest.check(
+        Alcotest.bool,
+        "has_open_sig_in_typ accepts closed signature",
+        false,
+        has_open_sig_in_typ(closed_sig),
+      );
+      Alcotest.check(
+        Alcotest.bool,
+        "has_open_sig_in_typ treats ProofOf(_) as a leaf",
+        false,
+        has_open_sig_in_typ(
+          Typ.fresh(ProofOf(F.Exp.asc(F.Exp.int(1), open_sig))),
+        ),
+      );
+      let check_well_typed = code => {
+        let (info_map, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp(code),
+          );
+        Alcotest.(
+          check(
+            int,
+            "targeted closed-sig program has no static errors: " ++ code,
+            0,
+            List.length(errors(info_map)),
+          )
+        );
+        Alcotest.(
+          check(
+            list(string),
+            "targeted closed-sig program contains no Sig(Open(_)): " ++ code,
+            [],
+            open_sig_violations(info_map, elab),
+          )
+        );
+      };
+      List.iter(
+        [
+          /* Nested signatures */
+          {|let m : { module Inner : { type T = Int; let x : T }; let y : Inner.T } = { module Inner = { type T = Int; let x = 1 }; let y = Inner.x } in m.y|},
+          {|let m : { type S = { let x : Int }; let f : S -> Int } = { type S = { let x : Int }; let f = fun (a : S) -> a.x } in m.f({ let x = 1 })|},
+          {|let f : { type T = Int; module N : { let v : T } } -> Int = fun m -> m.N.v in f|},
+          /* Module annotations, ascriptions, type applications, and ModType */
+          {|module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M.x|},
+          {|({ type T = Int; let x = 1 } : { type T = Int; let x : T }).x|},
+          {|let id = typfun A -> fun (x : A) -> x in id@<{ let x : Int }>({ let x = 1 })|},
+          {|{ type S = { let x : Int }; let m : S = { let x = 1 } }|},
+          {|let (m : { let x : Int }) = { let x = 1 } in m.x|},
+          /* Aliases */
+          {|type S = { type T = Int; let x : T } in let m : S = { type T = Int; let x = 1 } in m.x|},
+          {|type Outer = { module Inner : { let x : Int } } in type Alias = Outer in let f = fun (m : Alias) -> m.Inner.x in f|},
+          {|type S = { type T = Int; type U = { let x : T }; let m : U } in (? : S)|},
+          /* rec and poly bodies */
+          {|type R = rec Self -> { let next : () -> Self; let v : Int } in (? : R)|},
+          {|type P = poly A -> { let id : A -> A; let nested : { let f : A -> Int } } in (? : P)|},
+          {|type RP = rec R -> poly A -> { type T = A; let step : T -> R } in (? : RP)|},
+        ],
+        ~f=check_well_typed,
+      );
+      List.iter(
+        [
+          /* Malformed / error-bearing signature forms */
+          {|({ let x = 1 } : { let x : Int; let x : Bool })|},
+          {|(? : { let (a, b) : (Int, Bool); let c : { let z : Int } })|},
+          {|({ type T = Bool } : { type T = Int })|},
+        ],
+        ~f=code =>
+        check_no_open_sigs(parse_exp(code))
+      );
+    },
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -602,9 +1111,11 @@ let tests = (
     analytic_expectation_regressions,
     recursive_member_recheck,
     recursive_equality_checks,
+    closed_sig_output_checks,
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),
+    QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_sigs),
     qcheck_subexp_synthesis_agrees_disabled,
     duplicate_sum_recheck_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
