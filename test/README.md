@@ -189,9 +189,9 @@ The alpha-renaming generator includes manifest signatures with internal member
 references and nested signatures. Member labels stay fixed during renaming.
 Run `./run_tests test 'Statics.AlphaRenaming'` without `-q` to include the property.
 
-### Retained-type experiment
+### Type members at runtime
 
-Manifest type members now survive elaboration and evaluation as inert module
+Manifest type members survive elaboration and evaluation as inert module
 items. Their definitions are normalized in the lexical context at elaboration;
 sealing retains the signature's manifest types and hides unexported types (unless
 its hole permits extras). Runtime equality still compares only value members.
