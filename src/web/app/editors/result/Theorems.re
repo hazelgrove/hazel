@@ -419,6 +419,7 @@ module Export = {
     | Alias(_)
     | Generalize(_)
     | Witness(_)
+    | Obtain(_)
     | Revert(_)
     | Have(_) => Some(p)
     };

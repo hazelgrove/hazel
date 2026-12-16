@@ -151,6 +151,7 @@ let message =
     ]
   | ExpectedForallGoal => [text("Expected a `forall` goal here.")]
   | ExpectedExistsGoal => [text("Expected an `exists x -> …` goal here.")]
+  | ExpectedExistsFact => [text("`obtain` needs an `exists x -> …` fact.")]
   | ExpectedImplicationGoal({assumption}) => [
       text("`assume` needs a goal of the form "),
       view_exp_box(assumption),
@@ -172,7 +173,7 @@ let message =
         "The type of what this splits on is unknown, so its cases can't be checked. Split on a variable with a type, as in `forall xs: [Int] ->`.",
       ),
     ]
-  | UnknownFactReverted => [text("No fact in scope matches this `revert`.")]
+  | UnknownFactReverted => [text("No fact in scope matches this one.")]
   | UnknownInstantiationVar({equality, var}) => [
       text("`" ++ var ++ "` is not a binder of `" ++ equality ++ "`."),
     ]

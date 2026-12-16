@@ -1904,6 +1904,11 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
       ret(Generalize(e, body))
     | ([(_id, (F(Compound(ProofWitness)), [Exp(e)]))], []) =>
       ret(Witness(e, body))
+    | (
+        [(_id, (F(Compound(ProofObtain)), [Pat(x), Pat(h), Exp(e)]))],
+        [],
+      ) =>
+      ret(Obtain(x, h, e, body))
     | ([(_id, (F(Compound(ProofRevert)), [Exp(e)]))], []) =>
       ret(Revert(e, None, body))
     | (
