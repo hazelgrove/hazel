@@ -2624,6 +2624,71 @@ module M: Projector = {
     switch (aside_get(key, def_elab)) {
     | Error(e) => fail("aside: " ++ e)
     | Ok(st) =>
+      /* (Matthew, 2026-12-16: the Foreign slide's answer fell back to the
+         snapshot's, "1 rows", each time he revealed a livelit) A use the
+         program asks about, drawn after its last checkpoint's answers were
+         retired (an edit anywhere, a reveal): a checkpoint now, after this
+         draw, from the store. aside_inject makes one only at the next
+         action, which a game's ticks bring at once; a use that moves only
+         on clicks showed the snapshot's answers until the next click. The
+         record is moved first, so a draw asks once for each program. */
+      let stale_here =
+        !Hashtbl.mem(own_commits, key)
+        && (
+          switch (Hashtbl.find_opt(checkpoint_program, key)) {
+          | Some((p, r)) =>
+            !(
+              r == HazelJitRun.retired^
+              && (
+                switch (p, HazelJitRun.program^) {
+                | (Some(a), Some(b)) => a === b
+                | (None, None) => true
+                | _ => false
+                }
+              )
+            )
+          | None => false
+          }
+        );
+      if (stale_here
+          && HazelJitValue.enabled^
+          && requested_period(key) != None) {
+        Hashtbl.replace(
+          checkpoint_program,
+          key,
+          (HazelJitRun.program^, HazelJitRun.retired^),
+        );
+        ignore(
+          Js_of_ocaml.Dom_html.setTimeout(
+            () =>
+              switch (Hashtbl.find_opt(aside_store, key)) {
+              | None => ()
+              | Some(now_st) =>
+                switch (
+                  timed(aside_step_ms, () =>
+                    HazelJitRun.step_js(~projector=id, ~model=as_js(now_st))
+                  )
+                ) {
+                | Ok(_) =>
+                  incr(aside_steps);
+                  Hashtbl.replace(checkpoints, key, Util.BenchMarks.now());
+                  Hashtbl.replace(
+                    checkpoint_program,
+                    key,
+                    (HazelJitRun.program^, HazelJitRun.retired^),
+                  );
+                  List.iter(touch_key, HazelJitRun.changed^);
+                  publish_aside();
+                  Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(
+                    repaint(),
+                  );
+                | Error(_) => ()
+                }
+              },
+            0.,
+          ),
+        );
+      };
       ensure_subs(
         ~id,
         ~def_elab,
