@@ -30,6 +30,7 @@ let (suite, exit_with_test_status) =
       Test_MapUtil.tests,
       Test_Atom.tests,
       Test_TupleEntry.tests,
+      Test_Token.tests,
       Test_Exp.tests,
       Test_Operators.tests,
       Test_BuiltinsADT.tests,

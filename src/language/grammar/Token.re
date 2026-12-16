@@ -425,41 +425,45 @@ let parse_livelit = (str): string =>
     "invalid form";
   };
 
-/* Plain name; `$`-prefixed name (either case); module-qualified name. */
+/* Plain name or `$`-prefixed name (either case) */
+let unqualified_var_pattern =
+  "(^"
+  ++ lowercase_start
+  ++ var_rest_class
+  ++ "*$)|(^\\$"
+  ++ name_start_class
+  ++ var_rest_class
+  ++ "*$)";
+let qualified_var_pattern =
+  "(^"
+  ++ uppercase_start
+  ++ var_rest_class
+  ++ "*\\."
+  ++ lowercase_start
+  ++ var_rest_class
+  ++ "*$)";
 let var_regexp =
-  unicode_regexp(
-    "(^"
-    ++ lowercase_start
-    ++ var_rest_class
-    ++ "*$)|(^\\$"
-    ++ name_start_class
-    ++ var_rest_class
-    ++ "*$)|(^"
-    ++ uppercase_start
-    ++ var_rest_class
-    ++ "*\\."
-    ++ lowercase_start
-    ++ var_rest_class
-    ++ "*$)",
-  );
-let is_var = str =>
-  !is_bool(str)
-  && !is_undefined(str)
-  && !is_livelit(str)
-  && !is_wild(str)
-  && unicode_match(var_regexp, str);
+  unicode_regexp(unqualified_var_pattern ++ "|" ++ qualified_var_pattern);
+let unqualified_var_regexp = unicode_regexp(unqualified_var_pattern);
+let is_reserved_atom = str =>
+  is_bool(str) || is_undefined(str) || is_livelit(str) || is_wild(str);
+let is_var = str => !is_reserved_atom(str) && unicode_match(var_regexp, str);
+let is_unqualified_var = str =>
+  !is_reserved_atom(str) && unicode_match(unqualified_var_regexp, str);
 
 let capitalized_name_regexp =
   unicode_regexp("^" ++ uppercase_start ++ name_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
-/* A tuple or projection label written without quotes */
-let is_label_name = t => is_var(t) || is_ctr(t);
+/* A tuple or projection label written without quotes. Module-qualified
+   names lex as projections and keywords as keywords, so either needs the
+   quotes (#2512). */
+let is_label_name = t =>
+  (is_unqualified_var(t) || is_ctr(t)) && !is_keyword(t);
 
-/* Keywords pass is_var but cannot lex as an identifier in label position,
-   so they need the quotes too (#2512). */
 let quote_label_when_necessary = (l: string): string =>
-  (is_var(l) || is_ctr(l)) && !is_keyword(l) ? l : label_quote(l);
+  is_label_name(l) ? l : label_quote(l);
+
 /* Atom type names recognized by MakeTerm as Atom(...) in Typ sort,
  * plus "Void" and the Drv* names recognized as DrvQuoteTy(sort).
  * Derived from BaseAtom.table, the single home for these spellings. */
