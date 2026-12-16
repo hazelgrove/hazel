@@ -119,7 +119,8 @@
 
 .cell-item.cell-result .error-msg,
 .cell-item.cell-report.evaluation-failed {
-  color: var(--text-black);
+  /* Use the foreground for Hazel's declared light or dark color scheme. */
+  color: CanvasText;
 }
 
 .cell-item.cell-result .error-msg {

@@ -12,12 +12,15 @@ open Poly;
 include Grading;
 
 let failed_test_footer = (~subject, err) =>
-  CellCommon.report_footer_view([
-    div(
-      ~attrs=[Attr.class_("test-summary")],
-      [text(EvalResult.View.test_failure_message(~subject, err))],
-    ),
-  ]);
+  CellCommon.report_footer_view(
+    ~evaluation_failed=true,
+    [
+      div(
+        ~attrs=[Attr.class_("test-summary")],
+        [text(EvalResult.View.test_failure_message(~subject, err))],
+      ),
+    ],
+  );
 
 module TestValidationReport = {
   type t = {
@@ -121,11 +124,14 @@ module TestValidationReport = {
             : score_view(score_of_percent(percentage(report), max_points));
         [score_node] @ textual_summary(report);
       };
-    CellCommon.report_footer_view([
+    let evaluation_failed = Option.is_some(eval_error);
+    let report_footer_view =
+      CellCommon.report_footer_view(~evaluation_failed);
+    report_footer_view([
       div(
         ~attrs=[Attr.classes(["test-summary"])],
         [
-          globals.settings.instructor_mode
+          globals.settings.instructor_mode && !evaluation_failed
             ? editing_test_val_rep
                 ? div(
                     ~attrs=[Attr.class_("test-text")],
@@ -224,7 +230,7 @@ module TestValidationReport = {
             : div(~attrs=[Attr.class_("test-text")], score_summary),
         ]
         @ (
-          eval_pending || Option.is_some(eval_error)
+          eval_pending || evaluation_failed
             ? []
             : Option.to_list(
                 report.test_results
