@@ -875,7 +875,11 @@ let chunk = (u, n: node, ~line_w: int): int =>
   | Leaf => Int.max_value
   };
 
-/* ===== Entry point, with memos keyed on the sample value itself ===== */
+/* ===== Entry point, with structural LRU memos =====
+   The memos leave out `utility` because `ProjectorInfo.utility` is a single
+   constant built with fixed settings (ProjectorInfo.re:8-19); if per-user
+   printer settings are ever passed through `utility`, include those settings
+   in the memo keys. */
 
 type folds = {
   opened: list((string, bool)),
@@ -887,41 +891,56 @@ let no_folds = {
   shown: [],
 };
 
-let memo_size = 64;
+/* Enough for several Many-mode probes (30 samples each) across width/row
+   variants without thrashing. */
+let memo_size = 256;
 let trees: ref(list((Exp.t, node))) = ref([]);
 let fits_memo: ref(list(((Exp.t, int, int), base))) = ref([]);
 let layouts: ref(list(((Exp.t, int, int, folds), out))) = ref([]);
 
-let remember = (memo, k, v) => {
-  memo := [(k, v), ...ListUtil.take(memo_size - 1, memo^)];
-  v;
+let exp_eq = (a: Exp.t, b: Exp.t): bool =>
+  phys_equal(a, b) || Exp.fast_equal(a, b);
+
+let lookup =
+    (
+      memo: ref(list(('k, 'v))),
+      ~eq: ('k, 'k) => bool,
+      k: 'k,
+      compute: unit => 'v,
+    )
+    : 'v => {
+  let rec find_and_remove = (acc, xs) =>
+    switch (xs) {
+    | [] => None
+    | [(k', v), ...rest] when eq(k', k) =>
+      Some((v, List.rev_append(acc, rest)))
+    | [entry, ...rest] => find_and_remove([entry, ...acc], rest)
+    };
+  switch (find_and_remove([], memo^)) {
+  | Some((v, rest)) =>
+    memo := [(k, v), ...rest];
+    v;
+  | None =>
+    let v = compute();
+    memo := [(k, v), ...ListUtil.take(memo_size - 1, memo^)];
+    v;
+  };
 };
 
 let tree = (exp: Exp.t): node =>
-  switch (List.find(trees^, ~f=((e, _)) => phys_equal(e, exp))) {
-  | Some((_, n)) => n
-  | None =>
-    remember(
-      trees,
-      exp,
-      build(exp |> DHExp.strip_ascriptions |> Exp.strip_projectors),
-    )
-  };
+  lookup(trees, ~eq=exp_eq, exp, () =>
+    build(exp |> DHExp.strip_ascriptions |> Exp.strip_projectors)
+  );
 
 let base_for = (u, exp, ~width, ~rows): base =>
-  switch (
-    List.find(fits_memo^, ~f=(((e, w, r), _)) =>
-      phys_equal(e, exp) && w == width && r == rows
-    )
-  ) {
-  | Some((_, b)) => b
-  | None =>
-    remember(
-      fits_memo,
-      (exp, width, rows),
-      fit(u, tree(exp), ~width, ~rows),
-    )
-  };
+  lookup(
+    fits_memo,
+    ~eq=
+      ((e1, w1, r1), (e2, w2, r2)) =>
+        w1 == w2 && r1 == r2 && exp_eq(e1, e2),
+    (exp, width, rows),
+    () => fit(u, tree(exp), ~width, ~rows),
+  );
 
 let layout =
     (
@@ -932,45 +951,46 @@ let layout =
       ~folds: folds,
     )
     : out =>
-  switch (
-    List.find(layouts^, ~f=(((e, w, r, f), _)) =>
-      phys_equal(e, exp) && w == width && r == rows && f == folds
-    )
-  ) {
-  | Some((_, o)) => o
-  | None =>
-    let root = tree(exp);
-    let base = base_for(u, exp, ~width, ~rows);
-    let opened = SMap.of_seq(Stdlib.List.to_seq(folds.opened));
-    let shown = SMap.of_seq(Stdlib.List.to_seq(folds.shown));
-    let line_w = key => width - 2 * (key_depth(key) + 1);
-    let is_open = (k, _) =>
-      switch (SMap.find_opt(k, opened)) {
-      | Some(b) => b
-      | None => SSet.mem(k, base.opened)
+  lookup(
+    layouts,
+    ~eq=
+      ((e1, w1, r1, f1), (e2, w2, r2, f2)) =>
+        w1 == w2 && r1 == r2 && f1 == f2 && exp_eq(e1, e2),
+    (exp, width, rows, folds),
+    () => {
+      let root = tree(exp);
+      let base = base_for(u, exp, ~width, ~rows);
+      let opened = SMap.of_seq(Stdlib.List.to_seq(folds.opened));
+      let shown = SMap.of_seq(Stdlib.List.to_seq(folds.shown));
+      let line_w = key => width - 2 * (key_depth(key) + 1);
+      let is_open = (k, _) =>
+        switch (SMap.find_opt(k, opened)) {
+        | Some(b) => b
+        | None => SSet.mem(k, base.opened)
+        };
+      let limit = (k, n) => {
+        let fit_limit =
+          switch (SMap.find_opt(k, base.limits)) {
+          | Some(l) => l
+          | None =>
+            SMap.find_opt(k, opened) == Some(true)
+              ? chunk(u, n, ~line_w=line_w(k)) : Int.max_value
+          };
+        /* samples share `shown`, so a count clicked in one only ever raises
+           what another shows */
+        switch (SMap.find_opt(k, shown)) {
+        | Some(s) => max(s, fit_limit)
+        | None => fit_limit
+        };
       };
-    let limit = (k, n) => {
-      let fit_limit =
+      let step = (k, n) =>
         switch (SMap.find_opt(k, base.limits)) {
         | Some(l) => l
         | None =>
-          SMap.find_opt(k, opened) == Some(true)
-            ? chunk(u, n, ~line_w=line_w(k)) : Int.max_value
+          let c = chunk(u, n, ~line_w=line_w(k));
+          c == Int.max_value ? 10 : c;
         };
-      /* samples share `shown`, so a count clicked in one only ever raises
-         what another shows */
-      switch (SMap.find_opt(k, shown)) {
-      | Some(s) => max(s, fit_limit)
-      | None => fit_limit
-      };
-    };
-    let step = (k, n) =>
-      switch (SMap.find_opt(k, base.limits)) {
-      | Some(l) => l
-      | None =>
-        let c = chunk(u, n, ~line_w=line_w(k));
-        c == Int.max_value ? 10 : c;
-      };
-    let (o, _) = run(u, root, ~width, ~is_open, ~limit, ~step);
-    remember(layouts, (exp, width, rows, folds), o);
-  };
+      let (o, _) = run(u, root, ~width, ~is_open, ~limit, ~step);
+      o;
+    },
+  );

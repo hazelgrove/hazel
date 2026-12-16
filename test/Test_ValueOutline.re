@@ -770,6 +770,42 @@ let test_aggregate_groups = () => {
   );
 };
 
+let test_structural_lru_memo = () => {
+  /* Two separately evaluated, structurally equal large values hit the memo */
+  let v1 = value(beds);
+  let v2 = value(beds);
+  check(
+    bool,
+    "separate evaluations are not phys_equal",
+    false,
+    phys_equal(v1, v2),
+  );
+  let o1 = layout(u, v1, ~width=80, ~rows=15, ~folds=no_folds);
+  let o2 = layout(u, v2, ~width=80, ~rows=15, ~folds=no_folds);
+  check(
+    bool,
+    "structurally equal values reuse the cached layout",
+    true,
+    phys_equal(o1, o2),
+  );
+  /* Laying out 100 distinct values does not evict the first one */
+  let mk_int = i => Language.Exp.fresh(Atom(Int(Bigint.of_int(i))));
+  let first = mk_int(10000);
+  let first_out = layout(u, first, ~width=80, ~rows=15, ~folds=no_folds);
+  for (i in 1 to 100) {
+    ignore(
+      layout(u, mk_int(10000 + i), ~width=80, ~rows=15, ~folds=no_folds),
+    );
+  };
+  let first_again = layout(u, first, ~width=80, ~rows=15, ~folds=no_folds);
+  check(
+    bool,
+    "entry survives 100 distinct layouts in the 256-entry LRU cache",
+    true,
+    phys_equal(first_out, first_again),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -886,6 +922,7 @@ let tests = (
     ),
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("aggregate groups", `Quick, test_aggregate_groups),
+    test_case("structural LRU memo", `Quick, test_structural_lru_memo),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
   ],
