@@ -806,6 +806,117 @@ let test_structural_lru_memo = () => {
   );
 };
 
+let test_heads_and_fold_cursor = () => {
+  /* ValueOutline.heads lists every head in visual order */
+  let beds_val = value(beds);
+  let beds_out = layout(u, beds_val, ~width=80, ~rows=15, ~folds=no_folds);
+  let beds_heads = heads(beds_out);
+  check(
+    list(string),
+    "beds heads start with root opener then eight record summaries",
+    ["", "0", "1", "2", "3", "4", "5", "6", "7"],
+    List.map(beds_heads, ~f=fst),
+  );
+  let sq_out =
+    layout(u, value(squares(600)), ~width=80, ~rows=15, ~folds=no_folds);
+  let sq_heads = heads(sq_out);
+  check(
+    int,
+    "squares(600) has opener and PackedMore head",
+    2,
+    List.length(sq_heads),
+  );
+  /* Driving Down, Down, Enter from the root opener (or Down x3 from None)
+     opens the second summary ("1") in model.folds */
+  let (module P) = ProjectorInit.to_module(Probe);
+  let str = sexp => Sexplib.Sexp.to_string(sexp);
+  let info: ProjectorBase.info = {
+    id: Id.invalid,
+    syntax: [],
+    statics: None,
+    dynamics: None,
+    elaborated: None,
+    utility: u,
+  };
+  let apply_key = (m: ProbeProj.probe_model, k: ProbeProj.DrawerNav.nav_key) => {
+    let out =
+      layout(
+        u,
+        beds_val,
+        ~width=80,
+        ~rows=15,
+        ~folds=ProbeProj.DrawerHeight.folds(m),
+      );
+    switch (ProbeProj.DrawerNav.step(heads(out), ~cursor=m.fold_cursor, k)) {
+    | Some(act) =>
+      P.update(
+        str(ProbeProj.sexp_of_probe_model(m)),
+        info,
+        str(ProbeProj.sexp_of_action(act)),
+      )
+      |> Sexplib.Sexp.of_string
+      |> ProbeProj.probe_model_of_sexp
+    | None => m
+    };
+  };
+  let m0 = {
+    ...ProbeProj.init_probe_model,
+    drawer_mode: true,
+  };
+  let m1 = apply_key(m0, `Down);
+  check(
+    option(string),
+    "first Down focuses root opener",
+    Some(""),
+    m1.fold_cursor,
+  );
+  let m2 = apply_key(m1, `Down);
+  check(
+    option(string),
+    "second Down focuses first summary",
+    Some("0"),
+    m2.fold_cursor,
+  );
+  let m3 = apply_key(m2, `Down);
+  check(
+    option(string),
+    "third Down focuses second summary",
+    Some("1"),
+    m3.fold_cursor,
+  );
+  let m4 = apply_key(m3, `Enter);
+  check(
+    option(bool),
+    "Enter opens the focused second summary in folds",
+    Some(true),
+    List.Assoc.find(m4.folds, ~equal=String.equal, "1"),
+  );
+  let m5 = apply_key(m4, `Left);
+  check(
+    option(bool),
+    "Left folds the focused open block",
+    Some(false),
+    List.Assoc.find(m5.folds, ~equal=String.equal, "1"),
+  );
+  /* Clamping falls back to enclosing head when a child disappears */
+  check(
+    option(string),
+    "missing child path clamps to enclosing head",
+    Some("1"),
+    ProbeProj.DrawerNav.clamp(beds_heads, Some("1.3")),
+  );
+  /* Moving fold cursor is not historic */
+  check(
+    bool,
+    "SetFoldCursor is ignored by history",
+    true,
+    ProbeProj.same_for_history(
+      str(ProbeProj.sexp_of_probe_model(m0)),
+      str(ProbeProj.sexp_of_probe_model(m1)),
+    ),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -923,6 +1034,7 @@ let tests = (
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("aggregate groups", `Quick, test_aggregate_groups),
     test_case("structural LRU memo", `Quick, test_structural_lru_memo),
+    test_case("heads and fold cursor", `Quick, test_heads_and_fold_cursor),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
   ],

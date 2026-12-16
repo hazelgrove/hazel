@@ -40,6 +40,9 @@ type probe_model = {
   /* per-sample explicit widths (sample.id -> columns), most recent first */
   [@default []]
   widths: list((int, int)),
+  /* keyboard fold cursor in drawer mode (path key, or path ++ "#more") */
+  [@default None]
+  fold_cursor: option(string),
 };
 
 let init_probe_model: probe_model = {
@@ -53,6 +56,7 @@ let init_probe_model: probe_model = {
   drawer_rows: None,
   drawer_width: None,
   widths: [],
+  fold_cursor: None,
 };
 
 /* Any deserialization failure resets to defaults (transient UI state). */
@@ -109,8 +113,8 @@ let model_string_auto_rich = (stored: option(string)): string => {
   |> Sexplib.Sexp.to_string;
 };
 
-/* Equal up to dropdown_redraw, which only forces a repaint: undo would
-   have nothing to show for a change in it alone. */
+/* Equal up to dropdown_redraw and fold_cursor, which are transient UI state:
+   undo would have nothing to show for a change in them alone. */
 let same_for_history = (a: string, b: string): bool => {
   let key = s =>
     switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
@@ -119,6 +123,7 @@ let same_for_history = (a: string, b: string): bool => {
         sexp_of_probe_model({
           ...m,
           dropdown_redraw: 0,
+          fold_cursor: None,
         })
         |> Sexplib.Sexp.to_string,
       )
@@ -154,6 +159,7 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
+  | SetFoldCursor(option(string))
   | SetDrawerRows(int)
   | SetDrawerWidth(int)
   | Repaint
@@ -557,6 +563,123 @@ module DrawerHeight = {
     min(cap(~id=info.id, model), content_rows(model, info));
 };
 
+module DrawerNav = {
+  type head = (
+    string,
+    [
+      | `Open
+      | `Fold
+      | `More(int)
+    ],
+  );
+
+  let cursor_id = ((key, kind): head): string =>
+    switch (kind) {
+    | `Open
+    | `Fold => key
+    | `More(_) => key ++ "#more"
+    };
+
+  let strip_more = (s: string): string =>
+    String.chop_suffix(s, ~suffix="#more") |> Option.value(~default=s);
+
+  let parent_path = (s: string): option(string) =>
+    if (String.is_empty(s)) {
+      Stdlib.Option.None;
+    } else {
+      switch (String.rindex(s, '.')) {
+      | Some(i) => Some(String.prefix(s, i))
+      | None => Some("")
+      };
+    };
+
+  /* Clamp a stored fold_cursor to a head present in `heads`, else the
+     nearest enclosing or earlier head. */
+  let clamp = (heads: list(head), cursor: option(string)): option(string) =>
+    switch (cursor, heads) {
+    | (None, _)
+    | (_, []) => Stdlib.Option.None
+    | (Some(target), _) =>
+      let ids = List.map(heads, ~f=cursor_id);
+      if (List.mem(ids, target, ~equal=String.equal)) {
+        Some(target);
+      } else {
+        let rec find_ancestor = (k: string): option(string) =>
+          if (List.mem(ids, k, ~equal=String.equal)) {
+            Some(k);
+          } else {
+            switch (parent_path(k)) {
+            | Some(p) => find_ancestor(p)
+            | None => Stdlib.Option.None
+            };
+          };
+        switch (find_ancestor(strip_more(target))) {
+        | Some(_) as hit => hit
+        | None =>
+          let earlier =
+            List.filter(ids, ~f=id => String.compare(id, target) <= 0);
+          switch (List.last(earlier)) {
+          | Some(_) as hit => hit
+          | None => List.hd(ids)
+          };
+        };
+      };
+    };
+
+  type nav_key = [
+    | `Up
+    | `Down
+    | `Left
+    | `Right
+    | `Enter
+  ];
+
+  let step =
+      (heads: list(head), ~cursor: option(string), key: nav_key)
+      : option(action) =>
+    switch (heads) {
+    | [] => Stdlib.Option.None
+    | _ =>
+      let ids = List.map(heads, ~f=cursor_id);
+      let cur = clamp(heads, cursor);
+      let index_of = id =>
+        List.findi(ids, ~f=(_, x) => String.equal(x, id))
+        |> Option.map(~f=fst);
+      switch (key, cur) {
+      | (`Down, None) => Some(SetFoldCursor(Some(List.hd_exn(ids))))
+      | (`Down, Some(id)) =>
+        switch (index_of(id)) {
+        | Some(i) =>
+          let next_i = min(List.length(ids) - 1, i + 1);
+          Some(SetFoldCursor(Some(List.nth_exn(ids, next_i))));
+        | None => Stdlib.Option.None
+        }
+      | (`Up, None) => Stdlib.Option.None
+      | (`Up, Some(id)) =>
+        switch (index_of(id)) {
+        | Some(i) when i > 0 =>
+          Some(SetFoldCursor(Some(List.nth_exn(ids, i - 1))))
+        | Some(_) => Some(SetFoldCursor(Stdlib.Option.None))
+        | None => Stdlib.Option.None
+        }
+      | (`Enter | `Right | `Left, None) => Stdlib.Option.None
+      | (`Enter | `Right, Some(id)) =>
+        switch (List.find(heads, ~f=h => String.equal(cursor_id(h), id))) {
+        | Some((k, `Open)) => Some(SetFold(k, true))
+        | Some((k, `More(next))) => Some(ShowItems(k, next))
+        | Some((_, `Fold))
+        | None => Stdlib.Option.None
+        }
+      | (`Left, Some(id)) =>
+        switch (List.find(heads, ~f=h => String.equal(cursor_id(h), id))) {
+        | Some((k, `Fold)) => Some(SetFold(k, false))
+        | Some((_, `Open | `More(_)))
+        | None => Stdlib.Option.None
+        }
+      };
+    };
+};
+
 let pos_rel_to_target = (e: Js.t(Dom_html.mouseEvent)): option(Point.t) => {
   open Float;
   let (col_width, row_height) = JsUtil.font_metrics_from_specimen();
@@ -883,6 +1006,7 @@ let value_view =
       /* Thunk, not a prebuilt effect: local(action) runs eagerly, so a
          bare effect would toggle on every render instead of on click. */
       ~alt_toggle: unit => Ui_effect.t(unit),
+      ~fold_cursor: option(string)=Stdlib.Option.None,
       ctx: probe_ctx,
       ~num_total,
       view_seg,
@@ -1026,6 +1150,7 @@ let value_view =
     | Some(seg) => view_seg(~text_only=false, seg)
     | None =>
       ValueOutlineView.mk(
+        ~cursor=fold_cursor,
         ~on_fold=(key, b) => local(SetFold(key, b)),
         ~on_show=(key, n) => local(ShowItems(key, n)),
         ~view_seg=view_seg(~text_only=false),
@@ -1675,6 +1800,7 @@ let sample_context_menu =
 let sample_view =
     (
       ~display: sample_display,
+      ~fold_cursor_for: int => option(string)=_ => Stdlib.Option.None,
       ctx: probe_ctx,
       ~indicated_sample_id,
       ~num_total,
@@ -1722,6 +1848,7 @@ let sample_view =
       value_view(
         ~display,
         ~alt_toggle=() => local(ToggleDropdown(did)),
+        ~fold_cursor=fold_cursor_for(sample.id),
         ctx,
         ~num_total,
         view_seg,
@@ -2039,10 +2166,29 @@ let indicated_sample = (ctx: probe_ctx): option(Sample.t) =>
   Dynamics.Info.most_aligned_sample(ctx.ap_id, ctx.dynamics);
 
 let key_handler =
-    (ctx: probe_ctx, ~id: Id.t, ~drawer_mode_active: bool, local, evt) => {
+    (
+      ctx: probe_ctx,
+      ~id: Id.t,
+      ~drawer_mode_active: bool,
+      ~drawer_heads: list(DrawerNav.head)=[],
+      local,
+      evt,
+    ) => {
   let {ap_id, parent, _} = ctx;
   open Effect;
   let key = Key.mk(KeyDown, evt);
+  let fold_nav = (nav_key: DrawerNav.nav_key): option(Effect.t(unit)) =>
+    if (drawer_mode_active
+        && key.meta == Up
+        && key.ctrl == Up
+        && key.shift == Up) {
+      DrawerNav.step(drawer_heads, ~cursor=ctx.model.fold_cursor, nav_key)
+      |> Option.map(~f=act =>
+           Many([local(act), Stop_propagation, Prevent_default])
+         );
+    } else {
+      Stdlib.Option.None;
+    };
   /* expect_blur stops the focus keeper re-grabbing the probe; blur drops focus; schedule_editor restores it to .code-editor after render. */
   let blur_to_editor = () => {
     FocusEffect.expect_blur();
@@ -2112,10 +2258,17 @@ let key_handler =
       };
     Many([effect, Stop_propagation, Prevent_default]);
   | D("ArrowRight") =>
-    /* Prevent_default stops aggressive horizontal scroll. */
-    Many([move_cursor(ctx, -1), Stop_propagation, Prevent_default])
+    switch (fold_nav(`Right)) {
+    | Some(eff) => eff
+    | None =>
+      /* Prevent_default stops aggressive horizontal scroll. */
+      Many([move_cursor(ctx, -1), Stop_propagation, Prevent_default])
+    }
   | D("ArrowLeft") =>
-    Many([move_cursor(ctx, 1), Stop_propagation, Prevent_default])
+    switch (fold_nav(`Left)) {
+    | Some(eff) => eff
+    | None => Many([move_cursor(ctx, 1), Stop_propagation, Prevent_default])
+    }
   | D("ArrowDown") when key.meta == Down || key.ctrl == Down =>
     /* Enter drawer mode (Cmd/Ctrl+ArrowUp exits). */
     Many([local(SetDrawerMode(true)), Stop_propagation, Prevent_default])
@@ -2123,23 +2276,33 @@ let key_handler =
     /* Exit drawer mode. */
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
   | D("ArrowDown") =>
-    let skip = Settings.skip_unaligned_nav;
-    let effect =
-      switch (
-        JsUtil.navigate_probes(~skip_unaligned=skip, Id.cls(id), `Down)
-      ) {
-      | Some(target_id) => parent(FocusById(target_id))
-      | None => Ignore
-      };
-    Many([effect, Stop_propagation, Prevent_default]);
+    switch (fold_nav(`Down)) {
+    | Some(eff) => eff
+    | None =>
+      let skip = Settings.skip_unaligned_nav;
+      let effect =
+        switch (
+          JsUtil.navigate_probes(~skip_unaligned=skip, Id.cls(id), `Down)
+        ) {
+        | Some(target_id) => parent(FocusById(target_id))
+        | None => Ignore
+        };
+      Many([effect, Stop_propagation, Prevent_default]);
+    }
   | D("ArrowUp") =>
-    let skip = Settings.skip_unaligned_nav;
-    let effect =
-      switch (JsUtil.navigate_probes(~skip_unaligned=skip, Id.cls(id), `Up)) {
-      | Some(target_id) => parent(FocusById(target_id))
-      | None => Ignore
-      };
-    Many([effect, Stop_propagation, Prevent_default]);
+    switch (fold_nav(`Up)) {
+    | Some(eff) => eff
+    | None =>
+      let skip = Settings.skip_unaligned_nav;
+      let effect =
+        switch (
+          JsUtil.navigate_probes(~skip_unaligned=skip, Id.cls(id), `Up)
+        ) {
+        | Some(target_id) => parent(FocusById(target_id))
+        | None => Ignore
+        };
+      Many([effect, Stop_propagation, Prevent_default]);
+    }
   | D(" ") =>
     Many([local(ToggleWindowMode), Stop_propagation, Prevent_default])
   | D("p" | "P") when key.meta == Down || key.ctrl == Down => Ignore /* Defer to page-level handler for auto-probe toggle */
@@ -2154,15 +2317,19 @@ let key_handler =
     | _ => Many([Stop_propagation, Prevent_default])
     }
   | D("Enter") =>
-    /* Step into the indicated sample */
-    switch (indicated_sample(ctx), ap_id) {
-    | (Some(sample), Some(ap_id)) =>
-      Many([
-        Stop_propagation,
-        Prevent_default,
-        step_into_sample(~parent, ~local, ~sample, ~ap_id),
-      ])
-    | _ => Many([Stop_propagation, Prevent_default])
+    switch (fold_nav(`Enter)) {
+    | Some(eff) => eff
+    | None =>
+      /* Step into the indicated sample */
+      switch (indicated_sample(ctx), ap_id) {
+      | (Some(sample), Some(ap_id)) =>
+        Many([
+          Stop_propagation,
+          Prevent_default,
+          step_into_sample(~parent, ~local, ~sample, ~ap_id),
+        ])
+      | _ => Many([Stop_propagation, Prevent_default])
+      }
     }
   | D("/") =>
     /* Toggle sticky mode (web/Settings owns it). */
@@ -2424,6 +2591,35 @@ let live_offside_view =
     ~on_close=() => local(SetDropdown(None)),
     (),
   );
+  let indicated_sample_opt = indicated_sample(ctx);
+  let all_shown = List.concat(groups);
+  let active_drawer_sample =
+    if (drawer_mode_active && Option.is_none(rich_content)) {
+      switch (indicated_sample_opt) {
+      | Some(s) when List.exists(all_shown, ~f=(x: Sample.t) => x.id == s.id) =>
+        Some(s)
+      | _ => ListUtil.hd_opt(all_shown)
+      };
+    } else {
+      Stdlib.Option.None;
+    };
+  let drawer_heads =
+    switch (active_drawer_sample) {
+    | Some(s) =>
+      DrawerHeight.outline(
+        ~id=ctx.id,
+        ctx.model,
+        ctx.utility,
+        ~first=ctx.first_sample,
+        s,
+      )
+      |> ValueOutline.heads
+    | None => []
+    };
+  let clamped_fold_cursor =
+    DrawerNav.clamp(drawer_heads, ctx.model.fold_cursor);
+  let active_drawer_sample_id =
+    Option.map(active_drawer_sample, ~f=(s: Sample.t) => s.id);
   Node.div(
     ~attrs=[
       Attr.id(Id.cls(id)),
@@ -2433,7 +2629,9 @@ let live_offside_view =
         is_cursor_aligned ? "true" : "false",
       ),
       Attr.tabindex(0),
-      Attr.on_keydown(key_handler(ctx, ~id, ~drawer_mode_active, local)),
+      Attr.on_keydown(
+        key_handler(ctx, ~id, ~drawer_mode_active, ~drawer_heads, local),
+      ),
       Attr.classes(
         base_classes @ (drawer_mode_active ? ["drawer-mode"] : []),
       ),
@@ -2445,10 +2643,14 @@ let live_offside_view =
       let view_seg_line = (~text_only, segment) =>
         view_seg(~background=false, ~text_only, Sort.Exp, segment);
       let indicated_sample_id =
-        indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
+        indicated_sample_opt |> Option.map(~f=(s: Sample.t) => s.id);
+      let fold_cursor_for = (sid: int): option(string) =>
+        active_drawer_sample_id == Some(sid)
+          ? clamped_fold_cursor : Stdlib.Option.None;
       let sample_view =
         sample_view(
           ~display,
+          ~fold_cursor_for,
           ctx,
           ~indicated_sample_id,
           ~num_total,
@@ -2652,6 +2854,7 @@ let set_drawer_mode =
     drawer_mode,
     active_renderer:
       !drawer_mode && needs_drawer ? None : model.active_renderer,
+    fold_cursor: drawer_mode ? model.fold_cursor : Stdlib.Option.None,
   };
 };
 
@@ -2865,6 +3068,10 @@ module M: Projector = {
           ...List.Assoc.remove(model.shown, ~equal=String.equal, key),
         ],
       }
+    | SetFoldCursor(fold_cursor) => {
+        ...model,
+        fold_cursor,
+      }
     | SetDrawerRows(n) => {
         ...model,
         drawer_rows: Some(max(DrawerHeight.min_rows, n)),
@@ -2902,6 +3109,7 @@ module M: Projector = {
         drawer_rows: init_model.drawer_rows,
         drawer_width: init_model.drawer_width,
         widths: init_model.widths,
+        fold_cursor: init_model.fold_cursor,
       };
     | ToggleModal(pm) =>
       /* activation: a view that lives in the drawer opens it (chevron /

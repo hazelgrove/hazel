@@ -815,7 +815,8 @@ body.sample-resizing * {
   color: var(--sample-focus-text);
   visibility: hidden;
 }
-.live-offside .fold-outline .fold-head:hover > .fold-caret {
+.live-offside .fold-outline .fold-head:hover > .fold-caret,
+.live-offside .fold-outline .fold-head.cursor > .fold-caret {
   visibility: visible;
 }
 /* an opened leaf with no label has only its caret to click */
@@ -823,14 +824,22 @@ body.sample-resizing * {
   visibility: visible;
   opacity: 0.55;
 }
-.live-offside .fold-outline .fold-head.bare:hover > .fold-caret {
+.live-offside .fold-outline .fold-head.bare:hover > .fold-caret,
+.live-offside .fold-outline .fold-head.bare.cursor > .fold-caret {
   opacity: 1;
 }
 .live-offside .fold-outline .fold-head.summary:hover,
+.live-offside .fold-outline .fold-head.summary.cursor,
 .live-offside .fold-outline .fold-head.more:hover,
+.live-offside .fold-outline .fold-head.more.cursor,
 .live-offside
   .fold-outline
   .fold-block:has(> .fold-row > .fold-head:hover)
+  > .fold-row
+  > .fold-head,
+.live-offside
+  .fold-outline
+  .fold-block:has(> .fold-row > .fold-head.cursor)
   > .fold-row
   > .fold-head {
   background-color: color-mix(
@@ -841,7 +850,10 @@ body.sample-resizing * {
 }
 .live-offside
   .fold-outline
-  .fold-block:has(> .fold-row > .fold-head:hover) {
+  .fold-block:has(> .fold-row > .fold-head:hover),
+.live-offside
+  .fold-outline
+  .fold-block:has(> .fold-row > .fold-head.cursor) {
   background-color: color-mix(
     in oklch,
     var(--sample-focus-text) 7%,

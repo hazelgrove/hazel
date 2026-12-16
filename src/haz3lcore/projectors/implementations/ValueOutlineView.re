@@ -57,13 +57,18 @@ let head =
     (
       ~kind: string,
       ~bare=false,
+      ~cursor=false,
       ~caret: option(string),
       ~on_click,
       parts: list(Node.t),
     ) =>
   span(
     ~attrs=[
-      Attr.classes(["fold-head", kind] @ (bare ? ["bare"] : [])),
+      Attr.classes(
+        ["fold-head", kind]
+        @ (bare ? ["bare"] : [])
+        @ (cursor ? ["cursor"] : []),
+      ),
       /* Alt, Cmd and Ctrl clicks are the sample's (menu, pin) */
       Attr.on_click(e =>
         Js.to_bool(e##.altKey)
@@ -95,19 +100,23 @@ let row = (nodes: list(Node.t)) =>
 
 let rec view =
         (
+          ~cursor: option(string)=None,
           ~on_fold: (string, bool) => Effect.t(unit),
           ~on_show: (string, int) => Effect.t(unit),
           ~view_seg: Segment.t => Node.t,
           o: out,
         )
         : Node.t => {
-  let recur = view(~on_fold, ~on_show, ~view_seg);
+  let recur = view(~cursor, ~on_fold, ~on_show, ~view_seg);
+  let is_cursor = (id: string): bool =>
+    Option.equal(String.equal, cursor, Some(id));
   let label_tok = l =>
     Option.to_list(Option.map(l, ~f=l => tok(prefix(Some(l)))));
   let suffix_tok = s => String.is_empty(s) ? [] : [tok(s)];
   let more = (key, hidden, next) =>
     head(
       ~kind="more",
+      ~cursor=is_cursor(key ++ "#more"),
       ~caret=None,
       ~on_click=_ => on_show(key, next),
       [tok(count_note(hidden))],
@@ -131,6 +140,7 @@ let rec view =
       [
         head(
           ~kind="summary",
+          ~cursor=is_cursor(key),
           ~caret=Some({js|▸|js}),
           ~on_click=open_(key),
           label_tok(label) @ [tok(Lazy.force(t))],
@@ -146,6 +156,7 @@ let rec view =
           head(
             ~kind="opener",
             ~bare=Option.is_none(label),
+            ~cursor=is_cursor(key),
             ~caret=Some({js|▾|js}),
             ~on_click=_ => on_fold(key, false),
             label_tok(label),
@@ -164,11 +175,13 @@ let rec view =
     let fold = _ => on_fold(b.key, false);
     let has_opener = block_has_opener(b);
     let has_closer = block_has_closer(b);
+    let opener_cursor = is_cursor(b.key);
     let opener_node =
       if (has_opener) {
         row([
           head(
             ~kind="opener",
+            ~cursor=opener_cursor,
             ~caret=Some({js|▾|js}),
             ~on_click=fold,
             label_tok(b.label)
@@ -183,6 +196,7 @@ let rec view =
             head(
               ~kind="opener",
               ~bare=true,
+              ~cursor=opener_cursor,
               ~caret=Some({js|▾|js}),
               ~on_click=fold,
               [],
@@ -245,13 +259,15 @@ let rec view =
 
 /* The root has class `code` so ProbeProj.pos_rel_to_target measures
    shift-drags from it, as it does for printed samples. */
-let mk = (~on_fold, ~on_show, ~view_seg, o: out): Node.t =>
+let mk =
+    (~cursor: option(string)=None, ~on_fold, ~on_show, ~view_seg, o: out)
+    : Node.t =>
   div(
     ~attrs=[Attr.classes(["code", "fold-outline"])],
     [
       div(
         ~attrs=[Attr.classes(["code-text"])],
-        [view(~on_fold, ~on_show, ~view_seg, o)],
+        [view(~cursor, ~on_fold, ~on_show, ~view_seg, o)],
       ),
     ],
   );

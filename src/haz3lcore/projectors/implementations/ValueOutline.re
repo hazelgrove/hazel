@@ -551,6 +551,40 @@ let child_key = (key: string, i: int): string =>
    drawer did before folds, always open. */
 let can_fold_leaf = (key: string): bool => key != "";
 
+/* Every interactive fold head in visual order: summaries to open,
+   block/pretty openers to fold, and counts to show more items. */
+let rec heads =
+        (o: out)
+        : list(
+            (
+              string,
+              [
+                | `Open
+                | `Fold
+                | `More(int)
+              ],
+            ),
+          ) =>
+  switch (o) {
+  | Row(_, Text(_), _) => []
+  | Row(_, Summary(key, _), _) => [(key, `Open)]
+  | Row(_, Pretty(key, _, _), _) =>
+    can_fold_leaf(key) ? [(key, `Fold)] : []
+  | Row(_, More(key, _, next), _) => [(key, `More(next))]
+  | Block(b) => [(b.key, `Fold), ...List.concat_map(b.kids, ~f=heads)]
+  | Packed(rs) =>
+    List.concat_map(
+      rs,
+      ~f=
+        List.filter_map(
+          ~f=
+            fun
+            | Item(_) => None
+            | PackedMore(key, _, next) => Some((key, `More(next))),
+        ),
+    )
+  };
+
 let key_depth = (key: string): int =>
   key == "" ? 0 : List.length(String.split(key, ~on='.'));
 
