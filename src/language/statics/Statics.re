@@ -5054,8 +5054,8 @@ and resolved_utyp_to_info_map =
       marks: [],
       message: Some(Message.TypOk(Message.EmptyLabel)),
       expects,
-      user_term: utyp,
-      ty: utyp,
+      user_term: label,
+      ty: label,
       warnings: [],
     };
 

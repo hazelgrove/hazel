@@ -3603,13 +3603,15 @@ let test_sig_annotation_not_captured_by_module_item =
 
 /* ===== CLOSED OUTPUT ===== */
 
-/* A signature is open as written and closed once statics reads it
-   (Typ.close); what statics hands on reads member types only through
-   closed ones (Sig.closed raises on an open one). So no type statics
-   produces, in the info map, its contexts or the elaborated term, is an
-   open signature. The QCheck generator only reaches signatures from part
-   4, so these programs place signatures by hand: as an annotation, nested
-   in one, as an alias, as a parameter's type, as a projected type. */
+/* A signature is open as written, and statics closes it (Typ.close)
+   wherever the type it is part of is well formed: no type statics uses,
+   in the info map, its contexts or the elaborated term, is an open
+   signature. Where a type is a sort error (a signature in a label's
+   place, or where a sum expects a constructor) it is left as written, and
+   nothing reads it. A proof type's proposition is held as written too.
+   The checker looks where the types statics uses are; the types marks hold
+   for their messages are not among them. The QCheck generator only reaches
+   signatures from part 4, so these programs place signatures by hand. */
 let open_signatures = (source: string): list(string) => {
   let (info_map, elab) =
     Language.Statics.mk(
@@ -3618,13 +3620,28 @@ let open_signatures = (source: string): list(string) => {
       parse_exp(source),
     );
   let found = ref([]);
-  let check = (where: string, ty: Language.Typ.t) =>
+  let rec check = (where: string, ty: Language.Typ.t) =>
     ignore(
       Language.Typ.map_term(
         ~f_typ=
-          (continue, t: Language.Typ.t) => {
+          (continue, t: Language.Typ.t) =>
             switch (t.term) {
-            | Sig(Open(_)) => found := [where, ...found^]
+            | Sig(Open(_)) =>
+              found := [where, ...found^];
+              continue(t);
+            | TupLabel(label, body) when !Language.Typ.is_label_form(label) =>
+              check(where, body);
+              t;
+            | Sum(variants) =>
+              List.iter(variants, ~f=variant =>
+                switch (variant) {
+                | Variant(_, _, Some(ty)) => check(where, ty)
+                | Variant(_, _, None)
+                | BadEntry(_) => ()
+                }
+              );
+              t;
+            | ProofOf(_) => t
             | Sig(Closed(_))
             | Unknown(_)
             | Atom(_)
@@ -3632,7 +3649,6 @@ let open_signatures = (source: string): list(string) => {
             | Var(_)
             | List(_)
             | Arrow(_)
-            | Sum(_)
             | Prod(_)
             | ExplicitNonlabel
             | Label(_)
@@ -3641,12 +3657,9 @@ let open_signatures = (source: string): list(string) => {
             | Projector(_)
             | Rec(_)
             | Poly(_)
-            | ProofOf(_)
             | ProdProjection(_)
-            | ProdExtension(_) => ()
-            };
-            continue(t);
-          },
+            | ProdExtension(_) => continue(t)
+            },
         ty,
       ),
     );
@@ -3690,10 +3703,11 @@ let open_signatures = (source: string): list(string) => {
   );
   ignore(
     Language.Exp.map_term(
+      /* check walks the whole type, skipping what the model leaves alone */
       ~f_typ=
-        (continue, t) => {
+        (_, t) => {
           check("elaborated term", t);
-          continue(t);
+          t;
         },
       elab,
     ),
@@ -3728,6 +3742,20 @@ let closed_output_tests = [
   closed_output_test(
     "A signature member of a signature is closed",
     {|let m : { type S = { let x : Int } } = { type S = { let x : Int } } in m|},
+  ),
+  closed_output_test(
+    "An explicit _ entry's signature is closed",
+    {|let x : (_ = { let a : Int }) = ({ let a = 1 }) in x|},
+  ),
+  /* Meeting the two rec types once read the label's signature
+     (#2493/F30) */
+  closed_output_test(
+    "A signature in a label's place is left alone, and nothing reads it",
+    {|let x : rec T -> ({ let a : Int } = Int) = (1 : rec T -> ({ let a : Int } = Int)) in x|},
+  ),
+  closed_output_test(
+    "A signature where a sum expects a constructor is left alone",
+    {|let m : { type T = + { let x : Int } } = { type T = + { let x : Int } } in m|},
   ),
   closed_output_test(
     "A projected type's signature is closed",

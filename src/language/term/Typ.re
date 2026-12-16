@@ -299,6 +299,30 @@ let rec strip_wrappers = (ty: t): t =>
   | Sig(_) => ty
   };
 
+/* Whether a type in a label's place is one: a name or a hole */
+let rec is_label_form = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | Parens(ty)
+  | Projector(_, ty) => is_label_form(ty)
+  | Label(_)
+  | Unknown(_) => true
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
 let rec match_tup_optional_label = (ty: t) =>
   switch (term_of(ty)) {
   | Parens(ty)
@@ -2215,8 +2239,10 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | ProdProjection(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
   | ProdExtension(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
   | TupLabel({term: ExplicitNonlabel, _}, ty) => normalize(ctx, ty) // Drop ExplicitNonlabel in normalization
-  | TupLabel(label, ty) =>
-    TupLabel(normalize(ctx, label), normalize(ctx, ty)) |> rewrap
+  /* A label is not a type to normalize: a well-formed one is a name or a
+     hole, and anything else is a sort error, left as written (a signature
+     there is not closed, so it must not be read) */
+  | TupLabel(label, ty) => TupLabel(label, normalize(ctx, ty)) |> rewrap
   | Sum(ts) =>
     Sum(ConstructorMap.map(Option.map(~f=normalize(ctx)), ts)) |> rewrap
   | Rec(tp, ty) =>
@@ -2609,7 +2635,12 @@ let rec meet =
     Arrow(ty1, ty2) |> temp;
   | (Arrow(_), _) => None
   | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
-    let* lab = meet'(lab1, lab2);
+    /* Labels meet as names and holes. Anything else in a label's place is
+       a sort error, left as written (a signature there is not closed), so
+       it is compared, not met (#2493/F30) */
+    let* lab =
+      is_label_form(lab1) && is_label_form(lab2)
+        ? meet'(lab1, lab2) : fast_equal(lab1, lab2) ? Some(lab1) : None;
     let+ ty = meet'(ty1', ty2');
     TupLabel(lab, ty) |> temp;
   | (TupLabel(_), _) => None

@@ -89,6 +89,9 @@ let add_source: (list(Id.t), list(t)) => list(source);
 /* Strip location information from a list of sources */
 let of_source: list(source) => list(t);
 
+/* Whether a type in a label's place is one: a name or a hole. Anything
+   else there is a sort error, left as written. */
+let is_label_form: t => bool;
 let match_tup_optional_label: t => option((option(string), t));
 
 let match_tup_label: t => option((string, t));
