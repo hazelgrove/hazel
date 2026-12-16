@@ -800,13 +800,7 @@ let verify = (r: trie_run, e1: Exp.t) => {
       );
     },
   );
-  (
-    compared^,
-    ty_diff^,
-    err_diff^,
-    only_here^,
-    analyses^ - before,
-  );
+  (compared^, ty_diff^, err_diff^, only_here^, analyses^ - before);
 };
 
 /* an edit to definition [j]: its step given the new definition, as the editor knows which let it edited; then the
