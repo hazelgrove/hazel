@@ -1406,6 +1406,19 @@ let unclosed_keyword_prefix = () => {
   check(bool, "`type` a member", true, Sort.equal(t.sort, Sort.Mod));
 };
 
+/* multiple consecutive broken `x\nt` lines: each `t` is pinned as an
+   operand and starts its own line (pins sequential remold_level, 2936/F4) */
+let consecutive_broken_prefixes = () => {
+  let root = Sort.Exp;
+  let z = typed(~root, at_line(~root, "x", "x"), "\nt\nt\nt");
+  check(
+    list(string),
+    "each `t` starts its own line",
+    ["x", "~t", "~t", "~t"],
+    lines(z),
+  );
+};
+
 /* ---- the member-line rule reads members the editor molded as members:
    typed into an existing module, as above. Text read whole (loaded or
    pasted) molds the `let` below an unfinished member as an expression's,
@@ -1506,6 +1519,11 @@ let tests = (
       "a keyword's prefix at a member line: a module whose `}` isn't typed",
       `Quick,
       unclosed_keyword_prefix,
+    ),
+    test_case(
+      "consecutive broken fresh-line prefixes each start their own line",
+      `Quick,
+      consecutive_broken_prefixes,
     ),
   ]
   @ List.map(

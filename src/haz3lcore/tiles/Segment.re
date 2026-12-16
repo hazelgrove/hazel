@@ -256,7 +256,15 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   }
 /* A whole level, as [remold], with each fresh-line prefix in its operand
    form: a convex grout holds its place while the level is remolded, as a
-   variable there would */
+   variable there would.
+
+   Each unexpected prefix costs one more full remold of the level,
+   O((k + 1) * n) for k pinned prefixes. Here k counts lines whose
+   predecessor ends in an operand with no operator, so k = 0 in
+   well-formed code. The loop pins one prefix at a time because [expected]
+   and the prefix's sort are read from the remold in which earlier
+   prefixes are already pinned; batching (2936/F4) would need to show it
+   reaches the same pins. */
 and remold_level = (~shape=?, ~owed: list(Token.t)=[], seg: t, s: Sort.t): t => {
   let rec go = (pinned: Id.Map.t(Tile.t)) => {
     let hold = (p: Piece.t) =>
