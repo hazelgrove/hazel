@@ -1495,6 +1495,44 @@ let unclosed_member_sep_not_junction = () => {
   );
 };
 
+/* 2936/F19: is_member_head reads the tile's mold, not its label alone:
+   an atomic variable labelled ["let"]/["module"] is not a member head,
+   while a Sig-molded `let`/`module` is */
+let member_head_mold_aware = () => {
+  let mk = (form, sort): Piece.t =>
+    Piece.Tile({
+      id: Id.mk(),
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    });
+  check(
+    bool,
+    "atomic Exp var `let` is not a member head",
+    false,
+    MemberLines.is_member_head(mk(Form.Tok("let"), Sort.Exp)),
+  );
+  check(
+    bool,
+    "atomic Exp var `module` is not a member head",
+    false,
+    MemberLines.is_member_head(mk(Form.Tok("module"), Sort.Exp)),
+  );
+  check(
+    bool,
+    "Sig-molded `let` is a member head",
+    true,
+    MemberLines.is_member_head(mk(Form.Compound(SigLet), Sort.Sig)),
+  );
+  check(
+    bool,
+    "Sig-molded `module` is a member head",
+    true,
+    MemberLines.is_member_head(mk(Form.Compound(SigModule), Sort.Sig)),
+  );
+};
+
 /* ---- the member-line rule reads members the editor molded as members:
    typed into an existing module, as above. Text read whole (loaded or
    pasted) molds the `let` below an unfinished member as an expression's,
@@ -1605,6 +1643,11 @@ let tests = (
       "unclosed module: missing `;` grout is not a junction for `}in`",
       `Quick,
       unclosed_member_sep_not_junction,
+    ),
+    test_case(
+      "is_member_head checks the tile's mold, not its label alone",
+      `Quick,
+      member_head_mold_aware,
     ),
   ]
   @ List.map(

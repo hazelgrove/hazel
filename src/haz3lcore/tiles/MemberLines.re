@@ -19,13 +19,16 @@ let at_members: Sort.t => bool = Sort.is_member_list;
 /* a form only a member level holds (a sig's `let` included) */
 let is_member_label: Label.t => bool = Form.is_member_label;
 
-/* A member head is a tile of a member form. A projector is not one, even
-   over a member: its syntax is a parenthesized term
+/* A member head is a tile molded as a member form (`Mod`/`Sig`). The
+   label-only reading belongs to pre-mold callers (`Insert.heads_member`,
+   `Segment.heads_member_of`), before a tile has a mold. A projector is
+   not one, even over a member: its syntax is a parenthesized term
    (ProjectorPerform.init), a convex atom in the piece structure, so it
    holds an operand's place, never a member's head */
 let is_member_head = (p: Piece.t): bool =>
   switch (p) {
-  | Tile(t) => is_member_label(Tile.label(t))
+  | Tile(t) =>
+    is_member_label(Tile.label(t)) && at_members(Tile.mold(t).out)
   | Grout(_)
   | Secondary(_)
   | Projector(_) => false
