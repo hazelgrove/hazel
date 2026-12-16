@@ -452,28 +452,43 @@ let binder = (p: Pat.t) =>
   };
 let slot = id => Adapton.Symbol.text("binding-" ++ id);
 let route = (e: Exp.t, x) =>
-  Adapton.Symbol.text("resolve-" ++ Id.to_string(Exp.rep_id(e)) ++ ":" ++ x);
+  Adapton.Symbol.text(
+    "resolve-" ++ Id.to_string(Exp.rep_id(e)) ++ ":" ++ x,
+  );
 let resolve = (~publish, e) => {
   let env = Stdlib.Hashtbl.create(64);
   let edges = ref([]);
   let visit = (d: Exp.t) =>
-    ignore(TermBase.Exp.map_term(~f_exp=(cont, u: Exp.t) => {
-      switch (u.term) {
-      | Var(x) =>
-        let id = Stdlib.Hashtbl.find(env, x);
-        edges := [(Exp.rep_id(u), id), ...edges^];
-        if (publish) {
-          ignore(Adapton.cell(route(d, x), id));
-        };
-      | _ => ()
-      };
-      cont(u);
-    }, d));
+    ignore(
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (cont, u: Exp.t) => {
+            switch (u.term) {
+            | Var(x) =>
+              let id = Stdlib.Hashtbl.find(env, x);
+              edges := [(Exp.rep_id(u), id), ...edges^];
+              if (publish) {
+                ignore(Adapton.cell(route(d, x), id));
+              };
+            | _ => ()
+            };
+            cont(u);
+          },
+        d,
+      ),
+    );
   let (ls, tail) = lets(e, []);
-  List.iter(ls, ~f=((node: Exp.t, p, d)) => {
-    visit(d);
-    Stdlib.Hashtbl.replace(env, binder(p), Id.to_string(Exp.rep_id(node)));
-  });
+  List.iter(
+    ls,
+    ~f=((node: Exp.t, p, d)) => {
+      visit(d);
+      Stdlib.Hashtbl.replace(
+        env,
+        binder(p),
+        Id.to_string(Exp.rep_id(node)),
+      );
+    },
+  );
   visit(tail);
   edges^;
 };
@@ -789,7 +804,7 @@ let verify = (r: trie_run, e1: Exp.t) => {
     compared^,
     ty_diff^,
     err_diff^,
-    only_here^ - Array.length(ls),
+    only_here^,
     analyses^ - before,
   );
 };
@@ -1428,19 +1443,38 @@ let rename = (e: Exp.t, j, fresh) => {
   let before = resolve(~publish=false, e);
   let (target, _, _) = List.nth_exn(fst(lets(e, [])), j);
   let id = Id.to_string(Exp.rep_id(target));
-  let uses = List.filter_map(before, ~f=((u, key)) =>
-    String.equal(key, id) ? Some(u) : None
-  );
-  let next = TermBase.Exp.map_term(~f_exp=(cont, u: Exp.t) => {
-    let v: Exp.t = cont(u);
-    switch (v.term) {
-    | Let(p, d, body) when Id.equal(Exp.rep_id(u), Exp.rep_id(target)) =>
-      {...v, term: Let({...p, term: Var(fresh)}, d, body)}
-    | Var(_) when List.mem(uses, Exp.rep_id(u), ~equal=Id.equal) =>
-      {...v, term: Var(fresh)}
-    | _ => v
-    };
-  }, e);
+  let uses =
+    List.filter_map(before, ~f=((u, key)) =>
+      String.equal(key, id) ? Some(u) : None
+    );
+  let next =
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (cont, u: Exp.t) => {
+          let v: Exp.t = cont(u);
+          switch (v.term) {
+          | Let(p, d, body)
+              when Id.equal(Exp.rep_id(u), Exp.rep_id(target)) => {
+              ...v,
+              term:
+                Let(
+                  {
+                    ...p,
+                    term: Var(fresh),
+                  },
+                  d,
+                  body,
+                ),
+            }
+          | Var(_) when List.mem(uses, Exp.rep_id(u), ~equal=Id.equal) => {
+              ...v,
+              term: Var(fresh),
+            }
+          | _ => v
+          };
+        },
+      e,
+    );
   if (Poly.equal(before, resolve(~publish=false, next))) {
     Some((next, List.length(uses)));
   } else {
@@ -1452,7 +1486,10 @@ let validation = () => {
   let steps = ref(0);
   let total = ref(0);
   let rejects = ref(0);
-  let check = (label, ok) => if (!ok) {failwith(label);};
+  let check = (label, ok) =>
+    if (!ok) {
+      failwith(label);
+    };
   let exercise = (e0, n, large) => {
     item_mode := true;
     Adapton.reset();
@@ -1466,28 +1503,52 @@ let validation = () => {
       let (ls, tail) = lets(e, []);
       ignore(resolve(~publish=true, e));
       analyses := 0;
-      List.iteri(ls, ~f=(i, (node: Exp.t, p, d)) => {
-        let (_, op, od) = old[i];
-        if (!(Poly.equal(op, p) && Poly.equal(od, d))) {
-          Adapton.Loop.replace(r.lp, i, (node.annotation, p, d, r.ids[i]));
-        };
-      });
+      List.iteri(
+        ls,
+        ~f=(i, (node: Exp.t, p, d)) => {
+          let (_, op, od) = old[i];
+          if (!(Poly.equal(op, p) && Poly.equal(od, d))) {
+            Adapton.Loop.replace(r.lp, i, (node.annotation, p, d, r.ids[i]));
+          };
+        },
+      );
       ignore(Adapton.Loop.run(r.lp));
       let (errs, warns, nms) = agg_force_all(ag);
       eager_pass(r, tail);
-      let warm = DefStatics.calc(~settings=CoreSettings.on, ~prev=baseline^, e);
+      let warm =
+        DefStatics.calc(~settings=CoreSettings.on, ~prev=baseline^, e);
       let cold = DefStatics.calc(~settings=CoreSettings.on, e);
       let ids = (a, b) => Poly.equal(sort_ids(a), sort_ids(b));
-      let fin = names_cat(nms, {...names_empty, nm_free: vars_of(tail)});
-      let unused = rflat(fin.nm_sealed, []) @ List.concat_map(fin.nm_pending, ~f=snd);
-      check("errors", ids(rflat(errs, []), DefStatics.all_error_ids(cold)));
-      check("warnings", ids(rflat(warns, []) @ unused, DefStatics.all_warning_ids(cold)));
+      let fin =
+        names_cat(
+          nms,
+          {
+            ...names_empty,
+            nm_free: vars_of(tail),
+          },
+        );
+      let unused =
+        rflat(fin.nm_sealed, []) @ List.concat_map(fin.nm_pending, ~f=snd);
+      check(
+        "errors",
+        ids(rflat(errs, []), DefStatics.all_error_ids(cold)),
+      );
+      check(
+        "warnings",
+        ids(rflat(warns, []) @ unused, DefStatics.all_warning_ids(cold)),
+      );
       let compare_sum = (a: DefStatics.sum, b: DefStatics.sum) => {
         check("sum errors", ids(a.s_errors, b.s_errors));
-        check("sum warnings", ids(a.s_warnings @ a.s_unused, b.s_warnings @ b.s_unused));
+        check(
+          "sum warnings",
+          ids(a.s_warnings @ a.s_unused, b.s_warnings @ b.s_unused),
+        );
         check("free", Poly.equal(a.s_free, b.s_free));
         check("holes", Bool.equal(a.s_holes, b.s_holes));
-        check("overlay", ids(List.map(a.s_overlay, ~f=fst), List.map(b.s_overlay, ~f=fst)));
+        check(
+          "overlay",
+          ids(List.map(a.s_overlay, ~f=fst), List.map(b.s_overlay, ~f=fst)),
+        );
         switch (a.s_elab, b.s_elab) {
         | (Some(x), Some(y)) => check("elaboration", Exp.fast_equal(x, y))
         | _ => failwith("missing elaboration")
@@ -1499,8 +1560,24 @@ let validation = () => {
       );
       List.iter2_exn(warm.sums, cold.sums, ~f=compare_sum);
       let (count, ty, err, extra, stale) = verify(r, e);
-      print_endline(Printf.sprintf("VALIDATE n=%d large=%b op=%s uses=%d nodes=%d ty=%d err=%d extra=%d stale=%d", n, large, label, uses, count, ty, err, extra, stale));
-      check("node parity", count > 0 && ty == 0 && err == 0 && extra == 0 && stale == 0);
+      print_endline(
+        Printf.sprintf(
+          "VALIDATE n=%d large=%b op=%s uses=%d nodes=%d ty=%d err=%d extra=%d stale=%d",
+          n,
+          large,
+          label,
+          uses,
+          count,
+          ty,
+          err,
+          extra,
+          stale,
+        ),
+      );
+      check(
+        "node parity",
+        count > 0 && ty == 0 && err == 0 && extra == 0 && stale == 0,
+      );
       total := total^ + count;
       incr(steps);
       baseline := warm;
@@ -1525,7 +1602,11 @@ let validation = () => {
       apply("restore", e0, 0);
       let rng = Stdlib.Random.State.make([|173, n|]);
       for (i in 0 to 7) {
-        change("random", Stdlib.Random.State.int(rng, 2 * n), "fresh" ++ Int.to_string(i));
+        change(
+          "random",
+          Stdlib.Random.State.int(rng, 2 * n),
+          "fresh" ++ Int.to_string(i),
+        );
       };
       apply("undo", e0, 0);
     } else {
@@ -1533,26 +1614,58 @@ let validation = () => {
       change("outer", 0, "outername");
       change("inner", 2, "innername");
       apply("undo", e0, 0);
-      let rebind = TermBase.Exp.map_term(~f_exp=(cont, u: Exp.t) => {
-        let v: Exp.t = cont(u);
-        switch (v.term) {
-        | Let(p, d, b) when String.equal(binder(p), "x") && !Id.equal(Exp.rep_id(u), Exp.rep_id(e0)) =>
-          {...v, term: Let({...p, term: Var("z")}, d, b)}
-        | _ => v
-        };
-      }, e0);
+      let rebind =
+        TermBase.Exp.map_term(
+          ~f_exp=
+            (cont, u: Exp.t) => {
+              let v: Exp.t = cont(u);
+              switch (v.term) {
+              | Let(p, d, b)
+                  when
+                    String.equal(binder(p), "x")
+                    && !Id.equal(Exp.rep_id(u), Exp.rep_id(e0)) => {
+                  ...v,
+                  term:
+                    Let(
+                      {
+                        ...p,
+                        term: Var("z"),
+                      },
+                      d,
+                      b,
+                    ),
+                }
+              | _ => v
+              };
+            },
+          e0,
+        );
       apply("rebind", rebind, 0);
       apply("restore-shadow", e0, 0);
     };
   };
-  exercise(term_of_text("let x = 1 in let y = x + x in let x = 1.5 in let w = x + y in w"), 0, false);
-  List.iter([false, true], ~f=large =>
-    List.iter([5, 50, 200, 500], ~f=n => exercise(program_term(~large, n), n, large))
+  exercise(
+    term_of_text(
+      "let x = 1 in let y = x + x in let x = 1.5 in let w = x + y in w",
+    ),
+    0,
+    false,
   );
-  print_endline(Printf.sprintf("VALIDATION-PASS steps=%d rejected=%d nodes=%d", steps^, rejects^, total^));
+  List.iter([false, true], ~f=large =>
+    List.iter([5, 50, 200, 500], ~f=n =>
+      exercise(program_term(~large, n), n, large)
+    )
+  );
+  print_endline(
+    Printf.sprintf(
+      "VALIDATION-PASS steps=%d rejected=%d nodes=%d",
+      steps^,
+      rejects^,
+      total^,
+    ),
+  );
   () => ();
 };
-
 
 let result =
   switch (Stdlib.Sys.getenv_opt("STATICS_EXPERIMENT")) {
