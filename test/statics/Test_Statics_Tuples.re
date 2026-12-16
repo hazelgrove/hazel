@@ -219,6 +219,36 @@ module InferredLabels = {
       )
     );
 
+  /* The inferred label of the pattern variable x in src */
+  let inferred_label_of_x = (name, src, expected) =>
+    test_case(name, `Quick, () =>
+      check(
+        Alcotest.option(Alcotest.string),
+        "inferred label",
+        expected,
+        Id.Map.fold(
+          statics(parse_exp(src)),
+          ~init=None,
+          ~f=(~key as _, ~data as info: Info.t, found) =>
+          switch (info) {
+          | InfoPat({user_term: {term: Var("x"), _}, inferred_label, _}) =>
+            Some(inferred_label)
+          | InfoPat(_)
+          | InfoExp(_)
+          | InfoTyp(_)
+          | InfoLabel(_)
+          | InfoDrv(_)
+          | InfoTPat(_)
+          | InfoMod(_)
+          | InfoSig(_)
+          | InfoMPat(_)
+          | Secondary(_) => found
+          }
+        )
+        |> Option.value_or_thunk(~default=() => fail("no pattern x")),
+      )
+    );
+
   let tests = [
     inferred_label_of_one(
       "An unlabeled entry takes the field's label",
@@ -233,6 +263,32 @@ module InferredLabels = {
     inferred_label_of_one(
       "An entry written with ? takes no label",
       "(?=1, b=2) : (a=Int, b=Int)",
+      None,
+    ),
+    /* Matched by position, an unexpected label set aside */
+    inferred_label_of_one(
+      "An unlabeled entry matched by position takes the field's label",
+      "(c=2, 1) : (Int, b=Int)",
+      Some("b"),
+    ),
+    inferred_label_of_one(
+      "An entry written with _ matched by position takes no label",
+      "(c=2, _=1) : (Int, b=Int)",
+      None,
+    ),
+    inferred_label_of_x(
+      "An unlabeled pattern entry takes the field's label",
+      "let (x, b=y) : (a=Int, b=Int) = (a=1, b=2) in x + y",
+      Some("a"),
+    ),
+    inferred_label_of_x(
+      "A pattern entry written with _ takes no label",
+      "let (_=x, b=y) : (a=Int, b=Int) = (a=1, b=2) in x + y",
+      None,
+    ),
+    inferred_label_of_x(
+      "A pattern entry written with ? takes no label",
+      "let (?=x, b=y) : (a=Int, b=Int) = (a=1, b=2) in x + y",
       None,
     ),
   ];
