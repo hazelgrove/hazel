@@ -1,0 +1,64 @@
+name: Full tests, timed
+# A diagnostic, not a gate (2026-12-16): the Full tests job on trial/994-pinball-livelit and trial/1018-gnome-world is
+# killed at its 100 minutes with no failing test (CI runs 49417587765, 49448691972), and the suite's own output only
+# appears when it ends. This runs the same `make ci` with room to finish, then lists where the time went: each
+# suite's and each test's seconds from the junit report, slowest first. The trail is printed as in checks.yml.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "trial/1018-ci-timing" ]
+
+jobs:
+  timed:
+    name: Full tests, timed
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: The runner
+        run: |
+          lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' '
+      - name: Run tests (as checks.yml's Full tests does, with 330 minutes)
+        run: make ci
+        timeout-minutes: 330
+      - name: hazel-jit's trail
+        if: ${{ always() }}
+        run: tail -n 300 _build/default/test/hazel-jit-trail.txt 2>/dev/null || echo "no trail"
+      - name: Where the time went
+        if: ${{ always() }}
+        run: |
+          python3 - <<'PY' | tee timing.txt >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          files = glob.glob("_build/default/test/junit_tests*.xml")
+          if not files:
+              print("no junit report: the run did not finish"); raise SystemExit
+          suites, cases = {}, []
+          for f in files:
+              for ts in ET.parse(f).getroot().iter("testsuite"):
+                  for tc in ts.iter("testcase"):
+                      t = float(tc.get("time") or 0)
+                      s = tc.get("classname") or ts.get("name") or "?"
+                      suites[s] = suites.get(s, 0.0) + t
+                      cases.append((t, s, tc.get("name")))
+          total = sum(suites.values())
+          print(f"## Full tests, timed: {len(cases)} tests, {total / 60:.1f} minutes in tests\n")
+          print("| suite | minutes | share |\n|---|---|---|")
+          for s, t in sorted(suites.items(), key=lambda kv: -kv[1])[:25]:
+              print(f"| {s} | {t / 60:.1f} | {100 * t / total:.0f}% |")
+          print("\n| test | suite | seconds |\n|---|---|---|")
+          for t, s, n in sorted(cases, reverse=True)[:40]:
+              print(f"| {n} | {s} | {t:.0f} |")
+          PY
+          cat timing.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: full-tests-timed
+          path: |
+            timing.txt
+            _build/default/test/junit_tests*.xml
+            _build/default/test/hazel-jit-trail.txt
+          if-no-files-found: ignore
