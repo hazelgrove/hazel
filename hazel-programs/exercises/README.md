@@ -83,22 +83,23 @@ theirs. Text before the first marker is ignored.
 
 | marker | code exercise field | notes |
 |---|---|---|
-| `@title` | `title` | required |
-| `@flags` | `id`, `module_name`, `your_tests.required`, `your_tests.provided` | `id=<uuid>` (required), `module=<Name>`, `required_tests=N`, `provided_tests=N` |
-| `@points` | `point_distribution` | `test_validation=N mutation_testing=N impl_grading=N` |
-| `@prompt` | `prompt` | markdown |
-| `@prelude` | `prelude` | shown read-only above the student's cells |
-| `@code` | `your_impl` | the student's starting implementation (as in a tutorial lesson) |
-| `@your-tests` | `your_tests.tests` | the student's starting tests; `provided_tests` counts the ones given |
-| `@solution` | `correct_impl` | instructor-only (as in a tutorial lesson) |
-| `@bug <hint>` | one of `hidden_bugs` | instructor-only; one section per bug, the hint on the marker line |
-| `@test` | `hidden_tests.tests` | instructor-only (as in a tutorial lesson) |
-| `@hints` | `hidden_tests.hints` | one hint per line, in test order (blank lines leave an earlier test unhinted; trailing blank lines are ignored) |
-| `@syntax <hint>` | one of `syntax_tests` | the predicate as an s-expression: `(IsRecursive f)`, `(IsNotRecursive f)`, `(IsTailRecursive f)`, `(VarApplied f)` |
+| `@title` | `title` | required (non-empty) |
+| `@flags` | `id`, `module_name`, `your_tests.required`, `your_tests.provided` | required; `id=<uuid>` (required), `module=<Name>`, `required_tests=N`, `provided_tests=N` |
+| `@points` | `point_distribution` | required (may be empty); `test_validation=N mutation_testing=N impl_grading=N` |
+| `@prompt` | `prompt` | required (may be empty); markdown |
+| `@prelude` | `prelude` | required (may be empty); shown read-only above the student's cells |
+| `@code` | `your_impl` | required (may be empty); the student's starting implementation (as in a tutorial lesson) |
+| `@your-tests` | `your_tests.tests` | required (may be empty); the student's starting tests; `provided_tests` counts the ones given |
+| `@solution` | `correct_impl` | required (may be empty); instructor-only (as in a tutorial lesson) |
+| `@bug <hint>` | one of `hidden_bugs` | optional; instructor-only; one section per bug, the hint on the marker line |
+| `@test` | `hidden_tests.tests` | required (may be empty); instructor-only (as in a tutorial lesson) |
+| `@hints` | `hidden_tests.hints` | optional; one hint per line, in test order (blank lines leave an earlier test unhinted; trailing blank lines are ignored) |
+| `@syntax <hint>` | one of `syntax_tests` | optional; the predicate as an s-expression: `(IsRecursive f)`, `(IsNotRecursive f)`, `(IsTailRecursive f)`, `(VarApplied f)` |
 
-A file with `@lemmas` or `@theorem` is a **theorem** exercise instead:
-`@title`, `@flags` (`id=`, `module=`), `@points` (`max=N`), `@prompt`,
-`@prelude`, `@lemmas`, `@theorem`.
+A file with `@lemmas` or `@theorem` is a **theorem** exercise instead; all
+seven sections are required (bodies may be empty, except `@title` and
+`@flags`'s `id=`): `@title`, `@flags` (`id=`, `module=`), `@points` (`max=N`),
+`@prompt`, `@prelude`, `@lemmas`, `@theorem`.
 
 - Programs are Hazel text as the editor prints it: holes are `¿` (see
   `../tutorial/README.md`), and the trailing `in ¿` of a prelude or
@@ -109,9 +110,10 @@ A file with `@lemmas` or `@theorem` is a **theorem** exercise instead:
 - `module=` is only needed when the module name (the name an instructor
   export is saved under) is not the one the filename gives:
   `oddly-recursive.hzt` is `Ex_OddlyRecursive`.
-- A source that is malformed (no `id=`, an unknown or repeated marker, a
-  duplicate, unknown, or negative setting, or a bad predicate) fails when
-  exercises are loaded; the tests load every bundled exercise.
+- A source that is malformed (no `id=`, a missing required section, an
+  unknown or repeated marker, a duplicate, unknown, or negative setting, or a
+  bad predicate) fails when exercises are loaded; the tests load every
+  bundled exercise.
 
 ## Authoring in the app
 

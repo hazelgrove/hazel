@@ -482,7 +482,7 @@ let format_tests = [
     switch (
       ExerciseText.of_text(
         ~rel="t.hzt",
-        "@bug second\n1\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@title\nT\n@bug first\n2\n",
+        "@bug second\n1\n@test\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\n@prompt\n@prelude\n@code\n@your-tests\n@solution\n@title\nT\n@bug first\n2\n",
       )
     ) {
     | Code(s) =>
@@ -507,7 +507,9 @@ let format_tests = [
         ++ "another preamble line\r\n"
         ++ "@title\r\nCRLF Title\r\n"
         ++ "@flags\r\nid=3335e34d-d211-4332-91e2-815e9e183885\r\n"
-        ++ "@solution\r\nlet xs = [1]\r\n@ [2]\r\nin xs\r\n";
+        ++ "@points\r\n@prompt\r\n@prelude\r\n@code\r\n@your-tests\r\n"
+        ++ "@solution\r\nlet xs = [1]\r\n@ [2]\r\nin xs\r\n"
+        ++ "@test\r\n";
       switch (ExerciseText.of_text(~rel="t.hzt", src)) {
       | Code(s) =>
         check(string, "title", "CRLF Title", s.title);
@@ -523,30 +525,65 @@ let format_tests = [
     },
   ),
   test_case(
+    "exported blank specs reload cleanly",
+    `Quick,
+    () => {
+      let code_e = Exercise.Code(blank);
+      check(
+        string,
+        "blank code spec",
+        describe(code_e),
+        describe(ExerciseText.of_text(~rel="blank.hzt", to_text(code_e))),
+      );
+      let thm_e =
+        Exercise.Theorem(
+          TheoremExercise.blank_spec(
+            ~title="BlankT",
+            ~module_name="Ex_BlankT",
+          ),
+        );
+      check(
+        string,
+        "blank theorem spec",
+        describe(thm_e),
+        describe(ExerciseText.of_text(~rel="blank-t.hzt", to_text(thm_e))),
+      );
+    },
+  ),
+  test_case(
     "malformed sources fail to load",
     `Quick,
     () => {
-      check(bool, "no id", true, fails_to_load("@title\nT\n"));
+      let code_rest = "@points\n@prompt\n@prelude\n@code\n@your-tests\n@solution\n@test\n";
+      let thm_rest = "@prompt\n@prelude\n@lemmas\n@theorem\n¿\n";
+      check(
+        bool,
+        "no id",
+        true,
+        fails_to_load("@title\nT\n@flags\n" ++ code_rest),
+      );
       check(
         bool,
         "empty @title",
         true,
         fails_to_load(
-          "@title\n   \n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n",
+          "@title\n   \n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest,
         ),
       );
       check(
         bool,
         "invalid UUID",
         true,
-        fails_to_load("@title\nT\n@flags\nid=not-a-uuid\n"),
+        fails_to_load("@title\nT\n@flags\nid=not-a-uuid\n" ++ code_rest),
       );
       check(
         bool,
         "non-integer @flags setting",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests=abc\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests=abc\n"
+          ++ code_rest,
         ),
       );
       check(
@@ -554,7 +591,7 @@ let format_tests = [
         "non-integer @points setting",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nimpl_grading=two\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nimpl_grading=two\n@prompt\n@prelude\n@code\n@your-tests\n@solution\n@test\n",
         ),
       );
       check(
@@ -562,7 +599,8 @@ let format_tests = [
         "non-integer theorem @points max",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nmax=nope\n@theorem\n¿\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nmax=nope\n"
+          ++ thm_rest,
         ),
       );
       check(
@@ -570,7 +608,8 @@ let format_tests = [
         "unknown flag",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 requried_tests=3\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 requried_tests=3\n"
+          ++ code_rest,
         ),
       );
       check(
@@ -578,7 +617,9 @@ let format_tests = [
         "a code section in a theorem exercise",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@theorem\n¿\n@bug b\n¿\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\n"
+          ++ thm_rest
+          ++ "@bug b\n¿\n",
         ),
       );
       check(
@@ -586,7 +627,9 @@ let format_tests = [
         "bad predicate",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\nIsRecursive f\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest
+          ++ "@syntax h\nIsRecursive f\n",
         ),
       );
       check(
@@ -594,7 +637,9 @@ let format_tests = [
         "unparseable predicate",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n)\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest
+          ++ "@syntax h\n)\n",
         ),
       );
       check(
@@ -602,7 +647,9 @@ let format_tests = [
         "incomplete predicate",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n(IsRecursive f\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest
+          ++ "@syntax h\n(IsRecursive f\n",
         ),
       );
       check(
@@ -610,7 +657,9 @@ let format_tests = [
         "unknown predicate",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n(IsFast f)\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest
+          ++ "@syntax h\n(IsFast f)\n",
         ),
       );
       check(
@@ -618,7 +667,8 @@ let format_tests = [
         "non key=value @flags token",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests\n"
+          ++ code_rest,
         ),
       );
       check(
@@ -626,7 +676,8 @@ let format_tests = [
         "empty module= flag",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 module=\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 module=\n"
+          ++ code_rest,
         ),
       );
       check(
@@ -634,7 +685,8 @@ let format_tests = [
         "two @title sections",
         true,
         fails_to_load(
-          "@title\nFirst\n@title\nSecond\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n",
+          "@title\nFirst\n@title\nSecond\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest,
         ),
       );
       check(
@@ -642,7 +694,9 @@ let format_tests = [
         "two @code sections",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@code\n1\n@code\n2\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest
+          ++ "@code\n2\n",
         ),
       );
       check(
@@ -650,7 +704,7 @@ let format_tests = [
         "duplicate @points key",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nimpl_grading=1 impl_grading=2\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nimpl_grading=1 impl_grading=2\n@prompt\n@prelude\n@code\n@your-tests\n@solution\n@test\n",
         ),
       );
       check(
@@ -658,7 +712,8 @@ let format_tests = [
         "negative required_tests",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests=-1\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests=-1\n"
+          ++ code_rest,
         ),
       );
       check(
@@ -666,7 +721,8 @@ let format_tests = [
         "negative theorem max",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nmax=-5\n@theorem\n¿\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nmax=-5\n"
+          ++ thm_rest,
         ),
       );
       check(
@@ -674,7 +730,9 @@ let format_tests = [
         "misspelled @sytnax marker",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@sytnax x\n(IsRecursive f)\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest
+          ++ "@sytnax x\n(IsRecursive f)\n",
         ),
       );
       check(
@@ -682,7 +740,33 @@ let format_tests = [
         "unknown @starter marker",
         true,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@starter\n1\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest
+          ++ "@starter\n1\n",
+        ),
+      );
+      check(
+        bool,
+        "code exercise missing @solution",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\n@prompt\n@prelude\n@code\n@your-tests\n@test\n",
+        ),
+      );
+      check(
+        bool,
+        "code exercise missing @test",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\n@prompt\n@prelude\n@code\n@your-tests\n@solution\n",
+        ),
+      );
+      check(
+        bool,
+        "theorem exercise with @lemmas but missing @theorem",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\n@prompt\n@prelude\n@lemmas\n¿\n",
         ),
       );
       check(
@@ -690,7 +774,9 @@ let format_tests = [
         "two @bug sections still load",
         false,
         fails_to_load(
-          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@bug a\n1\n@bug b\n2\n",
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n"
+          ++ code_rest
+          ++ "@bug a\n1\n@bug b\n2\n",
         ),
       );
     },
@@ -862,7 +948,9 @@ let format_tests = [
         ++ "@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\trequired_tests=3\n"
         ++ "@points\ntest_validation=1\timpl_grading=2\n"
         ++ "@prompt\nSee:\n  @code\n  @bug example\n"
+        ++ "@prelude\n@code\n@your-tests\n"
         ++ "@solution\nlet xs = [1]\n  @bug @ [2]\nin xs\n"
+        ++ "@test\n"
         ++ "@bug\ttab hint\n1\n";
       switch (ExerciseText.of_text(~rel="t.hzt", src)) {
       | Code(s) =>

@@ -103,6 +103,28 @@ let is_repeatable =
   | Theorem
   | Preamble => false;
 
+/* Single-field sections every file of its kind must declare (bodies may be
+   empty, except @title and @flags's id=). List sections (@bug, @syntax,
+   @hints) are optional. */
+let is_required = (~theorem: bool, m: marker): bool =>
+  switch (m) {
+  | Title
+  | Flags
+  | Points
+  | Prompt
+  | Prelude => true
+  | Code
+  | YourTests
+  | Solution
+  | Test => !theorem
+  | Lemmas
+  | Theorem => theorem
+  | Bug
+  | Syntax
+  | Hints
+  | Preamble => false
+  };
+
 let is_nat_string = (s: string): bool =>
   !String.is_empty(s)
   && String.for_all(s, ~f=c => Char.(c >= '0' && c <= '9'));
@@ -228,6 +250,14 @@ let of_text = (~rel: string, text: string): Exercise.t => {
       fail("@" ++ name_of(m) ++ " is not part of a theorem exercise")
     | None => ()
     };
+  };
+  switch (
+    List.find(all_of_marker, ~f=m =>
+      is_required(~theorem=is_theorem, m) && !has(m)
+    )
+  ) {
+  | Some(m) => fail("@" ++ name_of(m) ++ " is missing (it may be empty)")
+  | None => ()
   };
   let flags =
     settings(
