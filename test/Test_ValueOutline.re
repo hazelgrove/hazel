@@ -31,9 +31,12 @@ let rec lines = (~indent="", o: out): list(string) =>
       };
     [indent ++ prefix(label) ++ text ++ suffix];
   | Block(b) =>
-    [indent ++ prefix(b.label) ++ b.opener]
-    @ List.concat_map(b.kids, ~f=lines(~indent=indent ++ "  "))
-    @ [indent ++ b.closer ++ b.suffix]
+    let has_opener = block_has_opener(b);
+    let has_closer = block_has_closer(b);
+    let kid_indent = has_opener ? indent ++ "  " : indent;
+    (has_opener ? [indent ++ prefix(b.label) ++ b.opener] : [])
+    @ List.concat_map(b.kids, ~f=lines(~indent=kid_indent))
+    @ (has_closer ? [indent ++ b.closer ++ b.suffix] : []);
   | Packed(rows) =>
     List.map(rows, ~f=toks =>
       indent
@@ -657,6 +660,116 @@ let test_code_leaf_summaries = () => {
   );
 };
 
+let cons_indet = {|^^probe("alpha beta gamma" :: "delta epsilon zeta" :: ?)|};
+let concat_indet = {|let squares: Int -> [Int] = fun n -> if n == 0 then [] else squares(n - 1) @ [n * n] in ^^probe(squares(60) @ ?)|};
+let concat_long = {|let squares: Int -> [Int] = fun n -> if n == 0 then [] else squares(n - 1) @ [n * n] in ^^probe(squares(600) @ ?)|};
+let deferred_ap = {|let f = fun (a, b, c) -> a in ^^probe(f("first long argument here", "second long argument here", _))|};
+let tuple_ext = {|^^probe((a = "first long field", b = "second long field") ... ?)|};
+
+let test_aggregate_groups = () => {
+  /* 1 :: 2 :: ? folds and toggles */
+  let cv = value(cons_indet);
+  let open_cons = show(~width=30, cv);
+  check(
+    bool,
+    "cons chain opens with :: suffixes",
+    true,
+    List.length(open_cons) == 3
+    && List.exists(open_cons, ~f=contains({|"alpha beta gamma" ::|})),
+  );
+  let folded_cons =
+    show(
+      ~width=30,
+      ~folds={
+        opened: [("", false)],
+        shown: [],
+      },
+      cv,
+    );
+  check(int, "folded cons is one row", 1, List.length(folded_cons));
+  check(
+    bool,
+    "folded cons uses :: summary",
+    true,
+    contains(" :: ", List.hd_exn(folded_cons)),
+  );
+  /* squares(60) @ ? opens the inner list; folding "0" folds just the list */
+  let lv = value(concat_indet);
+  let open_concat = show(lv);
+  check(
+    bool,
+    "concat opens inner list",
+    true,
+    List.length(open_concat) > 2
+    && List.exists(open_concat, ~f=contains("] @"))
+    && String.equal(List.last_exn(open_concat), "?"),
+  );
+  let folded_inner =
+    show(
+      ~folds={
+        opened: [("0", false)],
+        shown: [],
+      },
+      lv,
+    );
+  check(
+    int,
+    "folding inner list leaves two chain rows",
+    2,
+    List.length(folded_inner),
+  );
+  /* squares(600) @ ? opening the inner list cuts it with …+N */
+  let long_concat =
+    show(
+      ~folds={
+        opened: [("0", true)],
+        shown: [],
+      },
+      value(concat_long),
+    );
+  check(
+    bool,
+    "opening huge inner list in concat cuts it with a count",
+    true,
+    List.exists(long_concat, ~f=contains("…+"))
+    && List.exists(long_concat, ~f=contains("] @")),
+  );
+  /* DeferredAp folds as an application group */
+  let dv = value(deferred_ap);
+  let open_dap = show(~width=40, dv);
+  check(
+    bool,
+    "deferred ap opens as block",
+    true,
+    List.length(open_dap) == 5,
+  );
+  check(
+    bool,
+    "deferred ap ends with closing paren",
+    true,
+    String.equal(List.last_exn(open_dap), ")"),
+  );
+  let folded_dap =
+    show(
+      ~width=40,
+      ~folds={
+        opened: [("", false)],
+        shown: [],
+      },
+      dv,
+    );
+  check(int, "folded deferred ap is one row", 1, List.length(folded_dap));
+  /* TupleExtension opens as a ... chain */
+  let tv = value(tuple_ext);
+  let open_te = show(~width=30, tv);
+  check(
+    bool,
+    "tuple extension opens with ... suffix",
+    true,
+    List.exists(open_te, ~f=contains(" ...")),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -668,6 +781,10 @@ let test_rows_fit_width = () =>
       nested_long,
       wide_tuple,
       root_leaf,
+      cons_indet,
+      concat_indet,
+      deferred_ap,
+      tuple_ext,
     ],
     ~f=code => {
       let v = value(code);
@@ -768,6 +885,7 @@ let tests = (
       test_repaint_and_resize_history,
     ),
     test_case("other shapes", `Quick, test_other_shapes),
+    test_case("aggregate groups", `Quick, test_aggregate_groups),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
   ],

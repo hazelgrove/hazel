@@ -158,39 +158,69 @@ let rec view =
       @ [div(~attrs=[Attr.classes(["fold-pretty"])], [view_seg(seg)])]
       @ suffix_tok(suffix),
     );
-  | Row(_, More(key, hidden, next), _) => row([more(key, hidden, next)])
+  | Row(_, More(key, hidden, next), suffix) =>
+    row([more(key, hidden, next)] @ suffix_tok(suffix))
   | Block(b) =>
     let fold = _ => on_fold(b.key, false);
-    div(
-      ~attrs=[
-        Attr.classes(["fold-block"]),
-        Attr.create("data-fold", b.key),
-      ],
-      [
+    let has_opener = block_has_opener(b);
+    let has_closer = block_has_closer(b);
+    let opener_node =
+      if (has_opener) {
         row([
           head(
             ~kind="opener",
             ~caret=Some({js|▾|js}),
             ~on_click=fold,
-            label_tok(b.label) @ [tok(b.opener)],
+            label_tok(b.label)
+            @ (String.is_empty(b.opener) ? [] : [tok(b.opener)]),
           ),
-        ]),
+        ]);
+      } else {
+        /* delimiterless chain without a label: bare caret anchored at row 0 */
         div(
-          ~attrs=[Attr.classes(["fold-kids"])],
-          List.map(~f=recur, b.kids),
-        ),
-        row(
+          ~attrs=[Attr.classes(["fold-row", "bare-opener"])],
           [
             head(
-              ~kind="closer",
-              ~caret=None,
+              ~kind="opener",
+              ~bare=true,
+              ~caret=Some({js|▾|js}),
               ~on_click=fold,
-              [tok(b.closer)],
+              [],
             ),
-          ]
-          @ suffix_tok(b.suffix),
-        ),
+          ],
+        );
+      };
+    let kids_nodes =
+      has_opener
+        ? [
+          div(
+            ~attrs=[Attr.classes(["fold-kids"])],
+            List.map(~f=recur, b.kids),
+          ),
+        ]
+        : List.map(~f=recur, b.kids);
+    let closer_nodes =
+      has_closer
+        ? [
+          row(
+            [
+              head(
+                ~kind="closer",
+                ~caret=None,
+                ~on_click=fold,
+                [tok(b.closer)],
+              ),
+            ]
+            @ suffix_tok(b.suffix),
+          ),
+        ]
+        : [];
+    div(
+      ~attrs=[
+        Attr.classes(["fold-block"]),
+        Attr.create("data-fold", b.key),
       ],
+      [opener_node] @ kids_nodes @ closer_nodes,
     );
   | Packed(rows) =>
     div(

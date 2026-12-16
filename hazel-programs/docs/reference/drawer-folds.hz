@@ -40,6 +40,10 @@ let _ = ^^probe_drawer(squares(60)) in
 # the count for another drawerful. #
 let _ = ^^probe_drawer(squares(600)) in
 
+# Indeterminate lists fold too: the known items open and #
+# fold around the hole. #
+let _ = ^^probe_drawer(squares(60) @ ?) in
+
 # NESTED VALUES #
 
 # Constructors and tuples fold too. A folded constructor #

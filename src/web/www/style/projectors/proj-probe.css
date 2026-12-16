@@ -783,8 +783,17 @@ body.sample-resizing * {
  * summary opens, an opening or closing delimiter folds, a count shows more.
  * Hover tints what the click would change; the caret beside a head shows
  * only while that head is hovered. */
+.live-offside .fold-outline .fold-block {
+  position: relative;
+}
 .live-offside .fold-outline .fold-row {
   position: relative;
+}
+.live-offside .fold-outline .fold-row.bare-opener {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
 }
 .live-offside .fold-outline .fold-kids {
   padding-left: 2ch;

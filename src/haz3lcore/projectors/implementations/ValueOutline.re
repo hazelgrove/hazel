@@ -1,9 +1,11 @@
 /* Fold-aware layout of probe sample values in the drawer.
 
-   A value's lists, tuples (labeled or not) and constructor applications are
-   groups. An open group prints like the drawer's pretty-printer: opening
-   delimiter on the label line, one item per line, closing delimiter on its
-   own line. A folded group prints a summary on the rest of its line.
+   A value's aggregates — lists, tuples (labeled or not), constructor
+   applications, deferred applications, and operator chains (`::`, `@`,
+   `...`) — are groups. An open group prints like the drawer's pretty-printer:
+   opening delimiter on the label line, one item per line, closing delimiter
+   on its own line (chains omit delimiters and carry their operator as an item
+   suffix). A folded group prints a summary on the rest of its line.
    Anything else is a leaf, printed flat by the Hazel printer, or
    pretty-printed when it is opened.
 
@@ -22,9 +24,10 @@ module SSet = Stdlib.Set.Make(String);
 type kind =
   | List
   | Tuple
-  | Ctor(string);
-
-type node = {
+  | Ctor(string)
+  | App(node)
+  | Chain(string)
+and node = {
   exp: Exp.t,
   shape,
   mutable text: option(string),
@@ -53,12 +56,6 @@ let prefix = (label: option(string)): string =>
   | None => ""
   };
 
-let delims =
-  fun
-  | List => ("[", "]")
-  | Tuple => ("(", ")")
-  | Ctor(name) => (name ++ "(", ")");
-
 let rec strip_parens = (e: Exp.t): Exp.t =>
   switch (Exp.term_of(e)) {
   | Parens(e') => strip_parens(e')
@@ -69,6 +66,24 @@ let label_name = (l: Exp.t): option(string) =>
   switch (Exp.term_of(strip_parens(l))) {
   | Label(s) => Some(s)
   | _ => None
+  };
+
+let rec collect_cons = (e: Exp.t): list(Exp.t) =>
+  switch (Exp.term_of(strip_parens(e))) {
+  | Cons(hd, tl) => [hd, ...collect_cons(tl)]
+  | _ => [e]
+  };
+
+let rec collect_concat = (e: Exp.t): list(Exp.t) =>
+  switch (Exp.term_of(strip_parens(e))) {
+  | ListConcat(l, r) => collect_concat(l) @ collect_concat(r)
+  | _ => [e]
+  };
+
+let rec collect_tuple_ext = (e: Exp.t): list(Exp.t) =>
+  switch (Exp.term_of(strip_parens(e))) {
+  | TupleExtension(l, r) => collect_tuple_ext(l) @ collect_tuple_ext(r)
+  | _ => [e]
   };
 
 let rec build = (e: Exp.t): node => {
@@ -106,15 +121,18 @@ let rec build = (e: Exp.t): node => {
       }
     | _ => mk(Leaf)
     }
-  /* aggregates that could fold but print flat for now: an indeterminate
-     list, a module, a tuple extension, a deferred application */
-  | Cons(_)
-  | ListConcat(_)
+  | Cons(hd, tl) => group(Chain("::"), [hd, ...collect_cons(tl)])
+  | ListConcat(l, r) =>
+    group(Chain("@"), collect_concat(l) @ collect_concat(r))
+  | TupleExtension(l, r) =>
+    group(Chain("..."), collect_tuple_ext(l) @ collect_tuple_ext(r))
+  | DeferredAp(fn, [_, ..._] as args) => group(App(build(fn)), args)
+  /* Modules are expanded before dynamics and only ever reach probes as Indet
+     (Transition.re:1327-1334), so keep them as Leaf. */
   | Module(_)
   | ModuleExp(_)
-  | TupleExtension(_)
-  | DeferredAp(_)
   /* the rest have no items */
+  | DeferredAp(_, [])
   | ListLit([])
   | Tuple([])
   | Ap(Reverse, _, _)
@@ -172,6 +190,71 @@ let leaf_text = (u: ProjectorBase.utility, n: node): string =>
     t;
   };
 
+let rec needs_ap_parens = (e: Exp.t): bool =>
+  switch (Exp.term_of(strip_parens(e))) {
+  | Closure(_, inner)
+  | DynamicErrorHole(inner, _) => needs_ap_parens(inner)
+  | Var(_)
+  | BuiltinFun(_)
+  | Constructor(_)
+  | LivelitName(_)
+  | Atom(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | EmptyHole
+  | Deferral(_)
+  | Undefined
+  | Invalid(_)
+  | ListLit(_)
+  | Tuple(_)
+  | Dot(_)
+  | Ap(_)
+  | DeferredAp(_)
+  | TypAp(_)
+  | Projector(_)
+  | Parens(_)
+  | MultiHole(_) => false
+  | Fun(_)
+  | TypFun(_)
+  | FixF(_)
+  | Cons(_)
+  | ListConcat(_)
+  | TupleExtension(_)
+  | TupLabel(_)
+  | BinOp(_)
+  | UnOp(_)
+  | If(_)
+  | Let(_)
+  | Match(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | TyAlias(_)
+  | Use(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | DrvQuote(_) => true
+  };
+
+let app_fn_text = (u: ProjectorBase.utility, fn: node): string => {
+  let s = leaf_text(u, fn);
+  needs_ap_parens(fn.exp) ? "(" ++ s ++ ")" : s;
+};
+
+/* (opener, inline separator, item suffix in multiline, closer) */
+let punctuation = (u: ProjectorBase.utility) =>
+  fun
+  | List => ("[", ", ", ",", "]")
+  | Tuple => ("(", ", ", ",", ")")
+  | Ctor(name) => (name ++ "(", ", ", ",", ")")
+  | App(fn) => (app_fn_text(u, fn) ++ "(", ", ", ",", ")")
+  | Chain(op) => ("", " " ++ op ++ " ", " " ++ op, "");
+
 /* The flat width if it is at most `cap`, else some number above `cap`.
    Stops early, so a huge list costs only what fits. */
 let rec flat_width = (u, n: node, cap: int): int =>
@@ -184,13 +267,14 @@ let rec flat_width = (u, n: node, cap: int): int =>
   | Group(_) when n.width >= 0 => n.width
   | Group(_) when n.wider_than >= cap => cap + 1
   | Group(kind, items) =>
-    let (o, c) = delims(kind);
+    let (o, sep, _, c) = punctuation(u, kind);
+    let sep_w = cols(sep);
     let acc = ref(cols(o) + cols(c));
     let i = ref(0);
     let len = Array.length(items);
     while (i^ < len && acc^ <= cap) {
       let it = items[i^];
-      acc := acc^ + (i^ > 0 ? 2 : 0) + cols(prefix(it.label));
+      acc := acc^ + (i^ > 0 ? sep_w : 0) + cols(prefix(it.label));
       if (acc^ <= cap) {
         acc := acc^ + flat_width(u, it.node, cap - acc^);
       };
@@ -210,10 +294,10 @@ let rec flat_text = (u, n: node): string =>
   switch (n.shape) {
   | Leaf => leaf_text(u, n)
   | Group(kind, items) =>
-    let (o, c) = delims(kind);
+    let (o, sep, _, c) = punctuation(u, kind);
     o
     ++ String.concat(
-         ~sep=", ",
+         ~sep,
          Array.to_list(items)
          |> List.map(~f=it => prefix(it.label) ++ flat_text(u, it.node)),
        )
@@ -222,10 +306,16 @@ let rec flat_text = (u, n: node): string =>
 
 /* ===== Summaries: a node on one line within b columns ===== */
 
-let join_width = (parts: list(string)): int =>
+let join_width = (~sep_w: int, parts: list(string)): int =>
   List.fold_left(~f=(acc, s) => acc + cols(s), ~init=0, parts)
-  + 2
+  + sep_w
   * max(0, List.length(parts) - 1);
+
+let shorten_exp = (u: ProjectorBase.utility, exp: Exp.t, b: int): string => {
+  let (seg, _) = ProbeUtil.abbreviated_seg_of(u, b, exp);
+  let s = one_line(u.seg_to_string(seg));
+  cols(s) <= b ? s : ellipsis;
+};
 
 let rec summary = (u, n: node, b: int): string =>
   if (fits(u, n, b)) {
@@ -242,14 +332,10 @@ let rec summary = (u, n: node, b: int): string =>
       | Closure(_)
       | TypFun(_)
       | FixF(_)
-      | Cons(_)
-      | ListConcat(_)
-      | TupleExtension(_)
       | TupLabel(_)
       | BinOp(_)
       | UnOp(_)
       | Ap(_)
-      | DeferredAp(_)
       | TypAp(_)
       | Dot(_)
       | If(_)
@@ -271,10 +357,7 @@ let rec summary = (u, n: node, b: int): string =>
       | Forall(_)
       | DrvQuote(_)
       | MultiHole(_)
-      | DynamicErrorHole(_) =>
-        let (seg, _) = ProbeUtil.abbreviated_seg_of(u, b, n.exp);
-        let s = one_line(u.seg_to_string(seg));
-        cols(s) <= b ? s : ellipsis;
+      | DynamicErrorHole(_) => shorten_exp(u, n.exp, b)
       /* names, numbers and holes don't */
       | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | Bool(_))
       | Var(_)
@@ -284,6 +367,10 @@ let rec summary = (u, n: node, b: int): string =>
       | BuiltinFun(_)
       | ListLit(_)
       | Tuple(_)
+      | Cons(_)
+      | ListConcat(_)
+      | TupleExtension(_)
+      | DeferredAp(_)
       | ExplicitNonlabel
       | EmptyHole
       | Deferral(_)
@@ -291,39 +378,50 @@ let rec summary = (u, n: node, b: int): string =>
       | Invalid(_) => ellipsis
       }
     | Group(kind, items) =>
-      let (o, c) = delims(kind);
+      let (o, sep, _, c) = punctuation(u, kind);
       let inner = b - cols(o) - cols(c);
       let all_labeled =
         Array.for_all(items, ~f=(it: item) => Option.is_some(it.label));
-      inner < 1
-        ? ellipsis
-        : o
-          ++ (
-            switch (kind) {
-            | List => prefix_body(u, items, inner)
-            | Tuple when all_labeled => prefix_body(u, items, inner)
-            | Tuple
-            | Ctor(_) => slot_body(u, items, inner)
-            }
-          )
-          ++ c;
+      if (inner < 1) {
+        switch (kind) {
+        | App(_) => shorten_exp(u, n.exp, b)
+        | List
+        | Tuple
+        | Ctor(_)
+        | Chain(_) => ellipsis
+        };
+      } else {
+        o
+        ++ (
+          switch (kind) {
+          | List
+          | Chain(_) => prefix_body(u, ~sep, items, inner)
+          | Tuple when all_labeled => prefix_body(u, ~sep, items, inner)
+          | Tuple
+          | Ctor(_)
+          | App(_) => slot_body(u, ~sep, items, inner)
+          }
+        )
+        ++ c;
+      };
     };
   }
 
 /* Whole items in order while they fit, one partial item, then …+N. */
-and prefix_body = (u, items: array(item), b: int): string => {
+and prefix_body = (u, ~sep: string, items: array(item), b: int): string => {
+  let sep_w = cols(sep);
   let n = Array.length(items);
   let all_labeled =
     Array.for_all(items, ~f=(it: item) => Option.is_some(it.label));
   let rec go = (i: int, shown: list(string)): string =>
     if (i == n) {
-      String.concat(~sep=", ", shown);
+      String.concat(~sep, shown);
     } else {
       let rest = n - i - 1;
       let tail = rest > 0 ? [count_note(rest)] : [];
       let it = items[i];
       let pre = prefix(it.label);
-      let room = b - join_width(shown @ [pre] @ tail);
+      let room = b - join_width(~sep_w, shown @ [pre] @ tail);
       if (fits(u, it.node, room)) {
         go(i + 1, shown @ [pre ++ flat_text(u, it.node)]);
       } else {
@@ -331,14 +429,14 @@ and prefix_body = (u, items: array(item), b: int): string => {
         /* unlabeled, a partial must say more than "…" or [<…>] */
         switch (partial) {
         | Some(s) when s != "" && (Option.is_some(it.label) || cols(s) >= 4) =>
-          String.concat(~sep=", ", shown @ [pre ++ s] @ tail)
+          String.concat(~sep, shown @ [pre ++ s] @ tail)
         | _ =>
           let rec trim = (shown: list(string)) =>
             switch (shown) {
             | [] => []
             | _ =>
               let k = n - List.length(shown);
-              join_width(shown @ [count_note(k)]) <= b
+              join_width(~sep_w, shown @ [count_note(k)]) <= b
                 ? shown : trim(fst(ListUtil.split_last(shown)));
             };
           let shown = trim(shown);
@@ -346,22 +444,26 @@ and prefix_body = (u, items: array(item), b: int): string => {
           /* a record's field count says little: (…) rather than (…+3) */
           shown == [] && all_labeled
             ? ellipsis
-            : join_width(shown @ [note]) <= b
-                ? String.concat(~sep=", ", shown @ [note]) : ellipsis;
+            : join_width(~sep_w, shown @ [note]) <= b
+                ? String.concat(~sep, shown @ [note]) : ellipsis;
         };
       };
     };
   go(0, []);
 }
 
-/* Positional items (tuples, constructor arguments): every slot first,
+/* Positional items (tuples, constructor/deferred arguments): every slot first,
    then whole values where they fit, then partial ones. */
-and slot_body = (u, items: array(item), b: int): string => {
+and slot_body = (u, ~sep: string, items: array(item), b: int): string => {
+  let sep_w = cols(sep);
   let pres = Array.map(items, ~f=(it: item) => prefix(it.label));
   let vals = Array.map(items, ~f=_ => ellipsis);
   let whole = Array.map(items, ~f=_ => false);
   let width = () =>
-    join_width(Array.to_list(Array.mapi(pres, ~f=(i, p) => p ++ vals[i])));
+    join_width(
+      ~sep_w,
+      Array.to_list(Array.mapi(pres, ~f=(i, p) => p ++ vals[i])),
+    );
   if (width() > b) {
     ellipsis;
   } else {
@@ -387,7 +489,7 @@ and slot_body = (u, items: array(item), b: int): string => {
       }
     );
     String.concat(
-      ~sep=", ",
+      ~sep,
       Array.to_list(Array.mapi(pres, ~f=(i, p) => p ++ vals[i])),
     );
   };
@@ -422,12 +524,23 @@ and packed =
   | Item(string)
   | PackedMore(string, int, int);
 
+let block_has_opener = (b: block): bool =>
+  b.opener != "" || Option.is_some(b.label);
+
+let block_has_closer = (b: block): bool => b.closer != "";
+
 let rec rows = (o: out): int =>
   switch (o) {
   | Row(_, Pretty(_, _, r), _) => max(1, r)
   | Row(_) => 1
   | Block(b) =>
-    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=2, b.kids)
+    let header = block_has_opener(b) ? 1 : 0;
+    let footer = block_has_closer(b) ? 1 : 0;
+    List.fold_left(
+      ~f=(acc, k) => acc + rows(k),
+      ~init=header + footer,
+      b.kids,
+    );
   | Packed(rs) => List.length(rs)
   };
 
@@ -563,33 +676,69 @@ let rec emit =
           suffix,
         );
       } else {
-        let (opener, closer) = delims(kind);
+        let (raw_opener, _, item_suf, closer) = punctuation(u, kind);
+        let opener =
+          switch (kind) {
+          | App(fn) =>
+            let avail_opener = cfg.width - indent - cols(pre);
+            if (cols(raw_opener) <= avail_opener) {
+              raw_opener;
+            } else {
+              let short = summary(u, fn, max(1, avail_opener - 1));
+              (cols(short) + 1 <= avail_opener ? short : ellipsis) ++ "(";
+            };
+          | List
+          | Tuple
+          | Ctor(_)
+          | Chain(_) => raw_opener
+          };
+        let has_opener = opener != "" || Option.is_some(label);
+        let has_closer = closer != "";
+        let child_indent = has_opener ? indent + 2 : indent;
         let count = Array.length(items);
         let shown = max(1, min(count, cfg.limit(key, n)));
         let hidden = count - shown;
         let next = min(count, shown + cfg.step(key, n));
-        let line_w = cfg.width - indent - 2;
+        let line_w = cfg.width - child_indent;
         let kids =
           if (kind == List && packable(u, items, shown, line_w)) {
             [Packed(pack(u, items, ~shown, ~hidden, ~key, ~next, line_w))];
           } else {
             let more =
-              hidden > 0 ? [Row(None, More(key, hidden, next), "")] : [];
+              hidden > 0
+                ? [
+                  Row(
+                    None,
+                    More(key, hidden, next),
+                    has_closer ? "" : suffix,
+                  ),
+                ]
+                : [];
             /* left to right: emit records folds in document order */
             List.rev(
-              List.fold(List.range(0, shown), ~init=[], ~f=(acc, i) =>
-                [
-                  emit(
-                    u,
-                    cfg,
-                    items[i].node,
-                    ~key=child_key(key, i),
-                    ~indent=indent + 2,
-                    ~label=items[i].label,
-                    ~suffix=i == count - 1 ? "" : ",",
-                  ),
-                  ...acc,
-                ]
+              List.fold(
+                List.range(0, shown),
+                ~init=[],
+                ~f=(acc, i) => {
+                  let it_suffix =
+                    if (i == count - 1) {
+                      has_closer ? "" : suffix;
+                    } else {
+                      item_suf;
+                    };
+                  [
+                    emit(
+                      u,
+                      cfg,
+                      items[i].node,
+                      ~key=child_key(key, i),
+                      ~indent=child_indent,
+                      ~label=items[i].label,
+                      ~suffix=it_suffix,
+                    ),
+                    ...acc,
+                  ];
+                },
               ),
             )
             @ more;
@@ -600,7 +749,7 @@ let rec emit =
           opener,
           kids,
           closer,
-          suffix,
+          suffix: has_closer ? suffix : "",
         });
       }
     };
