@@ -157,6 +157,105 @@ let rec strip_wrappers = (e: t): t =>
   | ModuleExp(_) => e
   };
 
+/* Like `strip_wrappers`, returning the unwrapped core together with a
+   function that puts a replacement back under the same chain of `Parens`
+   and `Projector` wrappers (keeping their annotations and ids). The wrapper
+   cases are listed exhaustively so any new `Exp.term` constructor has to be
+   decided on here too. */
+let (through_wrappers, has_paren_wrapper) = {
+  let step_wrapper = (e: t) =>
+    switch (e.term) {
+    | Parens(inner) =>
+      Some(
+        `Parens((
+          inner,
+          (
+            (c: t) => (
+              {
+                ...e,
+                term: Parens(c),
+              }: t
+            )
+          ),
+        )),
+      )
+    | Projector(data, inner) =>
+      Some(
+        `Projector((
+          inner,
+          (
+            (c: t) => (
+              {
+                ...e,
+                term: Projector(data, c),
+              }: t
+            )
+          ),
+        )),
+      )
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
+    };
+  let rec through_wrappers = (e: t): (t, t => t) =>
+    switch (step_wrapper(e)) {
+    | None => (e, Fn.id)
+    | Some(`Parens(inner, wrap))
+    | Some(`Projector(inner, wrap)) =>
+      let (core, rewrap) = through_wrappers(inner);
+      (core, (c => wrap(rewrap(c))));
+    };
+  let rec has_paren_wrapper = (e: t): bool =>
+    switch (step_wrapper(e)) {
+    | None => false
+    | Some(`Parens(_)) => true
+    | Some(`Projector(inner, _)) => has_paren_wrapper(inner)
+    };
+  (through_wrappers, has_paren_wrapper);
+};
+
 let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   fun
   | Invalid(_) => Invalid

@@ -83,42 +83,63 @@ let any_to_state = (term: Any.t): option(state) =>
   | Any(_) => None
   };
 
-open IdTagged.FreshGrammar;
-
-let card_to_exp = ((suit, rank): card): exp =>
-  Exp.parens(
-    Exp.tuple([
-      Exp.constructor(Sexplib.Sexp.to_string(sexp_of_suit(suit)), None),
-      Exp.constructor(Sexplib.Sexp.to_string(sexp_of_rank(rank)), None),
-    ]),
+let card_tuple_exp = ((suit, rank): card): Language.Exp.t =>
+  IdTagged.FreshGrammar.Exp.(
+    tuple([
+      constructor(Sexplib.Sexp.to_string(sexp_of_suit(suit)), None),
+      constructor(Sexplib.Sexp.to_string(sexp_of_rank(rank)), None),
+    ])
   );
 
-let card_to_pat = ((suit, rank): card): pat =>
-  Pat.parens(
-    Pat.tuple([
+let card_to_exp = (card: card): Language.Exp.t =>
+  IdTagged.FreshGrammar.Exp.parens(card_tuple_exp(card));
+
+let card_tuple_pat = ((suit, rank): card): Language.Pat.t =>
+  IdTagged.FreshGrammar.Pat.(
+    tuple([
       switch (suit) {
-      | UnknownS => Pat.wild()
-      | _ =>
-        Pat.constructor(Sexplib.Sexp.to_string(sexp_of_suit(suit)), None)
+      | UnknownS => wild()
+      | Hearts
+      | Diamonds
+      | Clubs
+      | Spades =>
+        constructor(Sexplib.Sexp.to_string(sexp_of_suit(suit)), None)
       },
       switch (rank) {
-      | UnknownR => Pat.wild()
-      | _ =>
-        Pat.constructor(Sexplib.Sexp.to_string(sexp_of_rank(rank)), None)
+      | UnknownR => wild()
+      | Ace
+      | Two
+      | Three
+      | Four
+      | Five
+      | Six
+      | Seven
+      | Eight
+      | Nine
+      | Ten
+      | Jack
+      | Queen
+      | King =>
+        constructor(Sexplib.Sexp.to_string(sexp_of_rank(rank)), None)
       },
-    ]),
+    ])
   );
 
-let collection_to_exp = (collection: collection): exp =>
+let card_to_pat = (card: card): Language.Pat.t =>
+  IdTagged.FreshGrammar.Pat.parens(card_tuple_pat(card));
+
+let collection_to_exp = (collection: collection): Language.Exp.t =>
   switch (collection) {
   | Card(card) => card_to_exp(card)
-  | Hand(hand) => Exp.list_lit(List.map(~f=card_to_exp, hand))
+  | Hand(hand) =>
+    IdTagged.FreshGrammar.Exp.list_lit(List.map(~f=card_to_exp, hand))
   };
 
-let collection_to_pat = (collection: collection): pat =>
+let collection_to_pat = (collection: collection): Language.Pat.t =>
   switch (collection) {
   | Card(card) => card_to_pat(card)
-  | Hand(hand) => Pat.list_lit(List.map(~f=card_to_pat, hand))
+  | Hand(hand) =>
+    IdTagged.FreshGrammar.Pat.list_lit(List.map(~f=card_to_pat, hand))
   };
 
 let state_to_any = ((sort, collection): state): Any.t =>
@@ -126,3 +147,57 @@ let state_to_any = ((sort, collection): state): Any.t =>
   | Exp => Exp(collection_to_exp(collection))
   | Pat => Pat(collection_to_pat(collection))
   };
+
+/* Targeted write-backs following the shared projector write-back rule (also
+   used by `ColorProj`): write back only the subterm whose value changed,
+   under its `Parens` and `Projector` wrappers, leaving sibling cards (with
+   their ids, parens, and projectors) untouched. */
+let replace_card_exp = (card: card, term: Language.Exp.t): Language.Exp.t => {
+  let (core, rewrap) = Language.Exp.through_wrappers(term);
+  switch (core.term) {
+  | Tuple([_, _]) =>
+    let replacement =
+      Language.Exp.has_paren_wrapper(term)
+        ? card_tuple_exp(card) : card_to_exp(card);
+    rewrap(replacement);
+  | _ => term
+  };
+};
+
+let replace_card_pat = (card: card, term: Language.Pat.t): Language.Pat.t => {
+  let (core, rewrap) = Language.Pat.through_wrappers(term);
+  switch (core.term) {
+  | Tuple([_, _]) =>
+    let replacement =
+      Language.Pat.has_paren_wrapper(term)
+        ? card_tuple_pat(card) : card_to_pat(card);
+    rewrap(replacement);
+  | _ => term
+  };
+};
+
+let replace_nth_card_exp =
+    (i: int, card: card, term: Language.Exp.t): Language.Exp.t => {
+  let (core, rewrap) = Language.Exp.through_wrappers(term);
+  switch (core.term) {
+  | ListLit(elems) =>
+    rewrap({
+      ...core,
+      term: ListLit(ListUtil.update_nth(i, elems, replace_card_exp(card))),
+    })
+  | _ => term
+  };
+};
+
+let replace_nth_card_pat =
+    (i: int, card: card, term: Language.Pat.t): Language.Pat.t => {
+  let (core, rewrap) = Language.Pat.through_wrappers(term);
+  switch (core.term) {
+  | ListLit(elems) =>
+    rewrap({
+      ...core,
+      term: ListLit(ListUtil.update_nth(i, elems, replace_card_pat(card))),
+    })
+  | _ => term
+  };
+};

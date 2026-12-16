@@ -15,85 +15,6 @@ module Literal = {
     | LOklch(float, float, float)
     | LRgb(int, int, int);
 
-  /* Parens and projectors (a slider on one component, say) can wrap any
-     layer of the literal. Returns the term under them and a function that
-     puts a replacement back under the same wrappers, so reading and writing
-     see through exactly the same chain. The wrappers are those of
-     `Exp.strip_wrappers` (not `Asc`), listed in full so a new one has to be
-     decided on here too. */
-  let rec through_wrappers =
-          (e: Language.Exp.t)
-          : (Language.Exp.t, Language.Exp.t => Language.Exp.t) =>
-    switch (e.term) {
-    | Parens(inner) =>
-      let (core, rewrap) = through_wrappers(inner);
-      (
-        core,
-        (
-          c => {
-            ...e,
-            term: Parens(rewrap(c)),
-          }
-        ),
-      );
-    | Projector(data, inner) =>
-      let (core, rewrap) = through_wrappers(inner);
-      (
-        core,
-        (
-          c => {
-            ...e,
-            term: Projector(data, rewrap(c)),
-          }
-        ),
-      );
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Module(_)
-    | ModuleExp(_) => (e, Fun.id)
-    };
-
   let byte_of = (v): option(int) => Bigint.to_int(v);
 
   let same_kind = (a: literal, b: literal): bool =>
@@ -104,26 +25,28 @@ module Literal = {
     | (LRgb(_), LOklch(_)) => false
     };
 
-  /* The literal `e` holds, and how to write another in its place. Same kind
-     rewrites only the three leaves, under their wrappers, so every id and any
-     projector on a component survives. Changing kind replaces the
-     constructor token too, and is the only thing that does; the leaves are
-     then written bare (each keeping its own id), since a projector on an
-     `Int` byte does not carry over to a `Float` channel; a `Parens` around a
-     component goes with it. Wrappers around the constructor, the argument
-     tuple and the whole literal are kept either way. */
+  /* The literal `e` holds, and how to write another in its place. Follows the
+     shared projector write-back rule (also used by `CardSyntax`): write back
+     only the subterms whose value changed, under their wrappers, and drop
+     wrappers only when the subterm's sort or type changes. Same kind rewrites
+     only the three leaves under their wrappers, so every id and any projector
+     on a component survives. Changing kind (`Rgb` <-> `Oklch`) changes each
+     component's type (`Int` byte <-> `Float` channel), so it replaces the
+     constructor token and writes the leaves bare (each keeping its own id),
+     dropping component wrappers. Wrappers around the constructor, the
+     argument tuple and the whole literal are kept either way. */
   let decompose =
       (e: Language.Exp.t): option((literal, literal => Language.Exp.t)) => {
-    let (ap, rewrap_ap) = through_wrappers(e);
+    let (ap, rewrap_ap) = Language.Exp.through_wrappers(e);
     switch (ap.term) {
     | Ap(Forward, ctr, arg) =>
-      let (ctr_core, rewrap_ctr) = through_wrappers(ctr);
-      let (tup, rewrap_tup) = through_wrappers(arg);
+      let (ctr_core, rewrap_ctr) = Language.Exp.through_wrappers(ctr);
+      let (tup, rewrap_tup) = Language.Exp.through_wrappers(arg);
       switch (ctr_core.term, tup.term) {
       | (Constructor(name, _), Tuple([e1, e2, e3])) =>
-        let (a1, rewrap1) = through_wrappers(e1);
-        let (a2, rewrap2) = through_wrappers(e2);
-        let (a3, rewrap3) = through_wrappers(e3);
+        let (a1, rewrap1) = Language.Exp.through_wrappers(e1);
+        let (a2, rewrap2) = Language.Exp.through_wrappers(e2);
+        let (a3, rewrap3) = Language.Exp.through_wrappers(e3);
         let current =
           switch (name, a1.term, a2.term, a3.term) {
           | ("Oklch", Atom(Float(l)), Atom(Float(c)), Atom(Float(h))) =>

@@ -66,6 +66,75 @@ let rec strip_wrappers = (p: t): t =>
   | Asc(_) => p
   };
 
+/* Like `strip_wrappers`, returning the unwrapped core together with a
+   function that puts a replacement back under the same chain of `Parens`
+   and `Projector` wrappers (keeping their annotations and ids). The wrapper
+   cases are listed exhaustively so any new `Pat.term` constructor has to be
+   decided on here too. */
+let (through_wrappers, has_paren_wrapper) = {
+  let step_wrapper = (p: t) =>
+    switch (p.term) {
+    | Parens(inner) =>
+      Some(
+        `Parens((
+          inner,
+          (
+            (c: t) => (
+              {
+                ...p,
+                term: Parens(c),
+              }: t
+            )
+          ),
+        )),
+      )
+    | Projector(data, inner) =>
+      Some(
+        `Projector((
+          inner,
+          (
+            (c: t) => (
+              {
+                ...p,
+                term: Projector(data, c),
+              }: t
+            )
+          ),
+        )),
+      )
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Ap(_)
+    | Asc(_) => None
+    };
+  let rec through_wrappers = (p: t): (t, t => t) =>
+    switch (step_wrapper(p)) {
+    | None => (p, Fn.id)
+    | Some(`Parens(inner, wrap))
+    | Some(`Projector(inner, wrap)) =>
+      let (core, rewrap) = through_wrappers(inner);
+      (core, (c => wrap(rewrap(c))));
+    };
+  let rec has_paren_wrapper = (p: t): bool =>
+    switch (step_wrapper(p)) {
+    | None => false
+    | Some(`Parens(_)) => true
+    | Some(`Projector(inner, _)) => has_paren_wrapper(inner)
+    };
+  (through_wrappers, has_paren_wrapper);
+};
+
 let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
   | Constructor(name, _) => Some(name)

@@ -27,27 +27,25 @@ type update =
   | ReplaceCard(card)
   | ReplaceCardInHand(int, card);
 
-let update = ((sort, collection): state, update: update): state =>
-  switch (update) {
-  | ReplaceCard(new_card) =>
-    switch (collection) {
-    | Card(_) => (sort, Card(new_card))
-    | Hand(_) => (sort, collection)
-    }
-  | ReplaceCardInHand(i, card) =>
-    switch (collection) {
-    | Card(_) => (sort, collection)
-    | Hand(hand) => (sort, Hand(ListUtil.update_nth(i, hand, _ => card)))
-    }
+let update_any = (act: update, any: Any.t): Any.t =>
+  switch (act, any) {
+  | (ReplaceCard(card), Exp(e)) =>
+    Exp(CardSyntax.replace_card_exp(card, e))
+  | (ReplaceCard(card), Pat(p)) =>
+    Pat(CardSyntax.replace_card_pat(card, p))
+  | (ReplaceCardInHand(i, card), Exp(e)) =>
+    Exp(CardSyntax.replace_nth_card_exp(i, card, e))
+  | (ReplaceCardInHand(i, card), Pat(p)) =>
+    Pat(CardSyntax.replace_nth_card_pat(i, card, p))
+  | (
+      ReplaceCard(_) | ReplaceCardInHand(_),
+      Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) | Any(_),
+    ) => any
   };
 
 module SyntaxTerm = {
-  let put = (info, syntax): option(Base.segment) =>
-    info.utility.lift_syntax(
-      ~inline=true,
-      _ => CardSyntax.state_to_any(syntax),
-      info.syntax,
-    );
+  let put = (info: info, act: update): option(Base.segment) =>
+    info.utility.lift_syntax(~inline=true, update_any(act), info.syntax);
 
   let get_opt = (any: Any.t): option(state) => CardSyntax.any_to_state(any);
 
@@ -90,7 +88,7 @@ module Chooser = {
       | None => ReplaceCard(card)
       | Some(index) => ReplaceCardInHand(index, card)
       };
-    switch (act |> update(SyntaxTerm.get(info)) |> SyntaxTerm.put(info)) {
+    switch (SyntaxTerm.put(info, act)) {
     | None => Effect.Ignore
     | Some(seg) => parent(SetSyntax(seg))
     };
