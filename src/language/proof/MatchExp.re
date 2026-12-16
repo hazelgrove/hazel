@@ -104,6 +104,8 @@ let rec match_exp =
   | (DynamicErrorHole(_, _), _) => None
   | (Deferral(_), Deferral(_)) => Some(ctx)
   | (Deferral(_), _) => None
+  | (Wildcard(w1), Wildcard(w2)) when w1 == w2 => Some(ctx)
+  | (Wildcard(_), _) => None
   | (Undefined, Undefined) => Some(ctx)
   | (Undefined, _) => None
   | (Atom(a1), Atom(a2)) when Atom.same(a1, a2) => Some(ctx)

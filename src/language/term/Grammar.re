@@ -13,6 +13,11 @@ type deferral_position_t =
   | OutsideAp;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
+type wildcard =
+  | AnyExp
+  | AnyValue;
+
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type any_t('a) =
   | Exp(exp_t('a))
   | Pat(pat_t('a))
@@ -32,6 +37,7 @@ and exp_term('a) =
   | MultiHole(list(any_t('a)))
   | DynamicErrorHole(exp_t('a), InvalidOperationError.t)
   | Deferral(deferral_position_t)
+  | Wildcard(wildcard)
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
@@ -198,6 +204,7 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         | DynamicErrorHole(e, err) =>
           DynamicErrorHole(map_exp_annotation(f, e), err)
         | Deferral(pos) => Deferral(pos)
+        | Wildcard(w) => Wildcard(w)
         | Undefined => Undefined
         | Atom(c) => Atom(c)
         | DrvQuote(d, s) => DrvQuote(DrvGrammar.map_any_annotation(f, d), s)
@@ -632,6 +639,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let deferral = (~ann=?, pos): exp_t(DefaultAnnotation.t) => {
       term: Deferral(pos),
+      annotation: default_annotation(ann),
+    };
+    let wildcard = (~ann=?, w): exp_t(DefaultAnnotation.t) => {
+      term: Wildcard(w),
       annotation: default_annotation(ann),
     };
     let undefined = (~ann=?, ()): exp_t(DefaultAnnotation.t) => {

@@ -123,6 +123,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | MultiHole(_)
         | DynamicErrorHole(_)
         | Deferral(_)
+        | Wildcard(_)
         | Atom(_)
         | DrvQuote(_)
         | ListLit(_)

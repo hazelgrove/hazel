@@ -333,6 +333,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Ap(_), _)
     | (DeferredAp(_), _)
     | (Deferral(_), _)
+    | (Wildcard(_), _)
     | (LivelitName(_), _)
     | (TupleExtension(_, _), _)
     | (ListConcat(_), _) => None

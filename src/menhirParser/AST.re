@@ -1,6 +1,11 @@
 open Sexplib.Std;
 
 [@deriving (show({with_path: false}), sexp, qcheck, eq)]
+type wildcard =
+  | AnyExp
+  | AnyValue;
+
+[@deriving (show({with_path: false}), sexp, qcheck, eq)]
 type filter_action =
   | Pause
   | Debug
@@ -164,6 +169,7 @@ and exp =
   | Test(exp)
   | HintedTest(exp, exp)
   | Deferral
+  | Wildcard(wildcard)
   | TypFun(tpat, exp)
   | Cons(exp, exp)
   | ListConcat(exp, exp)
@@ -1195,6 +1201,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           }
         | IndicationExp(_)
         | EmptyHole
+        | Wildcard(_)
         | BuiltinFun(_)
         | Undefined
         | InvalidExp(_)

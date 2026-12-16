@@ -861,7 +861,8 @@ module Transition = (EV: EV_MODE) => {
           });
         };
       };
-    | Deferral(_) =>
+    | Deferral(_)
+    | Wildcard(_) =>
       let. _ = otherwise(env, d);
       Indet;
     | Atom(_)

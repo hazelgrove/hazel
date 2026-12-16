@@ -5,6 +5,7 @@ type cls =
   | MultiHole
   | DynamicErrorHole
   | Deferral
+  | Wildcard
   | Undefined
   | Atom(Atom.cls)
   | DrvQuote
@@ -114,6 +115,7 @@ let rec strip_wrappers = (e: t): t =>
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Deferral(_)
+  | Wildcard(_)
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -162,6 +164,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | MultiHole(_) => MultiHole
   | DynamicErrorHole(_) => DynamicErrorHole
   | Deferral(_) => Deferral
+  | Wildcard(_) => Wildcard
   | Undefined => Undefined
   | Atom(c) => Atom(Atom.cls_of_t(c))
   | DrvQuote(_) => DrvQuote
@@ -217,6 +220,7 @@ let show_cls: cls => string =
   | EmptyHole => "Expression hole"
   | DynamicErrorHole => "Dynamic error hole"
   | Deferral => "Deferral"
+  | Wildcard => "Expression wildcard"
   | Undefined => "Undefined expression"
   | Atom(Int) => "Number literal"
   | Atom(Float) => "Float literal"
@@ -281,6 +285,7 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
     | MultiHole(_)
     | DynamicErrorHole(_)
     | Deferral(_)
+    | Wildcard(_)
     | Undefined
     | Atom(_)
     | DrvQuote(_)
@@ -355,6 +360,7 @@ let rec is_fun = (e: t) => {
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Deferral(_)
+  | Wildcard(_)
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -439,6 +445,7 @@ let is_module = (e: t): bool =>
   | Match(_)
   | LivelitName(_)
   | Constructor(_)
+  | Wildcard(_)
   | ModuleExp(_) => false
   };
 
@@ -461,6 +468,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | MultiHole(_)
     | DynamicErrorHole(_)
     | Deferral(_)
+    | Wildcard(_)
     | Undefined
     | Atom(_)
     | DrvQuote(_)
@@ -509,6 +517,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Deferral(_)
+  | Wildcard(_)
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -556,6 +565,17 @@ let is_deferral = (e: t) => {
   };
 };
 
+let wildcard_token: Grammar.wildcard => string =
+  fun
+  | AnyExp => "$e"
+  | AnyValue => "$v";
+
+let wildcard_of_token: string => option(Grammar.wildcard) =
+  fun
+  | "$e" => Some(AnyExp)
+  | "$v" => Some(AnyValue)
+  | _ => None;
+
 let rec get_num_of_functions = (e: t) =>
   if (is_fun(e)) {
     Some(1);
@@ -575,6 +595,7 @@ let rec get_num_of_functions = (e: t) =>
     | BuiltinFun(_)
     | Asc(_)
     | Deferral(_)
+    | Wildcard(_)
     | Undefined
     | Atom(_)
     | Label(_)
@@ -659,6 +680,7 @@ let rec get_fn_name = (e: t) => {
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Deferral(_)
+  | Wildcard(_)
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -714,6 +736,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Deferral(_)
+  | Wildcard(_)
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -804,6 +827,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Deferral(_)
+  | Wildcard(_)
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -907,6 +931,7 @@ let free_vars = (e: t): list(Var.t) => {
     | MultiHole(_)
     | DynamicErrorHole(_)
     | Deferral(_)
+    | Wildcard(_)
     | Undefined
     | Atom(_)
     | DrvQuote(_)

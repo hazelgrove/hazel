@@ -87,6 +87,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
       && List.equal(equal_mark, ms1, ms2)
       && Any.fast_equal(ex1, ex2)
     | (IsDeferral(p1), IsDeferral(p2)) => p1 == p2
+    | (IsWildcard(w1), IsWildcard(w2)) => Grammar.equal_wildcard(w1, w2)
     | (IsBadPartialAp(e1), IsBadPartialAp(e2)) => equal_partial_ap(e1, e2)
     | (BuiltinError(b1), BuiltinError(b2)) => equal_builtin(b1, b2)
     | (

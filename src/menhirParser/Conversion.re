@@ -275,6 +275,8 @@ module rec Exp: {
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
     | Deferral => deferral(InAp)
+    | Wildcard(AnyExp) => wildcard(AnyExp)
+    | Wildcard(AnyValue) => wildcard(AnyValue)
     | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | ParenExp(TupleExp([TupLabel(_) as tl])) =>
       parens(tuple([of_menhir_ast(tl)]))
@@ -470,6 +472,8 @@ module rec Exp: {
         Sexplib.Sexp.to_string(Language.InvalidOperationError.sexp_of_t(s)),
       )
     | Deferral(_) => Deferral
+    | Wildcard(AnyExp) => Wildcard(AnyExp)
+    | Wildcard(AnyValue) => Wildcard(AnyValue)
     | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
     | MultiHole([Exp(e)]) => of_core(e) // unwrap single exp multi-holes. just used for label parse failure
     | MultiHole(es) =>

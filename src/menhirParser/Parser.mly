@@ -21,6 +21,8 @@ open AST
 %token TYP_FUN
 %token FIX
 %token WILD
+%token ANY_EXP
+%token ANY_VALUE
 %token QUESTION
 %token AT_SYMBOL
 %token TYP_AP_SYMBOL
@@ -587,6 +589,8 @@ exp:
     | e1 = exp; SEMI_COLON; e2 = exp { Seq(e1, e2) }
     |  E_EXP; s = STRING; { InvalidExp(s) }
     |  WILD {Deferral}
+    |  ANY_EXP { Wildcard(AnyExp) }
+    |  ANY_VALUE { Wildcard(AnyValue) }
     | e = exp; TYP_AP_SYMBOL; ty = typ; GREATER_THAN; {TypAp(e, ty)}
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
     | LESS_THAN; LESS_THAN; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {DynamicErrorHole(e, s)}

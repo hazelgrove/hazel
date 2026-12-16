@@ -814,7 +814,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         ret(Atom(Float(float_of_string(t))));
       | (F(Tok(t)), []) when Token.is_livelit(t) =>
         ret(LivelitName(Token.parse_livelit(t)))
-      | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
+      | (F(Tok(t)), []) when Token.is_var(t) =>
+        switch (Exp.wildcard_of_token(t)) {
+        | Some(w) => ret(Wildcard(w))
+        | None => ret(Var(t))
+        }
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
       | (F(Compound(ModBody)), [Mod(body)]) =>
         /* ModBody absorption: inner Mod's semicolon IDs become part of Module.

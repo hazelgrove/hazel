@@ -253,6 +253,7 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | DrvQuote(_)
   | EmptyHole
   | Deferral(_)
+  | Wildcard(_)
   | ExplicitNonlabel
   | BuiltinFun(_)
   | Undefined
@@ -511,6 +512,7 @@ let rec parenthesize =
   | LivelitName(_)
   //| Constructor(_) // Not indivisible because of the type annotation!
   | Deferral(_)
+  | Wildcard(_)
   | ExplicitNonlabel
   | BuiltinFun(_)
   | Tuple([])
@@ -2013,6 +2015,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_list))
   | Deferral(_) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
+  | Wildcard(w) =>
+    wrap(
+      exp,
+      text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Exp.wildcard_token(w)),
+    )
   | ExplicitNonlabel =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
   | ListLit([x, ...xs]) =>

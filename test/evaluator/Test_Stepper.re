@@ -2,6 +2,19 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+let filter_matches = (pattern, program) =>
+  FilterMatcher.matches_exp(
+    ~denv=Environment.empty,
+    parse_exp(program),
+    ~fenv=Environment.empty,
+    parse_exp(pattern),
+  );
+
+let filter_test = (pattern, program, expected) =>
+  test_case("filter " ++ pattern ++ " on " ++ program, `Quick, () =>
+    check(bool, "matches", expected, filter_matches(pattern, program))
+  );
+
 let tests = (
   "Evaluator.Stepper",
   [
@@ -79,5 +92,9 @@ let tests = (
         );
       },
     ),
+    filter_test("$e + $e", "1 + (2 + 3)", true),
+    filter_test("$v + $v", "1 + 2", true),
+    filter_test("$v + $v", "1 + (2 + 3)", false),
+    filter_test("$x + 1", "2 + 1", false),
   ],
 );
