@@ -760,7 +760,8 @@ module Transition = (EV: EV_MODE) => {
           (d2, ds) => DeferredAp2(d1, d2, ds) |> wrap_ctx,
           ds,
         );
-      Value;
+      /* A label not known yet is a hole in the value */
+      List.exists(~f=TupleEntry.label_unknown, ds) ? Indet : Value;
     | Ap(dir, d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Ap(dir, d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Ap1(dir, d1, d2) |> wrap_ctx, d1)
@@ -1139,7 +1140,8 @@ module Transition = (EV: EV_MODE) => {
           (d1, ds) => Tuple(d1, ds) |> wrap_ctx,
           ds,
         );
-      Constructor;
+      /* A label not known yet is a hole in the value */
+      List.exists(~f=TupleEntry.label_unknown, ds) ? Indet : Constructor;
     | TupleExtension(e1, e2) =>
       let. _ = otherwise(env, (e1, e2) => TupleExtension(e1, e2) |> rewrap)
       and. e1' =

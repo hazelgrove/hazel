@@ -5,9 +5,50 @@ open Test_Evaluator_Prelude;
 open IdTagged.FreshGrammar;
 open Exp;
 
+/* A label not known yet is a hole in the value, so a final tuple or
+   partial application carrying one is indeterminate. */
+let finality_case = (name, ~indet, src) =>
+  test_case(name, `Quick, () =>
+    check(
+      Alcotest.string,
+      "final form",
+      indet ? "indet" : "value",
+      switch (
+        ValueChecker.check_value(Environment.empty, parse_and_evaluate(src))
+      ) {
+      | Value => "value"
+      | Indet => "indet"
+      | Expr => "expression"
+      },
+    )
+  );
+let finality_tests = [
+  finality_case(
+    "A tuple with a label not known yet is indet",
+    ~indet=true,
+    "(?=1, b=2)",
+  ),
+  finality_case(
+    "A tuple with known labels is a value",
+    ~indet=false,
+    "(a=1, b=2)",
+  ),
+  finality_case(
+    "A partial application with a label not known yet is indet",
+    ~indet=true,
+    "string_concat(?=\"a\", _)",
+  ),
+  finality_case(
+    "A partial application with known labels is a value",
+    ~indet=false,
+    "string_concat(\"a\", _)",
+  ),
+];
+
 let tests = (
   "Evaluator.LabeledTuples",
-  [
+  finality_tests
+  @ [
     test_case(
       "Unknown label keeps a named let pattern indeterminate",
       `Quick,

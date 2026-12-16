@@ -23,6 +23,13 @@ let label_status: t('e) => label_status =
   | Unlabeled(_) => NoLabel
   | Labeled(_, l, _) => Label.status(l);
 
+let label_unknown = (entry: t('e)): bool =>
+  switch (label_status(entry)) {
+  | UnknownLabel => true
+  | Named(_)
+  | NoLabel => false
+  };
+
 /* Whether two entries carry the same label; None while either label is
    unknown */
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>

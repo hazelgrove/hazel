@@ -100,18 +100,12 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
         | NoLabel
         | UnknownLabel => None
         };
-      let label_unknown = entry =>
-        switch (TupleEntry.label_status(entry)) {
-        | UnknownLabel => true
-        | Named(_)
-        | NoLabel => false
-        };
       switch (ListUtil.find_with_rest(pivot_value, ds)) {
       | Some((pivot, rest)) =>
         let* name = unbox(Atom(String), DHExp.strip_ascriptions(pivot));
         Matches((name, rest));
       /* A label not known yet could still name the pivot */
-      | None when List.exists(~f=label_unknown, ds) => IndetMatch
+      | None when List.exists(~f=TupleEntry.label_unknown, ds) => IndetMatch
       | None => DoesNotMatch
       };
     | (TupleEntries, Tuple(ds)) => Matches(ds)

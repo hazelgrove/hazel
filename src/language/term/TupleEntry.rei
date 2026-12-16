@@ -5,6 +5,8 @@ type t('e) = Grammar.tuple_entry(IdTagged.IdTag.t, 'e);
 type label_status =
   Label.status = | Named(LabeledTuple.label) | NoLabel | UnknownLabel;
 let label_status: t('e) => label_status;
+/* Whether the entry's label is not known yet: a hole or a malformed label */
+let label_unknown: t('e) => bool;
 let labels_agree: (t('e1), t('e2)) => option(bool);
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
