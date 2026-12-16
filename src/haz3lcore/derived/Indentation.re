@@ -364,6 +364,14 @@ and walk =
            module-rooted editor's top level has no braces */
         | (Some(prev), _) when is_module_semi(prev) =>
           not_top ? MemberLines.member_level(base) : base
+        /* a molded member head starts a member even when the previous
+           member's `;` is missing (same reset as a module `;`) */
+        | (_, _)
+            when
+              (members || !not_top)
+              && Option.map(~f=MemberLines.is_member_head, effective_next)
+              == Some(true) =>
+          not_top ? MemberLines.member_level(base) : base
         /* Incomplete case rules (just `|`) shouldn't increment.
          * An incomplete `|` is Concave on right, so would match
          * is_incrementor without this check. */

@@ -982,14 +982,10 @@ let reindent_at = (~root, ~name, ~init, ~goal): test_case(_) =>
       string,
       name,
       goal,
-      switch (FastParse.of_text(~root, init)) {
-      | Some(seg) =>
-        seg
-        |> Indentation.reindent_segment
-        |> Zipper.unzip
-        |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char)
-      | None => fail("parse")
-      },
+      CorpusUtil.seg_of(~root, init)
+      |> Indentation.reindent_segment
+      |> Zipper.unzip
+      |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char),
     )
   );
 
@@ -1268,6 +1264,119 @@ m.x|},
   let x = 1
 } in
 m.x|},
+  ),
+  /* 2936/F6: a molded member head resets to member level even when the
+     previous open-ended member has no `;` */
+  reindent_at(
+    ~root=Sort.Exp,
+    ~name="Format: member head after open-ended member without `;`",
+    ~init="module M = {\nlet f = fun x ->\nx + 1\nlet g = 2\n} in M.g",
+    ~goal=
+      "module M = {\n  let f = fun x ->\n    x + 1\n  ~let g = 2\n} in M.g",
+  ),
+  mod_root_indent(
+    ~name="Mod root: member head after open-ended member without `;`",
+    ~init="let f = fun x ->\nx + 1\nlet g = 2",
+    ~goal="let f = fun x ->\n  x + 1\n~let g = 2",
+  ),
+  reindent_at(
+    ~root=Sort.Exp,
+    ~name="Format: sig member after open-ended sig member without `;`",
+    ~init=
+      "module M : {\nlet f : Int ->\nInt\nlet g : Int\n} = {\nlet f = fun x -> x;\nlet g = 1\n} in M.g",
+    ~goal=
+      "module M : {\n  let f : Int ->\n  Int\n  ~let g : Int\n} = {\n  let f = fun x -> x;\n  let g = 1\n} in M.g",
+  ),
+  reindent_at(
+    ~root=Sort.Exp,
+    ~name="Format: sig member after wrapped type member without `;`",
+    ~init=
+      "module M : {\ntype T =\nInt\nlet g : Int\n} = {\ntype T = Int;\nlet g = 1\n} in M.g",
+    ~goal=
+      "module M : {\n  type T =\n    Int\n  ~let g : Int\n} = {\n  type T = Int;\n  let g = 1\n} in M.g",
+  ),
+  reindent_at(
+    ~root=Sort.Exp,
+    ~name=
+      "Format: Exp `let ... in` inside member `fun` body stays at body level",
+    ~init=
+      "module M = {\nlet f = fun x ->\nlet y = 1 in\nlet z = y + x in\nz\n} in M.f",
+    ~goal=
+      "module M = {\n  let f = fun x ->\n    let y = 1 in\n    let z = y + x in\n    z\n} in M.f",
+  ),
+  test_case(
+    "level_of agrees with level_map on member head without `;`",
+    `Quick,
+    () => {
+      let src = "module M = {\nlet f = fun x ->\nx + 1\nlet g = 2\n} in M.g";
+      let seg = CorpusUtil.seg_of(~root=Sort.Exp, src);
+      let map = Indentation.level_map(seg);
+      let rec check_lbs = (s: Segment.t) =>
+        List.iter(
+          ~f=
+            fun
+            | Piece.Secondary(w) when Secondary.is_linebreak(w) =>
+              check(
+                int,
+                "level_of matches level_map",
+                Id.Map.find_exn(map, w.id),
+                Indentation.level_of(~target_id=w.id, seg),
+              )
+            | Piece.Tile(t) => List.iter(~f=check_lbs, t.children)
+            | Piece.Secondary(_)
+            | Piece.Grout(_)
+            | Piece.Projector(_) => (),
+          s,
+        );
+      check_lbs(seg);
+    },
+  ),
+  test_case(
+    "Enter after open-ended member body then typing `let` starts member at col 2",
+    `Quick,
+    () => {
+      let root = Sort.Exp;
+      let init = "module M = {\n  let f = fun x ->\n    x + 1\n} in M.f";
+      let go = (z: Zipper.t, a: Action.t) =>
+        switch (
+          Perform.go(
+            ~settings=default_settings,
+            ~statics=CachedStatics.empty,
+            ~syntax=CachedSyntax.init(z),
+            ~root,
+            a,
+            {
+              zipper: z,
+              col_target: None,
+            },
+          )
+        ) {
+        | Ok(z) => z
+        | Error(e) => fail(Action.Failure.show(e))
+        };
+      let z = Zipper.unzip(CorpusUtil.seg_of(~root, init));
+      let z =
+        go(
+          z,
+          Move(
+            Point(
+              {
+                row: 2,
+                col: 9,
+              },
+              None,
+            ),
+          ),
+        );
+      let z =
+        List.fold_left(~f=go, ~init=z, string_to_ltr_actions("\nlet g = 2"));
+      check(
+        string,
+        "typed member after open-ended member",
+        "module M = {\n  let f = fun x ->\n    x + 1\n  ~let g = 2\n} in M.f",
+        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
+      );
+    },
   ),
 ];
 
