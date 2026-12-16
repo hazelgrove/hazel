@@ -1684,25 +1684,29 @@ let decide =
             ~explanation=TupleTyp.tuple_typ_explanation(~n),
             group,
           );
-        switch (n) {
+        switch (elements) {
         /* `tuple0` has a single form, so the selected form is always
            `tuple0_typ` — there is no other level to fall back to. */
-        | 0 => get_message(TupleTyp.tuple0)
-        | 2 =>
-          let elem1_id = nth_rep_id(elements, 0);
-          let elem2_id = nth_rep_id(elements, 1);
+        | [] => get_message(TupleTyp.tuple0)
+        | [elem1, elem2] =>
           leveled(
             ~fallback=basic,
-            TupleTyp.tuple2(~elem1_id, ~elem2_id, ~n),
-          );
-        | 3 =>
-          let elem1_id = nth_rep_id(elements, 0);
-          let elem2_id = nth_rep_id(elements, 1);
-          let elem3_id = nth_rep_id(elements, 2);
+            TupleTyp.tuple2(
+              ~elem1_id=Typ.rep_id(elem1),
+              ~elem2_id=Typ.rep_id(elem2),
+              ~n,
+            ),
+          )
+        | [elem1, elem2, elem3] =>
           leveled(
             ~fallback=basic,
-            TupleTyp.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
-          );
+            TupleTyp.tuple3(
+              ~elem1_id=Typ.rep_id(elem1),
+              ~elem2_id=Typ.rep_id(elem2),
+              ~elem3_id=Typ.rep_id(elem3),
+              ~n,
+            ),
+          )
         | _ => basic(TupleTyp.tuple(~n))
         };
       }

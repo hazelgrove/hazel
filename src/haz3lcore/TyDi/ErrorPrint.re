@@ -350,6 +350,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
      on the expression holding it. */
   | InfoLabel({ctx, cls, _}) =>
     switch (Mark.highest(marks)) {
+    | Some(IsMulti) => "Expected a single label"
     | Some(m) =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"

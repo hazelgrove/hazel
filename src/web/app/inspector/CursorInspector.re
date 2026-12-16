@@ -1172,7 +1172,7 @@ let label_info_view = ({user_term, cls, marks, dot_labels, _}: Info.label) =>
       text("Invalid label: "),
       label_view(name),
       text(" is not part of the expected labels: "),
-      ...List.map(expected, ~f=code),
+      ...List.map(expected, ~f=label_view),
     ])
   | Some(DuplicateLabel(name, _)) =>
     div_err([text("Duplicate Label:"), label_view(name)])
