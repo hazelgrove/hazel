@@ -426,10 +426,11 @@ module FTemp =
    in the info map, its contexts or the elaborated term, is an open
    signature. Where a type is a sort error (a signature in a label's
    place, or where a sum expects a constructor) it is left as written, and
-   nothing reads it. A proof type's proposition is held as written too.
-   The checker looks where the types statics uses are; the types marks hold
-   for their messages are not among them. The QCheck generator only reaches
-   signatures from part 4, so these programs place signatures by hand. */
+   is only compared as written, never read as a type. A proof type's
+   proposition is held as written too. The checker looks where the types
+   statics uses are; the types marks hold for their messages are not among
+   them. The QCheck generator writes signatures, but never in those sort
+   error places, so the tests for them place signatures by hand. */
 let open_signatures_of = (term: Exp.t): list(string) => {
   let (info_map, elab) =
     Language.Statics.mk(
