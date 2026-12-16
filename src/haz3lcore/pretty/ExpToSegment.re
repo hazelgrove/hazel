@@ -1961,6 +1961,25 @@ let rec drv_formula_to_pretty: type a. (RuleFormula.t(a), DrvSort.t) => pretty =
     };
   };
 
+/* a member hole (Mod) or signature item hole (Sig): its source spelling,
+   else a `?` tile (hole_tiles), else grout */
+let item_hole_to_pretty =
+    (~settings: Settings.t, sort: Sort.t, item: IdTagged.t('a)): pretty => {
+  let id = item |> IdTagged.rep_id;
+  let seg =
+    switch (hole_lexeme(item.annotation)) {
+    | Some(tok) => text_to_pretty(id, sort, tok)
+    | None when settings.hole_tiles => text_to_pretty(id, sort, "?")
+    | None => [
+        Grout({
+          id,
+          shape: Convex,
+        }),
+      ]
+    };
+  p_just(wrap_with_secondary(~secondary=settings.secondary, item, seg));
+};
+
 /* We assume that parentheses have already been added as necessary, and
       that the expression has no Closures or DynamicErrorHoles
    */
@@ -2638,19 +2657,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
                 wrap already emits it — wrapping both duplicates the runs,
                 growing whitespace on every roundtrip. */
              go(e)
-           | EmptyHole =>
-             let item_id = item |> Mod.rep_id;
-             let seg =
-               switch (hole_lexeme(item.annotation)) {
-               | Some(tok) => text_to_pretty(item_id, Sort.Mod, tok)
-               | None => [
-                   Grout({
-                     id: item_id,
-                     shape: Convex,
-                   }),
-                 ]
-               };
-             p_just(wrap_item(item, seg));
+           | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
            | Invalid(s) =>
              p_just(
                wrap_item(
@@ -3310,19 +3317,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
                  @ mpat_to_seg(~settings, mp),
                ),
              )
-           | EmptyHole =>
-             let item_id = item |> Sig.rep_id;
-             let seg =
-               switch (hole_lexeme(item.annotation)) {
-               | Some(tok) => text_to_pretty(item_id, Sort.Sig, tok)
-               | None => [
-                   Grout({
-                     id: item_id,
-                     shape: Convex,
-                   }),
-                 ]
-               };
-             p_just(wrap_item(item, seg));
+           | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
            | Invalid(s) =>
              p_just(
                wrap_item(
@@ -3438,18 +3433,7 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
     let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
     and+ e = exp_to_pretty(~settings, e);
     wrap_item(item, [mk_form(ModLet, item |> Mod.rep_id, [p])] @ e);
-  | EmptyHole =>
-    let seg =
-      switch (hole_lexeme(item.annotation)) {
-      | Some(tok) => text_to_pretty(item |> Mod.rep_id, Sort.Mod, tok)
-      | None => [
-          Grout({
-            id: item |> Mod.rep_id,
-            shape: Convex,
-          }),
-        ]
-      };
-    p_just(wrap_item(item, seg));
+  | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
   | Invalid(s) =>
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Mod.rep_id, Sort.Mod, s)),
@@ -3480,18 +3464,7 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
         @ mpat_to_seg(~settings, mp),
       ),
     )
-  | EmptyHole =>
-    let seg =
-      switch (hole_lexeme(item.annotation)) {
-      | Some(tok) => text_to_pretty(item |> Sig.rep_id, Sort.Sig, tok)
-      | None => [
-          Grout({
-            id: item |> Sig.rep_id,
-            shape: Convex,
-          }),
-        ]
-      };
-    p_just(wrap_item(item, seg));
+  | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Sig.rep_id, Sort.Sig, s)),
