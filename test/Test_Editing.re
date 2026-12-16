@@ -3432,6 +3432,14 @@ let label_sort_tests = {
         @ List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar))),
       )
     ),
+    test_case("Deleting what followed the dot remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Label],
+        mk("e.b + ¦a")
+        @ List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+      )
+    ),
     test_case("Deleting the = remolds the label", `Quick, () =>
       check_sorts(
         ~token="x",

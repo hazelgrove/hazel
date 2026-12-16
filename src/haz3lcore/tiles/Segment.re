@@ -264,7 +264,12 @@ and remold_label_uni = (shape, seg: t): (t, Nib.Shape.t, t) =>
     | Secondary(_) =>
       let (remolded, shape, rest) = remold_label_uni(shape, tl);
       ([hd, ...remolded], shape, rest);
-    | Grout(g) => ([hd], snd(Grout.shapes(g)), tl)
+    /* A concave grout before the label can only be left over from an
+       edit, as in deleting `b +` from `e.b + a`; regrouting removes it */
+    | Grout({shape: Concave, _}) =>
+      let (remolded, shape, rest) = remold_label_uni(shape, tl);
+      ([hd, ...remolded], shape, rest);
+    | Grout({shape: Convex, _} as g) => ([hd], snd(Grout.shapes(g)), tl)
     | Projector(_) => ([], shape, seg)
     | Tile(t) =>
       switch (remold_tile(Label, shape, t)) {
