@@ -68,6 +68,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
           empty_hole(),
         )
       | Forall => forall(Pat.empty_hole(), empty_hole())
+      | Exists => exists(Pat.empty_hole(), empty_hole())
       | FixF => fix_f(Pat.empty_hole(), empty_hole(), None)
       | TyAlias =>
         ty_alias(

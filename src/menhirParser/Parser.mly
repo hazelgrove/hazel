@@ -124,6 +124,7 @@ open AST
 (* Prover forms *)
 %token IMPLIES
 %token FORALL
+%token EXISTS
 %token THEOREM
 %token EXPLORE
 %token PROOF
@@ -285,8 +286,8 @@ binExp:
 
 (* Proof keywords are tokens so that proof syntax can see them, but anywhere
    a name goes they are ordinary names, as in the editor. Each needs an arm
-   here and an entry in the lexer's prover_keywords. `theorem` and `forall`
-   stay reserved: they open expression forms, so as names they would clash
+   here and an entry in the lexer's prover_keywords. `theorem`, `forall` and
+   `exists` stay reserved: they open expression forms, so as names they would clash
    with those forms on `(`, and the editor reserves them too. *)
 name:
     | i = IDENT { i }
@@ -539,6 +540,9 @@ funExp:
 forallExp:
     | FORALL; p = funPat; DASH_ARROW; e = exp; { ForallExp (p, e) }
 
+existsExp:
+    | EXISTS; p = funPat; DASH_ARROW; e = exp; { ExistsExp (p, e) }
+
 (* Proof case: `| <pat> => <proof>`, the PRul analogue of `rul`. *)
 prul:
     | TURNSTILE; p = pat; EQUAL_ARROW; pf = proof; { (p, pf) }
@@ -641,6 +645,7 @@ exp:
     | TRUE { Atom (Bool true) }
     | f = funExp {f}
     | f = forallExp {f}
+    | e = existsExp {e}
     | THEOREM; p = pat; SINGLE_EQUAL; e1 = exp; PROOF; pf = proof; IN; e2 = exp { Theorem (p, e1, pf, e2) } %prec LET_EXP
     | FALSE { Atom (Bool false) }
     | FIX;  p = funPat; DASH_ARROW; e = exp { FixF(p, e) } %prec BINDER_BODY

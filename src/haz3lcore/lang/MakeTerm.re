@@ -972,6 +972,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Standard)), []) => Standard(r)
         | (F(Compound(Fun)), [Pat(pat)]) => Fun(pat, r, None, None)
         | (F(Compound(Forall)), [Pat(pat)]) => Forall(pat, r)
+        | (F(Compound(Exists)), [Pat(pat)]) => Exists(pat, r)
         | (F(Compound(Fix)), [Pat(pat)]) => FixF(pat, r, None)
         | (F(Compound(TypFun)), [TPat(tpat)]) => TypFun(tpat, r, None)
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)

@@ -1295,6 +1295,10 @@ let decide =
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(typ);
         get_message(ForallExp.forall(~pat_id, ~body_id));
+      | Exists(pat, body) =>
+        let pat_id = IdTagged.rep_id(pat);
+        let body_id = IdTagged.rep_id(body);
+        get_message(ExistsExp.exists(~pat_id, ~body_id));
       | FixF(pat, body, _) =>
         message_single(
           FixFExp.single(

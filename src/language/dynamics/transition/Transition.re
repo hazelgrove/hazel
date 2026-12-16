@@ -318,6 +318,7 @@ let rec standard_reduct = (v: DHExp.t): option(DHExp.t) => {
   | Theorem(_)
   | Explore(_)
   | Forall(_)
+  | Exists(_)
   | FixF(_)
   | TyAlias(_)
   | Use(_)
@@ -708,7 +709,8 @@ module Transition = (EV: EV_MODE) => {
         is_value: false,
       });
     // Note[Matt]: we could make this spin, but for now it's indet
-    | Forall(_) =>
+    | Forall(_)
+    | Exists(_) =>
       let. _ = otherwise(env, d);
       Indet;
     | Standard(d1) =>

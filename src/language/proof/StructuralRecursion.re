@@ -516,7 +516,8 @@ and go =
   | ModuleExp(_)
   | Theorem(_)
   | Explore(_)
-  | Forall(_) =>
+  | Forall(_)
+  | Exists(_) =>
     Error("contains a form structural-recursion detection does not analyze")
   };
 };

@@ -24,6 +24,7 @@ type cls =
   | Theorem
   | Explore
   | Forall
+  | Exists
   | FixF
   | TyAlias
   | Use
@@ -137,6 +138,7 @@ let rec strip_wrappers = (~ascriptions=false, ~closures=false, e: t): t =>
   | Let(_)
   | Theorem(_)
   | Forall(_)
+  | Exists(_)
   | FixF(_)
   | TyAlias(_)
   | Use(_)
@@ -189,6 +191,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Theorem(_) => Theorem
   | Explore(_) => Explore
   | Forall(_) => Forall
+  | Exists(_) => Exists
   | FixF(_) => FixF
   | TyAlias(_) => TyAlias
   | Use(_) => Use
@@ -252,6 +255,7 @@ let show_cls: cls => string =
   | Theorem => "Theorem expression"
   | Explore => "Explore expression"
   | Forall => "Forall expression"
+  | Exists => "Exists expression"
   | FixF => "Fixpoint operator"
   | TyAlias => "Type Alias definition"
   | Use => "Specify number format to use"
@@ -312,6 +316,7 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
     | Let(_)
     | Theorem(_)
     | Forall(_)
+    | Exists(_)
     | FixF(_)
     | TyAlias(_)
     | Use(_)
@@ -385,6 +390,7 @@ let rec is_fun = (e: t) => {
   | Let(_)
   | Theorem(_)
   | Forall(_)
+  | Exists(_)
   | FixF(_)
   | TyAlias(_)
   | Use(_)
@@ -462,6 +468,7 @@ let is_module = (e: t): bool =>
   | Wildcard(_)
   | Standard(_)
   | Explore(_)
+  | Exists(_)
   | ModuleExp(_) => false
   };
 
@@ -500,6 +507,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | Let(_)
     | Theorem(_)
     | Forall(_)
+    | Exists(_)
     | FixF(_)
     | TyAlias(_)
     | Use(_)
@@ -552,6 +560,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Let(_)
   | Theorem(_)
   | Forall(_)
+  | Exists(_)
   | FixF(_)
   | TyAlias(_)
   | Use(_)
@@ -635,6 +644,7 @@ let rec get_num_of_functions = (e: t) =>
     | Let(_)
     | Theorem(_)
     | Forall(_)
+    | Exists(_)
     | Filter(_)
     | TyAlias(_)
     | Use(_)
@@ -725,6 +735,7 @@ let rec get_fn_name = (e: t) => {
   | Let(_)
   | Theorem(_)
   | Forall(_)
+  | Exists(_)
   | TyAlias(_)
   | Use(_)
   | Ap(_)
@@ -783,6 +794,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Let(_)
   | Theorem(_)
   | Forall(_)
+  | Exists(_)
   | TyAlias(_)
   | Use(_)
   | Ap(_)
@@ -878,6 +890,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Theorem(_)
   | Explore(_)
   | Forall(_)
+  | Exists(_)
   | Standard(_)
   | FixF(_)
   | Use(_)
@@ -1002,7 +1015,8 @@ let free_vars = (e: t): list(Var.t) => {
       go(bound, def);
       under(Pat.bound_vars(p) @ bound, [body]);
     | Theorem(_, stmt, _, body) => under(bound, [stmt, body])
-    | Forall(p, body) =>
+    | Forall(p, body)
+    | Exists(p, body) =>
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
     | Match(scrut, cases) =>

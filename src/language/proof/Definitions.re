@@ -100,6 +100,7 @@ let fold = (env: Environment.t(Exp.t), e: Exp.t): Exp.t => {
     | Let(_)
     | Theorem(_)
     | Forall(_)
+    | Exists(_)
     | TyAlias(_)
     | Use(_)
     | Ap(_)

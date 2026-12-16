@@ -102,6 +102,7 @@ let mk_debug = mk_tile(FilterDebug, Exp);
 let mk_theorem = mk_tile(Theorem, Exp);
 let mk_explore_proof = mk_tile(ExploreProof, Exp);
 let mk_forall = mk_tile(Forall, Exp);
+let mk_exists = mk_tile(Exists, Exp);
 let proof_seq = () => mk_monotile(CellJoin, Proof);
 let mk_proof_forall = mk_tile(ProofForall, Proof);
 let mk_assume = mk_tile(ProofAssumeNamed, Proof);

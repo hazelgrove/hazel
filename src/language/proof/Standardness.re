@@ -345,7 +345,8 @@ let in_context =
       )
     | UnOp(Bool(Not), _)
     | Standard(_)
-    | Forall(_) => Some(Typ.temp(Atom(Bool)))
+    | Forall(_)
+    | Exists(_) => Some(Typ.temp(Atom(Bool)))
     | UnOp(Int(Minus), _) => Some(Typ.temp(Atom(Int)))
     | UnOp(SInt(Minus), _) => Some(Typ.temp(Atom(SInt)))
     | UnOp(Nat(Minus), _) => Some(Typ.temp(Atom(Nat)))
@@ -818,7 +819,8 @@ let in_context =
         lift(names, cs);
       | Error(reason) => Error("a recursive function: " ++ reason)
       }
-    | Forall(p, body) =>
+    | Forall(p, body)
+    | Exists(p, body) =>
       let names = Pat.bound_vars(p);
       let* cs = go(within(scope, names, pattern_types(p, None)), body);
       lift(names, cs);

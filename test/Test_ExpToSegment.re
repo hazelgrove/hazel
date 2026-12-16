@@ -1038,6 +1038,8 @@ end|}),
     roundtrip_test({|Forall: simple|}, {|forall a -> 1|}),
     roundtrip_test({|Forall: with spaces|}, {|forall a  ->  1|}),
     roundtrip_test({|Forall: compact|}, {|forall a->1|}),
+    roundtrip_test({|Exists: simple|}, {|exists a -> 1|}),
+    roundtrip_test({|Exists: typed binder|}, {|exists (k : Int) -> k == k|}),
     /* material implication */
     roundtrip_test({|Implies: simple|}, {|true ==> false|}),
     roundtrip_test({|Implies: with equalities|}, {|a == b ==> c == d|}),

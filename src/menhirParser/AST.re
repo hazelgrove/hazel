@@ -156,6 +156,7 @@ and exp =
   | Explore(exp, option(proof))
   | Fun(pat, exp, option(string))
   | ForallExp(pat, exp)
+  | ExistsExp(pat, exp)
   | CaseExp(exp, list((pat, exp)))
   | Label(string)
   | ExplicitNonlabel
@@ -972,6 +973,22 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           <+> {
             let* shrunk = shrink_pat(pat);
             return(ForallExp(shrunk, e));
+          }
+        | ExistsExp(pat, e) =>
+          return(e)
+          <+> (
+            switch (pat_typ_opt(pat)) {
+            | Some(t) => return(Asc(e, t))
+            | None => Iter.empty
+            }
+          )
+          <+> {
+            let* shrunk = shrink_exp(e);
+            return(ExistsExp(pat, shrunk));
+          }
+          <+> {
+            let* shrunk = shrink_pat(pat);
+            return(ExistsExp(shrunk, e));
           }
         | Fun(p, e, name) =>
           return(e)
