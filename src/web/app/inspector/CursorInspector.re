@@ -100,25 +100,12 @@ let elements_noun: Cls.t => string =
   | Exp(BinOp(Poly(_))) => "Operands"
   | _ => "Sub-expressions";
 
-let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
-  secondary: AutoFormat,
-  parenthesization: Defensive,
-  label_format: QuoteWhenNecessary,
-  inline: true,
-  fold_case_clauses: false,
-  fold_fn_bodies: `NoFold,
-  hide_fixpoints: false,
-  show_ascriptions: true,
-  show_filters: false,
-  show_unknown_as_hole: true,
-  use_literal_lexemes: false,
-  hole_tiles: false,
-  project_tables: false,
-};
-
 let view_any = (~globals, any: Any.t) =>
   any
-  |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
+  |> CodeViewable.view_any(
+       ~globals,
+       ~settings=CodeViewable.read_only_settings(globals.settings.core),
+     )
   |> code_box_container;
 
 /* A type as it reads at the cursor among the types shown with it,
@@ -129,7 +116,7 @@ let view_type =
   let tys = Option.value(together, ~default=[typ]);
   let (segment, vars) =
     Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=code_view_settings,
+      ~settings=CodeViewable.read_only_settings(globals.settings.core),
       ~show=Typ.show_vars_in(~ctx, tys),
       typ,
     );
@@ -164,7 +151,10 @@ let view_type =
 let view_typ_name = (~globals, name: string): Node.t =>
   Var(TyVar.of_written(name))
   |> Typ.fresh
-  |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
+  |> CodeViewable.view_typ(
+       ~globals,
+       ~settings=CodeViewable.read_only_settings(globals.settings.core),
+     )
   |> code_box_container;
 
 let core_mark_err_view =
@@ -230,6 +220,7 @@ let core_mark_err_view =
     | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
     | FreeConstructor(name) => [code(name), text("not found")]
 
+    | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | InvalidLabel(name, expected_labels) =>
       switch (expected_labels) {
       | [] => [
@@ -278,7 +269,6 @@ let core_mark_err_view =
         text("Duplicate Label:"),
         label_view(name),
       ]
-    | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
