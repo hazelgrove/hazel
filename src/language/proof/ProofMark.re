@@ -77,6 +77,9 @@ type t =
   /* Witness: incoming goal isn't `exists x -> ...` with a single variable
    * `x`. */
   | ExpectedExistsGoal
+  /* Obtain: the cited fact isn't `exists x -> ...` with a single variable
+   * `x`. */
+  | ExpectedExistsFact
   /* Assume: incoming goal isn't `<assumption> ==> ...`. */
   | ExpectedImplicationGoal({assumption: Exp.t})
   /* Induction: a variable the case pattern binds is

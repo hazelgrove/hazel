@@ -257,6 +257,10 @@ and proof_term('a) =
   /* `witness <exp> => <proof>`: with goal `exists x -> P`, prove
    * `P[<exp>/x]`. The step needs `<exp>` standard. */
   | Witness(exp_t('a), proof_t('a))
+  /* `obtain <x> with <name> = <fact> => <proof>`: with the fact
+   * `exists y -> P` in scope, prove the goal for a fresh `x` given `P[x/y]`
+   * as the fact <name>. `x` must not occur in the goal or the fact. */
+  | Obtain(pat_t('a), hyp_t('a), exp_t('a), proof_t('a))
   /* `revert <exp> => <proof>`: move an in-scope fact back into the goal,
    * the converse of `assume`. With goal `G` and in-scope fact `F`, the
    * sub-proof's goal is `F ==> G`. No obligation: `F` holds here, so
@@ -507,6 +511,8 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
         | Alias(x, e, body) => Alias(hyp(x), exp(e), proof(body))
         | Generalize(e, body) => Generalize(exp(e), proof(body))
         | Witness(e, body) => Witness(exp(e), proof(body))
+        | Obtain(x, h, e, body) =>
+          Obtain(pat(x), hyp(h), exp(e), proof(body))
         | Revert(e, i, body) => Revert(exp(e), inst(i), proof(body))
         | Have(e, name, sub, body) =>
           Have(exp(e), hyp(name), proof(sub), proof(body))
@@ -1460,6 +1466,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let witness = (~ann=?, e, body): proof_t(DefaultAnnotation.t) => {
       term: Witness(e, body),
+      annotation: default_annotation(ann),
+    };
+    let obtain = (~ann=?, x, h, e, body): proof_t(DefaultAnnotation.t) => {
+      term: Obtain(x, h, e, body),
       annotation: default_annotation(ann),
     };
     let revert =

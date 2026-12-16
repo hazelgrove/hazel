@@ -1592,7 +1592,7 @@ module Picking = {
         check(
           list(string),
           "strategies",
-          ["Induction", "Cases", "Have", "Generalize", "Revert"],
+          ["Induction", "Cases", "Have", "Obtain", "Generalize", "Revert"],
           labels(general),
         );
         check(
@@ -1620,6 +1620,7 @@ module Picking = {
             "induction ? end",
             "cases ? end",
             "have h = ? proof ? => ?",
+            "obtain x with h = ? => ?",
             "generalize ? => ?",
             "revert ? => ?",
           ],

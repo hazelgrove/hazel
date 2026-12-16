@@ -131,6 +131,7 @@ open AST
 %token ASSUME
 %token GENERALIZE
 %token WITNESS
+%token OBTAIN
 %token HAVE
 %token REVERT
 %token INDUCTION
@@ -296,6 +297,7 @@ name:
     | ASSUME { "assume" }
     | GENERALIZE { "generalize" }
     | WITNESS { "witness" }
+    | OBTAIN { "obtain" }
     | HAVE { "have" }
     | REVERT { "revert" }
     | CASES { "cases" }
@@ -558,6 +560,7 @@ proof:
     | ALIAS; x = pat; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAlias(x, e, pf) } %prec PROOF_PRE
     | GENERALIZE; e = exp; EQUAL_ARROW; pf = proof { ProofGeneralize(e, pf) } %prec PROOF_PRE
     | WITNESS; e = exp; EQUAL_ARROW; pf = proof { ProofWitness(e, pf) } %prec PROOF_PRE
+    | OBTAIN; x = pat; WITH; h = name; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofObtain(x, VarPat(h), e, pf) } %prec PROOF_PRE
     | HAVE; x = name; SINGLE_EQUAL; e = exp; PROOF; sub = proof; EQUAL_ARROW; pf = proof { ProofHaveNamed(VarPat(x), e, sub, pf) } %prec PROOF_PRE
     | REVERT; e = exp; EQUAL_ARROW; pf = proof { ProofRevert(e, pf) } %prec PROOF_PRE
     | REVERT; e = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; EQUAL_ARROW; pf = proof { ProofRevertWith(e, v, i, pf) } %prec PROOF_PRE

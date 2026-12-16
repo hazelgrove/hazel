@@ -176,6 +176,7 @@ type example_id =
   | ProofAssume1
   | ProofGeneralize1
   | ProofWitness1
+  | ProofObtain1
   | ProofRevert1
   | ProofRevertWith1
   | ProofHave1
@@ -349,6 +350,7 @@ type form_id =
   | ProofAssumeStep
   | ProofGeneralizeStep
   | ProofWitnessStep
+  | ProofObtainStep
   | ProofRevertStep
   | ProofHaveStep
   /* Hypothesis naming: `alias`. */

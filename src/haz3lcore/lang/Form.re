@@ -320,6 +320,7 @@ let rows_of: family => list(row) =
   | ProofForall => [mk_pre_c(L, P.fun_, Proof, [Pat])]
   | ProofGeneralize => [mk_pre_c(L, P.fun_, Proof, [Exp])]
   | ProofWitness => [mk_pre_c(L, P.fun_, Proof, [Exp])]
+  | ProofObtain => [mk_pre_c(L, P.fun_, Proof, [Pat, Hyp, Exp])]
   | ProofRevert => [mk_pre_c(L, P.fun_, Proof, [Exp])]
   | ProofAxiom => [mk_op_c(L, Proof, [Exp])]
   | ProofRevertWith => [mk_pre_c(L, P.fun_, Proof, [Exp, Exp, Exp])]

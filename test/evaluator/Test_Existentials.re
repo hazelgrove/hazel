@@ -66,6 +66,50 @@ let test_witness_on_other_goal_is_marked = () => {
   marked(pm, proof, ExpectedExistsGoal);
 };
 
+let six = {|theorem six = exists (k : Int) -> 6 == k proof witness 6 => rewrite refl end in |};
+
+let test_obtain_uses_the_fact = () => {
+  let (pm, proof) =
+    run(
+      {|theorem t = forall (n : Int) -> (exists (k : Int) -> n == k) ==> exists (j : Int) -> n == j proof assume h = exists (k : Int) -> n == k => obtain k with hk = h => witness k => at n do rewrite hk end end; rewrite refl end in t|},
+    );
+  check_proven("the theorem is proven", pm, proof);
+};
+
+let test_obtain_cites_a_theorem = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      six
+      ++ {|theorem t = exists (j : Int) -> 6 == j proof obtain k with hk = six => witness k => at 6 do rewrite hk end end; rewrite refl end in t|},
+    );
+  check_proven("the theorem is proven", pm, proof);
+};
+
+let test_obtain_variable_in_goal_is_marked = () => {
+  let (pm, proof) =
+    run(
+      {|theorem t = forall (k : Int) -> (exists (j : Int) -> k == 2 * j) ==> k == k proof assume e = exists (j : Int) -> k == 2 * j => obtain k with hk = e => rewrite refl end in t|},
+    );
+  marked(pm, proof, BinderCaptures({var: "k"}));
+};
+
+let test_obtain_variable_in_fact_is_marked = () => {
+  let (pm, proof) =
+    run(
+      {|theorem t = forall (n : Int) -> (exists (k : Int) -> n < k) ==> 0 == 0 proof assume e = exists (k : Int) -> n < k => obtain n with hn = e => rewrite refl end in t|},
+    );
+  marked(pm, proof, BinderCaptures({var: "n"}));
+};
+
+let test_obtain_from_other_fact_is_marked = () => {
+  let (pm, proof) =
+    run(
+      {|theorem t = forall (n : Int) -> n == 1 ==> n == 1 proof assume h = n == 1 => obtain k with hk = h => at n do rewrite h end end in t|},
+    );
+  marked(pm, proof, ExpectedExistsFact);
+};
+
 let tests = (
   "Existentials",
   [
@@ -93,6 +137,31 @@ let tests = (
       "witness: a goal that isn't an exists is marked",
       `Quick,
       test_witness_on_other_goal_is_marked,
+    ),
+    test_case(
+      "obtain: the body uses the fact",
+      `Quick,
+      test_obtain_uses_the_fact,
+    ),
+    test_case(
+      "obtain: from a cited theorem",
+      `Quick,
+      test_obtain_cites_a_theorem,
+    ),
+    test_case(
+      "obtain: a variable already in the goal is marked",
+      `Quick,
+      test_obtain_variable_in_goal_is_marked,
+    ),
+    test_case(
+      "obtain: a variable already in the fact is marked",
+      `Quick,
+      test_obtain_variable_in_fact_is_marked,
+    ),
+    test_case(
+      "obtain: a fact that isn't an exists is marked",
+      `Quick,
+      test_obtain_from_other_fact_is_marked,
     ),
   ],
 );

@@ -134,6 +134,7 @@ module Harness = {
       | Alias(_, _, body)
       | Generalize(_, body)
       | Witness(_, body)
+      | Obtain(_, _, _, body)
       | Revert(_, _, body) => find_marked_sub(pm, body)
       | Have(_, _, sub, body) =>
         switch (find_marked_sub(pm, sub)) {
@@ -771,7 +772,8 @@ let test_axiom_direction_roundtrip = () => {
     | AxiomStep({direction, _}) => Some(direction)
     | Seq(p1, p2) => Option.first_some(direction(p1), direction(p2))
     | Forall(_, body)
-    | Witness(_, body) => direction(body)
+    | Witness(_, body)
+    | Obtain(_, _, _, body) => direction(body)
     | Assume(_)
     | Have(_)
     | Alias(_)

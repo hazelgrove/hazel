@@ -397,6 +397,7 @@ let external_precedence_proof = (p: Proof.t) =>
   | Alias(_, _, _)
   | Generalize(_, _)
   | Witness(_, _)
+  | Obtain(_, _, _, _)
   | Revert(_, _, _)
   | Have(_, _, _, _) => Precedence.fun_
   /* Prints as a single `?` (see proof_to_pretty) */
@@ -1191,6 +1192,8 @@ and parenthesize_proof =
   | Alias(x, e, body) => Alias(x, go_exp(e), go(body)) |> rewrap
   | Generalize(e, body) => Generalize(go_exp(e), go(body)) |> rewrap
   | Witness(e, body) => Witness(go_exp(e), go(body)) |> rewrap
+  | Obtain(x, h, e, body) =>
+    Obtain(go_pat(x), h, go_exp(e), go(body)) |> rewrap
   | Revert(e, inst, body) =>
     Revert(
       go_exp(e),
@@ -3650,6 +3653,12 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     let+ e = exp_to_pretty(~settings, e)
     and+ b = go(body);
     wrap(p, [mk_form(ProofWitness, id, [e])] @ b);
+  | Obtain(x, h, e, body) =>
+    let+ x = pat_to_pretty(~settings, x)
+    and+ h = hyp_to_pretty(~settings, h)
+    and+ e = exp_to_pretty(~settings, e)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofObtain, id, [x, h, e])] @ b);
   | Revert(e, None, body) =>
     let+ e = exp_to_pretty(~settings, e)
     and+ b = go(body);

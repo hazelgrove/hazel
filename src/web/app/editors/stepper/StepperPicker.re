@@ -84,6 +84,16 @@ module Terms = {
   let witness = (~exp: Exp.t): TermBase.Proof.term =>
     Witness(embed_exp(exp), Proof.fresh(EmptyHole));
 
+  /* `obtain x with <name> = <fact> => ?`. The fact is the form's
+   * argument, as for `revert`. */
+  let obtain = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
+    Obtain(
+      Pat.fresh(Var("x")),
+      Hyp.fresh(Var(name)),
+      embed_exp(exp),
+      Proof.fresh(EmptyHole),
+    );
+
   /* `have <name> = <exp> proof ? => ?`: the subproof starts as a hole
    * too. The name is in the text, where the step's bar edits it. */
   let have = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
@@ -106,6 +116,7 @@ module Terms = {
     | Revert(e, _, _)
     | Generalize(e, _)
     | Witness(e, _)
+    | Obtain(_, _, e, _)
     | Have(e, _, _, _) => Some(Exp.rep_id(e))
     | Forall(p, _) => Some(Pat.rep_id(p))
     | EmptyHole
@@ -225,6 +236,7 @@ module Patches = {
     | Alias(_)
     | Generalize(_)
     | Witness(_)
+    | Obtain(_)
     | Revert(_)
     | Have(_) => None
     };
@@ -261,6 +273,7 @@ module Patches = {
     | Alias(_)
     | Generalize(_)
     | Witness(_)
+    | Obtain(_)
     | Revert(_)
     | Have(_) => None
     };
@@ -1369,6 +1382,15 @@ module Strategies = {
         tooltip: "Writes `have h = ? proof ? =>`: proves a stepping-stone fact h first, then uses it here",
         writes:
           Terms.have(
+            ~name=Terms.fresh_fact_name(Goal.typing_ctx(goal)),
+            ~exp=hole,
+          ),
+      },
+      {
+        label: "Obtain",
+        tooltip: "Writes `obtain x with h = <fact> =>` for an `exists y -> P` fact: names a value x it says exists, with the fact h that P holds of x",
+        writes:
+          Terms.obtain(
             ~name=Terms.fresh_fact_name(Goal.typing_ctx(goal)),
             ~exp=hole,
           ),

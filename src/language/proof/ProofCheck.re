@@ -435,14 +435,22 @@ let peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
   | _ => None
   };
 
-/* The variable and body of an `exists x -> P` goal. */
-let rec peel_exists = (goal: Exp.t): option((Var.t, Exp.t)) =>
-  switch (goal |> Exp.term_of) {
+/* The variable, its type and the body of `exists x -> P` or
+ * `exists (x : T) -> P`. */
+let rec peel_exists = (prop: Exp.t): option((Var.t, Typ.t, Exp.t)) => {
+  let rec typ = (p: Pat.t) =>
+    switch (Pat.term_of(p)) {
+    | Parens(inner) => typ(inner)
+    | Asc(_, t) => t
+    | _ => Typ.fresh(Unknown(Internal))
+    };
+  switch (prop |> Exp.term_of) {
   | Parens(inner) => peel_exists(inner)
   | Exists(p, body) =>
-    ProofSyntax.pat_to_name(p) |> Option.map(~f=x => (x, body))
+    ProofSyntax.pat_to_name(p) |> Option.map(~f=x => (x, typ(p), body))
   | _ => None
   };
+};
 
 /* Introduce a theorem statement's outer binders: extend the semantic ctx
  * with each binder's variables, and return the remaining core goal,
@@ -1588,6 +1596,8 @@ let rec check =
     check_generalize(~step, ~statics, ~ctx, ~id, incoming, e, body)
   | Witness(v, body) =>
     check_witness(~step, ~statics, ~ctx, ~id, incoming, v, body)
+  | Obtain(x, h, e, body) =>
+    check_obtain(~step, ~statics, ~ctx, ~id, incoming, x, h, e, body)
   | Revert(e, instantiation, body) =>
     check_revert(~step, ~statics, ~ctx, ~id, incoming, e, instantiation, body)
   | Alias(x, e, body) =>
@@ -2121,7 +2131,7 @@ and check_witness = (~step, ~statics, ~ctx, ~id, incoming, v, body) =>
       incoming,
       body,
     )
-  | (Some(_), Some((x, inner))) =>
+  | (Some(_), Some((x, _, inner))) =>
     let obligations =
       Gate.obligations(~step, ~ctx, ~origin=id, Gate.standard(~ctx, [v]));
     let instance =
@@ -2137,6 +2147,60 @@ and check_witness = (~step, ~statics, ~ctx, ~id, incoming, v, body) =>
       body,
     );
   }
+
+/* Existential elim: with the fact `exists y -> P` in scope, the body
+ * proves the same goal for a fresh `x`, given `P[x/y]` as the fact <h>.
+ * `x` stands for a value the fact says exists, so it is standard. It
+ * must not occur in the goal or the fact, and the body's result reaches the goal
+ * only as `true`, so nothing about `x` leaks out. The fact is found as
+ * `revert` finds it. */
+and check_obtain = (~step, ~statics, ~ctx, ~id, incoming, x, h, e, body) => {
+  let fail = mark =>
+    pass_through(~step, ~statics, ~ctx, ~id, ~marks=[mark], incoming, body);
+  switch (
+    incoming,
+    cited_fact(~ctx, e),
+    ProofSyntax.pat_to_name(x),
+    Hyp.name(h),
+  ) {
+  | (None, _, _, _) => fail(ProofMark.MissingIncoming)
+  | (Some(_), _, None, _)
+  | (Some(_), _, _, None) =>
+    pass_through(~step, ~statics, ~ctx, ~id, ~marks=[], incoming, body)
+  | (Some(_), Error(_), _, _) when is_hole(e) =>
+    pass_through(~step, ~statics, ~ctx, ~id, ~marks=[], incoming, body)
+  | (Some(_), Error(mark), _, _) => fail(mark)
+  | (Some(goal), Ok(fact), Some(x), Some(h)) =>
+    switch (peel_exists(fact)) {
+    | None => fail(ProofMark.ExpectedExistsFact)
+    | Some(_)
+        when
+          Exp.occurs_free_any([x], goal) || Exp.occurs_free_any([x], fact) =>
+      fail(ProofMark.BinderCaptures({var: x}))
+    | Some((y, ty, inner)) =>
+      let instance =
+        Substitution.in_exp(
+          Environment.of_bindings([
+            (x, Exp.fresh(Var(x))),
+            (y, Exp.fresh(Var(x))),
+          ]),
+          inner,
+        );
+      let body_ctx = bind(ctx, Pat.fresh(Var(x)), ty);
+      let body_ctx = SemanticCtx.add_hypothesis(body_ctx, h, instance) |> fst;
+      check_subgoal(
+        ~step,
+        ~statics,
+        ~ctx,
+        ~body_ctx,
+        ~id,
+        incoming,
+        incoming,
+        body,
+      );
+    }
+  };
+}
 
 /* Move an in-scope fact back into the goal, the inverse of assume's
  * implication intro. With incoming goal `G` and an in-scope fact `F`

@@ -424,6 +424,42 @@ let witness = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
   };
 };
 
+let obtain =
+    (~var_id: Id.t, ~name_id: Id.t, ~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (x, nm, e, bd) = (pat("x"), pat("h"), exp("fact"), proof_body());
+  {
+    group_id: ProofObtainStep,
+    form_id: ProofObtainStep,
+    abstract: (
+      [mk_obtain([slot(x), slot(nm), slot(e)]), space(), bd],
+      [
+        (Piece.id(x), var_id),
+        (Piece.id(nm), name_id),
+        (Piece.id(e), exp_id),
+        (Piece.id(bd), body_id),
+      ],
+    ),
+    explanation:
+      sprintf(
+        "Uses an `exists y -> P` [*fact*](%s): the [*rest of the proof*](%s) has a new [*variable*](%s) for a value the fact says exists, and the [*fact*](%s) that `P` holds of it. The variable stands for no particular value, so it can't already appear in the goal or the fact. The fact is given as for `revert`: by name, or written out.",
+        exp_id |> Id.to_string,
+        body_id |> Id.to_string,
+        var_id |> Id.to_string,
+        name_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofObtain1,
+        term:
+          mk_example(
+            "theorem t = forall (n : Int) -> (exists (k : Int) -> n == k) ==> exists (j : Int) -> n == j proof assume h = exists (k : Int) -> n == k => obtain k with hk = h => witness k => at n do rewrite hk end end; rewrite refl end in 0",
+          ),
+        message: "`obtain k` names the `k` that `h` says exists, with the fact `hk : n == k`, and `witness k` uses it.",
+      },
+    ],
+  };
+};
+
 let generalize = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
   let (e, bd) = (exp("x"), proof_body());
   {
@@ -642,6 +678,13 @@ let rec single = (p: Proof.t): Simple.t =>
     generalize(~exp_id=Exp.rep_id(e), ~body_id=Proof.rep_id(body))
   | Witness(e, body) =>
     witness(~exp_id=Exp.rep_id(e), ~body_id=Proof.rep_id(body))
+  | Obtain(x, h, e, body) =>
+    obtain(
+      ~var_id=Pat.rep_id(x),
+      ~name_id=Hyp.rep_id(h),
+      ~exp_id=Exp.rep_id(e),
+      ~body_id=Proof.rep_id(body),
+    )
   | Revert(e, None, body) =>
     revert(~exp_id=Exp.rep_id(e), ~body_id=Proof.rep_id(body))
   | Revert(e, Some((v, i)), body) =>
