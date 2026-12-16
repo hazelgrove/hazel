@@ -4,6 +4,20 @@ open Haz3lcore;
 /* Read-only code viewer, no interaction and no statics. All four
    functions do the same thing but take differently-typed inputs. */
 
+/* Expressions inline, with the user's display settings. A read-only view
+ * draws no projectors, so a folded function shows as its name rather than
+ * as a fold, and tables print as code. */
+let read_only_settings =
+    (settings: Language.CoreSettings.t): ExpToSegment.Settings.t => {
+  ...
+    ExpToSegment.Settings.of_core(
+      ~inline=true,
+      ~fold_fn_bodies=settings.evaluation.show_fn_bodies ? `NoFold : `Text,
+      settings,
+    ),
+  project_tables: false,
+};
+
 let view =
     (
       ~extras=?,
