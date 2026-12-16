@@ -606,7 +606,7 @@ let tests = (
       })
     ),
     test_case(
-      "undo and redo work in Configuration mode",
+      "settings toggles are not undo steps and undo keeps them",
       `Quick,
       () => {
         let line_numbers = (m: History.Model.t) =>
@@ -614,26 +614,126 @@ let tests = (
         let m0 = apply(mk_model(), Editors(SwitchMode(Config)));
         let m1 = apply(m0, Globals(Set(ToggleLineNumbers)));
         check(bool, "toggle changed the setting", true, line_numbers(m1));
-        let m2 = apply(m1, undo);
-        check(bool, "undo restored the setting", false, line_numbers(m2));
-        let m3 = apply(m2, redo);
-        check(bool, "redo reapplied it", true, line_numbers(m3));
+        check(int, "toggle pushed no entry", 0, undo_len(m1));
+        rejected("undo after only a settings toggle", m1, undo);
+        let s0 = mk_model();
+        let t0 = text_of(s0);
+        let s1 = apply(s0, insert("1"));
+        let s2 = apply(s1, Globals(Set(ToggleLineNumbers)));
+        check(int, "toggle pushed no entry after edit", 1, undo_len(s2));
+        let s3 = apply(s2, undo);
+        check(string, "undo reverted the edit", t0, text_of(s3));
+        check(bool, "undo kept the toggle", true, line_numbers(s3));
+        let s4 = apply(s3, Globals(Set(ToggleLineNumbers)));
+        let s5 = apply(s4, redo);
+        check(string, "redo restored the edit", text_of(s1), text_of(s5));
+        check(bool, "redo kept the toggle", false, line_numbers(s5));
       },
     ),
     test_case(
-      "edits on slide A stay behind slide B's edits (known limitation)",
+      "undo/redo trigger recalculation when settings changed since the snapshot",
       `Quick,
-      () =>
+      () => {
+        /* Pinning is historic with is_edit = false; changing a setting before
+           undo must still mark the restored state for recalculation so statics
+           are not left computed under the snapshot's old settings. */
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 = apply(m1, pin);
+        let m3 = apply(m2, Globals(Set(Statics)));
+        let u =
+          History.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            undo,
+            m3,
+          );
+        check(bool, "undo triggers edit/recalc", true, u.is_edit);
+        check(bool, "undo sets recalculate", true, u.recalculate);
+        let m4 = apply(u.model, Globals(Set(Statics)));
+        let r =
+          History.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            redo,
+            m4,
+          );
+        check(bool, "redo triggers edit/recalc", true, r.is_edit);
+        check(bool, "redo sets recalculate", true, r.recalculate);
+      },
+    ),
+    test_case("undo on A reaches A's edit past B's", `Quick, () =>
       restoring_probe_settings(() => {
-        let m1 = step(mk_tutorial(), insert("1"));
-        let m2 = step(step(m1, go_to(1)), insert("2"));
-        let m3 = step(m2, go_to(0));
-        rejected("undo of A's edit while B's is on top", m3, undo);
-        /* Undo B's edit from B, then A's becomes reachable */
-        let m4 = step(apply(step(m3, go_to(1)), undo), go_to(0));
-        check(int, "A's edit is on top again", 1, undo_len(m4));
-        ignore(apply(m4, undo));
+        let m0 = mk_tutorial();
+        let ta0 = text_of(m0);
+        let m1 = step(m0, insert("1"));
+        let ta1 = text_of(m1);
+        let m2 = step(m1, go_to(1));
+        let tb0 = text_of(m2);
+        let m3 = step(m2, insert("2"));
+        let tb1 = text_of(m3);
+        let m4 = step(m3, go_to(0));
+        check(int, "both slides' edits are on the stack", 2, undo_len(m4));
+        let m5 = apply(m4, undo);
+        check(string, "undo reverts A's edit", ta0, text_of(m5));
+        check(int, "B's entry stays on the stack", 1, undo_len(m5));
+        check(int, "A's edit moved to redo", 1, redo_len(m5));
+        let m6 = step(m5, go_to(1));
+        check(string, "B's text is untouched", tb1, text_of(m6));
+        let m7 = apply(m6, undo);
+        check(string, "B's edit is still undoable", tb0, text_of(m7));
+        check(int, "undo stack is now empty", 0, undo_len(m7));
+        check(int, "both edits are on redo", 2, redo_len(m7));
+        let m8 = step(m7, go_to(0));
+        let m9 = apply(m8, redo);
+        check(
+          string,
+          "redo on A reaches A's edit past B's",
+          ta1,
+          text_of(m9),
+        );
+        check(int, "B's redo entry stays on redo", 1, redo_len(m9));
       })
+    ),
+    test_case(
+      "undo on exercise A reaches A's edit past B's",
+      `Quick,
+      () => {
+        let m0 = mk_exercises();
+        let ta0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let ta1 = text_of(m1);
+        let m2 = apply(m1, Editors(Exercises(SwitchExercise(1))));
+        let tb0 = text_of(m2);
+        let m3 = apply(m2, insert("2"));
+        let tb1 = text_of(m3);
+        let m4 = apply(m3, Editors(Exercises(SwitchExercise(0))));
+        check(
+          int,
+          "both exercises' edits are on the stack",
+          2,
+          undo_len(m4),
+        );
+        let m5 = apply(m4, undo);
+        check(string, "undo reverts A's edit", ta0, text_of(m5));
+        check(int, "B's entry stays on the stack", 1, undo_len(m5));
+        check(int, "A's edit moved to redo", 1, redo_len(m5));
+        let m6 = apply(m5, Editors(Exercises(SwitchExercise(1))));
+        check(string, "B's text is untouched", tb1, text_of(m6));
+        let m7 = apply(m6, undo);
+        check(string, "B's edit is still undoable", tb0, text_of(m7));
+        check(int, "undo stack is now empty", 0, undo_len(m7));
+        let m8 = apply(m7, Editors(Exercises(SwitchExercise(0))));
+        let m9 = apply(m8, redo);
+        check(
+          string,
+          "redo on exercise A reaches A's edit past B's",
+          ta1,
+          text_of(m9),
+        );
+        check(int, "B's redo entry stays on redo", 1, redo_len(m9));
+      },
     ),
     test_case(
       "undo and redo stay on the current exercise",

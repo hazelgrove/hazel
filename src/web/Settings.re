@@ -545,13 +545,13 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
-           /* Sidebar panels are chrome, like the viewport: not undo steps
-              (History.keep_environment keeps them on undo) */
+           /* Settings are environment, like the viewport: not undo steps
+              (History.keep_environment keeps them on undo). Listed
+              exhaustively so new actions are considered explicitly. */
            | Sidebar(_)
-           | Evaluation(ShowSettings)
-           | SetAutoprobeQuiet(_) => false
            | Evaluation(
-               ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
+               ShowSettings | ShowRecord | ForceShowRecord | EnableProof |
+               ShowCaseClauses |
                ShowFnBodies |
                ShowAscriptionSteps |
                ShowAscriptions |
@@ -562,6 +562,7 @@ module Update = {
                ShowHiddenSteps |
                ProjectTables,
              )
+           | SetAutoprobeQuiet(_)
            | Captions
            | SecondaryIcons
            | Statics
@@ -590,7 +591,7 @@ module Update = {
            | ShowRowLines
            | ShowIncrementalDeco
            | SetShortcutOverrides(_)
-           | SimpleIndication => true
+           | SimpleIndication => false
            },
        );
   };
