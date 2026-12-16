@@ -262,11 +262,55 @@ let show_cls: cls => string =
   | ModuleExp => "Module definition";
 
 /* The ids e's statics info is stored under: a tuple also owns its
-   entries' `=` tiles, as it owns its commas */
+   entries' `=` tiles, as it owns its commas, and a partial application its
+   arguments' */
 let info_ids = (e: t): list(Id.t) =>
   switch (e.term) {
-  | Tuple(entries) => IdTagged.ids(e) @ TupleEntry.eq_ids(entries)
-  | _ => IdTagged.ids(e)
+  | Tuple(entries)
+  | DeferredAp(_, entries) => IdTagged.ids(e) @ TupleEntry.eq_ids(entries)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | TupleExtension(_)
+  | Dot(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Fun(_)
+  | TypFun(_)
+  | Closure(_)
+  | BuiltinFun(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | Module(_)
+  | ModuleExp(_) => IdTagged.ids(e)
   };
 
 /* The entry of tuple e named by the label l */

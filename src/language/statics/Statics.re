@@ -1881,8 +1881,7 @@ and uexp_to_info_map =
             );
           };
         };
-      /* The application owns its arguments' `=` tiles, as a tuple does */
-      (info, elab, add_info(TupleEntry.eq_ids(args), InfoExp(info), m));
+      (info, elab, m);
     | Fun(p, e, typ, n) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (mode_pat, mode_body) = MatchedTyp.arrow_tolerant(ctx, ana);

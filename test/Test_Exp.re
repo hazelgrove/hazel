@@ -48,6 +48,30 @@ let tests = (
   "Exp",
   [
     test_case(
+      "A partial application's statics ids include its arguments' = tiles",
+      `Quick,
+      () => {
+        /* f(a=1, _) */
+        let eq = IdTagged.IdTag.fresh();
+        let e: Exp.t =
+          IdTagged.fresh(
+            Grammar.DeferredAp(
+              F.Exp.var("f"),
+              [
+                F.Exp.labeled(~ann=eq, "a", F.Exp.int(1)),
+                Unlabeled(F.Exp.deferral(InAp)),
+              ],
+            ),
+          );
+        check(
+          list(string),
+          "the application's id, then the = tile's",
+          List.map(~f=Id.to_string, IdTagged.ids(e) @ eq.ids),
+          List.map(~f=Id.to_string, Exp.info_ids(e)),
+        );
+      },
+    ),
+    test_case(
       "replace_all_ids refreshes labels and their = annotations",
       `Quick,
       () => {
