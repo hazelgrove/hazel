@@ -134,6 +134,8 @@ let tests = (
           ("(?=x, b=y) : (a=Int, b=Int)", Some(true)),
           ("(x, b=y) : (a=Int, b=Int)", Some(true)),
           ("(c=x, b=y) : (a=Int, b=Int)", None),
+          ("(_=x, b=y) : (a=Int, b=Int)", None),
+          ("(_=x, b=y) : (Int, b=Int)", Some(true)),
         ],
       )
     ),

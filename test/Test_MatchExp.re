@@ -112,6 +112,11 @@ let tests = [
         match_check("(a=1).?", "(a=1)._", None),
       ),
       test_case(
+        "Dot with _ on both sides projects nothing",
+        `Quick,
+        match_check("(a=1)._", "(a=1)._", None),
+      ),
+      test_case(
         "Dot with unknown labels on both sides",
         `Quick,
         match_check("(a=1).?", "(a=1).?", None),

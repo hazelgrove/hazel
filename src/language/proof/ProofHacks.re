@@ -187,19 +187,26 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
         MatchedTyp.prod(ctx, l1, TupleEntry.get_label, ty, (_, entry) =>
           entry
         );
-      /* Only two different known labels clash: an unlabeled entry fits by
-         position, and an unknown label may yet be filled to fit */
-      let entry_var_entry = (entry, field: TupleEntry.t(Typ.t)) => {
+      /* Two different known labels clash, and so does an explicit `_`
+         against a known label. An unlabeled entry fits by position, and an
+         unknown label may yet be filled to fit. */
+      let entry_var_entry =
+          (entry: TupleEntry.t(DHPat.t), field: TupleEntry.t(Typ.t)) => {
         let fits = () =>
           dhpat_var_entry(TupleEntry.value(entry), TupleEntry.value(field));
-        switch (
-          TupleEntry.label_status(entry),
-          TupleEntry.label_status(field),
-        ) {
-        | (Named(l), Named(l')) =>
+        switch (entry, TupleEntry.label_status(field)) {
+        | (Labeled(_, {term: Label(l), _}, _), Named(l')) =>
           LabeledTuple.equal_label(l, l') ? fits() : None
-        | (Named(_), NoLabel | UnknownLabel)
-        | (NoLabel | UnknownLabel, Named(_) | NoLabel | UnknownLabel) =>
+        | (Labeled(_, {term: ExplicitNonlabel, _}, _), Named(_)) => None
+        | (
+            Labeled(_, {term: Label(_) | ExplicitNonlabel, _}, _),
+            NoLabel | UnknownLabel,
+          )
+        | (
+            Labeled(_, {term: Invalid(_) | EmptyHole | MultiHole(_), _}, _) |
+            Unlabeled(_),
+            Named(_) | NoLabel | UnknownLabel,
+          ) =>
           fits()
         };
       };

@@ -263,7 +263,10 @@ let rec match_exp =
   | (Match(_, _), _) => None
   | (LabelLit(l1), LabelLit(l2)) when String.equal(l1, l2) => Some(ctx)
   | (LabelLit(_), _) => None
-  | (Dot(e1, l1), Dot(e2, l2)) when known_to_agree(Label.agree(l1, l2)) =>
+  /* Only a written name projects: `e._` projects nothing, so it matches
+     nothing */
+  | (Dot(e1, {term: Label(n1), _}), Dot(e2, {term: Label(n2), _}))
+      when String.equal(n1, n2) =>
     match_exp(alphas, ctx, e1, e2)
   | (Dot(_, _), _) => None
   | (LivelitName(l1), LivelitName(l2)) when String.equal(l1, l2) =>
