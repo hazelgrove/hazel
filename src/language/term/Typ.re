@@ -2404,7 +2404,15 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         && List.for_all2_exn(xs, ys, ~f=go(ctx))
       | (TupLabel(l1, x), TupLabel(l2, y)) =>
         fast_equal(l1, l2) && go(ctx, x, y)
-      | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
+      /* A bad entry is a sort error, left as written (a signature in one
+         stays open), so it is compared as written, as a label is above. */
+      | (Sum(xs), Sum(ys)) =>
+        ConstructorMap.equal_with_written(
+          ~written=fast_equal,
+          go(ctx),
+          xs,
+          ys,
+        )
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y)) =>
         let o = open_binder(ctx, shared_binder(tp1, tp2));

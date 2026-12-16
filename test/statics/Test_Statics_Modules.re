@@ -3645,6 +3645,15 @@ let closed_output_tests = [
     "A signature where a sum expects a constructor is left alone",
     {|let m : { type T = + { let x : Int } } = { type T = + { let x : Int } } in m|},
   ),
+  /* Joining or comparing two such sums compares the entries as written. */
+  closed_output_test(
+    "Two sums with a signature where a constructor goes are joined",
+    {|type A = + { let a : Int } in type B = + { let b : Int } in if true then (1 : A) else (1 : B)|},
+  ),
+  closed_output_test(
+    "A sum with a signature where a constructor goes is compared with itself",
+    {|type A = + { let a : Int } in [(? : A), (? : (+ { let a : Int }))]|},
+  ),
   closed_output_test(
     "A projected type's signature is closed",
     {|module M = { type T = Int; let x : T = 1 } in let y : M.T = M.x in y|},
