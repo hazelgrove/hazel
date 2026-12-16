@@ -1272,12 +1272,22 @@ let mod_view =
         | None => text(Cls.show(cls))
         }
       };
-    switch (user_term.term, ty) {
-    | (_, None) => div_ok([subject])
-    | (ModType(_), Some(ty)) =>
-      div_ok([subject, text("="), view_type(~globals, ~ctx, ty)])
-    | (_, Some(ty)) =>
-      div_ok([subject, text(":"), view_type(~globals, ~ctx, ty)])
+    switch (ty) {
+    | None => div_ok([subject])
+    | Some(ty) =>
+      /* A type item gives its definition, the others their type. */
+      let sep =
+        switch (user_term.term) {
+        | ModType(_) => "="
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModExp(_)
+        | ModuleMod(_)
+        | ModVal(_) => ":"
+        };
+      div_ok([subject, text(sep), view_type(~globals, ~ctx, ty)]);
     };
   };
 

@@ -530,25 +530,38 @@ let rec build_children =
       List.fold_left(
         ~f=
           (node_map: t, item: Mod.t) =>
-            switch (item.term, Id.Map.find(info_map, Mod.rep_id(item))) {
-            | (ModExp(e), _) =>
+            switch (item.term) {
+            | ModExp(e) =>
               build_children(exp_to_info(e), path, node_map, info_map)
-            | (_, Some(info)) =>
-              let def_info =
-                switch (Mod.def(item)) {
-                | Some(Exp(def)) => Some(exp_to_info(def))
-                | Some(Typ(typ)) => Some(typ_to_info(typ))
-                | Some(_)
-                | None => None
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModType(_)
+            | ModuleMod(_)
+            | ModVal(_) =>
+              switch (Id.Map.find(info_map, Mod.rep_id(item))) {
+              | Some(info) =>
+                let def_info =
+                  switch (Mod.def(item)) {
+                  | Some(Exp(def)) => Some(exp_to_info(def))
+                  | Some(Typ(typ)) => Some(typ_to_info(typ))
+                  | Some(
+                      Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+                      MPat(_) |
+                      Any(_),
+                    )
+                  | None => None
+                  };
+                switch (def_info) {
+                | Some(def_info) =>
+                  let new_path = path @ [Info.id_of(info)];
+                  let node_map = init_node(info, new_path, node_map);
+                  build_children(def_info, new_path, node_map, info_map);
+                | None => node_map
                 };
-              switch (def_info) {
-              | Some(def_info) =>
-                let new_path = path @ [Info.id_of(info)];
-                let node_map = init_node(info, new_path, node_map);
-                build_children(def_info, new_path, node_map, info_map);
               | None => node_map
-              };
-            | (_, None) => node_map
+              }
             },
         ~init=node_map,
         items,

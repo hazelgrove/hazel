@@ -101,7 +101,7 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Asc(p, ty) =>
     switch (read_pat(p)) {
     | Member(Val(x, _)) => Member(Val(x, ty))
-    | reading => reading
+    | (Member(TypeManifest(_)) | Incomplete | NotAName) as reading => reading
     }
   | Var(x) => Member(Val(x, TempGrammar.Typ.unknown(Internal)))
   | EmptyHole
