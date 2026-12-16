@@ -385,6 +385,7 @@ let analyze = ((ctx, ann, p, def): (Ctx.t, IdTagged.IdTag.t, Pat.t, Exp.t)) => {
           rleaf(it.d_error_ids),
           rleaf(it.d_warning_ids),
           names_leaf(it),
+          it,
         )),
       );
     }
@@ -471,6 +472,29 @@ let version = (depth, id): H.t(Ctx.entry) => {
   root: Adapton.cell_at(H.node_name(version_name(id), "/")),
 };
 
+/* ---- The eager pass: every item's sum, as DefStatics keeps them (report 100) ----
+   DefStatics' summing pass gives every item a sum: the item and the chain below it, with its root's info patched to
+   read as in a whole-program analysis and the suffix's elaboration grafted into its own. Every one of those above an
+   edited item changes with the edit (each holds the suffix's elaboration), so producing them all is linear in the
+   items above the edit in any design. Here they are produced by DefStatics' own function, summarize, over the items
+   Adapton's thunks analyzed, from the lowest item that changed up to the first: the same outputs, by the same code,
+   without DefStatics' walk of the chain. The sums and the patched infos are kept outside the graph, as plain data:
+   a thunk's result is compared with its last one, and comparing two suffixes' elaborations walks them. */
+let eager_index: Stdlib.Hashtbl.t(string, int) = Stdlib.Hashtbl.create(16);
+let eager_items: ref(array(option(DefStatics.item))) = ref([||]);
+let eager_sums: ref(array(option(DefStatics.sum))) = ref([||]);
+let eager_overlay: ref(Statics.Map.t) = ref(Id.Map.empty);
+let eager_dirty: ref(int) = ref(-1);
+let eager_init = (ids: array(string)) => {
+  let n = Array.length(ids);
+  Stdlib.Hashtbl.reset(eager_index);
+  Array.iteri(ids, ~f=(i, id) => Stdlib.Hashtbl.replace(eager_index, id, i));
+  eager_items := Array.create(~len=n + 1, None);
+  eager_sums := Array.create(~len=n + 1, None);
+  eager_overlay := Id.Map.empty;
+  eager_dirty := (-1);
+};
+
 let check_step =
     (
       before: Adapton.cell(H.t(Ctx.entry)),
@@ -490,7 +514,21 @@ let check_step =
   /* (item mode) this definition's part of each aggregate, put in a cell the reductions read, and its infos, a cell
      per node id: DefStatics' merged map. A put of an equal value is matched and signals nothing */
   switch (extra) {
-  | Some((errs, warns, nms)) =>
+  | Some((errs, warns, nms, it)) =>
+    /* (for the eager pass below: the item as last analyzed, and the lowest item that changed) */
+    switch (Stdlib.Hashtbl.find_opt(eager_index, id)) {
+    | Some(i) =>
+      let same =
+        switch (Array.get(eager_items^, i)) {
+        | Some(q) => phys_equal(q, it)
+        | None => false
+        };
+      if (!same) {
+        Array.set(eager_items^, i, Some(it));
+        eager_dirty := Int.max(eager_dirty^, i);
+      };
+    | None => ()
+    };
     ignore(Adapton.cell(Adapton.Symbol.text("err-" ++ id), errs));
     ignore(Adapton.cell(Adapton.Symbol.text("warn-" ++ id), warns));
     ignore(Adapton.cell(Adapton.Symbol.text("names-" ++ id), nms));
@@ -547,6 +585,9 @@ let setup_trie = (~k: int, e: Exp.t): trie_run => {
     Array.map(ls, ~f=((let_e: Exp.t, _, _)) =>
       Id.to_string(Exp.rep_id(let_e))
     );
+  if (item_mode^) {
+    eager_init(ids);
+  };
   let items =
     Array.mapi(ls, ~f=(i, (let_e: Exp.t, p, def)) =>
       (
@@ -569,6 +610,70 @@ let setup_trie = (~k: int, e: Exp.t): trie_run => {
     ids,
     lp,
   };
+};
+
+/* the program's tail expression, analyzed as an item in the names it looks up: a thunk, re-run when one of them
+   changes */
+let analyze_tail = ((trie, tail): (H.t(Ctx.entry), Exp.t)): DefStatics.item => {
+  let ctx =
+    List.fold_left(vars_of(tail), ~init=ctx0, ~f=(ctx, x) =>
+      switch (H.find(trie, Adapton.Symbol.text(x))) {
+      | Some(entry) => Ctx.extend(ctx, entry)
+      | None => ctx
+      }
+    );
+  DefStatics.calc_plain_item(~settings=CoreSettings.on, ~ctx_in=ctx, tail);
+};
+
+/* every item's sum brought up to date, from the lowest item that changed up to the first (see above) */
+let eager_pass = (r: trie_run, tail: Exp.t): unit => {
+  let n = Array.length(r.ids);
+  let tail_item =
+    Adapton.memo(
+      Adapton.Symbol.text("analyze-tail"),
+      analyze_tail,
+      (version(r.depth, r.ids[n - 1]), tail),
+    );
+  let tail_same =
+    switch (Array.get(eager_items^, n)) {
+    | Some(q) => phys_equal(q, tail_item)
+    | None => false
+    };
+  if (!tail_same) {
+    Array.set(eager_items^, n, Some(tail_item));
+    eager_dirty := n;
+  };
+  for (j in eager_dirty^ downto 0) {
+    switch (Array.get(eager_items^, j)) {
+    | Some(it) =>
+      let below = j == n ? None : Array.get(eager_sums^, j + 1);
+      let parent =
+        j == 0
+          ? []
+          : (
+            switch (Array.get(eager_items^, j - 1)) {
+            | Some(q) => [q.DefStatics.d_id]
+            | None => []
+            }
+          );
+      let s =
+        DefStatics.summarize(
+          ~probe_ids=Id.Map.empty,
+          ~src=None,
+          ~parent,
+          it,
+          below,
+        );
+      Array.set(eager_sums^, j, Some(s));
+      eager_overlay :=
+        List.fold_left(
+          s.DefStatics.s_overlay, ~init=eager_overlay^, ~f=(m, (key, data)) =>
+          Id.Map.set(m, ~key, ~data)
+        );
+    | None => ()
+    };
+  };
+  eager_dirty := (-1);
 };
 
 /* (item mode) the three reductions over the definitions, and their first run */
@@ -990,16 +1095,20 @@ let experiment = () => {
                 (r, im ? Some(setup_aggs(r)) : None);
               });
             let setup_counts = counts_fields();
+            let tail0 = snd(lets(e0, []));
+            let eager_first_ms =
+              im ? snd(time(() => eager_pass(r, tail0))) : 0.;
             progress(Printf.sprintf("trie kc=%d set up", kc));
             print_endline(
               Printf.sprintf(
-                "%s shape=%s n=%d defs=%d kc=%d first_run_ms=%.2f %s",
+                "%s shape=%s n=%d defs=%d kc=%d first_run_ms=%.2f eager_ms=%.2f %s",
                 im ? "STATICS-ADAPTON-ITEM-SETUP" : "STATICS-ADAPTON-SETUP",
                 shape,
                 n,
                 2 * n,
                 kc,
                 setup_ms,
+                eager_first_ms,
                 setup_counts,
               ),
             );
@@ -1032,6 +1141,14 @@ let experiment = () => {
                           agg_suffix(a.a_names, j, names_cat, names_empty),
                         )
                       );
+                    /* every item's sum, eagerly, as DefStatics keeps them: summarize from the lowest changed
+                       item up (its count and its grafting time read from DefStatics' own counters) */
+                    let tail1 = snd(lets(e1, []));
+                    DefStatics.summed := 0;
+                    DefStatics.graft_ms := 0.;
+                    let (_, eager_ms) = time(() => eager_pass(r, tail1));
+                    let eager_summed = DefStatics.summed^;
+                    let eager_graft_ms = DefStatics.graft_ms^;
                     let cold = DefStatics.calc(~settings=CoreSettings.on, e1);
                     /* the program's tail expression is an item of DefStatics' chain; here it is not a step, so
                        its names are added at the end */
@@ -1081,11 +1198,42 @@ let experiment = () => {
                         )
                       | _ => (false, false)
                       };
-                    if (!(errs_ok && warns_ok && free_ok && sfx_ok)) {
+                    /* every item's eager sum against the cold run's: its errors, warnings with unused binders, free
+                       names, holes, and the ids its patched infos are written at */
+                    let eager_ok = {
+                      let bad = ref(0);
+                      List.iteri(cold.sums, ~f=(i, c: DefStatics.sum) =>
+                        switch (Array.get(eager_sums^, i)) {
+                        | Some(q) =>
+                          if (!(
+                                Poly.equal(
+                                  sort_ids(q.DefStatics.s_errors),
+                                  sort_ids(c.s_errors),
+                                )
+                                && Poly.equal(
+                                     sort_ids(q.s_warnings @ q.s_unused),
+                                     sort_ids(c.s_warnings @ c.s_unused),
+                                   )
+                                && Poly.equal(q.s_free, c.s_free)
+                                && Bool.equal(q.s_holes, c.s_holes)
+                                && Poly.equal(
+                                     sort_ids(List.map(q.s_overlay, ~f=fst)),
+                                     sort_ids(List.map(c.s_overlay, ~f=fst)),
+                                   )
+                              )) {
+                            incr(bad);
+                          }
+                        | None => incr(bad)
+                        }
+                      );
+                      bad^ == 0
+                      && List.length(cold.sums) == Array.length(eager_sums^);
+                    };
+                    if (!(errs_ok && warns_ok && free_ok && sfx_ok && eager_ok)) {
                       incr(mismatches);
                     };
                     Printf.sprintf(
-                      "%s agg_ms=%.3f sfx_ms=%.3f %s errs=%d errs_agree=%b warns_agree=%b free_agree=%b suffix_agree=%b",
+                      "%s agg_ms=%.3f sfx_ms=%.3f %s errs=%d errs_agree=%b warns_agree=%b free_agree=%b suffix_agree=%b eager_ms=%.3f eager_graft_ms=%.3f eager_summed=%d eager_agree=%b",
                       edit_counts,
                       agg_ms,
                       sfx_ms,
@@ -1095,6 +1243,10 @@ let experiment = () => {
                       warns_ok,
                       free_ok,
                       sfx_ok,
+                      eager_ms,
+                      eager_graft_ms,
+                      eager_summed,
+                      eager_ok,
                     );
                   };
                 let count = analyses^;
@@ -1132,6 +1284,9 @@ let experiment = () => {
                 };
                 edit_trie(r, 2 * k, ls0[2 * k]);
                 Option.iter(aggs, ~f=a => ignore(agg_force_all(a)));
+                if (im) {
+                  eager_pass(r, tail0);
+                };
                 print_endline(
                   Printf.sprintf(
                     "%s shape=%s n=%d defs=%d edit=%s k=%d kc=%d chunks=%d trie_ms=%.2f reanalyzed=%d %s",
