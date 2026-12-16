@@ -653,14 +653,17 @@ let module_abbreviation_tests = [
         render_exp(
           run_abbreviation(~available=budget, Exp.module_([item])),
         );
-      List.iter(List.range(6, 20), ~f=budget => {
-        check(
-          Alcotest.string,
-          Printf.sprintf("within %d", budget),
-          rendered(Mod.module_mod(MPat.var("N"), Exp.int(1)), budget),
-          rendered(Language.Mod.fresh(ModVal("N", Exp.int(1))), budget),
-        )
-      });
+      /* A long name is cut, and is still a module's. */
+      List.iter(["N", "LongModuleName"], ~f=name =>
+        List.iter(List.range(6, 30), ~f=budget => {
+          check(
+            Alcotest.string,
+            Printf.sprintf("%s within %d", name, budget),
+            rendered(Mod.module_mod(MPat.var(name), Exp.int(1)), budget),
+            rendered(Language.Mod.fresh(ModVal(name, Exp.int(1))), budget),
+          )
+        })
+      );
     },
   ),
   /* ===== MODULE EXPRESSION (ModuleExp) ABBREVIATION TESTS ===== */
