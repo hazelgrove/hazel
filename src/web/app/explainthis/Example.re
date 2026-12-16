@@ -108,6 +108,7 @@ let mk_proof_forall = mk_tile(ProofForall, Proof);
 let mk_assume = mk_tile(ProofAssumeNamed, Proof);
 let mk_generalize = mk_tile(ProofGeneralize, Proof);
 let mk_witness = mk_tile(ProofWitness, Proof);
+let mk_obtain = mk_tile(ProofObtain, Proof);
 let mk_revert = mk_tile(ProofRevert, Proof);
 let mk_revert_with = mk_tile(ProofRevertWith, Proof);
 let mk_axiom = mk_tile(ProofAxiom, Proof);

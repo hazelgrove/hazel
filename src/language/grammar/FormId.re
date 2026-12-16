@@ -152,6 +152,7 @@ type family =
   | ProofForall
   | ProofGeneralize
   | ProofWitness
+  | ProofObtain
   | ProofRevert
   | ProofAxiom
   | ProofRevertWith
@@ -290,6 +291,7 @@ let label_of_family: family => Label.t =
   | ProofForall => ["forall", "=>"]
   | ProofGeneralize => ["generalize", "=>"]
   | ProofWitness => ["witness", "=>"]
+  | ProofObtain => ["obtain", "with", "=", "=>"]
   | ProofRevert => ["revert", "=>"]
   | ProofAxiom => ["rewrite", "end"]
   | ProofRevertWith => ["revert", "with", "=", "=>"]

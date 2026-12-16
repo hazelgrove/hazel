@@ -1181,6 +1181,7 @@ module View = {
     | Revert(_) => "revert"
     | Generalize(_) => "generalize"
     | Witness(_) => "witness"
+    | Obtain(_) => "obtain"
     | Have(_) => "have"
     | Alias(_) => "alias"
     | Cases(_) => "cases"
@@ -2427,6 +2428,7 @@ module View = {
         | Alias(_)
         | Generalize(_)
         | Witness(_)
+        | Obtain(_)
         | Revert(_)
         | Have(_) => List.find_map(~f=find_focus, Proof.children(p))
         };
@@ -3004,6 +3006,20 @@ module View = {
               bar_keyword("witness"),
               editor(0, Exp(e)),
               bar_word("is the value that exists"),
+            ],
+            chain(rows),
+          ),
+        )
+      | (Body(rows), Obtain(x, h, e, _)) =>
+        dark(
+          arm(
+            [
+              bar_keyword("obtain"),
+              editor(0, Pat(x)),
+              bar_word("with"),
+              editor(~slot=Name, 1, Hyp(h)),
+              bar_word("from"),
+              editor(2, Exp(e)),
             ],
             chain(rows),
           ),

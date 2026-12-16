@@ -14,6 +14,7 @@ type cls =
   | Assume
   | Generalize
   | Witness
+  | Obtain
   | Revert
   | Have
   | Alias
@@ -59,6 +60,7 @@ let rec cls_of_term: Grammar.proof_term('a) => cls =
   | Assume(_, _, _) => Assume
   | Generalize(_, _) => Generalize
   | Witness(_, _) => Witness
+  | Obtain(_, _, _, _) => Obtain
   | Revert(_, _, _) => Revert
   | Have(_, _, _, _) => Have
   | Alias(_, _, _) => Alias
@@ -80,6 +82,7 @@ let show_cls: cls => string =
   | Assume => "assume"
   | Generalize => "generalize"
   | Witness => "witness"
+  | Obtain => "obtain"
   | Revert => "revert"
   | Alias => "alias"
   | Have => "have"
@@ -114,6 +117,7 @@ let children = (p: t): list(t) =>
   | Assume(_, _, body)
   | Generalize(_, body)
   | Witness(_, body)
+  | Obtain(_, _, _, body)
   | Alias(_, _, body)
   | Revert(_, _, body) => [body]
   | Have(_, _, sub, body) => [sub, body]
@@ -140,6 +144,7 @@ let rec has_hole = (p: t): bool =>
   | Assume(_)
   | Generalize(_)
   | Witness(_)
+  | Obtain(_)
   | Revert(_)
   | Have(_)
   | Alias(_) => List.exists(~f=has_hole, children(p))
@@ -210,6 +215,7 @@ let rec args_have_hole = (p: t): bool => {
   | Forall(x, _) => pat(x)
   | Assume(e, x, _) => exp(e) || name(x)
   | Alias(x, e, _) => name(x) || exp(e)
+  | Obtain(x, h, e, _) => pat(x) || name(h) || exp(e)
   | Generalize(e, _)
   | Witness(e, _) => exp(e)
   /* A have's subproof is a nested proof and reports its own holes. */

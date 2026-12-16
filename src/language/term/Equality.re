@@ -1087,6 +1087,12 @@ let equality =
         exp'(e1, e2) && proof'(b1, b2)
       | (Generalize(_, _), _)
       | (Witness(_, _), _) => false
+      | (Obtain(x1, h1, e1, b1), Obtain(x2, h2, e2, b2)) =>
+        Option.is_some(pat'(x1, x2))
+        && hyp'(h1, h2)
+        && exp'(e1, e2)
+        && proof'(b1, b2)
+      | (Obtain(_, _, _, _), _) => false
       | (Revert(e1, n1, b1), Revert(e2, n2, b2)) =>
         exp'(e1, e2) && inst'(n1, n2) && proof'(b1, b2)
       | (Revert(_, _, _), _) => false

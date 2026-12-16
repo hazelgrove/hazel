@@ -5622,6 +5622,56 @@ and proof_to_info_map =
     let (_, v, m) = go_exp(~ana?, v, m);
     let (body, m) = go(~goal=?Option.map(~f=snd, peeled), body, m);
     add(Witness(v, body), m);
+  | Obtain(x, h, e, body) =>
+    /* `obtain x with h = <fact> => body`: the fact is given as for
+       `alias`. `x` enters the variable namespace at the type of the
+       fact's binder, and `h` names the fact's body, about `x`. */
+    let (e_elab, fact, m) =
+      switch (go_fact_name(e, m)) {
+      | Some((Some({prop: Some(prop), _}), e, m)) => (e, prop, m)
+      | Some((_, e, m)) => (e, e, m)
+      | None =>
+        let (e, m) = go_prop(e, m);
+        (e, e, m);
+      };
+    let rec peel = (g: Exp.t) =>
+      switch (Exp.term_of(g)) {
+      | Parens(inner) => peel(inner)
+      | Exists(gp, inner) => Some((gp, inner))
+      | _ => None
+      };
+    let peeled = peel(fact);
+    let ana =
+      Option.bind(peeled, ~f=((gp, _)) =>
+        Map.lookup_pat(IdTagged.rep_id(gp), m)
+        |> Option.map(~f=(info: Info.pat) => info.ty)
+      );
+    let (x_info, x, m) = go_binder(~ana?, x, m);
+    let m = go_name(h, m);
+    let instance =
+      switch (peeled, Pat.bound_vars(x)) {
+      | (Some((gp, inner)), [x]) =>
+        switch (Pat.bound_vars(gp)) {
+        | [y] =>
+          Substitution.in_exp(
+            Environment.of_bindings([
+              (x, Exp.fresh(Var(x))),
+              (y, Exp.fresh(Var(x))),
+            ]),
+            inner,
+          )
+        | _ => inner
+        }
+      | _ => fact
+      };
+    let body_ctx =
+      switch (Hyp.name(h)) {
+      | Some(h) =>
+        with_fact(~ctx=x_info.ctx, h, ~id=IdTagged.rep_id(p_term), instance)
+      | None => x_info.ctx
+      };
+    let (body, m) = go(~ctx=body_ctx, ~goal?, body, m);
+    add(Obtain(x, h, e_elab, body), m);
   | Revert(e, instantiation, body) =>
     /* `revert F => body` moves the in-scope fact `F`, given by name or as
        a proposition, back into the goal. The body is checked in the
