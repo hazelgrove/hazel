@@ -348,7 +348,13 @@ module ProjectLabels = {
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
             var("project_labels"),
-            tuple_entries([labeled("b", int(3))]),
+            tuple_entries([
+              labeled(
+                ~label_ann=Some(Marks([InvalidLabel("b", [])])),
+                "b",
+                int(3),
+              ),
+            ]),
           )
         ),
       )
@@ -808,11 +814,11 @@ module GroupByLabel = {
         unknown(Internal),
         FIError.Exp.(
           ap(
-            ~ann=Some(Marks([BuiltinError(Exactly2Arguments)])),
             Forward,
             var("group_by_label"),
             tuple_entries([
               labeled(
+                ~label_ann=Some(Marks([InvalidLabel("table", [])])),
                 "table",
                 list_lit([
                   tuple_entries([
@@ -822,11 +828,9 @@ module GroupByLabel = {
                 ]),
               ),
               labeled(
+                ~label_ann=Some(Marks([InvalidLabel("key", [])])),
                 "key",
-                label_lit(
-                  ~ann=Some(Marks([UnexpectedLabelSort("kind")])),
-                  "kind",
-                ),
+                label_lit("kind"),
               ),
             ]),
           )
@@ -1362,46 +1366,55 @@ module FromLvs = {
     ),
   ];
 };
+/* The builtins that take several arguments read them by position: a
+   written label on one is reported on the label, in both an application
+   and a deferred one */
 module PositionalArguments = {
+  let reports = (program, expected) =>
+    check(
+      Alcotest.list(Alcotest.string),
+      program,
+      expected,
+      messages(statics(parse_exp(program))),
+    );
+  let unexpected = l =>
+    "Unexpected label " ++ l ++ "; no labels were expected";
+
   let tests =
     List.concat_map(
       ["select_labels", "project_labels", "omit_labels"], ~f=name =>
       [
-        test_case(name ++ " rejects named arguments", `Quick, () =>
+        test_case(name ++ " reports a named argument's label", `Quick, () =>
           List.iter(
             [
-              "tup=(a=1, b=2), `a`",
-              "(a=1, b=2), lab=`a`",
-              "tup=_, `a`",
-              "_, lab=`a`",
+              ("tup=(a=1, b=2), `a`", "tup"),
+              ("(a=1, b=2), lab=`a`", "lab"),
+              ("tup=_, `a`", "tup"),
+              ("_, lab=`a`", "lab"),
             ],
-            ~f=args => {
-              let program = name ++ "(" ++ args ++ ")";
-              check(
-                Alcotest.bool,
-                program,
-                true,
-                !List.is_empty(errors(statics(parse_exp(program)))),
-              );
-            },
+            ~f=((args, label)) =>
+            reports(name ++ "(" ++ args ++ ")", [unexpected(label)])
           )
         ),
         test_case(name ++ " accepts explicit positional arguments", `Quick, () =>
           List.iter(
-            ["(a=1, b=2), `a`", "_=(a=1, b=2), _=`a`", "_, `a`"],
-            ~f=args => {
-              let program = name ++ "(" ++ args ++ ")";
-              check(
-                Alcotest.bool,
-                program,
-                true,
-                List.is_empty(errors(statics(parse_exp(program)))),
-              );
-            },
+            ["(a=1, b=2), `a`", "_=(a=1, b=2), _=`a`", "_, `a`"], ~f=args =>
+            reports(name ++ "(" ++ args ++ ")", [])
           )
         ),
       ]
-    );
+    )
+    @ [
+      test_case("group_by_label reports a named argument's label", `Quick, () =>
+        reports(
+          "group_by_label([(a=\"x\", b=1)], pivot=`a`)",
+          [unexpected("pivot")],
+        )
+      ),
+      test_case("to_lvs takes a labeled singleton tuple", `Quick, () =>
+        reports("to_lvs(x=(a=1))", [])
+      ),
+    ];
 };
 let tests = [
   ("Statics.Builtins.positional_arguments", PositionalArguments.tests),

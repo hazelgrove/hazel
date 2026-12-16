@@ -7,18 +7,6 @@ let infos = (map: Statics.Map.t): list(Info.exp) =>
   Statics.Map.error_ids(map)
   |> List.filter_map(~f=id => Statics.Map.lookup_exp(id, map));
 
-/* Every marked node, of any kind: a tuple entry's label is its own node. */
-let marked = (map: Statics.Map.t): list(Info.t) =>
-  Statics.Map.error_ids(map)
-  |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
-
-let messages = (map: Statics.Map.t): list(string) =>
-  marked(map)
-  |> List.map(~f=(info: Info.t) =>
-       Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info))
-     )
-  |> List.sort(~compare=String.compare);
-
 /* The marked nodes' messages are `expected`, in any order. */
 let marked_with = (name, program, expected) =>
   test_case(name, `Quick, () =>

@@ -356,3 +356,15 @@ module FTemp =
     type t = IdTagged.IdTag.t;
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
+
+/* Every marked node, of any kind: a tuple entry's label is its own node. */
+let marked = (map: Statics.Map.t): list(Info.t) =>
+  Statics.Map.error_ids(map)
+  |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
+
+let messages = (map: Statics.Map.t): list(string) =>
+  marked(map)
+  |> List.map(~f=(info: Info.t) =>
+       Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info))
+     )
+  |> List.sort(~compare=String.compare);

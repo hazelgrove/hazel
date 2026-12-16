@@ -256,13 +256,25 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
       )
     | _ => m
     }
+  | Label(l) =>
+    switch (Map.lookup(Label.rep_id(l), m)) {
+    | Some(Info.InfoLabel(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoLabel({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | _ => m
+    }
   | TPat(_)
   | Rul(_)
   | Drv(_)
   | Mod(_)
   | Sig(_)
   | MPat(_)
-  | Label(_)
   | Any(_) => m
   };
 
