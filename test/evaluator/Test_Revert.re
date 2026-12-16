@@ -148,6 +148,21 @@ let test_non_bool_conclusion_stays_inert = () => {
   };
 };
 
+/* A goal that is an instance of a whole implication or equation, rather
+ * than of its conclusion or one side, is proved by citing it. */
+let test_whole_statement_instance = () => {
+  check_rule_use(
+    "an implication's instance",
+    "theorem lem = forall x: Int -> x > 0 ==> x * 0 != 1 proof ? in ",
+    "theorem t = forall y: Int -> y > 0 ==> y * 0 != 1 proof rewrite lem end in t",
+  );
+  check_rule_use(
+    "an equation's instance",
+    "theorem lem = forall x: Int -> x * 0 == 0 proof ? in ",
+    "theorem t = forall y: Int -> y * 0 == 0 proof rewrite lem end in t",
+  );
+};
+
 /* --- Recursive-ADT inductive hypotheses ------------------------------- */
 
 /* `induction e` on a recursive ADT installs an IH per recursive
@@ -217,6 +232,11 @@ let tests = (
       "a non-boolean conclusion stays inert",
       `Quick,
       test_non_bool_conclusion_stays_inert,
+    ),
+    test_case(
+      "citing a fact proves an instance of the whole fact",
+      `Quick,
+      test_whole_statement_instance,
     ),
     test_case("recursive-ADT induction installs IHs", `Quick, test_adt_ih),
     test_case("IH revert negative control", `Quick, test_adt_ih_negative),

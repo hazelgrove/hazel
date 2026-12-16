@@ -550,21 +550,32 @@ module Axiom = {
     /* An explicit citation names the direction, so the boolean reading's
      * `true |-> P` direction is offered here although rule discovery
      * suppresses it. */
-    let (l, r) =
-      ProofRule.Rewrite.matches(
-        ~statics,
-        ~env,
-        ~bindings?,
-        ~reverse=true,
-        rule,
-        goal,
-      );
-    let rewrite =
+    let rewrite = (rule: ProofRule.t) => {
+      let (l, r) =
+        ProofRule.Rewrite.matches(
+          ~statics,
+          ~env,
+          ~bindings?,
+          ~reverse=true,
+          rule,
+          goal,
+        );
       switch (direction) {
       | Direction.Left => l
       | Direction.Right => r
       };
-    switch (rewrite) {
+    };
+    /* A goal the rule doesn't rewrite may still be an instance of the
+     * whole statement, which a forward citation proves. */
+    let matched =
+      switch (rewrite(rule), direction, ProofRule.whole_statement(rule)) {
+      | (Some(m), _, _) => Some((rule, m))
+      | (None, Direction.Right, Some(whole)) =>
+        rewrite(whole) |> Option.map(~f=m => (whole, m))
+      | (None, Direction.Left, _)
+      | (None, Direction.Right, None) => None
+      };
+    switch (matched) {
     | None =>
       Error(
         RuleDoesNotApply({
@@ -572,9 +583,9 @@ module Axiom = {
           direction,
         }),
       )
-    | Some((_, mctx)) when ProofRule.Rewrite.has_unassigned(mctx) =>
+    | Some((_, (_, mctx))) when ProofRule.Rewrite.has_unassigned(mctx) =>
       Error(UnderdeterminedInstantiation({equality: equality}))
-    | Some((w, mctx)) =>
+    | Some((rule, (w, mctx))) =>
       let conditions =
         List.map(~f=MatchExp.substitute_exp(mctx), rule.assumptions);
       let instantiations =
