@@ -403,6 +403,37 @@ let tests = (
     /* A member mismatch beside missing or extra members reads as
        ErrorPrint has it, joined by "; " (#2493/F37). */
     test_case(
+      "a module's missing and extra members read as one message",
+      `Quick,
+      () => {
+        let module_info =
+          find(
+            infos(
+              "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
+            ),
+            ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Module(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        List.iter(
+          [false, true],
+          ~f=sidebar => {
+            let shown = ref("");
+            ignore(inspect(~sidebar, ~text_out=shown, module_info));
+            check(
+              bool,
+              (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
+              true,
+              String.is_substring(shown^, ~substring="signature: y ;")
+              && String.is_substring(shown^, ~substring="does not declare: z"),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "a module's members and member mismatch read as one message",
       `Quick,
       () => {

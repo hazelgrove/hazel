@@ -306,6 +306,12 @@ let tests = [
           "Module is missing members required by its signature: y; Expecting type { let x:Bool; let y:Int }",
         )
       ),
+      test_case("extra members are reported beside missing ones", `Quick, () =>
+        check_has(
+          "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
+          "Module is missing members required by its signature: y; Module has members its signature does not declare: z",
+        )
+      ),
     ],
   ),
 ];

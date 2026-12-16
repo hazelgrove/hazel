@@ -162,13 +162,21 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
-/* A module's missing or extra members are its first error; a member that
-   doesn't fit its signature is reported beside them, as the Module arm in
-   Statics marks both. The mismatch, when there is one beside them. */
-let beside_members = (marks: list(t)): option(t) =>
-  Option.bind(highest(marks), ~f=m =>
-    is_modulemissingmembers(m) || is_moduleextramembers(m)
-      ? List.find(marks, ~f=is_expectationmismatch) : None
+/* A module's missing or extra members are its first error, and the Module
+   arm in Statics can mark the module with missing and extra members both
+   and with a member that doesn't fit its signature. The marks reported
+   after the first: the extra members after the missing ones, then the
+   mismatch. */
+let beside_members = (marks: list(t)): list(t) =>
+  Option.value_map(highest(marks), ~default=[], ~f=m =>
+    if (is_modulemissingmembers(m)) {
+      List.filter(marks, ~f=is_moduleextramembers)
+      @ List.filter(marks, ~f=is_expectationmismatch);
+    } else if (is_moduleextramembers(m)) {
+      List.filter(marks, ~f=is_expectationmismatch);
+    } else {
+      [];
+    }
   );
 
 /* Determines whether a set of marks represents a syntax error (bad token or

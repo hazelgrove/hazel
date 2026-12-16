@@ -1062,15 +1062,18 @@ let exp_view =
     }
   | true =>
     switch (Mark.highest(marks), Mark.beside_members(marks)) {
-    | (Some(m), None) =>
+    | (Some(m), []) =>
       exp_mark_err_view(~globals, ~show_type_colon, cls, m, info)
-    | (Some(m), Some(mismatch)) =>
-      /* As ErrorPrint joins them. */
-      div_err([
-        exp_mark_err_view(~globals, ~show_type_colon, cls, m, info),
-        text("; "),
-        exp_mark_err_view(~globals, ~show_type_colon, cls, mismatch, info),
-      ])
+    | (Some(m), [_, ..._] as beside) =>
+      /* Joined by "; ", as ErrorPrint joins them. */
+      div_err(
+        List.intersperse(
+          List.map([m, ...beside], ~f=m =>
+            exp_mark_err_view(~globals, ~show_type_colon, cls, m, info)
+          ),
+          ~sep=text("; "),
+        ),
+      )
     | (None, _) =>
       div_err([
         text("(internal) expression marks indicate error but no syn mark"),
