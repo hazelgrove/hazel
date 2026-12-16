@@ -524,6 +524,125 @@ let tests = (
         );
       },
     ),
+    /* parenthesize gives a singleton's = its tuple's ids; the = keeps its
+       own whitespace and shard mask */
+    test_case(
+      "A singleton's = keeps its secondary and incomplete mask",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let eq = () => {
+          let tag = IdTagged.IdTag.fresh();
+          {
+            ...tag,
+            secondary: (
+              [
+                {
+                  id: Id.mk(),
+                  content: Whitespace(" "),
+                },
+              ],
+              [],
+            ),
+            incomplete: [
+              (
+                List.hd_exn(tag.ids),
+                {
+                  present: [0],
+                  prefixes: [],
+                },
+              ),
+            ],
+          };
+        };
+        let kept = (eq: IdTagged.IdTag.t, eq': IdTagged.IdTag.t) =>
+          IdTagged.IdTag.equal_secondary_runs(eq.secondary, eq'.secondary)
+          && IdTagged.IdTag.equal_incomplete_tiles(
+               eq.incomplete,
+               eq'.incomplete,
+             );
+        let exp_eq = eq();
+        let exp =
+          IdTagged.fresh(
+            Tuple([Labeled(exp_eq, Label.label("a"), Exp.int(1))]):
+                                                                    Grammar.exp_term(
+                                                                    IdTagged.IdTag.t,
+                                                                    ),
+          );
+        let pat_eq = eq();
+        let pat =
+          IdTagged.fresh(
+            Grammar.Tuple([
+              Labeled(pat_eq, Label.label("a"), Pat.var("x")),
+            ]),
+          );
+        let typ_eq = eq();
+        let typ =
+          IdTagged.fresh(
+            Prod([Labeled(typ_eq, Label.label("a"), Typ.int())]):
+                                                                    Grammar.typ_term(
+                                                                    IdTagged.IdTag.t,
+                                                                    ),
+          );
+        let eq_of = entries =>
+          switch (entries) {
+          | [Grammar.Labeled(eq, _, _)] => eq
+          | _ => fail("expected one labeled entry")
+          };
+        let exp_eq' =
+          switch (
+            ExpToSegment.parenthesize(
+              ~parenthesization=exp_to_segment_settings.parenthesization,
+              ~show_filters=false,
+              ~show_ascriptions=true,
+              ~already_paren=true,
+              exp,
+            ).
+              term
+          ) {
+          | Tuple(entries) => eq_of(entries)
+          | _ => fail("expected a tuple")
+          };
+        let pat_eq' =
+          switch (
+            ExpToSegment.parenthesize_pat(
+              ~parenthesization=exp_to_segment_settings.parenthesization,
+              ~show_filters=false,
+              ~show_ascriptions=true,
+              ~already_paren=true,
+              pat,
+            ).
+              term
+          ) {
+          | Tuple(entries) => eq_of(entries)
+          | _ => fail("expected a tuple pattern")
+          };
+        let typ_eq' =
+          switch (
+            ExpToSegment.parenthesize_typ(
+              ~parenthesization=exp_to_segment_settings.parenthesization,
+              ~show_filters=false,
+              ~show_ascriptions=true,
+              ~already_paren=true,
+              typ,
+            ).
+              term
+          ) {
+          | Prod(entries) => eq_of(entries)
+          | _ => fail("expected a product")
+          };
+        check(
+          list(bool),
+          "expression, pattern, type",
+          [true, true, true],
+          [
+            kept(exp_eq, exp_eq'),
+            kept(pat_eq, pat_eq'),
+            kept(typ_eq, typ_eq'),
+          ],
+        );
+      },
+    ),
     /* Patterns and types print their singletons the same way */
     test_case(
       "A singleton pattern or type's = tile carries the tuple's id",
