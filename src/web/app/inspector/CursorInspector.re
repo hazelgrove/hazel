@@ -305,6 +305,7 @@ let core_mark_err_view =
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
+    | IsWildcard(_)
     | IsBadPartialAp(_)
     | BuiltinError(_)
     | InvalidUseMode(_)
@@ -735,6 +736,12 @@ let exp_mark_err_view =
     ])
   | IsDeferral(_) =>
     div_err([text("Deferral must appear as a function argument")])
+  | IsWildcard(w) =>
+    div_err([
+      text(
+        "Wildcard " ++ Exp.wildcard_token(w) ++ " is only allowed in a filter",
+      ),
+    ])
   | IsBadPartialAp(NoDeferredArgs) =>
     div_err([text("Expected at least one non-deferred argument")])
   | IsBadPartialAp(ArityMismatch({expected, actual})) =>
