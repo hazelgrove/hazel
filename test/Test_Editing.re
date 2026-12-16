@@ -6636,6 +6636,58 @@ let goto_uses_tests = [
       );
     },
   ),
+  test_case(
+    "menu: use items show Shift+F12 and match CycleUsesOfIndicatedBinding",
+    `Quick,
+    () => {
+      let check_use_item = (init, label) => {
+        let z = parse_with_caret(init);
+        let statics =
+          Lazy.force(derive(~settings=default_settings, z).statics);
+        let items =
+          Web.ContextMenu.get_all_items(
+            ~info_map=statics.info_map,
+            ~elaborated=statics.elaborated,
+            z,
+          )
+          |> List.filter_map(~f=(item: Menu.item(_)) =>
+               switch (item) {
+               | Action({label: l, decoration, action, _}) =>
+                 if (String.equal(l, label)) {
+                   switch (action) {
+                   | Web.ContextMenu.Perform(a) => Some((decoration, a))
+                   | Web.ContextMenu.PasteFromClipboard => None
+                   };
+                 } else {
+                   None;
+                 }
+               | Submenu(_)
+               | Divider => None
+               }
+             );
+        switch (items) {
+        | [(decoration, action)] =>
+          check(
+            option(string),
+            label ++ " shortcut hint",
+            Some("Shift+F12"),
+            decoration,
+          );
+          check(
+            string,
+            label ++ " matches Shift+F12",
+            printer(perform(z, cycle_use)),
+            printer(perform(z, [action])),
+          );
+        | []
+        | [_, _, ..._] =>
+          Alcotest.fail("expected exactly one menu item: " ++ label)
+        };
+      };
+      check_use_item("let ¦x = 1 in x + x + x", "Goto first use");
+      check_use_item("let x = 1 in x + ¦x + x", "Goto next use");
+    },
+  ),
   /* The keyboard path: Shift+F12 is Go to Next Use, plain F12 is Go to
      Definition */
   test_case(
