@@ -774,6 +774,8 @@ and Proof: {
       )
     | ProofGeneralize(e, body) =>
       generalize(Exp.of_menhir_ast(e), of_menhir_ast(body))
+    | ProofWitness(e, body) =>
+      witness(Exp.of_menhir_ast(e), of_menhir_ast(body))
     | ProofRevert(e, body) =>
       revert(Exp.of_menhir_ast(e), of_menhir_ast(body))
     | ProofHaveNamed(x, e, sub, body) =>
@@ -821,6 +823,7 @@ and Proof: {
     | Alias(x, e, body) =>
       ProofAlias(Pat.of_core(x), Exp.of_core(e), of_core(body))
     | Generalize(e, body) => ProofGeneralize(Exp.of_core(e), of_core(body))
+    | Witness(e, body) => ProofWitness(Exp.of_core(e), of_core(body))
     | Have(e, x, sub, body) =>
       ProofHaveNamed(
         Pat.of_core(x),
