@@ -30,55 +30,10 @@ let roundtrip = (z: Zipper.t): (string, string) => {
   (t1, t2);
 };
 
-let kv = (name: string, body: string): string =>
-  "@" ++ name ++ "\n" ++ body ++ "\n\n";
-
 let decode_spec = (spec: Web.Tutorial.spec): string =>
-  Web.Tutorial.(
-    let code = MarkerParse.to_text(spec.your_impl);
-    let test = MarkerParse.to_text(spec.hidden_tests.tests);
-    let flags =
-      (spec.wrapper ? ["wrapper"] : [])
-      @ (spec.show_report ? ["show_report"] : [])
-      @ ["version=" ++ string_of_int(spec.version)]
-      @ ["id=" ++ Id.to_string(spec.id)];
-    kv("title", spec.title)
-    ++ kv("flags", String.concat(~sep=" ", flags))
-    ++ kv("prompt", spec.prompt)
-    ++ (
-      String.equal(spec.display_hint, "")
-        ? "" : kv("hint", spec.display_hint)
-    )
-    ++ (
-      switch (spec.task_reference) {
-      | None => ""
-      | Some(reference) => kv("reference", reference)
-      }
-    )
-    ++ (
-      List.is_empty(spec.hidden_tests.hints)
-        ? "" : kv("hints", String.concat(~sep="\n", spec.hidden_tests.hints))
-    )
-    ++ kv("code", String.strip(code))
-    ++ (
-      switch (spec.solution) {
-      | None => ""
-      | Some(solution) =>
-        kv("solution", String.strip(MarkerParse.to_text(solution)))
-      }
-    )
-    ++ "@test\n"
-    ++ String.strip(test)
-    ++ "\n"
-  );
+  Web.TutorialText.to_text(spec);
 
 let title_of = (spec: Web.Tutorial.spec): string => Web.Tutorial.(spec.title);
-
-let kebab = (s: string): string =>
-  String.lowercase(s)
-  |> String.map(~f=c =>
-       Char.(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') ? c : '-'
-     );
 
 let rec ensure_dir = (path: string): unit =>
   if (!Stdlib.Sys.file_exists(path)) {
@@ -110,13 +65,11 @@ let write_all = (dir: string): unit => {
   List.iteri(
     ~f=
       (i, spec) => {
-        /* Only the leaf: kebab maps the SlidePath separator to dashes, so a
-           folder-bearing title would give "01-basics---holes.hzt". */
         let name =
           Printf.sprintf(
-            "%02d-%s.hzt",
+            "%02d-%s",
             i + 1,
-            kebab(Web.SlidePath.leaf(Web.Tutorial.path_of(spec))),
+            Web.TutorialText.filename_of(spec),
           );
         Core.Out_channel.write_all(
           dir ++ "/" ++ name,

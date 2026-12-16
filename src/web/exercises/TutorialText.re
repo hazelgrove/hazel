@@ -8,8 +8,8 @@
  * The .hzt marker format (see hazel-programs/tutorial/README.md):
  * @title/@prompt/@code/@test/@solution/@hint/@reference/@hints/@flags
  * section lines;
- * the default (markerless) section is @code. The inverse direction
- * (spec -> text) lives in src/CLI/TutorialDecode.re.
+ * the default (markerless) section is @code. `to_text` is the inverse
+ * (spec -> text), shared by Tutorials mode's Export and `hazel tutorial-decode`.
  */
 
 let default_prompt = "Work through the inline instructions in the editor below.";
@@ -292,3 +292,56 @@ let of_text = (~rel: string, raw: string): Tutorial.spec =>
 
 let all: list(Tutorial.spec) =
   List.mapi(~f=spec_of, Tutorialslides.Slides.all);
+
+/* ---------- spec -> text ---------- */
+
+let kv = (name: string, body: string): string =>
+  "@" ++ name ++ "\n" ++ HztText.escape_body(body) ++ "\n\n";
+
+let to_text = (spec: Tutorial.spec): string => {
+  let code = Haz3lcore.MarkerParse.to_text(spec.your_impl);
+  let test = Haz3lcore.MarkerParse.to_text(spec.hidden_tests.tests);
+  let flags =
+    (spec.wrapper ? ["wrapper"] : [])
+    @ (spec.show_report ? ["show_report"] : [])
+    @ ["version=" ++ string_of_int(spec.version)]
+    @ ["id=" ++ Haz3lcore.Id.to_string(spec.id)];
+  kv("title", spec.title)
+  ++ kv("flags", String.concat(~sep=" ", flags))
+  ++ kv("prompt", spec.prompt)
+  ++ (
+    String.equal(spec.display_hint, "") ? "" : kv("hint", spec.display_hint)
+  )
+  ++ (
+    switch (spec.task_reference) {
+    | None => ""
+    | Some(reference) => kv("reference", reference)
+    }
+  )
+  ++ (
+    List.is_empty(spec.hidden_tests.hints)
+      ? "" : kv("hints", String.concat(~sep="\n", spec.hidden_tests.hints))
+  )
+  ++ kv("code", String.strip(code))
+  ++ (
+    switch (spec.solution) {
+    | None => ""
+    | Some(solution) =>
+      kv("solution", String.strip(Haz3lcore.MarkerParse.to_text(solution)))
+    }
+  )
+  ++ "@test\n"
+  ++ HztText.escape_body(String.strip(test))
+  ++ "\n";
+};
+
+let kebab = (s: string): string =>
+  String.lowercase(s)
+  |> String.map(~f=c =>
+       Char.(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') ? c : '-'
+     );
+
+/* Only the leaf: kebab maps the SlidePath separator to dashes, so a
+   folder-bearing title would give "basics---holes.hzt". */
+let filename_of = (spec: Tutorial.spec): string =>
+  kebab(SlidePath.leaf(Tutorial.path_of(spec))) ++ ".hzt";

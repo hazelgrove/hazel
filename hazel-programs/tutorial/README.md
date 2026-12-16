@@ -103,7 +103,7 @@ over every shipped lesson, so the CLI is for *diagnosing* a mismatch
 ## Source pointers
 
 `src/tutorialslides/Slides.re` (the embedded file list),
-`src/web/exercises/TutorialText.re` (text→spec, at startup),
-`src/CLI/TutorialDecode.re` (spec→text + verify). The text round-trip
+`src/web/exercises/TutorialText.re` (text↔spec, at startup and for Export),
+`src/CLI/TutorialDecode.re` (CLI decode + verify). The text round-trip
 engine is `src/haz3lcore/zipper/MarkerParse.re` (`to_text` / `of_text`, and
 the `¿`/`⧖` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.
