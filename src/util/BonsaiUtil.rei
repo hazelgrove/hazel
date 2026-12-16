@@ -31,7 +31,7 @@ module SizeObserver: {
       width: float,
       height: float,
     };
-    let equal: ('a, 'a) => bool;
+    let equal: (t, t) => bool;
   };
   let observer:
     (

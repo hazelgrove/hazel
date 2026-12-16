@@ -8,7 +8,7 @@ module Model: {
   type state = Logged.Model.t;
   [@deriving (sexp, yojson)]
   type t = {model: state};
-  let equal: ('a, 'a) => bool;
+  let equal: (t, t) => bool;
   let load: unit => t;
 };
 module Update: {

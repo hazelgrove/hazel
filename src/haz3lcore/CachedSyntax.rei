@@ -17,10 +17,10 @@ type t = {
   shape_dyn_map: Language.Dynamics.Map.t,
   shape_elaborated: option(Language.Exp.t),
 };
-let sexp_of_t: 'a => 'b;
-let t_of_sexp: 'a => 'b;
-let yojson_of_t: 'a => 'b;
-let t_of_yojson: 'a => 'b;
+let sexp_of_t: t => Sexplib.Sexp.t;
+let t_of_sexp: Sexplib.Sexp.t => t;
+let yojson_of_t: t => Yojson.Safe.t;
+let t_of_yojson: Yojson.Safe.t => t;
 let mk:
   (
     ~info_map: Language.Statics.Map.t,

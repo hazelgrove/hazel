@@ -7,8 +7,8 @@ type method =
   | DELETE;
 module Json: {
   type t = Yojson.Safe.t;
-  let t_of_yojson: 'a => 'a;
-  let yojson_of_t: 'a => 'a;
+  let t_of_yojson: Yojson.Safe.t => t;
+  let yojson_of_t: t => Yojson.Safe.t;
   let t_of_sexp: Sexplib.Sexp.t => Yojson.Safe.t;
   let sexp_of_t: Yojson.Safe.t => Sexplib.Sexp.t;
   let pp: (Format.formatter, Yojson.Safe.t) => unit;

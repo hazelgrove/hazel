@@ -9,7 +9,7 @@ module Model: {
     replay_messages: list(string),
     replay_toggle: bool,
   };
-  let equal: ('a, 'a) => bool;
+  let equal: (t, t) => bool;
   let load: unit => t;
 };
 module Update: {

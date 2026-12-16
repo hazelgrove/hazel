@@ -12,7 +12,7 @@ module Model: {
     undo_stack: list(Updated.t(entry)),
     redo_stack: list(Updated.t(entry)),
   };
-  let equal: ('a, 'a) => bool;
+  let equal: (t, t) => bool;
   let load: unit => t;
   let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
 };
