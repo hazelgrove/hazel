@@ -460,6 +460,7 @@ module DrawerHeight = {
     probe_id: Id.t,
     sample_id: int,
     is_drawer_width: bool,
+    action_of_width: int => action,
     start: int,
     mutable current: int,
   };
@@ -471,14 +472,24 @@ module DrawerHeight = {
     | _ => Option.value(model.drawer_rows, ~default=max_rows)
     };
 
-  /* The first sample's width is the probe's, and resizing it resizes them
-     all. A later sample can be resized on its own: resizing it for all
-     would move it out from under the pointer. */
+  /* The first sample's width is the probe's, and resizing it (by shift-drag
+     or Shift+Left/Right) resizes them all. A later sample resizes on its own:
+     resizing it for all would move it out from under the pointer. */
   let first_shown = (samples: list(Sample.t)): option(int) =>
     switch (Sample.Selection.collate(samples) |> snd |> List.concat) {
     | [s, ..._] => Some(s.id)
     | [] => None
     };
+
+  let is_probe_width = (~first: option(int), sample_id: int): bool =>
+    first == Some(sample_id);
+
+  let resize_action =
+      (~first: option(int), sample_id: int, width: int): action => {
+    let w = max(ValueOutline.min_width, width);
+    is_probe_width(~first, sample_id)
+      ? SetDrawerWidth(w) : ChangeLength(sample_id, w);
+  };
 
   let sample_width =
       (
@@ -1032,9 +1043,7 @@ let value_view =
     | Some(p) when Id.equal(ctx.id, p.probe_id) =>
       DrawerHeight.preview_width := None;
       if (p.current != p.start) {
-        p.is_drawer_width
-          ? local(SetDrawerWidth(p.current))
-          : local(ChangeLength(p.sample_id, p.current));
+        local(p.action_of_width(p.current));
       } else {
         local(Repaint);
       };
@@ -1079,7 +1088,14 @@ let value_view =
           | Block => max(ValueOutline.min_width, target_width)
           };
         let is_drawer_width =
-          display == Block && ctx.first_sample == Some(sample.id);
+          display == Block
+          && DrawerHeight.is_probe_width(~first=ctx.first_sample, sample.id);
+        let action_of_width =
+          switch (display) {
+          | Block =>
+            DrawerHeight.resize_action(~first=ctx.first_sample, sample.id)
+          | Inline => (w => ChangeLength(sample.id, w))
+          };
         switch (DrawerHeight.preview_width^) {
         | Some(p)
             when
@@ -1108,6 +1124,7 @@ let value_view =
               probe_id: ctx.id,
               sample_id: sample.id,
               is_drawer_width,
+              action_of_width,
               start,
               current: budget,
             });
@@ -2229,18 +2246,34 @@ let key_handler =
     Many([Stop_propagation, Prevent_default]);
   | D(("ArrowRight" | "ArrowLeft") as dir)
       when key.shift == Down && drawer_mode_active =>
-    /* in the drawer, the probe's sample width, 4 columns a step */
-    let width =
-      Option.value(
-        ctx.model.drawer_width,
-        ~default=ctx.settings.drawer.width,
-      );
+    /* In the drawer, Shift+Left/Right follows the shift-drag rule (4 columns
+       a step): the first sample (or none indicated) resizes the probe's
+       drawer_width; a later sample resizes its own width. */
     let step = dir == "ArrowRight" ? 4 : (-4);
-    Many([
-      local(SetDrawerWidth(width + step)),
-      Stop_propagation,
-      Prevent_default,
-    ]);
+    let act =
+      switch (indicated_sample(ctx)) {
+      | None =>
+        let width =
+          Option.value(
+            ctx.model.drawer_width,
+            ~default=ctx.settings.drawer.width,
+          );
+        SetDrawerWidth(width + step);
+      | Some(sample) =>
+        let width =
+          DrawerHeight.sample_width(
+            ~id=ctx.id,
+            ctx.model,
+            ~first=ctx.first_sample,
+            sample,
+          );
+        DrawerHeight.resize_action(
+          ~first=ctx.first_sample,
+          sample.id,
+          width + step,
+        );
+      };
+    Many([local(act), Stop_propagation, Prevent_default]);
   | D("ArrowRight") when key.shift == Down =>
     let effect =
       switch (indicated_sample(ctx)) {

@@ -917,6 +917,33 @@ let test_heads_and_fold_cursor = () => {
   );
 };
 
+let test_drawer_resize_action = () => {
+  check(
+    string,
+    "first sample resizes drawer_width",
+    ProbeProj.show_action(SetDrawerWidth(44)),
+    ProbeProj.show_action(
+      ProbeProj.DrawerHeight.resize_action(~first=Some(10), 10, 44),
+    ),
+  );
+  check(
+    string,
+    "later sample resizes its own width",
+    ProbeProj.show_action(ChangeLength(20, 44)),
+    ProbeProj.show_action(
+      ProbeProj.DrawerHeight.resize_action(~first=Some(10), 20, 44),
+    ),
+  );
+  check(
+    string,
+    "resize_action enforces min_width floor",
+    ProbeProj.show_action(ChangeLength(20, min_width)),
+    ProbeProj.show_action(
+      ProbeProj.DrawerHeight.resize_action(~first=Some(10), 20, 5),
+    ),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -1035,6 +1062,7 @@ let tests = (
     test_case("aggregate groups", `Quick, test_aggregate_groups),
     test_case("structural LRU memo", `Quick, test_structural_lru_memo),
     test_case("heads and fold cursor", `Quick, test_heads_and_fold_cursor),
+    test_case("drawer resize action", `Quick, test_drawer_resize_action),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
   ],
