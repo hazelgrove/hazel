@@ -314,6 +314,25 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         );
       },
     ),
+    /* a labeled deferral fills in a labeled argument */
+    test_case(
+      "A partial application with a labeled deferral fills its label",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ({|to_lvs(a=_)(1)|}, {|[(label="a", value=1)]|}),
+          ({|omit_all_labels(a=_)(1)|}, {|(_=1)|}),
+        ],
+        ~f=((program, expected)) =>
+        check(
+          dhexp_typ,
+          program,
+          parse_exp(expected),
+          parse_and_evaluate(program),
+        )
+      )
+    ),
     /* Module dot projection tests are in Test_Evaluator_Modules */
   ],
 );

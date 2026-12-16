@@ -908,6 +908,58 @@ let labeled_entry_group =
   };
 };
 
+/* The doc at the first `=` of the one info whose term [entries_of] finds
+   entries in, and the doc away from any `=` */
+let eq_docs =
+    (~src: string, ~entries_of: Info.t => option((list(Id.t), Info.t)))
+    : (string, string) => {
+  let found =
+    Id.Map.fold(info_map_of(src), ~init=None, ~f=(~key as _, ~data, acc) =>
+      switch (acc) {
+      | None => entries_of(data)
+      | Some(_) => acc
+      }
+    );
+  switch (found) {
+  | None => Alcotest.fail("no info with entries")
+  | Some((eq_ids, info)) =>
+    let group = indicated =>
+      switch (ET.decide(~docs, ~indicated, Some(info))) {
+      | ET.Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
+      | ET.NoDoc
+      | ET.Prose(_)
+      | ET.Markdown(_)
+      | ET.DrvSyntax(_) => Alcotest.fail("no doc")
+      };
+    (group(List.hd(eq_ids)), group(None));
+  };
+};
+
+let labeled_pat_and_typ_docs = () => {
+  Alcotest.(check(pair(string, string)))(
+    "a tuple pattern's `=` explains its labeled entry",
+    ("LabeledPat", "Tuple2Pat"),
+    eq_docs(~src="fun (a=x, b=y) -> x", ~entries_of=info =>
+      switch (info) {
+      | InfoPat({user_term: {term: Tuple(entries), _}, _}) =>
+        Some((TupleEntry.eq_ids(entries), info))
+      | _ => None
+      }
+    ),
+  );
+  Alcotest.(check(pair(string, string)))(
+    "a product type's `=` explains its labeled entry",
+    ("LabeledTyp", "Tuple2Typ"),
+    eq_docs(~src="let x : (a=Int, b=Int) = ? in x", ~entries_of=info =>
+      switch (info) {
+      | InfoTyp({user_term: {term: Prod(entries), _}, _}) =>
+        Some((TupleEntry.eq_ids(entries), info))
+      | _ => None
+      }
+    ),
+  );
+};
+
 let labeled_entry_docs = () => {
   let tuple =
     labeled_entry_group(
@@ -992,6 +1044,11 @@ let tests = (
       "ExplainThis.decide picks the indicated labeled entry",
       `Quick,
       labeled_entry_docs,
+    ),
+    Alcotest.test_case(
+      "A tuple pattern's or product type's = explains its labeled entry",
+      `Quick,
+      labeled_pat_and_typ_docs,
     ),
     coverage_case,
     pairing_case,
