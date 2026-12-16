@@ -458,17 +458,14 @@ let is_ctr = unicode_match(capitalized_name_regexp);
 /* A tuple or projection label written without quotes. Module-qualified
    names lex as projections and keywords as keywords, so either needs the
    quotes (#2512). */
-/* Every word a form uses as a delimiter (FormId.delims, which this module
-   cannot see; a test keeps the two in step). Written as a label, such a
-   word may lex as its form, so a label named one prints quoted. It still
-   molds as a label where its form does not apply (val outside a
-   signature). */
-let form_words = [
+/* The words a form uses as a delimiter that lex as their form where a
+   label belongs, so a label named one prints quoted. Other form words,
+   as val, read back as labels and print bare. A test keeps this in step
+   with FormId.delims, which this module cannot see. */
+let label_breaking_words = [
   "case",
-  "consistent",
   "debug",
   "else",
-  "end",
   "eval",
   "fix",
   "forall",
@@ -478,9 +475,6 @@ let form_words = [
   "if",
   "in",
   "let",
-  "matched_arrow",
-  "matched_prod",
-  "matched_sum",
   "module",
   "of_alfa_exp",
   "of_alfa_pat",
@@ -490,26 +484,20 @@ let form_words = [
   "of_jdmt",
   "of_prop",
   "pause",
-  "poly",
   "proof_object",
-  "proof_of",
-  "rec",
   "test",
   "then",
   "theorem",
   "type",
   "typfun",
   "use",
-  "val",
-  "valid",
-  "with",
 ];
 
 let is_label_name = t =>
   (is_unqualified_var(t) || is_ctr(t)) && !is_keyword(t);
 
 let quote_label_when_necessary = (l: string): string =>
-  is_label_name(l) && !List.mem(form_words, l, ~equal=String.equal)
+  is_label_name(l) && !List.mem(label_breaking_words, l, ~equal=String.equal)
     ? l : label_quote(l);
 
 /* Atom type names recognized by MakeTerm as Atom(...) in Typ sort,
