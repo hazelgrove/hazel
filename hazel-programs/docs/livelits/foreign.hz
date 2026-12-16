@@ -29,23 +29,32 @@ let ^tape = {
   # answer may be, in seconds #
   type Expansion = Float -> Grid;
 
-  # Rule 30: a cell's next state, from its left neighbor, itself and #
-  # its right neighbor #
-  let rule : (Bool, Bool, Bool) -> Bool = fun (a, b, c) -> if a then !(b || c) else b || c;
+  # Rule 110: a cell's next state, from its left neighbor, itself and #
+  # its right neighbor. Its patterns travel and collide; it can compute #
+  # anything a computer can #
+  let rule : (Bool, Bool, Bool) -> Bool = fun (a, b, c) -> if a && b && c then false else b || c;
 
-  # The row after a row; a is the cell to the left #
-  let next : (Bool, [Bool]) -> [Bool] = fun (a, cells) ->
+  # The row after a row. The tape is a ring: a is the cell to the left, #
+  # and wrap, the row's first cell, is the last cell's right neighbor #
+  let next : (Bool, [Bool], Bool) -> [Bool] = fun (a, cells, wrap) ->
     case cells
     | [] => []
-    | b :: rest => (case rest | [] => rule(a, b, false) | c :: _ => rule(a, b, c) end) :: next(b, rest)
+    | b :: rest => (case rest | [] => rule(a, b, wrap) | c :: _ => rule(a, b, c) end) :: next(b, rest, wrap)
     end;
+
+  let last : [Bool] -> Bool = fun cells ->
+    case cells | [] => false | c :: rest => (case rest | [] => c | _ => last(rest) end) end;
+
+  let step : [Bool] -> [Bool] = fun row ->
+    case row | [] => [] | c :: _ => next(last(row), row, c) end;
 
   let grow : (Grid, Int) -> Grid = fun (g, n) ->
     if n <= 0 then g else
-    case g | [] => g | row :: _ => grow(next(false, row) :: g, n - 1) end;
+    case g | [] => g | row :: _ => grow(step(row) :: g, n - 1) end;
 
-  # The first row: 128 cells, one alive in the middle #
-  let first : Int -> [Bool] = fun i -> if i >= 128 then [] else (i == 64) :: first(i + 1);
+  # The first row: 128 cells, a scattering of them alive #
+  let first : Int -> [Bool] = fun i ->
+    if i >= 128 then [] else (int_mod(i * 37 + int_mod(i * i, 11), 7) < 3) :: first(i + 1);
 
   let init = Pure([first(0)]);
 
