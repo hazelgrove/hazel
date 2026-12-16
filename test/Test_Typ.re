@@ -2469,7 +2469,71 @@ let id_refresh_tests = {
   );
 };
 
+let explicit_unlabel_tests = {
+  module F = IdTagged.FreshGrammar;
+  /* labels compared as written: fast_equal equates `_ = t` and `t` */
+  let written = testable(Fmt.using(Typ.show, Fmt.string), Typ.equal);
+  let entry = (l, ty) => F.Typ.prod_entries([F.Typ.labeled'(l, ty)]);
+  (
+    "Typ explicit _ entries",
+    [
+      test_case(
+        "match_synswitch lines an explicit _ up with an unlabeled entry",
+        `Quick,
+        () =>
+        check(
+          written,
+          "the _ is kept and its type flows on",
+          entry(F.Label.explicit_non_label(), F.Typ.int()),
+          Typ.match_synswitch(
+            entry(F.Label.explicit_non_label(), F.Typ.unknown(SynSwitch)),
+            F.Typ.prod([F.Typ.int()]),
+          ),
+        )
+      ),
+      test_case(
+        "match_synswitch gives an unknown label the label it meets", `Quick, () =>
+        check(
+          written,
+          "the unknown label takes a",
+          entry(F.Label.label("a"), F.Typ.int()),
+          Typ.match_synswitch(
+            entry(F.Label.empty_hole(), F.Typ.unknown(SynSwitch)),
+            entry(F.Label.label("a"), F.Typ.int()),
+          ),
+        )
+      ),
+      test_case(
+        "meet keeps an explicit _ against an unlabeled entry", `Quick, () =>
+        check(
+          option(written),
+          "the _ is kept",
+          Some(entry(F.Label.explicit_non_label(), F.Typ.int())),
+          Typ.meet(
+            Ctx.empty,
+            entry(F.Label.explicit_non_label(), F.Typ.int()),
+            F.Typ.prod([F.Typ.unknown(Internal)]),
+          ),
+        )
+      ),
+      test_case("meet gives an explicit _ no label", `Quick, () =>
+        check(
+          option(written),
+          "no meet",
+          None,
+          Typ.meet(
+            Ctx.empty,
+            entry(F.Label.explicit_non_label(), F.Typ.unknown(Internal)),
+            entry(F.Label.label("a"), F.Typ.int()),
+          ),
+        )
+      ),
+    ],
+  );
+};
+
 let tests = [
+  explicit_unlabel_tests,
   id_refresh_tests,
   meet_tests,
   normalize_binder_tests,
