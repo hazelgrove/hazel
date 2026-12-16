@@ -176,10 +176,11 @@ module Model = {
   };
 
   /* [m]'s slides with the incremental caches of [from]'s editors for the
-     same slides (CellEditor.Model.with_caches_of), showing their statics
-     and runs until the typing debounce analyzes [m]'s programs. A slide is
-     the same as the one in [from] with its name and as many earlier
-     slides of that name: names can repeat (integrate_share) */
+     same slides (CellEditor.Model.with_caches_of), carrying their statics
+     (for unchanged slides; undo/redo force statics on the active slide)
+     and runs until evaluation returns. A slide is the same as the one in
+     [from] with its name and as many earlier slides of that name: names
+     can repeat (integrate_share) */
   let with_caches_of = (~from: t, m: t): t => {
     let named = (name, slides) =>
       List.filter(~f=(sp: Scratchpad.t) => sp.name == name, slides);

@@ -99,6 +99,10 @@ module StaticsDebounce = {
   let timer_id: ref(option(Js_of_ocaml.Dom_html.timeout_id)) = ref(None);
   let force_on_next: ref(bool) = ref(false);
 
+  /* one discrete edit (undo/redo, agent edit): analyze now, not after the
+     typing debounce */
+  let discrete_edit = () => force_on_next := true;
+
   let pending = () => Option.is_some(timer_id^) || force_on_next^;
 
   /* Call from calculate to get the statics_mode for this cycle.

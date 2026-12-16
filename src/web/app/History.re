@@ -8,8 +8,9 @@ let capped_undo_stack_size = 250;
    would pin memory per edit; restore rebuilds them from the zipper:
    syntax via the mark_old dummy, incrementally with the live editors'
    parse and measure caches (Page.carry_over), which hit for every piece
-   the step didn't change. Statics and results are the live ones until
-   the typing debounce analyzes and re-evaluates, as after a keystroke */
+   the step didn't change. Undo/redo are discrete edits, so statics are
+   forced now (not after the typing debounce); only the result is the
+   live one until evaluation returns */
 let dummy_syntax =
   lazy(
     Haz3lcore.CachedSyntax.mark_old(
@@ -146,9 +147,12 @@ module Update = {
       | [] =>
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        CodeWithStatics.StaticsDebounce.discrete_edit();
+        {
           ...x,
-          /* its analysis waits for the debounce (Page.carry_over) */
+          /* discrete edit: statics are forced now; only the result is the
+             live one until evaluation returns (Page.carry_over) */
           is_edit: true,
           model: {
             current:
@@ -165,14 +169,16 @@ module Update = {
               ...model.redo_stack,
             ],
           },
-        }
+        };
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
       | [] =>
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        CodeWithStatics.StaticsDebounce.discrete_edit();
+        {
           ...x,
           is_edit: true,
           model: {
@@ -190,7 +196,7 @@ module Update = {
             ],
             redo_stack: rest,
           },
-        }
+        };
       }
     | action =>
       let current =

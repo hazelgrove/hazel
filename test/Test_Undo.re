@@ -487,5 +487,44 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "undo and redo force statics instead of waiting for the debounce",
+      `Quick,
+      () => {
+        CodeWithStatics.StaticsDebounce.force_on_next := false;
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        check(
+          bool,
+          "typing edit does not force statics",
+          false,
+          CodeWithStatics.StaticsDebounce.force_on_next^,
+        );
+        let m2 = apply(m1, undo);
+        let undo_mode =
+          CodeWithStatics.StaticsDebounce.consume(
+            ~is_edited=true, ~schedule_refresh=() =>
+            fail("undo was debounced")
+          );
+        check(
+          bool,
+          "undo forces statics",
+          true,
+          StaticsMode.equal(undo_mode, Force),
+        );
+        let _m3 = apply(m2, redo);
+        let redo_mode =
+          CodeWithStatics.StaticsDebounce.consume(
+            ~is_edited=true, ~schedule_refresh=() =>
+            fail("redo was debounced")
+          );
+        check(
+          bool,
+          "redo forces statics",
+          true,
+          StaticsMode.equal(redo_mode, Force),
+        );
+      },
+    ),
   ],
 );

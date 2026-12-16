@@ -63,10 +63,10 @@ module Model = {
     },
   };
 
-  /* [model] showing [from]'s statics and run until it's analyzed, as
-     after a keystroke: an undone or redone program waits for the typing
-     debounce. Its persisted result (stepper, theorems) stays its own.
-     Each field named, so a new one is placed here */
+  /* [model] carrying [from]'s statics (for unchanged slides) and run
+     until evaluation returns; undo/redo force statics on the active
+     restored editor. Its persisted result (stepper, theorems) stays its
+     own. Each field named, so a new one is placed here */
   let with_statics_of = (~from: t, model: t): t => {
     editor: {
       ...model.editor,

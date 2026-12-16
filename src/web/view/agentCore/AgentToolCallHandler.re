@@ -151,7 +151,7 @@ let update =
       );
     switch (updated_editor) {
     | Ok(updated_editor) =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
+      CodeWithStatics.StaticsDebounce.discrete_edit();
       Ok((
         agent,
         CodeWithStatics.Model.{
@@ -250,7 +250,7 @@ let update =
         let new_editor_model = Editor.Model.mk(final_z, ~root=Exp);
         let new_code_with_statics =
           CodeWithStatics.Model.mk(new_editor_model);
-        CodeWithStatics.StaticsDebounce.force_on_next := true;
+        CodeWithStatics.StaticsDebounce.discrete_edit();
         Ok((agent, new_code_with_statics));
       };
     };
