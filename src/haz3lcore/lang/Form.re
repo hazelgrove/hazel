@@ -497,11 +497,11 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ))],
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ))],
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
@@ -513,7 +513,10 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
       Token.is_concave_hole_marker,
       infix_delimiter_prefix_molds,
     )
-  | LLMHole => (Token.is_llm_hole, [op(Exp), op(Pat), op(Typ), op(TPat)])
+  | LLMHole => (
+      Token.is_llm_hole,
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Label)],
+    )
   | Wild => (Token.is_wild, [op(Pat), op(Drv(Exp)), op(Label)])
   | String => (Token.is_string, [op(Exp), op(Pat)])
   | QuotedLabel => (

@@ -3414,6 +3414,10 @@ let label_sort_tests = {
       ~expected=[Label, Label],
       "let t : (a=Int) = ? in t.a",
     ),
+    typed(~token="?", ~expected=[Label], "(?=1)"),
+    typed(~token="??", ~expected=[Label], "(??=1)"),
+    typed(~token="?", ~expected=[Label], "e.?"),
+    typed(~token="¿", ~expected=[Label], "(¿=1)"),
     typed(~token="x", ~expected=[Exp], "x==1"),
     /* operators tighter than `=` take the operand before it */
     typed(~token="x", ~expected=[Exp], "(y + x = 1)"),
