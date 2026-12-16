@@ -1812,16 +1812,20 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         go(ctx, x1, x2) && go(ctx, y1, y2)
       | (Prod(xs), Prod(ys)) =>
         List.length(xs) == List.length(ys)
-        && List.for_all2_exn(xs, ys, ~f=(x, y) =>
-             (
-               switch (TupleEntry.labels_agree(x, y)) {
-               | Some(true) => true
-               | Some(false)
-               | None => false
+        && List.for_all2_exn(xs, ys, ~f=(x, y)
+             /* labels compare as fast_equal compares them */
+             =>
+               switch (x, y) {
+               | (Labeled(_, {term: ExplicitNonlabel, _}, x), Unlabeled(y))
+               | (Unlabeled(x), Labeled(_, {term: ExplicitNonlabel, _}, y))
+               | (Unlabeled(x), Unlabeled(y)) => go(ctx, x, y)
+               | (Labeled(_, l1, x), Labeled(_, l2, y)) =>
+                 Equality.semantic.any(Label(l1), Label(l2))
+                 && go(ctx, x, y)
+               | (Labeled(_), Unlabeled(_))
+               | (Unlabeled(_), Labeled(_)) => false
                }
              )
-             && go(ctx, TupleEntry.value(x), TupleEntry.value(y))
-           )
       | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y)) =>

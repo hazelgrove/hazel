@@ -454,6 +454,8 @@ let up_to_aliases_tests = {
   let alias = (ctx, name, ty) =>
     Ctx.extend_alias(ctx, TyVar.of_written(name), Id.mk(), ty);
   let int_to_int = F.Typ.arrow(F.Typ.int(), F.Typ.int());
+  /* A product of one entry, labeled l */
+  let entry = (l, ty) => F.Typ.prod_entries([F.Typ.labeled'(l, ty)]);
   /* F is a function type; G is F under another name. */
   let ctx =
     alias(Ctx.empty, "F", int_to_int)
@@ -562,6 +564,46 @@ let up_to_aliases_tests = {
           F.Typ.prod([F.Typ.var("F"), int_to_int]),
         ),
         true,
+      ),
+      equal(
+        "equal: aliases in entries with unknown labels",
+        entry(F.Label.empty_hole(), F.Typ.var("I")),
+        entry(F.Label.empty_hole(), F.Typ.int()),
+        true,
+      ),
+      equal(
+        "equal: unknown labels written differently",
+        entry(F.Label.empty_hole(), F.Typ.var("I")),
+        entry(F.Label.invalid("1x"), F.Typ.int()),
+        true,
+      ),
+      equal(
+        "equal: an explicit _ entry and an unlabeled one",
+        entry(F.Label.explicit_non_label(), F.Typ.var("I")),
+        F.Typ.prod([F.Typ.int()]),
+        true,
+      ),
+      equal(
+        "equal: an unknown label and a name",
+        entry(F.Label.empty_hole(), F.Typ.var("I")),
+        entry(F.Label.label("a"), F.Typ.int()),
+        false,
+      ),
+      /* equal_up_to_aliases extends fast_equal */
+      test_case(
+        "equal: what fast_equal equates, with an unknown label",
+        `Quick,
+        () => {
+          let a = entry(F.Label.empty_hole(), F.Typ.int());
+          let b = entry(F.Label.invalid("1x"), F.Typ.int());
+          check(bool, "fast_equal", true, Typ.fast_equal(a, b));
+          check(
+            bool,
+            "equal_up_to_aliases",
+            true,
+            Typ.equal_up_to_aliases(ctx, a, b),
+          );
+        },
       ),
     ],
   );

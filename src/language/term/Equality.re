@@ -817,6 +817,12 @@ let equality =
       )
       : bool => {
     switch (l1 |> Annotated.term_of, l2 |> Annotated.term_of) {
+    | (
+        EmptyHole | Invalid(_) | MultiHole(_),
+        EmptyHole | Invalid(_) | MultiHole(_),
+      )
+        when ignore_unknown_provenance =>
+      true
     | (Label(s1), Label(s2)) => String.equal(s1, s2)
     | (Label(_), _) => false
     | (ExplicitNonlabel, ExplicitNonlabel) => true

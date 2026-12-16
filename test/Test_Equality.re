@@ -859,5 +859,26 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Semantic equality ignores how an unknown label was written",
+      `Quick,
+      () => {
+        let entry = l => Typ.prod_entries([Typ.labeled'(l, Typ.int())]);
+        let hole = () => entry(Label.empty_hole());
+        let invalid = () => entry(Label.invalid("1x"));
+        check(
+          bool,
+          "semantic",
+          true,
+          Equality.semantic.typ(hole(), invalid()),
+        );
+        check(
+          bool,
+          "syntactic",
+          false,
+          Equality.syntactic.typ(hole(), invalid()),
+        );
+      },
+    ),
   ],
 );
