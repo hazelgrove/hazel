@@ -435,9 +435,9 @@ let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
       code("rec " ++ name),
       text("is defined as itself."),
     ]
-  | Exp(ForallOutsideTheorem) => [
+  | Exp(QuantifierOutsideTheorem) => [
       text(
-        "Warning: forall is a proposition, not a value; it only runs as part of a theorem statement.",
+        "Warning: a quantifier is a proposition, not a value; it only runs as part of a theorem statement.",
       ),
     ]
   };

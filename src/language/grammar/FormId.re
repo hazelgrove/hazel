@@ -103,6 +103,7 @@ type family =
   | TypFun
   | Poly
   | Forall
+  | Exists
   | Rec
   | Rule
   | Pipeline
@@ -243,6 +244,7 @@ let label_of_family: family => Label.t =
   | TypFun => ["typfun", "->"]
   | Poly => ["poly", "->"]
   | Forall => ["forall", "->"]
+  | Exists => ["exists", "->"]
   | Rec => ["rec", "->"]
   | Rule => ["|", "=>"]
   | Pipeline => ["|>"]

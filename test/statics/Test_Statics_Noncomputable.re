@@ -2,7 +2,7 @@ open Alcotest;
 open Test_Statics_Prelude;
 open Language;
 
-let forall_warnings = (map: Statics.Map.t): int =>
+let quantifier_warnings = (map: Statics.Map.t): int =>
   Id.Map.fold(
     (_, info: Info.t, acc) => Info.warnings_of(info) @ acc,
     map,
@@ -11,7 +11,7 @@ let forall_warnings = (map: Statics.Map.t): int =>
   |> List.count(
        ~f=
          fun
-         | Warning.Exp(ForallOutsideTheorem) => true
+         | Warning.Exp(QuantifierOutsideTheorem) => true
          | Pat(_)
          | TPat(_)
          | Typ(_) => false,
@@ -59,7 +59,7 @@ let check_count =
   );
 
 let warns = (~statics_of=?, name, source, expected) =>
-  check_count(~statics_of?, forall_warnings, name, source, expected);
+  check_count(~statics_of?, quantifier_warnings, name, source, expected);
 
 let compares_fun = (~statics_of=?, name, source, expected) =>
   check_count(~statics_of?, compare_fun_errors, name, source, expected);
@@ -87,6 +87,16 @@ let tests = (
       0,
     ),
     no_errors("bare forall is not an error", {|forall x -> x == x|}),
+    warns("bare exists warns", {|exists x -> x == x|}, 1),
+    no_errors(
+      "exists over Int in a theorem statement is not an error",
+      {|theorem t = exists (k : Int) -> 2 * k == 6 proof ? in 0|},
+    ),
+    warns(
+      "exists in a theorem statement is quiet",
+      {|theorem t = exists (k : Int) -> 2 * k == 6 proof ? in 0|},
+      0,
+    ),
     warns(
       "forall in a let body warns",
       {|let p = forall x -> x == x in p|},
@@ -170,9 +180,9 @@ let tests = (
           int,
           "stepper",
           0,
-          forall_warnings(statics_stepper(e)),
+          quantifier_warnings(statics_stepper(e)),
         );
-        Alcotest.check(int, "cell", 1, forall_warnings(statics(e)));
+        Alcotest.check(int, "cell", 1, quantifier_warnings(statics(e)));
       },
     ),
   ],

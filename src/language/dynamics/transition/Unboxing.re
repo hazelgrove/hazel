@@ -225,6 +225,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
         Theorem(_) |
         Explore(_) |
         Forall(_) |
+        Exists(_) |
         Fun(_, _, _, _) |
         TypAp(_) |
         FixF(_) |

@@ -92,6 +92,7 @@ let rec in_source_order = (~stop: Exp.t => bool, e: Exp.t): list(Exp.t) => {
     | DeferredAp(f, args) => [f, ...args]
     | Fun(p, body, _, _)
     | Forall(p, body)
+    | Exists(p, body)
     | FixF(p, body, _) => in_pat(p) @ [body]
     | Let(p, def, body) => in_pat(p) @ [def, body]
     | Match(scrut, rules) => [
@@ -752,7 +753,8 @@ let context = (id: Id.t, e: Exp.t): list(context) => {
       switch (Exp.term_of(e)) {
       | Fun(p, _, _, _)
       | FixF(p, _, _) => List.find_map(~f=under(p, Parameter), children(e))
-      | Forall(p, _) => List.find_map(~f=under(p, Quantified), children(e))
+      | Forall(p, _)
+      | Exists(p, _) => List.find_map(~f=under(p, Quantified), children(e))
       | Let(p, def, body) =>
         switch (go(outer, def)) {
         | Some(_) as found => found

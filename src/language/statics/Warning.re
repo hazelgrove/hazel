@@ -13,7 +13,7 @@ type warning_typ =
 /* A proposition outside a theorem: it types, but has no value. */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type warning_exp =
-  | ForallOutsideTheorem;
+  | QuantifierOutsideTheorem;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type list_item =

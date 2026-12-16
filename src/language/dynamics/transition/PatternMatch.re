@@ -59,6 +59,7 @@ let rec open_sum = (d: DHExp.t): option((Operators.op_bin, DHExp.t, Atom.t)) =>
   | Theorem(_)
   | Explore(_)
   | Forall(_)
+  | Exists(_)
   | Standard(_)
   | FixF(_)
   | TyAlias(_)
