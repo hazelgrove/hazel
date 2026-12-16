@@ -72,7 +72,7 @@ let ^tape = {
 
   let expand = Functional(fun m : Model -> fun (_stale : Float) -> m);
 
-  let shape = Block(80, 12)
+  let shape = Block(80, 15)
 } in
 
 # ---- The use: a key, and a snapshot of one row of one cell ---- #
