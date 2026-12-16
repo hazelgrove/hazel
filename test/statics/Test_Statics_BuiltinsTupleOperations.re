@@ -228,13 +228,7 @@ module ProjectLabels = {
                 labeled("c", int(3)),
               ]),
               label_lit(
-                ~ann=
-                  Some(
-                    Marks([
-                      UnexpectedLabelSort("d"),
-                      InvalidLabel("d", ["a", "b", "c"]),
-                    ]),
-                  ),
+                ~ann=Some(Marks([InvalidLabel("d", ["a", "b", "c"])])),
                 "d",
               ),
             ]),
@@ -528,13 +522,7 @@ module SelectLabels = {
                 labeled("c", int(3)),
               ]),
               label_lit(
-                ~ann=
-                  Some(
-                    Marks([
-                      UnexpectedLabelSort("d"),
-                      InvalidLabel("d", ["a", "b", "c"]),
-                    ]),
-                  ),
+                ~ann=Some(Marks([InvalidLabel("d", ["a", "b", "c"])])),
                 "d",
               ),
             ]),
@@ -1059,13 +1047,7 @@ module OmitLabels = {
                 labeled("c", int(3)),
               ]),
               label_lit(
-                ~ann=
-                  Some(
-                    Marks([
-                      UnexpectedLabelSort("d"),
-                      InvalidLabel("d", ["a", "b", "c"]),
-                    ]),
-                  ),
+                ~ann=Some(Marks([InvalidLabel("d", ["a", "b", "c"])])),
                 "d",
               ),
             ]),
@@ -1457,6 +1439,49 @@ module PositionalArguments = {
             ),
           );
         },
+      ),
+      /* The arguments' info, which the builtin rewrites, is also the info
+         at their `=` tiles */
+      test_case(
+        "An explicitly positional argument's = has the arguments' info",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            "project_labels(_=(a=1, b=2), _=`a`)",
+            "group_by_label(_=[(a=\"x\", b=1)], _=`a`)",
+          ],
+          ~f=program => {
+            let map = statics(parse_exp(program));
+            let args =
+              info_where(
+                map,
+                fun
+                | Tuple([Labeled(_, {term: ExplicitNonlabel, _}, _), _]) =>
+                  true
+                | _ => false,
+              );
+            let entries =
+              switch (args.user_term.term) {
+              | Tuple(entries) => entries
+              | _ => fail("the arguments are not a tuple")
+              };
+            let info_at = id =>
+              switch (Language.Statics.Map.lookup(id, map)) {
+              | Some(info) => info
+              | None => fail("no info")
+              };
+            let args_info = info_at(Language.Exp.rep_id(args.user_term));
+            List.iter(Language.TupleEntry.eq_ids(entries), ~f=id =>
+              check(
+                Alcotest.bool,
+                program,
+                true,
+                phys_equal(args_info, info_at(id)),
+              )
+            );
+          },
+        )
       ),
       test_case("group_by_label reports a named argument's label", `Quick, () =>
         reports(

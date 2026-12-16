@@ -88,7 +88,8 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
   );
 };
 
-/* Analyze an expression in label position and mark label-sort metadata. */
+/* Analyze an expression in label position and mark label-sort metadata;
+   the label's name if it is a label literal. */
 let analyze_label_to_info_map =
     (
       module S: ExpressionStatics,
@@ -96,28 +97,21 @@ let analyze_label_to_info_map =
       labmode: Typ.t,
       label: Exp.t,
       m: Map.t,
-    ) => {
-  let lab_name =
-    switch (label.term) {
-    | LabelLit(lab) => Some(lab)
-    | EmptyHole
-    | _ => None
-    };
-  let (i, i_elab, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
-  let m =
-    switch (label.term) {
-    | LabelLit(name) =>
-      /* `uexp_to_info_map` defaults LabelLit(name) to UnexpectedLabelSort with
-         elab_syn_ty=Unknown(Internal) because most occurrences of a bare label
-         are wrong. In label position, the correct self type is Label(name);
-         clear the mark AND patch the synthesized type so the cursor inspector
-         shows Label(name) rather than Unknown(Internal). */
-      let m = set_marks_exp(m, label, []);
-      patch_syn_tys_exp(m, label, Label(name) |> Typ.temp);
-    | EmptyHole => m
-    | _ => append_mark_exp(m, label, [BadLabel(Exp(label))])
-    };
-  (lab_name, i, i_elab, m);
+    )
+    : (option(string), Map.t) => {
+  let (_, _, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
+  switch (label.term) {
+  | LabelLit(name) =>
+    /* `uexp_to_info_map` defaults LabelLit(name) to UnexpectedLabelSort with
+       elab_syn_ty=Unknown(Internal) because most occurrences of a bare label
+       are wrong. In label position, the correct self type is Label(name);
+       clear the mark AND patch the synthesized type so the cursor inspector
+       shows Label(name) rather than Unknown(Internal). */
+    let m = set_marks_exp(m, label, []);
+    (Some(name), patch_syn_tys_exp(m, label, Label(name) |> Typ.temp));
+  | EmptyHole => (None, m)
+  | _ => (None, append_mark_exp(m, label, [BadLabel(Exp(label))]))
+  };
 };
 
 let labels_to_info_map =
@@ -133,22 +127,20 @@ let labels_to_info_map =
     labs,
     ~init=([], m),
     ~f=((labels: list(option(string)), m: Map.t), label) => {
-      let (lab_name, lab_info, _, m) =
+      let (lab_name, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, label, m);
       /* If expected_labels provided and this label isn't in the set,
-         patch as InvalidLabel and suppress the label name */
+         mark it InvalidLabel and suppress the label name */
       let (lab_name, m) =
-        switch (label.term, expected_labels, lab_name) {
-        | (LabelLit(name), Some(expected), _)
-            when !List.mem(expected, name, ~equal=String.equal) =>
-          let m =
-            set_marks_exp(
-              m,
-              lab_info.user_term,
-              lab_info.marks @ [InvalidLabel(name, expected)],
-            );
-          (None, m);
-        | _ => (lab_name, m)
+        switch (lab_name, expected_labels) {
+        | (Some(name), Some(expected))
+            when !List.mem(expected, name, ~equal=String.equal) => (
+            None,
+            append_mark_exp(m, label, [InvalidLabel(name, expected)]),
+          )
+        | (Some(_), Some(_))
+        | (Some(_), None)
+        | (None, _) => (lab_name, m)
         };
       (labels @ [lab_name], m);
     },
@@ -303,7 +295,7 @@ let handle_tuple_operation =
 
       let m =
         Map.add_info(
-          arg.annotation.ids,
+          Exp.info_ids(arg),
           InfoExp({
             cls: Cls.Exp(Exp.cls_of_term(arg.term)),
             elab_syn_ty: args_typ,
@@ -480,7 +472,7 @@ let group_by_label_statics =
         analyze_table_argument((module S), ~ctx, m, table);
 
       let expected_labels = Option.map(~f=extract_labels, row_info);
-      let (label, _, _, m) =
+      let (label, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, pivot_label, m);
       let m =
         switch (pivot_label.term, expected_labels) {
@@ -492,7 +484,7 @@ let group_by_label_statics =
 
       let m =
         Map.add_info(
-          arg.annotation.ids,
+          Exp.info_ids(arg),
           InfoExp({
             cls: Cls.Exp(Exp.cls_of_term(arg.term)),
             elab_syn_ty:
