@@ -118,10 +118,65 @@ let tests = (
       "function == in a theorem statement is not an error",
       {|theorem t = (fun x -> x + 1) == (fun x -> 1 + x) in 0|},
     ),
+    no_errors(
+      "function != in a theorem statement is not an error",
+      {|theorem t = (fun x -> x + 1) != (fun x -> 1 + x) in 0|},
+    ),
     warns(
-      "nested theorem: only the outer forall warns",
+      "let before theorem: only the outer forall warns",
       {|let p = forall x -> x == x in theorem t = forall y -> y == y in 0|},
       1,
+    ),
+    warns(
+      "nested theorem inside theorem statement is quiet",
+      {|theorem t1 = (theorem t2 = forall x -> x == x in forall y -> y == y) in 0|},
+      0,
+    ),
+    no_errors(
+      "nested theorem inside theorem statement is not an error",
+      {|theorem t1 = (theorem t2 = forall x -> x == x in forall y -> y == y) in 0|},
+    ),
+    warns(
+      "chained theorems: only forall after final in warns",
+      {|theorem t1 = forall x -> x == x in theorem t2 = forall y -> y == y in forall z -> z == z|},
+      1,
+    ),
+    warns(
+      "malformed theorem pattern: forall in statement is quiet",
+      {|theorem 1 = forall x -> x == x in 0|},
+      0,
+    ),
+    compares_fun(
+      "malformed theorem pattern: function == in statement is no CompareFun",
+      {|theorem 1 = (fun x -> x) == (fun x -> x) in 0|},
+      0,
+    ),
+    warns(
+      "forall in proof_of type is quiet",
+      {|let f = fun (p : proof_of forall x -> x == x end) -> 0 in f|},
+      0,
+    ),
+    no_errors(
+      "function == in proof_of ascription is not an error",
+      {|theorem t = (fun x -> x) == (fun x -> x) in (t : proof_of (fun x -> x) == (fun x -> x) end)|},
+    ),
+    warns(
+      "forall in proof_object is quiet",
+      {|proof_object forall x -> x == x end|},
+      0,
+    ),
+    no_errors(
+      "function == in proof_object is not an error",
+      {|proof_object (fun x -> x) == (fun x -> x) end|},
+    ),
+    warns(
+      "autolabeled singleton tuple in theorem: forall is quiet",
+      {|let f : (a=Bool) -> Bool = fun (a=b) -> b in theorem t = f(forall x -> x == x) in 0|},
+      0,
+    ),
+    no_errors(
+      "autolabeled singleton tuple in theorem: function == is not an error",
+      {|let f : (a=Bool) -> Bool = fun (a=b) -> b in theorem t = f((fun x -> x) == (fun x -> x)) in 0|},
     ),
     warns(
       ~statics_of=statics_stepper,
