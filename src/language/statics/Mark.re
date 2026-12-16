@@ -134,5 +134,11 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
         | _ => false,
       marks,
     )
-  | _ => false
+  | Drv(_)
+  | Any
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | MPat => false
   };

@@ -475,7 +475,15 @@ let is_label = (info: t): bool =>
   | InfoExp({user_term: {term: LabelLit(_), _}, _})
   | InfoPat({user_term: {term: LabelLit(_), _}, _})
   | InfoLabel(_) => true
-  | _ => false
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoDrv(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | Secondary(_) => false
   };
 
 /* Extract the projector kind from an info, if it represents a projector term */
@@ -523,7 +531,8 @@ let typ_is_constructor_expected = t =>
       _,
     } =>
     true
-  | _ => false
+  | {expects: TypExpectation.TypeExpected | TypExpectation.ProductExpected, _} =>
+    false
   };
 
 let rec pre_labeled_info = (info: t): t =>

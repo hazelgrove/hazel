@@ -3737,7 +3737,10 @@ and resolved_utyp_to_info_map =
               label:
                 switch (l.term) {
                 | Label(_) => None
-                | _ => Some(l)
+                | ExplicitNonlabel
+                | Invalid(_)
+                | EmptyHole
+                | MultiHole(_) => Some(l)
                 },
             }),
           ),
