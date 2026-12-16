@@ -5238,6 +5238,13 @@ let initial_theorems: list(Ctx.theorem_entry) =
     "false_impl",
     "nil_app",
     "cons_app",
+    /* Closure lemmas. */
+    "nonzero_mul",
+    "nonzero_of_pos",
+    "nonzero_of_neg",
+    "pos_mul",
+    "pos_add",
+    "pow_pos",
     /* Nat. */
     "nat_succ_ne_zero",
     "nat_add_sub",
