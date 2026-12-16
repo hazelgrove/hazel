@@ -1661,8 +1661,190 @@ let validation = () => {
   () => ();
 };
 
+/* A fixed sequence of nonrecursive lets. In a capture-free rename the
+   inverse use lists never change. Each bucket holds the ordered writes to
+   one spelling. Uses in a RHS precede the write at the same position. */
+let index_trial = (e0, n, large, mode) => {
+  item_mode := true;
+  Adapton.reset();
+  let (ls, tail) = lets(e0, []);
+  let a = Array.of_list(ls);
+  let len = Array.length(a);
+  let (base, ds_setup) = time(() => DefStatics.calc(~settings=CoreSettings.on, e0));
+  let ((r, ag), graph_setup) = time(() => {
+    let r = setup_trie(~k=0, e0);
+    let ag = setup_aggs(r);
+    eager_pass(r, tail);
+    (r, ag);
+  });
+  let trie = String.equal(mode, "trie");
+  let full = String.equal(mode, "full");
+  let start = now();
+  let revuses = Array.create(~len, []);
+  let table = Stdlib.Hashtbl.create(len);
+  let serial = ref(0);
+  let tree = ref(H.empty(~name=Adapton.Symbol.text("idx"), ~depth=trie ? H.depth_for(len) : 0));
+  let get = x => Option.value(~default=[], trie ? H.find(tree^, Adapton.Symbol.text(x)) : Stdlib.Hashtbl.find_opt(table, x));
+  let put = (x, v) => {
+    if (trie) {
+      incr(serial);
+      let name = Adapton.Symbol.text("idx" ++ Int.to_string(serial^));
+      let key = Adapton.Symbol.text(x);
+      tree := List.is_empty(v) ? H.remove(tree^, ~name, key) : H.add(tree^, ~name, key, v);
+    } else if (List.is_empty(v)) {
+      Stdlib.Hashtbl.remove(table, x);
+    } else {
+      Stdlib.Hashtbl.replace(table, x, v);
+    };
+  };
+  let read = (i, d) => List.iter(vars_of(d), ~f=x => {
+    let j = List.hd_exn(get(x));
+    revuses[j] = [i, ...revuses[j]];
+  });
+  if (!full) {
+    Array.iteri(a, ~f=(i, (_, p, d)) => {
+      read(i, d);
+      let x = binder(p);
+      put(x, [i, ...get(x)]);
+    });
+    read(len, tail);
+  };
+  let setup = now() -. start;
+  let last = i => Option.value(List.hd(revuses[i]), ~default=i);
+  let safe = (j, dst) => List.for_all(dst, ~f=k =>
+    k < j ? last(k) <= j : k > j && k >= last(j)
+  );
+  if (!full && safe(2, get("b0"))) {failwith("capture accepted");};
+  let current = ref(e0);
+  let prev = ref(base);
+  let body = ref(tail);
+  let run = (j, fresh, iteration) => {
+    let (_, pat, _) = a[j];
+    let old = binder(pat);
+    let t0 = now();
+    let dst = full ? [] : get(fresh);
+    if (!full && !safe(j, dst)) {failwith("unexpected capture");};
+    let uses = full ? [] : revuses[j];
+    if (!full) {
+      put(old, List.filter(get(old), ~f=k => k != j));
+      put(fresh, List.sort([j,...dst], ~compare=(a,b) => Int.compare(b,a)));
+    };
+    let t1 = now();
+    let changed = ref([]);
+    let rewrite = d => TermBase.Exp.map_term(~f_exp=(cont, u: Exp.t) =>
+      switch (u.term) {
+      | Var(x) when String.equal(x, old) => {...u, term: Var(fresh)}
+      | _ => cont(u)
+      }, d);
+    let next = if (full) {
+      let (next, _) = Option.value_exn(rename(current^, j, fresh));
+      let (items, t) = lets(next, []);
+      body := t;
+      List.iteri(items, ~f=(i, (node, p, d)) => {
+        let (_, op, od) = a[i];
+        if (!(Poly.equal(op,p) && Poly.equal(od,d))) {
+          changed := [i, ...changed^];
+        };
+        a[i] = (node,p,d);
+      });
+      next;
+    } else {
+      let (node, p, d) = a[j];
+      a[j] = (node, {...p, term: Var(fresh)}, d);
+      changed := [j];
+      List.iter(uses, ~f=i => {
+        if (i == len) {
+          body := rewrite(body^);
+        } else {
+          let (node, p, d) = a[i];
+          a[i] = (node, p, rewrite(d));
+          changed := [i, ...changed^];
+        };
+      });
+      let stop = Int.min(last(j), len - 1);
+      let rest = ref(stop + 1 == len ? body^ : {let (next, _, _) = a[stop + 1]; next;});
+      for (i in stop downto 0) {
+        let (node: Exp.t, p, d) = a[i];
+        let upd: Exp.t = {...node, term: Let(p,d,rest^)};
+        a[i] = (upd,p,d);
+        rest := upd;
+      };
+      rest^;
+    };
+    let t2 = now();
+    if (full) {
+      ignore(resolve(~publish=true, next));
+    } else {
+      List.iter(uses, ~f=i => {
+        let d = i == len ? body^ : {let (_,_,d) = a[i]; d;};
+        ignore(Adapton.cell(route(d,fresh), r.ids[j]));
+      });
+    };
+    let t3 = now();
+    let direct = () => {
+      List.iter(changed^, ~f=i => {
+        let (node: Exp.t,p,d) = a[i];
+        Adapton.Loop.replace(r.lp,i,(node.annotation,p,d,r.ids[i]));
+      });
+      ignore(Adapton.Loop.run(r.lp));
+      ignore(agg_force_all(ag));
+      eager_pass(r,body^);
+    };
+    let ds = () => DefStatics.calc(~settings=CoreSettings.on, ~prev=prev^, next);
+    let (warm, dt, ct) = if (iteration mod 2 == 0) {
+      let (w,dt) = time(ds);
+      let (_,ct) = time(direct);
+      (w,dt,ct);
+    } else {
+      let (_,ct) = time(direct);
+      let (w,dt) = time(ds);
+      (w,dt,ct);
+    };
+    if (!full) {
+      let (oracle, _) = Option.value_exn(rename(current^,j,fresh));
+      if (!Exp.fast_equal(oracle,next)) {failwith("wrong rewrite");};
+    };
+    let same = (x: DefStatics.sum,y: DefStatics.sum) =>
+      Poly.equal(sort_ids(x.s_errors),sort_ids(y.s_errors))
+      && Poly.equal(sort_ids(x.s_warnings @ x.s_unused),sort_ids(y.s_warnings @ y.s_unused))
+      && Poly.equal(x.s_free,y.s_free) && Bool.equal(x.s_holes,y.s_holes)
+      && Poly.equal(sort_ids(List.map(x.s_overlay,~f=fst)),sort_ids(List.map(y.s_overlay,~f=fst)));
+    List.iteri(warm.sums, ~f=(i,w) => {
+      let c = Option.value_exn(eager_sums^[i]);
+      if (!same(w,c)) {failwith("summaries");};
+      if (i == 0 && !Exp.fast_equal(Option.value_exn(w.s_elab),Option.value_exn(c.s_elab))) {
+        failwith("elab");
+      };
+    });
+    if (iteration == 3 || iteration == 11) {
+      let cold = DefStatics.calc(~settings=CoreSettings.on,next);
+      List.iter2_exn(warm.sums,cold.sums,~f=(w,c) => if (!same(w,c)) {failwith("cold");});
+    };
+    current := next;
+    prev := warm;
+    print_endline(Printf.sprintf("IDX n=%d large=%b mode=%s step=%d pos=%d index=%.4f edit=%.4f route=%.4f direct=%.4f ds=%.4f setup=%.3f graph=%.3f base=%.3f",len,large,mode,iteration,j,t1 -. t0,t2 -. t1,t3 -. t2,ct,dt,setup,graph_setup,ds_setup));
+  };
+  run(2,"a0",0);
+  run(0,"outername",1);
+  run(2,"innername",2);
+  run(len-1,"finalname",3);
+  let rng = Stdlib.Random.State.make([|173,n|]);
+  for (i in 4 to 15) {
+    run(Stdlib.Random.State.int(rng,len),"fresh" ++ Int.to_string(i),i);
+  };
+};
+let index_bench = () => {
+  let large = String.equal(Stdlib.Sys.getenv("BODY"),"large");
+  let n = Stdlib.int_of_string(Stdlib.Sys.getenv("PAIRS"));
+  let e = program_term(~large,n);
+  List.iter(large ? ["trie","full","table"] : ["table","full","trie"], ~f=mode => index_trial(e,n,large,mode));
+  print_endline("INDEX-PASS");
+  () => ();
+};
+
 let result =
   switch (Stdlib.Sys.getenv_opt("STATICS_EXPERIMENT")) {
+  | Some("index") => index_bench()
   | Some("validate") => validation()
   | Some("1") => experiment()
   | Some("profile") => profile

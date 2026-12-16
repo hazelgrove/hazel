@@ -8,6 +8,13 @@ on:
 
 jobs:
   experiment:
+    strategy:
+      fail-fast: false
+      matrix:
+        body: [small, large]
+        sizes: ["50 200 500 1000", "2500"]
+    env:
+      BODY: ${{ matrix.body }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -22,12 +29,15 @@ jobs:
         run: |
           lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' ' | sed 's/^/STATICS-MACHINE /'
           ulimit -s unlimited || ulimit -s 1000000
-          STATICS_SHAPES="small,large" STATICS_VERIFY="0" STATICS_EXPERIMENT=validate node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
-            ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
+          for PAIRS in ${{ matrix.sizes }}; do
+            export PAIRS
+            STATICS_SHAPES="small,large" STATICS_VERIFY="0" STATICS_EXPERIMENT=index node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+            ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee -a statics.log
+          done
       - name: Require completed validation
-        run: grep '^VALIDATION-PASS ' statics.log
+        run: grep '^INDEX-PASS' statics.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: direct-bindings
+          name: direct-bindings-${{ strategy.job-index }}
           path: statics.log
