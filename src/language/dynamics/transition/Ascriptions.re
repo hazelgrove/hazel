@@ -124,10 +124,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           );
     | (Module(items), Sig(s)) =>
-      /* Sealing: keep the signature's value members, in signature order,
-         ascribing each to its declared type, and, when a hole item in the
-         signature could declare them, the module's other members as they
-         are. A module still evaluating leaves the ascription stuck. A
+      /* Sealing: keep the signature's type members, then the module's other
+         type items a hole item in the signature lets it keep, then the
+         signature's value members, in signature order, ascribing each to
+         its declared type, and, when a hole item in the signature could
+         declare them, the module's other value members as they are. A module still evaluating leaves the ascription stuck. A
          member the module lacks is a hole: statics allows that only when a
          hole item stands in for it. */
       let members =
