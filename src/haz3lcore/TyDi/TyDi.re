@@ -124,7 +124,15 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   | InfoExp({cls: Exp(LabelLit), _})
   | InfoPat({cls: Pat(LabelLit), _})
   | InfoTyp({cls: Typ(Label), _}) => []
-  | _ =>
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) =>
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */

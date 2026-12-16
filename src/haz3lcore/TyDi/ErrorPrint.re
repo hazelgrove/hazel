@@ -123,7 +123,32 @@ let core_mark_string =
       | _ => expectation(ana, syn)
       }
     };
-  | _ => "(static error)"
+  /* Sort-specific marks, printed by the callers */
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypWantTypeFoundAp
+  | TypWantProduct(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | IsDeferral(_)
+  | Redundant
+  | ExpectedConstructor => "(static error)"
   };
 };
 
@@ -257,7 +282,32 @@ let typ_mark_string: Mark.t => string =
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
   | TypWantProduct(ty) =>
     prn("Expected a tuple type, found type %s", Print.typ(ty))
-  | _ => "(static error)";
+  | BadLabel(_) => "Invalid label"
+  | UnexpectedLabelSort(_)
+  | IsMulti
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | ExpectationMismatch(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | DuplicateVar(_) => "(static error)";
 
 let tpat_mark_string: Mark.t => string =
   fun

@@ -290,6 +290,9 @@ let tests = [
       test_case("a label used twice in one tuple", `Quick, () =>
         check_has("(a=1, a=2)", "Duplicate label")
       ),
+      test_case("a type where a type label belongs", `Quick, () =>
+        check_has("let t : (Int -> Bool = Int) = ? in t", "Invalid label")
+      ),
     ],
   ),
 ];
