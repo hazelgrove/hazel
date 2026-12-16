@@ -83,8 +83,13 @@ let tests = (
     test_case("Ascription removal for labels in let pattern", `Quick, () => {
       parse_and_evaluate_test("(a=1)", {|let x : (a=Int) = (a=1) in x|})
     }),
+    /* The second entry's label differs from the type's, so the ascription
+       stays stuck, as one of another size does (Cyrus, #2982) */
     test_case("Repeated label ascribed to a labeled tuple type", `Quick, () =>
-      parse_and_evaluate_test("(a=1, a=2)", {|((a=1, a=2) : (a=Int, b=Int))|})
+      parse_and_evaluate_test(
+        {|(a=1, a=2) : (a=Int, b=Int)|},
+        {|((a=1, a=2) : (a=Int, b=Int))|},
+      )
     ),
     test_case("Labeled tuple field access", `Quick, () =>
       parse_and_evaluate_test("1", {|(a=1,b=2).a|})
@@ -132,7 +137,7 @@ in fn("hello")|},
     }),
     test_case("Inconsistent labels", `Quick, () => {
       parse_and_evaluate_test(
-        {|(a=3 : Bool, b= "": Float)|}, // TODO This is a bug
+        {|(a=3, b="") : (c=Bool, d=Float)|},
         {|(a=3, b="") : (c=Bool, d=Float)|},
       )
     }),

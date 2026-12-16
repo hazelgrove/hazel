@@ -110,8 +110,21 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
-      // TODO Figure out what to do if the labels don't match
+    | (Tuple(es), Prod(tys))
+        when
+          List.length(es) == List.length(tys)
+          && !
+               List.exists2_exn(es, tys, ~f=(entry, ty) =>
+                 switch (
+                   TupleEntry.label_status(entry),
+                   TupleEntry.label_status(ty),
+                 ) {
+                 | (Named(l), Named(l')) => !LabeledTuple.equal_label(l, l')
+                 | (Named(_) | NoLabel | UnknownLabel, _) => false
+                 }
+               ) =>
+      /* Two known labels that differ leave the ascription stuck, as a size
+         mismatch does */
       let es' =
         List.map2_exn(es, tys, ~f=(entry, ty) =>
           TupleEntry.map(

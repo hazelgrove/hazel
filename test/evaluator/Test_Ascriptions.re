@@ -93,9 +93,25 @@ let w : ? = L in
   ),
 ];
 
+/* (Cyrus, #2982) A cast to a tuple type whose labels differ from the
+   value's fails, as one of another size does. */
+let label_tests = [
+  cast_case(
+    "a cast to a tuple type with a different label fails",
+    ~expect="(a=2):(b=Int)",
+    "let f = fun (x : (b=Int)) -> x in f((a=2) : ?)",
+  ),
+  cast_case(
+    "a cast to a tuple type with the same labels passes",
+    ~expect="(a=2)",
+    "let f = fun (x : (a=Int)) -> x in f((a=2) : ?)",
+  ),
+];
+
 let tests = (
   "Ascriptions",
   memo_tests
+  @ label_tests
   @ [
     test_case(
       "a value that already has the type is given back, not copied",
