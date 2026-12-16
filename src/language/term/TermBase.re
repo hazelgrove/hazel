@@ -1498,6 +1498,13 @@ and Proof: {
           Generalize(exp_map_term(e), proof_map_term(body))
         | Witness(e, body) =>
           Witness(exp_map_term(e), proof_map_term(body))
+        | Obtain(x, h, e, body) =>
+          Obtain(
+            pat_map_term(x),
+            pat_map_term(h),
+            exp_map_term(e),
+            proof_map_term(body),
+          )
         | Revert(e, inst, body) =>
           Revert(
             exp_map_term(e),
