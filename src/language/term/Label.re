@@ -33,8 +33,9 @@ let name = (l: t): option(string) =>
 /* What a label tells us when lining it up with another label: a written
    name, no label (an explicit `_`), or a label not known yet (a hole or a
    malformed label), which could still become any name */
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type status =
-  | Named(string)
+  | Named(LabeledTuple.label)
   | NoLabel
   | UnknownLabel;
 

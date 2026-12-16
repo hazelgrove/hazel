@@ -5,17 +5,17 @@ open Util;
  * previous run. Function bodies are a "deferred boundary": ids inside a closure
  * body are never cached (so calling a function twice re-runs the body). */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type projection =
   | TupleIndex(int, int)
   | ListIndex(int, int)
   | ConsHead
   | ConsTail
   | ConstructorArg(string)
-  | TupleLabel(option(string))
+  | TupleLabel(Label.status)
   | Ascribed;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type flag =
   | Clean
   | Dirty;
@@ -169,8 +169,8 @@ let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
 let equal_provenance = (a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && Poly.equal(a.path, b.path)
-  && Poly.equal(a.flag, b.flag);
+  && List.equal(equal_projection, a.path, b.path)
+  && equal_flag(a.flag, b.flag);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -289,7 +289,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
            let path = [TupleIndex(arity, i), ...path];
            switch (entry) {
            | Grammar.Labeled(_, l, p) =>
-             go([TupleLabel(Label.name(l)), ...path], p)
+             go([TupleLabel(Label.status(l)), ...path], p)
            | Unlabeled(p) => go(path, p)
            };
          })

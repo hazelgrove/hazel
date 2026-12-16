@@ -1693,6 +1693,18 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     false,
     IncrEval.equal_reuse_map(tuple, cons),
   );
+  let labeled = label =>
+    provenance(
+      Pat.fresh(
+        Tuple([Labeled(IdTagged.IdTag.fresh(), Label.temp(label), x())]),
+      ),
+    );
+  check(
+    bool,
+    "An unknown label's provenance differs from an explicit `_`'s",
+    false,
+    IncrEval.equal_reuse_map(labeled(EmptyHole), labeled(ExplicitNonlabel)),
+  );
 };
 
 /* Top-level application of a partially-applied (hence cast) function. The
