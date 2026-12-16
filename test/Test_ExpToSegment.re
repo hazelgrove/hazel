@@ -423,6 +423,107 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "A label of several terms has grout between them",
+      `Quick,
+      () => {
+        let label =
+          IdTagged.FreshGrammar.(
+            Label.multi_hole([Exp(Exp.var("a")), Exp(Exp.var("b"))])
+          );
+        check(
+          string,
+          "tuple entry",
+          "(a  b=1)",
+          print_seg(
+            exp_to_segment(
+              IdTagged.FreshGrammar.Exp.(
+                tuple_entries([labeled'(label, int(1))])
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+    /* parenthesize descends into labels wherever they are */
+    test_case(
+      "A malformed label's terms are parenthesized in every position",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let sum_times_3 =
+          Exp.(
+            bin_op(
+              Int(Times),
+              bin_op(Int(Plus), int(1), int(2)),
+              int(3),
+            )
+          );
+        let bad_label = () => Label.multi_hole([Exp(sum_times_3)]);
+        let print_any = any =>
+          print_seg(
+            ExpToSegment.any_to_segment(
+              ~settings=exp_to_segment_settings,
+              any,
+            ),
+          );
+        check(
+          list(string),
+          "printed",
+          [
+            "f((1 + 2) * 3=4, _)",
+            "((1 + 2) * 3=x, y)",
+            "((1 + 2) * 3=Int, Int)",
+            "(a=Int, Int). (1 + 2) * 3",
+          ],
+          [
+            print_seg(
+              exp_to_segment(
+                IdTagged.fresh(
+                  Grammar.DeferredAp(
+                    Exp.var("f"),
+                    [
+                      Exp.labeled'(bad_label(), Exp.int(4)),
+                      Unlabeled(Exp.deferral(InAp)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            print_any(
+              Pat(
+                Pat.(
+                  tuple_entries([
+                    labeled'(bad_label(), var("x")),
+                    Unlabeled(var("y")),
+                  ])
+                ),
+              ),
+            ),
+            print_any(
+              Typ(
+                Typ.(
+                  prod_entries([
+                    labeled'(bad_label(), int()),
+                    Unlabeled(int()),
+                  ])
+                ),
+              ),
+            ),
+            print_any(
+              Typ(
+                Typ.(
+                  prod_projection(
+                    prod_entries([labeled("a", int()), Unlabeled(int())]),
+                    bad_label(),
+                  )
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
     /* Patterns and types print their singletons the same way */
     test_case(
       "A singleton pattern or type's = tile carries the tuple's id",

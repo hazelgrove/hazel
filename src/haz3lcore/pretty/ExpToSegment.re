@@ -3389,7 +3389,28 @@ and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
               }),
             ])
       }
-    | MultiHole(kids) => List.concat_map(~f=any_to_pretty(~settings), kids)
+    /* as an expression's MultiHole: concave grout between the terms, on
+       the label's own ids */
+    | MultiHole(kids) =>
+      let kids = List.map(~f=any_to_pretty(~settings), kids);
+      let ids =
+        Label.ids(l) |> PadIds.pad_ids(max(0, List.length(kids) - 1));
+      switch (kids) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(ids, rest, ~f=(id, kid) =>
+              [
+                Grout({
+                  id,
+                  shape: Concave,
+                }),
+                ...kid,
+              ]
+            ),
+          )
+      };
     };
   wrap(l, content);
 }
