@@ -2010,7 +2010,28 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
         )
       | None => None
       }
-    | ProdProjection(_) => None
+    /* A projection by something that is not a label is a sort error. */
+    | ProdProjection(
+        _,
+        {
+          term:
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+            Sum(_) |
+            Prod(_) |
+            ExplicitNonlabel |
+            TupLabel(_) |
+            Parens(_) |
+            Projector(_) |
+            Rec(_) |
+            Poly(_) |
+            ProofOf(_) |
+            ProdProjection(_) |
+            ProdExtension(_) |
+            Sig(_),
+          _,
+        },
+      ) =>
+      None
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2223,7 +2244,27 @@ let rec project_sigs = (ty: t): t =>
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
-        | ProdProjection(_)
+        | ProdProjection(
+            _,
+            {
+              term:
+                Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |
+                Arrow(_) |
+                Sum(_) |
+                Prod(_) |
+                ExplicitNonlabel |
+                TupLabel(_) |
+                Parens(_) |
+                Projector(_) |
+                Rec(_) |
+                Poly(_) |
+                ProofOf(_) |
+                ProdProjection(_) |
+                ProdExtension(_) |
+                Sig(_),
+              _,
+            },
+          )
         | ProdExtension(_)
         | Sig(_) => continue(ty)
         };
