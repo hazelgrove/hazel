@@ -94,10 +94,30 @@ let agree = (name, text) =>
     List.length(targets);
   };
 
+/* A slide over this many characters is left out. Each target is checked
+   against a walk of the caret across the slide, and a slide is walked 60
+   times, so the cost grows with the square of its size: the five game
+   slides (71 to 220 KB) took 204 of the suite's 317 minutes (CI run
+   49860500187, 2026-12-16), and the Full tests job was killed at its 100.
+   The next largest slide is 12 KB. */
+let largest = 40_000;
+
 let slides_agree = (~limit=?, dir, ()) => {
   let before = Move.direct_jumps^;
   let checked =
     slides(~limit?, dir)
+    |> List.filter(((name, text)) =>
+         String.length(text) <= largest
+         || {
+           print_endline(
+             "Move.JumpToId: left out, over "
+             ++ string_of_int(largest)
+             ++ " characters: "
+             ++ name,
+           );
+           false;
+         }
+       )
     |> List.fold_left((acc, (name, text)) => acc + agree(name, text), 0);
   check(bool, "some targets", true, checked > 0);
   /* The control: most jumps took the direct path, so the comparison is of
