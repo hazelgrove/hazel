@@ -10,6 +10,9 @@ let incomplete_ids = (seg: Segment.t): Id.Map.t(unit) =>
        ~init=Id.Map.empty,
      );
 
+let snapshot_seg = (~enabled: bool, seg: Segment.t): option(Id.Map.t(unit)) =>
+  enabled ? Some(incomplete_ids(seg)) : None;
+
 let snapshot = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(incomplete_ids(Zipper.unselect_and_zip(z))) : None;
 
@@ -326,18 +329,24 @@ let go_region =
     };
   };
 
-let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+let go_with_seg =
+    (
+      ~before: option(Id.Map.t(unit)),
+      ~full: Segment.t,
+      ~levels: Lazy.t(Id.Map.t(int)),
+      z: Zipper.t,
+    )
+    : (Zipper.t, Segment.t) =>
   switch (before) {
-  | None => z
+  | None => (z, full)
   | Some(before) =>
-    let full = Zipper.unselect_and_zip(z);
     let after = incomplete_ids(full);
     let completed =
       Id.Map.filteri(before, ~f=(~key as id, ~data as _) =>
         !Id.Map.mem(after, id)
       );
     if (Id.Map.is_empty(completed)) {
-      z;
+      (z, full);
     } else {
       let plans =
         find_tiles(completed, full)
@@ -354,12 +363,24 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
                ? Some((t.id, child_plans)) : None;
            })
         |> Id.Map.of_list;
-      let indent_map = lazy(Indentation.level_map(full));
-      Id.Map.is_empty(plans)
-        ? z
-        : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z)
+      if (Id.Map.is_empty(plans)) {
+        (z, full);
+      } else {
+        let z =
+          ZipperBase.MapSegment.go(apply_plans(~indent_map=levels, plans), z)
           |> follow_comments(~before=z);
+        (z, Zipper.unselect_and_zip(z));
+      };
     };
+  };
+
+let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+  switch (before) {
+  | None => z
+  | Some(_) =>
+    let full = Zipper.unselect_and_zip(z);
+    let levels = lazy(Indentation.level_map(full));
+    fst(go_with_seg(~before, ~full, ~levels, z));
   };
 
 /* Bracket an edit with the completion trigger: snapshot incomplete

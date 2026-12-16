@@ -13,21 +13,125 @@
  * line the user has re-indented by hand is not moved back on the next
  * keystroke. That includes a delimiter going away: typing `input` at the
  * start of a line makes `in` a delimiter for one keystroke, and the
- * line returns to the block's level when it becomes `inp`. Not gated by auto_reindent: it is the other half of the
- * Enter rule, which is not gated either. */
+ * line returns to the block's level when it becomes `inp`. Not gated by
+ * auto_reindent: it is the other half of the Enter rule, which is not
+ * gated either. */
 
 /* The first token of a line, when it is a delimiter of a tile that
    started before it: (tile id, shard index). */
 type key = option((Id.t, int));
 
+let is_first_shard_delimiter = (t: Tile.t): bool =>
+  switch (t.form) {
+  | Tok(_)
+  | TokInfix(_) => false
+  | Compound(fam) =>
+    switch (fam) {
+    /* a comma separates the elements of the enclosing tuple or list */
+    | Comma => true
+    /* a rule's `|` is its first shard; it counts once `=>` makes the
+       rule (a bare `|` may yet become `|>`) */
+    | Rule => Tile.is_complete(t)
+    /* operators, openers, and `;` (CellJoin) do not dedent as a first
+       shard; later shards of multi-shard forms are handled above */
+    | TypeArrow
+    | CellJoin
+    | Plus
+    | Minus
+    | Times
+    | Power
+    | FPower
+    | Divide
+    | Equals
+    | StringConcat
+    | Lt
+    | Gt
+    | NotEquals
+    | Gte
+    | Lte
+    | FPlus
+    | FMinus
+    | FTimes
+    | FDivide
+    | FEquals
+    | FLt
+    | FGt
+    | FNotEquals
+    | FGte
+    | FLte
+    | LogicalAnd
+    | LogicalOrLegacy
+    | LogicalOr
+    | ListConcat
+    | Cons
+    | TypeAsc
+    | TupleLabeled
+    | Dot
+    | TupleExtension
+    | Not
+    | SumSingle
+    | UnaryMinus
+    | ListLit
+    | Parens
+    | ApEmpty
+    | Ap
+    | ApExpTyp
+    | Case
+    | Test
+    | ProofOf
+    | ProofObject
+    | HintedTest
+    | Fun
+    | Fix
+    | TypFun
+    | Poly
+    | Forall
+    | Rec
+    | Pipeline
+    | FilterHide
+    | FilterEval
+    | FilterPause
+    | FilterDebug
+    | Use
+    | OfProp
+    | OfCtx
+    | OfJdmt
+    | OfAlfaExp
+    | OfAlfaTyp
+    | OfAlfaPat
+    | OfAlfaTPat
+    | Subst
+    | Glb
+    | Val
+    | Eval
+    | Entail
+    | UnaryEntail
+    | Consistent
+    | MatchedArrow
+    | MatchedProd
+    | MatchedSum
+    | Valid
+    | Syn
+    | And
+    | Impl
+    | If
+    | Let
+    | Theorem
+    | TypeAlias
+    | ModBody
+    | ModLet
+    | ModType
+    | ModuleExp
+    | ModuleMod
+    | SigLet => false
+    }
+  };
+
 let is_delimiter = (t: Tile.t, shard: int): bool =>
   switch (t.shards) {
+  | [] => false
   | [first, ..._] when shard != first => true
-  /* a comma separates the elements of the enclosing tuple or list */
-  | _ when Tile.is_comma(t) => true
-  /* a rule's `|` is its first shard; it counts once `=>` makes the
-     rule (a bare `|` may yet become `|>`) */
-  | _ => Tile.is_case_rule(t) && Tile.is_complete(t)
+  | [_, ..._] => is_first_shard_delimiter(t)
   };
 
 /* Each linebreak's line's first token (textual order through tiles:
@@ -74,8 +178,7 @@ let first_tokens = (seg: Segment.t): Id.Map.t(key) => {
   map^;
 };
 
-let snapshot = (z: Zipper.t): Id.Map.t(key) =>
-  first_tokens(Zipper.unselect_and_zip(z));
+let snapshot = (seg: Segment.t): Id.Map.t(key) => first_tokens(seg);
 
 /* Each linebreak's line's indentation paired with the previous line's
    (0 for the first line). */
@@ -88,8 +191,14 @@ let previous_indents = (seg: Segment.t): Id.Map.t(int) =>
   |> snd
   |> Id.Map.of_alist_reduce(~f=(a, _) => a);
 
-let go = (~before: Id.Map.t(key), z: Zipper.t): Zipper.t => {
-  let full = Zipper.unselect_and_zip(z);
+let go =
+    (
+      ~before: Id.Map.t(key),
+      ~full: Segment.t,
+      ~levels: Lazy.t(Id.Map.t(int)),
+      z: Zipper.t,
+    )
+    : Zipper.t => {
   let changed =
     first_tokens(full)
     |> Id.Map.filteri(~f=(~key as lb, ~data as k) =>
@@ -106,20 +215,24 @@ let go = (~before: Id.Map.t(key), z: Zipper.t): Zipper.t => {
        and Indentation.re reads its layout (a flush line under an open
        tile is a sibling of it). Start it from the previous line's
        indentation, as Enter would have, before reading its level. */
-    let lost =
-      Id.Map.filter(changed, ~f=Option.is_none)
-      |> Id.Map.filter_mapi(~f=(~key as lb, ~data as _) =>
-           Id.Map.find(previous_indents(full), lb)
-         );
-    let (z, full) =
-      Id.Map.is_empty(lost)
-        ? (z, full)
-        : {
+    let lost_keys = Id.Map.filter(changed, ~f=Option.is_none);
+    let (z, levels) =
+      if (Id.Map.is_empty(lost_keys)) {
+        (z, Lazy.force(levels));
+      } else {
+        let prev = previous_indents(full);
+        let lost =
+          Id.Map.filter_mapi(lost_keys, ~f=(~key as lb, ~data as _) =>
+            Id.Map.find(prev, lb)
+          );
+        if (Id.Map.is_empty(lost)) {
+          (z, Lazy.force(levels));
+        } else {
           let z =
             ZipperBase.MapSegment.go(LocalReformat.set_lb_indents(lost), z);
-          (z, Zipper.unselect_and_zip(z));
+          (z, Indentation.level_map(Zipper.unselect_and_zip(z)));
         };
-    let levels = Indentation.level_map(full);
+      };
     let targets =
       Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
         Id.Map.find(levels, lb)
