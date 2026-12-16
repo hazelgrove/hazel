@@ -73,6 +73,8 @@ let is_arrow: t => bool;
 
 let has_fun: t => bool;
 
+let is_sig: t => bool;
+
 let is_void: t => bool;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
