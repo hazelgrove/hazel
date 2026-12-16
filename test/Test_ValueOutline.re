@@ -525,6 +525,60 @@ let test_sample_width_in_model = () => {
   );
 };
 
+let test_repaint_and_resize_history = () => {
+  let (module P) = ProjectorInit.to_module(Probe);
+  let str = sexp => Sexplib.Sexp.to_string(sexp);
+  let info: ProjectorBase.info = {
+    id: Id.invalid,
+    syntax: [],
+    statics: None,
+    dynamics: None,
+    elaborated: None,
+    utility: u,
+  };
+  let old = str(ProbeProj.sexp_of_probe_model(ProbeProj.init_probe_model));
+  let repainted =
+    P.update(old, info, str(ProbeProj.sexp_of_action(Repaint)));
+  check(
+    bool,
+    "Repaint changes model string to force redraw",
+    false,
+    String.equal(old, repainted),
+  );
+  check(
+    bool,
+    "Repaint is ignored by history",
+    true,
+    ProbeProj.same_for_history(old, repainted),
+  );
+  let resized =
+    P.update(old, info, str(ProbeProj.sexp_of_action(SetDrawerRows(22))));
+  check(
+    bool,
+    "SetDrawerRows is historic",
+    false,
+    ProbeProj.same_for_history(old, resized),
+  );
+  let probe_id = Id.mk();
+  Fun.protect(
+    ~finally=() => ProbeProj.DrawerHeight.preview_rows := None,
+    () => {
+      ProbeProj.DrawerHeight.preview_rows := Some((probe_id, 24));
+      check(
+        int,
+        "preview_rows overrides cap for matching probe",
+        24,
+        ProbeProj.DrawerHeight.cap(~id=probe_id, ProbeProj.init_probe_model),
+      );
+      check(
+        int,
+        "preview_rows does not affect other probes",
+        ProbeProj.DrawerHeight.max_rows,
+        ProbeProj.DrawerHeight.cap(~id=Id.mk(), ProbeProj.init_probe_model),
+      );
+    },
+  );
+};
 /* A long list inside a record; a root tuple too wide to open; a root
    leaf that isn't a group. */
 let nested_long = {|let squares: Int -> [Int] = fun n -> if n == 0 then [] else squares(n - 1) @ [n * n] in ^^probe((xs = squares(300), y = 1))|};
@@ -708,6 +762,11 @@ let tests = (
     ),
     test_case("drawer width floor", `Quick, test_drawer_width_floor),
     test_case("sample width in model", `Quick, test_sample_width_in_model),
+    test_case(
+      "repaint and resize history",
+      `Quick,
+      test_repaint_and_resize_history,
+    ),
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),

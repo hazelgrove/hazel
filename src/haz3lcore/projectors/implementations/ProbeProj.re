@@ -156,6 +156,7 @@ type action =
   | ShowItems(string, int)
   | SetDrawerRows(int)
   | SetDrawerWidth(int)
+  | Repaint
   | ToggleDropdown(string)
   | SetDropdown(option(string))
   | ResetSettings;
@@ -445,8 +446,24 @@ module DrawerHeight = {
   let min_rows = 2;
   let most_rows = 60;
 
-  let cap = (model: probe_model): int =>
-    Option.value(model.drawer_rows, ~default=max_rows);
+  /* In-progress drag previews held outside the undo snapshot so each drag
+     commits a single undoable model update on release. */
+  let preview_rows: ref(option((Id.t, int))) = ref(Stdlib.Option.None);
+
+  type width_preview = {
+    probe_id: Id.t,
+    sample_id: int,
+    is_drawer_width: bool,
+    start: int,
+    mutable current: int,
+  };
+  let preview_width: ref(option(width_preview)) = ref(Stdlib.Option.None);
+
+  let cap = (~id: option(Id.t)=?, model: probe_model): int =>
+    switch (id, preview_rows^) {
+    | (Some(id), Some((pid, r))) when Id.equal(id, pid) => r
+    | _ => Option.value(model.drawer_rows, ~default=max_rows)
+    };
 
   /* The first sample's width is the probe's, and resizing it resizes them
      all. A later sample can be resized on its own: resizing it for all
@@ -458,16 +475,36 @@ module DrawerHeight = {
     };
 
   let sample_width =
-      (model: probe_model, ~first: option(int), sample: Sample.t): int => {
+      (
+        ~id: option(Id.t)=?,
+        model: probe_model,
+        ~first: option(int),
+        sample: Sample.t,
+      )
+      : int => {
     let probe_wide =
-      Option.value(model.drawer_width, ~default=Settings.s^.drawer.width);
+      switch (id, preview_width^) {
+      | (Some(id), Some(p))
+          when Id.equal(id, p.probe_id) && p.is_drawer_width =>
+        p.current
+      | _ =>
+        Option.value(model.drawer_width, ~default=Settings.s^.drawer.width)
+      };
     /* a later sample's width may come from a narrower inline resize */
+    let later_wide =
+      switch (id, preview_width^) {
+      | (Some(id), Some(p))
+          when
+            Id.equal(id, p.probe_id)
+            && !p.is_drawer_width
+            && p.sample_id == sample.id =>
+        Some(p.current)
+      | _ => SampleWidth.find(model, sample.id)
+      };
     max(
       ValueOutline.min_width,
       first == Some(sample.id)
-        ? probe_wide
-        : SampleWidth.find(model, sample.id)
-          |> Option.value(~default=probe_wide),
+        ? probe_wide : Option.value(later_wide, ~default=probe_wide),
     );
   };
 
@@ -477,13 +514,19 @@ module DrawerHeight = {
   };
 
   let outline =
-      (model: probe_model, utility, ~first, sample: Sample.t)
+      (
+        ~id: option(Id.t)=?,
+        model: probe_model,
+        utility,
+        ~first,
+        sample: Sample.t,
+      )
       : ValueOutline.out =>
     ValueOutline.layout(
       utility,
       sample.value,
-      ~width=sample_width(model, ~first, sample),
-      ~rows=cap(model),
+      ~width=sample_width(~id?, model, ~first, sample),
+      ~rows=cap(~id?, model),
       ~folds=folds(model),
     );
 
@@ -501,7 +544,7 @@ module DrawerHeight = {
             max(
               acc,
               ValueOutline.rows(
-                outline(model, info.utility, ~first, sample),
+                outline(~id=info.id, model, info.utility, ~first, sample),
               ),
             ),
         ~init=1,
@@ -511,7 +554,7 @@ module DrawerHeight = {
     };
 
   let compute = (model: probe_model, info: info): int =>
-    min(cap(model), content_rows(model, info));
+    min(cap(~id=info.id, model), content_rows(model, info));
 };
 
 let pos_rel_to_target = (e: Js.t(Dom_html.mouseEvent)): option(Point.t) => {
@@ -801,15 +844,22 @@ module ResizeCursor = {
       listen(Dom_html.document, "keyup", on_key(false));
       /* The chip's own pointerup misses a drag that ends after the chip is
          gone (Cmd+E mid-drag) or that the browser cancels */
-      List.iter(["pointerup", "pointercancel"], ~f=name =>
-        listen(
-          Dom_html.document,
-          name,
-          _ => {
-            end_drag();
-            Js._true;
-          },
-        )
+      listen(
+        Dom_html.document,
+        "pointerup",
+        _ => {
+          end_drag();
+          Js._true;
+        },
+      );
+      listen(
+        Dom_html.document,
+        "pointercancel",
+        _ => {
+          DrawerHeight.preview_width := None;
+          end_drag();
+          Js._true;
+        },
       );
       /* bubbling, so only the window's own blur: in the capture phase it
          would also see every element losing focus */
@@ -819,6 +869,7 @@ module ResizeCursor = {
         "blur",
         _ => {
           set_class("shift-held", false);
+          DrawerHeight.preview_width := None;
           end_drag();
           Js._true;
         },
@@ -852,6 +903,20 @@ let value_view =
     );
   };
 
+  let commit_width_preview = (): Effect.t(unit) =>
+    switch (DrawerHeight.preview_width^) {
+    | Some(p) when Id.equal(ctx.id, p.probe_id) =>
+      DrawerHeight.preview_width := None;
+      if (p.current != p.start) {
+        p.is_drawer_width
+          ? local(SetDrawerWidth(p.current))
+          : local(ChangeLength(p.sample_id, p.current));
+      } else {
+        local(Repaint);
+      };
+    | _ => Effect.Ignore
+    };
+
   let val_pointerup = (e: Js.t(Dom_html.pointerEvent)) => {
     let target =
       e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
@@ -860,45 +925,97 @@ let value_view =
     };
     ValueState.mousedown := None;
     ResizeCursor.dragging(false);
-    Effect.Ignore;
+    commit_width_preview();
   };
 
   let val_mousemove = (e: Js.t(Dom_html.mouseEvent)) => {
     /* buttons > 0 guards a stale drag flag: capture can be lost without a
        pointerup, which would otherwise resize on shift-hover with no button. */
     let buttons: int = Js.Unsafe.get(e, "buttons");
-    switch (
-      ValueState.mousedown^,
-      Js.to_bool(e##.shiftKey) && buttons > 0 ? pos_rel_to_target(e) : None,
-    ) {
-    | (Some(_), Some(goal)) =>
-      let target_width = max(1, goal.col);
-      /* Inline: width isn't linear in budget (Abbreviate is discrete), so
-       * bisect. Block: wrap width is target_width directly, floored as the
-       * drawer draws it, so a drag never stores a narrower width. */
-      let budget =
-        switch (display) {
-        | Inline =>
-          let width_at = (b: int): int =>
-            abbreviated_seg_of(utility, b, sample.value) |> snd;
-          find_best_budget(width_at, target_width);
-        | Block => max(ValueOutline.min_width, target_width)
+    if (buttons == 0) {
+      ValueState.mousedown := None;
+      ResizeCursor.dragging(false);
+      commit_width_preview();
+    } else {
+      switch (
+        ValueState.mousedown^,
+        Js.to_bool(e##.shiftKey) ? pos_rel_to_target(e) : None,
+      ) {
+      | (Some(_), Some(goal)) =>
+        let target_width = max(1, goal.col);
+        /* Inline: width isn't linear in budget (Abbreviate is discrete), so
+         * bisect. Block: wrap width is target_width directly, floored as the
+         * drawer draws it, so a drag never stores a narrower width. */
+        let budget =
+          switch (display) {
+          | Inline =>
+            let width_at = (b: int): int =>
+              abbreviated_seg_of(utility, b, sample.value) |> snd;
+            find_best_budget(width_at, target_width);
+          | Block => max(ValueOutline.min_width, target_width)
+          };
+        let is_drawer_width =
+          display == Block && ctx.first_sample == Some(sample.id);
+        switch (DrawerHeight.preview_width^) {
+        | Some(p)
+            when
+              Id.equal(ctx.id, p.probe_id)
+              && p.sample_id == sample.id
+              && p.is_drawer_width == is_drawer_width =>
+          if (budget != p.current) {
+            p.current = budget;
+            local(Repaint);
+          } else {
+            Effect.Ignore;
+          }
+        | _ =>
+          let start =
+            switch (display) {
+            | Block =>
+              DrawerHeight.sample_width(
+                ctx.model,
+                ~first=ctx.first_sample,
+                sample,
+              )
+            | Inline => SampleWidth.get(ctx.model, settings.window, sample)
+            };
+          DrawerHeight.preview_width :=
+            Some({
+              probe_id: ctx.id,
+              sample_id: sample.id,
+              is_drawer_width,
+              start,
+              current: budget,
+            });
+          local(Repaint);
         };
-      display == Block && ctx.first_sample == Some(sample.id)
-        ? local(SetDrawerWidth(budget))
-        : local(ChangeLength(sample.id, budget));
-    | _ => Effect.Ignore
+      | _ => Effect.Ignore
+      };
     };
   };
 
   let (seg, length_class) =
     switch (display) {
     | Inline =>
+      let preview_inline =
+        switch (DrawerHeight.preview_width^) {
+        | Some(p)
+            when
+              Id.equal(ctx.id, p.probe_id)
+              && !p.is_drawer_width
+              && p.sample_id == sample.id =>
+          Some(p.current)
+        | _ => None
+        };
       let length =
-        if (!SampleWidth.is_explicit(ctx.model, sample) && num_total == 1) {
-          150;
-        } else {
-          SampleWidth.get(ctx.model, settings.window, sample);
+        switch (preview_inline) {
+        | Some(w) => w
+        | None =>
+          if (!SampleWidth.is_explicit(ctx.model, sample) && num_total == 1) {
+            150;
+          } else {
+            SampleWidth.get(ctx.model, settings.window, sample);
+          }
         };
       let (seg, length) = abbreviated_seg_of(utility, length, sample.value);
       (Some(seg), [length_cls(length)]);
@@ -913,6 +1030,7 @@ let value_view =
         ~on_show=(key, n) => local(ShowItems(key, n)),
         ~view_seg=view_seg(~text_only=false),
         DrawerHeight.outline(
+          ~id=ctx.id,
           ctx.model,
           utility,
           ~first=ctx.first_sample,
@@ -2540,23 +2658,30 @@ let set_drawer_mode =
 /* Rows the drawer takes: the rich view's, or the samples', within the cap. */
 let drawer_rows = (model: probe_model, info: info): int =>
   switch (rich_drawer_rows(model, info)) {
-  | Some(n) => min(DrawerHeight.cap(model), n)
+  | Some(n) => min(DrawerHeight.cap(~id=info.id, model), n)
   | None => DrawerHeight.compute(model, info)
   };
 
 module DrawerEdge = {
-  /* The drawer's bottom edge. Dragging it sets the probe's height cap; the
-     fit then opens or folds groups to use the rows. Moves are tracked on
-     the document, since a captured pointer sends no mousemove. */
+  /* The drawer's bottom edge. Dragging it previews the probe's height cap
+     outside the undo snapshot and commits one SetDrawerRows on release, so
+     each drag is a single undo step; the fit opens or folds groups to use
+     the previewed rows. Moves are tracked on the document, since a captured
+     pointer sends no mousemove. */
   /* the document listeners of the drag in progress; a pointerup lost
      outside the window leaves them here until the next drag starts */
   let listeners = ref([]);
+  let on_stop: ref(unit => unit) = ref(() => ());
   let stop = () => {
     List.iter(listeners^, ~f=Dom_html.removeEventListener);
     listeners := [];
+    let finish = on_stop^;
+    on_stop := (() => ());
+    finish();
   };
   let view =
-      (~model: probe_model, ~focus: unit => Effect.t(unit), local): Node.t => {
+      (~id: Id.t, ~model: probe_model, ~focus: unit => Effect.t(unit), local)
+      : Node.t => {
     let start = (e: Js.t(Dom_html.pointerEvent)) => {
       stop();
       let wrapper: option(Js.t(Dom_html.element)) =
@@ -2575,7 +2700,17 @@ module DrawerEdge = {
       | Some(w) =>
         let top = w##getBoundingClientRect##.top;
         let (_, row_height) = JsUtil.font_metrics_from_specimen();
-        let last = ref(DrawerHeight.cap(model));
+        let start_rows = DrawerHeight.cap(~id, model);
+        let last = ref(start_rows);
+        on_stop :=
+          (
+            () => {
+              DrawerHeight.preview_rows := None;
+              if (last^ != start_rows) {
+                Ui_effect.Expert.handle(local(SetDrawerRows(last^)));
+              };
+            }
+          );
         let move = (ev: Js.t(Dom_html.pointerEvent)) => {
           let buttons: int = Js.Unsafe.get(ev, "buttons");
           /* no button held: the pointerup was lost outside the window */
@@ -2593,7 +2728,8 @@ module DrawerEdge = {
               );
             if (r != last^) {
               last := r;
-              Ui_effect.Expert.handle(local(SetDrawerRows(r)));
+              DrawerHeight.preview_rows := Some((id, r));
+              Ui_effect.Expert.handle(local(Repaint));
             };
           };
           Js._false;
@@ -2739,6 +2875,10 @@ module M: Projector = {
         ...model,
         drawer_width: Some(max(ValueOutline.min_width, w)),
       };
+    | Repaint => {
+        ...model,
+        dropdown_redraw: model.dropdown_redraw + 1,
+      }
     | ToggleDropdown(did) =>
       Settings.set_open_dropdown(
         Settings.open_dropdown^ == Some(did) ? None : Some(did),
@@ -2854,9 +2994,10 @@ module M: Projector = {
       drawer
       && (
         switch (rich_drawer_rows(model, info)) {
-        | Some(n) => n > DrawerHeight.cap(model)
+        | Some(n) => n > DrawerHeight.cap(~id=info.id, model)
         | None =>
-          DrawerHeight.content_rows(model, info) > DrawerHeight.cap(model)
+          DrawerHeight.content_rows(model, info)
+          > DrawerHeight.cap(~id=info.id, model)
         }
       );
     /* In drawer mode an active rich renderer replaces the sample view in
@@ -2969,6 +3110,7 @@ module M: Projector = {
                   ~settings,
                 ),
                 DrawerEdge.view(
+                  ~id=info.id,
                   ~model,
                   ~focus=() => parent(FocusById(info.id)),
                   local,

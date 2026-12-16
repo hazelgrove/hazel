@@ -579,6 +579,28 @@ let tests = (
       },
     ),
     test_case(
+      "Repaint is not an undo step, while SetDrawerRows is",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, probe_local(m1, Repaint));
+        check(int, "Repaint pushed nothing", undo_len(m1), undo_len(m2));
+        let m3 = apply(m2, probe_local(m2, SetDrawerRows(24)));
+        check(
+          int,
+          "SetDrawerRows pushed one entry",
+          undo_len(m1) + 1,
+          undo_len(m3),
+        );
+        check(
+          string,
+          "undo restores the probe",
+          probe_model(m2),
+          probe_model(apply(m3, undo)),
+        );
+      },
+    ),
+    test_case(
       "Shift+Esc to unpin leaves one undo step, which re-pins",
       `Quick,
       () => {
