@@ -3850,7 +3850,7 @@ and upat_to_info_map =
         ) {
         | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
         | (_, Some({typ, _})) => Some(Typ.normalize(ctx, typ))
-        | _ => None
+        | (None, None) => None
         };
       add(
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,

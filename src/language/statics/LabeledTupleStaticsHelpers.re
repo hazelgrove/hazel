@@ -235,7 +235,8 @@ let match_entries =
     | (Some((name, _)), Some(expected)) =>
       !List.mem(expected, name, ~equal=String.equal)
       || List.exists(repeats, ~f=phys_equal(e))
-    | _ => false
+    | (Some(_), None)
+    | (None, _) => false
     };
   let unknown = () => Unknown(Internal) |> Typ.temp;
   let get_label = ((_, e) as entry: (option(string), 'a)) =>
@@ -298,7 +299,8 @@ let match_entries =
           switch (match_tup_label(e), Typ.match_tup_label(ty)) {
           | (Some((name, _)), None) =>
             Some(TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp)
-          | _ => None
+          | (Some(_), Some(_))
+          | (None, _) => None
           };
         let fitted =
           switch (positional) {

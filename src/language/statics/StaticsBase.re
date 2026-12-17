@@ -299,7 +299,9 @@ let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =
         when String.equal(ana_name, syn_name) =>
       TupLabel(Label(syn_name) |> Typ.temp, refine(ana_ty, syn_ty))
       |> Typ.temp
-    | _ =>
+    | (Some(_), Some(_))
+    | (Some(_), None)
+    | (None, _) =>
       switch (
         Typ.weak_head_normalize(ctx, ana).term,
         Typ.weak_head_normalize(ctx, syn).term,
