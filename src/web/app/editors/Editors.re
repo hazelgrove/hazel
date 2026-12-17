@@ -160,7 +160,8 @@ module Store = {
 
   let load_config = (~settings) =>
     ConfigurationMode.StoreConfig.load()
-    |> ConfigurationMode.Model.unpersist(~settings);
+    |> ConfigurationMode.Model.unpersist(~settings)
+    |> ConfigurationMode.AgentStore.load;
 
   let load = (~settings, ~instructor_mode) => {
     let has_share_params =
@@ -193,10 +194,10 @@ module Store = {
     switch (model) {
     | Model.Scratch(m) =>
       StoreMode.save(Scratch);
-      ScratchMode.Persist.save_current("scratch", m);
+      ScratchMode.Persist.save("scratch", m);
     | Model.Documentation(m) =>
       StoreMode.save(Documentation);
-      ScratchMode.Persist.save_current("doc", m);
+      ScratchMode.Persist.save("doc", m);
     | Model.Tutorial(m) =>
       StoreMode.save(Tutorial);
       TutorialsMode.Store.save(~instructor_mode, m);
@@ -206,6 +207,7 @@ module Store = {
     | Model.Config(m) =>
       StoreMode.save(Config);
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
+      ConfigurationMode.AgentStore.save(m);
     };
   };
 
@@ -301,7 +303,10 @@ module Update = {
     | (Exercises(_), Config(_))
     | (Exercises(_), Tutorial(_))
     | (Exercises(_), Documentation(_))
-    | (Configuration(_), _) => model |> raise_invalid_action
+    | (Configuration(_), Scratch(_))
+    | (Configuration(_), Documentation(_))
+    | (Configuration(_), Tutorial(_))
+    | (Configuration(_), Exercises(_)) => model |> raise_invalid_action
     | (SwitchMode(Scratch), Scratch(_))
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))

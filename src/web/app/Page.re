@@ -84,7 +84,8 @@ module Update = {
     | Tutorial(m) =>
       List.nth_exn(m.exercises, m.current).cells.user_impl.editor
     | Exercises(m) => ExercisesMode.Model.get_editor(m)
-    | Config(m) => (List.nth_exn(m.configs, m.current) |> snd).editor
+    | Config(m) =>
+      (ConfigurationMode.Model.get_current_config(m) |> snd).editor
     };
   };
 
@@ -121,7 +122,10 @@ module Update = {
         m,
       )
     | Config(m) => [
-        (None, [(List.nth_exn(m.configs, m.current) |> snd).editor]),
+        (
+          None,
+          [(ConfigurationMode.Model.get_current_config(m) |> snd).editor],
+        ),
       ]
     };
   };
@@ -309,7 +313,7 @@ module Update = {
         switch (model.editors) {
         | Config(model) =>
           let (config_type, cell) =
-            List.nth_exn(model.configs, model.current);
+            ConfigurationMode.Model.get_current_config(model);
           let name = ConfigurationMode.Model.config_name_of_type(config_type);
           /* Config slides are text-backed like the doc slides: export the
              committed-.hz form, matching the scratch export below. */
