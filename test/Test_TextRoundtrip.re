@@ -381,7 +381,7 @@ let term_testable =
       e =>
         Language.Exp.show(
           Language.Grammar.map_exp_annotation(
-            _ => Language.IdTagged.IdTag.temp(),
+            _ => Language.IdTagged.IdTag.temp,
             e,
           ),
         ),

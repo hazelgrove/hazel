@@ -15,11 +15,11 @@ type t = {
 let empty: t = {
   term: {
     term: Tuple([]),
-    annotation: IdTagged.IdTag.temp(),
+    annotation: IdTagged.IdTag.temp,
   },
   elaborated: {
     term: Tuple([]),
-    annotation: IdTagged.IdTag.temp(),
+    annotation: IdTagged.IdTag.temp,
   },
   info_map: Id.Map.empty,
   error_ids: [],
@@ -86,12 +86,33 @@ let compute_targets =
   );
 };
 
-/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals).
+/* Ids of projectors which opt into dynamic information (Projector.dynamics).
+ * Probing a projector's term id is what populates its `info.dynamics`, so
+ * such a projector can see the live value of the syntax it replaces. */
+let projector_probe_ids =
+    (projectors: Id.Map.t(Base.projector)): Id.Map.t(unit) =>
+  Id.Map.fold(
+    projectors,
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as p: Base.projector, acc) => {
+      let (module P) = ProjectorInit.to_module(p.kind);
+      P.dynamics ? Id.Map.set(acc, ~key=id, ~data=()) : acc;
+    },
+  );
+
+/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals),
+ * plus the ids of any dynamics-requesting projectors.
  * Map values to unit since we only need the IDs as keys. */
-let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
-  Id.Map.merge_skewed(
-    Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
-    Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+let probe_ids_of_zipper =
+    (~projectors=Id.Map.empty, z: Zipper.t): Id.Map.t(unit) =>
+  Id.Map.add_all(
+    Id.Map.merge_skewed(
+      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+      ~combine=(~key as _, _, _) =>
+      ()
+    ),
+    projector_probe_ids(projectors),
     ~combine=(~key as _, _, _) =>
     ()
   );
@@ -138,8 +159,10 @@ let init_from_term =
  * existing info_map. Cheap: O(|probe_ids|) fold. Used at the end of
  * Editor.Update.calculate to pick up refractor changes made by probe
  * effects (collision cleanup, auto-probe regen), without redoing statics. */
-let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
-  let probe_ids = probe_ids_of_zipper(z);
+let with_targets =
+    (~settings: CoreSettings.t, ~projectors=Id.Map.empty, z: Zipper.t, s: t)
+    : t => {
+  let probe_ids = probe_ids_of_zipper(~projectors, z);
   let targets = compute_targets(~settings, ~info_map=s.info_map, ~probe_ids);
   {
     ...s,
@@ -199,7 +222,8 @@ let init =
   let (make_term_result, completion) =
     MakeTerm.from_zip_for_sem_with_completion(z, ~root);
   let term = make_term_result.term |> stitch;
-  let probe_ids = probe_ids_of_zipper(z);
+  let probe_ids =
+    probe_ids_of_zipper(~projectors=make_term_result.projectors, z);
 
   let st = {
     ...

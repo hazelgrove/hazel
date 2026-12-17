@@ -391,7 +391,7 @@ let tests = (
     ),
     marked_once(
       "A free constructor is marked only for being free",
-      "let xs : [Int] = A in xs",
+      "let xs : [Int] = Qux in xs",
       "Constructor is not defined",
     ),
     test_case(
