@@ -215,6 +215,7 @@ let refine_sort_from_mold =
   | Mod
   | Sig
   | MPat
+  | PRul
   | Proof => mold_out
   };
 

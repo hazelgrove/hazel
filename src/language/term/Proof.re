@@ -7,6 +7,8 @@ type cls =
   | AxiomStep
   | EvalStep
   | Focus
+  | Cases
+  | Induction
   | Forall
   | Assume
   | Generalize
@@ -36,6 +38,8 @@ let rec cls_of_term: Grammar.proof_term('a) => cls =
   /* As `Exp.cls_of_term` does, report the form inside the parens. */
   | Parens(p) => cls_of_term(p.term)
   | AxiomStep(_) => AxiomStep
+  | Cases(_, _) => Cases
+  | Induction(_, _) => Induction
   | Forall(_, _) => Forall
   | Assume(_, _, _) => Assume
   | Generalize(_, _) => Generalize
@@ -53,6 +57,8 @@ let show_cls: cls => string =
   | EmptyHole => "? (unfinished proof)"
   | Seq => "; (one step, then the next)"
   | AxiomStep => "rewrite"
+  | Cases => "cases"
+  | Induction => "induction"
   | Forall => "forall"
   | Assume => "assume"
   | Generalize => "generalize"
@@ -91,6 +97,8 @@ let children = (p: t): list(t) =>
   | Alias(_, _, body)
   | Revert(_, _, body) => [body]
   | Have(_, _, sub, body) => [sub, body]
+  | Cases(_, cases)
+  | Induction(_, cases) => List.map(~f=snd, cases)
   };
 
 /* Is any step of this proof a hole? Holes in a step's arguments don't
@@ -105,6 +113,8 @@ let rec has_hole = (p: t): bool =>
   | AxiomStep(_)
   | EvalStep
   | Focus(_)
+  | Cases(_)
+  | Induction(_)
   | Forall(_)
   | Assume(_)
   | Generalize(_)
@@ -115,8 +125,9 @@ let rec has_hole = (p: t): bool =>
 
 /* Do the step's own arguments contain a hole? Unlike `has_hole`, this
  * skips nested sub-proofs: the stepper shows a hole in a case body as its
- * own "…" row, but a hole in an argument (a forall binder, a focus's
- * selector, a fact's name) has no other indicator. */
+ * own "…" row, but a hole in an argument (an induction pattern or
+ * scrutinee, a forall binder, a focus's selector, a fact's name) has no
+ * other indicator. */
 let rec args_have_hole = (p: t): bool => {
   module M = {
     exception Found_hole;
@@ -168,6 +179,10 @@ let rec args_have_hole = (p: t): bool => {
     exp(equality) || inst(instantiation)
   | EvalStep => false
   | Focus({selector, _}) => exp(selector)
+  | Cases(scrut, cases) =>
+    exp(scrut) || List.exists(~f=((case_pat, _)) => pat(case_pat), cases)
+  | Induction(scrut, cases) =>
+    exp(scrut) || List.exists(~f=((case_pat, _)) => pat(case_pat), cases)
   | Forall(x, _) => pat(x)
   | Assume(e, x, _) => exp(e) || pat(x)
   | Alias(x, e, _) => pat(x) || exp(e)
