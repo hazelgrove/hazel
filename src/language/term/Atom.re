@@ -74,29 +74,12 @@ let cls_of_t: t => cls =
   | Bool(_) => Bool
   | String(_) => String;
 
-let cls_string_lower: cls => string =
-  fun
-  | Int => "int"
-  | SInt => "sint"
-  | Nat => "nat"
-  | Float => "float"
-  | Bool => "bool"
-  | String => "string";
-
 let cls_of_num_cls: num_cls => cls =
   fun
   | Int => Int
   | SInt => SInt
   | Nat => Nat
   | Float => Float;
-
-let cls_of_comparable_cls: comparable_cls => cls =
-  fun
-  | Int => Int
-  | SInt => SInt
-  | Nat => Nat
-  | Float => Float
-  | String => String;
 
 let comparable_cls_of_cls: cls => option(comparable_cls) =
   fun
