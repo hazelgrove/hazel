@@ -57,6 +57,7 @@ let record =
       auto_outgoing,
       outgoing,
       relation,
+      asked: None,
       marks,
       obligations,
       ctx,
@@ -1524,7 +1525,7 @@ let rec settling_step = (~last, m: ProofMap.t, p: Proof.t): Proof.t =>
  * `None` to let it give any. `reading` is the relation a `rewrite` reads
  * its rule by first (`Axiom.apply`). A step that relates its goals in a
  * way `expected` doesn't allow is marked and passes its incoming goal
- * through, by `==`. */
+ * through, by `==`. Each step's entry keeps what it was asked for. */
 let rec check =
         (
           ~step: step_fn,
@@ -1536,6 +1537,21 @@ let rec check =
           proof: Proof.t,
         )
         : (option(Exp.t), ProofMap.t) => {
+  let (outgoing, m) =
+    check_step(~step, ~statics, ~ctx, ~expected, ~reading, incoming, proof);
+  (outgoing, ProofMap.ask(Proof.rep_id(proof), expected, m));
+}
+and check_step =
+    (
+      ~step: step_fn,
+      ~statics: ProofStatics.t,
+      ~ctx: SemanticCtx.t,
+      ~expected: option(Relation.t),
+      ~reading: Relation.t,
+      incoming: option(Exp.t),
+      proof: Proof.t,
+    )
+    : (option(Exp.t), ProofMap.t) => {
   let id = Proof.rep_id(proof);
   switch (proof.term) {
   /* A hole is an unfinished proof, not an error: it passes the goal

@@ -437,21 +437,34 @@ module Program = {
   /* `proof` checked from `goal` in `scope`, rather than as part of its
    * theorem. */
   let checked =
-      (program: t, ~scope: SemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
+      (
+        program: t,
+        ~scope: SemanticCtx.t,
+        ~goal: Exp.t,
+        ~expected: option(Relation.t),
+        proof: Proof.t,
+      )
       : ProofMap.t =>
     Evaluator.Proofs.check_proof(
       ~statics=statics(program),
       ~ctx=scope,
       ~goal,
+      ~expected,
       proof,
     );
 
   /* `proof` checked as `checked` does, or None if the checker marks any
    * step of it. */
   let check =
-      (program: t, ~scope: SemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
+      (
+        program: t,
+        ~scope: SemanticCtx.t,
+        ~goal: Exp.t,
+        ~expected: option(Relation.t),
+        proof: Proof.t,
+      )
       : option(ProofMap.t) => {
-    let checked = checked(program, ~scope, ~goal, proof);
+    let checked = checked(program, ~scope, ~goal, ~expected, proof);
     ProofMap.error_ids(checked) == [] ? Some(checked) : None;
   };
 
@@ -460,7 +473,13 @@ module Program = {
    * `step` on `int_of_string("abc")` looks up the builtin and wraps the
    * call in an error hole, and both print as before. */
   let outgoing =
-      (program: t, ~scope: SemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
+      (
+        program: t,
+        ~scope: SemanticCtx.t,
+        ~goal: Exp.t,
+        ~expected: option(Relation.t),
+        proof: Proof.t,
+      )
       : option(Exp.t) => {
     open OptUtil.Syntax;
     let rec shown = (e: Exp.t) =>
@@ -474,7 +493,7 @@ module Program = {
             },
         e,
       );
-    let* checked = check(program, ~scope, ~goal, proof);
+    let* checked = check(program, ~scope, ~goal, ~expected, proof);
     let* entry = ProofMap.lookup(Proof.rep_id(proof), checked);
     let* outgoing = entry.outgoing;
     Exp.fast_equal(shown(outgoing), shown(goal)) ? None : Some(outgoing);
@@ -516,6 +535,11 @@ module Goal = {
     written: Exp.t,
     /* The scope the checker checks the goal's steps in. */
     ctx: SemanticCtx.t,
+    /* The relation they are asked for (`StepperRows.asked`). */
+    asked: option(Relation.t),
+    /* The relation the box writes before its steps, which they are
+     * checked with. */
+    prefix: option(Relation.t),
     program: Program.t,
     editor: CodeSelectable.Model.t,
     /* `written` as the editor draws it: its text read back as a term,
@@ -614,6 +638,15 @@ module Goal = {
       ),
     );
 
+  /* `step` as the box writes it: after the box's prefix, unless it is a
+   * `?` left for the next step. */
+  let as_written = (goal: t, step: Proof.t): Proof.t =>
+    switch (goal.prefix, step.term) {
+    | (Some(_), EmptyHole)
+    | (None, _) => step
+    | (Some(r), _) => Proof.fresh(Related(r, step))
+    };
+
   /* Whether the step `pick` writes is one to offer. Every step and
    * reflexivity is checked here, as its goal is prepared, and one the
    * checker marks, or that changes nothing, is never offered. */
@@ -622,7 +655,8 @@ module Goal = {
       goal.program,
       ~scope=goal.ctx,
       ~goal=goal.written,
-      focused(pick),
+      ~expected=goal.asked,
+      as_written(goal, focused(pick)),
     )
     != None;
 
@@ -631,6 +665,8 @@ module Goal = {
         ~settings: CoreSettings.t,
         ~program: Program.t,
         ~ctx: SemanticCtx.t,
+        ~asked: option(Relation.t),
+        ~prefix=None,
         written: Exp.t,
       )
       : t => {
@@ -657,6 +693,8 @@ module Goal = {
     let bare = {
       written,
       ctx,
+      asked,
+      prefix,
       program,
       editor,
       drawn: drawn^,
@@ -942,7 +980,14 @@ module Goal = {
    * again, or the caret goes back to the node it was at. */
   let rebuild = (~settings: CoreSettings.t, goal: t): t => {
     let rebuilt =
-      mk(~settings, ~program=goal.program, ~ctx=goal.ctx, goal.written);
+      mk(
+        ~settings,
+        ~program=goal.program,
+        ~ctx=goal.ctx,
+        ~asked=goal.asked,
+        ~prefix=goal.prefix,
+        goal.written,
+      );
     let zipper = goal.editor.editor.state.zipper;
     let syntax = rebuilt.editor.editor.syntax;
     let restore =
@@ -1055,7 +1100,13 @@ let take_step = (goal: Goal.t, idx: int): option(pick) =>
  * does. */
 let check =
     (goal: Goal.t, written: Exp.t, proof: Proof.t): option(ProofMap.t) =>
-  Program.check(goal.program, ~scope=goal.ctx, ~goal=written, proof);
+  Program.check(
+    goal.program,
+    ~scope=goal.ctx,
+    ~goal=written,
+    ~expected=goal.asked,
+    Goal.as_written(goal, proof),
+  );
 
 /* The goal a step of a checked proof leaves. */
 let outgoing_of = (checked: ProofMap.t, step: Proof.t): option(Exp.t) =>
@@ -1066,7 +1117,13 @@ let outgoing_of = (checked: ProofMap.t, step: Proof.t): option(Exp.t) =>
 /* The goal `proof` leaves from `written`, as `Program.outgoing` gives
  * it. */
 let outgoing = (goal: Goal.t, written: Exp.t, proof: Proof.t): option(Exp.t) =>
-  Program.outgoing(goal.program, ~scope=goal.ctx, ~goal=written, proof);
+  Program.outgoing(
+    goal.program,
+    ~scope=goal.ctx,
+    ~goal=written,
+    ~expected=goal.asked,
+    Goal.as_written(goal, proof),
+  );
 
 /* A scope's citable rules: its own facts and theorems, then the builtin
  * axioms, which `ProofCtx.of_theorem_ctx` lists last. */

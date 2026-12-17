@@ -424,6 +424,29 @@ let relation = (rows: list(t)): Relation.t =>
 let ctx = (row: t): option(SemanticCtx.t) =>
   Option.map(~f=(e: ProofMap.entry) => e.ctx, row.entry);
 
+/* The relation a step written at the row is asked for: what the checker
+ * asked of the row's step, or of a theorem's proof, `<==`, before a
+ * check. */
+let asked = (row: t): option(Relation.t) =>
+  switch (row.entry) {
+  | Some(entry) => entry.asked
+  | None => Some(ImpliedBy)
+  };
+
+/* The relation a row's write box offers to write before its steps: one
+ * its hole asks for that an equal step doesn't show, as a focus on an Int
+ * part asks for `>=`; or `<==` after a written `<==`. */
+let offered =
+    (~above: relation_to_above, asked: option(Relation.t))
+    : option(Relation.t) =>
+  switch (asked, above) {
+  | (Some((Le | Lt | Ge | Gt | Implies) as r), _) => Some(r)
+  | (Some(ImpliedBy), {relation: ImpliedBy, written: true, _}) =>
+    Some(ImpliedBy)
+  | (Some(ImpliedBy), _)
+  | (Some(Equal) | None, _) => None
+  };
+
 /* The side conditions a step row shows: the obligations its step
  * incurs. A have's two premises are drawn as its own goals, the sub-proof
  * arm and the goal continuing below it, so it shows none. */

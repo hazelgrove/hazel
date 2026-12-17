@@ -16,6 +16,9 @@ type entry = {
   outgoing: option(Exp.t),
   /* How `outgoing` relates to `incoming`: equal, or implying it. */
   relation: Relation.t,
+  /* The relation the checker asked the step for (`None`: any), which a
+   * step written in its place, or after it, is asked for too. */
+  asked: option(Relation.t),
   marks: list(ProofMark.t),
   /* Obligations incurred by this step (e.g. an `assume`'s hypothesis),
    * with their discharge provenance. Empty for most steps. */
@@ -40,6 +43,20 @@ let marks_of = (id: Id.t, pm: t): list(ProofMark.t) =>
   switch (lookup(id, pm)) {
   | Some({marks, _}) => marks
   | None => []
+  };
+
+let ask = (id: Id.t, asked: option(Relation.t), pm: t): t =>
+  switch (lookup(id, pm)) {
+  | Some(entry) =>
+    add(
+      id,
+      {
+        ...entry,
+        asked,
+      },
+      pm,
+    )
+  | None => pm
   };
 
 let add_mark = (mark: ProofMark.t, id: Id.t, pm: t): t =>

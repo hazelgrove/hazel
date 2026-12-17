@@ -1300,6 +1300,7 @@ let proof_view = (~globals, ~proof_map: ProofMap.t, info: Info.proof) => {
       obligations: _,
       ctx: _,
       relation: _,
+      asked: _,
     }) =>
     let body = opt_exp("in:", incoming) @ opt_exp("out:", outgoing);
     switch (ProofMark.highest(marks)) {

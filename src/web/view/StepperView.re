@@ -253,6 +253,9 @@ module Update = {
     /* Replaces the box's text with a name it completes to. */
     | Complete(string)
     | ToggleCondition(int)
+    /* Makes a relation the prefix of the steps the box writes and offers,
+     * or none. */
+    | Prefix(option(Relation.t))
     /* A step was written at the row, and the proof goes on at the box
      * with this key, which keeps the row's tab. */
     | Wrote(Rows.key);
@@ -790,6 +793,31 @@ module Update = {
           ),
         )
         |> return(~is_edit=false, ~scroll=IfCaretVisible);
+      | (Prefix(prefix), Some(box)) =>
+        let goal =
+          Picker.Goal.rebuild(
+            ~settings=local.goal.settings,
+            {
+              ...local.goal,
+              prefix,
+            },
+          );
+        set({
+          ...local,
+          goal,
+          box:
+            Some(
+              search(
+                ~new_goal=true,
+                goal,
+                {
+                  ...box,
+                  ghost: ghost(goal),
+                },
+              ),
+            ),
+        })
+        |> return(~is_edit=false, ~scroll=IfCaretVisible);
       | (ToggleCondition(i), _) =>
         set({
           ...local,
@@ -817,7 +845,7 @@ module Update = {
             }),
         }
         |> return_quiet
-      | (Tab(_) | BoxEditor(_) | Choose(_) | Complete(_), None) =>
+      | (Tab(_) | BoxEditor(_) | Choose(_) | Complete(_) | Prefix(_), None) =>
         model |> raise_invalid_action
       };
     };
@@ -949,6 +977,7 @@ module Update = {
                 let goal = {
                   ...local.goal,
                   ctx,
+                  asked: Rows.asked(row),
                   program,
                 };
                 switch (
@@ -970,7 +999,13 @@ module Update = {
               | Some(local) =>
                 with_goal(
                   local,
-                  Picker.Goal.mk(~settings, ~program, ~ctx, written),
+                  Picker.Goal.mk(
+                    ~settings,
+                    ~program,
+                    ~ctx,
+                    ~asked=Rows.asked(row),
+                    written,
+                  ),
                 )
               | None =>
                 /* A borrowed goal is usually the one written from, whose
@@ -988,10 +1023,18 @@ module Update = {
                            ) => {
                       ...Picker.Goal.unselected(~settings, from),
                       ctx,
+                      asked: Rows.asked(row),
                       program,
                     }
                   | Some(_)
-                  | None => Picker.Goal.mk(~settings, ~program, ~ctx, written)
+                  | None =>
+                    Picker.Goal.mk(
+                      ~settings,
+                      ~program,
+                      ~ctx,
+                      ~asked=Rows.asked(row),
+                      written,
+                    )
                   };
                 {
                   goal,
@@ -1811,6 +1854,37 @@ module View = {
 
     let keycap = name => div_c("box-key", [Node.text(name)]);
 
+    /* The relation the box's steps are written with: faded while only
+     * offered, until a click makes it real; a click on a real one takes
+     * it away. */
+    let prefix_view =
+        (
+          ~inject: Update.action => Ui_effect.t(unit),
+          ~offered: option(Relation.t),
+          goal: Picker.Goal.t,
+        ) => {
+      let view = (~written, relation, title) =>
+        Node.div(
+          ~attrs=[
+            Attr.classes(["box-prefix"] @ (written ? ["written"] : [])),
+            Attr.title(title),
+            Attr.on_click(_ =>
+              inject(Prefix(written ? None : Some(relation)))
+            ),
+          ],
+          [Node.text(Relation.token(relation))],
+        );
+      switch (goal.prefix, offered) {
+      | (Some(r), _) => [
+          view(~written=true, r, "Steps are written with this prefix"),
+        ]
+      | (None, Some(r)) => [
+          view(~written=false, r, "Write steps with this prefix"),
+        ]
+      | (None, None) => []
+      };
+    };
+
     /* A key with no modifiers held. */
     let plain = (name, key: Key.t) =>
       switch (key) {
@@ -1837,6 +1911,8 @@ module View = {
            * its replacement: the box moves right of it, with an arrow
            * from it. */
           ~replacing: option((int, int)),
+          /* The relation offered as the steps' prefix (`Rows.offered`). */
+          ~offered: option(Relation.t),
           box: Model.box,
           goal: Picker.Goal.t,
         )
@@ -2072,7 +2148,8 @@ module View = {
                     }),
                   ),
             ],
-            [
+            prefix_view(~inject, ~offered, goal)
+            @ [
               /* Long text scrolls sideways in the box, as a cell's code
                * does, the caret kept in view. */
               Node.div(
@@ -2270,6 +2347,7 @@ module View = {
           steps,
         )
         |> StepSearch.generalized(local.goal)
+        |> List.map(~f=Picker.Goal.as_written(local.goal))
       | None => steps
       };
     /* Writes `steps` after `row`'s goal with `patch`, forcing the record
@@ -2806,6 +2884,7 @@ module View = {
                     ),
                   ]),
                 ~replacing,
+                ~offered=Rows.offered(~above=relation, goal.asked),
                 box,
                 goal,
               ),
