@@ -2380,14 +2380,10 @@ let scope_trial = () => {
     if (n == 12) {
       let keys =
         List.fold_left(
-          refds.sums,
-          ~init=Id.Map.empty,
-          ~f=(m, s: DefStatics.sum) =>
-            List.fold_left(
-              s.s_overlay,
-              ~init=m,
-              ~f=(m, (key, _)) => Id.Map.set(m, ~key, ~data=()),
-            ),
+          refds.sums, ~init=Id.Map.empty, ~f=(m, s: DefStatics.sum) =>
+          List.fold_left(s.s_overlay, ~init=m, ~f=(m, (key, _)) =>
+            Id.Map.set(m, ~key, ~data=())
+          )
         );
       let actual = List.map(Id.Map.to_alist(eager_overlay^), ~f=fst);
       if (!ids(actual, List.map(Id.Map.to_alist(keys), ~f=fst))) {

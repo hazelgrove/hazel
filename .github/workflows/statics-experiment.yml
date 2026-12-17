@@ -9,9 +9,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        body: [large, small]
-        sizes: ["50 200 500 1000", "2500", "12"]
-        trial: [1, 2]
+        body: [small]
+        # Stress smoke test. Full benchmark matrix at 46b8ce2738.
+        sizes: ["12"]
+        trial: [1]
     env:
       TRIAL: ${{ matrix.trial }}
       BODY: ${{ matrix.body }}
