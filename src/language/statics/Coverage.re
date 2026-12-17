@@ -77,10 +77,10 @@ module Ctr = {
      floats; ints are bare numerals. */
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
-  /* Keyed by `Atom.float_bits`, as `Atom.same` compares floats; the "f"
+  /* Keyed by `FloatUtil.bits`, as `Atom.same` compares floats; the "f"
      matters since 0.0 has bits 0. `float_of_ctr` inverts it. */
   let of_float_bits = bits => mk("f" ++ Int64.to_string(bits), 0);
-  let of_float = x => of_float_bits(Atom.float_bits(x));
+  let of_float = x => of_float_bits(FloatUtil.bits(x));
   let float_of_ctr = ctr =>
     Int64.float_of_bits(
       Int64.of_string(String.chop_prefix_exn(ctr.ctr, ~prefix="f")),
@@ -231,7 +231,7 @@ module Seen = {
   type t = {
     seen_ints: Bigint.Set.t,
     seen_sints: Int.Set.t,
-    seen_floats: Int64.Set.t, // by `Atom.float_bits`: -0.0 is not 0.0
+    seen_floats: Int64.Set.t, // by `FloatUtil.bits`: -0.0 is not 0.0
     seen_strings: String.Set.t,
     seen_ctrs: Ctr.Set.t,
     seen_all_ctrs: bool,
@@ -567,7 +567,7 @@ module UnseenPatternList: UnseenPatternList = {
       cons_ctr(first_unused_sint(0), col_type, unseen_pattern);
     | Atom(Float) =>
       let rec first_unused_float = n => {
-        Set.mem(seen_in_col.seen_floats, Atom.float_bits(n))
+        Set.mem(seen_in_col.seen_floats, FloatUtil.bits(n))
           ? first_unused_float(n +. 1.) : Ctr.of_float(n);
       };
 
@@ -730,11 +730,10 @@ module Submatrices = {
         }
       | [Float(x), ..._] => {
           ...seen,
-          seen_floats: seen.seen_floats |> Set.add(_, Atom.float_bits(x)),
+          seen_floats: seen.seen_floats |> Set.add(_, FloatUtil.bits(x)),
           first_col_redundant_rows:
             add_redundant_row_if(
-              Set.mem(seen.seen_floats, Atom.float_bits(x))
-              || seen.seen_truth,
+              Set.mem(seen.seen_floats, FloatUtil.bits(x)) || seen.seen_truth,
               row.idx,
               seen.first_col_redundant_rows,
             ),
