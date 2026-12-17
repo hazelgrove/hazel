@@ -273,6 +273,20 @@ module Update = {
           theorem: new_cell,
         },
       };
+    | Theorem(PatchMainEditor(patch)) =>
+      let* new_cell =
+        CellEditor.Update.update(
+          ~settings,
+          PatchMainEditor(patch),
+          model.cells.theorem,
+        );
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          theorem: new_cell,
+        },
+      };
     | Theorem(MainEditor(_)) =>
       print_endline("Instructor-only action");
       Updated.return_quiet(model);

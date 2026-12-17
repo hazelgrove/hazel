@@ -246,8 +246,8 @@ let peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
 
 /* Introduce a theorem statement's outer binders: extend the semantic ctx
  * with each binder's variables, and return the remaining core goal,
- * which keeps any `==>` antecedents. Used by the evaluator to seed the
- * proof goal. */
+ * which keeps any `==>` antecedents. Used by the evaluator and the
+ * stepper to seed the proof goal. */
 let rec peel_stmt_binders =
         (ctx: NewSemanticCtx.t, goal: Exp.t): (NewSemanticCtx.t, Exp.t) =>
   switch (ProofSyntax.forall(goal)) {
