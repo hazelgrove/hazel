@@ -100,7 +100,6 @@
   margin-top: 1rem;
   display: grid;
   grid-template-columns: auto auto;
-  column-gap: 2em;
   font-family: var(--code-font);
   font-size: 0.75rem;
   line-height: 1.5;
@@ -111,6 +110,12 @@
 
 #load-timeline:empty {
   display: none;
+}
+
+/* The space between the columns is the name's padding, not a column gap,
+   so the line above the total row runs unbroken across both. */
+#load-timeline .name {
+  padding-right: 2em;
 }
 
 #load-timeline .time {
