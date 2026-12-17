@@ -910,7 +910,6 @@ and Typ: {
     | ProdExtension(_)
     | Sig(_) => Unlabeled(of_menhir_ast(typ))
     }
-  /* As MakeTerm reads the token in label position */
   /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
   and bin_hole_items = (typ: AST.typ): list(Language.Grammar.any_t(bool)) =>
     BinHoleChain.flatten(
@@ -921,6 +920,7 @@ and Typ: {
       ~conv=t => Language.Grammar.Typ(of_menhir_ast(t)),
       typ,
     )
+  /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
     switch (typ) {
     | TypVar(s)
@@ -1138,7 +1138,6 @@ and Pat: {
     | LabelPat(_)
     | ExplicitNonlabel => Unlabeled(of_menhir_ast(pat))
     }
-  /* As MakeTerm reads the token in label position */
   /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
   and bin_hole_items = (pat: AST.pat): list(Language.Grammar.any_t(bool)) =>
     BinHoleChain.flatten(
@@ -1149,6 +1148,7 @@ and Pat: {
       ~conv=p => Language.Grammar.Pat(of_menhir_ast(p)),
       pat,
     )
+  /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (pat: AST.pat): Language.Grammar.label_t(bool) =>
     switch (pat) {
     | VarPat(s)
