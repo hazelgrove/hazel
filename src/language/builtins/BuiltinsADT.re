@@ -1809,6 +1809,10 @@ let splice_ref_typ: Typ.t =
 let foreign_ref_typ: Typ.t =
   sum_type([("ForeignRef", Some(prod([string(), unknown(Internal)])))]);
 
+/* the ForeignRef constructor's own type, for a pattern on it */
+let foreign_ref_ctor_typ: Typ.t =
+  arrow(prod([string(), unknown(Internal)]), foreign_ref_typ);
+
 let type_aliases: list((string, Typ.t)) = [
   ("Ord", Ord.t),
   ("Option", Option.t),
@@ -2173,14 +2177,7 @@ let splice_builtins: list(hazel_fn) = [
                     Pat.ap(
                       Pat.constructor(
                         "ForeignRef",
-                        Some(
-                          Some(
-                            arrow(
-                              prod([string(), unknown(Internal)]),
-                              foreign_ref_typ,
-                            ),
-                          ),
-                        ),
+                        Some(Some(foreign_ref_ctor_typ)),
                       ),
                       Pat.tuple([Pat.var("id"), Pat.var("v")]),
                     ),
