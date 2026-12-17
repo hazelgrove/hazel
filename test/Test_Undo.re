@@ -368,6 +368,36 @@ let tests = (
       },
     ),
     test_case(
+      "background evaluation and statics refresh preserve typing groups",
+      `Quick,
+      () => {
+        let force_before = CodeWithStatics.StaticsDebounce.force_on_next^;
+        let edited =
+          mk_model()
+          |> apply(_, insert("1"))
+          |> apply(
+               _,
+               Editors(
+                 Scratch(
+                   CellAction(
+                     ResultAction(UpdateResult(ResultFail(Timeout))),
+                   ),
+                 ),
+               ),
+             )
+          |> apply(_, insert("2"))
+          |> apply(_, Editors(Scratch(RefreshStatics)))
+          |> apply(_, insert("3"));
+        CodeWithStatics.StaticsDebounce.force_on_next := force_before;
+        check(
+          row_list,
+          "background updates keep one row",
+          [("Typed \"123\"", 3)],
+          rows(~undo=true, edited.undo_stack),
+        );
+      },
+    ),
+    test_case(
       "row jumps include the selected group and preserve intermediate states",
       `Quick,
       () => {
@@ -533,7 +563,7 @@ let tests = (
         List.iter(
           cases,
           ~f=((action, expected)) => {
-            let label = CodeEditable.Update.history_label(action);
+            let (label, _) = CodeEditable.Update.history_metadata(action);
             check(option(string), "action label", expected, label);
             check(
               bool,

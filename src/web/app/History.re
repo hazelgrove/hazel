@@ -178,17 +178,15 @@ module Update = {
           action,
           model.current,
         );
-      /* Keep per-key snapshots for shortcuts and log replay. Navigation
-         ends a typing run even when it does not push its own snapshot.
-         Background measurements and saves do not interrupt typing. */
+      /* Keep per-key snapshots for shortcuts and log replay. User actions
+         such as caret moves break a run, but quiet background updates do not. */
       let typing_group =
-        switch (action) {
-        | Refresh
-        | Save
-        | Globals(SetFontMetrics(_) | UpdateVisibleRows(_) | SetMetaDown(_)) =>
-          model.typing_group
-        | _ when Option.is_some(current.typed_text) => model.typing_group
-        | _ => model.typing_group + 1
+        if (Option.is_some(current.typed_text)
+            || !current.logged
+            && !current.historic) {
+          model.typing_group;
+        } else {
+          model.typing_group + 1;
         };
       if (current.historic) {
         let new_stack: list(Model.entry) = [

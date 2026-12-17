@@ -19,42 +19,47 @@ module Update = {
 
   exception CantReset;
 
-  let history_label = (action: Action.t): option(string) =>
+  let history_metadata =
+      (action: Action.t): (option(string), option(string)) =>
     switch (action) {
-    | Insert(_) => Some("Insert text")
-    | Destruct(_) => Some("Delete")
-    | Cut => Some("Cut")
-    | Paste(_) => Some("Paste")
-    | Reparse => Some("Reparse")
-    | Put_down => Some("Put down selection")
+    | Insert(text) => (Some("Insert text"), Some(text))
+    | Destruct(_) => (Some("Delete"), None)
+    | Cut => (Some("Cut"), None)
+    | Paste(_) => (Some("Paste"), None)
+    | Reparse => (Some("Reparse"), None)
+    | Put_down => (Some("Put down selection"), None)
     | Buffer(Accept)
-    | ApplyCompletion(_) => Some("Apply completion")
-    | Buffer(Set(_)) => Some("Show completion")
-    | Buffer(Clear) => Some("Clear completion")
-    | Introduce => Some("Introduce binding")
-    | Format(_) => Some("Format code")
-    | AdjustIndent(Left, _) => Some("Decrease indentation")
-    | AdjustIndent(Right, _) => Some("Increase indentation")
-    | ToggleLineComment => Some("Toggle line comment")
-    | Project(SetIndicated(_)) => Some("Add projector")
-    | Project(RemoveIndicated) => Some("Remove projector")
-    | Project(NewlineInString | JoinTextLines(_) | SetSyntax(_) | SetModel(_)) =>
-      Some("Edit projector")
-    | Probe(ToggleManual) => Some("Toggle manual probe")
-    | Probe(ToggleAuto) => Some("Toggle automatic probe")
-    | Probe(ToggleStatics) => Some("Toggle statics probe")
-    | Probe(StepInto(_)) => Some("Step into probe")
-    | Probe(Pin(_)) => Some("Toggle pinned probe sample")
-    | Probe(RemoveAll) => Some("Remove all probes")
-    | Structural(Update(_)) => Some("Update binding")
-    | Structural(Delete(_)) => Some("Delete binding")
-    | Structural(Insert(_)) => Some("Insert binding")
+    | ApplyCompletion(_) => (Some("Apply completion"), None)
+    | Buffer(Set(_)) => (Some("Show completion"), None)
+    | Buffer(Clear) => (Some("Clear completion"), None)
+    | Introduce => (Some("Introduce binding"), None)
+    | Format(_) => (Some("Format code"), None)
+    | AdjustIndent(Left, _) => (Some("Decrease indentation"), None)
+    | AdjustIndent(Right, _) => (Some("Increase indentation"), None)
+    | ToggleLineComment => (Some("Toggle line comment"), None)
+    | Project(SetIndicated(_)) => (Some("Add projector"), None)
+    | Project(RemoveIndicated) => (Some("Remove projector"), None)
+    | Project(NewlineInString | JoinTextLines(_) | SetSyntax(_) | SetModel(_)) => (
+        Some("Edit projector"),
+        None,
+      )
+    | Probe(ToggleManual) => (Some("Toggle manual probe"), None)
+    | Probe(ToggleAuto) => (Some("Toggle automatic probe"), None)
+    | Probe(ToggleStatics) => (Some("Toggle statics probe"), None)
+    | Probe(StepInto(_)) => (Some("Step into probe"), None)
+    | Probe(Pin(_)) => (Some("Toggle pinned probe sample"), None)
+    | Probe(RemoveAll) => (Some("Remove all probes"), None)
+    | Structural(Update(_)) => (Some("Update binding"), None)
+    | Structural(Delete(_)) => (Some("Delete binding"), None)
+    | Structural(Insert(_)) => (Some("Insert binding"), None)
     | Copy
     | Move(_)
     | Select(_)
     | Unselect(_)
-    | Project(Focus(_) | SampleFocus(_) | Escape(_) | EscapeToLineEnd(_)) =>
-      None
+    | Project(Focus(_) | SampleFocus(_) | Escape(_) | EscapeToLineEnd(_)) => (
+        None,
+        None,
+      )
     };
 
   /* Keep the shortcut's forward-delete behavior with no selection.
@@ -139,7 +144,8 @@ module Update = {
 
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
-    let perform = (action: Action.t, model: Model.t) =>
+    let perform = (action: Action.t, model: Model.t) => {
+      let (history_label, typed_text) = history_metadata(action);
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,
@@ -162,12 +168,8 @@ module Update = {
       )
       |> Updated.return(
            ~historic=Action.is_historic(action),
-           ~history_label=?history_label(action),
-           ~typed_text=?
-             switch (action) {
-             | Insert(text) => Some(text)
-             | _ => None
-             },
+           ~history_label?,
+           ~typed_text?,
            /* With probe_all on, a placed probe's samples already exist
             * (they show instantly), but ambient samples carry no env
             * (CachedStatics.compute_targets), so re-evaluate to give the
@@ -213,6 +215,7 @@ module Update = {
          )
       |> pin_step(model)
       |> model_step(action, model);
+    };
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
