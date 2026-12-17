@@ -1945,6 +1945,32 @@ let partial_completion_edit_test =
     },
   );
 
+/* Regression (#2462): directly under a `Closure`, a function value is left
+ * unwrapped, since the enclosing `Closure` supplies its environment. Here
+ * the `fun` is the body of `let b`, so it is evaluated under `let b`'s
+ * `Closure`. Editing `b` invalidates the lets but not the `fun`, whose free
+ * variables are unchanged, so the second run reuses its cached value. That
+ * value must carry its environment: replayed without it, the enclosing
+ * `Closure` has nothing to add and the result diverges from a fresh run
+ * (the value is left without its bindings and evaluation gets stuck). */
+let check_reuse_keeps_env = (src: string) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=2, ~to_=3, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (fresh, _, _) = eval_incr(exp2);
+  check(bool, "second run reused entries", true, has_reuse(plan2));
+  check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+};
+
+let test_reuse_keeps_function_env = () =>
+  check_reuse_keeps_env("let a = 1 in let b = 2 in fun x -> a + x");
+
+/* The same for a type function, which is likewise left unwrapped under a
+ * `Closure`. */
+let test_reuse_keeps_type_function_env = () =>
+  check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -2165,6 +2191,16 @@ let tests = (
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "Reuse keeps a function value's environment",
+      `Quick,
+      test_reuse_keeps_function_env,
+    ),
+    test_case(
+      "Reused type function value keeps its environment (#2462)",
+      `Quick,
+      test_reuse_keeps_type_function_env,
     ),
   ],
 );
