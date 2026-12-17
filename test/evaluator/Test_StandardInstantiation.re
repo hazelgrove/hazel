@@ -328,6 +328,16 @@ let test_assume_typed = () =>
     ),
   );
 
+let test_assume_type_parameter = () =>
+  check(
+    list(string),
+    "`==` at a type parameter",
+    ["!! (! (x == y)) [Pending]"],
+    assumed(
+      "theorem t = typfun A -> forall x : A -> forall y : A -> !(x == y) ==> !(x == y) proof assume h = !(x == y) => rewrite h end in t",
+    ),
+  );
+
 let test_assume_untyped = () =>
   check(
     list(string),
@@ -484,6 +494,11 @@ let tests = (
       "assuming a typed antecedent needs nothing",
       `Quick,
       test_assume_typed,
+    ),
+    test_case(
+      "assuming `==` at a type parameter leaves !!P",
+      `Quick,
+      test_assume_type_parameter,
     ),
     test_case(
       "assuming an untyped antecedent leaves nothing",
