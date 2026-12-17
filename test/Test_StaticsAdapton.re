@@ -2124,6 +2124,18 @@ let scope_trial = () => {
         List.iter(patch, ~f=((i, v)) => grid[i] = v);
         materialize();
       });
+    if (n == 12) {
+      let live = Stdlib.Hashtbl.create(size);
+      Array.iter(grid, ~f=v =>
+        Option.iter(v, ~f=row => {
+          let id = key5(row);
+          if (Stdlib.Hashtbl.mem(live, id)) {
+            failwith("duplicate binder identity");
+          };
+          Stdlib.Hashtbl.add(live, id, ());
+        })
+      );
+    };
     touched := 0;
     changed := 0;
     let (_, index) =
@@ -2453,7 +2465,9 @@ let scope_trial = () => {
       | None => apply("insertRandom", [(i, Some(pool[i / 2]))])
       | Some(row) =>
         switch (choose(4)) {
-        | 0 => apply("deleteRandom", [(i, None)])
+        | 0 =>
+          pool[i / 2] = row;
+          apply("deleteRandom", [(i, None)]);
         | 1 when i != j && Option.is_some(grid[j]) =>
           apply("exchange", [(i, grid[j]), (j, Some(row))])
         | 2 =>

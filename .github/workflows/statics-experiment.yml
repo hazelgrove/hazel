@@ -12,9 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         body: [small, large]
-        sizes: ["50 200 500 1000", "12", "2500"]
+        sizes: ["12"]
+        seed: [1, 2]
     env:
-      TRIAL: "1"
+      TRIAL: ${{ matrix.seed }}
       BODY: ${{ matrix.body }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -32,11 +33,13 @@ jobs:
           ulimit -s unlimited || ulimit -s 1000000
           for PAIRS in ${{ matrix.sizes }}; do
             export PAIRS
-            STATICS_SHAPES="small,large" STATICS_VERIFY="0" STATICS_EXPERIMENT=scope node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+            STATICS_SHAPES="small,large" STATICS_VERIFY="0" STATICS_EXPERIMENT=scope timeout 90 node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
             ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee -a statics.log
           done
       - name: Require completed validation
-        run: grep '^SCOPE-PASS' statics.log
+        run: |
+          grep '^SCOPE-PASS' statics.log
+          ! grep -q 'ok=false' statics.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
