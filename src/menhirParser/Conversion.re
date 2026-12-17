@@ -212,8 +212,8 @@ let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
    parity: `1 ⧖ 2 ⧖ 3` zips to a single hole), so conversion flattens
    the chain, and a MultiHole whose items are all of one sort prints
    back as a chain. Mixed-sort MultiHoles have no textual spelling, so
-   each sort chooses what they become. One helper per direction, shared
-   by every sort. */
+   converting one raises. One helper per direction, shared by every
+   sort. */
 module BinHoleChain = {
   /* left-nested AST chain -> its converted operands, in order */
   let flatten =
