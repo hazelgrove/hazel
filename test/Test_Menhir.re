@@ -219,6 +219,7 @@ let qcheck_menhir_serialized_equivalent_test =
             show_unknown_as_hole: true,
             use_literal_lexemes: true,
             hole_tiles: false,
+            show_implicit_quantifiers: true,
             project_tables: false,
           },
           core_exp,

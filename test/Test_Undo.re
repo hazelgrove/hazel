@@ -108,6 +108,7 @@ let probe_updated =
     });
   let info =
     Haz3lcore.ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=false,
       Haz3lcore.ProjectorCore.mk(~id, Probe, syntax, entry.model),
       ~sample_focus=z.refractors.sample_focus,
       ~statics=Language.Statics.Map.empty,

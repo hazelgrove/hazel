@@ -48,17 +48,19 @@ module View = {
     let next_steps =
         (next_steps: list(Id.t), ~inject: int => Ui_effect.t(unit)) =>
       next_steps
-      |> List.filter_map(~f=TermData.root_tile(_, syntax.term_data))
-      |> List.mapi(~f=(i, t: Tile.t) =>
-           div_c(
-             "step-next",
-             Arms.term(
-               ~attr=[Attr.on_mousedown(_ => inject(i))],
-               ~font_metrics,
-               ~syntax,
-               t,
-             ),
-           )
+      |> List.filter_mapi(~f=(i, id) =>
+           TermData.root_tile(id, syntax.term_data)
+           |> Option.map(~f=(t: Tile.t) =>
+                div_c(
+                  "step-next",
+                  Arms.term(
+                    ~attr=[Attr.on_mousedown(_ => inject(i))],
+                    ~font_metrics,
+                    ~syntax,
+                    t,
+                  ),
+                )
+              )
          );
 
     let taken_steps = (taken_steps: list(Id.t)) =>
@@ -71,17 +73,19 @@ module View = {
     let refl_steps =
         (refl_steps: list(Id.t), ~inject: int => Ui_effect.t(unit)) =>
       refl_steps
-      |> List.filter_map(~f=TermData.root_tile(_, syntax.term_data))
-      |> List.mapi(~f=(i, t: Tile.t) =>
-           div_c(
-             "step-refl",
-             Arms.term(
-               ~attr=[Attr.on_mousedown(_ => inject(i))],
-               ~font_metrics,
-               ~syntax,
-               t,
-             ),
-           )
+      |> List.filter_mapi(~f=(i, id) =>
+           TermData.root_tile(id, syntax.term_data)
+           |> Option.map(~f=(t: Tile.t) =>
+                div_c(
+                  "step-refl",
+                  Arms.term(
+                    ~attr=[Attr.on_mousedown(_ => inject(i))],
+                    ~font_metrics,
+                    ~syntax,
+                    t,
+                  ),
+                )
+              )
          );
 
     taken_steps(model.taken_steps)

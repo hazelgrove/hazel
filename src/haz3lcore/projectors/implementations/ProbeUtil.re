@@ -20,6 +20,10 @@ let abbreviated_seg_of =
     exp
     |> DHExp.strip_ascriptions
     |> Exp.strip_projectors
+    |> (
+      utility.show_implicit_quantifiers
+        ? Fun.id : ImplicitQuantification.strip_exp
+    )
     |> Abbreviate.abbreviate_exp(~available);
   seg_of_exp(utility, abbr_exp);
 };

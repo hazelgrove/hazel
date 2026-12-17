@@ -214,7 +214,10 @@ module Model = {
           let* p = Id.Map.find(projectors, id);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
+            /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
@@ -382,15 +385,27 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (~background=false, ~classes=?, font_metrics, _sort, segment): Node.t => {
+    (
+      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
+      ~background=false,
+      ~classes=?,
+      font_metrics,
+      _sort,
+      segment,
+    )
+    : Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
+  let settings = {
+    ...Settings.Model.init,
+    core: core_settings,
+  };
   let code =
     Code.view(
       ~classes?,
       ~measured,
-      ~settings=Settings.Model.init,
+      ~settings,
       ~shape_map,
       ~refractor_rows,
       ~font_metrics,
@@ -440,6 +455,7 @@ let text_code = (segment): Node.t =>
 
 let flex_code =
     (
+      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
       ~font_metrics,
       ~background=?,
       ~text_only=false,
@@ -449,7 +465,14 @@ let flex_code =
     ) => {
   text_only
     ? text_code(segment)
-    : simple_code(~background?, ~classes?, font_metrics, sort, segment);
+    : simple_code(
+        ~core_settings,
+        ~background?,
+        ~classes?,
+        font_metrics,
+        sort,
+        segment,
+      );
 };
 
 /* Route top-level metadata to the projector view function. */
@@ -516,6 +539,7 @@ let mk_view =
           },
         view_seg: (~background=?, ~classes=?, ~text_only=?, sort, segment) =>
           flex_code(
+            ~core_settings,
             ~font_metrics,
             ~background?,
             ~classes?,

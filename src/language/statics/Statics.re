@@ -198,6 +198,75 @@ and uexp_to_info_map =
       ~is_in_filter=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      /* [uexp] is the definition of a let whose pattern may be
+         generalized (ImplicitQuantification.generalizes) */
+      ~generalize=false,
+      uexp: Exp.t,
+      m: Map.t,
+    )
+    : (Info.exp, Exp.t, Map.t) => {
+  let go = uexp_to_info_map_core(~is_in_filter, ~ancestors, ~probe_ids);
+  /* The implicit `typfun`s already around [uexp]: a wrapper's only child
+     is the term it wraps, so they are the implicit ids at the head of
+     [ancestors]. */
+  let depth = List.take_while(ancestors, ~f=Id.is_implicit) |> List.length;
+  switch (
+    ImplicitQuantification.wrap_exp(~ctx, ~ana, ~generalize, ~depth, uexp)
+  ) {
+  | None => go(~ctx, ~ana, uexp, m)
+  | Some(wrapped) =>
+    /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
+       whose body is [uexp]. The user's term stands for the wrapper, so its
+       info reports the wrapper's types; the rest (marks, context, its own
+       elaboration) stays the body's. */
+    let (info, elab, m) = go(~ctx, ~ana, wrapped, m);
+    /* A mismatch is the body's, and marked there: the wrapper, which
+       nothing shows, keeps none. */
+    let m =
+      add_info(
+        IdTagged.ids(wrapped),
+        InfoExp({
+          ...info,
+          marks: [],
+        }),
+        m,
+      );
+    switch (Map.lookup(Exp.rep_id(uexp), m)) {
+    | Some(InfoExp(inner)) =>
+      let shown: Info.exp = {
+        ...inner,
+        ana: info.ana,
+        syn_ty: info.syn_ty,
+        elab_syn_ty: info.elab_syn_ty,
+        message:
+          switch (info.ana) {
+          | {term: Unknown(SynSwitch), _} => Message.Exp(Default)
+          | _ =>
+            Message.Exp(
+              Common(syn_ana_ok_common(info.ctx, info.ana, info.syn_ty)),
+            )
+          },
+      };
+      let m = add_info(IdTagged.ids(uexp), InfoExp(shown), m);
+      (
+        {
+          ...shown,
+          elab_term: elab,
+        },
+        elab,
+        m,
+      );
+    | _ => (info, elab, m)
+    };
+  };
+}
+and uexp_to_info_map_core =
+    (
+      ~ctx: Ctx.t,
+      ~ana=syn,
+      ~is_in_filter=false,
+      ~ancestors,
+      ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       uexp: Exp.t,
       m: Map.t,
     )
@@ -299,6 +368,7 @@ and uexp_to_info_map =
         ~ana=syn,
         ~is_in_filter=is_in_filter,
         ~ancestors=ancestors_inclusive,
+        ~generalize=false,
         uexp: Exp.t,
         m: Map.t,
       )
@@ -309,6 +379,7 @@ and uexp_to_info_map =
       ~is_in_filter,
       ~ancestors,
       ~probe_ids,
+      ~generalize,
       uexp,
       m,
     );
@@ -1883,9 +1954,8 @@ and uexp_to_info_map =
               );
             ConstructorStaticsHelpers.wrap_typ_param_aps(
               ~rewrap,
-              IdTagged.derived(
-                ~salt="elab-ctor",
-                Exp.rep_id(uexp),
+              IdTagged.mk_internal(
+                [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
                 Constructor(ctr, Some(Some(schema))): Exp.term,
               ),
               elab_type_args,
@@ -2368,6 +2438,10 @@ and uexp_to_info_map =
         m,
       );
     | Let(p, def, body) =>
+      /* `let x : a -> a = …` quantifies `a` (ImplicitQuantification). */
+      let p = ImplicitQuantification.quantify_let_pat(~ctx, p);
+      /* `let f = fun (x : a) -> …` quantifies `a` at the function literal */
+      let generalize = ImplicitQuantification.generalizes(p);
       /* Save module items and RHS variable name before def is shadowed */
       let module_items =
         switch (Exp.strip_wrappers(def).term) {
@@ -2451,7 +2525,8 @@ and uexp_to_info_map =
          is_rec, and so the elaboration (requires_fixf below), is unchanged.
          The probe starts from an empty info map, so that its map holds
          exactly the infos it added. */
-      let probe = lazy(go(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, Map.empty));
+      let probe =
+        lazy(go(~ctx=p_syn.ctx, ~ana=p_syn.ty, ~generalize, def, Map.empty));
       let is_rec =
         fn_shaped
         && {
@@ -2509,7 +2584,7 @@ and uexp_to_info_map =
           let (def, def_elab, m) =
             switch (may_reuse_probe ? reuse_probe(ctx) : None) {
             | Some(reused) => reused
-            | None => go(~ana=p_syn.ty, def, m)
+            | None => go(~ana=p_syn.ty, ~generalize, def, m)
             };
           let ty_p_ana = def.elab_syn_ty;
           let (p_ana', _, _) =
@@ -2545,7 +2620,8 @@ and uexp_to_info_map =
                final analysis. */
             (def, def_elab, def_ctx, m, ty_p_ana)
           | None =>
-            let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=p_syn.ty, def, m);
+            let (def_base2, _, _) =
+              go(~ctx=def_ctx, ~ana=p_syn.ty, ~generalize, def, m);
             let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
               Poly.equal(Typ.term_of(ty_p), Unknown(SynSwitch))
               && !Typ.equal(ty_fn1, ty_fn2)
@@ -2573,7 +2649,8 @@ and uexp_to_info_map =
                   p_syn.ty,
                 )
               };
-            let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
+            let (def, def_elab, m) =
+              go(~ctx=def_ctx, ~ana, ~generalize, def, m);
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };

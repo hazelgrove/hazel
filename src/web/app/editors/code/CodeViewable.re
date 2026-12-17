@@ -49,8 +49,79 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   );
 };
 
-let view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) =>
-  typ |> TypToSegment.typ_to_segment(~settings) |> view_segment(~globals);
+/* How an implicit `poly` (ImplicitQuantification) shows, for every view of
+   a type (this overrides [settings.show_implicit_quantifiers]):
+   - with the "Implicit quantifiers" setting off, an outermost one is
+     hidden, so that a definition's type reads as written;
+   - with it on, or [~show_implicit] (for a type in an error message, or
+     compared with another: "a -> a inconsistent with expected type
+     ? -> ?" for `id(1)`, with `id : a -> a`, would make no sense), an
+     outermost one is shown dimmed, before the type as written;
+   - nested ones are always shown, as ordinary `poly`s: hiding one would
+     show a different type. */
+let view_typ_with =
+    (
+      ~globals: Globals.t,
+      ~show_implicit=false,
+      ~plain:
+         (~implicit_tp: option(Language.TPat.t), Language.Typ.t) => Node.t,
+      typ: Language.Typ.t,
+    )
+    : Node.t =>
+  if (!show_implicit && !globals.settings.core.show_implicit_quantifiers) {
+    switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
+    | Some((tp, body)) => plain(~implicit_tp=Some(tp), body)
+    | None => plain(~implicit_tp=None, typ)
+    };
+  } else {
+    switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
+    | Some((tp, body)) =>
+      let names =
+        Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
+      let binders = String.concat(~sep=", ", names);
+      div_c(
+        "implicit-poly",
+        [
+          Virtual_dom.Vdom.Node.span(
+            ~attrs=[
+              Virtual_dom.Vdom.Attr.class_("implicit-quantifier"),
+              Virtual_dom.Vdom.Attr.title(
+                "Implicitly quantified: "
+                ++ binders
+                ++ " appears in an annotation and nothing binds it",
+              ),
+            ],
+            [Virtual_dom.Vdom.Node.text("poly " ++ binders ++ " ->")],
+          ),
+          plain(~implicit_tp=Some(tp), body),
+        ],
+      );
+    | None => plain(~implicit_tp=None, typ)
+    };
+  };
+
+let view_typ =
+    (
+      ~globals: Globals.t,
+      ~settings: ExpToSegment.Settings.t,
+      ~show_implicit=false,
+      typ: Language.Typ.t,
+    ) => {
+  let settings = {
+    ...settings,
+    show_implicit_quantifiers: true,
+  };
+  view_typ_with(
+    ~globals,
+    ~show_implicit,
+    ~plain=
+      (~implicit_tp as _, typ) =>
+        typ
+        |> TypToSegment.typ_to_segment(~settings)
+        |> view_segment(~globals),
+    typ,
+  );
+};
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
   any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);

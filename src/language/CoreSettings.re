@@ -64,6 +64,12 @@ type t = {
   indentation_ux: bool,
   flip_animations: bool,
   display_warnings: bool,
+  /* Show the `poly`s, `typfun`s, and `@<...>` type instantiations that
+     elaboration inserts (ImplicitQuantification / polymorphic constructors),
+     dimmed. Off hides them: `a -> a` rather than `poly a -> a -> a`, and
+     `Some(1)` rather than `Some@<Int>(1)`. */
+  [@sexp.default false] [@yojson.default false]
+  show_implicit_quantifiers: bool,
   /* "Character-level mouse". When false (default), a mouse drag does
    * smart-rounded selection (char inside the starting token, whole-token
    * beyond) and the modifier (Alt/Ctrl) does pure char; when true, that
@@ -84,6 +90,7 @@ let off: t = {
   indentation_ux: false,
   flip_animations: false,
   display_warnings: false,
+  show_implicit_quantifiers: false,
   selection_chunkiness: false,
   evaluation: Evaluation.init,
 };
@@ -99,6 +106,7 @@ let on: t = {
   indentation_ux: true,
   flip_animations: true,
   display_warnings: true,
+  show_implicit_quantifiers: false,
   selection_chunkiness: false,
   evaluation: Evaluation.init,
 };

@@ -124,6 +124,7 @@ module Update = {
              will be looking for tiles inside the buffer, for example if we try
              to click or move down to dismiss a completion.*/
           CachedSyntax.calculate(
+            ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
             old_statics.info_map,
             old_dynamics,
@@ -217,6 +218,7 @@ module Update = {
     let syntax =
       PerfTimer.time("editor-syntax", () =>
         CachedSyntax.calculate(
+          ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
           zipper,
           statics.info_map,
           new_dynamics,
