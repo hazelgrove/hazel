@@ -504,6 +504,49 @@ let tests = (
       },
     ),
     test_case(
+      "extending an eval-step chain splices the second step",
+      `Quick,
+      () => {
+        /* Mirrors the stepper UI's ExtendProof patch: taking a second
+           step replaces the previous step's leaf with Seq(leaf, new). */
+        let target = "theorem thm = 1 + 4 == 5 proof \nat 1 + 4 do step end\n  in";
+        let z = parse_zipper(target);
+        let prev =
+          switch (find_theorem_proof(zipper_term(z))) {
+          | Some(p) =>
+            switch (find_proofs(is_focus_step, p)) {
+            | [step, ..._] => step
+            | [] => Alcotest.fail("no focus step found")
+            }
+          | None => Alcotest.fail("no theorem proof")
+          };
+        let head =
+          theorem_proof(
+            "theorem u = 1 == 1 proof at 5 == 5 do step end in u",
+          );
+        let replacement = Proof.fresh(Seq(prev, head));
+        let out =
+          Haz3lcore.EditorTransform.apply_patch(
+            z,
+            Haz3lcore.EditorTransform.mk_proof_patch(
+              ~target_id=Proof.rep_id(prev),
+              replacement,
+            ),
+          );
+        /* The first step's odd hand layout stays; only the new step's
+           line is laid out. */
+        check(
+          string,
+          "second step chains onto the first",
+          "theorem thm = 1 + 4 == 5 proof \n"
+          ++ "at 1 + 4 do step end;\n"
+          ++ "  at 5 == 5 do step end\n"
+          ++ "  in?",
+          serialize(out),
+        );
+      },
+    ),
+    test_case(
       "reflow=false proof patch still splices locally",
       `Quick,
       () => {
