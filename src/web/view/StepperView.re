@@ -1266,6 +1266,79 @@ module View = {
       ],
     );
 
+  /* A drop-down of the relations a step can be written with, inside the
+   * element that opens it. It shows while focus is in that element, over
+   * the rows rather than among them, and a choice blurs the element,
+   * which closes it. */
+  module RelationMenu = {
+    type t = {
+      choices: list(Relation.t),
+      written: option(Relation.t),
+      /* None: the relation is left to be inferred. */
+      choose: option(Relation.t) => Ui_effect.t(unit),
+    };
+
+    let close = () =>
+      JsUtil.delay(0.0, () =>
+        Js_of_ocaml.(
+          Js.Opt.iter(Dom_html.document##.activeElement, el =>
+            ignore(Js.Unsafe.coerce(el)##blur())
+          )
+        )
+      );
+
+    let view =
+        (~classes, ~title, {choices, written, choose}: t, opener: Node.t) => {
+      let item = (~title, label, relation) =>
+        Node.div(
+          ~attrs=[
+            Attr.classes(
+              ["relation-choice"]
+              @ (
+                Option.equal(Relation.equal, relation, written)
+                  ? ["chosen"] : []
+              ),
+            ),
+            Attr.title(title),
+            Attr.on_click(_ => {
+              close();
+              choose(relation);
+            }),
+          ],
+          label,
+        );
+      let choice = r =>
+        item(
+          ~title="Write " ++ Relation.token(r) ++ " before the step",
+          [
+            div_c("relation-glyph", [Node.text(Relation.glyph(r))]),
+            Node.text(Relation.token(r)),
+          ],
+          Some(r),
+        );
+      let infer =
+        item(
+          ~title="Leave the relation to be inferred",
+          [Node.text("infer")],
+          None,
+        );
+      Node.div(
+        ~attrs=[
+          Attr.classes(classes @ ["has-menu"]),
+          Attr.create("tabindex", "0"),
+          Attr.title(title),
+        ],
+        [
+          opener,
+          div_c(
+            "relation-menu",
+            List.map(~f=choice, choices) @ (written == None ? [] : [infer]),
+          ),
+        ],
+      );
+    };
+  };
+
   /* One row's chrome: the goal it starts from, then the step to the next
    * row. A plain step is the line between the two rows, with its lozenge
    * (the justification and a delete button) on it. A step with goals of
@@ -1284,24 +1357,28 @@ module View = {
      * holds) and lands before the popup hides. */
     /* A relation between two goals, in the `≡` slot. Black when written,
      * grey when inferred, with a `?` when the goal below it is still to
-     * reach. */
+     * reach. With a menu, a click on it opens the relations its step can
+     * be written with. */
     let glyph =
         (
           ~hidden=false,
           ~pending=false,
+          ~menu: option(RelationMenu.t)=None,
           {relation, written, wrong}: Rows.relation_to_above,
-        ) =>
-      Node.div(
-        ~attrs=[
-          Attr.classes(
-            ["equiv"]
-            @ (written ? ["written"] : [])
-            @ (wrong ? ["wrong"] : [])
-            @ (hidden ? ["equiv-hidden"] : []),
-          ),
-        ],
-        [Node.text(Relation.glyph(relation) ++ (pending ? "?" : ""))],
-      );
+        ) => {
+      let text = Node.text(Relation.glyph(relation) ++ (pending ? "?" : ""));
+      let classes =
+        ["equiv"]
+        @ (written ? ["written"] : [])
+        @ (wrong ? ["wrong"] : [])
+        @ (hidden ? ["equiv-hidden"] : []);
+      switch (menu) {
+      | Some(menu) when !hidden =>
+        RelationMenu.view(~classes, ~title="Change the relation", menu, text)
+      | Some(_)
+      | None => Node.div(~attrs=[Attr.classes(classes)], [text])
+      };
+    };
 
     let lozenge = (~popup: list(Node.t), label: Node.t) =>
       switch (popup) {
@@ -1335,6 +1412,7 @@ module View = {
           /* How the goal relates to the one above it, and whether the
            * relation is written or inferred. */
           ~relation: Rows.relation_to_above=Rows.equal,
+          ~relation_menu: option(RelationMenu.t)=None,
           /* The program is being checked again: drawn faded if the check
            * takes a while. */
           ~checking: bool=false,
@@ -1381,7 +1459,12 @@ module View = {
         div_c(
           "step-display",
           [
-            glyph(~hidden=!show_equiv, ~pending, relation),
+            glyph(
+              ~hidden=!show_equiv,
+              ~pending,
+              ~menu=relation_menu,
+              relation,
+            ),
             div_c("step-output", [editor_view]),
           ]
           @ transition_in_display,
@@ -1854,33 +1937,28 @@ module View = {
 
     let keycap = name => div_c("box-key", [Node.text(name)]);
 
-    /* The relation the box's steps are written with: faded while only
-     * offered, until a click makes it real; a click on a real one takes
-     * it away. */
+    /* The relation the box writes before its steps, faded while only
+     * offered. A click opens the relations to choose from. */
     let prefix_view =
         (
           ~inject: Update.action => Ui_effect.t(unit),
           ~offered: option(Relation.t),
           goal: Picker.Goal.t,
         ) => {
-      let view = (~written, relation, title) =>
-        Node.div(
-          ~attrs=[
-            Attr.classes(["box-prefix"] @ (written ? ["written"] : [])),
-            Attr.title(title),
-            Attr.on_click(_ =>
-              inject(Prefix(written ? None : Some(relation)))
-            ),
-          ],
-          [Node.text(Relation.token(relation))],
+      let view = (~written, relation) =>
+        RelationMenu.view(
+          ~classes=["box-prefix"] @ (written ? ["written"] : []),
+          ~title="Choose the relation the box writes its steps with",
+          {
+            choices: Rows.choices(goal.asked),
+            written: goal.prefix,
+            choose: r => inject(Prefix(r)),
+          },
+          Node.text(Relation.token(relation)),
         );
       switch (goal.prefix, offered) {
-      | (Some(r), _) => [
-          view(~written=true, r, "Steps are written with this prefix"),
-        ]
-      | (None, Some(r)) => [
-          view(~written=false, r, "Write steps with this prefix"),
-        ]
+      | (Some(r), _) => [view(~written=true, r)]
+      | (None, Some(r)) => [view(~written=false, r)]
       | (None, None) => []
       };
     };
@@ -2675,6 +2753,18 @@ module View = {
         : list(Node.t) => {
       let relation = Rows.relation_to_above(above);
       let first_in_chain = Option.is_none(above);
+      let relation_menu: option(RelationMenu.t) =
+        switch (above) {
+        | Some({kind: Step(_), entry: Some(entry), step, _}) =>
+          Some({
+            choices: Rows.choices(entry.asked),
+            written: relation.written ? Some(relation.relation) : None,
+            choose: r => edit_syntax(Picker.Patches.relate(step, r)),
+          })
+        | Some({kind: Step(_), entry: None, _})
+        | Some({kind: Hole | End, _})
+        | None => None
+        };
       switch (row.kind) {
       /* With history off, only the rows where the proof continues show. */
       | Step(_) when !globals.settings.core.evaluation.stepper_history => []
@@ -2743,6 +2833,7 @@ module View = {
           ~status,
           ~show_equiv=!first_in_chain && Model.find(row.key, model) != None,
           ~relation,
+          ~relation_menu,
           ~after_broken=prev_broken != None,
           ~blocked_note=?unreached_note(unreached),
           ~checking=checking(row),
@@ -2900,6 +2991,7 @@ module View = {
             ~status,
             ~show_equiv=!first_in_chain,
             ~relation,
+            ~relation_menu,
             ~after_broken=prev_broken != None,
             ~blocked_note=?unreached_note(unreached),
             ~pending=unproven,

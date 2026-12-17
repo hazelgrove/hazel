@@ -144,6 +144,19 @@ module Patches = {
       )
     };
 
+  /* Writes `relation` before the step, in place of any written there, or
+   * takes it away. */
+  let relate = (step: Proof.t, relation: option(Relation.t)): patch => {
+    let bare = Proof.unrelated(step);
+    EditorTransform.mk_proof_patch(
+      ~target_id=Proof.rep_id(step),
+      switch (relation) {
+      | Some(r) => Proof.fresh(Related(r, bare))
+      | None => bare
+      },
+    );
+  };
+
   /* Splices the step out of its chain, `;` and all, or leaves a hole
    * when it is the whole proof, so the text reads as if the step had
    * never been written. */

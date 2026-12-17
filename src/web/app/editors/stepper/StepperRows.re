@@ -433,6 +433,15 @@ let asked = (row: t): option(Relation.t) =>
   | None => Some(ImpliedBy)
   };
 
+/* The relations a step asked for `asked` can be written with. Asked for
+ * nothing, as on a part no law lifts a step out of, a step has to be
+ * `==`. */
+let choices = (asked: option(Relation.t)): list(Relation.t) =>
+  switch (asked) {
+  | Some(asked) => List.filter(Relation.all, ~f=r => Laws.fits(r, asked))
+  | None => [Equal]
+  };
+
 /* The relation a row's write box offers to write before its steps: one
  * its hole asks for that an equal step doesn't show, as a focus on an Int
  * part asks for `>=`; or `<==` after a written `<==`. */

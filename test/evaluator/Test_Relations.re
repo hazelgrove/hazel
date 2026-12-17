@@ -562,8 +562,9 @@ let test_box_offers_implied_by_after_one = () => {
   );
 };
 
-/* The box's prefix keeps the steps it offers to those that relate by
- * it. */
+/* A step in a focus on an Int part can be written with `==` or the
+ * order the part needs; the box's prefix keeps the steps it offers to
+ * those that relate by it. */
 let test_prefix_filters_steps = () => {
   let f =
     Fixture.mk(
@@ -571,6 +572,12 @@ let test_prefix_filters_steps = () => {
       ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do ? end in t|},
     );
   let goal = Fixture.goal(f, hole_row(f));
+  check(
+    bool,
+    "the choices",
+    true,
+    Rows.choices(goal.asked) == [Equal, Ge, Gt],
+  );
   let rewrite_sq =
     Proof.fresh(
       Picker.Terms.axiom_step(~direction=Util.Direction.Left, ~equality="sq"),
@@ -587,6 +594,45 @@ let test_prefix_filters_steps = () => {
     != None;
   check(bool, "with >=", true, checks(Some(Ge)));
   check(bool, "not with >", false, checks(Some(Gt)));
+};
+
+/* Choosing a relation from a step's glyph writes it before the step, in
+ * place of any there, or takes it away. */
+let test_relate_rewrites_the_prefix = () => {
+  let step = Proof.fresh(EvalStep);
+  let written = (patch: Haz3lcore.EditorTransform.patch) =>
+    switch (patch) {
+    | ProofPatch({replacement, _}) => replacement
+    | ExpPatch(_)
+    | ProofRemovePatch(_) => Alcotest.fail("expected a step written")
+    };
+  /* The relation written before `step`, which stays as it was. */
+  let relation = (p: Proof.t) =>
+    if (phys_equal(p, step)) {
+      None;
+    } else if (phys_equal(Proof.unrelated(p), step)) {
+      switch (p.term) {
+      | Related(r, _) => Some(r)
+      | _ => None
+      };
+    } else {
+      Alcotest.fail("the step itself was rewritten");
+    };
+  let related = written(Picker.Patches.relate(step, Some(Ge)));
+  check(bool, "wrapped", true, relation(related) == Some(Ge));
+  check(
+    bool,
+    "replaced",
+    true,
+    relation(written(Picker.Patches.relate(related, Some(Gt))))
+    == Some(Gt),
+  );
+  check(
+    bool,
+    "taken away",
+    true,
+    relation(written(Picker.Patches.relate(related, None))) == None,
+  );
 };
 
 let tests = (
@@ -717,6 +763,11 @@ let tests = (
       "the box's prefix filters its steps",
       `Quick,
       test_prefix_filters_steps,
+    ),
+    test_case(
+      "choosing a relation rewrites the step's prefix",
+      `Quick,
+      test_relate_rewrites_the_prefix,
     ),
   ],
 );
