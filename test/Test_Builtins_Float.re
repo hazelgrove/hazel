@@ -98,16 +98,31 @@ let mod_tests = [
       ("float_mod(7.5, -2.)", 1.5, call2("float_mod", 7.5, -2.)),
     ],
   ),
-  /* float_mod is fractional(m /. n) *. n, so its non-finite cases follow
-     that formula rather than C's fmod (Stdlib.mod_float gives nan for
-     infinity mod 2. and 7. for 7. mod infinity). */
+  /* float_mod uses IEEE fmod (Float.mod_float), except on zero divisors which
+     still produce a DivideByZero error hole. These pin both the IEEE
+     non-finite rules and finite cases where the old fractional(m /. n) *. n
+     formula lost precision (giving 0., 1.5, and 1 ULP low respectively). */
+  pins(
+    "float_mod precision on large and non-dyadic finite inputs",
+    [
+      ("float_mod(1e20, 3.)", 1., call2("float_mod", 1e20, 3.)),
+      ("float_mod(1e16 +. 1., 3.)", 1., call2("float_mod", 1e16 +. 1., 3.)),
+      (
+        "float_mod(0.3, 0.1)",
+        0.3 -. 2. *. 0.1,
+        call2("float_mod", 0.3, 0.1),
+      ),
+    ],
+  ),
   pins(
     "float_mod with nan and infinities",
     [
       ("float_mod(nan, 2.)", nan, call2("float_mod", nan, 2.)),
       ("float_mod(7., nan)", nan, call2("float_mod", 7., nan)),
-      ("float_mod(infinity, 2.)", 0., call2("float_mod", inf, 2.)),
-      ("float_mod(7., infinity)", nan, call2("float_mod", 7., inf)),
+      ("float_mod(infinity, 2.)", nan, call2("float_mod", inf, 2.)),
+      ("float_mod(neg_infinity, 2.)", nan, call2("float_mod", neg_inf, 2.)),
+      ("float_mod(7., infinity)", 7., call2("float_mod", 7., inf)),
+      ("float_mod(7., neg_infinity)", 7., call2("float_mod", 7., neg_inf)),
     ],
   ),
   test_case("float_mod by either zero is a divide-by-zero error", `Quick, () =>
