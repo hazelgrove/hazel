@@ -137,7 +137,12 @@
           el.addEventListener("transitionend", function () {
             if (el.classList.contains("fade")) el.remove();
           });
-          setTimeout(function () { el.classList.add("fade"); }, 8000);
+          setTimeout(function () {
+            el.classList.add("fade");
+            /* With transitions off, transitionend never comes: remove the
+               list once the fade (1.5 s, loading.css) would have ended. */
+            setTimeout(function () { el.remove(); }, 1600);
+          }, 8000);
         };
         /* The editor replaces the loading screen: that frame is drawn right
            after the next animation frame callback, which ends the list (and

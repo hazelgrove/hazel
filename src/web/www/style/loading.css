@@ -152,4 +152,5 @@
 
 #load-timeline.fade {
   opacity: 0;
+  pointer-events: none; /* a fading list must not take the page's clicks */
 }
