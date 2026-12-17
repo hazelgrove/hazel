@@ -229,7 +229,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         );
       | CaretBase.Inner(an) =>
         let locator =
-          Move.shard_locator(Selection.anchor_piece(z.selection));
+          Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
         let z = Zipper.directional_unselect(Left, z);
         Some(
           Move.canonicalize_inner_unselect(
@@ -289,7 +289,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           };
         if (crossover_at_edge) {
           let locator =
-            Move.shard_locator(Selection.anchor_piece(z.selection));
+            Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
           let z = Zipper.directional_unselect(Left, z);
           Some(
             Move.canonicalize_inner_unselect(
@@ -719,7 +719,7 @@ let is_rule_tile =
  * Module items are elaborated as nested Lets, so they need
  * special handling to avoid escalating between siblings. */
 let has_mod_cls = (id, info_map) =>
-  switch (Id.Map.find_opt(id, info_map)) {
+  switch (Id.Map.find(info_map, id)) {
   | Some(
       Language.Statics.Info.InfoExp({
         cls: Mod(ModLet | ModType | ModuleMod | ModExp),
@@ -727,7 +727,16 @@ let has_mod_cls = (id, info_map) =>
       }),
     ) =>
     true
-  | _ => false
+  | Some(
+      Language.Statics.Info.(
+        InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_)
+      ),
+    )
+  | None => false
   };
 
 /* Check if from_id is the body of the definition at parent_id.
@@ -848,7 +857,7 @@ let select_enclosing_term =
         | None => false
         };
       if (sel_matches) {
-        let* info = Id.Map.find_opt(root_id, info_map);
+        let* info = Id.Map.find(info_map, root_id);
         let* parent_id = Language.Info.ancestors_of(info) |> ListUtil.hd_opt;
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {
@@ -951,4 +960,9 @@ let to_end: t => t = Zipper.do_to_extreme(local(Right));
 let all = (z: t): t => z |> Move.to_start |> to_end;
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
-  Zipper.do_until_linebreak(local(d), d, z);
+  Zipper.do_until_text_linebreak(
+    (d, z) =>
+      Zipper.multiline_step(d, z) ? local_by_char(d, z) : local(d, z),
+    d,
+    z,
+  );

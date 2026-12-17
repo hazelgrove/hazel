@@ -11,6 +11,7 @@ module Model = {
   type snapshot = {
     page: state,
     group: int,
+    focus: option(Haz3lcore.FocusEffect.snapshot),
   };
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -80,10 +81,11 @@ module Update = {
   /* Move the same snapshots as repeated shortcuts, but log, calculate and
      render only once. A jump across settings and code must retain all the
      requests for autosave, recalculation and scrolling. */
-  let navigate = (~undo, steps, model: Model.t): Updated.t(Model.t) => {
+  let navigate = (~undo, ~focus, steps, model: Model.t): Updated.t(Model.t) => {
     let rec move =
             (
               remaining,
+              focus,
               acc: Updated.t(Model.state),
               source: list(Model.entry),
               dest,
@@ -97,6 +99,7 @@ module Update = {
             model: {
               ...entry.model,
               page: acc.model,
+              focus,
             },
           },
           ...dest,
@@ -110,6 +113,23 @@ module Update = {
           logged: acc.logged || entry.logged,
         };
         if (remaining == 1) {
+          /* Keyboard controls in the panel retain their focus. Other
+             navigation restores the final snapshot after rendering. */
+          let panel_has_focus =
+            Js_of_ocaml.(
+              try(
+                Js.Opt.test(
+                  Dom_html.document##querySelector(
+                    Js.string(".edit-history :focus"),
+                  ),
+                )
+              ) {
+              | _ => false
+              }
+            );
+          if (!panel_has_focus) {
+            Haz3lcore.FocusEffect.restore(entry.model.focus);
+          };
           {
             ...next,
             model:
@@ -121,7 +141,7 @@ module Update = {
               },
           };
         } else {
-          move(remaining - 1, next, rest, dest);
+          move(remaining - 1, entry.model.focus, next, rest, dest);
         };
       };
     if (steps <= 0) {
@@ -129,8 +149,8 @@ module Update = {
     };
     let initial = Updated.return_quiet(model.current);
     undo
-      ? move(steps, initial, model.undo_stack, model.redo_stack)
-      : move(steps, initial, model.redo_stack, model.undo_stack);
+      ? move(steps, focus, initial, model.undo_stack, model.redo_stack)
+      : move(steps, focus, initial, model.redo_stack, model.undo_stack);
   };
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -142,12 +162,13 @@ module Update = {
         action: t,
         model: Model.t,
       )
-      : Updated.t(Model.t) =>
+      : Updated.t(Model.t) => {
+    let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
-    | Globals(Undo) => navigate(~undo=true, 1, model)
-    | Globals(Redo) => navigate(~undo=false, 1, model)
-    | Globals(UndoSteps(n)) => navigate(~undo=true, n, model)
-    | Globals(RedoSteps(n)) => navigate(~undo=false, n, model)
+    | Globals(Undo) => navigate(~undo=true, ~focus, 1, model)
+    | Globals(Redo) => navigate(~undo=false, ~focus, 1, model)
+    | Globals(UndoSteps(n)) => navigate(~undo=true, ~focus, n, model)
+    | Globals(RedoSteps(n)) => navigate(~undo=false, ~focus, n, model)
     | action =>
       let current =
         Page.Update.update(
@@ -176,6 +197,7 @@ module Update = {
             model: {
               page: model.current,
               group: typing_group,
+              focus,
             },
             history_label:
               Some(
@@ -213,6 +235,7 @@ module Update = {
         };
       };
     };
+  };
 
   let calculate =
       (

@@ -338,7 +338,8 @@ let has_char_selection = (z: t): bool =>
   && (
     switch (char_selection_offsets(z)) {
     | (None, None) => false
-    | _ => true
+    | (Some(_), _)
+    | (_, Some(_)) => true
     }
   );
 
@@ -601,6 +602,12 @@ let normalize_char_selection = (z: t): t =>
       };
     };
   };
+
+/* Typing or pasting over a selection: keep the unselected characters of a
+ * char-level selection, then delete the selected pieces. Shared by Insert
+ * and Perform's Paste so the two stay in step. */
+let normalize_and_destroy_selection = (z: t): t =>
+  normalize_char_selection(z) |> destroy_selection;
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
@@ -1067,14 +1074,9 @@ module Caret = {
       }
     };
 
-  /* Compute inner offset using a known token (avoids generalized_neighbor
-   * which unselects and gives wrong results during char-level selection). */
-  let inner_offset_for_token = (idx: int, token: Token.t): int =>
-    token_offset(token, idx);
-
-  /* Like inner_offset_for_token but counts GRAPHEMES, not display columns: a
-     wide char (e.g. an emoji) is one grapheme but two columns. Used for
-     clipboard text slicing, where the column count would over-trim. */
+  /* Inner offset in GRAPHEMES, not display columns: a wide char (e.g. an
+     emoji) is one grapheme but two columns. Used for clipboard text
+     slicing, where the column count would over-trim. */
   let inner_grapheme_offset = (idx: int): int => idx + 1;
 
   /* Grid position of the caret */
@@ -1094,94 +1096,146 @@ module Caret = {
       /* Always use the first shard to get origin */
       let p = List.hd_exn(seg);
       let m = Measured.find_p(~msg="caret_point_charsel", p, measured);
-      let offset =
-        switch (Piece.token_of(focus_piece)) {
-        | Some(tok) => inner_offset_for_token(idx, tok)
-        | None => idx + 1
-        };
-      {
-        row: m.origin.row,
-        col: m.origin.col + offset,
+      switch (Piece.token_of(focus_piece)) {
+      | Some(tok) => Measured.point_in_token(m, tok, idx + 1)
+      | None => Point.add(m.origin, Point.mk(~row=0, ~col=idx + 1))
       };
-    | _ =>
-      let Point.{row, col} = base_point(measured, z);
-      {
-        row,
-        col: col + offset(z),
-      };
+    | (Inner(idx), []) =>
+      switch (generalized_neighbor(Right, z)) {
+      | Some(p) =>
+        switch (Piece.token_of(p)) {
+        | Some(tok) =>
+          Measured.point_in_token(Measured.find_p(p, measured), tok, idx + 1)
+        | None =>
+          Point.add(
+            base_point(measured, z),
+            Point.mk(~row=0, ~col=offset(z)),
+          )
+        }
+      | None =>
+        Point.add(
+          base_point(measured, z),
+          Point.mk(~row=0, ~col=offset(z)),
+        )
+      }
+    | (Outer, _) => base_point(measured, z)
     };
 
   type t = ZipperBase.caret;
 };
 
-/* Compute character offsets to trim from the left and right ends
- * of the printed selection content string. Returns (left_chars_to_skip,
- * right_chars_to_skip). */
-let selection_trim_offsets = (z: t): (int, int) => {
-  let left_trim = (inner_n, content, focus) => {
-    let p =
-      switch ((focus: Direction.t)) {
-      | Right => List.hd_exn(content)
-      | Left => ListUtil.last(content)
-      };
-    let shard = List.hd_exn(Piece.disassemble(p));
-    switch (Piece.token_of(shard)) {
-    | Some(_) => Caret.inner_grapheme_offset(inner_n)
-    | None => 0
+/* The token containing an Inner caret, including a partial selection. */
+let caret_token = (z: t): option(Token.t) =>
+  switch (Selection.focus_piece(z.selection)) {
+  | Some(p) => Piece.token_of(p)
+  | None => neighbor_token(Right, z)
+  };
+
+/* Caret (and any selection) within one string or quoted label, where an
+   inserted linebreak would split the token. */
+let within_string_or_label = (z: t): bool =>
+  switch (z.caret, z.selection.content, caret_token(z)) {
+  | (Inner(_), [] | [_], Some(t)) =>
+    Token.is_string(t) || Token.is_quoted_label(t)
+  | _ => false
+  };
+
+let text_linebreak_on = (d: Direction.t, z: t): bool =>
+  switch (z.caret, caret_token(z)) {
+  | (Inner(idx), Some(token)) when String.contains(token, '\n') =>
+    let (before, after) = Token.split_nth(token, idx + 1);
+    switch (d) {
+    | Left => String.is_suffix(before, ~suffix="\n")
+    | Right => String.is_prefix(after, ~prefix="\n")
+    };
+  | _ => linebreak_on(d, generalized_neighbors(z))
+  };
+
+/* Token-wise Home/End remains cheap on code; within multiline comments
+   the caller steps by grapheme so internal line boundaries are reachable. */
+let rec do_until_text_linebreak = (step, d: Direction.t, z: t): option(t) =>
+  if (text_linebreak_on(d, z)) {
+    Some(z);
+  } else {
+    switch (step(d, z)) {
+    | None => Some(z)
+    | Some(next) => do_until_text_linebreak(step, d, next)
     };
   };
-  let right_trim = (inner_n, content, focus) => {
-    let p =
-      switch ((focus: Direction.t)) {
-      | Right => ListUtil.last(content)
-      | Left => List.hd_exn(content)
-      };
-    let seg = Piece.disassemble(p);
-    let last_shard = ListUtil.last(seg);
-    switch (Piece.token_of(last_shard)) {
-    | Some(tok) =>
-      let tok_len = Unicode.length(tok);
-      tok_len - Caret.inner_grapheme_offset(inner_n);
-    | None => 0
+
+let multiline_step = (d: Direction.t, z: t): bool => {
+  let token =
+    switch (z.caret) {
+    | Inner(_) => caret_token(z)
+    | Outer => neighbor_token(d, z)
     };
-  };
-  let content = z.selection.content;
-  /* When smart_rounded, the anchor displays at its piece's outer
-   * boundary, so no trim from that side. */
-  let effective_anchor_caret: CaretBase.t =
-    z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
-  switch (z.selection.focus) {
-  | Right => (
-      switch (effective_anchor_caret) {
-      | CaretBase.Inner(n) => left_trim(n, content, Right)
-      | CaretBase.Outer => 0
-      },
-      switch (z.caret) {
-      | Inner(n) => right_trim(n, content, Right)
-      | Outer => 0
-      },
-    )
-  | Left => (
-      switch (z.caret) {
-      | Inner(n) => left_trim(n, content, Left)
-      | Outer => 0
-      },
-      switch (effective_anchor_caret) {
-      | CaretBase.Inner(n) => right_trim(n, content, Left)
-      | CaretBase.Outer => 0
-      },
-    )
+  switch (token) {
+  | Some(token) => String.contains(token, '\n') && Token.is_comment(token)
+  | None => false
   };
 };
 
+/* Compute character offsets to trim from the left and right ends
+ * of the printed selection content string. Returns (left_chars_to_skip,
+ * right_chars_to_skip). `printed` is the segment actually printed, when
+ * it differs from selection.content only in its multiline comments' row
+ * indentation (Printer.copied_segment): Inner offsets index the boundary
+ * tokens of selection.content, so they are realigned onto `printed`. */
+let selection_trim_offsets =
+    (~printed: option(Segment.t)=?, z: t): (int, int) => {
+  let content = z.selection.content;
+  let printed = Option.value(printed, ~default=content);
+  let boundary = (side: Direction.t, seg: Segment.t): option(Token.t) => {
+    let p =
+      switch (side) {
+      | Left => List.hd_exn(seg)
+      | Right => ListUtil.last(seg)
+      };
+    let shards = Piece.disassemble(p);
+    Piece.token_of(
+      switch (side) {
+      | Left => List.hd_exn(shards)
+      | Right => ListUtil.last(shards)
+      },
+    );
+  };
+  /* Graphemes of the printed boundary token before the Inner(n) caret,
+     and that token's length */
+  let split = (inner_n, side: Direction.t) =>
+    switch (boundary(side, content), boundary(side, printed)) {
+    | (Some(tok), Some(printed_tok)) =>
+      let k = Caret.inner_grapheme_offset(inner_n);
+      Some((
+        String.equal(tok, printed_tok)
+          ? k : Token.realign_offset(~before=tok, ~after=printed_tok, k),
+        Unicode.length(printed_tok),
+      ));
+    | (None, _)
+    | (_, None) => None
+    };
+  let (left, right) = char_selection_offsets(z);
+  (
+    switch (Option.bind(left, ~f=n => split(n, Left))) {
+    | Some((k, _)) => k
+    | None => 0
+    },
+    switch (Option.bind(right, ~f=n => split(n, Right))) {
+    | Some((k, len)) => len - k
+    | None => 0
+    },
+  );
+};
+
 /* Trim a printed selection string to account for char-level
- * boundaries. Takes the full printed text of selection.content
- * and trims characters from both ends as needed. */
-let trim_selected_text = (z: t, full: string): string =>
+ * boundaries. Takes the full printed text of `printed` (default
+ * selection.content; see selection_trim_offsets) and trims characters
+ * from both ends as needed. */
+let trim_selected_text =
+    (~printed: option(Segment.t)=?, z: t, full: string): string =>
   if (Selection.is_empty(z.selection)) {
     "";
   } else {
-    let (l, r) = selection_trim_offsets(z);
+    let (l, r) = selection_trim_offsets(~printed?, z);
     let total = Unicode.length(full);
     let len = total - l - r;
     if (len <= 0) {
@@ -1207,7 +1261,11 @@ let do_towards_point =
 
   let is_at_side_of_row = (d: Direction.t, z: t) => {
     let Point.{row, col} = caret_point(z);
-    switch (move(d, z)) {
+    /* Use the same caret step as the search. A structural move preserves
+     * Inner's character offset while changing its token, which can both
+     * miss a comment's internal row boundary and index past the next token
+     * when clicking beyond a short or blank continuation line. */
+    switch (f(d, z)) {
     | None => true
     | Some(z) =>
       let Point.{row: rowp, col: colp} = caret_point(z);
@@ -1325,15 +1383,12 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
       switch (anchor_caret) {
       | CaretBase.Outer => Some(m.origin)
       | CaretBase.Inner(idx) =>
-        let offset =
-          switch (Piece.token_of(anchor_piece)) {
-          | Some(tok) => Caret.inner_offset_for_token(idx, tok)
-          | None => idx + 1
-          };
-        Some({
-          row: m.origin.row,
-          col: m.origin.col + offset,
-        });
+        Some(
+          switch (Piece.token_of(p)) {
+          | Some(tok) => Measured.point_in_token(m, tok, idx + 1)
+          | None => Point.add(m.origin, Point.mk(~row=0, ~col=idx + 1))
+          },
+        )
       };
     | Left =>
       /* Anchor is at the RIGHT end */
@@ -1342,11 +1397,6 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
       switch (anchor_caret) {
       | CaretBase.Outer => Some(m.last)
       | CaretBase.Inner(idx) =>
-        let offset =
-          switch (Piece.token_of(anchor_piece)) {
-          | Some(tok) => Caret.inner_offset_for_token(idx, tok)
-          | None => idx + 1
-          };
         let p_first = List.hd_exn(seg);
         let m_first =
           Measured.find_p(
@@ -1354,10 +1404,12 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
             p_first,
             measured,
           );
-        Some({
-          row: m_first.origin.row,
-          col: m_first.origin.col + offset,
-        });
+        Some(
+          switch (Piece.token_of(p_first)) {
+          | Some(tok) => Measured.point_in_token(m_first, tok, idx + 1)
+          | None => Point.add(m_first.origin, Point.mk(~row=0, ~col=idx + 1))
+          },
+        );
       };
     };
   };
