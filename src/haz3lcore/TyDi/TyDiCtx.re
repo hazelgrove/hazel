@@ -149,7 +149,8 @@ let bound_qualified =
                 | Some((label, field_ty))
                     when Typ.is_consistent(ctx, ty_expect, field_ty) =>
                   Some({
-                    content: name ++ "." ++ label,
+                    content:
+                      name ++ "." ++ Token.quote_label_when_necessary(label),
                     strategy: Exp(Common(FromCtx(field_ty))),
                   })
                 | _ => None
@@ -183,7 +184,11 @@ let bound_qualified_aps =
                       Typ.is_consistent(ctx, ty_expect, ty_out)
                       && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
                   Some({
-                    content: name ++ "." ++ label ++ "(",
+                    content:
+                      name
+                      ++ "."
+                      ++ Token.quote_label_when_necessary(label)
+                      ++ "(",
                     strategy: Exp(Common(FromCtxAp(ty_out))),
                   })
                 | _ => None
@@ -282,7 +287,8 @@ let suggest_lookahead_variable =
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(ty))
       @ List.map(~f=restrategize("::"), exp_refs(ty))
-    | Prod([ty, ...tys]) =>
+    | Prod([entry, ...tys]) =>
+      let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
       List.map(~f=restrategize(" )" ++ commas), exp_aps(ty))
@@ -308,7 +314,8 @@ let suggest_lookahead_variable =
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))
-    | Prod([ty, ...tys]) =>
+    | Prod([entry, ...tys]) =>
+      let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
       List.map(~f=restrategize(" )" ++ commas), pat_aps(ty))

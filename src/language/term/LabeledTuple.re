@@ -1,19 +1,9 @@
 open Util;
 
-exception Exception;
-
 [@deriving (show({with_path: false}), sexp, yojson)]
 type label = string;
 
 let equal_label = String.equal;
-
-let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
-  (left, right) => {
-    switch (left, right) {
-    | (Some((s1, _)), Some((s2, _))) => equal_label(s1, s2)
-    | (_, _) => false
-    };
-  };
 
 let label_of = (get_label, e) => Option.map(get_label(e), ~f=fst);
 
@@ -159,7 +149,7 @@ let rec rearrange_base:
 /**
  * Rearranges the elements of the list to match up the labels and adds missing labels.
  * This function is essentially another way to call `rearrange_base` using raw lists.
- * It utilizes functions to extract labels from `TupLabels` and a constructor for new `TupLabels`.
+ * It takes functions to extract an item's label and a constructor for a newly labeled item.
  * The function maintains the same ids if possible, ensuring that the rearranged list
  * preserves the original structure as closely as possible while accommodating any new labels.
  */

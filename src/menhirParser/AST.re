@@ -73,6 +73,12 @@ type typ_provenance =
   | Internal
   | EmptyHole;
 
+/* A label as the parser reads it: a name, quoted or not, or a token of
+   another sort (the `1` of `(1="hello")`), which reads as an invalid label */
+type label_token =
+  | LabelName(string)
+  | IllSortedLabel(string);
+
 [@deriving (show({with_path: false}), sexp, eq)]
 type tpat =
   | InvalidTPat(string)
@@ -430,9 +436,9 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             BinExp(e1, op, e2);
           },
           {
-            let* e1 = self((n - 1) / 2);
-            let+ e2 = self((n - 1) / 2);
-            Dot(e1, e2);
+            let* e1 = self(n - 1);
+            let+ l = gen_label;
+            Dot(e1, Label(l));
           },
           {
             let* e1 = self((n - 1) / 2);
@@ -663,9 +669,9 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                 SumTyp(Array.to_list(sumterms));
               },
               {
-                let* t1 = self((n - 1) / 2);
-                let+ t2 = self((n - 1) / 2);
-                ProdProjection(t1, t2);
+                let* t1 = self(n - 1);
+                let+ l = gen_label;
+                ProdProjection(t1, LabelType(l));
               },
               {
                 let* t1 = self((n - 1) / 2);

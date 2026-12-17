@@ -1,116 +1,94 @@
-/* Shared helpers for labeled tuple statics logic.
-   These factor out the duplicated patterns in the Exp and Pat Tuple/TupLabel cases. */
+/* Labeled tuple statics shared by the Exp and Pat tuple cases. */
 
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 
-let decompose_label_mode = (ctx: Ctx.t, ana: Typ.t): (Typ.t, Typ.t) =>
-  switch (MatchedTyp.label(ctx, ana)) {
-  | Some((labmode, val_mode)) => (labmode, val_mode)
-  | _ => (Unknown(SynSwitch) |> Typ.temp, Unknown(Internal) |> Typ.temp)
-  };
-
-/* Validate a label name against expected/duplicate label lists.
-   Returns (elab_syn_ty, marks, is_invalid) for the label itself. */
-let validate_label_name =
+/* A tuple entry's label: the errors on it, and the label its entry has
+   in the tuple's type, as written. None leaves the entry unlabeled there:
+   only an explicitly unlabeled entry. A label the analyzed type lacks is
+   marked here; the tuple's own marks say what that does to its shape. A
+   malformed label is an unknown label in the type. */
+let check_label =
     (
-      ~name: string,
       ~expected_labels: option(list(string)),
       ~duplicate_labels: list(string),
+      l: Label.t,
     )
-    : (Typ.t, list(Mark.t), bool) =>
-  switch (expected_labels) {
-  | Some(expected) when !List.mem(expected, name, ~equal=String.equal) => (
-      SynTy.unknown_internal(),
-      [Mark.InvalidLabel(name, expected)],
-      true,
-    )
-  | _ =>
-    List.mem(duplicate_labels, name, ~equal=String.equal)
-      ? (
-        Label(name) |> Typ.temp,
-        [Mark.DuplicateLabel(name, Label(name) |> Typ.temp)],
-        false,
+    : (list(Mark.t), option(Label.t)) =>
+  switch (l.term) {
+  | Label(name) =>
+    switch (expected_labels) {
+    | Some(expected) when !List.mem(expected, name, ~equal=String.equal) => (
+        [Mark.InvalidLabel(name, expected)],
+        Some(Label.temp(Label(name))),
       )
-      : (Label(name) |> Typ.temp, [], false)
+    | _ =>
+      let marks =
+        List.mem(duplicate_labels, name, ~equal=String.equal)
+          ? [Mark.DuplicateLabel(name, Label(name) |> Typ.temp)] : [];
+      (marks, Some(Label.temp(Label(name))));
+    }
+  | ExplicitNonlabel => ([], None)
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_) => ([], Some(Label.temp(EmptyHole)))
   };
 
-/* The type of a labeled entry whose value has type `value_ty`. */
-let tup_label_type =
-    (~lab_name: option(string), ~label_is_empty_hole: bool, value_ty: Typ.t)
-    : Typ.t => {
-  let label: Typ.t =
-    switch (lab_name) {
-    | Some(name) => Label(name) |> Typ.temp
-    | None when label_is_empty_hole => Unknown(SynSwitch) |> Typ.temp
-    | None => Unknown(Internal) |> Typ.temp
-    };
-  TupLabel(label, value_ty) |> Typ.temp;
-};
-
-/* The syn type of a TupLabel node, given its value's syn type, and the marks
-   its label earns. */
-let tup_label_syn_type =
-    (
-      ~lab_name: option(string),
-      ~label_invalid: bool,
-      ~duplicate_labels: list(string),
-      ~value_ty: Typ.t,
-      ~label_is_empty_hole: bool,
-      ~malformed_source: Any.t,
-    )
-    : (Typ.t, list(Mark.t)) => {
-  let typ = tup_label_type(~lab_name, ~label_is_empty_hole, value_ty);
-  let error =
-      (~malformed_labels=[], ~duplicate_labels=[], ~invalid_labels=[], ()) =>
-    Mark.TupleLabelError({
-      malformed_labels,
-      duplicate_labels,
-      invalid_labels,
-      typ,
-    });
-  let marks =
-    switch (lab_name) {
-    | Some(name) when label_invalid => [error(~invalid_labels=[name], ())]
-    | Some(name) when List.mem(duplicate_labels, name, ~equal=String.equal) => [
-        error(~duplicate_labels=[name], ()),
-      ]
-    | Some(_) => []
-    | None when label_is_empty_hole => []
-    | None => [error(~malformed_labels=[malformed_source], ())]
-    };
-  (typ, marks);
-};
-
-/* Standalone TupLabel variant (no expected/duplicate labels to check) */
-let standalone_tup_label_syn_type =
-    (
-      ~lab_name: option(string),
-      ~value_ty: Typ.t,
-      ~label_is_empty_hole: bool,
-      ~malformed_source: Any.t,
-    )
-    : (Typ.t, list(Mark.t)) =>
-  tup_label_syn_type(
-    ~lab_name,
-    ~label_invalid=false,
-    ~duplicate_labels=[],
-    ~value_ty,
-    ~label_is_empty_hole,
-    ~malformed_source,
-  );
-
-/* Compute expected labels from an analysis type. */
-let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
+/* The known labels of the product [ana], if it is one, and how many of
+   its entries are open: an unknown one, or one with an unknown label (not
+   an explicitly unlabeled one), which may take any label */
+let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
   | Prod(ts) =>
-    Some(
+    let names =
       List.filter_map(
         ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
         ts,
-      ),
-    )
-  | _ => None
+      );
+    let open_entries =
+      List.count(ts, ~f=t =>
+        switch (Typ.match_tup_optional_label(t)) {
+        | Some((None, _)) => true
+        | Some((Some(_), _))
+        | None => false
+        }
+      );
+    Some((names, open_entries));
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
+/* The known labels of the product [ana], if it is one */
+let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
+  product_labels(ctx, ana) |> Option.map(~f=fst);
+
+/* The labels a tuple with the written [labels], analyzed against [ana],
+   may have, if they are known. An open entry of [ana] may take a label
+   [ana] lacks: while the tuple has no more such labels than [ana] has open
+   entries, this is None and the tuple's type says whether they fit. None
+   too when [ana] is not a product. */
+let expected_labels_of_ana =
+    (ctx: Ctx.t, ana: Typ.t, ~labels: list(string)): option(list(string)) =>
+  switch (product_labels(ctx, ana)) {
+  | Some((names, open_entries)) =>
+    let lacked =
+      List.count(labels, ~f=l => !List.mem(names, l, ~equal=String.equal));
+    open_entries > 0 && lacked <= open_entries ? None : Some(names);
+  | None => None
   };
 
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
@@ -134,9 +112,7 @@ let shape_mismatch_message =
     | List(_)
     | Arrow(_)
     | Sum(_)
-    | ExplicitNonlabel
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Rec(_)
@@ -194,98 +170,6 @@ let shape_mismatch_message =
   };
 };
 
-/* Expand per-occurrence duplicate labels from unique duplicates. */
-let expand_duplicate_labels =
-    (
-      ~match_tup_label: 'a => option((string, 'b)),
-      ~unique_duplicates: list(string),
-      items: list('a),
-    )
-    : list(string) =>
-  List.filter_map(
-    ~f=
-      item =>
-        switch (match_tup_label(item)) {
-        | Some((name, _))
-            when List.mem(unique_duplicates, name, ~equal=String.equal) =>
-          Some(name)
-        | _ => None
-        },
-    items,
-  );
-
-/* Compute invalid labels (labels not in the expected set). */
-let compute_invalid_labels =
-    (
-      ~match_tup_label: 'a => option((string, 'b)),
-      ~expected_labels: option(list(string)),
-      items: list('a),
-    )
-    : list(string) =>
-  switch (expected_labels) {
-  | None => []
-  | Some(expected) =>
-    List.filter_map(
-      ~f=
-        item =>
-          switch (match_tup_label(item)) {
-          | Some((name, _))
-              when !List.mem(expected, name, ~equal=String.equal) =>
-            Some(name)
-          | _ => None
-          },
-      items,
-    )
-  };
-
-/* Collect malformed label sources from children's TupleLabelError marks. */
-let collect_malformed_labels =
-    (
-      ~has_tup_label: 'info => bool,
-      ~get_marks: 'info => list(Mark.t),
-      infos: list('info),
-    )
-    : list(Any.t) =>
-  List.fold_left(
-    ~f=
-      (acc, info) =>
-        switch (has_tup_label(info), Mark.highest(get_marks(info))) {
-        | (true, Some(Mark.TupleLabelError({malformed_labels, _}))) =>
-          acc @ malformed_labels
-        | _ => acc
-        },
-    ~init=[],
-    infos,
-  );
-
-/* The syn type of a Tuple node, given its entries' syn types, and the
-   TupleLabelError mark its labels earn. */
-let tuple_syn_type =
-    (
-      ~duplicate_labels: list(string),
-      ~invalid_labels: list(string),
-      ~malformed_labels: list(Any.t),
-      ty_list: list(Typ.t),
-    )
-    : (Typ.t, list(Mark.t)) => {
-  let ty_list = Typ.remove_duplicate_labels(~duplicate_labels, ty_list);
-  let prod_ty = Prod(ty_list) |> Typ.temp;
-  let marks =
-    List.is_empty(malformed_labels)
-    && List.is_empty(duplicate_labels)
-    && List.is_empty(invalid_labels)
-      ? []
-      : [
-        Mark.TupleLabelError({
-          malformed_labels,
-          duplicate_labels,
-          invalid_labels,
-          typ: prod_ty,
-        }),
-      ];
-  (prod_ty, marks);
-};
-
 /* Apply inferred_label to an info record and update the map if needed.
    Works for both exp and pat by taking updater functions. */
 let apply_inferred_label_exp =
@@ -297,7 +181,7 @@ let apply_inferred_label_exp =
       ...info,
       inferred_label,
     };
-    let m = Map.add_info(IdTagged.ids(info.user_term), InfoExp(info), m);
+    let m = Map.add_info(Exp.info_ids(info.user_term), InfoExp(info), m);
     (info, m);
   | None => (info, m)
   };
@@ -311,7 +195,7 @@ let apply_inferred_label_pat =
       ...info,
       inferred_label,
     };
-    let m = Map.add_info(IdTagged.ids(info.user_term), InfoPat(info), m);
+    let m = Map.add_info(Pat.info_ids(info.user_term), InfoPat(info), m);
     (info, m);
   | None => (info, m)
   };

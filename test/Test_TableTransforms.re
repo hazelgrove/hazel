@@ -33,15 +33,10 @@ let assert_transforms = (transforms, expected_str) => {
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
   IdTagged.FreshGrammar.Exp.(
     list_lit(
-      List.map(
-        ~f=
-          fields =>
-            parens(
-              tuple(
-                List.map(~f=((l, v)) => tup_label(label(l), v), fields),
-              ),
-            ),
-        rows,
+      List.map(rows, ~f=fields =>
+        parens(
+          tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
+        )
       ),
     )
   );
@@ -304,7 +299,7 @@ let sort_tests = [
 
 let mk_list_ty = (cols: list((string, Typ.t))) =>
   IdTagged.FreshGrammar.Typ.(
-    list(prod(List.map(~f=((l, t)) => tup_label(label(l), t), cols)))
+    list(prod_entries(List.map(~f=((l, t)) => labeled(l, t), cols)))
   );
 
 let type_utility_tests = {

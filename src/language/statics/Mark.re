@@ -75,24 +75,15 @@ type t =
   | BadLabel(Any.t)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
-  | ExplicitNonlabel
   | TPatShadowsType(string, tpat_shadow_src)
   | TPatNotAVar(tpat_var_err)
   | TypFreeTypeVariable(string)
   | TypDuplicateConstructor(Constructor.t)
-  | TypDuplicateLabels(list(LabeledTuple.label), Typ.t)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
-  | TupleLabelError({
-      malformed_labels: list(Any.t),
-      duplicate_labels: list(LabeledTuple.label),
-      invalid_labels: list(LabeledTuple.label),
-      typ: Typ.t,
-    })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
   | CompareFun(Typ.t)
@@ -128,7 +119,8 @@ let highest = (marks: list(t)): option(t) =>
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
-  | Pat =>
+  | Pat
+  | Label =>
     switch (highest(marks)) {
     | Some(BadToken(_) | IsMulti) => true
     | _ => false
@@ -142,5 +134,11 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
         | _ => false,
       marks,
     )
-  | _ => false
+  | Drv(_)
+  | Any
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | MPat => false
   };

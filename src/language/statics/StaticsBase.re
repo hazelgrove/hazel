@@ -200,7 +200,7 @@ let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
     Map.add_info(
-      IdTagged.ids(info.user_term),
+      Exp.info_ids(info.user_term),
       InfoExp({
         ...info,
         marks,
@@ -214,7 +214,7 @@ let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
     Map.add_info(
-      IdTagged.ids(info.user_term),
+      Exp.info_ids(info.user_term),
       InfoExp({
         ...info,
         marks: info.marks @ extra,
@@ -224,33 +224,122 @@ let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
   | _ => m
   };
 
-let set_label_sort_exp = (m: Map.t, e: Exp.t, label_sort: bool): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
+/* Mark a label that has no mark yet; a marked one is left as it is */
+let mark_label_unless_marked = (m: Map.t, l: Label.t, mark: Mark.t): Map.t =>
+  switch (Map.lookup(Label.rep_id(l), m)) {
+  | Some(Info.InfoLabel(info)) when List.is_empty(info.marks) =>
     Map.add_info(
       IdTagged.ids(info.user_term),
-      InfoExp({
+      InfoLabel({
         ...info,
-        label_sort,
+        marks: [mark],
       }),
       m,
     )
-  | _ => m
+  | Some(
+      InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+      InfoTPat(_) |
+      InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
+  | None => m
   };
 
-let set_dot_labels_exp =
-    (m: Map.t, e: Exp.t, dot_labels: list(string)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      IdTagged.ids(info.user_term),
-      InfoExp({
-        ...info,
-        dot_labels,
-      }),
-      m,
-    )
-  | _ => m
+/* append_mark_exp for whichever sort `any` is; sorts without marks on their
+   info are left alone */
+let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
+  switch (any) {
+  | Exp(e) => append_mark_exp(m, e, extra)
+  | Pat(p) =>
+    switch (Map.lookup(Pat.rep_id(p), m)) {
+    | Some(Info.InfoPat(info)) =>
+      Map.add_info(
+        Pat.info_ids(info.user_term),
+        InfoPat({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
+  | Typ(t) =>
+    switch (Map.lookup(Typ.rep_id(t), m)) {
+    | Some(Info.InfoTyp(info)) =>
+      Map.add_info(
+        Typ.info_ids(info.user_term),
+        InfoTyp({
+          ...info,
+          marks: info.marks @ extra,
+          message: None,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
+  | Label(l) =>
+    switch (Map.lookup(Label.rep_id(l), m)) {
+    | Some(Info.InfoLabel(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoLabel({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | Some(
+        InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
+  | TPat(tp) =>
+    switch (Map.lookup(TPat.rep_id(tp), m)) {
+    | Some(Info.InfoTPat(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoTPat({
+          ...info,
+          marks: info.marks @ extra,
+          message: None,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => m
   };
 
 let map_m = (f, xs, m: Map.t) =>
@@ -302,7 +391,7 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
     Map.add_info(
-      IdTagged.ids(info.user_term),
+      Exp.info_ids(info.user_term),
       InfoExp({
         ...info,
         elab_syn_ty: new_syn_ty,
@@ -313,14 +402,6 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   | _ => m
   };
 
-/* Strip TupLabel(ExplicitNonlabel, _) wrappers on expectation. */
-let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
-  switch (ty_ana.term) {
-  | TupLabel({term: ExplicitNonlabel, _}, ana_inner) =>
-    ana_skip_explicit_nonlabel(ana_inner)
-  | _ => ty_ana
-  };
-
 /* Whether a list whose elements do not meet, so that it synthesizes
    `syn_no_meet`, is marked for it. In synthesis it is: nothing else gives
    its elements a type. Against an expectation its elements were each checked
@@ -328,19 +409,15 @@ let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
    expectation is not a list, and the mark says the list does not fit. */
 let should_emit_nomeet_mark =
     (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
-  let ana = ana_skip_explicit_nonlabel(ana);
   switch (ana.term) {
   | Unknown(SynSwitch) => true
-  | _ =>
-    Option.is_none(
-      Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
-    )
+  | _ => Option.is_none(Typ.meet(ctx, ana, syn_no_meet))
   };
 };
 
 let syn_ana_ok_common =
     (ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
-  let ana = ana_skip_explicit_nonlabel(ty_ana);
+  let ana = ty_ana;
   switch (ana.term) {
   | Unknown(SynSwitch) => Message.Syn(syn_ty)
   | _ =>
@@ -366,8 +443,8 @@ let syn_ana_ok_common =
 
 let expectation_mismatch_mark =
     (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): option(Mark.t) => {
-  let ana' = ana_skip_explicit_nonlabel(ana);
-  let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
+  let ana' = ana;
+  let syn' = elab_syn_ty;
   switch (ana'.term) {
   | Unknown(SynSwitch) => None
   | _ =>
@@ -493,9 +570,7 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Fun(_)
     | TypFun(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -592,8 +667,6 @@ module type ExpressionStatics = {
       ~message: Message.t=?,
       ~label_inference: option(Info.label_inference(Info.exp))=?, // TODO[Matt]: combine with message
       ~inferred_label: option(string)=?,
-      ~label_sort: bool=?,
-      ~dot_labels: list(string)=?,
       ~mark_mismatch: bool=?,
       Map.t
     ) =>

@@ -28,12 +28,6 @@ let match_pattern =
   | EmptyHole
   | MultiHole(_)
   | Wild => Matches([])
-  | ExplicitNonlabel =>
-    raise(
-      Failure(
-        "PatternMatch ExplicitNonlabel should not show up since these are removed during elaboration",
-      ),
-    )
   | Atom(c) =>
     let V(value, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
@@ -58,16 +52,25 @@ let match_pattern =
     | None => IndetMatch
     }
   | Var(x) => Matches([(x, d)])
-  | Label(name) =>
+  | LabelLit(name) =>
     let* name' = Unboxing.unbox(Label, d);
     LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
-  | TupLabel(_, x) =>
-    let* x' = Unboxing.unbox(TupLabel(dp), d);
-    recur(x, x');
   | Tuple(ps) =>
-    let* ds = Unboxing.unbox(Tuple(List.length(ps)), d);
-    List.map2_exn(ps, ds, ~f=recur)
-    |> List.fold_left(~f=combine_result, ~init=Matches([]));
+    let* entries = Unboxing.unbox(TupleEntriesN(List.length(ps)), d);
+    /* A written unknown label cannot establish a required label match. */
+    let match_entry = (p: TupleEntry.t(Pat.t), entry: TupleEntry.t(DHExp.t)) =>
+      switch (TupleEntry.label_status(p), TupleEntry.label_status(entry)) {
+      | (UnknownLabel, _)
+      | (Named(_), UnknownLabel) => IndetMatch
+      | (Named(l), Named(l')) when !LabeledTuple.equal_label(l, l') =>
+        DoesNotMatch
+      | (Named(_), Named(_))
+      | (NoLabel, NoLabel | Named(_) | UnknownLabel)
+      | (Named(_), NoLabel) =>
+        recur(TupleEntry.value(p), TupleEntry.value(entry))
+      };
+    List.map2_exn(ps, entries, ~f=match_entry)
+    |> List.fold(~init=Matches([]), ~f=combine_result);
   | Parens(p)
   | Projector(_, p) => recur(p, d)
   | Asc(p, t1) =>

@@ -1101,15 +1101,15 @@ r + go(0)|};
   );
 };
 
-/* Statics-level invariant: distinct TupLabel siblings of an elaborated
- * Tuple must have distinct rep_ids. The IncrEval cache is keyed by
+/* Statics-level invariant: the values of an elaborated Tuple's labeled
+ * entries must have distinct rep_ids. The IncrEval cache is keyed by
  * rep_id; if two siblings collide on the same id, the cache silently
  * "last-write-wins" and one sibling's value gets returned for the
  * other's lookup whenever reuse fires below the parent.
  *
  * Regression for an earlier bug in Statics.uexp_to_info_map's Tuple arm:
- * the elaborated TupLabel was wrapped using the *outer Tuple's* rewrap
- * (the top-level shadow), so every elaborated TupLabel in a tuple
+ * each elaborated labeled entry was wrapped using the *outer Tuple's*
+ * rewrap (the top-level shadow), so every labeled entry in a tuple
  * inherited the Tuple's id. This test pins that down by checking the
  * elaboration directly, independent of the evaluator. */
 let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
@@ -1126,7 +1126,11 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
       }
     | _ => []
     };
-  let ids = List.map(~f=Exp.rep_id, rhs_tuple_elts);
+  let ids =
+    List.map(
+      ~f=entry => Exp.rep_id(TupleEntry.value(entry)),
+      rhs_tuple_elts,
+    );
   check(
     int,
     "RHS tuple has 2 elements after elaboration",
@@ -1137,7 +1141,7 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   | [id0, id1] =>
     check(
       bool,
-      "TupLabel siblings have distinct rep_ids (no cache-key collision)",
+      "labeled entries have distinct rep_ids (no cache-key collision)",
       true,
       !Id.equal(id0, id1),
     )
@@ -1212,7 +1216,7 @@ let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
   let rhs_inner = unwrap_parens(rhs);
   let (tuple_id, module_id, zero_id) =
     switch (rhs_inner.term) {
-    | Tuple([fst, snd]) =>
+    | Tuple([Unlabeled(fst), Unlabeled(snd)]) =>
       let module_id =
         switch (unwrap_parens(fst).term) {
         | Module(_) => Exp.rep_id(unwrap_parens(fst))
@@ -1666,7 +1670,7 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
   let provenance = pat =>
     IncrEval.pat_provenance(~source_id, ~flag=IncrEval.Clean, pat);
   let direct = provenance(x());
-  let tuple = provenance(Pat.fresh(Tuple([x()])));
+  let tuple = provenance(Pat.fresh(Tuple([Unlabeled(x())])));
   let list = provenance(Pat.fresh(ListLit([x()])));
   let cons = provenance(Pat.fresh(Cons(x(), Pat.fresh(Wild))));
   let some =
@@ -1688,6 +1692,18 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     "Tuple element provenance differs from cons-head provenance",
     false,
     IncrEval.equal_reuse_map(tuple, cons),
+  );
+  let labeled = label =>
+    provenance(
+      Pat.fresh(
+        Tuple([Labeled(IdTagged.IdTag.fresh(), Label.temp(label), x())]),
+      ),
+    );
+  check(
+    bool,
+    "An unknown label's provenance differs from an explicit `_`'s",
+    false,
+    IncrEval.equal_reuse_map(labeled(EmptyHole), labeled(ExplicitNonlabel)),
   );
 };
 
@@ -2003,7 +2019,7 @@ let tests = (
       test_pbt_regression_unit_pat_dup_label_dh_let,
     ),
     test_case(
-      "Tuple elab gives distinct rep_ids to TupLabel siblings",
+      "Tuple elab gives distinct rep_ids to labeled entries",
       `Quick,
       test_tuple_elab_gives_distinct_tuplabel_ids,
     ),

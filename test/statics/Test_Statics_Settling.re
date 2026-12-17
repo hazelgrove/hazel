@@ -7,13 +7,6 @@ let infos = (map: Statics.Map.t): list(Info.exp) =>
   Statics.Map.error_ids(map)
   |> List.filter_map(~f=id => Statics.Map.lookup_exp(id, map));
 
-let messages = (map: Statics.Map.t): list(string) =>
-  infos(map)
-  |> List.map(~f=(info: Info.exp) =>
-       Haz3lcore.ErrorPrint.string_of_marks(InfoExp(info), info.marks)
-     )
-  |> List.sort(~compare=String.compare);
-
 /* The marked nodes' messages are `expected`, in any order. */
 let marked_with = (name, program, expected) =>
   test_case(name, `Quick, () =>
@@ -34,9 +27,9 @@ let unmarked = (name, program) =>
   test_case(name, `Quick, () =>
     check(
       int,
-      "marked expressions",
+      "marked nodes",
       0,
-      List.length(infos(statics(parse_exp(program)))),
+      List.length(marked(statics(parse_exp(program)))),
     )
   );
 
@@ -452,6 +445,14 @@ let tests = (
       "Unexpected label a; no labels were expected",
     ),
     marked_with(
+      "A tuple that does not fit keeps an unexpected label in its type",
+      "(?, a=?) : ()",
+      [
+        "Expecting type () but got inconsistent type (?, a=?)",
+        "Unexpected label a; no labels were expected",
+      ],
+    ),
+    marked_with(
       "The value of a misplaced label is checked against its place's type",
       {|let x : (Int, Int) = (a="s", 2) in x|},
       [
@@ -515,13 +516,7 @@ let tests = (
       fun
       | Parens({term: Parens(_), _}) => true
       | _ => false,
-      ~syn=
-        T.(
-          prod([
-            tup_label(label("a"), int()),
-            tup_label(label("b"), int()),
-          ])
-        ),
+      ~syn=T.(prod_entries([labeled("a", int()), labeled("b", int())])),
       ~elab_syn=T.int(),
     ),
     ascriptions(

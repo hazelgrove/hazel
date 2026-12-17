@@ -2,10 +2,7 @@ open StaticsBase;
 
 // TODO[Matt]: I'm not sure I've gotten elaboration right on here.
 
-type tuple_entry =
-  | Unlabeled(Typ.t)
-  | Labeled(option(string), Typ.t);
-type tuple_type = list(tuple_entry);
+type tuple_type = list(TupleEntry.t(Typ.t));
 
 // Constants and helper functions
 let unknown = Unknown(Internal) |> Typ.temp;
@@ -23,45 +20,14 @@ let mk_builtin_ap_elab =
 
 let append_marks_for_term = append_mark_exp;
 
-let typ_entry_to_tuple_entry = (entry: Typ.t) => {
-  switch (entry.term) {
-  | TupLabel({term: Label(l), _}, typ) => Labeled(Some(l), typ)
-  | TupLabel(_, typ) => Labeled(None, typ)
-  | _ => Unlabeled(entry)
-  };
-};
-
-let extract_label = (entry: tuple_entry): option(string) =>
-  switch (entry) {
-  | Labeled(Some(label), _) => Some(label)
-  | _ => None
-  };
-
-let extract_type = (entry: tuple_entry): Typ.t =>
-  switch (entry) {
-  | Unlabeled(typ) => typ
-  | Labeled(_, typ) => typ
-  };
-
 let extract_labels = (entries: tuple_type) =>
-  List.filter_map(~f=(entry: tuple_entry) => extract_label(entry), entries);
+  List.filter_map(~f=TupleEntry.known_label_name, entries);
 
-let get_tuple_label = (tuple: tuple_type, label: string): Typ.t => {
-  switch (
-    List.find(
-      ~f=
-        entry =>
-          Option.equal(String.equal, extract_label(entry), Some(label)),
-      tuple,
-    )
-  ) {
-  | Some(entry) => extract_type(entry)
-  | None => unknown
-  };
-};
+let get_tuple_label = (tuple: tuple_type, label: string): Typ.t =>
+  TupleEntry.find(label, tuple) |> Option.value(~default=unknown);
 
 type extract_result =
-  | Success(list(Typ.t))
+  | Success(list(TupleEntry.t(Typ.t)))
   | Unknown // Type is unknown
   | Failure; // Type is wrong
 
@@ -79,11 +45,7 @@ let analyze_argument =
   let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
 
   switch (extract_entries(Typ.normalize(ctx, arg_info.elab_syn_ty))) {
-  | Success(entries) => (
-      Some(List.map(~f=typ_entry_to_tuple_entry, entries)),
-      arg_info,
-      m,
-    )
+  | Success(entries) => (Some(entries), arg_info, m)
   | Unknown => (None, arg_info, m)
   | Failure =>
     let m = append_mark_exp(m, arg_info.user_term, [error_override]);
@@ -126,7 +88,8 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
   );
 };
 
-/* Analyze an expression in label position and mark label-sort metadata. */
+/* Analyze an expression in label position and mark label-sort metadata;
+   the label's name if it is a label literal. */
 let analyze_label_to_info_map =
     (
       module S: ExpressionStatics,
@@ -134,39 +97,66 @@ let analyze_label_to_info_map =
       labmode: Typ.t,
       label: Exp.t,
       m: Map.t,
-    ) => {
-  let lab_name =
-    switch (label.term) {
-    | Label(lab) => Some(lab)
-    | EmptyHole
-    | _ => None
-    };
-  let (i, i_elab, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
-  let m =
-    switch (label.term) {
-    | Label(name) =>
-      /* `uexp_to_info_map` defaults Label(name) to UnexpectedLabelSort with
-         elab_syn_ty=Unknown(Internal) because most occurrences of a bare label
-         are wrong. In label position, the correct self type is Label(name);
-         clear the mark AND patch the synthesized type so the cursor inspector
-         shows Label(name) rather than Unknown(Internal). */
-      let m = set_marks_exp(m, label, []);
-      let m = patch_syn_tys_exp(m, label, Label(name) |> Typ.temp);
-      set_label_sort_exp(m, label, true);
-    | EmptyHole => set_label_sort_exp(m, label, true)
-    | _ =>
-      append_mark_exp(m, label, [BadLabel(Exp(label))])
-      |> set_label_sort_exp(_, label, true)
-    };
-  (
-    lab_name,
-    {
-      ...i,
-      label_sort: true,
-    },
-    i_elab,
-    m,
-  );
+    )
+    : (option(string), Map.t) => {
+  let (_, _, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
+  switch (label.term) {
+  | LabelLit(name) =>
+    /* `uexp_to_info_map` defaults LabelLit(name) to UnexpectedLabelSort with
+       elab_syn_ty=Unknown(Internal) because most occurrences of a bare label
+       are wrong. In label position, the correct self type is Label(name);
+       clear the mark AND patch the synthesized type so the cursor inspector
+       shows Label(name) rather than Unknown(Internal). */
+    let m = set_marks_exp(m, label, []);
+    (Some(name), patch_syn_tys_exp(m, label, Label(name) |> Typ.temp));
+  | EmptyHole => (None, m)
+  | Invalid(_)
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | DeferredAp(_)
+  | Undefined
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | TupleExtension(_)
+  | Match(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Fun(_)
+  | TypFun(_)
+  | Use(_)
+  | BuiltinFun(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_)
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Tuple(_)
+  | Constructor(_)
+  | Ap(_)
+  | Module(_)
+  | ModuleExp(_) => (
+      None,
+      append_mark_exp(m, label, [BadLabel(Exp(label))]),
+    )
+  };
 };
 
 let labels_to_info_map =
@@ -178,30 +168,27 @@ let labels_to_info_map =
       m: Map.t,
     )
     : (list(option(string)), Map.t) => {
-  List.fold_left(
-    ~f=
-      ((labels: list(option(string)), m: Map.t), label) => {
-        let (lab_name, lab_info, _, m) =
-          analyze_label_to_info_map((module S), ~ctx, syn, label, m);
-        /* If expected_labels provided and this label isn't in the set,
-           patch as InvalidLabel and suppress the label name */
-        let (lab_name, m) =
-          switch (label.term, expected_labels, lab_name) {
-          | (Label(name), Some(expected), _)
-              when !List.mem(expected, name, ~equal=String.equal) =>
-            let m =
-              set_marks_exp(
-                m,
-                lab_info.user_term,
-                lab_info.marks @ [InvalidLabel(name, expected)],
-              );
-            (None, m);
-          | _ => (lab_name, m)
-          };
-        (labels @ [lab_name], m);
-      },
-    ~init=([], m),
+  List.fold(
     labs,
+    ~init=([], m),
+    ~f=((labels: list(option(string)), m: Map.t), label) => {
+      let (lab_name, m) =
+        analyze_label_to_info_map((module S), ~ctx, syn, label, m);
+      /* If expected_labels provided and this label isn't in the set,
+         mark it InvalidLabel and suppress the label name */
+      let (lab_name, m) =
+        switch (lab_name, expected_labels) {
+        | (Some(name), Some(expected))
+            when !List.mem(expected, name, ~equal=String.equal) => (
+            None,
+            append_mark_exp(m, label, [InvalidLabel(name, expected)]),
+          )
+        | (Some(_), Some(_))
+        | (Some(_), None)
+        | (None, Some(_) | None) => (lab_name, m)
+        };
+      (labels @ [lab_name], m);
+    },
   );
 };
 
@@ -228,6 +215,97 @@ let invalid_args_fallback =
   );
 };
 
+/* The label builtins that take several arguments read them by position.
+   A written label on one is reported on the label, and the argument is
+   still read by position so the rest of the call is checked; evaluation
+   leaves such a call indeterminate. */
+let positional_arguments =
+    (entries: list(TupleEntry.t(Exp.t))): list(Exp.t) =>
+  List.map(~f=TupleEntry.value, entries);
+
+/* A label the general label check already marked (as a group_by_label
+   argument is, its argument type being a product) gets nothing more: one
+   error per label (2782/F40) */
+let mark_argument_labels =
+    (entries: list(TupleEntry.t(Exp.t)), m: Map.t): Map.t =>
+  List.fold(entries, ~init=m, ~f=(m, entry) =>
+    switch (entry) {
+    | Labeled(_, {term: Label(name), _} as l, _) =>
+      mark_label_unless_marked(m, l, InvalidLabel(name, []))
+    | Labeled(
+        _,
+        {term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _},
+        _,
+      )
+    | Unlabeled(_) => m
+    }
+  );
+
+/* to_lvs and omit_all_labels take one argument, which may be a labeled
+   singleton tuple such as (x=(a=1)) */
+let takes_positional_arguments: Ctx.custom_statics => bool =
+  fun
+  | ProjectLabels
+  | SelectLabels
+  | OmitLabels
+  | GroupByLabel => true
+  | ToLvs
+  | OmitAllLabels => false;
+
+let mark_argument_labels_of =
+    (kind: Ctx.custom_statics, entries: list(TupleEntry.t(Exp.t)), m: Map.t)
+    : Map.t =>
+  takes_positional_arguments(kind) ? mark_argument_labels(entries, m) : m;
+
+let argument_entries = (arg: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
+  switch (arg.term) {
+  | Tuple(entries) => Some(entries)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_)
+  | Parens(_)
+  | Projector(_) => None
+  };
+
 // Generic tuple operation handler
 let handle_tuple_operation =
     (
@@ -241,8 +319,10 @@ let handle_tuple_operation =
       arg: Exp.t,
     ) => {
   S.(
-    switch (arg.term) {
-    | Tuple([tup, ...labs]) when !List.is_empty(labs) =>
+    let entries = argument_entries(arg);
+    switch (Option.map(~f=positional_arguments, entries)) {
+    | Some([tup, lab, ...labs]) =>
+      let labs = [lab, ...labs];
       /* Ensure all source tuple nodes get baseline info entries before
          specialized builtin tuple/label analysis rewrites parts of the arg. */
       let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
@@ -260,7 +340,7 @@ let handle_tuple_operation =
 
       let m =
         Map.add_info(
-          arg.annotation.ids,
+          Exp.info_ids(arg),
           InfoExp({
             cls: Cls.Exp(Exp.cls_of_term(arg.term)),
             elab_syn_ty: args_typ,
@@ -277,8 +357,6 @@ let handle_tuple_operation =
             elab_term: arg,
             label_inference: None,
             inferred_label: None,
-            label_sort: false,
-            dot_labels: [],
           }),
           m,
         );
@@ -291,7 +369,9 @@ let handle_tuple_operation =
         ~co_ctx=CoCtx.union([fn_info.co_ctx, tup_info.co_ctx]),
         m,
       );
-    | _ =>
+    | Some([])
+    | Some([_])
+    | None =>
       invalid_args_fallback(
         (module S),
         ~annotation,
@@ -301,7 +381,7 @@ let handle_tuple_operation =
         m,
         arg,
       )
-    }
+    };
   );
 };
 
@@ -362,21 +442,15 @@ let select_labels_statics =
     ~compute_result_type=
       (labeled_tup_info, labels) => {
         let val_types =
-          List.map(
-            ~f=
-              (optional_lab: option(string)) => {
-                Util.OptUtil.map2(
-                  (a, b) =>
-                    TupLabel(Label(b) |> Typ.temp, get_tuple_label(a, b))
-                    |> Typ.temp,
-                  labeled_tup_info,
-                  optional_lab,
-                )
-                |> Option.value(~default=unknown)
-              },
-            labels,
-          );
-        Typ.to_product(val_types);
+          List.map(labels, ~f=(optional_lab: option(string)) => {
+            Util.OptUtil.map2(
+              (a, b) => Typ.labeled_entry(b, get_tuple_label(a, b)),
+              labeled_tup_info,
+              optional_lab,
+            )
+            |> Option.value(~default=Grammar.Unlabeled(unknown))
+          });
+        Prod(val_types) |> Typ.temp;
       },
     m,
     arg,
@@ -406,26 +480,17 @@ let omit_labels_statics =
         | None => unknown
         | Some(labeled_tup_info) =>
           let tys =
-            List.filter_map(
+            List.filter(
               ~f=
-                entry => {
-                  switch (entry) {
-                  | Unlabeled(typ) => Some(typ)
-                  | Labeled(None, typ) =>
-                    Some(TupLabel(unknown, typ) |> Typ.temp)
-                  | Labeled(Some(lab), typ) =>
-                    if (List.mem(labels_to_drop, lab, ~equal=String.equal)) {
-                      None;
-                    } else {
-                      Some(
-                        TupLabel(Label(lab) |> Typ.temp, typ) |> Typ.temp,
-                      );
-                    }
-                  }
-                },
+                entry =>
+                  switch (TupleEntry.known_label_name(entry)) {
+                  | Some(lab) =>
+                    !List.mem(labels_to_drop, lab, ~equal=String.equal)
+                  | None => true
+                  },
               labeled_tup_info,
             );
-          Typ.to_product(tys);
+          Prod(tys) |> Typ.temp;
         };
       },
     m,
@@ -444,30 +509,36 @@ let group_by_label_statics =
       arg: Exp.t,
     ) => {
   S.(
-    switch (arg.term) {
-    | Tuple([table, pivot_label]) =>
+    let entries = argument_entries(arg);
+    switch (Option.map(~f=positional_arguments, entries)) {
+    | Some([table, pivot_label]) =>
       let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (row_info: option(tuple_type), table_info, m) =
         analyze_table_argument((module S), ~ctx, m, table);
 
       let expected_labels = Option.map(~f=extract_labels, row_info);
-      let (label, _, _, m) =
+      let (label, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, pivot_label, m);
       let m =
-        switch (pivot_label.term, expected_labels) {
-        | (Label(name), Some(expected))
+        switch (label, expected_labels) {
+        | (Some(name), Some(expected))
             when !List.mem(expected, name, ~equal=String.equal) =>
           append_mark_exp(m, pivot_label, [InvalidLabel(name, expected)])
-        | _ => m
+        | (Some(_), Some(_) | None)
+        | (None, Some(_) | None) => m
         };
 
       let m =
         Map.add_info(
-          arg.annotation.ids,
+          Exp.info_ids(arg),
           InfoExp({
             cls: Cls.Exp(Exp.cls_of_term(arg.term)),
-            elab_syn_ty: Prod([table_info.elab_syn_ty, unknown]) |> Typ.temp,
-            syn_ty: Prod([table_info.syn_ty, unknown]) |> Typ.temp,
+            elab_syn_ty:
+              Prod([Unlabeled(table_info.elab_syn_ty), Unlabeled(unknown)])
+              |> Typ.temp,
+            syn_ty:
+              Prod([Unlabeled(table_info.syn_ty), Unlabeled(unknown)])
+              |> Typ.temp,
             marks: [],
             ana: syn,
             message: Message.Exp(Message.Default),
@@ -480,27 +551,14 @@ let group_by_label_statics =
             elab_term: arg,
             label_inference: None,
             inferred_label: None,
-            label_sort: false,
-            dot_labels: [],
           }),
           m,
         );
 
       let pivot_type =
         Util.OptUtil.map2(
-          (entries: list(tuple_entry), label: string) => {
-            List.find_map(
-              ~f=
-                entry =>
-                  Option.equal(
-                    String.equal,
-                    extract_label(entry),
-                    Some(label),
-                  )
-                    ? Some(extract_type(entry)) : None,
-              entries,
-            )
-          },
+          (entries: tuple_type, label: string) =>
+            TupleEntry.find(label, entries),
           row_info,
           label,
         )
@@ -514,7 +572,8 @@ let group_by_label_statics =
             pivot_label,
             [BuiltinError(PivotLabelIsNotString(ty))],
           )
-        | _ => m
+        | Some(_)
+        | None => m
         };
 
       add(
@@ -534,7 +593,7 @@ let group_by_label_statics =
         m,
         arg,
       )
-    }
+    };
   );
 };
 
@@ -573,9 +632,9 @@ let to_lvs_statics =
         ~elab_syn_ty=
           IdTagged.FreshGrammar.Typ.(
             list(
-              prod([
-                tup_label(label("label"), string()),
-                tup_label(label("value"), joined_typ),
+              prod_entries([
+                labeled("label", string()),
+                labeled("value", joined_typ),
               ]),
             )
           ),
@@ -629,16 +688,7 @@ let omit_all_labels_statics =
 
     switch (Typ.normalize(ctx, arg_ty).term) {
     | Prod(entries) =>
-      let entries =
-        List.map(
-          ~f=
-            (e: Typ.t) =>
-              switch (e.term) {
-              | TupLabel(_, typ) => typ
-              | _ => e
-              },
-          entries,
-        );
+      let entries = List.map(~f=TupleEntry.value, entries);
 
       add(
         ~elab_term=mk_builtin_ap_elab(~annotation, fn_info, arg.elab_term),
@@ -691,118 +741,147 @@ let analyze_args_syn =
 
 let custom_statics_deferred_ap =
     (
+      ~elab_term: Exp.t,
       ~ctx: Ctx.t,
       ~ancestors as _: list(Id.t),
       ~fn_info: Info.exp,
       kind: Ctx.custom_statics,
       module S: ExpressionStatics,
       m: Map.t,
-      args: list(Exp.t),
+      entries: list(TupleEntry.t(Exp.t)),
     ) => {
-  S.(
-    switch (kind, args) {
-    | (ProjectLabels | SelectLabels | OmitLabels, [tup, ...labels])
-        when !List.is_empty(labels) =>
-      let (tup_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, tup, m);
-      let (_, m) = validate_label_arguments((module S), ~ctx, labels, m);
+  let args = positional_arguments(entries);
+  let (info, elab, m) =
+    S.(
+      switch (kind, args) {
+      | (ProjectLabels | SelectLabels | OmitLabels, [tup, ...labels])
+          when !List.is_empty(labels) =>
+        let (tup_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, tup, m);
+        let (_, m) = validate_label_arguments((module S), ~ctx, labels, m);
 
-      add(
-        ~elab_syn_ty=Arrow(unknown, unknown) |> Typ.temp,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([fn_info.co_ctx, tup_info.co_ctx]),
-        m,
-      );
-
-    | (GroupByLabel, [table, pivot_label]) =>
-      let (table_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, table, m);
-      let (_, m) =
-        validate_label_arguments((module S), ~ctx, [pivot_label], m);
-
-      add(
-        ~elab_syn_ty=unknown,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([fn_info.co_ctx, table_info.co_ctx]),
-        m,
-      );
-
-    | (ToLvs | OmitAllLabels, [arg]) =>
-      let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
-
-      add(
-        ~elab_syn_ty=unknown,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
-        m,
-      );
-
-    // Arity error cases
-    | (ProjectLabels | SelectLabels | OmitLabels, [])
-    | (ProjectLabels | SelectLabels | OmitLabels, [_]) =>
-      let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
-      let combined_co_ctx =
-        List.fold_left(
-          ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
-          ~init=fn_info.co_ctx,
-          args_info,
+        add(
+          ~elab_term,
+          ~elab_syn_ty=Arrow(unknown, unknown) |> Typ.temp,
+          ~marks=[],
+          ~co_ctx=CoCtx.union([fn_info.co_ctx, tup_info.co_ctx]),
+          m,
         );
 
-      add(
-        ~elab_syn_ty=unknown,
-        ~marks=[BuiltinError(AtLeast2Arguments)],
-        ~co_ctx=combined_co_ctx,
-        m,
-      );
+      | (GroupByLabel, [table, pivot_label]) =>
+        let (table_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, table, m);
+        let (_, m) =
+          validate_label_arguments((module S), ~ctx, [pivot_label], m);
 
-    | (GroupByLabel, [])
-    | (GroupByLabel, [_])
-    | (GroupByLabel, [_, _, ..._]) =>
-      let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
-      let combined_co_ctx =
-        List.fold_left(
-          ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
-          ~init=fn_info.co_ctx,
-          args_info,
+        add(
+          ~elab_term,
+          ~elab_syn_ty=unknown,
+          ~marks=[],
+          ~co_ctx=CoCtx.union([fn_info.co_ctx, table_info.co_ctx]),
+          m,
         );
 
-      add(
-        ~elab_syn_ty=unknown,
-        ~marks=[BuiltinError(Exactly2Arguments)],
-        ~co_ctx=combined_co_ctx,
-        m,
-      );
+      | (ToLvs | OmitAllLabels, [arg]) =>
+        let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
 
-    // Fallback for other cases (including to_lvs/omit_all_labels with wrong arity)
-    | _ =>
-      let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
-      let combined_co_ctx =
-        List.fold_left(
-          ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
-          ~init=fn_info.co_ctx,
-          args_info,
+        add(
+          ~elab_term,
+          ~elab_syn_ty=unknown,
+          ~marks=[],
+          ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
+          m,
         );
 
-      let ty_in' =
-        List.filter(~f=e => Exp.is_deferral(e), args)
-        |> List.map(~f=_ => unknown)
-        |> Typ.to_product;
+      // Arity error cases
+      | (ProjectLabels | SelectLabels | OmitLabels, [] | [_]) =>
+        let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
+        let combined_co_ctx =
+          List.fold_left(
+            ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
+            ~init=fn_info.co_ctx,
+            args_info,
+          );
 
-      add(
-        ~elab_syn_ty=Arrow(ty_in', unknown) |> Typ.temp,
-        ~marks=[],
-        ~co_ctx=combined_co_ctx,
-        m,
-      );
-    }
-  );
+        add(
+          ~elab_term,
+          ~elab_syn_ty=unknown,
+          ~marks=[BuiltinError(AtLeast2Arguments)],
+          ~co_ctx=combined_co_ctx,
+          m,
+        );
+
+      | (GroupByLabel, [] | [_] | [_, _, _, ..._]) =>
+        let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
+        let combined_co_ctx =
+          List.fold_left(
+            ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
+            ~init=fn_info.co_ctx,
+            args_info,
+          );
+
+        add(
+          ~elab_term,
+          ~elab_syn_ty=unknown,
+          ~marks=[BuiltinError(Exactly2Arguments)],
+          ~co_ctx=combined_co_ctx,
+          m,
+        );
+
+      // Fallback for other cases (including to_lvs/omit_all_labels with wrong arity)
+      | _ =>
+        let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
+        let combined_co_ctx =
+          List.fold_left(
+            ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
+            ~init=fn_info.co_ctx,
+            args_info,
+          );
+
+        let ty_in' =
+          List.filter(~f=e => Exp.is_deferral(e), args)
+          |> List.map(~f=_ => unknown)
+          |> Typ.to_product;
+
+        add(
+          ~elab_term,
+          ~elab_syn_ty=Arrow(ty_in', unknown) |> Typ.temp,
+          ~marks=[],
+          ~co_ctx=combined_co_ctx,
+          m,
+        );
+      }
+    );
+  (info, elab, mark_argument_labels_of(kind, entries, m));
 };
 
-let custom_statics_ap = (kind: Ctx.custom_statics) => {
-  switch (kind) {
-  | ProjectLabels => project_labels_statics
-  | GroupByLabel => group_by_label_statics
-  | ToLvs => to_lvs_statics
-  | SelectLabels => select_labels_statics
-  | OmitLabels => omit_labels_statics
-  | OmitAllLabels => omit_all_labels_statics
-  };
+let custom_statics_ap =
+    (
+      kind: Ctx.custom_statics,
+      module S: ExpressionStatics,
+      ~annotation: IdTagged.IdTag.t,
+      ~fn_info: Info.exp,
+      ~ancestors: list(Id.t),
+      ~ctx: Ctx.t,
+      m: Map.t,
+      arg: Exp.t,
+    ) => {
+  let statics =
+    switch (kind) {
+    | ProjectLabels => project_labels_statics
+    | GroupByLabel => group_by_label_statics
+    | ToLvs => to_lvs_statics
+    | SelectLabels => select_labels_statics
+    | OmitLabels => omit_labels_statics
+    | OmitAllLabels => omit_all_labels_statics
+    };
+  let (info, elab, m) =
+    statics((module S), ~annotation, ~fn_info, ~ancestors, ~ctx, m, arg);
+  (
+    info,
+    elab,
+    mark_argument_labels_of(
+      kind,
+      Option.value(argument_entries(arg), ~default=[]),
+      m,
+    ),
+  );
 };

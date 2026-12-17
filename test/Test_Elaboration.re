@@ -61,11 +61,8 @@ let adt_node_ids = exp => {
       go(arg);
     | Tuple(es) =>
       ids := [Exp.rep_id(e), ...ids^];
-      List.iter(~f=go, es);
+      List.iter(~f=entry => go(TupleEntry.value(entry)), es);
     | ListLit(es) => List.iter(~f=go, es)
-    | TupLabel(label, body) =>
-      go(label);
-      go(body);
     | Let(_, def, body)
     | Seq(def, body)
     | Theorem(_, def, body) =>
@@ -77,10 +74,10 @@ let adt_node_ids = exp => {
       go(f);
     | BinOp(_, e1, e2)
     | Cons(e1, e2)
-    | TupleExtension(e1, e2)
-    | Dot(e1, e2) =>
+    | TupleExtension(e1, e2) =>
       go(e1);
       go(e2);
+    | Dot(e, _)
     | UnOp(_, e)
     | Parens(e)
     | Projector(_, e)
@@ -101,7 +98,7 @@ let adt_node_ids = exp => {
     | FixF(_, body, _env) => go(body)
     | DeferredAp(fn, es) =>
       go(fn);
-      List.iter(~f=go, es);
+      List.iter(~f=entry => go(TupleEntry.value(entry)), es);
     | _ => ()
     };
   go(exp);
@@ -340,11 +337,11 @@ module PlainTests = {
     let typ =
       Typ.(
         parens(
-          prod([
-            tup_label(label("street"), string()),
-            tup_label(label("city"), string()),
-            tup_label(label("state"), string()),
-            tup_label(label("zipcode"), int()),
+          prod_entries([
+            labeled("street", string()),
+            labeled("city", string()),
+            labeled("state", string()),
+            labeled("zipcode", int()),
           ]),
         )
       );
@@ -370,11 +367,11 @@ module PlainTests = {
       Exp.(
         let_(
           Pat.(asc(var("add"), typ)),
-          tuple([
-            tup_label(label("street"), string("123 Maple St")),
-            tup_label(label("city"), string("Ann Arbor")),
-            tup_label(label("state"), string("MI")),
-            tup_label(label("zipcode"), int(48103)),
+          tuple_entries([
+            labeled("street", string("123 Maple St")),
+            labeled("city", string("Ann Arbor")),
+            labeled("state", string("MI")),
+            labeled("zipcode", int(48103)),
           ]),
           var("add"),
         )
@@ -387,9 +384,9 @@ module PlainTests = {
     Exp.(
       alco_check(
         "Singleton Labeled Tuple",
-        tuple([tup_label(label("label"), string("a string value"))]),
+        tuple_entries([labeled("label", string("a string value"))]),
         dhexp_of_uexp(
-          tuple([tup_label(label("label"), string("a string value"))]),
+          tuple_entries([labeled("label", string("a string value"))]),
         ),
       )
     );
@@ -400,9 +397,9 @@ module PlainTests = {
       Exp.(
         let_(
           Pat.(
-            asc(var("x"), Typ.(prod([tup_label(label("l"), string())])))
+            asc(var("x"), Typ.(prod_entries([labeled("l", string())])))
           ),
-          tuple([tup_label(label("l"), string("a"))]),
+          tuple_entries([labeled("l", string("a"))]),
           var("x"),
         )
       ),
@@ -422,11 +419,11 @@ module PlainTests = {
     let typ =
       Typ.(
         parens(
-          prod([
-            tup_label(label("a"), Typ.int()),
-            tup_label(label("b"), Typ.string()),
-            float(),
-            tup_label(label("c"), Typ.bool()),
+          prod_entries([
+            labeled("a", Typ.int()),
+            labeled("b", Typ.string()),
+            Unlabeled(float()),
+            labeled("c", Typ.bool()),
           ]),
         )
       );
@@ -435,11 +432,11 @@ module PlainTests = {
         let_(
           Pat.(asc(var("val"), typ)),
           parens(
-            tuple([
-              int(1),
-              float(1.0),
-              tup_label(label("c"), bool(true)),
-              tup_label(label("b"), string("a")),
+            tuple_entries([
+              Unlabeled(int(1)),
+              Unlabeled(float(1.0)),
+              labeled("c", bool(true)),
+              labeled("b", string("a")),
             ]),
           ),
           var("val"),
@@ -451,11 +448,11 @@ module PlainTests = {
       Exp.(
         let_(
           Pat.(asc(var("val"), typ)),
-          tuple([
-            tup_label(label("a"), int(1)),
-            tup_label(label("b"), string("a")),
-            float(1.0),
-            tup_label(label("c"), bool(true)),
+          tuple_entries([
+            labeled("a", int(1)),
+            labeled("b", string("a")),
+            Unlabeled(float(1.0)),
+            labeled("c", bool(true)),
           ]),
           var("val"),
         )
@@ -475,6 +472,48 @@ module PlainTests = {
       }
     });
   let tests = [
+    test_case(
+      "Let alignment preserves written unknown labels",
+      `Quick,
+      () => {
+        let program = parse_exp("let (a=x, b=y) = (?=1, b=2) in x");
+        alco_check(
+          "unknown label survives elaboration",
+          program,
+          dhexp_of_uexp(program),
+        );
+      },
+    ),
+    test_case(
+      "A partial application's explicit _ is dropped from its elaboration",
+      `Quick,
+      () => {
+        let elab =
+          dhexp_of_uexp(
+            parse_exp("let f = fun (x : Int, y : Int) -> x in f(_=1, _)"),
+          );
+        let args =
+          switch (DHExp.term_of(elab)) {
+          | Let(_, _, body) =>
+            switch (DHExp.term_of(body)) {
+            | DeferredAp(_, args) => args
+            | _ => fail("expected a partial application")
+            }
+          | _ => fail("expected a let")
+          };
+        check(
+          list(bool),
+          "every argument unlabeled",
+          [true, true],
+          List.map(args, ~f=(arg: TupleEntry.t(Exp.t)) =>
+            switch (arg) {
+            | Unlabeled(_) => true
+            | Labeled(_) => false
+            }
+          ),
+        );
+      },
+    ),
     test_case("Single integer", `Quick, single_integer),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
@@ -596,7 +635,7 @@ module PlainTests = {
       | Let(_, def, _) =>
         alco_check(
           "the definition keeps its outer label around the hole",
-          Exp.(tuple([tup_label(label("a"), empty_hole())])),
+          Exp.(tuple_entries([labeled("a", empty_hole())])),
           def,
         )
       | _ => fail("expected an elaborated let")
@@ -611,11 +650,8 @@ module PlainTests = {
             ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
             (
               "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
-              tuple([
-                tup_label(
-                  label("a"),
-                  tuple([tup_label(label("b"), empty_hole())]),
-                ),
+              tuple_entries([
+                labeled("a", tuple_entries([labeled("b", empty_hole())])),
               ]),
             ),
           ];
@@ -631,14 +667,13 @@ module PlainTests = {
       "Singleton labeled tuple analysis adds label",
       `Quick,
       () => {
-        let typ =
-          Typ.(parens(prod([tup_label(label("l"), Typ.string())])));
+        let typ = Typ.(parens(prod_entries([labeled("l", Typ.string())])));
         alco_check(
           "Singleton labeled tuple analysis adds label",
           Exp.(
             let_(
               Pat.(asc(var("x"), typ)),
-              tuple([tup_label(label("l"), string("a"))]),
+              tuple_entries([labeled("l", string("a"))]),
               var("x"),
             )
           ),
@@ -662,9 +697,9 @@ module PlainTests = {
         Exp.(
           let_(
             Pat.(
-              asc(var("x"), Typ.(prod([tup_label(label("a"), string())])))
+              asc(var("x"), Typ.(prod_entries([labeled("a", string())])))
             ),
-            tuple([tup_label(label("a"), string("hello"))]),
+            tuple_entries([labeled("a", string("hello"))]),
             var("x"),
           )
         ),
@@ -682,10 +717,10 @@ module PlainTests = {
             Pat.(
               asc(
                 var("zip_only"),
-                Typ.(prod([tup_label(label("zip"), int())])),
+                Typ.(prod_entries([labeled("zip", int())])),
               )
             ),
-            tuple([tup_label(label("zip"), int(12345))]),
+            tuple_entries([labeled("zip", int(12345))]),
             var("zip_only"),
           )
         ),
@@ -715,13 +750,13 @@ module PlainTests = {
             Forward,
             fn(
               Pat.(
-                tuple([tup_label(label("a"), asc(var("x"), Typ.int()))])
+                tuple_entries([labeled("a", asc(var("x"), Typ.int()))])
               ),
               var("x"),
-              Some(Typ.(prod([tup_label(label("a"), int())]))),
+              Some(Typ.(prod_entries([labeled("a", int())]))),
               None,
             ),
-            tuple([tup_label(label("a"), int(1))]),
+            tuple_entries([labeled("a", int(1))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(a=1)|})),
@@ -738,13 +773,13 @@ module PlainTests = {
             Forward,
             fn(
               Pat.(
-                tuple([tup_label(label("a"), asc(var("x"), Typ.int()))])
+                tuple_entries([labeled("a", asc(var("x"), Typ.int()))])
               ),
               var("x"),
-              Some(Typ.(prod([tup_label(label("a"), Typ.int())]))),
+              Some(Typ.(prod_entries([labeled("a", Typ.int())]))),
               None,
             ),
-            tuple([tup_label(label("a"), int(1))]),
+            tuple_entries([labeled("a", int(1))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(1)|})),
@@ -759,20 +794,14 @@ module PlainTests = {
               asc(
                 var("x"),
                 Typ.(
-                  prod([
-                    tup_label(
-                      label("b"),
-                      prod([tup_label(label("c"), string())]),
-                    ),
+                  prod_entries([
+                    labeled("b", prod_entries([labeled("c", string())])),
                   ])
                 ),
               )
             ),
-            tuple([
-              tup_label(
-                label("b"),
-                tuple([tup_label(label("c"), string(""))]),
-              ),
+            tuple_entries([
+              labeled("b", tuple_entries([labeled("c", string(""))])),
             ]),
             var("x"),
           )
@@ -790,14 +819,12 @@ module PlainTests = {
           ap(
             Forward,
             fn(
-              Pat.(tuple([tup_label(label("a"), var("x"))])),
+              Pat.(tuple_entries([labeled("a", var("x"))])),
               var("x"),
-              Some(
-                Typ.(prod([tup_label(label("a"), unknown(Internal))])),
-              ),
+              Some(Typ.(prod_entries([labeled("a", unknown(Internal))]))),
               None,
             ),
-            tuple([tup_label(label("a"), int(1))]),
+            tuple_entries([labeled("a", int(1))]),
           )
         ),
         DHExp.strip_ascriptions(
@@ -811,7 +838,7 @@ module PlainTests = {
         Exp.(
           let_(
             Pat.var("x"),
-            tuple([tup_label(label("a"), int(1))]),
+            tuple_entries([labeled("a", int(1))]),
             var("x"),
           )
         ),
@@ -860,7 +887,7 @@ in 1|},
           let_(
             Pat.var("x"),
             int(1),
-            tuple([tup_label(label("x"), var("x"))]),
+            tuple_entries([labeled("x", var("x"))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|{ let x = 1 }|})),
@@ -877,9 +904,9 @@ in 1|},
             let_(
               Pat.var("y"),
               bool(true),
-              tuple([
-                tup_label(label("x"), var("x")),
-                tup_label(label("y"), var("y")),
+              tuple_entries([
+                labeled("x", var("x")),
+                labeled("y", var("y")),
               ]),
             ),
           )

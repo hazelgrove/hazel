@@ -110,25 +110,39 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (TupLabel({term: ExplicitNonlabel, _}, inner), _) =>
-      Some(recur(Asc(inner, t) |> DHExp.fresh))
-    | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
-      // TODO Figure out what to do if the labels don't match
-      let inner' = recur(Asc(inner, inner_ty) |> DHExp.fresh);
-      phys_equal(inner', inner)
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              TupLabel(l, inner') |> DHExp.fresh,
-            ),
-          );
-    | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
+    | (Tuple(es), Prod(tys))
+        when
+          List.length(es) == List.length(tys)
+          && !
+               List.exists2_exn(es, tys, ~f=(entry, ty) =>
+                 switch (
+                   TupleEntry.label_status(entry),
+                   TupleEntry.label_status(ty),
+                 ) {
+                 | (Named(l), Named(l')) => !LabeledTuple.equal_label(l, l')
+                 | (UnknownLabel, Named(_) | UnknownLabel)
+                 | (Named(_), UnknownLabel) => true
+                 | (NoLabel, Named(_) | NoLabel | UnknownLabel) => false
+                 | (Named(_) | UnknownLabel, NoLabel) =>
+                   Option.is_none(Typ.match_tup_optional_label(ty))
+                 }
+               ) =>
+      /* Labels that differ leave the ascription stuck, as a size mismatch
+         does. So does a label not known yet against a label: filling it in
+         could make them differ, and a cast that goes through must still go
+         through once its holes are filled. A value's position without a
+         label takes any label; a type's takes one only if its type is
+         unknown, as in statics. */
       let es' =
-        List.map2_exn(es, tys, ~f=(e, ty) =>
-          recur(Asc(e, ty) |> DHExp.fresh)
+        List.map2_exn(es, tys, ~f=(entry, ty) =>
+          TupleEntry.map(
+            v => recur(Asc(v, TupleEntry.value(ty)) |> DHExp.fresh),
+            entry,
+          )
         );
-      unchanged(es, es')
+      List.for_all2_exn(es, es', ~f=(entry, entry') =>
+        phys_equal(TupleEntry.value(entry), TupleEntry.value(entry'))
+      )
         ? Some(e)
         : Some(
             IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
@@ -149,6 +163,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | (SInt(_), _)
       | (Bool(_), _) => None
       }
+    | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
     | (ListLit(ds), List(ty)) =>
       let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
       unchanged(ds, ds')
@@ -331,8 +346,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Undefined, _)
     | (Invalid(_), _)
     | (MultiHole(_), _)
-    | (Label(_), _)
-    | (ExplicitNonlabel, _)
     | (Var(_), _)
     | (Ap(_), _)
     | (DeferredAp(_), _)
@@ -342,9 +355,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (ListConcat(_), _) => None
     // These are handled above and must have the wrong type
     | (Atom(_), _)
+    | (LabelLit(_), _)
     | (DrvQuote(_), _)
     | (ListLit(_), _)
-    | (TupLabel(_), _)
     | (Tuple(_), _)
     | (Fun(_), _)
     | (TypFun(_), _)

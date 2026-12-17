@@ -166,6 +166,34 @@ let tests = (
           unbox(Atom(Int), F.Exp.int(8)),
         )
       }),
+      /* Tuple(n) is positional: statics rejects labeled entries there */
+      test_indet_match(
+        "Labeled entries do not unbox positionally",
+        list(dhexp_typ),
+        Tuple(2),
+        F.Exp.(
+          tuple_entries([labeled("a", int(1)), labeled("b", int(2))])
+        ),
+      ),
+      test_indet_match(
+        "An unknown label does not unbox positionally",
+        list(dhexp_typ),
+        Tuple(2),
+        F.Exp.(
+          tuple_entries([
+            labeled'(F.Label.empty_hole(), int(1)),
+            Unlabeled(int(2)),
+          ])
+        ),
+      ),
+      test_case("Unlabeled entries unbox positionally", `Quick, () =>
+        check(
+          unboxed_testable(list(dhexp_typ)),
+          "both values",
+          Matches([F.Exp.int(1), F.Exp.int(2)]),
+          unbox(Tuple(2), F.Exp.tuple([F.Exp.int(1), F.Exp.int(2)])),
+        )
+      ),
       test_case(
         "Pivot request",
         `Quick,
@@ -174,47 +202,79 @@ let tests = (
             unbox(
               TupleElementPivot("a"),
               F.Exp.(
-                tuple([
-                  tup_label(label("a"), string("aval")),
-                  tup_label(label("b"), string("bval")),
+                tuple_entries([
+                  labeled("a", string("aval")),
+                  labeled("b", string("bval")),
                 ])
               ),
             );
+          /* the remaining entries keep their labels */
+          let actual =
+            switch (actual) {
+            | Matches((pivot, rest)) =>
+              Matches((pivot, F.Exp.tuple_entries(rest)))
+            | IndetMatch => IndetMatch
+            | DoesNotMatch => DoesNotMatch
+            };
           let expected = (
             "aval",
-            F.Exp.[tup_label(label("b"), string("bval"))],
+            F.Exp.(tuple_entries([labeled("b", string("bval"))])),
           );
           check(
-            unboxed_testable(pair(Alcotest.string, list(exp))),
+            unboxed_testable(pair(Alcotest.string, exp)),
             "Pivot request",
             Matches(expected),
             actual,
           );
         },
       ),
+      test_does_not_match(
+        "Pivot request with no entry under the label",
+        pair(Alcotest.string, list(Alcotest.pass)),
+        TupleElementPivot("a"),
+        F.Exp.(tuple_entries([labeled("b", string("bval"))])),
+      ),
+      test_indet_match(
+        "Pivot request beside a label not known yet",
+        pair(Alcotest.string, list(Alcotest.pass)),
+        TupleElementPivot("a"),
+        F.Exp.(
+          tuple_entries([
+            Labeled(
+              IdTagged.IdTag.fresh(),
+              Language.Label.temp(EmptyHole),
+              string("aval"),
+            ),
+            labeled("b", string("bval")),
+          ])
+        ),
+      ),
       test_case(
-        "Dot projection of casted tup label",
+        "Dot projection of a labeled entry with a cast value",
         `Quick,
         () => {
           open F;
           let orig =
             Exp.(
-              tuple([
-                asc(
-                  tup_label(
-                    label("j"),
-                    asc(int(1), Typ.unknown(Internal)),
-                  ),
-                  Typ.unknown(Internal),
-                ),
-                asc(int(3), Typ.unknown(Internal)),
+              tuple_entries([
+                labeled("j", asc(int(1), Typ.unknown(Internal))),
+                Unlabeled(asc(int(3), Typ.unknown(Internal))),
               ])
             );
+          let actual =
+            switch (unbox(LabeledTupleProjection("j"), orig)) {
+            | Matches(Entries(entries)) =>
+              Matches(Exp.tuple_entries(entries))
+            | Matches(Elements(elements)) =>
+              Matches(Exp.list_lit(elements))
+            | IndetMatch => IndetMatch
+            | DoesNotMatch => DoesNotMatch
+            };
           check(
             unboxed_testable(exp),
-            "Dot projection of casted tup label",
+            "Dot projection of a labeled entry with a cast value",
             Matches(orig),
-            unbox(LabeledTupleProjection("j"), orig),
+            actual,
           );
         },
       ),

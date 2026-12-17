@@ -5,40 +5,71 @@ open Poly;
 let tests = (
   "PatternMatch",
   IdTagged.FreshGrammar.[
+    test_case("Unknown tuple labels leave matching indeterminate", `Quick, () => {
+      List.iter(
+        [
+          Label.empty_hole(),
+          Label.invalid("bad"),
+          Label.multi_hole([Exp(Exp.int(1))]),
+        ],
+        ~f=l => {
+          let named_pat =
+            Pat.tuple_entries([Pat.labeled("a", Pat.var("x"))]);
+          let unknown_pat =
+            Pat.tuple_entries([Pat.labeled'(l, Pat.var("x"))]);
+          let named_value =
+            Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]);
+          let unknown_value =
+            Exp.tuple_entries([Exp.labeled'(l, Exp.int(1))]);
+          List.iter(
+            [
+              (named_pat, unknown_value),
+              (unknown_pat, named_value),
+              (unknown_pat, unknown_value),
+            ],
+            ~f=((pat, value)) => {
+              let result =
+                PatternMatch.matches(Util.Id.Map.empty, pat, value).matches;
+              check(
+                Alcotest.bool,
+                "no match committed while label is unknown",
+                true,
+                switch (result) {
+                | IndetMatch => true
+                | Matches(_)
+                | DoesNotMatch => false
+                },
+              );
+            },
+          );
+        },
+      )
+    }),
     test_case(
       "Labeled Tuple with casts",
       `Quick,
       () => {
         let pat =
           Pat.(
-            tuple([
-              tup_label(label("var"), var("a")),
-              tup_label(label("val"), var("b")),
+            tuple_entries([
+              labeled("var", var("a")),
+              labeled("val", var("b")),
             ])
           );
         let expression =
           Exp.(
             asc(
-              tuple([
-                asc(
-                  tup_label(
-                    label("var"),
-                    asc(string("get_acne"), Typ.unknown(Internal)),
-                  ),
-                  Typ.unknown(Internal),
+              tuple_entries([
+                labeled(
+                  "var",
+                  asc(string("get_acne"), Typ.unknown(Internal)),
                 ),
-                asc(
-                  tup_label(
-                    label("val"),
-                    asc(bool(true), Typ.unknown(Internal)),
-                  ),
-                  Typ.unknown(Internal),
-                ),
+                labeled("val", asc(bool(true), Typ.unknown(Internal))),
               ]),
               Typ.(
-                prod([
-                  tup_label(label("var"), unknown(SynSwitch)),
-                  tup_label(label("val"), unknown(SynSwitch)),
+                prod_entries([
+                  labeled("var", unknown(SynSwitch)),
+                  labeled("val", unknown(SynSwitch)),
                 ])
               ),
             )

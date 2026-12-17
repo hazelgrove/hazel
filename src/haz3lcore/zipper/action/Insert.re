@@ -8,7 +8,7 @@ open Poly;
  * expanding delimiters, leftwards for trailing delimiters. This
  * is mostly a wrapper around Form.Expansion; the additional logic
  * here handles special cases of context-dependent expansion. */
-let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
+let expansion = (sort: Sort.t, t: Token.t, z: t): (FormLabel.t, Direction.t) => {
   let before_case_shard = (z: t): bool =>
     List.exists(
       ~f=
@@ -55,8 +55,14 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    - Mod context (local, or the parent's when Mod can't expand the token)
      falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
-  let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
+  /* A label expands nothing itself: after `N.f` a token expands as it would
+     in the form holding the label */
+  let local_sort =
+    switch (Relatives.sort(~root, z.relatives)) {
+    | Label => parent_sort
+    | sort => sort
+    };
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
   if (String.equal(t, ";")
@@ -468,7 +474,7 @@ let insert_or_append =
 
 let is_opening_delimiter = Token.is_opening_bracket;
 
-let delimiter_label = (char: string): Label.t =>
+let delimiter_label = (char: string): FormLabel.t =>
   switch (Token.label_of_opening_bracket(char)) {
   | Some(lbl) => lbl
   | None => failwith("not a delimiter: " ++ char)
