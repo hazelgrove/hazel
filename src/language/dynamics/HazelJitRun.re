@@ -783,7 +783,32 @@ let program_holding = (key: string): option(Exp.t) => {
         );
         found^;
       };
-      let found = List.find_opt(((p, _)) => holds(p), noted^);
+      /* of those, the one with the longest run of lets: the slide's whole program, not a row of the outline's UX
+         mode, which is one let of the slide's (let score = the use), drawn as a program of its own */
+      let rec spine = (e: Exp.t, n: int): int =>
+        switch (Exp.term_of(e)) {
+        | Let(_, _, b)
+        | TyAlias(_, _, b) => spine(b, n + 1)
+        | Parens(b) => spine(b, n)
+        | _ => n
+        };
+      let found =
+        List.fold_left(
+          (best, (p, h)) =>
+            if (holds(p)) {
+              let n = spine(p, 0);
+              switch (best) {
+              | Some((_, m)) when m >= n => best
+              | _ => Some(((p, h), n))
+              };
+            } else {
+              best;
+            },
+          None,
+          noted^,
+        );
+      let spine_of = Option.map(snd, found);
+      let found = Option.map(fst, found);
       HazelJitValue.count(
         ~why=
           string_of_int(List.length(noted^))
@@ -794,7 +819,18 @@ let program_holding = (key: string): option(Exp.t) => {
             | (Some((p, _)), [(q, _), ..._]) when p === q => "the newest has it"
             | _ => "an older one has it"
             }
-          ),
+          )
+          ++ (
+            switch (spine_of) {
+            | Some(n) => ", " ++ string_of_int(n) ++ " lets long"
+            | None => ""
+            }
+          )
+          ++ "; lengths "
+          ++ String.concat(
+               ",",
+               List.map(((p, _)) => string_of_int(spine(p, 0)), noted^),
+             ),
         "a foreign use's program",
       );
       let r = Option.map(fst, found);
