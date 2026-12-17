@@ -27,8 +27,8 @@ jobs:
         run: |
           L=hazel-programs/docs/livelits
           cp scripts/livelit-slides/lab-old.hz /tmp/old.hz
-          cp $L/pinball-aside.hz /tmp/new.hz; cp $L/lab-b.hz /tmp/lab-b.hz; cp $L/lab-c.hz /tmp/lab-c.hz; cp $L/foreign.hz /tmp/tape.hz
-          for f in tape old new lab-b lab-c; do
+          cp $L/pinball-aside.hz /tmp/new.hz; cp $L/gnome-dig-aside.hz /tmp/dig.hz
+          for f in new dig; do
             echo "== analyze $f"
             start=$(date +%s)
             timeout 240 node --stack-size=65500 --prof --logfile=/tmp/$f.v8.log -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js analyze --count-passes /tmp/$f.hz > /tmp/$f.out 2>&1; code=$?
@@ -39,7 +39,7 @@ jobs:
       - name: jit --views, profiled (as the app elaborates and compiles)
         if: ${{ always() }}
         run: |
-          for f in old new; do
+          for f in new dig; do
             echo "== jit --views $f"
             start=$(date +%s)
             timeout 240 node --stack-size=65500 --prof --logfile=/tmp/$f.jit.v8.log -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js jit --views /tmp/$f.hz > /tmp/$f.jit.out 2>&1; code=$?

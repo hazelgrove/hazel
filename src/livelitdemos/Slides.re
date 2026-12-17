@@ -74,8 +74,6 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     /* the same livelit, its use's model kept foreign (a placeholder,
        aside(key), in the text; the state in LivelitProj's table) */
     ("Pinball, Foreign Model", [%blob "pinball-aside.hz"]),
-    ("Lab B", [%blob "lab-b.hz"]),
-    ("Lab C", [%blob "lab-c.hz"]),
     /* (^ticket(998)) Gnome Dig: its Hazel rules as a livelit, drawn on a
        <hazel-canvas>, its gnome by Gnome world's own drawing made pure */
     ("Gnome Dig", [%blob "gnome-dig.hz"]),

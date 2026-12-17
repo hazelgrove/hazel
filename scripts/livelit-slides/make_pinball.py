@@ -457,7 +457,7 @@ if MODE == "aside":
 # A table. Its model is the ref init answered: the id foreign_new #
 # allocated, and the state as of then. The editor keeps the live state #
 # under that id; this text does not change as the game is played #
-let score = ^^livelit(^pinball(ForeignRef("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = false), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = [])))) in
+let score = ^^livelit(^pinball(ForeignRef("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = false), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []))))) in
 
 # A query: the current game and every finished game, at most 2 seconds #
 # stale. q is the query, not the data: q.history and q.current below #
