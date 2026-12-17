@@ -2834,13 +2834,6 @@ module M: Projector = {
           ~splice_view_at,
         );
       | None =>
-        {
-          let shown = TermBase.Exp.show(model);
-          print_endline(
-            "LivelitProj: TEMP not foreign: "
-            ++ String.sub(shown, 0, min(600, String.length(shown))),
-          );
-        };
         let err = msg =>
           switch (Hashtbl.find_opt(last_good_view, id)) {
           | Some(node) =>
