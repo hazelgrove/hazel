@@ -670,32 +670,41 @@ let (replace_all_ids, replace_all_ids_typ) = {
      it, which tells copies apart where ids don't. Both passes walk the
      same tree with map_term, so they reach the nodes in the same order;
      paths are only compared when an id occurs more than once. */
-  /* Each node is named on a path by when the walk reaches it: copies
-     share ids, so ids would not tell them apart. */
-  let visited = ref(0);
-  let path: ref(list(int)) = ref([]);
+  /* One pass's walk: how many nodes it has reached, and the path to the
+     current node, innermost first. Each pass starts its own. */
+  module Walk = {
+    type t = {
+      mutable visited: int,
+      mutable path: list(int),
+    };
+    let start = (): t => {
+      visited: 0,
+      path: [],
+    };
+  };
   let around:
     'a.
     (
+      Walk.t,
       (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a),
       IdTagged.t('a) => IdTagged.t('a),
       IdTagged.t('a)
     ) =>
     IdTagged.t('a)
    =
-    (f, continue, x) => {
-      let outer = path^;
-      visited := visited^ + 1;
-      path := [visited^, ...outer];
+    (walk, f, continue, x) => {
+      let outer = walk.path;
+      walk.visited = walk.visited + 1;
+      walk.path = [walk.visited, ...outer];
       let x = f(continue, x);
-      path := outer;
+      walk.path = outer;
       x;
     };
   /* Each binder id's occurrences: the path to each, innermost first, and
      the occurrence's fresh id. Paths are only compared, root first, when
      an id occurs more than once. */
-  let collect = (rep_id, binders, continue, x) => {
-    let occurrence = (path^, Id.mk());
+  let collect = (walk: Walk.t, rep_id, binders, continue, x) => {
+    let occurrence = (walk.path, Id.mk());
     binders :=
       Id.Map.update(binders^, rep_id(x), ~f=occurrences =>
         [occurrence, ...Option.value(occurrences, ~default=[])]
@@ -711,12 +720,12 @@ let (replace_all_ids, replace_all_ids_typ) = {
     };
   /* The fresh id of the occurrence of binder [id] nearest the current
      path, if the term binds it. */
-  let fresh_for = (binders, id: Id.t): option(Id.t) =>
+  let fresh_for = (walk: Walk.t, binders, id: Id.t): option(Id.t) =>
     switch (Id.Map.find(binders, id)) {
     | None => None
     | Some([(_, fresh)]) => Some(fresh)
     | Some(occurrences) =>
-      let here = List.rev(path^);
+      let here = List.rev(walk.path);
       List.max_elt(
         List.map(occurrences, ~f=((at, fresh)) =>
           (shared(List.rev(at), here), fresh)
@@ -729,6 +738,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
   let rebind:
     'a.
     (
+      Walk.t,
       IdTagged.t('a) => Id.t,
       Id.Map.t(list((list(int), Id.t))),
       IdTagged.t('a) => IdTagged.t('a),
@@ -736,44 +746,44 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ) =>
     IdTagged.t('a)
    =
-    (rep_id, binders, continue, x) =>
+    (walk, rep_id, binders, continue, x) =>
       continue({
         ...x,
         annotation:
           fresh_annotation(
-            Option.value_exn(fresh_for(binders, rep_id(x))),
+            Option.value_exn(fresh_for(walk, binders, rep_id(x))),
             x.annotation,
           ),
       });
-  let moved = (binders, x: TyVar.t): TyVar.t =>
+  let moved = (walk, binders, x: TyVar.t): TyVar.t =>
     switch (TyVar.site(x)) {
     | Some(Binder(id)) =>
-      switch (fresh_for(binders, id)) {
+      switch (fresh_for(walk, binders, id)) {
       | Some(id') => TyVar.at(TyVar.written(x), Binder(id'))
       | None => x
       }
     | Some(Builtin | Opened(_))
     | None => x
     };
-  let f_tpat = (binders, continue, tp: TPat.t) => {
+  let f_tpat = (walk, binders, continue, tp: TPat.t) => {
     let term: TPat.term =
       switch (tp.term) {
-      | Var(x) => Var(moved(binders, x))
+      | Var(x) => Var(moved(walk, binders, x))
       | (Invalid(_) | EmptyHole | MultiHole(_)) as term => term
       };
     continue({
       Annotated.term,
       annotation:
         fresh_annotation(
-          Option.value_exn(fresh_for(binders, TPat.rep_id(tp))),
+          Option.value_exn(fresh_for(walk, binders, TPat.rep_id(tp))),
           tp.annotation,
         ),
     });
   };
-  let f_typ = (binders, continue, ty: Typ.t) => {
+  let f_typ = (walk, binders, continue, ty: Typ.t) => {
     let term: Typ.term =
       switch (ty.term) {
-      | Var(x) => Var(moved(binders, x))
+      | Var(x) => Var(moved(walk, binders, x))
       | (
           Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
           Prod(_) |
@@ -799,66 +809,62 @@ let (replace_all_ids, replace_all_ids_typ) = {
     );
   };
   let replace_all_ids = (e: t): t => {
-    visited := 0;
-    path := [];
+    let walk = Walk.start();
     let binders = ref(Id.Map.empty);
     ignore(
       map_term(
-        ~f_exp=around(keep),
-        ~f_pat=around(collect(Pat.rep_id, binders)),
-        ~f_typ=around(keep),
-        ~f_tpat=around(collect(TPat.rep_id, binders)),
-        ~f_rul=around(keep),
-        ~f_mod=around(collect(Mod.rep_id, binders)),
-        ~f_sig=around(collect(Sig.rep_id, binders)),
-        ~f_mpat=around(keep),
+        ~f_exp=around(walk, keep),
+        ~f_pat=around(walk, collect(walk, Pat.rep_id, binders)),
+        ~f_typ=around(walk, keep),
+        ~f_tpat=around(walk, collect(walk, TPat.rep_id, binders)),
+        ~f_rul=around(walk, keep),
+        ~f_mod=around(walk, collect(walk, Mod.rep_id, binders)),
+        ~f_sig=around(walk, collect(walk, Sig.rep_id, binders)),
+        ~f_mpat=around(walk, keep),
         e,
       ),
     );
     /* The second pass reaches the nodes in the same order. */
-    visited := 0;
-    path := [];
+    let walk = Walk.start();
     map_term(
-      ~f_exp=around(f),
-      ~f_pat=around(rebind(Pat.rep_id, binders^)),
-      ~f_typ=around(f_typ(binders^)),
-      ~f_tpat=around(f_tpat(binders^)),
-      ~f_rul=around(f),
-      ~f_mod=around(rebind(Mod.rep_id, binders^)),
-      ~f_sig=around(rebind(Sig.rep_id, binders^)),
-      ~f_mpat=around(f),
+      ~f_exp=around(walk, f),
+      ~f_pat=around(walk, rebind(walk, Pat.rep_id, binders^)),
+      ~f_typ=around(walk, f_typ(walk, binders^)),
+      ~f_tpat=around(walk, f_tpat(walk, binders^)),
+      ~f_rul=around(walk, f),
+      ~f_mod=around(walk, rebind(walk, Mod.rep_id, binders^)),
+      ~f_sig=around(walk, rebind(walk, Sig.rep_id, binders^)),
+      ~f_mpat=around(walk, f),
       e,
     );
   };
   let replace_all_ids_typ = (ty: Typ.t): Typ.t => {
-    visited := 0;
-    path := [];
+    let walk = Walk.start();
     let binders = ref(Id.Map.empty);
     ignore(
       Typ.map_term(
-        ~f_exp=around(keep),
-        ~f_pat=around(collect(Pat.rep_id, binders)),
-        ~f_typ=around(keep),
-        ~f_tpat=around(collect(TPat.rep_id, binders)),
-        ~f_rul=around(keep),
-        ~f_mod=around(collect(Mod.rep_id, binders)),
-        ~f_sig=around(collect(Sig.rep_id, binders)),
-        ~f_mpat=around(keep),
+        ~f_exp=around(walk, keep),
+        ~f_pat=around(walk, collect(walk, Pat.rep_id, binders)),
+        ~f_typ=around(walk, keep),
+        ~f_tpat=around(walk, collect(walk, TPat.rep_id, binders)),
+        ~f_rul=around(walk, keep),
+        ~f_mod=around(walk, collect(walk, Mod.rep_id, binders)),
+        ~f_sig=around(walk, collect(walk, Sig.rep_id, binders)),
+        ~f_mpat=around(walk, keep),
         ty,
       ),
     );
     /* The second pass reaches the nodes in the same order. */
-    visited := 0;
-    path := [];
+    let walk = Walk.start();
     Typ.map_term(
-      ~f_exp=around(f),
-      ~f_pat=around(rebind(Pat.rep_id, binders^)),
-      ~f_typ=around(f_typ(binders^)),
-      ~f_tpat=around(f_tpat(binders^)),
-      ~f_rul=around(f),
-      ~f_mod=around(rebind(Mod.rep_id, binders^)),
-      ~f_sig=around(rebind(Sig.rep_id, binders^)),
-      ~f_mpat=around(f),
+      ~f_exp=around(walk, f),
+      ~f_pat=around(walk, rebind(walk, Pat.rep_id, binders^)),
+      ~f_typ=around(walk, f_typ(walk, binders^)),
+      ~f_tpat=around(walk, f_tpat(walk, binders^)),
+      ~f_rul=around(walk, f),
+      ~f_mod=around(walk, rebind(walk, Mod.rep_id, binders^)),
+      ~f_sig=around(walk, rebind(walk, Sig.rep_id, binders^)),
+      ~f_mpat=around(walk, f),
       ty,
     );
   };
