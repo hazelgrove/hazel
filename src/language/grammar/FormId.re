@@ -32,7 +32,6 @@ type atomic_form =
   | EmptyTuple
   | EmptyModule
   | Deferral
-  | ExplicitNonlabel
   | TyVar
   | TyVarP
   | Ctr

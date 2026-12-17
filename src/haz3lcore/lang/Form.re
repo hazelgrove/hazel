@@ -517,7 +517,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
       Token.is_llm_hole,
       [op(Exp), op(Pat), op(Typ), op(TPat), op(Label)],
     )
-  | Wild => (Token.is_wild, [op(Pat), op(Drv(Exp)), op(Label)])
+  | Wild => (Token.is_wild, [op(Pat), op(Typ), op(Drv(Exp)), op(Label)])
   | String => (Token.is_string, [op(Exp), op(Pat)])
   | QuotedLabel => (
       Token.is_quoted_label,
@@ -542,7 +542,6 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | EmptyModule => (Token.is_empty_module, [op(Exp), op(Typ)])
   | Deferral => (Token.is_wild, [op(Exp)])
-  | ExplicitNonlabel => (Token.is_wild, [op(Typ)])
   | TyVar => (Token.is_typ_var, [op(Typ)])
   | TyVarP => (Token.is_typ_var, [op(TPat)])
   | Ctr => (Token.is_ctr, [op(Exp), op(Pat)])

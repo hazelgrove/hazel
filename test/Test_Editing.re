@@ -3408,6 +3408,8 @@ let label_sort_tests = {
     typed(~token="a", ~expected=[Label], "e.a"),
     typed(~token="`a b`", ~expected=[Label], "(`a b`=1)"),
     typed(~token="_", ~expected=[Label], "(_=1)"),
+    /* a type's `_` is Wild's type mold */
+    typed(~token="_", ~expected=[Typ], "let x : _ = 1 in x"),
     typed(~token="a", ~expected=[Label], "fun (a=x) -> x"),
     typed(
       ~token="a",
