@@ -494,7 +494,7 @@ let resolve = (~publish, e) => {
 };
 let read_slot = (d, x) => {
   let id: string = Adapton.get(Adapton.cell_at(route(d, x)));
-  Some(Adapton.get(Adapton.cell_at(slot(id))));
+  String.is_empty(id) ? None : Some(Adapton.get(Adapton.cell_at(slot(id))));
 };
 
 let analyze_trie =
@@ -624,9 +624,9 @@ type trie_run = {
 };
 
 /* the first run: the empty map, built once, and the loop over the definitions run in order */
-let setup_trie = (~k: int, e: Exp.t): trie_run => {
+let setup_trie = (~prefilled=false, ~k: int, e: Exp.t): trie_run => {
   let ls = Array.of_list(fst(lets(e, [])));
-  ignore(resolve(~publish=true, e));
+  if (!prefilled) {ignore(resolve(~publish=true, e));};
   let depth = 0;
   let empty = H.empty(~name=Adapton.Symbol.text("ctx"), ~depth);
   let ids =
@@ -1957,8 +1957,288 @@ let index_bench = () => {
   () => ();
 };
 
+/* Ordered per-spelling operation histories for nonrecursive let chains.
+   RHS reads at position i precede the binding at i. */
+module Pos5 = Stdlib.Map.Make(Stdlib.Int);
+type row5 = (Exp.t, Pat.t, Exp.t);
+let key5 = ((node: Exp.t, _, _): row5) => Id.to_string(Exp.rep_id(node));
+let scope_trial = () => {
+  let large = String.equal(Stdlib.Sys.getenv("BODY"), "large");
+  let n = Stdlib.int_of_string(Stdlib.Sys.getenv("PAIRS"));
+  let trial = Stdlib.int_of_string(Stdlib.Sys.getenv("TRIAL"));
+  let size = 2 * n;
+  let endpos = 2 * size;
+  let (ls, tail) = lets(program_term(~large,n), []);
+  let grid: array(option(row5)) = Array.create(~len=endpos+1,None);
+  let read = i => Option.value_exn(grid[i]);
+  let remap = (d,old,x) => TermBase.Exp.map_term(~f_exp=(cont,u: Exp.t) =>
+    switch (u.term) {
+    | Var(v) when String.equal(v,old) => {...u,term:Var(x)}
+    | _ => cont(u)
+    }, d);
+  List.iteri(ls, ~f=(i,(node,p,d)) => {
+    let j = i / 2;
+    let d = i mod 2 == 1 && j mod 8 == 7 ? remap(d,"a" ++ Int.to_string(j),"a0") : d;
+    grid[2*i] = Some((node,p,d));
+  });
+  let materialize = () => {
+    let rest = ref(tail);
+    for (i in endpos-1 downto 0) {
+      switch (grid[i]) {
+      | None => ()
+      | Some((node,p,d)) => rest := {...node,term:Let(p,d,rest^)}
+      };
+    };
+    rest^;
+  };
+  let init = materialize();
+  let shadow = List.hd_exn(fst(lets(term_of_text("let a0 = 1.5 in a0"),[])));
+  let other = List.hd_exn(fst(lets(term_of_text("let a0 = 42 in a0"),[])));
+  item_mode := true;
+  Adapton.reset();
+  let (ds0,base) = time(() => DefStatics.calc(~settings=CoreSettings.on,init));
+  let prev = ref(ds0);
+  let writes = Stdlib.Hashtbl.create(size);
+  let reads = Stdlib.Hashtbl.create(size);
+  let history = (t,x) => Option.value(Stdlib.Hashtbl.find_opt(t,x),~default=Pos5.empty);
+  let store = (t,x,h) =>
+    if (Pos5.is_empty(h)) {Stdlib.Hashtbl.remove(t,x);} else {Stdlib.Hashtbl.replace(t,x,h);};
+  let answer = (i,x) =>
+    switch (Pos5.find_last_opt(j => j < i,history(writes,x))) {
+    | None => ""
+    | Some((_,id)) => id
+    };
+  let touched = ref(0);
+  let changed = ref(0);
+  let publish = (i,d,x) => {
+    incr(touched);
+    let id = answer(i,x);
+    incr(changed);
+    ignore(Adapton.cell(route(d,x),id));
+  };
+  let add_reads = (i,d) =>
+    List.iter(vars_of(d),~f=x => {
+      store(reads,x,Pos5.add(i,d,history(reads,x)));
+      publish(i,d,x);
+    });
+  let (_,setup) = time(() => {
+    Array.iteri(grid,~f=(i,v) => Option.iter(v,~f=row => {
+      let (_,p,d) = row;
+      add_reads(i,d);
+      let x = binder(p);
+      store(writes,x,Pos5.add(i,key5(row),history(writes,x)));
+    }));
+    add_reads(endpos,tail);
+  });
+  let ((r0,g0),graph) = time(() => {
+    let r = setup_trie(~k=0,~prefilled=true,init);
+    let g = setup_aggs(r);
+    eager_pass(r,tail);
+    (r,g);
+  });
+  let r = ref(r0);
+  let ag = ref(g0);
+  let oracle = () => {
+    let env = Stdlib.Hashtbl.create(size);
+    let check = d => List.iter(vars_of(d),~f=x => {
+      let expected = Option.value(Stdlib.Hashtbl.find_opt(env,x),~default="");
+      let got: string = Adapton.get(Adapton.cell_at(route(d,x)));
+      if (!String.equal(expected,got)) {failwith("resolution");};
+    });
+    Array.iter(grid,~f=v => Option.iter(v,~f=row => {
+      let (_,p,d) = row;
+      check(d);
+      Stdlib.Hashtbl.replace(env,binder(p),key5(row));
+    }));
+    check(tail);
+  };
+  let step = ref(0);
+  let apply = (kind,patch) => {
+    let edits = List.map(patch,~f=((i,v)) => (i,grid[i],v));
+    let structural = List.exists(edits,~f=((_,a,b)) => Option.is_none(a) || Option.is_none(b));
+    let (next,syntax) = time(() => {
+      List.iter(patch,~f=((i,v)) => grid[i] = v);
+      materialize();
+    });
+    touched := 0;
+    changed := 0;
+    let (_,index) = time(() => {
+      let pending = ref([]);
+      let alter = (i,x,f) => {
+        let before = history(writes,x);
+        let after = f(before);
+        store(writes,x,after);
+        let (_,_,suffix) = Pos5.split(i,history(reads,x));
+        let affected = switch (Pos5.find_first_opt(k => k > i,after)) {
+        | None => suffix
+        | Some((k,_)) => {let (prefix,_,_) = Pos5.split(k+1,suffix); prefix;}
+        };
+        Pos5.iter((k,d) => pending := [(k,d,x),...pending^],affected);
+      };
+      List.iter(edits,~f=((i,a,b)) => {
+        Option.iter(a,~f=row => {
+          let (_,p,d) = row;
+          List.iter(vars_of(d),~f=x => store(reads,x,Pos5.remove(i,history(reads,x))));
+          if (!Option.exists(b,~f=q => {let (_,p2,_) = q; String.equal(binder(p),binder(p2)) && String.equal(key5(row),key5(q));})) {
+            alter(i,binder(p),h => Pos5.remove(i,h));
+          };
+        });
+      });
+      List.iter(edits,~f=((i,_,b)) => Option.iter(b,~f=row => {
+        let (_,p,_) = row;
+        let x = binder(p);
+        if (!Pos5.mem(i,history(writes,x))) {
+          alter(i,x,h => Pos5.add(i,key5(row),h));
+        };
+      }));
+      List.iter(pending^,~f=((i,d,x)) => {
+        if (Pos5.mem(i,history(reads,x))) {
+          let prev: string = Adapton.get(Adapton.cell_at(route(d,x)));
+          if (!String.equal(prev,answer(i,x))) {publish(i,d,x);} else {incr(touched);};
+        };
+      });
+      List.iter(edits,~f=((i,_,b)) => Option.iter(b,~f=((_,_,d)) => add_reads(i,d)));
+    });
+    let layout = ref(0.);
+    let count = ref(0);
+    let direct = () => {
+      analyses := 0;
+      if (structural) {
+        let t0 = now();
+        let old = r^;
+        let items = eager_items^;
+        let sums = eager_sums^;
+        let oldslots = Stdlib.Hashtbl.copy(eager_index);
+        let nextrows = Array.of_list(fst(lets(next,[])));
+        let ids = Array.map(nextrows,~f=key5);
+        eager_init(ids);
+        let dirty = ref(0);
+        Array.iteri(ids,~f=(j,id) => {
+          switch (Stdlib.Hashtbl.find_opt(oldslots,id)) {
+          | Some(k) =>
+            eager_items^[j] = items[k];
+            eager_sums^[j] = sums[k];
+            if (j == 0 || k == 0 || !String.equal(ids[j-1],old.ids[k-1])) { dirty := j; };
+          | None => dirty := j
+          };
+        });
+        let nn = Array.length(ids);
+        let oo = Array.length(old.ids);
+        eager_items^[nn] = items[oo];
+        eager_sums^[nn] = sums[oo];
+        eager_dirty := String.equal(ids[nn-1],old.ids[oo-1]) ? dirty^ : nn;
+        let input = Array.mapi(nextrows,~f=(i,(node: Exp.t,p,d)) =>
+          (Adapton.Symbol.text("def-" ++ ids[i]),(node.annotation,p,d,ids[i])));
+        let lp = Adapton.Loop.make(~name=Adapton.Symbol.text("defs"),~k=0,input,~init=old.empty,check_step);
+        r := {...old,ids,lp};
+        layout := now() -. t0;
+        ignore(Adapton.Loop.run(lp));
+        Array.iteri(input,~f=(i,(sym,arg)) => {
+          if (Option.is_none(eager_items^[i])) {
+            ignore(check_step(Adapton.cell(Adapton.Symbol.text("extra-init"),old.empty),sym,arg));
+          };
+        });
+        let t1 = now();
+        ag := setup_aggs(r^);
+        for (j in eager_dirty^ + 1 to nn) {
+          let s = Option.value_exn(eager_sums^[j]);
+          eager_overlay := List.fold_left(s.DefStatics.s_overlay,~init=eager_overlay^,~f=(m,(key,data)) => Id.Map.set(m,~key,~data));
+        };
+        layout := layout^ +. (now() -. t1);
+      } else {
+        List.iter(edits,~f=((_,_,b)) => {
+          let row = Option.value_exn(b);
+          let (node,p,d) = row;
+          let id = key5(row);
+          Adapton.Loop.replace(r^.lp,Stdlib.Hashtbl.find(eager_index,id),(node.annotation,p,d,id));
+        });
+        ignore(Adapton.Loop.run(r^.lp));
+        ignore(agg_force_all(ag^));
+      };
+      count := analyses^;
+      eager_pass(r^,tail);
+    };
+    let ds = () => DefStatics.calc(~settings=CoreSettings.on,~prev=prev^,next);
+    let (warm,dt,ct) = if ((step^ + trial) mod 2 == 0) {
+      let (w,dt) = time(ds);
+      let (_,ct) = time(direct);
+      (w,dt,ct);
+    } else {
+      let (_,ct) = time(direct);
+      let (w,dt) = time(ds);
+      (w,dt,ct);
+    };
+    let ids = (a,b) => Poly.equal(sort_ids(a),sort_ids(b));
+    let same = (a: DefStatics.sum,b: DefStatics.sum) =>
+      ids(a.s_errors,b.s_errors) && ids(a.s_warnings @ a.s_unused,b.s_warnings @ b.s_unused)
+      && Poly.equal(a.s_free,b.s_free) && Bool.equal(a.s_holes,b.s_holes)
+      && ids(List.map(a.s_overlay,~f=fst),List.map(b.s_overlay,~f=fst));
+    let (_,scan) = time(oracle);
+    let cold = size <= 400 || step^ == 7 || step^ == 19;
+    let refds = cold ? DefStatics.calc(~settings=CoreSettings.on,next) : warm;
+    let good = ref(true);
+    let dsok = ref(true);
+    List.iteri(refds.sums,~f=(i,b) => {
+      let a = Option.value_exn(eager_sums^[i]);
+      if (!same(a,b)) {good := false;};
+      if (i == 0 && !Exp.fast_equal(Option.value_exn(a.s_elab),Option.value_exn(b.s_elab))) {good := false;};
+    });
+    List.iter2_exn(warm.sums,refds.sums,~f=(w,b) => if (!same(w,b)) {dsok := false;});
+    if (!good^ && !cold) {
+      let fresh = DefStatics.calc(~settings=CoreSettings.on,next);
+      good := true;
+      List.iteri(fresh.sums,~f=(i,b) => {
+        let a = Option.value_exn(eager_sums^[i]);
+        if (!same(a,b) || (i == 0 && !Exp.fast_equal(Option.value_exn(a.s_elab),Option.value_exn(b.s_elab)))) {good := false;};
+      });
+      List.iter2_exn(warm.sums,fresh.sums,~f=(w,b) => if (!same(w,b)) {dsok := false;});
+    };
+    print_endline(Printf.sprintf("SCOPE size=%d large=%b trial=%d step=%d kind=%s structural=%b touched=%d puts=%d checked=%d syntax=%.4f index=%.4f layout=%.4f direct=%.4f ds=%.4f scan=%.4f setup=%.3f graph=%.3f base=%.3f cold=%b ok=%b dsok=%b",size,large,trial,step^,kind,structural,touched^,changed^,count^,syntax,index,layout^,ct,dt,scan,setup,graph,base,cold,good^,dsok^));
+    incr(step);
+    prev := warm;
+  };
+  let rename = (i,name) => {
+    let (e,p,d) = read(i);
+    Some((e,{...p,term:Var(name)},d));
+  };
+  let change = (i,old,x) => {
+    let (e,p,d) = read(i);
+    Some((e,p,remap(d,old,x)));
+  };
+  let mid = 4 * (n/2);
+  let hole = mid-1;
+  let late = 4 * (n*3/4) - 1;
+  apply("shadow",[(hole,Some(shadow))]);
+  apply("move",[(hole,None),(late,Some(shadow))]);
+  apply("sameType",[(hole,Some(other))]);
+  apply("remove",[(late,None)]);
+  apply("remove",[(hole,None)]);
+  apply("unbind",[(0,rename(0,"orphan"))]);
+  apply("recover",[(0,rename(0,"a0"))]);
+  apply("capture",[(mid,rename(mid,"a0"))]);
+  apply("release",[(mid,rename(mid,"a" ++ Int.to_string(n/2)))]);
+  apply("retarget",[(2,change(2,"a0","missing"))]);
+  apply("retarget",[(2,change(2,"missing","a0"))]);
+  apply("drop",[(mid,None)]);
+  let (node,p,d) = List.nth_exn(ls,n);
+  apply("restore",[(mid,Some((node,p,d)))]);
+  apply("tail",[(endpos-2,rename(endpos-2,"last"))]);
+  apply("tail",[(endpos-2,rename(endpos-2,"b" ++ Int.to_string(n-1)))]);
+  let rng = Stdlib.Random.State.make([|97,trial,n|]);
+  for (q in 0 to 5) {
+    let i = 1 + Stdlib.Random.State.int(rng,n-2);
+    let j = 4*i;
+    let name = "a" ++ Int.to_string(i);
+    apply("randomShadow",[(j,rename(j,"a0"))]);
+    apply("randomUndo",[(j,rename(j,name))]);
+  };
+  print_endline("SCOPE-PASS");
+  () => ();
+};
+
 let result =
   switch (Stdlib.Sys.getenv_opt("STATICS_EXPERIMENT")) {
+  | Some("scope") => scope_trial()
   | Some("index") => index_bench()
   | Some("validate") => validation()
   | Some("1") => experiment()
