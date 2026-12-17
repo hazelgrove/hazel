@@ -891,12 +891,27 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Type application: @<...> — tight delimiters, no internal spacing */
+  /* Type application: @<...> — tight delimiters unless the adjacent token
+     would lex into `@<` or `>` (e.g. a bare sum type `f@< + A + B>`). */
   | Form.Compound(ApExpTyp) =>
     switch (triples) {
     | [(_, content_child, _)] =>
+      let content = strip_whitespace(content_child);
       let inner = child_doc(s, content_child);
-      let delim_doc = cats([shard(0), inner, shard(last_shard_idx)]);
+      let lead =
+        content
+        |> List.hd
+        |> Option.bind(~f=SpaceNormalize.first_token)
+        |> Option.exists(~f=SpaceNormalize.would_glom("@<"))
+          ? Space : Empty;
+      let trail =
+        content
+        |> List.last
+        |> Option.bind(~f=SpaceNormalize.last_token)
+        |> Option.exists(~f=tok => SpaceNormalize.would_glom(tok, ">"))
+          ? Space : Empty;
+      let delim_doc =
+        cats([shard(0), lead, inner, trail, shard(last_shard_idx)]);
       switch (rest) {
       | [] => delim_doc
       | [next, ..._] when is_paren_or_bracket(next) =>

@@ -1124,6 +1124,195 @@ let roundtrip_defensive_paren_tests = (
   ],
 );
 
+/* Defensive printing must be idempotent: parse → print → parse → print
+   reaches a fixed point after the first print. Otherwise every editor
+   round-trip adds a layer of parens, e.g. on an ascription that is
+   already parenthesized (`forall x:(([Int]))`). */
+let editable_print = (exp: Exp.t): string =>
+  print_seg(
+    ExpToSegment.exp_to_segment(
+      exp,
+      ~settings={
+        ...ExpToSegment.Settings.editable(~inline=true),
+        use_literal_lexemes: false,
+      },
+    ),
+  );
+
+let defensive_idempotence_test = (name: string, input: string) =>
+  test_case(name, `Quick, () => {
+    switch (Parser.to_term(input, ~root=Exp)) {
+    | Some(term) =>
+      let once = editable_print(term);
+      switch (Parser.to_term(once, ~root=Exp)) {
+      | Some(term') =>
+        let twice = editable_print(term');
+        check(string, {|Defensive print fixed point|}, once, twice);
+      | None => Alcotest.fail({|Failed to re-parse printed text: |} ++ once)
+      };
+    | None => Alcotest.fail({|Failed to parse|})
+    }
+  });
+
+let defensive_idempotence_tests = (
+  "Defensive Print Idempotence",
+  [
+    defensive_idempotence_test(
+      {|Forall with list-type ascription|},
+      {|forall x:[Int] -> x == x|},
+    ),
+    defensive_idempotence_test(
+      {|Forall with atomic-type ascription|},
+      {|forall x:Int -> x == x|},
+    ),
+    defensive_idempotence_test(
+      {|Forall with pre-parenthesized ascription|},
+      {|forall x:([Int]) -> x == x|},
+    ),
+    defensive_idempotence_test(
+      {|Forall with arrow-type ascription|},
+      {|forall f:(Int -> Int) -> f == f|},
+    ),
+    defensive_idempotence_test(
+      {|Fun with ascribed pattern|},
+      {|fun (x : Int) -> x|},
+    ),
+    defensive_idempotence_test(
+      {|Let with ascribed pattern|},
+      {|let x : [Int] = [1] in x|},
+    ),
+    defensive_idempotence_test(
+      {|Sum type definition|},
+      {|type T = +A + B(T) in A|},
+    ),
+    defensive_idempotence_test(
+      {|Parenthesized sum type|},
+      {|let x : [(+A + B)] = [] in x|},
+    ),
+    /* MultiHole in Exp and Pat slots (both delimited and non-delimited) must
+       reach a fixed point instead of adding parens on every round-trip. */
+    defensive_idempotence_test({|Parenthesized multihole|}, {|(1 2)|}),
+    defensive_idempotence_test(
+      {|Let binding multihole|},
+      {|let x = 1 2 in x|},
+    ),
+    defensive_idempotence_test({|Fun pattern multihole|}, {|fun x y -> x|}),
+    defensive_idempotence_test(
+      {|Forall pattern multihole|},
+      {|forall x y -> x|},
+    ),
+    defensive_idempotence_test(
+      {|Application argument multihole|},
+      {|f(1 2)|},
+    ),
+    defensive_idempotence_test(
+      {|Fun body multihole|},
+      {|fun x : Int -> Int -> x|},
+    ),
+    defensive_idempotence_test(
+      {|If branches multihole|},
+      {|if 1 2 then 3 4 else 5 6|},
+    ),
+    defensive_idempotence_test(
+      {|Case scrutinee and pattern multihole|},
+      {|case 1 2 | a b => 3 end|},
+    ),
+    defensive_idempotence_test({|Test body multihole|}, {|test 1 2 end|}),
+    /* Delimited type slots: bare sums, sigs, and multiholes are idempotent
+       and stay bare without redundant parentheses. */
+    defensive_idempotence_test({|Use sum type|}, {|use +A + B in 1|}),
+    defensive_idempotence_test({|TypAp sum type|}, {|f @< +A + B >|}),
+    defensive_idempotence_test(
+      {|List of bare sum type|},
+      {|let x : [+A + B] = [] in x|},
+    ),
+    defensive_idempotence_test(
+      {|Sum constructor with sum payload|},
+      {|type T = +A(+B + C) in 1|},
+    ),
+    defensive_idempotence_test(
+      {|Sum constructor with sig payload|},
+      {|type T = +A({ let x : Int }) in 1|},
+    ),
+    defensive_idempotence_test(
+      {|Sum constructor with multihole payload|},
+      {|type T = +A(Int Bool) in 1|},
+    ),
+    /* A parenthesized sum doesn't define its constructors, so a program
+       printed with one doesn't read back as the program it was. */
+    test_case({|Sum type definition is printed bare|}, `Quick, () =>
+      check(
+        string,
+        "no parentheses around the sum",
+        {|type T = + A + B(T) in A|},
+        editable_print(
+          Test_Evaluator_Prelude.parse_exp({|type T = +A + B(T) in A|}),
+        ),
+      )
+    ),
+    test_case({|Use sum type is printed bare|}, `Quick, () =>
+      check(
+        string,
+        "no parentheses around sum in use",
+        {|use + A + B in 1|},
+        editable_print(
+          Test_Evaluator_Prelude.parse_exp({|use +A + B in 1|}),
+        ),
+      )
+    ),
+    test_case({|TypAp sum type is printed bare|}, `Quick, () =>
+      check(
+        string,
+        "no parentheses around sum in type application",
+        {|f @< + A + B >|},
+        editable_print(Test_Evaluator_Prelude.parse_exp({|f @< +A + B >|})),
+      )
+    ),
+    test_case({|List sum type is printed bare|}, `Quick, () =>
+      check(
+        string,
+        "no parentheses around sum inside list type",
+        {|let x:([+ A + B]) = [] in x|},
+        editable_print(
+          Test_Evaluator_Prelude.parse_exp({|let x : [+A + B] = [] in x|}),
+        ),
+      )
+    ),
+    test_case(
+      {|Sum constructor payloads are printed bare|},
+      `Quick,
+      () => {
+        check(
+          string,
+          "sum payload",
+          {|type T = + A(+ B + C) in 1|},
+          editable_print(
+            Test_Evaluator_Prelude.parse_exp({|type T = +A(+B + C) in 1|}),
+          ),
+        );
+        check(
+          string,
+          "sig payload",
+          {|type T = + A({ let x:Int }) in 1|},
+          editable_print(
+            Test_Evaluator_Prelude.parse_exp(
+              {|type T = +A({ let x : Int }) in 1|},
+            ),
+          ),
+        );
+        check(
+          string,
+          "multihole payload",
+          {|type T = + A(Int  Bool) in 1|},
+          editable_print(
+            Test_Evaluator_Prelude.parse_exp({|type T = +A(Int Bool) in 1|}),
+          ),
+        );
+      },
+    ),
+  ],
+);
+
 /* Larger program round-trip tests with comments, formatting, and multi-line structure.
    These verify that secondary-in-terms handles complex nested expressions correctly. */
 let roundtrip_larger_programs = (
@@ -2061,6 +2250,7 @@ let all = [
   roundtrip_tests,
   roundtrip_incomplete_tests,
   roundtrip_defensive_paren_tests,
+  defensive_idempotence_tests,
   roundtrip_larger_programs,
   roundtrip_grout_string_tests,
   roundtrip_projector_tests,

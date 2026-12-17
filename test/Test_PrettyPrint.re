@@ -822,6 +822,14 @@ f@<Int>(5)|},
 f@<Int>(5) + f@<String>("hello")|},
     (),
   ),
+  /* Type application with bare sum type: keep space after `@<` so `@<`
+     and `+` do not glom into an unknown operator `@<+`. */
+  test_format_seg(
+    ~name="Type application bare sum preserves space after @<",
+    ~input="f @< + A + B >",
+    ~expected="f@< + A + B>",
+    (),
+  ),
 ];
 
 /* === Composition and regression tests === */
@@ -1354,6 +1362,24 @@ f(2)",
     ~input="(-2, -  3)",
     ~expected="(-2, - 3)",
     (),
+  ),
+  test_respace(
+    ~name="type application bare sum keeps space after @<",
+    ~input="f @<  + A + B  >",
+    ~expected="f @< + A + B>",
+    (),
+  ),
+  test_case(
+    "formatted type application bare sum reparses as TypAp of Sum",
+    `Quick,
+    () => {
+      let formatted = format_seg("f @< + A + B >");
+      check(string, "formatted text", "f@< + A + B>", formatted);
+      switch (Parser.to_term(formatted, ~root=Exp)) {
+      | Some({term: TypAp(_, {term: Sum(_), _}), _}) => ()
+      | _ => Alcotest.fail("Expected TypAp of Sum, got: " ++ formatted)
+      };
+    },
   ),
 ];
 
