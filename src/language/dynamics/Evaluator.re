@@ -171,9 +171,16 @@ module Proofs = {
     };
 
   let check_proof =
-      (~statics: ProofStatics.t, ~ctx: SemanticCtx.t, ~goal: Exp.t, proof)
+      (
+        ~statics: ProofStatics.t,
+        ~ctx: SemanticCtx.t,
+        ~goal: Exp.t,
+        ~expected=Some(Relation.ImpliedBy),
+        proof,
+      )
       : ProofMap.t =>
-    ProofCheck.check(~step, ~statics, ~ctx, Some(goal), proof) |> snd;
+    ProofCheck.check(~step, ~statics, ~ctx, ~expected, Some(goal), proof)
+    |> snd;
 
   /* A theorem's proof checked in `scope`: the statement's outer `forall`s
    * are introduced first, so their variables enter the proof's context,

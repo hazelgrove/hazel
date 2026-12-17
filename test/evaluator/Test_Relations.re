@@ -475,6 +475,120 @@ let test_rows_mark_a_wrong_relation = () => {
   );
 };
 
+module Picker = Web.StepperPicker;
+
+let hole_row = (f: Fixture.t) =>
+  switch (List.filter(~f=(row: Rows.t) => row.kind == Hole, Fixture.all(f))) {
+  | [row] => row
+  | _ => Alcotest.fail("expected one hole")
+  };
+
+/* The row above `row` in the rows drawn in order. */
+let row_above = (f: Fixture.t, row: Rows.t) => {
+  let rec go = (prev, rows: list(Rows.t)) =>
+    switch (rows) {
+    | [r, ...rest] => r.key == row.key ? prev : go(Some(r), rest)
+    | [] => None
+    };
+  go(None, Fixture.all(f));
+};
+
+let offered = (f: Fixture.t) => {
+  let hole = hole_row(f);
+  Rows.offered(
+    ~above=Rows.relation_to_above(row_above(f, hole)),
+    Rows.asked(hole),
+  );
+};
+
+/* A hole in a focus on an Int part is asked for the relation the focus
+ * needs; the box offers it, and checks its steps against it. */
+let test_hole_in_focus_asks_for_the_relation = () => {
+  let f =
+    Fixture.mk(
+      sq
+      ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do ? end in t|},
+    );
+  let hole = hole_row(f);
+  check(
+    bool,
+    "the hole is asked for >=",
+    true,
+    Rows.asked(hole) == Some(Ge),
+  );
+  check(bool, "the box offers >=", true, offered(f) == Some(Ge));
+  let goal = Fixture.goal(f, hole);
+  let rewrite_sq =
+    Proof.fresh(
+      Picker.Terms.axiom_step(~direction=Util.Direction.Left, ~equality="sq"),
+    );
+  check(
+    bool,
+    "an order step checks there",
+    true,
+    Picker.check(goal, goal.written, rewrite_sq) != None,
+  );
+  check(
+    bool,
+    "but not where `<==` is asked for",
+    true,
+    Picker.check(
+      {
+        ...goal,
+        asked: Some(ImpliedBy),
+      },
+      goal.written,
+      rewrite_sq,
+    )
+    == None,
+  );
+};
+
+/* After a `<==` step, the box offers `<==` again; at the start of a
+ * proof, nothing. */
+let test_box_offers_implied_by_after_one = () => {
+  check(
+    bool,
+    "after <==",
+    true,
+    offered(Fixture.mk(implication_facts ++ {|<== rewrite h end; ? in t|}))
+    == Some(ImpliedBy),
+  );
+  check(
+    bool,
+    "at the start",
+    true,
+    offered(Fixture.mk({|theorem t = 1 + 1 == 2 proof ? in t|})) == None,
+  );
+};
+
+/* The box's prefix keeps the steps it offers to those that relate by
+ * it. */
+let test_prefix_filters_steps = () => {
+  let f =
+    Fixture.mk(
+      sq
+      ++ {|theorem t = forall x: Int -> 0 < x * x + 1 proof at x * x do ? end in t|},
+    );
+  let goal = Fixture.goal(f, hole_row(f));
+  let rewrite_sq =
+    Proof.fresh(
+      Picker.Terms.axiom_step(~direction=Util.Direction.Left, ~equality="sq"),
+    );
+  let checks = prefix =>
+    Picker.check(
+      {
+        ...goal,
+        prefix,
+      },
+      goal.written,
+      rewrite_sq,
+    )
+    != None;
+  check(bool, "with >=", true, checks(Some(Ge)));
+  check(bool, "not with >", false, checks(Some(Gt)));
+};
+
 let tests = (
   "Evaluator.Relations",
   [
@@ -588,6 +702,21 @@ let tests = (
       "stepper rows mark a wrong relation",
       `Quick,
       test_rows_mark_a_wrong_relation,
+    ),
+    test_case(
+      "a hole in a focus is asked for the relation it needs",
+      `Quick,
+      test_hole_in_focus_asks_for_the_relation,
+    ),
+    test_case(
+      "the box offers <== after a <== step",
+      `Quick,
+      test_box_offers_implied_by_after_one,
+    ),
+    test_case(
+      "the box's prefix filters its steps",
+      `Quick,
+      test_prefix_filters_steps,
     ),
   ],
 );

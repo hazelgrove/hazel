@@ -105,8 +105,15 @@ module Proofs: {
    * this. */
   let step: ProofCheck.step_fn;
 
-  /* The proof map of `proof` checked against `goal` in `ctx`. */
+  /* The proof map of `proof` checked against `goal` in `ctx`, asked for
+   * `expected` (by default `<==`, as a theorem's proof is). */
   let check_proof:
-    (~statics: ProofStatics.t, ~ctx: SemanticCtx.t, ~goal: Exp.t, Proof.t) =>
+    (
+      ~statics: ProofStatics.t,
+      ~ctx: SemanticCtx.t,
+      ~goal: Exp.t,
+      ~expected: option(Relation.t)=?,
+      Proof.t
+    ) =>
     ProofMap.t;
 };
