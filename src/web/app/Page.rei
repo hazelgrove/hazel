@@ -8,7 +8,7 @@ module Model: {
     explain_this: ExplainThisModel.t,
     selection,
   };
-  let equal: ('a, 'a) => bool;
+  let equal: (t, t) => bool;
   let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
 };
 module Store: {
@@ -33,7 +33,7 @@ module Update: {
     | Refresh
     | Start
     | Save;
-  let equal: ('a, 'a) => bool;
+  let equal: (t, t) => bool;
   let update_global:
     (
       ~import_log: string => unit,

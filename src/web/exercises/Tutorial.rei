@@ -62,8 +62,7 @@ type persistent_state = list((pos, Haz3lcore.PersistentZipper.t));
 let main_editor_of_state: (~selection: pos, p('a)) => 'a;
 let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
 let positioned_editors: p('a) => list((pos, 'a));
-[@deriving (show({with_path: false}), sexp, yojson)]
-type persistent_spec = p(Haz3lcore.PersistentZipper.t);
+let transition: transitionary_spec => spec;
 let is_editable: (pos, ~instructor_mode: bool) => bool;
 module TermItem: {
   type t = {
