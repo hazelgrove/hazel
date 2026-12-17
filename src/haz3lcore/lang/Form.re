@@ -241,6 +241,7 @@ let rows_of: family => list(row) =
   | TypFun => [mk_pre_c(L, P.fun_, Exp, [TPat])]
   | Poly => [mk_pre_c(L, P.fun_, Typ, [TPat])]
   | Forall => [mk_pre_c(L, P.fun_, Exp, [Pat])]
+  | Exists => [mk_pre_c(L, P.fun_, Exp, [Pat])]
   | Rec => [
       mk_pre_c(L, P.fun_, Typ, [TPat]),
       mk_pre_c(L, P.fun_, Drv(Typ), [Drv(TPat)]),

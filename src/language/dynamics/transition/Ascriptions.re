@@ -321,6 +321,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Theorem(_), _)
     | (Explore(_), _)
     | (Forall(_), _)
+    | (Exists(_), _)
     | (Standard(_), _) => None
     // These are non-value cases we don't want to handle
     | (EmptyHole, _)
