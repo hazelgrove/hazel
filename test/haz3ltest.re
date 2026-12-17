@@ -36,6 +36,7 @@ let (suite, exit_with_test_status) =
       Test_Menhir.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.builtin_fun_group,
+      Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
