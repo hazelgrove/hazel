@@ -89,7 +89,7 @@ let ^tape = {
   # expand answers the program's query. A ref carries the value as it #
   # was when the program last ran; the pattern takes it out #
   let expand = Functional(fun r : Model -> fun (_stale : Float) ->
-    case r | ForeignRef((_id, grid)) => grid end);
+    case r | ForeignRef(_id, grid) => grid end);
 
   let shape = Block(80, 19)
 } in
@@ -100,7 +100,7 @@ let ^tape = {
 # of then, the first row. Click the livelit's buttons: this text does #
 # not change #
 
-let tape = ^^livelit(^tape(ForeignRef(("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false, true, true, false, false, false, true, false, false, false, false, false, false, true, false, false, false, true, true, true, false, false, true, false, false, true, false, true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false]])))) in
+let tape = ^^livelit(^tape(ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false, true, true, false, false, false, true, false, false, false, false, false, false, true, false, false, false, true, true, true, false, false, true, false, false, true, false, true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false]]))) in
 
 # ---- The program reads the data: ordinary Hazel ---- #
 # tape(1.) asks for the grid no more than 1 second old. After a click, #
