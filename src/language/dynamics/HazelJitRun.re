@@ -692,74 +692,134 @@ let quietly = (f: unit => 'a): 'a => {
     raise(e);
   };
 };
-/* The programs noted lately, the newest first: a foreign use asks for the one that holds its key (program_holding),
-   so whichever editor drew last, its checkpoints read their periods from, and step, the program the use is in. */
+/* The programs noted lately, the newest first, one an editor (a program that takes the place of one with the same
+   root id is that editor's next): a foreign use asks for the one it is in (program_holding), and while foreign uses
+   are asking, another editor's program does not take the compiled run from theirs.
+   Matthew's Firefox, 2026-12-17: an editor beside the slide's (the documentation panel's "this use", it seems) noted
+   a new program at every frame, holding Pinball's key but not its query; no checkpoint came, and the history table
+   stayed empty. */
 let noted: ref(list((Exp.t, Lazy.t(bool)))) = ref([]);
+let pinned: ref(option((Exp.t, float))) = ref(None);
+let clock = (): float => Js.float_of_number(U.js_expr("Date.now()"));
+let pin_live = (): option(Exp.t) =>
+  switch (pinned^) {
+  | Some((p, at)) when clock() -. at < 500. => Some(p)
+  | _ => None
+  };
 let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
   if (noting^) {
+    let root = Exp.rep_id(e);
     switch (noted^) {
     | [(p, _), ..._] when p === e => ()
     | l =>
       noted :=
         [
           (e, has_errors),
-          ...List.filteri((i, (p, _)) => i < 5 && p !== e, l),
+          ...List.filteri(
+               (i, _) => i < 7,
+               List.filter(((p, _)) => Exp.rep_id(p) != root, l),
+             ),
         ]
     };
-    page_program := Some(e);
-    note_program_compiled(~has_errors, e);
+    switch (pin_live()) {
+    | Some(p) when p !== e && Exp.rep_id(p) != root => ()
+    | _ =>
+      page_program := Some(e);
+      note_program_compiled(~has_errors, e);
+    };
   };
 let holding:
   Hashtbl.t(string, (list((Exp.t, Lazy.t(bool))), option(Exp.t))) =
   Hashtbl.create(4);
-let program_holding = (key: string): option(Exp.t) =>
-  switch (Hashtbl.find_opt(holding, key)) {
-  | Some((l, r)) when l === noted^ => r
-  | _ =>
-    let holds = (p: Exp.t): bool => {
-      let found = ref(false);
-      ignore(
-        Exp.map_term(
-          ~f_exp=
-            (continue, e: Exp.t) =>
-              switch (Exp.term_of(e)) {
-              | Atom(String(k)) when k == key =>
-                found := true;
-                e;
-              | _ => found^ ? e : continue(e)
-              },
-          p,
-        ),
+/* The noted program a foreign use is in: one with a let whose definition holds the use's key (the use alone, as the
+   documentation panel shows it, has no such let, and no query). */
+let program_holding = (key: string): option(Exp.t) => {
+  let present = (p: Exp.t) => List.exists(((q, _)) => q === p, noted^);
+  let kept =
+    switch (Hashtbl.find_opt(holding, key)) {
+    | Some((_, Some(p))) when present(p) => Some(Some(p))
+    | Some((l, None)) when l === noted^ => Some(None)
+    | _ => None
+    };
+  let r =
+    switch (kept) {
+    | Some(r) => r
+    | None =>
+      let holds_key = (d: Exp.t): bool => {
+        let found = ref(false);
+        ignore(
+          Exp.map_term(
+            ~f_exp=
+              (continue, e: Exp.t) =>
+                switch (Exp.term_of(e)) {
+                | Atom(String(k)) when k == key =>
+                  found := true;
+                  e;
+                | _ => found^ ? e : continue(e)
+                },
+            d,
+          ),
+        );
+        found^;
+      };
+      let holds = (p: Exp.t): bool => {
+        let found = ref(false);
+        ignore(
+          Exp.map_term(
+            ~f_exp=
+              (continue, e: Exp.t) =>
+                found^
+                  ? e
+                  : (
+                    switch (Exp.term_of(e)) {
+                    | Let(_, def, _) when holds_key(def) =>
+                      found := true;
+                      e;
+                    | _ => continue(e)
+                    }
+                  ),
+            p,
+          ),
+        );
+        found^;
+      };
+      let found = List.find_opt(((p, _)) => holds(p), noted^);
+      HazelJitValue.count(
+        ~why=
+          string_of_int(List.length(noted^))
+          ++ " programs noted; "
+          ++ (
+            switch (found, noted^) {
+            | (None, _) => "none has the use in a let"
+            | (Some((p, _)), [(q, _), ..._]) when p === q => "the newest has it"
+            | _ => "an older one has it"
+            }
+          ),
+        "a foreign use's program",
       );
-      found^;
+      let r = Option.map(fst, found);
+      Hashtbl.replace(holding, key, (noted^, r));
+      r;
     };
-    let found = List.find_opt(((p, _)) => holds(p), noted^);
-    let r = Option.map(fst, found);
-    HazelJitValue.count(
-      ~why=
-        string_of_int(List.length(noted^))
-        ++ " programs noted; "
-        ++ (
-          switch (found, noted^) {
-          | (None, _) => "none holds the key"
-          | (Some((p, _)), [(q, _), ..._]) when p === q => "the newest holds the key"
-          | _ => "an older one holds the key"
-          }
-        ),
-      "a foreign use's program",
-    );
-    /* the compiled run follows: the program the use is in, not the one drawn last */
-    switch (found) {
-    | Some((p, has_errors)) =>
-      switch (program^) {
-      | Some(q) when q === p => ()
-      | _ => note_program_compiled(~has_errors, p)
-      }
-    | None => ()
+  switch (r) {
+  | Some(p) =>
+    pinned := Some((p, clock()));
+    /* the compiled run is of the program the use is in, not of the one drawn last */
+    switch (program^) {
+    | Some(q) when q === p => ()
+    | _ =>
+      let has_errors =
+        switch (List.find_opt(((q, _)) => q === p, noted^)) {
+        | Some((_, h)) => h
+        | None => Lazy.from_val(false)
+        };
+      page_program := Some(p);
+      note_program_compiled(~has_errors, p);
     };
-    Hashtbl.replace(holding, key, (noted^, r));
-    r;
+  | None => ()
   };
+  r;
+};
 
 /* (^report(50)'s next step 2) the livelit whose event the compiled run answered last, by projector id: cleared as an
    event begins (LivelitProj), so the event's commit knows the page can draw it before the edit */
