@@ -491,6 +491,33 @@ module PlainTests = {
     ),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
+    /* A function's parameter type is normalized like every other elaborated
+       type, so no user alias reaches a runtime cast. */
+    test_case(
+      "An elaborated function's parameter type names no alias",
+      `Quick,
+      () => {
+        let found = ref(false);
+        let _ =
+          Language.Exp.map_term(
+            ~f_typ=
+              (continue, t: Language.Typ.t) => {
+                switch (t.term) {
+                | Var(v) when String.equal(Language.TyVar.written(v), "T") =>
+                  found := true
+                | _ => ()
+                };
+                continue(t);
+              },
+            dhexp_of_uexp(
+              Test_Evaluator_Prelude.parse_exp(
+                "type T = Int in fun (x : T) -> x",
+              ),
+            ),
+          );
+        check(bool, "T in the elaboration", false, found^);
+      },
+    ),
     test_case("Let expression", `Quick, let_exp),
     test_case("Consistent if statement", `Quick, consistent_if),
     test_case("An unapplied function", `Quick, unapplied_function),
@@ -980,6 +1007,61 @@ in 1|},
         let uexp = parse_exp({|case (()) | _ => [(let `a` = x in x)] end|});
         let _ = dhexp_of_uexp(uexp);
         ();
+      },
+    ),
+    /* A binder typed by an alias of the function's whole type is the
+       function's type, so the fixpoint's body needs no cast. */
+    test_case(
+      "A recursive function typed by an alias gets no body cast",
+      `Quick,
+      () => {
+        let casts = ref(0);
+        let fixpoints = ref(0);
+        let _ =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e: Language.Exp.t) => {
+                switch (e.term) {
+                | FixF(_, {term: Asc(_), _}, _) =>
+                  casts := casts^ + 1;
+                  fixpoints := fixpoints^ + 1;
+                | FixF(_) => fixpoints := fixpoints^ + 1
+                | _ => ()
+                };
+                continue(e);
+              },
+            dhexp_of_uexp(
+              parse_exp(
+                "type F = Int -> Int in let f : F = fun n -> if n == 0 then 0 else f(n - 1) in f(10)",
+              ),
+            ),
+          );
+        check(int, "fixpoint bodies with a cast", 0, casts^);
+        check(int, "fixpoints in the elaboration", 1, fixpoints^);
+      },
+    ),
+    /* An alias is erased at runtime, so a cast must not name one. */
+    test_case(
+      "A recursive function's ascriptions name no type alias",
+      `Quick,
+      () => {
+        let aliases = ref([]);
+        let _ =
+          Language.Exp.map_term(
+            ~f_typ=
+              (continue, t: Language.Typ.t) => {
+                switch (t.term) {
+                | Var(a) =>
+                  aliases := [Language.TyVar.written(a), ...aliases^]
+                | _ => ()
+                };
+                continue(t);
+              },
+            dhexp_of_uexp(
+              parse_exp("type T = Int in let f = fun (x : T) -> (x, f) in f"),
+            ),
+          );
+        check(list(string), "type variables", [], aliases^);
       },
     ),
   ];
