@@ -2,20 +2,10 @@ name: Statics experiment
 # Scope-history study. Reproduce one job with the environment below.
 on:
   push:
-    branches: [ "statics-sparse-traversal" ]
+    branches: [ "statics-block-studies" ]
 
 jobs:
   experiment:
-    strategy:
-      fail-fast: false
-      matrix:
-        body: [small]
-        # Stress smoke test. Full benchmark matrix at 46b8ce2738.
-        sizes: ["12"]
-        trial: [1]
-    env:
-      TRIAL: ${{ matrix.trial }}
-      BODY: ${{ matrix.body }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -23,25 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-hazel-toolchain
-      - name: Build the test bundle (no instrumentation)
-        run: dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
-      - name: Run the experiment
-        shell: bash
+      - name: Compile experimental entry point in runner checkout
         run: |
-          lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' ' | sed 's/^/STATICS-MACHINE /'
-          ulimit -s unlimited || ulimit -s 1000000
-          for PAIRS in ${{ matrix.sizes }}; do
-            export PAIRS
-            STATICS_EXPERIMENT=scope node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
-              ./_build/default/test/haz3ltest.bc.js test StaticsAdapton >sample.log 2>&1 || { tail -25 sample.log; exit 1; }
-            grep '^SCOPE' sample.log | tee -a statics.log
-            expected=27
-            if [ "$PAIRS" = 12 ]; then expected=147; fi
-            test "$(grep -c '^SCOPE .* ok=true dsok=true$' sample.log)" = "$expected"
-            grep -q '^SCOPE-PASS' sample.log
-          done
+          cp experiments/driver.re.txt test/haz3ltest.re
+          dune build test/haz3ltest.bc.js --profile dev
+          cp _build/default/test/haz3ltest.bc.js study.js
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: scope-${{ strategy.job-index }}
-          path: statics.log
+          name: study
+          path: study.js

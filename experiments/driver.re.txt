@@ -1,0 +1,165 @@
+open Haz3lcore;
+open Language;
+open Js_of_ocaml;
+open Test_StaticsAdapton;
+let api = Js.Unsafe.obj([||]);
+let put = (key, f) => Js.Unsafe.set(api, key, Js.wrap_callback(f));
+let nullable = x => Js.Opt.to_option(x);
+let rows = e => Array.of_list(fst(lets(e, []))) |> Js.array;
+put("parse", s => term_of_text(Js.to_string(s)));
+put("program", (n, big) => program_term(~large=Js.to_bool(big), n));
+put("rows", rows);
+put("tail", e => snd(lets(e, [])));
+put("id", r => Js.string(key5(r)));
+put("name", ((_, p, _)) => Js.string(binder(p)));
+put("rhs", ((_, _, d)) => d);
+put("vars", e => Js.array(Array.of_list(List.map(vars_of(e), ~f=Js.string))));
+put("link", (((e: Exp.t), p, d), tail) => {...e, term: Let(p,d,tail)});
+put("route", (e,name,id) => ignore(Adapton.cell(route(e,Js.to_string(name)),Js.to_string(id))));
+put("reset", () => {
+  Adapton.reset();
+  sparse6 := false;
+  item_mode := true;
+  analyses := 0;
+  eager_init([||]);
+});
+put("empty", () => H.empty(~name=Adapton.Symbol.text("ctx"),~depth=0));
+put("analyze", (empty, row: row5) => {
+  let (e,p,d) = row;
+  let id = key5(row);
+  let (m,entries,extra) = Adapton.memo(Adapton.Symbol.text("analyze-" ++ id),analyze_trie,(empty,e.annotation,p,d));
+  ignore(Adapton.cell(slot(id), List.hd_exn(entries)));
+  Id.Map.iteri(m, ~f=(~key, ~data: Info.t) => ignore(Adapton.cell(Adapton.Symbol.text("info-" ++ Id.to_string(key)),data)));
+  let (_,_,_,it) = Option.value_exn(extra);
+  it;
+});
+put("tailItem", (empty,tail) => Adapton.memo(Adapton.Symbol.text("analyze-tail"),analyze_tail,(empty,tail)));
+put("leaf", (it: DefStatics.item) => (rleaf(it.d_error_ids),rleaf(it.d_warning_ids),names_leaf(it)));
+put("join", ((a,b,c),(x,y,z)) => (rcat(a,x),rcat(b,y),names_cat(c,z)));
+put("summarize", (it,parent,below) => {
+ let parent = switch(nullable(parent)) { | Some(q: DefStatics.item) => [q.d_id] | None => [] };
+ let s=DefStatics.summarize(~probe_ids=Id.Map.empty,~src=None,~parent,it,nullable(below));
+ eager_overlay := List.fold_left(s.s_overlay,~init=eager_overlay^,~f=(m,(key,data)) => Id.Map.set(m,~key,~data));
+ s;
+});
+put("clear", (s: DefStatics.sum) => List.iter(s.s_overlay,~f=((key,_)) => eager_overlay := Id.Map.remove(eager_overlay^,key)));
+put("calc", (e,prev) => DefStatics.calc(~settings=CoreSettings.on,~prev=?nullable(prev),e));
+put("sums", (ds: DefStatics.t) => Js.array(Array.of_list(ds.sums)));
+put("items", (ds: DefStatics.t) => Js.array(Array.of_list(ds.items)));
+let ids = (a,b) => Poly.equal(sort_ids(a),sort_ids(b));
+put("same", (a: DefStatics.sum,b: DefStatics.sum) => Js.bool(
+ ids(a.s_errors,b.s_errors) && ids(a.s_warnings @ a.s_unused,b.s_warnings @ b.s_unused)
+ && Poly.equal(a.s_free,b.s_free) && Bool.equal(a.s_holes,b.s_holes)
+ && ids(List.map(a.s_overlay,~f=fst),List.map(b.s_overlay,~f=fst))));
+put("elab", (a: DefStatics.sum,b: DefStatics.sum) => Js.bool(Option.equal(Exp.fast_equal,a.s_elab,b.s_elab)));
+put("diagnostics", ((err,warn,nm),s: DefStatics.sum) => {
+ let unused = nm.nm_holes ? [] : rflat(nm.nm_sealed,[]) @ List.concat_map(nm.nm_pending,~f=snd);
+ let free = List.filter(nm.nm_free,~f=x => !String.equal(x,"$hole"));
+ Js.string(Printf.sprintf("%b,%b,%b,%b",ids(rflat(err,[]),s.s_errors),ids(rflat(warn,[]) @ unused,s.s_warnings @ s.s_unused),Poly.equal(free,s.s_free),Bool.equal(nm.nm_holes,s.s_holes)));
+});
+put("segment", (text,isMod) => CorpusUtil.seg_of(~root=Js.to_bool(isMod) ? Mod : Exp,Js.to_string(text)));
+put("term", (seg,isMod) => MakeTerm.Incr.term_of_root(~root=Js.to_bool(isMod) ? Mod : Exp,seg));
+put("edit", (seg,a,b,last) => {
+ let (s,changed)=CorpusUtil.edit_token(~at=Js.to_bool(last) ? `Last : `First,~keep_id=true,~needle=Js.to_string(a),~repl=Js.to_string(b),seg);
+ changed ? Js.some(s) : Js.null;
+});
+put("counts", () => Js.array([|analyses^,DefStatics.summed^,DefStatics.last_analyzed^|]));
+put("sparse", (initial,tail) => {
+ let grid = Array.map(Js.to_array(initial),~f=nullable);
+ let endpos = Array.length(grid);
+  sparse6 := true;
+  let step6 = (before, sym, (i, row)) =>
+    switch (row) {
+    | None =>
+      let id = label6(i);
+      ignore(Adapton.cell(Adapton.Symbol.text("err-" ++ id), RE));
+      ignore(Adapton.cell(Adapton.Symbol.text("warn-" ++ id), RE));
+      ignore(
+        Adapton.cell(Adapton.Symbol.text("names-" ++ id), names_empty),
+      );
+      Adapton.get(before);
+    | Some((node: Exp.t, p, d)) =>
+      check_step(
+        before,
+        sym,
+        (node.annotation, p, d, Id.to_string(Exp.rep_id(node))),
+      )
+    };
+  let register = (i, row) =>
+    Option.iter(row, ~f=v =>
+      Stdlib.Hashtbl.replace(eager_index, key5(v), i)
+    );
+  let ((lp, ag, empty), _) =
+    time(() => {
+      eager_init([||]);
+      eager_items := Array.create(~len=endpos + 1, None);
+      eager_sums := Array.create(~len=endpos + 1, None);
+      let empty = H.empty(~name=Adapton.Symbol.text("ctx"), ~depth=0);
+      let positions = Array.init(endpos, ~f=position5);
+      let ids = Array.init(endpos, ~f=label6);
+      let input =
+        Array.init(
+          endpos,
+          ~f=i => {
+            register(i, grid[i]);
+            (positions[i], (i, grid[i]));
+          },
+        );
+      let lp =
+        Adapton.Loop.make(
+          ~name=Adapton.Symbol.text("defs"),
+          ~k=0,
+          input,
+          ~init=empty,
+          step6,
+        );
+      ignore(Adapton.Loop.run(lp));
+      let g = {
+        a_errs: agg_make("err", rope_node, positions, ids),
+        a_warns: agg_make("warn", rope_node, positions, ids),
+        a_names: agg_make("names", names_node, positions, ids),
+      };
+      ignore(agg_force_all(g));
+      pass6(empty, endpos, tail);
+      (lp, g, empty);
+    });
+ let patch = (i,value) => {
+ let old=grid[i];
+ let v=nullable(value);
+ grid[i]=v;
+ let edits=[(i,old,v)];
+ let structural=true;
+      if (structural) {
+        List.iter(
+          edits,
+          ~f=((i, old, _)) => {
+            Option.iter(old, ~f=v =>
+              Stdlib.Hashtbl.remove(eager_index, key5(v))
+            );
+            clear6(i);
+            eager_items^[i] = None;
+            eager_sums^[i] = None;
+            /* The first surviving successor has a different parent. */
+            let rec successor = k =>
+              k == endpos || Option.is_some(grid[k]) ? k : successor(k + 1);
+            eager_dirty := Int.max(eager_dirty^, successor(i + 1));
+          },
+        );
+      };
+      List.iter(
+        edits,
+        ~f=((i, _, v)) => {
+          register(i, v);
+          Adapton.Loop.replace(lp, i, (i, v));
+        },
+      );
+ };
+ let run = () => {
+ ignore(Adapton.Loop.run(lp));
+ ignore(agg_force_all(ag));
+ pass6(empty,endpos,tail);
+ };
+ let sums = () => Js.array(Array.of_list(List.filter_opt(Array.to_list(eager_sums^))));
+ Js.Unsafe.obj([|("patch",Js.Unsafe.inject(Js.wrap_callback(patch))),("run",Js.Unsafe.inject(Js.wrap_callback(run))),("sums",Js.Unsafe.inject(Js.wrap_callback(sums)))|]);
+});
+Js.Unsafe.set(Js.Unsafe.pure_js_expr("globalThis"),"Study",api);
