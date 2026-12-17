@@ -41,14 +41,14 @@ let ^tape = {
 
   let grow : (Grid, Int) -> Grid = fun (g, n) ->
     if n <= 0 then g else
-    case g | [] => g | row :: _ => grow(step(row) :: g, n - 1) end;
+    case g | [] => grow([first(0)], n - 1) | row :: _ => grow(step(row) :: g, n - 1) end;
 
   # The first row: 128 cells, a scattering of them alive #
   let first : Int -> [Bool] = fun i ->
     if i >= 128 then [] else (int_mod(i * 37 + int_mod(i * i, 11), 7) < 3) :: first(i + 1);
 
-  # init allocates the tape, holding its first row #
-  let init = foreign_new([first(0)]);
+  # init allocates the tape, empty #
+  let init = foreign_new([]);
 
   # update reads the tape, grows it, and stores it again. The model, #
   # the ref, is as it was #
@@ -97,10 +97,10 @@ let ^tape = {
 # ---- The use: its model is the ref init answered ---- #
 # Placing ^tape in a program runs init, and the editor writes the ref #
 # as the use's model: the id foreign_new allocated, and the value as #
-# of then, the first row. Click the livelit's buttons: this text does #
+# of then, an empty tape. Click the livelit's buttons: this text does #
 # not change #
 
-let tape = ^^livelit(^tape(ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false, true, true, false, false, false, true, false, false, false, false, false, false, true, false, false, false, true, true, true, false, false, true, false, false, true, false, true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false]]))) in
+let tape = ^^livelit(^tape(ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", []))) in
 
 # ---- The program reads the data: ordinary Hazel ---- #
 # tape(1.) asks for the grid no more than 1 second old, and tape(5.) #
@@ -111,7 +111,7 @@ let tape = ^^livelit(^tape(ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[
 
 let grid = tape(1.) in
 let rows = length(grid) in
-let alive = length(filter(nth(grid, 0), fun c -> c)) in
+let alive = case grid | [] => 0 | row :: _ => length(filter(row, fun c -> c)) end in
 let slower = length(tape(5.)) in
 let summary = string_of_int(rows) ++ " rows; " ++ string_of_int(alive) ++ " cells alive in the newest; " ++ string_of_int(slower) ++ " rows, asked every 5 seconds" in
 
