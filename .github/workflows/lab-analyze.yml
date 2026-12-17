@@ -26,7 +26,6 @@ jobs:
       - name: analyze, profiled
         run: |
           L=hazel-programs/docs/livelits
-          cp scripts/livelit-slides/lab-old.hz /tmp/old.hz
           cp $L/pinball-aside.hz /tmp/new.hz; cp $L/gnome-dig-aside.hz /tmp/dig.hz
           for f in new dig; do
             echo "== analyze $f"
