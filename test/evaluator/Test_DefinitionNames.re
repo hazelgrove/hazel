@@ -162,5 +162,13 @@ let tests = (
         "theorem bad = forall x: Int -> x == 0 ==> (forall x: Int -> x == 0) proof assume hx = x == 0 => forall x => have h = x == 0 proof ? => at x do rewrite h end end; step in bad",
       )
     ),
+    Alcotest.test_case(
+      "generalize: facts about the generalized variable are hidden", `Quick, () =>
+      check_status(
+        ~theorem="bad",
+        "Incomplete",
+        "theorem bad = forall x: Int -> x == 0 ==> x == 0 proof assume h = x == 0 => generalize x => forall x => rewrite h end in bad",
+      )
+    ),
   ],
 );
