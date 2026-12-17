@@ -625,6 +625,7 @@ type trie_run = {
 };
 
 /* the first run: the empty map, built once, and the loop over the definitions run in order */
+let position5 = i => Adapton.Symbol.text("pos-" ++ Int.to_string(i));
 let setup_trie = (~prefilled=false, ~k: int, e: Exp.t): trie_run => {
   let ls = Array.of_list(fst(lets(e, [])));
   if (!prefilled) {
@@ -642,7 +643,7 @@ let setup_trie = (~prefilled=false, ~k: int, e: Exp.t): trie_run => {
   let items =
     Array.mapi(ls, ~f=(i, (let_e: Exp.t, p, def)) =>
       (
-        Adapton.Symbol.text("def-" ++ ids[i]),
+        prefilled ? position5(2 * i) : Adapton.Symbol.text("def-" ++ ids[i]),
         (let_e.annotation, p, def, ids[i]),
       )
     );
@@ -739,8 +740,12 @@ let agg_force_all = (a: aggs) => (
   agg_force(a.a_warns, RE),
   agg_force(a.a_names, names_empty),
 );
-let setup_aggs = (r: trie_run): aggs => {
-  let syms = Array.map(r.ids, ~f=id => Adapton.Symbol.text("def-" ++ id));
+let setup_aggs = (~positions=?, r: trie_run): aggs => {
+  let syms =
+    switch (positions) {
+    | Some(a) => a
+    | None => Array.map(r.ids, ~f=id => Adapton.Symbol.text("def-" ++ id))
+    };
   let a = {
     a_errs: agg_make("err", rope_node, syms, r.ids),
     a_warns: agg_make("warn", rope_node, syms, r.ids),
@@ -2071,7 +2076,8 @@ let scope_trial = () => {
   let ((r0, g0), graph) =
     time(() => {
       let r = setup_trie(~k=0, ~prefilled=true, init);
-      let g = setup_aggs(r);
+      let positions = Array.init(size, ~f=i => position5(2 * i));
+      let g = setup_aggs(~positions, r);
       eager_pass(r, tail);
       (r, g);
     });
@@ -2108,7 +2114,10 @@ let scope_trial = () => {
     let edits = List.map(patch, ~f=((i, v)) => (i, grid[i], v));
     let structural =
       List.exists(edits, ~f=((_, a, b)) =>
-        Option.is_none(a) || Option.is_none(b)
+        switch (a, b) {
+        | (Some(u), Some(v)) => !String.equal(key5(u), key5(v))
+        | _ => true
+        }
       );
     let (next, syntax) =
       time(() => {
@@ -2216,10 +2225,16 @@ let scope_trial = () => {
         eager_sums^[nn] = sums[oo];
         eager_dirty :=
           String.equal(ids[nn - 1], old.ids[oo - 1]) ? dirty^ : nn;
+        let positions =
+          Array.of_list(
+            List.filter_mapi(Array.to_list(grid), ~f=(i, v) =>
+              Option.map(v, ~f=_ => position5(i))
+            ),
+          );
         let input =
           Array.mapi(nextrows, ~f=(i, (node: Exp.t, p, d)) =>
             (
-              Adapton.Symbol.text("def-" ++ ids[i]),
+              positions[i],
               (node.annotation, p, d, ids[i]),
             )
           );
@@ -2251,7 +2266,7 @@ let scope_trial = () => {
           }
         );
         let t1 = now();
-        ag := setup_aggs(r^);
+        ag := setup_aggs(~positions, r^);
         for (j in eager_dirty^ + 1 to nn) {
           let s = Option.value_exn(eager_sums^[j]);
           eager_overlay :=
@@ -2421,7 +2436,7 @@ let scope_trial = () => {
     [(endpos - 2, rename(endpos - 2, "b" ++ Int.to_string(n - 1)))],
   );
   let rng = Stdlib.Random.State.make([|97, trial, n|]);
-  for (q in 0 to 5) {
+  for (_q in 0 to 5) {
     let i = 1 + Stdlib.Random.State.int(rng, n - 2);
     let j = 4 * i;
     let name = "a" ++ Int.to_string(i);
@@ -2433,7 +2448,7 @@ let scope_trial = () => {
        so later operations see overlapping shadows and missing names. */
     let choose = count => Stdlib.Random.State.int(rng, count);
     let pool = Array.of_list(ls);
-    for (t in 0 to 119) {
+    for (_t in 0 to 119) {
       let i = 4 * choose(n);
       let j = 4 * choose(n);
       let name = "a" ++ Int.to_string(choose(n));
