@@ -1263,6 +1263,196 @@ else 3|},
   ),
 ];
 
+/* === Sequences ===
+   `;` binds tighter than a rule and than the prefix forms that take a body
+   (fun, if, let), so a sequence that follows one is its body. */
+
+let sequence_tests = [
+  test_format_seg(
+    ~name="A sequence after an arrow is the function's body",
+    ~input="fun x -> a; b",
+    ~expected={|fun x ->
+  a;
+  b|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A sequence in a case rule goes below the rule",
+    ~input="case s | a => x; y | b => z end",
+    ~expected={|case s
+| a =>
+  x;
+  y
+| b => z
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A sequence after else is in the else branch",
+    ~input="if c then a else b; d",
+    ~expected={|if c
+then a
+else b;
+d|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A let in a sequence keeps the lines after it",
+    ~input="a; let x = 1 in b; c",
+    ~expected={|a;
+let x = 1 in
+b;
+c|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A semicolon stays with the parentheses before it",
+    ~input="(a); b",
+    ~expected={|(a);
+b|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A semicolon stays with the list literal before it",
+    ~input="[a]; b",
+    ~expected={|[a];
+b|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A parenthesized sequence item stays inside a function body",
+    ~input="fun x -> (a); b",
+    ~expected={|fun x ->
+  (a);
+  b|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A module semicolon stays outside a fun body",
+    ~input="{ let f = fun x -> a; let y = 2 }",
+    ~expected={|{
+  let f = fun x -> a;
+  let y = 2
+}|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A module semicolon stays outside an if body",
+    ~input="{ let x = if c then a else b; let y = 2 }",
+    ~expected={|{
+  let x = if c then a else b;
+  let y = 2
+}|},
+    (),
+  ),
+  test_case(
+    "A semicolon stays attached to a bare type application",
+    `Quick,
+    () => {
+      let seg =
+        switch (Parser.to_segment("@<Int>; b", ~root=Exp)) {
+        | Some([Piece.Grout(_), ...rest]) => rest
+        | _ => failwith("Expected leading grout before bare @<Int>; b")
+        };
+      let pretty = PrettySegment.prettify(seg);
+      check(
+        string,
+        "bare @<Int>; b",
+        {|@<Int>;
+b|},
+        Printer.of_segment(~holes="?", pretty)
+        |> Util.StringUtil.trim_trailing_whitespace,
+      );
+    },
+  ),
+];
+
+/* === Case scrutinees === */
+
+let scrutinee_tests = [
+  test_format_seg(
+    ~name="An application scrutinee still breaks the rules",
+    ~input="case f(x) | 0 => 1 end",
+    ~expected={|case f(x)
+| 0 => 1
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name="An operator in the scrutinee breaks apart from those in the rules",
+    ~width=30,
+    ~input="case alpha + beta | 0 => gamma + delta | _ => e end",
+    ~expected={|case alpha + beta
+| 0 => gamma + delta
+| _ => e
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A derivation-mode case scrutinee still breaks the rules",
+    ~input="of_prop case f(x) | 0 => 1 end end",
+    ~expected={|of_prop case f(x)
+| 0 => 1
+end
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name=
+      "An operator in a derivation-mode scrutinee breaks apart from those in the rules",
+    ~width=30,
+    ~input="of_prop case alpha + beta | 0 => gamma + delta | _ => e end end",
+    ~expected=
+      {|of_prop case alpha + beta
+| 0 => gamma + delta
+| _ => e
+end
+end|},
+    (),
+  ),
+];
+
+/* === Keyword layout with incomplete tiles === */
+
+let keyword_tests = [
+  test_case(
+    "Incomplete 3-shard tile with non-contiguous shards preserves shard indices",
+    `Quick,
+    () => {
+      let child =
+        switch (Parser.to_segment("x", ~root=Drv(Exp))) {
+        | Some(seg) => seg
+        | None => failwith("Failed to parse child")
+        };
+      let check_shards = (shards: list(int), expected_str: string) => {
+        let tile: Tile.t = {
+          id: Id.mk(),
+          form: Form.Compound(Subst),
+          sort: Sort.Drv(Exp),
+          shards,
+          children: [child],
+        };
+        let pretty = PrettySegment.prettify([Piece.Tile(tile)]);
+        let actual_shards =
+          switch (pretty) {
+          | [Piece.Tile(t)] => t.shards
+          | _ => failwith("Expected single reassembled tile")
+          };
+        check(list(int), "preserved shards", shards, actual_shards);
+        check(
+          string,
+          "printed tile",
+          expected_str,
+          Printer.of_segment(~holes="?", pretty)
+          |> Util.StringUtil.trim_trailing_whitespace,
+        );
+      };
+      check_shards([0, 2], "[ x ]");
+      check_shards([1, 2], "/ x ]");
+    },
+  ),
+];
+
 /* === SpaceNormalize canonicalize (Format(Spacing) backend) === */
 
 let respace = (input: string): string =>
@@ -1391,6 +1581,9 @@ let tests = [
   ("PrettyPrint.Delimiters", delimiter_tests),
   ("PrettyPrint.Case", case_tests),
   ("PrettyPrint.Modules", module_tests),
+  ("PrettyPrint.Scrutinees", scrutinee_tests),
+  ("PrettyPrint.Keywords", keyword_tests),
+  ("PrettyPrint.Sequences", sequence_tests),
   ("PrettyPrint.Complex", complex_tests),
   ("PrettyPrint.CommaCompound", comma_compound_tests),
   ("PrettyPrint.Realworld", realworld_tests),
