@@ -455,9 +455,6 @@ let capitalized_name_regexp =
   unicode_regexp("^" ++ uppercase_start ++ name_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
-/* A tuple or projection label written without quotes. Module-qualified
-   names lex as projections and keywords as keywords, so either needs the
-   quotes (#2512). */
 /* The words a form uses as a delimiter that lex as their form where a
    label belongs, so a label named one prints quoted. Other form words,
    as val, read back as labels and print bare. A test keeps this in step
@@ -493,6 +490,9 @@ let label_breaking_words = [
   "use",
 ];
 
+/* A tuple or projection label written without quotes. Module-qualified
+   names lex as projections and keywords as keywords, so either needs the
+   quotes (#2512). */
 let is_label_name = t =>
   (is_unqualified_var(t) || is_ctr(t)) && !is_keyword(t);
 
