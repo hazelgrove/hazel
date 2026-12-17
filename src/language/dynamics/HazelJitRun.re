@@ -692,10 +692,73 @@ let quietly = (f: unit => 'a): 'a => {
     raise(e);
   };
 };
+/* The programs noted lately, the newest first: a foreign use asks for the one that holds its key (program_holding),
+   so whichever editor drew last, its checkpoints read their periods from, and step, the program the use is in. */
+let noted: ref(list((Exp.t, Lazy.t(bool)))) = ref([]);
 let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
   if (noting^) {
+    switch (noted^) {
+    | [(p, _), ..._] when p === e => ()
+    | l =>
+      noted :=
+        [
+          (e, has_errors),
+          ...List.filteri((i, (p, _)) => i < 5 && p !== e, l),
+        ]
+    };
     page_program := Some(e);
     note_program_compiled(~has_errors, e);
+  };
+let holding:
+  Hashtbl.t(string, (list((Exp.t, Lazy.t(bool))), option(Exp.t))) =
+  Hashtbl.create(4);
+let program_holding = (key: string): option(Exp.t) =>
+  switch (Hashtbl.find_opt(holding, key)) {
+  | Some((l, r)) when l === noted^ => r
+  | _ =>
+    let holds = (p: Exp.t): bool => {
+      let found = ref(false);
+      ignore(
+        Exp.map_term(
+          ~f_exp=
+            (continue, e: Exp.t) =>
+              switch (Exp.term_of(e)) {
+              | Atom(String(k)) when k == key =>
+                found := true;
+                e;
+              | _ => found^ ? e : continue(e)
+              },
+          p,
+        ),
+      );
+      found^;
+    };
+    let found = List.find_opt(((p, _)) => holds(p), noted^);
+    let r = Option.map(fst, found);
+    HazelJitValue.count(
+      ~why=
+        string_of_int(List.length(noted^))
+        ++ " programs noted; "
+        ++ (
+          switch (found, noted^) {
+          | (None, _) => "none holds the key"
+          | (Some((p, _)), [(q, _), ..._]) when p === q => "the newest holds the key"
+          | _ => "an older one holds the key"
+          }
+        ),
+      "a foreign use's program",
+    );
+    /* the compiled run follows: the program the use is in, not the one drawn last */
+    switch (found) {
+    | Some((p, has_errors)) =>
+      switch (program^) {
+      | Some(q) when q === p => ()
+      | _ => note_program_compiled(~has_errors, p)
+      }
+    | None => ()
+    };
+    Hashtbl.replace(holding, key, (noted^, r));
+    r;
   };
 
 /* (^report(50)'s next step 2) the livelit whose event the compiled run answered last, by projector id: cleared as an

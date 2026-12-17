@@ -2331,7 +2331,7 @@ module M: Projector = {
     | _ => e
     };
   let requested_period = (key: string): option(float) =>
-    switch (HazelJitRun.page_program^) {
+    switch (HazelJitRun.program_holding(key)) {
     | None => None
     | Some(prog) =>
       let (seen, table) = periods^;
