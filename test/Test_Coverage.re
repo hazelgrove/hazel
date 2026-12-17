@@ -589,6 +589,13 @@ let floats_twelve_digits_tuple =
 
 /* Under `?`, int and float arms key different submatrices, so 0 and 0.0
    don't merge: (0.0, true) reaches arm 3. */
+let floats_ints_unknown =
+  has_redundant_arm(
+    "Floats: 0.0 is a different arm from 0 under ? in one column",
+    "let x : ? = ? in case x | 0 => 1 | 0.0 => 2 | _ => 3 end",
+    false,
+  );
+
 let floats_ints_unknown_tuple =
   has_redundant_arm(
     "Floats: 0.0 is a different arm from 0 under ?",
@@ -1400,6 +1407,7 @@ let tests = (
     floats_signed_zero_redundant,
     floats_signed_zeros_tuple,
     floats_twelve_digits_tuple,
+    floats_ints_unknown,
     floats_ints_unknown_tuple,
     floats_non_exhaustive,
     floats_tuple_non_exhaustive,
