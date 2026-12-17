@@ -95,6 +95,7 @@ open AST
 %token L_AND
 %token L_OR
 %token L_NOT
+%token STANDARD
 (*bitwise ops*)
 %token COMMA
 %token COLON
@@ -204,7 +205,7 @@ open AST
 %right  CONS
 
 %left PLUS MINUS PLUS_FLOAT MINUS_FLOAT TUPLE_EXTENSION
-%left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT
+%left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT STANDARD
 
 %right POWER POWER_FLOAT
 %nonassoc UMINUS   /* Unary minus (prefix) */
@@ -473,6 +474,7 @@ funPat:
 pat:
     | p1 = pat; COLON; t1 = typ;  { AscPat(p1, t1) } %prec PAT_ASC
     | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(p1, t1), q) }
+    | p1 = pat; STANDARD; h = pat;  { StandardPat(p1, h) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
     | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) } 
     | p1 = pat; CONCAVE_HOLE; p2 = pat { BinHolePat(p1, p2) }
@@ -583,6 +585,7 @@ tpat:
 unExp:
     | MINUS; e = exp {UnOp(Int(Minus), e)} %prec UMINUS
     | L_NOT; e = exp {UnOp(Bool(Not), e)}
+    | STANDARD; e = exp {Standard(e)}
 
 tupExpEntry:
     | e = exp {e}

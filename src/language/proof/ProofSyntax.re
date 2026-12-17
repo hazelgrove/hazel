@@ -63,6 +63,7 @@ let rec pat_to_name = (p: Pat.t): option(Var.t) =>
   | Label(_)
   | TupLabel(_)
   | Add(_)
+  | Standard(_)
   | Ap(_) => None
   };
 
@@ -73,7 +74,8 @@ let rec pattern_bindings =
   switch (Pat.term_of(p)) {
   | Parens(p)
   | Projector(_, p)
-  | Asc(p, _) => pattern_bindings(p, e)
+  | Asc(p, _)
+  | Standard(p, _) => pattern_bindings(p, e)
   | Var(x) => Some([(x, e)])
   | Wild => Some([])
   | Tuple(ps) =>
