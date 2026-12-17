@@ -2137,6 +2137,65 @@ let splice_builtins: list(hazel_fn) = [
     imp:
       cmd_ctor(~ctor="GetForeign", ~cmd_ty=update_cmd(unknown(Internal))),
   },
+  {
+    /* (^ticket(1071), Matthew 2026-12-17: a read from outside the livelit
+       is a query, "a special form of foreign_get, with a projection given
+       somehow (a pure function?), and a request for how often it's
+       updated for that context")
+       foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
+       applied to what the ref names; the Float is how stale the answer
+       may be, in seconds. Here, in the interpreter, it is the projection
+       of the value the ref carries. hazel-jit compiles a call of it by
+       name ($R.query): the answer is kept for its period, each call site
+       its own. */
+    str: {|fix foreign_query -> fun (r, f, period) -> case r
+             | ForeignRef(id, v) => f(v)
+           end|},
+    name: "foreign_query",
+    arg:
+      Prod([
+        var("ForeignRef"),
+        arrow(unknown(Internal), unknown(Internal)),
+        float(),
+      ]),
+    ret: Unknown(Internal),
+    imp:
+      Fresh.(
+        Exp.(
+          fix_f(
+            Pat.var("foreign_query"),
+            fn(
+              Pat.tuple([Pat.var("r"), Pat.var("f"), Pat.var("period")]),
+              match(
+                var("r"),
+                [
+                  (
+                    Pat.ap(
+                      Pat.constructor(
+                        "ForeignRef",
+                        Some(
+                          Some(
+                            arrow(
+                              prod([string(), unknown(Internal)]),
+                              foreign_ref_typ,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Pat.tuple([Pat.var("id"), Pat.var("v")]),
+                    ),
+                    ap(Forward, var("f"), var("v")),
+                  ),
+                ],
+              ),
+              None,
+              Some("foreign_query+"),
+            ),
+            None,
+          )
+        )
+      ),
+  },
 ];
 
 let builtins = Option.builtins @ splice_builtins;

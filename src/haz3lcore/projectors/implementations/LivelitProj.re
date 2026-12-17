@@ -2415,6 +2415,66 @@ module M: Projector = {
         )
       ),
     );
+  /* (^ticket(1071)) A query answered from before its period ended noted when
+     that is (hazel-jit's $R.query, hazelForeignDue): the program is run again
+     then, so a context that asks every 5 seconds is brought up to date 5
+     seconds on with no further click. One timer a key. */
+  let foreign_timers: Hashtbl.t(string, unit) = Hashtbl.create(4);
+  let foreign_due_ms: unit => float =
+    () =>
+      Js_of_ocaml.Js.float_of_number(
+        Js_of_ocaml.Js.Unsafe.fun_call(
+          Js_of_ocaml.Js.Unsafe.js_expr(
+            {|(function () {
+              const d = globalThis.hazelForeignDue;
+              globalThis.hazelForeignDue = undefined;
+              return typeof d === "number" ? Math.max(0, d - Date.now()) : -1;
+            })|},
+          ),
+          [||],
+        ),
+      );
+  let rec foreign_follow =
+          (~id: Id.t, ~key: string, ~repaint: unit => Ui_effect.t(unit))
+          : unit => {
+    let wait = foreign_due_ms();
+    if (wait >= 0. && !Hashtbl.mem(foreign_timers, key)) {
+      Hashtbl.replace(foreign_timers, key, ());
+      ignore(
+        Js_of_ocaml.Dom_html.setTimeout(
+          () => {
+            Hashtbl.remove(foreign_timers, key);
+            switch (Hashtbl.find_opt(aside_store, key)) {
+            | None => ()
+            | Some(st) =>
+              switch (
+                timed(aside_step_ms, () =>
+                  HazelJitRun.step_js(~projector=id, ~model=as_js(st))
+                )
+              ) {
+              | Ok(_) =>
+                incr(aside_steps);
+                Hashtbl.replace(checkpoints, key, Util.BenchMarks.now());
+                Hashtbl.replace(
+                  checkpoint_program,
+                  key,
+                  (HazelJitRun.program^, HazelJitRun.retired^),
+                );
+                List.iter(touch_key, HazelJitRun.changed^);
+                publish_aside();
+                Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(
+                  repaint(),
+                );
+                foreign_follow(~id, ~key, ~repaint);
+              | Error(_) => ()
+              }
+            };
+          },
+          wait +. 5.,
+        ),
+      );
+    };
+  };
   let aside_inject =
       (
         ~id: Id.t,
@@ -2593,6 +2653,7 @@ module M: Projector = {
             incr(aside_steps);
             List.iter(touch_key, HazelJitRun.changed^);
             publish_aside();
+            foreign_follow(~id, ~key, ~repaint);
             repaint();
           /* written into the text only when every number can be given
              its type: a JS state carried back without its Model type made
@@ -2736,6 +2797,7 @@ module M: Projector = {
                   Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(
                     repaint(),
                   );
+                  foreign_follow(~id, ~key, ~repaint);
                 | Error(_) => ()
                 }
               },

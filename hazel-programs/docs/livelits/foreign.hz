@@ -16,8 +16,8 @@ let ^tape = {
   type Model = ForeignRef;
   type Action = + Grow(Int);
 
-  # To the program, a use is the grid, asked for with how stale an #
-  # answer may be, in seconds #
+  # To the program, a use is a query: the grid, asked for with how #
+  # stale an answer may be, in seconds #
   type Expansion = Float -> Grid;
 
   # Rule 110: a cell's next state, from its left neighbor, itself and #
@@ -86,10 +86,10 @@ let ^tape = {
         map(newest(g, 40, length(g)), fun (k, row) -> Html.div([], [Html.text(number(k) ++ line(row))])))
     ]));
 
-  # expand answers the program's query. A ref carries the value as it #
-  # was when the program last ran; the pattern takes it out #
-  let expand = Functional(fun r : Model -> fun (_stale : Float) ->
-    case r | ForeignRef(_id, grid) => grid end);
+  # expand is the program's query: foreign_query takes the ref, a #
+  # projection (here the whole grid) and how stale the answer may be #
+  let expand = Functional(fun r : Model -> fun (stale : Float) ->
+    foreign_query(r, fun g -> g, stale));
 
   let shape = Block(80, 19)
 } in
@@ -103,14 +103,17 @@ let ^tape = {
 let tape = ^^livelit(^tape(ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false, true, true, false, false, false, true, false, false, false, false, false, false, true, false, false, false, true, true, true, false, false, true, false, false, true, false, true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false]]))) in
 
 # ---- The program reads the data: ordinary Hazel ---- #
-# tape(1.) asks for the grid no more than 1 second old. After a click, #
-# the editor runs the compiled program again with the store's value in #
-# the ref: a checkpoint. The text is not written #
+# tape(1.) asks for the grid no more than 1 second old, and tape(5.) #
+# for one no more than 5 seconds old: two contexts, answered at their #
+# own rates. After a click the editor runs the compiled program again #
+# with the store's value in the ref: a checkpoint. The text is not #
+# written #
 
 let grid = tape(1.) in
 let rows = length(grid) in
 let alive = length(filter(nth(grid, 0), fun c -> c)) in
-let summary = string_of_int(rows) ++ " rows; " ++ string_of_int(alive) ++ " cells alive in the newest" in
+let slower = length(tape(5.)) in
+let summary = string_of_int(rows) ++ " rows; " ++ string_of_int(alive) ++ " cells alive in the newest; " ++ string_of_int(slower) ++ " rows, asked every 5 seconds" in
 
 # ---- Seeing the answer change ---- #
 # A checkpoint redraws livelits, so a second one shows the summary: #
