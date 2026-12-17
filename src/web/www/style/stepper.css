@@ -239,13 +239,70 @@
   flex-shrink: 0;
   font-family: var(--code-font);
   color: var(--text-muted);
-  opacity: 0.6;
-  cursor: pointer;
 }
 
 .box-prefix.written {
   color: var(--text-default);
-  opacity: 1;
+}
+
+/* A relation's drop-down (`RelationMenu`), open while focus is in the
+ * glyph or prefix holding it. Like a lozenge's popup, it and the stepper
+ * around it go over the rest of the proof while it is open. */
+.has-menu {
+  position: relative;
+  cursor: pointer;
+}
+
+.has-menu:focus {
+  outline: none;
+}
+
+.relation-menu {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: var(--projector-overlay-z);
+  flex-direction: column;
+  width: max-content;
+  padding: 0.25em 0;
+  border: 1px solid var(--stepper-lozenge-border);
+  border-radius: 0.3em;
+  background-color: var(--test-panel-bkg);
+  box-shadow: 0 2px 8px var(--menu-shadow);
+  color: var(--text-default);
+  font-family: var(--code-font);
+  cursor: default;
+}
+
+.has-menu:focus-within > .relation-menu {
+  display: flex;
+}
+
+.step-border:has(> .step-display > .has-menu:focus-within),
+.stepper .stepper:has(.has-menu:focus-within) {
+  position: relative;
+  z-index: var(--projector-overlay-z);
+}
+
+.relation-choice {
+  display: flex;
+  gap: 0.8em;
+  padding: 0.1em 0.75em;
+  cursor: pointer;
+}
+
+.relation-choice:hover {
+  background-color: var(--stepper-lozenge-bkg);
+}
+
+.relation-choice.chosen {
+  font-weight: bold;
+}
+
+.relation-glyph {
+  width: 1em;
+  text-align: center;
 }
 
 /* What Tab takes, faded behind an empty box. */

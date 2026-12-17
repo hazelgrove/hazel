@@ -17,6 +17,8 @@ type t =
   | Ge
   | Gt;
 
+let all = [Equal, ImpliedBy, Implies, Le, Lt, Ge, Gt];
+
 /* The same steps read outgoing first. */
 let flip: t => t =
   fun
