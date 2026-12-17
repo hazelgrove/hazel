@@ -5580,6 +5580,14 @@ let initial_theorems: list(Ctx.theorem_entry) =
     "sub_mono_l",
     "sub_anti_r",
     "neg_anti",
+    /* Steps through the connectives (`Axioms.connective_laws`). */
+    "and_mono_l",
+    "and_mono_r",
+    "or_mono_l",
+    "or_mono_r",
+    "impl_anti_l",
+    "impl_mono_r",
+    "not_anti",
     /* Standardness of partial primitives (`Axioms.standard_primitives`). */
     "div_standard",
     "sint_div_standard",

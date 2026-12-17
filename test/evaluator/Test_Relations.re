@@ -3,9 +3,10 @@ open Language;
 open Test_ProofMap.Harness;
 open Poly;
 
-/* `<== <step>`: the step may replace the goal with one that implies it.
- * `<= <step>`, `< <step>`, `>= <step>`, `> <step>`: an Int term related
- * to the one the step was given, lifted out of a focus by laws. */
+/* `<== <step>`: the step may replace the goal with one that implies it;
+ * `==> <step>`, with one it implies. `<= <step>`, `< <step>`,
+ * `>= <step>`, `> <step>`: an Int term related to the one the step was
+ * given. Each lifts out of a focus by laws. */
 
 let reaches_true = (pm, proof) =>
   ProofMap.status_of_proof(pm, proof) == Some(true);
@@ -113,27 +114,27 @@ let test_converse_is_refused = () => {
   check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
 };
 
-/* Must not prove: no law lifts `<==` out of an `&&`. */
-let test_focus_refuses_implied_by = () => {
+let outgoing = (pm, proof) =>
+  require_exp(
+    "an outgoing goal",
+    ProofMap.lookup(Proof.rep_id(proof), pm)
+    |> Option.bind(~f=(e: ProofMap.entry) => e.outgoing),
+  );
+
+/* `<==` on one side of an `&&` lifts to `<==` on the whole. */
+let test_implied_by_lifts_out_of_and = () => {
   let (pm, proof) =
     run_named(
       "t",
       lt_of_le
       ++ {|theorem t = forall x: Int -> (0 < x * x + 1) && true proof at 0 < x * x + 1 do <== rewrite lt_of_le end end in t|},
     );
-  check(
-    bool,
-    "the focus is marked",
-    true,
-    has_mark_kind(
-      pm,
-      proof,
-      fun
-      | ProofMark.NotLiftable({relation: ImpliedBy, _}) => true
-      | _ => false,
-    ),
+  check_mark_free("the proof", pm, proof);
+  check_exp(
+    "the goal after the focus",
+    "(0 <= x * x) && true",
+    outgoing(pm, proof),
   );
-  check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
 };
 
 /* Must not prove for free: the lemma's instantiation must still be
@@ -353,6 +354,77 @@ let test_no_law_lifts_through_times = () => {
   check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
 };
 
+/* An order step lifts through the comparison, then the `&&` around it. */
+let test_order_step_lifts_through_and = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> (0 < x * x + 1) && true proof at x * x do >= rewriteleft sq end end; at 0 + 1 do step end; at 0 < 1 do step end; step in t|},
+    );
+  check_mark_free("the proof", pm, proof);
+  check(bool, "the goal reaches true", true, reaches_true(pm, proof));
+};
+
+/* Under `!`, the comparison has to step to one it implies, so `x * x`
+ * steps down. */
+let test_not_turns_the_step_around = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = forall x: Int -> !(x * x < 0) proof at x * x do rewriteleft sq end end; at 0 < 0 do step end; step in t|},
+    );
+  check_mark_free("the proof", pm, proof);
+  check(bool, "the goal reaches true", true, reaches_true(pm, proof));
+};
+
+/* Left of `==>`, a `==>` step strengthens the premise's consequence. */
+let test_implies_step_left_of_implication = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      {|theorem t = forall x: Int -> 0 < x ==> 0 <= x proof at 0 < x do ==> rewrite le_of_lt end end; assume h = 0 <= x => rewrite h end in t|},
+    );
+  check_mark_free("the proof", pm, proof);
+  check(bool, "the goal reaches true", true, reaches_true(pm, proof));
+};
+
+/* Must not prove: under `!`, a `<==` step would turn the goal
+ * `!(0 <= x * x + 1)`, false, into `!false`. */
+let test_implied_by_under_not = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      {|theorem ff = forall a: Bool -> false ==> a proof ? in
+theorem t = forall x: Int -> !(0 <= x * x + 1) proof at 0 <= x * x + 1 do <== rewrite ff end end; step in t|},
+    );
+  check(
+    bool,
+    "the step is marked",
+    true,
+    has_mismatch(~expected=Implies, ~actual=ImpliedBy, pm, proof),
+  );
+  check(bool, "the goal doesn't reach true", false, reaches_true(pm, proof));
+};
+
+/* A step under a `forall` of the goal holds for every value of its
+ * binder, so it lifts out. */
+let test_step_lifts_out_of_forall = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      sq
+      ++ {|theorem t = (forall y: Int -> 0 < y * y + 1) && true proof at y * y do >= rewriteleft sq end end in t|},
+    );
+  check_mark_free("the proof", pm, proof);
+  check_exp(
+    "the goal after the focus",
+    "(forall y: Int -> 0 < 0 + 1) && true",
+    outgoing(pm, proof),
+  );
+};
+
 /* `<=` then `>=` relate nothing: both steps are marked. */
 let test_inconsistent_steps = () => {
   let (pm, proof) =
@@ -432,9 +504,9 @@ let tests = (
       test_converse_is_refused,
     ),
     test_case(
-      "must not prove: no law lifts <== out of &&",
+      "<== lifts out of &&",
       `Quick,
-      test_focus_refuses_implied_by,
+      test_implied_by_lifts_out_of_and,
     ),
     test_case(
       "must not prove: a <== citation's instantiation is gated",
@@ -485,6 +557,31 @@ let tests = (
       "must not prove: no law lifts out of *",
       `Quick,
       test_no_law_lifts_through_times,
+    ),
+    test_case(
+      ">= lifts through a comparison and &&",
+      `Quick,
+      test_order_step_lifts_through_and,
+    ),
+    test_case(
+      "under !, a focus asks for the step the other way",
+      `Quick,
+      test_not_turns_the_step_around,
+    ),
+    test_case(
+      "==> left of an implication",
+      `Quick,
+      test_implies_step_left_of_implication,
+    ),
+    test_case(
+      "must not prove: <== under !",
+      `Quick,
+      test_implied_by_under_not,
+    ),
+    test_case(
+      "a step lifts out of a forall",
+      `Quick,
+      test_step_lifts_out_of_forall,
     ),
     test_case("<= then >= are both marked", `Quick, test_inconsistent_steps),
     test_case(

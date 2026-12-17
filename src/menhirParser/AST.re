@@ -5,6 +5,7 @@ open Sexplib.Std;
 type proof_relation =
   | EqualTo
   | ImpliedBy
+  | Implies
   | Le
   | Lt
   | Ge
