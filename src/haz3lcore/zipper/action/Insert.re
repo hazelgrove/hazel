@@ -394,9 +394,7 @@ let merge_or_noop = (z: t, ~root): t =>
      * Otherwise replace_shard picks the id (right monotile or fresh). */
     let id =
       switch (Zipper.generalized_neighbors(z)) {
-      | (Some(Tile(lt)), Some(Tile(rt)))
-          when lt.id == rt.id && Tile.arity(lt) > 1 =>
-        Some(lt.id)
+      | (Some(Tile(lt)), Some(Tile(rt))) when lt.id == rt.id => Some(lt.id)
       | (Some(Tile(_)), Some(Tile(_))) => None
       | (
           None | Some(Grout(_) | Secondary(_) | Projector(_)),
