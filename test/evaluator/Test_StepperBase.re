@@ -605,7 +605,7 @@ let tests = (
         // Need to add xs to context with List type for IH generation to work
         let xs_entry: Ctx.entry =
           VarEntry({
-            name: "xs",
+            name: TyVar.of_written("xs"),
             id: Id.invalid,
             typ: List(Atom(Int) |> Typ.temp) |> Typ.temp,
             custom_statics: None,

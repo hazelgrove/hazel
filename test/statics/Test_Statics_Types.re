@@ -496,6 +496,16 @@ let tests = (
         ),
       ),
     ),
+    fully_consistent_typecheck(
+      "A type alias shadowed later keeps its meaning in earlier annotations",
+      {|type T = Int in let x : T = 1 in type T = Bool in x + 1|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A type alias shadowed by a type function's variable keeps its meaning",
+      {|type X = Int in let a : X = 1 in (typfun X -> a + 1)@<Bool>|},
+      Some(FTemp.Typ.int()),
+    ),
     /* A later alias of the same name must not capture references made by
        earlier aliases: `Skel` means the first `T` (as in OCaml, cf.
        haz3lcore's Skel.Stacks), so resolving the second `T` terminates. */
@@ -594,6 +604,19 @@ let x : A = 1 in
       1,
       "an unbound name in a constructor's type is not captured by a later alias",
       {|type S = + A(T) in type T = Int in type T = Bool in A(true)|},
+    ),
+    /* A value of the name roots paths (`x.T`) but is not a type, so the
+       name is unbound as a type, and its type leaves the value's scope. */
+    reports_errors(
+      1,
+      "a type named as only a value is not captured by a later alias",
+      {|(let x : Int = 1 in fun (y : x) -> 1)(type x = Int in true)|},
+    ),
+    /* #2956: `let x = y` binds a value, not a type alias of `y`'s. */
+    reports_errors(
+      1,
+      "a let of a variable does not make a type alias of the variable's name",
+      {|let y = 1 in type y = Bool in let x = y in (true : x)|},
     ),
     fully_consistent_typecheck(
       "a renamed type binder does not take a name written in its scope",

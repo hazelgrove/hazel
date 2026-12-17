@@ -59,7 +59,10 @@ let rule_to_exp = (rule: t): Exp.t => {
       wrap_foralls(
         rs,
         Exp.fresh(
-          Forall(Pat.fresh(Asc(Pat.fresh(Var(name)), typ)), body),
+          Forall(
+            Pat.fresh(Asc(Pat.fresh(Var(TyVar.written(name))), typ)),
+            body,
+          ),
         ),
       )
     | [ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_), ...rs] =>
@@ -90,7 +93,7 @@ let rec get_empty_bindings = (ctx: list(Ctx.entry)) =>
   switch (ctx) {
   | [] => []
   | [VarEntry(var_entry), ...rs] => [
-      (var_entry.name, (var_entry.typ, None)),
+      (TyVar.written(var_entry.name), (var_entry.typ, None)),
       ...get_empty_bindings(rs),
     ]
   | [_, ...rs] => get_empty_bindings(rs)

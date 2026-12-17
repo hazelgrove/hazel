@@ -44,21 +44,21 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
   fun
   | Const({name, typ, _}) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: typ |> Typ.fresh,
       id: Id.invalid,
       custom_statics: None,
     })
   | Fn({name, arg, ret, custom_statics, _}) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
     })
   | HazelFn({name, arg, ret, _}) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics: None,

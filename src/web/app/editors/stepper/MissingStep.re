@@ -397,10 +397,8 @@ module View = {
       };
 
       let show_step_button =
-        switch (
-          model.selected_exp |> Calc.get_saved_exc(~print="Selected Exp")
-        ) {
-        | Some(selected_exp) =>
+        switch (model.selected_id |> Calc.get_saved_exc(~print="Selected Id")) {
+        | Some(selected_id) =>
           List.findi(
             model.next_steps
             |> Calc.get_saved_exc(~print="next_steps")
@@ -411,7 +409,7 @@ module View = {
             )
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id),
             ~f=(_, x) =>
-            x == (selected_exp |> Exp.rep_id)
+            Id.equal(selected_id, x)
           )
           |> Option.map(~f=fst)
         | None => None

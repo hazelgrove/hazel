@@ -33,6 +33,27 @@ let typ_view:
   ) =>
   Virtual_dom.Vdom.Node.t;
 
+let mod_view:
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    Language.Cls.t,
+    ~user_term: Language.Mod.t,
+    ~marks: list(Language.Mark.t),
+    ~ty: option(Language.Typ.t)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
+
+let sig_view:
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    Language.Cls.t,
+    ~marks: list(Language.Mark.t),
+    ~member: option(Language.Sig.member)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
+
 let tpat_view:
   (
     ~globals: Globals.t,

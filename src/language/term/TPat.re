@@ -26,6 +26,15 @@ let rename = (x: TyVar.t, tp: t): t => {
   };
 };
 
+/* [tp] as the user wrote it: a renamed binder back under its written name. */
+let as_written = (tp: t): t =>
+  switch (tp.term) {
+  | Var(x) => rename(TyVar.of_written(TyVar.written(x)), tp)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => tp
+  };
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.TPat.term =>
   switch (tms) {
   | [] => EmptyHole

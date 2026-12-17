@@ -224,6 +224,9 @@ let programs = [
   "module M : {let x : Int} = {let x = true} in M.x",
   "module M : {let x : Int; let y : Bool} = {let x = 1; let y = 2} in M.y",
   "let tm : (x=Int) = {let x = true} in tm",
+  /* Arms typed at their pattern's module path. */
+  "let x = { type T = Bool; let v : T = true } in case x | m => (m.v : m.T) | _ => 1 end",
+  "case { type T = Int } | m => (fun (x : m.T) -> x) end",
 ];
 
 let tests = (
@@ -472,6 +475,20 @@ let tests = (
     unmarked(
       "A module member's shorthand that fits its signature is unmarked",
       "module M : { let f : Int -> Int } = { let f(x) = x + 1 } in M.f(1)",
+    ),
+    types_of(
+      "A case arm typed at its pattern's module path has what the path means outside the arm",
+      {|case { type T = Int; let v = 1 } | m => (m.v : m.T) end|},
+      fun
+      | Match(_) => true
+      | _ => false,
+      ~syn=T.int(),
+      ~elab_syn=T.int(),
+    ),
+    ascriptions(
+      "A case arm typed at its pattern's module path is not ascribed again",
+      "case { type T = Int } | m => (fun (x : m.T) -> x) end",
+      0,
     ),
     types_of(
       "A function's syn type keeps its body's error",

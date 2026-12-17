@@ -184,7 +184,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | Var(name) =>
       let entry =
         Ctx.VarEntry({
-          name,
+          name: TyVar.of_written(name),
           id: Id.invalid,
           typ: ty,
           custom_statics: None,
