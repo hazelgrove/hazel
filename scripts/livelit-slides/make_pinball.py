@@ -496,16 +496,22 @@ if MODE == "aside":
                 "  type Expansion = Float -> (foreign_ref = ForeignRef, period = Float, project = State -> (current = Current, history = [Row]));")
     body = rep1(body, "  let init = Pure(fresh(0., 0., (clock = 0., started = 0., history = [])));",
                 "  # init allocates the state #\n  let init = foreign_new(fresh(0., 0., (clock = 0., started = 0., history = [])));")
-    body = rep1(body, "  let update = fun m : State -> fun a : Action -> Pure(", "  let step_state = fun m : State -> fun a : Action -> Pure(")
+    # the step and the drawing are helpers with their types written, so each is checked against its type as the
+    # member was (a helper that answers a command, Pure(...), has no type to be checked against, and the checker
+    # then works out the whole table's type from its parts: the page did not load)
+    LAB = os.environ.get("LAB", "")
+    STEP_PLAIN, DRAW_PLAIN = LAB != "c", LAB != "b"
+    body = rep1(body, "  let update = fun m : State -> fun a : Action -> Pure(",
+                "  let step_state : State -> Action -> State = fun m -> fun a -> (" if STEP_PLAIN else "  let step_state = fun m : State -> fun a : Action -> Pure(")
     body = rep1(body, "  # The subscriptions: a tick each animation frame",
                 "  # update reads the state, steps it and stores it; the model, the ref, #\n  # is as it was #\n"
                 "  let update = fun r : Model -> fun a : Action ->\n    do m <- foreign_get(r) in\n"
-                "    do m2 <- step_state(m)(a) in\n    do _u <- foreign_set(r, m2) in\n    Pure(r);\n\n"
+                + ("    do _u <- foreign_set(r, step_state(m)(a)) in\n    Pure(r);\n\n" if STEP_PLAIN else "    do m2 <- step_state(m)(a) in\n    do _u <- foreign_set(r, m2) in\n    Pure(r);\n\n") +
                 "  # The subscriptions: a tick each animation frame")
     body = rep1(body, "  let subs = fun m : State ->", "  let subs = fun _r : Model ->")
-    body = rep1(body, "  let view = fun m : State -> Pure(", "  let draw_state = fun m : State -> Pure(")
+    body = rep1(body, "  let view = fun m : State -> Pure(", "  let draw_state : State -> Html.T = fun m -> (" if DRAW_PLAIN else "  let draw_state = fun m : State -> Pure(")
     body = rep1(body, "  let expand = Functional(fun m : State -> fun (every : Float) ->\n",
-                "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    draw_state(m);\n\n"
+                ("  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    Pure(draw_state(m));\n\n" if DRAW_PLAIN else "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    draw_state(m);\n\n") +
                 "  # expand builds the program's query: the ref, how stale an answer #\n  # may be, and a projection from the state to what the program reads #\n"
                 "  let expand = Functional(fun r : Model -> fun (every : Float) ->\n    (foreign_ref = r, period = every, project = fun m : State ->\n")
     body = rep1(body, "     history = m.log.history));\n", "     history = m.log.history)));\n")

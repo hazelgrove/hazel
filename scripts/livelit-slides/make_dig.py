@@ -328,14 +328,18 @@ if mode == "aside":
                 "  type Expansion = (foreign_ref = ForeignRef, period = Float, project = State -> (score = Float, gems = Float, lives = Float, level = Float, over = Bool));")
     body = rep1(body, "  let init = Pure((play = Waiting", "  let init = foreign_new((play = Waiting")
     body = rep1(body, "  let subs = fun _m : State ->", "  let subs = fun _m : Model ->")
-    body = rep1(body, "  let update = fun m : State -> fun a : Action ->", "  let step_state = fun m : State -> fun a : Action ->")
+    # the step and the drawing are helpers with their types written, each checked against its type as the member was
+    i = body.index("  let update = fun m : State -> fun a : Action ->"); j = body.index("    end;\n", i)
+    step = body[i:j].replace("  let update = fun m : State -> fun a : Action ->", "  let step_state : State -> Action -> State = fun m -> fun a ->")
+    assert step.count("Pure(") == 5, step.count("Pure(")
+    body = body[:i] + step.replace("Pure(", "(") + body[j:]
     body = rep1(body, "  let view = fun m : State -> Pure(",
                 "  # update reads the state, steps it and stores it; the model, the ref, #\n  # is as it was #\n"
                 "  let update = fun r : Model -> fun a : Action ->\n    do m <- foreign_get(r) in\n"
-                "    do m2 <- step_state(m)(a) in\n    do _u <- foreign_set(r, m2) in\n    Pure(r);\n"
-                "  let draw_state = fun m : State -> Pure(")
+                "    do _u <- foreign_set(r, step_state(m)(a)) in\n    Pure(r);\n"
+                "  let draw_state : State -> Html.T = fun m -> (")
     body = rep1(body, "  let expand = Functional(fun m : State -> case m.play",
-                "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    draw_state(m);\n"
+                "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    Pure(draw_state(m));\n"
                 "  # expand builds the program's query: the ref, how stale an answer #\n  # may be (2 seconds), and a projection from the state #\n"
                 "  let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play")
     body = rep1(body, "over = g.over) end);", "over = g.over) end));")

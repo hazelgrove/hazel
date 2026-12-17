@@ -1107,17 +1107,17 @@ let ^dig = {
     if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick1(m, now), now) else
     let n = floor(gap /. step_ms) in
     if n <. 1. then m else with_last(run_ticks(m, now, (if n >. 4. then 4. else n)), m.last +. n *. step_ms);
-  let step_state = fun m : State -> fun a : Action ->
+  let step_state : State -> Action -> State = fun m -> fun a ->
     case a
-    | Tick(now) => Pure(ticks(m, now))
+    | Tick(now) => (ticks(m, now))
     | KeyDown(k) =>
-      Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
+      (if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
            else if k == "l" then with_keys(m, m.dir, m.flash, true)
            else if k == "r" then (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last)
            else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
-    | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
-    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot, last = m.last))
-    | Robot => Pure((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last))
+    | KeyUp(k) => (if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
+    | NewGame(seed) => ((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot, last = m.last))
+    | Robot => ((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last))
     end;
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let new_game_style : Bool -> [(String, String)] = fun over ->
@@ -1126,10 +1126,9 @@ let ^dig = {
   # is as it was #
   let update = fun r : Model -> fun a : Action ->
     do m <- foreign_get(r) in
-    do m2 <- step_state(m)(a) in
-    do _u <- foreign_set(r, m2) in
+    do _u <- foreign_set(r, step_state(m)(a)) in
     Pure(r);
-  let draw_state = fun m : State -> Pure(
+  let draw_state : State -> Html.T = fun m -> (
     let g = game_of(m) in
     Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
@@ -1148,7 +1147,7 @@ let ^dig = {
     ]));
   let view = fun r : Model ->
     do m <- foreign_get(r) in
-    draw_state(m);
+    Pure(draw_state(m));
   # expand builds the program's query: the ref, how stale an answer #
   # may be (2 seconds), and a projection from the state #
   let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play | Waiting => (score = 0., gems = 10., lives = 3., level = 0., over = false) | Playing(g) => (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over) end));
