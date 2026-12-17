@@ -121,14 +121,15 @@ type t('a) = Annotated.t('a, IdTag.t);
 /* Constructors for t('a) - wrapped terms */
 
 /* Nodes built: each term made fresh, copied or rewrapped here counts one,
-   as does each node a TermBase `map_term` rebuilds. Read around an evaluation (Test_PerfBudgets) it is the nodes that
-   evaluation built: deterministic, as its steps are, and it sees what a
-   step count does not, a step that copies a whole value (an ascription
+   as does each node a TermBase `map_term` rebuilds. That includes the
+   re-id pass `Exp.replace_all_ids` (the final result in `Evaluator.finish`,
+   and each variable `Substitution.in_exp` substitutes), which walks with
+   `map_term`. Read around an evaluation (Test_PerfBudgets) it is the nodes
+   that evaluation built: deterministic, as its steps are, and it sees what
+   a step count does not, a step that copies a whole value (an ascription
    pushed through a list, before #2679).
 
-   Not counted: `mk`, `replace_temp`, and the re-id pass
-   `Exp.replace_all_ids` (the final result in `Evaluator.finish`, and each
-   variable `Substitution.in_exp` substitutes). Nor is a node built by hand,
+   Not counted: `mk` and `replace_temp`. Nor is a node built by hand,
    as a record literal `{term, annotation}` or `{...x, term}` outside this
    file: a copy written that way is invisible to the budgets, so build terms
    with the constructors here. The count is global: read it around one
