@@ -208,6 +208,7 @@ and proof =
   | ProofAlias(pat, exp, proof)
   | ProofGeneralize(exp, proof)
   | ProofWitness(exp, proof)
+  | ProofObtain(pat, pat, exp, proof)
   | ProofRevert(exp, proof)
   /* The extra (var, exp) pair is the `with <var> = <exp>` clause. */
   | ProofRevertWith(exp, exp, exp, proof)

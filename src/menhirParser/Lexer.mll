@@ -26,7 +26,7 @@ let prover_keywords : (string, token) Stdlib.Hashtbl.t =
   List.iter ~f:(fun (k, v) -> Stdlib.Hashtbl.replace t k v)
     [ ("theorem", THEOREM); ("explore", EXPLORE); ("proof", PROOF); ("forall", FORALL); ("exists", EXISTS);
       ("assume", ASSUME);
-      ("generalize", GENERALIZE); ("witness", WITNESS); ("have", HAVE); ("revert", REVERT);
+      ("generalize", GENERALIZE); ("witness", WITNESS); ("obtain", OBTAIN); ("have", HAVE); ("revert", REVERT);
       ("cases", CASES); ("induction", INDUCTION);
       ("alias", ALIAS); ("rewrite", REWRITE); ("rewriteleft", REWRITELEFT);
       ("algebra", ALGEBRA); ("with", WITH);
