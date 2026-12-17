@@ -196,7 +196,11 @@ let cons = (h: Js.Unsafe.any, t: Js.Unsafe.any): Js.Unsafe.any =>
 
 let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   switch (Exp.term_of(v)) {
+  /* (^ticket(1074)) a parenthesized group inside a projected use is a Splice piece: a ForeignRef's first value read
+     from the use's text, ForeignRef(id, (board = 0., ...)), holds its records so */
   | Parens(v)
+  | Splice(v)
+  | Projector(_, v)
   | Asc(v, _) => to_js(v)
   /* (^ticket(757)) as the compiled code holds it: a number while safe, a BigInt past that */
   | Atom(Int(n))
