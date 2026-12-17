@@ -13,8 +13,8 @@
 type Grid = [[Bool]] in
 
 let ^tape = {
-  type Model = (grid = ForeignRef, shown = Int);
-  type Action = + Grow(Int) + Show(Int);
+  type Model = ForeignRef;
+  type Action = + Grow(Int);
 
   # To the program, a use is the grid, asked for with how stale an #
   # answer may be, in seconds #
@@ -48,17 +48,16 @@ let ^tape = {
     if i >= 128 then [] else (int_mod(i * 37 + int_mod(i * i, 11), 7) < 3) :: first(i + 1);
 
   # init allocates the tape, holding its first row #
-  let init = do r <- foreign_new([first(0)]) in Pure((grid = r, shown = 40));
+  let init = foreign_new([first(0)]);
 
   # update reads the tape, grows it, and stores it again. The model, #
   # the ref, is as it was #
-  let rows = fun a : Action -> case a | Grow(n) => n | Show(_) => 0 end;
-  let shown = fun (m : Model, a : Action) -> case a | Grow(_) => m.shown | Show(n) => n end;
+  let rows = fun a : Action -> case a | Grow(n) => n end;
 
-  let update = fun m : Model -> fun a : Action ->
-    do g <- foreign_get(m.grid) in
-    do _u <- foreign_set(m.grid, grow(g, rows(a))) in
-    Pure((grid = m.grid, shown = shown(m, a)));
+  let update = fun r : Model -> fun a : Action ->
+    do g <- foreign_get(r) in
+    do _u <- foreign_set(r, grow(g, rows(a))) in
+    Pure(r);
 
   # The view draws the newest 40 rows, one line of text each: the row's #
   # number, then its cells #
@@ -73,25 +72,24 @@ let ^tape = {
   let newest : (Grid, Int, Int) -> [(Int, [Bool])] = fun (g, n, k) ->
     case g | [] => [] | row :: rest => if n <= 0 then [] else (k, row) :: newest(rest, n - 1, k - 1) end;
 
-  let view = fun m : Model ->
-    do g <- foreign_get(m.grid) in
+  let view = fun r : Model ->
+    do g <- foreign_get(r) in
     Pure(
     Html.div([Attr.style([("font-family", "system-ui, sans-serif")])], [
       Html.div([Attr.style([("display", "flex"), ("gap", "0.5em"), ("align-items", "center")])], [
         Html.button([Attr.on_click(Grow(1))], [Html.text("1 row")]),
         Html.button([Attr.on_click(Grow(100))], [Html.text("100 rows")]),
-        Html.button([Attr.on_click(Show(if m.shown == 40 then 10 else 40))], [Html.text("show " ++ string_of_int(if m.shown == 40 then 10 else 40))]),
         Html.text(string_of_int(length(g) * 128) ++ " cells in the store")
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column-reverse"), ("font-family", "monospace"),
                             ("font-size", "10px"), ("line-height", "10px"), ("white-space", "pre"), ("margin-top", "8px")])],
-        map(newest(g, m.shown, length(g)), fun (k, row) -> Html.div([], [Html.text(number(k) ++ line(row))])))
+        map(newest(g, 40, length(g)), fun (k, row) -> Html.div([], [Html.text(number(k) ++ line(row))])))
     ]));
 
   # expand answers the program's query. A ref carries the value as it #
   # was when the program last ran; the pattern takes it out #
-  let expand = Functional(fun m : Model -> fun (_stale : Float) ->
-    case m.grid | ForeignRef(_id, grid) => grid end);
+  let expand = Functional(fun r : Model -> fun (_stale : Float) ->
+    case r | ForeignRef(_id, grid) => grid end);
 
   let shape = Block(80, 19)
 } in
@@ -102,7 +100,7 @@ let ^tape = {
 # of then, the first row. Click the livelit's buttons: this text does #
 # not change #
 
-let tape = ^^livelit(^tape((grid = ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false, true, true, false, false, false, true, false, false, false, false, false, false, true, false, false, false, true, true, true, false, false, true, false, false, true, false, true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false]]), shown = 40))) in
+let tape = ^^livelit(^tape(ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false, true, true, false, false, false, true, false, false, false, false, false, false, true, false, false, false, true, true, true, false, false, true, false, false, true, false, true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false]]))) in
 
 # ---- The program reads the data: ordinary Hazel ---- #
 # tape(1.) asks for the grid no more than 1 second old. After a click, #
