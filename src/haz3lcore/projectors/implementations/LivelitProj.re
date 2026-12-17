@@ -671,8 +671,45 @@ module M: Projector = {
     };
   };
 
+  /* (^ticket(1074)) the splice pieces inside a ForeignRef's value: in a use's text the ref carries its first
+     value, ForeignRef(id, (board = 0., ...)), whose parenthesized groups are Splice pieces though no code of the
+     program's is edited there. The GUI is not widened for them (Pinball's block was 333 columns wide, its
+     table out of sight to the right). */
+  let foreign_value_splices = (model: TermBase.Exp.t): list(Id.t) => {
+    let found = ref([]);
+    let collect = (e: TermBase.Exp.t) =>
+      ignore(
+        TermBase.Exp.map_term(
+          ~f_exp=
+            (continue, x: TermBase.Exp.t) => {
+              switch (x.term) {
+              | Splice(_) => found := [Exp.rep_id(x), ...found^]
+              | _ => ()
+              };
+              continue(x);
+            },
+          e,
+        ),
+      );
+    ignore(
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, x: TermBase.Exp.t) =>
+            switch (x.term) {
+            | Ap(_, {term: Constructor("ForeignRef", _), _}, arg) =>
+              collect(arg);
+              x;
+            | _ => continue(x)
+            },
+        model,
+      ),
+    );
+    found^;
+  };
+
   let widen_for_splices =
       (
+        ~skip: list(Id.t)=[],
         syntax: Base.segment,
         splice_size: View.splice_size,
         shape: ProjectorCore.Shape.t,
@@ -687,7 +724,10 @@ module M: Projector = {
           (cols + size.col, max(rows, size.row));
         },
         (0, 0),
-        Segment.direct_splices(syntax),
+        List.filter(
+          (s: Base.splice) => !List.mem(s.id, skip),
+          Segment.direct_splices(syntax),
+        ),
       );
     let vertical: ProjectorCore.Shape.vertical =
       extra_rows <= 0
@@ -898,11 +938,16 @@ module M: Projector = {
         | None => ProjectorCore.Shape.inline(32)
         }
       };
+    let skip =
+      switch (get_use(info)) {
+      | Some((_, _, _, model)) => foreign_value_splices(model)
+      | None => []
+      };
     switch (syntax_splice(info.syntax)) {
-    | None => widen_for_splices(info.syntax, splice_size, shape)
+    | None => widen_for_splices(~skip, info.syntax, splice_size, shape)
     /* Widened for the model's splices as before, which are inside the
        syntax splice. */
-    | Some(s) => widen_for_splices(s.content, splice_size, shape)
+    | Some(s) => widen_for_splices(~skip, s.content, splice_size, shape)
     };
   };
 
