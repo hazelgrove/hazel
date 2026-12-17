@@ -1819,9 +1819,26 @@ module M: Projector = {
      the function a use is written with, foreign or aside, by key: a
      checkpoint that writes the text writes the name the use already has */
   let foreign_names: Hashtbl.t(string, string) = Hashtbl.create(4);
+  /* (Matthew and Cyrus, 2026-12-16) A use whose model is a ForeignRef: the
+     ref's id is its key, allocated by foreign_new in the livelit's init,
+     and the store starts from the model in the text (the ref and the value
+     it carries), not from init, which would allocate another id. The use
+     written as an application of `foreign` is still read, until the games'
+     slides are moved over. */
+  let foreign_text: Hashtbl.t(string, TermBase.Exp.t) = Hashtbl.create(4);
   let rec aside_key = (model: TermBase.Exp.t): option(string) =>
     switch (model.term) {
     | Parens(e) => aside_key(e)
+    | Ap(_, {term: Constructor("ForeignRef", _), _}, arg) =>
+      switch (arg.term) {
+      | Tuple([{term: Atom(String(k)), _}, ..._])
+      | Parens({term: Tuple([{term: Atom(String(k)), _}, ..._]), _}) =>
+        if (!Hashtbl.mem(foreign_text, k)) {
+          Hashtbl.replace(foreign_text, k, model);
+        };
+        Some(k);
+      | _ => None
+      }
     | Ap(_, {term: Var(("foreign" | "aside") as name), _}, arg) =>
       switch (arg.term) {
       | Atom(String(k))
@@ -2123,6 +2140,8 @@ module M: Projector = {
       | None =>
         switch (Hashtbl.find_opt(aside_runs, k)) {
         | Some(run) => Ok(AsHazel(run))
+        | None when Hashtbl.mem(foreign_text, k) =>
+          Ok(AsHazel(Hashtbl.find(foreign_text, k)))
         | None =>
           switch (aside_compiled_init(def_elab)) {
           | Some(js) => Ok(AsJs(js))
@@ -2421,7 +2440,17 @@ module M: Projector = {
                      )
                   == "Pure" =>
               Some(AsJs(HazelJitValue.get(cmd, "v")))
-            | _ => None
+            /* (an update that reads and writes foreign data is a command
+               tree, not Pure: its foreign commands are run in JS) */
+            | cmd =>
+              switch (
+                timed(aside_update_ms, () => HazelJitDOM.run_update(cmd))
+              ) {
+              | m => Some(AsJs(m))
+              | exception exn =>
+                jit_warn(Printexc.to_string(exn));
+                None;
+              }
             | exception exn =>
               jit_warn(Printexc.to_string(exn));
               None;
@@ -2571,19 +2600,21 @@ module M: Projector = {
             publish_aside();
             Hashtbl.replace(own_commits, key, HazelJitRun.program^);
             let term =
-              IdTagged.FreshGrammar.Exp.ap(
-                Forward,
-                IdTagged.FreshGrammar.Exp.var(
-                  Option.value(
-                    ~default="foreign",
-                    Hashtbl.find_opt(foreign_names, key),
-                  ),
-                ),
-                IdTagged.FreshGrammar.Exp.tuple([
-                  IdTagged.FreshGrammar.Exp.string(key),
-                  snapshot,
-                ]),
-              );
+              Hashtbl.mem(foreign_text, key)
+                ? snapshot
+                : IdTagged.FreshGrammar.Exp.ap(
+                    Forward,
+                    IdTagged.FreshGrammar.Exp.var(
+                      Option.value(
+                        ~default="foreign",
+                        Hashtbl.find_opt(foreign_names, key),
+                      ),
+                    ),
+                    IdTagged.FreshGrammar.Exp.tuple([
+                      IdTagged.FreshGrammar.Exp.string(key),
+                      snapshot,
+                    ]),
+                  );
             Ui_effect.Many([repaint(), commit_model(~effects=[], term)]);
           };
         | _ => repaint()
@@ -2777,6 +2808,14 @@ module M: Projector = {
       switch (aside_key(model)) {
       | Some(key) =>
         note_aside_run(key, Id.to_string(id), model_value);
+        switch (model_value) {
+        | Some(mv)
+            when
+              Hashtbl.mem(foreign_text, key)
+              && !Hashtbl.mem(aside_store, key) =>
+          Hashtbl.replace(foreign_text, key, mv)
+        | _ => ()
+        };
         aside_view(
           ~id,
           ~key,

@@ -1,28 +1,19 @@
 # Foreign: data beside the program #
 
 # This tape is a cellular automaton: each click adds rows of 128 cells. #
-# After a few clicks it holds tens of thousands of cells. Written into #
-# the program's text, as a livelit's model normally is, every click #
-# would rewrite all of them, and Hazel would check and run it all again. #
+# After a few clicks it holds tens of thousands of cells. Kept in the #
+# program's text, as a livelit's model normally is, every click would #
+# rewrite all of them, and Hazel would check and run it all again. #
 
-# So this use is FOREIGN. The text below names a key and a small #
-# snapshot; the editor keeps the live data beside the program, under #
-# that key: #
-
-#     ^tape(foreign(key, snapshot)) #
+# So the tape is FOREIGN data: the editor keeps it beside the program. #
+# The livelit's init allocates it with foreign_new, which answers a #
+# ForeignRef, the tape's id. The model is that ref, so the use's text #
+# stays small and does not change. #
 
 type Grid = [[Bool]] in
 
-# foreign is this slide's own function, not a builtin: to the program #
-# it is the identity on its snapshot. The editor recognizes a use #
-# written with it #
-
-let foreign = fun (key : String, snapshot) -> snapshot in
-
-# ---- The livelit: rows of cells, newest first ---- #
-
 let ^tape = {
-  type Model = Grid;
+  type Model = ForeignRef;
   type Action = + Grow(Int);
 
   # To the program, a use is the grid, asked for with how stale an #
@@ -56,9 +47,17 @@ let ^tape = {
   let first : Int -> [Bool] = fun i ->
     if i >= 128 then [] else (int_mod(i * 37 + int_mod(i * i, 11), 7) < 3) :: first(i + 1);
 
-  let init = Pure([first(0)]);
+  # init allocates the tape, holding its first row #
+  let init = foreign_new([first(0)]);
 
-  let update = fun m : Model -> fun a : Action -> Pure(case a | Grow(n) => grow(m, n) end);
+  # update reads the tape, grows it, and stores it again. The model, #
+  # the ref, is as it was #
+  let rows = fun a : Action -> case a | Grow(n) => n end;
+
+  let update = fun r : Model -> fun a : Action ->
+    do g <- foreign_get(r) in
+    do _u <- foreign_set(r, grow(g, rows(a))) in
+    Pure(r);
 
   # The view draws the newest 40 rows, one line of text each: the row's #
   # number, then its cells #
@@ -73,32 +72,40 @@ let ^tape = {
   let newest : (Grid, Int, Int) -> [(Int, [Bool])] = fun (g, n, k) ->
     case g | [] => [] | row :: rest => if n <= 0 then [] else (k, row) :: newest(rest, n - 1, k - 1) end;
 
-  let view = fun m : Model -> Pure(
+  let view = fun r : Model ->
+    do g <- foreign_get(r) in
+    Pure(
     Html.div([Attr.style([("font-family", "system-ui, sans-serif")])], [
       Html.div([Attr.style([("display", "flex"), ("gap", "0.5em"), ("align-items", "center")])], [
         Html.button([Attr.on_click(Grow(1))], [Html.text("1 row")]),
         Html.button([Attr.on_click(Grow(100))], [Html.text("100 rows")]),
-        Html.text(string_of_int(length(m) * 128) ++ " cells in the store")
+        Html.text(string_of_int(length(g) * 128) ++ " cells in the store")
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column-reverse"), ("font-family", "monospace"),
                             ("font-size", "10px"), ("line-height", "10px"), ("white-space", "pre"), ("margin-top", "8px")])],
-        map(newest(m, 40, length(m)), fun (k, row) -> Html.div([], [Html.text(number(k) ++ line(row))])))
+        map(newest(g, 40, length(g)), fun (k, row) -> Html.div([], [Html.text(number(k) ++ line(row))])))
     ]));
 
-  let expand = Functional(fun m : Model -> fun (_stale : Float) -> m);
+  # expand answers the program's query. A ref carries the value as it #
+  # was when the program last ran; the pattern takes it out #
+  let expand = Functional(fun r : Model -> fun (_stale : Float) ->
+    case r | ForeignRef((_id, grid)) => grid end);
 
   let shape = Block(80, 19)
 } in
 
-# ---- The use: a key, and a snapshot of one row of one cell ---- #
-# Click the livelit's buttons. This text never changes #
+# ---- The use: its model is the ref init answered ---- #
+# Placing ^tape in a program runs init, and the editor writes the ref #
+# as the use's model: the id foreign_new allocated, and the value as #
+# of then, the first row. Click the livelit's buttons: this text does #
+# not change #
 
-let tape = ^^livelit(^tape(foreign("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true]]))) in
+let tape = ^^livelit(^tape(ForeignRef(("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", [[true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false, true, true, false, false, false, true, false, false, false, false, false, false, true, false, false, false, true, true, true, false, false, true, false, false, true, false, true, false, true, true, false, false, true, false, false, true, true, true, false, true, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, true, false, false, true, false, false, false, false, true, true, false, true, true, false, false, false, true, false, false, false, false, false]])))) in
 
 # ---- The program reads the data: ordinary Hazel ---- #
 # tape(1.) asks for the grid no more than 1 second old. After a click, #
-# the editor runs the compiled program again with the store's grid #
-# given to this use: a checkpoint. The text is not written #
+# the editor runs the compiled program again with the store's value in #
+# the ref: a checkpoint. The text is not written #
 
 let grid = tape(1.) in
 let rows = length(grid) in
@@ -129,6 +136,6 @@ let ^show = {
   let shape = Inline(70)
 } in
 
-let _shown = ^^livelit(^show(foreign("6e2a9c47-3f58-4b1d-a0c6-8d4e7b2f1012", (value = (summary))))) in
+let _shown = ^^livelit(^show((value = (summary)))) in
 
 summary

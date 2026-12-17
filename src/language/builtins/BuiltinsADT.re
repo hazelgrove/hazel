@@ -1336,6 +1336,29 @@ let update_cmd_arms: list((string, option(Typ.t))) = {
         ]),
       ),
     ),
+    /* (Matthew and Cyrus, 2026-12-16) foreign data: a value the editor
+       keeps beside the program, named by a ForeignRef.
+       foreign_new : a -> UpdateCmd(ForeignRef) allocates the ref's id and
+       stores the value; foreign_set : (ForeignRef, a) -> UpdateCmd(())
+       replaces it; foreign_get : ForeignRef -> UpdateCmd(a) reads it. The
+       value's type cannot be written here, as Bind's cannot. */
+    (
+      "NewForeign",
+      Some(prod([unknown(Internal), arrow(var("ForeignRef"), self)])),
+    ),
+    (
+      "SetForeign",
+      Some(
+        prod([
+          prod([var("ForeignRef"), unknown(Internal)]),
+          arrow(prod([]), self),
+        ]),
+      ),
+    ),
+    (
+      "GetForeign",
+      Some(prod([var("ForeignRef"), arrow(unknown(Internal), self)])),
+    ),
   ];
 };
 
@@ -1372,6 +1395,11 @@ let view_cmd_arms: list((string, option(Typ.t))) = {
     (
       "EvalSplice",
       Some(prod([var("SpliceRef"), arrow(var("Option"), self)])),
+    ),
+    /* foreign_get : ForeignRef -> ViewCmd(a), as in UpdateCmd */
+    (
+      "GetForeign",
+      Some(prod([var("ForeignRef"), arrow(unknown(Internal), self)])),
     ),
     /* editor : (SpliceRef, Dim) -> ViewCmd(Html(a)) */
     (
@@ -1775,6 +1803,12 @@ let fill_quote: BuiltinsUtil.fn = {
 let splice_ref_typ: Typ.t =
   sum_type([("SpliceRef", Some(prod([string(), unknown(Internal)])))]);
 
+/* A ForeignRef names a value the editor keeps beside the program: its id,
+   allocated by foreign_new, and the value as the text last recorded it (a
+   snapshot), as a SpliceRef carries its splice's value. */
+let foreign_ref_typ: Typ.t =
+  sum_type([("ForeignRef", Some(prod([string(), unknown(Internal)])))]);
+
 let type_aliases: list((string, Typ.t)) = [
   ("Ord", Ord.t),
   ("Option", Option.t),
@@ -1790,6 +1824,7 @@ let type_aliases: list((string, Typ.t)) = [
   ("Dim", dim_typ),
   ("Result", result_typ),
   ("SpliceRef", splice_ref_typ),
+  ("ForeignRef", foreign_ref_typ),
   ("Livelit", livelit),
 ];
 
@@ -2073,6 +2108,34 @@ let splice_builtins: list(hazel_fn) = [
     arg: Prod([var("SpliceRef"), var("Dim")]),
     ret: Typ.term_of(view_cmd(var("Option"))),
     imp: cmd_ctor(~ctor="ResultView", ~cmd_ty=view_cmd(var("Option"))),
+  },
+  {
+    /* foreign_new : a -> UpdateCmd(ForeignRef) */
+    str: "fun args -> NewForeign((args, fun r -> Pure(r)))",
+    name: "foreign_new",
+    arg: Typ.term_of(unknown(Internal)),
+    ret: Typ.term_of(update_cmd(var("ForeignRef"))),
+    imp:
+      cmd_ctor(~ctor="NewForeign", ~cmd_ty=update_cmd(var("ForeignRef"))),
+  },
+  {
+    /* foreign_set : (ForeignRef, a) -> UpdateCmd(()) */
+    str: "fun args -> SetForeign((args, fun u -> Pure(u)))",
+    name: "foreign_set",
+    arg: Prod([var("ForeignRef"), unknown(Internal)]),
+    ret: Typ.term_of(update_cmd(prod([]))),
+    imp: cmd_ctor(~ctor="SetForeign", ~cmd_ty=update_cmd(prod([]))),
+  },
+  {
+    /* foreign_get : ForeignRef -> UpdateCmd(a), and ViewCmd(a): one name
+       for both, so its result type is left unknown here and each `do`
+       checks it against the command type it is in */
+    str: "fun args -> GetForeign((args, fun x -> Pure(x)))",
+    name: "foreign_get",
+    arg: Typ.term_of(var("ForeignRef")),
+    ret: Typ.term_of(unknown(Internal)),
+    imp:
+      cmd_ctor(~ctor="GetForeign", ~cmd_ty=update_cmd(unknown(Internal))),
   },
 ];
 
