@@ -10,20 +10,31 @@ let match_ctx_has = (ctx: match_ctx, name: string): bool =>
  * leaves free matches any expression of a consistent type that mentions no
  * variable the rule binds: its first occurrence binds it, and later ones
  * must agree. `Equality` never backtracks, so a binding made by a
- * comparison that fails is never read. */
+ * comparison that fails is never read.
+ *
+ * Other free names are compared as written first; where they differ, a
+ * name `defs` defines is unfolded. */
 let equality =
-    (~info_map: Statics.Map.t, ~use_expr_wildcards=None, ctx: ref(match_ctx))
+    (
+      ~statics: ProofStatics.t,
+      ~use_expr_wildcards=None,
+      ~defs: Environment.t(Exp.t),
+      ctx: ref(match_ctx),
+    )
     : Equality.equality => {
   let bind = (alphas, x, (typ, assigned), exp) => {
-    /* The term fits the variable's type if both its type and what it is
-       expected to be are consistent with it. */
-    let consistent =
-      switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-      | Some({elab_syn_ty, ana, _}) =>
-        Typ.is_consistent(Ctx.empty, elab_syn_ty, typ)
-        && Typ.is_consistent(Ctx.empty, ana, typ)
+    /* The binder's type is as the rule writes it, and an alias in it can't
+     * be resolved here, so only a type without one is compared. The term
+     * fits it if both its type and what it is expected to be do. */
+    let fits = exp_typ =>
+      switch (exp_typ) {
+      | Some(exp_typ) when List.is_empty(Typ.free_vars(typ)) =>
+        Typ.is_consistent(Ctx.empty, exp_typ, typ)
+      | Some(_)
       | None => true
       };
+    let id = Exp.rep_id(exp);
+    let consistent = fits(statics.typ(id)) && fits(statics.ana(id));
     let assign = ((n, (t, e))) =>
       String.equal(n, x) ? (n, (t, Some(exp))) : (n, (t, e));
     consistent
@@ -37,18 +48,22 @@ let equality =
       }
     );
   };
-  let free_var = (alphas, x, exp: Exp.t) =>
-    switch (List.Assoc.find(ctx^, x, ~equal=String.equal)) {
-    | Some(entry)
-        when !List.exists(~f=((l, _)) => String.equal(l, x), alphas) =>
-      bind(alphas, x, entry, exp)
-    | Some(_)
-    | None =>
-      switch (Exp.term_of(exp)) {
-      | Var(y) => String.equal(x, y)
-      | _ => false
-      }
+  let free_var = (~compare, alphas, e1: Exp.t, e2: Exp.t) => {
+    let bound_l = x =>
+      List.exists(~f=((l, _)) => String.equal(l, x), alphas);
+    let bound_r = y =>
+      List.exists(~f=((_, r)) => String.equal(r, y), alphas);
+    switch (Exp.term_of(e1), Exp.term_of(e2)) {
+    | (Var(x), _) when !bound_l(x) && match_ctx_has(ctx^, x) =>
+      bind(alphas, x, List.Assoc.find_exn(ctx^, x, ~equal=String.equal), e2)
+    | (Var(x), Var(y)) when String.equal(x, y) => true
+    | (Var(x), _) when !bound_l(x) =>
+      Option.exists(Definitions.unfold(defs, x), ~f=v => compare(v, e2))
+    | (_, Var(y)) when !bound_r(y) =>
+      Option.exists(Definitions.unfold(defs, y), ~f=v => compare(e1, v))
+    | _ => false
     };
+  };
   Equality.equality({
     ...Equality.semantic_settings,
     ignore_ascriptions: true,
@@ -74,28 +89,36 @@ let substitute_exp = (sub: match_ctx, exp: Exp.t): Exp.t =>
 
 /* Does the selector `pat` match `exp`, as a stepper filter would? `env`
  * decides `$v`. */
-let matches_pattern = (~env=Environment.empty, pat: Exp.t, exp: Exp.t): bool => {
+let matches_pattern =
+    (
+      ~statics=ProofStatics.empty,
+      ~env=Environment.empty,
+      ~defs=Environment.empty,
+      pat: Exp.t,
+      exp: Exp.t,
+    )
+    : bool => {
   let is_value = (_, e) =>
     !Poly.equal(ValueChecker.check_value(env, e), Expr);
   let eq =
-    equality(
-      ~info_map=Statics.Map.empty,
-      ~use_expr_wildcards=Some(is_value),
-      ref([]),
-    );
+    equality(~statics, ~use_expr_wildcards=Some(is_value), ~defs, ref([]));
   eq.exp(pat, exp);
 };
 
 let match_exp =
     (
-      ~info_map,
-      ~exp_env: Environment.t(Exp.t),
+      ~statics,
+      ~defs: Environment.t(Exp.t),
       ~exp_r_ctx: match_ctx,
       exp_r: Exp.t,
       exp: Exp.t,
     )
     : option(match_ctx) => {
   let ctx = ref(exp_r_ctx);
-  equality(~info_map, ctx).exp(exp_r, Substitution.in_exp(exp_env, exp))
-    ? Some(ctx^) : None;
+  equality(~statics, ~defs, ctx).exp(exp_r, exp) ? Some(ctx^) : None;
 };
+
+/* Whether `a` and `b` are the same term once the definitions in `defs`
+ * they name are unfolded. */
+let equal_modulo = (~defs: Environment.t(Exp.t), a: Exp.t, b: Exp.t): bool =>
+  equality(~statics=ProofStatics.empty, ~defs, ref([])).exp(a, b);

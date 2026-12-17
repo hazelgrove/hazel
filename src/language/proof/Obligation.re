@@ -1,0 +1,46 @@
+open Util;
+
+/* The sequent-shaped proof obligations incurred by proof steps.
+ *
+ * An obligation is a sequent: a local context (the bindings visible at the
+ * obligation site — obligations raised under a `forall` mention its
+ * binders) plus a boolean goal. Obligations are *computed* by
+ * the checker on every pass and recorded in the ProofMap entry of the step
+ * that incurred them; they are never stored in program text.
+ *
+ * `discharge` records what discharged the obligation, if anything. */
+
+[@deriving (show({with_path: false}), sexp, yojson)]
+type discharge =
+  /* Discharged by syntactic lookup of an in-scope fact (a hypothesis),
+   * identified by the fact's id. */
+  | Remote(Id.t)
+  /* The goal was closed and evaluated to `true`. */
+  | Evaluated
+  | Pending;
+
+/* Why a step incurs the obligation. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type kind =
+  /* A cited rule's assumption, `A` of `A ==> …`, as the match
+   * instantiated it. */
+  | Premise;
+
+[@deriving (show({with_path: false}), sexp, yojson)]
+type t = {
+  /* The proof step that incurred the obligation. */
+  origin: Id.t,
+  kind,
+  /* The bindings visible at the obligation site. */
+  bindings: list(Ctx.entry),
+  /* As written: it names the program's definitions. */
+  goal: Exp.t,
+  discharge,
+};
+
+let is_pending = (ob: t): bool =>
+  switch (ob.discharge) {
+  | Pending => true
+  | Remote(_)
+  | Evaluated => false
+  };

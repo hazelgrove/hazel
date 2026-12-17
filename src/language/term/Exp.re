@@ -104,12 +104,14 @@ let strip_projectors =
 
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
-   Asc is NOT stripped here; whether an ascription is transparent depends on
-   the call site. */
-let rec strip_wrappers = (e: t): t =>
+   Whether an ascription or a closure is transparent depends on the call
+   site. */
+let rec strip_wrappers = (~ascriptions=false, ~closures=false, e: t): t =>
   switch (e.term) {
   | Parens(e)
-  | Projector(_, e) => strip_wrappers(e)
+  | Projector(_, e) => strip_wrappers(~ascriptions, ~closures, e)
+  | Asc(e, _) when ascriptions => strip_wrappers(~ascriptions, ~closures, e)
+  | Closure(_, e) when closures => strip_wrappers(~ascriptions, ~closures, e)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
