@@ -398,6 +398,71 @@ let tests = (
       },
     ),
     test_case(
+      "unlabeled historic actions keep the fallback label through undo",
+      `Quick,
+      () => {
+        let edited = mk_model() |> apply(_, insert("1")) |> apply(_, pin);
+        check(bool, "sample pin was applied", true, pinned(edited));
+        check(
+          row_list,
+          "unlabeled pin is shown as Change",
+          [("Change", 1), ("Typed \"1\"", 2)],
+          rows(~undo=true, edited.undo_stack),
+        );
+        let undone = apply(edited, undo);
+        check(
+          row_list,
+          "redo keeps the fallback label",
+          [("Change", 1)],
+          rows(~undo=false, undone.redo_stack),
+        );
+      },
+    ),
+    test_case(
+      "history indicates truncation only when there are more than twenty rows",
+      `Quick,
+      () => {
+        let twenty =
+          List.fold(
+            List.init(20, ~f=_ => paste("1")),
+            ~init=mk_model(),
+            ~f=apply,
+          );
+        let (visible, has_more) =
+          History.View.history_rows(~undo=true, twenty.undo_stack);
+        check(
+          int,
+          "exactly twenty rows are visible",
+          20,
+          List.length(visible),
+        );
+        check(bool, "all twenty rows fit", false, has_more);
+        let twenty_one = apply(twenty, paste("2"));
+        let (visible, has_more) =
+          History.View.history_rows(~undo=true, twenty_one.undo_stack);
+        check(
+          row_list,
+          "the newest twenty rows are visible",
+          List.init(20, ~f=i => ("Paste", i + 1)),
+          List.map(visible, ~f=(row: History.View.row) =>
+            (row.label, row.steps)
+          ),
+        );
+        check(bool, "the oldest row is hidden", true, has_more);
+        let undone =
+          List.fold(List.init(21, ~f=_ => undo), ~init=twenty_one, ~f=apply);
+        let (visible, has_more) =
+          History.View.history_rows(~undo=false, undone.redo_stack);
+        check(
+          int,
+          "the same limit applies to redo",
+          20,
+          List.length(visible),
+        );
+        check(bool, "redo indicates another entry", true, has_more);
+      },
+    ),
+    test_case(
       "row jumps include the selected group and preserve intermediate states",
       `Quick,
       () => {
