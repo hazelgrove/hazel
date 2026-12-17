@@ -14,7 +14,7 @@ put("id", r => Js.string(key5(r)));
 put("name", ((_, p, _)) => Js.string(binder(p)));
 put("rhs", ((_, _, d)) => d);
 put("vars", e => Js.array(Array.of_list(List.map(vars_of(e), ~f=Js.string))));
-put("link", (((e: Exp.t), p, d), tail) => {...e, term: Let(p,d,tail)});
+put("link", (((e: Exp.t), p, d), tail): Exp.t => {...e, term: Let(p,d,tail)});
 put("route", (e,name,id) => ignore(Adapton.cell(route(e,Js.to_string(name)),Js.to_string(id))));
 put("reset", () => {
   Adapton.reset();
