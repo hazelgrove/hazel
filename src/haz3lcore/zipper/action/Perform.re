@@ -522,12 +522,6 @@ let rec go =
       |> LocalReformat.keep_inner_caret(~before=z),
     )
     |> return(CantReparse);
-  | Buffer(a) =>
-    /* accepting a TyDi suggestion inserts delimiter text like typing
-       it, but via a separate path from the Insert arm */
-    LocalReformat.around_res(~enabled=settings.auto_reindent, z, z =>
-      Buffer.go(~ci=Indicated.ci_for_completion(z, statics.info_map), a, z)
-    )
   | Project(a) =>
     ProjectorPerform.go(
       syntax.term_data,
