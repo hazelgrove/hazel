@@ -1896,6 +1896,8 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
       ret(Forall(p, body))
     | ([(_id, (F(Compound(ProofImpliedBy)), []))], []) =>
       ret(Related(ImpliedBy, body))
+    | ([(_id, (F(Compound(ProofImplies)), []))], []) =>
+      ret(Related(Implies, body))
     | ([(_id, (F(Compound(ProofEqualTo)), []))], []) =>
       ret(Related(Equal, body))
     | ([(_id, (F(Compound(ProofLe)), []))], []) =>

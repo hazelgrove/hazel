@@ -548,6 +548,7 @@ prul:
 
 proof_relation:
     | IMPLIED_BY { ImpliedBy }
+    | IMPLIES { Implies }
     | DOUBLE_EQUAL { EqualTo }
     | LESS_THAN_EQUAL { Le }
     | LESS_THAN { Lt }

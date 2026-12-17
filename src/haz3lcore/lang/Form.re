@@ -320,6 +320,7 @@ let rows_of: family => list(row) =
   /* A relation prefix, like `<== <proof>`, relates only the step after
      it, not the rest of a `;` chain. */
   | ProofImpliedBy
+  | ProofImplies
   | ProofEqualTo
   | ProofLe
   | ProofLt

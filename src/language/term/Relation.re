@@ -2,35 +2,38 @@
  * incoming first: `Le` says incoming <= outgoing.
  *
  * `ImpliedBy` (`<==`): the outgoing goal implies the incoming one, so a
- * chain that reaches `true` still proves the goal it started from. The
- * order relations relate Int terms, which a focus's steps act on, and
- * lift to `ImpliedBy` on the goal around them (`Laws`). */
+ * chain that reaches `true` still proves the goal it started from.
+ * `Implies` (`==>`) is its converse, for a focus where a stronger part
+ * would weaken the goal, as under `!`. The order relations relate Int
+ * terms, which a focus's steps act on. Steps on a part lift to steps on
+ * the goal around it (`Laws`). */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t =
   | Equal
   | ImpliedBy
+  | Implies
   | Le
   | Lt
   | Ge
   | Gt;
 
-/* The same steps read outgoing first. `ImpliedBy` has no converse among
- * these: the stepper only proves goals from what implies them. */
-let flip: t => option(t) =
+/* The same steps read outgoing first. */
+let flip: t => t =
   fun
-  | Equal => Some(Equal)
-  | Le => Some(Ge)
-  | Lt => Some(Gt)
-  | Ge => Some(Le)
-  | Gt => Some(Lt)
-  | ImpliedBy => None;
+  | Equal => Equal
+  | ImpliedBy => Implies
+  | Implies => ImpliedBy
+  | Le => Ge
+  | Lt => Gt
+  | Ge => Le
+  | Gt => Lt;
 
 /* The non-strict relation a strict one implies (`le_of_lt`). */
 let non_strict: t => t =
   fun
   | Lt => Le
   | Gt => Ge
-  | (Equal | ImpliedBy | Le | Ge) as r => r;
+  | (Equal | ImpliedBy | Implies | Le | Ge) as r => r;
 
 /* The comparison an operator states between its operands. */
 let of_comparison: Operators.op_bin_num => option(t) =
@@ -50,6 +53,7 @@ let token: t => string =
   fun
   | Equal => "=="
   | ImpliedBy => "<=="
+  | Implies => "==>"
   | Le => "<="
   | Lt => "<"
   | Ge => ">="
@@ -59,6 +63,7 @@ let glyph: t => string =
   fun
   | Equal => "≡"
   | ImpliedBy => "⇐"
+  | Implies => "⇒"
   | Le => "≤"
   | Lt => "<"
   | Ge => "≥"

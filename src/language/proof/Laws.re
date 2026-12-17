@@ -1,13 +1,13 @@
 open Util;
 
-/* How steps' relations (`Relation`) combine, each way by a builtin law of
- * Int's order (`Axioms.order_laws`), stated for `<=` and `<` and read
- * backwards for `>=` and `>`:
+/* How steps' relations (`Relation`) combine, each way by a builtin law
+ * (`Axioms.order_laws`, `Axioms.connective_laws`), stated for `<=`, `<`
+ * and `==>` and read backwards for `>=`, `>` and `<==`:
  *   - `trans`: two steps in sequence;
  *   - `sub`: a relation that fits where another is expected;
  *   - `mono`: a step on an operand, as a step on the operation.
  * `==` needs no law for any of these, as a term can stand in anywhere for
- * one equal to it. Nor does `<==` in sequence with itself. */
+ * one equal to it. Nor do `<==` and `==>` in sequence with themselves. */
 
 type trans = {
   name: string,
@@ -72,6 +72,8 @@ type position =
 type mono = {
   name: string,
   position,
+  /* `Le` for a law of Int's order, `Implies` for one of a connective. */
+  stated: Relation.t,
   /* The operation's step goes the other way to the operand's. */
   antitone: bool,
 };
@@ -80,33 +82,79 @@ let mono: list(mono) = [
   {
     name: "add_mono_l",
     position: Left(Int(Plus)),
+    stated: Le,
     antitone: false,
   },
   {
     name: "add_mono_r",
     position: Right(Int(Plus)),
+    stated: Le,
     antitone: false,
   },
   {
     name: "sub_mono_l",
     position: Left(Int(Minus)),
+    stated: Le,
     antitone: false,
   },
   {
     name: "sub_anti_r",
     position: Right(Int(Minus)),
+    stated: Le,
     antitone: true,
   },
   {
     name: "neg_anti",
     position: Operand(Int(Minus)),
+    stated: Le,
+    antitone: true,
+  },
+  {
+    name: "and_mono_l",
+    position: Left(Bool(And)),
+    stated: Implies,
+    antitone: false,
+  },
+  {
+    name: "and_mono_r",
+    position: Right(Bool(And)),
+    stated: Implies,
+    antitone: false,
+  },
+  {
+    name: "or_mono_l",
+    position: Left(Bool(Or)),
+    stated: Implies,
+    antitone: false,
+  },
+  {
+    name: "or_mono_r",
+    position: Right(Bool(Or)),
+    stated: Implies,
+    antitone: false,
+  },
+  {
+    name: "impl_anti_l",
+    position: Left(Bool(Implies)),
+    stated: Implies,
+    antitone: true,
+  },
+  {
+    name: "impl_mono_r",
+    position: Right(Bool(Implies)),
+    stated: Implies,
+    antitone: false,
+  },
+  {
+    name: "not_anti",
+    position: Operand(Bool(Not)),
+    stated: Implies,
     antitone: true,
   },
 ];
 
 /* `r1 then r2` by a law stated as written, or read backwards. */
 let by_law = (r1: Relation.t, r2: Relation.t): option(Relation.t) => {
-  open OptUtil.Syntax;
   let stated = (r1, r2) =>
     List.find_map(trans, ~f=law =>
       Relation.equal(law.first, r1) && Relation.equal(law.second, r2)
@@ -115,10 +163,8 @@ let by_law = (r1: Relation.t, r2: Relation.t): option(Relation.t) => {
   switch (stated(r1, r2)) {
   | Some(_) as r => r
   | None =>
-    let* back1 = Relation.flip(r1);
-    let* back2 = Relation.flip(r2);
-    let* r = stated(back2, back1);
-    Relation.flip(r);
+    stated(Relation.flip(r2), Relation.flip(r1))
+    |> Option.map(~f=Relation.flip)
   };
 };
 
@@ -128,26 +174,26 @@ let compose = (r1: Relation.t, r2: Relation.t): option(Relation.t) =>
   | (Equal, r)
   | (r, Equal) => Some(r)
   | (ImpliedBy, ImpliedBy) => Some(ImpliedBy)
-  | (ImpliedBy | Le | Lt | Ge | Gt, ImpliedBy | Le | Lt | Ge | Gt) =>
+  | (Implies, Implies) => Some(Implies)
+  | (
+      ImpliedBy | Implies | Le | Lt | Ge | Gt,
+      ImpliedBy | Implies | Le | Lt | Ge | Gt,
+    ) =>
     by_law(r1, r2)
   };
 
 /* Whether a step by `actual` serves where `expected` is asked for. */
 let fits = (actual: Relation.t, expected: Relation.t): bool => {
-  let backwards = (law: sub) =>
-    switch (Relation.flip(law.from), Relation.flip(law.into)) {
-    | (Some(from), Some(into)) =>
-      Relation.equal(from, actual) && Relation.equal(into, expected)
-    | (None, _)
-    | (_, None) => false
-    };
+  let relates = (from, into) =>
+    Relation.equal(from, actual) && Relation.equal(into, expected);
+  let implication =
+    Relation.equal(expected, ImpliedBy) || Relation.equal(expected, Implies);
   Relation.equal(actual, expected)
   || Relation.equal(actual, Equal)
-  && Relation.equal(expected, ImpliedBy)
+  && implication
   || List.exists(sub, ~f=law =>
-       Relation.equal(law.from, actual)
-       && Relation.equal(law.into, expected)
-       || backwards(law)
+       relates(law.from, law.into)
+       || relates(Relation.flip(law.from), Relation.flip(law.into))
      );
 };
 
@@ -158,16 +204,10 @@ let through = (position: position, r: Relation.t): option(Relation.t) => {
   open OptUtil.Syntax;
   let* law =
     List.find(mono, ~f=law => equal_position(law.position, position));
-  let* weak =
-    switch (r) {
-    | Le
-    | Lt => Some(Relation.Le)
-    | Ge
-    | Gt => Some(Ge)
-    | Equal
-    | ImpliedBy => None
-    };
-  law.antitone ? Relation.flip(weak) : Some(weak);
+  let weak = Relation.non_strict(r);
+  Relation.equal(weak, law.stated)
+  || Relation.equal(Relation.flip(weak), law.stated)
+    ? Some(law.antitone ? Relation.flip(weak) : weak) : None;
 };
 
 let comparison: Operators.op_bin => option(Relation.t) =
@@ -180,50 +220,60 @@ let comparison: Operators.op_bin => option(Relation.t) =
   | String(_)
   | Poly(_) => None;
 
+/* How a comparison `left stated right` steps when one side steps by `r`:
+ * by `<==` where the new comparison gives the old, so in `a < c`,
+ * `c >= b` makes `a < b` enough; by `==>` where the old gives the new. */
+let at_comparison =
+    (stated: Relation.t, ~on_left: bool, r: Relation.t): option(Relation.t) => {
+  let gives = (first, second) =>
+    Option.exists(compose(first, second), ~f=c => fits(c, stated));
+  let (implied_by, implies) =
+    on_left
+      ? (gives(r, stated), gives(Relation.flip(r), stated))
+      : (gives(stated, Relation.flip(r)), gives(stated, r));
+  switch (implied_by, implies) {
+  | (true, _) => Some(ImpliedBy)
+  | (false, true) => Some(Implies)
+  | (false, false) => None
+  };
+};
+
 /* A step on part of a goal as a step on the whole. `path` is the nodes
  * the part is in, innermost first, each with its child that holds the
- * part. An order step lifts through `+`, `-` and negation, then through a
- * comparison to `<==`: in `a < c`, `c >= b` makes `a < b` enough. Fails
- * with the node no law lifts the step out of. */
+ * part. A step lifts through the operations `mono` has laws for, through
+ * a comparison (`at_comparison`), and through `forall`, as it holds for
+ * every value of the binder. Fails with the node no law lifts the step
+ * out of. */
 let rec lift =
         (r: Relation.t, path: list((Exp.t, Exp.t)))
         : Result.t(Relation.t, Exp.t) =>
   switch (r, path) {
   | (_, [])
   | (Equal, _) => Ok(r)
-  | (ImpliedBy | Le | Lt | Ge | Gt, [(parent, child), ...outer]) =>
-    let fails = Error(parent);
+  | (ImpliedBy | Implies | Le | Lt | Ge | Gt, [(parent, child), ...outer]) =>
     let is_child = (e: Exp.t) =>
       Id.equal(Exp.rep_id(e), Exp.rep_id(child));
     let lifted = r =>
-      r |> Option.value_map(~default=fails, ~f=r => lift(r, outer));
+      r |> Option.value_map(~default=Error(parent), ~f=r => lift(r, outer));
     switch (Exp.term_of(parent)) {
-    | Parens(_) => lift(r, outer)
+    | Parens(_)
+    | Forall(_) => lift(r, outer)
     | BinOp(op, left, _) =>
       switch (comparison(op)) {
-      /* `left stated right`, with the part stepping by `r`. */
       | Some(stated) =>
-        let composed =
-          is_child(left)
-            ? compose(r, stated)
-            : Option.bind(Relation.flip(r), ~f=back => compose(stated, back));
-        switch (composed) {
-        | Some(c) when fits(c, stated) => lift(ImpliedBy, outer)
-        | Some(_)
-        | None => fails
-        };
+        lifted(at_comparison(stated, ~on_left=is_child(left), r))
       | None => lifted(through(is_child(left) ? Left(op) : Right(op), r))
       }
     | UnOp(op, _) => lifted(through(Operand(op), r))
-    | _ => fails
+    | _ => Error(parent)
     };
   };
 
-/* The order relation a step on the part needs for the whole to step by
- * a relation that fits `expected`, if one does. */
+/* The relation a step on the part needs for the whole to step by a
+ * relation that fits `expected`, if one does. */
 let needed =
     (path: list((Exp.t, Exp.t)), expected: Relation.t): option(Relation.t) =>
-  List.find([Relation.Le, Ge], ~f=r =>
+  List.find([Relation.Le, Ge, ImpliedBy, Implies], ~f=r =>
     switch (lift(r, path)) {
     | Ok(lifted) => fits(lifted, expected)
     | Error(_) => false

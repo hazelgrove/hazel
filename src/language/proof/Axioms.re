@@ -221,6 +221,27 @@ let order_laws: list((string, Exp.t)) = {
   ];
 };
 
+/* The laws by which a step on an operand of `&&`, `||`, `==>` or `!`
+ * steps the whole (`Laws`). `!` and the left of `==>` turn the step
+ * around. Each holds even with every non-standard term read as one more
+ * value, which the connectives give back and which implies only itself,
+ * so they too need nothing of their instantiation. */
+let connective_laws: list((string, Exp.t)) = {
+  let law = (name, premise, conclusion) => (
+    name,
+    foralls(["a", "b", "c"], premise ==>> conclusion),
+  );
+  [
+    law("and_mono_l", a ==>> b, a &&& c ==>> (b &&& c)),
+    law("and_mono_r", a ==>> b, c &&& a ==>> (c &&& b)),
+    law("or_mono_l", a ==>> b, a ||| c ==>> (b ||| c)),
+    law("or_mono_r", a ==>> b, c ||| a ==>> (c ||| b)),
+    law("impl_anti_l", a ==>> b, b ==>> c ==>> (a ==>> c)),
+    law("impl_mono_r", a ==>> b, c ==>> a ==>> (c ==>> b)),
+    law("not_anti", a ==>> b, neg(b) ==>> neg(a)),
+  ];
+};
+
 /* The builtin rules that hold at every term, a term without a value
  * included, so citing one needs nothing of its instantiation. No
  * `true == false` follows from them: every other rule still needs its
@@ -243,7 +264,7 @@ let hold_at_every_term = [
   "impl_true",
   "true_impl",
   "false_impl",
-  ...List.map(~f=fst, order_laws),
+  ...List.map(~f=fst, order_laws @ connective_laws),
 ];
 
 let axioms: list((string, Exp.t)) = [
@@ -391,5 +412,5 @@ let v: ProofCtx.t =
   List.fold_left(
     ~f=(ctx, (name, exp)) => ProofCtx.add_exp(name, exp, ctx),
     ~init=[],
-    axioms @ order_laws @ standardness_axioms,
+    axioms @ order_laws @ connective_laws @ standardness_axioms,
   );

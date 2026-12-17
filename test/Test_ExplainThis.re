@@ -904,7 +904,7 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
   | MultiHole => [Proof.fresh(MultiHole([]))]
   | Seq => [Proof.fresh(Seq(hole_proof(), hole_proof()))]
   | Related =>
-    [Relation.Equal, ImpliedBy, Le, Lt, Ge, Gt]
+    [Relation.Equal, ImpliedBy, Implies, Le, Lt, Ge, Gt]
     |> List.map(~f=r => Proof.fresh(Related(r, hole_proof())))
   | AxiomStep =>
     [Util.Direction.Right, Util.Direction.Left]

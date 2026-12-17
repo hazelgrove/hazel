@@ -562,27 +562,29 @@ module Axiom = {
       |> Option.map(~f=m => (relation, rule, m));
     };
     /* Asked to imply the goal, a rule `A ==> B` turns the goal `B` into
-     * `A`: its assumptions become the goal instead of obligations. */
+     * `A`: its assumptions become the goal instead of obligations. Asked
+     * for what the goal implies, it turns `A` into `B`. */
     let implication =
       switch (reading, direction) {
       | (ImpliedBy, Right) => [
           (Relation.ImpliedBy, ProofRule.implication(rule)),
         ]
-      | (ImpliedBy, Left)
+      | (Implies, Right) => [(Implies, ProofRule.consequence(rule))]
+      | (ImpliedBy | Implies, Left)
       | (Equal | Le | Lt | Ge | Gt, _) => []
       };
     /* A rule `l R r` rewrites `l` to `r` by `R`, or `r` to `l` by its
      * converse. */
     let order =
       ProofRule.order(rule)
-      |> Option.bind(~f=((stated, rule)) =>
+      |> Option.map(~f=((stated, rule)) =>
            (
              switch (direction) {
-             | Direction.Right => Some(stated)
+             | Direction.Right => stated
              | Direction.Left => Relation.flip(stated)
-             }
+             },
+             rule,
            )
-           |> Option.map(~f=relation => (relation, rule))
          )
       |> Option.to_list;
     /* A cited rule with a boolean conclusion `P` reads as `P == true`.
@@ -604,7 +606,8 @@ module Axiom = {
       | Ge
       | Gt => order @ equal
       | Equal
-      | ImpliedBy => implication @ equal @ order
+      | ImpliedBy
+      | Implies => implication @ equal @ order
       };
     let matched = List.filter_map(readings, ~f=rewrite);
     let fits = ((relation, _, _)) =>
@@ -1874,13 +1877,21 @@ and check_focus =
       | (Some(_), None)
       | (None, _) => None
       };
+    /* Unwritten, a step reads a rule as the order the part needs, but as
+     * an implication only where written, as at the top of a proof. */
+    let reading: Relation.t =
+      switch (needed) {
+      | Some((Le | Lt | Ge | Gt) as order) => order
+      | Some(Equal | ImpliedBy | Implies)
+      | None => Equal
+      };
     let (out_body, m) =
       check(
         ~step,
         ~statics,
         ~ctx=body_ctx,
         ~expected=needed,
-        ~reading=Option.value(needed, ~default=Equal),
+        ~reading,
         Some(Occurrence.exp(target)),
         body,
       );
@@ -1889,7 +1900,7 @@ and check_focus =
       (
         switch (relation, path) {
         | (Equal, _) => Ok(Relation.Equal)
-        | (ImpliedBy | Le | Lt | Ge | Gt, Some(path)) =>
+        | (ImpliedBy | Implies | Le | Lt | Ge | Gt, Some(path)) =>
           Laws.lift(relation, path)
           |> Result.map_error(~f=around =>
                ProofMark.NotLiftable({
@@ -1897,7 +1908,7 @@ and check_focus =
                  around,
                })
              )
-        | (ImpliedBy | Le | Lt | Ge | Gt, None) =>
+        | (ImpliedBy | Implies | Le | Lt | Ge | Gt, None) =>
           Error(
             NotLiftable({
               relation,
