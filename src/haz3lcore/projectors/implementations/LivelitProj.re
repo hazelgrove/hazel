@@ -1826,27 +1826,34 @@ module M: Projector = {
      written as an application of `foreign` is still read, until the games'
      slides are moved over. */
   let foreign_text: Hashtbl.t(string, TermBase.Exp.t) = Hashtbl.create(4);
-  let rec aside_key = (model: TermBase.Exp.t): option(string) =>
-    switch (model.term) {
-    | Parens(e) => aside_key(e)
+  /* (^ticket(1070)) the id of the first ForeignRef a model holds: the model
+     itself, or inside its tuples, labeled fields and constructors' arguments.
+     A ref's own value is not searched, and neither is a splice. */
+  let rec foreign_ref_id = (e: TermBase.Exp.t): option(string) => {
+    let rec bare = (e: TermBase.Exp.t) =>
+      switch (e.term) {
+      | Parens(e) => bare(e)
+      | _ => e
+      };
+    switch (bare(e).term) {
     | Ap(_, {term: Constructor("ForeignRef", _), _}, arg) =>
-      let rec bare = (e: TermBase.Exp.t) =>
-        switch (e.term) {
-        | Parens(e) => bare(e)
-        | _ => e
-        };
       switch (bare(arg).term) {
       | Tuple([k, ..._]) =>
         switch (bare(k).term) {
-        | Atom(String(k)) =>
-          if (!Hashtbl.mem(foreign_text, k)) {
-            Hashtbl.replace(foreign_text, k, model);
-          };
-          Some(k);
+        | Atom(String(k)) => Some(k)
         | _ => None
         }
       | _ => None
-      };
+      }
+    | Ap(_, {term: Constructor(_), _}, arg) => foreign_ref_id(arg)
+    | Tuple(es) => List.find_map(foreign_ref_id, es)
+    | TupLabel(_, x) => foreign_ref_id(x)
+    | _ => None
+    };
+  };
+  let rec aside_key = (model: TermBase.Exp.t): option(string) =>
+    switch (model.term) {
+    | Parens(e) => aside_key(e)
     | Ap(_, {term: Var(("foreign" | "aside") as name), _}, arg) =>
       switch (arg.term) {
       | Atom(String(k))
@@ -1857,7 +1864,15 @@ module M: Projector = {
         Some(k);
       | _ => None
       }
-    | _ => None
+    | _ =>
+      switch (foreign_ref_id(model)) {
+      | Some(k) =>
+        if (!Hashtbl.mem(foreign_text, k)) {
+          Hashtbl.replace(foreign_text, k, model);
+        };
+        Some(k);
+      | None => None
+      }
     };
   /* what the side's update and view cost, for globalThis.hazelLivelitAside */
   let aside_updates = ref(0);
