@@ -1,13 +1,13 @@
 // The loading screen's list of the load's phases (index.html, LoadTimeline.re), in real Chrome: open a page cold,
 // screenshot the loading screen as often as the page lets the browser draw, then the page once the editor's first
 // frame is drawn (the list in its corner), and print window.hazelLoadTimeline.
-//   node scripts/load_screen_check.mjs http://localhost:8000 out-dir [slide-id]
+//   node scripts/load_screen_check.mjs http://localhost:8000 out-dir
 import fs from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
-const [base, out, slide] = process.argv.slice(2);
+const [base, out] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
-const name = slide || "home";
+const name = "home";
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", headless: true,
   args: ["--no-sandbox", "--window-size=1500,1000"], protocolTimeout: 900000 });
 const page = await browser.newPage();
@@ -15,7 +15,8 @@ await page.setViewport({ width: 1500, height: 1000 });
 const logs = [];
 page.on("console", (m) => logs.push(`${m.type()}: ${m.text().slice(0, 300)}`));
 page.on("pageerror", (e) => logs.push("pageerror: " + String(e.message || e).slice(0, 300)));
-const url = slide ? `${base}/?slide=${slide}&fresh=1` : `${base}/`;
+// Always the home page: Hazel has no URL parameter that opens a slide.
+const url = `${base}/`;
 const t0 = Date.now();
 await page.goto(url, { waitUntil: "domcontentloaded", timeout: 120000 });
 // While the page loads, a screenshot waits for the browser to draw a frame; inside the load's long tasks it cannot,
