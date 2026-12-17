@@ -131,9 +131,9 @@ let axioms: list((string, Exp.t)) = [
   ),
 ];
 
-let v: NewProofCtx.t =
+let v: ProofCtx.t =
   List.fold_left(
-    ~f=(ctx, (name, exp)) => NewProofCtx.add_exp(name, exp, ctx),
+    ~f=(ctx, (name, exp)) => ProofCtx.add_exp(name, exp, ctx),
     ~init=[],
     axioms,
   );
