@@ -12,9 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         body: [small, large]
-        sizes: ["50 200 500 1000", "2500"]
+        sizes: ["50 200 500 1000", "12", "2500"]
     env:
-      TRIAL: "1"
+      TRIAL: "2"
       BODY: ${{ matrix.body }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
