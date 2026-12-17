@@ -696,7 +696,7 @@ let ^pinball = {
     if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b"),
                   ("box-shadow", "0 0 0 3px rgba(255, 209, 102, 0.45)"), ("padding", "0.3em 0.8em")]
     else [];
-  let draw_state : State -> Html.T = fun m -> (
+  let draw_state : State -> (Html.T) = fun m -> (
     let b = board(m.board) in
     let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
     Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [

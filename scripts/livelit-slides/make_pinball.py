@@ -509,7 +509,7 @@ if MODE == "aside":
                 + ("    do _u <- foreign_set(r, step_state(m)(a)) in\n    Pure(r);\n\n" if STEP_PLAIN else "    do m2 <- step_state(m)(a) in\n    do _u <- foreign_set(r, m2) in\n    Pure(r);\n\n") +
                 "  # The subscriptions: a tick each animation frame")
     body = rep1(body, "  let subs = fun m : State ->", "  let subs = fun _r : Model ->")
-    body = rep1(body, "  let view = fun m : State -> Pure(", "  let draw_state : State -> Html.T = fun m -> (" if DRAW_PLAIN else "  let draw_state = fun m : State -> Pure(")
+    body = rep1(body, "  let view = fun m : State -> Pure(", "  let draw_state : State -> (Html.T) = fun m -> (" if DRAW_PLAIN else "  let draw_state = fun m : State -> Pure(")
     body = rep1(body, "  let expand = Functional(fun m : State -> fun (every : Float) ->\n",
                 ("  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    Pure(draw_state(m));\n\n" if DRAW_PLAIN else "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    draw_state(m);\n\n") +
                 "  # expand builds the program's query: the ref, how stale an answer #\n  # may be, and a projection from the state to what the program reads #\n"

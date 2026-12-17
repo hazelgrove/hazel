@@ -1128,7 +1128,7 @@ let ^dig = {
     do m <- foreign_get(r) in
     do _u <- foreign_set(r, step_state(m)(a)) in
     Pure(r);
-  let draw_state : State -> Html.T = fun m -> (
+  let draw_state : State -> (Html.T) = fun m -> (
     let g = game_of(m) in
     Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),

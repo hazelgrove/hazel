@@ -27,10 +27,10 @@ jobs:
         run: |
           L=hazel-programs/docs/livelits
           cp $L/pinball-aside.hz /tmp/new.hz; cp $L/gnome-dig-aside.hz /tmp/dig.hz
-          for f in new dig; do
+          for f in dig new; do
             echo "== analyze $f"
             start=$(date +%s)
-            timeout 240 node --stack-size=65500 --prof --logfile=/tmp/$f.v8.log -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js analyze --count-passes /tmp/$f.hz > /tmp/$f.out 2>&1; code=$?
+            timeout 240 node --stack-size=65500 --prof --logfile=/tmp/$f.v8.log -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js analyze /tmp/$f.hz > /tmp/$f.out 2>&1; code=$? || true
             echo "$f: exit $code after $(( $(date +%s) - start )) s"
             tail -25 /tmp/$f.out | cut -c1-300
             if [ $code -ne 0 ]; then node --prof-process /tmp/$f.v8.log 2>/dev/null | head -70 | cut -c1-200; fi
@@ -38,10 +38,10 @@ jobs:
       - name: jit --views, profiled (as the app elaborates and compiles)
         if: ${{ always() }}
         run: |
-          for f in new dig; do
+          for f in dig new; do
             echo "== jit --views $f"
             start=$(date +%s)
-            timeout 240 node --stack-size=65500 --prof --logfile=/tmp/$f.jit.v8.log -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js jit --views /tmp/$f.hz > /tmp/$f.jit.out 2>&1; code=$?
+            timeout 240 node --stack-size=65500 --prof --logfile=/tmp/$f.jit.v8.log -r ./src/CLI/polyfill.js _build/default/src/CLI/cli.bc.js jit --views /tmp/$f.hz > /tmp/$f.jit.out 2>&1; code=$? || true
             echo "$f: exit $code after $(( $(date +%s) - start )) s"
             tail -15 /tmp/$f.jit.out | cut -c1-300
             if [ $code -ne 0 ]; then node --prof-process /tmp/$f.jit.v8.log 2>/dev/null | head -70 | cut -c1-200; fi

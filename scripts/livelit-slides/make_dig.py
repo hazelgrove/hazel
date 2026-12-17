@@ -337,7 +337,7 @@ if mode == "aside":
                 "  # update reads the state, steps it and stores it; the model, the ref, #\n  # is as it was #\n"
                 "  let update = fun r : Model -> fun a : Action ->\n    do m <- foreign_get(r) in\n"
                 "    do _u <- foreign_set(r, step_state(m)(a)) in\n    Pure(r);\n"
-                "  let draw_state : State -> Html.T = fun m -> (")
+                "  let draw_state : State -> (Html.T) = fun m -> (")
     body = rep1(body, "  let expand = Functional(fun m : State -> case m.play",
                 "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    Pure(draw_state(m));\n"
                 "  # expand builds the program's query: the ref, how stale an answer #\n  # may be (2 seconds), and a projection from the state #\n"
