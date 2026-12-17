@@ -331,11 +331,11 @@ if mode == "aside":
     body = rep1(body, "  let update = fun m : State -> fun a : Action ->", "  let step_state = fun m : State -> fun a : Action ->")
     body = rep1(body, "  let view = fun m : State -> Pure(",
                 "  # update reads the state, steps it and stores it; the model, the ref, #\n  # is as it was #\n"
-                "  let update = fun r : Model -> fun a : Action ->\n    do s <- foreign_get(r) in\n    let m : State = s in\n"
+                "  let update = fun r : Model -> fun a : Action ->\n    do m <- foreign_get(r) in\n"
                 "    do m2 <- step_state(m)(a) in\n    do _u <- foreign_set(r, m2) in\n    Pure(r);\n"
                 "  let draw_state = fun m : State -> Pure(")
     body = rep1(body, "  let expand = Functional(fun m : State -> case m.play",
-                "  let view = fun r : Model ->\n    do s <- foreign_get(r) in\n    let m : State = s in\n    draw_state(m);\n"
+                "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    draw_state(m);\n"
                 "  # expand builds the program's query: the ref, how stale an answer #\n  # may be (2 seconds), and a projection from the state #\n"
                 "  let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play")
     body = rep1(body, "over = g.over) end);", "over = g.over) end));")

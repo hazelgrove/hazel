@@ -504,8 +504,7 @@ let ^pinball = {
   # update reads the state, steps it and stores it; the model, the ref, #
   # is as it was #
   let update = fun r : Model -> fun a : Action ->
-    do s <- foreign_get(r) in
-    let m : State = s in
+    do m <- foreign_get(r) in
     do m2 <- step_state(m)(a) in
     do _u <- foreign_set(r, m2) in
     Pure(r);
@@ -724,8 +723,7 @@ let ^pinball = {
     ]));
 
   let view = fun r : Model ->
-    do s <- foreign_get(r) in
-    let m : State = s in
+    do m <- foreign_get(r) in
     draw_state(m);
 
   # expand builds the program's query: the ref, how stale an answer #
@@ -854,9 +852,8 @@ let ^history = {
     ]);
   let view = fun m : Model ->
     do z <- foreign_get(m.zone) in
-    let zone : Zone = z in
     do v <- eval_splice(m.rows) in
-    Pure(case v | Some(Val(rows)) => table((zone, rows)) | _ => table((zone, [])) end);
+    Pure(case v | Some(Val(rows)) => table((z, rows)) | _ => table((z, [])) end);
   let expand = Functional(fun m : Model -> foreign_query(m.zone, fun z -> z, 1.));
   let shape = Block(72, 26)
 } in

@@ -1125,8 +1125,7 @@ let ^dig = {
   # update reads the state, steps it and stores it; the model, the ref, #
   # is as it was #
   let update = fun r : Model -> fun a : Action ->
-    do s <- foreign_get(r) in
-    let m : State = s in
+    do m <- foreign_get(r) in
     do m2 <- step_state(m)(a) in
     do _u <- foreign_set(r, m2) in
     Pure(r);
@@ -1148,8 +1147,7 @@ let ^dig = {
       ])
     ]));
   let view = fun r : Model ->
-    do s <- foreign_get(r) in
-    let m : State = s in
+    do m <- foreign_get(r) in
     draw_state(m);
   # expand builds the program's query: the ref, how stale an answer #
   # may be (2 seconds), and a projection from the state #
