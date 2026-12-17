@@ -1830,15 +1830,23 @@ module M: Projector = {
     switch (model.term) {
     | Parens(e) => aside_key(e)
     | Ap(_, {term: Constructor("ForeignRef", _), _}, arg) =>
-      switch (arg.term) {
-      | Tuple([{term: Atom(String(k)), _}, ..._])
-      | Parens({term: Tuple([{term: Atom(String(k)), _}, ..._]), _}) =>
-        if (!Hashtbl.mem(foreign_text, k)) {
-          Hashtbl.replace(foreign_text, k, model);
+      let rec bare = (e: TermBase.Exp.t) =>
+        switch (e.term) {
+        | Parens(e) => bare(e)
+        | _ => e
         };
-        Some(k);
+      switch (bare(arg).term) {
+      | Tuple([k, ..._]) =>
+        switch (bare(k).term) {
+        | Atom(String(k)) =>
+          if (!Hashtbl.mem(foreign_text, k)) {
+            Hashtbl.replace(foreign_text, k, model);
+          };
+          Some(k);
+        | _ => None
+        }
       | _ => None
-      }
+      };
     | Ap(_, {term: Var(("foreign" | "aside") as name), _}, arg) =>
       switch (arg.term) {
       | Atom(String(k))
