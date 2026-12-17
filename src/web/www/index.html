@@ -52,7 +52,9 @@
           </div>
         </div>
         loading
-        <div id="load-timeline" aria-live="polite"></div>
+        <!-- Not a live region: the list is rebuilt ten times a second, and a
+             screen reader would read all of it out each time. -->
+        <div id="load-timeline"></div>
       </div>
     </div>
     <!-- The load's phases and their times, under the nut. Each phase runs from
