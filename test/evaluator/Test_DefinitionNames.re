@@ -112,5 +112,55 @@ let tests = (
         ++ "theorem bad = (fun k: Int -> k) == (fun k: Int -> 0) proof at k do rewrite k0 end end; rewrite refl in bad",
       )
     ),
+    Alcotest.test_case(
+      "have: the hypothesis is hidden under a binder that rebinds its names",
+      `Quick,
+      () =>
+      check_status(
+        ~theorem="bad",
+        "Incomplete",
+        "let k = 0 in theorem bad = true ==> (forall k: Int -> k == 0) proof have hk = k == 0 proof step => assume h = true => forall k => rewrite hk end in bad",
+      )
+    ),
+    Alcotest.test_case(
+      "assume: the hypothesis is hidden under a binder that rebinds its names",
+      `Quick,
+      () =>
+      check_status(
+        ~theorem="bad",
+        "Incomplete",
+        "theorem bad = forall x: Int -> x == 0 ==> (forall x: Int -> x == 0) proof assume h = x == 0 => forall x => rewrite h end in bad",
+      )
+    ),
+    Alcotest.test_case(
+      "assume: a hypothesis naming x only in a let's definition is hidden under a binder that rebinds x",
+      `Quick,
+      () =>
+      check_status(
+        ~theorem="bad",
+        "Incomplete",
+        "theorem bad = forall x: Int -> (let x = x in x) == 0 ==> forall x: Int -> (let x = x in x) == 0 proof assume h = (let x = x in x) == 0 => forall x => at let x = x in x do rewrite h end end; step in bad",
+      )
+    ),
+    Alcotest.test_case(
+      "assume: a hypothesis naming t inside `theorem t = ... in t` is hidden under a binder that rebinds t",
+      `Quick,
+      () =>
+      check_status(
+        ~theorem="bad",
+        "Incomplete",
+        "theorem bad = forall t: Int -> (theorem t = true proof ? in t) == 0 ==> forall t: Int -> (theorem t = true proof ? in t) == 0 proof assume h = (theorem t = true proof ? in t) == 0 => forall t => at theorem t = true proof ? in t do rewrite h end end; step in bad",
+      )
+    ),
+    Alcotest.test_case(
+      "have: an inner fact about a rebound name stays an obligation",
+      `Quick,
+      () =>
+      check_status(
+        ~theorem="bad",
+        "ProvenModulo",
+        "theorem bad = forall x: Int -> x == 0 ==> (forall x: Int -> x == 0) proof assume hx = x == 0 => forall x => have h = x == 0 proof ? => at x do rewrite h end end; step in bad",
+      )
+    ),
   ],
 );

@@ -71,20 +71,16 @@ let test_status = () => {
 };
 
 /* End to end: the repro theorem's goal reaches `true` but one obligation
- * is pending, so the theorem is Incomplete while the bool status stays
- * `Some(true)`. */
-let test_repro_status_is_pending = () => {
+ * is pending, so the chip is the ProvenModulo one, while the bool status
+ * stays `Some(true)`. */
+let test_repro_status_is_proven_modulo = () => {
   let (pm, proof) = Test_ProofMap.Harness.run_named("t", repro);
-  bool_check(
-    "Incomplete",
-    true,
-    ProofMap.full_status_of_proof(pm, proof) == ProofMap.Incomplete,
-  );
-  int_check(
-    "exactly one pending",
-    1,
-    List.length(ProofMap.pending_obligations(pm, proof)),
-  );
+  switch (ProofMap.full_status_of_proof(pm, proof)) {
+  | ProvenModulo(obs) =>
+    int_check("exactly one pending", 1, List.length(obs))
+  | Proven => Alcotest.fail("expected ProvenModulo, got Proven")
+  | Incomplete => Alcotest.fail("expected ProvenModulo, got Incomplete")
+  };
   Alcotest.check(
     Alcotest.option(bool),
     "bool status is untouched",
@@ -111,19 +107,83 @@ let test_status_proven_and_incomplete = () => {
   );
 };
 
+/* --- covering facts ------------------------------------------------- */
+
+/* A Remote discharge recovers its covering fact from the obligation's own
+ * recorded bindings: an open closed circle's justification names it. */
+let test_remote_fact_is_the_covering_fact = () => {
+  let (pm, proof) =
+    Test_ProofMap.Harness.run_named(
+      "t",
+      gt
+      ++ {|theorem t = forall y: Int -> y > 1 ==> y + 0 == y proof assume h = y > 1 => at y + 0 do rewrite gt end end; rewrite refl end in t|},
+    );
+  let obs = ProofMap.obligations_of_proof(pm, proof);
+  List.iter(
+    ~f=
+      (ob: Obligation.t) =>
+        switch (ob.discharge, Obligation.remote_fact(ob)) {
+        | (Remote(_), Some((name, fact))) =>
+          str_check("the hypothesis that covers it", "h", name);
+          check_exp("the fact's statement", "y > 1", fact);
+        | (Remote(_), None) =>
+          Alcotest.fail("no covering fact recovered for a Remote discharge")
+        | (Evaluated | Pending, fact) =>
+          bool_check("only a Remote discharge has a fact", true, fact == None)
+        },
+    obs,
+  );
+  bool_check(
+    "the program has a Remote discharge",
+    true,
+    List.exists(
+      ~f=(ob: Obligation.t) => Obligation.remote_fact(ob) != None,
+      obs,
+    ),
+  );
+};
+
+/* --- readable goals ------------------------------------------------ */
+
+/* An obligation's goal is kept as written, naming the function rather
+ * than carrying its body. */
+let test_goal_is_as_written = () => {
+  let src = {|let d = fun q -> q + 1 in
+theorem t = forall y -> 1 == 1
+proof have h = d(y) != 0 proof ? => at 1 == 1 do rewrite refl end end
+in t|};
+  let (pm, proof) = run(src);
+  let obs = ProofMap.obligations_of_proof(pm, proof);
+  int_check("one premise obligation", 1, List.length(obs));
+  switch (obs) {
+  | [ob] => check_exp("the goal is what was written", "d(y) != 0", ob.goal)
+  | _ => ()
+  };
+};
+
 let tests = (
   "Obligations",
   [
     test_case("the header reads proven or incomplete", `Quick, test_status),
     test_case(
-      "one pending obligation leaves a theorem incomplete",
+      "one pending obligation makes a proven theorem ProvenModulo",
       `Quick,
-      test_repro_status_is_pending,
+      test_repro_status_is_proven_modulo,
     ),
     test_case(
       "obligation-free and hole proofs are Proven / Incomplete",
       `Quick,
       test_status_proven_and_incomplete,
+    ),
+    test_case(
+      "a Remote discharge has its covering fact",
+      `Quick,
+      test_remote_fact_is_the_covering_fact,
+    ),
+    test_case(
+      "an obligation's goal is as written",
+      `Quick,
+      test_goal_is_as_written,
     ),
   ],
 );
