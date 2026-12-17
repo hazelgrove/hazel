@@ -675,10 +675,28 @@ let note_program_compiled = (~has_errors, e: Exp.t): unit =>
    reads its queries' periods from it (LivelitProj.requested_period), and with compiled views off it was never noted, so no
    checkpoint came and the history table stayed empty in Matthew's Firefox (2026-12-07) */
 let page_program: ref(option(Exp.t)) = ref(None);
-let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit => {
-  page_program := Some(e);
-  note_program_compiled(~has_errors, e);
+/* (^ticket(1074)) An editor that is not the page's own draws its livelits quietly: the documentation panel's example,
+   ^slider(50), is a program with one livelit use, and drawn after the slide it became "the page's program". The
+   slide's foreign uses then found no query of theirs in it, so no checkpoint came and Pinball's history table stayed
+   empty with the panel open (Matthew's Firefox, 2026-12-17: "1 livelit uses' views folded in", no query run). */
+let noting: ref(bool) = ref(true);
+let quietly = (f: unit => 'a): 'a => {
+  let was = noting^;
+  noting := false;
+  switch (f()) {
+  | v =>
+    noting := was;
+    v;
+  | exception e =>
+    noting := was;
+    raise(e);
+  };
 };
+let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
+  if (noting^) {
+    page_program := Some(e);
+    note_program_compiled(~has_errors, e);
+  };
 
 /* (^report(50)'s next step 2) the livelit whose event the compiled run answered last, by projector id: cleared as an
    event begins (LivelitProj), so the event's commit knows the page can draw it before the edit */
