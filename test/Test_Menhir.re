@@ -472,6 +472,14 @@ let tests =
          ascription (arrow types need parens), single-caret livelits.
          Equivalence against MakeTerm is the contract that matters. */
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
+      menhir_maketerm_equivalent_test(
+        "a labeled bare tuple at a let",
+        "let a, b = x=1, 2 in a",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a module's last member a hole",
+        "let m = {\n  let a = 1;\n  ?\n} in m",
+      ),
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
          funPat level, which had no ascription production). */
       menhir_maketerm_equivalent_test(
@@ -1280,6 +1288,11 @@ let shrink_and_convert_group = {
     t
     |> Grammar.map_typ_annotation(_ => false)
     |> MenhirParser.Conversion.Typ.of_core;
+  let shrinks = (shrink, x) => {
+    let shrunk = ref([]);
+    shrink(x, y => shrunk := [y, ...shrunk^]);
+    List.rev(shrunk^);
+  };
   (
     "MenhirParser.ShrinkAndConvert",
     [
@@ -1288,13 +1301,37 @@ let shrink_and_convert_group = {
         "Shrinking ExplicitNonlabel ends",
         `Quick,
         () => {
-          let again = ref(false);
-          MenhirParser.AST.shrink_exp(MenhirParser.AST.ExplicitNonlabel, e =>
-            if (Poly.equal(e, MenhirParser.AST.ExplicitNonlabel)) {
-              again := true;
-            }
+          open MenhirParser.AST;
+          check(
+            bool,
+            "expression",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_exp, ExplicitNonlabel: exp),
+              ExplicitNonlabel,
+            ),
           );
-          check(bool, "shrinks to itself", false, again^);
+          check(
+            bool,
+            "pattern",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_pat, ExplicitNonlabelPat: pat),
+              ExplicitNonlabelPat,
+            ),
+          );
+          check(
+            bool,
+            "type",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_typ, ExplicitNonlabelType: typ),
+              ExplicitNonlabelType,
+            ),
+          );
         },
       ),
       test_case(
@@ -1347,6 +1384,14 @@ let shrink_and_convert_group = {
           );
           check(list(string), "shrinks", ["x"], shrunk^);
         },
+      ),
+      test_case("Shrinking x ends", `Quick, () =>
+        check(
+          list(string),
+          "shrinks",
+          [],
+          shrinks(MenhirParser.AST.shrink_ident, "x"),
+        )
       ),
       /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
       test_case("A SynSwitch type converts to a hole", `Quick, () =>
