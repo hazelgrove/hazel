@@ -2,16 +2,16 @@ name: Statics experiment
 # Scope-history study. Reproduce one job with the environment below.
 on:
   push:
-    branches: [ "statics-scope-histories" ]
+    branches: [ "statics-sparse-traversal" ]
 
 jobs:
   experiment:
     strategy:
       fail-fast: false
       matrix:
-        body: [large, small]
-        sizes: ["50 200 500 1000", "2500", "12"]
-        trial: [1, 2]
+        body: [small]
+        sizes: ["12"]
+        trial: [1]
     env:
       TRIAL: ${{ matrix.trial }}
       BODY: ${{ matrix.body }}

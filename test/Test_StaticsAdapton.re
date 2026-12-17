@@ -549,6 +549,8 @@ let eager_init = (ids: array(string)) => {
   eager_dirty := (-1);
 };
 
+let sparse6 = ref(false);
+let label6 = i => "grid-" ++ Int.to_string(i);
 let check_step =
     (
       before: Adapton.cell(H.t(Ctx.entry)),
@@ -583,6 +585,7 @@ let check_step =
       };
     | None => ()
     };
+    let id = sparse6^ ? label6(Stdlib.Hashtbl.find(eager_index, id)) : id;
     ignore(Adapton.cell(Adapton.Symbol.text("err-" ++ id), errs));
     ignore(Adapton.cell(Adapton.Symbol.text("warn-" ++ id), warns));
     ignore(Adapton.cell(Adapton.Symbol.text("names-" ++ id), nms));
@@ -705,6 +708,65 @@ let eager_pass = (r: trie_run, tail: Exp.t): unit => {
           ? []
           : (
             switch (eager_items^[j - 1]) {
+            | Some(q) => [q.DefStatics.d_id]
+            | None => []
+            }
+          );
+      let s =
+        DefStatics.summarize(
+          ~probe_ids=Id.Map.empty,
+          ~src=None,
+          ~parent,
+          it,
+          below,
+        );
+      eager_sums^[j] = Some(s);
+      eager_overlay :=
+        List.fold_left(
+          s.DefStatics.s_overlay, ~init=eager_overlay^, ~f=(m, (key, data)) =>
+          Id.Map.set(m, ~key, ~data)
+        );
+    | None => ()
+    };
+  };
+  eager_dirty := (-1);
+};
+
+let clear6 = j =>
+  Option.iter(eager_sums^[j], ~f=(s: DefStatics.sum) =>
+    List.iter(s.s_overlay, ~f=((key, _)) =>
+      eager_overlay := Id.Map.remove(eager_overlay^, key)
+    )
+  );
+let pass6 = (empty, n, tail: Exp.t): unit => {
+  let tail_item =
+    Adapton.memo(
+      Adapton.Symbol.text("analyze-tail"),
+      analyze_tail,
+      (empty, tail),
+    );
+  let tail_same =
+    switch (eager_items^[n]) {
+    | Some(q) => phys_equal(q, tail_item)
+    | None => false
+    };
+  if (!tail_same) {
+    eager_items^[n] = Some(tail_item);
+    eager_dirty := n;
+  };
+  let rec neighbor = (j, delta) =>
+    j < 0 || j > n || Option.is_some(eager_items^[j]) ? j : neighbor(j + delta, delta);
+  for (j in eager_dirty^ downto 0) {
+    switch (eager_items^[j]) {
+    | Some(it) =>
+      let below = j == n ? None : eager_sums^[neighbor(j + 1, 1)];
+      let up = neighbor(j - 1, -1);
+      clear6(j);
+      let parent =
+        up < 0
+          ? []
+          : (
+            switch (eager_items^[up]) {
             | Some(q) => [q.DefStatics.d_id]
             | None => []
             }
@@ -2073,16 +2135,44 @@ let scope_trial = () => {
       );
       add_reads(endpos, tail);
     });
-  let ((r0, g0), graph) =
+  /* A vacant leaf carries the identity of each reduction. */
+  sparse6 := true;
+  let step6 = (before, sym, (i, row)) =>
+    switch (row) {
+    | None =>
+      let id = label6(i);
+      ignore(Adapton.cell(Adapton.Symbol.text("err-" ++ id), RE));
+      ignore(Adapton.cell(Adapton.Symbol.text("warn-" ++ id), RE));
+      ignore(Adapton.cell(Adapton.Symbol.text("names-" ++ id), names_empty));
+      Adapton.get(before);
+    | Some(((node: Exp.t), p, d)) =>
+      check_step(before, sym, (node.annotation, p, d, Id.to_string(Exp.rep_id(node))))
+    };
+  let register = (i, row) =>
+    Option.iter(row, ~f=v => Stdlib.Hashtbl.replace(eager_index, key5(v), i));
+  let ((lp, ag, empty), graph) =
     time(() => {
-      let r = setup_trie(~k=0, ~prefilled=true, init);
-      let positions = Array.init(size, ~f=i => position5(2 * i));
-      let g = setup_aggs(~positions, r);
-      eager_pass(r, tail);
-      (r, g);
+      eager_init([||]);
+      eager_items := Array.create(~len=endpos + 1, None);
+      eager_sums := Array.create(~len=endpos + 1, None);
+      let empty = H.empty(~name=Adapton.Symbol.text("ctx"), ~depth=0);
+      let positions = Array.init(endpos, ~f=position5);
+      let ids = Array.init(endpos, ~f=label6);
+      let input = Array.init(endpos, ~f=i => {
+        register(i, grid[i]);
+        (positions[i], (i, grid[i]));
+      });
+      let lp = Adapton.Loop.make(~name=Adapton.Symbol.text("defs"), ~k=0, input, ~init=empty, step6);
+      ignore(Adapton.Loop.run(lp));
+      let g = {
+        a_errs: agg_make("err", rope_node, positions, ids),
+        a_warns: agg_make("warn", rope_node, positions, ids),
+        a_names: agg_make("names", names_node, positions, ids),
+      };
+      ignore(agg_force_all(g));
+      pass6(empty, endpos, tail);
+      (lp, g, empty);
     });
-  let r = ref(r0);
-  let ag = ref(g0);
   let oracle = () => {
     let env = Stdlib.Hashtbl.create(size);
     let check = d =>
@@ -2213,102 +2303,28 @@ let scope_trial = () => {
     let count = ref(0);
     let direct = () => {
       analyses := 0;
+      let t0 = now();
       if (structural) {
-        let t0 = now();
-        let old = r^;
-        let items = eager_items^;
-        let sums = eager_sums^;
-        let oldslots = Stdlib.Hashtbl.copy(eager_index);
-        let nextrows = Array.of_list(fst(lets(next, [])));
-        let ids = Array.map(nextrows, ~f=key5);
-        eager_init(ids);
-        let dirty = ref(0);
-        Array.iteri(ids, ~f=(j, id) => {
-          switch (Stdlib.Hashtbl.find_opt(oldslots, id)) {
-          | Some(k) =>
-            eager_items^[j] = items[k];
-            eager_sums^[j] = sums[k];
-            if (j == 0 || k == 0 || !String.equal(ids[j - 1], old.ids[k - 1])) {
-              dirty := j;
-            };
-          | None => dirty := j
-          }
+        List.iter(edits, ~f=((i, old, _)) => {
+          Option.iter(old, ~f=v => Stdlib.Hashtbl.remove(eager_index, key5(v)));
+          clear6(i);
+          eager_items^[i] = None;
+          eager_sums^[i] = None;
+          /* The first surviving successor has a different parent. */
+          let rec successor = k =>
+            k == endpos || Option.is_some(grid[k]) ? k : successor(k + 1);
+          eager_dirty := Int.max(eager_dirty^, successor(i + 1));
         });
-        let nn = Array.length(ids);
-        let oo = Array.length(old.ids);
-        eager_items^[nn] = items[oo];
-        eager_sums^[nn] = sums[oo];
-        eager_dirty :=
-          String.equal(ids[nn - 1], old.ids[oo - 1]) ? dirty^ : nn;
-        let positions =
-          Array.of_list(
-            List.filter_mapi(Array.to_list(grid), ~f=(i, v) =>
-              Option.map(v, ~f=_ => position5(i))
-            ),
-          );
-        let input =
-          Array.mapi(nextrows, ~f=(i, (node: Exp.t, p, d)) =>
-            (positions[i], (node.annotation, p, d, ids[i]))
-          );
-        let lp =
-          Adapton.Loop.make(
-            ~name=Adapton.Symbol.text("defs"),
-            ~k=0,
-            input,
-            ~init=old.empty,
-            check_step,
-          );
-        r :=
-          {
-            ...old,
-            ids,
-            lp,
-          };
-        layout := now() -. t0;
-        ignore(Adapton.Loop.run(lp));
-        Array.iteri(input, ~f=(i, (sym, arg)) =>
-          if (Option.is_none(eager_items^[i])) {
-            ignore(
-              check_step(
-                Adapton.cell(Adapton.Symbol.text("extra-init"), old.empty),
-                sym,
-                arg,
-              ),
-            );
-          }
-        );
-        let t1 = now();
-        ag := setup_aggs(~positions, r^);
-        for (j in eager_dirty^ + 1 to nn) {
-          let s = Option.value_exn(eager_sums^[j]);
-          eager_overlay :=
-            List.fold_left(
-              s.DefStatics.s_overlay,
-              ~init=eager_overlay^,
-              ~f=(m, (key, data)) =>
-              Id.Map.set(m, ~key, ~data)
-            );
-        };
-        layout := layout^ +. (now() -. t1);
-      } else {
-        List.iter(
-          edits,
-          ~f=((_, _, b)) => {
-            let row = Option.value_exn(b);
-            let (node, p, d) = row;
-            let id = key5(row);
-            Adapton.Loop.replace(
-              r^.lp,
-              Stdlib.Hashtbl.find(eager_index, id),
-              (node.annotation, p, d, id),
-            );
-          },
-        );
-        ignore(Adapton.Loop.run(r^.lp));
-        ignore(agg_force_all(ag^));
       };
+      List.iter(edits, ~f=((i, _, v)) => {
+        register(i, v);
+        Adapton.Loop.replace(lp, i, (i, v));
+      });
+      layout := now() -. t0;
+      ignore(Adapton.Loop.run(lp));
+      ignore(agg_force_all(ag));
       count := analyses^;
-      eager_pass(r^, tail);
+      pass6(empty, endpos, tail);
     };
     let ds = () =>
       DefStatics.calc(~settings=CoreSettings.on, ~prev=prev^, next);
@@ -2333,12 +2349,14 @@ let scope_trial = () => {
     let cold = size <= 400 || step^ == 7 || step^ == 19;
     let refds =
       cold ? DefStatics.calc(~settings=CoreSettings.on, next) : warm;
+    let dense = Array.of_list(List.filter_opt(Array.to_list(eager_sums^)));
+    if (Array.length(dense) != List.length(refds.sums)) {failwith("summary count");};
     let good = ref(true);
     let dsok = ref(true);
     List.iteri(
       refds.sums,
       ~f=(i, b) => {
-        let a = Option.value_exn(eager_sums^[i]);
+        let a = dense[i];
         if (!same(a, b)) {
           good := false;
         };
@@ -2363,7 +2381,7 @@ let scope_trial = () => {
       List.iteri(
         fresh.sums,
         ~f=(i, b) => {
-          let a = Option.value_exn(eager_sums^[i]);
+          let a = dense[i];
           if (!same(a, b)
               || i == 0
               && !
