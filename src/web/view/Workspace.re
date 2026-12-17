@@ -1074,6 +1074,14 @@ let calculate_program =
           /* on statics frames (which always analyze, so [ds] is there)
              cells read their item's analysis instead of re-running a
              private one */
+          /* (^ticket(1074)) a divided slide's cells each draw their livelits from their own item's elaboration
+             (let score = the use), which holds no query of the use: the whole program's is noted too, for a
+             foreign use's checkpoints to read their periods from and to step (HazelJitRun.program_holding).
+             Without it Pinball's history table stayed empty in the outline's UX mode. */
+          switch (Option.bind(ds, Haz3lcore.DefStatics.whole_elab)) {
+          | Some(whole) => Language.HazelJitRun.note_program(whole)
+          | None => ()
+          };
           let item =
             statics_mode == StaticsMode.Force
               ? Option.bind(ds, ds => item_of(ds, e)) : None;

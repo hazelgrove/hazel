@@ -87,6 +87,8 @@ let rec pat_name = (p: TermBase.Pat.t): option(string) =>
 type def = {
   members: list((string, TermBase.Exp.t)), /* member -> bound syntax */
   model_t: TermBase.Typ.t,
+  /* every type member, by name (^ticket(994)) */
+  types: list((string, TermBase.Typ.t)),
   action_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
   /* The type parameter of a `typfun A -> { ... }` definition. */
@@ -334,6 +336,7 @@ let rec detect =
       Ok({
         members,
         model_t: List.assoc("Model", types),
+        types,
         action_t: List.assoc("Action", types),
         expansion_t: List.assoc("Expansion", types),
         tparam: None,
@@ -580,6 +583,31 @@ let expose_splice_refs =
             term: (Ap(Forward, c, expose(arg_ty, x)): TermBase.Exp.term),
           }
         | _ => v
+        }
+      /* (^ticket(994)) aside(key, model): a use whose state the editor
+         keeps aside, the model written for the program's run. Its splices
+         read as they would written bare, so a table's rows = (q.history)
+         is the program's while its zone is kept aside (LivelitProj's
+         aside_runs). */
+      | (
+          Ap(
+            Forward,
+            {term: Var("foreign" | "aside"), _} as f,
+            {term: Tuple([k, m]), _} as a,
+          ),
+          _,
+        ) => {
+          ...v,
+          term: (
+            Ap(
+              Forward,
+              f,
+              {
+                ...a,
+                term: (Tuple([k, expose(ty, m)]): TermBase.Exp.term),
+              },
+            ): TermBase.Exp.term
+          ),
         }
       | _ => v
       }
@@ -1004,11 +1032,12 @@ let mk =
     : (option(LivelitCtx.raw_livelit), list(Mark.t)) =>
   switch (detect(~ctx, ~m, def_user)) {
   | Error(mark) => (None, [mark])
-  | Ok({members, model_t, action_t, expansion_t, tparam, vparam}) => (
+  | Ok({members, model_t, types, action_t, expansion_t, tparam, vparam}) => (
       Some({
         LivelitCtx.name,
         id,
         model_t,
+        model_types: types,
         model_default: Exp.replace_all_ids(List.assoc("init", members)),
         expansion_t,
         expand: mk_expand_dot(~name, ~expansion_t),

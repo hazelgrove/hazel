@@ -44,6 +44,36 @@ let apply_handler = (ctx: context, handler: DHExp.t, args: list(DHExp.t)) => {
 
 // Build a KeyEvent value (labeled tuple, see BuiltinsADT.Event.key)
 // from a JS keyboard event
+/* A key whose default action scrolls the page (arrows, space, page and
+   home/end), pressed outside a text field. A livelit's key handler takes
+   such a key for itself: pinball's Down pulls the plunger, and the page
+   must not scroll under it. Text fields keep their own arrows and space. */
+let scrolls_page = evt => {
+  open Js_of_ocaml;
+  let key = Js.to_string(Js.Optdef.get(evt##.key, () => Js.string("")));
+  let tag: string =
+    try(
+      Js.to_string(Js.Unsafe.get(Js.Unsafe.get(evt, "target"), "tagName"))
+    ) {
+    | _ => ""
+    };
+  List.mem(
+    key,
+    [
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      " ",
+      "PageUp",
+      "PageDown",
+      "Home",
+      "End",
+    ],
+  )
+  && !List.mem(tag, ["INPUT", "TEXTAREA", "SELECT"]);
+};
+
 let key_event_of_js = evt => {
   open Js_of_ocaml;
   let get_key = evt =>
@@ -163,6 +193,35 @@ let rec subscribe = (ctx: context, sub: DHExp.t): list(sub_handle) => {
         }
       | _ => []
       }
+
+    | Some(("AnimationFrameClock", handler)) =>
+      /* (^ticket(994)) as AnimationFrame, each frame's time on the wall clock:
+         the page's start (performance.timeOrigin) plus the frame's timestamp,
+         milliseconds since the epoch, UTC */
+      let running = ref(true);
+      let origin =
+        Js.to_float(
+          Js.Unsafe.get(
+            Js.Unsafe.get(Dom_html.window, "performance"),
+            "timeOrigin",
+          ),
+        );
+      let rec request_frame = () =>
+        if (running^) {
+          let _ =
+            Dom_html.window##requestAnimationFrame(
+              Js.wrap_callback(timestamp =>
+                if (running^) {
+                  let ts = Js.to_float(timestamp);
+                  apply_handler(ctx, handler, [Exp.float(origin +. ts)]);
+                  request_frame();
+                }
+              ),
+            );
+          ();
+        };
+      request_frame();
+      [EventHandle(() => running := false)];
 
     | Some(("AnimationFrame", handler)) =>
       // Recursive animation frame loop with cleanup via running flag

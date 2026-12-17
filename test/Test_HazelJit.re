@@ -1593,6 +1593,63 @@ let big_int_tests = [
   agreement("compared", "9007199254740993 > 9007199254740992"),
   agreement("as a string", "string_of_int(2 ** 70)"),
   agreement("as a float", "float_of_int(2 ** 60)"),
+  /* string_of_float compiled as js_of_ocaml runs OCaml's (%.12g, its roundings, "3." for 3), the interpreter beside it */
+  agreement(
+    "string_of_float, many at once",
+    "let xs = [0., 1., 0. -. 1., 7., 0.25, 100., 15000000000., 602000000000000000000000., 0.00000000000000000016, 2. /. 7.] in let map = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in map(fun x -> string_of_float(x), xs)",
+  ),
+  agreement("string_of_float(3.)", "string_of_float(3.)"),
+  agreement("string_of_float(0.5)", "string_of_float(0.5)"),
+  agreement("string_of_float(0.1 +. 0.2)", "string_of_float(0.1 +. 0.2)"),
+  agreement("string_of_float(1. /. 3.)", "string_of_float(1. /. 3.)"),
+  agreement("string_of_float(2. /. 3.)", "string_of_float(2. /. 3.)"),
+  agreement(
+    "string_of_float(12345678901.25)",
+    "string_of_float(12345678901.25)",
+  ),
+  agreement(
+    "string_of_float(1234567890125.)",
+    "string_of_float(1234567890125.)",
+  ),
+  agreement(
+    "string_of_float(123456789012.)",
+    "string_of_float(123456789012.)",
+  ),
+  agreement("string_of_float(0.0001)", "string_of_float(0.0001)"),
+  agreement("string_of_float(0.00001)", "string_of_float(0.00001)"),
+  agreement("string_of_float(0.000012345)", "string_of_float(0.000012345)"),
+  agreement(
+    "string_of_float(1000000000000000000000.)",
+    "string_of_float(1000000000000000000000.)",
+  ),
+  agreement(
+    "string_of_float(999999999999999900000.)",
+    "string_of_float(999999999999999900000.)",
+  ),
+  agreement(
+    "string_of_float(100000000000.)",
+    "string_of_float(100000000000.)",
+  ),
+  agreement("string_of_float(0. -. 2.5)", "string_of_float(0. -. 2.5)"),
+  agreement(
+    "string_of_float((0. -. 1.) *. 0.)",
+    "string_of_float((0. -. 1.) *. 0.)",
+  ),
+  agreement("string_of_float(nan)", "string_of_float(nan)"),
+  agreement("string_of_float(infinity)", "string_of_float(infinity)"),
+  agreement("string_of_float(neg_infinity)", "string_of_float(neg_infinity)"),
+  agreement(
+    "string_of_float(3.14159265358979 *. 1000000.)",
+    "string_of_float(3.14159265358979 *. 1000000.)",
+  ),
+  agreement(
+    "string_of_float(0.000123456789012345)",
+    "string_of_float(0.000123456789012345)",
+  ),
+  agreement(
+    "string_of_float(1. /. 3000000000000.)",
+    "string_of_float(1. /. 3000000000000.)",
+  ),
   test_case("dividing by zero stops the compiled run", `Quick, () =>
     switch (
       HazelJit.try_compile(
@@ -2145,6 +2202,15 @@ let sint_tests = [
   ),
 ];
 
+/* (the game slides of ^ticket(994): each runs its game's definitions in the interpreter for many minutes, and with them
+   in the sweep the full tests ran past their 100 minutes; the games are checked as pages by the deck's checks) */
+let slow_game_slides = [
+  "pinball.hz",
+  "pinball-aside.hz",
+  "gnome-dig.hz",
+  "gnome-dig-aside.hz",
+];
+
 /* (^ticket(756)) the slides' own programs, beside the evaluator's tests: every program under hazel-programs (outside
    mega/), parsed as the evaluator's tests parse; one with a static error stays with the interpreter (^ticket(760)), as
    does one hazel-jit does not compile; the rest are run both ways and their values compared as the sweep compares
@@ -2188,7 +2254,14 @@ let slides_sweep = () => {
           ),
         );
       };
-      switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+      let t_slide = now();
+      let is_game =
+        List.exists(g => Filename.basename(path) == g, slow_game_slides);
+      switch (is_game ? None : Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+      | None when is_game =>
+        count(
+          "a game slide, left out: its interpreter run takes many minutes (CI runs 48871929448, 48891222585)",
+        )
       | exception _ => incr(not_parsed)
       | None => incr(not_parsed)
       | Some(term) =>
@@ -2282,6 +2355,10 @@ let slides_sweep = () => {
             };
           };
         };
+      };
+      let slide_s = (now() -. t_slide) /. 1000.;
+      if (slide_s > 30.) {
+        trail(Printf.sprintf("slides: %s took %.0f s", path, slide_s));
       };
     },
     programs,

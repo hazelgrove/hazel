@@ -124,9 +124,13 @@ let warn = (why: string) => {
    as Statics folds a probed use's (UserLivelit.instrument_view), for this compiled run only: the model bound once to
    %model, a parameter when it is a literal, and def.view(%model) sampled at the projector's id. A use already folded
    (probed) has another shape and is left as it is. */
+/* (a Splice too: a use showing its syntax, the eye, holds it as one splice. Not seen through, a revealed use's model
+   was no parameter of the run, so a foreign use's checkpoint had nowhere to give the store's state, and the next
+   click wrote the whole store into the text; Matthew's Foreign slide, 2026-12-16) */
 let rec strip = (e: Exp.t): Exp.t =>
   switch (Exp.term_of(e)) {
   | Parens(e)
+  | Splice(e)
   | Asc(e, _) => strip(e)
   | _ => e
   };
@@ -227,6 +231,7 @@ let set = (e: Exp.t, term: Exp.term): Exp.t => {
 let rec with_model = (e: Exp.t, m: Exp.t): option(Exp.t) =>
   switch (Exp.term_of(e)) {
   | Parens(x) => Option.map(x => set(e, Parens(x)), with_model(x, m))
+  | Splice(x) => Option.map(x => set(e, Splice(x)), with_model(x, m))
   | Asc(x, t) => Option.map(x => set(e, Asc(x, t)), with_model(x, m))
   | Match(scrut, [(p, body), ...rest]) =>
     Option.map(
@@ -240,6 +245,7 @@ let rec with_model = (e: Exp.t, m: Exp.t): option(Exp.t) =>
 and with_arg = (e: Exp.t, m: Exp.t): option(Exp.t) =>
   switch (Exp.term_of(e)) {
   | Parens(x) => Option.map(x => set(e, Parens(x)), with_arg(x, m))
+  | Splice(x) => Option.map(x => set(e, Splice(x)), with_arg(x, m))
   | Asc(x, t) => Option.map(x => set(e, Asc(x, t)), with_arg(x, m))
   | Ap(Forward, f, _) => Some(set(e, Ap(Forward, f, m)))
   | _ => None
@@ -634,7 +640,7 @@ let on_retire: ref(unit => unit) = ref(() => ());
 
 /* The page draws livelits from this program now. Compared or compiled soon after, off this frame, after the paint
    (run 42651798712: compared in the view, its 29 to 47 ms came before the paint) */
-let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
+let note_program_compiled = (~has_errors, e: Exp.t): unit =>
   if (HazelJitValue.enabled^) {
     switch (program^) {
     | Some(p) when p === e => ()
@@ -665,6 +671,192 @@ let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
     };
   };
 
+/* (^ticket(994)) the page's program, noted whether or not compiled views are on: a livelit whose state is kept aside
+   reads its queries' periods from it (LivelitProj.requested_period), and with compiled views off it was never noted, so no
+   checkpoint came and the history table stayed empty in Matthew's Firefox (2026-12-07) */
+let page_program: ref(option(Exp.t)) = ref(None);
+/* (^ticket(1074)) An editor that is not the page's own draws its livelits quietly: the documentation panel's example,
+   ^slider(50), is a program with one livelit use, and drawn after the slide it became "the page's program". The
+   slide's foreign uses then found no query of theirs in it, so no checkpoint came and Pinball's history table stayed
+   empty with the panel open (Matthew's Firefox, 2026-12-17: "1 livelit uses' views folded in", no query run). */
+let noting: ref(bool) = ref(true);
+let quietly = (f: unit => 'a): 'a => {
+  let was = noting^;
+  noting := false;
+  switch (f()) {
+  | v =>
+    noting := was;
+    v;
+  | exception e =>
+    noting := was;
+    raise(e);
+  };
+};
+/* The programs noted lately, the newest first, one an editor (a program that takes the place of one with the same
+   root id is that editor's next): a foreign use asks for the one it is in (program_holding), and while foreign uses
+   are asking, another editor's program does not take the compiled run from theirs.
+   Matthew's Firefox, 2026-12-17: an editor beside the slide's (the documentation panel's "this use", it seems) noted
+   a new program at every frame, holding Pinball's key but not its query; no checkpoint came, and the history table
+   stayed empty. */
+let noted: ref(list((Exp.t, Lazy.t(bool)))) = ref([]);
+let pinned: ref(option((Exp.t, float))) = ref(None);
+let clock = (): float => Js.float_of_number(U.js_expr("Date.now()"));
+let pin_live = (): option(Exp.t) =>
+  switch (pinned^) {
+  | Some((p, at)) when clock() -. at < 500. => Some(p)
+  | _ => None
+  };
+let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
+  if (noting^) {
+    let root = Exp.rep_id(e);
+    switch (noted^) {
+    | [(p, _), ..._] when p === e => ()
+    | l =>
+      noted :=
+        [
+          (e, has_errors),
+          ...List.filteri(
+               (i, _) => i < 7,
+               List.filter(((p, _)) => Exp.rep_id(p) != root, l),
+             ),
+        ]
+    };
+    switch (pin_live()) {
+    | Some(p) when p !== e && Exp.rep_id(p) != root => ()
+    | _ =>
+      page_program := Some(e);
+      note_program_compiled(~has_errors, e);
+    };
+  };
+let holding:
+  Hashtbl.t(string, (list((Exp.t, Lazy.t(bool))), option(Exp.t))) =
+  Hashtbl.create(4);
+/* The noted program a foreign use is in: one with a let whose definition holds the use's key (the use alone, as the
+   documentation panel shows it, has no such let, and no query). */
+let program_holding = (key: string): option(Exp.t) => {
+  let present = (p: Exp.t) => List.exists(((q, _)) => q === p, noted^);
+  let kept =
+    switch (Hashtbl.find_opt(holding, key)) {
+    | Some((_, Some(p))) when present(p) => Some(Some(p))
+    | Some((l, None)) when l === noted^ => Some(None)
+    | _ => None
+    };
+  let r =
+    switch (kept) {
+    | Some(r) => r
+    | None =>
+      let holds_key = (d: Exp.t): bool => {
+        let found = ref(false);
+        ignore(
+          Exp.map_term(
+            ~f_exp=
+              (continue, e: Exp.t) =>
+                switch (Exp.term_of(e)) {
+                | Atom(String(k)) when k == key =>
+                  found := true;
+                  e;
+                | _ => found^ ? e : continue(e)
+                },
+            d,
+          ),
+        );
+        found^;
+      };
+      let holds = (p: Exp.t): bool => {
+        let found = ref(false);
+        ignore(
+          Exp.map_term(
+            ~f_exp=
+              (continue, e: Exp.t) =>
+                found^
+                  ? e
+                  : (
+                    switch (Exp.term_of(e)) {
+                    | Let(_, def, _) when holds_key(def) =>
+                      found := true;
+                      e;
+                    | _ => continue(e)
+                    }
+                  ),
+            p,
+          ),
+        );
+        found^;
+      };
+      /* of those, the one with the longest run of lets: the slide's whole program, not a row of the outline's UX
+         mode, which is one let of the slide's (let score = the use), drawn as a program of its own */
+      let rec spine = (e: Exp.t, n: int): int =>
+        switch (Exp.term_of(e)) {
+        | Let(_, _, b)
+        | TyAlias(_, _, b) => spine(b, n + 1)
+        | Parens(b) => spine(b, n)
+        | _ => n
+        };
+      let found =
+        List.fold_left(
+          (best, (p, h)) =>
+            if (holds(p)) {
+              let n = spine(p, 0);
+              switch (best) {
+              | Some((_, m)) when m >= n => best
+              | _ => Some(((p, h), n))
+              };
+            } else {
+              best;
+            },
+          None,
+          noted^,
+        );
+      let spine_of = Option.map(snd, found);
+      let found = Option.map(fst, found);
+      HazelJitValue.count(
+        ~why=
+          string_of_int(List.length(noted^))
+          ++ " programs noted; "
+          ++ (
+            switch (found, noted^) {
+            | (None, _) => "none has the use in a let"
+            | (Some((p, _)), [(q, _), ..._]) when p === q => "the newest has it"
+            | _ => "an older one has it"
+            }
+          )
+          ++ (
+            switch (spine_of) {
+            | Some(n) => ", " ++ string_of_int(n) ++ " lets long"
+            | None => ""
+            }
+          )
+          ++ "; lengths "
+          ++ String.concat(
+               ",",
+               List.map(((p, _)) => string_of_int(spine(p, 0)), noted^),
+             ),
+        "a foreign use's program",
+      );
+      let r = Option.map(fst, found);
+      Hashtbl.replace(holding, key, (noted^, r));
+      r;
+    };
+  switch (r) {
+  | Some(p) =>
+    pinned := Some((p, clock()));
+    /* the compiled run is of the program the use is in, not of the one drawn last */
+    switch (program^) {
+    | Some(q) when q === p => ()
+    | _ =>
+      let has_errors =
+        switch (List.find_opt(((q, _)) => q === p, noted^)) {
+        | Some((_, h)) => h
+        | None => Lazy.from_val(false)
+        };
+      page_program := Some(p);
+      note_program_compiled(~has_errors, p);
+    };
+  | None => ()
+  };
+  r;
+};
+
 /* (^report(50)'s next step 2) the livelit whose event the compiled run answered last, by projector id: cleared as an
    event begins (LivelitProj), so the event's commit knows the page can draw it before the edit */
 let answered_for: ref(option(string)) = ref(None);
@@ -682,7 +874,20 @@ let take_answered = (~ms: float): bool => {
 
 /* A livelit's event: its new model given to its parameter and the program run; every livelit's view answer kept.
    The number of answers, or why there are none. */
-let step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
+/* A step with the new model already in JS (^ticket(994): a state kept aside, given as the store holds it, so no number
+   passes through a Hazel value without its type), or as a Hazel value, carried into JS first */
+let rec step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
+  switch (HazelJitValue.to_js(model)) {
+  | exception exn =>
+    let why =
+      "a livelit's new model has no JS form: " ++ HazelJitValue.message(exn);
+    if (HazelJitValue.enabled^) {
+      warn(why);
+    };
+    Error(why);
+  | m => step_js(~projector, ~model=m)
+  }
+and step_js = (~projector: Id.t, ~model as m: U.any): result(int, string) =>
   if (! HazelJitValue.enabled^) {
     Error("compiled views are off");
   } else {
@@ -710,14 +915,8 @@ let step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
         warn(why);
         Error(why);
       | Some(mid) =>
-        switch (HazelJitValue.to_js(model)) {
-        | exception exn =>
-          let why =
-            "a livelit's new model has no JS form: "
-            ++ HazelJitValue.message(exn);
-          warn(why);
-          Error(why);
-        | m =>
+        switch () {
+        | () =>
           U.set(c.params, Js.string(mid), m);
           Hashtbl.replace(c.given, mid, print_js(m));
           let r = Lazy.force(HazelJitValue.runtime);

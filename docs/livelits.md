@@ -11,6 +11,10 @@ A livelit is a GUI that fills an expression hole. A client writes `^name`,
 presses space, and gets a widget whose state, the **model**, is part of the
 program text. What the use means is the livelit's **expansion**.
 
+A prototype on this branch keeps a livelit's model **aside**, in a store
+beside the AST, for games and other state that changes every frame:
+[livelits-aside.md](livelits-aside.md).
+
 ## Status
 
 | | |

@@ -609,7 +609,7 @@ let save_current = (prefix: string, model: Model.t): unit =>
 
 let load_scratchpad = (~settings, prefix: string, name: string): Scratchpad.t => {
   stage_side(prefix, name);
-  switch (load_slide_kind(prefix, name)) {
+  switch (SlideFresh.fresh^(name) ? None : load_slide_kind(prefix, name)) {
   | Some(CodePersist({editor: e, agent})) =>
     let persisted =
       switch (e) {
@@ -724,6 +724,14 @@ let index_of = (x: string, xs: list(string)): option(int) => {
    known_defaults. On a meta from before this existed, known_defaults
    is empty and we seed it from the defaults still present, which costs
    one resurrection of anything deleted before the upgrade. */
+/* Defaults dropped from Slides.re before known_defaults kept every
+   default ever offered: each load replaced it with the current list, so
+   a browser forgot a renamed slide's old name and kept the slide. */
+let lost_defaults = [
+  "Livelits / Pinball, State Aside",
+  "Livelits / Gnome Dig, State Aside",
+];
+
 let reconcile_names =
     (~default_names: list(string), meta: slide_meta): slide_meta => {
   let known =
@@ -731,11 +739,44 @@ let reconcile_names =
     | [] => List.filter(n => List.mem(n, meta.names), default_names)
     | known => known
     };
+  /* (Matthew, 2026-12-11: "we don't want the 'Aside' slides anymore")
+     A default since dropped from Slides.re, or renamed there, leaves the
+     deck too: offered once as a default, it is not the user's own slide,
+     and kept it showed beside its new name ("Pinball, State Aside" next
+     to "Pinball, Foreign State"). A user-added slide was never a
+     default, so it stays. */
+  let retired = n =>
+    !List.mem(n, default_names)
+    && (List.mem(n, known) || List.mem(n, lost_defaults));
+  let meta =
+    if (List.exists(retired, meta.names)) {
+      let names = List.filter(n => !retired(n), meta.names);
+      let current =
+        switch (
+          Option.bind(List.nth_opt(meta.names, meta.current), n =>
+            index_of(n, names)
+          )
+        ) {
+        | Some(i) => i
+        | None => min(meta.current, max(List.length(names) - 1, 0))
+        };
+      {
+        ...meta,
+        names,
+        current,
+      };
+    } else {
+      meta;
+    };
+  /* every default ever offered, today's first: a later rename still
+     knows the old name was ours */
+  let remembered =
+    default_names @ List.filter(n => !List.mem(n, default_names), known);
   let pending = List.filter(n => !List.mem(n, known), default_names);
   if (pending == []) {
     {
       ...meta,
-      known_defaults: default_names,
+      known_defaults: remembered,
     };
   } else {
     let present = n => List.mem(n, meta.names);
@@ -773,7 +814,7 @@ let reconcile_names =
     {
       current,
       names,
-      known_defaults: default_names,
+      known_defaults: remembered,
     };
   };
 };

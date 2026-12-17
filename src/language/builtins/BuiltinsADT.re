@@ -369,6 +369,17 @@ module HTML = {
       ("OnInput", Some(arrow(string(), unknown(Internal)))),
       ("OnChange", Some(arrow(string(), unknown(Internal)))),
       // === Generic attribute escape hatches ===
+      /* (^ticket(998)) a <hazel-canvas>'s display list: the numbers Gnome
+         world's drawing writes, replayed onto its canvas (index.html) */
+      ("Ops", Some(list(float()))),
+      /* the same list newest first, as a pure drawing builds it by consing:
+         the page reverses it, which Hazel need not (a layer is about 100,000
+         numbers, and compiled code has no tail calls to reverse it with) */
+      ("OpsRev", Some(list(float()))),
+      /* the same in chunks, newest first, each chunk newest first: a list of
+         lists, none long, as a list a compiled view takes is walked
+         recursively at its entry, and one 100,000 long overflows the stack */
+      ("OpsRevChunks", Some(list(list(float())))),
       ("Create", Some(prod([string(), string()]))), // generic attr(name, value)
       ("BoolAttr", Some(prod([string(), bool()]))) // generic bool attr
     ]);
@@ -442,6 +453,10 @@ module Sub = {
         ),
         // AnimationFrame: Float -> msg
         ("AnimationFrame", Some(arrow(float(), unknown(Internal)))),
+        // (^ticket(994)) AnimationFrameClock: Float -> msg, each frame's wall-clock
+        // time, in milliseconds since the epoch (UTC): for timestamps a program
+        // keeps, where AnimationFrame's are milliseconds since the page loaded
+        ("AnimationFrameClock", Some(arrow(float(), unknown(Internal)))),
       ]),
     );
 };
@@ -1321,6 +1336,29 @@ let update_cmd_arms: list((string, option(Typ.t))) = {
         ]),
       ),
     ),
+    /* (Matthew and Cyrus, 2026-12-16) foreign data: a value the editor
+       keeps beside the program, named by a ForeignRef.
+       foreign_new : a -> UpdateCmd(ForeignRef) allocates the ref's id and
+       stores the value; foreign_set : (ForeignRef, a) -> UpdateCmd(())
+       replaces it; foreign_get : ForeignRef -> UpdateCmd(a) reads it. The
+       value's type cannot be written here, as Bind's cannot. */
+    (
+      "NewForeign",
+      Some(prod([unknown(Internal), arrow(var("ForeignRef"), self)])),
+    ),
+    (
+      "SetForeign",
+      Some(
+        prod([
+          prod([var("ForeignRef"), unknown(Internal)]),
+          arrow(prod([]), self),
+        ]),
+      ),
+    ),
+    (
+      "GetForeign",
+      Some(prod([var("ForeignRef"), arrow(unknown(Internal), self)])),
+    ),
   ];
 };
 
@@ -1357,6 +1395,11 @@ let view_cmd_arms: list((string, option(Typ.t))) = {
     (
       "EvalSplice",
       Some(prod([var("SpliceRef"), arrow(var("Option"), self)])),
+    ),
+    /* foreign_get : ForeignRef -> ViewCmd(a), as in UpdateCmd */
+    (
+      "GetForeign",
+      Some(prod([var("ForeignRef"), arrow(unknown(Internal), self)])),
     ),
     /* editor : (SpliceRef, Dim) -> ViewCmd(Html(a)) */
     (
@@ -1760,6 +1803,16 @@ let fill_quote: BuiltinsUtil.fn = {
 let splice_ref_typ: Typ.t =
   sum_type([("SpliceRef", Some(prod([string(), unknown(Internal)])))]);
 
+/* A ForeignRef names a value the editor keeps beside the program: its id,
+   allocated by foreign_new, and the value as the text last recorded it (a
+   snapshot), as a SpliceRef carries its splice's value. */
+let foreign_ref_typ: Typ.t =
+  sum_type([("ForeignRef", Some(prod([string(), unknown(Internal)])))]);
+
+/* the ForeignRef constructor's own type, for a pattern on it */
+let foreign_ref_ctor_typ: Typ.t =
+  arrow(prod([string(), unknown(Internal)]), foreign_ref_typ);
+
 let type_aliases: list((string, Typ.t)) = [
   ("Ord", Ord.t),
   ("Option", Option.t),
@@ -1775,6 +1828,7 @@ let type_aliases: list((string, Typ.t)) = [
   ("Dim", dim_typ),
   ("Result", result_typ),
   ("SpliceRef", splice_ref_typ),
+  ("ForeignRef", foreign_ref_typ),
   ("Livelit", livelit),
 ];
 
@@ -2058,6 +2112,86 @@ let splice_builtins: list(hazel_fn) = [
     arg: Prod([var("SpliceRef"), var("Dim")]),
     ret: Typ.term_of(view_cmd(var("Option"))),
     imp: cmd_ctor(~ctor="ResultView", ~cmd_ty=view_cmd(var("Option"))),
+  },
+  {
+    /* foreign_new : a -> UpdateCmd(ForeignRef) */
+    str: "fun args -> NewForeign((args, fun r -> Pure(r)))",
+    name: "foreign_new",
+    arg: Typ.term_of(unknown(Internal)),
+    ret: Typ.term_of(update_cmd(var("ForeignRef"))),
+    imp:
+      cmd_ctor(~ctor="NewForeign", ~cmd_ty=update_cmd(var("ForeignRef"))),
+  },
+  {
+    /* foreign_set : (ForeignRef, a) -> UpdateCmd(()) */
+    str: "fun args -> SetForeign((args, fun u -> Pure(u)))",
+    name: "foreign_set",
+    arg: Prod([var("ForeignRef"), unknown(Internal)]),
+    ret: Typ.term_of(update_cmd(prod([]))),
+    imp: cmd_ctor(~ctor="SetForeign", ~cmd_ty=update_cmd(prod([]))),
+  },
+  {
+    /* foreign_get : ForeignRef -> UpdateCmd(a), and ViewCmd(a): one name
+       for both, so its result type is left unknown here and each `do`
+       checks it against the command type it is in */
+    str: "fun args -> GetForeign((args, fun x -> Pure(x)))",
+    name: "foreign_get",
+    arg: Typ.term_of(var("ForeignRef")),
+    ret: Typ.term_of(unknown(Internal)),
+    imp:
+      cmd_ctor(~ctor="GetForeign", ~cmd_ty=update_cmd(unknown(Internal))),
+  },
+  {
+    /* (^ticket(1071), Matthew 2026-12-17: a read from outside the livelit
+       is a query, "a special form of foreign_get, with a projection given
+       somehow (a pure function?), and a request for how often it's
+       updated for that context")
+       foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
+       applied to what the ref names; the Float is how stale the answer
+       may be, in seconds. Here, in the interpreter, it is the projection
+       of the value the ref carries. hazel-jit compiles a call of it by
+       name ($R.query): the answer is kept for its period, each call site
+       its own. */
+    str: {|fix foreign_query -> fun (r, f, period) -> case r
+             | ForeignRef(id, v) => f(v)
+           end|},
+    name: "foreign_query",
+    arg:
+      Prod([
+        var("ForeignRef"),
+        arrow(unknown(Internal), unknown(Internal)),
+        float(),
+      ]),
+    ret: Unknown(Internal),
+    imp:
+      Fresh.(
+        Exp.(
+          fix_f(
+            Pat.var("foreign_query"),
+            fn(
+              Pat.tuple([Pat.var("r"), Pat.var("f"), Pat.var("period")]),
+              match(
+                var("r"),
+                [
+                  (
+                    Pat.ap(
+                      Pat.constructor(
+                        "ForeignRef",
+                        Some(Some(foreign_ref_ctor_typ)),
+                      ),
+                      Pat.tuple([Pat.var("id"), Pat.var("v")]),
+                    ),
+                    ap(Forward, var("f"), var("v")),
+                  ),
+                ],
+              ),
+              None,
+              Some("foreign_query+"),
+            ),
+            None,
+          )
+        )
+      ),
   },
 ];
 

@@ -502,13 +502,18 @@ switch (JsUtil.Fragment.get_current()) {
   ignore(WorkerClient.get_worker());
   /* Load all IndexedDB data, then construct model and start Bonsai.
      The hazelnut loading spinner (in index.html) stays visible until
-     Bonsai renders its first frame. */
+     Bonsai renders its first frame. The load's phases are listed under
+     the nut (LoadTimeline, index.html); the scripts have run by here. */
+  LoadTimeline.phase("reading saved state");
   HazelDB.kv_load_all(_pairs => {
     /* The user's theme, before the first frame and whatever mode they are
        in. The inline script in index.html has already themed the loading
        screen from the same cache; this validates it and fills a miss. */
+    LoadTimeline.phase("applying theme");
     ConfigurationMode.apply_theme_at_startup();
+    LoadTimeline.phase("loading program");
     let model = CrashHandling.Model.load();
+    LoadTimeline.phase("type checking");
     let default_model =
       CrashHandling.Update.calculate(
         ~schedule_action=_ => (),
@@ -517,6 +522,9 @@ switch (JsUtil.Fragment.get_current()) {
         model,
         model,
       );
+    /* index.html ends this phase when the editor replaces the loading
+       screen, and the list when that frame is drawn */
+    LoadTimeline.phase("first view");
     Bonsai_web.Start.start(
       start(default_model),
       ~bind_to_element_with_id="container",

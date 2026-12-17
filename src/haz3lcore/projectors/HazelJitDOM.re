@@ -231,7 +231,14 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
   | "OnKeyDown" =>
     state();
     let f = fn(body);
-    Attr.on_keydown(evt => payload(f, SubManager.key_event_of_js(evt)));
+    Attr.on_keydown(evt =>
+      SubManager.scrolls_page(evt)
+        ? Effect.Many([
+            Effect.Prevent_default,
+            payload(f, SubManager.key_event_of_js(evt)),
+          ])
+        : payload(f, SubManager.key_event_of_js(evt))
+    );
   | "OnKeyUp" =>
     state();
     let f = fn(body);
@@ -256,6 +263,47 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
     let f = fn(body);
     Attr.on_change((_, s) => on_payload(mvu, types, f, V.jstr(s)));
   /* escape hatches */
+  /* (^ticket(998)) a display list, handed to the element as an array of
+     numbers, its `ops` property (a <hazel-canvas> replays it) */
+  | "Ops"
+  | "OpsRev"
+  | "OpsRevChunks" =>
+    let rev = name == "OpsRev" || name == "OpsRevChunks";
+    let chunks = name == "OpsRevChunks";
+    /* the same list (the same JS object: a layer the model keeps, unchanged)
+       gives the same array, from a WeakMap by the list, so the element sees
+       no change and does not draw again */
+    let memo =
+      Js.Unsafe.js_expr(
+        "(globalThis.hazelOpsMemo || (globalThis.hazelOpsMemo = new WeakMap()))",
+      );
+    let keyable = V.typeof(body) == "object" && !V.is_null(body);
+    let cached =
+      keyable
+        ? Js.Unsafe.meth_call(memo, "get", [|body|])
+        : Js.Unsafe.inject(Js.undefined);
+    let arr =
+      if (V.typeof(cached) != "undefined") {
+        cached;
+      } else {
+        /* a loop over the cons cells, in JS: a layer is about 100,000
+           numbers, past what List.map's recursion takes */
+        let a =
+          Js.Unsafe.fun_call(
+            Js.Unsafe.js_expr(
+              "(function (l, chunks) { const a = []; const cell = x => x !== null && x !== undefined && typeof x === 'object' && 'h' in x; while (cell(l)) { if (chunks) { let c = l.h; while (cell(c)) { a.push(+c.h); c = c.t; } } else a.push(+l.h); l = l.t; } return a; })",
+            ),
+            [|body, Js.Unsafe.inject(Js.bool(chunks))|],
+          );
+        if (rev) {
+          ignore(Js.Unsafe.meth_call(a, "reverse", [||]));
+        };
+        if (keyable) {
+          ignore(Js.Unsafe.meth_call(memo, "set", [|body, a|]));
+        };
+        a;
+      };
+    Attr.property("ops", Js.Unsafe.inject(Js.wrap_callback(() => arr)));
   | "Create" => Attr.create(str(at(body, 0)), str(at(body, 1)))
   | "BoolAttr" =>
     let k = str(at(body, 0));
@@ -308,6 +356,12 @@ let splice_ref = (v: any): (string, any) =>
   switch (ctor(v)) {
   | ("SpliceRef", p) => (str(at(p, 0)), at(p, 1))
   | _ => unsupported("drawing: not a SpliceRef")
+  };
+/* a ForeignRef's id, and the value it carries, as JS */
+let foreign_ref = (v: any): (string, any) =>
+  switch (ctor(v)) {
+  | ("ForeignRef", p) => (str(at(p, 0)), at(p, 1))
+  | _ => unsupported("a foreign command: not a ForeignRef")
   };
 let rec elem = (mvu: HazelDOM.t, types, v: any): Node.t => {
   let (name, body) = ctor(v);
@@ -457,7 +511,72 @@ let rec run = (types, cmd: any): any => {
         ),
       ),
     );
+  /* foreign_get(r): the value the ref carries (ViewCmdRunner's GetForeign) */
+  | "GetForeign" =>
+    let (_, value) = foreign_ref(at(body, 0));
+    run(types, call(at(body, 1), value));
   | n => unsupported("drawing: not a view command: " ++ n)
+  };
+};
+
+/* ---- an update's command, run down to its model, in JS (as UpdateCmdRunner.run): the foreign commands only, so an
+   update that reads and writes foreign data stays compiled. foreign_set notes the new value; foreign_get reads it, or
+   what the ref carries; at the end each ForeignRef in the model is given its new value (a ref's own value is not
+   walked). A command it does not know (new_splice, set_splice) is Unsupported, and the update runs through Hazel. */
+let run_update = (cmd: any): any => {
+  let now: Hashtbl.t(string, any) = Hashtbl.create(2);
+  let call = (k, x) => Js.Unsafe.fun_call(fn(k), [|x|]);
+  let unit: any = Js.Unsafe.inject(Js.array([||]));
+  let rec go = (cmd: any): any => {
+    let (name, body) = ctor(cmd);
+    switch (name) {
+    | "Pure" => body
+    | "Bind" => go(call(at(body, 1), go(at(body, 0))))
+    | "GetForeign" =>
+      let (id, value) = foreign_ref(at(body, 0));
+      go(
+        call(
+          at(body, 1),
+          Option.value(~default=value, Hashtbl.find_opt(now, id)),
+        ),
+      );
+    | "SetForeign" =>
+      let args = at(body, 0);
+      let (id, _) = foreign_ref(at(args, 0));
+      Hashtbl.replace(now, id, at(args, 1));
+      go(call(at(body, 1), unit));
+    | n => unsupported("an update's command hazel-jit does not run: " ++ n)
+    };
+  };
+  let model = go(cmd);
+  if (Hashtbl.length(now) == 0) {
+    model;
+  } else {
+    let table = Js.Unsafe.obj([||]);
+    Hashtbl.iter((id, v) => Js.Unsafe.set(table, Js.string(id), v), now);
+    Js.Unsafe.fun_call(
+      Js.Unsafe.js_expr(
+        {|(function (model, now) {
+            const obj = x => x !== null && typeof x === "object";
+            const go = x => {
+              if (!obj(x)) return x;
+              if (x.c === "ForeignRef" && Array.isArray(x.v) && typeof x.v[0] === "string")
+                return x.v[0] in now ? {c: "ForeignRef", v: [x.v[0], now[x.v[0]]]} : x;
+              if (Array.isArray(x)) {
+                const out = x.map(go);
+                for (const k of Object.keys(x)) if (!/^[0-9]+$/.test(k)) {
+                  const i = x.indexOf(x[k]); out[k] = i >= 0 ? out[i] : x[k];
+                }
+                return out;
+              }
+              if ("c" in x && "v" in x) return {c: x.c, v: go(x.v)};
+              return x;
+            };
+            return go(model);
+          })|},
+      ),
+      [|model, table|],
+    );
   };
 };
 

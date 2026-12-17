@@ -256,7 +256,7 @@
     filter: none;
 }
 /* With the syntax shown, the livelit's box is a column: the GUI takes
-   what the pane leaves, centered as it was, and the pane its rows at the
+   what the pane leaves, at its left, and the pane its rows at the
    bottom. */
 .livelit-with-syntax {
     display: flex;
@@ -270,7 +270,10 @@
     min-height: 0;
     display: flex;
     align-items: center;
-    justify-content: center;
+    /* at the left, not centred: the pane below can be far wider than the
+       window (a foreign use's first state is one long line), and a GUI
+       centred over it was out of sight to the right */
+    justify-content: flex-start;
     /* the content box's sideways clip (.livelit > *, above), which with
        the eye open is the GUI's alone: see the pane below */
     overflow-x: clip;
