@@ -708,7 +708,8 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_label] @ remolded_exp, shape, rest);
-        | _ =>
+        | (_, {shape: Convex, sort: Label})
+        | (_, {sort: Any | Exp | Mod | Sig | MPat, _}) =>
           let (remolded, shape, rest) =
             remold_exp_uni(snd(Tile.shapes(t)), tl, parent_sorts);
           ([Tile(t), ...remolded], shape, rest);
@@ -791,7 +792,11 @@ and remold_exp = (shape, seg: t): t =>
         | (_, {shape: Concave(_) as shape, sort: Label}) =>
           let (remolded, shape, rest) = remold_label_uni(shape, tl);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | _ => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
+        | (_, {shape: Convex, sort: Label})
+        | (_, {sort: Any | Exp | Sig | MPat, _}) => [
+            Tile(t),
+            ...remold_exp(snd(Tile.shapes(t)), tl),
+          ]
         }
       }
     }
