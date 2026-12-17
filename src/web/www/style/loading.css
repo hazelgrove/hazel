@@ -150,7 +150,7 @@
   border: 1px solid var(--border-success);
   border-radius: 0.5em;
   opacity: 0.9;
-  z-index: 1000;
+  z-index: var(--load-timeline-z);
   cursor: pointer;
   transition: opacity 1.5s;
 }
