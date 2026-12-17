@@ -1,9 +1,10 @@
 /* The load's phases, shown under the loading screen's hazelnut.
 
    The list itself lives in index.html (an inline script and the
-   #load-timeline element beside #container), so that it starts at
-   navigation, before this code is even downloaded, and outlives the loading
-   screen, which Bonsai's first frame replaces. Main.re calls [phase] at each
+   #load-timeline element, inside #container's loading screen), so that it
+   starts at navigation, before this code is even downloaded. Bonsai's first
+   frame replaces the loading screen; the script then moves the list to
+   document.body, so that it outlives it. Main.re calls [phase] at each
    step of the boot: the call ends the running phase and starts the next one.
    Outside the page (tests, the worker) there is no hazelLoadPhase, and
    nothing happens. */
