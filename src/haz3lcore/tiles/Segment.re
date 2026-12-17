@@ -285,7 +285,23 @@ and remold_label_uni = (shape, seg: t): (t, Nib.Shape.t, t) =>
     | Grout({shape: Concave, _}) =>
       let (remolded, shape, rest) = remold_label_uni(shape, tl);
       ([hd, ...remolded], shape, rest);
-    | Grout({shape: Convex, _} as g) => ([hd], snd(Grout.shapes(g)), tl)
+    | Grout({shape: Convex, _} as g) =>
+      /* An empty label right before an operand is left over too, as in
+         deleting `+` from `e. + a`: the operand is the label */
+      let rec operand_follows = (
+        fun
+        | [Piece.Secondary(_), ...tl] => operand_follows(tl)
+        | [Piece.Tile(t), ..._] =>
+          Option.is_some(remold_tile(Label, shape, t))
+        | [Piece.Grout(_) | Piece.Projector(_), ..._]
+        | [] => false
+      );
+      if (operand_follows(tl)) {
+        let (remolded, shape, rest) = remold_label_uni(shape, tl);
+        ([hd, ...remolded], shape, rest);
+      } else {
+        ([hd], snd(Grout.shapes(g)), tl);
+      };
     | Projector(_) => ([], shape, seg)
     | Tile(t) =>
       switch (remold_tile(Label, shape, t)) {

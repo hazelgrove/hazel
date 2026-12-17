@@ -3444,6 +3444,24 @@ let label_sort_tests = {
         @ List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
       )
     ),
+    test_case(
+      "Deleting an operator after an empty label remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Label],
+        mk("e. +¦ a") @ [Destruct(Local(Left, ByChar))],
+      )
+    ),
+    test_case(
+      "Deleting an operator after an empty type label remolds the label",
+      `Quick,
+      () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Label],
+        mk("let x : T. +¦ a = ? in x") @ [Destruct(Local(Left, ByChar))],
+      )
+    ),
     test_case("A dot starting a module item takes a label", `Quick, () =>
       check_sorts(~token="a", ~expected=[Label], mk("{ .a¦ }"))
     ),
