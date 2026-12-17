@@ -3892,10 +3892,15 @@ and upat_to_info_map =
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
       let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
+      /* A marked head makes the application ill-fitting, so it matches as
+         a hole even where its own type fits ana. */
       let constraint_ =
-        switch (ctr) {
-        | Some(ctr) => Coverage.Constraint.Ap(ctr, Some(arg.constraint_))
-        | None => Coverage.Constraint.Hole(None)
+        switch (ctr, fn'.marks) {
+        | (Some(ctr), []) =>
+          Coverage.Constraint.Ap(ctr, Some(arg.constraint_))
+        | (Some(ctr), [_, ..._]) =>
+          Hole(Some(Ap(ctr, Some(arg.constraint_))))
+        | (None, _) => Hole(None)
         };
       add(
         ~elab_term=Ap(fn_elab, arg_elab) |> rewrap,
