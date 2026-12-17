@@ -44,7 +44,8 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({name, _})
   | ConstructorEntry({name, _})
-  | LivelitEntry({name, _}) => name
+  | LivelitEntry({name, _})
+  | TheoremEntry({name, _}) => name
   | TVarEntry({name, _}) => TyVar.written(name);
 
 /* Every ctx statics records for a program. */
