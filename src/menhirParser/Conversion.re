@@ -506,16 +506,7 @@ module rec Exp: {
       match(d_scrut, d_rules);
     | Asc(e, t) => asc(of_menhir_ast(e), Typ.of_menhir_ast(t))
     | EmptyHole => empty_hole()
-    | BinHole(_) as e =>
-      BinHoleChain.flatten(
-        ~split=
-          fun
-          | AST.BinHole(l, r) => Some((l, r))
-          | _ => None,
-        ~conv=e => Language.Grammar.Exp(of_menhir_ast(e)),
-        e,
-      )
-      |> multi_hole
+    | BinHole(_) => bin_hole_items(exp) |> multi_hole
     | Seq(e1, e2) => seq(of_menhir_ast(e1), of_menhir_ast(e2))
     | Test(e) => test(of_menhir_ast(e))
     | HintedTest(e, hint) =>
@@ -610,6 +601,16 @@ module rec Exp: {
     | Module(_)
     | ModuleExp(_) => Unlabeled(of_menhir_ast(exp))
     }
+  /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
+  and bin_hole_items = (exp: AST.exp): list(Language.Grammar.any_t(bool)) =>
+    BinHoleChain.flatten(
+      ~split=
+        fun
+        | AST.BinHole(l, r) => Some((l, r))
+        | _ => None,
+      ~conv=e => Language.Grammar.Exp(of_menhir_ast(e)),
+      exp,
+    )
   /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (exp: AST.exp): Language.Grammar.label_t(bool) =>
     switch (exp) {
@@ -646,7 +647,6 @@ module rec Exp: {
     | PipelineExp(_)
     | FixF(_)
     | Asc(_)
-    | BinHole(_)
     | Filter(_)
     | BuiltinFun(_)
     | Seq(_)
@@ -663,6 +663,8 @@ module rec Exp: {
     | TupleExtension(_)
     | Module(_)
     | ModuleExp(_) => IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
+    /* several terms, as MakeTerm keeps them: one item each */
+    | BinHole(_) => IndicatedG.Label.multi_hole(bin_hole_items(exp))
     };
 
   let rec pat_of_mpat = (mp: Language.Grammar.mpat_t(bool)): AST.pat => {
@@ -832,21 +834,7 @@ and Typ: {
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
-    | BinHoleTyp(_) as t =>
-      unknown(
-        Hole(
-          MultiHole(
-            BinHoleChain.flatten(
-              ~split=
-                fun
-                | AST.BinHoleTyp(l, r) => Some((l, r))
-                | _ => None,
-              ~conv=t => Language.Grammar.Typ(of_menhir_ast(t)),
-              t,
-            ),
-          ),
-        ),
-      )
+    | BinHoleTyp(_) => unknown(Hole(MultiHole(bin_hole_items(typ))))
     | ProdProjection(t1, t2) =>
       prod_projection(of_menhir_ast(t1), label_of_menhir_ast(t2))
     | ProdExtension(t1, t2) =>
@@ -923,6 +911,16 @@ and Typ: {
     | Sig(_) => Unlabeled(of_menhir_ast(typ))
     }
   /* As MakeTerm reads the token in label position */
+  /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
+  and bin_hole_items = (typ: AST.typ): list(Language.Grammar.any_t(bool)) =>
+    BinHoleChain.flatten(
+      ~split=
+        fun
+        | AST.BinHoleTyp(l, r) => Some((l, r))
+        | _ => None,
+      ~conv=t => Language.Grammar.Typ(of_menhir_ast(t)),
+      typ,
+    )
   and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
     switch (typ) {
     | TypVar(s)
@@ -948,7 +946,6 @@ and Typ: {
     | TupleType(_)
     | ArrayType(_)
     | ArrowType(_)
-    | BinHoleTyp(_)
     | PolyType(_)
     | RecType(_)
     | ProofOfType(_)
@@ -956,6 +953,8 @@ and Typ: {
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => IndicatedG.Label.multi_hole([Typ(of_menhir_ast(typ))])
+    /* several terms, as MakeTerm keeps them: one item each */
+    | BinHoleTyp(_) => IndicatedG.Label.multi_hole(bin_hole_items(typ))
     };
 
   let of_core_type_provenance =
@@ -1084,16 +1083,7 @@ and Pat: {
   let rec of_menhir_ast = (pat: AST.pat): IndicatedG.pat => {
     switch (pat) {
     | InvalidPat(s) => invalid(s)
-    | BinHolePat(_) as p =>
-      BinHoleChain.flatten(
-        ~split=
-          fun
-          | AST.BinHolePat(l, r) => Some((l, r))
-          | _ => None,
-        ~conv=p => Language.Grammar.Pat(of_menhir_ast(p)),
-        p,
-      )
-      |> multi_hole
+    | BinHolePat(_) => bin_hole_items(pat) |> multi_hole
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) => var(x)
@@ -1149,6 +1139,16 @@ and Pat: {
     | ExplicitNonlabel => Unlabeled(of_menhir_ast(pat))
     }
   /* As MakeTerm reads the token in label position */
+  /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
+  and bin_hole_items = (pat: AST.pat): list(Language.Grammar.any_t(bool)) =>
+    BinHoleChain.flatten(
+      ~split=
+        fun
+        | AST.BinHolePat(l, r) => Some((l, r))
+        | _ => None,
+      ~conv=p => Language.Grammar.Pat(of_menhir_ast(p)),
+      pat,
+    )
   and label_of_menhir_ast = (pat: AST.pat): Language.Grammar.label_t(bool) =>
     switch (pat) {
     | VarPat(s)
@@ -1166,7 +1166,6 @@ and Pat: {
     | AtomPat(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
     | ParenPat(_)
     | AscPat(_)
-    | BinHolePat(_)
     | ConstructorPat(_, Some(_))
     | TuplePat(_)
     | ConsPat(_)
@@ -1174,6 +1173,8 @@ and Pat: {
     | ApPat(_)
     | TupLabelPat(_) =>
       IndicatedG.Label.multi_hole([Pat(of_menhir_ast(pat))])
+    /* several terms, as MakeTerm keeps them: one item each */
+    | BinHolePat(_) => IndicatedG.Label.multi_hole(bin_hole_items(pat))
     };
   let rec of_core = (pat: IndicatedG.pat): AST.pat => {
     switch (pat.term) {

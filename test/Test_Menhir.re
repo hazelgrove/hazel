@@ -1396,6 +1396,31 @@ let ex5 = list_of_mylist(x) in
         },
       ),
       test_case(
+        "A label of several terms reads back with one item per term",
+        `Quick,
+        () => {
+          module G = Conversion.IndicatedG;
+          let exp =
+            G.Exp.tuple_entries([
+              G.Exp.labeled'(
+                G.Label.multi_hole([
+                  Exp(G.Exp.var("a")),
+                  Exp(G.Exp.var("b")),
+                ]),
+                G.Exp.int(1),
+              ),
+              Unlabeled(G.Exp.int(2)),
+            ]);
+          let temp = e =>
+            Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp(), e);
+          alco_check(
+            "a ⧖ b = 1",
+            temp(exp),
+            temp(Conversion.Exp.of_menhir_ast(Conversion.Exp.of_core(exp))),
+          );
+        },
+      ),
+      test_case(
         "An indicated labeled entry is indicated at its =",
         `Quick,
         () => {
