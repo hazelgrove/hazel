@@ -156,7 +156,8 @@ module Runtime = {
   param(id, v) { const p = this.params; return p !== null && Object.prototype.hasOwnProperty.call(p, id) ? p[id] : v; },
   sample(id, v) { if (this.samples !== null) this.samples[id] = v; return v; },
   /* (^ticket(1071)) foreign_query(ref, projection, period) at one call site: the projection of what the ref carries,
-     kept for the period (seconds), so two contexts that ask at different periods are answered at different rates
+     as the ref was when this site last looked, kept for the period (seconds; the value is kept, not the answer: a
+     projection written by elaboration closes over the program's variables, which differ from call to call), so two contexts that ask at different periods are answered at different rates
      though the program is run again for both. An answer given from before its period ended notes when that is
      (hazelForeignDue), for the editor to run the program again then. */
   query(site, ref, f, period) {
@@ -166,11 +167,10 @@ module Runtime = {
     if (c !== undefined && now - c.at < ms) {
       const due = c.at + ms;
       if (!(g.hazelForeignDue <= due)) g.hazelForeignDue = due;
-      return c.v;
+      return f(c.v);
     }
-    const v = f(ref.v[1]);
-    t[k] = {at: now, v: v};
-    return v;
+    t[k] = {at: now, v: ref.v[1]};
+    return f(ref.v[1]);
   },
   reach(why) { throw new Error("hazel-jit: not compiled, and reached: " + why); },
   missing(why) { const f = () => { throw new Error("hazel-jit: not compiled: " + why); }; f.$missing = why; return f; },
