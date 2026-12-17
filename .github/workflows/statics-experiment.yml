@@ -9,9 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        body: [small]
-        sizes: ["12"]
-        trial: [1]
+        body: [large, small]
+        sizes: ["50 200 500 1000", "2500", "12"]
+        trial: [1, 2]
     env:
       TRIAL: ${{ matrix.trial }}
       BODY: ${{ matrix.body }}
