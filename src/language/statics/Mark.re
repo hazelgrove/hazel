@@ -94,6 +94,7 @@ type t =
       typ: Typ.t,
     })
   | IsDeferral(Exp.deferral_position)
+  | IsWildcard(Grammar.wildcard)
   | FreeConstructor(Constructor.t)
   | CompareFun(Typ.t)
   | NoMeet(meet_type, list(Typ.source))

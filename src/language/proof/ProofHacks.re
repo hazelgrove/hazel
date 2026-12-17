@@ -99,6 +99,7 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Ap(_, e1, e2) => rewrap(Ap(exp_to_pat(e1), exp_to_pat(e2)))
   | Asc(e, t1) => rewrap(Asc(exp_to_pat(e), t1))
   | DynamicErrorHole(_)
+  | Wildcard(_)
   | Undefined
   | DrvQuote(_)
   | Fun(_)
@@ -482,6 +483,7 @@ let rec replace_exp =
         | MultiHole(_)
         | DynamicErrorHole(_, _)
         | Deferral(_)
+        | Wildcard(_)
         | Atom(_)
         | DrvQuote(_, _)
         | ListLit(_)

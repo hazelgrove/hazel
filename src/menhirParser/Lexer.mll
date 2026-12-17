@@ -107,8 +107,8 @@ let name_rest = ['a'-'z' 'A'-'Z' '0'-'9' '_'] | nonascii
 (* `'` continues a variable but not a constructor, as in the editor. *)
 let var_rest = name_rest | '\''
 let identifier = name_start var_rest*
-(* `$e`, `$x`: the metavariables of focus selectors, which the editor reads
-   as ordinary variables. Either case may follow the `$`. *)
+(* `$x`: a `$`-prefixed name, which the editor reads as an ordinary
+   variable. Either case may follow the `$`. *)
 let metavariable = '$' (name_start | ['A'-'Z']) var_rest*
 let constructor_ident = ['A'-'Z'] name_rest*
 let sexp_string = '`' [^'`']* '`'
@@ -252,6 +252,8 @@ rule token =
     | "named_fun" {NAMED_FUN}
     | "poly" {POLY}
     | "rec" {REC}
+    | "$e" { ANY_EXP }
+    | "$v" { ANY_VALUE }
     | metavariable as i { IDENT(i) }
     | identifier as i
       { match Stdlib.Hashtbl.find_opt prover_keywords i with
