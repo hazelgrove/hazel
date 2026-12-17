@@ -39,13 +39,13 @@ let ^tape = {
   let step : [Bool] -> [Bool] = fun row ->
     case row | [] => [] | c :: _ => next(last(row), row, c) end;
 
-  let grow : (Grid, Int) -> Grid = fun (g, n) ->
-    if n <= 0 then g else
-    case g | [] => grow([first(0)], n - 1) | row :: _ => grow(step(row) :: g, n - 1) end;
-
   # The first row: 128 cells, a scattering of them alive #
   let first : Int -> [Bool] = fun i ->
     if i >= 128 then [] else (int_mod(i * 37 + int_mod(i * i, 11), 7) < 3) :: first(i + 1);
+
+  let grow : (Grid, Int) -> Grid = fun (g, n) ->
+    if n <= 0 then g else
+    case g | [] => grow([first(0)], n - 1) | row :: _ => grow(step(row) :: g, n - 1) end;
 
   # init allocates the tape, empty #
   let init = foreign_new([]);
