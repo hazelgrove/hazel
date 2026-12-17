@@ -1496,6 +1496,8 @@ and Proof: {
           Alias(pat_map_term(x), exp_map_term(e), proof_map_term(body))
         | Generalize(e, body) =>
           Generalize(exp_map_term(e), proof_map_term(body))
+        | Witness(e, body) =>
+          Witness(exp_map_term(e), proof_map_term(body))
         | Revert(e, inst, body) =>
           Revert(
             exp_map_term(e),

@@ -1180,6 +1180,7 @@ module View = {
     | Assume(_) => "assume"
     | Revert(_) => "revert"
     | Generalize(_) => "generalize"
+    | Witness(_) => "witness"
     | Have(_) => "have"
     | Alias(_) => "alias"
     | Cases(_) => "cases"
@@ -2425,6 +2426,7 @@ module View = {
         | Assume(_)
         | Alias(_)
         | Generalize(_)
+        | Witness(_)
         | Revert(_)
         | Have(_) => List.find_map(~f=find_focus, Proof.children(p))
         };
@@ -2991,6 +2993,17 @@ module View = {
               bar_keyword("generalize"),
               editor(0, Exp(e)),
               bar_word("back into a forall"),
+            ],
+            chain(rows),
+          ),
+        )
+      | (Body(rows), Witness(e, _)) =>
+        dark(
+          arm(
+            [
+              bar_keyword("witness"),
+              editor(0, Exp(e)),
+              bar_word("is the value that exists"),
             ],
             chain(rows),
           ),
