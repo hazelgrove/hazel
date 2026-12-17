@@ -88,6 +88,9 @@
      ones for its side conditions. */
   --stepper-arm: var(--ci-icon-bkg);
   --stepper-arm-text: var(--light-page-color);
+  /* A split's dark section while cases are missing: the arm colour
+     turned to a broken step's red. */
+  --stepper-arm-missing: color-mix(in srgb, var(--step-indicator-broken) 70%, var(--stepper-arm));
   --stepper-condition: oklch(78% 0.045 90);
   --stepper-condition-text: oklch(33% 0.04 90);
   /* Every step's lozenge: the shape a step with an error already has
