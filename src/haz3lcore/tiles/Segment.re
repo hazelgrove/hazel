@@ -175,6 +175,22 @@ let shape_affix =
   go((d == Left ? List.rev : Fn.id)(affix), r);
 };
 
+/* The shape a label takes after this tile, when a label belongs on its right,
+   as after `.` or a tuple's `=`. */
+let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>
+  switch (Tile.nibs(t)) {
+  | (_, {shape: Concave(_) as shape, sort: Label}) => Some(shape)
+  | (_, {shape: Convex, sort: Label})
+  | (
+      _,
+      {
+        sort: Drv(_) | Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat,
+        _,
+      },
+    ) =>
+    None
+  };
+
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   switch (s) {
   | Drv(_) => remold_template(s, shape, seg)
@@ -430,11 +446,11 @@ and remold_typ = (shape, seg: t): t =>
         let remolded = remold(~shape=r.shape, tl, r.sort);
         [Tile(t), ...remolded];
       | Some(t) =>
-        switch (Tile.nibs(t)) {
-        | (_, {shape: Concave(_) as shape, sort: Label}) =>
+        switch (label_on_right(t)) {
+        | Some(shape) =>
           let (remolded, shape, rest) = remold_label_uni(shape, tl);
           [Piece.Tile(t), ...remolded] @ remold_typ(shape, rest);
-        | _ => [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)]
+        | None => [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)]
         }
       }
     }
@@ -488,13 +504,13 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
           seg,
         )
       | Some(t) =>
-        switch (Tile.nibs(t)) {
-        | (_, {shape: Concave(_) as shape, sort: Label}) =>
+        switch (label_on_right(t)) {
+        | Some(shape) =>
           let (remolded_label, shape, rest) = remold_label_uni(shape, tl);
           let (remolded_typ, shape, rest) =
             remold_typ_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_label] @ remolded_typ, shape, rest);
-        | _ =>
+        | None =>
           let (remolded, shape, rest) =
             remold_typ_uni(snd(Tile.shapes(t)), tl, parent_sorts);
           ([Tile(t), ...remolded], shape, rest);
@@ -853,10 +869,9 @@ and remold_mod = (shape, seg: t): t =>
           /* an operator with a label on its right, as `.` in `{ .a }`,
              molds what follows as a label first */
           let (label, shape, tl) =
-            switch (Tile.nibs(t)) {
-            | (_, {shape: Concave(_) as shape, sort: Label}) =>
-              remold_label_uni(shape, tl)
-            | _ => ([], snd(Tile.shapes(t)), tl)
+            switch (label_on_right(t)) {
+            | Some(shape) => remold_label_uni(shape, tl)
+            | None => ([], snd(Tile.shapes(t)), tl)
             };
           let (remolded, shape, rest) = remold_exp_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...label] @ remolded @ remold_mod(shape, rest);
