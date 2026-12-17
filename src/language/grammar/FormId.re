@@ -135,6 +135,8 @@ type family =
   | If
   | Let
   | Theorem
+  | Explore
+  | ExploreProof
   | TypeAlias
   | ModBody
   | ModLet
@@ -273,6 +275,8 @@ let label_of_family: family => Label.t =
   | If => ["if", "then", "else"]
   | Let => ["let", "=", "in"]
   | Theorem => ["theorem", "=", "proof", "in"]
+  | Explore => ["explore", "end"]
+  | ExploreProof => ["explore", "proof", "end"]
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl
   | ModLet => ["let", "="]
