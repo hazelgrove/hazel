@@ -1,7 +1,5 @@
 name: Statics experiment
-# Hazel reports 98 and 100's statics experiment (test/Test_StaticsAdapton.re), on its own: built without coverage
-# instrumentation, run alone under node with a large stack and no 20-minute limit, its output streamed to the log
-# and kept as an artifact. The regular checks skip it (it runs only when STATICS_EXPERIMENT=1).
+# Scope-history study. Reproduce one job with the environment below.
 on:
   push:
     branches: [ "statics-scope-histories" ]
@@ -11,14 +9,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        body: [small, large]
-        sizes: ["12"]
-        seed: [1, 2]
+        body: [large, small]
+        sizes: ["50 200 500 1000", "2500", "12"]
+        trial: [1, 2]
     env:
-      TRIAL: ${{ matrix.seed }}
+      TRIAL: ${{ matrix.trial }}
       BODY: ${{ matrix.body }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -33,15 +31,16 @@ jobs:
           ulimit -s unlimited || ulimit -s 1000000
           for PAIRS in ${{ matrix.sizes }}; do
             export PAIRS
-            STATICS_SHAPES="small,large" STATICS_VERIFY="0" STATICS_EXPERIMENT=scope timeout 90 node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
-            ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee -a statics.log
+            STATICS_EXPERIMENT=scope node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+              ./_build/default/test/haz3ltest.bc.js test StaticsAdapton >sample.log 2>&1 || { tail -25 sample.log; exit 1; }
+            grep '^SCOPE' sample.log | tee -a statics.log
+            expected=27
+            if [ "$PAIRS" = 12 ]; then expected=147; fi
+            test "$(grep -c '^SCOPE .* ok=true dsok=true$' sample.log)" = "$expected"
+            grep -q '^SCOPE-PASS' sample.log
           done
-      - name: Require completed validation
-        run: |
-          grep '^SCOPE-PASS' statics.log
-          ! grep -q 'ok=false' statics.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: direct-bindings-${{ strategy.job-index }}
+          name: scope-${{ strategy.job-index }}
           path: statics.log

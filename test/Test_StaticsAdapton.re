@@ -2127,13 +2127,16 @@ let scope_trial = () => {
     if (n == 12) {
       let live = Stdlib.Hashtbl.create(size);
       Array.iter(grid, ~f=v =>
-        Option.iter(v, ~f=row => {
-          let id = key5(row);
-          if (Stdlib.Hashtbl.mem(live, id)) {
-            failwith("duplicate binder identity");
-          };
-          Stdlib.Hashtbl.add(live, id, ());
-        })
+        Option.iter(
+          v,
+          ~f=row => {
+            let id = key5(row);
+            if (Stdlib.Hashtbl.mem(live, id)) {
+              failwith("duplicate binder identity");
+            };
+            Stdlib.Hashtbl.add(live, id, ());
+          },
+        )
       );
     };
     touched := 0;
