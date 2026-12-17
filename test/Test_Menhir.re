@@ -1421,6 +1421,47 @@ let ex5 = list_of_mylist(x) in
         },
       ),
       test_case(
+        "A type or pattern label of several terms reads back with one item per term",
+        `Quick,
+        () => {
+          module G = Conversion.IndicatedG;
+          let exp =
+            G.Exp.fn(
+              G.Pat.tuple_entries([
+                G.Pat.labeled'(
+                  G.Label.multi_hole([
+                    Pat(G.Pat.var("a")),
+                    Pat(G.Pat.var("b")),
+                  ]),
+                  G.Pat.var("x"),
+                ),
+                Unlabeled(G.Pat.var("y")),
+              ]),
+              G.Exp.asc(
+                G.Exp.empty_hole(),
+                G.Typ.prod_entries([
+                  G.Typ.labeled'(
+                    G.Label.multi_hole([
+                      Typ(G.Typ.var("A")),
+                      Typ(G.Typ.var("B")),
+                    ]),
+                    G.Typ.int(),
+                  ),
+                  Unlabeled(G.Typ.int()),
+                ]),
+              ),
+              None,
+              None,
+            );
+          let temp = Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp());
+          alco_check(
+            "fun (a ⧖ b = x, y) -> ? : (A ⧖ B = Int, Int)",
+            temp(exp),
+            temp(Conversion.Exp.(of_menhir_ast(of_core(exp)))),
+          );
+        },
+      ),
+      test_case(
         "An indicated labeled entry is indicated at its =",
         `Quick,
         () => {
