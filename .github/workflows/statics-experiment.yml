@@ -14,7 +14,7 @@ jobs:
         body: [small, large]
         sizes: ["50 200 500 1000", "12", "2500"]
     env:
-      TRIAL: "2"
+      TRIAL: "1"
       BODY: ${{ matrix.body }}
     runs-on: ubuntu-latest
     timeout-minutes: 120

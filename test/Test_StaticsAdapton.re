@@ -2233,10 +2233,7 @@ let scope_trial = () => {
           );
         let input =
           Array.mapi(nextrows, ~f=(i, (node: Exp.t, p, d)) =>
-            (
-              positions[i],
-              (node.annotation, p, d, ids[i]),
-            )
+            (positions[i], (node.annotation, p, d, ids[i]))
           );
         let lp =
           Adapton.Loop.make(
