@@ -379,17 +379,18 @@ let toggle_multi =
     }
   };
 
-/* Definition forms (Let/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
+/* Definition forms (Let/Module/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
 let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoExp({user_term: {term: Let(_, _, _), _}, _})) => true
+  | Some(InfoExp({user_term: {term: ModuleExp(_, _, _), _}, _})) => true
   | Some(InfoExp({user_term: {term: Test(_) | HintedTest(_, _), _}, _})) =>
     true
   | _ => false
   };
 
-/* Unified probe toggle: on definition forms (Let, Test), adds/removes multi
-   probes; on other terms, adds/removes manual probes. This merges the
+/* Unified probe toggle: on definition forms (Let, Module, Test), adds/removes
+   multi probes; on other terms, adds/removes manual probes. This merges the
    previously separate ToggleManual/ToggleMulti actions into a single
    context-sensitive action behind one keyboard shortcut (Cmd+E). */
 let toggle_probe =

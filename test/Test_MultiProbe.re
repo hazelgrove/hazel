@@ -519,6 +519,100 @@ m.x # no probe #|},
   ),
 ];
 
+/* Cmd+E (ProbePerform.toggle_probe) on a definition header multi-probes the
+ * definition's lines, the same expansion the placement tests above check.
+ * Lists the probes placed (manual first, then multi) after the first toggle, and again after a second toggle (which removes them). */
+let test_header_toggle =
+    (
+      ~name: string,
+      ~code: string,
+      ~probed: list(string),
+      ~after_second: list(string),
+    )
+    : test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let zipper =
+        switch (Parser.to_zipper(~root=Exp, code)) {
+        | Some(z) => z
+        | None => fail("Failed to parse code: " ++ code)
+        };
+      let root_segment = Zipper.unselect_and_zip(zipper);
+      let root_id =
+        Segment.root_id(Segment.skel(root_segment), root_segment);
+      let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+      let (info_map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+      let toggle = zipper => {
+        let syntax =
+          CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
+        let z =
+          ProbePerform.toggle_probe(~syntax, root_id, ~info_map, zipper);
+        /* The editor regenerates ephemerals from the multi ids after every
+         * action (ProbeFocus.editor_effects); mirror that here. */
+        let z = ProbePerform.add_ids_from_multi_term(~syntax, ~info_map, z);
+        let manual_ids = List.map(~f=fst, z.refractors.manuals);
+        let multi_ids =
+          Id.Map.keys(z.refractors.multis.ephemerals)
+          |> ProbeTargets.sort_ids_lexically(~syntax);
+        let actual =
+          List.filter_map(
+            ~f=term_id_to_string(_, syntax.terms, syntax.term_data),
+            manual_ids @ multi_ids,
+          );
+        (z, actual);
+      };
+      let (z1, actual1) = toggle(zipper);
+      check(list(string), "probes after first toggle", probed, actual1);
+      let (_, actual2) = toggle(z1);
+      check(
+        list(string),
+        "probes after second toggle",
+        after_second,
+        actual2,
+      );
+    },
+  );
+
+let header_toggle_tests = [
+  test_header_toggle(
+    ~name="let header - multi-probes each line of the definition",
+    ~code={|let m = {
+  let x = 1 + 2;
+  let y = 3 + 4
+} in
+m.x + m.y|},
+    ~probed=["m", "{ let x = 1 + 2; let y = 3 + 4 }", "1 + 2", "3 + 4"],
+    ~after_second=[],
+  ),
+  test_header_toggle(
+    ~name="module header - multi-probes each member, like let",
+    ~code={|module m = {
+  let x = 1 + 2;
+  let y = 3 + 4
+} in
+m.x + m.y|},
+    ~probed=["m", "{ let x = 1 + 2; let y = 3 + 4 }", "1 + 2", "3 + 4"],
+    ~after_second=[],
+  ),
+  test_header_toggle(
+    ~name="module header with signature - multi-probes definitions only",
+    ~code=
+      {|module m : {
+  let x : Int;
+  let y : Int
+} = {
+  let x = 1 + 2;
+  let y = 3 + 4
+} in
+m.x + m.y|},
+    ~probed=["{ let x = 1 + 2; let y = 3 + 4 }", "1 + 2", "3 + 4"],
+    ~after_second=[],
+  ),
+];
+
 /* MODULE KEYWORD WITH SIGNATURE - probes should only appear on
  * the definition expression, not the signature or the body. */
 let module_sig_tests = [
@@ -618,4 +712,5 @@ let tests = [
   ("MultiProbe.DelimiterPrefixes", delimiter_prefix_tests),
   ("MultiProbe.Modules", module_tests),
   ("MultiProbe.ModuleSig", module_sig_tests),
+  ("MultiProbe.HeaderToggle", header_toggle_tests),
 ];
