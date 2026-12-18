@@ -420,133 +420,205 @@ let prepend_pat_mark =
    Nothing reads an elaboration's secondary: only FastParse prints with it,
    from parsed source. */
 
-type node_fn = {
+/* The hooks of a walk that takes every node's annotation through one
+   function. */
+type walk = {
   on_node:
     'a.
     (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a),
 
+  /* on_node for expressions and patterns, which also walks what map_term
+     leaves alone: the type an elaborated constructor carries, and a quoted
+     derivation. */
+  on_exp: (Exp.t => Exp.t, Exp.t) => Exp.t,
+  on_pat: (Pat.t => Pat.t, Pat.t) => Pat.t,
+  on_ann: IdTagged.IdTag.t => IdTagged.IdTag.t,
 };
 
-exception Has_secondary;
-
-let found_secondary = {
-  on_node: (continue, x) =>
-    IdTagged.has_secondary(x) ? raise(Has_secondary) : continue(x),
-};
-
-let cleared_secondary = {
-  on_node: (continue, x) => continue(IdTagged.strip_secondary(x)),
-};
-
-/* x with no secondary at any node, by `map`; x itself when it has none, so
-   that a type an elaboration carries is still shared with the statics map
-   that holds it too. */
-let without_secondary =
-    (
-      map:
-        (node_fn, Annotated.t('t, IdTagged.IdTag.t)) =>
-        Annotated.t('t, IdTagged.IdTag.t),
-      x,
-    ) =>
-  switch (map(found_secondary, x)) {
-  | _ => x
-  | exception Has_secondary => map(cleared_secondary, x)
+/* The walk that clears each node's secondary, and sets `changed` where it
+   finds some. */
+let clearing_secondary = (changed: ref(bool)): walk => {
+  let on_ann = (a: IdTagged.IdTag.t): IdTagged.IdTag.t =>
+    switch (a.secondary) {
+    | ([], []) => a
+    | _ =>
+      changed := true;
+      {
+        ...a,
+        secondary: IdTagged.IdTag.empty_secondary,
+      };
+    };
+  let on_node:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+   =
+    (continue, x) => {
+      if (IdTagged.has_secondary(x)) {
+        changed := true;
+      };
+      continue(IdTagged.strip_secondary(x));
+    };
+  let rec on_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
+    on_node(
+      (e: Exp.t) => {
+        let (term, rewrap) = Exp.unwrap(e);
+        continue(
+          switch (term) {
+          | Constructor(c, Some(Some(t))) =>
+            Constructor(c, Some(Some(on_typ(t)))) |> rewrap
+          | DrvQuote(drv, sort) =>
+            DrvQuote(DrvGrammar.map_any_annotation(on_ann, drv), sort)
+            |> rewrap
+          | _ => e
+          },
+        );
+      },
+      e,
+    )
+  and on_pat = (continue: Pat.t => Pat.t, p: Pat.t): Pat.t =>
+    on_node(
+      (p: Pat.t) => {
+        let (term, rewrap) = Pat.unwrap(p);
+        continue(
+          switch (term) {
+          | Constructor(c, Some(Some(t))) =>
+            Constructor(c, Some(Some(on_typ(t)))) |> rewrap
+          | _ => p
+          },
+        );
+      },
+      p,
+    )
+  and on_typ = (t: Typ.t): Typ.t =>
+    Typ.map_term(
+      ~f_exp=on_exp,
+      ~f_pat=on_pat,
+      ~f_typ=on_node,
+      ~f_tpat=on_node,
+      ~f_rul=on_node,
+      ~f_mod=on_node,
+      ~f_sig=on_node,
+      ~f_mpat=on_node,
+      t,
+    );
+  {
+    on_node,
+    on_exp,
+    on_pat,
+    on_ann,
   };
+};
+
+/* x with no secondary at any node, by `map`, in one walk; x itself when it
+   has none, so that a type an elaboration carries is still shared with the
+   statics map that holds it too. */
+let without_secondary = (map: (walk, 'x) => 'x, x: 'x): 'x => {
+  let changed = ref(false);
+  let x' = map(clearing_secondary(changed), x);
+  changed^ ? x' : x;
+};
 
 let typ_without_secondary =
-  without_secondary((g, ty) =>
+  without_secondary((w, ty: Typ.t) =>
     Typ.map_term(
-      ~f_exp=g.on_node,
-      ~f_pat=g.on_node,
-      ~f_typ=g.on_node,
-      ~f_tpat=g.on_node,
-      ~f_rul=g.on_node,
-      ~f_mod=g.on_node,
-      ~f_sig=g.on_node,
-      ~f_mpat=g.on_node,
+      ~f_exp=w.on_exp,
+      ~f_pat=w.on_pat,
+      ~f_typ=w.on_node,
+      ~f_tpat=w.on_node,
+      ~f_rul=w.on_node,
+      ~f_mod=w.on_node,
+      ~f_sig=w.on_node,
+      ~f_mpat=w.on_node,
       ty,
     )
   );
 
 let tpat_without_secondary =
-  without_secondary((g, tp) =>
+  without_secondary((w, tp: TPat.t) =>
     TPat.map_term(
-      ~f_exp=g.on_node,
-      ~f_pat=g.on_node,
-      ~f_typ=g.on_node,
-      ~f_tpat=g.on_node,
-      ~f_rul=g.on_node,
-      ~f_mod=g.on_node,
-      ~f_sig=g.on_node,
-      ~f_mpat=g.on_node,
+      ~f_exp=w.on_exp,
+      ~f_pat=w.on_pat,
+      ~f_typ=w.on_node,
+      ~f_tpat=w.on_node,
+      ~f_rul=w.on_node,
+      ~f_mod=w.on_node,
+      ~f_sig=w.on_node,
+      ~f_mpat=w.on_node,
       tp,
     )
   );
 
 let pat_without_secondary =
-  without_secondary((g, p) =>
+  without_secondary((w, p: Pat.t) =>
     Pat.map_term(
-      ~f_exp=g.on_node,
-      ~f_pat=g.on_node,
-      ~f_typ=g.on_node,
-      ~f_tpat=g.on_node,
-      ~f_rul=g.on_node,
-      ~f_mod=g.on_node,
-      ~f_sig=g.on_node,
-      ~f_mpat=g.on_node,
+      ~f_exp=w.on_exp,
+      ~f_pat=w.on_pat,
+      ~f_typ=w.on_node,
+      ~f_tpat=w.on_node,
+      ~f_rul=w.on_node,
+      ~f_mod=w.on_node,
+      ~f_sig=w.on_node,
+      ~f_mpat=w.on_node,
       p,
     )
   );
 
 let exp_without_secondary =
-  without_secondary((g, e) =>
+  without_secondary((w, e: Exp.t) =>
     Exp.map_term(
-      ~f_exp=g.on_node,
-      ~f_pat=g.on_node,
-      ~f_typ=g.on_node,
-      ~f_tpat=g.on_node,
-      ~f_rul=g.on_node,
-      ~f_mod=g.on_node,
-      ~f_sig=g.on_node,
-      ~f_mpat=g.on_node,
+      ~f_exp=w.on_exp,
+      ~f_pat=w.on_pat,
+      ~f_typ=w.on_node,
+      ~f_tpat=w.on_node,
+      ~f_rul=w.on_node,
+      ~f_mod=w.on_node,
+      ~f_sig=w.on_node,
+      ~f_mpat=w.on_node,
       e,
     )
   );
 
 let mod_without_secondary =
-  without_secondary((g, m) =>
+  without_secondary((w, m: Mod.t) =>
     Mod.map_term(
-      ~f_exp=g.on_node,
-      ~f_pat=g.on_node,
-      ~f_typ=g.on_node,
-      ~f_tpat=g.on_node,
-      ~f_rul=g.on_node,
-      ~f_mod=g.on_node,
-      ~f_sig=g.on_node,
-      ~f_mpat=g.on_node,
+      ~f_exp=w.on_exp,
+      ~f_pat=w.on_pat,
+      ~f_typ=w.on_node,
+      ~f_tpat=w.on_node,
+      ~f_rul=w.on_node,
+      ~f_mod=w.on_node,
+      ~f_sig=w.on_node,
+      ~f_mpat=w.on_node,
       m,
     )
   );
 
 let mpat_without_secondary =
-  without_secondary((g, mp) =>
+  without_secondary((w, mp: MPat.t) =>
     MPat.map_term(
-      ~f_exp=g.on_node,
-      ~f_pat=g.on_node,
-      ~f_typ=g.on_node,
-      ~f_tpat=g.on_node,
-      ~f_rul=g.on_node,
-      ~f_mod=g.on_node,
-      ~f_sig=g.on_node,
-      ~f_mpat=g.on_node,
+      ~f_exp=w.on_exp,
+      ~f_pat=w.on_pat,
+      ~f_typ=w.on_node,
+      ~f_tpat=w.on_node,
+      ~f_rul=w.on_node,
+      ~f_mod=w.on_node,
+      ~f_sig=w.on_node,
+      ~f_mpat=w.on_node,
       mp,
     )
   );
 
+/* A quoted derivation, which no rule elaborates. */
+let drv_without_secondary =
+  without_secondary((w, drv: DrvGrammar.any_t(IdTagged.IdTag.t)) =>
+    DrvGrammar.map_any_annotation(w.on_ann, drv)
+  );
+
 /* An elaboration node, its children elaborated, without secondary: its
-   own, and that of the types, type patterns, labels and module syntax it
-   carries, which no rule elaborates on their own. d itself when it has
-   none. */
+   own, and that of the types, type patterns, labels, module syntax and
+   quoted derivations it carries, which no rule elaborates on their own. d
+   itself when it has none. Every form is listed, so that a new one is
+   considered here. */
 let elab_exp_node = (d: Exp.t): Exp.t => {
   let d = IdTagged.strip_secondary(d);
   let (term, rewrap) = Exp.unwrap(d);
@@ -585,7 +657,48 @@ let elab_exp_node = (d: Exp.t): Exp.t => {
   | ModuleExp(mp, def, body) =>
     let mp' = mpat_without_secondary(mp);
     phys_equal(mp, mp') ? d : ModuleExp(mp', def, body) |> rewrap;
-  | _ => d
+  | DrvQuote(drv, sort) =>
+    let drv' = drv_without_secondary(drv);
+    phys_equal(drv, drv') ? d : DrvQuote(drv', sort) |> rewrap;
+  /* The rest carry only what their rules elaborate, or nothing. */
+  | Fun(_, _, None, _)
+  | Constructor(_, None | Some(None))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | ListLit(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_) => d
   };
 };
 
@@ -603,7 +716,22 @@ let elab_pat_node = (p: Pat.t): Pat.t => {
   | TupLabel(l, q) =>
     let l' = pat_without_secondary(l);
     phys_equal(l, l') ? p : TupLabel(l', q) |> rewrap;
-  | _ => p
+  /* The rest carry only what their rules elaborate, or nothing. */
+  | Constructor(_, None | Some(None))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Var(_)
+  | Ap(_)
+  | Cons(_)
+  | Tuple(_)
+  | Parens(_)
+  | Projector(_) => p
   };
 };
 
