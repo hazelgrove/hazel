@@ -134,7 +134,10 @@ type probe =
   | ToggleStatics
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Id.t)
-  | RemoveAll;
+  | RemoveAll
+  /* the drawer steps this sample in place of the samples */
+  | ShowSteps(Language.Sample.span_ref)
+  | HideSteps;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type destruct =
@@ -214,7 +217,13 @@ module Result = {
   type t('success) = Result.t('success, Failure.t);
 };
 
-let is_edit: t => bool =
+/* Both kinds of edits autosave, but only source edits invalidate replay. */
+type edit_kind =
+  | NoEdit
+  | SourceEdit
+  | ProbeEdit;
+
+let edit_kind: t => edit_kind =
   fun
   | Paste(_)
   | Cut
@@ -228,18 +237,18 @@ let is_edit: t => bool =
   | Format(_)
   | AdjustIndent(_, _)
   | Structural(_)
-  | ToggleLineComment => true
+  | ToggleLineComment => SourceEdit
   | Copy
   | Move(_)
   | Select(_)
-  | Unselect(_) => false
+  | Unselect(_) => NoEdit
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
-    | RemoveIndicated => true
+    | RemoveIndicated => SourceEdit
     | SetModel(_)
     /* SetModel isn't an edit: CachedSyntax detects shape-affecting model
      * changes via map reference equality, keeping the statics recompute
@@ -247,9 +256,21 @@ let is_edit: t => bool =
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)
-    | EscapeToLineEnd(_) => false
+    | EscapeToLineEnd(_) => NoEdit
     }
-  | Probe(_) => true;
+  | Probe(ShowSteps(_) | HideSteps) => NoEdit
+  | Probe(
+      ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_) |
+      RemoveAll,
+    ) =>
+    ProbeEdit;
+
+let is_edit = a =>
+  switch (edit_kind(a)) {
+  | NoEdit => false
+  | SourceEdit
+  | ProbeEdit => true
+  };
 
 /* Determines whether undo/redo skips action. CodeEditable.Update refines
  * two cases: pin_step makes SampleFocus historic when the pin changes, and
@@ -286,6 +307,7 @@ let is_historic: t => bool =
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
+  | Probe(ShowSteps(_) | HideSteps) => false
   | Probe(_) => true;
 
 let should_animate: t => bool =

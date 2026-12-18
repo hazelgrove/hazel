@@ -12,6 +12,9 @@ open Util;
  * | Multi suppressed | Refractors.multis.suppressed    | Per-editor | No         |
  * | Auto probe target| Refractors.autoprobe_target    | Per-editor | No         |
  * | Sample focus    | Refractors.sample_focus       | Per-editor | No         |
+ * | Stepping drawer  | Refractors.stepping            | Per-editor | No         |
+ * | Tail probe anchor| Refractors.tail_target         | Per-editor | No         |
+ * | Proof drawers    | Refractors.proofs              | Per-editor | No         |
  * | Display settings | ProbeProj.Settings.s           | Global     | No         |
  * | Window offsets   | ProbeProj.Settings.offset      | Per-probe  | No         |
  * | Sample lengths   | ProbeProj.SampleLength.lengths | Per-sample | No         |
@@ -32,6 +35,10 @@ open Util;
 type entry = {
   kind: ProjectorCore.Kind.t,
   model: string,
+  /* A display-only probe supplied by a failed test, never a target
+     for another evaluation of the predicate. */
+  [@default false]
+  test_drawer: bool,
 };
 
 module Map = {
@@ -72,6 +79,19 @@ type t = {
      so that when evaluation results return, we can set the sample focus
      to the first sample of the first probe that has samples. */
   pending_probe_cursor: option(list(Id.t)),
+  /* the sample the one stepping probe drawer steps, if any */
+  [@default None]
+  stepping: option(Language.Sample.span_ref),
+  /* the ⇓ toggle's probe: an ephemeral on the program's last expression,
+     re-anchored as that expression changes */
+  [@default None]
+  tail_target: option(Id.t),
+  /* theorems' proof drawers, by theorem id */
+  [@default Id.Map.empty]
+  proofs: Map.t,
+  /* the rows each drawer the web layer fills reserves (DrawerFit) */
+  [@default Id.Map.empty]
+  drawer_rows: Id.Map.t(int),
 };
 
 let init = {
@@ -80,6 +100,10 @@ let init = {
   sample_focus: Language.Sample.Focus.init,
   autoprobe_target: [],
   pending_probe_cursor: None,
+  stepping: None,
+  tail_target: None,
+  proofs: Id.Map.empty,
+  drawer_rows: Id.Map.empty,
 };
 
 let persist = (refractors: t): string =>
@@ -96,7 +120,8 @@ let for_serialization = (refractors: t): t => {
 /* Refractors store a simplified `entry` type in Zipper.Refractor.Map
  * (just kind + model), avoiding redundant id/syntax in serialization.
  * When the full Base.projector is needed for rendering, use `to_projector`. */
-let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
+let mk_entry =
+    (~model=?, ~test_drawer=false, kind: ProjectorCore.Kind.t): entry => {
   let (module P) = ProjectorInit.to_module(kind);
   let model =
     model
@@ -111,6 +136,7 @@ let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
   {
     kind,
     model,
+    test_drawer,
   };
 };
 

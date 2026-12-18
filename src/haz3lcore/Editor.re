@@ -173,6 +173,7 @@ module Update = {
     /* 3. Update the zipper */
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+    let zipper = ProbePerform.settle_stepping(a, zipper);
 
     Model.{
       root,
@@ -188,6 +189,11 @@ module Update = {
       (
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
+        /* the ⇓ toggle's probe on the program's last expression */
+        ~tail_probe=false,
+        ~test_drawers=false,
+        /* drawers holding theorems' proofs */
+        ~proofs=AutoProbePerform.NoProofs,
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
@@ -214,6 +220,23 @@ module Update = {
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
+    let zipper =
+      if (!test_drawers
+          || phys_equal(new_dynamics, syntax.shape_dyn_map)
+          && phys_equal(statics.info_map, syntax.shape_info_map)
+          && phys_equal(zipper.refractors.manuals, syntax.cached_manuals)
+          && phys_equal(
+               zipper.refractors.multis.ephemerals,
+               syntax.cached_ephemerals,
+             )) {
+        zipper;
+      } else {
+        ProbePerform.update_test_drawers(
+          ~dynamics=new_dynamics,
+          ~info_map=statics.info_map,
+          zipper,
+        );
+      };
     let syntax =
       PerfTimer.time("editor-syntax", () =>
         CachedSyntax.calculate(
@@ -264,6 +287,14 @@ module Update = {
           z,
         );
       };
+    let zipper =
+      AutoProbePerform.update_tail(
+        ~on=tail_probe,
+        ~syntax,
+        ~info_map=statics.info_map,
+        zipper,
+      )
+      |> AutoProbePerform.update_proofs(~proofs, ~syntax);
 
     Model.{
       root,

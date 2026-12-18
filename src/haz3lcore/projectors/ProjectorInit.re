@@ -19,6 +19,7 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
   | Color => (module Cook(ColorProj.M))
   | Table => (module Cook(TableProj.M))
   | Csv => (module Cook(CSVProjector.M))
+  | Proof => (module Cook(ProofProj.M))
   };
 
 let init =
@@ -69,5 +70,6 @@ let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
   | Keybinding
   | Color
   | Table
+  | Proof
   | Csv => String.equal(a, b)
   };
