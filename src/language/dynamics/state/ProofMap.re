@@ -42,6 +42,20 @@ let marks_of = (id: Id.t, pm: t): list(ProofMark.t) =>
   | None => []
   };
 
+let add_mark = (mark: ProofMark.t, id: Id.t, pm: t): t =>
+  switch (lookup(id, pm)) {
+  | Some(entry) =>
+    add(
+      id,
+      {
+        ...entry,
+        marks: entry.marks @ [mark],
+      },
+      pm,
+    )
+  | None => pm
+  };
+
 let error_ids = (pm: t): list(Id.t) =>
   Id.Map.fold(pm, ~init=[], ~f=(~key as id, ~data as entry, acc) =>
     List.is_empty(entry.marks) ? acc : [id, ...acc]
@@ -88,7 +102,7 @@ let rec cases_closed = (pm: t, proof: Proof.t): bool =>
     | MultiHole(_)
     | Seq(_)
     | Parens(_)
-    | ImpliedBy(_)
+    | Related(_)
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep

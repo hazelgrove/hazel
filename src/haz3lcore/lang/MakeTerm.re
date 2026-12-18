@@ -1913,7 +1913,17 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
     | ([(_id, (F(Compound(ProofForall)), [Pat(p)]))], []) =>
       ret(Forall(p, body))
     | ([(_id, (F(Compound(ProofImpliedBy)), []))], []) =>
-      ret(ImpliedBy(body))
+      ret(Related(ImpliedBy, body))
+    | ([(_id, (F(Compound(ProofEqualTo)), []))], []) =>
+      ret(Related(Equal, body))
+    | ([(_id, (F(Compound(ProofLe)), []))], []) =>
+      ret(Related(Le, body))
+    | ([(_id, (F(Compound(ProofLt)), []))], []) =>
+      ret(Related(Lt, body))
+    | ([(_id, (F(Compound(ProofGe)), []))], []) =>
+      ret(Related(Ge, body))
+    | ([(_id, (F(Compound(ProofGt)), []))], []) =>
+      ret(Related(Gt, body))
     | ([(_id, (F(Compound(ProofAssumeNamed)), [Hyp(x), Exp(e)]))], []) =>
       ret(Assume(e, x, body))
     | ([(_id, (F(Compound(ProofAlias)), [Hyp(x), Exp(e)]))], []) =>

@@ -693,6 +693,16 @@ let rec at_same_position =
       : None;
   };
 
+/* Each way down `e` to a node with id `id`: the nodes it passes,
+ * innermost first, each with its child the way goes through. More than
+ * one where nodes share the id, all of which `replace_by_id` replaces. */
+let rec paths = (id: Id.t, e: Exp.t): list(list((Exp.t, Exp.t))) =>
+  Id.equal(Exp.rep_id(e), id)
+    ? [[]]
+    : List.concat_map(children(e), ~f=child =>
+        paths(id, child) |> List.map(~f=inner => inner @ [(e, child)])
+      );
+
 /* What a binder of the goal binds its variables to. */
 type binder_source =
   /* A `forall`: any value of the type. */

@@ -546,11 +546,19 @@ forallExp:
 prul:
     | TURNSTILE; p = pat; EQUAL_ARROW; pf = proof; { (p, pf) }
 
+proof_relation:
+    | IMPLIED_BY { ImpliedBy }
+    | DOUBLE_EQUAL { EqualTo }
+    | LESS_THAN_EQUAL { Le }
+    | LESS_THAN { Lt }
+    | GREATER_THAN_EQUAL { Ge }
+    | GREATER_THAN { Gt }
+
 proof:
     | QUESTION { EmptyHoleProof }
     | pf1 = proof; SEMI_COLON; pf2 = proof { ProofSeq(pf1, pf2) }
     | OPEN_PAREN; pf = proof; CLOSE_PAREN { ParenProof(pf) }
-    | IMPLIED_BY; pf = proof { ProofImpliedBy(pf) } %prec PROOF_RELATION
+    | r = proof_relation; pf = proof { ProofRelated(r, pf) } %prec PROOF_RELATION
     | FORALL; p = pat; EQUAL_ARROW; pf = proof { ProofForall(p, pf) } %prec PROOF_PRE
     | ASSUME; x = name; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAssumeNamed(VarPat(x), e, pf) } %prec PROOF_PRE
     | ALIAS; x = pat; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAlias(x, e, pf) } %prec PROOF_PRE

@@ -103,7 +103,8 @@ let mk_theorem = mk_tile(Theorem, Exp);
 let mk_forall = mk_tile(Forall, Exp);
 let proof_seq = () => mk_monotile(CellJoin, Proof);
 let mk_proof_forall = mk_tile(ProofForall, Proof);
-let mk_implied_by = mk_tile(ProofImpliedBy, Proof);
+let mk_related = (r: Language.Relation.t) =>
+  mk_tile(Form.relation_family(r), Proof);
 let mk_assume = mk_tile(ProofAssumeNamed, Proof);
 let mk_generalize = mk_tile(ProofGeneralize, Proof);
 let mk_revert = mk_tile(ProofRevert, Proof);
