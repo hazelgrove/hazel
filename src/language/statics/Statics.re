@@ -2453,25 +2453,16 @@ and uexp_to_info_map =
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };
-      /* Inject module type exports into body context */
-      let p_ana_ctx =
+      /* Inject module type exports into body context. `opened` is what the
+         module's opened types are bound as, latest first, with what each
+         means. */
+      let (p_ana_ctx, opened) =
         switch (module_items) {
         | Some(items) =>
           switch (ModuleHelpers.single_bound_var(p)) {
           | Some(name) =>
             let defs = ModuleHelpers.collect_type_defs(ctx, items);
-            let exports = List.map(defs, ~f=((n, _, ty, _)) => (n, ty));
-            let p_ana_ctx =
-              switch (ModuleHelpers.type_exports_alias_type(exports)) {
-              | Some(exports_ty) =>
-                Typ.extend_alias(
-                  p_ana_ctx,
-                  TyVar.of_written(name),
-                  Pat.rep_id(p),
-                  exports_ty,
-                )
-              | None => p_ana_ctx
-              };
+            let exports = List.map(defs, ~f=((n, ty, _)) => (n, ty));
             /* Also open the module's types by their own names, with a sum's
                constructors, as if defined here. `defs` holds only the later
                definition of a name defined twice, so a shadowed sum's
@@ -2480,48 +2471,110 @@ and uexp_to_info_map =
                binds as a `type` does (bind_tvar): a name already bound is
                renamed apart, so an earlier opened `T` and its constructors
                keep their own type, and a written `T` means the latest. */
-            List.fold_left(
-              defs, ~init=p_ana_ctx, ~f=(ctx, (tname, _, ty, item)) =>
+            let open_type =
+                (
+                  (ctx: Ctx.t, opened: list((TyVar.t, TPat.t, Typ.t))),
+                  (
+                    tname: Var.t,
+                    ty: Typ.t,
+                    item: ModuleHelpers.type_def_item,
+                  ),
+                ) =>
               switch (item) {
               | ModuleHelpers.TypeItem(tpat) =>
-                let (ctx, bound_name, _) =
+                let (ctx, bound_name, bound) =
                   Typ.bind_tvar(
                     ctx,
                     ~name=TyVar.of_written(tname),
                     tpat,
                     Singleton(ty),
                   );
-                switch (Typ.get_sum_constructors(ctx, ty)) {
-                | Some(sm) => Ctx.add_ctrs(ctx, bound_name, sm)
-                | None => ctx
-                };
-              | ModuleItem => ctx
-              }
-            );
-          | None => p_ana_ctx
+                let ctx =
+                  switch (Typ.get_sum_constructors(ctx, ty)) {
+                  | Some(sm) =>
+                    /* The module keeps its own name: a constructor named
+                       like it is not opened, or `M.x` would read the
+                       constructor. It is still found where its sum type is
+                       expected, as any constructor is. */
+                    let sm =
+                      List.filter(
+                        sm,
+                        ~f=
+                          fun
+                          | ConstructorMap.Variant(ctr, _, _) =>
+                            !String.equal(ctr, name)
+                          | ConstructorMap.BadEntry(_) => true,
+                      );
+                    Ctx.add_ctrs(ctx, bound_name, sm);
+                  | None => ctx
+                  };
+                (ctx, [(bound_name, bound, ty), ...opened]);
+              | ModuleHelpers.ModuleItem => (ctx, opened)
+              };
+            /* The module keeps its own name in types too: a type item named
+               like the module is opened first, beneath the module's name,
+               so `M.T` still reads the module. Its constructors are opened
+               with it, and keep their type. */
+            let (own, others) =
+              List.partition_tf(defs, ~f=((tname, _, _)) =>
+                String.equal(tname, name)
+              );
+            let (p_ana_ctx, opened) =
+              List.fold_left(own, ~init=(p_ana_ctx, []), ~f=open_type);
+            let (p_ana_ctx, opened) =
+              switch (ModuleHelpers.type_exports_alias_type(exports)) {
+              | Some(exports_ty) =>
+                let m_name = TyVar.of_written(name);
+                (
+                  Typ.extend_alias(
+                    p_ana_ctx,
+                    m_name,
+                    Pat.rep_id(p),
+                    exports_ty,
+                  ),
+                  /* A type the module's name has just shadowed is no longer
+                     named by anything (extend_alias rewrote its uses), and
+                     its name now means the module. */
+                  List.filter(opened, ~f=((bound_name, _, _)) =>
+                    !TyVar.equal(bound_name, m_name)
+                  ),
+                );
+              | None => (p_ana_ctx, opened)
+              };
+            List.fold_left(others, ~init=(p_ana_ctx, opened), ~f=open_type);
+          | None => (p_ana_ctx, [])
           }
         | None =>
           /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
-          switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
-          | (Some(name), Some(rhs)) =>
-            switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-            | Some(Singleton(exports_ty)) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
+          let p_ana_ctx =
+            switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
+            | (Some(name), Some(rhs)) =>
+              switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
+              | Some(Singleton(exports_ty)) =>
+                Typ.extend_alias(
+                  p_ana_ctx,
+                  TyVar.of_written(name),
+                  Pat.rep_id(p),
+                  exports_ty,
+                )
+              | _ => p_ana_ctx
+              }
             | _ => p_ana_ctx
-            }
-          | _ => p_ana_ctx
-          }
+            };
+          (p_ana_ctx, []);
         };
+      /* Make sure opened types don't escape their scope, as a `type`'s
+         don't: latest first, so a type that names an earlier one is
+         expanded before it. */
+      let escape = (ty: Typ.t): Typ.t =>
+        List.fold(opened, ~init=ty, ~f=(ty, (_, bound, def)) =>
+          Typ.subst(def, bound, ty)
+        );
       let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);
       /* add co_ctx to pattern */
       let (p_ana, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=body.co_ctx, ~ana=ty_p_ana, p, m);
-      let syn_ty_let = body.elab_syn_ty;
+      let syn_ty_let = escape(body.elab_syn_ty);
       let p_constraint = Info.pat_constraint(p_ana);
       let marks_let =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
@@ -2609,7 +2662,7 @@ and uexp_to_info_map =
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_let,
-        ~syn_ty=body.syn_ty,
+        ~syn_ty=escape(body.syn_ty),
         ~marks=marks_let,
         /* A fixpoint binds the pattern in its definition too, so the names
            the definition uses recursively are not free in the let, as they

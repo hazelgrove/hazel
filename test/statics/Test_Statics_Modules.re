@@ -762,6 +762,22 @@ let test_nested_module_qualified_after_outer =
     Some(int()),
   );
 
+/* A `type` item and a nested `module` with the same name in one module: the
+   later one wins, and only a `type` is opened */
+let test_error_module_type_then_same_named_module =
+  inconsistent_typecheck(
+    "A module's type, then a nested module of the same name: nothing is opened",
+    {|module M = { type Inner = + A; module Inner = { type T = + B } } in let x = A in x|}
+    |> parse_exp,
+  );
+
+let test_module_module_then_same_named_type =
+  fully_consistent_typecheck(
+    "A module's nested module, then a type of the same name: the type is opened",
+    {|module M = { module Inner = { type T = + B }; type Inner = + A } in let x : Inner = A in 1|},
+    Some(int()),
+  );
+
 /* As with a top-level `type`, a base type name is not redefined, so its
    constructors are not opened: `A` is not defined, rather than an `Int`
    inconsistent with `Int` */
@@ -795,6 +811,104 @@ let test_two_modules_same_type_name_latest_wins =
     "Two modules' T: a written T means the later one, P.T the earlier",
     {|module P = { type T = + A } in module Q = { type T = + B } in let f = fun (t : T) -> case t | B => 1 end in let g = fun (t : P.T) -> case t | A => 2 end in f(B) + g(A)|},
     Some(int()),
+  );
+
+/* A module keeps its own name. A type item named like the module is opened
+   beneath the module's name, so `Dir.Dir` still reads the module (2729/F18) */
+let test_module_type_named_like_module_qualified =
+  reports_errors(
+    0,
+    "A module's type named like the module: qualified names still read the module",
+    {|module Dir = { type Dir = + N + S; let opp = fun (d : Dir) -> case d | N => S | S => N end } in let d : Dir.Dir = Dir.opp(N) in d|},
+  );
+
+/* ...and its constructors are opened all the same */
+let test_module_type_named_like_module_ctrs_opened =
+  fully_consistent_typecheck(
+    "A module's type named like the module: its constructors are opened",
+    {|module Dir = { type Dir = + N + S } in let x = N in case x | N => 1 | S => 2 end|},
+    Some(int()),
+  );
+
+/* A constructor named like the module is not opened over it, so `N.x` is
+   still the module's field (2729/F20); the sum's other constructors are */
+let test_module_ctr_named_like_module_field_access =
+  fully_consistent_typecheck(
+    "A module's constructor named like the module does not shadow it",
+    {|module N = { type Dir = + N + S; let x = 1 } in let s = S in N.x|},
+    Some(int()),
+  );
+
+/* An opened type does not leave the scope of its module (2729/F19): the
+   type of the module expression is the sum itself, as with a `type` there,
+   so a use that is wrong for it is reported */
+let test_error_opened_sum_does_not_escape =
+  inconsistent_typecheck(
+    "A local module's opened sum does not escape as an unknown type",
+    {|let x = (module M = { type Dir = + N + S } in N) in x + 1|} |> parse_exp,
+  );
+
+let test_error_opened_alias_does_not_escape =
+  inconsistent_typecheck(
+    "A local module's opened alias does not escape as an unknown type",
+    {|let x = (module M = { type T = Int } in (1 : T)) in x && true|}
+    |> parse_exp,
+  );
+
+let test_opened_sum_usable_past_its_module =
+  reports_errors(
+    0,
+    "A value of a local module's opened sum is matched outside the module's scope",
+    {|let x = (module M = { type Dir = + N + S } in N) in case x | N => 1 | S => 2 end|},
+  );
+
+/* A recursive sum naming a type the module defines twice means the later
+   definition, here and after the module (2729/F22): the renamed name it was
+   resolved to means nothing outside the module, so it is expanded */
+let test_error_module_recursive_sum_names_redefined_type =
+  inconsistent_typecheck(
+    "A module's recursive sum naming a redefined type: the payload is checked",
+    {|module M = { type A = String; type A = Int; type L = + Nil + Cons(A, L) } in let l : L = Cons("hi", Nil) in case l | Cons(x, _) => x + 1 | Nil => 0 end|}
+    |> parse_exp,
+  );
+
+let test_module_recursive_sum_names_redefined_type =
+  reports_errors(
+    0,
+    "A module's recursive sum naming a redefined type: the later definition",
+    {|module M = { type A = String; type A = Int; type L = + Nil + Cons(A, L) } in let l : L = Cons(1, Nil) in case l | Cons(x, _) => x + 1 | Nil => 0 end|},
+  );
+
+/* ...and no later alias of that name captures it */
+let test_module_recursive_sum_redefined_type_not_captured =
+  reports_errors(
+    0,
+    "A module's recursive sum naming a redefined type is not captured by a later alias",
+    {|module M = { type A = String; type A = Int; type L = + Nil + Cons(A, L) } in
+type A = Bool in
+let l : M.L = Cons(1, Nil) in
+l|},
+  );
+
+let test_error_module_recursive_sum_redefined_type_not_captured =
+  inconsistent_typecheck(
+    "A module's recursive sum naming a redefined type does not take a later alias's type",
+    {|module M = { type A = String; type A = Int; type L = + Nil + Cons(A, L) } in
+type A = Bool in
+let l : M.L = Cons(true, Nil) in
+l|}
+    |> parse_exp,
+  );
+
+/* The same for a nested module's type naming a redefined item */
+let test_nested_module_type_redefined_item_not_captured =
+  reports_errors(
+    0,
+    "A nested module's type naming a redefined item of its enclosing module is not captured by a later alias",
+    {|module M = { type B = String; type B = Int; module P = { type A = B } } in
+type B = Bool in
+let z : M.P.A = 1 in
+z + 1|},
   );
 
 /* ===== QUALIFIED TYPE ACCESS: ALIASING TESTS (Phase 1b) ===== */
@@ -1135,8 +1249,9 @@ let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
 x|},
   );
 
-/* [P.A]'s [B] is [M]'s item, Int. [M]'s [B] is opened after [M], so the
-   later alias [B], Bool, is renamed apart and does not capture it. */
+/* [P.A]'s [B] is [M]'s item, Int. A nested module's exports have the
+   enclosing module's earlier items expanded, so the later alias [B], Bool,
+   does not capture it. */
 let test_nested_module_type_keeps_enclosing_item =
   reports_errors(
     0,
@@ -1147,9 +1262,9 @@ let z : M.P.A = 1 in
 z + 1|},
   );
 
-/* [L]'s [A] is [M]'s item, Int. A recursive type item is exported without
-   its earlier items expanded, but [M]'s [A] is opened after [M], so the
-   later alias [A], Bool, is renamed apart and does not capture it. */
+/* [L]'s [A] is [M]'s item, Int. A recursive type item is exported with
+   its earlier items expanded, so the later alias [A], Bool, does not
+   capture it. */
 let test_module_recursive_type_keeps_earlier_item =
   reports_errors(
     0,
@@ -1317,9 +1432,22 @@ let tests = (
     test_nested_module_name_does_not_shadow,
     test_error_nested_module_name_not_opened,
     test_nested_module_qualified_after_outer,
+    test_error_module_type_then_same_named_module,
+    test_module_module_then_same_named_type,
     test_error_module_base_type_ctrs_not_opened,
     test_error_two_modules_same_type_name_ctrs_apart,
     test_two_modules_same_type_name_latest_wins,
+    test_module_type_named_like_module_qualified,
+    test_module_type_named_like_module_ctrs_opened,
+    test_module_ctr_named_like_module_field_access,
+    test_error_opened_sum_does_not_escape,
+    test_error_opened_alias_does_not_escape,
+    test_opened_sum_usable_past_its_module,
+    test_error_module_recursive_sum_names_redefined_type,
+    test_module_recursive_sum_names_redefined_type,
+    test_module_recursive_sum_redefined_type_not_captured,
+    test_error_module_recursive_sum_redefined_type_not_captured,
+    test_nested_module_type_redefined_item_not_captured,
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_var_alias,
     test_qualified_type_module_alias,
