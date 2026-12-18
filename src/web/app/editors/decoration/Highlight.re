@@ -734,6 +734,115 @@ let color =
   | None => []
   };
 
+let projector_hiding =
+    (syntax: CachedSyntax.t, id: Id.t): option(Base.projector) => {
+  let rec holds = (piece: Piece.t): bool =>
+    Id.equal(Piece.id(piece), id)
+    || (
+      switch (piece) {
+      | Tile(t) => List.exists(t.children, ~f=List.exists(~f=holds))
+      | Projector(pr) => holds(pr.syntax)
+      | Secondary(_)
+      | Grout(_) => false
+      }
+    );
+  Id.Map.data(syntax.projectors)
+  |> List.find(~f=(pr: Base.projector) =>
+       Id.Map.mem(syntax.measured.projectors, pr.id) && holds(pr.syntax)
+     );
+};
+
+let color_visible_tile =
+    (
+      ~syntax: CachedSyntax.t,
+      ~font_metrics: FontMetrics.t,
+      clss: list(string),
+      id: Id.t,
+    ) => {
+  let rec find = (seg: Segment.t): option(Tile.t) =>
+    List.find_map(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) when Id.equal(t.id, id) => Some(t)
+        | Piece.Tile(t) => List.find_map(t.children, ~f=find)
+        | _ => None,
+    );
+  let measured = (piece: Piece.t) => {
+    let id = Piece.id(piece);
+    Id.Map.mem(syntax.measured.tiles, id)
+    || Id.Map.mem(syntax.measured.grout, id)
+    || Id.Map.mem(syntax.measured.secondary, id)
+    || Id.Map.mem(syntax.measured.projectors, id);
+  };
+  let segment = TermData.segment(id, syntax.term_data);
+  let term_ids =
+    Option.value_map(
+      Id.Map.find(syntax.terms, id),
+      ~default=[id],
+      ~f=Language.Any.ids,
+    );
+  let roots =
+    Option.value_map(
+      Id.Map.find(syntax.term_data, id),
+      ~default=[],
+      ~f=({base_seg, _}: TermData.data) =>
+      List.filter_map(
+        base_seg,
+        ~f=
+          fun
+          | Piece.Tile(t) when List.mem(term_ids, t.id, ~equal=Id.equal) =>
+            Some(t)
+          | _ => None,
+      )
+    );
+  let shards = (t: Tile.t) =>
+    Id.Map.mem(syntax.measured.tiles, t.id)
+      ? List.concat_map(t.shards, ~f=i =>
+          of_segment(
+            ~measured=syntax.measured,
+            ~shape_map=syntax.shape_map,
+            ~font_metrics,
+            ~shape_init=Some(Convex),
+            ~clss,
+            [Tile(Tile.shard_of(t, i))],
+          )
+        )
+      : [];
+  switch (Option.bind(segment, ~f=find)) {
+  | Some(t) =>
+    List.exists(roots, ~f=root => Id.equal(root.id, t.id))
+      ? List.concat_map(roots, ~f=shards) : shards(t)
+  | None
+      when
+        Option.for_all(segment, ~f=segment =>
+          List.for_all(segment, ~f=measured)
+        ) =>
+    color(~syntax, ~font_metrics, clss, id)
+  | None => []
+  };
+};
+
+let color_tile =
+    (
+      ~syntax: CachedSyntax.t,
+      ~font_metrics: FontMetrics.t,
+      clss: list(string),
+      id: Id.t,
+    ) =>
+  switch (projector_hiding(syntax, id)) {
+  | Some(pr) =>
+    of_segment(
+      ~measured=syntax.measured,
+      ~shape_map=syntax.shape_map,
+      ~font_metrics,
+      ~shape_init=Some(Convex),
+      ~clss,
+      [Projector(pr)],
+    )
+  | None => color_visible_tile(~syntax, ~font_metrics, clss, id)
+  };
+
 let colors =
     (
       ~font_metrics: FontMetrics.t,
@@ -745,7 +854,14 @@ let colors =
     List.concat_map(
       ~f=
         ((id, c)) =>
-          color(~syntax, ~font_metrics, ["highlight-code-" ++ c], id),
+          String.is_prefix(c, ~prefix="source-")
+            ? color_tile(
+                ~syntax,
+                ~font_metrics,
+                ["highlight-code-" ++ c],
+                id,
+              )
+            : color(~syntax, ~font_metrics, ["highlight-code-" ++ c], id),
       switch (color_highlights) {
       | Some(colorMap) => ColorSteps.to_list(colorMap)
       | _ => []

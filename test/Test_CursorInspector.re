@@ -117,6 +117,25 @@ let inspect = (info: Info.t): list(token) => {
     | _ => fail("a binding link jumps to one binding")
     };
   };
+  let definition = (source: H.t): option(Id.t) => {
+    injected := [];
+    let callback =
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ()));
+    H.trigger(
+      source,
+      ~event_name="oncontextmenu",
+      ~extra_fields=[
+        ("clientX", Js_of_ocaml.Js.Unsafe.inject(0)),
+        ("clientY", Js_of_ocaml.Js.Unsafe.inject(0)),
+        ("stopPropagation", callback),
+        ("preventDefault", callback),
+      ],
+    );
+    switch (injected^) {
+    | [OpenTypeSourceMenu(_, _, _, site, _)] => site
+    | _ => fail("a type source opens its menu")
+    };
+  };
   let text = node => String.strip(H.inner_text(node));
   let rec go = (~jumps_to as link: option(Id.t), node: H.t): list(token) =>
     switch (node) {
@@ -125,7 +144,9 @@ let inspect = (info: Info.t): list(token) => {
     | Element({children, _}) =>
       let link =
         H.has_class(node, ~cls="binding-link")
-          ? Some(jumps_to(node)) : link;
+          ? Some(jumps_to(node))
+          : H.has_class(node, ~cls="type-source")
+              ? Option.first_some(definition(node), link) : link;
       /* A tag follows the token it tags, in the span around both. */
       let tag =
         List.find_map(children, ~f=child =>
@@ -176,6 +197,60 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 
 /* A second `Foo` alias, which statics renames apart from the first. */
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
+
+let recording = (~inert=false, injected) =>
+  Web.Globals.Model.{
+    ...init(~settings=Web.Settings.Model.init, ()),
+    inert_type_sources: inert,
+    inject_global: action => {
+      injected := [action, ...injected^];
+      Ui_effect.Ignore;
+    },
+  };
+
+let rec with_class = (cls: string, node: H.t): list(H.t) =>
+  switch (node) {
+  | Text(_)
+  | Widget => []
+  | Element({children, _}) =>
+    (H.has_class(node, ~cls) ? [node] : [])
+    @ List.concat_map(children, ~f=with_class(cls))
+  };
+
+let sources_shown = (view: Virtual_dom.Vdom.Node.t): list(H.t) =>
+  with_class("type-source", H.unsafe_convert_exn(view));
+
+let right_click = (injected, node: H.t) => {
+  injected := [];
+  let callback =
+    Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ()));
+  H.trigger(
+    node,
+    ~event_name="oncontextmenu",
+    ~extra_fields=[
+      ("clientX", Js_of_ocaml.Js.Unsafe.inject(0)),
+      ("clientY", Js_of_ocaml.Js.Unsafe.inject(0)),
+      ("stopPropagation", callback),
+      ("preventDefault", callback),
+    ],
+  );
+  injected^;
+};
+
+let hole_ctx = (code: string): Ctx.t =>
+  find(infos(code), ~f=info =>
+    switch (info) {
+    | InfoExp({user_term: {term: EmptyHole, _}, _}) => true
+    | _ => false
+    }
+  )
+  |> Info.ctx_of;
+
+let var_entry = (ctx: Ctx.t, name: string): Ctx.entry =>
+  switch (Ctx.lookup_var(ctx, name)) {
+  | Some(entry) => VarEntry(entry)
+  | None => failf("%s is in scope", name)
+  };
 
 let tests = (
   "CursorInspector",
@@ -347,6 +422,94 @@ let tests = (
             }
           )
           |> subject,
+        );
+      },
+    ),
+    test_case(
+      "a context entry's type opens the menu from its own binder",
+      `Quick,
+      () => {
+        let injected = ref([]);
+        let ctx = hole_ctx("let x = 1 in ?");
+        let entry = var_entry(ctx, "x");
+        let view =
+          Web.ContextInspector.context_entry_view(
+            ~globals=recording(injected),
+            ~ctx,
+            entry,
+          );
+        switch (sources_shown(view)) {
+        | [source, ..._] =>
+          switch (right_click(injected, source)) {
+          | [OpenTypeSourceMenu(_, _, _, _, Some(binder))] =>
+            check(bool, "binder", true, Id.equal(binder, Ctx.get_id(entry)))
+          | _ => fail("the menu opens from the entry's binder")
+          }
+        | [] => fail("the entry's type has a source")
+        };
+      },
+    ),
+    test_case(
+      "an alias in the context shows its definition's sources",
+      `Quick,
+      () => {
+        let ctx = hole_ctx("type T = Int in ?");
+        let entry =
+          List.find_exn(ctx.entries, ~f=entry =>
+            switch (entry) {
+            | TVarEntry(_) => true
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => false
+            }
+          );
+        check(
+          bool,
+          "sourced",
+          false,
+          Web.ContextInspector.context_entry_view(
+            ~globals=recording(ref([])),
+            ~ctx,
+            entry,
+          )
+          |> sources_shown
+          |> List.is_empty,
+        );
+      },
+    ),
+    test_case(
+      "inert views show no type sources",
+      `Quick,
+      () => {
+        let ctx = hole_ctx("let x = 1 in ?");
+        check(
+          int,
+          "context",
+          0,
+          Web.ContextInspector.ctx_view(
+            ~globals=recording(~inert=true, ref([])),
+            ctx,
+          )
+          |> sources_shown
+          |> List.length,
+        );
+        let problem =
+          find(infos("1 + true"), ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Atom(Bool(_)), _}, _}) => true
+            | _ => false
+            }
+          );
+        check(
+          int,
+          "problem",
+          0,
+          Web.ProblemSidebar.problem_status_view(
+            ~globals=recording(ref([])),
+            problem,
+          )
+          |> sources_shown
+          |> List.length,
         );
       },
     ),
