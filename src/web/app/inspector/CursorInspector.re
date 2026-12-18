@@ -335,6 +335,8 @@ let core_mark_err_view =
     | BadOperator(_)
     | BadLivelitModel(_)
     | BadTheorem(_)
+    | FilterSelectorOutsideFilter
+    | InvalidFilter
     | Redundant
     | ExpectedConstructor
     | TypFreeTypeVariable(_)
@@ -844,6 +846,12 @@ let exp_mark_err_view =
       text("Theorem pattern is not of the form p : t, got "),
       view_type(typ),
     ])
+  | FilterSelectorOutsideFilter =>
+    div_err([
+      text("Filter selector ($e/$v) can only be used inside a debug filter"),
+    ])
+  | InvalidFilter =>
+    div_err([text("Expected a filter action (eval, hide, step, or stop)")])
   | TypFreeTypeVariable(_)
   | TypDuplicateConstructor(_)
   | TypDuplicateLabels(_, _)

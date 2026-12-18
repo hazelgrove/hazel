@@ -107,6 +107,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
     | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
     | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
+    | (FilterSelectorOutsideFilter, FilterSelectorOutsideFilter) => true
+    | (InvalidFilter, InvalidFilter) => true
     | (Redundant, Redundant) => true
     | (ExpectedConstructor, ExpectedConstructor) => true
     | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
@@ -379,3 +381,38 @@ module FTemp =
     type t = IdTagged.IdTag.t;
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
+
+/* Collect every id present in the surface expression by walking all
+   sub-term annotations (exp / pat / typ / tpat / ...). */
+let collect_ids = (exp: Exp.t): list(Id.t) => {
+  let acc = ref([]);
+  let collect = (a: IdTagged.IdTag.t) => {
+    acc := a.ids @ acc^;
+    a;
+  };
+  let _ = Grammar.map_exp_annotation(collect, exp);
+  acc^;
+};
+
+/* Every id that appears in the surface term must resolve to some Info.t
+   in the map produced by statics. */
+let info_map_preserves_ids = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let exp = parse_exp(src);
+      let m = statics(exp);
+      let missing =
+        collect_ids(exp)
+        |> List.filter(~f=id =>
+             !Id.equal(id, Id.invalid)
+             && Option.is_none(Statics.Map.lookup(id, m))
+           );
+      Alcotest.(check(list(string)))(
+        src ++ " — every surface id appears in the info map",
+        [],
+        List.map(~f=Id.show, missing),
+      );
+    },
+  );

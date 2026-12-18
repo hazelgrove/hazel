@@ -886,6 +886,8 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       Indet;
     | Atom(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | LivelitName(_)
     | Label(_)
     | ExplicitNonlabel
@@ -1361,7 +1363,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | VarLookup => false
   | AscriptionTypAp
   | AscriptionAp
-  | Ascription => !settings.show_ascription_steps
+  | Ascription => !settings.show_ascriptions || !settings.show_ascription_steps
   | FixUnwrap => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter

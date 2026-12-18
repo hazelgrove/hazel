@@ -120,6 +120,14 @@ let rec match_exp =
   | (Atom(SInt(_)), _) => None
   | (Atom(Nat(i1)), Atom(Nat(i2))) when i1 == i2 => Some(ctx)
   | (Atom(Nat(_)), _) => None
+  | (FilterAction(act1), FilterAction(act2))
+      when FilterAction.equal(act1, act2) =>
+    Some(ctx)
+  | (FilterAction(_), _) => None
+  | (FilterSelector(sel1), FilterSelector(sel2))
+      when FilterSelector.equal(sel1, sel2) =>
+    Some(ctx)
+  | (FilterSelector(_), _) => None
   | (ListLit(xs), ListLit(ys)) when List.length(xs) == List.length(ys) =>
     ListUtil.fold_left_opt(
       (ctx, (x, y)) => match_exp(alphas, ctx, x, y),
@@ -212,8 +220,24 @@ let rec match_exp =
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
   | (HintedTest(_), _) => None
-  | (Filter(f1, e1), Filter(f2, e2)) when f1 == f2 =>
-    match_exp(alphas, ctx, e1, e2)
+  | (Filter(f1, e1), Filter(f2, e2)) =>
+    let* ctx =
+      switch (f1, f2) {
+      | (Unresolved(u1), Unresolved(u2)) => match_exp(alphas, ctx, u1, u2)
+      | (
+          Filter({pat: p1, act: a1, ids: _}),
+          Filter({pat: p2, act: a2, ids: _}),
+        )
+          when FilterAction.equal(a1, a2) =>
+        match_exp(alphas, ctx, p1, p2)
+      | (Residue(a1, l1), Residue(a2, l2))
+          when FilterAction.equal_action(a1, a2) && l1 == l2 =>
+        Some(ctx)
+      | (Unresolved(_), _)
+      | (Filter(_), _)
+      | (Residue(_), _) => None
+      };
+    match_exp(alphas, ctx, e1, e2);
   | (Filter(_, _), _) => None
   // Note: This code should never be called with closures
   | (Closure(_, e1), Closure(_, e2)) => match_exp(alphas, ctx, e1, e2)
