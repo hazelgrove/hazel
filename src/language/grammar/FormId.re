@@ -277,6 +277,58 @@ let has_label_of = (f: t, fam: family): bool =>
 let delims: list(Token.t) =
   all_of_family |> List.concat_map(~f=label_of_family) |> Token.sort_uniq;
 
+/* Prefixes of the grammar's operator delimiters, the operators included */
+let is_operator_prefix: Token.t => bool = {
+  let tbl: Stdlib.Hashtbl.t(Token.t, unit) = Stdlib.Hashtbl.create(64);
+  delims
+  |> List.filter(~f=Token.is_potential_operator)
+  |> List.concat_map(~f=Token.prefixes)
+  |> List.iter(~f=t => Stdlib.Hashtbl.replace(tbl, t, ()));
+  t => Stdlib.Hashtbl.mem(tbl, t);
+};
+
+/* Could this string be one token? Character classes decide, except for a
+ * run of two or more operator characters, which is one token iff:
+ * - it contains no separator (`,` `;` join nothing), and
+ * - it spells an operator or the start of one (so `-` grows into `->`),
+ *   or else it has no `-`/`!` after its first character: those can start
+ *   the next operand, so `+-1` and `!!b` split, while an unknown run like
+ *   `===` or `@@@` stays one token rather than splitting into operators
+ *   with holes between them (except around type application brackets).
+ * Splits at `,`/`;` and before `-`/`!` come out the same whichever order
+ * a run is typed in. Others need not: the accepted set is closed under
+ * prefixes but not suffixes, so runs with `>`, `@<` or `|-` can differ
+ * (`=>>` typed left to right is one token, right to left `=>` `>`).
+ * Insertion, deletion, paste, and the fallback typing parser ask this;
+ * FastParse's Menhir lexer has its own rules. */
+let is_potential_token = (t: Token.t): bool =>
+  if (Token.is_potential_operator(t)) {
+    /* Byte indexing is safe: it only looks for ASCII characters, which
+       never occur inside a multi-byte UTF-8 character. */
+    let prefix_op_after_first =
+      String.existsi(t, ~f=(i, c) =>
+        i > 0 && (Char.equal(c, '-') || Char.equal(c, '!'))
+      );
+    /* Type application's `@<` and `>` act as brackets (`>` closes one),
+       so a run around them never clumps: `f@<A>@<B>` keeps `>` `@<`. */
+    let bracket_like =
+      Char.equal(t.[0], '>') || String.is_substring(t, ~substring="@<");
+    Token.length(t) == 1
+    || !String.contains(t, ',')
+    && !String.contains(t, ';')
+    && (is_operator_prefix(t) || !bracket_like && !prefix_op_after_first);
+  } else {
+    Token.is_empty_tuple(t)
+    || Token.is_empty_list(t)
+    || Token.is_empty_module(t)
+    || Token.is_implicit_hole_marker(t)
+    || Token.is_concave_hole_marker(t)
+    || Token.is_potential_operand(t)
+    || Token.is_string(t)
+    || Token.is_comment(t)
+    || Token.is_quoted_label(t);
+  };
+
 /* The surface family of each binary operator; bin_op_to_string
  * below reads operator spellings off these maps and the label
  * table. The numeric classes (Int/SInt/Nat) share one surface
