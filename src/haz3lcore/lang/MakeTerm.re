@@ -366,11 +366,21 @@ let log_projector = (pr: Base.projector): unit => {
 let to_variant_secondary =
     (sec: IdTagged.IdTag.secondary_runs): ConstructorMap.secondary_runs => sec;
 
-let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
-  fun
-  | {term: Var(ctr), annotation: {ids, secondary, _}} =>
+/* The constructor name a type spells inside a sum entry. In a sum an
+   entry is always a constructor name, so a base-type spelling (`Int`,
+   `Bool`, `Void`, ...), which the type parser already turned into its
+   base type, is mapped back to its token via BaseAtom. */
+let sum_ctr_name = (t: Typ.t): option(string) =>
+  switch (t.term) {
+  | Var(ctr) => Some(TyVar.written(ctr))
+  | term => Language.BaseAtom.token_of_typ(term)
+  };
+
+let parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) =>
+  switch (sum_ctr_name(t), t) {
+  | (Some(ctr), {annotation: {ids, secondary, _}, _}) =>
     Variant(
-      TyVar.written(ctr),
+      ctr,
       {
         ids,
         secondary: to_variant_secondary(secondary),
@@ -381,32 +391,29 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
      until they are reimplemented as their own sort, we must prevent these from being parsed
      into types, where they can go on to mess with statics. Thus we let them fall through to
      be parsed as multiholes, and then recognize them when we parse sum type definitions */
-  | {
-      term:
-        Unknown(
-          Hole(
-            MultiHole([
-              Typ({
-                term: Var(ctr),
-                annotation: {ids: ids_ctr, secondary: (inner_before, _), _},
-              }),
-              Typ(u),
-            ]),
-          ),
-        ),
-      annotation: {ids: ids_ap, secondary: (_, outer_after), _},
-    } =>
-    /* For constructor applications, use the inner before (constructor's leading space)
-       and outer after (trailing space on the whole application) for round-tripping */
-    Variant(
-      TyVar.written(ctr),
+  | (
+      None,
       {
-        ids: ids_ctr @ ids_ap,
-        secondary: (inner_before, outer_after),
+        term: Unknown(Hole(MultiHole([Typ(ctr_ty), Typ(u)]))),
+        annotation: {ids: ids_ap, secondary: (_, outer_after), _},
       },
-      Some(u),
-    )
-  | t => BadEntry(t);
+    ) =>
+    switch (sum_ctr_name(ctr_ty)) {
+    | Some(ctr) =>
+      /* For constructor applications, use the inner before (constructor's leading space)
+         and outer after (trailing space on the whole application) for round-tripping */
+      Variant(
+        ctr,
+        {
+          ids: ctr_ty.annotation.ids @ ids_ap,
+          secondary: (fst(ctr_ty.annotation.secondary), outer_after),
+        },
+        Some(u),
+      )
+    | None => BadEntry(t)
+    }
+  | (None, _) => BadEntry(t)
+  };
 
 /* The token of a single-token form (grout's pseudo-token " " excluded):
    the lexeme an unknown-operator hole records. Label-derived, so a
