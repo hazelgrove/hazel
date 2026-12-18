@@ -93,22 +93,36 @@ module M = {
 } in
 let bad : M.Fake = 1 in
 
+# 12. A module's types, and a sum's constructors, are in scope after it #
+module Compass = {
+  type Dir = + North + East + South + West
+} in
+let start = North in
+let turn = fun (d : Dir) ->
+  case d
+  | North => East
+  | East => South
+  | South => West
+  | West => North
+  end in
+let next : Compass.Dir = turn(start) in
+
 
 # C. MODULE SIGNATURES #
 
 # Signatures use curly-brace syntax in type position: #
 # { let name : Type; ... } #
 
-# 12. Module matching its signature #
+# 13. Module matching its signature #
 module M : {let x : Int} = {let x = 42} in
 
-# 13. Empty signature #
+# 14. Empty signature #
 module M : {} = {} in
 
-# 14. Error: member type doesn't match signature #
+# 15. Error: member type doesn't match signature #
 module M : {let x : Int} = {let x = true} in
 
-# 15. Error: one matching, one non-matching member #
+# 16. Error: one matching, one non-matching member #
 module M : {
   let x : Int;
   let y : Bool
@@ -117,7 +131,7 @@ module M : {
   let y = 2
 } in
 
-# 16. Error: module is missing a required member #
+# 17. Error: module is missing a required member #
 module M : {
   let x : Int;
   let y : Bool;
@@ -127,7 +141,7 @@ module M : {
   let y = true
 } in
 
-# 17. Error: empty module missing all members #
+# 18. Error: empty module missing all members #
 module M : {
   let x : Int;
   let y : Bool
@@ -142,18 +156,18 @@ let _ : MT = {let x = 4} in
 # Modules are syntactic sugar for labeled tuples. #
 # Module signatures are sugar for labeled tuple types. #
 
-# 18. Module values are labeled tuples #
+# 19. Module values are labeled tuples #
 test () == {} end;
 test (x=1) == {let x = 1} end;
 test (x=1, y=true) == {let x = 1; let y = true} end;
 
-# 19. Signatures and tuple types are interchangeable #
+# 20. Signatures and tuple types are interchangeable #
 module Mm : {let x : Int} = {let x = 1} in
 let mt : {let x : Int} = (x=1) in
 let tm : (x=Int) = {let x = 1} in
 let tt : (x=Int) = (x=1) in
 
-# 20. Type errors work regardless of which sugar is used #
+# 21. Type errors work regardless of which sugar is used #
 module Mm : {let x : Int} = {let x = true} in
 let mt : {let x : Int} = (x=true) in
 let tm : (x=Int) = {let x = true} in
@@ -161,26 +175,26 @@ let tt : (x=Int) = (x=true) in
 
 # No width subtyping yet: signatures must be precise. #
 
-# 21. Error: extra member not allowed by signature #
+# 22. Error: extra member not allowed by signature #
 module M : {let x : Int} = {
   let x = 1;
   let y = 2
 } in
 
-# 22. Error: extra member not allowed by empty signature #
+# 23. Error: extra member not allowed by empty signature #
 module M : {} = {let x = 1} in
 
-# 23. Limitation: type declarations in signatures are ignored #
+# 24. Limitation: type declarations in signatures are ignored #
 module M : {
-  type T = Int;
-  let x : T;
-  let y : T
+  type Num = Int;
+  let x : Num;
+  let y : Num
 } = {
   let x = 4;
   let y = true
 } in
 
-# 24. Limitation: mismatched labels not caught in some cases #
+# 25. Limitation: mismatched labels not caught in some cases #
 let m : {let x : ?} = {let y = 1} in
 let m : (x=?) = (y=1) in 
 ¿

@@ -176,28 +176,16 @@ let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
   | _ => []
   };
 
-let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
-  let deduped =
-    List.fold_right(
-      ~f=
-        ((name, ty), (seen, acc)) =>
-          if (List.mem(seen, name, ~equal=String.equal)) {
-            (seen, acc);
-          } else {
-            ([name, ...seen], [(name, ty), ...acc]);
-          },
-      ~init=([], []),
-      exports,
-    )
-    |> snd;
+/* The names in `exports` must be distinct, as collect_type_defs returns
+   them: a name given twice would make a product with a duplicate label. */
+let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t =>
   Prod(
-    deduped
+    exports
     |> List.map(~f=((name, ty)) =>
          TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp
        ),
   )
   |> Typ.temp;
-};
 
 let type_exports_alias_type =
     (exports: list((Var.t, Typ.t))): option(Typ.t) =>
@@ -206,14 +194,39 @@ let type_exports_alias_type =
   | _ => Some(type_exports_type(exports))
   };
 
-/* Each type item is resolved where it is written, as statics binds it in
+/* Which kind of item defines a type export. A `type` item, whose pattern
+   is held for binding it, is also opened after the module; a nested
+   module's name stays qualified (`M.Inner.T`), so it cannot shadow an
+   outer module of the same name. */
+type type_def_item =
+  | TypeItem(TPat.t)
+  | ModuleItem;
+
+/* `ty`, read where ctx is in scope, with the module's own items so far
+   (`locals`, as ctx binds them) expanded to their definitions. */
+let expand_locals = (ctx: Ctx.t, locals: list(TyVar.t), ty: Typ.t): Typ.t =>
+  Typ.normalize(
+    ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
+    ctx,
+    ty,
+  );
+
+/* A module's type exports in order, each with the kind of item that
+   defines it (a `type` item carries its pattern, for binding sites).
+   Each type item is resolved where it is written, as statics binds it in
    the lowered body: a name shadowing one in scope is renamed, its
    definition's names refer to the latest bindings, and an unbound name is
    unknown, so no later binding outside the module can capture it. Items
    are exported under their written names, with the module's own earlier
-   items expanded. */
-let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
+   items expanded, in a recursive type and in a nested module's exports
+   too: an exported type names nothing the module itself binds, since
+   those names (some renamed, when the module defines a name twice) mean
+   nothing outside it. A name defined twice exports only its later
+   definition, so `M.T`, the opened `T` and the opened constructors all
+   agree on it. */
+let rec collect_type_defs =
+        (ctx: Ctx.t, items: list(Mod.t))
+        : list((Var.t, Typ.t, type_def_item)) =>
   items
   |> List.fold(
        ~f=
@@ -221,7 +234,8 @@ let rec collect_type_exports =
            switch (item.term) {
            | ModType(tpat, typ) =>
              switch (tpat.term) {
-             | Var(written) =>
+             /* As with a top-level `type`, a base type can't be redefined */
+             | Var(written) when !Ctx.is_base_typ(written) =>
                let (ctx_self, name, bound) =
                  Typ.bind_tvar(ctx, ~name=written, tpat, Abstract);
                let def = Typ.resolve_vars(ctx_self, typ);
@@ -229,54 +243,120 @@ let rec collect_type_exports =
                  switch (Typ.recursive_def(bound, def)) {
                  | Typ.Recursive(ty_rec) =>
                    let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
-                   (ty_rec, ty_rec);
+                   (expand_locals(ctx, locals, ty_rec), ty_rec);
                  | Typ.Plain =>
                    let def = Typ.unbound_to_unknown(ctx, def);
-                   (
-                     Typ.normalize(
-                       ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
-                       ctx,
-                       def,
-                     ),
-                     def,
-                   );
+                   (expand_locals(ctx, locals, def), def);
                  };
                let ctx =
                  Typ.bind_named(ctx, ~name, bound, Singleton(alias_ty));
                (
                  ctx,
                  [name, ...locals],
-                 [(TyVar.written(written), resolved), ...acc],
+                 [
+                   (TyVar.written(written), resolved, TypeItem(tpat)),
+                   ...acc,
+                 ],
                );
-             | _ => (ctx, locals, acc)
+             | Var(_)
+             | Invalid(_)
+             | EmptyHole
+             | MultiHole(_) => (ctx, locals, acc)
              }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
                switch (Exp.strip_wrappers(def).term) {
                | Module(inner_items) =>
-                 collect_type_exports(ctx, inner_items)
+                 collect_type_defs(ctx, inner_items)
+                 |> List.map(~f=((n, ty, _)) => (n, ty))
                  |> type_exports_alias_type
                | Var(rhs)
                | Constructor(rhs, _) =>
                  switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
                  | Some(Singleton(exports_ty)) => Some(exports_ty)
-                 | _ => None
+                 | Some(Abstract)
+                 | None => None
                  }
-               | _ => None
+               | Invalid(_)
+               | EmptyHole
+               | MultiHole(_)
+               | DynamicErrorHole(_)
+               | Deferral(_)
+               | Undefined
+               | Atom(_)
+               | DrvQuote(_)
+               | ListLit(_)
+               | Fun(_)
+               | TypFun(_)
+               | Tuple(_)
+               | Label(_)
+               | ExplicitNonlabel
+               | TupLabel(_)
+               | Dot(_)
+               | LivelitName(_)
+               | Let(_)
+               | Theorem(_)
+               | ProofObject(_)
+               | Forall(_)
+               | FixF(_)
+               | TyAlias(_)
+               | Use(_)
+               | Ap(_)
+               | TypAp(_)
+               | DeferredAp(_)
+               | If(_)
+               | Seq(_)
+               | Test(_)
+               | HintedTest(_)
+               | Filter(_)
+               | Closure(_)
+               | Parens(_)
+               | Projector(_)
+               | Cons(_)
+               | ListConcat(_)
+               | UnOp(_)
+               | BinOp(_)
+               | BuiltinFun(_)
+               | Match(_)
+               | TupleExtension(_)
+               | Asc(_)
+               | ModuleExp(_) => None
                };
              switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
+               /* The nested module's types were resolved here, so they may
+                  name this module's earlier items. */
+               let exports_ty = expand_locals(ctx, locals, exports_ty);
                let local = TyVar.of_written(name);
                let ctx =
                  Typ.extend_alias(ctx, local, MPat.rep_id(mp), exports_ty);
-               (ctx, [local, ...locals], [(name, exports_ty), ...acc]);
-             | _ => (ctx, locals, acc)
+               (
+                 ctx,
+                 [local, ...locals],
+                 [(name, exports_ty, ModuleItem), ...acc],
+               );
+             | ([], _)
+             | ([_, _, ..._], _)
+             | ([_], None) => (ctx, locals, acc)
              };
-           | _ => (ctx, locals, acc)
+           | ModLet(_)
+           | ModExp(_)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => (ctx, locals, acc)
            },
        ~init=(ctx, [], []),
      )
-  |> (((_, _, acc)) => List.rev(acc));
+  /* Latest first: keep the first occurrence of each name, reversing back. */
+  |> (
+    ((_, _, acc)) =>
+      List.fold(
+        acc, ~init=([], []), ~f=((seen, kept), (name, _, _) as def) =>
+        List.mem(seen, name, ~equal=String.equal)
+          ? (seen, kept) : ([name, ...seen], [def, ...kept])
+      )
+      |> snd
+  );
 
 /* Ascribe a module `let` pattern with its expected type from the signature
    (`ana_labels`). For function shorthands (`f(x)`), annotate the function
