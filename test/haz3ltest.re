@@ -40,6 +40,7 @@ let (suite, exit_with_test_status) =
       Test_MakeTerm.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
+      Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
