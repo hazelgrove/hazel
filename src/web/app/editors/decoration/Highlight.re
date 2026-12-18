@@ -695,25 +695,61 @@ let indicated_refractor =
   );
 };
 
+/* Whether every piece rows_of_segment would ask the layout for has one.
+   The walk is rows_of_segment's own: into a tile's children, never into a
+   projector's syntax or a splice's content, and past linebreaks. A term
+   under a projector fails it at its first piece, whatever kind that is (a
+   hole is grout, with no tile to ask); a laid-out term passes at every
+   depth, since Measured lays out a tile's children along with the tile. */
+let rec laid_out = (~measured: Measured.t, segment: Segment.t): bool =>
+  List.for_all(
+    (p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        Option.is_some(Measured.find_shards_by_id(t.id, measured))
+        && List.for_all(laid_out(~measured), t.children)
+      | Projector(p) => Option.is_some(Measured.find_pr_opt(p, measured))
+      | Splice(_) => true
+      | Grout(g) => Option.is_some(Measured.find_by_id_quiet(g.id, measured))
+      | Secondary(w) =>
+        Secondary.is_linebreak(w)
+        || Option.is_some(Measured.find_by_id_quiet(w.id, measured))
+      },
+    segment,
+  );
+
 let color =
     (
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       clss: list(string),
       id: Id.t,
-    ) =>
+    ) => {
+  let measured = CachedSyntax.measured(syntax);
   switch (TermData.segment(id, syntax.term_data)) {
-  | Some(segment) =>
+  /* A term under a projector has no layout of its own: the projector draws
+     its widget in the term's place. The explainer asks for such terms when
+     the caret is on a livelit (its name and its model, colored), and asking
+     a piece with no layout for its place failed the whole view
+     (find_shards: sel_of_tile). There is nothing to color there. */
+  /* The guard is broad on purpose (2810/F1): a piece with no layout, at any
+     depth and whatever the cause, yields no highlight rather than an
+     exception. That can hide a genuine measurement bug as a missing
+     highlight; an overlay failing the whole view was judged the worse of
+     the two. */
+  | Some(segment) when laid_out(~measured, segment) =>
     of_segment(
-      ~measured=CachedSyntax.measured(syntax),
+      ~measured,
       ~shape_map=syntax.shape_map,
       ~font_metrics,
       ~shape_init=Some(Convex),
       ~clss,
       segment,
     )
+  | Some(_)
   | None => []
   };
+};
 
 /* per-id range memo for the pending-eval highlight: incr_eval runs on
    every streamed chunk, but ranges change only with the measured/term_data
