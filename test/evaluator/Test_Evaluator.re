@@ -56,4 +56,5 @@ let tests =
     Test_ListFoldLibrary.tests,
     Test_Focus.tests,
     Test_FullBeta.tests,
+    Test_EvaluateStep.tests,
   ];

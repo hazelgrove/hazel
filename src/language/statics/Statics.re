@@ -5420,6 +5420,7 @@ and proof_to_info_map =
     let (_, replacement, m) = go_exp(replacement, m);
     add(AlgebriteStep(replacement), m);
   | EvalStep => add(EvalStep, m)
+  | Evaluate => add(Evaluate, m)
   | Focus({index, selector, body}) =>
     /* The selector is a pattern over the goal. It may use the wildcards
        `$e` and `$v`, which `is_in_filter` allows, as in a stepper filter.

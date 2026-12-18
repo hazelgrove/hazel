@@ -806,6 +806,7 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
     | Seq(_)
     | Parens(_)
     | EvalStep
+    | Evaluate
     | AxiomStep(_)
     | AlgebriteStep(_)
     | Forall(_)
@@ -885,6 +886,7 @@ module Bridge = {
   let rec is_rewrite = (step: Proof.t) =>
     switch (step.term) {
     | EvalStep
+    | Evaluate
     | AxiomStep(_)
     | AlgebriteStep(_) => true
     | Focus({body, _})

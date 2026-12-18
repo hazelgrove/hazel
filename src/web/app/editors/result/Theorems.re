@@ -406,6 +406,7 @@ module Export = {
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep
+    | Evaluate
     | Focus(_)
     | Cases(_)
     | Induction(_)

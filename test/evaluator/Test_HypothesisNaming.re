@@ -82,7 +82,8 @@ let rec find_revert = (p: Proof.t): option(Proof.t) =>
   | MultiHole(_)
   | AxiomStep(_)
   | AlgebriteStep(_)
-  | EvalStep => None
+  | EvalStep
+  | Evaluate => None
   | Focus({body, _}) => find_revert(body)
   };
 

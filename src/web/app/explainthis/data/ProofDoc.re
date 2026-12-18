@@ -233,6 +233,23 @@ let eval_step: Simple.t = {
   ],
 };
 
+let evaluate: Simple.t = {
+  group_id: ProofEvaluateStep,
+  form_id: ProofEvaluateStep,
+  abstract: ([mk_evaluate([])], []),
+  explanation: "Takes evaluation steps anywhere in the goal, or in the focused part inside an `at`, until none applies: as many `step`s as it takes, recursive calls included. Parts stuck on a variable stay as they are. The step is refused if nothing steps, and adds no side condition.",
+  examples: [
+    {
+      sub_id: ProofEvaluate1,
+      term:
+        mk_example(
+          "let double = fun n -> n + n in theorem t = double(2) + 1 == 5 proof evaluate in 0",
+        ),
+      message: "Unfolds `double`, adds, and compares: the goal becomes `true`.",
+    },
+  ],
+};
+
 let focus = (~selector_id: Id.t, ~body_id: Id.t): Simple.t => {
   let (sl, bd) = (exp("selector"), proof("steps"));
   {
@@ -656,6 +673,7 @@ let rec single = (p: Proof.t): Simple.t =>
     };
   | AlgebriteStep(e) => algebra(~with_id=Exp.rep_id(e))
   | EvalStep => eval_step
+  | Evaluate => evaluate
   | Focus({selector, body, _}) =>
     focus(~selector_id=Exp.rep_id(selector), ~body_id=Proof.rep_id(body))
   | Cases(scrut, _cases) => cases(~scrut_id=Exp.rep_id(scrut))

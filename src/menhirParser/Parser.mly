@@ -569,7 +569,11 @@ proof:
     | REWRITE; eq = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; END { ProofAxiomWith(eq, v, i) }
     | REWRITELEFT; eq = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; END { ProofAxiomRevWith(eq, v, i) }
     | ALGEBRA; e = exp; END { ProofAlgebrite(e) }
-    | x = IDENT { if String.equal x "step" then ProofEval else failwith ("Parse error: not a proof step: " ^ x) }
+    | x = IDENT {
+        match x with
+        | "step" -> ProofEval
+        | "evaluate" -> ProofEvaluate
+        | _ -> failwith ("Parse error: not a proof step: " ^ x) }
     | AT; sel = exp; DO; pf = proof; END { ProofFocus(None, sel, pf) }
     | AT; sel = exp; INDEX; n = INT; DO; pf = proof; END { ProofFocus(Some(Bigint.to_int_exn n), sel, pf) }
     | CASES; e = exp; cases = list(prul); END { ProofCases(e, cases) }

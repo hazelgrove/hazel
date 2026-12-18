@@ -128,6 +128,7 @@ module Terms = {
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep
+    | Evaluate
     | Focus(_) => None
     };
 };
@@ -230,6 +231,7 @@ module Patches = {
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep
+    | Evaluate
     | Focus(_)
     | Forall(_)
     | Assume(_)
@@ -267,6 +269,7 @@ module Patches = {
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep
+    | Evaluate
     | Focus(_)
     | Forall(_)
     | Assume(_)

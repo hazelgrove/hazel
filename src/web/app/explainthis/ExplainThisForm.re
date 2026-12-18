@@ -168,6 +168,7 @@ type example_id =
   | ProofAxiomRevWith1
   | ProofRewrite1
   | ProofEval1
+  | ProofEvaluate1
   | ProofFocus1
   | ProofFocus2
   | ProofCases1
@@ -343,6 +344,7 @@ type form_id =
   | ProofAxiomRevStep
   | ProofRewriteStep
   | ProofEvalStep
+  | ProofEvaluateStep
   | ProofFocusStep
   | ProofCasesStep
   | ProofInductionStep
