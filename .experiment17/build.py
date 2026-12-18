@@ -51,6 +51,7 @@ module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adap
       };
     };'''
 elif kind=='mod':
+    s=lines(19,125)+lines(127,127)+lines(402,435)
     methods='["DefStatics"]'
     setup='let prev = ref(None); let settings = CoreSettings.on;'
     step='''prev := Some(DefStatics.calc(~settings, ~prev=?(prev^), term));
