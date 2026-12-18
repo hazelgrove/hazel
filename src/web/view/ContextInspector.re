@@ -38,7 +38,25 @@ let unfold_columns = (globals: Globals.t): int =>
 /* The caches below are by entry (entry_key), one row per entry, and a row
    holds while the entry's type stays the same object, as statics keeps an
    unchanged context's types. So a redraw prints no type again, and a big
-   context lays nothing out until an entry is opened. */
+   context lays nothing out until an entry is opened.
+
+   An entry's row outlives the entry: renamed or deleted bindings, and other
+   slides' bindings, leave theirs behind. So each cache has a bound, and
+   remember empties a full one before adding a new entry's row. The entries
+   on screen then fill it again, each printed or laid out once more. */
+let remember = (cache: Stdlib.Hashtbl.t(string, 'row), ~bound: int, key, row) => {
+  if (Stdlib.Hashtbl.length(cache) >= bound
+      && !Stdlib.Hashtbl.mem(cache, key)) {
+    Stdlib.Hashtbl.reset(cache);
+  };
+  Stdlib.Hashtbl.replace(cache, key, row);
+};
+
+/* The most rows each cache holds: several times a Gamma with the whole
+   prelude in it (about 250 entries), and more unfolded entries than fit
+   on a screen. */
+let one_line_bound = 2048;
+let laid_out_bound = 128;
 
 /* Each entry's type on one line, and whether the entry is long: too long
    for its line, so it gets a toggle. */
@@ -62,7 +80,7 @@ let on_one_line =
           Haz3lcore.Printer.of_segment(~is_single_line=true, seg),
         );
     let long = columns > line_columns;
-    Stdlib.Hashtbl.replace(one_line, key, (typ, seg, long));
+    remember(one_line, ~bound=one_line_bound, key, (typ, seg, long));
     (seg, long);
   };
 
@@ -86,7 +104,7 @@ let lay_out = (~key, ~width, typ: Language.Typ.t): Haz3lcore.Segment.t =>
            },
          )
       |> CodeViewable.lay_out(~width);
-    Stdlib.Hashtbl.replace(laid_out, key, (typ, width, seg));
+    remember(laid_out, ~bound=laid_out_bound, key, (typ, width, seg));
     seg;
   };
 
