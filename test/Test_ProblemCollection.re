@@ -378,7 +378,7 @@ let error_arms = (src: string) => {
     Web.Arms.Errors.nodes_of_id(
       ~is_warning,
       ~simple_indication,
-      ~font_metrics=Web.FontMetrics.init,
+      ~grid=Web.Grid.flat(Web.FontMetrics.init),
       ~syntax=editor.syntax,
       ~completion=Web.Arms.lazy_completion(editor.state.zipper),
       id,
@@ -443,7 +443,7 @@ let semi_arms = (src: string) => {
   List.map(semis, ~f=t =>
     Web.Arms.term(
       ~syntax=editor.syntax,
-      ~font_metrics=Web.FontMetrics.init,
+      ~grid=Web.Grid.flat(Web.FontMetrics.init),
       t,
     )
   );

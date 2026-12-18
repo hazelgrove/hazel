@@ -8,6 +8,7 @@ let view =
     (
       ~extras=?,
       ~globals: Globals.t,
+      ~grid: Grid.t,
       ~measured,
       ~term_data,
       ~buffer_ids,
@@ -24,6 +25,7 @@ let view =
       ~settings=globals.settings,
       ~shape_map,
       ~refractor_rows,
+      ~grid,
       ~font_metrics=globals.font_metrics,
       ~term_data,
       ~refine_sort,
@@ -40,6 +42,7 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   view(
     ~extras?,
     ~globals,
+    ~grid=Grid.flat(globals.font_metrics),
     ~measured=Measured.of_segment(segment, shape_map, refractor_rows),
     ~term_data,
     ~buffer_ids=[],
