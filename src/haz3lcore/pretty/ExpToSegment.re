@@ -333,7 +333,13 @@ let external_precedence_pat = (dp: Pat.t) =>
   | MultiHole(_) => Precedence.min
   };
 
-let external_precedence_typ = (tp: Typ.t) =>
+/* How a type's printed form is bounded: by delimiters of its own, or by
+   the precedence of its outermost operator. */
+type typ_bound =
+  | Delimited
+  | Bare(Precedence.t);
+
+let typ_bound = (tp: Typ.t): typ_bound =>
   switch (Typ.term_of(tp)) {
   // Indivisible forms never need parentheses around them
   | Unknown(Hole(Invalid(_)))
@@ -345,32 +351,38 @@ let external_precedence_typ = (tp: Typ.t) =>
   | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel
-  | TupLabel(_) => Precedence.max
-  | ProdProjection(_) => Precedence.dot
-  | ProdExtension(_) => Precedence.ap
+  | TupLabel(_) => Bare(Precedence.max)
+  | ProdProjection(_) => Bare(Precedence.dot)
+  | ProdExtension(_) => Bare(Precedence.ap)
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
   | ProofOf(_)
-  | List(_) => Precedence.max
+  | List(_)
+  | Prod([]) => Delimited // the atomic () unit-type token (#2296)
 
   // Other forms
-  | Prod([]) => Precedence.max // the atomic () unit-type token (#2296)
-  | Prod(_) => Precedence.comma
-  | Arrow(_, _) => Precedence.type_arrow
+  | Prod([_, ..._]) => Bare(Precedence.comma)
+  | Arrow(_, _) => Bare(Precedence.type_arrow)
   /* Empty sum prints as the atomic token Void. */
-  | Sum([]) => Precedence.max
+  | Sum([]) => Bare(Precedence.max)
   /* Loosest, deliberately: a bare sum reparses differently in most
      operator slots (Arrow(Sum(..), t) printed bare comes back as the
      sum swallowing the arrow — caught by the Menhir fuzz property), so
      Defensive mode always parenthesizes sums in operand position. */
-  | Sum(_) => Precedence.min
-  | Rec(_, _) => Precedence.let_
-  | Poly(_, _) => Precedence.let_
+  | Sum(_) => Bare(Precedence.min)
+  | Rec(_, _) => Bare(Precedence.let_)
+  | Poly(_, _) => Bare(Precedence.let_)
 
   // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | Unknown(Hole(MultiHole(_))) => Precedence.min
-  | Sig(_) => Precedence.min
+  | Unknown(Hole(MultiHole(_))) => Bare(Precedence.min)
+  | Sig(_) => Bare(Precedence.min)
+  };
+
+let external_precedence_typ = (tp: Typ.t): Precedence.t =>
+  switch (typ_bound(tp)) {
+  | Delimited => Precedence.max
+  | Bare(precedence) => precedence
   };
 
 /* Conditional parenthesization helpers.
@@ -519,13 +531,22 @@ let rec parenthesize =
     )
     |> rewrap
   | Fun(p, e, typ, n) =>
+    /* The parameter type prints as an ascription on the pattern. Folding
+       it in here, rather than in the printer, lets both printer arms (Fun
+       and Parens(Fun)) print it, and spares the printer a second
+       parenthesize_pat pass over the pattern. */
+    let p =
+      switch (typ) {
+      | None => p
+      | Some(t) => Pat.fresh(Asc(p, t |> Exp.replace_all_ids_typ))
+      };
     Fun(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
-      typ, // this typ is currently never output
+      None,
       n,
     )
-    |> rewrap
+    |> rewrap;
   | Forall(p, e) =>
     Forall(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
@@ -842,11 +863,16 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    Asc(
-      parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
-    )
-    |> rewrap
+    // Hack[Matt]: always add parens to get the arrows right, unless the
+    // type already has delimiters of its own
+    let t = parenthesize_typ(t);
+    let t =
+      switch (typ_bound(t)) {
+      | Delimited => t
+      | Bare(_) => t |> paren_typ_at(Precedence.max)
+      };
+    Asc(parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc), t)
+    |> rewrap;
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
   };
 }
@@ -2131,21 +2157,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     );
   | LivelitName(s) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, "^" ++ s))
-  | Fun(p, e, t, _) =>
+  | Fun(p, e, _, _) =>
     // TODO: Add optional newlines
+    // The parameter type was folded into p by [parenthesize].
     let id = exp |> Exp.rep_id;
-    let p =
-      switch (t) {
-      | None => p
-      | Some(t) =>
-        let t = t |> Exp.replace_all_ids_typ;
-        Pat.fresh(Asc(p, t))
-        |> parenthesize_pat(
-             ~parenthesization=settings.parenthesization,
-             ~show_ascriptions=settings.show_ascriptions,
-             ~show_filters=settings.show_filters,
-           );
-      };
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
