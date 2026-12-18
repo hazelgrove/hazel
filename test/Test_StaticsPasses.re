@@ -105,6 +105,77 @@ let corpus = (): list((string, string)) => {
   |> List.filter_map(path => Option.map(src => (path, src), read(path)));
 };
 
+/* What `hazel analyze --count-passes` prints for a program, for the test's
+   own output when a program is over its budget: the histogram, and the
+   most-analyzed source lines, one per line at its largest count. */
+let report_lines = (path: string, src: string): unit =>
+  switch (
+    PersistentZipper.parse_text(~source="statics-passes", ~root=Exp, src)
+  ) {
+  | None => ()
+  | Some(z) =>
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let measured =
+      Measured.of_segment(
+        Zipper.unselect_and_zip(~erase_buffer=true, z),
+        ProjectorCore.Shape.Map.empty,
+        Id.Map.empty,
+      );
+    let counts = Hashtbl.create(4096);
+    Statics.pass_counts := Some(counts);
+    Fun.protect(
+      ~finally=() => Statics.pass_counts := None,
+      () =>
+        ignore(
+          Statics.uexp_to_info_map(
+            ~ctx=Builtins.ctx_init(Some(Operators.default_mode)),
+            ~ancestors=[],
+            term,
+            Id.Map.empty,
+          ),
+        ),
+    );
+    let entries =
+      Hashtbl.fold((id, (n, _), acc) => [(id, n), ...acc], counts, []);
+    let hist = Hashtbl.create(16);
+    List.iter(
+      ((_, n)) =>
+        Hashtbl.replace(
+          hist,
+          n,
+          1 + Option.value(~default=0, Hashtbl.find_opt(hist, n)),
+        ),
+      entries,
+    );
+    Printf.printf("StaticsPasses: %s\n", path);
+    Hashtbl.fold((n, k, acc) => [(n, k), ...acc], hist, [])
+    |> List.sort(compare)
+    |> List.iter(((n, k)) =>
+         Printf.printf("  analyzed %4dx: %6d expressions\n", n, k)
+       );
+    let lines = Array.of_list(String.split_on_char('\n', src));
+    let seen = Hashtbl.create(16);
+    let shown = ref(0);
+    List.filter(((_, n)) => n > 3, entries)
+    |> List.sort(((_, a), (_, b)) => compare(b, a))
+    |> List.iter(((id, n)) =>
+         switch (Measured.find_by_id(id, measured)) {
+         | Some({origin, _})
+             when !Hashtbl.mem(seen, origin.row) && shown^ < 60 =>
+           Hashtbl.add(seen, origin.row, ());
+           incr(shown);
+           let text =
+             origin.row < Array.length(lines)
+               ? String.trim(lines[origin.row]) : "";
+           let text =
+             String.length(text) > 90
+               ? String.sub(text, 0, 90) ++ "..." : text;
+           Printf.printf("  %4dx  line %4d  %s\n", n, origin.row + 1, text);
+         | _ => ()
+         }
+       );
+  };
+
 /* KNOWN MULTIPLIERS: each alone, and two nested. */
 
 let analyzed = (src: string): passes =>
@@ -258,6 +329,7 @@ let corpus_case = () => {
             float_of_int(p.total) /. float_of_int(max(p.expressions, 1));
           let budget = budget_of(path);
           if (p.most > budget) {
+            report_lines(path, src);
             Some(
               Printf.sprintf(
                 "%s: an expression analyzed %dx, budget %dx",

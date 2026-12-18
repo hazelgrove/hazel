@@ -1,0 +1,109 @@
+name: Game tests, timed
+# A diagnostic, not a gate (ticket 1075, 2026-12-18): the Full tests job on trial/994-pinball-livelit is killed at its
+# 100 minutes and prints nothing of the suite (CI run 50159667040), so its failures and its slow tests are hidden.
+# This runs the same `make ci` three ways, each output line stamped with the clock (test/run_node.sh, HAZEL_STAMP):
+#   - in parts, by suite name (HAZEL_TEST_FILTER), side by side, so every test's time is known within the hour;
+#   - whole, as checks.yml's Full tests does, with room to finish;
+#   - whole without the coverage instrumentation, to say what that costs.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "trial/1075-game-tests" ]
+
+jobs:
+  timed:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 190
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: rows-and-passes
+            filter: '^(HeadlessRows|StaticsPasses)$'
+          - part: hazel-jit
+            filter: '^HazelJit'
+          - part: a-to-g
+            filter: '^[A-G]'
+          - part: the-rest
+            filter: '^[^A-HS]'
+          - part: other-h-and-s
+            filter: '^H[^ae]|^Ha[^z]|^Haz[^e]|^Haze[^l]|^Hazel[^J]|^HazelJ[^i]|^He[^a]|^Hea[^d]|^S[^t]|^St[^a]|^Sta[^t]|^Stat[^i]|^Stati[^c]|^Static[^s]|^Statics[^P]|^StaticsP[^a]|^Statics$'
+          - part: whole
+            filter: ''
+          - part: whole-no-coverage
+            filter: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: The runner
+        run: |
+          lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' '
+      - name: Run tests
+        env:
+          HAZEL_TEST_FILTER: ${{ matrix.filter }}
+          PART: ${{ matrix.part }}
+        run: |
+          export HAZEL_STAMP="$GITHUB_WORKSPACE/stamped.log"
+          date +%s > started.txt
+          if [ "$PART" = whole-no-coverage ]; then
+            make setup-zarith
+            dune runtest --force
+          else
+            make ci
+          fi
+        timeout-minutes: 170
+      - name: Where the time went
+        if: ${{ always() }}
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          date +%s > ended.txt
+          python3 - <<'PY' | tee timing.txt >> "$GITHUB_STEP_SUMMARY"
+          import re, os
+          part = os.environ.get("PART", "")
+          if not os.path.exists("stamped.log"):
+              print(f"## {part}: no stamped log"); raise SystemExit
+          rows, prev, first, last = [], None, None, None
+          tail = []
+          for line in open("stamped.log", encoding="utf-8", errors="replace"):
+              line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+              m = re.match(r"(\d+) (.*)", line)
+              if not m: continue
+              t, rest = int(m.group(1)), m.group(2)
+              if prev is None: prev = first = t
+              last = t
+              r = re.match(r"\s*\[(OK|FAIL|SKIP)\]\s+(.+?)\s{2,}(\d+)\s+(.*?)\.*\s*$", rest)
+              if r:
+                  rows.append((t - prev, r.group(2), r.group(3) + " " + r.group(4).strip(), r.group(1))); prev = t
+              if re.search(r"failures?!|Test Successful|tests? run", rest): tail.append(rest)
+          started = int(open("started.txt").read()) if os.path.exists("started.txt") else first
+          ended = int(open("ended.txt").read())
+          suites = {}
+          for d, s, n, k in rows: suites[s] = suites.get(s, 0) + d
+          total = sum(suites.values())
+          print(f"## {part}: {len(rows)} result lines in {len(suites)} suites, {total / 60:.1f} minutes between them")
+          print(f"\nstep {(ended - started) / 60:.1f} minutes: {(first - started) / 60:.1f} before the first output line (the build), {(last - first) / 60:.1f} of output")
+          for t in tail: print(f"\n    {t}")
+          print("\n| suite | minutes |\n|---|---|")
+          for s, d in sorted(suites.items(), key=lambda kv: -kv[1])[:40]:
+              print(f"| {s} | {d / 60:.1f} |")
+          print("\n| test | suite | seconds | result |\n|---|---|---|---|")
+          for d, s, n, k in sorted(rows, reverse=True)[:60]:
+              print(f"| {n} | {s} | {d} | {k} |")
+          print("\n| failed | suite |\n|---|---|")
+          for d, s, n, k in rows:
+              if k == "FAIL": print(f"| {n} | {s} |")
+          PY
+          cat timing.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: game-tests-timed-${{ matrix.part }}
+          path: |
+            timing.txt
+            stamped.log
+            _build/default/test/junit_tests*.xml
+          if-no-files-found: ignore

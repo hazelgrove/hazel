@@ -457,9 +457,27 @@ let survey = (~root=Sort.Exp, ~sample=1, ~name: string, src: string): survey => 
   /* and every item the walk expects has its row */
   let shown = O.row_ids(outline);
   Id.Map.iter(
-    (id, _) =>
+    (id, w) =>
       if (!Id.Map.mem(id, shown)) {
-        note("a term " ++ Id.show(id), ["has no row"]);
+        /* which row the walk expected: its kind and where its source starts */
+        let kind =
+          switch (w) {
+          | Headless(_) => "a statement or result"
+          | Def(_) => "a definition"
+          | Module(_) => "a module"
+          | Shut => "a use"
+          };
+        let source =
+          switch (text_of(span(id))) {
+          | t =>
+            let t = String.map(c => c == '\n' ? ' ' : c, t);
+            String.length(t) > 100 ? String.sub(t, 0, 100) ++ "..." : t;
+          | exception _ => "?"
+          };
+        note(
+          "a term " ++ Id.show(id),
+          ["has no row (" ++ kind ++ "): " ++ source],
+        );
       },
     wants,
   );
@@ -562,8 +580,20 @@ let corpus = () => {
   let (rows, projected, broken) =
     List.fold_left(
       ((rows, projected, broken), (name, root, sample, src)) => {
+        let t0 = Sys.time();
         let s = survey(~root, ~sample, ~name, src);
         report(s);
+        /* where the time goes: the slow programs, by name */
+        let dt = Sys.time() -. t0;
+        if (dt > 5.) {
+          Printf.printf(
+            "HeadlessRows: %s took %.0f s for %d rows (%d characters)\n",
+            name,
+            dt,
+            s.rows,
+            String.length(src),
+          );
+        };
         (
           rows + s.rows,
           projected + s.projected,
