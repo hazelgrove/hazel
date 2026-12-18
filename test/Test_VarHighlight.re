@@ -547,6 +547,81 @@ let test_ctr_pat_in_case =
     },
   );
 
+/* Find InfoExp entries for the label [name] of a Dot (the x in M.x) */
+let find_dot_labels =
+    (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoExp({
+        user_term: {term: Dot(_, {term: Label(l), _} as label), _},
+        _,
+      })
+        when String.equal(l, name) =>
+      let id = Exp.rep_id(label);
+      switch (Statics.Map.lookup(id, info_map)) {
+      | Some(label_info) => [(id, label_info), ...acc]
+      | None => acc
+      };
+    | _ => acc
+    }
+  );
+
+let test_module_member =
+  test_case(
+    "Module member: binding and path uses (M.x) highlight each other",
+    `Quick,
+    () => {
+      let exp = parse_exp("module M = { let x = 1; let y = x } in M.x + M.x");
+      let info_map = statics(exp);
+      let (binding_id, _) =
+        Option.value_exn(find_var_binding(info_map, "x"));
+      let members = find_dot_labels(info_map, "x");
+      check(int, "found two M.x uses", 2, List.length(members));
+      let (inner_ref_id, _) = List.hd_exn(find_var_refs(info_map, "x"));
+      /* The path uses (M.x) reference the binding, as does the use inside
+         the module */
+      let referencing =
+        Statics.Map.ids_referencing_binding(info_map, binding_id);
+      List.iter(
+        ~f=
+          id =>
+            check(
+              bool,
+              "references the binding: " ++ Id.to_string(id),
+              true,
+              Id.Set.mem(referencing, id),
+            ),
+        [inner_ref_id, ...List.map(~f=fst, members)],
+      );
+      /* A path use highlights the binding and the other uses */
+      List.iter(
+        ~f=
+          ((_, member_info)) => {
+            let ids = highlight_ids(info_map, member_info);
+            check(bool, "highlights binding", true, has_id(ids, binding_id));
+            check(
+              bool,
+              "highlights inner use",
+              true,
+              has_id(ids, inner_ref_id),
+            );
+            List.iter(
+              ~f=
+                ((other_id, _)) =>
+                  check(
+                    bool,
+                    "highlights path use " ++ Id.to_string(other_id),
+                    true,
+                    has_id(ids, other_id),
+                  ),
+              members,
+            );
+          },
+        members,
+      );
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
@@ -565,5 +640,6 @@ let tests = (
     test_ctr_def_to_uses,
     test_ctr_ref_to_siblings,
     test_ctr_pat_in_case,
+    test_module_member,
   ],
 );

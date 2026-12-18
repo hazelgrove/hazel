@@ -594,6 +594,7 @@ module type ExpressionStatics = {
       ~inferred_label: option(string)=?,
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
+      ~label_site: option(Id.t)=?,
       ~mark_mismatch: bool=?,
       Map.t
     ) =>

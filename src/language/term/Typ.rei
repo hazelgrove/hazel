@@ -92,6 +92,7 @@ let strip_wrappers: t => t;
 let match_tup_optional_label: t => option((option(string), t));
 
 let match_tup_label: t => option((string, t));
+let label_site: (list(t), string) => option(Id.t);
 
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
