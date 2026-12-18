@@ -1318,8 +1318,8 @@ let shrink_and_convert_group = {
             false,
             List.mem(
               ~equal=Poly.equal,
-              shrinks(shrink_pat, ExplicitNonlabel: pat),
-              ExplicitNonlabel,
+              shrinks(shrink_pat, ExplicitNonlabelPat: pat),
+              ExplicitNonlabelPat,
             ),
           );
           check(
@@ -1328,8 +1328,8 @@ let shrink_and_convert_group = {
             false,
             List.mem(
               ~equal=Poly.equal,
-              shrinks(shrink_typ, ExplicitNonlabel: typ),
-              ExplicitNonlabel,
+              shrinks(shrink_typ, ExplicitNonlabelType: typ),
+              ExplicitNonlabelType,
             ),
           );
         },

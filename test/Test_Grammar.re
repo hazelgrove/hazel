@@ -4,7 +4,7 @@ let qcheck_map_annotation_test =
   QCheck.Test.make(
     ~name="Map annotation to something and back",
     ~count=100,
-    MenhirParser.AST.arb_exp(7),
+    MenhirParser.AST.arb_exp_full(),
     exp => {
       let indicated_exp = MenhirParser.Conversion.Exp.of_menhir_ast(exp);
       let core_exp =
@@ -20,6 +20,65 @@ let qcheck_map_annotation_test =
       );
     },
   );
+
+/* The full generator reaches every Menhir AST constructor except the ones
+   it switches off with [@weight 0], and each draw starts from a fresh list
+   budget and leaves the shared one as it found it. */
+let full_generator_coverage = () => {
+  let switched_off = [
+    "ProofObject",
+    "ProofOfType",
+    "BinHole",
+    "BinHolePat",
+    "BinHoleTyp",
+    "BinHoleTPat",
+  ];
+  let generated =
+    String.split(
+      ~on=' ',
+      "ParenExp Atom Var LivelitName Constructor ListExp TupleExp BinExp UnOp "
+      ++ "Let Theorem Fun ForallExp CaseExp Label ExplicitNonlabel TupLabel "
+      ++ "Dot ApExp PipelineExp FixF Asc EmptyHole Filter BuiltinFun "
+      ++ "Undefined Seq Test HintedTest Deferral TypFun Cons ListConcat If "
+      ++ "InvalidExp TypAp DynamicErrorHole TyAlias Use IndicationExp "
+      ++ "TupleExtension Module ModuleExp ParenPat AscPat EmptyHolePat "
+      ++ "WildPat AtomPat VarPat ConstructorPat TuplePat ConsPat ListPat ApPat "
+      ++ "InvalidPat TupLabelPat LabelPat IndicationPat ExplicitNonlabelPat "
+      ++ "ParenTyp IntType SIntType StringType FloatType BoolType NatType "
+      ++ "VoidType SumTyp UnknownType TupleType ArrayType ArrowType TypVar "
+      ++ "InvalidTyp PolyType RecType LabelType ExplicitNonlabelType "
+      ++ "TupLabelType IndicationTyp ProdProjection ProdExtension Sig Variant "
+      ++ "BadEntry InvalidTPat EmptyHoleTPat VarTPat ModItemLet ModItemType "
+      ++ "ModItemExp ModItemModule SigItemLet SigItemType",
+    );
+  /* Every atom of the sexp: constructor names, plus payloads, which are
+     never one of the names above. */
+  let seen = Hash_set.create((module String));
+  let rec walk: Sexplib.Sexp.t => unit =
+    fun
+    | Atom(a) => Hash_set.add(seen, a)
+    | List(l) => List.iter(~f=walk, l);
+  let rand = Stdlib.Random.State.make([|42|]);
+  let budget = MenhirParser.AST.ppx_size_budget^;
+  for (_ in 1 to 3000) {
+    QCheck.Gen.generate1(~rand, MenhirParser.AST.gen_exp_full())
+    |> MenhirParser.AST.sexp_of_exp
+    |> walk;
+  };
+  check(int, "shared list budget", budget, MenhirParser.AST.ppx_size_budget^);
+  check(
+    list(string),
+    "never generated",
+    [],
+    List.filter(~f=c => !Hash_set.mem(seen, c), generated),
+  );
+  check(
+    list(string),
+    "generated despite [@weight 0]",
+    [],
+    List.filter(~f=Hash_set.mem(seen), switched_off),
+  );
+};
 
 /*
  * Constructs a sample expression from a given class expression.
@@ -208,6 +267,11 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
 let tests = (
   "Grammar",
   [
+    test_case(
+      "The full generator reaches every constructor",
+      `Quick,
+      full_generator_coverage,
+    ),
     test_case(
       "Expression classes are correct",
       `Quick,
