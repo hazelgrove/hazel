@@ -543,6 +543,23 @@ let insertion_tests = [
     ~acts=mk({|1 ¦|}) @ [Insert({|"|})],
     ~goal={|1 ~"¦"|},
   ),
+  /* Negative exponents typed char by char (the editor's Insert/paste path):
+   * the `-` must stay in the number, so no operator grout appears. */
+  test(
+    ~name="Type float with negative exponent",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e-5"),
+    ~goal={|1e-5¦|},
+  ),
+  test(
+    ~name="Type float with fraction and negative exponent",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("1.e-5"),
+    ~goal={|1.e-5¦|},
+  ),
+  test(
+    ~name="Type exponent-like name minus name stays subtraction",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e-x"),
+    ~goal={|1e-~x¦|},
+  ),
   test(
     ~name="Insert char at end of token",
     ~acts=mk({|fo¦|}) @ [Insert("o")],
