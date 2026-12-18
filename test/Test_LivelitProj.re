@@ -74,12 +74,16 @@ let parens = (e: Exp.t): Exp.t => Exp.fresh(Parens(e));
 /* The model of the livelit application in an Any, or None if it is not one. */
 let model_of = (any: Any.t): option(Exp.t) =>
   switch (any) {
-  | Exp({term, _}) =>
-    switch (LivelitProj.Shape.livelit_app(term)) {
-    | Some((_, model)) => Some(model)
-    | None => None
-    }
-  | _ => None
+  | Exp(e) => Option.map(LivelitProj.Shape.livelit_app(e), ~f=snd)
+  | Pat(_)
+  | Typ(_)
+  | Rul(_)
+  | TPat(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Drv(_)
+  | Any () => None
   };
 
 let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
@@ -144,7 +148,7 @@ let tests = (
             bool,
             "livelit_app finds it",
             true,
-            Option.is_some(LivelitProj.Shape.livelit_app(user_term.term)),
+            Option.is_some(LivelitProj.Shape.livelit_app(user_term)),
           )
         | _ => fail("no expression statics at the projector")
         };
@@ -165,7 +169,7 @@ let tests = (
         true,
         Option.is_none(
           LivelitProj.Shape.livelit_app(
-            Ap(Forward, Exp.fresh(Var("f")), int_lit(1)),
+            Exp.fresh(Ap(Forward, Exp.fresh(Var("f")), int_lit(1))),
           ),
         ),
       )

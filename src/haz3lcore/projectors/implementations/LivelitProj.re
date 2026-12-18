@@ -8,17 +8,60 @@ open Language;
 module Shape = {
   /* The statics at the projector's id describe the Projector node itself,
      and a slide's ^^livelit(...) invoke adds a Parens layer, so look
-     through both to find the application. This is the single definition of
+     through both (Exp.strip_wrappers). This is the single definition of
      what a livelit application looks like: get_model and init go through
      it, and replace_in_exp below matches the same shape. */
-  let rec livelit_app =
-          (term: TermBase.Exp.term): option((string, TermBase.Exp.t)) =>
-    switch (term) {
+  let livelit_app = (e: Exp.t): option((string, Exp.t)) =>
+    switch (Exp.strip_wrappers(e).term) {
     | Ap(_dir, {term: LivelitName(llname), _}, model) =>
       Some((llname, model))
-    | Parens({term, _})
-    | Projector(_, {term, _}) => livelit_app(term)
-    | _ => None
+    | Ap(_)
+    | Parens(_)
+    | Projector(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
 
   /* Rebuild the term with the model replaced, keeping any Parens and
@@ -50,7 +93,51 @@ module Shape = {
         })
       | None => None
       }
-    | _ => None
+    | Ap(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
 
   let replace_model_term =
@@ -89,7 +176,7 @@ module M: Projector = {
 
   let get_model = (info: info) =>
     switch (info.statics) {
-    | Some(InfoExp({user_term, _})) => livelit_app(user_term.term)
+    | Some(InfoExp({user_term, _})) => livelit_app(user_term)
     | Some(InfoDrv(_))
     | Some(InfoPat(_))
     | Some(InfoTyp(_))
@@ -103,8 +190,8 @@ module M: Projector = {
 
   let init = (any: Language.Any.t) =>
     switch (any) {
-    | Exp({term, _}) =>
-      switch (livelit_app(term)) {
+    | Exp(e) =>
+      switch (livelit_app(e)) {
       | Some(_) => Some()
       | None => None
       }
