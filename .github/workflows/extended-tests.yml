@@ -264,17 +264,18 @@ jobs:
               return m ? decode(m[1]) : '';
             };
 
-            // What went wrong, read from the body rather than the tag.
-            // junit_alcotest writes `failure` only for OCaml's Failure (an
-            // alcotest check) and `error` for every other exception -- and
-            // QCheck reports a counterexample by raising Test_fail, so a
-            // property's counterexample arrives as an `error` too. QCheck's
-            // printers word the two property outcomes distinctly ("failed on
-            // >= N cases", "raised exception ... on"); anything else under
-            // `error` is a crash outside any property. \s rather than ' '
-            // because Format may break the line between the words.
+            // What went wrong, read from the body: junit's tag says almost
+            // nothing here. junit_alcotest writes `failure` only for OCaml's
+            // Failure and `error` for every other exception, and neither
+            // library this suite uses raises Failure: Alcotest's check and
+            // fail raise Check_error (printed "Alcotest assertion failure"),
+            // and QCheck reports a property failure by raising Test_fail or
+            // Test_error. Each library's printer words its outcome
+            // distinctly, so the body is what tells them apart; anything
+            // else is a crash outside any test's own check. \s rather than
+            // ' ' because Format may break the line between the words.
             const kindOf = (tag, detail) => {
-              if (tag === 'failure') return 'check';
+              if (tag === 'failure' || /\bAlcotest assertion failure\b/.test(detail)) return 'check';
               if (/\bfailed\s+on\s+\u2265\s*\d+\s+cases/.test(detail)) return 'counterexample';
               if (/\braised\s+exception\b[\s\S]*\bon\b/.test(detail)) return 'exception';
               return 'crash';
@@ -408,7 +409,14 @@ jobs:
               }
             }
 
+            // What was filed, kept even if a later call fails, so that the
+            // summary can say which issues this run did reach.
             const filed = [];
+            const reached = new Set();
+            const record = (p, n, note = '') => {
+              filed.push(`#${n}: ${p.label}${note}`);
+              reached.add(p);
+            };
             let created = 0;
             try {
               // Paginated on purpose: a single page would quietly stop finding
@@ -463,24 +471,27 @@ jobs:
               const overflow = [];
               for (const p of posts) {
                 if (p.run) {
-                  filed.push(`#${await toRunIssue(p.entry)}: ${p.label}`);
+                  record(p, await toRunIssue(p.entry));
                   continue;
                 }
                 const existing = findOpen(p.marker);
-                if (existing) filed.push(`#${await comment(existing, p.entry)}: ${p.label}`);
-                else if (created < CAP) filed.push(`#${await create(p.marker, p.title, p.intro, p.entry)}: ${p.label}`);
+                if (existing) record(p, await comment(existing, p.entry));
+                else if (created < CAP) record(p, await create(p.marker, p.title, p.intro, p.entry));
                 else overflow.push(p);
               }
               if (overflow.length > 0) {
+                const these = overflow.length === 1
+                  ? 'This failing test has'
+                  : `These ${overflow.length} failing tests have`;
                 const n = await toRunIssue([
                   runLine, '',
-                  `These ${overflow.length} failing tests had no open issue and came after this` +
-                    ` run's cap of ${CAP} new issues, so they are listed here instead:`,
+                  `${these} no open issue and came after this` +
+                    ` run's cap of ${CAP} new issues, so ${overflow.length === 1 ? 'it is' : 'they are'} listed here instead:`,
                   '',
                   ...overflow.map((p) => `- ${p.label}`),
                   '', repro, artifact,
                 ].join('\n'));
-                for (const p of overflow) filed.push(`#${n}: ${p.label} (over the cap)`);
+                for (const p of overflow) record(p, n, ' (over the cap)');
               }
               core.notice(`Filed under ${filed.join(', ')}`);
             } catch (e) {
@@ -492,7 +503,6 @@ jobs:
               core.warning(
                 `Could not file the failures as issues (${e.status || '?'} ${e.message}).` +
                 ' The failing tests are written out in this job summary.');
-              filed.length = 0;
             }
 
             // Markdown throughout, through addRaw: addList would emit an HTML
@@ -501,13 +511,18 @@ jobs:
             const summary = core.summary.addRaw(
               ['### Extended Tests failures', '', runLine, ''].join('\n'), true);
             if (filed.length > 0) {
-              summary.addRaw(
-                ['Filed as issues:', '', ...filed.map((f) => `- ${f}`), '', repro].join('\n'), true);
-            } else {
-              // Filing failed, so the summary is the only record: every entry
-              // in full, counterexamples and explanations included.
-              for (const p of posts) {
+              summary.addRaw(['Filed as issues:', '', ...filed.map((f) => `- ${f}`), ''].join('\n'), true);
+            }
+            // Anything filing did not reach, because GitHub refused partway or
+            // from the start: the summary is its only record, so every entry
+            // goes in full, counterexamples and explanations included.
+            const missed = posts.filter((p) => !reached.has(p));
+            if (missed.length > 0) {
+              summary.addRaw('Not filed (GitHub refused):', true);
+              for (const p of missed) {
                 summary.addRaw([`#### ${p.label}`, '', p.entry, ''].join('\n'), true);
               }
+            } else {
+              summary.addRaw(repro, true);
             }
             await summary.write();
