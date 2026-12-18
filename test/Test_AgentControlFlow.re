@@ -810,6 +810,345 @@ let test_eval_gate_settled_dispatches = () => {
   );
 };
 
+/* -- Deleting a chat with work in flight -------------------------------- */
+
+/** Start a second chat and delete the first one. The second chat is now
+    current. Returns the agent and the deleted chat's id. */
+let delete_first_chat =
+    (
+      agent: Agent.Model.t,
+      scheduled: ref(list(Agent.Update.Action.t)),
+      ~busy_chat_id: Id.t,
+    )
+    : Agent.Model.t => {
+  let agent =
+    run_update(
+      Agent.Update.Action.ChatSystemAction(
+        ChatSystem.Update.Action.NewChat(
+          agent.prompting.system_prompt,
+          agent.prompting.dev_notes,
+        ),
+      ),
+      agent,
+      scheduled,
+    );
+  run_update(
+    Agent.Update.Action.ChatSystemAction(
+      ChatSystem.Update.Action.DeleteChat(busy_chat_id),
+    ),
+    agent,
+    scheduled,
+  );
+};
+
+let check_chat_gone = (agent: Agent.Model.t, chat_id: Id.t) =>
+  check(
+    bool,
+    "deleted chat stays deleted",
+    true,
+    Option.is_none(Id.Map.find(agent.chat_system.chat_map, chat_id)),
+  );
+
+let check_not_busy = (agent: Agent.Model.t) => {
+  check(
+    bool,
+    "not awaiting a response",
+    true,
+    Option.is_none(agent.awaiting_response),
+  );
+  check(
+    bool,
+    "no compaction in progress",
+    true,
+    Option.is_none(agent.compaction_in_progress),
+  );
+  check(
+    bool,
+    "no pending dispatch",
+    true,
+    Option.is_none(agent.pending_dispatch_send),
+  );
+};
+
+let test_delete_chat_cancels_main_request = () => {
+  let agent = with_busy_main(~seq=3, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let after = delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  check_not_busy(after);
+  check(
+    bool,
+    "late reply for the deleted chat's flight is ignored",
+    true,
+    after.pending_ignore_main_reply_seq == Some(3),
+  );
+  check(
+    int,
+    "no cancel line in the remaining chat",
+    0,
+    count_substring(
+      "cancelled",
+      linear_contents(after, after.chat_system.current),
+    ),
+  );
+};
+
+let test_late_text_reply_for_deleted_chat = () => {
+  let agent = with_busy_main(~seq=1, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let after_delete =
+    delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  let remaining = after_delete.chat_system.current;
+  let after =
+    run_update(
+      Agent.Update.Action.HandleLLMResponse(
+        mk_reply(~content="late_text_for_deleted_chat", []),
+        deleted,
+        1,
+        0,
+      ),
+      after_delete,
+      scheduled,
+    );
+  let after = drain_scheduled(after, scheduled, ~max_rounds=8);
+  check_chat_gone(after, deleted);
+  check_not_busy(after);
+  check(
+    bool,
+    "ignore flag consumed by the late reply",
+    true,
+    Option.is_none(after.pending_ignore_main_reply_seq),
+  );
+  check(
+    int,
+    "late text not appended to the remaining chat",
+    0,
+    count_substring(
+      "late_text_for_deleted_chat",
+      linear_contents(after, remaining),
+    ),
+  );
+};
+
+let test_late_tool_call_reply_for_deleted_chat = () => {
+  let agent = with_busy_main(~seq=1, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let after_delete =
+    delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  let tool_call: OpenRouter.Reply.Model.tool_call = {
+    id: "tc1",
+    name: "go_to",
+    args: `Assoc([]),
+  };
+  let after =
+    run_update(
+      Agent.Update.Action.HandleLLMResponse(
+        mk_reply([tool_call]),
+        deleted,
+        1,
+        0,
+      ),
+      after_delete,
+      scheduled,
+    );
+  let after = drain_scheduled(after, scheduled, ~max_rounds=8);
+  check_chat_gone(after, deleted);
+  check_not_busy(after);
+};
+
+let test_late_api_error_for_deleted_chat = () => {
+  let agent = with_busy_main(~seq=2, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let after_delete =
+    delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  let remaining = after_delete.chat_system.current;
+  let after =
+    run_update(
+      Agent.Update.Action.ApiErrorResponse(
+        deleted,
+        Message.Utils.mk_api_failure_message("late_error_for_deleted_chat"),
+        Agent.MainRequest(2),
+      ),
+      after_delete,
+      scheduled,
+    );
+  let after = drain_scheduled(after, scheduled, ~max_rounds=8);
+  check_chat_gone(after, deleted);
+  check_not_busy(after);
+  check(
+    int,
+    "late error not appended to the remaining chat",
+    0,
+    count_substring(
+      "late_error_for_deleted_chat",
+      linear_contents(after, remaining),
+    ),
+  );
+};
+
+let test_retry_after_backoff_for_deleted_chat = () => {
+  let agent = with_busy_main(~seq=1, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let after_delete =
+    delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  let after =
+    run_update(
+      Agent.Update.Action.DoRetryApiSend(deleted, 0),
+      after_delete,
+      scheduled,
+    );
+  check_chat_gone(after, deleted);
+  check_not_busy(after);
+  check(
+    bool,
+    "retry consumed the ignore flag",
+    true,
+    Option.is_none(after.pending_ignore_main_reply_seq),
+  );
+};
+
+let test_late_compaction_reply_for_deleted_chat = () => {
+  let agent = with_compaction_in_flight(~seq=2, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let after_delete =
+    delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  check(
+    bool,
+    "late compaction reply for the deleted chat is ignored",
+    true,
+    after_delete.pending_ignore_compaction_reply_seq == Some(2),
+  );
+  let after =
+    run_update(
+      Agent.Update.Action.HandleCompactionLLMReply(
+        mk_reply(~content="summary_for_deleted_chat", []),
+        deleted,
+        2,
+      ),
+      after_delete,
+      scheduled,
+    );
+  check_chat_gone(after, deleted);
+  check_not_busy(after);
+  check(
+    bool,
+    "compaction ignore flag consumed",
+    true,
+    Option.is_none(after.pending_ignore_compaction_reply_seq),
+  );
+};
+
+let test_delete_chat_in_dispatch_gap = () => {
+  let agent = Agent.Utils.init();
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let after_phase1 =
+    run_update(
+      Agent.Update.Action.SendMessage(
+        Message.Utils.mk_user_message("gap_message"),
+        deleted,
+      ),
+      agent,
+      ref([]),
+    );
+  let after_delete =
+    delete_first_chat(after_phase1, scheduled, ~busy_chat_id=deleted);
+  let after =
+    run_update(
+      Agent.Update.Action.DispatchSend(deleted),
+      after_delete,
+      scheduled,
+    );
+  let after = drain_scheduled(after, scheduled, ~max_rounds=8);
+  check_chat_gone(after, deleted);
+  check_not_busy(after);
+};
+
+let test_send_in_remaining_chat_after_delete = () => {
+  let agent = with_busy_main(~seq=1, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let after_delete =
+    delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  let remaining = after_delete.chat_system.current;
+  let after =
+    run_update(
+      Agent.Update.Action.SendMessage(
+        Message.Utils.mk_user_message("send_after_delete"),
+        remaining,
+      ),
+      after_delete,
+      scheduled,
+    );
+  check(
+    bool,
+    "send dispatches instead of queueing",
+    true,
+    after.pending_dispatch_send == Some(remaining),
+  );
+  check(
+    bool,
+    "nothing queued",
+    true,
+    ChatSystem.Utils.find_chat(remaining, after.chat_system).
+      pending_send_queue
+    == [],
+  );
+};
+
+let test_delete_chat_flushes_queue_of_remaining_chat = () => {
+  let agent = with_busy_main(~seq=1, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let agent =
+    run_update(
+      Agent.Update.Action.ChatSystemAction(
+        ChatSystem.Update.Action.NewChat(
+          agent.prompting.system_prompt,
+          agent.prompting.dev_notes,
+        ),
+      ),
+      agent,
+      scheduled,
+    );
+  /* Sent in the new chat while the first chat's request was in flight. */
+  let agent = with_chat_queue(agent, ["queued_behind_deleted_chat"]);
+  let remaining = agent.chat_system.current;
+  let after =
+    run_update(
+      Agent.Update.Action.ChatSystemAction(
+        ChatSystem.Update.Action.DeleteChat(deleted),
+      ),
+      agent,
+      scheduled,
+    );
+  check(
+    bool,
+    "FlushPendingSend scheduled for the remaining chat",
+    true,
+    List.mem(
+      scheduled^,
+      Agent.Update.Action.FlushPendingSend(remaining),
+      ~equal=Poly.equal,
+    ),
+  );
+  let after = drain_scheduled(after, scheduled, ~max_rounds=8);
+  check(
+    int,
+    "queued message sent",
+    1,
+    count_substring(
+      "queued_behind_deleted_chat",
+      linear_contents(after, remaining),
+    ),
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
@@ -908,6 +1247,51 @@ let tests = [
         "eval gate: settled evaluation dispatches immediately",
         `Quick,
         test_eval_gate_settled_dispatches,
+      ),
+      test_case(
+        "DeleteChat: cancels the deleted chat's in-flight main request",
+        `Quick,
+        test_delete_chat_cancels_main_request,
+      ),
+      test_case(
+        "DeleteChat: late text reply for the deleted chat is dropped",
+        `Quick,
+        test_late_text_reply_for_deleted_chat,
+      ),
+      test_case(
+        "DeleteChat: late tool-call reply for the deleted chat is dropped",
+        `Quick,
+        test_late_tool_call_reply_for_deleted_chat,
+      ),
+      test_case(
+        "DeleteChat: late API error for the deleted chat is dropped",
+        `Quick,
+        test_late_api_error_for_deleted_chat,
+      ),
+      test_case(
+        "DeleteChat: API retry after backoff for the deleted chat is dropped",
+        `Quick,
+        test_retry_after_backoff_for_deleted_chat,
+      ),
+      test_case(
+        "DeleteChat: late compaction reply for the deleted chat is dropped",
+        `Quick,
+        test_late_compaction_reply_for_deleted_chat,
+      ),
+      test_case(
+        "DeleteChat: in the phase-1/phase-2 gap cancels the pending dispatch",
+        `Quick,
+        test_delete_chat_in_dispatch_gap,
+      ),
+      test_case(
+        "DeleteChat: sending in the remaining chat is not blocked",
+        `Quick,
+        test_send_in_remaining_chat_after_delete,
+      ),
+      test_case(
+        "DeleteChat: flushes messages queued in the remaining chat",
+        `Quick,
+        test_delete_chat_flushes_queue_of_remaining_chat,
       ),
     ],
   ),
