@@ -48,16 +48,21 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
   | _ => CoCtx.empty
   };
 
-let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
-  switch (mp.term) {
-  | Var(name) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Var(name)))
-  | Asc(inner, typ) =>
-    IdTagged.fast_copy(
-      MPat.rep_id(mp),
-      Pat.fresh(Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))),
-    )
-  | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
-  };
+/* Each module-pattern form maps to the pattern form it stands for, holes
+   included, so the expanded let's pattern carries the marks (bad token,
+   multi-hole) the module pattern would otherwise lose. */
+let rec mpat_to_pat = (mp: MPat.t): Pat.t => {
+  let pat: Pat.term =
+    switch (mp.term) {
+    | Invalid(token) => Invalid(token)
+    | EmptyHole => EmptyHole
+    | MultiHole(tms) => MultiHole(tms)
+    | Var(name) => Var(name)
+    | Asc(inner, typ) =>
+      Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))
+    };
+  IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(pat));
+};
 
 let single_bound_var = (p: Pat.t): option(Var.t) =>
   switch (Pat.bound_vars(p)) {
