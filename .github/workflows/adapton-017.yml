@@ -13,8 +13,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-hazel-toolchain
-      - name: Run the same edit sequence in each build
-        run: bash .experiment17/measure.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the allocation trace before building
+        run: |
+          node --expose-gc --trace-gc-nvp --require ./.experiment17/memory.cjs -e '
+            console.log("MEM17 probe 1 counter 0")
+            measureHeap17()
+            global.a = Array.from({length:100000}, (_,x)=>({x}))
+            measureHeap17()
+            global.b = Array.from({length:100000}, (_,x)=>({x}))
+            measureHeap17()' 2>&1 | python3 .experiment17/space.py
+      - name: Run the same edit sequence for space in each build
+        run: SPACE_ONLY=1 bash .experiment17/measure.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

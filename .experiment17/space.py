@@ -10,6 +10,8 @@ for line in sys.stdin:
         allocated=0
         if len(samples)==3:
             (base,_),(initial,first),(end,edits)=samples
+            if min(first,edits)<=0:
+                raise ValueError('missing allocation counters for '+current)
             print('SPACE17',current,first,initial-base,edits,end-base,flush=True)
     elif samples and len(samples)<3:
         for value in re.findall(r'\ballocated=(\d+)',line):

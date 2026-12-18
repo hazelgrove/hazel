@@ -37,6 +37,8 @@ for kind in "${builds[@]}"; do
   fi
   python3 .experiment17/build.py "$temp" "$kind"
   dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
-  HAZEL_BENCH=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test -v StaticsAdapton 2>&1 | tee "$kind.log17" | grep -v '\[SKIP\]'
+  if [ "${SPACE_ONLY:-}" != 1 ]; then
+    HAZEL_BENCH=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test -v StaticsAdapton 2>&1 | tee "$kind.log17" | grep -v '\[SKIP\]'
+  fi
   HAZEL_BENCH=1 node --expose-gc --trace-gc-nvp --stack-size=500000 --require ./.experiment17/memory.cjs --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test -v StaticsAdapton 2>&1 | python3 .experiment17/space.py | tee "$kind-space.log17"
 done
