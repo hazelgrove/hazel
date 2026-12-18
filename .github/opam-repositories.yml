@@ -1,0 +1,11 @@
+# The opam repositories CI resolves hazel.opam.locked against, each pinned to
+# a commit. The lock file fixes which package versions get installed, but not
+# their metadata, which opam-repository edits in place (#2334), so an unpinned
+# repository can break every branch overnight with no change on our side.
+#
+# Passed verbatim as setup-ocaml's `opam-repositories` input; the first entry
+# takes priority. The daily update_deps workflow bumps these alongside the lock
+# file. If you regenerate the lock file yourself (`make change-deps`), run
+# scripts/bump-opam-repositories.sh too, so CI sees the versions you locked.
+archive: git+https://github.com/ocaml/opam-repository-archive.git#8294933d5219aed12a26c2cbc8b93e2ccaeaa0e1
+default: git+https://github.com/ocaml/opam-repository.git#52953e515f60b01c6662df718c2c29ab42ad97c4
