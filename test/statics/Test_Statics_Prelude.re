@@ -108,6 +108,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
     | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
     | (Redundant, Redundant) => true
+    | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
     | (ExpectedConstructor, ExpectedConstructor) => true
     | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
     | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
