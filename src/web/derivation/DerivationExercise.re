@@ -421,17 +421,16 @@ let map_stitched = (f: (pos, 'a) => 'b, s: stitched('a)): stitched('b) => {
     |> List.mapi(~f=i => Tree.mapi(pos => Option.map(~f=f(Trees(i, pos))))),
 };
 
-let get_stitched = (pos, s: stitched('a)): 'a =>
+/* `None` when `pos` names no cell: an abbreviation node, or a position the
+   trees no longer reach (e.g. a selection that outlived a tree-shape edit). */
+let get_stitched_opt = (pos, s: stitched('a)): option('a) =>
   switch (pos) {
-  | Prelude => s.prelude
-  | Setup => s.setup
+  | Prelude => Some(s.prelude)
+  | Setup => Some(s.setup)
   | Trees(i, pos) =>
-    s.trees
-    |> List.nth_exn(_, i)
-    |> Tree.nth(_, pos)
-    |> OptUtil.value_exn(
-         ~none=Invalid_argument("DerivationExercise.get_stitched"),
-       )
+    Option.bind(List.nth(s.trees, i), ~f=tree =>
+      Option.join(Tree.nth_opt(tree, pos))
+    )
   };
 
 let put_stitched = (pos, s: stitched('a), x: 'a): stitched('a) =>
