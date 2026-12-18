@@ -150,7 +150,8 @@ type t('a) = Annotated.t('a, IdTag.t);
 /* Constructors for t('a) - wrapped terms */
 
 /* Nodes built: each term made fresh, copied or rewrapped here counts one,
-   as does each node a TermBase `map_term` rebuilds. That includes the
+   as does each node built with a `FreshGrammar` constructor (below) and
+   each node a TermBase `map_term` rebuilds. That includes the
    re-id pass `Exp.replace_all_ids` (the final result in `Evaluator.finish`,
    and each variable `Substitution.in_exp` substitutes), which walks with
    `map_term`. Read around an evaluation (Test_PerfBudgets) it is the nodes
@@ -292,5 +293,12 @@ let with_annotation_trace =
 module FreshGrammar =
   Grammar.Factory({
     type t = IdTag.t;
-    let default_value = (): IdTag.t => IdTag.fresh();
+    /* Each Grammar.Factory constructor asks for this once (whether or not
+       it was handed an annotation), so this counts one for each node built
+       through FreshGrammar: the evaluator's steps (Transition), Ascriptions
+       and the builtins build their terms this way. */
+    let default_value = (): IdTag.t => {
+      incr(built);
+      IdTag.fresh();
+    };
   });
