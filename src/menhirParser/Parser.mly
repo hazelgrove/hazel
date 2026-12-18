@@ -109,8 +109,7 @@ open AST
 %token BOOL_TYPE
 %token STRING_TYPE
 %token VOID_TYPE
-%token UNKNOWN
-%token INTERNAL
+%token UNKNOWN_INTERNAL
 
 %token IF
 %token THEN
@@ -247,6 +246,32 @@ binExp:
     | e1 = exp; b = binOp; e2 = exp { BinExp (e1, b, e2) }
     | e1 = exp; CONCAVE_HOLE; e2 = exp { BinHole (e1, e2) }
 
+(* Base-type keywords. MakeTerm reads each as its builtin type in type
+   position, as a BadEntry carrying that type after a `+` in a sum, and as
+   an ordinary constructor of the same name in exp and pat position. *)
+%inline baseTyp:
+    | INT_TYPE { ("Int", IntType) }
+    | SINT_TYPE { ("SInt", SIntType) }
+    | NAT_TYPE { ("Nat", NatType) }
+    | FLOAT_TYPE { ("Float", FloatType) }
+    | BOOL_TYPE { ("Bool", BoolType) }
+    | STRING_TYPE { ("String", StringType) }
+    | VOID_TYPE { ("Void", VoidType) }
+
+(* Words the lexer reserves for forms the editor only knows in other
+   sorts (poly and rec are type binders, named_fun is menhir-only). Where
+   a variable can start, the editor reads each as an ordinary variable.
+   The closers `then` and `end` are NOT here even though the editor also
+   reads them as variables at the top level: it does so only when no
+   enclosing form is waiting for that closer (`case x | _ => end end` is
+   a match followed by a stray `end`), a context LR(1) cannot see, so
+   menhir rejects them and the slow parse handles them. *)
+%inline varName:
+    | v = IDENT { v }
+    | POLY { "poly" }
+    | REC { "rec" }
+    | NAMED_FUN { "named_fun" }
+
 label:
     | l = IDENT { l }
     | l = QUOTED_LABEL { l }
@@ -268,48 +293,62 @@ tupTypeEntry:
     | i = CONSTRUCTOR_IDENT { Variant(i, None) }
     | QUESTION { BadEntry(UnknownType(EmptyHole)) }
 
+(* A sum entry: a constructor variant, or a base-type keyword the editor
+   reads as that builtin type (a BadEntry). Also the head of a sum without
+   a leading plus; `1 : Int + 2` is still an addition because expression
+   ascription takes expAscTyp, which has no top-level sum. *)
+%inline sumEntry:
+    | s = sumTerm { s }
+    | b = baseTyp { BadEntry(snd b) }
 
 // We don't support sum types without the leading plus in the parser syntax
 sumTyp:
-    | PLUS; s = sumTerm; { [s] } %prec SUM_TYP
-    | PLUS; s = sumTerm; t = sumTyp { [s] @ t } 
+    | PLUS; s = sumEntry; { [s] } %prec SUM_TYP
+    | PLUS; s = sumEntry; t = sumTyp { [s] @ t } 
     
-typ:
+(* Every type form except a top-level sum. `self` is the nonterminal
+   for operands on the spine (arrow, hole, extension, projection and
+   binder-body operands), so a sum may appear there only if `self` allows
+   one; delimited operands are always a full `typ`. *)
+%inline typForms(self):
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
     | T_TYP; s = STRING { InvalidTyp(s) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
-    | VOID_TYPE { VoidType }
-    | UNKNOWN; INTERNAL { UnknownType(Internal) }
+    | b = baseTyp { snd b }
+    | UNKNOWN_INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     | UNIT { TupleType([]) }
-    | POLY; a = tpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
+    | POLY; a = tpat; DASH_ARROW; t = self { PolyType(a, t) } %prec BINDER_BODY
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
-    | t1 = typ; DASH_ARROW; t2 = typ { ArrowType(t1, t2) }
-    | t1 = typ; CONCAVE_HOLE; t2 = typ { BinHoleTyp(t1, t2) }
-    | s = sumTyp; { SumTyp(s) }
-    (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`. The bare-
-       constructor head is spelled out so LR can distinguish it from
-       TypVar by the PLUS lookahead. *)
-    | c = CONSTRUCTOR_IDENT; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp([Variant(c, None)] @ rest) }
-    (* General no-lead head (covers Ctor(args) + … ; the bare-ctor head
-       above stays explicit so LR distinguishes it from TypVar). *)
-    | s1 = sumTerm; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp([s1] @ rest) }
-    | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
+    | t1 = self; DASH_ARROW; t2 = self { ArrowType(t1, t2) }
+    | t1 = self; CONCAVE_HOLE; t2 = self { BinHoleTyp(t1, t2) }
+    | REC; c=tpat; DASH_ARROW; t = self { RecType(c, t) } %prec BINDER_BODY
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
     | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(LabelType(l), t)])) }
     | OPEN_PAREN; WILD; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(ExplicitNonlabel, t)])) }
-    | t1 = typ; TUPLE_EXTENSION; t2 = typ { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
-    | t1 = typ; DOT; t2 = typ { ProdProjection(t1, t2) }
+    | t1 = self; TUPLE_EXTENSION; t2 = self { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
+    | t1 = self; DOT; t2 = self { ProdProjection(t1, t2) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
+
+typ:
+    | t = typForms(typ) { t }
+    | s = sumTyp; { SumTyp(s) }
+    (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`, `Nat + Bool`.
+       The head is a sumEntry (a bare constructor or base type is a plain
+       type until the PLUS lookahead shifts into this production). *)
+    | s1 = sumEntry; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp([s1] @ rest) }
+
+(* The type in an expression ascription `e : T`. MakeTerm reads a `+`
+   at the top of T as the expression's addition, never as a sum, with or
+   without a leading plus (`1 : A + B` is `(1 : A) + B`, `1 : Int -> A + B`
+   is `(1 : Int -> A) + B`), so sums are only allowed here inside
+   delimiters: `1 : (A + B)`. Pattern ascriptions (`let x : A + B = …`)
+   use the full typ, as MakeTerm reads a sum there. *)
+expAscTyp:
+    | t = typForms(expAscTyp) { t }
 
 tupPatEntry:
     | p = pat {p}
@@ -335,13 +374,8 @@ nonAscriptingPat:
        (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
        parity, as in exp. *)
-    | INT_TYPE { ConstructorPat("Int", None) }
-    | SINT_TYPE { ConstructorPat("SInt", None) }
-    | NAT_TYPE { ConstructorPat("Nat", None) }
-    | FLOAT_TYPE { ConstructorPat("Float", None) }
-    | BOOL_TYPE { ConstructorPat("Bool", None) }
-    | STRING_TYPE { ConstructorPat("String", None) }
-    | p = IDENT { VarPat(p) }
+    | b = baseTyp { ConstructorPat(fst b, None) }
+    | p = varName { VarPat(p) }
     | i = INT { AtomPat (Int i) }
     | f = FLOAT { AtomPat (Float f) }
     | s = STRING { AtomPat (String s)}
@@ -379,8 +413,8 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 2 reduce/reduce
-   states, all resolved by menhir's defaults and pinned by the
+(* KNOWN CONFLICT FAMILIES: 56 shift/reduce states and 1 reduce/reduce
+   state, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
       shifts (s/r), and COLON/CONCAVE_HOLE reduce to funConsPat rather
@@ -392,11 +426,13 @@ funAscAtom:
       a nullary application of what came before. Shift continues the
       inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
       `pat ⧖ pat` productions add one each.
-   3. 4 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
-      head a sum without a leading plus. Shift continues the sum.
-   4. One r/r state between the two no-leading-plus sum productions
-      (bare-ctor head vs general head): identical semantic actions,
-      either wins.
+   3. 2 s/r states on OPEN_PAREN after a constructor ending the type
+      in a pattern `C~T` (`C~A`, `C~Void + A`): `(` could start the
+      constructor's argument type or apply the pattern. Shift continues
+      the type. Expression ascription (`e : T`) and an exp `C~T` are
+      not in this family: their type is expAscTyp, which has no
+      top-level sum, so `+` there is always the expression's
+      addition.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
 funConsPat:
     | p = nonAscriptingPat; { p }
@@ -449,12 +485,7 @@ ascTyp:
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
+    | b = baseTyp { snd b }
     | UNIT { TupleType([]) }
     | QUESTION { UnknownType(EmptyHole) }
     | t = tupleType { t }
@@ -501,21 +532,17 @@ exp:
     | b = binExp { b }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }
-    | v = IDENT { Var v }
+    | v = varName { Var v }
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position
        (HTML's Int/Float/Bool/String nodes) — MakeTerm parity. *)
-    | INT_TYPE { Constructor("Int", None) }
-    | SINT_TYPE { Constructor("SInt", None) }
-    | NAT_TYPE { Constructor("Nat", None) }
-    | FLOAT_TYPE { Constructor("Float", None) }
-    | BOOL_TYPE { Constructor("Bool", None) }
-    | STRING_TYPE { Constructor("String", None) }
+    | b = baseTyp { Constructor(fst b, None) }
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
-    | c = CONSTRUCTOR_IDENT; TILDE; t = typ;  { Constructor(c, Some(Some(t))) }
-    | e = exp; COLON; t = typ { Asc(e, t) }
+    (* Like `e : T`, a `+` after `C~T` in an exp is never a sum. *)
+    | c = CONSTRUCTOR_IDENT; TILDE; t = expAscTyp;  { Constructor(c, Some(Some(t))) }
+    | e = exp; COLON; t = expAscTyp { Asc(e, t) }
     | PROJECTOR_INVOKE; OPEN_PAREN; e = exp; CLOSE_PAREN; { e }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }

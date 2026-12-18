@@ -124,6 +124,26 @@ let menhir_maketerm_equivalent_test =
     )
   });
 
+/* The fast-path contract for inputs menhir cannot read as MakeTerm does:
+   menhir must REJECT them (so the caller falls back to the slow parse),
+   never accept them with a different tree. Passes if menhir raises or
+   agrees with MakeTerm. */
+let menhir_agrees_or_rejects_test = (name: string, actual: string) =>
+  test_case(name, `Quick, () =>
+    switch (Interface.parse_program(actual)) {
+    | exception _ => ()
+    | menhir =>
+      alco_check(
+        "Menhir accepted, so it must match MakeTerm",
+        make_term_parse(actual),
+        Grammar.map_exp_annotation(
+          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+          Conversion.Exp.of_menhir_ast(menhir),
+        ),
+      )
+    }
+  );
+
 /**
  * QCheck Test to check the equivalence of the Menhir and MakeTerm parsing.
  * We generate an expression, convert it to the core representation, convert it to a segment,
@@ -471,6 +491,137 @@ let tests =
       /* Grammar gap fills 2026-08-06: multi-param fun, fun-level type
          ascription (arrow types need parens), single-caret livelits.
          Equivalence against MakeTerm is the contract that matters. */
+      /* Words the lexer reserves (#2453). After a `+` a base-type
+         keyword is a sum entry the editor reads as that builtin type
+         (BadEntry), not a parse error; Unknown and Internal are ordinary
+         constructors except in the two-word `Unknown Internal` spelling;
+         and poly/rec/named_fun are variables where a variable can
+         start. */
+      menhir_maketerm_equivalent_test(
+        "base-type sum entries",
+        "type V = + Nat + Bool in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "every base type as a sum entry",
+        "type V = + Int + SInt + Nat + Float + Bool + String + Void in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type sum entry after a constructor head",
+        "type V = A + Nat in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type ascription before + stays an addition",
+        "1 : Int + 2",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type head of a sum without a leading plus",
+        "type V = Nat + Bool in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type head before a constructor",
+        "type V = Int + A in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type sum head in a pattern ascription",
+        "let x : Int + A = 1 in x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "variant with an argument inside a sum without a leading plus",
+        "type T = A + B(Int) + C in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Void is a constructor in exp and pat",
+        "case Void | Void => 1 end",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Unknown and Internal are ordinary constructors",
+        "type V = + Unknown + Internal in case Unknown | Internal => 1 end",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Unknown is an ordinary type name",
+        "let x : Unknown = 1 in x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "poly is a variable",
+        "let poly = 1 in poly",
+      ),
+      menhir_maketerm_equivalent_test(
+        "rec is a variable",
+        "let rec = 1 in rec",
+      ),
+      menhir_maketerm_equivalent_test(
+        "named_fun is a variable",
+        "let named_fun = 1 in named_fun",
+      ),
+      menhir_maketerm_equivalent_test(
+        "keyword-named fun parameter",
+        "fun rec -> poly",
+      ),
+      /* then/end are variables in MakeTerm only where no enclosing form
+         is waiting for that closer, which LR(1) cannot see, so menhir
+         must reject them rather than read a closer as a variable. */
+      menhir_agrees_or_rejects_test(
+        "end closing a case is not a variable",
+        "case x | _ => end end",
+      ),
+      menhir_agrees_or_rejects_test(
+        "then/end closing an if are not variables",
+        "if then then then else end",
+      ),
+      menhir_agrees_or_rejects_test(
+        "top-level end as a variable",
+        "let end = 1 in end",
+      ),
+      menhir_agrees_or_rejects_test(
+        "top-level then as a variable",
+        "let then = 1 in then",
+      ),
+      menhir_agrees_or_rejects_test(
+        "Unknown InternalFoo is not the Unknown Internal type",
+        "let x : Unknown InternalFoo = 1 in x",
+      ),
+      /* A `+` at the top of an expression ascription's type is the
+         expression's addition in MakeTerm, never a sum: `(1 : A) + B`. */
+      menhir_maketerm_equivalent_test(
+        "constructor ascription before + stays an addition",
+        "1 : A + B",
+      ),
+      menhir_maketerm_equivalent_test(
+        "base-type sum entry after an ascription stays an addition",
+        "1 : A + Int",
+      ),
+      menhir_maketerm_equivalent_test(
+        "ascription before a chain of + stays an addition",
+        "1 : C + Int + D",
+      ),
+      menhir_maketerm_equivalent_test(
+        "hole ascription before + stays an addition",
+        "1 : ? + A",
+      ),
+      menhir_maketerm_equivalent_test(
+        "arrow ascription before + stays an addition",
+        "1 : Int -> A + B",
+      ),
+      menhir_maketerm_equivalent_test(
+        "ascription in an argument before + stays an addition",
+        "f(1 : A + B)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "parenthesized sum in an ascription is a sum",
+        "1 : (A + B)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "pattern ascription takes a sum",
+        "let x : A + Int = 1 in x",
+      ),
+      menhir_agrees_or_rejects_test(
+        "leading-plus sum in an ascription",
+        "1 : + A + B",
+      ),
+      menhir_agrees_or_rejects_test(
+        "sum before an arrow in an ascription",
+        "1 : A + B -> C",
+      ),
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
       menhir_maketerm_equivalent_test(
         "a labeled bare tuple at a let",
