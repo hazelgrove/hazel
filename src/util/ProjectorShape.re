@@ -1,4 +1,3 @@
-include Sexplib.Std;
 include Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
 /* A projector shape determines the space left for

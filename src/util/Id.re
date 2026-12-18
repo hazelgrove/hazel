@@ -122,15 +122,16 @@ let derive = (~salt: string, x: t): t =>
   Uuidm.v5(namespace_uuid, salt ++ ":" ++ Uuidm.to_string(x));
 
 /* An id is a 16-byte string (Uuidm.unsafe_to_bytes is the identity), so
-   compare it as one, in the same order as Uuidm.compare. (Uuidm.compare
-   already compiles to a string compare, so this is for clarity, not
-   speed.) */
+   compare, equal, and hash operate on it as one, in the same order as
+   Uuidm.compare. (Uuidm.compare already compiles to a string compare,
+   so this is for clarity, not speed.) */
 let compare: (t, t) => int =
   (a, b) =>
     String.compare(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
 let equal: (t, t) => bool =
   (a, b) =>
     String.equal(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
+let hash: t => int = x => String.hash(Uuidm.unsafe_to_bytes(x));
 let to_string: (~upper: bool=?, t) => string = Uuidm.to_string;
 let of_string: (~pos: int=?, string) => option(t) = Uuidm.of_string;
 
@@ -158,6 +159,7 @@ module Key = {
   let yojson_of_t = yojson_of_t;
   let t_of_yojson = t_of_yojson;
   let compare = compare;
+  let hash = hash;
   include (val Comparator.make(~compare, ~sexp_of_t));
 };
 
