@@ -198,15 +198,27 @@ let show_counts = (c: counts): string =>
   |> List.map(~f=((sort, n)) => Printf.sprintf("%s %d", sort, n))
   |> String.concat(~sep=", ");
 
-/* Parsed as FastParse parses a slide, which keeps each node's secondary,
-   and makes the projectors the text invokes. */
-let parse = (text: string): option(Exp.t) =>
-  Haz3lcore.FastParse.of_text(
-    ~materialize=Haz3lcore.Triggers.invoked_projector,
-    ~root=Exp,
-    text |> Util.StringUtil.trim_leading |> Util.StringUtil.strip_final_newline,
-  )
-  |> Option.map(~f=seg => Haz3lcore.MakeTerm.go(seg).term);
+/* Parsed as a slide's text is when it loads (PersistentZipper.parse_text):
+   by FastParse, which keeps each node's secondary and makes the
+   projectors the text invokes, or else by the recovering parser. */
+let parse = (text: string): option(Exp.t) => {
+  let text =
+    text |> Util.StringUtil.trim_leading |> Util.StringUtil.strip_final_newline;
+  switch (
+    Haz3lcore.FastParse.of_text(
+      ~materialize=Haz3lcore.Triggers.invoked_projector,
+      ~root=Exp,
+      text,
+    )
+  ) {
+  | Some(seg) => Some(Haz3lcore.MakeTerm.go(seg).term)
+  | None =>
+    Haz3lcore.MarkerParse.of_text(~root=Exp, text)
+    |> Option.map(~f=z =>
+         Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+       )
+  };
+};
 
 /* The secondary left in e's elaboration and in the elaborations its
    statics map holds: empty when there is none. */
