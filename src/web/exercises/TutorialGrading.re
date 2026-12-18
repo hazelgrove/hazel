@@ -157,8 +157,25 @@ module ImplGradingReport = {
     };
   };
 
-  // HiddenTests
-  let view = (~signal_jump, ~report: t, ~max_points: int) => {
+  /* `report` must hold only settled results (see
+     EvalResult.Model.settled_test_results): while the hidden tests run or
+     after they fail to finish, it has none, and the summary says why. */
+  let view =
+      (
+        ~signal_jump,
+        ~eval_pending: bool,
+        ~eval_error: option(ProgramResult.error),
+        ~report: t,
+        ~max_points: int,
+      ) => {
+    let score_summary =
+      EvalResult.View.score_summary(
+        ~subject="Hidden tests",
+        ~eval_pending,
+        ~eval_error,
+        ~score=score_of_percent(percentage(report), max_points),
+        ~details=textual_summary(report),
+      );
     CellCommon.panel(
       ~classes=["cell-item", "panel", "test-panel"],
       [
@@ -170,17 +187,7 @@ module ImplGradingReport = {
           CellCommon.report_footer_view([
             div(
               ~attrs=[Attr.classes(["test-summary"])],
-              [
-                div(
-                  ~attrs=[Attr.class_("test-text")],
-                  [
-                    score_view(
-                      score_of_percent(percentage(report), max_points),
-                    ),
-                  ]
-                  @ textual_summary(report),
-                ),
-              ]
+              [div(~attrs=[Attr.class_("test-text")], score_summary)]
               @ Option.to_list(
                   report.test_results
                   |> Option.map(~f=test_results =>
@@ -196,6 +203,43 @@ module ImplGradingReport = {
     );
   };
 };
+
+/* The face beside the slide's navigation buttons: whether the hidden tests
+   are still running, could not finish, or finished passing or failing. */
+let status_view =
+    (result: ProgramResult.t('a), ~test_results: option(TestResults.t)) =>
+  switch (result) {
+  | ResultPending(_) =>
+    div(
+      ~attrs=[Attr.classes(["checkmark-grey", "pending"])],
+      [text("🤔")],
+    )
+  | ResultFail(err) =>
+    div(
+      ~attrs=[
+        Attr.class_("checkmark-container"),
+        Attr.title(
+          EvalResult.View.test_failure_message(~subject="Hidden tests", err),
+        ),
+      ],
+      [div(~attrs=[Attr.class_("cross")], [text("✖")])],
+    )
+  | ResultOk(_) =>
+    switch (test_results) {
+    | None => div([])
+    | Some({total, passing, _}) =>
+      if (total == 0) {
+        div([]);
+      } else if (passing == total) {
+        div(
+          ~attrs=[Attr.class_("checkmark-container")],
+          [div(~attrs=[Attr.class_("checkmark")], [text("🤩")])],
+        );
+      } else {
+        div(~attrs=[Attr.class_("checkmark-grey")], [text("🤔")]);
+      }
+    }
+  };
 
 module GradingReport = {
   type t = {impl_grading_report: ImplGradingReport.t};

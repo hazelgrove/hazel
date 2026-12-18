@@ -98,6 +98,20 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
+  let settled_test_results = (model: t): option(TestResults.t) =>
+    switch (Calc.get_value(model.result)) {
+    | ResultOk(_) => test_results(model)
+    | ResultPending(_)
+    | ResultFail(_) => None
+    };
+
+  let eval_error = (model: t): option(ProgramResult.error) =>
+    switch (Calc.get_value(model.result)) {
+    | ResultFail(err) => Some(err)
+    | ResultPending(_)
+    | ResultOk(_) => None
+    };
+
   let dynamics = (model: t): Dynamics.Map.t =>
     switch (probe_results(model)) {
     | Some(dynamics_map) => Dynamics.Map.mk(dynamics_map)
@@ -573,6 +587,44 @@ module View = {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
     | Timeout => "Evaluation timed out"
+    | StackOverflow => "Stack overflow"
+    };
+
+  /* Exercise reports may evaluate code that students cannot see. Only show
+     raw diagnostics when evaluating the student's own implementation. */
+  let test_failure_message =
+      (~subject, ~show_details=false, err: ProgramResult.error) => {
+    let summary = subject ++ " did not finish.";
+    switch (err) {
+    | Timeout
+    | StackOverflow => summary ++ " " ++ error_msg(err) ++ "."
+    | EvaulatorError(_)
+    | UnknownException(_) =>
+      show_details ? summary ++ " " ++ error_msg(err) : summary
+    };
+  };
+
+  let tests_running_message = (~subject) => subject ++ " running…";
+
+  /* The score line of a graded test report: why the tests did not finish,
+     a running marker while they run, or the score and `details` once they
+     have finished. Partial results are never summarised as a grade. */
+  let score_summary =
+      (
+        ~subject,
+        ~eval_pending: bool,
+        ~eval_error: option(ProgramResult.error),
+        ~score: Grading.score,
+        ~details: list(Node.t),
+      )
+      : list(Node.t) =>
+    switch (eval_error) {
+    | Some(err) => [text(test_failure_message(~subject, err))]
+    | None when eval_pending => [
+        Grading.pending_score_view(),
+        text(tests_running_message(~subject)),
+      ]
+    | None => [Grading.score_view(score), ...details]
     };
 
   let result_status_of: ProgramResult.t('a) => string =
@@ -834,7 +886,7 @@ module View = {
         [node],
         (
           (editor: Haz3lcore.Editor.t) =>
-            switch (Model.test_results(model)) {
+            switch (Model.settled_test_results(model)) {
             | Some(result) => [
                 test_result_layer(
                   ~font_metrics=globals.font_metrics,
@@ -849,9 +901,50 @@ module View = {
 
     // Just showing test results (school mode)
     | `TestResults =>
-      let test_results = Model.test_results(model);
+      let (summary, test_results): (Node.t, option(TestResults.t)) =
+        switch (Calc.get_value(model.result)) {
+        | ResultFail(err) => (
+            div(
+              ~attrs=[Attr.class_("test-summary")],
+              [
+                text(
+                  test_failure_message(
+                    ~subject="Tests",
+                    ~show_details=true,
+                    err,
+                  ),
+                ),
+              ],
+            ),
+            None,
+          )
+        | ResultPending(_) => (
+            div(
+              ~attrs=[Attr.class_("test-summary")],
+              [
+                div(
+                  ~attrs=[Attr.class_("test-text")],
+                  [
+                    Grading.pending_score_view(),
+                    text(tests_running_message(~subject="Tests")),
+                  ],
+                ),
+              ],
+            ),
+            None,
+          )
+        | ResultOk(_) =>
+          let test_results = Model.test_results(model);
+          (
+            TestView.test_summary(
+              ~inject_jump=tile => signal(JumpTo(tile)),
+              ~test_results,
+            ),
+            test_results,
+          );
+        };
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model)) {
+        switch (test_results) {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
@@ -861,16 +954,6 @@ module View = {
           ]
         | None => []
         };
-      (
-        [
-          CellCommon.report_footer_view([
-            TestView.test_summary(
-              ~inject_jump=tile => signal(JumpTo(tile)),
-              ~test_results,
-            ),
-          ]),
-        ],
-        test_overlay,
-      );
+      ([CellCommon.report_footer_view([summary])], test_overlay);
     };
 };

@@ -19,6 +19,8 @@ let (suite, exit_with_test_status) =
     [
       Test_LazyHydration.tests,
       Test_Undo.tests,
+      Test_ExerciseFeedback.tests,
+      Test_TutorialFeedback.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
