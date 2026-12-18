@@ -66,7 +66,7 @@ let adt_node_ids = exp => {
     | TupLabel(label, body) =>
       go(label);
       go(body);
-    | Let(_, def, body)
+    | Let(_, _, def, body)
     | Seq(def, body)
     | Theorem(_, def, body) =>
       go(def);
@@ -593,7 +593,7 @@ module PlainTests = {
         dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
           term
       ) {
-      | Let(_, def, _) =>
+      | Let(_, _, def, _) =>
         alco_check(
           "the definition keeps its outer label around the hole",
           Exp.(tuple([tup_label(label("a"), empty_hole())])),
@@ -621,7 +621,7 @@ module PlainTests = {
           ];
         List.iter(cases, ~f=((source, expected)) =>
           switch (dhexp_of_uexp(parse_exp(source)).term) {
-          | Let(_, def, _) => alco_check(source, expected, def)
+          | Let(_, _, def, _) => alco_check(source, expected, def)
           | _ => fail("expected an elaborated let: " ++ source)
           }
         );
