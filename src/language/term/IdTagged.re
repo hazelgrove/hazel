@@ -199,6 +199,27 @@ let unwrap = (x: t('a)) => (
     term: term',
   },
 );
+
+/* Whether x has secondary: whitespace or comments around it in the
+   source. */
+let has_secondary = (x: t('a)): bool =>
+  switch (x.annotation.secondary) {
+  | ([], []) => false
+  | _ => true
+  };
+
+/* x without its secondary: the whitespace and comments around it in the
+   source. x itself when it has none. */
+let strip_secondary = (x: t('a)): t('a) =>
+  !has_secondary(x)
+    ? x
+    : Annotated.{
+        term: x.term,
+        annotation: {
+          ...x.annotation,
+          secondary: IdTag.empty_secondary,
+        },
+      };
 let rep_id = ({annotation: {ids, _}, _}: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 

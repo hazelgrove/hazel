@@ -203,7 +203,9 @@ and uexp_to_info_map =
     )
     : (Info.exp, Exp.t, Map.t) => {
   let ids = IdTagged.ids(uexp);
-  let (term, rewrap) = Exp.unwrap(uexp);
+  /* Nodes built with rewrap belong to the elaboration, which keeps no
+     secondary (see elab_exp_node). */
+  let (term, rewrap) = Exp.unwrap(IdTagged.strip_secondary(uexp));
   let add =
       (
         ~user_term=uexp,
@@ -229,6 +231,7 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
+    let elab_term = elab_exp_node(elab_term);
     let mismatch = expectation_mismatch_mark(ctx, ana, elab_syn_ty);
     let marks =
       switch (mismatch) {
@@ -2043,7 +2046,11 @@ and uexp_to_info_map =
       switch (custom_statics) {
       | Some(kind) =>
         CustomStatics.custom_statics_deferred_ap(
-          ~elab_term=DeferredAp(fn_elab, args) |> rewrap,
+          /* The arguments as written (deferrals and labels), without
+             their secondary. */
+          ~elab_term=
+            DeferredAp(fn_elab, List.map(~f=exp_without_secondary, args))
+            |> rewrap,
           ~ctx,
           ~ancestors=ancestors_inclusive,
           ~fn_info=fn,
@@ -2700,7 +2707,14 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let elab_term =
-        FixF(p_elab, Asc(e_elab, p'.ty) |> Exp.fresh, env) |> rewrap;
+        FixF(
+          p_elab,
+          /* This ascription is a child no rule adds, so its type is
+             cleared here. */
+          Asc(e_elab, typ_without_secondary(p'.ty)) |> Exp.fresh,
+          env,
+        )
+        |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=p'.elab_syn_ty,
@@ -3169,12 +3183,13 @@ and upat_to_info_map =
     )
     : (Info.pat, Pat.t, Map.t) => {
   let ids = IdTagged.ids(upat);
-  let (term, rewrap) = Pat.unwrap(upat);
+  /* As in uexp_to_info_map, nodes built with rewrap keep no secondary. */
+  let (term, rewrap) = Pat.unwrap(IdTagged.strip_secondary(upat));
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
   let add =
       (
         ~user_term: Pat.t=upat,
-        ~elab_term: Pat.t=user_term,
+        ~elab_term: Pat.t=pat_without_secondary(user_term),
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
@@ -3191,6 +3206,7 @@ and upat_to_info_map =
         m: Id.Map.t(Info.t),
       )
       : (Info.pat, Pat.t, Map.t) => {
+    let elab_term = elab_pat_node(elab_term);
     let marks =
       if (!List.is_empty(marks)) {
         marks;
@@ -3857,11 +3873,10 @@ and upat_to_info_map =
                 let constraint_ =
                   Coverage.Constraint.Tuple([value_info.constraint_]);
                 let (_, e_rewrap) = Pat.unwrap(e);
-                let elab_tl = TupLabel(label, value_elab) |> e_rewrap;
-                let (info, _, m) =
+                let (info, elab_tl, m) =
                   add(
                     ~user_term=e,
-                    ~elab_term=elab_tl,
+                    ~elab_term=TupLabel(label, value_elab) |> e_rewrap,
                     ~ctx=value_info.ctx,
                     ~co_ctx,
                     ~ana,
