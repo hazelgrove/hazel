@@ -703,7 +703,7 @@ let view_deduction =
     )
     : (list(Node.t), (list(Node.t), ColorSteps.t), list(Node.t)) => {
   let (explanation_title, (explanation, color_map)) =
-    if (globals.settings.core.dynamics) {
+    if (CoreSettings.evaluating(globals.settings.core)) {
       (
         DrvExplainThis.mk_explanation_title(),
         mk_explanation(

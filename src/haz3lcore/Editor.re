@@ -96,8 +96,7 @@ module Update = {
       | Select(Resize(Local(_))) => true
       | _ => false
       };
-    settings.assist
-    && settings.statics
+    CoreSettings.completing(settings)
     && a != Buffer(Accept)
     && !(
          Selection.non_empty_parsed_buffer(state.zipper.selection)
@@ -200,7 +199,7 @@ module Update = {
      * recompute is consistent with Perform.go's explicit
      * Buffer(Set(TyDi)) path. */
     let zipper =
-      if (settings.assist && settings.statics && is_edited) {
+      if (CoreSettings.completing(settings) && is_edited) {
         Buffer.set_tydi_buffer(
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,

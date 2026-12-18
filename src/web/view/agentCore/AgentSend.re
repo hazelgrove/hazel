@@ -398,7 +398,7 @@ let handle_dispatch_send =
         pending_chat_id == chat_id
         && (
           CodeWithStatics.StaticsDebounce.pending()
-          || settings.core.dynamics
+          || Language.CoreSettings.evaluating(settings.core)
           && !eval_settled(editor.result)
         )
         && eval_wait_attempts^ < max_eval_wait_attempts^ =>
