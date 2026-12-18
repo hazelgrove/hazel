@@ -312,6 +312,67 @@ let resize_handle = (): Node.t => {
   );
 };
 
+/* Resolved panel to render, carrying the tutorial reference context when
+   TaskReference is active so the view cannot hit an unavailable branch. */
+type resolved_panel =
+  | LanguageDocumentation
+  | HelpfulAssistant
+  | Probes
+  | LogControl
+  | Problems
+  | TaskReference(TutorialReferencePanel.context)
+  | DebugInfo
+  | Settings;
+
+let resolve_panel =
+    (
+      ~sidebar: SidebarModel.Settings.t,
+      ~tutorial_reference: option(TutorialReferencePanel.context),
+    )
+    : option(resolved_panel) =>
+  if (!sidebar.show) {
+    None;
+  } else {
+    switch (sidebar.panel) {
+    | TaskReference =>
+      switch (tutorial_reference) {
+      | Some(context) => Some(TaskReference(context))
+      | None => None
+      }
+    | LanguageDocumentation => Some(LanguageDocumentation)
+    | HelpfulAssistant => Some(HelpfulAssistant)
+    | Probes => Some(Probes)
+    | LogControl => Some(LogControl)
+    | Problems => Some(Problems)
+    | DebugInfo => Some(DebugInfo)
+    | Settings => Some(Settings)
+    };
+  };
+
+/* The panel to render, or None when the sidebar is closed or the selected
+   panel is TaskReference with no tutorial reference available (e.g. a lesson
+   without a reference panel, or settings persisted before leaving Tutorial
+   closed TaskReference). Never falls back to LanguageDocumentation. */
+let active_panel =
+    (
+      ~sidebar: SidebarModel.Settings.t,
+      ~tutorial_reference: option(TutorialReferencePanel.context),
+    )
+    : option(SidebarModel.Settings.panel) =>
+  Option.map(
+    resolve_panel(~sidebar, ~tutorial_reference),
+    ~f=
+      fun
+      | TaskReference(_) => SidebarModel.Settings.TaskReference
+      | LanguageDocumentation => LanguageDocumentation
+      | HelpfulAssistant => HelpfulAssistant
+      | Probes => Probes
+      | LogControl => LogControl
+      | Problems => Problems
+      | DebugInfo => DebugInfo
+      | Settings => Settings,
+  );
+
 let view =
     (
       ~globals: Globals.t,
@@ -356,72 +417,63 @@ let view =
      doesn't show up as "in a derivation" via the stale model.pos. */
   let derivation_info =
     Editors.Selection.get_derivation_info(~selection, editors);
-  /* If the user left tutorial mode while the TaskReference panel was
-     active, fall back to LanguageDocumentation so they don't stare at
-     an empty panel for a tab that no longer exists. */
-  let active_panel: SidebarModel.Settings.panel =
-    switch (globals.settings.sidebar.panel, tutorial_reference) {
-    | (TaskReference, None) => LanguageDocumentation
-    | (p, _) => p
-    };
   let sub =
-    globals.settings.sidebar.show
-      ? div(
-          ~attrs=[Attr.id("side-bar"), Attr.tabindex(1)],
-          [
-            resize_handle(),
-            switch (active_panel) {
-            | LanguageDocumentation =>
-              ExplainThis.view(
-                ~globals,
-                ~inject=explain_this_inject,
-                ~explainThisModel,
-                {
-                  cursor: cursor.info,
-                  deduction: derivation_info,
-                },
-              )
-            | HelpfulAssistant =>
-              AgentView.view(~globals, ~editors_inject, ~editors, ~signal)
-            | Probes =>
-              ProbeSidebar.view(
-                ~globals,
-                ~explain_this_inject,
-                ~cursor,
-                ~editor,
-              )
-            | LogControl =>
-              LogSidebar.view(
-                ~globals,
-                ~model=log_model,
-                ~log_entries_count=log_count,
-              )
-            | Problems =>
-              ProblemSidebar.view(
-                ~globals,
-                ~cursor,
-                ~collection=problem_collection,
-              )
-            | TaskReference =>
-              switch (tutorial_reference) {
-              | Some(context) =>
-                TutorialReferencePanel.view(
-                  ~globals,
-                  ~explain_this_inject,
-                  ~editor,
-                  context,
-                )
-              | None => div([text("No task reference available.")])
-              }
-            | DebugInfo => DebugSidebar.view(~globals, ~cursor)
-            | Settings => SettingsPanel.view(~globals, ~editors_inject)
-            },
-          ],
-        )
-      : {
-        resetElementStyles();
-        div([]);
-      };
+    switch (
+      resolve_panel(~sidebar=globals.settings.sidebar, ~tutorial_reference)
+    ) {
+    | Some(panel) =>
+      div(
+        ~attrs=[Attr.id("side-bar"), Attr.tabindex(1)],
+        [
+          resize_handle(),
+          switch (panel) {
+          | LanguageDocumentation =>
+            ExplainThis.view(
+              ~globals,
+              ~inject=explain_this_inject,
+              ~explainThisModel,
+              {
+                cursor: cursor.info,
+                deduction: derivation_info,
+              },
+            )
+          | HelpfulAssistant =>
+            AgentView.view(~globals, ~editors_inject, ~editors, ~signal)
+          | Probes =>
+            ProbeSidebar.view(
+              ~globals,
+              ~explain_this_inject,
+              ~cursor,
+              ~editor,
+            )
+          | LogControl =>
+            LogSidebar.view(
+              ~globals,
+              ~model=log_model,
+              ~log_entries_count=log_count,
+            )
+          | Problems =>
+            ProblemSidebar.view(
+              ~globals,
+              ~cursor,
+              ~collection=problem_collection,
+            )
+          | TaskReference(context) =>
+            TutorialReferencePanel.view(
+              ~globals,
+              ~explain_this_inject,
+              ~editor,
+              context,
+            )
+          | DebugInfo => DebugSidebar.view(~globals, ~cursor)
+          | Settings => SettingsPanel.view(~globals, ~editors_inject)
+          },
+        ],
+      )
+    | None =>
+      resetElementStyles();
+      div([]);
+    };
   div(
     ~attrs=[Attr.id("sidebars")],
     [sub, persistent_view(~globals, ~counts, ~tutorial_reference)],

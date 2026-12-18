@@ -137,11 +137,6 @@ module Model = {
       ),
   };
 
-  let load = () => {
-    let settings = Settings.Store.load();
-    init(~settings, ());
-  };
-
   let save = model => {
     Settings.Store.save(model.settings);
   };

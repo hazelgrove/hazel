@@ -2,7 +2,7 @@ open Util;
 open Poly;
 
 module Settings = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant

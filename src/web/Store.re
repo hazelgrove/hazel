@@ -60,12 +60,15 @@ module F =
     data |> sexp_of_t |> Sexplib.Sexp.to_string;
   };
 
-  let deserialize = (data: string, default: t) =>
-    try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
+  let deserialize_opt = (data: string): option(t) =>
+    try(Some(data |> Sexplib.Sexp.of_string |> t_of_sexp)) {
     | _ =>
       print_endline("Could not deserialize " ++ key_to_string(key) ++ ".");
-      default;
+      None;
     };
+
+  let deserialize = (data: string, default: t) =>
+    Option.value(deserialize_opt(data), ~default);
 
   let save = (data: t): unit => {
     let serialized = serialize(data);
@@ -78,16 +81,19 @@ module F =
   };
 
   /* Load from IndexedDB cache, falling back to legacy localStorage
-     for migration of pre-existing data. */
-  let load = (): t =>
+     for migration of pre-existing data. Returns None when nothing
+     valid is persisted yet. */
+  let load_opt = (): option(t) =>
     switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default())
+    | Some(data) => deserialize_opt(data)
     | None =>
       switch (legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default())
+      | None => None
+      | Some(data) => deserialize_opt(data)
       }
     };
+
+  let load = (): t => Option.value(load_opt(), ~default=default());
 
   let export = () =>
     switch (HazelDB.kv_get(key_string)) {
