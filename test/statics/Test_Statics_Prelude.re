@@ -109,6 +109,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
     | (Redundant, Redundant) => true
     | (ExpectedConstructor, ExpectedConstructor) => true
+    | (ConstructorMissingArg(a), ConstructorMissingArg(b)) =>
+      String.equal(a, b)
     | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
     | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
       Constructor.equal(c1, c2)

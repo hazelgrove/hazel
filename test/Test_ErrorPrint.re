@@ -69,6 +69,17 @@ let check_has = (code: string, expected: string) => {
 
 let tests = [
   (
+    "ErrorPrint.ConstructorMissingArg",
+    [
+      test_case("a bare arg-taking constructor pattern is reported", `Quick, () =>
+        reports(
+          "type T = +X(Int)+Y in case (Y : T) | X => 1 | Y => 2 end",
+          "X expects an argument",
+        )
+      ),
+    ],
+  ),
+  (
     "ErrorPrint.TypeNames",
     [
       test_case("a renamed binder's own info shows it as written", `Quick, () =>

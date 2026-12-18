@@ -337,6 +337,7 @@ let core_mark_err_view =
     | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
+    | ConstructorMissingArg(_)
     | TypFreeTypeVariable(_)
     | TypDuplicateConstructor(_)
     | TypDuplicateLabels(_, _)
@@ -857,7 +858,8 @@ let exp_mark_err_view =
   | TPatNotAVar(_) =>
     div_err([text("(internal) typ/tpat mark on expression")])
   | Redundant
-  | ExpectedConstructor =>
+  | ExpectedConstructor
+  | ConstructorMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
   | BadToken(_)
@@ -1006,6 +1008,8 @@ let pat_marks_err_view =
       ])
     };
   | [ExpectedConstructor, ..._] => div_err([text("Expected a constructor")])
+  | [ConstructorMissingArg(name), ..._] =>
+    div_err([code(name), text("expects an argument")])
   | _ =>
     switch (Mark.highest(marks)) {
     | None => div_err([text("(internal) pattern error but no pat syn mark")])
