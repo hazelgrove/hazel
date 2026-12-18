@@ -6370,6 +6370,124 @@ let fold_tests = [
     },
   ),
 ];
+/* Stack-safety checks for per-piece walks on flat segments longer than the
+ * JS call stack. */
+let long_segment_tests = {
+  let n = 50_000;
+  /* `1, ` repeated n times, then a final `1`: [1, ",", " ", ..., 1] */
+  let long_run = () => {
+    let pieces = Zipper.zip(parse_text("1, 1"));
+    let (unit, last) = List.split_n(pieces, 3);
+    List.concat(List.init(n, ~f=_ => unit)) @ last;
+  };
+  let open_bracket = () =>
+    switch (Zipper.zip(parse_text("["))) {
+    | [Tile(t) as p, ..._] when !Tile.is_complete(t) => p
+    | seg =>
+      Alcotest.fail("expected an incomplete [ tile: " ++ Segment.show(seg))
+    };
+  let same = (msg, expected, actual) =>
+    check(bool, msg, true, Segment.equal(expected, actual));
+  [
+    test_case(
+      "Rescan after an unclosed [",
+      `Quick,
+      () => {
+        let seg = [open_bracket(), ...long_run()];
+        same("nothing to match: unchanged", seg, Segment.rescan(seg));
+      },
+    ),
+    test_case(
+      "Remold",
+      `Quick,
+      () => {
+        let seg = long_run();
+        same(
+          "already well-molded: unchanged",
+          seg,
+          Segment.remold(seg, Exp),
+        );
+      },
+    ),
+    test_case(
+      "Affix shapes",
+      `Quick,
+      () => {
+        let seg = long_run();
+        let (_, l, _) = Segment.shape_affix(Left, seg, Nib.Shape.concave());
+        let (_, r, _) = Segment.shape_affix(Right, seg, Nib.Shape.concave());
+        let shape = testable(Nib.Shape.pp, Nib.Shape.equal);
+        check(shape, "convex at the left end", Convex, l);
+        check(shape, "convex at the right end", Convex, r);
+      },
+    ),
+    test_case(
+      "Fix leading indentation",
+      `Quick,
+      () => {
+        let lb = Piece.Secondary(Secondary.mk_newline(Id.mk()));
+        let lb_id = Piece.id(lb);
+        let sp = Piece.Secondary(Secondary.mk_space(Id.mk()));
+        let body = long_run();
+        let seg = [lb, sp, ...body];
+        let indent_map = Id.Map.set(Id.Map.empty, ~key=lb_id, ~data=4);
+        let actual = Indentation.fix_leading_indentation(indent_map, seg);
+        let (prefix, rest) = List.split_n(actual, 5);
+        check(
+          bool,
+          "linebreak kept",
+          true,
+          Piece.equal(lb, List.hd_exn(prefix)),
+        );
+        check(
+          int,
+          "four leading spaces",
+          4,
+          List.count(List.tl_exn(prefix), ~f=Piece.is_space),
+        );
+        same("trailing run unchanged", body, rest);
+      },
+    ),
+    test_case(
+      "Siblings remold and rescan",
+      `Quick,
+      () => {
+        let seg = [open_bracket(), ...long_run()];
+        let sibs = (seg, []);
+        let (pre_m, suf_m) = Siblings.remold(sibs, Exp);
+        same("remold prefix unchanged", seg, pre_m);
+        same("remold suffix empty", [], suf_m);
+        let (pre_r, suf_r) = Siblings.rescan(sibs);
+        same("rescan prefix unchanged", seg, pre_r);
+        same("rescan suffix empty", [], suf_r);
+      },
+    ),
+    test_case(
+      "Collect linebreak indents",
+      `Quick,
+      () => {
+        let lb = Piece.Secondary(Secondary.mk_newline(Id.mk()));
+        let sp = Piece.Secondary(Secondary.mk_space(Id.mk()));
+        let seg = [lb, sp, sp, ...long_run()];
+        check(
+          list(pair(testable(Id.pp, Id.equal), int)),
+          "single linebreak at indent 2",
+          [(Piece.id(lb), 2)],
+          LocalReformat.collect_lb_indents(seg),
+        );
+      },
+    ),
+    test_case(
+      "Space normalize",
+      `Quick,
+      () => {
+        let seg = long_run();
+        same("already spaced: unchanged", seg, SpaceNormalize.go(seg));
+      },
+    ),
+  ];
+};
+
 let tests = [
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
@@ -6388,6 +6506,7 @@ let tests = [
   ("Editing.Move", move_tests),
   ("Editing.Selection", selection_tests),
   ("Editing.Rescan", rescan_tests),
+  ("Editing.LongSegment", long_segment_tests),
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
   ("Editing.ShardTheft", shard_theft_tests),
