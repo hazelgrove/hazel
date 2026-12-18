@@ -761,12 +761,26 @@ let rec go =
       };
     };
   | Insert(char) =>
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-      z
-      |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
-      |> Option.map(~f=maybe_reassoc)
-    )
-    |> return(Cant_insert)
+    let before_seg = Zipper.unselect_and_zip(z);
+    let leading = LeadingDelimiter.snapshot(before_seg);
+    let before_reformat =
+      LocalReformat.snapshot_seg(~enabled=settings.auto_reindent, before_seg);
+    z
+    |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
+    |> Option.map(~f=z => {
+         let z = maybe_reassoc(z);
+         let full = Zipper.unselect_and_zip(z);
+         let levels = lazy(Indentation.level_map(full));
+         let (z, full) =
+           LocalReformat.go_with_seg(
+             ~before=before_reformat,
+             ~full,
+             ~levels,
+             z,
+           );
+         LeadingDelimiter.go(~before=leading, ~full, ~levels, z);
+       })
+    |> return(Cant_insert);
   | ApplyCompletion(Next) =>
     switch (
       CompletionQuery.chip_at_caret(z)
