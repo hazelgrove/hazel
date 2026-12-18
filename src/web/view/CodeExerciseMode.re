@@ -32,7 +32,7 @@ module Model = {
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
-    spec: CodeExercise.spec, // The spec that the model will be reset to on ResetExercise
+    spec: CodeExercise.spec, // The spec that individual editors are reset to on ResetEditor
     /* We keep a separate editors field below (even though each cell technically also has its own editor)
        for two reasons:
           1. There are two synced cells that have the same internal `editor` model
@@ -161,7 +161,6 @@ module Update = {
     | Editor(CodeExercise.pos, CellEditor.Update.t)
     | RefreshStatics
     | ResetEditor(CodeExercise.pos)
-    | ResetExercise
     | Instructor(instructor);
 
   let instructor_update =
@@ -409,18 +408,6 @@ module Update = {
             model.editors,
             new_editor,
           ),
-      }
-      |> Updated.return;
-    | ResetExercise =>
-      let new_editors =
-        CodeExercise.map(
-          model.spec,
-          Editor.Model.mk(~root=Exp),
-          Editor.Model.mk(~root=Exp),
-        );
-      {
-        ...model,
-        editors: new_editors,
       }
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)

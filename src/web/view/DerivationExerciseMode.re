@@ -203,8 +203,7 @@ module Update = {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh
-    | ResetExercise;
+    | Refresh;
 
   let instructor_update =
       (action: instructor, model: Model.t): Updated.t(Model.t) => {
@@ -353,16 +352,6 @@ module Update = {
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
     | Refresh => Updated.return(~historic=false, model)
-    | ResetExercise =>
-      let new_editors =
-        DerivationExercise.mapi(model.spec, pos =>
-          Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
-        );
-      {
-        ...model,
-        editors: new_editors,
-      }
-      |> Updated.return;
     };
   };
 
