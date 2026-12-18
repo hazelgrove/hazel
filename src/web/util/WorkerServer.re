@@ -656,12 +656,20 @@ and run_scheduled_slice = model => {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
     | EvaluationCompleted(value) =>
-      flush_stream_update(
-        model,
-        running.request_id,
-        running.key,
-        running.evaluation,
-      );
+      /* With no item left, finish_current_item posts the batch's Result
+         right here, and the client then reads this item from that result
+         (EvalResult drops the streamed outbox on ResultOk): a last Stream
+         would only copy the run's new cache entries across postMessage to
+         be discarded. With items left, the Result waits on them, so the
+         last Stream is what shows this item finished meanwhile. */
+      if (!List.is_empty(running.remaining)) {
+        flush_stream_update(
+          model,
+          running.request_id,
+          running.key,
+          running.evaluation,
+        );
+      };
       finish_current_item(model, running, Ok(value));
     | EvaluationYielded(evaluation) =>
       flush_stream_update(model, running.request_id, running.key, evaluation);
