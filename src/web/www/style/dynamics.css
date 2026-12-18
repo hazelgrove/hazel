@@ -112,13 +112,19 @@
 }
 
 .cell-item.cell-result:has(.fail),
-.cell-item.cell-result:has(.exception) {
+.cell-item.cell-result:has(.exception),
+.cell-item.cell-report.evaluation-failed {
   background-color: var(--eval-exception);
+}
+
+.cell-item.cell-result .error-msg,
+.cell-item.cell-report.evaluation-failed {
+  /* Use the foreground for Hazel's declared light or dark color scheme. */
+  color: CanvasText;
 }
 
 .cell-item.cell-result .error-msg {
   padding: 0.25em;
-  color: var(--text-black);
 }
 
 .cell-result .icon:hover svg {
