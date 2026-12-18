@@ -1206,28 +1206,54 @@ let inspector_view = (~globals: Globals.t, ci): Node.t =>
     view_of_info(~globals, ci),
   );
 
-let projector_error_inspector =
-    (
-      ~globals: Globals.t,
-      ci: Language.Info.t,
-      err: Haz3lcore.ProjectorBase.error,
-    ) =>
+/* An error about the indicated piece itself, shown in place of its
+   statics: a projector's error, or a syntax error. */
+let piece_error_inspector =
+    (~globals: Globals.t, ci: Language.Info.t, message: list(Node.t)) =>
   div(
     ~attrs=[Attr.id("cursor-inspector"), clss([errc])],
-    [
-      term_view(~globals, ~force_error=true, ci),
-      div_err([text(err.message)]),
-    ],
+    [term_view(~globals, ~force_error=true, ci), div_err(message)],
   );
 
-let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
-  switch (
-    quiver && !cursor.editor_read_only
-      ? Lazy.force(cursor.implied_hole) : None
-  ) {
-  | Some(_) as info => info
-  | None => cursor.inspected
+/* Tokens joined as prose: `a`, `a and b`, `a, b, and c`. The bar lays its
+   items out with a gap, so a comma is kept with its token in one item. */
+let join_and = (tokens: list(string)): list(Node.t) => {
+  let n = List.length(tokens);
+  let item = (i, token) =>
+    i < n - 1 && n > 2
+      ? div(
+          ~attrs=[Attr.create("style", "display: flex")],
+          [code(token), text(",")],
+        )
+      : code(token);
+  List.concat_mapi(tokens, ~f=(i, token) =>
+    i == n - 1 && n > 1 ? [text("and"), item(i, token)] : [item(i, token)]
+  );
+};
+
+/* The syntax error of the indicated piece: the delimiters a tile lacks,
+   as in `let x = 1` (no `in`), `case x` (no `end`) or an unmatched `)`.
+   Other malformed syntax is marked by statics: grout between operands is
+   a MultiHole, and other grout is an empty hole. An unmatched `(` says
+   nothing: the parser completes it with a `)` rather than leaving a shard
+   missing. Only a tile can lack delimiters, so this never coincides with
+   a projector error. */
+let syntax_error = (piece: Haz3lcore.Piece.t): option(list(Node.t)) =>
+  switch (piece) {
+  | Tile(t) =>
+    switch (Haz3lcore.Tile.missing_tokens(t)) {
+    | [] => None
+    | missing => Some([text("Missing"), ...join_and(missing)])
+    }
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
+
+/* The hole the caret implies, which the inspector describes instead of the
+   indicated piece when quiver is on. */
+let implied_hole = (~quiver: bool, cursor: Cursor.cursor('action)) =>
+  quiver && !cursor.editor_read_only ? Lazy.force(cursor.implied_hole) : None;
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
@@ -1241,23 +1267,31 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   /* Look up projector error for the indicated piece */
   let projector_err =
     switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({id, kind, _})), Some(editor)) =>
-      switch (Id.Map.find(editor.syntax.projector_errors, id)) {
-      | Some(err) => Some((kind, err))
-      | None => None
-      }
+    | (Some(Projector({id, _})), Some(editor)) =>
+      Id.Map.find(editor.syntax.projector_errors, id)
     | _ => None
     };
-  switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+  let syntax_err = Option.bind(cursor.indicated_piece, ~f=syntax_error);
+  switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {
   | _ when !globals.settings.core.statics => div_empty
-  | None => err_view("Whitespace or Comment")
-  | Some(ci) =>
-    /* Show projector error instead of normal status,
-     * unless there's a statics error (which takes priority) */
-    switch (projector_err) {
-    | Some((_, err)) when !Info.is_error(ci) =>
-      bar_view([projector_error_inspector(~globals, ci, err)])
-    | _ => bar_view([inspector_view(~globals, ci)])
+  | Some(ci) => bar_view([inspector_view(~globals, ci)])
+  | None =>
+    switch (cursor.inspected) {
+    | None => err_view("Whitespace or Comment")
+    | Some(ci) =>
+      /* An error about the indicated piece is shown instead of its
+       * statics. A syntax error always is: the statics describe the term
+       * as the parser completed it. A projector error is, unless there's
+       * a statics error (which takes priority) */
+      switch (syntax_err, projector_err) {
+      | (Some(message), _) =>
+        bar_view([piece_error_inspector(~globals, ci, message)])
+      | (None, Some(err)) when !Info.is_error(ci) =>
+        bar_view([
+          piece_error_inspector(~globals, ci, [text(err.message)]),
+        ])
+      | (None, _) => bar_view([inspector_view(~globals, ci)])
+      }
     }
   };
 };
