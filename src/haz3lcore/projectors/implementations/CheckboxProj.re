@@ -55,12 +55,14 @@ module M: Projector = {
   let view = ({info, parent, _}: View.args(model, action)) =>
     View.mk(
       Node.input(
-        ~attrs=
-          [
-            Attr.create("type", "checkbox"),
-            Attr.on_input((_, _) => parent(SetSyntax(toggle(info)))),
-          ]
-          @ (info |> get ? [Attr.checked] : []),
+        ~attrs=[
+          Attr.create("type", "checkbox"),
+          /* Always set, even when false: the vdom may reuse this
+           * <input> for another checkbox (e.g. on an adjacent slide),
+           * and an absent attribute would keep the old DOM state. */
+          Attr.bool_property("checked", get(info)),
+          Attr.on_input((_, _) => parent(SetSyntax(toggle(info)))),
+        ],
         (),
       ),
     );
