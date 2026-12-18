@@ -2,14 +2,14 @@ let experiment = () => {
   List.iter(["small", "chain", "large"], ~f=shape => {
     chain := String.equal(shape, "chain");
     List.iter([50, 200, 500], ~f=n => {
+      List.iter([0,1,2,3], ~f=rep => {
       let original = program_term(~large=String.equal(shape, "large"), n);
       let state = (term, i) => (term, i, List.nth_exn(fst(lets(term, [])), i));
       let trace = [state(original, 0), ...List.concat_map(edits(n), ~f=((_, k, v)) =>
         [state(edit(original, k, v), 2*k), state(original, 2*k)]
       )];
       let methods = METHODS;
-      List.iter([0,1,2,3], ~f=rep => {
-        let (a,b) = List.split_n(methods, rep mod List.length(methods));
+        let (a,b) = (List.take(methods, rep mod List.length(methods)), List.drop(methods, rep mod List.length(methods)));
         List.iter(b @ a, ~f=label => {
           SETUP
           List.iteri(trace, ~f=(j, (term, index, item)) => {

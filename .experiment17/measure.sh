@@ -6,6 +6,7 @@ fetch() {
   mkdir "$temp/$1"
   curl -fsSL --retry 3 "https://codeload.github.com/hazelgrove/hazel/tar.gz/$2" | tar -xz --strip-components=1 -C "$temp/$1"
 }
+fetch old 7ea25679cfccecff4ede679dd297127633a2b00d
 fetch exp 003843e50c773cb4115891fb9c432ce5127b15d5
 fetch fix 460f67767f773932dbd7c9536f86e8d48dea84e6
 fetch mod 6103a927accab1f916c0cec6c743e875be6dda06
@@ -13,9 +14,10 @@ cp -a test "$temp/original"
 ulimit -s unlimited || ulimit -s 1000000
 node -v
 lscpu | grep 'Model name'
-for kind in dev fixed mod; do
+for kind in dev old fixed mod; do
+  rsync -a --delete "$temp/original/" test/
   if [ "$kind" = fixed ]; then
-    rsync -a --delete "$temp/original/" test/
+    rm -rf src/adapton_ml
     cp "$temp/fix/src/language/statics/Ctx.re" src/language/statics/
   elif [ "$kind" = mod ]; then
     rsync -a --delete "$temp/mod/src/" src/
