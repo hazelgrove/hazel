@@ -1549,6 +1549,7 @@ and Proof: {
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | Seq(p1, p2) => Seq(proof_map_term(p1), proof_map_term(p2))
         | Parens(p) => Parens(proof_map_term(p))
+        | ImpliedBy(p) => ImpliedBy(proof_map_term(p))
         | AxiomStep({direction, equality, instantiation}) =>
           AxiomStep({
             direction,

@@ -1139,6 +1139,9 @@ module View = {
     | Focus(_) =>
       Rows.single_step(step)
       |> Option.value_map(~default="focus", ~f=justification)
+    | ImpliedBy(_) =>
+      Rows.single_step(step)
+      |> Option.value_map(~default="<==", ~f=justification)
     | Forall(_) => "forall"
     | Assume(_) => "assume"
     | Revert(_) => "revert"
@@ -1233,6 +1236,26 @@ module View = {
      * popup above it. The popup sits inside the focusable wrapper, so a
      * click on a repair button keeps focus within it (`:focus-within`
      * holds) and lands before the popup hides. */
+    /* A relation between two goals, in the `≡` slot. Black when written,
+     * grey when inferred, with a `?` when the goal below it is still to
+     * reach. */
+    let glyph =
+        (
+          ~hidden=false,
+          ~pending=false,
+          (relation, written): (Relation.t, bool),
+        ) =>
+      Node.div(
+        ~attrs=[
+          Attr.classes(
+            ["equiv"]
+            @ (written ? ["written"] : [])
+            @ (hidden ? ["equiv-hidden"] : []),
+          ),
+        ],
+        [Node.text(Relation.glyph(relation) ++ (pending ? "?" : ""))],
+      );
+
     let lozenge = (~popup: list(Node.t), label: Node.t) =>
       switch (popup) {
       | [] => div_c("step-justification-wrap", [label])
@@ -1250,7 +1273,8 @@ module View = {
         (
           ~globals: Globals.t,
           ~status: Rows.Status.t,
-          /* Off for a row with no goal to show: hidden rather than
+          /* Off for a chain's first row, which no step relates to one
+           * above, and for a row with no goal to show: hidden rather than
            * removed, so the text stays aligned. */
           ~show_equiv: bool,
           /* The step above is broken, so the checker passed its goal
@@ -1261,6 +1285,9 @@ module View = {
           /* The goal is what a form's body has still to prove: drawn
            * faded, with `≡?`. */
           ~pending: bool=false,
+          /* How the goal relates to the one above it, and whether the
+           * relation is written or inferred. */
+          ~relation: (Relation.t, bool)=(Equal, false),
           /* The program is being checked again: drawn faded if the check
            * takes a while. */
           ~checking: bool=false,
@@ -1307,14 +1334,7 @@ module View = {
         div_c(
           "step-display",
           [
-            Node.div(
-              ~attrs=[
-                Attr.classes(
-                  ["equiv"] @ (show_equiv ? [] : ["equiv-hidden"]),
-                ),
-              ],
-              [Node.text(pending ? "≡?" : "≡")],
-            ),
+            glyph(~hidden=!show_equiv, ~pending, relation),
             div_c("step-output", [editor_view]),
           ]
           @ transition_in_display,
@@ -1349,18 +1369,14 @@ module View = {
         [div_c("step-display", [equiv] @ content)],
       );
 
-    let equiv_hidden = () =>
-      Node.div(
-        ~attrs=[Attr.classes(["equiv", "equiv-hidden"])],
-        [Node.text("≡")],
-      );
+    let equiv_hidden = () => glyph(~hidden=true, (Equal, false));
 
     /* The `true` a chain aims at. */
     /* The `true` a step reaches when its arms take its goal over. */
     let reached_true = (~globals) =>
       quiet(
         ~clss="split-true",
-        ~equiv=div_c("equiv", [Node.text("≡")]),
+        ~equiv=glyph((Equal, false)),
         [
           div_c(
             "step-output",
@@ -1369,10 +1385,12 @@ module View = {
         ],
       );
 
-    let target = (~globals) =>
+    /* `relation`: the relation of the chain's steps so far, which the
+     * chain is still to reach `true` by. */
+    let target = (~globals, ~relation=Relation.Equal, ()) =>
       quiet(
         ~clss="target-step",
-        ~equiv=div_c("equiv", [Node.text("≡?")]),
+        ~equiv=glyph(~pending=true, (relation, false)),
         [
           div_c(
             "step-output",
@@ -1501,7 +1519,7 @@ module View = {
         Row.view(
           ~globals,
           ~status=Clean,
-          ~show_equiv=true,
+          ~show_equiv=false,
           ~delete=None,
           ~editor_view=div_c("step-acts-on-whole", [code(Exp(goal))]),
           ~justification=Node.text(justification),
@@ -1510,7 +1528,7 @@ module View = {
         @ [
           Row.quiet(
             ~clss="condition-closed",
-            ~equiv=div_c("equiv", [Node.text("≡")]),
+            ~equiv=Row.glyph((Equal, false)),
             [div_c("step-output", [code(Exp(truth))])],
           ),
         ];
@@ -1553,7 +1571,7 @@ module View = {
         | (Pending, _) => [
             Row.quiet(
               ~clss="condition-goal",
-              ~equiv=div_c("equiv", [Node.text("≡")]),
+              ~equiv=Row.glyph((Equal, false)),
               [div_c("step-output", [code(Exp(goal))])],
             ),
             Row.quiet(
@@ -1569,7 +1587,7 @@ module View = {
                 },
               ],
             ),
-            Row.target(~globals),
+            Row.target(~globals, ()),
           ]
         };
       div_c(
@@ -2513,7 +2531,7 @@ module View = {
           target
           && !ProofCheck.is_true(Rows.reached(rows))
           && !ends_in_split(rows)
-            ? [Row.target(~globals)] : []
+            ? [Row.target(~globals, ~relation=Rows.relation(rows), ())] : []
         ),
       ),
     ]
@@ -2537,6 +2555,7 @@ module View = {
                   ~unreached,
                   ~after_split=row.kind == End && after_split(above),
                   ~prev_broken,
+                  ~above,
                   ~status,
                   ~only=List.length(rows) == 1,
                   ~is_last=last == Some(row.key),
@@ -2557,12 +2576,16 @@ module View = {
            * and the stepper's controls. */
           ~after_split=false,
           ~prev_broken,
+          /* The row drawn above this one in its chain. */
+          ~above: option(Rows.t),
           ~status,
           ~only,
           ~is_last,
           row: Rows.t,
         )
-        : list(Node.t) =>
+        : list(Node.t) => {
+      let relation = Rows.relation_to_above(above);
+      let first_in_chain = Option.is_none(above);
       switch (row.kind) {
       /* With history off, only the rows where the proof continues show. */
       | Step(_) when !globals.settings.core.evaluation.stepper_history => []
@@ -2629,7 +2652,8 @@ module View = {
         Row.view(
           ~globals,
           ~status,
-          ~show_equiv=Model.find(row.key, model) != None,
+          ~show_equiv=!first_in_chain && Model.find(row.key, model) != None,
+          ~relation,
           ~after_broken=prev_broken != None,
           ~blocked_note=?unreached_note(unreached),
           ~checking=checking(row),
@@ -2784,7 +2808,8 @@ module View = {
           Row.view(
             ~globals,
             ~status,
-            ~show_equiv=true,
+            ~show_equiv=!first_in_chain,
+            ~relation,
             ~after_broken=prev_broken != None,
             ~blocked_note=?unreached_note(unreached),
             ~pending=unproven,
@@ -2804,7 +2829,8 @@ module View = {
           @ box
         | (None, None) => [justification]
         };
-      }
+      };
+    }
     /* The goals a step creates, as dark arms: a bar over a slot holding
      * the arm's own stepper. The bar is a sentence opening with the step's
      * keyword, as on its lozenge: every part of it written in the proof

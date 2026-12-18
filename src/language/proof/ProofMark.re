@@ -69,6 +69,9 @@ type t =
       selector: Exp.t,
       index: int,
     })
+  /* Focus: a step in the body only implies the selected part, so the
+   * part it reaches can't be put back in its place. */
+  | ImpliedByInFocus
   /* Eval: the root of the goal isn't a redex, even after the steps the
    * stepper hides (variable lookups and the like). */
   | NothingToStep

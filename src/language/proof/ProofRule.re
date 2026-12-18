@@ -263,6 +263,23 @@ module BoolReading = {
     };
 };
 
+/* The rule read as an implication: its conclusion rewrites to the
+ * conjunction of its assumptions (`true` with none). That isn't an
+ * equation: what it rewrites to implies what it rewrote. */
+let implication = (rule: t): t => {
+  let rec conjunction =
+    fun
+    | [] => Exp.fresh(Atom(Bool(true)))
+    | [a] => a
+    | [a, ...rest] => Exp.fresh(BinOp(Bool(And), a, conjunction(rest)));
+  {
+    bindings: rule.bindings,
+    assumptions: [],
+    conclusion:
+      Equality(conclusion_exp(rule), conjunction(rule.assumptions)),
+  };
+};
+
 /* Rewriting with a rule: matching one side of its conclusion against an
  * expression (MatchExp) and instantiating the other side. */
 module Rewrite = {

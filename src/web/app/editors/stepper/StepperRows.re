@@ -10,8 +10,8 @@ open Poly;
  * from. A chain that ends in a step gets one more row, the step's
  * outgoing goal, where the proof continues. A form's body, an
  * induction's cases, a have's two premises and a focus's steps are
- * chains of their own, nested in the form's row. A focus of one step is
- * drawn as that step, so it nests nothing. */
+ * chains of their own, nested in the form's row. A focus of one step,
+ * and a `<==` of one step, are drawn as that step, so they nest nothing. */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type side =
@@ -104,11 +104,10 @@ let is_alias = (step: Proof.t) =>
   | _ => false
   };
 
-/* The one step of a focus drawn as that step's line: a step with no
- * nested rows of its own. */
-let single_step = (focus: Proof.t): option(Proof.t) =>
-  switch (focus.term) {
-  | Focus({body, _}) =>
+/* The one step a focus or a `<==` is drawn as, on that step's line: a
+ * step with no nested rows of its own. */
+let single_step = (wrapper: Proof.t): option(Proof.t) => {
+  let leaf = (body: Proof.t) => {
     let inner = unparen(body);
     switch (inner.term) {
     | AxiomStep(_)
@@ -119,6 +118,7 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
     | MultiHole(_)
     | Seq(_)
     | Parens(_)
+    | ImpliedBy(_)
     | Focus(_)
     | Cases(_)
     | Induction(_)
@@ -129,8 +129,13 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
     | Revert(_)
     | Have(_) => None
     };
+  };
+  switch (wrapper.term) {
+  | Focus({body, _})
+  | ImpliedBy(body) => leaf(body)
   | _ => None
   };
+};
 
 /* A form proving a goal of its own (forall, assume, a split, ...) passes
  * its goal through until its body closes it, so the proof doesn't go on
@@ -148,6 +153,7 @@ let passes_goal_through = (step: Proof.t): bool =>
   | MultiHole(_)
   | Seq(_)
   | Parens(_)
+  | ImpliedBy(_)
   | AxiomStep(_)
   | AlgebriteStep(_)
   | EvalStep
@@ -163,8 +169,8 @@ let rec chain =
         (~proof_map: ProofMap.t, ~open_end=true, proof: Proof.t): list(t) => {
   let (step, tail) = split(proof);
   let lookup = p => ProofMap.lookup(Proof.rep_id(p), proof_map);
-  /* A one-step focus's row is its step's: the step's marks and side
-   * conditions, unless the focus itself is at fault. */
+  /* A one-step focus's or `<==`'s row is its step's: the step's marks and
+   * side conditions, unless the wrapper itself is at fault. */
   let entry =
     switch (lookup(step), Option.bind(single_step(step), ~f=lookup)) {
     | (Some(focus), Some(inner)) =>
@@ -194,6 +200,7 @@ let rec chain =
     /* The checker starts a focus's body from the occurrence it selected. */
     | Focus({body, _}) =>
       lookup(body) |> Option.bind(_, ~f=(e: ProofMap.entry) => e.incoming)
+    | ImpliedBy(_) => single_step(step) == None ? None : goal
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep => goal
@@ -225,6 +232,7 @@ let rec chain =
     | EmptyHole
     | Invalid(_)
     | MultiHole(_) => row(Hole)
+    | ImpliedBy(_)
     | AxiomStep(_)
     | AlgebriteStep(_)
     | EvalStep => row(Step(Leaf))
@@ -343,6 +351,33 @@ let reached = (rows: list(t)): option(Exp.t) =>
     Option.bind(entry, ~f=(e: ProofMap.entry) => e.outgoing)
   | None => None
   };
+
+/* How a row's goal relates to the goal of the row above it: by the
+ * relation of the step above, and whether that relation is written, as a
+ * `<==`, or inferred. A chain's first row has no step above it. */
+let relation_to_above = (above: option(t)): (Relation.t, bool) =>
+  switch (above) {
+  | Some({kind: Step(_), entry: Some(entry), step, _}) => (
+      entry.relation,
+      Proof.cls_of_term(step.term) == ImpliedBy,
+    )
+  | Some({kind: Step(_) | Hole | End, _})
+  | None => (Equal, false)
+  };
+
+/* The relation of a chain's steps taken together. */
+let relation = (rows: list(t)): Relation.t =>
+  List.fold_left(
+    ~f=
+      (r, row) =>
+        switch (row.kind, row.entry) {
+        | (Step(_), Some(entry)) => Relation.compose(r, entry.relation)
+        | (Step(_), None)
+        | (Hole | End, _) => r
+        },
+    ~init=Relation.Equal,
+    rows,
+  );
 
 /* The scope a step written at the row is checked in. */
 let ctx = (row: t): option(SemanticCtx.t) =>

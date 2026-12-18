@@ -149,6 +149,7 @@ type family =
   | ProofForall
   | ProofGeneralize
   | ProofRevert
+  | ProofImpliedBy
   | ProofAxiom
   | ProofRevertWith
   | ProofAxiomWith
@@ -281,6 +282,7 @@ let label_of_family: family => Label.t =
   | ModuleMod => ["module", "="]
   | SigLet => ["let"]
   | ProofForall => ["forall", "=>"]
+  | ProofImpliedBy => ["<=="]
   | ProofGeneralize => ["generalize", "=>"]
   | ProofRevert => ["revert", "=>"]
   | ProofAxiom => ["rewrite", "end"]
