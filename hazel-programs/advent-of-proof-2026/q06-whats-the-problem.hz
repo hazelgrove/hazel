@@ -1,0 +1,317 @@
+# ADVENT OF PROOF 2026, Q6: WHAT'S THE PROBLEM? #
+# Problem by Izzy Gupta, University of Edinburgh, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# A monad (ret and bind, with its three laws) is the same thing as a #
+# monoid in the category of endofunctors (an endofunctor fmap with #
+# natural transformations eta and mu, with the monoid laws). #
+
+# Hazel has no type constructors, so the types the monad builds are #
+# unknown, and each operation serves every type, as the original's #
+# implicit type arguments do. Hazel has no function equality either, so #
+# each interface has a congruence law in place of funext: bind and fmap #
+# respect pointwise-equal function arguments. Hazel can't name a #
+# proposition, so each theorem assumes the laws its proof uses. #
+
+# MONADS ARE MONOIDS #
+# From ret and bind: fmap(f)(m) is bind(m, fun a -> ret(f(a))), mu(x) #
+# is bind(x, fun m -> m), and eta is ret. #
+
+# The functor laws (given in the original) #
+theorem functor_fmap_id =
+  forall ret -> forall bind: ((?, ? -> ?) -> ?) -> forall fmap: ((? -> ?) -> ? -> ?) ->
+  (forall m -> bind(m, ret) == m) ==>
+  (forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2)) ==>
+  (forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a)))) ==>
+  forall m -> fmap(fun a -> a)(m) == m proof
+  assume right_id = forall m -> bind(m, ret) == m =>
+  assume bind_cong = forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2) =>
+  assume fmap_def = forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a))) =>
+  forall m =>
+  at fmap(fun a -> a)(m) do rewrite fmap_def end end;
+  have pointwise = forall z -> (fun a -> ret((fun a -> a)(a)))(z) == ret(z) proof
+    forall z =>
+    at (fun a -> ret((fun a -> a)(a)))(z) do step end;
+    at (fun a -> a)(z) do step end;
+    rewrite refl end =>
+  at bind(m, fun a -> ret((fun a -> a)(a))) do rewrite bind_cong with k2 = ret end end;
+  at bind(m, ret) do rewrite right_id end end;
+  rewrite refl end
+in
+
+theorem functor_fmap_comp =
+  forall ret -> forall bind: ((?, ? -> ?) -> ?) -> forall fmap: ((? -> ?) -> ? -> ?) ->
+  (forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a)) ==>
+  (forall m -> forall k: (? -> ?) -> forall h: (? -> ?) -> bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h))) ==>
+  (forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2)) ==>
+  (forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a)))) ==>
+  forall f: (? -> ?) -> forall g: (? -> ?) -> forall m ->
+  fmap(fun a -> g(f(a)))(m) == fmap(g)(fmap(f)(m)) proof
+  assume left_id = forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a) =>
+  assume bind_assoc = forall m -> forall k: (? -> ?) -> forall h: (? -> ?) -> bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h)) =>
+  assume bind_cong = forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2) =>
+  assume fmap_def = forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a))) =>
+  forall f => forall g => forall m =>
+  at fmap(fun a -> g(f(a)))(m) do rewrite fmap_def end end;
+  at fmap(f)(m) do rewrite fmap_def end end;
+  at fmap(g)(bind(m, fun a -> ret(f(a)))) do rewrite fmap_def end end;
+  at bind(bind(m, fun a -> ret(f(a))), fun a -> ret(g(a))) do rewrite bind_assoc end end;
+  have left = forall z -> (fun a -> ret((fun a -> g(f(a)))(a)))(z) == (fun a -> ret(g(f(a))))(z) proof
+    forall z =>
+    at (fun a -> ret((fun a -> g(f(a)))(a)))(z) do step end;
+    at (fun a -> g(f(a)))(z) do step end;
+    at (fun a -> ret(g(f(a))))(z) do step end;
+    rewrite refl end =>
+  have right = forall z -> (fun y -> bind((fun a -> ret(f(a)))(y), fun a -> ret(g(a))))(z) == (fun a -> ret(g(f(a))))(z) proof
+    forall z =>
+    at (fun y -> bind((fun a -> ret(f(a)))(y), fun a -> ret(g(a))))(z) do step end;
+    at (fun a -> ret(f(a)))(z) do step end;
+    at bind(ret(f(z)), fun a -> ret(g(a))) do rewrite left_id end end;
+    at (fun a -> ret(g(a)))(f(z)) do step end;
+    at (fun a -> ret(g(f(a))))(z) do step end;
+    rewrite refl end =>
+  at bind(m, fun a -> ret((fun a -> g(f(a)))(a))) do rewrite bind_cong with k2 = fun a -> ret(g(f(a))) end end;
+  at bind(m, fun y -> bind((fun a -> ret(f(a)))(y), fun a -> ret(g(a)))) do rewrite bind_cong with k2 = fun a -> ret(g(f(a))) end end;
+  rewrite refl end
+in
+
+theorem functor_fmap_cong =
+  forall ret -> forall bind: ((?, ? -> ?) -> ?) -> forall fmap: ((? -> ?) -> ? -> ?) ->
+  (forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2)) ==>
+  (forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a)))) ==>
+  forall f: (? -> ?) -> forall g: (? -> ?) -> forall m ->
+  (forall z -> f(z) == g(z)) ==> fmap(f)(m) == fmap(g)(m) proof
+  assume bind_cong = forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2) =>
+  assume fmap_def = forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a))) =>
+  forall f => forall g => forall m =>
+  assume same = forall z -> f(z) == g(z) =>
+  at fmap(f)(m) do rewrite fmap_def end end;
+  at fmap(g)(m) do rewrite fmap_def end end;
+  have pointwise = forall z -> (fun a -> ret(f(a)))(z) == (fun a -> ret(g(a)))(z) proof
+    forall z =>
+    at (fun a -> ret(f(a)))(z) do step end;
+    at (fun a -> ret(g(a)))(z) do step end;
+    at f(z) do rewrite same end end;
+    rewrite refl end =>
+  at bind(m, fun a -> ret(f(a))) do rewrite bind_cong with k2 = fun a -> ret(g(a)) end end;
+  rewrite refl end
+in
+
+# The monoid laws #
+theorem monoid_eta_nat =
+  forall ret -> forall bind: ((?, ? -> ?) -> ?) -> forall fmap: ((? -> ?) -> ? -> ?) ->
+  (forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a)) ==>
+  (forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a)))) ==>
+  forall f: (? -> ?) -> forall a -> fmap(f)(ret(a)) == ret(f(a)) proof
+  assume left_id = forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a) =>
+  assume fmap_def = forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a))) =>
+  forall f => forall a =>
+  at fmap(f)(ret(a)) do rewrite fmap_def end end;
+  at bind(ret(a), fun a -> ret(f(a))) do rewrite left_id end end;
+  at (fun a -> ret(f(a)))(a) do step end;
+  rewrite refl end
+in
+
+theorem monoid_mu_nat =
+  forall ret -> forall bind: ((?, ? -> ?) -> ?) -> forall fmap: ((? -> ?) -> ? -> ?) -> forall mu: (? -> ?) ->
+  (forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a)) ==>
+  (forall m -> forall k: (? -> ?) -> forall h: (? -> ?) -> bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h))) ==>
+  (forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2)) ==>
+  (forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a)))) ==>
+  (forall x -> mu(x) == bind(x, fun m -> m)) ==>
+  forall f: (? -> ?) -> forall x -> mu(fmap(fmap(f))(x)) == fmap(f)(mu(x)) proof
+  assume left_id = forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a) =>
+  assume bind_assoc = forall m -> forall k: (? -> ?) -> forall h: (? -> ?) -> bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h)) =>
+  assume bind_cong = forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2) =>
+  assume fmap_def = forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a))) =>
+  assume mu_def = forall x -> mu(x) == bind(x, fun m -> m) =>
+  forall f => forall x =>
+  at fmap(fmap(f))(x) do rewrite fmap_def end end;
+  at mu(bind(x, fun a -> ret(fmap(f)(a)))) do rewrite mu_def end end;
+  at bind(bind(x, fun a -> ret(fmap(f)(a))), fun m -> m) do rewrite bind_assoc end end;
+  have left = forall z -> (fun y -> bind((fun a -> ret(fmap(f)(a)))(y), fun m -> m))(z) == fmap(f)(z) proof
+    forall z =>
+    at (fun y -> bind((fun a -> ret(fmap(f)(a)))(y), fun m -> m))(z) do step end;
+    at (fun a -> ret(fmap(f)(a)))(z) do step end;
+    at bind(ret(fmap(f)(z)), fun m -> m) do rewrite left_id end end;
+    at (fun m -> m)(fmap(f)(z)) do step end;
+    rewrite refl end =>
+  at bind(x, fun y -> bind((fun a -> ret(fmap(f)(a)))(y), fun m -> m)) do rewrite bind_cong with k2 = fmap(f) end end;
+  at mu(x) do rewrite mu_def end end;
+  at fmap(f)(bind(x, fun m -> m)) do rewrite fmap_def end end;
+  at bind(bind(x, fun m -> m), fun a -> ret(f(a))) do rewrite bind_assoc end end;
+  have right = forall z -> (fun y -> bind((fun m -> m)(y), fun a -> ret(f(a))))(z) == fmap(f)(z) proof
+    forall z =>
+    at (fun y -> bind((fun m -> m)(y), fun a -> ret(f(a))))(z) do step end;
+    at (fun m -> m)(z) do step end;
+    at fmap(f)(z) do rewrite fmap_def end end;
+    rewrite refl end =>
+  at bind(x, fun y -> bind((fun m -> m)(y), fun a -> ret(f(a)))) do rewrite bind_cong with k2 = fmap(f) end end;
+  rewrite refl end
+in
+
+theorem monoid_assoc =
+  forall ret -> forall bind: ((?, ? -> ?) -> ?) -> forall fmap: ((? -> ?) -> ? -> ?) -> forall mu: (? -> ?) ->
+  (forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a)) ==>
+  (forall m -> forall k: (? -> ?) -> forall h: (? -> ?) -> bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h))) ==>
+  (forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2)) ==>
+  (forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a)))) ==>
+  (forall x -> mu(x) == bind(x, fun m -> m)) ==>
+  forall x -> mu(mu(x)) == mu(fmap(mu)(x)) proof
+  assume left_id = forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a) =>
+  assume bind_assoc = forall m -> forall k: (? -> ?) -> forall h: (? -> ?) -> bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h)) =>
+  assume bind_cong = forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2) =>
+  assume fmap_def = forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a))) =>
+  assume mu_def = forall x -> mu(x) == bind(x, fun m -> m) =>
+  forall x =>
+  at mu(mu(x)) do rewrite mu_def end end;
+  at mu(x) do rewrite mu_def end end;
+  at bind(bind(x, fun m -> m), fun m -> m) do rewrite bind_assoc end end;
+  have left = forall z -> (fun y -> bind((fun m -> m)(y), fun m -> m))(z) == mu(z) proof
+    forall z =>
+    at (fun y -> bind((fun m -> m)(y), fun m -> m))(z) do step end;
+    at (fun m -> m)(z) do step end;
+    at mu(z) do rewrite mu_def end end;
+    rewrite refl end =>
+  at bind(x, fun y -> bind((fun m -> m)(y), fun m -> m)) do rewrite bind_cong with k2 = mu end end;
+  at fmap(mu)(x) do rewrite fmap_def end end;
+  at mu(bind(x, fun a -> ret(mu(a)))) do rewrite mu_def end end;
+  at bind(bind(x, fun a -> ret(mu(a))), fun m -> m) do rewrite bind_assoc end end;
+  have right = forall z -> (fun y -> bind((fun a -> ret(mu(a)))(y), fun m -> m))(z) == mu(z) proof
+    forall z =>
+    at (fun y -> bind((fun a -> ret(mu(a)))(y), fun m -> m))(z) do step end;
+    at (fun a -> ret(mu(a)))(z) do step end;
+    at bind(ret(mu(z)), fun m -> m) do rewrite left_id end end;
+    at (fun m -> m)(mu(z)) do step end;
+    rewrite refl end =>
+  at bind(x, fun y -> bind((fun a -> ret(mu(a)))(y), fun m -> m)) do rewrite bind_cong with k2 = mu end end;
+  rewrite refl end
+in
+
+theorem monoid_left_unit =
+  forall ret -> forall bind: ((?, ? -> ?) -> ?) -> forall mu: (? -> ?) ->
+  (forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a)) ==>
+  (forall x -> mu(x) == bind(x, fun m -> m)) ==>
+  forall x -> mu(ret(x)) == x proof
+  assume left_id = forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a) =>
+  assume mu_def = forall x -> mu(x) == bind(x, fun m -> m) =>
+  forall x =>
+  at mu(ret(x)) do rewrite mu_def end end;
+  at bind(ret(x), fun m -> m) do rewrite left_id end end;
+  at (fun m -> m)(x) do step end;
+  rewrite refl end
+in
+
+theorem monoid_right_unit =
+  forall ret -> forall bind: ((?, ? -> ?) -> ?) -> forall fmap: ((? -> ?) -> ? -> ?) -> forall mu: (? -> ?) ->
+  (forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a)) ==>
+  (forall m -> bind(m, ret) == m) ==>
+  (forall m -> forall k: (? -> ?) -> forall h: (? -> ?) -> bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h))) ==>
+  (forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2)) ==>
+  (forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a)))) ==>
+  (forall x -> mu(x) == bind(x, fun m -> m)) ==>
+  forall x -> mu(fmap(ret)(x)) == x proof
+  assume left_id = forall a -> forall k: (? -> ?) -> bind(ret(a), k) == k(a) =>
+  assume right_id = forall m -> bind(m, ret) == m =>
+  assume bind_assoc = forall m -> forall k: (? -> ?) -> forall h: (? -> ?) -> bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h)) =>
+  assume bind_cong = forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) -> (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2) =>
+  assume fmap_def = forall f: (? -> ?) -> forall m -> fmap(f)(m) == bind(m, fun a -> ret(f(a))) =>
+  assume mu_def = forall x -> mu(x) == bind(x, fun m -> m) =>
+  forall x =>
+  at fmap(ret)(x) do rewrite fmap_def end end;
+  at mu(bind(x, fun a -> ret(ret(a)))) do rewrite mu_def end end;
+  at bind(bind(x, fun a -> ret(ret(a))), fun m -> m) do rewrite bind_assoc end end;
+  have pointwise = forall z -> (fun y -> bind((fun a -> ret(ret(a)))(y), fun m -> m))(z) == ret(z) proof
+    forall z =>
+    at (fun y -> bind((fun a -> ret(ret(a)))(y), fun m -> m))(z) do step end;
+    at (fun a -> ret(ret(a)))(z) do step end;
+    at bind(ret(ret(z)), fun m -> m) do rewrite left_id end end;
+    at (fun m -> m)(ret(z)) do step end;
+    rewrite refl end =>
+  at bind(x, fun y -> bind((fun a -> ret(ret(a)))(y), fun m -> m)) do rewrite bind_cong with k2 = ret end end;
+  at bind(x, ret) do rewrite right_id end end;
+  rewrite refl end
+in
+
+# MONOIDS ARE MONADS #
+# From fmap, eta and mu: bind(m, k) is mu(fmap(k)(m)), and ret is eta. #
+
+theorem monad_left_id =
+  forall eta -> forall fmap: ((? -> ?) -> ? -> ?) -> forall mu: (? -> ?) -> forall bind: ((?, ? -> ?) -> ?) ->
+  (forall f: (? -> ?) -> forall a -> fmap(f)(eta(a)) == eta(f(a))) ==>
+  (forall x -> mu(eta(x)) == x) ==>
+  (forall m -> forall k: (? -> ?) -> bind(m, k) == mu(fmap(k)(m))) ==>
+  forall a -> forall k: (? -> ?) -> bind(eta(a), k) == k(a) proof
+  assume eta_nat = forall f: (? -> ?) -> forall a -> fmap(f)(eta(a)) == eta(f(a)) =>
+  assume left_unit = forall x -> mu(eta(x)) == x =>
+  assume bind_def = forall m -> forall k: (? -> ?) -> bind(m, k) == mu(fmap(k)(m)) =>
+  forall a => forall k =>
+  at bind(eta(a), k) do rewrite bind_def end end;
+  at fmap(k)(eta(a)) do rewrite eta_nat end end;
+  at mu(eta(k(a))) do rewrite left_unit end end;
+  rewrite refl end
+in
+
+theorem monad_right_id =
+  forall eta -> forall fmap: ((? -> ?) -> ? -> ?) -> forall mu: (? -> ?) -> forall bind: ((?, ? -> ?) -> ?) ->
+  (forall x -> mu(fmap(eta)(x)) == x) ==>
+  (forall m -> forall k: (? -> ?) -> bind(m, k) == mu(fmap(k)(m))) ==>
+  forall m -> bind(m, eta) == m proof
+  assume right_unit = forall x -> mu(fmap(eta)(x)) == x =>
+  assume bind_def = forall m -> forall k: (? -> ?) -> bind(m, k) == mu(fmap(k)(m)) =>
+  forall m =>
+  at bind(m, eta) do rewrite bind_def end end;
+  at mu(fmap(eta)(m)) do rewrite right_unit end end;
+  rewrite refl end
+in
+
+theorem monad_bind_assoc =
+  forall eta -> forall fmap: ((? -> ?) -> ? -> ?) -> forall mu: (? -> ?) -> forall bind: ((?, ? -> ?) -> ?) ->
+  (forall f: (? -> ?) -> forall g: (? -> ?) -> forall m -> fmap(fun a -> g(f(a)))(m) == fmap(g)(fmap(f)(m))) ==>
+  (forall f: (? -> ?) -> forall g: (? -> ?) -> forall m -> (forall z -> f(z) == g(z)) ==> fmap(f)(m) == fmap(g)(m)) ==>
+  (forall f: (? -> ?) -> forall x -> mu(fmap(fmap(f))(x)) == fmap(f)(mu(x))) ==>
+  (forall x -> mu(mu(x)) == mu(fmap(mu)(x))) ==>
+  (forall m -> forall k: (? -> ?) -> bind(m, k) == mu(fmap(k)(m))) ==>
+  forall m -> forall k: (? -> ?) -> forall h: (? -> ?) ->
+  bind(bind(m, k), h) == bind(m, fun y -> bind(k(y), h)) proof
+  assume fmap_comp = forall f: (? -> ?) -> forall g: (? -> ?) -> forall m -> fmap(fun a -> g(f(a)))(m) == fmap(g)(fmap(f)(m)) =>
+  assume fmap_cong = forall f: (? -> ?) -> forall g: (? -> ?) -> forall m -> (forall z -> f(z) == g(z)) ==> fmap(f)(m) == fmap(g)(m) =>
+  assume mu_nat = forall f: (? -> ?) -> forall x -> mu(fmap(fmap(f))(x)) == fmap(f)(mu(x)) =>
+  assume assoc = forall x -> mu(mu(x)) == mu(fmap(mu)(x)) =>
+  assume bind_def = forall m -> forall k: (? -> ?) -> bind(m, k) == mu(fmap(k)(m)) =>
+  forall m => forall k => forall h =>
+  at bind(m, k) do rewrite bind_def end end;
+  at bind(mu(fmap(k)(m)), h) do rewrite bind_def end end;
+  at fmap(h)(mu(fmap(k)(m))) do rewriteleft mu_nat end end;
+  at fmap(fmap(h))(fmap(k)(m)) do rewriteleft fmap_comp end end;
+  at mu(mu(fmap(fun a -> fmap(h)(k(a)))(m))) do rewrite assoc end end;
+  at fmap(mu)(fmap(fun a -> fmap(h)(k(a)))(m)) do rewriteleft fmap_comp end end;
+  at bind(m, fun y -> bind(k(y), h)) do rewrite bind_def end end;
+  have pointwise = forall z -> (fun a -> mu((fun a -> fmap(h)(k(a)))(a)))(z) == (fun y -> bind(k(y), h))(z) proof
+    forall z =>
+    at (fun a -> mu((fun a -> fmap(h)(k(a)))(a)))(z) do step end;
+    at (fun a -> fmap(h)(k(a)))(z) do step end;
+    at (fun y -> bind(k(y), h))(z) do step end;
+    at bind(k(z), h) do rewrite bind_def end end;
+    rewrite refl end =>
+  at fmap(fun a -> mu((fun a -> fmap(h)(k(a)))(a)))(m) do rewrite fmap_cong with g = fun y -> bind(k(y), h) end end;
+  rewrite refl end
+in
+
+theorem monad_bind_cong =
+  forall eta -> forall fmap: ((? -> ?) -> ? -> ?) -> forall mu: (? -> ?) -> forall bind: ((?, ? -> ?) -> ?) ->
+  (forall f: (? -> ?) -> forall g: (? -> ?) -> forall m -> (forall z -> f(z) == g(z)) ==> fmap(f)(m) == fmap(g)(m)) ==>
+  (forall m -> forall k: (? -> ?) -> bind(m, k) == mu(fmap(k)(m))) ==>
+  forall m -> forall k: (? -> ?) -> forall k2: (? -> ?) ->
+  (forall z -> k(z) == k2(z)) ==> bind(m, k) == bind(m, k2) proof
+  assume fmap_cong = forall f: (? -> ?) -> forall g: (? -> ?) -> forall m -> (forall z -> f(z) == g(z)) ==> fmap(f)(m) == fmap(g)(m) =>
+  assume bind_def = forall m -> forall k: (? -> ?) -> bind(m, k) == mu(fmap(k)(m)) =>
+  forall m => forall k => forall k2 =>
+  assume same = forall z -> k(z) == k2(z) =>
+  at bind(m, k) do rewrite bind_def end end;
+  at bind(m, k2) do rewrite bind_def end end;
+  at fmap(k)(m) do rewrite fmap_cong with g = k2 end end;
+  rewrite refl end
+in
+
+monad_bind_assoc
