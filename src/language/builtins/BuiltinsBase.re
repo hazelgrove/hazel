@@ -52,7 +52,7 @@ let misc_fns: list(BuiltinsUtil.fn) = [
     name: "print",
     arg: Unknown(Internal),
     ret: Prod([]),
-    imp: _ => Some(Fresh.Exp.tuple([])),
+    imp: _ => Some(Ok(Fresh.Exp.tuple([]))),
     custom_statics: None,
   },
 ];
@@ -64,7 +64,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Bool),
     imp: d => {
       let-unbox f = (Atom(Float), d);
-      Some(Exp.bool(Float.is_finite(f)));
+      Some(Ok(Exp.bool(Float.is_finite(f))));
     },
     custom_statics: None,
   },
@@ -74,7 +74,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Bool),
     imp: d => {
       let-unbox f = (Atom(Float), d);
-      Some(Exp.bool(Float.is_inf(f)));
+      Some(Ok(Exp.bool(Float.is_inf(f))));
     },
     custom_statics: None,
   },
@@ -84,7 +84,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Bool),
     imp: d => {
       let-unbox f = (Atom(Float), d);
-      Some(Exp.bool(Float.is_nan(f)));
+      Some(Ok(Exp.bool(Float.is_nan(f))));
     },
     custom_statics: None,
   },
@@ -94,7 +94,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Int),
     imp: d => {
       let-unbox n = (Atom(Int), d);
-      Some(Exp.big_int(Bigint.abs(n)));
+      Some(Ok(Exp.big_int(Bigint.abs(n))));
     },
     custom_statics: None,
   },
@@ -198,9 +198,9 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(Nat), d1);
         let-unbox n = (Atom(Nat), d2);
         if (Bigint.(<=)(m, n)) {
-          Some(Exp.nat(Bigint.zero));
+          Some(Ok(Exp.nat(Bigint.zero)));
         } else {
-          Some(Exp.nat(Bigint.(m - n)));
+          Some(Ok(Exp.nat(Bigint.(m - n))));
         };
       }),
     custom_statics: None,
@@ -215,14 +215,9 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(Int), d1);
         let-unbox n = (Atom(Int), d2);
         if (Bigint.equal(n, Bigint.zero)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("int_mod"), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
+          Some(Error(InvalidOperationError.DivideByZero));
         } else {
-          Some(big_int(Bigint.(%)(m, n)));
+          Some(Ok(big_int(Bigint.(%)(m, n))));
         };
       }),
     custom_statics: None,
@@ -237,14 +232,9 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(SInt), d1);
         let-unbox n = (Atom(SInt), d2);
         if (n == 0) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("sint_mod"), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
+          Some(Error(InvalidOperationError.DivideByZero));
         } else {
-          Some(sint(m mod n));
+          Some(Ok(sint(m mod n)));
         };
       }),
     custom_statics: None,
@@ -259,14 +249,9 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(Nat), d1);
         let-unbox n = (Atom(Nat), d2);
         if (Bigint.equal(n, Bigint.zero)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("nat_mod"), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
+          Some(Error(InvalidOperationError.DivideByZero));
         } else {
-          Some(nat(Bigint.(%)(m, n)));
+          Some(Ok(nat(Bigint.(%)(m, n))));
         };
       }),
     custom_statics: None,
@@ -281,14 +266,9 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
         if (Float.equal(n, 0.0)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("float_mod"), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
+          Some(Error(InvalidOperationError.DivideByZero));
         } else {
-          Some(float((Stdlib.modf(m /. n) |> fst) *. n));
+          Some(Ok(float((Stdlib.modf(m /. n) |> fst) *. n)));
         };
       }),
     custom_statics: None,
@@ -309,7 +289,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
-        Some(Exp.float(Stdlib.Float.min(m, n)));
+        Some(Ok(Exp.float(Stdlib.Float.min(m, n))));
       }),
     custom_statics: None,
   },
@@ -321,7 +301,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
-        Some(Exp.float(Stdlib.Float.max(m, n)));
+        Some(Ok(Exp.float(Stdlib.Float.max(m, n))));
       }),
     custom_statics: None,
   },
@@ -337,7 +317,9 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox a = (Atom(Float), d2);
         let-unbox b = (Atom(Float), d3);
         let (lo, hi) = (Stdlib.Float.min(a, b), Stdlib.Float.max(a, b));
-        Some(Exp.float(Stdlib.Float.min(hi, Stdlib.Float.max(lo, x))));
+        Some(
+          Ok(Exp.float(Stdlib.Float.min(hi, Stdlib.Float.max(lo, x)))),
+        );
       }),
     custom_statics: None,
   },
@@ -350,7 +332,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Int),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.int(HazelString.length(s)));
+      Some(Ok(Exp.int(HazelString.length(s))));
     },
     custom_statics: None,
   },
@@ -360,7 +342,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.trim(s)));
+      Some(Ok(Exp.string(HazelString.trim(s))));
     },
     custom_statics: None,
   },
@@ -370,7 +352,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.escaped(s)));
+      Some(Ok(Exp.string(HazelString.escaped(s))));
     },
     custom_statics: None,
   },
@@ -380,7 +362,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(Scanf.unescaped(s)));
+      Some(Ok(Exp.string(Scanf.unescaped(s))));
     },
     custom_statics: None,
   },
@@ -390,7 +372,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.uppercase(s)));
+      Some(Ok(Exp.string(HazelString.uppercase(s))));
     },
     custom_statics: None,
   },
@@ -400,7 +382,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.lowercase(s)));
+      Some(Ok(Exp.string(HazelString.lowercase(s))));
     },
     custom_statics: None,
   },
@@ -410,7 +392,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.capitalize(s)));
+      Some(Ok(Exp.string(HazelString.capitalize(s))));
     },
     custom_statics: None,
   },
@@ -420,7 +402,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.uncapitalize(s)));
+      Some(Ok(Exp.string(HazelString.uncapitalize(s))));
     },
     custom_statics: None,
   },
@@ -438,7 +420,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox s1 = (Atom(String), d1);
         let-unbox xs = (ListLit, d2);
         let* xs' = List.map(~f=string_of, xs) |> Util.OptUtil.sequence;
-        Some(Exp.string(String.concat(~sep=s1, xs')));
+        Some(Ok(Exp.string(String.concat(~sep=s1, xs'))));
       }),
     custom_statics: None,
   },
@@ -460,14 +442,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
           | _ => None
           };
         switch (sliced) {
-        | Some(sliced) => Some(string(sliced))
-        | None =>
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("string_sub"), tuple([d1, d2, d3])),
-              IndexOutOfBounds,
-            ),
-          )
+        | Some(sliced) => Some(Ok(string(sliced)))
+        | None => Some(Error(InvalidOperationError.IndexOutOfBounds))
         };
       }),
     custom_statics: None,
@@ -483,7 +459,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox sep = (Atom(String), d1);
         let-unbox s = (Atom(String), d2);
         let parts = HazelString.split(sep, s) |> List.map(~f=s => string(s));
-        Some(list_lit(parts));
+        Some(Ok(list_lit(parts)));
       }),
     custom_statics: None,
   },
@@ -495,7 +471,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
-        Some(Exp.bool(HazelString.matches(regexp, str)));
+        Some(Ok(Exp.bool(HazelString.matches(regexp, str))));
       }),
     custom_statics: None,
   },
@@ -508,7 +484,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox repl = (Atom(String), d3);
-        Some(Exp.string(HazelString.replace(regexp, str, repl)));
+        Some(Ok(Exp.string(HazelString.replace(regexp, str, repl))));
       }),
     custom_statics: None,
   },
@@ -524,11 +500,13 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox str = (Atom(String), d2);
         let-unbox idx = (Atom(Int), d3);
         Some(
-          Exp.int(
-            switch (Bigint.to_int(idx)) {
-            | None => (-1)
-            | Some(idx) => HazelString.search(regexp, str, idx)
-            },
+          Ok(
+            Exp.int(
+              switch (Bigint.to_int(idx)) {
+              | None => (-1)
+              | Some(idx) => HazelString.search(regexp, str, idx)
+              },
+            ),
           ),
         );
       }),
@@ -544,7 +522,7 @@ let pair_fns: list(BuiltinsUtil.fn) = [
     imp: d => {
       let-unbox t = (Tuple(2), d);
       switch (t) {
-      | [x, _] => Some(x)
+      | [x, _] => Some(Ok(x))
       | _ => None
       };
     },
@@ -557,7 +535,7 @@ let pair_fns: list(BuiltinsUtil.fn) = [
     imp: d => {
       let-unbox t = (Tuple(2), d);
       switch (t) {
-      | [_, y] => Some(y)
+      | [_, y] => Some(Ok(y))
       | _ => None
       };
     },
