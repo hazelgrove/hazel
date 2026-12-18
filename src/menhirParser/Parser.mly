@@ -174,8 +174,8 @@ open AST
 %left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT
 
 %right POWER POWER_FLOAT
-%nonassoc UMINUS   /* Unary minus (prefix) */
 %left COLON
+%nonassoc UMINUS   /* Unary minus (prefix) */
 
 
 
