@@ -4,18 +4,18 @@
 # fires.
 #
 # Guarded to forks so a same-repo pull request -- which ci.yml already covers
-# via `push` and `ready_for_review` -- does not run everything a second time.
+# via `push` -- does not run everything a second time.
 # That leaves a skipped check on same-repo pull requests, which is the intended
 # reading: this workflow is the fork path and it did not apply.
 #
-# Draft fork PRs run only `Fast checks`; marking a PR `ready_for_review` runs
-# both `Static checks` and `Fast checks`. `Full tests` runs only in the merge
-# queue and on `dev` (via ci.yml).
+# Every fork PR event runs `Static checks` and `Fast checks`, draft or not, as
+# ci.yml does for branch pushes. `Full tests` runs only in the merge queue and
+# on `dev` (via ci.yml).
 name: Fork CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
 
 concurrency:
   group: fork-ci-${{ github.event.pull_request.number }}
@@ -28,6 +28,5 @@ jobs:
     # No secrets, so no CODECOV_TOKEN to upload with. The test reports are job
     # summaries rather than check runs, so they need no token and still render.
     with:
-      run-static: ${{ !github.event.pull_request.draft }}
       run-full: false
       upload-coverage: false

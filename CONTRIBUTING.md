@@ -156,18 +156,24 @@ Unit-test coverage can't see what a person exercises in the editor. To get cover
 Five workflows run against `hazelgrove/hazel`. You can view them in the [Actions
 tab on Github](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on **every branch push**, when a same-repo draft
-PR is marked ready for review, and in the merge queue. It calls
-`.github/workflows/checks.yml`, which defines three checks that run in parallel:
+`.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
+in the merge queue. It calls `.github/workflows/checks.yml`, which defines three
+checks that run in parallel:
 
-- **Static checks** — formatting and the strict-warning gate (`make ci-check`).
-  Skipped on draft PRs and run when a PR is marked ready for review.
+- **Static checks** — formatting and the strict-warning gate (`make ci-check`),
+  which builds in the `release` profile, where unused variables and the like
+  are errors rather than the warnings they are under `dev`.
 - **Fast checks** — the suite under alcotest's `-q` filter, which skips the
-  `Slow`-tagged cases, plus the Codecov upload of that run's coverage. Always
-  runs, including on draft PRs.
+  `Slow`-tagged cases, plus the Codecov upload of that run's coverage.
 - **Full tests** — the full suite including the `Slow` QCheck property tests.
   Runs only in the merge queue (`merge_group`) and on `dev` so active feature
   branches do not saturate the runner limit.
+
+Each check runs once per commit. A check that already passed on the commit —
+in the merge queue before `dev` moved to it, or on another branch at the same
+commit — is skipped; the run's **Plan checks** job logs which. Re-running the
+workflow run from the Actions tab runs everything again, for when a check
+failed for a reason outside the code, such as the network.
 
 `Full tests` takes an order of magnitude longer than `Fast checks`, because the
 `Slow`-tagged cases are the large majority of the suite's runtime. If you want
