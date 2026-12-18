@@ -11,6 +11,14 @@ let parse_exp = (s: string) =>
   | None => fail("Failed to parse: " ++ s)
   };
 
+/* The first reference found, failing the test (naming what was looked for)
+   when there is none. */
+let first = (what: string, refs: list('a)): 'a =>
+  switch (refs) {
+  | [] => fail("found no " ++ what)
+  | [r, ..._] => r
+  };
+
 /* Build info_map and find all InfoExp Var entries with the given name */
 let find_var_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
@@ -88,8 +96,7 @@ let test_let_ref_to_binding =
       let exp = parse_exp("let x = 1 in x");
       let info_map = statics(exp);
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should include the binding site */
       let binding = find_var_binding(info_map, "x");
@@ -191,8 +198,7 @@ let test_match_ref_to_binding =
       let exp = parse_exp("case 1 | x => x end");
       let info_map = statics(exp);
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       let (binding_id, _) =
         Option.value_exn(find_var_binding(info_map, "x"));
@@ -209,8 +215,7 @@ let test_shadowing =
       let info_map = statics(exp);
       /* The reference x should resolve to the inner binding */
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should highlight exactly 1 binding (the inner one) */
       let bindings =
@@ -292,8 +297,7 @@ let test_tvar_ref_to_binding =
       let exp = parse_exp("type T = Int in let x : T = 1 in x");
       let info_map = statics(exp);
       let tvar_refs = find_tvar_refs(info_map, "T");
-      check(bool, "found T reference", true, List.length(tvar_refs) >= 1);
-      let (_, ref_info) = List.hd_exn(tvar_refs);
+      let (_, ref_info) = first("T reference", tvar_refs);
       let ids = highlight_ids(info_map, ref_info);
       let binding = find_tvar_binding(info_map, "T");
       check(bool, "found T binding", true, binding != None);
@@ -378,8 +382,7 @@ let test_ctr_ref_to_def =
       let exp = parse_exp("type T = A + B in let x : T = A in x");
       let info_map = statics(exp);
       let refs = find_ctr_refs(info_map, "A");
-      check(bool, "found A reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("A reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should highlight the constructor definition site */
       let def = find_ctr_def(info_map, "A");
@@ -399,10 +402,8 @@ let test_ctr_distinct_defs =
       let info_map = statics(exp);
       let a_refs = find_ctr_refs(info_map, "A");
       let b_refs = find_ctr_refs(info_map, "B");
-      check(bool, "found A ref", true, List.length(a_refs) >= 1);
-      check(bool, "found B ref", true, List.length(b_refs) >= 1);
-      let (_, a_info) = List.hd_exn(a_refs);
-      let (_, b_info) = List.hd_exn(b_refs);
+      let (_, a_info) = first("A ref", a_refs);
+      let (_, b_info) = first("B ref", b_refs);
       let a_ids = highlight_ids(info_map, a_info);
       let b_ids = highlight_ids(info_map, b_info);
       let a_def = find_ctr_def(info_map, "A");
@@ -528,8 +529,7 @@ let test_ctr_pat_in_case =
               },
           all_refs,
         );
-      check(bool, "found expr A ref", true, List.length(expr_refs) >= 1);
-      let (expr_ref_id, expr_ref_info) = List.hd_exn(expr_refs);
+      let (expr_ref_id, expr_ref_info) = first("expr A ref", expr_refs);
       let expr_ids = highlight_ids(info_map, expr_ref_info);
       List.iter(
         ~f=
