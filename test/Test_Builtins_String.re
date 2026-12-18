@@ -184,6 +184,32 @@ let search_tests = {
       },
     ),
     test_case(
+      "string_search start index at or past the end",
+      `Quick,
+      () => {
+        check(int, "end matches $", 3, as_int(search("$", "abc", 3)));
+        check(int, "past the end", -1, as_int(search("$", "abc", 4)));
+        check(
+          int,
+          "past the end, empty pattern",
+          -1,
+          as_int(search("", "abc", 4)),
+        );
+        check(
+          int,
+          "negative start clamps to the beginning",
+          0,
+          as_int(search("a", "abc", -1)),
+        );
+        check(
+          int,
+          "past the end counts graphemes",
+          -1,
+          as_int(search("$", grin ++ "a", 3)),
+        );
+      },
+    ),
+    test_case(
       "string_sub(s, string_search(...), n) composes",
       `Quick,
       () => {

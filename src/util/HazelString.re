@@ -177,12 +177,17 @@ let split = (sep: string, s: string): list(string) =>
     |> List.map(~f=Js.to_string);
   };
 
-/* Grapheme index of the first match at or after grapheme [start]; -1 if none. */
-let search = (pattern: string, s: string, start: int): int => {
-  let re = compile(pattern);
-  re##.lastIndex := utf16_of_grapheme(s, start);
-  switch (Js.Opt.to_option(re##exec(Js.string(s)))) {
-  | None => (-1)
-  | Some(handle) => grapheme_of_utf16(s, Js.match_result(handle)##.index)
+/* Grapheme index of the first match at or after grapheme [start]; -1 if none.
+   A [start] past the end of the string leaves nothing to search (not even an
+   empty match), so it is not clamped back into range. */
+let search = (pattern: string, s: string, start: int): int =>
+  if (start > length(s)) {
+    (-1);
+  } else {
+    let re = compile(pattern);
+    re##.lastIndex := utf16_of_grapheme(s, start);
+    switch (Js.Opt.to_option(re##exec(Js.string(s)))) {
+    | None => (-1)
+    | Some(handle) => grapheme_of_utf16(s, Js.match_result(handle)##.index)
+    };
   };
-};
