@@ -7,6 +7,35 @@ open Exp;
 let tests = (
   "Evaluator.Builtins",
   [
+    test_case("every Hazel builtin is closed in env_init", `Quick, () =>
+      List.iter(Builtins.hazel_fns, ~f=({name, _}: BuiltinsUtil.hazel_fn) =>
+        switch (Environment.lookup(Builtins.env_init, name)) {
+        | Some(d) =>
+          switch (DHExp.term_of(d)) {
+          | FixF(_, _, Some(_)) => ()
+          | _ => fail(name ++ " is not a closed fixpoint")
+          }
+        | None => fail(name ++ " is missing from env_init")
+        }
+      )
+    ),
+    test_case(
+      "a Hazel builtin that is not a fixpoint is rejected",
+      `Quick,
+      () => {
+        let bad: BuiltinsUtil.hazel_fn = {
+          name: "not_a_fix",
+          arg: Unknown(Internal),
+          ret: Unknown(Internal),
+          str: "",
+          imp: int(1),
+        };
+        check_raises(
+          "raises", Builtins.HazelFnNotRecursiveFunction("not_a_fix"), () =>
+          ignore(Builtins.close_hazel_fns(Environment.empty, [bad]))
+        );
+      },
+    ),
     test_case("Builtin Function application", `Quick, () =>
       evaluation_test(
         "float_of_int(1)",

@@ -58,5 +58,11 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
     test_case("Fixpoint that evaluates to the correct form", `Quick, () =>
       parse_and_evaluate_test("(1, 2)", {|let x = (1, 2) in fix f -> x|})
     ),
+    test_case("Recursive call sees definition-site bindings", `Quick, () =>
+      parse_and_evaluate_test(
+        {|1|},
+        {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
+      )
+    ),
   ],
 );
