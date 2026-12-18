@@ -1206,18 +1206,13 @@ let inspector_view = (~globals: Globals.t, ci): Node.t =>
     view_of_info(~globals, ci),
   );
 
+/* An error about the projector at the cursor that its info does not show:
+   its own, or one in the syntax it folds away. */
 let projector_error_inspector =
-    (
-      ~globals: Globals.t,
-      ci: Language.Info.t,
-      err: Haz3lcore.ProjectorBase.error,
-    ) =>
+    (~globals: Globals.t, ci: Language.Info.t, message: string) =>
   div(
     ~attrs=[Attr.id("cursor-inspector"), clss([errc])],
-    [
-      term_view(~globals, ~force_error=true, ci),
-      div_err([text(err.message)]),
-    ],
+    [term_view(~globals, ~force_error=true, ci), div_err([text(message)])],
   );
 
 let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
@@ -1227,6 +1222,13 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   ) {
   | Some(_) as info => info
   | None => cursor.inspected
+  };
+
+/* What the inspector says about the errors a projector hides. */
+let hidden_errors_message = (n: int): string =>
+  switch (n) {
+  | 1 => "1 hidden error"
+  | _ => Printf.sprintf("%d hidden errors", n)
   };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
@@ -1254,9 +1256,17 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   | Some(ci) =>
     /* Show projector error instead of normal status,
      * unless there's a statics error (which takes priority) */
-    switch (projector_err) {
-    | Some((_, err)) when !Info.is_error(ci) =>
-      bar_view([projector_error_inspector(~globals, ci, err)])
+    switch (projector_err, cursor.folded_error_ids) {
+    | (Some((_, err)), _) when !Info.is_error(ci) =>
+      bar_view([projector_error_inspector(~globals, ci, err.message)])
+    | (_, [_, ..._] as folded) when !Info.is_error(ci) =>
+      bar_view([
+        projector_error_inspector(
+          ~globals,
+          ci,
+          hidden_errors_message(List.length(folded)),
+        ),
+      ])
     | _ => bar_view([inspector_view(~globals, ci)])
     }
   };
