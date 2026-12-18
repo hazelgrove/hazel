@@ -363,12 +363,6 @@ let expander_deco =
         ++ (docs.specificity_open ? "transform: scaleY(1);" : ""),
       );
 
-    let get_clss = segment =>
-      switch (List.nth_exn(segment, 0)) {
-      | Base.Tile(t) => ["ci-header-" ++ Sort.to_string(Tile.mold(t).out)]
-      | _ => []
-      };
-
     let specificity_menu =
       Node.div(
         ~attrs=[
@@ -379,9 +373,7 @@ let expander_deco =
           ~f=
             ((id: ExplainThisForm.form_id, segment: Segment.t)): Node.t => {
               let code_view = CodeViewable.view_segment(~globals, segment);
-              let classes =
-                id == doc.id
-                  ? ["selected"] @ get_clss(segment) : get_clss(segment);
+              let classes = id == doc.id ? ["selected"] : [];
               let update_group_selection = _ =>
                 inject(ExplainThisUpdate.UpdateGroupSelection(group.id, id));
               Node.div(
