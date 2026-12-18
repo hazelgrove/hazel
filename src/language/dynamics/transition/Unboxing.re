@@ -29,7 +29,7 @@ type unboxed_fun =
   | Constructor(string)
   | FunEnv(Pat.t, Exp.t, [@show.opaque] Environment.t(Exp.t))
   | FunNoEnv(Pat.t, Exp.t)
-  | BuiltinFun(string)
+  | BuiltinFun(BuiltinFun.t)
   | DeferredAp(DHExp.t, list(DHExp.t));
 
 type unbox_request('a) =

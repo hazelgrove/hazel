@@ -7,10 +7,9 @@ open IdTagged.FreshGrammar;
    string_sub consumes. */
 
 let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
-  let named = (f: BuiltinsUtil.fn) => String.equal(f.name, name);
-  switch (List.find(~f=named, BuiltinsBase.string_fns)) {
-  | Some(f) => f.imp
-  | None => failwith("unknown string builtin: " ++ name)
+  switch (BuiltinFun.of_string(name)) {
+  | Some(String(f)) => BuiltinsBase.string_fn(f).imp
+  | _ => failwith("unknown string builtin: " ++ name)
   };
 };
 

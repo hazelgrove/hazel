@@ -404,7 +404,7 @@ let equality =
     | (BinOp(op1, e11, e12), BinOp(op2, e21, e22)) =>
       op1 == op2 && exp'(e11, e21) && exp'(e12, e22)
     | (BinOp(_, _, _), _) => false
-    | (BuiltinFun(f1), BuiltinFun(f2)) => String.equal(f1, f2)
+    | (BuiltinFun(f1), BuiltinFun(f2)) => BuiltinFun.equal(f1, f2)
     | (BuiltinFun(_), _) => false
     | (Match(e1, rs1), Match(e2, rs2))
         when List.length(rs1) == List.length(rs2) =>
