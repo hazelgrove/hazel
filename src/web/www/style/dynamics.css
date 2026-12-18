@@ -111,7 +111,7 @@
   width: 100%;
 }
 
-.cell-item.cell-result:has(.fail),
+.cell-item.cell-result:has(.error-msg),
 .cell-item.cell-result:has(.exception) {
   background-color: var(--eval-exception);
 }
