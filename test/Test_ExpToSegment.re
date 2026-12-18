@@ -639,6 +639,17 @@ let roundtrip_text_test = (name: string, input: string) =>
     }
   });
 
+/* Like roundtrip_text_test, but pins a deliberate normalization. */
+let normalizes_text_test = (name: string, input: string, expected: string) =>
+  test_case(name, `Quick, () => {
+    switch (Parser.to_term(input, ~root=Exp)) {
+    | Some(term) =>
+      let output = print_seg(exp_to_segment_roundtrip(term));
+      check(string, {|Normalized text|}, expected, output);
+    | None => Alcotest.fail({|Failed to parse|})
+    }
+  });
+
 /* Test that a string round-trips through segment → term → segment */
 /* known_equiv_gap: strict mod-grout equivalence finding not yet fixed —
    an explicit worklist, not an acceptance. Empty as of 2026-07-02: the
@@ -717,6 +728,44 @@ let roundtrip_tests = (
     roundtrip_test({|Explicit hole operand|}, {|1 + ?|}),
     roundtrip_test({|LLM hole|}, {|1 + ??|}),
     roundtrip_test({|Float pattern|}, {|fun 3.14 -> 1|}),
+    /* A negative literal pattern folds the minus into the literal and
+       keeps the space after it and the literal's spelling (#2968). Text
+       only: the folded atom reprints as one `-1` token, not `-` `1`. */
+    roundtrip_text_test(
+      {|Negative int pattern|},
+      {|case 0 | -1 => 1 | _ => 0 end|},
+    ),
+    roundtrip_text_test(
+      {|Negative float pattern|},
+      {|case 0. | -1.5 => 1 | _ => 0 end|},
+    ),
+    roundtrip_text_test({|Negative pattern: spaced|}, {|fun  -1  -> 1|}),
+    roundtrip_text_test({|Negative pattern: tuple|}, {|fun (-1, -2.) -> 1|}),
+    roundtrip_text_test({|Negative pattern: list|}, {|fun [-1, -2] -> 1|}),
+    roundtrip_text_test(
+      {|Negative pattern: spellings|},
+      {|fun (-1.50, -1e3, -0x10) -> 1|},
+    ),
+    roundtrip_text_test(
+      {|Negative pattern: annotated|},
+      {|fun -1 : Int -> 1|},
+    ),
+    /* The folded atom is one token, so the gap between the minus and the
+       literal is normalized away (it cannot live inside an int token). */
+    normalizes_text_test(
+      {|Negative pattern: gap after minus|},
+      {|fun - 1 -> 1|},
+      {|fun -1 -> 1|},
+    ),
+    normalizes_text_test(
+      {|Negative pattern: gap after minus in list|},
+      {|fun [-1, - 2] -> 1|},
+      {|fun [-1, -2] -> 1|},
+    ),
+    roundtrip_test(
+      {|Negative folded pattern|},
+      {|case 0 | -^^fold(1) => 1 | _ => 0 end|},
+    ),
     roundtrip_test({|Label: unnecessary backticks|}, {|(`a`=1)|}),
     roundtrip_test({|Label: backticked dot|}, {|x.`a`|}),
     roundtrip_test({|Label: backticked pat|}, {|fun (`a`=x) -> x|}),
