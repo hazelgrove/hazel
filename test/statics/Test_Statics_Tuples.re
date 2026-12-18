@@ -39,6 +39,16 @@ module ShapeMessages = {
       "Missing label b; expecting labels a, b",
     ),
     tuple_message(
+      "A tuple is not told a label is missing when the type has a label hole",
+      "(a=1, c=2, d=3) : (?=?, b=Int)",
+      "Expecting a tuple of 2 elements but got 3 elements",
+    ),
+    tuple_message(
+      "A tuple with a label hole is not told a label is missing",
+      "(?=1, c=2, d=3) : (a=Int, b=Int)",
+      "Expecting a tuple of 2 elements but got 3 elements",
+    ),
+    tuple_message(
       "A tuple with no labels is not told the labels it is missing",
       {|("a", 1, true) : (name=String, age=Int)|},
       "Expecting a tuple of 2 elements but got 3 elements",
@@ -1071,5 +1081,27 @@ let tests = (
   @ TupleExtension.tests
   @ ProductProjection.tests
   @ ExplicitlyUnlabeledTuples.tests
-  @ ShapeMessages.tests,
+  @ ShapeMessages.tests
+  @ [
+    reports_errors(
+      0,
+      "A labeled pattern against a tuple whose label is a hole has no invalid label",
+      "case (?=?) | (a=1) => ? end",
+    ),
+    reports_errors(
+      0,
+      "A labeled expression against a tuple whose label is a hole has no invalid label",
+      "(a=1) : (?=?)",
+    ),
+    reports_errors(
+      0,
+      "A labeled pattern against a tuple with a label hole and a known label has no invalid label",
+      "case (?=?, b=2) | (a=1, b=2) => ? | _ => ? end",
+    ),
+    reports_errors(
+      0,
+      "A labeled expression against a tuple with a label hole and a known label has no invalid label",
+      "(a=1, b=2) : (?=?, b=Int)",
+    ),
+  ],
 );
