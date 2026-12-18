@@ -204,6 +204,7 @@ module Update = {
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
     | Refresh
+    | RefreshStatics
     | ResetExercise;
 
   let instructor_update =
@@ -288,10 +289,20 @@ module Update = {
           ~selection=pos,
           model.editors,
         );
-      let* new_editor =
+      /* Update the cell's own model, not a fresh one: statics, dynamics and
+         the context menu live there, and actions like completion,
+         go-to-definition and the context menu read and write them. */
+      let cell =
+        switch (DerivationExercise.get_stitched(pos, model.cells)) {
+        | cell_editor => cell_editor
+        | exception (Invalid_argument(_)) => CellEditor.Model.mk(editor)
+        };
+      let* new_code_editor =
         // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        editor
-        |> CodeEditable.Model.mk
+        {
+          ...cell.editor,
+          editor,
+        }
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
@@ -300,7 +311,16 @@ module Update = {
           DerivationExercise.put_main_editor(
             ~selection=pos,
             model.editors,
-            new_editor.editor,
+            new_code_editor.editor,
+          ),
+        cells:
+          DerivationExercise.put_stitched(
+            pos,
+            model.cells,
+            {
+              ...cell,
+              editor: new_code_editor,
+            },
           ),
       };
     | Editor(pos, MainEditor(action)) =>
@@ -328,7 +348,10 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
-    | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
+    | Editor(pos, ResultAction(result_action) as action)
+        when
+          Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model)
+          || EvalResult.Update.applies_to_read_only(result_action) =>
       let cell = DerivationExercise.get_stitched(pos, model.cells);
       let* new_cell = CellEditor.Update.update(~settings, action, cell);
       {
@@ -336,6 +359,9 @@ module Update = {
         cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
       };
     | Editor(_, ResultAction(_)) => Updated.return_quiet(model)
+    | RefreshStatics =>
+      CodeWithStatics.StaticsDebounce.force_on_next := true;
+      model |> Updated.return_quiet(~recalculate=true);
     | MapEditor(f) =>
       let editors = model.editors |> f;
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
@@ -375,6 +401,10 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
+    let statics_mode =
+      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
+        schedule_action(RefreshStatics)
+      );
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);
     let queue_worker = (pos, expr) => {
@@ -410,6 +440,7 @@ module Update = {
                ~settings,
                ~autoprobe_mode,
                ~is_edited,
+               ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
                ~stitch=_ =>
                term
