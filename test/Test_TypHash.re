@@ -270,6 +270,13 @@ let tests = (
       labeled("y", ty_int()),
     ),
     differ("a list and its element", t(List(ty_int())), ty_int()),
+    /* strudelize's sound.hz: a pair's running hash met its own last
+       part, the same pair, and cancelled to zero */
+    differ(
+      "two tuples that end in a copy of their own first two parts",
+      t(Prod([ty_int(), ty_bool(), t(Prod([ty_int(), ty_bool()]))])),
+      t(Prod([ty_bool(), ty_int(), t(Prod([ty_bool(), ty_int()]))])),
+    ),
     differ(
       "one more field",
       t(Prod([ty_int(), ty_bool()])),
