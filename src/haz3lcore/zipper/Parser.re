@@ -172,7 +172,16 @@ let to_zipper =
          20 KB slide overflowed the stack or ran out of memory. */
       switch (insert(~regrout=as_typed, z, s)) {
       | None => None
-      | Some(z) => go(z, rest)
+      | Some(z) =>
+        /* The guard reads the state before an insertion, so an unregrouted
+           one (the `\n` ending an unclosed comment, inserted Inner; a `(`
+           or `-` right after it) can leave the caret before the stray `##`
+           without typing's regrout, and the next token would regroup with
+           the grout past the `##`. Regrout then, as typing would have. */
+        let z =
+          !as_typed && before_string_or_comment(z)
+            ? Zipper.remold_regrout(Left, z, ~root) : z;
+        go(z, rest);
       };
     };
   let+ z = go(zipper_init, Token.to_list(str));
