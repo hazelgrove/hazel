@@ -21,8 +21,8 @@ module Model = {
 
   let equal = phys_equal;
 
-  let load = () => {
-    current: Page.Store.load(),
+  let load = (~link) => {
+    current: Page.Store.load(~link),
     undo_stack: [],
     redo_stack: [],
   };
