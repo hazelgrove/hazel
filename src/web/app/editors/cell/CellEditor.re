@@ -227,7 +227,9 @@ module View = {
         ~caption: option(Node.t)=?,
         ~result_kind=?,
         ~locked=false,
-        ~lines=false,
+        /* show line numbers (when the setting is on); opt out for
+           embedded snippets that are not a cell of their own */
+        ~lines=true,
         /* opt out for cells that are not the viewport-culling scope */
         ~cull=true,
         model: Model.t,
