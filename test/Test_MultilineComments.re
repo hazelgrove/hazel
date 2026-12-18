@@ -577,7 +577,7 @@ let tests = (
         string,
         "Pretty",
         "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in\nf(1)",
-        format(Pretty, text),
+        format(pretty_at_default_width, text),
       );
       check(
         string,
