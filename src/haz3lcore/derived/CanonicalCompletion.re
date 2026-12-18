@@ -1297,8 +1297,10 @@ let rec skel_rightmost = (sk: Skel.t): int =>
 
 let rule_chain_spans =
     (subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
+  /* an array, not List.nth per root piece: that is quadratic (#2588) */
+  let arr = Array.of_list(subseg);
   let root_rule_id = (r: Skel.root): option(Id.t) =>
-    switch (Aba.get_as(r) |> List.map(~f=List.nth_exn(subseg))) {
+    switch (Aba.get_as(r) |> List.map(~f=i => arr[i])) {
     | [] => None
     | ps =>
       let all_rules =
@@ -2368,52 +2370,68 @@ and complete_segment_deep =
       seg: Segment.t,
     )
     : completion_result => {
+  /* Accumulated in reverse and reversed once at the end: appending to the
+     accumulator per piece was quadratic in the length of a segment (#2588).
+     Insertions and records are accumulated as reversed lists of lists. */
   let complete_tile_children =
       (t: Tile.t): (list(Segment.t), list(insertion), list(shard_record)) => {
-    Tile.sorted_children(t)
-    |> List.fold_left(
-         ~f=
-           ((segs_acc, ins_acc, rec_acc), (child_sort, child)) => {
-             let result =
-               complete_segment_deep(
-                 ~use_indent_heuristic,
-                 ~only_tile,
-                 ~sort=child_sort,
-                 child,
+    let (segs, ins, recs) =
+      Tile.sorted_children(t)
+      |> List.fold_left(
+           ~f=
+             ((segs_acc, ins_acc, rec_acc), (child_sort, child)) => {
+               let result =
+                 complete_segment_deep(
+                   ~use_indent_heuristic,
+                   ~only_tile,
+                   ~sort=child_sort,
+                   child,
+                 );
+               (
+                 [result.completed_seg, ...segs_acc],
+                 [result.insertions, ...ins_acc],
+                 [result.shard_records, ...rec_acc],
                );
-             (
-               segs_acc @ [result.completed_seg],
-               ins_acc @ result.insertions,
-               rec_acc @ result.shard_records,
-             );
-           },
-         ~init=([], [], []),
-       );
+             },
+           ~init=([], [], []),
+         );
+    (
+      List.rev(segs),
+      List.concat(List.rev(ins)),
+      List.concat(List.rev(recs)),
+    );
   };
 
-  let (seg_with_completed_children, child_insertions, child_records) =
-    List.fold_left(
-      ~f=
-        ((seg_acc, ins_acc, rec_acc), piece) =>
-          switch (piece) {
-          | Piece.Tile(t) =>
-            let (completed_children, tile_insertions, tile_records) =
-              complete_tile_children(t);
-            let new_tile =
-              Piece.Tile({
-                ...t,
-                children: completed_children,
-              });
-            (
-              seg_acc @ [new_tile],
-              ins_acc @ tile_insertions,
-              rec_acc @ tile_records,
-            );
-          | p => (seg_acc @ [p], ins_acc, rec_acc)
-          },
-      ~init=([], [], []),
-      seg,
+  let (seg_with_completed_children, child_insertions, child_records) = {
+    let (seg_rev, ins_rev, rec_rev) =
+      List.fold_left(
+        ~f=
+          ((seg_acc, ins_acc, rec_acc), piece) =>
+            switch (piece) {
+            | Piece.Tile(t) =>
+              let (completed_children, tile_insertions, tile_records) =
+                complete_tile_children(t);
+              let new_tile =
+                Piece.Tile({
+                  ...t,
+                  children: completed_children,
+                });
+              (
+                [new_tile, ...seg_acc],
+                [tile_insertions, ...ins_acc],
+                [tile_records, ...rec_acc],
+              );
+            | p => ([p, ...seg_acc], ins_acc, rec_acc)
+            },
+        ~init=([], [], []),
+        seg,
+      );
+    (
+      List.rev(seg_rev),
+      List.concat(List.rev(ins_rev)),
+      List.concat(List.rev(rec_rev)),
     );
+  };
 
   let top_result =
     complete_segment(
