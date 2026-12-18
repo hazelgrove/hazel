@@ -77,6 +77,32 @@ module Model = {
     | Config(_) => []
     };
   };
+
+  /* Map over every editor a mode holds: [cell] runs on every
+     [CellEditor.Model.t], and [editor] runs on every [Haz3lcore.Editor.t]
+     (both inside cells and in stitched modes' part-editor records).
+     Exhaustive over all modes, slide kinds, and exercise kinds so
+     mode-agnostic passes (such as undo history slimming) cover new modes
+     automatically. */
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=Fn.id,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t=Fn.id,
+        model: t,
+      )
+      : t => {
+    let cell = c => c |> cell |> CellEditor.Model.map_editor(editor);
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Config(m) => Config(ConfigurationMode.Model.map_editors(~cell, m))
+    | Tutorial(m) =>
+      Tutorial(TutorialsMode.Model.map_editors(~editor, ~cell, m))
+    | Exercises(m) =>
+      Exercises(ExercisesMode.Model.map_editors(~editor, ~cell, m))
+    };
+  };
 };
 
 /* Legacy-friendly wrapper for the Store.Mode key. Old persisted values

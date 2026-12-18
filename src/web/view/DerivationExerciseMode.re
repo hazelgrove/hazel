@@ -185,6 +185,18 @@ module Model = {
     @ [(Some("Setup"), [model.cells.setup.editor])]
     @ [(Some("Derivation"), tree_editors)];
   };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    ...model,
+    editors: DerivationExercise.map(model.editors, editor),
+    cells: DerivationExercise.map_stitched((_, c) => cell(c), model.cells),
+  };
 };
 
 module Update = {
@@ -371,10 +383,22 @@ module Update = {
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
+        ~statics_mode=?,
         ~schedule_action,
         model: Model.t,
       )
       : Model.t => {
+    let statics_mode =
+      switch (statics_mode) {
+      | Some(mode) => mode
+      | None =>
+        if (CodeWithStatics.StaticsDebounce.force_on_next^) {
+          CodeWithStatics.StaticsDebounce.force_on_next := false;
+          StaticsMode.Force;
+        } else {
+          StaticsMode.Normal;
+        }
+      };
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);
     let queue_worker = (pos, expr) => {
@@ -410,6 +434,7 @@ module Update = {
                ~settings,
                ~autoprobe_mode,
                ~is_edited,
+               ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
                ~stitch=_ =>
                term
