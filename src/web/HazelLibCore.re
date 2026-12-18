@@ -82,24 +82,88 @@ let analyze_term = (term: Exp.t): (list(string), Exp.t) => {
   (ErrorPrint.all(map), elab);
 };
 
+/* Unfinished (^ticket(547)): a function handed to JS stays a closure over
+   its environment, so a value it holds is held by reference. Finished, the
+   environment would be written into its body, and every call would
+   evaluate each captured value again, part by part (^report(29)). */
 let evaluate = (e: Exp.t): Exp.t =>
-  fst(Evaluator.evaluate(~env=Builtins.env_init, e));
+  Evaluator.evaluate_unfinished(~env=Builtins.env_init, e);
+
+/* Whether a term is a function, under any closures and parentheses: the
+   one place the library says what reaches JS as a function (to_js). Every
+   form is listed, so a new one has to say whether it is. */
+let rec is_function = (e: Exp.t): bool =>
+  switch (e.term) {
+  | Fun(_)
+  | FixF(_)
+  | BuiltinFun(_) => true
+  | Parens(e)
+  | Closure(_, e) => is_function(e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => false
+  };
 
 /* The name a JS call's argument is bound to (function_of): not one a
    program can write, so it shadows nothing. */
 let js_arg = "%js_arg";
 
-/* A function applied to a JS call's argument, with the evaluator's state
-   (its step_count is what a test reads). The argument is bound in the
-   environment and the function applied to its name, not written into the
-   application: an environment's binding is taken as the value it is, where
-   an argument written inline is stepped back into that value node by node,
-   a cost that grows with the argument (^report(25)'s floor). */
-let apply_arg = (f: Exp.t, arg: Exp.t): (Exp.t, EvaluatorState.t) =>
-  Evaluator.evaluate(
-    ~env=Environment.extend(Builtins.env_init, (js_arg, arg)),
+/* A function applied to an argument, as a call from JS applies it
+   (function_of), with the evaluator's state (its step_count is what a test
+   reads). The argument is bound in the environment and the function applied
+   to its name, not written into the application: an environment's binding
+   is taken as the value it is, where an argument written inline is stepped
+   back into that value node by node, a cost that grows with the argument
+   (^report(25)'s floor). Unfinished, as evaluate: a function the call
+   returns holds what it captured by reference (^ticket(547)). */
+let apply_arg = (f: Exp.t, arg: Exp.t): (Exp.t, EvaluatorState.t) => {
+  let env = Environment.extend(Builtins.env_init, (js_arg, arg));
+  Evaluator.evaluate_unfinished_with_state(
+    ~env,
     Exp.fresh(Ap(Operators.Forward, f, Exp.fresh(Var(js_arg)))),
   );
+};
+
+let apply = (f: Exp.t, arg: Exp.t): Exp.t => fst(apply_arg(f, arg));
 
 let js_string = (s: string): Js.Unsafe.any =>
   Js.Unsafe.inject(Js.string(s));
@@ -162,8 +226,11 @@ and arrow_domain = (t: Typ.t): option(Typ.t) =>
   | _ => None
   };
 
-/* A Hazel value as a JS value. */
+/* A Hazel value as a JS value: a function as a JS function (is_function
+   decides), anything else by its form. */
 let rec to_js = (v: Exp.t): Js.Unsafe.any =>
+  is_function(v) ? function_of(v) : to_js_data(v)
+and to_js_data = (v: Exp.t): Js.Unsafe.any =>
   switch (v.term) {
   | Atom(Int(b))
   | Atom(Nat(b)) => number_of_bigint(b)
@@ -191,11 +258,20 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Ap(_, {term: Constructor(name, _), _}, arg) =>
     js_object([("tag", js_string(name)), ("value", to_js(arg))])
   | Parens(e) => to_js(e)
-  | Fun(_)
-  | FixF(_)
-  | Closure(_)
-  | BuiltinFun(_) => function_of(v)
-  | _ => js_object([("hazel", js_string(DHExp.show(v)))])
+  /* A closure over anything but a function (a form the evaluator could not
+     finish, under its environment) reads as evaluate's finish would give
+     it: the environment written in. */
+  | Closure(env, e) => to_js(Evaluator.finish(~env, e))
+  /* Anything else (a hole, a stuck form, an error) as its term, finished as
+     evaluate would: what it holds written in, its ids fresh and its source
+     whitespace gone, so the text does not depend on the run. */
+  | _ =>
+    js_object([
+      (
+        "hazel",
+        js_string(DHExp.show(Evaluator.finish(~env=Builtins.env_init, v))),
+      ),
+    ])
   }
 /* A Hazel function as a JS function: its arguments, one or a tuple of
    several, go to Hazel, and its result comes back as a JS value. */
@@ -223,7 +299,7 @@ and function_of = (f: Exp.t): Js.Unsafe.any => {
           }
         | (many, None) => Exp.fresh(Tuple(List.map(of_js, many)))
         };
-      to_js(fst(apply_arg(f, arg)));
+      to_js(apply(f, arg));
     }),
   );
 }
