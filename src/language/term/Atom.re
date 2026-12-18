@@ -204,12 +204,36 @@ let convert =
   };
 };
 
+/* The shortest decimal that reads back as exactly [f]: 17 significant digits
+   always suffice for a double, but fewer usually do, and %f (fixed six
+   places) loses everything past the sixth ("3.141593", "0.000000"). Shaped
+   to lex as a Hazel float: the exponent drops its "+" ("1e+20" is not a
+   float token), and a whole number keeps its trailing "." ("3.") so it does
+   not lex as an int. Non-finite values print as %g has them ("inf", "nan"). */
+let float_to_literal = (f: float): string => {
+  let rec shortest = precision => {
+    let s = sprintf("%.*g", precision, f);
+    precision >= 17 || Float.equal(float_of_string(s), f)
+      ? s : shortest(precision + 1);
+  };
+  /* Starting at 15 digits keeps %g from switching to exponent form for small
+     whole numbers (100. would print as "1e+02"). Denormals carry fewer
+     significant bits, so from 15 digits 5e-324 would print as
+     4.94065645841247e-324; search them from one digit. */
+  let start = Float.O.(abs(f) < Float.min_positive_normal_value) ? 1 : 15;
+  let s =
+    String.substr_replace_all(shortest(start), ~pattern="e+", ~with_="e");
+  Float.is_finite(f)
+  && !String.exists(s, ~f=c => Char.equal(c, '.') || Char.equal(c, 'e'))
+    ? s ++ "." : s;
+};
+
 let to_literal = (e: t): string =>
   switch (e) {
   | Int(i) => i |> Bigint.to_string
   | Nat(i) => i |> Bigint.to_string
   | SInt(i) => i |> string_of_int
-  | Float(f) => sprintf("%f", f)
+  | Float(f) => float_to_literal(f)
   | Bool(b) => b |> string_of_bool
   | String(s) => "\"" ++ s ++ "\""
   };
