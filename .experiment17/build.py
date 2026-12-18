@@ -6,9 +6,9 @@ exp=base/'exp'
 src=(exp/'test/Test_StaticsAdapton.re').read_text().splitlines(True)
 def lines(lo,hi):return ''.join(src[lo-1:hi])
 s=lines(19,145)+lines(402,435)
-if kind in ('dev','old'):
+if kind in ('dev','old','revised','current'):
     shutil.rmtree('src/adapton_ml',ignore_errors=True)
-    shutil.copytree((base/'old' if kind=='old' else exp)/'src/adapton_ml','src/adapton_ml',dirs_exist_ok=True)
+    shutil.copytree((base/kind if kind in ('old','revised') else exp)/'src/adapton_ml','src/adapton_ml',dirs_exist_ok=True)
     shutil.copy(exp/'test/dune','test/dune')
     graph=lines(171,363)+lines(382,385)
     graph=graph.replace('module H', '''let direct = ref(false);
@@ -25,6 +25,8 @@ module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adap
     methods='["dev", "fresh", "direct", "K0B1", "K2B1", "K4B1", "K0B5", "K2B5", "K4B5"]'
     if kind=='old':
         methods='["old-K0B1","old-K2B1","old-K4B1","old-K0B5","old-K2B5","old-K4B5","old-direct"]'
+    if kind in ('revised','current'):
+        methods='["'+kind+'-K0B1","'+kind+'-direct"]'
     setup='''Adapton.reset();
     direct := String.is_suffix(label, ~suffix="direct");
     let k = String.is_substring(label, ~substring="K4") ? 4 : String.is_substring(label, ~substring="K2") ? 2 : 0;
@@ -62,6 +64,8 @@ else:
     setup=verify=''
     step='if (String.equal(label, "fixed")) { ignore(Statics.mk(CoreSettings.on, ctx0, term)); } else { ignore(Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], term, Id.Map.empty)); };'
 s+=Path('.experiment17/run.re.in').read_text().replace('METHODS',methods).replace('SETUP',setup).replace('STEP',step).replace('VERIFY',verify)
+if kind in ('revised','current'):
+    s=s.replace('[0,1,2,3]', '[0,1,2,3,4,5]').replace('[50, 200, 500]', '[200]')
 Path('test/Test_StaticsAdapton.re').write_text(s)
 p=Path('test/haz3ltest.re')
 p.write_text(p.read_text().replace('Test_LazyHydration.tests,','Test_StaticsAdapton.tests,\n      Test_LazyHydration.tests,'))
