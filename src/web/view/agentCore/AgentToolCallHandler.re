@@ -96,7 +96,8 @@ let apply_overlay_action =
         ),
       );
     } else {
-      let new_z = Materialize.all(new_z, ~root=Exp);
+      let new_z =
+        CompositionGo.Local.PerformUtils.materialize(~before=z, new_z);
       let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
       let new_cws =
         CodeWithStatics.Model.mk(~dynamics=editor.dynamics, new_editor_model);
@@ -242,9 +243,9 @@ let update =
         );
       } else {
         let final_z =
-          CompositionGo.Local.PerformUtils.normalize_top_level(
+          CompositionGo.Local.PerformUtils.materialize_and_normalize(
             ~before=z,
-            Materialize.all(new_z, ~root=Exp),
+            new_z,
           )
           |> LocalReformat.go_region(~before_pieces);
         let new_editor_model = Editor.Model.mk(final_z, ~root=Exp);
