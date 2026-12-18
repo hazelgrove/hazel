@@ -303,17 +303,22 @@ module Update = {
           queue_worker({
             expr: elab,
             eval_info_map,
-            prev: prev_incr,
+            /* the mode's queue_worker sets doc, in a mode with several
+               documents (Scratch, Tutorial, the exercises, Configuration) */
+            doc: "",
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
           switch (
-            WorkerServer.evaluate_sync({
-              expr: elab,
-              eval_info_map,
-              prev: prev_incr,
-            })
+            WorkerServer.evaluate_sync(
+              ~prev=prev_incr,
+              {
+                expr: elab,
+                eval_info_map,
+                doc: "",
+              },
+            )
           ) {
           | Ok((exp, state)) =>
             ProgramResult.ResultOk(
@@ -411,20 +416,18 @@ module Update = {
         };
       };
 
+    /* Only the main-thread path reads this back (as prev_incr). Streamed
+       entries come from the worker, which holds its own cache
+       (WorkerServer.Held), so a pending run keeps what was saved. */
     let incr_eval =
       incr_eval
       |> {
-        let.calc result = result
-        and.calc streaming_outbox = streaming_outbox;
-        switch (result, streaming_outbox) {
-        | (ProgramResult.ResultPending(_), Some(streaming_outbox)) => {
-            ...streaming_outbox.completed,
-            steps: Calc.get_saved(IncrEval.empty, incr_eval).steps,
-          }
-        | (ProgramResult.ResultPending(_), None) =>
+        let.calc result = result;
+        switch (result) {
+        | ProgramResult.ResultPending(_) =>
           incr_eval |> Calc.get_saved(IncrEval.empty)
-        | (ProgramResult.ResultFail(_), _) => IncrEval.empty
-        | (ProgramResult.ResultOk({state, _}), _) => state.incr_eval
+        | ProgramResult.ResultFail(_) => IncrEval.empty
+        | ProgramResult.ResultOk({state, _}) => state.incr_eval
         };
       };
 
