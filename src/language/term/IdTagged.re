@@ -165,7 +165,6 @@ type t('a) = Annotated.t('a, IdTag.t);
    with the constructors here. The count is global: read it around one
    evaluation at a time, not across interleaved ones. */
 let built = ref(0);
-let probe_grammar = ref(0);
 
 /* Create term with fresh id and empty secondary */
 let fresh = (term: 'a): t('a) => {
@@ -299,7 +298,6 @@ module FreshGrammar =
        through FreshGrammar: the evaluator's steps (Transition), Ascriptions
        and the builtins build their terms this way. */
     let default_value = (): IdTag.t => {
-      incr(probe_grammar);
       incr(built);
       IdTag.fresh();
     };

@@ -161,18 +161,21 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,466 nodes on 2026-12-14, map_term's rebuilds counted (17,464
+  /* 17,737 nodes on 2026-12-18, after merging dev and with the nodes
+     built through IdTagged.FreshGrammar counted (301 of them; 17,436
+     without). 17,466 on 2026-12-14, map_term's rebuilds counted (17,464
      without, 2026-10-16) */
-  within_budget("nodes: cold run", ~what=Nodes, ~budget=19_200, cold);
+  within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 747 nodes on 2026-12-14, map_term's rebuilds counted: the re-run
-     copies subtrees with map_term, which the count missed (90 without,
-     2026-10-16) */
+  /* 799 nodes on 2026-12-18, with the nodes built through
+     IdTagged.FreshGrammar counted (52 of them). 747 on 2026-12-14,
+     map_term's rebuilds counted: the re-run copies subtrees with
+     map_term, which the count missed (90 without, 2026-10-16) */
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=820,
+    ~budget=880,
     rerun,
   );
 };
@@ -211,9 +214,13 @@ let typed_test = () => {
   check(dhexp_typ, "the program's value", parse_exp("1000"), result);
   /* 195,319 steps on 2026-10-16: the same with or without #2679, which is
      the point of the nodes budget above, but a step regression here
-     should still fail */
+     should still fail. 92,469 on 2026-12-18, after merging dev: a value
+     already done no longer bounces through the trampoline (#2793), as
+     in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 21,157 nodes on 2026-12-14, with #2679 and map_term's rebuilds
+  /* 21,163 nodes on 2026-12-18, after merging dev and with the nodes
+     built through IdTagged.FreshGrammar counted (21 of them; 21,142
+     without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
 };
@@ -242,39 +249,9 @@ let limited_test = () => {
   check(option(int), "over the limit: none", None, limited(steps / 2));
 };
 
-/* TEMPORARY (2697/F14, F16): fails on purpose, to print every count in
-   CI's log, where a passing test's output is not shown. Removed in the
-   next commit. */
-let probe_test = () => {
-  let exp = Lazy.force(benchmark);
-  let g0 = IdTagged.probe_grammar^;
-  let (_, prev, cold_steps, cold_nodes) = work_and_nodes(exp);
-  let g1 = IdTagged.probe_grammar^;
-  let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
-  let (_, _, rerun_steps, rerun_nodes) = work_and_nodes(~prev, edited);
-  let g2 = IdTagged.probe_grammar^;
-  let typed = parse_exp(typed_rows(~n=100, ~passes=10));
-  let g3 = IdTagged.probe_grammar^;
-  let (_, _, typed_steps, typed_nodes) = work_and_nodes(typed);
-  let g4 = IdTagged.probe_grammar^;
-  failf(
-    "PROBE cold: %d steps, %d nodes (%d by FreshGrammar); re-run: %d steps, %d nodes (%d by FreshGrammar); typed rows: %d steps, %d nodes (%d by FreshGrammar)",
-    cold_steps,
-    cold_nodes,
-    g1 - g0,
-    rerun_steps,
-    rerun_nodes,
-    g2 - g1,
-    typed_steps,
-    typed_nodes,
-    g4 - g3,
-  );
-};
-
 let tests = (
   "PerfBudgets",
   [
-    test_case("TEMPORARY probe: prints every count", `Quick, probe_test),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
