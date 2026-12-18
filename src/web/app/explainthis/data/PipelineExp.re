@@ -37,10 +37,7 @@ let single = (~arg_id: Id.t, ~fn_id: Id.t): Simple.t => {
     {
       sub_id: Pipeline1,
       term: mk_example("1 |> fun x -> x + 1"),
-      message: {|
-              The argument 1 is passed to an increment function, and the entire expression evaluates to 2.
-              The pipeline operator is useful for chaining functions together.
-              |},
+      message: "The argument 1 is passed to an increment function, and the entire expression evaluates to 2. The pipeline operator is useful for chaining functions together.",
     },
   ],
 };

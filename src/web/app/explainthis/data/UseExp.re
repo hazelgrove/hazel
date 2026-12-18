@@ -19,10 +19,7 @@ let single = (~typ_id: Id.t, ~body_id: Id.t): Simple.t => {
     {
       sub_id: UseExp1,
       term: mk_example("use SInt in 1 + 2"),
-      message: {|
-                The expression 1 + 2 is of type SInt (System Int).
-                The use keyword is used to specify the type of number literals and operations.
-                |},
+      message: "The expression 1 + 2 is of type SInt (System Int). The use keyword is used to specify the type of number literals and operations.",
     },
   ],
 };

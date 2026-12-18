@@ -160,9 +160,7 @@ let tuple_extension_exp = (~x_id: Id.t, ~y_id: Id.t): form => {
         mk_example(
           {|("Alice", active=true, age=30, location="Paris") ... ("Engineer", age=31, department="R&D", active=false)|},
         ),
-      message: {|Combines a partially labeled tuple representing a user with another tuple containing new and overlapping fields.
-        The `age` and `active` labels are updated, and a new label `department` is added. The unlabeled string "Engineer" is
-        added in order after the original unlabeled "Alice".|},
+      message: {|Combines a partially labeled tuple representing a user with another tuple containing new and overlapping fields. The `age` and `active` labels are updated, and a new label `department` is added. The unlabeled string "Engineer" is added in order after the original unlabeled "Alice".|},
     },
   ],
 };
