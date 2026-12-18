@@ -565,6 +565,41 @@ let tests = (
         "(``=Int) ... (`label with spaces`=String)",
       )
     }),
+    /* #2989: a parenthesized multihole is already delimited, so Defensive
+       printing must not wrap it again (which grew a layer per print). */
+    test_case(
+      "Parenthesized multiholes print stably",
+      `Quick,
+      () => {
+        let print_twice = (input: string) =>
+          switch (Parser.to_term(input, ~root=Exp)) {
+          | Some(e) =>
+            let once = print_seg(exp_to_segment(e));
+            switch (Parser.to_term(once, ~root=Exp)) {
+            | Some(e') => (once, print_seg(exp_to_segment(e')))
+            | None => Alcotest.fail("Failed to reparse: " ++ once)
+            };
+          | None => Alcotest.fail("Failed to parse: " ++ input)
+          };
+        List.iter(
+          ~f=
+            ((input, expected)) => {
+              let (once, twice) = print_twice(input);
+              check(string, "first print: " ++ input, expected, once);
+              check(string, "second print: " ++ input, expected, twice);
+            },
+          [
+            ("let x = (1 2) in x", "let x = (1  2) in x"),
+            ("let x = 1 2 in x", "let x = (1  2) in x"),
+            ("let (a b) = 1 in a", "let (a  b) = 1 in a"),
+            ("1 : (Int Int)", "1:(Int  Int)"),
+            ("f(1 2)", "f((1  2))"),
+            ("1 : (+A + B)", "1:(+ A + B)"),
+            ("1 : ((+A + B) -> Int)", "1:((+ A + B) -> Int)"),
+          ],
+        );
+      },
+    ),
     test_case("Singleton unlabeled tuple", `Quick, () =>
       check(
         string,

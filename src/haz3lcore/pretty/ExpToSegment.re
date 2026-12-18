@@ -677,8 +677,9 @@ let rec parenthesize =
   | HintedTest(e, hint) =>
     HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
   | Parens(e) =>
-    Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
-    |> rewrap
+    /* Already parenthesized: paren_at(min) here would add a layer around
+       every min-precedence e, i.e. multiholes (#2989). */
+    Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | Cons(e1, e2) =>
@@ -786,11 +787,9 @@ and parenthesize_pat =
   | Wild => pat
   | ExplicitNonlabel => pat
   | Parens(p) =>
-    Parens(
-      parenthesize_pat(~already_paren=true, p)
-      |> paren_pat_at(Precedence.min),
-    )
-    |> rewrap
+    /* Already parenthesized: paren_pat_at(min) here would add a layer around
+       every min-precedence p, i.e. multiholes (#2989). */
+    Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
     |> rewrap
@@ -879,11 +878,9 @@ and parenthesize_typ =
 
   // Other forms
   | Parens(t) =>
-    Parens(
-      parenthesize_typ(~already_paren=true, t)
-      |> paren_typ_at(Precedence.min),
-    )
-    |> rewrap
+    /* Already parenthesized: paren_typ_at(min) here would add a layer around
+       every min-precedence t, i.e. multiholes and sums (#2989). */
+    Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
     |> rewrap
