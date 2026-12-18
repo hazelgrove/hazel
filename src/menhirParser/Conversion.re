@@ -808,6 +808,7 @@ and Proof: {
       axiom(Util.Direction.Left, ~instantiation=inst(v, i), eq)
     | ProofAlgebrite(e) => algebrite_step(Exp.of_menhir_ast(e))
     | ProofEval => eval_step()
+    | ProofEvaluate => evaluate()
     | ProofFocus(index, selector, body) =>
       focus(~index, Exp.of_menhir_ast(selector), of_menhir_ast(body))
     | ProofCases(scrut, cs) =>
@@ -869,6 +870,7 @@ and Proof: {
       };
     | AlgebriteStep(e) => ProofAlgebrite(Exp.of_core(e))
     | EvalStep => ProofEval
+    | Evaluate => ProofEvaluate
     | Focus({index, selector, body}) =>
       ProofFocus(
         Option.map(~f=Language.Annotated.term_of, index),

@@ -1058,6 +1058,8 @@ let equality =
       | (AlgebriteStep(_), _) => false
       | (EvalStep, EvalStep) => true
       | (EvalStep, _) => false
+      | (Evaluate, Evaluate) => true
+      | (Evaluate, _) => false
       | (
           Focus({index: o1, selector: s1, body: b1}),
           Focus({index: o2, selector: s2, body: b2}),

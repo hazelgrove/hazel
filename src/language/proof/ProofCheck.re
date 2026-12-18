@@ -1362,6 +1362,17 @@ module Eval = {
       }
     };
   };
+
+  /* `evaluate`: steps anywhere in the goal until none applies, as many as
+   * `Discharge.evaluate` allows. */
+  let run =
+      (~step: step_fn, ~env: Environment.t(Exp.t), goal: Exp.t)
+      : result((step_result, list(Obligation.t)), ProofMark.t) => {
+    let evaluated = Discharge.evaluate(~step, ~env, goal);
+    Exp.fast_equal(evaluated, goal)
+      ? Error(ProofMark.NothingToStep)
+      : Ok((rewritten(Definitions.fold(env, evaluated)), []));
+  };
 };
 
 // The walk
@@ -1577,6 +1588,13 @@ let rec check =
       ~id,
       incoming,
       Eval.check(~step, ~env=SemanticCtx.get_env(ctx)),
+    )
+  | Evaluate =>
+    check_rewrite(
+      ~ctx,
+      ~id,
+      incoming,
+      Eval.run(~step, ~env=SemanticCtx.get_env(ctx)),
     )
   | Focus({index, selector, body}) =>
     check_focus(

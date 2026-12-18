@@ -33,6 +33,7 @@ module Status = {
           Invalid(_) | EmptyHole | MultiHole(_) | Seq(_) | Parens(_) |
           AlgebriteStep(_) |
           EvalStep |
+          Evaluate |
           Focus(_) |
           Cases(_) |
           Induction(_) |
@@ -112,7 +113,8 @@ module Exits = {
       | MultiHole(_)
       | AxiomStep(_)
       | AlgebriteStep(_)
-      | EvalStep => false
+      | EvalStep
+      | Evaluate => false
       | Seq(a, b) =>
         proof_contains(~origin, a) || proof_contains(~origin, b)
       | Focus({body, _})
@@ -181,7 +183,8 @@ module Exits = {
       | MultiHole(_)
       | AxiomStep(_)
       | AlgebriteStep(_)
-      | EvalStep => None
+      | EvalStep
+      | Evaluate => None
       };
     let rec region_containing = (root: Proof.t): option(Proof.t) =>
       if (!proof_contains(~origin, root)) {

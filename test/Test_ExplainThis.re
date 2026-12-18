@@ -920,6 +920,7 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
        )
   | AlgebriteStep => [Proof.fresh(AlgebriteStep(some_exp()))]
   | EvalStep => [Proof.fresh(EvalStep)]
+  | Evaluate => [Proof.fresh(Evaluate)]
   | Focus => [
       Proof.fresh(
         Focus({
@@ -967,6 +968,7 @@ let example_free = (cls: Proof.cls): bool =>
   | AxiomStep
   | AlgebriteStep
   | EvalStep
+  | Evaluate
   | Focus
   | Cases
   | Induction
@@ -1104,7 +1106,8 @@ let test_cursor_on_proof_step_explains = () => {
             | EmptyHole
             | MultiHole(_)
             | Invalid(_)
-            | EvalStep => ()
+            | EvalStep
+            | Evaluate => ()
             | _ =>
               incr(seen);
               switch (user_term.term) {
