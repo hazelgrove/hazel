@@ -105,11 +105,12 @@ let strip_projectors =
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
    Asc is NOT stripped here; whether an ascription is transparent depends on
-   the call site. */
-let rec strip_wrappers = (e: t): t =>
+   the call site. [unwrap_once] peels one wrapper layer (None if e is not
+   a wrapper); [strip_wrappers] peels them all. */
+let unwrap_once = (e: t): option(t) =>
   switch (e.term) {
   | Parens(e)
-  | Projector(_, e) => strip_wrappers(e)
+  | Projector(_, e) => Some(e)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -154,7 +155,13 @@ let rec strip_wrappers = (e: t): t =>
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
-  | ModuleExp(_) => e
+  | ModuleExp(_) => None
+  };
+
+let rec strip_wrappers = (e: t): t =>
+  switch (unwrap_once(e)) {
+  | Some(e) => strip_wrappers(e)
+  | None => e
   };
 
 let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
