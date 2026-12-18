@@ -1576,7 +1576,7 @@ let expanded_view =
        must not inherit a panel taller than it */
     panel_height := Stdlib.Option.none;
     div_empty;
-  | (_, false) => div_empty
+  | (true, false) => div_empty
   | (true, true) =>
     switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
     | None => div_empty
