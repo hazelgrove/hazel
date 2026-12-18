@@ -899,7 +899,10 @@ let tests = (
       "a type variable in an expansion links to its binding",
       `Quick,
       () => {
-        let infos = infos("typfun A -> type P = [A] in fun (x : P) -> x");
+        let infos =
+          infos(
+            "typfun A -> type S = [A] in type P = (S, Int) in fun (x : P) -> x",
+          );
         let p =
           find(infos, ~f=info =>
             switch (info) {
@@ -908,8 +911,8 @@ let tests = (
             | _ => false
             }
           );
-        /* `P = [A] is equal to [A]`: the expansion's A, and the
-           definition's */
+        /* `P is equal to (S, Int) = ([A], Int)`: the only A is the
+           expansion's */
         let a = {
           text: "A",
           jumps_to: Some(binder(infos, "A", ~shadows=false)),
@@ -918,7 +921,7 @@ let tests = (
         check(
           list(token),
           "each A",
-          [a, a],
+          [a],
           inspect(~expanded=true, p)
           |> List.filter(~f=t => String.equal(t.text, "A")),
         );
