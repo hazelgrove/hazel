@@ -1063,11 +1063,13 @@ let ^world = {
     let wh : Int = 208 in
     (ww, wh));
   # A tile as the rules read it in the gnome's window (World.tile): what is there (0 open, 1 to 7 ground, 8 masonry, 9 timber, 10 a boulder, 11 a platform), and later 32 if it can be climbed and 64 times its shape #
-  type Model = (play = Play, keys = Keys, camx = Float, camy = Float, clock = Float, last = Float, moving = Bool, water = Bool, wcheck = String);
+  # The game's state, foreign data; the model is the ref to it #
+  type Model = ForeignRef;
+  type State = (play = Play, keys = Keys, camx = Float, camy = Float, clock = Float, last = Float, moving = Bool, water = Bool, wcheck = String);
   type Action = + Tick(Float) + KeyDown(String) + KeyUp(String);
-  type Expansion = (x = Float, y = Float, gems = Float, hearts = Float);
+  type Expansion = (foreign_ref = ForeignRef, period = Float, project = State -> (x = Float, y = Float, gems = Float, hearts = Float));
   let no_keys : Keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false);
-  let init = Pure((play = Waiting, keys = no_keys, camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = ""));
+  let init = foreign_new((play = Waiting, keys = no_keys, camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = ""));
   # (a block of the glue's members, one let in the livelit's chain) #
   let (nth_i, len_i, len_p, lerp_at, run_of, layers_from, column, surface_row, land_cols, make_land, nth_col, tile_at, set_i, set_col, set_tile, dig_tile) = (
     # ---- the land, as the page makes it (landJS, world/make/Ground.hz land): each column's surface row and layers by the plan, a straight line between its points #
@@ -1912,7 +1914,7 @@ let ^world = {
        d = (if moving then (if g.face > 0 then 1 else 3) else 2),
        ready = true, moving = moving, now = now, diving = false, loves = false, lamp = true, cheer = false, swim = g.swim,
        stroke = false, poseT = 0., hasPose = false, tail = false, wag = 0., shod = false, finned = false, pi = 3.14159) in
-    let world_ops : (Game, Model) -> [Float] = fun (w, m) ->
+    let world_ops : (Game, State) -> [Float] = fun (w, m) ->
       let l = w.land in let g = w.g in
       let c0 = int_of_float(floor(m.camx /. u)) in
       let c1 = int_of_float(floor((m.camx +. vw) /. u)) + 1 in
@@ -1947,7 +1949,7 @@ let ^world = {
     # a list of drawing put on the buffer in its order (both newest first) #
     let app_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: rest => x :: app_f(rest, acc) end in
     let rev_onto_f : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | _ => app_f(xs, acc) end in
-    let minimap_ops : (Game, Model) -> [Float] = fun (w, m) ->
+    let minimap_ops : (Game, State) -> [Float] = fun (w, m) ->
       let b = Ops.rect(Ops.fill([], 0., 9418751.), 0., 0., 0., mw, mh) in
       let b = Ops.fill(b, 0., 7029815.) in
       let b = Ops.mv(b, 0., 0., mh) in
@@ -1962,13 +1964,13 @@ let ^world = {
     let layer = fun ops : [Float] ->
       Html.node("hazel-canvas", [Attr.create("width", "952"), Attr.create("height", "560"), Attr.style([("display", "block")]), Attr.ops_rev(ops)], []) in
     # ---- the clock: a world step for each 1/60 s of the wall clock, at most 4 a frame #
-    let with_play : (Model, Play) -> Model = fun (m, p) -> (play = p, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = m.wcheck) in
-    let with_keys : (Model, Keys) -> Model = fun (m, k) -> (play = m.play, keys = k, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = m.wcheck) in
+    let with_play : (State, Play) -> State = fun (m, p) -> (play = p, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = m.wcheck) in
+    let with_keys : (State, Keys) -> State = fun (m, k) -> (play = m.play, keys = k, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = m.wcheck) in
     # (water2) C: the check's answer, for the HUD #
-    let with_check : (Model, String) -> Model = fun (m, c) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = c) in
+    let with_check : (State, String) -> State = fun (m, c) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = m.water, wcheck = c) in
     # Q: the water on or off #
-    let with_water_on : (Model, Bool) -> Model = fun (m, on) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = on, wcheck = m.wcheck) in
-    let tick1 : (Model, Float) -> Model = fun (m, now) ->
+    let with_water_on : (State, Bool) -> State = fun (m, on) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = m.last, moving = m.moving, water = on, wcheck = m.wcheck) in
+    let tick1 : (State, Float) -> State = fun (m, now) ->
       case m.play
       | Waiting => (let w = new_game(7) in
           (play = Playing(w), keys = m.keys, camx = cam_goal_x(w.g), camy = cam_goal_y(w.g), clock = now, last = m.last, moving = false, water = m.water, wcheck = m.wcheck))
@@ -1983,12 +1985,12 @@ let ^world = {
          clock = now, last = m.last, moving = g2.vx > 10 || g2.vx < 0 - 10, water = m.water, wcheck = m.wcheck)
       end in
     let step_ms = 1000. /. 60. in
-    let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = t, moving = m.moving, water = m.water, wcheck = m.wcheck) in
+    let with_last : (State, Float) -> State = fun (m, t) -> (play = m.play, keys = m.keys, camx = m.camx, camy = m.camy, clock = m.clock, last = t, moving = m.moving, water = m.water, wcheck = m.wcheck) in
     (gnome_args, world_ops, mw, mh, mm_land, app_f, rev_onto_f, minimap_ops, layer, with_play, with_keys, with_check, with_water_on, tick1, step_ms, with_last));
   # (a block of the glue's members, one let in the livelit's chain) #
   let (run_ticks, ticks, key_set) = (
-    let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.) in
-    let ticks : (Model, Float) -> Model = fun (m, now) ->
+    let run_ticks : (State, Float, Float) -> State = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.) in
+    let ticks : (State, Float) -> State = fun (m, now) ->
       let gap = now -. m.last in
       if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick1(m, now), now) else
       let n = floor(gap /. step_ms) in
@@ -2007,10 +2009,10 @@ let ^world = {
       (left = l, right = r, up = up, down = dn, dig = dg, dash = ds, jump = k.jump || (isup && on && !k.up), ride = rd) in
     (run_ticks, ticks, key_set));
   let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
-  let update = fun m : Model -> fun a : Action ->
+  let step_state : State -> Action -> State = fun m -> fun a ->
     case a
-    | Tick(now) => Pure(ticks(m, now))
-    | KeyDown(k) => Pure(if k == "q" then with_water_on(m, !m.water)
+    | Tick(now) => (ticks(m, now))
+    | KeyDown(k) => (if k == "q" then with_water_on(m, !m.water)
         else if k == "c" then (case m.play
           | Playing(w) => (case w.wet.wat | [] => m | _ =>
               (let o = water_check(w.wet, w.wet, w.land, w.frame, w.g.x / 1000, (w.g.y - 1) / 1000, 20, 0, 0) in
@@ -2018,10 +2020,16 @@ let ^world = {
             end)
           | _ => m end)
         else with_keys(m, key_set(m.keys, k, true)))
-    | KeyUp(k) => Pure(with_keys(m, key_set(m.keys, k, false)))
+    | KeyUp(k) => (with_keys(m, key_set(m.keys, k, false)))
     end;
   let hearts_text : Int -> String = fun n -> if n <= 0 then "" else "❤️" ++ hearts_text(n - 1);
-  let view = fun m : Model -> Pure(
+  # update reads the state, steps it and stores it; the model, the ref, #
+  # is as it was #
+  let update = fun r : Model -> fun a : Action ->
+    do m <- foreign_get(r) in
+    do _u <- foreign_set(r, step_state(m)(a)) in
+    Pure(r);
+  let draw_state : State -> (Html.T) = fun m -> (
     Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows (or WASD) to run, climb and jump, X to dig, Shift to dash, R for the magic carpet, Q the water"),
               Attr.style([("font-family", "system-ui, sans-serif"), ("outline", "none")]),
               Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
@@ -2035,11 +2043,18 @@ let ^world = {
              [Html.node("hazel-canvas", [Attr.create("width", "224"), Attr.create("height", "52"), Attr.style([("display", "block")]), Attr.ops_rev(minimap_ops(w, m))], [])])])
        end)
     ]));
-  let expand = Functional(fun m : Model -> case m.play | Waiting => (x = 0., y = 0., gems = 0., hearts = 5.) | Playing(w) => (x = float_of_int(w.g.x) /. 1000., y = float_of_int(w.g.y) /. 1000., gems = float_of_int(w.found), hearts = float_of_int(w.hearts)) end);
+  let view = fun r : Model ->
+    do m <- foreign_get(r) in
+    Pure(draw_state(m));
+  # expand builds the program's query: the ref, how stale an answer #
+  # may be (2 seconds), and a projection from the state #
+  let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play | Waiting => (x = 0., y = 0., gems = 0., hearts = 5.) | Playing(w) => (x = float_of_int(w.g.x) /. 1000., y = float_of_int(w.g.y) /. 1000., gems = float_of_int(w.found), hearts = float_of_int(w.hearts)) end));
   let shape = Block(140, 36)
 } in
 
-# The game, its model foreign, under this key #
-let foreign = fun (key : String, snapshot) -> snapshot in
-let world = ^^livelit(^world(foreign("b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018", (play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = "")))) in
-world
+# The game. Its model is the ref init answered: the id foreign_new #
+# allocated, and the state as of then. The editor keeps the live state #
+# beside the program, under that id; this text does not change in play. #
+# To the program the use is a query, and a field read of it reads #
+let world = ^^livelit(^world(ForeignRef("b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018", (play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = "")))) in
+world.gems

@@ -996,10 +996,13 @@ head = ("# Gnome World (^ticket(1018)): Gnome world's rules as a livelit, its mo
         "# foreign. Level 1's land from the world's plan, the gnome's step by the #\n"
         "# rules, digging, gems and falling boulders, a camera that scrolls after it #\n"
         "# Click the world, then: arrows or WASD, X to dig, Shift to dash, R the carpet #\n")
-use = ("# The game, its model foreign, under this key #\n"
-       "let foreign = fun (key : String, snapshot) -> snapshot in\n"
-       "let world = ^^livelit(^world(foreign(\"b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018\", "
-       "(play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = \"\")))) in\nworld\n")
+# (^ticket(1074)) the use's model is the ref init answered: the same id as the foreign(key, snapshot) use had, and the first state
+use = ("# The game. Its model is the ref init answered: the id foreign_new #\n"
+       "# allocated, and the state as of then. The editor keeps the live state #\n"
+       "# beside the program, under that id; this text does not change in play. #\n"
+       "# To the program the use is a query, and a field read of it reads #\n"
+       "let world = ^^livelit(^world(ForeignRef(\"b1e4a7c2-9d3f-4e18-a6b5-2c7f0e1d1018\", "
+       "(play = Waiting, keys = (left = false, right = false, up = false, down = false, dig = false, dash = false, jump = false, ride = false), camx = 0., camy = 0., clock = 0., last = 0., moving = false, water = false, wcheck = \"\")))) in\nworld.gems\n")
 outer_types = ("# The world's tiles kept in columns, each column its 208 tiles top down, so a dig makes one column again; and each column's surface row #\n"
   "type Land = (cols = [[Int]], top = [Int]) in\n"
   "# The keys held, and whether up was pressed since the last step (a jump) #\n"
@@ -1180,6 +1183,32 @@ if LAYOUT == "none":
     body = ";\n".join(indent(t) for _, t in named) + ";\n" + indent(GLUE)
 else:
     body = "".join("  module " + m + " = {\n" + indent(indent(t)) + "\n  };\n" for m, t in named) + indent(qualify(GLUE))
+# (^ticket(1074)) the state is foreign data behind a ForeignRef that init allocates: Model is the ref, the record is State;
+# the step and the drawing are helpers with their types written, each checked against its type as the member was (as
+# make_dig.py and make_pinball.py do it)
+def rep1(text, a, b):
+    assert text.count(a) == 1, (a, text.count(a))
+    return text.replace(a, b)
+body = re.sub(r"\bModel\b", "State", body)
+body = rep1(body, "  type State = (play = Play", "  # The game's state, foreign data; the model is the ref to it #\n  type Model = ForeignRef;\n  type State = (play = Play")
+body = rep1(body, "  type Expansion = (x = Float, y = Float, gems = Float, hearts = Float);",
+            "  type Expansion = (foreign_ref = ForeignRef, period = Float, project = State -> (x = Float, y = Float, gems = Float, hearts = Float));")
+body = rep1(body, "  let init = Pure((play = Waiting", "  let init = foreign_new((play = Waiting")
+body = rep1(body, "  let subs = fun _m : State ->", "  let subs = fun _m : Model ->")
+_i = body.index("  let update = fun m : State -> fun a : Action ->"); _j = body.index("    end;\n", _i)
+_step = body[_i:_j].replace("  let update = fun m : State -> fun a : Action ->", "  let step_state : State -> Action -> State = fun m -> fun a ->")
+assert _step.count("Pure(") == 3, _step.count("Pure(")
+body = body[:_i] + _step.replace("Pure(", "(") + body[_j:]
+body = rep1(body, "  let view = fun m : State -> Pure(",
+            "  # update reads the state, steps it and stores it; the model, the ref, #\n  # is as it was #\n"
+            "  let update = fun r : Model -> fun a : Action ->\n    do m <- foreign_get(r) in\n"
+            "    do _u <- foreign_set(r, step_state(m)(a)) in\n    Pure(r);\n"
+            "  let draw_state : State -> (Html.T) = fun m -> (")
+body = rep1(body, "  let expand = Functional(fun m : State -> case m.play",
+            "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    Pure(draw_state(m));\n"
+            "  # expand builds the program's query: the ref, how stale an answer #\n  # may be (2 seconds), and a projection from the state #\n"
+            "  let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play")
+body = rep1(body, "hearts = float_of_int(w.hearts)) end);", "hearts = float_of_int(w.hearts)) end));")
 out = (head + "\n".join(gtypes) + "\n" + rules_pre + "\n" + outer_types + "\nlet ^world = {\n" + body + "\n} in\n\n" + use)
 print("layout", LAYOUT, [(m, len(t.split("\n"))) for m, t in named], file=sys.stderr)
 open(sys.argv[1], "w").write(out)
