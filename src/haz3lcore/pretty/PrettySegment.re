@@ -578,11 +578,6 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   let last_shard_idx = Tile.arity(t) - 1;
   /* Shard doc: extract a single shard from this tile as a doc node */
   let shard = i => piece_doc(Tile.to_piece(Tile.shard_of(t, i)));
-  /* Fallback for unexpected tile structure: emit whole tile + rest.
-     Must be a thunk to avoid eagerly processing the entire rest segment. */
-  let fallback = () =>
-    cats([piece_doc(Tile.to_piece(t)), segment_to_doc(s, rest)]);
-
   /* Build the body doc (content after the tile in the segment).
      For binding forms (let/type/theorem/in, filter/use-in) we always
      HardBreak before the body so the expression after a trailing `in`
@@ -627,6 +622,36 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       | None => Group(cats([Break, Group(segment_to_doc(s, rest))]))
       }
     };
+
+  /* Generic multi-keyword layout: interleave shards and children with
+     Break, then the body. Children get Nest so multi-line children indent
+     relative to keywords. Shards come from the triples (not indices
+     0..arity-1) so incomplete tiles print only the shards they have. Also
+     the fallback for tiles whose children don't match a specialized
+     layout below, e.g. the incomplete `if true then` (#3052). Must be a
+     thunk to avoid eagerly processing the entire rest segment. */
+  let generic = () => {
+    let tile_doc =
+      switch (triples) {
+      | [] => piece_doc(Tile.to_piece(t))
+      | [(l, _, _), ..._] =>
+        cats([
+          piece_doc(Tile.to_piece(l)),
+          ...List.map(triples, ~f=((_, child, r)) =>
+               cats([
+                 Space,
+                 Nest(indent_unit, child_doc(s, child)),
+                 Break,
+                 piece_doc(Tile.to_piece(r)),
+               ])
+             ),
+        ])
+      };
+    switch (rest) {
+    | [] => tile_doc
+    | _ => cats([Group(tile_doc), body_doc(false)])
+    };
+  };
 
   /* Try hanging delimiter: when content is a single paren/bracket,
      keep the opener on the current line with SoftBreaks for content.
@@ -769,7 +794,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         };
       let let_in_doc = Group(cats([prefix, binding_doc]));
       Group(cats([let_in_doc, body_doc(true)]));
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* if/then/else */
@@ -812,7 +837,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           ]),
         );
       tile_doc;
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* Prefix arrow forms: fun/->, fix/->, typfun/->, poly/->, forall/->, rec/-> */
@@ -852,7 +877,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           }
         };
       };
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* Delimiter pairs: (...), [...], {...} */
@@ -888,7 +913,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         cats([delim_doc, segment_to_doc(s, rest)])
       | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
       };
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* Type application: @<...> — tight delimiters, no internal spacing */
@@ -904,7 +929,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         cats([delim_doc, segment_to_doc(s, rest)])
       | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
       };
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* case/end */
@@ -917,7 +942,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
         );
       tile_with_rest(tile_doc);
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* test/end: flat when it fits; otherwise break after "test" with
@@ -940,7 +965,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           ]),
         );
       tile_with_rest(tile_doc);
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* hint/test/end: hint message on first line, test on own line, end trails body */
@@ -965,7 +990,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           ),
         ]);
       tile_with_rest(tile_doc);
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* Other operand forms ending in "end": proof_of/end, proof_object/end.
@@ -979,7 +1004,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
         );
       tile_with_rest(tile_doc);
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* Rule |/=> (case rule tiles with children) */
@@ -1012,7 +1037,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           ]),
         );
       Group(cats([tile_doc, body_doc(true)]));
-    | _ => fallback()
+    | _ => generic()
     }
 
   /* Prefix binding forms with no trailing delimiter (module items
@@ -1045,30 +1070,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           )
         }
       };
-    | _ => fallback()
+    | _ => generic()
     }
 
-  /* Generic multi-keyword tile: interleave shards and children with Break.
-     Children get Nest so multi-line children indent relative to keywords. */
-  | _ =>
-    let rec build_rest =
-            (idx, triples: list((Tile.t, Segment.t, Tile.t))): doc =>
-      switch (triples) {
-      | [] => Empty
-      | [(_, child, _), ...rest_triples] =>
-        cats([
-          Space,
-          Nest(indent_unit, child_doc(s, child)),
-          Break,
-          shard(idx),
-          build_rest(idx + 1, rest_triples),
-        ])
-      };
-    let tile_doc = cats([shard(0), build_rest(1, triples)]);
-    switch (rest) {
-    | [] => tile_doc
-    | _ => cats([tile_doc, body_doc(false)])
-    };
+  /* Generic multi-keyword tile */
+  | _ => generic()
   };
 }
 
