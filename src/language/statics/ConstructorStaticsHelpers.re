@@ -1,16 +1,5 @@
 include StaticsBase;
 
-let free_constructor_syn_ty = (name: Constructor.t): Typ.t =>
-  Sum([
-    ConstructorMap.Variant(
-      name,
-      ConstructorMap.mk_variant_ann(~ids=[Id.invalid], ()),
-      None,
-    ),
-    ConstructorMap.BadEntry(SynTy.unknown_internal()),
-  ])
-  |> Typ.temp;
-
 let syn_marks_match =
     (ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t)): (Typ.t, list(Mark.t)) =>
   switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)) {
@@ -67,20 +56,14 @@ let syn_marks_ctr =
     : (Typ.t, list(Mark.t)) =>
   switch (ty) {
   | Some(Some(ty)) => (ty, [])
-  | Some(None) => (
-      free_constructor_syn_ty(name),
-      [Mark.FreeConstructor(name)],
-    )
+  | Some(None) => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
   | None =>
     switch (ctr_ana_typ(ctx, ana, name)) {
     | Some(ty) => (ty, [])
     | None =>
       switch (Ctx.lookup_ctr(ctx, name)) {
       | Some({typ, _}) => (typ, [])
-      | None => (
-          free_constructor_syn_ty(name),
-          [Mark.FreeConstructor(name)],
-        )
+      | None => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
       }
     }
   };
