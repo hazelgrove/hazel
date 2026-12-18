@@ -39,8 +39,8 @@ let rec_type = (binder: TPat.t, ty): list(list_item) =>
   | (Some(_) | None, Some(_) | None) => []
   };
 
-let var_is_unused = (co_ctx, name): list(list_item) =>
+let var_is_unused = (co_ctx: CoCtx.t, name): list(list_item) =>
   String.is_prefix(name, ~prefix="_")
-  || CoCtx.contains_hole(co_ctx)
-  || Option.is_some(VarMap.lookup(co_ctx, name))
+  || co_ctx.has_hole
+  || CoCtx.contains(co_ctx, name)
     ? [] : [Pat(UnusedVar(name))];

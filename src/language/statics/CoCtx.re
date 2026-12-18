@@ -33,23 +33,43 @@ type entry = {
   expected_ty: Typ.t,
 };
 
-/* Each co-context entry is a list of the uses of a variable
-   within some scope, including their type demands */
+/* `uses` maps each free variable to the list of its uses within some scope,
+   including their type demands. `has_hole` records whether the scope contains
+   a hole, which might later be filled with a use of any variable in scope;
+   binders above a hole are therefore not warned about as unused. `mk`
+   deliberately keeps `has_hole` when it removes a binder's names from `uses`:
+   the hole may be filled with any name, including the binder's own, so the
+   hole stays visible to every enclosing binder too. */
 [@deriving (show({with_path: false}), sexp, yojson)]
-type t = VarMap.t_(list(entry));
+type t = {
+  uses: VarMap.t_(list(entry)),
+  has_hole: bool,
+};
 
-let empty: t = VarMap.empty;
+let empty: t = {
+  uses: VarMap.empty,
+  has_hole: false,
+};
+
+let hole: t = {
+  uses: VarMap.empty,
+  has_hole: true,
+};
 
 let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
   let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
-  VarMap.filter(
-    ((name, _)) =>
-      switch (Ctx.lookup_var(added_bindings, name)) {
-      | None => true
-      | Some(_) => false
-      },
-    co_ctx,
-  );
+  {
+    ...co_ctx,
+    uses:
+      VarMap.filter(
+        ((name, _)) =>
+          switch (Ctx.lookup_var(added_bindings, name)) {
+          | None => true
+          | Some(_) => false
+          },
+        co_ctx.uses,
+      ),
+  };
 };
 
 /* Merge co-contexts, combining entry lists for the same variable name. */
@@ -58,33 +78,40 @@ let union: list(t) => t =
     List.fold_left(
       ~f=
         (acc, co_ctx) =>
-          List.fold_left(
-            ~f=
-              (acc, (name, entries)) =>
-                if (VarMap.contains(acc, name)) {
-                  VarMap.update(acc, name, existing => existing @ entries);
-                } else {
-                  VarMap.extend(acc, (name, entries));
-                },
-            ~init=acc,
-            co_ctx,
-          ),
-      ~init=VarMap.empty,
+          {
+            uses:
+              List.fold_left(
+                ~f=
+                  (acc, (name, entries)) =>
+                    if (VarMap.contains(acc, name)) {
+                      VarMap.update(acc, name, existing => existing @ entries);
+                    } else {
+                      VarMap.extend(acc, (name, entries));
+                    },
+                ~init=acc.uses,
+                co_ctx.uses,
+              ),
+            has_hole: acc.has_hole || co_ctx.has_hole,
+          },
+      ~init=empty,
       co_ctxs,
     );
   };
 
-let singleton = (name, id, expected_ty): t => [
-  (
-    name,
-    [
-      {
-        id,
-        expected_ty,
-      },
-    ],
-  ),
-];
+let singleton = (name, id, expected_ty): t => {
+  uses: [
+    (
+      name,
+      [
+        {
+          id,
+          expected_ty,
+        },
+      ],
+    ),
+  ],
+  has_hole: false,
+};
 
 let meet: (Ctx.t, list(entry)) => Typ.t =
   (ctx, entries) => {
@@ -97,25 +124,28 @@ let meet: (Ctx.t, list(entry)) => Typ.t =
     };
   };
 
-let contains_hole = (co_ctx: t): bool =>
-  Option.is_some(VarMap.lookup(co_ctx, "$hole"));
+let contains = (co_ctx: t, v: Var.t): bool =>
+  VarMap.contains(co_ctx.uses, v);
 
 let has_any = (co_ctx: t, vs: list(Var.t)): bool => {
-  List.exists(~f=v => VarMap.contains(co_ctx, v), vs);
+  List.exists(~f=contains(co_ctx), vs);
 };
 
-let of_bindings = (bindings: Binding.s): t =>
-  List.map(
-    ~f=
-      (b: Binding.t) =>
-        (
-          b.name,
-          [
-            {
-              id: b.id,
-              expected_ty: Typ.fresh(Unknown(Internal)),
-            },
-          ],
-        ),
-    bindings,
-  );
+let of_bindings = (bindings: Binding.s): t => {
+  uses:
+    List.map(
+      ~f=
+        (b: Binding.t) =>
+          (
+            b.name,
+            [
+              {
+                id: b.id,
+                expected_ty: Typ.fresh(Unknown(Internal)),
+              },
+            ],
+          ),
+      bindings,
+    ),
+  has_hole: false,
+};

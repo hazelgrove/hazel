@@ -47,7 +47,7 @@ module Map = {
   let refs_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
     | Some(InfoExp({co_ctx, ctx, _})) =>
-      co_ctx
+      co_ctx.uses
       |> Util.VarMap.to_list
       |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
     | _ => []
