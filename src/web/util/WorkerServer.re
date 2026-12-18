@@ -254,18 +254,59 @@ let evaluate_sync =
 };
 
 /* The incremental cache from each document and key's last finished run.
-   The key's next request evaluates against it; responses leave it out. */
+   The key's next request evaluates against it; responses leave it out.
+
+   At most max_keys caches are held. A new key past that bound takes the
+   place of the one cache used least recently, where finding a cache for a
+   request and keeping one from a run both count as use. A request finds
+   its document's caches before it keeps any, so the caches that go are
+   another document's, as long as the document in use has no more than
+   max_keys keys of its own. A cache that has gone costs its key one full
+   run, never a wrong answer. */
 module Held = {
   let max_keys = 32;
-  let table:
-    Stdlib.Hashtbl.t((string, key), Language.EvaluatorState.incr_eval) =
+
+  type entry = {
+    mutable used: int,
+    cache: Language.EvaluatorState.incr_eval,
+  };
+
+  let table: Stdlib.Hashtbl.t((string, key), entry) =
     Stdlib.Hashtbl.create(8);
+
+  /* counts uses; an entry's [used] is the count at its last one */
+  let uses = ref(0);
+  let next_use = (): int => {
+    uses := uses^ + 1;
+    uses^;
+  };
 
   let clear = () => Stdlib.Hashtbl.reset(table);
 
   let find = (~doc: string, key: key): Language.EvaluatorState.incr_eval =>
-    Stdlib.Hashtbl.find_opt(table, (doc, key))
-    |> Option.value(~default=Language.IncrEval.empty);
+    switch (Stdlib.Hashtbl.find_opt(table, (doc, key))) {
+    | Some(entry) =>
+      entry.used = next_use();
+      entry.cache;
+    | None => Language.IncrEval.empty
+    };
+
+  let drop_least_recently_used = () => {
+    let oldest =
+      Stdlib.Hashtbl.fold(
+        (k, entry: entry, oldest) =>
+          switch (oldest) {
+          | Some((_, used)) when used <= entry.used => oldest
+          | _ => Some((k, entry.used))
+          },
+        table,
+        None,
+      );
+    switch (oldest) {
+    | Some((k, _)) => Stdlib.Hashtbl.remove(table, k)
+    | None => ()
+    };
+  };
 
   /* Keeps a finished run's cache and returns the response without it. */
   let keep =
@@ -274,9 +315,16 @@ module Held = {
     | Ok((result, state)) =>
       if (Stdlib.Hashtbl.length(table) >= max_keys
           && !Stdlib.Hashtbl.mem(table, (doc, key))) {
-        Stdlib.Hashtbl.reset(table);
+        drop_least_recently_used();
       };
-      Stdlib.Hashtbl.replace(table, (doc, key), state.incr_eval);
+      Stdlib.Hashtbl.replace(
+        table,
+        (doc, key),
+        {
+          used: next_use(),
+          cache: state.incr_eval,
+        },
+      );
       Ok((
         result,
         {

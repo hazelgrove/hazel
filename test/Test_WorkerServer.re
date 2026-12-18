@@ -317,9 +317,11 @@ let test_held_dropped_on_failure = () =>
     },
   );
 
+/* nothing_held asks Held.find, which counts as a use of a held key: the
+   checks below are ordered with that in mind. */
 let test_held_bound = () =>
   test_case(
-    "the worker holds at most max_keys caches",
+    "past max_keys, a new key takes the place of the least recently used",
     `Quick,
     () => {
       WorkerServer.Held.clear();
@@ -334,14 +336,9 @@ let test_held_bound = () =>
       for (i in 1 to max) {
         keep(string_of_int(i));
       };
-      check(bool, "the first key is held", false, nothing_held("1"));
+      /* re-keeping key 1 makes it the most recent, and evicts nothing;
+         key 2 is now the least recently used */
       keep("1");
-      check(
-        bool,
-        "re-keeping a held key evicts nothing",
-        false,
-        nothing_held(string_of_int(max)),
-      );
       keep("one more");
       check(
         bool,
@@ -351,12 +348,59 @@ let test_held_bound = () =>
       );
       check(
         bool,
-        "and the others are dropped",
+        "the least recently used is dropped",
         true,
-        List.for_all(
-          List.init(max, ~f=i => string_of_int(i + 1)),
-          ~f=nothing_held,
+        nothing_held("2"),
+      );
+      check(
+        bool,
+        "and every other key is still held",
+        true,
+        List.for_all(List.init(max, ~f=i => string_of_int(i + 1)), ~f=key =>
+          String.equal(key, "2") || !nothing_held(key)
         ),
+      );
+    },
+  );
+
+let test_held_bound_spares_document_in_use = () =>
+  test_case(
+    "the document in use keeps its caches when the table is full",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let response =
+        WorkerServer.evaluate_sync(
+          ~prev=IncrEval.empty,
+          snd(request(parse(program(10)))),
+        );
+      let keep = (~doc, key) =>
+        ignore(WorkerServer.Held.keep(~doc, key, response));
+      let max = WorkerServer.Held.max_keys;
+      /* the document in use ran first, so its caches are the oldest */
+      keep(~doc="in use", "a");
+      keep(~doc="in use", "b");
+      for (i in 1 to max - 2) {
+        keep(~doc="other", string_of_int(i));
+      };
+      /* a request for the document in use: the worker finds each key's
+         cache (to plan, then to start), and keeps each run's */
+      let find = key => ignore(WorkerServer.Held.find(~doc="in use", key));
+      List.iter(["a", "b", "c"], ~f=find);
+      List.iter(["a", "b", "c"], ~f=keep(~doc="in use"));
+      check(
+        bool,
+        "its held keys survive its new key",
+        true,
+        List.for_all(["a", "b", "c"], ~f=key =>
+          !nothing_held(~doc="in use", key)
+        ),
+      );
+      check(
+        bool,
+        "another document's oldest cache made room",
+        true,
+        nothing_held(~doc="other", "1"),
       );
     },
   );
@@ -780,6 +824,7 @@ let tests = [
       test_held_same_result(),
       test_held_dropped_on_failure(),
       test_held_bound(),
+      test_held_bound_spares_document_in_use(),
     ],
   ),
 ];
