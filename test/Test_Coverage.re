@@ -1199,11 +1199,9 @@ let labeled_tuple_additional_error = {
                         Some(
                           Marks([
                             Redundant,
-                            TupleLabelError({
-                              malformed_labels: [],
-                              duplicate_labels: [],
-                              invalid_labels: ["a"],
-                              typ:
+                            ExpectationMismatch({
+                              ana: FTemp.Typ.prod([]),
+                              syn:
                                 FTemp.Typ.prod([
                                   FTemp.Typ.list(
                                     FTemp.Typ.unknown(Internal),
@@ -1219,25 +1217,8 @@ let labeled_tuple_additional_error = {
                       [
                         list_lit([]),
                         tup_label(
-                          ~ann=
-                            Some(
-                              Marks([
-                                TupleLabelError({
-                                  malformed_labels: [],
-                                  duplicate_labels: [],
-                                  invalid_labels: ["a"],
-                                  typ:
-                                    FTemp.Typ.tup_label(
-                                      FTemp.Typ.label("a"),
-                                      FTemp.Typ.unknown(Internal),
-                                    ),
-                                }),
-                              ]),
-                            ),
-                          label(
-                            ~ann=Some(Marks([InvalidLabel("a", [])])),
-                            "a",
-                          ),
+                          ~ann=Some(Marks([InvalidLabel("a", [])])),
+                          label("a"),
                           empty_hole(),
                         ),
                       ],
