@@ -150,6 +150,7 @@ type family =
   | ProofGeneralize
   | ProofRevert
   | ProofImpliedBy
+  | ProofImplies
   | ProofEqualTo
   | ProofLe
   | ProofLt
@@ -288,6 +289,7 @@ let label_of_family: family => Label.t =
   | SigLet => ["let"]
   | ProofForall => ["forall", "=>"]
   | ProofImpliedBy => ["<=="]
+  | ProofImplies => ["==>"]
   | ProofEqualTo => ["=="]
   | ProofLe => ["<="]
   | ProofLt => ["<"]
@@ -332,6 +334,7 @@ let relation_family: Relation.t => family =
   fun
   | Equal => ProofEqualTo
   | ImpliedBy => ProofImpliedBy
+  | Implies => ProofImplies
   | Le => ProofLe
   | Lt => ProofLt
   | Ge => ProofGe

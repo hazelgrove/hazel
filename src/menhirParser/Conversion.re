@@ -751,6 +751,7 @@ and Proof: {
         switch (r) {
         | EqualTo => Equal
         | ImpliedBy => ImpliedBy
+        | Implies => Implies
         | Le => Le
         | Lt => Lt
         | Ge => Ge
@@ -820,6 +821,7 @@ and Proof: {
         switch (r) {
         | Equal => EqualTo
         | ImpliedBy => ImpliedBy
+        | Implies => Implies
         | Le => Le
         | Lt => Lt
         | Ge => Ge

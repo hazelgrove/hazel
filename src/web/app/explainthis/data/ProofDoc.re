@@ -94,7 +94,7 @@ let related = (~relation: Relation.t, ~body_id: Id.t): Simple.t => {
       )
     | ImpliedBy => (
         sprintf(
-          "Lets the [*step*](%s) replace the goal with one that implies it, rather than one equal to it: a chain that reaches `true` from there still proves the goal. A `rewrite` citing an implication `A ==> B` here turns the goal `B` into `A`: `A` is the goal now, not a side condition. The values the rule's variables are set to must still be standard, as for any `rewrite`. Inside an `at`, `<==` is refused unless the `at` selects the whole goal.",
+          "Lets the [*step*](%s) replace the goal with one that implies it, rather than one equal to it: a chain that reaches `true` from there still proves the goal. A `rewrite` citing an implication `A ==> B` here turns the goal `B` into `A`: `A` is the goal now, not a side condition. The values the rule's variables are set to must still be standard, as for any `rewrite`. Inside an `at`, the step lifts out through `&&`, `||`, the right of `==>` and `forall`; under `!` and left of `==>` it turns around, so a part there takes `==>`.",
           step,
         ),
         [
@@ -108,6 +108,22 @@ let related = (~relation: Relation.t, ~body_id: Id.t): Simple.t => {
           },
         ],
       )
+    | Implies => (
+        sprintf(
+          "Lets the [*step*](%s) replace the goal with one it implies. That serves inside an `at` on a part where a stronger part makes the goal weaker: under `!`, or left of `==>`. A `rewrite` citing an implication `A ==> B` here turns `A` into `B`.",
+          step,
+        ),
+        [
+          {
+            sub_id: ProofRelated1,
+            term:
+              mk_example(
+                "theorem t = forall x: Int -> 0 < x ==> 0 <= x proof forall x => at 0 < x do ==> rewrite le_of_lt end end; assume h = 0 <= x => rewrite h end in 0",
+              ),
+            message: "`0 < x` implies `0 <= x` by `le_of_lt`, so the goal `0 <= x ==> 0 <= x` implies `0 < x ==> 0 <= x`, and `h` finishes it.",
+          },
+        ],
+      )
     | Le
     | Lt
     | Ge
@@ -115,7 +131,7 @@ let related = (~relation: Relation.t, ~body_id: Id.t): Simple.t => {
       let token = Relation.token(relation);
       (
         sprintf(
-          "Asks the [*step*](%s) for an Int term that the one it was given is `%s`. A `rewrite` citing `l %s r` turns `l` into `r`. Inside an `at`, the laws of `+`, `-` and negation, then of the comparison the part is in, lift the step out, so the goal becomes one that implies it. Without the prefix, an `at` asks its steps for the relation it needs.",
+          "Asks the [*step*](%s) for an Int term that the one it was given is `%s`. A `rewrite` citing `l %s r` turns `l` into `r`. Inside an `at`, the laws of `+`, `-` and negation, then of the comparison the part is in and the connectives around it, lift the step out, so the goal becomes one that implies it. Without the prefix, an `at` asks its steps for the relation it needs.",
           step,
           token,
           token,

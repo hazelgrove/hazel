@@ -705,7 +705,13 @@ let tests = (
         check(
           list(string),
           "the axioms too",
-          ["nonzero_of_neg", "nonzero_of_pos", "nonzero_mul", "not_not"],
+          [
+            "not_anti",
+            "nonzero_of_neg",
+            "nonzero_of_pos",
+            "nonzero_mul",
+            "not_not",
+          ],
           completions("no"),
         );
       },
