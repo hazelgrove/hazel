@@ -11,7 +11,7 @@ if [ "${1:-}" = engines ]; then
   fetch revised 3eae1f1591998a60888d2a746c58af9c2de5fe3c
   builds=(revised current)
 else
-  builds=(mod fixed dev)
+  builds=(dev mod fixed)
   fetch fix 460f67767f773932dbd7c9536f86e8d48dea84e6
   fetch mod 6103a927accab1f916c0cec6c743e875be6dda06
 fi
@@ -38,4 +38,5 @@ for kind in "${builds[@]}"; do
   python3 .experiment17/build.py "$temp" "$kind"
   dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
   HAZEL_BENCH=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test -v StaticsAdapton 2>&1 | tee "$kind.log17" | grep -v '\[SKIP\]'
+  HAZEL_BENCH=1 node --expose-gc --trace-gc-nvp --stack-size=500000 --require ./.experiment17/memory.cjs --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test -v StaticsAdapton 2>&1 | python3 .experiment17/space.py | tee "$kind-space.log17"
 done

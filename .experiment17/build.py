@@ -21,6 +21,24 @@ module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adap
     } else {
     let final = version_name(id);''').replace('version(prev.depth, id);','version(prev.depth, id);\n  };')
     graph=graph.replace('H.depth_for(Array.length(ls))','direct^ ? 0 : Int.max(0, H.depth_for(Array.length(ls)) + 1 - bucket^)').replace('j == 0 ? r.empty','direct^ || j == 0 ? r.empty')
+    if kind=='dev':
+        shutil.copy('.experiment17/hash_trie.ml','src/adapton_ml/hash_trie.ml')
+        wide=graph[graph.index("module H ="):].replace('module H = Adapton.Hash_trie;', 'module H = Adapton.Hash_trie.Wide;')
+        wide=wide.replace('H.node_name','Adapton.Hash_trie.node_name').replace('H.depth_for','Adapton.Hash_trie.depth_for')
+        wide=wide.replace('H.empty(~name=', 'H.empty(~layout=layout(Array.length(ls)), ~name=')
+        graph=graph.replace('let direct', 'let root_only = ref(false);\nlet direct').replace('H.add(', '(root_only^ ? H.add_root : H.add)(')
+        graph+="""
+module WideGraph = {
+  let mode = ref("W3");
+  let layout = n => switch (mode^) {
+    | "W1" => Adapton.Hash_trie.Wide.Fixed(1)
+    | "W3" => Adapton.Hash_trie.Wide.Fixed(3)
+    | "W6" => Adapton.Hash_trie.Wide.Fixed(6)
+    | "WP" => Adapton.Hash_trie.Wide.Program(n)
+    | _ => Adapton.Hash_trie.Wide.Local(Array.init(n, ~f=i =>
+        Adapton.Symbol.text((i mod 2 == 0 ? "a" : "b") ++ Int.to_string(i / 2))))
+  };
+"""+wide+"\n};\n"
     s+=graph
     methods='["dev", "fresh", "direct", "K0B1", "K2B1", "K4B1", "K0B5", "K2B5", "K4B5"]'
     if kind=='old':
@@ -64,6 +82,20 @@ else:
     methods='["fixed","fixed-fresh"]'
     setup=verify=''
     step='if (String.equal(label, "fixed")) { ignore(Statics.mk(CoreSettings.on, ctx0, term)); } else { ignore(Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], term, Id.Map.empty)); };'
+if kind=='dev':
+    methods=methods[:-1]+',"Root","W1","W3","W6","WP","WL"]'
+    setup+="""
+    root_only := String.equal(label, "Root");
+    WideGraph.mode := label;
+    let wide_graph = ref(None);
+    let wide_mode = String.is_prefix(label, ~prefix="W");"""
+    step="""if (wide_mode) {
+      switch (wide_graph^) {
+      | None => wide_graph := Some(WideGraph.setup_trie(~k, term))
+      | Some(r) => WideGraph.edit_trie(r, index, item)
+      };
+    } else {""" + step + "};"
+    verify="if (wide_mode) {"+verify.replace("graph^","wide_graph^").replace("= verify(", "= WideGraph.verify(")+"} else {"+verify+"};"
 s+=Path('.experiment17/run.re.in').read_text().replace('METHODS',methods).replace('SETUP',setup).replace('STEP',step).replace('VERIFY',verify)
 if kind in ('revised','current'):
     s=s.replace('[0,1,2,3]', '[0,1,2,3,4,5]').replace('[50, 200, 500]', '[200]')

@@ -1,8 +1,15 @@
+let memory17: bool = Js_of_ocaml.Js.Unsafe.js_expr("typeof globalThis.measureHeap17 === 'function' ? 1 : 0");
+let sample17 = () => {
+  if (memory17) {
+    let dummy: int = Js_of_ocaml.Js.Unsafe.js_expr("globalThis.measureHeap17()");
+    ignore(dummy);
+  };
+};
 let experiment = () => {
   List.iter(["small", "chain", "large"], ~f=shape => {
     chain := String.equal(shape, "chain");
     List.iter([50, 200, 500], ~f=n => {
-      List.iter([0,1,2,3], ~f=rep => {
+      List.iter(memory17 ? [0,1,2] : [0,1,2,3], ~f=rep => {
       let original = program_term(~large=String.equal(shape, "large"), n);
       let state = (term, i) => (term, i, List.nth_exn(fst(lets(term, [])), i));
       let trace = [state(original, 0), ...List.concat_map(edits(n), ~f=((_, k, v)) =>
@@ -11,14 +18,19 @@ let experiment = () => {
       let methods = METHODS;
         let (a,b) = (List.take(methods, rep mod List.length(methods)), List.drop(methods, rep mod List.length(methods)));
         List.iter(b @ a, ~f=label => {
+          if (memory17) {
+            Stdlib.print_endline(Printf.sprintf("MEM17 %s %d %s %d", shape, 2*n, label, rep));
+          };
           SETUP
+          sample17();
           List.iteri(trace, ~f=(j, (term, index, item)) => {
             ignore(index);
             ignore(item);
             analyses := 0;
             let (_, ms) = time(() => { STEP });
-            if (rep == 0) { VERIFY () };
-            Stdlib.print_endline(Printf.sprintf("HAZ17 %s %d %s %d %d %.6f %d", shape, 2*n, label, rep, j, ms, analyses^));
+            if (j == 0 || j == 12) {sample17()};
+            if (!memory17 && rep == 0) { VERIFY () };
+            if (!memory17) {Stdlib.print_endline(Printf.sprintf("HAZ17 %s %d %s %d %d %.6f %d", shape, 2*n, label, rep, j, ms, analyses^));};
           });
         });
       });
