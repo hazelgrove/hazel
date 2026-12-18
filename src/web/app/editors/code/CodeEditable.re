@@ -9,6 +9,23 @@ open Poly;
 
 module Model = CodeWithStatics.Model;
 
+/* Whether a plain arrow key toward `side` leaves the editor: the caret
+ * is a bare caret (no selection) at the buffer's edge on that side. With
+ * a selection, the arrow instead collapses it, so it must not escape
+ * (e.g. a lone selected projector is at both edges). */
+let escapes_at_boundary = (side: Direction.t, z: Zipper.t): bool => {
+  let (l, r) = Siblings.neighbors(z.relatives.siblings);
+  let neighbor =
+    switch (side) {
+    | Left => l
+    | Right => r
+    };
+  Selection.is_empty(z.selection)
+  && z.caret == Outer
+  && z.relatives.ancestors == []
+  && Option.is_none(neighbor);
+};
+
 module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
@@ -1086,12 +1103,7 @@ module View = {
               alt: Up,
               _,
             }
-              when
-                z.caret == Outer
-                && z.relatives.ancestors == []
-                && Option.is_none(
-                     fst(Siblings.neighbors(z.relatives.siblings)),
-                   ) =>
+              when escapes_at_boundary(Left, z) =>
             Effect.Many([Effect.Prevent_default, escape(Left)])
           | {
               key: D("ArrowRight" | "ArrowDown"),
@@ -1101,12 +1113,7 @@ module View = {
               alt: Up,
               _,
             }
-              when
-                z.caret == Outer
-                && z.relatives.ancestors == []
-                && Option.is_none(
-                     snd(Siblings.neighbors(z.relatives.siblings)),
-                   ) =>
+              when escapes_at_boundary(Right, z) =>
             Effect.Many([Effect.Prevent_default, escape(Right)])
           /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers above. */
           | {
