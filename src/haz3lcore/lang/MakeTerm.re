@@ -928,6 +928,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       ret(
         switch (t) {
         | (F(Compound(UnaryMinus)), []) => UnOp(Int(Minus), r)
+        | (F(Compound(BitNot)), []) => UnOp(Int(BitNot), r)
         | (F(Compound(Not)), []) => UnOp(Bool(Not), r)
         | (F(Compound(Fun)), [Pat(pat)]) => Fun(pat, r, None, None)
         | (F(Compound(Forall)), [Pat(pat)]) => Forall(pat, r)
@@ -1064,6 +1065,13 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           | F(Compound(Gt)) => BinOp(Int(GreaterThan), l, r)
           | F(Compound(Lte)) => BinOp(Int(LessThanOrEqual), l, r)
           | F(Compound(Gte)) => BinOp(Int(GreaterThanOrEqual), l, r)
+          | F(Compound(BitAnd)) => BinOp(Int(BitAnd), l, r)
+          | F(Compound(BitOr)) => BinOp(Int(BitOr), l, r)
+          | F(Compound(BitXor)) => BinOp(Int(BitXor), l, r)
+          | F(Compound(ShiftLeft)) => BinOp(Int(ShiftLeft), l, r)
+          | F(Compound(ShiftRight)) => BinOp(Int(ShiftRight), l, r)
+          | F(Compound(RotateLeft)) => BinOp(Int(RotateLeft), l, r)
+          | F(Compound(RotateRight)) => BinOp(Int(RotateRight), l, r)
           | F(Compound(Equals)) => BinOp(Poly(Equals), l, r)
           | F(Compound(NotEquals)) => BinOp(Poly(NotEquals), l, r)
           | F(Compound(FPlus)) => BinOp(Float(Plus), l, r)

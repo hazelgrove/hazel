@@ -58,6 +58,14 @@ type family =
   | Power
   | FPower
   | Divide
+  | BitAnd
+  | BitOr
+  | BitXor
+  | BitNot
+  | ShiftLeft
+  | ShiftRight
+  | RotateLeft
+  | RotateRight
   | Equals
   | StringConcat
   | Lt
@@ -175,6 +183,18 @@ let label_of_family: family => Label.t =
   | Power => ["**"]
   | FPower => ["**."]
   | Divide => ["/"]
+  /* Bit operations, after Motoko. `&`, `<<`, `>>`, `<<>` and `<>>` are
+   * Motoko's own. Motoko's `|` would begin a case rule here, so `or` is
+   * Haskell's `.|.`; Motoko's `^` (xor, and complement as a prefix)
+   * would begin a livelit name, so it is `~` in both roles, as in Lua. */
+  | BitAnd => ["&"]
+  | BitOr => [".|."]
+  | BitXor => ["~"]
+  | BitNot => ["~"]
+  | ShiftLeft => ["<<"]
+  | ShiftRight => [">>"]
+  | RotateLeft => ["<<>"]
+  | RotateRight => ["<>>"]
   | Equals => ["=="]
   | StringConcat => ["++"]
   | Lt => ["<"]
@@ -293,7 +313,14 @@ let int_op_family: Operators.op_bin_num => family =
   | LessThan => Lt
   | LessThanOrEqual => Lte
   | GreaterThan => Gt
-  | GreaterThanOrEqual => Gte;
+  | GreaterThanOrEqual => Gte
+  | BitAnd => BitAnd
+  | BitOr => BitOr
+  | BitXor => BitXor
+  | ShiftLeft => ShiftLeft
+  | ShiftRight => ShiftRight
+  | RotateLeft => RotateLeft
+  | RotateRight => RotateRight;
 
 let float_op_family: Operators.op_bin_float => family =
   fun

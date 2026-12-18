@@ -410,6 +410,12 @@ let check_same_label_order = (): unit => {
     drv(Exp),
     [Entail, UnaryEntail],
   );
+  pin(
+    "bin ~ (xor) over prefix ~ (complement) at Exp",
+    ["~"],
+    Exp,
+    [BitXor, BitNot],
+  );
 };
 
 let tests = (

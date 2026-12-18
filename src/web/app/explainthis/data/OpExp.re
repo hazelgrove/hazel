@@ -905,3 +905,166 @@ let poly_equal = (~left_id: Id.t, ~right_id: Id.t): group =>
 
 let poly_not_equal = (~left_id: Id.t, ~right_id: Id.t): group =>
   singleton(poly_neq_exp(~left_id, ~right_id));
+
+/* Bit operations. Int is unbounded two's complement; SInt has 64 bits.
+   The user term's op is always the Int kind (statics re-kinds it under
+   `use SInt` or `use Nat`), so these docs serve every class. */
+let int_bit_not_ex = {
+  sub_id: IntBitNot,
+  term: mk_example("~5"),
+  message: "Every bit of 5 is flipped. An Int has no top bit, so the complement of n is -n - 1, and ~5 evaluates to -6.",
+};
+let int_bit_and_ex = {
+  sub_id: Int(BitAnd),
+  term: mk_example("12 & 10"),
+  message: "12 is 1100 and 10 is 1010 in binary. They share only the 8 bit, so 12 & 10 evaluates to 8.",
+};
+let int_bit_or_ex = {
+  sub_id: Int(BitOr),
+  term: mk_example("12 .|. 10"),
+  message: "12 is 1100 and 10 is 1010 in binary. Together they set 1110, so 12 .|. 10 evaluates to 14.",
+};
+let int_bit_xor_ex = {
+  sub_id: Int(BitXor),
+  term: mk_example("12 ~ 10"),
+  message: "12 is 1100 and 10 is 1010 in binary. They differ in the 4 and 2 bits, so 12 ~ 10 evaluates to 6.",
+};
+let int_shift_left_ex = {
+  sub_id: Int(ShiftLeft),
+  term: mk_example("3 << 4"),
+  message: "Shifting 3 left by 4 places multiplies it by 16, so 3 << 4 evaluates to 48.",
+};
+let int_shift_right_ex = {
+  sub_id: Int(ShiftRight),
+  term: mk_example("-48 >> 4"),
+  message: "Shifting -48 right by 4 places divides it by 16, rounding down, so -48 >> 4 evaluates to -3.",
+};
+let int_rotate_left_ex = {
+  sub_id: Int(RotateLeft),
+  term: mk_example("use SInt in 1 <<> 66"),
+  message: "An SInt has 64 bits and the count is taken modulo 64, so rotating 1 left by 66 places evaluates to 4.",
+};
+let int_rotate_right_ex = {
+  sub_id: Int(RotateRight),
+  term: mk_example("use SInt in 8 <>> 3"),
+  message: "Rotating 8 right by 3 places evaluates to 1. A bit rotated off the bottom would come back in at bit 63.",
+};
+let e = exp("e");
+let int_bit_not_exp = (~exp_id: Id.t): form => {
+  id: UnOpExp(Int(BitNot)),
+  syntactic_form: [bit_not(), e],
+  colorings: unop_exp_coloring_ids(Piece.id(e), ~exp_id),
+  expandable_id: None,
+  explanation:
+    unop_explanation(
+      ~exp_id,
+      "Gives the bitwise complement of the [*operand*](%s): every bit flipped. Defined on Int and SInt, where it equals the negation minus 1; not on Nat.",
+    ),
+  examples: [int_bit_not_ex],
+};
+/* One placeholder pair serves every bit form: each form is a separate
+   doc, and a form's colorings only name its own placeholders. */
+let exp1 = exp("e1");
+let exp2 = exp("e2");
+let bit_binop_exp =
+    (~op, ~glyph, ~example, ~left_id: Id.t, ~right_id: Id.t, fmt): form => {
+  id: BinOpExp(Int(op)),
+  syntactic_form: [exp1, space(), glyph(), space(), exp2],
+  colorings:
+    binop_exp_coloring_ids(
+      Piece.id(exp1),
+      Piece.id(exp2),
+      ~left_id,
+      ~right_id,
+    ),
+  expandable_id: None,
+  explanation: binop_explanation(~left_id, ~right_id, fmt),
+  examples: [example],
+};
+let int_bit_and_exp = (~left_id: Id.t, ~right_id: Id.t): form =>
+  bit_binop_exp(
+    ~op=Language.Operators.BitAnd,
+    ~glyph=bit_and,
+    ~example=int_bit_and_ex,
+    ~left_id,
+    ~right_id,
+    "Gives the bitwise and of the [*left*](%s) and [*right*](%s) operands: a bit is set where it is set in both.",
+  );
+let int_bit_or_exp = (~left_id: Id.t, ~right_id: Id.t): form =>
+  bit_binop_exp(
+    ~op=Language.Operators.BitOr,
+    ~glyph=bit_or,
+    ~example=int_bit_or_ex,
+    ~left_id,
+    ~right_id,
+    "Gives the bitwise or of the [*left*](%s) and [*right*](%s) operands: a bit is set where it is set in either.",
+  );
+let int_bit_xor_exp = (~left_id: Id.t, ~right_id: Id.t): form =>
+  bit_binop_exp(
+    ~op=Language.Operators.BitXor,
+    ~glyph=bit_xor,
+    ~example=int_bit_xor_ex,
+    ~left_id,
+    ~right_id,
+    "Gives the bitwise exclusive or of the [*left*](%s) and [*right*](%s) operands: a bit is set where exactly one of them sets it.",
+  );
+let int_shift_left_exp = (~left_id: Id.t, ~right_id: Id.t): form =>
+  bit_binop_exp(
+    ~op=Language.Operators.ShiftLeft,
+    ~glyph=shift_left,
+    ~example=int_shift_left_ex,
+    ~left_id,
+    ~right_id,
+    "Shifts the bits of the [*left*](%s) operand left by the [*right*](%s) operand, filling with zeros. On Int this multiplies by a power of 2, and a negative count is an error; on SInt the count is taken modulo 64.",
+  );
+let int_shift_right_exp = (~left_id: Id.t, ~right_id: Id.t): form =>
+  bit_binop_exp(
+    ~op=Language.Operators.ShiftRight,
+    ~glyph=shift_right,
+    ~example=int_shift_right_ex,
+    ~left_id,
+    ~right_id,
+    "Shifts the bits of the [*left*](%s) operand right by the [*right*](%s) operand, copying the sign bit. On Int this divides by a power of 2, rounding down, and a negative count is an error; on SInt the count is taken modulo 64.",
+  );
+let int_rotate_left_exp = (~left_id: Id.t, ~right_id: Id.t): form =>
+  bit_binop_exp(
+    ~op=Language.Operators.RotateLeft,
+    ~glyph=rotate_left,
+    ~example=int_rotate_left_ex,
+    ~left_id,
+    ~right_id,
+    "Rotates the 64 bits of the [*left*](%s) operand left by the [*right*](%s) operand, modulo 64: bits shifted out at the top come back in at the bottom. Rotation needs a fixed width, so it is defined on SInt only.",
+  );
+let int_rotate_right_exp = (~left_id: Id.t, ~right_id: Id.t): form =>
+  bit_binop_exp(
+    ~op=Language.Operators.RotateRight,
+    ~glyph=rotate_right,
+    ~example=int_rotate_right_ex,
+    ~left_id,
+    ~right_id,
+    "Rotates the 64 bits of the [*left*](%s) operand right by the [*right*](%s) operand, modulo 64: bits shifted out at the bottom come back in at the top. Rotation needs a fixed width, so it is defined on SInt only.",
+  );
+
+let int_bit_not = (~exp_id: Id.t): group =>
+  singleton(int_bit_not_exp(~exp_id));
+
+let int_bit_and = (~left_id: Id.t, ~right_id: Id.t): group =>
+  singleton(int_bit_and_exp(~left_id, ~right_id));
+
+let int_bit_or = (~left_id: Id.t, ~right_id: Id.t): group =>
+  singleton(int_bit_or_exp(~left_id, ~right_id));
+
+let int_bit_xor = (~left_id: Id.t, ~right_id: Id.t): group =>
+  singleton(int_bit_xor_exp(~left_id, ~right_id));
+
+let int_shift_left = (~left_id: Id.t, ~right_id: Id.t): group =>
+  singleton(int_shift_left_exp(~left_id, ~right_id));
+
+let int_shift_right = (~left_id: Id.t, ~right_id: Id.t): group =>
+  singleton(int_shift_right_exp(~left_id, ~right_id));
+
+let int_rotate_left = (~left_id: Id.t, ~right_id: Id.t): group =>
+  singleton(int_rotate_left_exp(~left_id, ~right_id));
+
+let int_rotate_right = (~left_id: Id.t, ~right_id: Id.t): group =>
+  singleton(int_rotate_right_exp(~left_id, ~right_id));

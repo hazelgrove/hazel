@@ -712,6 +712,15 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           ~make_term=e' => UnOp(Int(Minus), e'),
           e,
         )
+      | UnOp(
+          (Int(BitNot) | Nat(BitNot) | SInt(BitNot) | Float(BitNot)) as op,
+          e,
+        ) =>
+        handle_unary(
+          ~cost=2, // "~ " (op + space)
+          ~make_term=e' => UnOp(op, e'),
+          e,
+        )
       // Binary operations
       | BinOp(op, e1, e2) =>
         let op_str = FormId.bin_op_to_string(op);
