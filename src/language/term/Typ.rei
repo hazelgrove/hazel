@@ -143,6 +143,15 @@ let unshadow: (Ctx.t, TyVar.t) => option(TyVar.t);
 let bind_tvar:
   (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => (Ctx.t, TyVar.t, TPat.t);
 
+/* Where a type alias's definition is read: ctx with the alias [tp],
+   named [name], bound through bind_tvar as an abstract type, since the
+   definition may refer to the alias itself. Statics resolves the
+   definition's names here (TyAlias, and a module's type items in
+   ModuleHelpers.collect_type_exports), and the cursor inspector reads the
+   definition here, so they agree on what each name refers to. */
+let bind_alias_self:
+  (Ctx.t, ~name: TyVar.t, TPat.t) => (Ctx.t, TyVar.t, TPat.t);
+
 /* ctx extended with [tp] bound as [name], a binder that is already named
    apart from ctx: by bind_tvar in this ctx, or by resolve_vars, which
    renamed it, and the types in its scope, as bind_tvar would. It is not

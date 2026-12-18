@@ -607,6 +607,10 @@ module Selection = {
          /* Settings */
          of_shortcut(~action=inject(Globals(Set(Statics))), ToggleStatics),
          of_shortcut(
+           ~action=inject(Globals(Set(InspectorExpanded))),
+           ToggleInspectorExpanded,
+         ),
+         of_shortcut(
            ~action=inject(Globals(Set(Assist))),
            ToggleCompletion,
          ),
@@ -1053,6 +1057,7 @@ module View = {
         editors_view,
       ),
       sidebar,
+      CursorInspector.expanded_view(~globals, cursor),
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),

@@ -345,10 +345,15 @@
   position: relative;
 }
 
+/* over the foot of the editor's row (#main's): above the cursor
+   inspector's full view when that is open, since the view is the row
+   below, else above the bar. Neither covers the other (2676/F28). */
 #page>.context-inspector {
   position: absolute;
   z-index: var(--context-inspector-z);
-  bottom: 2em;
+  grid-row: 3 / span 1;
+  grid-column: 1 / span 1;
+  bottom: 0;
   min-width: 10em;
   max-height: 11.15em;
   overflow: auto;
@@ -410,6 +415,101 @@
 
 .context-inspector .context-entry .seperator {
   color: var(--context-inspector-colon);
+}
+/* The full view (#2674): a toggle beside the first type the bar prints
+   (at the bar's end when it prints none) opens a panel above the bar with
+   what the bar inspects, its types printed whole, on several lines. The
+   bar stays one line, clipped as before. The panel is #page's own row,
+   between the editor and the bar: the editor shrinks to make room, so the
+   caret is never under it. */
+#bottom-bar .ci-expand {
+  flex: none;
+  display: flex;
+  align-items: center;
+  border: none;
+  background: none;
+  font: inherit;
+  padding: 0 0.6em;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-muted);
+}
+#bottom-bar .ci-expand:hover,
+#bottom-bar .ci-expand.open {
+  color: var(--text-strong);
+  background-color: var(--surface-highlight);
+}
+#page > .ci-expanded {
+  grid-row: 4 / span 1;
+  grid-column: 1 / span 2;
+  /* as tall as what it shows, up to this, until its top edge is dragged
+     (which sets a height, any that leaves the editor a few lines:
+     CursorInspector.resize_grip) */
+  max-height: 40vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--menu-bkg);
+  outline: 0.6px solid var(--menu-outline);
+  box-shadow: 0px -10px 20px var(--menu-shadow);
+}
+#page > .ci-expanded[style*="height"] {
+  max-height: none;
+}
+#page > .ci-expanded .ci-expanded-grip {
+  flex: none;
+  height: 6px;
+  cursor: row-resize;
+  border-top: 2px solid var(--menu-outline);
+}
+#page > .ci-expanded .ci-expanded-grip:hover {
+  background-color: var(--surface-highlight);
+}
+/* types are laid out to the panel's width (panel_columns), so this
+   scrolls down; across only if a single token is wider than the panel */
+#page > .ci-expanded .ci-expanded-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 0.4em 0.8em 0.5em;
+}
+#page > .ci-expanded .ci-expanded-body > * {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5em;
+  white-space: normal;
+}
+/* The bar's toggle sits beside the type it shows whole: the first type
+   the bar prints (CursorInspector.bar_toggle). A long type is cut off
+   before the toggle is, so the toggle stays in reach. */
+#cursor-inspector .status:has(.ci-type-with-expand) {
+  min-width: 0;
+}
+#bottom-bar .ci-type-with-expand {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+#bottom-bar .ci-type-with-expand > .code-box-container {
+  min-width: 0;
+  overflow: hidden;
+}
+#bottom-bar .ci-type-with-expand .ci-expand {
+  align-self: stretch;
+  padding: 0 0.35em;
+}
+/* The full view: a type, and under it what its aliases stand for */
+#page > .ci-expanded .ci-type-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+}
+#page > .ci-expanded .ci-alias-expansion {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+  color: var(--text-muted);
 }
 
 /* A type variable shown in a type is a link to where it is bound */
