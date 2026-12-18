@@ -274,7 +274,9 @@ let handle_tuple_operation =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
-            elab_term: arg,
+            /* The elaboration, which keeps no secondary, as the source
+               tuple does. */
+            elab_term: arg_elab,
             label_inference: None,
             inferred_label: None,
             label_sort: false,
@@ -477,7 +479,9 @@ let group_by_label_statics =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
-            elab_term: arg,
+            /* The elaboration, which keeps no secondary, as the source
+               tuple does. */
+            elab_term: arg_elab,
             label_inference: None,
             inferred_label: None,
             label_sort: false,
