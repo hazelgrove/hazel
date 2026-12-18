@@ -1,0 +1,63 @@
+# Builds and tests Hazel on an arm64 macOS runner (issue #1366). Every other
+# job runs on ubuntu-latest (x86_64 Linux), so nothing else notices when an
+# x86_64- or Linux-only entry makes its way into hazel.opam.locked -- which has
+# caused portability problems before (discussed on #1341). The setup action's
+# `opam install --locked` is the step that catches that; the release build and
+# the quick suite after it catch anything platform-specific further on.
+#
+# Only on pushes to dev, as the issue asks: macOS runners are scarcer than
+# Linux ones, and an arch problem in the lock file is a property of dev, not of
+# any one feature branch. It gates nothing -- it is not a required check, and
+# ci.yml stays the merge gate. workflow_dispatch is for re-running it by hand
+# after a fix.
+#
+# setup-hazel-toolchain keys its _opam cache on runner.os, so this job's macOS
+# switch is cached separately from the Linux one, and only dev writes it.
+name: macOS arm64
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+# No `concurrency:` block on purpose: each push to dev is checked on its own and
+# never cancelled by the next one, so a red run points at the commit that broke it.
+
+jobs:
+  Build:
+    name: Build and quick tests (macOS arm64)
+    # macos-14 and later are Apple silicon; pinned rather than macos-latest so
+    # the architecture under test cannot change underneath us.
+    runs-on: macos-15
+    # Without this, GitHub's 360-min default applies. Longer than the Linux
+    # jobs': a lock-file change means a cold opam install on this runner.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the hazel repo
+        uses: actions/checkout@v4
+
+      # First, so a runner image that stops being arm64 fails at once rather
+      # than silently testing the architecture the Linux jobs already cover.
+      - name: Check the runner is arm64
+        run: |
+          arch="$(uname -m)"
+          echo "Running on $arch"
+          [ "$arch" = arm64 ] || { echo "::error::expected an arm64 runner, got $arch"; exit 1; }
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      # The release build of src, as Deploy does: the only build that links the
+      # web `main` and `worker` executables.
+      - name: Build release
+        run: |
+          export DUNE_CACHE=enabled
+          dune build src --profile release
+
+      - name: Run quick tests
+        run: |
+          export DUNE_CACHE=enabled
+          dune build @test-quick --profile dev --force
+        timeout-minutes: 30
