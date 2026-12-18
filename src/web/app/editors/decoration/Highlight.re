@@ -695,6 +695,29 @@ let indicated_refractor =
   );
 };
 
+/* Whether every piece rows_of_segment would ask the layout for has one.
+   The walk is rows_of_segment's own: into a tile's children, never into a
+   projector's syntax or a splice's content, and past linebreaks. A term
+   under a projector fails it at its first piece, whatever kind that is (a
+   hole is grout, with no tile to ask); a laid-out term passes at every
+   depth, since Measured lays out a tile's children along with the tile. */
+let rec laid_out = (~measured: Measured.t, segment: Segment.t): bool =>
+  List.for_all(
+    (p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        Option.is_some(Measured.find_shards_by_id(t.id, measured))
+        && List.for_all(laid_out(~measured), t.children)
+      | Projector(p) => Option.is_some(Measured.find_pr_opt(p, measured))
+      | Splice(_) => true
+      | Grout(g) => Option.is_some(Measured.find_by_id_quiet(g.id, measured))
+      | Secondary(w) =>
+        Secondary.is_linebreak(w)
+        || Option.is_some(Measured.find_by_id_quiet(w.id, measured))
+      },
+    segment,
+  );
+
 let color =
     (
       ~syntax: CachedSyntax.t,
@@ -707,15 +730,9 @@ let color =
   /* A term under a projector has no layout of its own: the projector draws
      its widget in the term's place. The explainer asks for such terms when
      the caret is on a livelit (its name and its model, colored), and asking
-     a tile with no layout for its shards failed the whole view
+     a piece with no layout for its place failed the whole view
      (find_shards: sel_of_tile). There is nothing to color there. */
-  | Some(segment)
-      when
-        List.for_all(
-          (t: Tile.t) =>
-            Option.is_some(Measured.find_shards_by_id(t.id, measured)),
-          Segment.tiles(segment),
-        ) =>
+  | Some(segment) when laid_out(~measured, segment) =>
     of_segment(
       ~measured,
       ~shape_map=syntax.shape_map,
