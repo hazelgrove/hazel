@@ -798,15 +798,11 @@ let in_context =
           rules,
         );
       cs;
-    | Let(p, def, body) =>
-      switch (ProofSyntax.pat_to_name(p)) {
-      | Some(x) =>
-        let* def_cs = go(scope, def);
-        let+ body_cs =
-          go(within(scope, [x], pattern_types(p, None)), body);
-        def_cs @ instantiate([(x, def)], body_cs);
-      | None => Error("a `let` that destructures")
-      }
+    | Let(p, def, body) when irrefutable(p) =>
+      let* def_cs = go(scope, def);
+      let+ body_cs = matched(scope, p, def, body);
+      def_cs @ body_cs;
+    | Let(_) => Error("a `let` whose pattern may not match")
     | Fun(p, body, _, _) =>
       let names = Pat.bound_vars(p);
       let* cs = go(within(scope, names, pattern_types(p, None)), body);
@@ -865,13 +861,7 @@ let in_context =
     switch (Exp.term_of(f)) {
     | Parens(f)
     | Asc(f, _) => apply(scope, f, arg)
-    | Fun(p, body, _, _) when irrefutable(p) =>
-      let names = Pat.bound_vars(p);
-      let* cs = go(within(scope, names, pattern_types(p, None)), body);
-      switch (ProofSyntax.pattern_bindings(p, arg)) {
-      | Some(bindings) => Ok(instantiate(bindings, cs))
-      | None => lift(names, cs)
-      };
+    | Fun(p, body, _, _) when irrefutable(p) => matched(scope, p, arg, body)
     | BuiltinFun(name) =>
       List.mem(total_builtins, name, ~equal=String.equal)
         ? Ok([]) : Error("the builtin `" ++ name ++ "` may fail here")
@@ -892,6 +882,15 @@ let in_context =
     | Constructor(_) => Ok([])
     | _ => go(scope, f)
     }
+  /* `body`'s conditions where the irrefutable pattern `p` matches `e`. */
+  and matched = (scope, p: Pat.t, e: Exp.t, body: Exp.t) => {
+    let names = Pat.bound_vars(p);
+    let* cs = go(within(scope, names, pattern_types(p, None)), body);
+    switch (ProofSyntax.pattern_bindings(p, e)) {
+    | Some(bindings) => Ok(instantiate(bindings, cs))
+    | None => lift(names, cs)
+    };
+  }
   /* A definition's value, closed and judged once. */
   and definition = (x: Var.t): result(list(Exp.t), string) =>
     switch (Stdlib.Hashtbl.find_opt(definitions, x)) {
