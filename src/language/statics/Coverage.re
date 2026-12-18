@@ -261,6 +261,9 @@ module type UnseenPatternList = {
   /* Adds a wildcard with the given status to the beginning of the list*/
   let cons_wild: t => t;
 
+  /* Concatenates two unseen pattern lists (witnesses for adjacent columns). */
+  let append: (t, t) => t;
+
   /*
    Generate and prepend the new item to the list based on the type of the column.
    */
@@ -300,7 +303,7 @@ module UnseenPatternList: UnseenPatternList = {
   };
 
   /* Appends any Ctr to the beginning of the unseen pattern list*/
-  let cons_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) => {
+  let rec cons_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) => {
     let pat_list = unseen_pattern.pat;
     let cons_pat_t = (pat, unseen_pattern) =>
       cons_pat_t(pat, unseen_pattern);
@@ -310,8 +313,13 @@ module UnseenPatternList: UnseenPatternList = {
     // also resolves an edge case with ctr/col_type mismatch
     | _ when Ctr.compare(ctr, Ctr.default_ctr) == 0 =>
       cons_pat_t(wild(), unseen_pattern)
-    | Sum(_)
+    // ctrs of a recursive type are those of its unrolling (all_ctrs_of_typ)
     | Rec(_) =>
+      switch (Typ.unroll(col_type)) {
+      | Some(col_type) => cons_ctr(ctr, col_type, unseen_pattern)
+      | None => cons_pat_t(wild(), unseen_pattern)
+      }
+    | Sum(_) =>
       let pat_ctr = constructor(ctr.ctr, None);
       if (Ctr.num_args_of(ctr) == 0) {
         cons_pat_t(pat_ctr, unseen_pattern);
@@ -453,6 +461,10 @@ module UnseenPatternList: UnseenPatternList = {
 
   let cons_wild = cons_ctr(Ctr.default_ctr, Typ.temp(Unknown(Internal)));
 
+  let append = (unseen_pattern: t, unseen_pattern': t) => {
+    pat: unseen_pattern.pat @ unseen_pattern'.pat,
+  };
+
   let find_first_unseen_ctr = (seen_in_col: Seen.t, all_ctrs: Ctr.Map.t('a)) => {
     seen_in_col.seen_all_ctrs
       ? Ctr.default_ctr
@@ -483,20 +495,25 @@ module UnseenPatternList: UnseenPatternList = {
   /* Takes a type appends it to the start of the list. The list
      may receive additional modifications outside of just the type
      being appended. This behavior is type dependent*/
-  let cons_from_type =
-      (
-        seen_in_col: Seen.t,
-        col_type: Typ.t,
-        col_ctr: Ctr.t,
-        unseen_pattern: t,
-      )
-      : t => {
+  let rec cons_from_type =
+          (
+            seen_in_col: Seen.t,
+            col_type: Typ.t,
+            col_ctr: Ctr.t,
+            unseen_pattern: t,
+          )
+          : t => {
     let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
     let pat_list = unseen_pattern.pat;
 
     switch (col_type.term) {
-    | Sum(_)
     | Rec(_) =>
+      switch (Typ.unroll(col_type)) {
+      | Some(col_type) =>
+        cons_from_type(seen_in_col, col_type, col_ctr, unseen_pattern)
+      | None => cons_wild(unseen_pattern)
+      }
+    | Sum(_) =>
       switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(unseen_pattern)
@@ -522,8 +539,13 @@ module UnseenPatternList: UnseenPatternList = {
       | Finite(all_ctrs) =>
         let unseen_ctr = find_first_unseen_ctr(seen_in_col, all_ctrs);
         let is_unseen_ctr_nil = Ctr.compare(unseen_ctr, Ctr.nil_ctr) == 0;
-        if (Ctr.compare(col_ctr, Ctr.nil_ctr) == 0) {
-          cons_ctr(unseen_ctr, col_type, cons_wild(unseen_pattern));
+        if (Ctr.compare(col_ctr, Ctr.nil_ctr) == 0 && !is_unseen_ctr_nil) {
+          // only the cons needs a wildcard for its (head, tail) argument
+          cons_ctr(
+            unseen_ctr,
+            col_type,
+            cons_wild(unseen_pattern),
+          );
         } else if (Ctr.num_args_of(col_ctr) > 0 && is_unseen_ctr_nil) {
           // if the unseen ctr is a nil, and the current ctr has args,
           // it's a cons and we need to get rid of those args
@@ -589,13 +611,19 @@ module UnseenPatternList: UnseenPatternList = {
     };
   };
 
-  let cons_type_default = (col_type: Typ.t, col_ctr: Ctr.t, unseen_pattern: t) => {
+  let rec cons_type_default =
+          (col_type: Typ.t, col_ctr: Ctr.t, unseen_pattern: t) => {
     let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
     let pat_list = unseen_pattern.pat;
 
     switch (col_type.term) {
-    | Sum(_)
     | Rec(_) =>
+      switch (Typ.unroll(col_type)) {
+      | Some(col_type) =>
+        cons_type_default(col_type, col_ctr, unseen_pattern)
+      | None => cons_wild(unseen_pattern)
+      }
+    | Sum(_) =>
       switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(unseen_pattern)
@@ -1091,6 +1119,82 @@ module CheckMatrix: CheckMatrix = {
       unseen_pattern;
     };
 
+  // Max unrollings of a recursive type along any path of an empty witness.
+  let max_witness_unrolls = 3;
+
+  /* Witness for columns that no row covers, e.g. the scrutinee of a case
+     with no rules: nothing is covered, so witness a constructor rather than
+     collapsing to a wildcard. Each column gets its type's least constructor
+     in Ctr.Map order, which is "<num_args>~<name>", so nullary constructors
+     are preferred over ones with arguments. Sum constructor arguments are
+     witnessed by `_` (as in cons_sum), so only products recurse into their
+     elements, each element independently of its siblings. A recursive type
+     can still unfold forever (rec T -> (Int, T) has no finite values), so it
+     is unrolled at most max_witness_unrolls times along a path, then `_`. */
+  let rec empty_witness =
+          (~unrolls=0, col_tys: list(Typ.t)): UnseenPatternList.t =>
+    switch (col_tys) {
+    | [] => UnseenPatternList.empty
+    | [col_ty, ...rem_col_tys] =>
+      UnseenPatternList.append(
+        empty_col_witness(~unrolls, col_ty),
+        empty_witness(~unrolls, rem_col_tys),
+      )
+    }
+  and empty_col_witness = (~unrolls, col_ty: Typ.t): UnseenPatternList.t => {
+    let wild = UnseenPatternList.(cons_wild(empty));
+    let wilds = tys =>
+      List.fold(tys, ~init=UnseenPatternList.empty, ~f=(acc, _) =>
+        UnseenPatternList.cons_wild(acc)
+      );
+    let witness_ctr = arg_witness => {
+      let all_ctrs = Ctr.all_ctrs_of_typ(col_ty);
+      let ctr =
+        switch (all_ctrs) {
+        | Finite(map) => Ctr.Map.min_elt(map) |> Option.map(~f=fst)
+        | Unknown
+        | Infinite => Some(Ctr.default_ctr)
+        };
+      switch (ctr) {
+      | Some(ctr) =>
+        UnseenPatternList.cons_from_type(
+          Seen.init,
+          col_ty,
+          ctr,
+          arg_witness(Ctr.arity_of(ctr, all_ctrs)),
+        )
+      // No constructors (e.g. Void): no value to witness.
+      | None => wild
+      };
+    };
+    switch (col_ty.term) {
+    | Rec(_) when unrolls >= max_witness_unrolls => wild
+    | Rec(_) =>
+      switch (Typ.unroll(col_ty)) {
+      | Some(col_ty) => empty_col_witness(~unrolls=unrolls + 1, col_ty)
+      | None => wild
+      }
+    | Sum(_) => witness_ctr(wilds)
+    | Unknown(_)
+    | Atom(_)
+    | List(_)
+    | Prod(_)
+    | TupLabel(_)
+    | Arrow(_)
+    | Poly(_)
+    | ProofOf(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | Sig(_) => witness_ctr(empty_witness(~unrolls))
+    };
+  };
+
   // We assume col_tys is already normalized.
   let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
     switch (col_tys) {
@@ -1104,6 +1208,13 @@ module CheckMatrix: CheckMatrix = {
           is_exhaustive: true,
           unseen_pattern: UnseenPatternList.empty,
           redundant_rows: List.init(List.length(m), ~f=i => i),
+        }
+      | Finite(_)
+      | Unknown
+      | Infinite when List.is_empty(m) => {
+          is_exhaustive: false,
+          unseen_pattern: empty_witness(col_tys),
+          redundant_rows: [],
         }
       | all_ctrs =>
         let Submatrices.{
