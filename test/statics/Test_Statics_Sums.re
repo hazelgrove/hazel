@@ -469,6 +469,71 @@ end
       {|let s : +A({let x : Int}) = A({let x = 42}) in 0|},
       Some(int()),
     ),
+    Alcotest.test_case(
+      "analysed constructor synthesises its declared type",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp(
+              {|type Shape = + Circle(Float) + Square(Float) in let s : + Circle(Float) + Square(Float) = Circle(1.) in 0|},
+            ),
+          );
+        let ctr =
+          info_where(
+            map,
+            fun
+            | Constructor("Circle", _) => true
+            | _ => false,
+          );
+        Alcotest.check(
+          testable_typ,
+          "syn type",
+          arrow(float(), var("Shape")),
+          ctr.syn_ty,
+        );
+      },
+    ),
+    fully_consistent_typecheck(
+      "ana picks an older declaration of a shared constructor",
+      {|type A = + C(Int) in type B = + C(Bool) in let x : A = C(1) in case x | C(n) => n + 1 end|},
+      Some(int()),
+    ),
+    Alcotest.test_case(
+      "a shared constructor synthesises the declaration ana chose",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp(
+              {|type A = + C(Int) in type B = + C(Bool) in let x : A = C(1) in x|},
+            ),
+          );
+        let ctr =
+          info_where(
+            map,
+            fun
+            | Constructor("C", _) => true
+            | _ => false,
+          );
+        Alcotest.check(
+          testable_typ,
+          "syn type",
+          arrow(int(), var("A")),
+          ctr.syn_ty,
+        );
+      },
+    ),
+    fully_consistent_typecheck(
+      "a pattern constructor follows the older declaration ana chose",
+      {|type A = + C(Int) in type B = + C(Bool) in let f = fun (a : A) -> case a | C(n) => n + 1 end in f(C(1))|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "a constructor of an unrolled recursive sum",
+      {|let x : rec t -> + Nil + Cons(Int, t) = Cons(1, Cons(2, Nil)) in case x | Nil => 0 | Cons(n, _) => n end|},
+      Some(int()),
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
