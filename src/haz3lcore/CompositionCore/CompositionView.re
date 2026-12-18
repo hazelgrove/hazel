@@ -133,7 +133,18 @@ module Local = {
   let projector_to_segment = (pr: Base.projector): Segment.t =>
     switch (pr.kind) {
     | Fold => [Piece.mk_tile((Form.Tok({|⋱|}), Sort.Any), [])]
-    | _ => Triggers.projector_to_invoke(pr)
+    | Probe
+    | Statics
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | Livelit
+    | TextArea
+    | Table
+    | Csv
+    | Keybinding
+    | Color => Triggers.projector_to_invoke(pr)
     };
 
   module Printer = {

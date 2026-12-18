@@ -129,7 +129,7 @@ module Singleton = {
         switch (mode) {
         | Flipped
         | Choose(_) => local(SetMode(Show))
-        | _ => local(SetMode(Flipped))
+        | Show => local(SetMode(Flipped))
         }
       };
 
@@ -181,7 +181,8 @@ module CardInHand = {
       | _ =>
         switch (mode) {
         | Choose(_) => local(SetMode(Show))
-        | _ => Effect.Ignore
+        | Show
+        | Flipped => Effect.Ignore
         }
       };
 
