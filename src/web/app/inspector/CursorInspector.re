@@ -121,8 +121,9 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
    same things whole, broken over lines and indented, so a big type -- a
    module's, a livelit's -- can be read. [panel] says which is drawing:
    the bar, the problems sidebar and the panel all share the views below.
-   [shown] is the alias expansions the panel has shown so far, so that one
-   showing twice ("Picture is equal to [Shape]") shows once. [toggle] is
+   [shown] is what the panel has printed so far, types and their alias
+   expansions, each on one line, so that an expansion showing twice
+   ("Picture is equal to [Shape]") shows once. [toggle] is
    the bar's toggle until a type takes it: the first type the bar prints
    takes it, so it sits beside the type it shows whole; `view` puts it at
    the bar's end when no type took it. */
@@ -202,21 +203,22 @@ let type_text = (typ: Typ.t): string =>
    the aliases in that, and so on (Typ.normalize). Only aliases are
    expanded: a type variable ctx binds otherwise, such as a recursive
    alias's own name in its definition, or one it does not bind, stays as
-   it is written. None when the expansion reads as the type does, or the
-   view has shown it already. */
+   it is written. None when the expansion reads as the type does, or as
+   something the view has printed already: an expansion, or a type itself
+   ("T is equal to (a = Int)": T's expansion would print the record
+   twice). The type is recorded as printed, since view_type prints it. */
 let alias_expansion = (~draw: draw, ~ctx: Ctx.t, typ: Typ.t): option(Typ.t) =>
   if (draw.panel) {
     /* normalize does not raise: past 1000 nested expansions it gives the
        type back unexpanded */
     let expanded = Typ.normalize(~expand=Ctx.is_alias(ctx), ctx, typ);
+    let plain = type_text(typ);
     let shown = type_text(expanded);
-    if (String.equal(shown, type_text(typ))
-        || List.mem(draw.shown^, shown, ~equal=String.equal)) {
-      None;
-    } else {
-      draw.shown := [shown, ...draw.shown^];
-      Some(expanded);
-    };
+    let repeats =
+      String.equal(shown, plain)
+      || List.mem(draw.shown^, shown, ~equal=String.equal);
+    draw.shown := (repeats ? [plain] : [shown, plain]) @ draw.shown^;
+    repeats ? None : Some(expanded);
   } else {
     None;
   };
@@ -701,6 +703,17 @@ let underdetermined_typ_view =
 let typ_ok_view =
     (~globals, ~draw, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
   let view_type = view_type(~globals, ~draw, ~ctx);
+  /* "[short] is equal to [long]". The long side is drawn first, in a
+     binding of its own, so that in the full view it is the one that takes
+     the alias expansion ("T is equal to [S] = [Int]"), and the short side
+     does not repeat what the long side has printed; in the bar it is the
+     one that takes the toggle. A list of the two calls would leave which
+     is drawn first to the compiler. */
+  let equal_types = (short: Typ.t, long: Typ.t) => {
+    let long = view_type(long);
+    let short = view_type(short);
+    [short, text("is equal to"), long];
+  };
   switch (ok) {
   | EmptyLabel => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
@@ -713,16 +726,10 @@ let typ_ok_view =
       }
     )
 
-  | TypeAlias(name, ty_lookup) => [
-      view_type(Var(name) |> Typ.fresh),
-      text("is equal to"),
-      view_type(ty_lookup),
-    ]
-  | WHNormalizedTo({unnormalized, whnormalized}) => [
-      view_type(unnormalized),
-      text("is equal to"),
-      view_type(whnormalized),
-    ]
+  | TypeAlias(name, ty_lookup) =>
+    equal_types(Var(name) |> Typ.fresh, ty_lookup)
+  | WHNormalizedTo({unnormalized, whnormalized}) =>
+    equal_types(unnormalized, whnormalized)
   | Variant(name, sum_ty) => [
       view_typ_name(~globals, name),
       text("is a sum type constuctor of type"),

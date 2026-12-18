@@ -512,6 +512,51 @@ let tests = (
         )
       ),
     test_case(
+      "the panel does not repeat an alias's definition as its expansion",
+      `Quick,
+      () => {
+        /* 2676/F25. `T is equal to (a = Int, b = Bool)`: T expands to the
+           record the panel prints beside it, so no expansion is shown */
+        let panel = code =>
+          Web.CursorInspector.expanded_view(
+            ~globals=panel_globals(~expanded=true, ()),
+            caret_on(Some(alias_use(code, "T"))),
+          );
+        check(
+          int,
+          "a definition with no alias in it has no expansion",
+          0,
+          List.length(
+            with_class(
+              "ci-alias-expansion",
+              panel(
+                "type T = (a = Int, b = Bool) in let x : T = (a = 1, b = true) in x",
+              ),
+            ),
+          ),
+        );
+        /* `T is equal to [S] = [Int]`: the one expansion follows the
+           definition, not T */
+        let expanded =
+          with_class(
+            "ci-type-expanded",
+            panel("type S = Int in type T = [S] in let x : T = [] in x"),
+          );
+        check(int, "one expansion", 1, List.length(expanded));
+        check(
+          bool,
+          "under the definition",
+          true,
+          String.is_prefix(
+            String.filter(raw_text(List.hd_exn(expanded)), ~f=c =>
+              !Char.is_whitespace(c)
+            ),
+            ~prefix="[S]",
+          ),
+        );
+      },
+    ),
+    test_case(
       "a long expansion is laid out over several lines in the panel",
       `Quick,
       () => {
