@@ -343,20 +343,30 @@ module Update = {
           )
         }
       )
-      |> return;
+      |> return(
+           ~history_label=
+             switch (mode) {
+             | Scratch => "Open Scratch"
+             | Documentation => "Open Documentation"
+             | Config => "Open Configuration"
+             | Tutorial => "Open Tutorial"
+             | Exercises => "Open Exercises"
+             },
+         );
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
-      Model.Config(next) |> return;
+      Model.Config(next)
+      |> return(~history_label="Open configuration editor");
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~history_label="Open configuration editor");
     };
   };
 

@@ -414,14 +414,15 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
-      Updated.return({
+      {
         ...model,
         current: i,
-      })
+      }
+      |> Updated.return(~history_label="Open configuration editor")
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
       let (_, source) = Model.default_source(config_type);
-      Updated.return({
+      {
         ...model,
         configs:
           ListUtil.put_nth(
@@ -434,7 +435,8 @@ module Update = {
             ),
             model.configs,
           ),
-      });
+      }
+      |> Updated.return(~history_label="Reset configuration");
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);

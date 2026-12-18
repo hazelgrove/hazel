@@ -27,6 +27,16 @@ let update =
     : (Model.t, Updated.t(CellEditor.Model.t)) => {
   switch (action) {
   | ChatSystemAction(chat_archive_action) =>
+    let history_label =
+      switch (chat_archive_action) {
+      | SwitchChat(_) => "Switch assistant chat"
+      | NewChat(_) => "Start assistant chat"
+      | DeleteChat(_) => "Delete assistant chat"
+      | SwitchScreen(_) => "Switch assistant screen"
+      | SaveTextBoxContent(_) => "Edit assistant message draft"
+      | SlashMenuAdjustSelection(_) => "Move assistant command selection"
+      | ChatAction(_) => "Update assistant chat"
+      };
     let chat_system =
       ChatSystem.Update.update(chat_archive_action, model.chat_system);
     switch (chat_system) {
@@ -35,7 +45,7 @@ let update =
           ...model,
           chat_system,
         },
-        editor |> Updated.return,
+        editor |> Updated.return(~history_label),
       )
     | Error(error) =>
       failwith(
@@ -101,7 +111,10 @@ let update =
         ~schedule_action,
         ~cell_editor=editor,
       );
-    (model', editor |> Updated.return);
+    (
+      model',
+      editor |> Updated.return(~history_label="Compact assistant chat"),
+    );
   | AppendSlashCommandOutput(chat_id, payload) =>
     let content: string =
       switch (payload) {
@@ -115,7 +128,10 @@ let update =
       };
     let msg =
       Message.Utils.mk_slash_command_output_message(~payload, ~content);
-    (Utils.append_message(~chat_id, msg, model), editor |> Updated.return);
+    (
+      Utils.append_message(~chat_id, msg, model),
+      editor |> Updated.return(~history_label="Add assistant command output"),
+    );
   | RunSlashCommandHelp(chat_id) =>
     schedule_action(
       Action.AppendSlashCommandOutput(
@@ -123,7 +139,10 @@ let update =
         HelpOutput(ChatSlashCommands.help_payload()),
       ),
     );
-    (model, editor |> Updated.return);
+    (
+      model,
+      editor |> Updated.return(~history_label="Open assistant command help"),
+    );
   | RunSlashCommandCost(chat_id) =>
     let chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
     let payload =
@@ -134,7 +153,10 @@ let update =
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, CostOutput(payload)),
     );
-    (model, editor |> Updated.return);
+    (
+      model,
+      editor |> Updated.return(~history_label="Show assistant chat cost"),
+    );
   | RunSlashCommandShowKey(chat_id) =>
     let key =
       switch (settings.agent_globals.api_key) {
@@ -144,7 +166,10 @@ let update =
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, KeyOutput(key)),
     );
-    (model, editor |> Updated.return);
+    (
+      model,
+      editor |> Updated.return(~history_label="Run assistant key command"),
+    );
   | RunSlashCommandFetchCredits(chat_id) =>
     switch (settings.agent_globals.api_key) {
     | None =>
@@ -154,14 +179,20 @@ let update =
           SlashError("Set an OpenRouter API key first."),
         ),
       );
-      (model, editor |> Updated.return);
+      (
+        model,
+        editor |> Updated.return(~history_label="Request assistant credits"),
+      );
     | Some(api_key) =>
       AgentSlashFormat.fetch_credits_for_slash(
         ~api_key,
         ~chat_id,
         ~schedule_action,
       );
-      (model, editor |> Updated.return);
+      (
+        model,
+        editor |> Updated.return(~history_label="Request assistant credits"),
+      );
     }
   | RunSlashCommandFetchUsage(chat_id) =>
     switch (settings.agent_globals.api_key) {
@@ -172,14 +203,20 @@ let update =
           SlashError("Set an OpenRouter API key first."),
         ),
       );
-      (model, editor |> Updated.return);
+      (
+        model,
+        editor |> Updated.return(~history_label="Request assistant usage"),
+      );
     | Some(api_key) =>
       AgentSlashFormat.fetch_key_for_slash(
         ~api_key,
         ~chat_id,
         ~schedule_action,
       );
-      (model, editor |> Updated.return);
+      (
+        model,
+        editor |> Updated.return(~history_label="Request assistant usage"),
+      );
     }
   | HandleChatNamingResponse(title, chat_id) =>
     let chat_system =
@@ -196,7 +233,7 @@ let update =
         ...model,
         chat_system,
       },
-      editor |> Updated.return,
+      editor |> Updated.return(~history_label="Rename assistant chat"),
     );
   | ApiErrorResponse(chat_id, api_error_message, origin) =>
     AgentSend.handle_api_error_response(
@@ -254,7 +291,7 @@ let update =
         ...editor,
         editor: new_code_with_statics,
       }
-      |> Updated.return,
+      |> Updated.return(~history_label="Restore assistant timeline edit"),
     );
   | RestoreOriginal =>
     switch (model.restore_editor_state) {
@@ -272,9 +309,12 @@ let update =
           ...editor,
           editor: new_code_with_statics,
         }
-        |> Updated.return,
+        |> Updated.return(~history_label="Restore original code"),
       );
-    | None => (model, editor |> Updated.return)
+    | None => (
+        model,
+        editor |> Updated.return(~history_label="Restore original code"),
+      )
     }
   | LoadSegmentIntoEditor(segment) =>
     // Replace editor with segment by converting to zipper
@@ -287,14 +327,15 @@ let update =
         ...editor,
         editor: new_code_with_statics,
       }
-      |> Updated.return,
+      |> Updated.return(~history_label="Load assistant code into editor"),
     );
   | SetActiveTimelineNode(node_index) => (
       {
         ...model,
         active_timeline_node: node_index,
       },
-      editor |> Updated.return,
+      editor
+      |> Updated.return(~history_label="Select assistant timeline entry"),
     )
   | SetToolEnabled(name, enabled) =>
     let disabled_tool_names =
@@ -320,7 +361,8 @@ let update =
           disabled_tool_names,
         },
       },
-      editor |> Updated.return,
+      editor
+      |> Updated.return(~history_label="Change assistant tool availability"),
     );
   | SetToolsInCategoryEnabled(category, enabled) =>
     let names_in_cat =
@@ -356,7 +398,8 @@ let update =
           disabled_tool_names,
         },
       },
-      editor |> Updated.return,
+      editor
+      |> Updated.return(~history_label="Change assistant tool category"),
     );
   | ToggleToolsViewExpanded(name) =>
     let tools_view_expanded =
@@ -371,7 +414,7 @@ let update =
         ...model,
         tools_view_expanded,
       },
-      editor |> Updated.return,
+      editor |> Updated.return(~history_label="Toggle assistant tools view"),
     );
   | StreamDelta(_chat_id, flight_seq, content_delta, reasoning_delta) =>
     /* Late deltas from a stream the user Stopped or superseded are
