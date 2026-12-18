@@ -70,3 +70,7 @@ if kind in ('revised','current'):
 Path('test/Test_StaticsAdapton.re').write_text(s)
 p=Path('test/haz3ltest.re')
 p.write_text(p.read_text().replace('Test_LazyHydration.tests,','Test_StaticsAdapton.tests,\n      Test_LazyHydration.tests,'))
+# Use the FastParse path from 098 for each pair. This runs outside all timed spans.
+if kind not in ('revised','current'):
+    p=Path('test/Test_StaticsAdapton.re')
+    p.write_text(p.read_text().replace('Test_Editing.parse_text(text)', 'Zipper.insert_segment(Zipper.init(), Option.value_exn(FastParse.of_text(~root=Exp, text)), ~root=Exp)'))
