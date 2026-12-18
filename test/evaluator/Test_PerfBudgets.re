@@ -212,7 +212,7 @@ let typed_test = () => {
   /* 195,319 steps on 2026-10-16: the same with or without #2679, which is
      the point of the nodes budget above, but a step regression here
      should still fail */
-  within_budget("typed rows", ~budget=215_000, steps);
+  within_budget("typed rows", ~budget=102_000, steps);
   /* 21,157 nodes on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
@@ -242,9 +242,39 @@ let limited_test = () => {
   check(option(int), "over the limit: none", None, limited(steps / 2));
 };
 
+/* TEMPORARY (2697/F14, F16): fails on purpose, to print every count in
+   CI's log, where a passing test's output is not shown. Removed in the
+   next commit. */
+let probe_test = () => {
+  let exp = Lazy.force(benchmark);
+  let g0 = IdTagged.probe_grammar^;
+  let (_, prev, cold_steps, cold_nodes) = work_and_nodes(exp);
+  let g1 = IdTagged.probe_grammar^;
+  let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
+  let (_, _, rerun_steps, rerun_nodes) = work_and_nodes(~prev, edited);
+  let g2 = IdTagged.probe_grammar^;
+  let typed = parse_exp(typed_rows(~n=100, ~passes=10));
+  let g3 = IdTagged.probe_grammar^;
+  let (_, _, typed_steps, typed_nodes) = work_and_nodes(typed);
+  let g4 = IdTagged.probe_grammar^;
+  failf(
+    "PROBE cold: %d steps, %d nodes (%d by FreshGrammar); re-run: %d steps, %d nodes (%d by FreshGrammar); typed rows: %d steps, %d nodes (%d by FreshGrammar)",
+    cold_steps,
+    cold_nodes,
+    g1 - g0,
+    rerun_steps,
+    rerun_nodes,
+    g2 - g1,
+    typed_steps,
+    typed_nodes,
+    g4 - g3,
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
+    test_case("TEMPORARY probe: prints every count", `Quick, probe_test),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
