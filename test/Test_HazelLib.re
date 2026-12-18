@@ -332,14 +332,15 @@ let tests = (
           Printf.sprintf("%slet held = build(%d, []) in [%s]", build, n, f);
         let in_tuple = n =>
           Printf.sprintf(
-            "%slet held = build(%d, []) in (%s, 7)",
+            "%slet held = build(%d, []) in ((%s), 7)",
             build,
             n,
             f,
           );
         /* Whether the first element is, or sits under, a closure binding
            held: the closure may be the element's own or one around the
-           whole value */
+           whole value. (The function is in its own parentheses in the tuple:
+           without them its body runs on past the comma.) */
         let rec first_holds = (e: Language.Exp.t): bool =>
           switch (e.term) {
           | Parens(e) => first_holds(e)
@@ -400,7 +401,7 @@ let tests = (
           },
           [
             ("in a list", "[" ++ f ++ "]"),
-            ("in a tuple", "(" ++ f ++ ", 7)"),
+            ("in a tuple", "((" ++ f ++ "), 7)"),
           ],
         );
       },
