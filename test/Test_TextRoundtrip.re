@@ -188,6 +188,40 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* #2980: typing text in through the recovering parser, an unclosed
+   comment, string or label ends at the line break, and nothing is carried
+   along to the end of the program. */
+let unclosed_quote_case = (~name, text, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      string,
+      "loaded text",
+      expected,
+      MarkerParse.to_text(
+        Option.value_exn(Parser.to_zipper(~root=Exp, text)),
+      ),
+    )
+  );
+
+let unclosed_quote_cases = [
+  unclosed_quote_case(
+    ~name="comment",
+    "let x = 1 in # todo\nlet y = 2 in\nx + y",
+    "let x = 1 in # todo#\nlet y = 2 in\nx + y",
+  ),
+  unclosed_quote_case(
+    ~name="comment, then a closed one",
+    "#\nx in\n# b c #",
+    "##\nx in\n# b c #¿",
+  ),
+  unclosed_quote_case(
+    ~name="string",
+    "let s = \"abc\nin s",
+    "let s = \"abc\"\nin s",
+  ),
+  unclosed_quote_case(~name="label", "`abc\n1", "`abc`\n⧖1"),
+];
+
 /* Render an arbitrary `Exp.t` to source text (same path
  * `QCheck_Util.arb_exp` uses for `show`), then parse it. Going through
  * the parser canonicalizes the segment so the fixed-point check is
@@ -663,6 +697,7 @@ let fast_slow_cases =
 let tests = [
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
+  ("TextRoundtrip.UnclosedQuotes", unclosed_quote_cases),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),
   ("TextRoundtrip.EditedGrout", edited_grout_cases),
   ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),
