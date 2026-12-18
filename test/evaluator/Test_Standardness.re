@@ -113,6 +113,16 @@ let routine_tests = [
     "(fun (a, b) -> a / b)(1, 2)",
   ),
   judged(
+    "a destructuring `let`'s conditions take the definition's parts",
+    Some(["2 != 0"]),
+    "let (a, b) = (1, 2) in a / b",
+  ),
+  judged(
+    "a destructuring `let` of a call is standard",
+    Some([]),
+    "let f = fun (x : Int) -> (x, x + 1) in fun (y : Int) -> let (a, b) = f(y) in a + b",
+  ),
+  judged(
     "a structurally recursive function and its application",
     Some([]),
     "let len : [Int] -> Int = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in len([1, 2])",
