@@ -513,6 +513,114 @@ let tests = (
         };
       },
     ),
+    test_case(
+      "Float negation inside module forms (#2554)",
+      `Quick,
+      () => {
+        /* parenthesize used to stop at Module/ModuleExp, so the
+           Float(Minus) rewrite never reached a member and printing
+           raised instead. */
+        open IdTagged.FreshGrammar;
+        let neg =
+          Exp.(
+            bin_op(
+              Float(Plus),
+              var("x"),
+              un_op(Float(Minus), float(1.0)),
+            )
+          );
+        let m =
+          Exp.module_([Mod.mod_let(Pat.var("f"), neg), Mod.mod_exp(neg)]);
+        check(
+          string,
+          "Module member float negation text",
+          "{ let f = x +. (0.000000 -. 1.000000); x +. (0.000000 -. 1.000000) }",
+          print_seg(exp_to_segment(m)),
+        );
+        let me = Exp.module_exp(MPat.var("M"), neg, neg);
+        check(
+          string,
+          "ModuleExp float negation text",
+          "module M = x +. (0.000000 -. 1.000000) in x +. (0.000000 -. 1.000000)",
+          print_seg(exp_to_segment(me)),
+        );
+        /* The other item forms: a nested module definition, an item
+           multihole, and a type alias, whose type is parenthesized too. */
+        let items =
+          Exp.module_([
+            Mod.module_mod(MPat.var("N"), neg),
+            Mod.multi_hole([Exp(neg)]),
+            Mod.mod_type(
+              TPat.var("T"),
+              Typ.(arrow(arrow(int(), int()), int())),
+            ),
+          ]);
+        check(
+          string,
+          "ModuleMod, MultiHole and ModType items text",
+          "{ module N = x +. (0.000000 -. 1.000000); x +. (0.000000 -. 1.000000); type T = (Int -> Int) -> Int }",
+          print_seg(exp_to_segment(items)),
+        );
+        /* Module items nested inside a multihole are walked too. */
+        let nested =
+          Exp.module_([
+            Mod.multi_hole([
+              Mod(Mod.mod_exp(neg)),
+              Mod(Mod.mod_let(Pat.var("y"), neg)),
+              Mod(Mod.empty_hole()),
+            ]),
+          ]);
+        check(
+          string,
+          "Module items inside a MultiHole text",
+          "{ x +. (0.000000 -. 1.000000)let y = x +. (0.000000 -. 1.000000)? }",
+          print_seg(exp_to_segment(nested)),
+        );
+      },
+    ),
+    test_case("Module items print to a fixed point", `Quick, ()
+      /* Print with parenthesize, parse the print, and print again: the
+         parens parenthesize adds to module items must read back as the
+         same term. */
+      =>
+        List.iter(
+          ~f=
+            ((src, goal)) =>
+              switch (Parser.to_term(src, ~root=Exp)) {
+              | Some(e) =>
+                let printed = print_seg(exp_to_segment(e));
+                check(string, "print: " ++ src, goal, printed);
+                switch (Parser.to_term(printed, ~root=Exp)) {
+                | Some(e') =>
+                  check(
+                    string,
+                    "reprint: " ++ src,
+                    goal,
+                    print_seg(exp_to_segment(e')),
+                  )
+                | None => Alcotest.fail("Failed to reparse: " ++ printed)
+                };
+              | None => Alcotest.fail("Failed to parse: " ++ src)
+              },
+          [
+            (
+              "{ let x = let y = 1 in y; 1 + 2 }",
+              "{ let x = (let y = 1 in y); 1 + 2 }",
+            ),
+            (
+              "{ type T = Int -> Int; module N = { let x = 1 } }",
+              "{ type T = Int -> Int; module N = { let x = 1 } }",
+            ),
+            (
+              "module M = { let f = fun x -> x } in M",
+              "module M = { let f = fun x -> x } in M",
+            ),
+            /* A multihole item is not wrapped in fresh parens, which
+               would reparse as a different term. */
+            ("{ 1 2 }", "{ 1  2 }"),
+          ],
+        )
+      ),
     test_case("Dot operator on float", `Quick, () => {
       check(
         string,

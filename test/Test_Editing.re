@@ -2919,6 +2919,96 @@ let module_tests = [
     ~acts=mk({|let m = ¦|}) @ [Insert("{"), Put_down],
     ~goal={|let m = {?}¦|},
   ),
+  /* #2575: typing `+A(` before `Int` in a module-body type alias. `A`
+     first merges into `AInt`; `(` then splits that token, inserting
+     three shards before any remold, so `(` has to find its form from
+     the local (Typ) sort rather than the module body's. */
+  test(
+    ~name="Module: #2575 wrap alias body in a constructor",
+    ~acts=
+      mk({|module M = { type T = ¦Int } in 1|})
+      @ string_to_ltr_actions("+A("),
+    ~goal={|module M = { type T = +A(¦Int } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 close the constructor's paren",
+    ~acts=
+      mk({|module M = { type T = ¦Int } in 1|})
+      @ string_to_ltr_actions("+A(")
+      @ mv_r(3)
+      @ [Insert(")")],
+    ~goal={|module M = { type T = +A(Int)¦ } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 same in a let-bound module",
+    ~acts=
+      mk({|let M = { type T = ¦Int } in 1|}) @ string_to_ltr_actions("+A("),
+    ~goal={|let M = { type T = +A(¦Int } in 1|},
+  ),
+  /* Multi-line: mk's auto-indent puts real spaces in the segment, so the
+     plain printer already shows the layout (printer_indented would add
+     Measured's indent columns on top of them and shift the caret). */
+  test_case("Module: #2575 multi-line layout", `Quick, () =>
+    check(
+      testable(Fmt.string, String.equal),
+      "multi-line",
+      "module M = {\n  type T = +A(¦Int\n} in 1",
+      mk("module M = {\ntype T = ¦Int\n} in 1")
+      @ string_to_ltr_actions("+A(")
+      |> perform(Zipper.init())
+      |> printer,
+    )
+  ),
+  /* The #2575 fix covers any `(` split into an identifier in a module or
+     signature body, not only type aliases. */
+  test(
+    ~name="Module: #2575 paren in a let definition",
+    ~acts=mk({|module M = { let x = f¦oo } in 1|}) @ [Insert("(")],
+    ~goal={|module M = { let x = f(¦oo } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 paren in a module definition",
+    ~acts=mk({|module M = { module N = f¦oo } in 1|}) @ [Insert("(")],
+    ~goal={|module M = { module N = f(¦oo } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 wrap a signature alias body in a constructor",
+    ~acts=
+      mk({|module M : { type T = ¦Int } = { type T = Int } in 1|})
+      @ string_to_ltr_actions("+A("),
+    ~goal={|module M : { type T = +A(¦Int } = { type T = Int } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 paren in a bare-expression item",
+    ~acts=mk({|module M = { f¦oo } in 1|}) @ [Insert("(")],
+    ~goal={|module M = { f(¦oo } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 paren in a bare-expression item after a let",
+    ~acts=mk({|module M = { let x = 1; f¦oo } in 1|}) @ [Insert("(")],
+    ~goal={|module M = { let x = 1; f(¦oo } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 type an application into a bare-expression item",
+    ~acts=mk({|module M = { ¦foo } in 1|}) @ string_to_ltr_actions("f("),
+    ~goal={|module M = { f(¦foo } in 1|},
+  ),
+  /* A delimiter that expands only in Exp, typed after a module-body type
+     alias, stays a plain token, as it does after an expression-level
+     alias: the Exp fallback applies only at a Mod local sort, or at an
+     Any local sort under Mod, not at Typ. */
+  test(
+    ~name="Module: `if` after a module-body type alias",
+    ~acts=
+      mk({|module M = { type T = Int¦ } in 1|})
+      @ string_to_ltr_actions(" if"),
+    ~goal={|module M = { type T = Int ~if¦ } in 1|},
+  ),
+  test(
+    ~name="Module: `if` after an expression-level type alias",
+    ~acts=mk({|type T = Int¦ in 1|}) @ string_to_ltr_actions(" if"),
+    ~goal={|type T = Int ~if¦ in 1|},
+  ),
   /* --- Module Cmd+D selection tests --- */
   test(
     ~name="Module Cmd+D: step 1 value to ModLet",
