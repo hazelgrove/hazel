@@ -1094,20 +1094,42 @@ let decide =
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
-        let basic = group =>
+        let basic_with = (explanation, group) =>
           get_message(
-            ~colorings=LetExp.let_base_exp_coloring_ids(~pat_id, ~def_id),
-            ~explanation=LetExp.let_base_exp_explanation(~def_id, ~pat_id),
+            ~colorings=
+              LetExp.let_base_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
+            ~explanation,
             group,
+          );
+        let basic =
+          basic_with(
+            LetExp.let_base_exp_explanation(~def_id, ~pat_id, ~body_id),
+          );
+        /* A function definition binds only the function in the body, not the
+           variables of its argument patterns. */
+        let basic_fun = (~x_id) =>
+          basic_with(
+            LetExp.let_base_fun_exp_explanation(
+              ~def_id,
+              ~pat_id,
+              ~x_id,
+              ~body_id,
+            ),
           );
         switch (pat.term) {
         /* TODO The coloring for the syntactic form is sometimes wrong when
            switching between forms and specificity levels... maybe a Safari
            issue... */
         | EmptyHole =>
-          leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
+          leveled(
+            ~fallback=basic,
+            LetExp.lets_emptyhole(~def_id, ~pat_id, ~body_id),
+          )
         | MultiHole(_) =>
-          leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
+          leveled(
+            ~fallback=basic,
+            LetExp.lets_multihole(~def_id, ~pat_id, ~body_id),
+          )
         | Wild =>
           leveled(
             ~fallback=basic,
@@ -1156,6 +1178,7 @@ let decide =
                   ~def_id,
                   ~pat_id,
                   ~n=List.length(elements),
+                  ~body_id,
                 ),
               )
         | Cons(hd, tl) =>
@@ -1163,7 +1186,7 @@ let decide =
           let tl_id = IdTagged.rep_id(tl);
           leveled(
             ~fallback=basic,
-            LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id),
+            LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id, ~body_id),
           );
         | Var(var) =>
           leveled(
@@ -1176,9 +1199,15 @@ let decide =
              other fallbacks it substitutes its own explanation. */
           let tuple_level = group =>
             get_message(
-              ~colorings=LetExp.let_tuple_exp_coloring_ids(~pat_id, ~def_id),
+              ~colorings=
+                LetExp.let_tuple_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
               ~explanation=
-                LetExp.let_tuple_exp_explanation(~def_id, ~pat_id, ~n),
+                LetExp.let_tuple_exp_explanation(
+                  ~def_id,
+                  ~pat_id,
+                  ~n,
+                  ~body_id,
+                ),
               group,
             );
 
@@ -1188,7 +1217,14 @@ let decide =
             let pat2_id = nth_rep_id(elements, 1);
             leveled(
               ~fallback=basic,
-              LetExp.lets_tuple2(~def_id, ~pat1_id, ~pat2_id, ~pat_id, ~n),
+              LetExp.lets_tuple2(
+                ~def_id,
+                ~pat1_id,
+                ~pat2_id,
+                ~pat_id,
+                ~n,
+                ~body_id,
+              ),
             );
           | 3 =>
             let pat1_id = nth_rep_id(elements, 0);
@@ -1204,30 +1240,40 @@ let decide =
                 ~pat3_id,
                 ~pat_id,
                 ~n,
+                ~body_id,
               ),
             );
           | _ =>
-            let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n);
+            let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n, ~body_id);
             at_specific_level(group) ? tuple_level(group) : basic(group);
           };
         | Ap(x, arg) =>
           let x_id = IdTagged.rep_id(x);
           let arg_id = IdTagged.rep_id(arg);
-          let lets_ap =
-            switch (Pat.ctr_name(x), curried_spine(pat)) {
-            | (Some(_), _) =>
-              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id)
-            | (None, Some((head, args))) =>
+          switch (Pat.ctr_name(x), curried_spine(pat)) {
+          | (Some(_), _) =>
+            leveled(
+              ~fallback=basic,
+              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id),
+            )
+          | (None, Some((head, args))) =>
+            let x_id = IdTagged.rep_id(head);
+            leveled(
+              ~fallback=basic_fun(~x_id),
               LetExp.lets_curried_funap(
                 ~def_id,
-                ~x_id=IdTagged.rep_id(head),
+                ~x_id,
                 ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
                 ~pat_id,
-              )
-            | (None, None) =>
-              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id)
-            };
-          leveled(~fallback=basic, lets_ap);
+                ~body_id,
+              ),
+            );
+          | (None, None) =>
+            leveled(
+              ~fallback=basic_fun(~x_id),
+              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id),
+            )
+          };
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
