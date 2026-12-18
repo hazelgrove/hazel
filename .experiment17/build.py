@@ -1,0 +1,62 @@
+"""Generate the test from the pinned Report 098 harness in a disposable checkout."""
+from pathlib import Path
+import sys,shutil
+base,kind=Path(sys.argv[1]),sys.argv[2]
+exp=base/'exp'
+src=(exp/'test/Test_StaticsAdapton.re').read_text().splitlines(True)
+def lines(lo,hi):return ''.join(src[lo-1:hi])
+s=lines(19,145)+lines(402,435)
+if kind=='dev':
+    shutil.copytree(exp/'src/adapton_ml','src/adapton_ml',dirs_exist_ok=True)
+    shutil.copy(exp/'test/dune','test/dune')
+    graph=lines(171,363)+lines(382,385)
+    graph=graph.replace('module H', '''let direct = ref(false);
+let bucket = ref(1);
+let slot = x => Adapton.Symbol.text("export-" ++ x);
+module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adapton.get(Adapton.cell_at(slot(x)))) : H.find(trie, Adapton.Symbol.text(x))')
+    graph=graph.replace('let final = version_name(id);','''if (direct^) {
+      List.iter(vars, ~f=((x, entry)) => ignore(Adapton.cell(slot(x), entry)));
+      prev;
+    } else {
+    let final = version_name(id);''').replace('version(prev.depth, id);','version(prev.depth, id);\n  };')
+    graph=graph.replace('H.depth_for(Array.length(ls))','direct^ ? 0 : Int.max(0, H.depth_for(Array.length(ls)) + 1 - bucket^)').replace('j == 0 ? r.empty','direct^ || j == 0 ? r.empty')
+    s+=graph
+    methods='["dev", "direct", "K0B1", "K2B1", "K4B1", "K0B5", "K2B5", "K4B5"]'
+    setup='''Adapton.reset();
+    direct := String.equal(label, "direct");
+    let k = String.is_prefix(label, ~prefix="K4") ? 4 : String.is_prefix(label, ~prefix="K2") ? 2 : 0;
+    bucket := String.is_suffix(label, ~suffix="B5") ? 5 : 1;
+    let graph = ref(None);'''
+    step='''if (String.equal(label, "dev")) {
+      ignore(Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], term, Id.Map.empty));
+    } else {
+      switch (graph^) {
+      | None => graph := Some(setup_trie(~k, term))
+      | Some(r) => edit_trie(r, index, item)
+      };
+    };'''
+    verify='''switch (graph^) {
+    | None => ()
+    | Some(r) =>
+      let (count, ty, err, extra, stale) = verify(r, term);
+      if (count == 0 || ty != 0 || err != 0 || extra != 0 || stale != 0) {
+        failwith(Printf.sprintf("mismatch %s %d %d %d %d %d", label, count, ty, err, extra, stale));
+      };
+    };'''
+elif kind=='mod':
+    methods='["DefStatics"]'
+    setup='let prev = ref(None); let settings = CoreSettings.on;'
+    step='''prev := Some(DefStatics.calc(~settings, ~prev=?(prev^), term));
+    analyses := DefStatics.last_analyzed^;'''
+    verify='''switch (DefStaticsCheck.divergences(~settings, ~cold=false, Option.value_exn(prev^))) {
+    | [] => ()
+    | [msg, ..._] => failwith(msg)
+    };'''
+else:
+    methods='["fixed"]'
+    setup=verify=''
+    step='ignore(Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], term, Id.Map.empty));'
+s+=Path('.experiment17/run.re.in').read_text().replace('METHODS',methods).replace('SETUP',setup).replace('STEP',step).replace('VERIFY',verify)
+Path('test/Test_StaticsAdapton.re').write_text(s)
+p=Path('test/haz3ltest.re')
+p.write_text(p.read_text().replace('Test_LazyHydration.tests,','Test_StaticsAdapton.tests,\n      Test_LazyHydration.tests,'))

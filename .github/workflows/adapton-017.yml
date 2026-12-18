@@ -1,0 +1,22 @@
+name: Hazel statics 017
+on:
+  push:
+    branches: [experiments/adapton-hazel-017]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Run the same edit sequence in each build
+        run: bash .experiment17/measure.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hazel17
+          path: '*.log17'
