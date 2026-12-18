@@ -153,41 +153,28 @@ Unit-test coverage can't see what a person exercises in the editor. To get cover
 
 ## Continuous Integration
 
-Five workflows run against `hazelgrove/hazel`. You can view them in the [Actions
-tab on Github](https://github.com/hazelgrove/hazel/actions).
+The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
+GitHub](https://github.com/hazelgrove/hazel/actions).
 
 `.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
 in the merge queue. It calls `.github/workflows/checks.yml`, which defines three
 checks that run in parallel:
 
-- **Static checks** — formatting and the strict-warning gate (`make ci-check`),
-  which builds in the `release` profile, where unused variables and the like
-  are errors rather than the warnings they are under `dev`.
-- **Fast checks** — the suite under alcotest's `-q` filter, which skips the
-  `Slow`-tagged cases, plus the Codecov upload of that run's coverage.
-- **Full tests** — the full suite including the `Slow` QCheck property tests.
-  Runs only in the merge queue (`merge_group`) and on `dev` so active feature
-  branches do not saturate the runner limit.
+- **Static checks** — formatting and `make ci-check`, a `release`-profile build
+  where unused variables and the like are errors (under `dev` they are warnings).
+- **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
+  properties), plus the Codecov upload.
+- **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
+  queue didn't already pass the commit), to spare the runner limit; it takes
+  about 20 minutes, so run `make test` locally for that signal earlier.
 
-Each check runs once per commit. A check that already passed on the commit —
-in the merge queue before `dev` moved to it, or on another branch at the same
-commit — is skipped; the run's **Plan checks** job logs which. Re-running the
-workflow run from the Actions tab runs everything again, for when a check
-failed for a reason outside the code, such as the network.
+Each check runs once per commit: one that already passed on the commit is
+skipped, and the run's **Plan checks** job logs which. "Re-run all jobs" runs
+everything again, for failures outside the code such as the network. Test
+results are in each job's summary.
 
-`Full tests` takes an order of magnitude longer than `Fast checks`, because the
-`Slow`-tagged cases are the large majority of the suite's runtime. If you want
-that signal before opening a PR, run `make test` locally.
-
-`Fast checks` and `Full tests` render a table of results into their own job summary, reachable from
-the run page. They deliberately create no `Test Report` check of their own: a
-check run belongs to a commit rather than to a workflow, and GitHub picks which
-of the commit's check suites it joins, which used to file the test results under
-`Deploy branch preview`.
-
-`.github/workflows/fork-ci.yml` runs the same checks for **pull requests
-from forks**, which push no branch here and so never reach `ci.yml`. It skips
-only the Codecov upload, since a fork gets no secrets.
+`.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
+forks**, without the Codecov upload (forks get no secrets).
 
 `.github/workflows/deploy.yml` runs on **every branch push** and builds in
 `release` mode, deploying to `https://build.hazel.org/<branch name>/` (see

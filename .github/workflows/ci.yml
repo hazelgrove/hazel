@@ -1,25 +1,7 @@
-# Checks for everything that lands in this repository: every branch push and
-# every merge group in the merge queue. Fork pull requests go through
-# fork-ci.yml instead, since a fork's push happens in the fork, not here.
-#
-# Both `push` and `merge_group` are load-bearing and neither substitutes for
-# the other. A merge queue does push its gh-readonly-queue/** branch, but
-# Actions status checks are only reported into the queue from a `merge_group`
-# run -- so the trigger is what makes the queue's checks exist, and the
-# branches-ignore below is what stops the same commit being checked twice.
-#
-# Every branch push runs the same checks, whether or not the branch has a PR
-# and whether or not that PR is a draft. So no `pull_request` trigger is
-# needed: marking a PR ready finds both required checks already on its head
-# commit.
-#
-# Each check runs once per commit. Check runs belong to the commit, not the
-# branch, so a check that already passed on this commit -- in the merge queue
-# before dev moved to it, or on another branch pointing at it -- is skipped.
-# Re-running a workflow run (attempt 2 or later) runs everything again.
-#
-# There is no `paths` filter on purpose: CSS-only and docs-only commits must
-# still report the required checks so PRs never stall entering the merge queue.
+# Checks every branch push (draft PR or not) and every merge-queue entry. Fork
+# PRs go through fork-ci.yml. The queue reports checks only from `merge_group`
+# runs, so its pushed gh-readonly-queue/** branches are ignored here. No `paths`
+# filter: every commit must report the required checks, or PRs stall.
 name: CI
 
 on:
@@ -29,9 +11,8 @@ on:
   merge_group:
 
 concurrency:
-  # A newer push to a branch cancels the run checking the older commit. Merge
-  # queue runs and pushes to dev get a group of their own per run, so they are
-  # never cancelled, and never evicted from a group's single pending slot.
+  # A newer push cancels the branch's older run. Queue and dev runs each get
+  # their own group, so they are never cancelled or evicted from a pending slot.
   group: >-
     ${{
     (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
@@ -41,10 +22,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'merge_group' && github.ref != 'refs/heads/dev' }}
 
 jobs:
-  # Decides which checks this commit still needs. `Full tests` is wanted only
-  # in the merge queue and on dev, so feature branches don't saturate the
-  # repository's concurrent runner limit. A wanted check is dropped when a check
-  # run of the same name has already succeeded on this commit.
+  # Each check runs once per commit: check runs belong to the commit, so one
+  # that already succeeded on it (in the queue before dev moved there, or on
+  # another branch) is skipped. A re-run (attempt 2+) runs everything. `Full
+  # tests` is wanted only in the queue and on dev, to spare the runner limit.
   plan:
     name: Plan checks
     runs-on: ubuntu-latest
@@ -103,10 +84,9 @@ jobs:
             }
             core.setOutput('any', String(any));
 
-  # Check names (for the dev ruleset's required checks) are reported as
-  # "checks / Static checks", "checks / Fast checks" and "checks / Full tests".
-  # When the commit already passed everything this run wants, the call is
-  # skipped whole, so no skipped check of those names lands on the commit.
+  # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
+  # tests". Skipped whole when nothing is left, so no skipped entry of those
+  # names lands on the commit.
   checks:
     needs: plan
     if: needs.plan.outputs.any == 'true'
