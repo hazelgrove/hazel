@@ -17,6 +17,19 @@ let typ = (src: string): Typ.t =>
 let push = (v: Exp.t, t: Typ.t): Exp.t =>
   Ascriptions.transition_multiple(Asc(v, t) |> DHExp.fresh);
 
+/* A program that first gives a `?`-typed value to a function at one type,
+   so has_type holds it there, then to one at another type, where the push
+   must still fail. The expected result shows the failed casts. */
+let known_type_case = (name: string, expected: string, program: string) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      parse_and_evaluate_test(expected, program);
+    },
+  );
+
 /* A program's result, printed with its ascriptions, as the CLI does. */
 let result = (src: string): string =>
   Haz3lcore.(
@@ -93,10 +106,184 @@ let w : ? = L in
   ),
 ];
 
+/* (2681/F17) Cast failures through a sum and through a recursive type,
+   with has_type warm: the value is first given to a function at a type it
+   has, so it is remembered there, and must still fail at a type it does
+   not have, and pass again at the first. */
+let has = (s: string, sub: string): bool =>
+  String.is_substring(s, ~substring=sub);
+let sum_and_rec_tests = [
+  test_case(
+    "a sum value known at one sum still fails at another",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      check(
+        string,
+        "result",
+        "(1, A([1, 2]):(A([String]) + B), 1)",
+        result(
+          {|type R = A([String]) + B in
+type S = A([Int]) + B in
+let f = fun (x : S) -> 1 in
+let g = fun (x : R) -> x in
+let v : ? = A([1, 2]) in
+(f(v), g(v), f(v))|},
+        ),
+      );
+    },
+  ),
+  test_case(
+    "a value of a recursive type passes at it, twice",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      let r =
+        result(
+          {|type T = Lf + Nd(Int, T) in
+let f = fun (x : T) -> x in
+let w : ? = Nd(1, Nd(2, Lf)) in
+(f(w), f(w))|},
+        );
+      check(bool, "no cast is left in " ++ r, false, has(r, ":"));
+    },
+  ),
+  test_case(
+    "a value of one recursive type fails at another, warm or not",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      let cold =
+        result(
+          {|type T = Lf + Nd(Int, T) in
+let v : ? = (type T = Lf + Nd(String, T) in Nd("a", Lf)) in
+let y : T = v in
+y|},
+        );
+      check(bool, "a cast is left in " ++ cold, true, has(cold, ":"));
+      let warm =
+        result(
+          {|type T = Lf + Nd(Int, T) in
+let warm : T = Nd(1, Lf) in
+let k = fun (x : ?) -> x in
+let v : ? = (type T = Lf + Nd(String, T) in Nd("a", Lf)) in
+let y : T = k(v) in
+y|},
+        );
+      check(string, "the same after passing casts", cold, warm);
+    },
+  ),
+];
+
+let cells = (v: Exp.t): list(Exp.t) =>
+  switch (DHExp.term_of(v)) {
+  | ListLit(ds) => ds
+  | _ => failf("not a list value")
+  };
+let hash_of = (t: Typ.t): TypHash.t =>
+  switch (TypHash.hash(t)) {
+  | Some(h) => h
+  | None => failf("the type has no hash")
+  };
+
 let tests = (
   "Ascriptions",
   memo_tests
+  @ sum_and_rec_tests
   @ [
+    /* has_type is asked and told only to depth 1 (Ascriptions.memo_depth):
+       a list that is a part of the pushed tuple, as in `find(rest, c, r)`,
+       is remembered with its tails; a list inside one of its parts is not,
+       as a function's argument is often new at every call and its deep
+       parts are never asked about again. (2681/F2) */
+    test_case(
+      "only a pushed value and its parts are remembered",
+      `Quick,
+      () => {
+        Ascriptions.forget_known_types();
+        let v = parse_and_evaluate("([1, 2, 3], [[4, 5], [6]])");
+        let t = typ("([Int], [[Int]])");
+        check(bool, "the same object", true, phys_equal(push(v, t), v));
+        let parts =
+          switch (DHExp.term_of(v)) {
+          | Tuple(es) =>
+            List.map(es, ~f=(e: Exp.t) =>
+              switch (DHExp.term_of(e)) {
+              | TupLabel(_, inner) => inner
+              | _ => e
+              }
+            )
+          | _ => failf("not a tuple value")
+          };
+        let (ints, lists) =
+          switch (parts) {
+          | [a, b] => (a, b)
+          | _ => failf("not a pair")
+          };
+        let tail = ListLit(List.tl_exn(cells(ints))) |> DHExp.fresh;
+        check(
+          bool,
+          "a part's tail is known",
+          true,
+          Ascriptions.known_to_have(tail, typ("[Int]")),
+        );
+        check(
+          bool,
+          "a list inside a part is not",
+          false,
+          Ascriptions.known_to_have(
+            List.hd_exn(cells(lists)),
+            typ("[Int]"),
+          ),
+        );
+      },
+    ),
+    /* (2681/F4) An accumulator, `build((n, n) :: acc, n - 1)` with acc
+       annotated, is a new first cell on a list known since the call
+       before. The push must look at the new cell only. To see that it
+       stops there, the tail here is TOLD to have a type it does not have:
+       a push that walked it would wrap its element and give back a new
+       list. */
+    test_case(
+      "a push through a list stops at its first known tail",
+      `Quick,
+      () => {
+        Ascriptions.forget_known_types();
+        let t = typ("[Int]");
+        let tail = cells(parse_and_evaluate({|["a"]|}));
+        Ascriptions.remember_has(Obj.repr(tail), hash_of(t));
+        let v = ListLit([parse_and_evaluate("1"), ...tail]) |> DHExp.fresh;
+        check(bool, "given back", true, phys_equal(push(v, t), v));
+        check(bool, "and known", true, Ascriptions.known_to_have(v, t));
+      },
+    ),
+    test_case(
+      "consing onto a known list: the new cell is remembered, or the tail is shared",
+      `Quick,
+      () => {
+        Ascriptions.forget_known_types();
+        let t = typ("[(Int, Int)]");
+        let acc = parse_and_evaluate("[(2, 2), (1, 1)]");
+        check(bool, "the same object", true, phys_equal(push(acc, t), acc));
+        let good =
+          ListLit([parse_and_evaluate("(3, 3)"), ...cells(acc)])
+          |> DHExp.fresh;
+        check(bool, "given back", true, phys_equal(push(good, t), good));
+        check(bool, "known", true, Ascriptions.known_to_have(good, t));
+        let bad =
+          ListLit([parse_and_evaluate({|("a", 3)|}), ...cells(acc)])
+          |> DHExp.fresh;
+        let pushed = push(bad, t);
+        check(bool, "not given back", false, phys_equal(pushed, bad));
+        check(bool, "not known", false, Ascriptions.known_to_have(bad, t));
+        check(
+          bool,
+          "the known tail is kept as it is",
+          true,
+          phys_equal(List.tl_exn(cells(pushed)), cells(acc)),
+        );
+      },
+    ),
     test_case(
       "a value that already has the type is given back, not copied",
       `Quick,
@@ -113,6 +300,220 @@ let tests = (
         let v = parse_and_evaluate("[fun x -> x + 1]");
         let t = typ("[Int -> Int]");
         check(bool, "a new value", false, phys_equal(push(v, t), v));
+        check(bool, "and again", false, phys_equal(push(v, t), v));
+        check(
+          bool,
+          "never remembered",
+          false,
+          Ascriptions.known_to_have(v, t),
+        );
+      },
+    ),
+    /* A typed recursive function over a list is given the list's tail at
+       each call, as a new ListLit around the same cells (Unboxing). After
+       one push through the list, every tail is known to have the type, so
+       the next push is a lookup, not a walk. */
+    test_case(
+      "after one push, a list's tails are known to have its type",
+      `Quick,
+      () => {
+        let v = parse_and_evaluate("[1, 2, 3]");
+        let t = typ("[Int]");
+        check(bool, "the same object", true, phys_equal(push(v, t), v));
+        let tail =
+          switch (DHExp.term_of(v)) {
+          | ListLit([_, ...tl]) => ListLit(tl) |> DHExp.fresh
+          | _ => failf("not a list value")
+          };
+        check(
+          bool,
+          "the tail is known",
+          true,
+          Ascriptions.known_to_have(tail, t),
+        );
+        check(
+          bool,
+          "and given back",
+          true,
+          phys_equal(push(tail, t), tail),
+        );
+        check(
+          bool,
+          "not for another type",
+          false,
+          Ascriptions.known_to_have(tail, typ("[String]")),
+        );
+      },
+    ),
+    test_case(
+      "a value without the type is not remembered as having it",
+      `Quick,
+      () => {
+        let v = parse_and_evaluate("[1, 2]");
+        let t = typ("[String]");
+        check(bool, "not given back", false, phys_equal(push(v, t), v));
+        check(
+          bool,
+          "not remembered",
+          false,
+          Ascriptions.known_to_have(v, t),
+        );
+        check(
+          bool,
+          "still not given back",
+          false,
+          phys_equal(push(v, t), v),
+        );
+      },
+    ),
+    test_case(
+      "a list whose tail fails remembers none of its tails",
+      `Quick,
+      () => {
+        let v = parse_and_evaluate({|[1, 2, "a"]|});
+        let t = typ("[Int]");
+        check(bool, "not given back", false, phys_equal(push(v, t), v));
+        switch (DHExp.term_of(v)) {
+        | ListLit([_, ...tl] as cells) =>
+          List.iteri(
+            [cells, tl, List.tl_exn(tl)],
+            ~f=(i, cells) => {
+              let tail = ListLit(cells) |> DHExp.fresh;
+              check(
+                bool,
+                Printf.sprintf("tail %d not known", i),
+                false,
+                Ascriptions.known_to_have(tail, t),
+              );
+            },
+          )
+        | _ => failf("not a list value")
+        };
+      },
+    ),
+    test_case(
+      "a record list known at one label order is not known at another",
+      `Quick,
+      () => {
+        let v = parse_and_evaluate("[(a = 1, b = 2), (a = 3, b = 4)]");
+        let t = typ("[(a = Int, b = Int)]");
+        check(bool, "the same object", true, phys_equal(push(v, t), v));
+        check(bool, "known", true, Ascriptions.known_to_have(v, t));
+        check(
+          bool,
+          "not at the other order",
+          false,
+          Ascriptions.known_to_have(v, typ("[(b = Int, a = Int)]")),
+        );
+        check(
+          bool,
+          "not at another label",
+          false,
+          Ascriptions.known_to_have(v, typ("[(a = Int, c = Int)]")),
+        );
+      },
+    ),
+    test_case(
+      "a value given back at ? is known at ? only",
+      `Quick,
+      () => {
+        let v = parse_and_evaluate("[1, 2]");
+        let t = typ("?");
+        check(bool, "the same object", true, phys_equal(push(v, t), v));
+        check(bool, "known at ?", true, Ascriptions.known_to_have(v, t));
+        check(
+          bool,
+          "not at [String]",
+          false,
+          Ascriptions.known_to_have(v, typ("[String]")),
+        );
+        check(
+          bool,
+          "forgotten",
+          false,
+          {
+            Ascriptions.forget_known_types();
+            Ascriptions.known_to_have(v, t);
+          },
+        );
+      },
+    ),
+    known_type_case(
+      "[Int], then [String]",
+      "(1, [1 : String, 2 : String, 3 : String])",
+      {|let v : ? = [1, 2, 3] in
+let f = fun (xs : [Int]) -> 1 in
+let g = fun (xs : [String]) -> xs in
+(f(v), g(v))|},
+    ),
+    known_type_case(
+      "?, [Int], then [String], twice",
+      "(1, 1, [1 : String, 2 : String], 1, [1 : String, 2 : String])",
+      {|let v : ? = [1, 2] in
+let f = fun (xs : ?) -> 1 in
+let g = fun (xs : [Int]) -> 1 in
+let h = fun (xs : [String]) -> xs in
+(f(v), g(v), h(v), g(v), h(v))|},
+    ),
+    known_type_case(
+      "[Int], then [Float] and [Bool]",
+      "(1, [1 : Float, 2 : Float], [1 : Bool, 2 : Bool], 1)",
+      {|let v : ? = [1, 2] in
+let f = fun (xs : [Int]) -> 1 in
+let g = fun (xs : [Float]) -> xs in
+let h = fun (xs : [Bool]) -> xs in
+(f(v), g(v), h(v), f(v))|},
+    ),
+    known_type_case(
+      "a recursive function at [Int], then one at [String]",
+      "(3, [3 : String])",
+      {|let v : ? = [1, 2, 3] in
+let len = fun (xs : [Int]) -> case xs | [] => 0 | _ :: t => 1 + len(t) end in
+let last = fun (xs : [String]) ->
+  case xs | [] => [] | [x] => [x] | _ :: t => last(t) end in
+(len(v), last(v))|},
+    ),
+    known_type_case(
+      "a nested list at [[Int]], then its head at [String]",
+      "(1, [1 : String])",
+      {|let v : ? = [[1], [2]] in
+let f = fun (xs : [[Int]]) -> 1 in
+let hd = fun (xs : [[Int]]) -> case xs | h :: _ => h | [] => [] end in
+let g = fun (xs : [String]) -> xs in
+(f(v), g(hd(v)))|},
+    ),
+    known_type_case(
+      "a pair holding a list at (Int, [Int]), then (Int, [String])",
+      "(1, (1, [2 : String, 3 : String]))",
+      {|let v : ? = (1, [2, 3]) in
+let f = fun (p : (Int, [Int])) -> 1 in
+let g = fun (p : (Int, [String])) -> p in
+(f(v), g(v))|},
+    ),
+    test_case(
+      "evaluating a program twice gives the same result",
+      `Quick,
+      () => {
+        Ascriptions.forget_known_types();
+        let program =
+          elaborate(
+            parse_exp(
+              {|let v : ? = [1, 2] in
+let f = fun (xs : [Int]) -> 1 in
+let g = fun (xs : [String]) -> xs in
+(f(v), g(v))|},
+            ),
+          );
+        let first = evaluate(program);
+        check(dhexp_typ, "again", first, evaluate(program));
+        Ascriptions.forget_known_types();
+        check(dhexp_typ, "after forgetting", first, evaluate(program));
+        check(
+          dhexp_typ,
+          "the failed casts",
+          parse_exp("(1, [1 : String, 2 : String])"),
+          first,
+        );
       },
     ),
   ],

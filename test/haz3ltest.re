@@ -28,6 +28,7 @@ let (suite, exit_with_test_status) =
       Test_ListUtil.tests,
       Test_OptUtil.tests,
       Test_MapUtil.tests,
+      Test_IdentityTable.tests,
       Test_Atom.tests,
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
