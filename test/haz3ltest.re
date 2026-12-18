@@ -32,6 +32,7 @@ let (suite, exit_with_test_status) =
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
       Test_Builtins_String.tests,
+      Test_Builtins_Float.tests,
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_FormId.tests,
@@ -121,6 +122,7 @@ let (suite, exit_with_test_status) =
     @ [Test_TutorialProbeSettings.tests]
     @ [Test_Derivation.tests]
     @ Test_DerivationCase.tests
+    @ [Test_DerivationExercise.tests]
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
