@@ -107,27 +107,24 @@ let core_mark_string =
     prn("values of type %s cannot be compared", Print.typ(ty))
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
-  | NoMeet(PolyEq, tys)
-  | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
-    prn(
-      "Expecting %s to have consistent types but got types: %s",
-      String.lowercase(Cls.elements_noun(cls)),
-      {
-        let tys = Typ.of_source(tys);
-        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
-        |> String.concat(~sep=", ");
-      },
-    )
-  | NoMeet(wrap, _tys) =>
-    let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-    switch (Typ.meet(ctx, ana, syn)) {
-    | Some(_) => "(static error)"
-    | None =>
+  | NoMeet(wrap, tys) =>
+    switch (SynTy.no_meet_reason(ctx, ~ana, wrap)) {
+    | Disagree =>
+      prn(
+        "Expecting %s to have consistent types but got types: %s",
+        String.lowercase(Cls.elements_noun(cls)),
+        {
+          let tys = Typ.of_source(tys);
+          List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+          |> String.concat(~sep=", ");
+        },
+      )
+    | Misfit(syn) =>
       switch (ana.term, syn.term) {
       | (Label(_), _) => "Invalid label"
       | _ => expectation(ana, syn)
       }
-    };
+    }
   | ExplicitNonlabel => "(static error)"
   | _ => "(static error)"
   };
