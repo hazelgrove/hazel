@@ -78,6 +78,32 @@ let model_string_auto_rich = (stored: option(string)): string => {
   |> Sexplib.Sexp.to_string;
 };
 
+/* Equal up to dropdown_redraw, which only forces a repaint: undo would
+   have nothing to show for a change in it alone. */
+let same_for_history = (a: string, b: string): bool => {
+  let key = s =>
+    switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
+    | m =>
+      Some(
+        sexp_of_probe_model({
+          ...m,
+          dropdown_redraw: 0,
+        })
+        |> Sexplib.Sexp.to_string,
+      )
+    | exception _ => None
+    };
+  String.equal(a, b)
+  || (
+    switch (key(a), key(b)) {
+    | (Some(ka), Some(kb)) => String.equal(ka, kb)
+    | (Some(_), None)
+    | (None, Some(_))
+    | (None, None) => false
+    }
+  );
+};
+
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
   | {active_renderer: Some(PModel(rid, _, _)), _} => Some(rid)
@@ -193,7 +219,7 @@ module Settings = {
       }
     };
 
-  let offset = Stdlib.Hashtbl.create(100);
+  let offset = Hashtbl.create(~size=100, (module Id.Key));
 
   let s = ref(init);
   let version = ref(0);
@@ -220,7 +246,7 @@ module Settings = {
   };
 
   let reset_mode = () => {
-    Stdlib.Hashtbl.clear(offset);
+    Hashtbl.clear(offset);
     s := init;
     open_dropdown := None;
     sticky := false;
@@ -262,12 +288,12 @@ type probe_ctx = {
 
 module WindowState = {
   let get_offset = (k: Id.t): int =>
-    switch (Stdlib.Hashtbl.find_opt(offset, k)) {
+    switch (Hashtbl.find(offset, k)) {
     | Some(v) => v
     | None => 0
     };
 
-  let set_offset = (k: Id.t, v: int) => Stdlib.Hashtbl.replace(offset, k, v);
+  let set_offset = (k: Id.t, v: int) => Hashtbl.set(offset, ~key=k, ~data=v);
 
   let reform =
       (
@@ -291,21 +317,21 @@ module WindowState = {
 };
 
 module SampleLength = {
-  let lengths: Stdlib.Hashtbl.t(int, int) = Stdlib.Hashtbl.create(100);
+  let lengths: Hashtbl.t(int, int) = Hashtbl.create(~size=100, (module Int));
 
   let reset = () => {
-    Stdlib.Hashtbl.clear(lengths);
+    Hashtbl.clear(lengths);
   };
 
   let is_explicit = (sample: Sample.t): bool =>
-    Stdlib.Hashtbl.mem(lengths, sample.id);
+    Hashtbl.mem(lengths, sample.id);
 
   let get = (window: Sample.Window.mode, sample: Sample.t): int =>
-    Stdlib.Hashtbl.find_opt(lengths, sample.id)
+    Hashtbl.find(lengths, sample.id)
     |> Option.value(~default=window == Single ? 150 : 12);
 
   let set = (id: int, length: int): unit =>
-    Stdlib.Hashtbl.replace(lengths, id, length);
+    Hashtbl.set(lengths, ~key=id, ~data=length);
 };
 
 let select_samples =
@@ -377,7 +403,7 @@ module DrawerHeight = {
 
   let sample_rows = (utility: utility, sample: Sample.t): int => {
     let width =
-      Stdlib.Hashtbl.find_opt(SampleLength.lengths, sample.id)
+      Hashtbl.find(SampleLength.lengths, sample.id)
       |> Option.value(~default=Settings.s^.drawer.width);
     row_count(pretty_seg_of_value(utility, ~width, sample.value));
   };
@@ -699,7 +725,7 @@ let value_view =
       (seg, [length_cls(length)]);
     | Block =>
       let width =
-        Stdlib.Hashtbl.find_opt(SampleLength.lengths, sample.id)
+        Hashtbl.find(SampleLength.lengths, sample.id)
         |> Option.value(~default=settings.drawer.width);
       (pretty_seg_of_value(utility, ~width, sample.value), []);
     };
@@ -2064,20 +2090,8 @@ let live_offside_view =
     | (Some(status), _) => [empty_status_view(ctx, ~status, local)]
     | (None, Some(content)) => [content]
     | (None, None) =>
-      /* single_line follows the display mode (Block has real linebreaks). */
-      let single_line =
-        switch (display) {
-        | Inline => true
-        | Block => false
-        };
       let view_seg_line = (~text_only, segment) =>
-        view_seg(
-          ~single_line,
-          ~background=false,
-          ~text_only,
-          Sort.Exp,
-          segment,
-        );
+        view_seg(~background=false, ~text_only, Sort.Exp, segment);
       let indicated_sample_id =
         indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
       let sample_view =

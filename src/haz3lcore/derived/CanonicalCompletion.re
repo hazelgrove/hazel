@@ -119,13 +119,14 @@ let masks_of_records =
   List.fold_left(
     ~f=
       (m, r: shard_record) =>
-        Id.Map.add(
-          r.tile_id,
-          Language.IdTagged.IdTag.{
-            present: r.original_shards,
-            prefixes: r.prefixes,
-          },
+        Id.Map.set(
           m,
+          ~key=r.tile_id,
+          ~data=
+            Language.IdTagged.IdTag.{
+              present: r.original_shards,
+              prefixes: r.prefixes,
+            },
         ),
     ~init=Id.Map.empty,
     records,
@@ -634,8 +635,7 @@ let opener_schedule =
       |> List.mapi(~f=(i, p: Piece.t) => (i, p))
       |> List.filter_map(~f=((i, p)) =>
            switch (p) {
-           | Piece.Tile(t) when Sort.equal(Tile.mold(t).out, Sort.Rul) =>
-             Some(i)
+           | Piece.Tile(t) when Tile.is_case_rule(t) => Some(i)
            | _ => None
            }
          );
@@ -1106,7 +1106,7 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
     Segment.next_content(~skip=Segment.skip_space, sg, 0)
     |> Option.map(~f=snd);
   switch (first_content(rest)) {
-  | Some(Tile(t)) when Sort.equal(Tile.mold(t).out, Sort.Rul) => true
+  | Some(Tile(t)) when Tile.is_case_rule(t) => true
   /* (c) a line opening with a concave-LEFT piece — an infix or
      postfix operator, a comma, a stranded closer shard — requires a
      left operand from the previous line, so it cannot start anything
@@ -1522,7 +1522,7 @@ let place_trailing_shards =
      own `end` (Rul slot) absorbs rules as its content. */
   let is_rule_piece = (p: Piece.t): bool =>
     switch (p) {
-    | Tile(t) => Sort.equal(Tile.mold(t).out, Sort.Rul)
+    | Tile(t) => Tile.is_case_rule(t)
     | _ => false
     };
   let wall_position = (seg: Segment.t, ~from: int): option(int) => {
@@ -1596,7 +1596,7 @@ let place_trailing_shards =
                   clippable_sort(l_nib.sort)
                     ? clip_position(seg, ~from=cursor, l_nib.sort) : None;
                 let wall =
-                  Sort.equal(l_nib.sort, Sort.Rul)
+                  Sort.equal(l_nib.sort, Sort.Rul) || Tile.is_case(t)
                     ? None : wall_position(seg, ~from=cursor);
                 switch (sort_clip, wall) {
                 | (Some(a), Some(b)) => Some(min(a, b))
@@ -1723,7 +1723,7 @@ let place_trailing_shards =
                         /* rules are case-content, never severable:
                            mid-entry `case foo |` keeps its end after
                            the growing rule */
-                        && !Sort.equal(Tile.mold(tt).out, Sort.Rul)
+                        && !Tile.is_case_rule(tt)
                         && (
                           switch (snd(Tile.nibs(tt)).shape) {
                           | Concave(_) => true
@@ -2474,15 +2474,17 @@ let derive_insertions =
       completed: Segment.t,
     )
     : list(insertion) => {
-  let orig_ids = Stdlib.Hashtbl.create(64);
+  let orig_ids = Hash_set.create((module Id.Key));
   let rec collect = (sg: Segment.t) =>
     List.iter(
       ~f=
         (p: Piece.t) => {
-          Hashtbl.replace(orig_ids, Piece.id(p), ());
+          Hash_set.add(orig_ids, Piece.id(p));
           switch (p) {
           | Tile(t) => List.iter(~f=collect, t.children)
-          | _ => ()
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => ()
           };
         },
       sg,
@@ -2491,7 +2493,7 @@ let derive_insertions =
   let rec_of = (tid: Id.t) =>
     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
-    Hashtbl.mem(orig_ids, t.id)
+    Hash_set.mem(orig_ids, t.id)
       ? switch (rec_of(t.id)) {
         | Some(r) => r.original_shards
         | None => t.shards
@@ -2528,7 +2530,9 @@ let derive_insertions =
                 @ weave(rest, chrest);
               };
             weave(t.shards, t.children);
-          | p => [(LPiece(p), Hashtbl.mem(orig_ids, Piece.id(p)))]
+          | (Grout(_) | Secondary(_) | Projector(_)) as p => [
+              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+            ]
           },
       sg,
     );
@@ -2541,7 +2545,7 @@ let derive_insertions =
       switch (l) {
       | LPiece(Secondary(_))
       | LPiece(Grout(_)) => None
-      | LPiece(p) => Some(Piece.id(p))
+      | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
       | LShard(t, i) =>
         let os = originals_of(t);
         let qualifies =
@@ -2561,7 +2565,8 @@ let derive_insertions =
     switch (l) {
     | LPiece(Secondary(_))
     | LPiece(Grout(_)) => true
-    | _ => !orig
+    | LPiece(Tile(_) | Projector(_))
+    | LShard(_) => !orig
     };
   /* a run separated from its left content by a LINEBREAK lives on a
      later line: anchor on the leaf immediately before it (the
@@ -2584,7 +2589,8 @@ let derive_insertions =
           | None =>
             switch (fst(arr[j])) {
             | LPiece(Secondary(w)) when Secondary.is_linebreak(w) => immediate
-            | _ => walkable(arr[j]) ? go(j - 1) : None
+            | LPiece(Secondary(_) | Grout(_) | Tile(_) | Projector(_))
+            | LShard(_) => walkable(arr[j]) ? go(j - 1) : None
             }
           }
         );
@@ -2621,7 +2627,8 @@ let derive_insertions =
                   j + 1 < b
                     ? switch (fst(arr[j + 1])) {
                       | LPiece(Grout({shape, _})) => Some(shape)
-                      | _ => None
+                      | LPiece(Secondary(_) | Tile(_) | Projector(_))
+                      | LShard(_) => None
                       }
                     : None;
                 Some({
@@ -2634,7 +2641,8 @@ let derive_insertions =
                            k =>
                              switch (fst(arr[k])) {
                              | LPiece(Grout(_)) => true
-                             | _ => false
+                             | LPiece(Secondary(_) | Tile(_) | Projector(_))
+                             | LShard(_) => false
                              },
                          List.init(j - a, ~f=k => a + k),
                        ),
@@ -2646,7 +2654,8 @@ let derive_insertions =
                        ),
                   of_shard: Some((t.id, i)),
                 });
-              | LPiece(_) => None
+              | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
+                None
               }
             );
        if (List.is_empty(delims)) {
@@ -2662,7 +2671,8 @@ let derive_insertions =
                   |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
                        sp.token_id
                      )
-                | _ => None
+                | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
+                  None
                 }
               );
          switch (witness_anchor, anchor_left(a), anchor_right(b)) {
