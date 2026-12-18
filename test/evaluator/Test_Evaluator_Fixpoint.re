@@ -55,6 +55,29 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
           go(0)|},
       )
     ),
+    /* The double space in `(fix  -> )` is intentional: the pattern is empty
+     * (a hole), so keep it when reformatting. */
+    test_case(
+      "Applying a fixpoint with hole pattern and body (#1962)", `Quick, () =>
+      switch (parse_and_evaluate({|(fix  -> )()|})) {
+      | {term: Ap(Forward, {term: EmptyHole, _}, {term: Tuple([]), _}), _} =>
+        ()
+      | result =>
+        fail(
+          "expected the indeterminate application of an empty hole, got "
+          ++ Language.Exp.show(result),
+        )
+      }
+    ),
+    test_case(
+      "Stepping a fixpoint with hole pattern and body (#1962)", `Quick, () =>
+      switch (
+        full_small_step_reduction(elaborate(parse_exp({|(fix  -> )()|})))
+      ) {
+      | LimitedCompleted(_) => ()
+      | StepLimitExceeded => fail("stepper exceeded the step limit")
+      }
+    ),
     test_case("Fixpoint that evaluates to the correct form", `Quick, () =>
       parse_and_evaluate_test("(1, 2)", {|let x = (1, 2) in fix f -> x|})
     ),
