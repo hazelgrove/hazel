@@ -16,6 +16,7 @@
 }
 
 #container .loading {
+  position: relative; /* for #load-timeline, below */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -84,4 +85,78 @@
   100% {
     transform: rotate(360deg);
   }
+}
+
+/* The load's phases and their times, under the nut (index.html). Placed
+   below the "loading" label without taking space in its column, so the nut
+   stays centred as the list grows. Once the editor replaces the loading
+   screen, and only with the performance HUD on (?hud), it moves to the
+   page's corner (.done) and fades (.fade). */
+
+#load-timeline {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 1rem;
+  display: grid;
+  grid-template-columns: auto auto;
+  font-family: var(--code-font);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--text-success);
+  opacity: 0.7;
+}
+
+#load-timeline:empty {
+  display: none;
+}
+
+/* The space between the columns is the name's padding, not a column gap,
+   so the line above the total row runs unbroken across both. */
+#load-timeline .name {
+  padding-right: 2em;
+}
+
+#load-timeline .time {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#load-timeline .running {
+  font-weight: bold;
+}
+
+#load-timeline .name.running::after {
+  content: " …";
+}
+
+#load-timeline .total {
+  border-top: 1px solid currentColor;
+  margin-top: 0.2em;
+  padding-top: 0.2em;
+}
+
+#load-timeline.done {
+  position: fixed;
+  top: auto;
+  left: auto;
+  right: 1rem;
+  bottom: 2.5rem; /* clear of the status bar */
+  transform: none;
+  margin: 0;
+  padding: 0.5em 0.9em;
+  background-color: var(--ui-bkg);
+  border: 1px solid var(--border-success);
+  border-radius: 0.5em;
+  opacity: 0.9;
+  z-index: var(--load-timeline-z);
+  cursor: pointer;
+  transition: opacity 1.5s;
+}
+
+#load-timeline.fade {
+  opacity: 0;
+  pointer-events: none; /* a fading list must not take the page's clicks */
 }
