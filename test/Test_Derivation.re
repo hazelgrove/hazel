@@ -575,6 +575,164 @@ let test_add_abbr_shifts_references = () => {
   };
 };
 
+/* Pushing an abbreviation back inline copies its tree into a second place
+   on the slide; the copy must get fresh piece ids, since ids are resolved
+   slide-wide (jump-to-tile, cursor inspector) and a shared id would always
+   resolve to the abbreviation's source (#2277). */
+let test_push_premise_fresh_ids = () => {
+  let editor_at = (eds: Web.DerivationExercise.eds, i, pos) =>
+    List.nth_exn(eds.trees, i)
+    |> Tree.nth(_, pos)
+    |> Web.DerivationExercise.Abbr.get_just
+    |> (d => d.jdmt);
+  let ids = (ed: Editor.t) =>
+    Segment.IDs.all(Zipper.zip(ed.state.zipper))
+    |> List.dedup_and_sort(~compare=Id.compare);
+  /* Tree 0 is abbreviation d0, with a probe on its conclusion; tree 1 has a
+     premise referring to it. */
+  let probed = (ed: Editor.t) => {
+    let z = ed.state.zipper;
+    let id = List.hd_exn(ids(ed));
+    Editor.Model.mk(Zipper.add_manual(id, Probe, z), ~root=ed.root);
+  };
+  let eds = Web.DerivationExercise.add_abbr(eds_of_blank_spec(), ~index=0);
+  /* Give the abbreviation a premise too, so the copy is a tree, not a node. */
+  let eds =
+    Web.DerivationExercise.add_premise(eds, ~pos=Trees(0, Value), ~index=0);
+  let eds =
+    Web.DerivationExercise.put_main_editor(
+      ~selection=Trees(0, Value),
+      eds,
+      probed(editor_at(eds, 0, Value)),
+    )
+    |> Web.DerivationExercise.add_premise(_, ~pos=Trees(1, Value), ~index=0)
+    |> Web.DerivationExercise.switch_abbr(
+         _,
+         ~pos=Trees(1, Children(0, Value)),
+         ~index=Some(0),
+       );
+  let eds =
+    Web.DerivationExercise.push_premise(
+      eds,
+      ~pos=Trees(1, Children(0, Value)),
+    );
+  let source = editor_at(eds, 0, Value);
+  let inlined = editor_at(eds, 1, Children(0, Value));
+  let tree_ids = tree =>
+    Tree.flatten(tree)
+    |> List.concat_map(~f=a =>
+         switch (a) {
+         | Web.DerivationExercise.Abbr.Just(d) =>
+           ids(d.Web.DerivationExercise.jdmt)
+         | Abbr(_) => []
+         }
+       );
+  let source_ids = tree_ids(List.nth_exn(eds.trees, 0));
+  let inlined_ids =
+    tree_ids(
+      Tree.nth_node(List.nth_exn(eds.trees, 1), Children(0, Value)),
+    );
+  check(
+    int,
+    "inlined tree has the abbreviation's premise too",
+    2,
+    List.length(
+      Tree.flatten(
+        Tree.nth_node(List.nth_exn(eds.trees, 1), Children(0, Value)),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "no id in the inlined tree occurs in the abbreviation's tree",
+    true,
+    List.for_all(inlined_ids, ~f=id =>
+      !List.mem(source_ids, id, ~equal=Id.equal)
+    ),
+  );
+  check(
+    string,
+    "inlined copy has the abbreviation's text",
+    Editor.Model.to_string(source),
+    Editor.Model.to_string(inlined),
+  );
+  check(
+    bool,
+    "inlined copy shares no ids with the abbreviation",
+    true,
+    List.for_all(ids(inlined), ~f=id =>
+      !List.mem(ids(source), id, ~equal=Id.equal)
+    ),
+  );
+  check(
+    bool,
+    "the probe follows the copy onto its fresh id",
+    true,
+    List.for_all(inlined.state.zipper.refractors.manuals, ~f=((id, _)) =>
+      List.mem(ids(inlined), id, ~equal=Id.equal)
+    )
+    && List.length(inlined.state.zipper.refractors.manuals) == 1,
+  );
+};
+
+/* refresh_ids renames pieces inside a projector, moves probes with their
+   pieces, and drops a probe whose piece is no longer in the segment. */
+let test_refresh_ids_projector_and_stale_probe = () => {
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, "^^fold(1 + 2) + 3"));
+  check(
+    bool,
+    "the source parses to a projector piece",
+    true,
+    List.exists(Zipper.zip(z), ~f=(p: Piece.t) =>
+      switch (p) {
+      | Projector(_) => true
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_) => false
+      }
+    ),
+  );
+  let ids = (z: Zipper.t) =>
+    Segment.IDs.all(Zipper.zip(z))
+    |> List.dedup_and_sort(~compare=Id.compare);
+  /* Pre-order position of an id among the segment's pieces; refresh_ids
+     keeps the shape, so a piece and its replacement share a position. */
+  let position = (z: Zipper.t, id) =>
+    List.findi(Segment.IDs.all(Zipper.zip(z)), ~f=(_, id') =>
+      Id.equal(id, id')
+    )
+    |> Option.map(~f=fst);
+  let live = List.last_exn(Segment.IDs.all(Zipper.zip(z)));
+  let z =
+    z |> Zipper.add_manual(live, Probe) |> Zipper.add_manual(Id.mk(), Probe);
+  let z' = Zipper.refresh_ids(z);
+  check(
+    bool,
+    "no id survives, including inside the projector",
+    true,
+    List.for_all(ids(z'), ~f=id => !List.mem(ids(z), id, ~equal=Id.equal)),
+  );
+  check(
+    string,
+    "text is unchanged",
+    Printer.of_zipper(z, ~holes="?"),
+    Printer.of_zipper(z', ~holes="?"),
+  );
+  check(
+    int,
+    "the live probe is kept and the stale one dropped",
+    1,
+    List.length(z'.refractors.manuals),
+  );
+  check(
+    option(int),
+    "the kept probe is on the piece that replaced the probed one",
+    position(z, live),
+    List.hd(z'.refractors.manuals)
+    |> Option.bind(~f=((id, _)) => position(z', id)),
+  );
+};
+
 /* A repeat call hits; 8 newer exercise states evict the entry. */
 let test_stitch_term_memo_bounded = () => {
   let eds = eds_of_blank_spec();
@@ -683,6 +841,16 @@ let tests = (
       "add_abbr shifts existing refs",
       `Quick,
       test_add_abbr_shifts_references,
+    ),
+    test_case(
+      "push_premise gives the inlined copy fresh ids",
+      `Quick,
+      test_push_premise_fresh_ids,
+    ),
+    test_case(
+      "refresh_ids covers projectors and drops stale probes",
+      `Quick,
+      test_refresh_ids_projector_and_stale_probe,
     ),
     test_case(
       "stitch_term memo is bounded",
