@@ -11,25 +11,31 @@ if [ "${1:-}" = engines ]; then
   fetch revised 3eae1f1591998a60888d2a746c58af9c2de5fe3c
   builds=(revised current)
 else
-  builds=(dev old fixed mod)
+  builds=(mod dev old fixed)
   fetch old 7ea25679cfccecff4ede679dd297127633a2b00d
 fetch fix 460f67767f773932dbd7c9536f86e8d48dea84e6
 fetch mod 6103a927accab1f916c0cec6c743e875be6dda06
 fi
 cp -a test "$temp/original"
+cp -a src "$temp/devsrc"
+cp -a hazel-programs "$temp/programs"
 ulimit -s unlimited || ulimit -s 1000000
 node -v
 lscpu | grep 'Model name'
 for kind in "${builds[@]}"; do
   rsync -a --delete "$temp/original/" test/
-  if [ "$kind" = fixed ]; then
+  if [ "$kind" = dev ]; then
+    rsync -a --delete "$temp/devsrc/" src/
+    rsync -a --delete "$temp/programs/" hazel-programs/
+  elif [ "$kind" = fixed ]; then
     rm -rf src/adapton_ml
     cp "$temp/fix/src/language/statics/Ctx.re" src/language/statics/
   elif [ "$kind" = mod ]; then
+    rsync -a --delete "$temp/mod/hazel-programs/" hazel-programs/
     rsync -a --delete "$temp/mod/src/" src/
     rsync -a --delete "$temp/mod/test/" test/
   fi
   python3 .experiment17/build.py "$temp" "$kind"
   dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
-  node --stack-size=500000 --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test -v StaticsAdapton 2>&1 | tee "$kind.log17"
+  HAZEL_BENCH=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test -v StaticsAdapton 2>&1 | tee "$kind.log17" | grep -v '\[SKIP\]'
 done
