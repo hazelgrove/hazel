@@ -304,6 +304,7 @@ module Update = {
             expr: elab,
             eval_info_map,
             prev: prev_incr,
+            incremental: settings.incremental_eval,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -313,6 +314,7 @@ module Update = {
               expr: elab,
               eval_info_map,
               prev: prev_incr,
+              incremental: settings.incremental_eval,
             })
           ) {
           | Ok((exp, state)) =>
@@ -366,12 +368,15 @@ module Update = {
       switch (result, queue_worker) {
       | (NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)), _) => IncrEval.empty
       | (NewValue(ProgramResult.ResultOk(_)), None) =>
-        ReusePass.reuse_pass(
-          ~prev=prev_incr,
-          ~eval_info=eval_info_map,
-          ~env=Builtins.env_init,
-          Calc.get_value(elab),
-        )
+        /* setting off: the sync evaluation reuses nothing, so predict nothing */
+        Calc.get_value(settings).incremental_eval
+          ? ReusePass.reuse_pass(
+              ~prev=prev_incr,
+              ~eval_info=eval_info_map,
+              ~env=Builtins.env_init,
+              Calc.get_value(elab),
+            )
+          : IncrEval.empty
       | _ => predicted_reuse
       };
 

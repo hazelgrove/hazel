@@ -343,6 +343,12 @@ let developer = (~globals: Globals.t): section => {
         "Show elaborated (internal) expressions",
       ),
       toggle(
+        "Incremental evaluation",
+        globals.settings.core.incremental_eval,
+        IncrementalEval,
+        "Reuse the previous evaluation; off evaluates from scratch",
+      ),
+      toggle(
         "Probe all",
         globals.settings.core.probe_all,
         ProbeAll,
