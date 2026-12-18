@@ -2460,7 +2460,7 @@ and uexp_to_info_map =
           switch (ModuleHelpers.single_bound_var(p)) {
           | Some(name) =>
             let defs = ModuleHelpers.collect_type_defs(ctx, items);
-            let exports = List.map(defs, ~f=((n, _, ty, _)) => (n, ty));
+            let exports = List.map(defs, ~f=((n, ty, _)) => (n, ty));
             let p_ana_ctx =
               switch (ModuleHelpers.type_exports_alias_type(exports)) {
               | Some(exports_ty) =>
@@ -2481,7 +2481,7 @@ and uexp_to_info_map =
                renamed apart, so an earlier opened `T` and its constructors
                keep their own type, and a written `T` means the latest. */
             List.fold_left(
-              defs, ~init=p_ana_ctx, ~f=(ctx, (tname, _, ty, item)) =>
+              defs, ~init=p_ana_ctx, ~f=(ctx, (tname, ty, item)) =>
               switch (item) {
               | ModuleHelpers.TypeItem(tpat) =>
                 let (ctx, bound_name, _) =
