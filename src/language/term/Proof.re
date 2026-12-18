@@ -109,6 +109,29 @@ let children = (p: t): list(t) =>
   | Induction(_, cases) => List.map(~f=snd, cases)
   };
 
+/* The step a relation prefix is written before, or a step without one. */
+let unrelated = (p: t): t =>
+  switch (p.term) {
+  | Related(_, body) => body
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_)
+  | Seq(_)
+  | Parens(_)
+  | AxiomStep(_)
+  | AlgebriteStep(_)
+  | EvalStep
+  | Focus(_)
+  | Cases(_)
+  | Induction(_)
+  | Forall(_)
+  | Assume(_)
+  | Generalize(_)
+  | Revert(_)
+  | Have(_)
+  | Alias(_) => p
+  };
+
 /* Is any step of this proof a hole? Holes in a step's arguments don't
  * count; see `args_have_hole`. */
 let rec has_hole = (p: t): bool =>
