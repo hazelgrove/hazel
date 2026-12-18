@@ -53,12 +53,9 @@ let to_text = (~implicit_hole=default_implicit_hole, z: Zipper.t): string =>
    marker for a convex hole, the concave marker for an operator hole.
    A label check, not a form match: the convex marker is
    caller-configurable (CLI --implicit-hole), and a non-default marker
-   classifies as whatever form its token spells. Projector contents are
-   not entered: markers inside projector syntax (`^^fold(¿)`) are a
-   KNOWN GAP (#2455) — the fast path handles those (its weave maps
-   markers to Grout before materializing the projector), so only a
-   slow-path load of a projector-wrapped hole leaves a literal marker
-   tile inside. */
+   classifies as whatever form its token spells. [map_piece] descends
+   into projector syntax too, so a marker the parser reconstructed
+   inside a projector (`^^fold(¿)`) is swapped like any other (#2455). */
 let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t =>
   List.map(
     ~f=
@@ -74,7 +71,10 @@ let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t =>
             id: t.id,
             shape: Concave,
           })
-        | _ => rec_call(p)
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => rec_call(p)
         }
       ),
     seg,

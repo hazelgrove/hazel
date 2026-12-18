@@ -40,9 +40,13 @@ let rec map_piece = (~f_piece, x: piece) => {
         children:
           t.children |> List.map(~f=List.map(~f=map_piece(~f_piece))),
       })
+    | Projector(p) =>
+      Projector({
+        ...p,
+        syntax: map_piece(~f_piece, p.syntax),
+      })
     | Grout(_)
-    | Secondary(_)
-    | Projector(_) => piece
+    | Secondary(_) => piece
     };
   };
   x |> f_piece(rec_call);
