@@ -600,22 +600,11 @@ module View = {
     };
     /* Where a copied link puts the reader: this selection, or else the
        caret. */
-    let deep_link_position = (): DeepLink.position => {
-      let z = model.editor.state.zipper;
-      let measured = model.editor.syntax.measured;
-      let caret = () => DeepLink.Caret(Zipper.Caret.point(measured, z));
-      switch (z.selection.content) {
-      | [] => caret()
-      | [first, ..._] as content =>
-        switch (
-          Measured.find_p(first, measured),
-          Measured.find_p(ListUtil.last(content), measured),
-        ) {
-        | (head, tail) => DeepLink.position_of_span((head.origin, tail.last))
-        | exception _ => caret()
-        }
-      };
-    };
+    let deep_link_position = (): DeepLink.position =>
+      DeepLink.position_of_zipper(
+        model.editor.syntax.measured,
+        model.editor.state.zipper,
+      );
     let paste_from_clipboard = () =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         inject(

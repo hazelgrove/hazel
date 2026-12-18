@@ -276,3 +276,23 @@ let position_of_span = ((from, to_): (Point.t, Point.t)): position =>
         from,
         to_,
       });
+
+/* Where a copied link puts the reader: the zipper's selection, or else its
+   caret. The ends are the selection's own, the anchor and the caret, and
+   not those of the pieces in `selection.content`: a selection can start or
+   end inside a token, and `content` then holds the whole token. A buffer
+   (a suggestion not yet accepted) is not a selection. */
+let position_of_zipper =
+    (measured: Haz3lcore.Measured.t, z: Haz3lcore.Zipper.t): position => {
+  open Haz3lcore;
+  let caret = Zipper.Caret.point(measured, z);
+  let anchor =
+    Selection.is_buffer(z.selection)
+      ? None : Zipper.selection_anchor_point(measured, z);
+  switch (anchor) {
+  | None => Caret(caret)
+  | Some(anchor) =>
+    Point.compare(anchor, caret) <= 0
+      ? position_of_span((anchor, caret)) : position_of_span((caret, anchor))
+  };
+};

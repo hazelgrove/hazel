@@ -470,4 +470,134 @@ let landing = [
   ),
 ];
 
-let tests = ("DeepLink", parsing @ round_trips @ applying @ landing);
+/* Copy URL's position, from a zipper. `sel(a, b)` drags from `a` to `b`
+   as a link's own `?select=` does (`Select(PointToPoint)`), so each case is
+   also the round trip: the span a link selects is the span copied back. */
+let copying = {
+  open Haz3lcore;
+  let position = testable(DeepLink.pp_position, Poly.equal);
+  let program = "let foo = 1 in\nfoo + 23";
+  let with_zipper = (f: (Measured.t, Zipper.t) => unit, ()) =>
+    switch (PersistentZipper.parse_text(~source="copy", ~root=Exp, program)) {
+    | None => fail("copy: failed to parse")
+    | Some(z) => f(CachedSyntax.init(z).measured, z)
+    };
+  let at = (measured, goal, z) =>
+    switch (Move.to_point(~measured, ~goal, z)) {
+    | None => fail("copy: could not move")
+    | Some(z) => z
+    };
+  let sel = (measured, a, b, z) =>
+    switch (Select.to_point(~measured, ~goal=b, at(measured, a, z))) {
+    | None => fail("copy: could not select")
+    | Some(z) => z
+    };
+  let span = (from, to_): DeepLink.position =>
+    DeepLink.Select({
+      from,
+      to_,
+    });
+  [
+    test_case(
+      "no selection: the caret",
+      `Quick,
+      with_zipper((measured, z) => {
+        check(
+          position,
+          "between tokens",
+          DeepLink.Caret(pt(1, 4)),
+          DeepLink.position_of_zipper(measured, at(measured, pt(1, 4), z)),
+        );
+        check(
+          position,
+          "inside a token",
+          DeepLink.Caret(pt(0, 5)),
+          DeepLink.position_of_zipper(measured, at(measured, pt(0, 5), z)),
+        );
+      }),
+    ),
+    test_case(
+      "part of a token: its own ends, not the token's",
+      `Quick,
+      with_zipper((measured, z) => {
+        /* `oo` in `foo`, which is columns 4 to 7 of the first line */
+        let oo = sel(measured, pt(0, 5), pt(0, 7), z);
+        check(
+          bool,
+          "the control: the selection is inside a token",
+          true,
+          Zipper.has_char_selection(oo),
+        );
+        check(
+          position,
+          "oo",
+          span(pt(0, 5), pt(0, 7)),
+          DeepLink.position_of_zipper(measured, oo),
+        );
+        check(
+          position,
+          "oo, dragged leftward: the ends in order",
+          span(pt(0, 5), pt(0, 7)),
+          DeepLink.position_of_zipper(
+            measured,
+            sel(measured, pt(0, 7), pt(0, 5), z),
+          ),
+        );
+        check(
+          position,
+          "fo",
+          span(pt(0, 4), pt(0, 6)),
+          DeepLink.position_of_zipper(
+            measured,
+            sel(measured, pt(0, 4), pt(0, 6), z),
+          ),
+        );
+      }),
+    ),
+    test_case(
+      "from inside one token to inside another, across lines",
+      `Quick,
+      with_zipper((measured, z) => {
+        /* from `oo = 1 in` to the `2` of `23` */
+        check(
+          position,
+          "rightward",
+          span(pt(0, 5), pt(1, 7)),
+          DeepLink.position_of_zipper(
+            measured,
+            sel(measured, pt(0, 5), pt(1, 7), z),
+          ),
+        );
+        check(
+          position,
+          "leftward",
+          span(pt(0, 5), pt(1, 7)),
+          DeepLink.position_of_zipper(
+            measured,
+            sel(measured, pt(1, 7), pt(0, 5), z),
+          ),
+        );
+      }),
+    ),
+    test_case(
+      "whole tokens: the tokens' ends",
+      `Quick,
+      with_zipper((measured, z) =>
+        check(
+          position,
+          "foo",
+          span(pt(0, 4), pt(0, 7)),
+          DeepLink.position_of_zipper(
+            measured,
+            sel(measured, pt(0, 4), pt(0, 7), z),
+          ),
+        )
+      ),
+    ),
+  ];
+};
+
+let tests = (
+  "DeepLink",
+  parsing @ round_trips @ applying @ landing @ copying,
+);
