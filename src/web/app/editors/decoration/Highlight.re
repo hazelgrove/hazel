@@ -732,6 +732,11 @@ let color =
      the caret is on a livelit (its name and its model, colored), and asking
      a piece with no layout for its place failed the whole view
      (find_shards: sel_of_tile). There is nothing to color there. */
+  /* The guard is broad on purpose (2810/F1): a piece with no layout, at any
+     depth and whatever the cause, yields no highlight rather than an
+     exception. That can hide a genuine measurement bug as a missing
+     highlight; an overlay failing the whole view was judged the worse of
+     the two. */
   | Some(segment) when laid_out(~measured, segment) =>
     of_segment(
       ~measured,
