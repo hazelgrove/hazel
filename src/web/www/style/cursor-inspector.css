@@ -344,10 +344,15 @@
   position: relative;
 }
 
+/* over the foot of the editor's row (#main's): above the cursor
+   inspector's full view when that is open, since the view is the row
+   below, else above the bar. Neither covers the other (2676/F28). */
 #page>.context-inspector {
   position: absolute;
   z-index: var(--context-inspector-z);
-  bottom: var(--bottom-bar-height);
+  grid-row: 3 / span 1;
+  grid-column: 1 / span 1;
+  bottom: 0;
   min-width: 10em;
   max-height: 11.15em;
   overflow: auto;

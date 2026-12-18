@@ -31,8 +31,7 @@
      only eats into the build info's own padding). */
   --corner-score-width: 8.5em;
   --corner-score-margin: 0.5em;
-  /* The bottom bar's height: #page's last grid row (style.css), and how far
-     up the panels that open over the bar sit (cursor-inspector.css) */
+  /* The bottom bar's height: #page's last grid row (style.css) */
   --bottom-bar-height: 2em;
 
 
