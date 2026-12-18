@@ -844,7 +844,10 @@ and parenthesize_pat =
   | Asc(p, t) when show_ascriptions =>
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
+      // Hack[Matt]: always add parens to get the arrows right. They are added
+      // here, so a tuple type must not also wrap itself (~already_paren).
+      parenthesize_typ(~already_paren=true, t)
+      |> paren_typ_at(Precedence.max),
     )
     |> rewrap
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
