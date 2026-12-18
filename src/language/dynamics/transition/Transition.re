@@ -707,7 +707,19 @@ module Transition = (EV: EV_MODE) => {
                 name,
               ),
             ),
-          side_effects: [],
+          side_effects:
+            [EvaluatorState.RecordStackFrame(name, None, None)]
+            @ (
+              switch (TPat.tyvar_of_utpat(utpat)) {
+              | Some(_) => [
+                  EvaluatorState.RecordTypeInstantiation(
+                    TPat.rep_id(utpat),
+                    tau,
+                  ),
+                ]
+              | None => []
+              }
+            ),
           kind: TypFunAp,
           is_value: false,
         })

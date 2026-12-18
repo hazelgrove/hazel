@@ -395,6 +395,10 @@ let is_error = (ci: t): bool =>
   | _ => !List.is_empty(marks_of(ci))
   };
 
+/* Whether this term carries a mark live typing reports (Mark.is_live_reportable). */
+let has_live_reportable_mark = (ci: t): bool =>
+  List.exists(~f=Mark.is_live_reportable, marks_of(ci));
+
 let warnings_of: t => list(Warning.list_item) =
   fun
   | InfoExp({warnings, _})

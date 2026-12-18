@@ -818,8 +818,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                         parens(asc(var("x"), FIError.Typ.int()))
                       ),
                       var("x"),
-                      None,
-                      None,
                     ),
                     parens(tuple([var("a"), var("b"), var("c")])),
                   ),
@@ -854,8 +852,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                     parens(asc(empty_hole(), FIError.Typ.var("T"))),
                   ]),
                 ),
-                None,
-                None,
               ),
             )
           ),
@@ -907,8 +903,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                   )
                 ),
                 list_lit([]),
-                None,
-                None,
               )
             ),
           );
@@ -952,8 +946,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                   )
                 ),
                 float(132032.832758),
-                None,
-                None,
               )
             ),
           );
@@ -1071,8 +1063,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                   FIError.Typ.int(),
                 ),
               ),
-              None,
-              None,
             )
           ),
         );
@@ -1109,8 +1099,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                   FIError.Typ.int(),
                 ),
               ),
-              None,
-              None,
             )
           ),
         );
@@ -1145,8 +1133,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                 )
               ),
               var("f"),
-              None,
-              None,
             )
           ),
         );
@@ -1184,8 +1170,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                 )
               ),
               var("f"),
-              None,
-              None,
             )
           ),
         );
@@ -1223,8 +1207,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                 )
               ),
               var("f"),
-              None,
-              None,
             )
           ),
         );

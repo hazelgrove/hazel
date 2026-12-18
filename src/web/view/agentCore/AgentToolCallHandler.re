@@ -146,7 +146,7 @@ let update =
         ~settings=settings.core,
         action,
         editor.statics,
-        editor.dynamics,
+        editor.dynamics.probe_map,
         editor.editor,
       );
     switch (updated_editor) {
@@ -155,10 +155,8 @@ let update =
       Ok((
         agent,
         CodeWithStatics.Model.{
+          ...editor,
           editor: updated_editor,
-          statics: editor.statics,
-          dynamics: editor.dynamics,
-          context_menu: editor.context_menu,
         },
       ));
     | Error(err) =>
