@@ -946,6 +946,63 @@ run(0, [1, 2, 3])|};
       );
     },
   ),
+  /* #2985: dropping a pin (dead call site, or its probe removed) must clear
+   * pinned_span with pinned_stack; a leftover span keeps Selection on the
+   * pinned branch while auto_focus treats the focus as unpinned. */
+  test_case(
+    "dropping a dead or removed pin clears its pinned_span",
+    `Quick,
+    () => {
+      let dynamics = get_probes_map("^^probe(1 + 2)");
+      let probed_id = Haz3lcore.Id.mk();
+      let dead_stack: CallStack.t = [
+        {
+          id: probed_id,
+          name: None,
+          fn_def_id: None,
+        },
+        {
+          id: Haz3lcore.Id.mk(),
+          name: None,
+          fn_def_id: None,
+        },
+      ];
+      let pinned =
+        Haz3lcore.SampleFocusPerform.toggle_pin_call(
+          Haz3lcore.Zipper.init(),
+          dead_stack,
+          None,
+        );
+      check(
+        bool,
+        "pinning sets pinned_span",
+        true,
+        pinned.refractors.sample_focus.pinned_span != None,
+      );
+      let check_dropped = (label, z: Haz3lcore.Zipper.t) => {
+        check(
+          bool,
+          label ++ ": pinned_stack cleared",
+          true,
+          z.refractors.sample_focus.pinned_stack == None,
+        );
+        check(
+          bool,
+          label ++ ": pinned_span cleared",
+          true,
+          z.refractors.sample_focus.pinned_span == None,
+        );
+      };
+      check_dropped(
+        "drop_dead_pin",
+        Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics, pinned),
+      );
+      check_dropped(
+        "maybe_rm_pin",
+        Haz3lcore.ProbePerform.maybe_rm_pin([probed_id], pinned),
+      );
+    },
+  ),
 ];
 
 /* Repro: sample ids must differ across fold iterations. Hashtbl.hash

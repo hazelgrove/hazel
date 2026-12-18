@@ -38,7 +38,8 @@ let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
       | Some([{id: hd_id, _}, ..._] as call_stack) =>
         List.mem(ids, hd_id, ~equal=Id.equal) && !has_probe(hd_id, z)
           ? None : Some(call_stack)
-      | x => x
+      | None => None
+      | Some([]) as empty => empty
       }
     );
 
