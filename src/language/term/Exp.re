@@ -51,14 +51,15 @@ type cls =
 
 include TermBase.Exp;
 
-let fast_equal_eq =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_parens: true,
-      ignore_projectors: true,
-    })
-  );
+/* What fast_equal ignores, bound once: the plain comparison and the hashed
+   one below must decide alike, so both take their settings from here. */
+let fast_equal_settings: Equality.settings =
+  Equality.{
+    ...syntactic_settings,
+    ignore_parens: true,
+    ignore_projectors: true,
+  };
+let fast_equal_eq = Equality.equality(fast_equal_settings);
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
@@ -84,16 +85,10 @@ let fast_equal_with_annotations =
    remembered pair holds its right term strongly, so a cached elaboration
    keeps alive the last term it was compared with. */
 let fast_equal_hashed_with_annotations =
-  Equality.(
-    equality(
-      ~hash_shortcut=true,
-      ~annotations=true,
-      {
-        ...syntactic_settings,
-        ignore_parens: true,
-        ignore_projectors: true,
-      },
-    )
+  Equality.equality(
+    ~hash_shortcut=true,
+    ~annotations=true,
+    fast_equal_settings,
   ).
     exp;
 
