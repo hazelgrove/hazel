@@ -197,7 +197,11 @@ module MapPiece = {
 
   let update_left_sib = (f: Piece.t => Segment.t, z: t) => {
     let (l, r) = z.relatives.siblings;
-    let sibs = (List.concat_map(~f, l), List.concat_map(~f, r));
+    let sibs =
+      switch (ListUtil.split_last_opt(l)) {
+      | Some((init, last)) => (init @ f(last), r)
+      | None => (l, r)
+      };
     put_siblings(sibs, z);
   };
 
@@ -214,9 +218,12 @@ module MapPiece = {
     /* This applies the function to the piece in the zipper having id id, and
      * then replaces the id of the resulting piece with the idea of the old
      * piece, ensuring that the root id remains stable. This function assumes
-     * the cursor is not inside the piece to be updated. This is optimized to
-     * be O(1) when the piece is directly to the left or right of the cursor,
-     * otherwise it is O(|zipper|) */
+     * the cursor is not inside the piece to be updated. The function is
+     * applied to that piece alone when it is directly beside the cursor:
+     * O(1) to the right, O(|left siblings|) to the left (the left siblings
+     * are a list whose last piece is the neighbour), and the siblings on
+     * the other side are kept as the same list. Otherwise it is
+     * O(|zipper|) */
     if (left_sib_has_id(z, id)) {
       update_left_sib(f, z);
     } else if (right_sib_has_id(z, id)) {

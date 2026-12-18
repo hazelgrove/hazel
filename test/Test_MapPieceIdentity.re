@@ -358,6 +358,29 @@ let tests = (
       check_projector_update(~at=5, ~split=5)
     ),
     test_case(
+      "ProjectorPerform.update on the left neighbour keeps the right siblings as one list",
+      `Quick,
+      () => {
+        let (z, id, _) = zipper_with_projector(~at=4, ~split=5);
+        let z' =
+          ProjectorPerform.update(
+            pr =>
+              {
+                ...pr,
+                model: "changed",
+              },
+            id,
+            z,
+          );
+        check(
+          bool,
+          "same list",
+          true,
+          phys_equal(snd(z'.relatives.siblings), snd(z.relatives.siblings)),
+        );
+      },
+    ),
+    test_case(
       "Segment.map_deep with an identity transform returns the segment",
       `Quick,
       () => {
