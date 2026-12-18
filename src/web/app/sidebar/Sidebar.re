@@ -380,14 +380,17 @@ let view =
             resize_handle(),
             switch (active_panel) {
             | LanguageDocumentation =>
-              ExplainThis.view(
-                ~globals,
-                ~inject=explain_this_inject,
-                ~explainThisModel,
-                {
-                  cursor: cursor.info,
-                  deduction: derivation_info,
-                },
+              /* (its examples and "this use" are not the page's program) */
+              Language.HazelJitRun.quietly(() =>
+                ExplainThis.view(
+                  ~globals,
+                  ~inject=explain_this_inject,
+                  ~explainThisModel,
+                  {
+                    cursor: cursor.info,
+                    deduction: derivation_info,
+                  },
+                )
               )
             | HelpfulAssistant =>
               AgentView.view(~globals, ~editors_inject, ~editors, ~signal)

@@ -677,8 +677,45 @@ module M: Projector = {
     };
   };
 
+  /* (^ticket(1074)) the splice pieces inside a ForeignRef's value: in a use's text the ref carries its first
+     value, ForeignRef(id, (board = 0., ...)), whose parenthesized groups are Splice pieces though no code of the
+     program's is edited there. The GUI is not widened for them (Pinball's block was 333 columns wide, its
+     table out of sight to the right). */
+  let foreign_value_splices = (model: TermBase.Exp.t): list(Id.t) => {
+    let found = ref([]);
+    let collect = (e: TermBase.Exp.t) =>
+      ignore(
+        TermBase.Exp.map_term(
+          ~f_exp=
+            (continue, x: TermBase.Exp.t) => {
+              switch (x.term) {
+              | Splice(_) => found := [Exp.rep_id(x), ...found^]
+              | _ => ()
+              };
+              continue(x);
+            },
+          e,
+        ),
+      );
+    ignore(
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, x: TermBase.Exp.t) =>
+            switch (x.term) {
+            | Ap(_, {term: Constructor("ForeignRef", _), _}, arg) =>
+              collect(arg);
+              x;
+            | _ => continue(x)
+            },
+        model,
+      ),
+    );
+    found^;
+  };
+
   let widen_for_splices =
       (
+        ~skip: list(Id.t)=[],
         syntax: Base.segment,
         splice_size: View.splice_size,
         shape: ProjectorCore.Shape.t,
@@ -693,7 +730,10 @@ module M: Projector = {
           (cols + size.col, max(rows, size.row));
         },
         (0, 0),
-        Segment.direct_splices(syntax),
+        List.filter(
+          (s: Base.splice) => !List.mem(s.id, skip),
+          Segment.direct_splices(syntax),
+        ),
       );
     let vertical: ProjectorCore.Shape.vertical =
       extra_rows <= 0
@@ -904,11 +944,16 @@ module M: Projector = {
         | None => ProjectorCore.Shape.inline(32)
         }
       };
+    let skip =
+      switch (get_use(info)) {
+      | Some((_, _, _, model)) => foreign_value_splices(model)
+      | None => []
+      };
     switch (syntax_splice(info.syntax)) {
-    | None => widen_for_splices(info.syntax, splice_size, shape)
+    | None => widen_for_splices(~skip, info.syntax, splice_size, shape)
     /* Widened for the model's splices as before, which are inside the
        syntax splice. */
-    | Some(s) => widen_for_splices(s.content, splice_size, shape)
+    | Some(s) => widen_for_splices(~skip, s.content, splice_size, shape)
     };
   };
 
@@ -1832,6 +1877,38 @@ module M: Projector = {
      the function a use is written with, foreign or aside, by key: a
      checkpoint that writes the text writes the name the use already has */
   let foreign_names: Hashtbl.t(string, string) = Hashtbl.create(4);
+  /* (Matthew and Cyrus, 2026-12-16) A use whose model is a ForeignRef: the
+     ref's id is its key, allocated by foreign_new in the livelit's init,
+     and the store starts from the model in the text (the ref and the value
+     it carries), not from init, which would allocate another id. The use
+     written as an application of `foreign` is still read, until the games'
+     slides are moved over. */
+  let foreign_text: Hashtbl.t(string, TermBase.Exp.t) = Hashtbl.create(4);
+  /* (^ticket(1070)) the id of the first ForeignRef a model holds: the model
+     itself, or inside its tuples, labeled fields and constructors' arguments.
+     A ref's own value is not searched, and neither is a splice. */
+  let rec foreign_ref_id = (e: TermBase.Exp.t): option(string) => {
+    let rec bare = (e: TermBase.Exp.t) =>
+      switch (e.term) {
+      | Parens(e) => bare(e)
+      | _ => e
+      };
+    switch (bare(e).term) {
+    | Ap(_, {term: Constructor("ForeignRef", _), _}, arg) =>
+      switch (bare(arg).term) {
+      | Tuple([k, ..._]) =>
+        switch (bare(k).term) {
+        | Atom(String(k)) => Some(k)
+        | _ => None
+        }
+      | _ => None
+      }
+    | Ap(_, {term: Constructor(_), _}, arg) => foreign_ref_id(arg)
+    | Tuple(es) => List.find_map(foreign_ref_id, es)
+    | TupLabel(_, x) => foreign_ref_id(x)
+    | _ => None
+    };
+  };
   let rec aside_key = (model: TermBase.Exp.t): option(string) =>
     switch (model.term) {
     | Parens(e) => aside_key(e)
@@ -1845,7 +1922,15 @@ module M: Projector = {
         Some(k);
       | _ => None
       }
-    | _ => None
+    | _ =>
+      switch (foreign_ref_id(model)) {
+      | Some(k) =>
+        if (!Hashtbl.mem(foreign_text, k)) {
+          Hashtbl.replace(foreign_text, k, model);
+        };
+        Some(k);
+      | None => None
+      }
     };
   /* what the side's update and view cost, for globalThis.hazelLivelitAside */
   let aside_updates = ref(0);
@@ -2136,6 +2221,8 @@ module M: Projector = {
       | None =>
         switch (Hashtbl.find_opt(aside_runs, k)) {
         | Some(run) => Ok(AsHazel(run))
+        | None when Hashtbl.mem(foreign_text, k) =>
+          Ok(AsHazel(Hashtbl.find(foreign_text, k)))
         | None =>
           switch (aside_compiled_init(def_elab)) {
           | Some(js) => Ok(AsJs(js))
@@ -2257,7 +2344,7 @@ module M: Projector = {
     | _ => e
     };
   let requested_period = (key: string): option(float) =>
-    switch (HazelJitRun.page_program^) {
+    switch (HazelJitRun.program_holding(key)) {
     | None => None
     | Some(prog) =>
       let (seen, table) = periods^;
@@ -2386,6 +2473,66 @@ module M: Projector = {
         )
       ),
     );
+  /* (^ticket(1071)) A query answered from before its period ended noted when
+     that is (hazel-jit's $R.query, hazelForeignDue): the program is run again
+     then, so a context that asks every 5 seconds is brought up to date 5
+     seconds on with no further click. One timer a key. */
+  let foreign_timers: Hashtbl.t(string, unit) = Hashtbl.create(4);
+  let foreign_due_ms: unit => float =
+    () =>
+      Js_of_ocaml.Js.float_of_number(
+        Js_of_ocaml.Js.Unsafe.fun_call(
+          Js_of_ocaml.Js.Unsafe.js_expr(
+            {|(function () {
+              const d = globalThis.hazelForeignDue;
+              globalThis.hazelForeignDue = undefined;
+              return typeof d === "number" ? Math.max(0, d - Date.now()) : -1;
+            })|},
+          ),
+          [||],
+        ),
+      );
+  let rec foreign_follow =
+          (~id: Id.t, ~key: string, ~repaint: unit => Ui_effect.t(unit))
+          : unit => {
+    let wait = foreign_due_ms();
+    if (wait >= 0. && !Hashtbl.mem(foreign_timers, key)) {
+      Hashtbl.replace(foreign_timers, key, ());
+      ignore(
+        Js_of_ocaml.Dom_html.setTimeout(
+          () => {
+            Hashtbl.remove(foreign_timers, key);
+            switch (Hashtbl.find_opt(aside_store, key)) {
+            | None => ()
+            | Some(st) =>
+              switch (
+                timed(aside_step_ms, () =>
+                  HazelJitRun.step_js(~projector=id, ~model=as_js(st))
+                )
+              ) {
+              | Ok(_) =>
+                incr(aside_steps);
+                Hashtbl.replace(checkpoints, key, Util.BenchMarks.now());
+                Hashtbl.replace(
+                  checkpoint_program,
+                  key,
+                  (HazelJitRun.program^, HazelJitRun.retired^),
+                );
+                List.iter(touch_key, HazelJitRun.changed^);
+                publish_aside();
+                Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(
+                  repaint(),
+                );
+                foreign_follow(~id, ~key, ~repaint);
+              | Error(_) => ()
+              }
+            };
+          },
+          wait +. 5.,
+        ),
+      );
+    };
+  };
   let aside_inject =
       (
         ~id: Id.t,
@@ -2434,7 +2581,17 @@ module M: Projector = {
                      )
                   == "Pure" =>
               Some(AsJs(HazelJitValue.get(cmd, "v")))
-            | _ => None
+            /* (an update that reads and writes foreign data is a command
+               tree, not Pure: its foreign commands are run in JS) */
+            | cmd =>
+              switch (
+                timed(aside_update_ms, () => HazelJitDOM.run_update(cmd))
+              ) {
+              | m => Some(AsJs(m))
+              | exception exn =>
+                jit_warn(Printexc.to_string(exn));
+                None;
+              }
             | exception exn =>
               jit_warn(Printexc.to_string(exn));
               None;
@@ -2554,6 +2711,7 @@ module M: Projector = {
             incr(aside_steps);
             List.iter(touch_key, HazelJitRun.changed^);
             publish_aside();
+            foreign_follow(~id, ~key, ~repaint);
             repaint();
           /* written into the text only when every number can be given
              its type: a JS state carried back without its Model type made
@@ -2584,19 +2742,21 @@ module M: Projector = {
             publish_aside();
             Hashtbl.replace(own_commits, key, HazelJitRun.program^);
             let term =
-              IdTagged.FreshGrammar.Exp.ap(
-                Forward,
-                IdTagged.FreshGrammar.Exp.var(
-                  Option.value(
-                    ~default="foreign",
-                    Hashtbl.find_opt(foreign_names, key),
-                  ),
-                ),
-                IdTagged.FreshGrammar.Exp.tuple([
-                  IdTagged.FreshGrammar.Exp.string(key),
-                  snapshot,
-                ]),
-              );
+              Hashtbl.mem(foreign_text, key)
+                ? snapshot
+                : IdTagged.FreshGrammar.Exp.ap(
+                    Forward,
+                    IdTagged.FreshGrammar.Exp.var(
+                      Option.value(
+                        ~default="foreign",
+                        Hashtbl.find_opt(foreign_names, key),
+                      ),
+                    ),
+                    IdTagged.FreshGrammar.Exp.tuple([
+                      IdTagged.FreshGrammar.Exp.string(key),
+                      snapshot,
+                    ]),
+                  );
             Ui_effect.Many([repaint(), commit_model(~effects=[], term)]);
           };
         | _ => repaint()
@@ -2637,6 +2797,72 @@ module M: Projector = {
     switch (aside_get(key, def_elab)) {
     | Error(e) => fail("aside: " ++ e)
     | Ok(st) =>
+      /* (Matthew, 2026-12-16: the Foreign slide's answer fell back to the
+         snapshot's, "1 rows", each time he revealed a livelit) A use the
+         program asks about, drawn after its last checkpoint's answers were
+         retired (an edit anywhere, a reveal): a checkpoint now, after this
+         draw, from the store. aside_inject makes one only at the next
+         action, which a game's ticks bring at once; a use that moves only
+         on clicks showed the snapshot's answers until the next click. The
+         record is moved first, so a draw asks once for each program. */
+      let stale_here =
+        !Hashtbl.mem(own_commits, key)
+        && (
+          switch (Hashtbl.find_opt(checkpoint_program, key)) {
+          | Some((p, r)) =>
+            !(
+              r == HazelJitRun.retired^
+              && (
+                switch (p, HazelJitRun.program^) {
+                | (Some(a), Some(b)) => a === b
+                | (None, None) => true
+                | _ => false
+                }
+              )
+            )
+          | None => false
+          }
+        );
+      if (stale_here
+          && HazelJitValue.enabled^
+          && requested_period(key) != None) {
+        Hashtbl.replace(
+          checkpoint_program,
+          key,
+          (HazelJitRun.program^, HazelJitRun.retired^),
+        );
+        ignore(
+          Js_of_ocaml.Dom_html.setTimeout(
+            () =>
+              switch (Hashtbl.find_opt(aside_store, key)) {
+              | None => ()
+              | Some(now_st) =>
+                switch (
+                  timed(aside_step_ms, () =>
+                    HazelJitRun.step_js(~projector=id, ~model=as_js(now_st))
+                  )
+                ) {
+                | Ok(_) =>
+                  incr(aside_steps);
+                  Hashtbl.replace(checkpoints, key, Util.BenchMarks.now());
+                  Hashtbl.replace(
+                    checkpoint_program,
+                    key,
+                    (HazelJitRun.program^, HazelJitRun.retired^),
+                  );
+                  List.iter(touch_key, HazelJitRun.changed^);
+                  publish_aside();
+                  Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(
+                    repaint(),
+                  );
+                  foreign_follow(~id, ~key, ~repaint);
+                | Error(_) => ()
+                }
+              },
+            0.,
+          ),
+        );
+      };
       ensure_subs(
         ~id,
         ~def_elab,
@@ -2725,6 +2951,14 @@ module M: Projector = {
       switch (aside_key(model)) {
       | Some(key) =>
         note_aside_run(key, Id.to_string(id), model_value);
+        switch (model_value) {
+        | Some(mv)
+            when
+              Hashtbl.mem(foreign_text, key)
+              && !Hashtbl.mem(aside_store, key) =>
+          Hashtbl.replace(foreign_text, key, mv)
+        | _ => ()
+        };
         aside_view(
           ~id,
           ~key,

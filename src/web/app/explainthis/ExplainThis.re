@@ -240,22 +240,24 @@ let mk_translation_doc =
                     core: settings,
                   },
                 };
-                CellEditor.View.view(
-                  ~globals,
-                  ~signal=_ => Ui_effect.Ignore,
-                  ~inject=_ => Ui_effect.Ignore,
-                  ~selected=None,
-                  ~caption=None,
-                  ~locked=true,
-                  zipper
-                  |> Editor.Model.mk(~root=Exp)
-                  |> CellEditor.Model.mk
-                  |> CellEditor.Update.calculate(
-                       ~settings,
-                       ~is_edited=true,
-                       ~stitch=x => x,
-                       ~queue_worker=None,
-                     ),
+                Language.HazelJitRun.quietly(() =>
+                  CellEditor.View.view(
+                    ~globals,
+                    ~signal=_ => Ui_effect.Ignore,
+                    ~inject=_ => Ui_effect.Ignore,
+                    ~selected=None,
+                    ~caption=None,
+                    ~locked=true,
+                    zipper
+                    |> Editor.Model.mk(~root=Exp)
+                    |> CellEditor.Model.mk
+                    |> CellEditor.Update.calculate(
+                         ~settings,
+                         ~is_edited=true,
+                         ~stitch=x => x,
+                         ~queue_worker=None,
+                       ),
+                  )
                 );
               }
             };
@@ -454,25 +456,27 @@ let example_view =
             div(
               ~attrs=[clss(["example"])],
               [
-                CellEditor.View.view(
-                  ~globals,
-                  ~signal=_ => Ui_effect.Ignore,
-                  ~inject=_ => Ui_effect.Ignore,
-                  ~selected=None,
-                  ~caption=None,
-                  ~locked=true,
-                  {
-                    Lazy.force(term)
-                    |> Zipper.unzip
-                    |> Editor.Model.mk(~root=Exp)
-                    |> CellEditor.Model.mk
-                    |> CellEditor.Update.calculate(
-                         ~settings=globals.settings.core,
-                         ~is_edited=true,
-                         ~stitch=x => x,
-                         ~queue_worker=None,
-                       );
-                  },
+                Language.HazelJitRun.quietly(() =>
+                  CellEditor.View.view(
+                    ~globals,
+                    ~signal=_ => Ui_effect.Ignore,
+                    ~inject=_ => Ui_effect.Ignore,
+                    ~selected=None,
+                    ~caption=None,
+                    ~locked=true,
+                    {
+                      Lazy.force(term)
+                      |> Zipper.unzip
+                      |> Editor.Model.mk(~root=Exp)
+                      |> CellEditor.Model.mk
+                      |> CellEditor.Update.calculate(
+                           ~settings=globals.settings.core,
+                           ~is_edited=true,
+                           ~stitch=x => x,
+                           ~queue_worker=None,
+                         );
+                    },
+                  )
                 ),
                 div(
                   ~attrs=[clss(["explanation"])],

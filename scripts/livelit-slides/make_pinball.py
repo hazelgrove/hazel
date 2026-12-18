@@ -1,4 +1,4 @@
-import sys, os
+import sys, re, os
 HISTORY = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'history_livelit.hz')).read()
 R = os.path.expanduser("~/hazeljs-examples-ports/pinball/rules")
 pre = open(f"{R}/preamble.hz").read().rstrip()
@@ -427,24 +427,47 @@ members = '''
 '''
 MODE = sys.argv[2] if len(sys.argv) > 2 else "ast"
 if MODE == "aside":
-    head = head.replace("# Pinball, a livelit (^ticket(994)) #", "# Pinball, its model foreign (^ticket(994)) #\n# The same livelit as Livelits / Pinball, its use written #\n# ^pinball(foreign(key, snapshot)). The editor keeps the game's model #\n# in a store beside the AST, under that key, steps it with the #\n# livelit's update and draws it with its view (compiled, unless the link #\n# says ?jit_update=off or ?jit_view=off), and does not write it into the #\n# text: no frame re-runs the statics, the elaboration or the worker. The #\n# program asks for it with a period, score(2.), and reads it at #\n# checkpoints: its history table below fills as games finish. #")
+    head = head.replace("# Pinball, a livelit (^ticket(994)) #", """# Pinball, its model foreign (^ticket(994), ^ticket(1074)) #
+# The same game as Livelits / Pinball, its state FOREIGN data: the #
+# livelit's init allocates it with foreign_new, which answers a #
+# ForeignRef, and the model is that ref. The editor keeps the state in #
+# a store beside the program, steps it with the livelit's update #
+# (foreign_get, a step, foreign_set) and draws it with its view #
+# (compiled, unless the link says ?jit_update=off or ?jit_view=off), #
+# and does not write it into the text: no frame re-runs the statics, #
+# the elaboration or the worker. To the program a use is a query: #
+# score(2.) asks at most every 2 seconds, and a field read of it #
+# (q.history) reads the data at a checkpoint: its history table below #
+# fills as games finish. #""")
+    # (^ticket(1074)) the history table's zone is foreign: a ref in its model's zone field
+    def hrep(text, a, b):
+        assert text.count(a) == 1, (a, text.count(a))
+        return text.replace(a, b)
+    HISTORY = hrep(HISTORY, "  type Model = (zone = Zone, rows = SpliceRef);", "  type Model = (zone = ForeignRef, rows = SpliceRef);")
+    HISTORY = hrep(HISTORY, "  let init = do r <- new_splice((AnyT, None)) in Pure((zone = Boulder, rows = r));",
+                   "  let init = do z <- foreign_new(Boulder) in do r <- new_splice((AnyT, None)) in Pure((zone = z, rows = r));")
+    HISTORY = hrep(HISTORY, "  let update = fun m : Model -> fun a : Action -> Pure((zone = a, rows = m.rows));",
+                   "  let update = fun m : Model -> fun a : Action -> do _u <- foreign_set(m.zone, a) in Pure(m);")
+    HISTORY = hrep(HISTORY, "    do v <- eval_splice(m.rows) in\n    Pure(case v | Some(Val(rows)) => table((m.zone, rows)) | _ => table((m.zone, [])) end);",
+                   "    do z <- foreign_get(m.zone) in\n    do v <- eval_splice(m.rows) in\n    Pure(case v | Some(Val(rows)) => table((z, rows)) | _ => table((z, [])) end);")
+    HISTORY = hrep(HISTORY, "  let expand = Functional(fun m : Model -> m.zone);",
+                   "  let expand = Functional(fun m : Model -> foreign_query(m.zone, fun z -> z, 1.));")
     tail = '''} in
 
-# The placeholder: foreign(key, snapshot). The editor keeps the live state #
-# under the key and writes a snapshot here as often as the program asks #
-# (score(2.) below: every 2 seconds); to the program it is the snapshot #
-let foreign = fun (key : String, snapshot) -> snapshot in
+# A table. Its model is the ref init answered: the id foreign_new #
+# allocated, and the state as of then. The editor keeps the live state #
+# under that id; this text does not change as the game is played #
+let score = ^^livelit(^pinball(ForeignRef("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = false), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []))))) in
 
-# A table, its model foreign, under this key #
-let score = ^^livelit(^pinball(foreign("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = false), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []))))) in
-
-# A query: the current game and every finished game, refreshed at most #
-# every 2 seconds #
+# A query: the current game and every finished game, at most 2 seconds #
+# stale. q is the query, not the data: q.history and q.current below #
+# are the reads #
 let q = score(2.) in
-'''+HISTORY+'''# The history, in the zone its switch picks, the zone kept aside too: #
-# a click redraws the table and leaves the text alone; its rows stay a #
-# splice of the program's (q.history), refreshed from each run #
-let zone = ^^livelit(^history(foreign("3b8e1f60-2c4d-4a7e-9f15-6d0a2e7c9994", (zone = Boulder, rows = (q.history))))) in
+'''+HISTORY+'''# The history, in the zone its switch picks, the zone foreign too (a #
+# ref in the model's zone field): a click redraws the table and leaves #
+# the text alone; its rows stay a splice of the program's (q.history), #
+# refreshed from each run #
+let zone = ^^livelit(^history((zone = ForeignRef("3b8e1f60-2c4d-4a7e-9f15-6d0a2e7c9994", Boulder), rows = (q.history)))) in
 q.current
 '''
 else:
@@ -461,6 +484,37 @@ q.current
 '''
 # the rules' last member must end with ';' to be followed by more members
 rules_m = rules if rules.rstrip().endswith(";") else rules.rstrip() + ";"
-out = head + pre + "\n# How a game is going, before its first step and after #\ntype Play = + Ready + Playing(Game) in\n# A finished game: when it began (milliseconds since the epoch, UTC), the #\n# board, how long it lasted (seconds) and its score. The dataset is these #\ntype Row = (date = Float, board = String, seconds = Float, score = Float) in\n\nlet ^pinball = {\n" + indent(rules_m) + "\n" + members + tail
+body = indent(rules_m) + "\n" + members
+if MODE == "aside":
+    # (^ticket(1074)) the state is foreign: Model is the ref, the record is State
+    def rep1(text, a, b):
+        assert text.count(a) == 1, (a, text.count(a))
+        return text.replace(a, b)
+    body = re.sub(r"\bModel\b", "State", body)
+    body = rep1(body, "  type State = (board", "  # The game's state, foreign data; the model is the ref to it #\n  type Model = ForeignRef;\n  type State = (board")
+    body = rep1(body, "  type Expansion = Float -> (current = Current, history = [Row]);",
+                "  type Expansion = Float -> (foreign_ref = ForeignRef, period = Float, project = State -> (current = Current, history = [Row]));")
+    body = rep1(body, "  let init = Pure(fresh(0., 0., (clock = 0., started = 0., history = [])));",
+                "  # init allocates the state #\n  let init = foreign_new(fresh(0., 0., (clock = 0., started = 0., history = [])));")
+    # the step and the drawing are helpers with their types written, so each is checked against its type as the
+    # member was (a helper that answers a command, Pure(...), has no type to be checked against, and the checker
+    # then works out the whole table's type from its parts: the page did not load)
+    LAB = os.environ.get("LAB", "")
+    STEP_PLAIN, DRAW_PLAIN = LAB != "c", LAB != "b"
+    body = rep1(body, "  let update = fun m : State -> fun a : Action -> Pure(",
+                "  let step_state : State -> Action -> State = fun m -> fun a -> (" if STEP_PLAIN else "  let step_state = fun m : State -> fun a : Action -> Pure(")
+    body = rep1(body, "  # The subscriptions: a tick each animation frame",
+                "  # update reads the state, steps it and stores it; the model, the ref, #\n  # is as it was #\n"
+                "  let update = fun r : Model -> fun a : Action ->\n    do m <- foreign_get(r) in\n"
+                + ("    do _u <- foreign_set(r, step_state(m)(a)) in\n    Pure(r);\n\n" if STEP_PLAIN else "    do m2 <- step_state(m)(a) in\n    do _u <- foreign_set(r, m2) in\n    Pure(r);\n\n") +
+                "  # The subscriptions: a tick each animation frame")
+    body = rep1(body, "  let subs = fun m : State ->", "  let subs = fun _r : Model ->")
+    body = rep1(body, "  let view = fun m : State -> Pure(", "  let draw_state : State -> (Html.T) = fun m -> (" if DRAW_PLAIN else "  let draw_state = fun m : State -> Pure(")
+    body = rep1(body, "  let expand = Functional(fun m : State -> fun (every : Float) ->\n",
+                ("  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    Pure(draw_state(m));\n\n" if DRAW_PLAIN else "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    draw_state(m);\n\n") +
+                "  # expand builds the program's query: the ref, how stale an answer #\n  # may be, and a projection from the state to what the program reads #\n"
+                "  let expand = Functional(fun r : Model -> fun (every : Float) ->\n    (foreign_ref = r, period = every, project = fun m : State ->\n")
+    body = rep1(body, "     history = m.log.history));\n", "     history = m.log.history)));\n")
+out = head + pre + "\n# How a game is going, before its first step and after #\ntype Play = + Ready + Playing(Game) in\n# A finished game: when it began (milliseconds since the epoch, UTC), the #\n# board, how long it lasted (seconds) and its score. The dataset is these #\ntype Row = (date = Float, board = String, seconds = Float, score = Float) in\n\nlet ^pinball = {\n" + body + tail
 open(sys.argv[1], "w").write(out)
 print(len(out.splitlines()), "lines")

@@ -313,9 +313,37 @@ head = ("# Gnome Dig (^ticket(998)): Gnome dig's rules as a livelit, its ground 
         "# the ground, then: arrows to dig, F the lantern, L the love blast, R for #\n# the robot (🤖 Hazel plays, Dig's own robot in Hazel) #\n")
 uses = {
  "ast": "# The game, its state in the text #\nlet dig = ^^livelit(^dig((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.))) in\ndig\n",
- "aside": "# The game, its model foreign, under this key #\nlet foreign = fun (key : String, snapshot) -> snapshot in\nlet dig = ^^livelit(^dig(foreign(\"8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998\", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in\ndig\n",
+ "aside": "# The game. Its model is the ref init answered: the id foreign_new #\n# allocated, and the state as of then. The editor keeps the live state #\n# beside the program, under that id; this text does not change in play. #\n# To the program the use is a query, and a field read of it reads #\nlet dig = ^^livelit(^dig(ForeignRef(\"8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998\", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in\ndig.score\n",
 }[mode]
-out = (head + "\n".join(gtypes) + "\n" + dig_pre + "\n# A game waiting for its first step, or being played #\ntype DigPlay = + Waiting + Playing(Game) in\n\nlet ^dig = {\n" + indent(dig) + "\n" + indent(scene) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + uses)
+body = indent(dig) + "\n" + indent(scene) + "\n" + indent(gnome) + "\n" + indent(GLUE)
+if mode == "aside":
+    # (^ticket(1074)) the state is foreign: Model is the ref, the record is State
+    import re
+    def rep1(text, a, b):
+        assert text.count(a) == 1, (a, text.count(a))
+        return text.replace(a, b)
+    body = re.sub(r"\bModel\b", "State", body)
+    body = rep1(body, "  type State = (play = DigPlay", "  # The game's state, foreign data; the model is the ref to it #\n  type Model = ForeignRef;\n  type State = (play = DigPlay")
+    body = rep1(body, "  type Expansion = (score = Float, gems = Float, lives = Float, level = Float, over = Bool);",
+                "  type Expansion = (foreign_ref = ForeignRef, period = Float, project = State -> (score = Float, gems = Float, lives = Float, level = Float, over = Bool));")
+    body = rep1(body, "  let init = Pure((play = Waiting", "  let init = foreign_new((play = Waiting")
+    body = rep1(body, "  let subs = fun _m : State ->", "  let subs = fun _m : Model ->")
+    # the step and the drawing are helpers with their types written, each checked against its type as the member was
+    i = body.index("  let update = fun m : State -> fun a : Action ->"); j = body.index("    end;\n", i)
+    step = body[i:j].replace("  let update = fun m : State -> fun a : Action ->", "  let step_state : State -> Action -> State = fun m -> fun a ->")
+    assert step.count("Pure(") == 5, step.count("Pure(")
+    body = body[:i] + step.replace("Pure(", "(") + body[j:]
+    body = rep1(body, "  let view = fun m : State -> Pure(",
+                "  # update reads the state, steps it and stores it; the model, the ref, #\n  # is as it was #\n"
+                "  let update = fun r : Model -> fun a : Action ->\n    do m <- foreign_get(r) in\n"
+                "    do _u <- foreign_set(r, step_state(m)(a)) in\n    Pure(r);\n"
+                "  let draw_state : State -> (Html.T) = fun m -> (")
+    body = rep1(body, "  let expand = Functional(fun m : State -> case m.play",
+                "  let view = fun r : Model ->\n    do m <- foreign_get(r) in\n    Pure(draw_state(m));\n"
+                "  # expand builds the program's query: the ref, how stale an answer #\n  # may be (2 seconds), and a projection from the state #\n"
+                "  let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play")
+    body = rep1(body, "over = g.over) end);", "over = g.over) end));")
+out = (head + "\n".join(gtypes) + "\n" + dig_pre + "\n# A game waiting for its first step, or being played #\ntype DigPlay = + Waiting + Playing(Game) in\n\nlet ^dig = {\n" + body + "\n} in\n\n" + uses)
 out = out.replace("ROOTS_MAX", ROOTS_MAX)
 open(sys.argv[1], "w").write(out)
 print(len(out.split("\n")), "lines")

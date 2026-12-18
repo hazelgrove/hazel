@@ -860,22 +860,24 @@ let ^dig = {
   # The keys held: the way to go (4 for none, a literal in the use's text, where -1 would be an expression), and the lantern and the love blast, each pressed once #
   # the roots of the level being played (the scene's, made once a level: Scene.hz), and that level (99 for none yet) #
   # and the drawing that changes only with the ground (made again when the ground's signature, sig, changes): the back layer (the ground, gems, roots in the cut face, the dug walls, the sun's shafts) and the front one (the roots crossing the holes), as the page keeps them on canvases of their own; 2,685 roots on level 1, too many to draw again each frame #
-  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float, bot = Bool, last = Float);
+  # The game's state, foreign data; the model is the ref to it #
+  type Model = ForeignRef;
+  type State = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float, bot = Bool, last = Float);
   type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Robot;
   # The query's answer: the game now (score, gems left, lives, level, over) #
-  type Expansion = (score = Float, gems = Float, lives = Float, level = Float, over = Bool);
-  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.));
+  type Expansion = (foreign_ref = ForeignRef, period = Float, project = State -> (score = Float, gems = Float, lives = Float, level = Float, over = Bool));
+  let init = foreign_new((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.));
   # the game being played, or the first one, made from the clock, before the first step #
-  let game_of : Model -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
+  let game_of : State -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
   let way_of : String -> Float = fun k ->
     if k == "ArrowUp" || k == "w" then 0. else if k == "ArrowRight" || k == "d" then 1.
     else if k == "ArrowDown" || k == "s" then 2. else if k == "ArrowLeft" || k == "a" then 3. else 4.;
   # the way to go as the rules take it, -1 for none #
   let want : Float -> Float = fun d -> if d >=. 4. then 0. -. 1. else d;
-  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = m.last);
+  let with_keys : (State, Float, Bool, Bool) -> State = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = m.last);
   # a level's roots, made again only when the level changes #
   let take_lines : ([Line], Float) -> [Line] = fun (ls, n) -> if n <=. 0. then [] else (case ls | [] => [] | l :: rest => l :: take_lines(rest, n -. 1.) end);
-  let roots_for : (Model, Game) -> ([Line], Float) = fun (m, g) -> if g.level ==. m.rlevel then (m.roots, m.rlevel) else (take_lines((scene(7., g.level, g.animals)).roots, 100000.), g.level);
+  let roots_for : (State, Game) -> ([Line], Float) = fun (m, g) -> if g.level ==. m.rlevel then (m.roots, m.rlevel) else (take_lines((scene(7., g.level, g.animals)).roots, 100000.), g.level);
   let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
   # a cell's size on the canvas, in pixels #
   let u : Float = 40.;
@@ -1077,7 +1079,7 @@ let ^dig = {
     let a1 = [w2(w2(clip_cells([], g.cells, true), 0., 20., 0.92), 0., 32., 1.)] in
     w1([], 0., 16.) :: chunks_of(a1, rs, root_front_one);
   # what moves, drawn each frame: the boulders, the ghosts, the gnome #
-  let mid_ops : Model -> [Float] = fun m ->
+  let mid_ops : State -> [Float] = fun m ->
     let g = game_of(m) in
     let b = rock_ops([], g.rocks) in
     let b = ghost_ops(b, g.mons, g, m.clock) in
@@ -1087,7 +1089,7 @@ let ^dig = {
   let layer_chunks = fun ops : [[Float]] ->
     Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.style([("position", "absolute"), ("left", "0"), ("top", "0")]), Attr.ops_rev_chunks(ops)], []);
   # one game step (1/60 s); ticks, below, takes as many as the wall clock says #
-  let tick1 : (Model, Float) -> Model = fun (m, now) ->
+  let tick1 : (State, Float) -> State = fun (m, now) ->
       let g = game_of(m) in
     # (^ticket(1002)) 🤖 Hazel plays: Dig's own robot chooses the step's way, lantern and blast #
     let c = (if m.bot then robot(g) else (dir = want(m.dir), flash = m.flash, blast = m.blast)) in
@@ -1097,30 +1099,36 @@ let ^dig = {
     let (bk, fr) = (if sg ==. m.sig && rl ==. m.rlevel && m.rlevel <. 99. then (m.back, m.front) else (back_ops(g2, rs), front_ops(g2, rs))) in
     (play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = sg, bot = m.bot, last = m.last);
   let step_ms = 1000. /. 60.;
-  let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, dir = m.dir, flash = m.flash, blast = m.blast, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = t);
-  let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.);
+  let with_last : (State, Float) -> State = fun (m, t) -> (play = m.play, dir = m.dir, flash = m.flash, blast = m.blast, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = t);
+  let run_ticks : (State, Float, Float) -> State = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.);
   # A fixed step: a game step for each 1/60 s of the wall clock, at most 4 a frame, whatever the display's rate (one step a frame ran the game 2.75 times fast on a 165 Hz screen) #
-  let ticks : (Model, Float) -> Model = fun (m, now) ->
+  let ticks : (State, Float) -> State = fun (m, now) ->
     let gap = now -. m.last in
     if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick1(m, now), now) else
     let n = floor(gap /. step_ms) in
     if n <. 1. then m else with_last(run_ticks(m, now, (if n >. 4. then 4. else n)), m.last +. n *. step_ms);
-  let update = fun m : Model -> fun a : Action ->
+  let step_state : State -> Action -> State = fun m -> fun a ->
     case a
-    | Tick(now) => Pure(ticks(m, now))
+    | Tick(now) => (ticks(m, now))
     | KeyDown(k) =>
-      Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
+      (if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
            else if k == "l" then with_keys(m, m.dir, m.flash, true)
            else if k == "r" then (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last)
            else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
-    | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
-    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot, last = m.last))
-    | Robot => Pure((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last))
+    | KeyUp(k) => (if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
+    | NewGame(seed) => ((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot, last = m.last))
+    | Robot => ((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last))
     end;
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let new_game_style : Bool -> [(String, String)] = fun over ->
     if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b")] else [];
-  let view = fun m : Model -> Pure(
+  # update reads the state, steps it and stores it; the model, the ref, #
+  # is as it was #
+  let update = fun r : Model -> fun a : Action ->
+    do m <- foreign_get(r) in
+    do _u <- foreign_set(r, step_state(m)(a)) in
+    Pure(r);
+  let draw_state : State -> (Html.T) = fun m -> (
     let g = game_of(m) in
     Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
@@ -1137,11 +1145,18 @@ let ^dig = {
         Html.button([Attr.on_click(Robot), Attr.title("Dig's robot, in Hazel, plays (R)")], [Html.text(if m.bot then "🤖 stop" else "🤖 Hazel plays")])
       ])
     ]));
-  let expand = Functional(fun m : Model -> case m.play | Waiting => (score = 0., gems = 10., lives = 3., level = 0., over = false) | Playing(g) => (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over) end);
+  let view = fun r : Model ->
+    do m <- foreign_get(r) in
+    Pure(draw_state(m));
+  # expand builds the program's query: the ref, how stale an answer #
+  # may be (2 seconds), and a projection from the state #
+  let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play | Waiting => (score = 0., gems = 10., lives = 3., level = 0., over = false) | Playing(g) => (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over) end));
   let shape = Block(90, 42)
 } in
 
-# The game, its model foreign, under this key #
-let foreign = fun (key : String, snapshot) -> snapshot in
-let dig = ^^livelit(^dig(foreign("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in
-dig
+# The game. Its model is the ref init answered: the id foreign_new #
+# allocated, and the state as of then. The editor keeps the live state #
+# beside the program, under that id; this text does not change in play. #
+# To the program the use is a query, and a field read of it reads #
+let dig = ^^livelit(^dig(ForeignRef("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in
+dig.score
