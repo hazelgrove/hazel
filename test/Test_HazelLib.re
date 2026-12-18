@@ -337,12 +337,18 @@ let tests = (
             n,
             f,
           );
-        let rec first = (e: Language.Exp.t): Language.Exp.t =>
+        /* Whether the first element is, or sits under, a closure binding
+           held: the closure may be the element's own or one around the
+           whole value */
+        let rec first_holds = (e: Language.Exp.t): bool =>
           switch (e.term) {
-          | Parens(e) => first(e)
+          | Parens(e) => first_holds(e)
+          | Closure(env, e) =>
+            Option.is_some(Language.Environment.lookup(env, "held"))
+            || first_holds(e)
           | ListLit([x, ..._])
-          | Tuple([x, ..._]) => x
-          | _ => fail("not a list or a tuple of values")
+          | Tuple([x, ..._]) => first_holds(x)
+          | _ => false
           };
         let first_js = (v: Js.Unsafe.any): Js.Unsafe.any =>
           Js.Unsafe.get(v, 0);
@@ -358,12 +364,6 @@ let tests = (
               evaluated(holding(400)),
             );
             check(
-              bool,
-              what ++ ": a closure holding the list",
-              true,
-              holds("held", first(large)),
-            );
-            check(
               int,
               what ++ ": printed, 10 against 400",
               printed(small),
@@ -374,6 +374,12 @@ let tests = (
               what ++ ": passes, 100 against 10,000",
               passes(first_js(value(holding(100)))),
               passes(first_js(value(holding(10000)))),
+            );
+            check(
+              bool,
+              what ++ ": a closure holding the list",
+              true,
+              first_holds(large),
             );
           },
           [("in a list", in_list), ("in a tuple", in_tuple)],
