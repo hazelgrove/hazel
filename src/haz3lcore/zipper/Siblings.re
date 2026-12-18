@@ -69,14 +69,23 @@ let reassemble = TupleUtil.map2(Segment.reassemble);
 /* Rescan: run label-based conversion across the combined siblings
  * (so incomplete tiles on one side can match monotiles on the other),
  * then split back. Pre-split multi-shard orphans into singletons
- * first so each shard can be matched independently. */
-let rescan = ((pre, suf): t): t => {
-  let pre = Segment.presplit_orphans(pre);
-  let suf = Segment.presplit_orphans(suf);
-  let n = List.length(pre);
-  let combined = Segment.rescan(pre @ suf);
-  ListUtil.split_n(n, combined);
-};
+ * first so each shard can be matched independently.
+ * Returns its argument itself when nothing changed: no incomplete tile,
+ * or no orphan to presplit and no shard converted. Callers can then tell
+ * "no change" by identity instead of comparing every sibling. */
+let rescan = ((pre, suf) as sibs: t): t =>
+  if (!Segment.has_incomplete(pre) && !Segment.has_incomplete(suf)) {
+    sibs;
+  } else {
+    let presplit =
+      Segment.has_multishard_orphan(pre)
+      || Segment.has_multishard_orphan(suf);
+    let pre = Segment.presplit_orphans(pre);
+    let suf = Segment.presplit_orphans(suf);
+    let n = List.length(pre);
+    let (combined, converted) = Segment.rescan_changed(pre @ suf);
+    presplit || converted ? ListUtil.split_n(n, combined) : sibs;
+  };
 
 let regrout = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
