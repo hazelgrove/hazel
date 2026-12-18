@@ -67,8 +67,9 @@ let uncommented_text = (seg: Segment.t): string => {
   String.concat(parts, ~sep="");
 };
 
-/* Re-insert text character-by-character into a zipper */
-let insert_text = (z: t, text: string, ~root): t =>
+/* The old caret may point inside a piece that the replacement removes. */
+let replace_selected_lines = (z: t, text: string, ~root): t => {
+  let z = Zipper.destroy_selection(z) |> Caret.set(Outer);
   if (String.length(text) == 0) {
     z;
   } else {
@@ -88,6 +89,7 @@ let insert_text = (z: t, text: string, ~root): t =>
     | None => z
     };
   };
+};
 
 /* Select the current line's content, excluding line breaks.
  * Unselects first, moves to line start, then selects to line end.
@@ -107,16 +109,11 @@ let select_line = (z: t): t => {
   };
 };
 
-/* Remove the selected pieces whole. A line selection can end inside a
- * multiline comment; the caret must not keep that inner offset. */
-let destroy_pieces = (z: t): t =>
-  Zipper.destroy_selection(z) |> Zipper.Caret.set(Outer);
-
 /* Uncomment: extract content from comment pieces, destroy
  * selection, and re-insert the content as code. */
 let uncomment = (z: t, ~root): option(t) => {
   let text = uncommented_text(z.selection.content);
-  Some(insert_text(destroy_pieces(z), text, ~root));
+  Some(replace_selected_lines(z, text, ~root));
 };
 
 /* A blank row inside a multiline comment selects nothing; take the
@@ -179,7 +176,7 @@ let classify_lines = (seg: Segment.t): line_class => {
   };
 };
 
-/* After insert_text, cursor is at end of last line with no selection.
+/* After replacing the lines, the caret is at the end of the last line.
  * Move back to start of first line, then select forward to end of
  * last line, so the toggled region remains selected. */
 let reselect_lines = (z: t, num_newlines: int): t => {
@@ -222,6 +219,17 @@ let reselect_lines = (z: t, num_newlines: int): t => {
  * individually from top to bottom. Result remains selected. */
 let toggle_multi = (z: t, ~root): option(t) => {
   let maybe_reassoc = Reassociate.go;
+  /* Expand from whole pieces so character offsets cannot collapse the
+   * selection during expansion or leave an invalid caret after unselecting. */
+  let z = {
+    ...z,
+    caret: Outer,
+    selection: {
+      ...z.selection,
+      anchor_caret: Outer,
+      smart_rounded: false,
+    },
+  };
   /* Extend selection to cover full lines.
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
@@ -250,14 +258,13 @@ let toggle_multi = (z: t, ~root): option(t) => {
         ~projector_to_segment=Triggers.projector_to_invoke,
         content,
       );
-    let z = destroy_pieces(z);
     let lines = String.split(text, ~on='\n');
     let num_newlines = List.length(lines) - 1;
     let commented =
       lines
       |> List.map(~f=line => "#" ++ line ++ "#")
       |> String.concat(~sep="\n");
-    let z = insert_text(z, commented, ~root);
+    let z = replace_selected_lines(z, commented, ~root);
     let z = maybe_reassoc(z);
     Some(reselect_lines(z, num_newlines));
   | Comment =>
@@ -265,8 +272,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
      * from each comment, re-insert with newlines between */
     let text = uncommented_text(content);
     let num_newlines = List.length(String.split(text, ~on='\n')) - 1;
-    let z = destroy_pieces(z);
-    let z = insert_text(z, text, ~root);
+    let z = replace_selected_lines(z, text, ~root);
     let z = maybe_reassoc(z);
     Some(reselect_lines(z, num_newlines));
   };
