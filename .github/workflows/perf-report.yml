@@ -36,9 +36,9 @@ jobs:
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies. A harness that hangs is
     # stopped by bench/perf_report.py's per-run timeout (RUN_TIMEOUT_S); at
-    # most two runs can hang (the head's work counter is not run once the
-    # base's has failed, and timings stop at the first failing round), which
-    # with setup and builds stays inside this.
+    # most three runs can hang (the head's work counter is not run once the
+    # base's has failed, and incremental and timing rounds stop at the first
+    # failing run), which with setup and builds stays inside this.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -107,7 +107,7 @@ jobs:
         run: |
           mkdir -p bench
           cp -p _perf/tooling/bench/perf-compare.sh _perf/tooling/bench/perf_report.py bench/
-          for f in dune perf_work.re hazel_bench.re eval-bench.hz; do
+          for f in dune perf_work.re perf_incr.re hazel_bench.re eval-bench.hz; do
             [ -f "bench/$f" ] || cp -p "_perf/tooling/bench/$f" "bench/$f"
           done
           export DUNE_CACHE=enabled
