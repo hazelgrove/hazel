@@ -76,8 +76,9 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
     )
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
-       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
-    print_endline(
+       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names
+       itself, on stderr so a CLI's stdout (grade-json, ...) stays clean. */
+    prerr_endline(
       "SLOW PARSE ("
       ++ source
       ++ ", "
@@ -111,7 +112,7 @@ let from_backup_text = (backup_text: string, ~root): Zipper.t =>
   switch (parse_text(~source="persistence load", ~root, backup_text)) {
   | Some(z) => z
   | None =>
-    print_endline("PARSE FAILED (persistence load): loading empty buffer");
+    prerr_endline("PARSE FAILED (persistence load): loading empty buffer");
     Zipper.init();
   };
 
@@ -121,7 +122,7 @@ let unpersist = (persisted: t, ~root) =>
   } else {
     try(Sexplib.Sexp.of_string(persisted.zipper) |> Zipper.t_of_sexp) {
     | _ =>
-      print_endline(
+      prerr_endline(
         "Warning: using backup text! Serialization may be for an older version of Hazel.",
       );
       from_backup_text(persisted.backup_text, ~root);

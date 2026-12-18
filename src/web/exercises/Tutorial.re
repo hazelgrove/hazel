@@ -154,7 +154,7 @@ let zipper_of_code = code =>
 let transition: transitionary_spec => spec =
   p => map(p, zipper_of_code, zipper_of_code);
 
-/* Persistent counterpart of [spec] (see CodeExercise.persistent_spec):
+/* Persistent counterpart of [spec]:
  * serialized zippers with plaintext fallback; the shipped format for
  * example modules. */
 [@deriving (show({with_path: false}), sexp, yojson)]

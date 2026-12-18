@@ -156,7 +156,10 @@ let grade_theorem_exercise =
 /* ---- Dispatch ---- */
 
 let find_spec = (id: Id.t) =>
-  ListUtil.findi_opt(spec => Id.equal(Web.Exercise.id_of(spec), id), specs);
+  ListUtil.findi_opt(
+    spec => Id.equal(Web.Exercise.id_of(spec), id),
+    specs(),
+  );
 
 let grade_one =
     (id: Uuidm.t, persistent: Model.persistent_exercise): option(section) => {
@@ -178,7 +181,9 @@ let grade_one =
           grade_theorem_exercise(thm_spec, ps),
         )
       /* Spec kind and persistent kind don't match; skip. */
-      | _ => (
+      | (Web.Exercise.Code(_), Model.PDerivation(_) | Model.PTheorem(_))
+      | (Web.Exercise.Derivation(_), Model.PCode(_) | Model.PTheorem(_))
+      | (Web.Exercise.Theorem(_), Model.PCode(_) | Model.PDerivation(_)) => (
           "<mismatched persistent/spec>",
           {
             summary: "",

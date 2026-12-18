@@ -300,7 +300,7 @@ module Update = {
       Export.import_all(
         ~import_log,
         data,
-        ~exercise_specs=ExerciseSettings.exercises,
+        ~exercise_specs=ExerciseSettings.exercises(),
         ~tutorial_specs=TutorialSettings.lessons,
       );
       Store.load() |> return;
@@ -353,11 +353,9 @@ module Update = {
             );
           (filename, contents);
         | Exercises(model) =>
-          let current = List.nth_exn(model.exercises, model.current);
-          let filename =
-            ExercisesMode.Model.get_exercise_module_name(current) ++ ".ml";
-          let contents = ExercisesMode.Model.export_exercise_module(current);
-          (filename, contents);
+          ExercisesMode.Model.export_exercise_file(
+            List.nth_exn(model.exercises, model.current),
+          )
         };
       JsUtil.download_string_file(
         ~filename,
