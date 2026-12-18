@@ -137,8 +137,8 @@ let qcheck_elaboration_preserves_type_disabled =
    number-literal replacement, constructor ADT resolution, label inference --
    agree on both sides.
 
-   Bare labels are skipped: a bare label has no type outside its enclosing
-   product type. */
+   Bare labels, and the bare `_` of an explicit non-label entry, are skipped:
+   neither has a type outside its enclosing product type. */
 type syn_disagreement = {
   sub: Language.Exp.t,
   parent_ty: Typ.t,
@@ -164,8 +164,53 @@ let syn_and_elab_of =
 
 let is_bare_label = (e: Language.Exp.t): bool =>
   switch (Exp.term_of(e)) {
-  | Label(_) => true
-  | _ => false
+  | Label(_)
+  | ExplicitNonlabel => true
+  | EmptyHole
+  | Invalid(_)
+  | Atom(_)
+  | DrvQuote(_)
+  | Constructor(_)
+  | Deferral(_)
+  | Var(_)
+  | LivelitName(_)
+  | Undefined
+  | MultiHole(_)
+  | DynamicErrorHole(_, _)
+  | ListLit(_)
+  | Fun(_, _, _, _)
+  | TypFun(_, _, _)
+  | TupLabel(_, _)
+  | Tuple(_)
+  | TupleExtension(_, _)
+  | Dot(_, _)
+  | Let(_, _, _)
+  | Theorem(_, _, _)
+  | ProofObject(_)
+  | Forall(_, _)
+  | FixF(_, _, _)
+  | TyAlias(_, _, _)
+  | Use(_, _)
+  | Ap(_, _, _)
+  | TypAp(_, _)
+  | DeferredAp(_, _)
+  | If(_, _, _)
+  | Seq(_, _)
+  | Test(_)
+  | HintedTest(_, _)
+  | Filter(_, _)
+  | Closure(_, _)
+  | Parens(_)
+  | Projector(_, _)
+  | Cons(_, _)
+  | ListConcat(_, _)
+  | UnOp(_, _)
+  | BinOp(_, _, _)
+  | BuiltinFun(_)
+  | Match(_, _)
+  | Asc(_, _)
+  | Module(_)
+  | ModuleExp(_, _, _) => false
   };
 
 let differing_subs =
@@ -225,6 +270,38 @@ let qcheck_subexp_synthesis_agrees =
       );
       true;
     },
+  );
+
+/* Programs that once disagreed, checked directly so they stay fixed while
+   the property above is disabled. */
+let subexp_synthesis_agrees_on = src =>
+  Alcotest.test_case(
+    "Sub-expression synthesis agrees with a fresh run: " ++ src, `Quick, () =>
+    check_no_violations(
+      ~violations=differing_subs,
+      ~show=show_syn_disagreement,
+      ~msg=
+        "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+      parse_exp(src),
+    )
+  );
+
+let subexp_synthesis_agrees_cases =
+  List.map(
+    ~f=subexp_synthesis_agrees_on,
+    [
+      "let single = (_=1) in single",
+      "let t : (_=Int) = (_=42) in t",
+      "select_labels((a=1, b=2), 1)",
+      "select_labels((a=1, b=2), a, 1)",
+      "select_labels((a=1, b=2), c)",
+      "select_labels((a=1, b=2), c, 1)",
+      "select_labels((a=1, b=2), 1.5)",
+      "select_labels((a=1, b=2), \"x\")",
+      "project_labels((a=1, b=2), 1)",
+      "omit_labels((a=1, b=2), 1)",
+      "group_by_label([(a=1, b=\"x\")], 1)",
+    ],
   );
 
 /* Disabled: a negation analyzed against Float keeps an Int `elab_term`, so the
@@ -325,5 +402,6 @@ let tests = (
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
-  ],
+  ]
+  @ subexp_synthesis_agrees_cases,
 );
