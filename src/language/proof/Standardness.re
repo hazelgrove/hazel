@@ -430,13 +430,18 @@ let in_context =
       | _ =>
         switch (Option.map(~f=Typ.term_of, type_of(scope, f)), lambda(f)) {
         | (Some(Arrow(_, cod)), _) => known(cod)
-        /* A lambda's result where its parameter has the argument's type. */
+        /* A lambda's result where its parameter has the argument's type,
+         * or, where that isn't known, where the result doesn't depend on
+         * it. */
         | (_, Some((p, body, _, _))) =>
-          switch (ProofSyntax.pat_to_name(p), type_of(scope, arg)) {
-          | (Some(x), Some(t)) =>
-            type_of(within(scope, [x], [(x, t)]), body)
-          | _ => None
-          }
+          type_of(
+            within(
+              scope,
+              Pat.bound_vars(p),
+              pattern_types(p, type_of(scope, arg)),
+            ),
+            body,
+          )
         | _ => None
         }
       };
