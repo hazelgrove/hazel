@@ -183,10 +183,11 @@ let census = () => {
 
 /* The reuse check's two answers, at every node: the hashed one-walk check
    (IncrEval.reuse_check now) and the trace check it replaced. The hashed
-   one may be stricter (a reuse lost) but never laxer, except the pinned
-   corner of (e) against e, which evaluate alike: so wherever it says
-   reuse, the old check says so too, or the two differ only as fast_equal
-   ignores (parentheses, projectors). */
+   one may be stricter (a reuse lost) but never laxer: wherever it says
+   reuse, the old check says so too. No corner is exempt. Since 2673/F6 a
+   wrapper on one side only, (e) against e, is unequal under ~annotations
+   in both checks, and a pair that fast_equal accepts but whose
+   annotations differ must not be reused by either. */
 let decisions = () => {
   let old_check = (a, b) => Exp.fast_equal_with_annotations(a, b);
   let new_check = (a, b) => Exp.fast_equal_hashed_with_annotations(a, b);
@@ -207,7 +208,7 @@ let decisions = () => {
                   incr(pairs);
                   let o = old_check(a, b);
                   let n = new_check(a, b);
-                  if (n && !o && !Exp.fast_equal(a, b)) {
+                  if (n && !o) {
                     laxer := [name ++ ", " ++ how, ...laxer^];
                   } else if (o && !n) {
                     incr(stricter);
