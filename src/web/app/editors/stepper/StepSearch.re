@@ -199,13 +199,15 @@ let start =
   };
 };
 
-/* A search for steps taking the run `at` focuses on to `wanted`. */
+/* A search for steps taking the run `at` focuses on to `wanted`. A
+ * focus on a run asks its steps for no relation in particular. */
 let start_within = (goal: Picker.Goal.t, at: Picker.target, ~wanted): t => {
   let run =
     Picker.Goal.mk(
       ~settings=goal.settings,
       ~program=goal.program,
       ~ctx=goal.ctx,
+      ~asked=None,
       Occurrence.exp(at.occurrence),
     );
   {
@@ -936,6 +938,7 @@ module Bridge = {
           goal.program,
           ~scope=goal.ctx,
           ~goal=goal.written,
+          ~expected=goal.asked,
           proof,
         )
         |> ProofMap.error_ids;
@@ -955,6 +958,8 @@ module Bridge = {
             ~settings=goal.settings,
             ~program=goal.program,
             ~ctx=goal.ctx,
+            ~asked=goal.asked,
+            ~prefix=goal.prefix,
             reached,
           );
         let checks = ref(0);

@@ -233,6 +233,21 @@
   visibility: hidden;
 }
 
+/* The relation the box's steps are written with: faded while only
+ * offered, as an inferred relation's glyph is. */
+.box-prefix {
+  flex-shrink: 0;
+  font-family: var(--code-font);
+  color: var(--text-muted);
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+.box-prefix.written {
+  color: var(--text-default);
+  opacity: 1;
+}
+
 /* What Tab takes, faded behind an empty box. */
 .box-ghost {
   pointer-events: none;

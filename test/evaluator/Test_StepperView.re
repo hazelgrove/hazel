@@ -3102,6 +3102,7 @@ module Focusing = {
               ~settings,
               ~program=Fixture.goal(f, row).program,
               ~ctx,
+              ~asked=Rows.asked(row),
               Exp.replace_all_ids(written),
             )
           | _ => Alcotest.fail("the row has no goal")
@@ -3950,7 +3951,13 @@ module Redrawing = {
           | (Some(written), Some(ctx), Some(earlier_ctx)) =>
             let program = f.theorem.program;
             Picker.Goal.is_for(
-              Picker.Goal.mk(~settings, ~program, ~ctx=earlier_ctx, written),
+              Picker.Goal.mk(
+                ~settings,
+                ~program,
+                ~ctx=earlier_ctx,
+                ~asked=Some(ImpliedBy),
+                written,
+              ),
               ~program,
               ~ctx,
               written,
