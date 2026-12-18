@@ -121,41 +121,26 @@ let view_any = (~globals, any: Any.t) =>
   |> code_box_container;
 
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Each type
-   variable the program binds is a link to where it is bound. */
+   [together] (by default just itself; see TypToSegment.typ_to_segment_shown).
+   Each type variable the program binds is a link to where it is bound. */
 let view_type =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
-  let tys = Option.value(together, ~default=[typ]);
-  let (segment, vars) =
-    Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=code_view_settings,
-      ~show=Typ.show_vars_in(~ctx, tys),
-      typ,
-    );
-  /* The click is the link's alone: a type is also shown inside things that
-     are themselves clicked, such as a row of the problems sidebar. */
-  let link = site => [
-    Attr.class_("binding-link"),
-    Attr.on_click(_ =>
-      Effect.Many([
-        Effect.Stop_propagation,
-        globals.inject_global(JumpToTileInActiveEditor(site)),
-      ])
-    ),
-  ];
-  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-  let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find(vars, tile)) {
-    | Some({site: None, tag: None, _})
-    | None => None
-    | Some({site, tag, _}) =>
-      Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
-        after: Option.value_map(tag, ~default=[], ~f=after_tag),
-      })
-    };
-  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
-};
+    (
+      ~globals: Globals.t,
+      ~ctx: Ctx.t,
+      ~keep_outer_rec=false,
+      ~together=?,
+      typ: Typ.t,
+    )
+    : Node.t =>
+  CodeViewable.view_typ_shown(
+    ~globals,
+    ~settings=code_view_settings,
+    ~ctx,
+    ~keep_outer_rec,
+    ~together?,
+    typ,
+  )
+  |> code_box_container;
 
 /* A name shown as type syntax that refers to no type variable in scope: a
    sum's constructor, or the binder at the cursor. Unlike view_type, it
@@ -316,7 +301,7 @@ let core_mark_err_view =
       | Some(_) => [text("Type error")]
       | None =>
         switch (ana.term, syn.term) {
-        | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
+        | (Label(_), _) => [text("Malformed Label: "), view_type(syn)]
         | _ => expectation_view(~ana, ~syn)
         }
       };
@@ -584,7 +569,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
   | EmptyLabel => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
   | Type(ty) =>
-    [view_type(ty)]
+    [view_type(~keep_outer_rec=true, ty)]
     @ (
       switch (cls) {
       | Typ(Label) => []
@@ -595,7 +580,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
   | TypeAlias(name, ty_lookup) => [
       view_type(Var(name) |> Typ.fresh),
       text("is equal to"),
-      view_type(ty_lookup),
+      view_type(~keep_outer_rec=true, ty_lookup),
     ]
   | WHNormalizedTo({unnormalized, whnormalized}) => [
       view_type(unnormalized),

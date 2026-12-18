@@ -2,14 +2,16 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 
-let view = (~globals, kind: Language.Ctx.kind): Node.t =>
+let view = (~globals, ~ctx: Language.Ctx.t, kind: Language.Ctx.kind): Node.t =>
   switch (kind) {
   | Singleton(ty) =>
     div_c(
       "kind-view",
       [
-        CodeViewable.view_typ(
+        CodeViewable.view_typ_shown(
           ~globals,
+          ~ctx,
+          ~keep_outer_rec=true,
           ~settings={
             secondary: AutoFormat,
             parenthesization: Defensive,

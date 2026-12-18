@@ -281,4 +281,100 @@ let tests = [
       ),
     ],
   ),
+  (
+    "ErrorPrint recursive type aliases",
+    /* Case-bound tails: they are typed by the unrolled rec, while
+       `Cons(1, Nil)` itself is typed by the alias name. */
+    [
+      test_case(
+        "type mismatch prints in-scope recursive alias by name", `Quick, () =>
+        check_has(
+          "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(_, t) => (t : Int) end",
+          "Expecting type Int but got inconsistent type List",
+        )
+      ),
+      test_case(
+        "branch mismatch prints in-scope recursive alias by name", `Quick, () =>
+        check_has(
+          "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(_, t) => if true then t else 1 end",
+          "Expecting branches to have consistent types but got types: List, Int",
+        )
+      ),
+      test_case(
+        "single-type error prints in-scope recursive alias by name", `Quick, () =>
+        check_has(
+          "type List = + Nil + Cons(Int, List) in Cons()",
+          "Function argument type \"(Int, List)\" inconsistent with ()",
+        )
+      ),
+      test_case(
+        "out-of-scope recursive alias prints full rec in error message",
+        `Quick,
+        () =>
+        check_has(
+          "let x = (type List = + Nil + Cons(Int, List) in Cons(1, Nil)) in (x : Int)",
+          "Expecting type Int but got inconsistent type rec List -> (+ Nil + Cons(Int, List))",
+        )
+      ),
+      test_case(
+        "shadowed recursive alias is tagged in error message", `Quick, () =>
+        reports(
+          "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(_, t) => type List = Int in (t : Int) end",
+          "Expecting type Int but got inconsistent type List" ++ tag ++ "$",
+        )
+      ),
+      test_case(
+        "InfoTyp TypWantProduct prints in-scope recursive alias by name",
+        `Quick,
+        () =>
+        check_has(
+          "type List = + Nil + Cons(Int, List) in let x : List.a = ? in x",
+          "Expected a tuple type, found type List",
+        )
+      ),
+      test_case(
+        "InfoTyp TypDuplicateLabels prints in-scope recursive alias by name",
+        `Quick,
+        () => {
+          let list_rec =
+            Typ.fresh(
+              Rec(
+                TPat.fresh(Var(TyVar.of_written("List"))),
+                Typ.fresh(
+                  Prod([
+                    Typ.fresh(Atom(Int)),
+                    Typ.fresh(Var(TyVar.of_written("List"))),
+                  ]),
+                ),
+              ),
+            );
+          let ctx =
+            Ctx.extend_alias(
+              Ctx.empty,
+              TyVar.of_written("List"),
+              Id.mk(),
+              list_rec,
+            );
+          let dup_ty =
+            Typ.fresh(
+              Prod([
+                Typ.fresh(TupLabel(Typ.fresh(Label("a")), list_rec)),
+                Typ.fresh(
+                  TupLabel(Typ.fresh(Label("a")), Typ.fresh(Atom(Int))),
+                ),
+              ]),
+            );
+          check(
+            string,
+            "TypDuplicateLabels message",
+            "Duplicate labels in type (a=List, a=Int): a",
+            ErrorPrint.typ_mark_string(
+              ctx,
+              Mark.TypDuplicateLabels(["a"], dup_ty),
+            ),
+          );
+        },
+      ),
+    ],
+  ),
 ];

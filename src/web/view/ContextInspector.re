@@ -7,10 +7,12 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
+let context_entry_view =
+    (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
   let view_type =
-    CodeViewable.view_typ(
+    CodeViewable.view_typ_shown(
       ~globals,
+      ~ctx,
       ~settings={
         secondary: AutoFormat,
         parenthesization: Defensive,
@@ -51,7 +53,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       [
         div_name([alias_view(Language.TyVar.written(name))]),
         div(~attrs=[clss(["seperator"])], [text("::")]),
-        Kind.view(~globals, kind),
+        Kind.view(~globals, ~ctx, kind),
       ],
     )
   | LivelitEntry({name, expansion_t, _}) =>
@@ -69,11 +71,14 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
   };
 };
 
-let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
+let ctx_view =
+    (~globals, ~scope_ctx: option(Language.Ctx.t)=?, ctx: Language.Ctx.t)
+    : Node.t => {
+  let scope_ctx = Option.value(scope_ctx, ~default=ctx);
   div(
     ~attrs=[clss(["context-inspector"])],
     List.map(
-      ~f=context_entry_view(~globals),
+      ~f=context_entry_view(~globals, ~ctx=scope_ctx),
       ctx
       |> Language.Ctx.filter_shadowed
       |> Language.Ctx.filter_stepper_filter_variables
@@ -81,14 +86,17 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
       |> List.rev,
     ),
   );
+};
 
-let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) =>
-  Language.Info.ctx_of(ci)
+let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) => {
+  let ctx = Language.Info.ctx_of(ci);
+  ctx
   |> Language.Ctx.filter_shadowed
   |> Language.Ctx.filter_stepper_filter_variables
   |> (x => x.entries)
   |> List.rev
-  |> List.map(~f=context_entry_view(~globals));
+  |> List.map(~f=context_entry_view(~globals, ~ctx));
+};
 
 let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
   let clss =
