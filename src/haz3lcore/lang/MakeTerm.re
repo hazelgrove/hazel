@@ -1864,6 +1864,7 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
         axiom(~instantiation=(var, inst), Left, equality)
       | (F(Compound(ProofAlgebrite)), [Exp(e)]) => ret(AlgebriteStep(e))
       | (F(Compound(ProofEval)), []) => ret(EvalStep)
+      | (F(Compound(ProofEvaluate)), []) => ret(Evaluate)
       | (F(Compound(ProofFocus)), [Exp(selector), Proof(body)]) =>
         ret(
           Focus({

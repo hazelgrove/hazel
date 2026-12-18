@@ -226,6 +226,7 @@ and proof =
   /* `algebra <replacement> end` */
   | ProofAlgebrite(exp)
   | ProofEval
+  | ProofEvaluate
   /* `at <selector> [index <n>] do <proof> end`, <n> counting from 0 */
   | ProofFocus(option(int), exp, proof)
   /* `cases <scrut> | <pat> => <proof> ... end` */

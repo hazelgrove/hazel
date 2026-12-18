@@ -7,6 +7,7 @@ type cls =
   | AxiomStep
   | AlgebriteStep
   | EvalStep
+  | Evaluate
   | Focus
   | Cases
   | Induction
@@ -65,6 +66,7 @@ let rec cls_of_term: Grammar.proof_term('a) => cls =
   | Have(_, _, _, _) => Have
   | Alias(_, _, _) => Alias
   | EvalStep => EvalStep
+  | Evaluate => Evaluate
   | Focus(_) => Focus;
 
 /* The docs panel's title for a step: what the user types for it. */
@@ -88,6 +90,7 @@ let show_cls: cls => string =
   | Have => "have"
   | Parens => "Parenthesized proof"
   | EvalStep => "step"
+  | Evaluate => "evaluate"
   | Focus => "at";
 
 /* Ignores parens and projectors, as `Exp.fast_equal` does. */
@@ -109,7 +112,8 @@ let children = (p: t): list(t) =>
   | MultiHole(_)
   | AxiomStep(_)
   | AlgebriteStep(_)
-  | EvalStep => []
+  | EvalStep
+  | Evaluate => []
   | Seq(p1, p2) => [p1, p2]
   | Focus({body, _})
   | Parens(body)
@@ -137,6 +141,7 @@ let rec has_hole = (p: t): bool =>
   | AxiomStep(_)
   | AlgebriteStep(_)
   | EvalStep
+  | Evaluate
   | Focus(_)
   | Cases(_)
   | Induction(_)
@@ -206,7 +211,8 @@ let rec args_have_hole = (p: t): bool => {
   | AxiomStep({equality, instantiation, direction: _}) =>
     exp(equality) || inst(instantiation)
   | AlgebriteStep(e) => exp(e)
-  | EvalStep => false
+  | EvalStep
+  | Evaluate => false
   | Focus({selector, _}) => exp(selector)
   | Cases(scrut, cases) =>
     exp(scrut) || List.exists(~f=((case_pat, _)) => pat(case_pat), cases)

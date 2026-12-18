@@ -1173,6 +1173,7 @@ module View = {
       ++ (ProofSyntax.exp_to_name(equality) |> Option.value(~default=""))
     | AlgebriteStep(_) => "algebra"
     | EvalStep => "step"
+    | Evaluate => "evaluate"
     | Focus(_) =>
       Rows.single_step(step)
       |> Option.value_map(~default="focus", ~f=justification)
@@ -2421,6 +2422,7 @@ module View = {
         | AxiomStep(_)
         | AlgebriteStep(_)
         | EvalStep
+        | Evaluate
         | Cases(_)
         | Induction(_)
         | Forall(_)

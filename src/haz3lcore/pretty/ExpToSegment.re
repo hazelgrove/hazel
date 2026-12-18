@@ -388,6 +388,7 @@ let external_precedence_proof = (p: Proof.t) =>
   | AxiomStep(_)
   | AlgebriteStep(_)
   | EvalStep
+  | Evaluate
   | Focus(_)
   | Cases(_, _)
   | Induction(_, _) => Precedence.max
@@ -1212,7 +1213,8 @@ and parenthesize_proof =
     })
     |> rewrap
   | AlgebriteStep(e) => AlgebriteStep(go_exp(e)) |> rewrap
-  | EvalStep => proof
+  | EvalStep
+  | Evaluate => proof
   | Focus({index, selector, body}) =>
     Focus({
       index,
@@ -3697,6 +3699,7 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     let+ e = exp_to_pretty(~settings, e);
     wrap(p, [mk_form(ProofAlgebrite, id, [e])]);
   | EvalStep => p_just(wrap(p, [mk_form(ProofEval, id, [])]))
+  | Evaluate => p_just(wrap(p, [mk_form(ProofEvaluate, id, [])]))
   | Focus({index, selector, body}) =>
     let+ sel = exp_to_pretty(~settings, selector)
     and+ index =
