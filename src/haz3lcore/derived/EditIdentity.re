@@ -18,7 +18,9 @@ and same_piece = (a: Piece.t, b: Piece.t): bool =>
        a new instance onto an old one merely because they print alike. */
     | (Projector(_), Projector(_)) =>
       Id.equal(Piece.id(a), Piece.id(b)) && Piece.equal(a, b)
-    | _ => false
+    /* every kind is named, so a new kind of piece fails to compile here
+       until it is given its own rule above */
+    | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => false
     }
   )
 and same_content_children = (a, b) =>
@@ -60,7 +62,9 @@ and reuse_piece = (old: Piece.t, fresh: Piece.t): Piece.t =>
         ...b,
         children: List.map2_exn(a.children, b.children, ~f=reuse),
       })
-    | _ => fresh
+    /* named for the same reason as in same_piece: a new kind of piece
+       must say here whether its children can be reused */
+    | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => fresh
     };
   };
 
@@ -75,7 +79,9 @@ let index = (seg: Segment.t): Id.Map.t(Piece.t) => {
         let acc = Id.Map.set(acc, ~key=Piece.id(p), ~data=p);
         switch (p) {
         | Tile(t) => List.fold(t.children, ~init=acc, ~f=add)
-        | _ => acc
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => acc
         };
       },
     );
@@ -94,14 +100,11 @@ let restore = (before: Segment.t, after: Segment.t): Segment.t => {
     | _ =>
       switch (p) {
       | Tile(t) =>
-        let children = List.map(t.children, ~f=seg);
-        List.for_all2_exn(children, t.children, ~f=phys_equal)
-          ? p
-          : Tile({
-              ...t,
-              children,
-            });
-      | _ => p
+        let t' = Tile.map_children(seg, t);
+        phys_equal(t', t) ? p : Tile(t');
+      | Grout(_)
+      | Projector(_)
+      | Secondary(_) => p
       }
     };
   let next = seg(after);
