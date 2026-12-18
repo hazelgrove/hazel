@@ -6,13 +6,13 @@ fetch() {
   mkdir "$temp/$1"
   curl -fsSL --retry 3 "https://codeload.github.com/hazelgrove/hazel/tar.gz/$2" | tar -xz --strip-components=1 -C "$temp/$1"
 }
+fetch exp 003843e50c773cb4115891fb9c432ce5127b15d5
 if [ "${1:-}" = engines ]; then
   fetch revised 3eae1f1591998a60888d2a746c58af9c2de5fe3c
   builds=(revised current)
 else
   builds=(dev old fixed mod)
   fetch old 7ea25679cfccecff4ede679dd297127633a2b00d
-fetch exp 003843e50c773cb4115891fb9c432ce5127b15d5
 fetch fix 460f67767f773932dbd7c9536f86e8d48dea84e6
 fetch mod 6103a927accab1f916c0cec6c743e875be6dda06
 fi
