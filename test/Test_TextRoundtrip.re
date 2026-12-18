@@ -547,6 +547,11 @@ let edited_grout_cases = [
     ~keyword_sorts=false,
     "let x : (Int Bool) = 1 in x",
   ),
+  edited_grout_fast_case(
+    ~name="typ: in an unparenthesized tuple alias",
+    ~keyword_sorts=false,
+    "type t = Int, Bool String in 1",
+  ),
   edited_grout_fast_case(~name="tpat: alias binder", "type a b = Int in 1"),
   edited_grout_fast_case(
     ~name="all sorts in one program",
@@ -556,9 +561,10 @@ let edited_grout_cases = [
 
 /* Fast and slow loads agree on everything the editor writes: programs
    typed through the simulated-typing parser (operator holes in every
-   sort), saved as text, then loaded both ways. A few of these still
-   load on the slow path (an unparenthesized tuple type, an `->` molded
-   as Any), so this does not require the fast path; EditedGrout does. */
+   sort), saved as text, then loaded both ways. Each must load on the
+   fast path. Unlike EditedGrout, molds are not compared: after a type
+   hole the editor can mold an `->` as Any (`let x : Int Bool -> Int`),
+   which the reload reads as the type arrow it is. */
 let fast_slow_case = typed =>
   test_case(
     typed,
@@ -569,6 +575,10 @@ let fast_slow_case = typed =>
         Util.StringUtil.strip_final_newline(
           PersistentZipper.persist(z).backup_text,
         );
+      switch (FastParse.parsed_of_text(~root=Sort.Exp, text)) {
+      | Error(why) => fail("persisted text bailed to the slow path: " ++ why)
+      | Ok(_) => ()
+      };
       switch (PersistentZipper.parse_text(~source="test", ~root=Exp, text)) {
       | None => fail("parse_text returned None")
       | Some(z') => check_fast_matches_slow(text, z')
@@ -638,6 +648,15 @@ let fast_slow_cases =
       "type t = Int Bool -> String in 1",
       "type t = (Int, Bool String) in 1",
       "type t = Int, Bool String in 1",
+      "type t = [Int, Bool String] in 1",
+      "use Int, Bool String in 1",
+      "f@<Int, Bool String>",
+      "type t = x=Int, y=Bool in 1",
+      "type t = [x=Int, y=Bool] in 1",
+      "type t = x=Int, y=Bool String in 1",
+      "type t = Int -> Bool, String in 1",
+      "type t = Int, Bool -> String in 1",
+      "type t = Int -> Bool, String String in 1",
       "type t = [Int Bool] in 1",
       "type t = + A + B C in 1",
       "type t = A + B C in 1",
