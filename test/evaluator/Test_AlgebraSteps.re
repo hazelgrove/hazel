@@ -96,6 +96,20 @@ let unknown_tests = [
       ),
     )
   ),
+  test_case(
+    "a call whose result type doesn't depend on its argument is an unknown",
+    `Quick,
+    () =>
+    check(
+      string,
+      "Proven",
+      "Proven",
+      status(
+        "t",
+        "type T = + A + B in let fst = fun (x, y) -> x in let code = fun t -> case t | A => 0 | B => 1 end in theorem t = forall p: (T, T) -> code(fst(p)) + 0 == code(fst(p)) proof algebra true end in t",
+      ),
+    )
+  ),
   test_case("an unknown carries its domain condition", `Quick, () =>
     check(
       string,
