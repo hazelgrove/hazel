@@ -389,6 +389,57 @@ let tests = (
         );
       },
     ),
+    /* One handle given twice in one call is the same term, with the same
+       node ids, in both places (2809/F4) */
+    test_case(
+      "one handle twice in one call counts as two values",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        let tot = "let tot = fun xs -> case xs | [] => 0 | x :: t => x + tot(t) end in ";
+        check(
+          string,
+          "as both arguments",
+          "36",
+          json(
+            call(value(tot ++ "fun (xs, ys) -> tot(xs) + tot(ys)"), [h, h]),
+          ),
+        );
+        check(
+          string,
+          "as both fields of a labeled record",
+          "36",
+          json(
+            call(
+              value(
+                tot ++ "fun r : (a = [Int], b = [Int]) -> tot(r.a) + tot(r.b)",
+              ),
+              [HazelLibCore.js_object([("a", h), ("b", h)])],
+            ),
+          ),
+        );
+        check(
+          string,
+          "as two elements of a typed list",
+          "36",
+          json(
+            call(
+              value(
+                tot
+                ++ "fun ps : [[Int]] -> case ps | a :: b :: _ => tot(a) + tot(b) | _ => 0 end",
+              ),
+              [HazelLibCore.js_array([h, h])],
+            ),
+          ),
+        );
+        check(
+          string,
+          "handed back as a pair",
+          "[[5,6,7],[5,6,7]]",
+          json(call(value("fun (xs, ys) -> (xs, ys)"), [h, h])),
+        );
+      },
+    ),
     /* a handle is converted with no type, and read at the parameter's type
        where a call has one, as the JS value would have been (^ticket(736)) */
     test_case(
