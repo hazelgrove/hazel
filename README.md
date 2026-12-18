@@ -58,9 +58,11 @@ This is due various [upstream library issues](https://github.com/hazelgrove/haze
 To run Hazel, you have to serve it on localhost or at some other non-file URL (you can't run it from a `file:///` URL due to browser restrictions e.g. on web workers.) 
 
 If you have `python3` on your path, you can use the built in Python server via 
-`make serve`, then navigate to `http://0.0.0.0:8000/` in your browser.
+`make serve`, then navigate to `http://localhost:8000/` in your browser.
 
-Alternatively, if you would live hot reloading, you can use `make hot` instead of `make serve`.
+Alternatively, if you would like hot reloading, you can use `make hot` instead of `make serve`. It serves on the same port, so use the same URL.
+
+Always open Hazel via `localhost` (or `127.0.0.1`), not `0.0.0.0` or a LAN IP. Browsers only treat HTTPS and `localhost` origins as secure contexts, and some features, notably reading the clipboard for Paste, are unavailable otherwise. The same applies to `make serve2`, which serves on port 8001 (`http://localhost:8001/`).
 
 Otherwise, run `make echo-html-dir` which will echo the directory that needs 
 to be served using some other server of your choice.

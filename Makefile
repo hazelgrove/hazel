@@ -1,5 +1,5 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
-SERVER="http://0.0.0.0:8000/"
+SERVER="http://localhost:8000/"
 
 .PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean setup-zarith install-hooks
 
