@@ -131,9 +131,39 @@ module M: Projector = {
     };
   };
 
-  let mode_view = (glyph, description) =>
+  /* A click on the glyph cycles the reading. Both click and dblclick stop
+     here: the browser sends click, click, dblclick for a double-click, and the
+     offside's own double-click toggle must not fire a third time. Stopping
+     click keeps the toggle from reaching ancestors' click handlers; whether
+     the caret moves is decided by pointerdown handlers, which this does not
+     touch. */
+  let mode_view = (~local, glyph, description) =>
     div(
-      ~attrs=[Attr.classes(["mode"]), Attr.title(description)],
+      ~attrs=[
+        Attr.classes(["mode"]),
+        Attr.title(description),
+        Attr.create("role", "button"),
+        Attr.create("aria-label", description),
+        Attr.tabindex(0),
+        /* Enter and Space operate a button; stop them reaching the editor's
+           key handling, which would otherwise insert a space. */
+        Attr.on_keydown(evt =>
+          switch (Key.mk(KeyDown, evt).key) {
+          | D("Enter" | " ") =>
+            Effect.Many([
+              local(ToggleDisplay),
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+            ])
+          | D(_)
+          | U(_) => Effect.Ignore
+          }
+        ),
+        Attr.on_click(_ =>
+          Effect.Many([local(ToggleDisplay), Effect.Stop_propagation])
+        ),
+        Attr.on_double_click(_ => Effect.Stop_propagation),
+      ],
       [text(glyph)],
     );
 
@@ -209,7 +239,7 @@ module M: Projector = {
               let {glyph, description, content} =
                 reading(~samples=samples_of(info), model, statics);
               [
-                mode_view(glyph, description),
+                mode_view(~local, glyph, description),
                 typ_view(
                   content,
                   info.utility,
