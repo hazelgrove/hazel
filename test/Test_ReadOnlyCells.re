@@ -1,0 +1,224 @@
+open Alcotest;
+open Haz3lcore;
+open Web;
+
+/* Read-only cells (e.g. a student's view of an exercise Prelude) must
+   navigate with the statics their cell has calculated, so that
+   statics-driven moves like go-to-definition work in them (#3033). */
+
+let settings = Settings.Model.init;
+
+/* `let a = 1 in a`, with the caret on the use of `a`. */
+let prelude: Editor.t =
+  switch (Parser.to_zipper("let a = 1 in a", ~root=Exp)) {
+  | Some(z) =>
+    let editor = Editor.Model.mk(z, ~root=Exp);
+    switch (
+      Editor.Update.update(
+        ~settings=settings.core,
+        Move(End),
+        CachedStatics.empty,
+        Language.Dynamics.Map.empty,
+        editor,
+      )
+    ) {
+    | Ok(editor) => editor
+    | Error(_) => failwith("could not move to end of fixture")
+    };
+  | None => failwith("failed to parse fixture")
+  };
+
+/* The prelude cell as a calculation would leave it: its statics computed. */
+let prelude_cell: CellEditor.Model.t = {
+  let cell = CellEditor.Model.mk(prelude);
+  {
+    ...cell,
+    editor: {
+      ...cell.editor,
+      statics:
+        CachedStatics.init(
+          ~settings=settings.core,
+          ~is_dynamic_term=false,
+          ~stitch=Fun.id,
+          ~root=Exp,
+          prelude.state.zipper,
+        ),
+    },
+  };
+};
+
+let go_to_definition: CellEditor.Update.t =
+  MainEditor(Perform(Move(Goal(BindingSiteOfIndicatedVar))));
+
+/* The caret starts at the top level, after the use of `a`;
+   go-to-definition moves it into the `let`, onto the binding of `a`. */
+let check_jumped = (editor: Editor.t) =>
+  check(
+    bool,
+    "caret moved into the let",
+    false,
+    List.is_empty(editor.state.zipper.relatives.ancestors),
+  );
+
+let insert_x: CellEditor.Update.t = MainEditor(Perform(Insert("x")));
+
+/* An edit in a read-only cell is ignored. */
+let check_unedited = (editor: Editor.t) =>
+  check(
+    string,
+    "read-only cell left unedited",
+    Editor.Model.to_string(prelude),
+    Editor.Model.to_string(editor),
+  );
+
+/* A student's code exercise, with the fixture as its prelude. */
+let code_exercise = () => {
+  let spec =
+    CodeExercise.blank_spec(
+      ~title="test",
+      ~module_name="test",
+      ~point_distribution={
+        test_validation: 1,
+        mutation_testing: 1,
+        impl_grading: 1,
+      },
+      ~required_tests=0,
+      ~provided_tests=0,
+      ~num_wrong_impls=0,
+    );
+  let model =
+    CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode=false, spec);
+  {
+    ...model,
+    editors: {
+      ...model.editors,
+      prelude,
+    },
+    cells: {
+      ...model.cells,
+      prelude: prelude_cell,
+    },
+  };
+};
+
+let update_code_exercise = (pos, action) =>
+  CodeExerciseMode.Update.update(
+    ~settings,
+    ~schedule_action=_ => (),
+    Editor(pos, action),
+    code_exercise(),
+  ).
+    model;
+
+/* A student's derivation exercise, with the fixture as both its (read-only)
+   prelude and its (editable) setup. */
+let derivation_exercise = () => {
+  let spec =
+    DerivationExercise.blank_spec(~title="test", ~module_name="test");
+  let model =
+    DerivationExerciseMode.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      spec,
+    );
+  {
+    ...model,
+    editors: {
+      ...model.editors,
+      prelude,
+      setup: prelude,
+    },
+    cells: {
+      ...model.cells,
+      prelude: prelude_cell,
+      setup: prelude_cell,
+    },
+  };
+};
+
+let update_derivation_exercise = (pos, action) =>
+  DerivationExerciseMode.Update.update(
+    ~settings,
+    ~schedule_action=_ => (),
+    Editor(pos, action),
+    derivation_exercise(),
+  ).
+    model;
+
+/* A student's theorem exercise, with the fixture as both its (read-only)
+   prelude and its (read-only) theorem. */
+let theorem_exercise_cells = (action: TheoremExerciseMode.Update.t) => {
+  let model =
+    TheoremExerciseMode.Model.of_spec(
+      TheoremExercise.blank_spec(~title="test", ~module_name="test"),
+    );
+  let model = {
+    ...model,
+    cells: {
+      ...model.cells,
+      prelude: prelude_cell,
+      theorem: prelude_cell,
+    },
+  };
+  TheoremExerciseMode.Update.update(~settings, action, model).model.cells;
+};
+
+let tests = (
+  "ReadOnlyCells",
+  [
+    test_case(
+      "go-to-definition in a student's code exercise prelude", `Quick, () =>
+      check_jumped(
+        update_code_exercise(Prelude, go_to_definition).editors.prelude,
+      )
+    ),
+    test_case(
+      "edit in a student's code exercise prelude is ignored", `Quick, () =>
+      check_unedited(update_code_exercise(Prelude, insert_x).editors.prelude)
+    ),
+    test_case(
+      "go-to-definition in a student's derivation exercise prelude", `Quick, () =>
+      check_jumped(
+        update_derivation_exercise(Prelude, go_to_definition).editors.prelude,
+      )
+    ),
+    test_case(
+      "go-to-definition in a student's derivation exercise setup", `Quick, () =>
+      check_jumped(
+        update_derivation_exercise(Setup, go_to_definition).editors.setup,
+      )
+    ),
+    test_case(
+      "edit in a student's derivation exercise prelude is ignored", `Quick, () =>
+      check_unedited(
+        update_derivation_exercise(Prelude, insert_x).editors.prelude,
+      )
+    ),
+    test_case(
+      "go-to-definition in a student's theorem exercise prelude", `Quick, () =>
+      check_jumped(
+        theorem_exercise_cells(Prelude(go_to_definition)).prelude.editor.
+          editor,
+      )
+    ),
+    test_case(
+      "edit in a student's theorem exercise prelude is ignored", `Quick, () =>
+      check_unedited(
+        theorem_exercise_cells(Prelude(insert_x)).prelude.editor.editor,
+      )
+    ),
+    test_case(
+      "go-to-definition in a student's theorem exercise theorem", `Quick, () =>
+      check_jumped(
+        theorem_exercise_cells(Theorem(go_to_definition)).theorem.editor.
+          editor,
+      )
+    ),
+    test_case(
+      "edit in a student's theorem exercise theorem is ignored", `Quick, () =>
+      check_unedited(
+        theorem_exercise_cells(Theorem(insert_x)).theorem.editor.editor,
+      )
+    ),
+  ],
+);

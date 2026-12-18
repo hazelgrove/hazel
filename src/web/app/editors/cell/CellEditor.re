@@ -22,6 +22,19 @@ module Model = {
     },
     result: EvalResult.Model.init,
   };
+
+  /* The cell with [editor] as its main editor, keeping the cell's calculated
+     statics, dynamics and context menu. Modes that keep a cell's text
+     separately from the cell use this to run an action on their own text
+     against the cell's statics. */
+  let with_editor = (editor: Editor.t, model: t): t => {
+    ...model,
+    editor: {
+      ...model.editor,
+      editor,
+    },
+  };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
@@ -56,11 +69,25 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
-  let update = (~settings, action, model: Model.t) => {
+  /* A [read_only] cell takes only selection actions (see CodeSelectable)
+     on its main editor and quietly ignores edits. Either way the action runs
+     against the cell's calculated statics, so statics-driven moves (go to
+     definition, next problem) work. */
+  let update =
+      (~settings, ~read_only=false, action, model: Model.t)
+      : Updated.t(Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
-        CodeEditable.Update.update(~settings, action, model.editor);
+        if (read_only) {
+          switch (CodeSelectable.Update.convert_action(action)) {
+          | Some(action) =>
+            CodeSelectable.Update.update(~settings, action, model.editor)
+          | None => Updated.return_quiet(model.editor)
+          };
+        } else {
+          CodeEditable.Update.update(~settings, action, model.editor);
+        };
       {
         ...model,
         editor,
