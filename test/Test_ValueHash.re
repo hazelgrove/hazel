@@ -337,6 +337,90 @@ let tests = (
       },
     ),
     test_case(
+      "a part with no hash, deep down: every block around it has none",
+      `Quick,
+      () => {
+        /* The walk keeps its own stack. A part with no hash, met several
+           blocks down, must leave each block on that stack with none, and
+           the stack empty for the next walk; a part finished before it
+           keeps its hash. */
+        let hash = Util.ValueHash.hash_of;
+        let h = option(pair(int, int));
+        let probe = () => List.init(3, ~f=i => i + 40);
+        let before = hash(probe());
+        check(bool, "the probe has a hash", true, Option.is_some(before));
+        let f = (x: int) => x + 1;
+        let sibling = List.init(3, ~f=Fn.id);
+        let inner = (2, f);
+        let mid = (sibling, inner);
+        let v = (1, mid);
+        check(bool, "the whole: no hash", false, Option.is_some(hash(v)));
+        check(
+          h,
+          "the next walk starts from an empty stack",
+          before,
+          hash(probe()),
+        );
+        check(bool, "the middle block", false, Option.is_some(hash(mid)));
+        check(bool, "the innermost", false, Option.is_some(hash(inner)));
+        check(
+          bool,
+          "a part finished before it",
+          true,
+          Option.is_some(hash(sibling)),
+        );
+        check(
+          bool,
+          "the whole, asked again",
+          false,
+          Option.is_some(hash(v)),
+        );
+        check(h, "and the stack is empty again", before, hash(probe()));
+      },
+    ),
+    test_case(
+      "a cycle has no hash, nor has any block around it",
+      `Quick,
+      () => {
+        /* A cyclic value meets itself while it is still being walked.
+           That must end the walk (not loop), leave the cycle and each
+           block around it with no hash, and the stack empty. */
+        let hash = Util.ValueHash.hash_of;
+        let h = option(pair(int, int));
+        let probe = () => List.init(3, ~f=i => i + 50);
+        let before = hash(probe());
+        let rec ones = [1, ...ones];
+        let sibling = List.init(3, ~f=Fn.id);
+        let mid = (sibling, ones);
+        let v = (1, mid);
+        check(
+          bool,
+          "around a cycle: no hash",
+          false,
+          Option.is_some(hash(v)),
+        );
+        check(
+          h,
+          "the next walk starts from an empty stack",
+          before,
+          hash(probe()),
+        );
+        check(bool, "the middle block", false, Option.is_some(hash(mid)));
+        check(bool, "the cycle itself", false, Option.is_some(hash(ones)));
+        check(
+          bool,
+          "a part finished before it",
+          true,
+          Option.is_some(hash(sibling)),
+        );
+        /* a cycle met first, with nothing around it */
+        let rec twos = [2, ...twos];
+        check(bool, "a cycle alone", false, Option.is_some(hash(twos)));
+        check(bool, "asked again", false, Option.is_some(hash(twos)));
+        check(h, "and the stack is empty again", before, hash(probe()));
+      },
+    ),
+    test_case(
       "a value of any depth has a hash: a long list",
       `Quick,
       () => {
