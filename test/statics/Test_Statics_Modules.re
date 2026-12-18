@@ -733,6 +733,55 @@ let test_two_modules_same_type_name_latest_wins =
     Some(int()),
   );
 
+/* A module keeps its own name. A type item named like the module is opened
+   beneath the module's name, so `Dir.Dir` still reads the module (2729/F18) */
+let test_module_type_named_like_module_qualified =
+  reports_errors(
+    0,
+    "A module's type named like the module: qualified names still read the module",
+    {|module Dir = { type Dir = + N + S; let opp = fun (d : Dir) -> case d | N => S | S => N end } in let d : Dir.Dir = Dir.opp(N) in d|},
+  );
+
+/* ...and its constructors are opened all the same */
+let test_module_type_named_like_module_ctrs_opened =
+  fully_consistent_typecheck(
+    "A module's type named like the module: its constructors are opened",
+    {|module Dir = { type Dir = + N + S } in let x = N in case x | N => 1 | S => 2 end|},
+    Some(int()),
+  );
+
+/* A constructor named like the module is not opened over it, so `N.x` is
+   still the module's field (2729/F20); the sum's other constructors are */
+let test_module_ctr_named_like_module_field_access =
+  fully_consistent_typecheck(
+    "A module's constructor named like the module does not shadow it",
+    {|module N = { type Dir = + N + S; let x = 1 } in let s = S in N.x|},
+    Some(int()),
+  );
+
+/* An opened type does not leave the scope of its module (2729/F19): the
+   type of the module expression is the sum itself, as with a `type` there,
+   so a use that is wrong for it is reported */
+let test_error_opened_sum_does_not_escape =
+  inconsistent_typecheck(
+    "A local module's opened sum does not escape as an unknown type",
+    {|let x = (module M = { type Dir = + N + S } in N) in x + 1|} |> parse_exp,
+  );
+
+let test_error_opened_alias_does_not_escape =
+  inconsistent_typecheck(
+    "A local module's opened alias does not escape as an unknown type",
+    {|let x = (module M = { type T = Int } in (1 : T)) in x && true|}
+    |> parse_exp,
+  );
+
+let test_opened_sum_usable_past_its_module =
+  reports_errors(
+    0,
+    "A value of a local module's opened sum is matched outside the module's scope",
+    {|let x = (module M = { type Dir = + N + S } in N) in case x | N => 1 | S => 2 end|},
+  );
+
 /* A recursive sum naming a type the module defines twice means the later
    definition, here and after the module (2729/F22): the renamed name it was
    resolved to means nothing outside the module, so it is expanded */
@@ -1300,6 +1349,12 @@ let tests = (
     test_error_module_base_type_ctrs_not_opened,
     test_error_two_modules_same_type_name_ctrs_apart,
     test_two_modules_same_type_name_latest_wins,
+    test_module_type_named_like_module_qualified,
+    test_module_type_named_like_module_ctrs_opened,
+    test_module_ctr_named_like_module_field_access,
+    test_error_opened_sum_does_not_escape,
+    test_error_opened_alias_does_not_escape,
+    test_opened_sum_usable_past_its_module,
     test_error_module_recursive_sum_names_redefined_type,
     test_module_recursive_sum_names_redefined_type,
     test_module_recursive_sum_redefined_type_not_captured,
