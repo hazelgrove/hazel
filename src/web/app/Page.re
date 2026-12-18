@@ -38,13 +38,18 @@ module Model = {
 };
 
 module Store = {
-  let load = (): Model.t => {
+  /* `link` is the place the page's address names, read once at startup
+     (`Main`). A load after that, as when imported data is read back in,
+     passes `None`: the address bar may still name the link the page was
+     opened by, and following it again would jump back to its slide, or
+     add another copy of its scratchpad. */
+  let load = (~link: option(DeepLink.place)): Model.t => {
     let globals = Globals.Model.load();
     let editors =
       Editors.Store.load(
         ~settings=globals.settings.core,
         ~instructor_mode=globals.settings.instructor_mode,
-        ~link=DeepLink.current().place,
+        ~link,
       );
     let explain_this = ExplainThisModel.Store.load();
     {
@@ -344,7 +349,7 @@ module Update = {
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_specs=TutorialSettings.lessons,
       );
-      Store.load() |> return;
+      Store.load(~link=None) |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {

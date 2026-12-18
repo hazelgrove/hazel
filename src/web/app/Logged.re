@@ -15,8 +15,8 @@ module Model = {
 
   let equal = phys_equal;
 
-  let load = () => {
-    current: History.Model.load(),
+  let load = (~link) => {
+    current: History.Model.load(~link),
     future_log: [],
     past_log: [],
     replay_messages: [],
