@@ -139,7 +139,6 @@ let put_main_editor = (~selection: pos, eds: p('a), editor: 'a): p('a) =>
 let editors = eds => [eds.your_impl, eds.hidden_tests.tests];
 
 let editor_positions = [YourImpl, HiddenTests];
-[YourImpl, HiddenTests];
 
 let positioned_editors = state =>
   List.zip_exn(editor_positions, editors(state));
@@ -153,20 +152,6 @@ let zipper_of_code = code =>
  * a transitionary (string-based) module at load time. */
 let transition: transitionary_spec => spec =
   p => map(p, zipper_of_code, zipper_of_code);
-
-/* Persistent counterpart of [spec] (see CodeExercise.persistent_spec):
- * serialized zippers with plaintext fallback; the shipped format for
- * example modules. */
-[@deriving (show({with_path: false}), sexp, yojson)]
-type persistent_spec = p(PersistentZipper.t);
-
-let of_persistent: persistent_spec => spec =
-  p =>
-    map(
-      p,
-      PersistentZipper.unpersist(~root=Exp),
-      PersistentZipper.unpersist(~root=Exp),
-    );
 
 let is_editable = (pos, ~instructor_mode) => {
   switch (pos) {
