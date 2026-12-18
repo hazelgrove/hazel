@@ -198,9 +198,11 @@ let show_counts = (c: counts): string =>
   |> List.map(~f=((sort, n)) => Printf.sprintf("%s %d", sort, n))
   |> String.concat(~sep=", ");
 
-/* Parsed as FastParse parses a slide, which keeps each node's secondary. */
+/* Parsed as FastParse parses a slide, which keeps each node's secondary,
+   and makes the projectors the text invokes. */
 let parse = (text: string): option(Exp.t) =>
   Haz3lcore.FastParse.of_text(
+    ~materialize=Haz3lcore.Triggers.invoked_projector,
     ~root=Exp,
     text |> Util.StringUtil.trim_leading |> Util.StringUtil.strip_final_newline,
   )
