@@ -1,0 +1,79 @@
+# Floating Point Numbers #
+
+# Float is the type of numbers with a fractional part #
+# A float literal has a decimal point, as in 0.5 or 2. #
+let half = 0.5 in
+let two = 2. in
+# Where a Float is expected, a whole number literal is a Float too #
+let three : Float = 3 in
+
+# Float operators end in a dot, so Int and Float arithmetic never mix silently #
+^^probe((half *. two +. three, 7. /. 2., 2. **. 10.));
+
+# Floats are shown with six digits after the decimal point #
+# Floats are binary fractions, so most decimals are close approximations #
+^^probe(0.1 +. 0.2);
+^^probe(0.1 +. 0.2 ==. 0.3);
+# To compare computed floats, check that they are close instead #
+^^probe(abs_float((0.1 +. 0.2) -. 0.3) <. 0.000001);
+# Values too small for six digits still show as 0.000000 but are not zero #
+let tiny = 1. /. 10000000. in
+^^probe(tiny);
+^^probe(tiny >. 0.);
+
+# Special values: infinity, neg_infinity and nan, short for not a number #
+# They are shown as inf, -inf and nan #
+^^probe((infinity, neg_infinity, nan));
+
+# Float division by zero gives one of these values instead of an error #
+# This follows the IEEE floating point standard, like most languages #
+^^probe((1. /. 0., -1. /. 0., 0. /. 0.));
+# Int division by zero is an error, and so is a float remainder by zero #
+^^probe(1 / 0);
+^^probe(float_mod(1., 0.));
+# A remainder has the sign of the first argument #
+^^probe((float_mod(7.5, 2.), float_mod(-7.5, 2.)));
+
+# Floats have two zeros, 0.0 and -0.0, which divide differently #
+^^probe((1. /. 0., 1. /. -0.));
+
+# Hazel has two equality operators for floats #
+# ==. is numeric equality: the two zeros are equal, and nan equals nothing, not even itself #
+^^probe((0. ==. -0., nan ==. nan, nan !=. nan));
+# == asks whether two values are the same value, as it does for every type #
+# So 0.0 and -0.0 differ, since they divide differently, and nan is the same as nan #
+^^probe((0. == -0., nan == nan));
+# Use ==. for arithmetic, and is_nan to check for nan #
+^^probe(is_nan(0. /. 0.));
+
+# Every ordering comparison involving nan is false #
+^^probe((nan <. 1., nan >. 1., nan <=. nan, nan >=. nan));
+# So not less than is not the same as greater or equal when nan is involved #
+^^probe((!(nan <. 1.), nan >=. 1.));
+# For ordering the two zeros are equal: neither is less #
+^^probe((-0. <. 0., -0. <=. 0.));
+
+# round goes to the nearest whole number, and halves round away from zero #
+^^probe((round(2.5), round(-2.5), round(0.5), round(2.4)));
+# Other languages differ: JavaScript rounds -2.5 to -2, and Python rounds halves to even, so 2.5 to 2 #
+# So a formula copied from another language can give a different answer here #
+# floor always rounds down, and ceil always rounds up #
+^^probe((floor(-2.5), ceil(-2.5)));
+
+# float_min and float_max give nan if either argument is nan, so a bad value is not silently dropped #
+^^probe((float_min(nan, 1.), float_max(1., nan)));
+# They count -0.0 as smaller than 0.0, so the answer does not depend on argument order #
+^^probe((float_min(0., -0.), float_max(-0., 0.)));
+# float_clamp keeps a value between two bounds, and also passes nan through #
+^^probe((float_clamp(5., 0., 1.), float_clamp(-0., 0., 1.), float_clamp(nan, 0., 1.)));
+
+# Converting between Int and Float is always explicit #
+^^probe(float_of_int(7) /. 2.);
+# int_of_float drops the fractional part, rounding toward zero, like Int division #
+^^probe((int_of_float(2.9), int_of_float(-2.9), -7 / 2));
+# Round first to get the nearest Int #
+^^probe(int_of_float(round(2.5)));
+# int_of_float needs a finite number, so check is_finite first #
+^^probe((is_finite(1.5), is_finite(infinity), is_finite(nan)));
+
+¿
