@@ -3,8 +3,8 @@
    The list itself lives in index.html (an inline script and the
    #load-timeline element, inside #container's loading screen), so that it
    starts at navigation, before this code is even downloaded. Bonsai's first
-   frame replaces the loading screen; the script then moves the list to
-   document.body, so that it outlives it. Main.re calls [phase] at each
+   frame replaces the loading screen; with the performance HUD on (?hud), the
+   script then moves the list to document.body, so that it outlives it. Main.re calls [phase] at each
    step of the boot: the call ends the running phase and starts the next one.
    Outside the page (tests, the worker) there is no hazelLoadPhase, and
    nothing happens. */

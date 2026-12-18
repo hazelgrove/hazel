@@ -90,7 +90,8 @@
 /* The load's phases and their times, under the nut (index.html). Placed
    below the "loading" label without taking space in its column, so the nut
    stays centred as the list grows. Once the editor replaces the loading
-   screen, it moves to the page's corner (.done) and fades (.fade). */
+   screen, and only with the performance HUD on (?hud), it moves to the
+   page's corner (.done) and fades (.fade). */
 
 #load-timeline {
   position: absolute;

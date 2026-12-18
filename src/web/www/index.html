@@ -64,10 +64,16 @@
          list repaints only where the page already yields (while the scripts
          download and IndexedDB is read); the rest is filled in as it happens
          and drawn with the editor's first frame. Bonsai's first frame replaces
-         the loading screen, so the list then moves to a corner of the page,
-         and fades (a click dismisses it). It is also kept as data on
-         window.hazelLoadTimeline and logged once as a table. Times are ms
-         after navigation (performance.now). -->
+         the loading screen and the list with it; the list is always kept as
+         data on window.hazelLoadTimeline. Times are ms after navigation
+         (performance.now).
+
+         With the performance HUD on, the finished list also moves to a
+         corner of the page and fades (a click dismisses it), and is logged
+         once as a table. The HUD's flag is the frame-rate HUD's: ?hud in the
+         address turns it on for that page and ?hud=off off; with neither, it
+         is on when the frame-rate HUD is showing at the first frame (its
+         #fps-hud box, which the Flags slide's `hud` switch brings up). -->
     <script>
       (function () {
         var T = (window.hazelLoadTimeline = {
@@ -78,6 +84,13 @@
         var el = document.getElementById("load-timeline");
         var loading = document.querySelector("#container .loading");
         if (!el || !loading || !window.performance) return;
+        var hudParam = new URLSearchParams(location.search).get("hud");
+        var hudForced = hudParam === null ? null : !/^(off|0|false|no)$/i.test(hudParam);
+        var hudOn = function () {
+          if (hudForced !== null) return hudForced;
+          var box = document.getElementById("fps-hud");
+          return !!box && box.style.display !== "none";
+        };
         var secs = function (ms) { return (ms / 1000).toFixed(1) + " s"; };
         var current = function () { return T.phases[T.phases.length - 1]; };
         var row = function (cls, name, time) {
@@ -122,12 +135,13 @@
           T.phases.push({ name: name, start: t, ms: null });
           render();
         };
-        var finish = function () {
+        var finish = function (hud) {
           var t = performance.now();
           close(t);
           T.total = t;
           T.done = true;
           clearInterval(timer);
+          if (!hud) return;
           render();
           console.table(T.phases.map(function (p) {
             return { phase: p.name, "start (s)": +(p.start / 1000).toFixed(2), "time (s)": +(p.ms / 1000).toFixed(2) };
@@ -153,9 +167,14 @@
           if (document.body.contains(loading)) return;
           watch.disconnect();
           window.hazelLoadPhase("drawing");
-          el.classList.add("done");
-          document.body.appendChild(el);
-          requestAnimationFrame(finish);
+          /* Without the HUD the list has gone with the loading screen, and
+             only window.hazelLoadTimeline is finished. */
+          var hud = hudOn();
+          if (hud) {
+            el.classList.add("done");
+            document.body.appendChild(el);
+          }
+          requestAnimationFrame(function () { finish(hud); });
         });
         watch.observe(document.body, { childList: true, subtree: true });
         render();

@@ -1,6 +1,7 @@
 # The loading screen's list of the load's phases (index.html, LoadTimeline.re) in headless Chrome: a release build,
 # served, opened cold; screenshots of the loading screen as the load goes and of the page once its first frame is
-# drawn, and window.hazelLoadTimeline printed. The home page only: Hazel has no URL parameter that opens a slide.
+# drawn, and window.hazelLoadTimeline printed; once plainly and once with ?hud, which shows the finished list in the
+# page's corner. The home page only: Hazel has no URL parameter that opens a slide.
 name: Loading screen timeline
 on:
   push:

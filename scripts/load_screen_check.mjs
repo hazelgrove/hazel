@@ -1,22 +1,26 @@
 // The loading screen's list of the load's phases (index.html, LoadTimeline.re), in real Chrome: open a page cold,
 // screenshot the loading screen as often as the page lets the browser draw, then the page once the editor's first
-// frame is drawn (the list in its corner), and print window.hazelLoadTimeline.
+// frame is drawn, and print window.hazelLoadTimeline. Two loads: the plain address, where the list goes with the
+// loading screen and nothing is logged, and ?hud (the performance HUD's flag), where the finished list moves to the
+// page's corner and is logged as a table.
 //   node scripts/load_screen_check.mjs http://localhost:8000 out-dir
 import fs from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 const [base, out] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
-const name = "home";
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", headless: true,
   args: ["--no-sandbox", "--window-size=1500,1000"], protocolTimeout: 900000 });
-const page = await browser.newPage();
+let failed = false;
+// Always the home page: Hazel has no URL parameter that opens a slide.
+for (const [name, url, hud] of [["home", `${base}/`, false], ["home-hud", `${base}/?hud`, true]]) {
+// Its own context, so the second load is as cold as the first (no HTTP cache, no saved state).
+const context = await browser.createBrowserContext();
+const page = await context.newPage();
 await page.setViewport({ width: 1500, height: 1000 });
 const logs = [];
 page.on("console", (m) => logs.push(`${m.type()}: ${m.text().slice(0, 300)}`));
 page.on("pageerror", (e) => logs.push("pageerror: " + String(e.message || e).slice(0, 300)));
-// Always the home page: Hazel has no URL parameter that opens a slide.
-const url = `${base}/`;
 const t0 = Date.now();
 await page.goto(url, { waitUntil: "domcontentloaded", timeout: 120000 });
 // While the page loads, a screenshot waits for the browser to draw a frame; inside the load's long tasks it cannot,
@@ -52,5 +56,11 @@ if (T && T.phases) {
 fs.writeFileSync(path.join(out, `${name}-timeline.json`), JSON.stringify({ url, shots, ...r }, null, 1));
 console.log("console:");
 for (const l of logs.slice(0, 40)) console.log("  " + l);
+await context.close();
+if (!T || !T.done) { console.log(`FAIL ${name}: the timeline never finished`); failed = true; }
+const card = r.text !== null, table = logs.some((l) => l.includes("load: first frame at"));
+if (card !== hud) { console.log(`FAIL ${name}: the corner list is ${card ? "shown" : "not shown"}`); failed = true; }
+if (table !== hud) { console.log(`FAIL ${name}: the console table is ${table ? "logged" : "not logged"}`); failed = true; }
+}
 await browser.close();
-if (!T || !T.done) process.exit(1);
+if (failed) process.exit(1);
