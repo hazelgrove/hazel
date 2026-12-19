@@ -1144,7 +1144,10 @@ and uexp_to_info_map =
           /* A module variable names its own abstract types: `M : { type T }`
              is read as `{ type T = M.T }`, rooted at the binding it is, not
              at its written name, which an older binding may have too. */
-          (Typ.strengthen(var.typ, ~path=Var(var.name) |> Typ.temp), [])
+          (
+            Typ.strengthen(ctx, var.typ, ~path=Var(var.name) |> Typ.temp),
+            [],
+          )
         };
       add(
         ~elab_term=Var(name) |> rewrap,
@@ -2011,8 +2014,33 @@ and uexp_to_info_map =
           | ModuleExp(_) => None
           };
         /* Read through the path, a member's type names the path's type
-           members (`M.x : M.T`); otherwise each member stands alone. */
-        let members = Typ.sig_members(~self=?path_of(e1_elab), s);
+           members (`M.x : M.T`). Any other module expression, `(M : S)` or
+           `make()`, is read as if bound to a fresh name for the projection
+           alone: a member's type names that name's members, and leaving
+           its scope each one it cannot name, an abstract member, is an
+           escaped type of its own, never `?` (Typ.avoid). */
+        let (members, outside) =
+          switch (path_of(e1_elab)) {
+          | Some(path) => (Typ.sig_members(~self=path, s), Fn.id)
+          | None =>
+            let site = Exp.rep_id(e1);
+            let (inner, root) =
+              Typ.bind_var(
+                ctx,
+                ~name="_",
+                ~id=site,
+                ~typ=info_e1.elab_syn_ty,
+                (),
+              );
+            (
+              Typ.sig_members(~self=Var(root) |> Typ.temp, s),
+              Typ.avoid(
+                inner,
+                ~escape_to=EscapesAt(site),
+                ~escaping=[root],
+              ),
+            );
+          };
         let labels = Sig.value_names(members);
         let label_child = label_child(~cls=Cls.Exp(ModuleMember));
         let dot = (~marks=?, ~message=?, ~elab_syn_ty, child) =>
@@ -2028,14 +2056,16 @@ and uexp_to_info_map =
         | Label(name) =>
           switch (Sig.find_value(members, name)) {
           | Some(ty) =>
+            let ty = outside(ty);
             label_child(~marks=[], ~elab_syn_ty=ty, labels, m)
-            |> dot(~elab_syn_ty=ty)
+            |> dot(~elab_syn_ty=ty);
           | None when Sig.has_hole_item(Sig.items(s)) =>
             label_child(~marks=[], ~elab_syn_ty=unknown, labels, m)
             |> dot(~elab_syn_ty=unknown)
           | None =>
             let (mark, message) =
-              switch (Sig.find_type_def(members, name)) {
+              /* A type member, manifest or abstract, named as a value. */
+              switch (Sig.find_type(members, name)) {
               | Some(_) => (
                   Mark.ModuleMemberIsType(name),
                   Message.ModuleMemberIsType(name),
@@ -2255,7 +2285,7 @@ and uexp_to_info_map =
         switch (Ctx.lookup_var(ctx, name)) {
         | Some({typ, name: bound, _}) =>
           let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
-          let typ = Typ.strengthen(typ, ~path=Var(bound) |> Typ.temp);
+          let typ = Typ.strengthen(ctx, typ, ~path=Var(bound) |> Typ.temp);
           let (info, elab_term, m) =
             add(
               ~elab_term=Var(name) |> rewrap,
@@ -2411,7 +2441,8 @@ and uexp_to_info_map =
              scope is a fresh one at every call, so two calls of the same
              function return incomparable types. Deriving the identity from
              this application's id keeps it stable across passes. */
-          let ty_out = Typ.freshen_escaped(~site=Exp.rep_id(uexp), ty_out);
+          let ty_out =
+            Typ.freshen_escaped(~site=Exp.rep_id(uexp), ctx, ty_out);
           let (arg, arg_elab, m) = go(~ana=ty_in, ~coercible=true, arg, m);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
@@ -2456,9 +2487,17 @@ and uexp_to_info_map =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       switch (option_name) {
       | Some(_) =>
+        /* Generativity, as for a function's application: an abstract type
+           that escaped the type function's body is a fresh one at every
+           instantiation. */
         add(
           ~elab_term,
-          ~elab_syn_ty=Typ.open_with(arg_ty, ty_body),
+          ~elab_syn_ty=
+            Typ.freshen_escaped(
+              ~site=Exp.rep_id(uexp),
+              ctx,
+              Typ.open_with(arg_ty, ty_body),
+            ),
           ~marks=[],
           ~co_ctx=fn.co_ctx,
           ~probe_targets=fn.probe_targets,
@@ -2509,7 +2548,20 @@ and uexp_to_info_map =
         let num_args = List.length(args);
         switch (MatchedTyp.args(ctx, ty_in, num_args)) {
         | Ok(ty_ins) =>
-          let ((args_infos, args_elabs), m) = map_m_go(m, ty_ins, args);
+          /* Each supplied argument is a coercion site, as an ordinary
+             application's argument is. */
+          let ((args_infos, args_elabs), m) = {
+            let (pairs, m) =
+              map_m2(
+                (ana, e, m) =>
+                  go(~ana, ~coercible=true, e, m)
+                  |> (((e, elab, m)) => ((e, elab), m)),
+                ty_ins,
+                args,
+                m,
+              );
+            (List.unzip(pairs), m);
+          };
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
           let arg_probe_targets =
@@ -3657,27 +3709,39 @@ and uexp_to_info_map =
              the signature does not declare are not marked here and stay:
              the module's own add() seals them away at a coercion site
              (Typ.coercion) and reports the mismatch anywhere else. */
+          /* So is an abstract member of a missing sub-module, which a
+             later member's type may go through (`Inner.T`). */
+          let rec unknown_abstract = (item: Sig.t): Sig.t =>
+            switch (item.term) {
+            | SigTypeAbstract(tp) => {
+                ...item,
+                term: (SigType(tp, Unknown(Internal) |> Typ.temp): Sig.term),
+              }
+            | SigLet(_)
+            | SigModule(_) =>
+              Sig.map_typ(
+                ty =>
+                  switch (Typ.term_of(ty)) {
+                  | Sig(Closed(items)) => {
+                      ...ty,
+                      term:
+                        Sig(Closed(ClosedSig.map(unknown_abstract, items))),
+                    }
+                  | _ => ty
+                  },
+                item,
+              )
+            | SigType(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => item
+            };
           let with_missing =
             sealed
-            @ (
-              ModuleHelpers.missing_items(~ana_items, sealed)
-              |> List.map(~f=(item: Sig.t) =>
-                   switch (item.term) {
-                   | SigTypeAbstract(tp) => {
-                       ...item,
-                       term: (
-                         SigType(tp, Unknown(Internal) |> Typ.temp): Sig.term
-                       ),
-                     }
-                   | SigType(_)
-                   | SigLet(_)
-                   | SigModule(_)
-                   | Invalid(_)
-                   | EmptyHole
-                   | MultiHole(_) => item
-                   }
-                 )
-            );
+            @ List.map(
+                ~f=unknown_abstract,
+                ModuleHelpers.missing_items(~ana_items, sealed),
+              );
           (
             sealed,
             missing_marks,

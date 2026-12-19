@@ -213,6 +213,16 @@ let test_signature_hole_member_projected =
     )
   );
 
+/* A deferred application's supplied module argument is sealed. */
+let test_deferred_application_seals_argument =
+  test_case(
+    "A deferred application seals a supplied module argument", `Quick, () => {
+    parse_and_evaluate_test(
+      "{ let x = 1 }",
+      {|let f = fun (m : { let x : Int }, y : Int) -> m in f({ let x = 1; let extra = true }, _)(2)|},
+    )
+  });
+
 /* Sealing applies to sub-modules declared in the signature */
 let test_sealing_nested =
   test_case("Sealing applies to a sub-module member", `Quick, () => {
@@ -795,6 +805,7 @@ let tests = (
     test_sealing_keeps_extras_under_a_signature_hole,
     test_signature_hole_member_projected,
     test_sealing_nested,
+    test_deferred_application_seals_argument,
     test_pattern_binding_sealed,
     test_sealing_hole_item,
     test_sealing_keeps_shadowed_type_mention,

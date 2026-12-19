@@ -174,18 +174,20 @@ let newest_tvar_or_var =
 
 /* How many binders of types being walked are open in ctx (see
    Typ.open_binder): each is numbered by how many were open before it, so
-   the newest has the highest number. */
+   the newest has the highest number. A value bound while walking a type
+   (the members of a signature being compared, Typ.coercion) is numbered
+   the same way. */
 let open_level = (ctx: t): int =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry({name, _}) =>
+      | TVarEntry({name, _})
+      | VarEntry({name, _}) =>
         switch (TyVar.site(name)) {
         | Some(Opened(n)) => Some(n + 1)
         | Some(Builtin | Binder(_))
         | None => None
         }
-      | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,

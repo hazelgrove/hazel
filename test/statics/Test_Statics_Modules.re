@@ -1999,7 +1999,7 @@ let test_unsealed_module_stays_transparent =
 /* Known gaps: these fail until the gap is fixed. */
 
 /* A sealed manifest member defined as an abstract one is as abstract as
-   it, so M.x : M.U is not a Bool. Today it is consistent with any type. */
+   it, so M.x : M.U is not a Bool. */
 let test_error_sealed_alias_of_abstract_member_stays_abstract =
   inconsistent_typecheck(
     "A sealed `type U = T` is as abstract as T",
@@ -2010,9 +2010,8 @@ b|}
   );
 
 /* A variable bound to a module variable shares its abstract types, as
-   `module N = M` and `let m = M` do for a sealed module. Today
-   strengthening reaches only the module variable's own uses, so t.T is not
-   s.T. */
+   `module N = M` and `let m = M` do for a sealed module: strengthening reads
+   through the signature alias `S`, so t.T is s.T. */
 let test_let_alias_of_module_variable_shares_abstract_type =
   fully_consistent_typecheck(
     "let t = s shares s's abstract type",
@@ -2023,9 +2022,8 @@ s.f(t.x)|},
     Some(int()),
   );
 
-/* A module variable has its strengthened type, so it fits a signature
-   naming its own abstract type. Today the ascription checks it at the
-   declared type. */
+/* A module variable has its strengthened type, read through its
+   signature alias, so it fits a signature naming its own abstract type. */
 let test_module_variable_fits_its_strengthened_signature =
   fully_consistent_typecheck(
     "A module variable fits a signature naming its own abstract type",
@@ -2184,12 +2182,13 @@ let test_error_missing_member_through_alias =
   );
 
 /* Only a path can name an abstract member; projecting from any other
-   expression of the signature's type yields `?`. */
-let test_non_path_projection_is_unknown =
+   expression of the signature's type yields an escaped type of its own,
+   still abstract, never `?`. */
+let test_non_path_projection_escapes =
   fully_consistent_typecheck(
-    "An abstract member projected from a non-path is unknown",
+    "An abstract member projected from a non-path is an escaped type",
     sealed_m ++ {|(M : { type T; let x : T }).x|},
-    Some(unknown(Internal)),
+    Some(escaped("_.T")),
   );
 
 let test_error_unknown_member_on_sealed =
@@ -4713,6 +4712,444 @@ let test_module_items_sharing_an_id =
     },
   );
 
+/* ===== ABSTRACTION SAFETY ===== */
+
+/* A manifest member defined by an abstract sibling is that sibling, read
+   through the same path: `M.U` is `M.T`, abstract, not `?`. */
+let alias_m = {|module M : { type T; type U = T; type V = U; type L = [U]; type P = (U, Int); let x : T; let get : T -> Int; let get_l : L -> Int; let get_p : P -> Int } = { type T = Int; type U = T; type V = U; type L = [U]; type P = (U, Int); let x = 1; let get = fun t -> t; let get_l = fun l -> 0; let get_p = fun p -> 0 } in |};
+
+let test_error_manifest_alias_of_abstract_member =
+  inconsistent_typecheck(
+    "A manifest alias of an abstract member is as opaque as the member",
+    alias_m ++ {|M.get((true : M.U))|} |> parse_exp,
+  );
+
+let test_error_manifest_alias_chain_of_abstract_member =
+  inconsistent_typecheck(
+    "A chain of manifest aliases of an abstract member stays opaque",
+    alias_m ++ {|M.get((true : M.V))|} |> parse_exp,
+  );
+
+let test_error_manifest_alias_in_list_of_abstract_member =
+  inconsistent_typecheck(
+    "An abstract member under a list alias stays opaque",
+    alias_m ++ {|M.get_l(([true] : M.L))|} |> parse_exp,
+  );
+
+let test_error_manifest_alias_in_tuple_of_abstract_member =
+  inconsistent_typecheck(
+    "An abstract member under a tuple alias stays opaque",
+    alias_m ++ {|M.get_p(((true, 1) : M.P))|} |> parse_exp,
+  );
+
+let test_error_manifest_alias_of_abstract_member_is_not_int =
+  inconsistent_typecheck(
+    "A manifest alias of an abstract member is not its representation",
+    alias_m ++ {|let y : M.U = M.x in y + 1|} |> parse_exp,
+  );
+
+let test_manifest_alias_of_abstract_member_is_member =
+  fully_consistent_typecheck(
+    "A manifest alias of an abstract member is the member",
+    alias_m
+    ++ {|let u : M.U = M.x in let v : M.V = u in M.get(v) + M.get_l([v]) + M.get_p((u, 1))|},
+    Some(int()),
+  );
+
+let test_manifest_alias_of_abstract_parameter_member =
+  fully_consistent_typecheck(
+    "A manifest alias of an abstract parameter member is the member's path",
+    {|fun (m : { type T; type U = T; let x : T }) -> let y : m.U = m.x in 1|},
+    Some(
+      arrow(
+        sig_([abs_("T"), type_("U", var("T")), val_("x", var("T"))]),
+        int(),
+      ),
+    ),
+  );
+
+let test_error_manifest_alias_through_sub_module =
+  inconsistent_typecheck(
+    "A manifest alias in a sub-module of an outer abstract member stays opaque",
+    {|fun (m : { type T; module P : { type U = T; let x : U } }) -> (true : m.P.U)|}
+    |> parse_exp,
+  );
+
+let test_manifest_alias_through_sub_module_is_member =
+  fully_consistent_typecheck(
+    "A sub-module's alias of an outer abstract member is the outer member",
+    {|fun (m : { type T; let get : T -> Int; module P : { type U = T; let x : U } }) -> m.get(m.P.x)|},
+    Some(
+      arrow(
+        sig_([
+          abs_("T"),
+          val_("get", arrow(var("T"), int())),
+          mod_("P", sig_([type_("U", var("T")), val_("x", var("U"))])),
+        ]),
+        int(),
+      ),
+    ),
+  );
+
+/* A projection from a module expression that is no path: each abstract
+   member it reaches is an escaped type of that projection, so it is not
+   its representation, and two projections do not share it. */
+let make_tx = {|let make = fun () -> ({ type T = Int; let x = 1; let get = fun t -> t } : { type T; let x : T; let get : T -> Int }) in |};
+
+let test_error_non_path_sealed_projection_is_not_int =
+  inconsistent_typecheck(
+    "A sealed module's abstract member projected from an ascription is not Int",
+    sealed_m ++ {|(M : { type T; let x : T }).x + 1|} |> parse_exp,
+  );
+
+let test_error_application_projection_is_not_int =
+  inconsistent_typecheck(
+    "A generative function's abstract member projected from a call is not Int",
+    make_tx ++ {|make().x + 1|} |> parse_exp,
+  );
+
+let test_application_projection_escapes =
+  fully_consistent_typecheck(
+    "An abstract member projected from a call is an escaped type",
+    make_tx ++ {|make().x|},
+    Some(escaped("_.T")),
+  );
+
+let test_error_application_projections_are_distinct =
+  inconsistent_typecheck(
+    "Two projections from calls have distinct abstract types",
+    make_tx ++ {|make().get(make().x)|} |> parse_exp,
+  );
+
+let test_error_non_path_projection_through_sibling =
+  inconsistent_typecheck(
+    "A non-path projection typed by a sibling's abstract member is not Int",
+    {|module A = { module Inner : { type T; let v : T } = { type T = Int; let v = 1 }; let y = Inner.v } in
+(A : { module Inner : { type T; let v : T }; let y : Inner.T }).y + 1|}
+    |> parse_exp,
+  );
+
+let test_non_path_manifest_projection_is_definition =
+  fully_consistent_typecheck(
+    "A non-path projection of a manifest member is its definition",
+    {|({ type T = Int; let x = 1 } : { type T = Int; let x : T }).x + 1|},
+    Some(int()),
+  );
+
+/* Width coercion reads a path through a sibling (`Inner.T`) as the
+   coerced module's own sibling: abstract there, it is opaque. */
+let error_width_sibling = {|module A = { module Inner : { type T; let get : T -> Int } = { type T = Int; let get = fun t -> t }; let y = true; let extra = 0 } in
+module B : { module Inner : { type T; let get : T -> Int }; let y : Inner.T } = A in
+B.Inner.get(B.y)|};
+
+let test_error_width_coercion_keeps_abstract_sibling =
+  inconsistent_typecheck(
+    "Width coercion does not forget a member's dependency on an abstract sibling",
+    error_width_sibling |> parse_exp,
+  );
+
+let test_error_width_coercion_keeps_abstract_sibling_marked =
+  has_mark_test(
+    "Width coercion to a sibling's abstract type is a mismatch at the coercion",
+    error_width_sibling,
+    fun
+    | Language.Mark.ExpectationMismatch(_)
+    | Language.Mark.ModuleTypeMemberMismatch(_) => true
+    | _ => false,
+  );
+
+let test_error_width_coercion_keeps_abstract_sibling_reordered =
+  inconsistent_typecheck(
+    "Width coercion keeps an abstract sibling whatever the module's member order",
+    {|module A = { let extra = 0; module Inner : { type T; let get : T -> Int } = { type T = Int; let get = fun t -> t }; let y = true } in
+module B : { module Inner : { type T; let get : T -> Int }; let y : Inner.T } = A in
+B.Inner.get(B.y)|}
+    |> parse_exp,
+  );
+
+let test_error_width_coercion_keeps_nested_abstract_sibling =
+  inconsistent_typecheck(
+    "Width coercion keeps an abstract sibling of a nested sub-module",
+    {|module A = { module Outer = { module Inner : { type T; let get : T -> Int } = { type T = Int; let get = fun t -> t }; let y = true; let extra = 0 } } in
+module B : { module Outer : { module Inner : { type T; let get : T -> Int }; let y : Inner.T } } = A in
+B.Outer.Inner.get(B.Outer.y)|}
+    |> parse_exp,
+  );
+
+let test_error_width_coercion_from_parameter_sibling =
+  inconsistent_typecheck(
+    "Width coercion of a parameter's member typed by its abstract sibling to a concrete type",
+    {|fun (a : { module Inner : { type T }; let y : Inner.T; let extra : Int }) -> (a : { module Inner : { type T }; let y : Bool })|}
+    |> parse_exp,
+  );
+
+let test_width_coercion_keeps_abstract_sibling_ok =
+  fully_consistent_typecheck(
+    "Width coercion accepts a member of its abstract sibling's type",
+    {|module A = { module Inner : { type T; let x : T; let get : T -> Int } = { type T = Int; let x = 1; let get = fun t -> t }; let y = Inner.x; let extra = 0 } in
+module B : { module Inner : { type T; let x : T; let get : T -> Int }; let y : Inner.T } = A in
+B.Inner.get(B.y)|},
+    Some(int()),
+  );
+
+let test_width_coercion_through_manifest_sibling_ok =
+  fully_consistent_typecheck(
+    "Width coercion sees through a sibling the module defines",
+    {|module A = { module Inner = { type T = Int; let get = fun (t : Int) -> t }; let y = 1; let extra = 0 } in
+module B : { module Inner : { type T; let get : T -> Int }; let y : Inner.T } = A in
+B.Inner.get(B.y)|},
+    Some(int()),
+  );
+
+let test_width_coercion_of_parameter_sibling_ok =
+  fully_consistent_typecheck(
+    "Width coercion of a parameter keeps its member typed by its sibling",
+    {|fun (a : { module Inner : { type T; let get : T -> Int }; let y : Inner.T; let extra : Int }) -> let b = (a : { module Inner : { type T; let get : T -> Int }; let y : Inner.T }) in b.Inner.get(b.y)|},
+    Some(
+      arrow(
+        sig_([
+          mod_(
+            "Inner",
+            sig_([abs_("T"), val_("get", arrow(var("T"), int()))]),
+          ),
+          val_("y", prod_projection(var("Inner"), label("T"))),
+          val_("extra", int()),
+        ]),
+        int(),
+      ),
+    ),
+  );
+
+/* Type application is generative as function application is: an abstract
+   type escaping a type function's body is a new one at each
+   instantiation, while one it captured from outside is kept. */
+let make_poly = {|let make = typfun A -> (let m = ({ type T = Int; let x = 1; let get = fun t -> t } : { type T; let x : T; let get : T -> Int }) in (m.x, m.get)) in |};
+
+let test_error_type_applications_are_generative =
+  inconsistent_typecheck(
+    "Two instantiations of a type function have distinct escaped types",
+    make_poly
+    ++ {|let (ax, aget) = make@<Int> in let (bx, bget) = make@<Bool> in bget(ax)|}
+    |> parse_exp,
+  );
+
+let test_error_same_type_applications_are_generative =
+  inconsistent_typecheck(
+    "Two instantiations at the same type have distinct escaped types",
+    make_poly
+    ++ {|let (ax, aget) = make@<Int> in let (bx, bget) = make@<Int> in bget(ax)|}
+    |> parse_exp,
+  );
+
+let test_type_application_joins_with_itself =
+  fully_consistent_typecheck(
+    "One instantiation's escaped type is its own",
+    make_poly ++ {|let (ax, aget) = make@<Int> in aget(ax)|},
+    Some(int()),
+  );
+
+let captured_escape = {|let (x, get) = (let m = ({ type T = Int; let x = 1; let get = fun t -> t } : { type T; let x : T; let get : T -> Int }) in (m.x, m.get)) in |};
+
+let test_type_application_keeps_captured_escape =
+  fully_consistent_typecheck(
+    "A type function's captured escaped type is not renewed by instantiation",
+    captured_escape ++ {|let k = typfun A -> x in get(k@<Int>)|},
+    Some(int()),
+  );
+
+let test_application_keeps_captured_escape =
+  fully_consistent_typecheck(
+    "A function's captured escaped type is not renewed by a call",
+    captured_escape ++ {|let k = fun () -> x in get(k())|},
+    Some(int()),
+  );
+
+let test_error_application_result_still_generative =
+  inconsistent_typecheck(
+    "A function's own escaped type is still renewed by each call",
+    {|let make = fun () -> (let m = ({ type T = Int; let x = 1; let get = fun t -> t } : { type T; let x : T; let get : T -> Int }) in (m.x, m.get)) in
+let (ax, aget) = make() in let (bx, bget) = make() in bget(ax)|}
+    |> parse_exp,
+  );
+
+/* A nested signature's own sibling shadows an enclosing one of its name:
+   `Inner.T` in `N` is `N.Inner.T`. */
+let nested_inner = {|{ module Inner : { type T = Int }; module N : { module Inner : { type T; let x : T }; let y : Inner.T } }|};
+
+let test_error_nested_sibling_not_captured_by_enclosing =
+  inconsistent_typecheck(
+    "An enclosing module does not capture a nested sibling's path",
+    "fun (m : " ++ nested_inner ++ ") -> m.N.y + 1" |> parse_exp,
+  );
+
+let test_nested_sibling_is_nested_member =
+  fully_consistent_typecheck(
+    "A nested sibling's path is the nested sibling's member",
+    "fun (m : "
+    ++ nested_inner
+    ++ ") -> let z : m.N.Inner.T = m.N.y in let w : m.N.Inner.T = m.N.Inner.x in 1",
+    Some(
+      arrow(
+        sig_([
+          mod_("Inner", sig_([type_("T", int())])),
+          mod_(
+            "N",
+            sig_([
+              mod_("Inner", sig_([abs_("T"), val_("x", var("T"))])),
+              val_("y", prod_projection(var("Inner"), label("T"))),
+            ]),
+          ),
+        ]),
+        int(),
+      ),
+    ),
+  );
+
+let test_error_nested_let_sibling_not_captured_by_enclosing =
+  inconsistent_typecheck(
+    "An enclosing module does not capture a nested let-bound sibling's path",
+    {|fun (m : { let inner : { type T = Int }; module N : { let inner : { type T; let x : T }; let y : inner.T } }) -> m.N.y + 1|}
+    |> parse_exp,
+  );
+
+let test_enclosing_sibling_seen_before_nested_shadow =
+  fully_consistent_typecheck(
+    "A nested member before its own sibling of the name sees the enclosing one",
+    {|fun (m : { module Inner : { type T = Int }; module N : { let y : Inner.T; module Inner : { type T } } }) -> m.N.y + 1|},
+    Some(
+      arrow(
+        sig_([
+          mod_("Inner", sig_([type_("T", int())])),
+          mod_(
+            "N",
+            sig_([
+              val_("y", prod_projection(var("Inner"), label("T"))),
+              mod_("Inner", sig_([abs_("T")])),
+            ]),
+          ),
+        ]),
+        int(),
+      ),
+    ),
+  );
+
+/* A deferred application's supplied arguments are coercion sites. */
+let test_deferred_application_coerces_supplied_argument =
+  fully_consistent_typecheck(
+    "A deferred application seals a supplied module argument",
+    {|let f = fun (m : { let x : Int }, y : Int) -> m.x + y in f({ let x = 1; let extra = true }, _)(2)|},
+    Some(int()),
+  );
+
+let test_deferred_application_coerces_sealing_argument =
+  fully_consistent_typecheck(
+    "A deferred application seals a supplied module to an abstract signature",
+    {|let f = fun (m : { type T; let x : T; let get : T -> Int }, y : Int) -> m.get(m.x) + y in f({ type T = Int; let x = 1; let get = fun t -> t; let extra = true }, _)(2)|},
+    Some(int()),
+  );
+
+let test_deferred_application_result_is_sealed =
+  fully_consistent_typecheck(
+    "A deferred application's sealed argument has the parameter's signature",
+    {|let f = fun (m : { let x : Int }, y : Int) -> m in f({ let x = 1; let extra = true }, _)(2)|},
+    Some(sig_([val_("x", int())])),
+  );
+
+let test_error_deferred_application_sealed_member_inaccessible =
+  inconsistent_typecheck(
+    "A deferred application's sealed argument hides its extra member",
+    {|let f = fun (m : { let x : Int }, y : Int) -> m in f({ let x = 1; let extra = true }, _)(2).extra|}
+    |> parse_exp,
+  );
+
+let test_error_deferred_application_argument_mismatch =
+  inconsistent_typecheck(
+    "A deferred application's argument lacking a member is still a mismatch",
+    {|let f = fun (m : { let x : Int }, y : Int) -> m.x + y in f({ let extra = true }, _)(2)|}
+    |> parse_exp,
+  );
+
+/* Width coercion unrolls a recursive signature alias. */
+let test_width_coercion_to_recursive_alias =
+  fully_consistent_typecheck(
+    "Width coercion to a recursive signature alias",
+    {|type S = { let x : Int; let next : () -> S } in let g = fun (m : { let x : Int; let extra : Bool; let next : () -> S }) -> let s : S = m in s.x in 1|},
+    Some(int()),
+  );
+
+let test_width_coercion_between_recursive_aliases =
+  fully_consistent_typecheck(
+    "Width coercion between recursive signature aliases",
+    {|type S = { let x : Int; let next : S } in type F = { let x : Int; let extra : Bool; let next : F } in let g = fun (m : F) -> let s : S = m in s.x in 1|},
+    Some(int()),
+  );
+
+let test_error_width_coercion_between_recursive_aliases =
+  inconsistent_typecheck(
+    "Width coercion between recursive aliases still checks each member",
+    {|type S = { let x : Int; let next : S } in type F = { let x : Bool; let extra : Bool; let next : F } in let g = fun (m : F) -> let s : S = m in s.x in 1|}
+    |> parse_exp,
+  );
+
+let test_error_width_coercion_between_recursive_aliases_deep =
+  inconsistent_typecheck(
+    "Width coercion between recursive aliases checks members past an unrolling",
+    {|type S = { let x : Int; let next : S } in type F = { let x : Int; let extra : Bool; let next : { let x : Bool; let next : F } } in let g = fun (m : F) -> let s : S = m in s.x in 1|}
+    |> parse_exp,
+  );
+
+let test_error_width_coercion_to_recursive_alias_missing_member =
+  inconsistent_typecheck(
+    "Width coercion to a recursive alias needs every member",
+    {|type S = { let x : Int; let next : () -> S } in let g = fun (m : { let extra : Bool; let next : () -> S }) -> let s : S = m in s.x in 1|}
+    |> parse_exp,
+  );
+
+let test_error_coercion_to_non_contractive_alias =
+  inconsistent_typecheck(
+    "Coercion to a non-contractive alias terminates and fails",
+    {|type S = S in let g = fun (m : { let x : Int }) -> let s : S = m in 1 in 1|}
+    |> parse_exp,
+  );
+
+/* An abstract type member named as a value is a type member, as a manifest
+   one is. */
+let test_abstract_type_member_as_value_mark =
+  single_mark_test(
+    "An abstract type member of a sub-module projected as a value is a type member",
+    {|fun (m : { module P : { type T; let x : T } }) -> m.P.T|},
+    fun
+    | Language.Mark.ModuleMemberIsType("T") => true
+    | _ => false,
+  );
+
+let test_abstract_type_member_of_non_path_as_value_mark =
+  single_mark_test(
+    "An abstract type member of a non-path projected as a value is a type member",
+    {|({ type T = Int; let x = 1 } : { type T; let x : T }).T|},
+    fun
+    | Language.Mark.ModuleMemberIsType("T") => true
+    | _ => false,
+  );
+
+let test_manifest_type_member_as_value_mark =
+  single_mark_test(
+    "A manifest type member projected as a value is a type member",
+    {|fun (m : { type T = Int; let x : T }) -> m.T|},
+    fun
+    | Language.Mark.ModuleMemberIsType("T") => true
+    | _ => false,
+  );
+
+let test_error_missing_member_still_not_found =
+  has_mark_test(
+    "A member that is neither a value nor a type is still not found",
+    {|fun (m : { type T; let x : T }) -> m.U|},
+    fun
+    | Language.Mark.ModuleMemberNotFound({name: "U", _}) => true
+    | _ => false,
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -4906,7 +5343,55 @@ let tests = (
     test_error_forward_reference_in_sig,
     test_sealing_through_abstract_path,
     test_abstract_member_checked_at_definition,
-    test_non_path_projection_is_unknown,
+    test_non_path_projection_escapes,
+    test_error_manifest_alias_of_abstract_member,
+    test_error_manifest_alias_chain_of_abstract_member,
+    test_error_manifest_alias_in_list_of_abstract_member,
+    test_error_manifest_alias_in_tuple_of_abstract_member,
+    test_error_manifest_alias_of_abstract_member_is_not_int,
+    test_manifest_alias_of_abstract_member_is_member,
+    test_manifest_alias_of_abstract_parameter_member,
+    test_error_manifest_alias_through_sub_module,
+    test_manifest_alias_through_sub_module_is_member,
+    test_error_non_path_sealed_projection_is_not_int,
+    test_error_application_projection_is_not_int,
+    test_application_projection_escapes,
+    test_error_application_projections_are_distinct,
+    test_error_non_path_projection_through_sibling,
+    test_non_path_manifest_projection_is_definition,
+    test_error_width_coercion_keeps_abstract_sibling,
+    test_error_width_coercion_keeps_abstract_sibling_marked,
+    test_error_width_coercion_keeps_abstract_sibling_reordered,
+    test_error_width_coercion_keeps_nested_abstract_sibling,
+    test_error_width_coercion_from_parameter_sibling,
+    test_width_coercion_keeps_abstract_sibling_ok,
+    test_width_coercion_through_manifest_sibling_ok,
+    test_width_coercion_of_parameter_sibling_ok,
+    test_error_type_applications_are_generative,
+    test_error_same_type_applications_are_generative,
+    test_type_application_joins_with_itself,
+    test_type_application_keeps_captured_escape,
+    test_application_keeps_captured_escape,
+    test_error_application_result_still_generative,
+    test_error_nested_sibling_not_captured_by_enclosing,
+    test_nested_sibling_is_nested_member,
+    test_error_nested_let_sibling_not_captured_by_enclosing,
+    test_enclosing_sibling_seen_before_nested_shadow,
+    test_deferred_application_coerces_supplied_argument,
+    test_deferred_application_coerces_sealing_argument,
+    test_deferred_application_result_is_sealed,
+    test_error_deferred_application_sealed_member_inaccessible,
+    test_error_deferred_application_argument_mismatch,
+    test_width_coercion_to_recursive_alias,
+    test_width_coercion_between_recursive_aliases,
+    test_error_width_coercion_between_recursive_aliases,
+    test_error_width_coercion_between_recursive_aliases_deep,
+    test_error_width_coercion_to_recursive_alias_missing_member,
+    test_error_coercion_to_non_contractive_alias,
+    test_abstract_type_member_as_value_mark,
+    test_abstract_type_member_of_non_path_as_value_mark,
+    test_manifest_type_member_as_value_mark,
+    test_error_missing_member_still_not_found,
     test_match_on_abstract_member,
     test_match_on_abstract_list,
     test_error_abstract_member_through_alias,

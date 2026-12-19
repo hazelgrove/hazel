@@ -404,8 +404,9 @@ let sig_members:
    its signature is the path's member `path.T`, so that an alias of the
    module shares its abstract types (`module N = M` gives `N.T = M.T`) and a
    member typed by T reads as `path.T`. A signature with no abstract member
-   is unchanged. */
-let strengthen: (t, ~path: t) => t;
+   is unchanged. A signature alias is read through ([ctx]) when its
+   signature has an abstract member. */
+let strengthen: (Ctx.t, t, ~path: t) => t;
 
 /* Whether a type path is rooted at a module value, as against a signature
    alias or nothing: only such a path names a module whose abstract member
@@ -431,12 +432,16 @@ type escape_to =
    that site and the path, or plain unknown. */
 let avoid: (Ctx.t, ~escape_to: escape_to, ~escaping: list(TyVar.t), t) => t;
 
-/* Give every distinct escaped abstract type in [ty] an id derived from
-   [site] and its old id, so each application site sees its own abstract
-   types (the generative reading: two calls of the same function return
-   incomparable types) while the same site stays stable across statics
-   passes, which is what keeps re-checking an elaboration type-equal. */
-let freshen_escaped: (~site: Id.t, t) => t;
+/* Give every distinct escaped abstract type in [ty], the result of an
+   application (of a function or a type function) at [site] in [ctx], an id
+   derived from [site] and its old id, so each application site sees its own
+   abstract types (the generative reading: two calls of the same function
+   return incomparable types) while the same site stays stable across
+   statics passes, which is what keeps re-checking an elaboration
+   type-equal. An escaped type the function captured rather than made is
+   kept: one held by a value in [ctx] (not only under a function's result or
+   a forall's body, which are made when applied). */
+let freshen_escaped: (~site: Id.t, Ctx.t, t) => t;
 
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
    being [outer] with some values bound: no type names one of those values

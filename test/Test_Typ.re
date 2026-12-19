@@ -3086,15 +3086,15 @@ let escaped_tests = {
         () => {
           let site1 = Id.mk_str("site1");
           let site2 = Id.mk_str("site2");
-          let f1 = Typ.freshen_escaped(~site=site1, a);
-          let f2 = Typ.freshen_escaped(~site=site2, a);
+          let f1 = Typ.freshen_escaped(~site=site1, Ctx.empty, a);
+          let f2 = Typ.freshen_escaped(~site=site2, Ctx.empty, a);
           check(opt_typ, "not the original", None, meet(a, f1));
           check(opt_typ, "not another site", None, meet(f1, f2));
           check(
             opt_typ,
             "stable for the same site",
             Some(f1),
-            meet(f1, Typ.freshen_escaped(~site=site1, a)),
+            meet(f1, Typ.freshen_escaped(~site=site1, Ctx.empty, a)),
           );
           check(
             bool,
@@ -3108,7 +3108,65 @@ let escaped_tests = {
             None,
             meet(
               F.Typ.arrow(ti, a),
-              Typ.freshen_escaped(~site=site1, F.Typ.arrow(ti, a)),
+              Typ.freshen_escaped(
+                ~site=site1,
+                Ctx.empty,
+                F.Typ.arrow(ti, a),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "freshening keeps an escape a value in scope holds",
+        `Quick,
+        () => {
+          let site = Id.mk_str("site1");
+          let holding = typ =>
+            Ctx.extend(
+              Ctx.empty,
+              VarEntry({
+                name: TyVar.of_written("v"),
+                id: Id.mk(),
+                typ,
+                custom_statics: None,
+              }),
+            );
+          check(
+            opt_typ,
+            "held directly",
+            Some(a),
+            meet(a, Typ.freshen_escaped(~site, holding(a), a)),
+          );
+          check(
+            opt_typ,
+            "held in a function's argument",
+            Some(a),
+            meet(
+              a,
+              Typ.freshen_escaped(~site, holding(F.Typ.arrow(a, ti)), a),
+            ),
+          );
+          check(
+            opt_typ,
+            "only under a function's result: made by the call",
+            None,
+            meet(
+              a,
+              Typ.freshen_escaped(~site, holding(F.Typ.arrow(ti, a)), a),
+            ),
+          );
+          check(
+            opt_typ,
+            "only under a forall's body: made by the instantiation",
+            None,
+            meet(
+              a,
+              Typ.freshen_escaped(
+                ~site,
+                holding(F.Typ.poly(F.TPat.var("A"), a)),
+                a,
+              ),
             ),
           );
         },

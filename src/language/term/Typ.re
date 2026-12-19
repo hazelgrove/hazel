@@ -530,27 +530,42 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
           switch (items) {
           | [] => []
           | [item, ...rest] =>
+            /* A nested signature's own member of the leaf's name shadows
+               it for the items after it: a type member, or a value or
+               module member, which roots the paths through it
+               (`Inner.T`). A type member's name is in scope in its own
+               definition; a value member's is not, so its own type is
+               still substituted. */
             let declares =
               switch (binder) {
               | `TypeMember =>
                 switch (item.term) {
                 | SigType({term: Var(y), _}, _)
-                | SigTypeAbstract({term: Var(y), _}) => TyVar.equal(str, y)
+                | SigTypeAbstract({term: Var(y), _}) =>
+                  TyVar.equal(str, y) ? `Type : `No
+                | SigLet(_)
+                | SigModule(_) =>
+                  switch (Sig.member_of_item(item)) {
+                  | Some(Val(x, _))
+                      when TyVar.equal(str, TyVar.of_written(x)) => `Value
+                  | Some(Val(_) | TypeManifest(_) | TypeAbstract(_))
+                  | None => `No
+                  }
                 | SigType(_)
                 | SigTypeAbstract(_)
-                | SigLet(_)
-                | SigModule(_)
                 | Invalid(_)
                 | EmptyHole
-                | MultiHole(_) => false
+                | MultiHole(_) => `No
                 }
               | `TVar
               | `Type
-              | `Var => false
+              | `Var => `No
               };
-            declares
-              ? [item, ...rest]
-              : [Sig.map_typ(go, item), ...go_items(rest)];
+            switch (declares) {
+            | `Type => [item, ...rest]
+            | `Value => [Sig.map_typ(go, item), ...rest]
+            | `No => [Sig.map_typ(go, item), ...go_items(rest)]
+            };
           };
         Sig(
           Closed(
@@ -2030,7 +2045,10 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
            abstract member's path is stuck: it is the type, when a module
            value roots it; a signature alias names no module whose member
            it could be. */
-        switch (Sig.find_type(sig_members(s), l)) {
+        /* Read through [t], so a manifest member defined by an abstract
+           sibling (`type U = T`) is that sibling of the same path,
+           `t.T`, not `?`. */
+        switch (Sig.find_type(sig_members(~self=t, s), l)) {
         | Some(TypeManifest(_, ty')) =>
           weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty')
         | Some(TypeAbstract(_)) => module_rooted(ctx, ty) ? ty : default
@@ -2096,7 +2114,9 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
     | ProdProjection(p, {term: Label(l), _}) =>
       switch (path_head(~rec_counter=rec_counter + 1, ctx, p)) {
       | Some({term: Sig(s), _}) =>
-        let members = sig_members(s);
+        /* Read through [p]: a sub-module's type names [p]'s abstract
+           members as `p.T`. */
+        let members = sig_members(~self=p, s);
         switch (Option.bind(Sig.find_value(members, l), ~f=module_type)) {
         | Some(ty) => Some(ty)
         | None =>
@@ -2141,7 +2161,7 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
     Unknown(Internal) |> rewrap;
   };
 
-let strengthen = (ty: t, ~path: t): t =>
+let strengthen_sig = (ty: t, ~path: t): t =>
   switch (term_of(ty)) {
   | Sig(Closed(items)) =>
     let (_, rewrap) = unwrap(ty);
@@ -2226,6 +2246,29 @@ let head_sig =
   | Poly(_)
   | TypeMember(_)
   | Escaped(_) => None
+  };
+
+/* [ty] as the type of the module [path] (see strengthen_sig), read through
+   a signature alias (`let s : S`), so the module's abstract types are its
+   own wherever it is named, and an alias of it shares them. A type that is
+   no signature with an abstract member is kept as written. */
+let strengthen = (ctx: Ctx.t, ty: t, ~path: t): t =>
+  switch (term_of(ty)) {
+  | Sig(_) => strengthen_sig(ty, ~path)
+  | _ =>
+    switch (head_sig(ctx, ty)) {
+    | Some(Closed(items) as s)
+        when
+          List.exists(ClosedSig.items(items), ~f=(item: Sig.t) =>
+            switch (item.term) {
+            | SigTypeAbstract(_) => true
+            | _ => false
+            }
+          ) =>
+      strengthen_sig(Sig(s) |> temp, ~path)
+    | Some(_)
+    | None => ty
+    }
   };
 
 /* The items of [ty]'s signature, if it is one, each independent. */
@@ -2402,24 +2445,90 @@ let rec avoid =
   };
 };
 
-let freshen_escaped = (~site: Id.t, ty: t): t =>
-  map_term(
-    ~f_typ=
-      (cont, ty) =>
-        switch (term_of(ty)) {
-        | Escaped({id, label}) => {
-            ...ty,
-            term:
-              Escaped({
-                id:
-                  Id.mk_str(Id.to_string(site) ++ ":" ++ Id.to_string(id)),
-                label,
-              }),
-          }
-        | _ => cont(ty)
-        },
-    ty,
-  );
+/* The escaped abstract types a value of [ty] already holds: those [ty]
+   mentions other than under a function's result or a forall's body, which
+   are made only when the function is applied. */
+let held_escapes = (ty: t): list(Grammar.escaped) => {
+  let held = ref([]);
+  let rec walk = ty =>
+    map_term(
+      ~f_typ=
+        (cont, ty) =>
+          switch (term_of(ty)) {
+          | Escaped(e) =>
+            held := [e, ...held^];
+            ty;
+          | Arrow(dom, _) =>
+            let _ = walk(dom);
+            ty;
+          | Poly(_) => ty
+          | _ => cont(ty)
+          },
+      ty,
+    );
+  let _ = walk(ty);
+  held^;
+};
+
+let mentions_escaped = (ty: t): bool => {
+  let found = ref(false);
+  let _ =
+    map_term(
+      ~f_typ=
+        (cont, ty) =>
+          switch (term_of(ty)) {
+          | Escaped(_) =>
+            found := true;
+            ty;
+          | _ => cont(ty)
+          },
+      ty,
+    );
+  found^;
+};
+
+let freshen_escaped = (~site: Id.t, ctx: Ctx.t, ty: t): t =>
+  if (!mentions_escaped(ty)) {
+    ty;
+  } else {
+    /* Captured: held by something in scope, so not made by this
+       application. */
+    let captured =
+      List.concat_map(
+        ctx.entries,
+        ~f=
+          fun
+          | Ctx.VarEntry({typ, _})
+          | ConstructorEntry({typ, _}) => held_escapes(typ)
+          | TVarEntry({kind: Singleton(def), _}) => held_escapes(def)
+          | TVarEntry({kind: Abstract, _})
+          | LivelitEntry(_) => [],
+      );
+    let is_captured = (id: Id.t) =>
+      List.exists(captured, ~f=(e: Grammar.escaped) =>
+        Id.compare(e.id, id) == 0
+      );
+    map_term(
+      ~f_typ=
+        (cont, ty) =>
+          switch (term_of(ty)) {
+          | Escaped({id, _}) when is_captured(id) => ty
+          | Escaped({id, label}) => {
+              ...ty,
+              term:
+                Escaped({
+                  id:
+                    Id.mk_str(
+                      Id.to_string(site) ++ ":" ++ Id.to_string(id),
+                    ),
+                  label,
+                }),
+            }
+          | _ => cont(ty)
+          },
+      ty,
+    );
+  };
 
 let leave_scope =
     (~escape_to: escape_to, ~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
@@ -3268,56 +3377,138 @@ let rec meet =
   };
 };
 
-let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
+/* Coercions met on the way here, each a pair of weak head normal forms one
+   of which is recursive, and unrolled to be compared: met again, the pair
+   holds coinductively (as in [meet]). The depth bounds a chain of
+   unrollings that never repeats a pair. */
+let max_coercion_unrollings = 64;
+
+let rec coercion =
+        (~seen: list((t, t))=[], ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
   switch (meet(ctx, to_, from)) {
   | Some(_) as r => r
   | None =>
-    switch (
-      term_of(weak_head_normalize(ctx, from)),
-      term_of(weak_head_normalize(ctx, to_)),
-    ) {
-    | (Parens(f), _) => coercion(ctx, ~from=f, ~to_)
-    | (_, Parens(t)) => coercion(ctx, ~from, ~to_=t)
+    let from_whnf = weak_head_normalize(ctx, from);
+    let to_whnf = weak_head_normalize(ctx, to_);
+    switch (term_of(from_whnf), term_of(to_whnf)) {
+    | (Parens(f), _) => coercion(~seen, ctx, ~from=f, ~to_)
+    | (_, Parens(t)) => coercion(~seen, ctx, ~from, ~to_=t)
     | (TupLabel({term: ExplicitNonlabel, _}, f), _) =>
-      coercion(ctx, ~from=f, ~to_)
+      coercion(~seen, ctx, ~from=f, ~to_)
     | (_, TupLabel({term: ExplicitNonlabel, _}, t)) =>
-      coercion(ctx, ~from, ~to_=t)
+      coercion(~seen, ctx, ~from, ~to_=t)
+    /* A recursive signature alias coerces through its unrolling. A pair
+       already being compared holds; a non-contractive type has no
+       unrolling and coerces only where it meets. */
+    | (Rec(_), _)
+    | (_, Rec(_)) =>
+      if (List.exists(seen, ~f=((f, t)) =>
+            equal(f, from_whnf) && equal(t, to_whnf)
+          )) {
+        Some(to_);
+      } else if (List.length(seen) >= max_coercion_unrollings) {
+        None;
+      } else {
+        let* from' = unroll(from_whnf);
+        let* to' = unroll(to_whnf);
+        let+ _ =
+          coercion(
+            ~seen=[(from_whnf, to_whnf), ...seen],
+            ctx,
+            ~from=from',
+            ~to_=to',
+          );
+        to_;
+      }
     | (Sig(Closed(f)), Sig(Closed(t))) =>
-      sig_sub(ctx, ~from=f, ~to_=t) ? Some(to_) : None
+      sig_sub(~seen, ctx, ~from=f, ~to_=t) ? Some(to_) : None
     | (Sig(Open(_)), _)
     | (_, Sig(Open(_))) => raise(Sig.OpenSignature)
     | (Prod(fs), Prod(ts)) when List.length(fs) == List.length(ts) =>
       let+ tys =
-        List.map2_exn(~f=(f, t) => coercion(ctx, ~from=f, ~to_=t), fs, ts)
+        List.map2_exn(
+          ~f=(f, t) => coercion(~seen, ctx, ~from=f, ~to_=t),
+          fs,
+          ts,
+        )
         |> OptUtil.sequence;
       Prod(tys) |> temp;
     | (TupLabel(lf, f), TupLabel(lt, t)) =>
       let* l = meet(ctx, lt, lf);
-      let+ t = coercion(ctx, ~from=f, ~to_=t);
+      let+ t = coercion(~seen, ctx, ~from=f, ~to_=t);
       TupLabel(l, t) |> temp;
     | _ => None
-    }
+    };
   }
 /* `from <: to_` for signatures: every member `to_` declares is provided by
    `from` with a type that coerces to it; members of `from` that `to_` does
-   not declare are ignored. Members are compared resolved (see
-   `resolved_items`), so neither signature's own type names are in play: a
-   type name left in a member's type is one from outside both, and is read
-   as it is. A hole item in `from` stands for the members it lacks. */
+   not declare are ignored. A hole item in `from` stands for the members it
+   lacks.
+
+   Both signatures are read under one set of identities for `from`'s
+   members, fresh for this comparison (numbered past every binder open in
+   [ctx], so a nested comparison's never capture these): an abstract type
+   member is a rigid type variable, a value or module member a variable
+   bound to its type in `from`. A path through a sibling (`Inner.T`), in
+   either signature, is a path through `from`'s sibling: it reduces where
+   `from` defines the member, and is stuck, equal to itself only, where
+   `from`'s member is abstract. Members are matched by name, in any order. */
 and sig_sub =
-    (ctx: Ctx.t, ~from: ClosedSig.t(Sig.t), ~to_: ClosedSig.t(Sig.t)): bool => {
-  let rigid = rigid_member(ClosedSig.items(from));
-  let from_items = resolved_items(~abstract=rigid, Closed(from));
+    (
+      ~seen: list((t, t)),
+      ctx: Ctx.t,
+      ~from: ClosedSig.t(Sig.t),
+      ~to_: ClosedSig.t(Sig.t),
+    )
+    : bool => {
+  let level = Ctx.open_level(ctx);
+  let type_var = name => TyVar.at(name, Opened(level));
+  let value_var = name => TyVar.at(name, Opened(level + 1));
+  let rigid = name => Var(type_var(name)) |> temp;
+  let from_values = Sig.value_names(Sig.members(ClosedSig.items(from)));
+  let root = name =>
+    List.mem(from_values, name, ~equal=String.equal)
+      ? Some(Var(value_var(name)) |> temp) : None;
+  let from_items =
+    resolved_items(~abstract=rigid, ~value=root, Closed(from));
   let from_members = Sig.members(from_items);
   let hole_from = Sig.has_hole_item(from_items);
-  /* `from`'s members are bound: a `to_` member typed by a path through a
-     sibling (`Inner.T`) means what `from` provides for that sibling, and
-     `from`'s own abstract members are rigid. */
   let ctx =
     List.fold_left(
-      ~f=(ctx, item) => fst(bind_sig_item(ctx, item)),
+      ~f=
+        (ctx, m: Sig.member) =>
+          switch (m) {
+          | TypeAbstract(name) =>
+            Ctx.extend_tvar(
+              ctx,
+              {
+                name: type_var(name),
+                id: Id.invalid,
+                kind: Abstract,
+              },
+            )
+          | TypeManifest(name, def) =>
+            Ctx.extend_tvar(
+              ctx,
+              {
+                name: type_var(name),
+                id: Id.invalid,
+                kind: Singleton(def),
+              },
+            )
+          | Val(name, typ) =>
+            Ctx.extend(
+              ctx,
+              VarEntry({
+                name: value_var(name),
+                id: Id.invalid,
+                typ,
+                custom_statics: None,
+              }),
+            )
+          },
       ~init=ctx,
-      from_items,
+      from_members,
     );
   /* `to_`'s members typed by its abstract T are checked at `from`'s T. */
   let realized = name =>
@@ -3332,7 +3523,7 @@ and sig_sub =
     | Val(x, t_to) =>
       switch (Sig.find_value(from_members, x)) {
       | Some(t_from) =>
-        Option.is_some(coercion(ctx, ~from=t_from, ~to_=t_to))
+        Option.is_some(coercion(~seen, ctx, ~from=t_from, ~to_=t_to))
       | None => hole_from
       }
     | TypeManifest(name, d_to) =>
@@ -3349,15 +3540,12 @@ and sig_sub =
     };
   List.for_all(
     ~f=provided,
-    Sig.members(
-      resolved_items(
-        ~abstract=realized,
-        ~value=Sig.find_value(from_members),
-        Closed(to_),
-      ),
-    ),
+    sig_members(~abstract=realized, ~value=root, Closed(to_)),
   );
 };
+
+let coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
+  coercion(ctx, ~from, ~to_);
 
 let rec match_synswitch = (t1: t, t2: t) => {
   let (term1, rewrap1) = unwrap(t1);
