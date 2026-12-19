@@ -40,21 +40,23 @@
 
 ; Every module here compiles, but only those haz3ltest reaches get linked: a
 ; test file nobody references would never run (issue #2329).
+; Reuse Dune's cached refmt --print binary outputs instead of invoking refmt
+; again for every source on each change.
 
 (rule
  (alias test-linkage)
  (deps
-  (glob_files_rec *.re))
+  (glob_files_rec *.re.ml)
+  (glob_files_rec *.rei.mli))
  (action
-  (run python3 %{dep:../scripts/check_test_linkage.py} .)))
+  (pipe-stdout
+   (run ocamldep -modules %{deps})
+   (run %{exe:../scripts/check_test_linkage.exe}))))
 
-; The check's own unit tests. -B keeps __pycache__ out of _build.
-
-(rule
- (alias test-linkage)
- (deps ../scripts/check_test_linkage.py)
- (action
-  (run python3 -B %{dep:../scripts/test_check_test_linkage.py})))
+(alias
+ (name test-linkage)
+ (deps
+  (alias ../scripts/test_check_test_linkage)))
 
 (alias
  (name runtest)

@@ -1,0 +1,5 @@
+(executable
+ (name check_test_linkage))
+
+(cram
+ (deps check_test_linkage.exe))
