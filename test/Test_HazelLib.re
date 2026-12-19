@@ -465,6 +465,257 @@ let tests = (
       },
     ),
     test_case(
+      "numeric handles preserve large integers and negative zero",
+      `Quick,
+      () => {
+        let floatId = value("fun x : Float -> x");
+        let intId = value("fun x : Int -> x");
+        let large = HazelLibCore.handle_of(num(4294967296.));
+        List.iter(
+          f =>
+            check(
+              string,
+              "whole number",
+              "4294967296",
+              json(call(f, [large])),
+            ),
+          [floatId, intId, floatId],
+        );
+        let zero = num(-0.);
+        check(
+          bool,
+          "Object.is(result, -0)",
+          true,
+          Js.to_bool(
+            Js.Unsafe.fun_call(
+              Js.Unsafe.js_expr("Object.is"),
+              [|call(floatId, [HazelLibCore.handle_of(zero)]), zero|],
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "unproductive recursive types fall back at each value position",
+      `Quick,
+      () => {
+        open Language;
+        let loop =
+          Typ.temp(
+            Rec(
+              TPat.temp(Var("t")),
+              Typ.temp(Parens(Typ.temp(Var("t")))),
+            ),
+          );
+        List.iter(
+          ((ty, text)) => {
+            let raw = as_js(text);
+            List.iter(
+              j =>
+                check(
+                  string,
+                  "untyped fallback",
+                  text,
+                  json(
+                    HazelLibCore.to_js(
+                      HazelLibCore.of_js_at(~recs=[], ty, j),
+                    ),
+                  ),
+                ),
+              [raw, HazelLibCore.handle_of(raw)],
+            );
+          },
+          [(loop, "1"), (Typ.temp(List(loop)), "[1]")],
+        );
+      },
+    ),
+    test_case(
+      "a depth-25 shared handle tree stays shared",
+      `Quick,
+      () => {
+        open HazelLibCore;
+        let rec build = (depth, h) =>
+          depth == 0
+            ? h
+            : build(
+                depth - 1,
+                handle_of(
+                  js_object([
+                    ("tag", js_string("Node")),
+                    ("value", js_array([h, h])),
+                  ]),
+                ),
+              );
+        let tree = build(25, handle_of(as_js({|{"tag":"Leaf"}|})));
+        let ty =
+          switch (
+            param_type(
+              evaluated(
+                "type Tree = + Leaf + Node(Tree, Tree) in fun x : Tree -> x",
+              ),
+            )
+          ) {
+          | Some(ty) => ty
+          | None => fail("missing Tree parameter")
+          };
+        let rec shared = (depth, e: Language.Exp.t) =>
+          switch (e.term) {
+          | Ap(_, _, {term: Tuple([left, right]), _}) =>
+            check(bool, "identical children", true, left === right);
+            shared(depth - 1, left);
+          | Constructor("Leaf", _) => check(int, "depth", 0, depth)
+          | _ => fail("expected a typed tree")
+          };
+        shared(25, handle_at(~recs=[], ty, tree));
+      },
+    ),
+    test_case(
+      "snapshots reject cycles but preserve repeated JS objects",
+      `Quick,
+      () => {
+        open HazelLibCore;
+        let obj = js_object([]);
+        Js.Unsafe.set(obj, "self", obj);
+        switch (handle_of(obj)) {
+        | _ => fail("accepted cycle")
+        | exception (Js.Js_error.Exn(err)) =>
+          check(
+            bool,
+            "controlled error",
+            true,
+            contains(Js.Js_error.message(err), "cyclic"),
+          )
+        };
+        let child = as_js("[1]");
+        switch (of_js(handle_of(js_array([child, child]))).term) {
+        | ListLit([a, b]) => check(bool, "shared child", true, a === b)
+        | _ => fail("missing children")
+        };
+      },
+    ),
+    test_case(
+      "a tagged snapshot alternates between record and sum",
+      `Quick,
+      () => {
+        let obj =
+          Js.Unsafe.js_expr(
+            "({reads: 0, get tag(){this.reads++; return 'A'}, n: 3})",
+          );
+        let h = HazelLibCore.handle_of(obj);
+        let record = value("fun r : (tag = String, n = Int) -> r.n");
+        let sum =
+          value(
+            "type S = + A + B in fun x : S -> case x | A => 1 | B => 2 end",
+          );
+        List.iter(
+          ((f, expected)) =>
+            check(string, "typed reading", expected, json(call(f, [h]))),
+          [(record, "3"), (sum, "1"), (record, "3"), (sum, "1")],
+        );
+        check(int, "tag reads", 1, Js.Unsafe.get(obj, "reads"));
+        let tick =
+          HazelLibCore.js_object([
+            ("tag", HazelLibCore.handle_of(HazelLibCore.js_string("Tick"))),
+          ]);
+        let dispatch =
+          value(
+            "type E = + Tick + Stop in fun e : E -> case e | Tick => 1 | Stop => 0 end",
+          );
+        List.iter(
+          x => check(string, "nested tag", "1", json(call(dispatch, [x]))),
+          [tick, HazelLibCore.handle_of(tick)],
+        );
+      },
+    ),
+    test_case(
+      "closed payloads reuse the cache under recursive binders",
+      `Quick,
+      () => {
+        open Language;
+        let payload = Typ.temp(List(Typ.temp(Atom(Float))));
+        let cmd =
+          Typ.temp(
+            Rec(
+              TPat.temp(Var("Cmd")),
+              Typ.temp(Prod([payload, Typ.temp(Var("Cmd"))])),
+            ),
+          );
+        let h = HazelLibCore.handle_of(as_js("[1]"));
+        let expected = HazelLibCore.handle_at(~recs=[], payload, h);
+        let pair = HazelLibCore.js_array([h, num(0.)]);
+        List.iter(
+          j =>
+            switch (HazelLibCore.of_js_at(~recs=[], cmd, j).term) {
+            | Tuple([actual, _]) =>
+              check(bool, "same closed payload", true, actual === expected)
+            | _ => fail("missing payload")
+            },
+          [pair, HazelLibCore.handle_of(pair)],
+        );
+      },
+    ),
+    test_case(
+      "open payloads distinguish recursive bindings",
+      `Quick,
+      () => {
+        open Language;
+        let payload = Typ.temp(List(Typ.temp(Var("t"))));
+        let h = HazelLibCore.handle_of(as_js("[1]"));
+        let read = binder =>
+          HazelLibCore.handle_at(~recs=[("t", binder)], payload, h);
+        let floats =
+          Typ.temp(Rec(TPat.temp(Var("t")), Typ.temp(Atom(Float))));
+        let ints =
+          Typ.temp(Rec(TPat.temp(Var("t")), Typ.temp(Atom(Int))));
+        let first = read(floats);
+        switch (first.term, read(ints).term) {
+        | (
+            ListLit([{term: Atom(Float(_)), _}]),
+            ListLit([{term: Atom(Int(_)), _}]),
+          ) =>
+          check(bool, "same context", true, first === read(floats))
+        | _ => fail("mixed type contexts")
+        };
+      },
+    ),
+    test_case(
+      "wide records follow parameter order",
+      `Quick,
+      () => {
+        open Language;
+        let names = List.init(1024, i => "field" ++ string_of_int(i));
+        let obj =
+          HazelLibCore.js_object(
+            List.map(k => (k, HazelLibCore.js_string(k)), names),
+          );
+        let reversed = List.rev(names);
+        let stringType = Typ.temp(Atom(String));
+        let ty =
+          Typ.temp(
+            Prod(
+              List.map(
+                k => Typ.temp(TupLabel(Typ.temp(Label(k)), stringType)),
+                reversed,
+              ),
+            ),
+          );
+        switch (
+          HazelLibCore.handle_at(~recs=[], ty, HazelLibCore.handle_of(obj)).
+            term
+        ) {
+        | Tuple(xs) =>
+          let field = (x: Exp.t) =>
+            switch (x.term) {
+            | TupLabel({term: Label(k), _}, {term: Atom(String(v)), _})
+                when k == v => k
+            | _ => fail("wrong field")
+            };
+          check(list(string), "labels", reversed, List.map(field, xs));
+        | _ => fail("missing record")
+        };
+      },
+    ),
+    test_case(
       "no key of its own makes an object a handle",
       `Quick,
       () => {
