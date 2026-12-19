@@ -102,6 +102,11 @@ module ViewCache = {
       },
     );
 
+  /* Drop the cached view for `id`, so its next render runs the projector's
+     view again (which is what re-registers per-projector runtime state such
+     as HTMLProj.Live). */
+  let forget = (id: Id.t): unit => Stdlib.Hashtbl.remove(cache, id);
+
   let hits = ref(0);
   let misses = ref(0);
   let log_frame = () => {

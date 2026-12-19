@@ -112,39 +112,165 @@ let on_pointer_prop =
 let target_of = evt =>
   evt##.currentTarget |> Js_of_ocaml.Js.Opt.get(_, _ => failwith("no target"));
 
-// Checkpoint writes are debounced per app: a model is persisted once the app
-// has been idle this long, never per message.
-let checkpoint_delay_ms = 2000.0;
-let checkpoint_timers: Stdlib.Hashtbl.t(Id.t, Js_of_ocaml.Dom_html.timeout_id) =
+/* === Live projectors ===
+ *
+ * Per projector id, what the projector looked like at its latest render (or
+ * commit): the projected expression and the closures that write back into
+ * it. Messages that arrive LATER than the render that produced them — a
+ * Delay or Random cmd firing, a checkpoint timer — read this at the moment
+ * they act, so they apply to the current expression rather than one that
+ * has since been edited, and go through the current projector closures. An
+ * entry is forgotten when its projector is deleted or leaves the screen
+ * (Page's liveness sweep); late messages for it are then dropped. */
+
+// Pending checkpoint writes, per app (see Checkpoint below).
+type pending_checkpoint = {
+  timer: Js_of_ocaml.Dom_html.timeout_id,
+  /* When the first still-unsaved transition happened. */
+  first: float,
+};
+let pending_checkpoints: Stdlib.Hashtbl.t(Id.t, pending_checkpoint) =
   Stdlib.Hashtbl.create(4);
 
-/* (Re)arm the idle timer for `id`. When it fires, ask the store for a
- * checkpoint (None if the model holds closures) and, if it differs from
- * what the projector model already carries, save it quietly — a checkpoint
- * is not an edit and must not land in the undo history. */
-let schedule_checkpoint =
-    (
-      ~id: Id.t,
-      ~current: option(string),
-      ~save: option(string) => Ui_effect.t(unit),
-    )
-    : unit => {
-  switch (Stdlib.Hashtbl.find_opt(checkpoint_timers, id)) {
-  | Some(timer) => Js_of_ocaml.Dom_html.window##clearTimeout(timer)
+let cancel_checkpoint = (id: Id.t): unit =>
+  switch (Stdlib.Hashtbl.find_opt(pending_checkpoints, id)) {
+  | Some({timer, _}) =>
+    Js_of_ocaml.Dom_html.window##clearTimeout(timer);
+    Stdlib.Hashtbl.remove(pending_checkpoints, id);
   | None => ()
   };
-  let timer =
-    Js_of_ocaml.Dom_html.window##setTimeout(
-      Js_of_ocaml.Js.wrap_callback(() => {
-        Stdlib.Hashtbl.remove(checkpoint_timers, id);
-        let checkpoint = AppBridge.checkpoint^(id);
-        if (!Option.equal(String.equal, checkpoint, current)) {
-          Bonsai.Effect.Expert.handle(save(checkpoint));
-        };
-      }),
-      checkpoint_delay_ms,
+
+module Live = {
+  type entry = {
+    /* Syntax-commit mode: the projected expression, as of the latest render
+       or (newer) the latest commit not yet rendered. */
+    exp: option(DHExp.t),
+    set_syntax: DHExp.t => Ui_effect.t(unit),
+    /* State-commit mode: the checkpoint the projector model carries, and how
+       to replace it (quietly: a checkpoint is not an edit). */
+    checkpoint: option(string),
+    save_checkpoint: option(string) => Ui_effect.t(unit),
+  };
+
+  let table: Stdlib.Hashtbl.t(Id.t, entry) = Stdlib.Hashtbl.create(8);
+
+  let register = (id: Id.t, entry: entry): unit =>
+    Stdlib.Hashtbl.replace(table, id, entry);
+
+  let lookup = (id: Id.t): option(entry) =>
+    Stdlib.Hashtbl.find_opt(table, id);
+
+  let update = (id: Id.t, f: entry => entry): unit =>
+    switch (lookup(id)) {
+    | Some(entry) => register(id, f(entry))
+    | None => ()
+    };
+
+  /* The projector is gone (or off screen): drop it and anything pending. */
+  let forget = (id: Id.t): unit => {
+    Stdlib.Hashtbl.remove(table, id);
+    cancel_checkpoint(id);
+  };
+};
+
+/* === Syntax commit ===
+ * Evaluate msg(exp) and splice the result back. A (Html, Cmd) result also
+ * runs the Cmd; msgs the Cmd produces later (Delay, Random) are resolved
+ * against the projector as it is when they arrive (`deferred_msg`). */
+let rec commit_syntax_msg =
+        (id: Id.t, entry: Live.entry, msg: DHExp.t): Ui_effect.t(unit) =>
+  switch (entry.exp) {
+  /* Syntax commit needs an expression to transform; without one there is
+     nothing to apply the msg to. */
+  | None => Ui_effect.Ignore
+  | Some(exp) =>
+    switch (MvuShape.safe_evaluate(Exp.ap(Forward, msg, exp))) {
+    | Error(err) =>
+      prerr_endline("HTMLProj: msg eval error: " ++ err);
+      Ui_effect.Ignore;
+    | Ok(result) =>
+      let (new_exp, cmd) = MvuShape.split_update_result(result);
+      /* Record the commit right away, so a msg handled before the next
+         render composes with it instead of overwriting it. */
+      Live.update(id, e =>
+        {
+          ...e,
+          exp: Some(new_exp),
+        }
+      );
+      let cmd_ctx: CmdRunner.context = {inject: deferred_msg(id)};
+      Ui_effect.Many([
+        entry.set_syntax(new_exp),
+        CmdRunner.run(cmd_ctx, cmd),
+      ]);
+    }
+  }
+/* A msg arriving after the render that scheduled it. Dropped if the
+   projector has been removed. */
+and deferred_msg = (id: Id.t, msg: DHExp.t): Ui_effect.t(unit) =>
+  switch (Live.lookup(id)) {
+  | None => Ui_effect.Ignore
+  | Some(entry) => commit_syntax_msg(id, entry, msg)
+  };
+
+/* === Checkpoints ===
+ * A state-commit app's model is persisted into the projector model, debounced
+ * per app: written once the app has been idle `idle_ms`, but at least every
+ * `max_wait_ms` while transitions keep coming (a ticking app is never idle).
+ * Scheduled on every successful transition, whatever sent the msg (see
+ * AppStore.dispatch's on_transition). */
+module Checkpoint = {
+  let idle_ms = 2000.0;
+  let max_wait_ms = 10000.0;
+
+  /* How long to wait, at `now`, when the oldest unsaved transition happened
+     at `first`. */
+  let delay = (~now: float, ~first: float): float =>
+    Float.max(0.0, Float.min(idle_ms, first +. max_wait_ms -. now));
+
+  /* Write the app's current checkpoint into its projector, if it changed.
+     Nothing to write into once the projector is gone. */
+  let flush = (id: Id.t): unit => {
+    Stdlib.Hashtbl.remove(pending_checkpoints, id);
+    switch (Live.lookup(id)) {
+    | None => ()
+    | Some(entry) =>
+      let checkpoint = AppBridge.checkpoint^(id);
+      if (!Option.equal(String.equal, checkpoint, entry.checkpoint)) {
+        Live.update(id, e =>
+          {
+            ...e,
+            checkpoint,
+          }
+        );
+        Bonsai.Effect.Expert.handle(entry.save_checkpoint(checkpoint));
+      };
+    };
+  };
+
+  let schedule = (id: Id.t): unit => {
+    let now = JsUtil.timestamp();
+    let first =
+      switch (Stdlib.Hashtbl.find_opt(pending_checkpoints, id)) {
+      | Some(pending) =>
+        Js_of_ocaml.Dom_html.window##clearTimeout(pending.timer);
+        pending.first;
+      | None => now
+      };
+    let timer =
+      Js_of_ocaml.Dom_html.window##setTimeout(
+        Js_of_ocaml.Js.wrap_callback(() => flush(id)),
+        delay(~now, ~first),
+      );
+    Stdlib.Hashtbl.replace(
+      pending_checkpoints,
+      id,
+      {
+        timer,
+        first,
+      },
     );
-  Stdlib.Hashtbl.replace(checkpoint_timers, id, timer);
+  };
 };
 
 /* The live value of the projected syntax, if the probe has recorded one.
@@ -296,28 +422,25 @@ module M: Projector = {
         SetSyntax(Exp(new_exp) |> info.utility.term_to_seg(~inline=true)),
       );
 
-    // Commit a msg: evaluate msg(model) and splice the result. A
-    // (Html, Cmd) result also runs the Cmd — Delay msgs are transforms
-    // too, so they re-enter through this same inject.
-    let rec inject_msg = (msg: DHExp.t): Ui_effect.t(unit) =>
-      switch (current_exp) {
-      /* Syntax commit needs an expression to transform; without one there is
-         nothing to apply the msg to. */
-      | None => Effect.Ignore
-      | Some(exp) =>
-        switch (MvuShape.safe_evaluate(Exp.ap(Forward, msg, exp))) {
-        | Error(err) =>
-          prerr_endline("HTMLProj: msg eval error: " ++ err);
-          Effect.Ignore;
-        | Ok(result) =>
-          switch (MvuShape.strip_wrappers(result).term) {
-          | Tuple([new_exp, cmd]) =>
-            let cmd_ctx: CmdRunner.context = {inject: inject_msg};
-            Effect.Many([set_syntax(new_exp), CmdRunner.run(cmd_ctx, cmd)]);
-          | _ => set_syntax(result)
-          }
-        }
-      };
+    /* This render's view of the projector, for msgs that act later. */
+    let live: Live.entry = {
+      exp: current_exp,
+      set_syntax,
+      checkpoint: model.checkpoint,
+      save_checkpoint: c => local_quiet(SetCheckpoint(c)),
+    };
+    Live.register(info.id, live);
+
+    // Commit a msg from this view (a DOM event): evaluate msg(model) and
+    // splice the result. Resolved through the registry, so it composes with
+    // a commit made since this view rendered; Delay msgs from the Cmd are
+    // resolved when they fire (deferred_msg).
+    let inject_msg = (msg: DHExp.t): Ui_effect.t(unit) =>
+      commit_syntax_msg(
+        info.id,
+        Live.lookup(info.id) |> Option.value(~default=live),
+        msg,
+      );
 
     // Unknown terms fall back to an embedded read-only syntax view
     let view_term = term =>
@@ -346,14 +469,11 @@ module M: Projector = {
       switch (AppBridge.current_html^(info.id)) {
       | None => message("starting app…")
       | Some(html) =>
+        /* Checkpoints are scheduled by the store on every transition
+           (Checkpoint.schedule), not here: msgs also come from
+           subscriptions and cmds. */
         let seed: HazelDOM.t = {
-          inject: msg => {
-            schedule_checkpoint(
-              ~id=info.id, ~current=model.checkpoint, ~save=c =>
-              local_quiet(SetCheckpoint(c))
-            );
-            AppBridge.dispatch^(info.id, msg);
-          },
+          inject: msg => AppBridge.dispatch^(info.id, msg),
           view_term,
           commit: HazelDOM.State,
         };

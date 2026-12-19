@@ -126,6 +126,67 @@ module Update = {
     };
   };
 
+  /* The HTML projectors on screen: those in the current editor and in the
+     editors the page shows alongside it. See AppStore.Liveness. */
+  let html_projectors = (model: Model.t): AppStore.Liveness.view => {
+    let editors = [
+      get_editor(model),
+      ...List.concat_map(get_problem_editors(model), ~f=snd),
+    ];
+    let html_ids = (ed: CodeEditable.Model.t) =>
+      Haz3lcore.Id.Map.fold(
+        ed.editor.syntax.projectors,
+        ~init=[],
+        ~f=(~key as id, ~data as p: Haz3lcore.Base.projector, acc) =>
+        switch (p.kind) {
+        | Haz3lcore.ProjectorCore.Kind.HTML => [id, ...acc]
+        | _ => acc
+        }
+      );
+    {
+      page: Editors.Model.editor_key(model.editors),
+      projectors: List.concat_map(editors, ~f=html_ids),
+    };
+  };
+
+  /* The editors and view `sweep_apps` last saw. */
+  let last_liveness: ref(option((Editors.Model.t, AppStore.Liveness.view))) =
+    ref(Stdlib.Option.none);
+
+  /* Reconcile live app state with the projectors on screen, after every
+     update (cheap when the editors are unchanged). A deleted HTML projector
+     loses its AppStore entry, which stops its subscriptions; deleted and
+     off-screen projectors lose their HTMLProj.Live state, so late msgs
+     (Delay, checkpoint timers) aimed at them are dropped. */
+  let sweep_apps = (model: Model.t): Model.t =>
+    switch (last_liveness^) {
+    | Some((editors, _)) when phys_equal(editors, model.editors) => model
+    | prev =>
+      let next = html_projectors(model);
+      last_liveness := Some((model.editors, next));
+      let {deleted, hidden}: AppStore.Liveness.change =
+        AppStore.Liveness.diff(~prev=Option.map(prev, ~f=snd), ~next);
+      List.iter(
+        deleted @ hidden,
+        ~f=id => {
+          Haz3lcore.HTMLProj.Live.forget(id);
+          ProjectorView.ViewCache.forget(id);
+        },
+      );
+      switch (deleted) {
+      | [] => model
+      | _ =>
+        Haz3lcore.AppBridge.bump();
+        {
+          ...model,
+          globals: {
+            ...model.globals,
+            apps: AppStore.sweep(~deleted, model.globals.apps),
+          },
+        };
+      };
+    };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type benchmark_action =
     | Start
@@ -318,6 +379,7 @@ module Update = {
       |> with_apps(
            _,
            AppStore.dispatch(
+             ~on_transition=Haz3lcore.HTMLProj.Checkpoint.schedule,
              ~schedule_msg=schedule_app_msg,
              ~run_cmd=run_app_cmd,
              id,
@@ -500,8 +562,6 @@ module Update = {
         explain_this,
       };
     | MakeActive(selection) =>
-      // TODO(gc): run AppStore.gc against the live syntax ids here once they
-      // are cheap to obtain; nothing reclaims store entries today.
       {
         ...model,
         selection,
@@ -631,11 +691,11 @@ module Update = {
           }
         );
       let globals = Globals.Update.calculate(color_highlights, model.globals);
-      {
+      sweep_apps({
         ...model,
         globals,
         editors,
-      };
+      });
     });
   };
 };

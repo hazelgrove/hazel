@@ -43,7 +43,11 @@ module Update = {
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
      Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. */
+     slide or mode switch. The live MVU apps are environment too: the store
+     owns running subscriptions, and a restored snapshot of it would
+     resurrect stopped ones and orphan running ones. Apps whose projectors
+     the restore removes or brings back are reclaimed or re-created by
+     Page's liveness sweep. */
   let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
     let visible_rows =
@@ -54,6 +58,7 @@ module Update = {
         ? f.visible_rows : None;
     FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
+    && phys_equal(f.apps, g.apps)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
       ? state
       : {
@@ -62,6 +67,7 @@ module Update = {
           ...g,
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
+          apps: f.apps,
           visible_rows,
         },
       };

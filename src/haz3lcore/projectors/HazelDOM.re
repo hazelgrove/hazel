@@ -144,7 +144,19 @@ let on_key = (mvu: t, handler, evt) =>
 
 // === Attribute rendering ===
 
-let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
+/* Every attribute whose name or value comes from the program goes through
+   HtmlSanitize (the DOM security boundary); a refused one renders as
+   nothing. `tag` is the element being built, for element-specific rules
+   ("" when the element has none worth knowing). */
+let checked_attr = (~tag: string, name: string, value: string): Attr.t =>
+  switch (HtmlSanitize.check_attr(~tag, name, value)) {
+  | Ok((name, value)) => Attr.create(name, value)
+  | Error(why) =>
+    prerr_endline("HazelDOM: refused " ++ why);
+    Attr.empty;
+  };
+
+let render_attr = (~tag: string="", mvu: t, d: DHExp.t): Attr.t => {
   let attr_err = (d: DHExp.t) => {
     let name =
       switch (of_constructor(d)) {
@@ -229,12 +241,12 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
     // === Links/media ===
     | ("Href", body) =>
       switch (of_string(body)) {
-      | Some(s) => Attr.href(s)
+      | Some(s) => checked_attr(~tag, "href", s)
       | None => attr_err(d)
       }
     | ("Src", body) =>
       switch (of_string(body)) {
-      | Some(s) => Attr.create("src", s)
+      | Some(s) => checked_attr(~tag, "src", s)
       | None => attr_err(d)
       }
     | ("AltText", body) =>
@@ -318,7 +330,7 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
     // === Data attributes ===
     | ("Data", p) =>
       switch (of_pair(p)) {
-      | Some((name, value)) => Attr.create("data-" ++ name, value)
+      | Some((name, value)) => checked_attr(~tag, "data-" ++ name, value)
       | None => attr_err(d)
       }
 
@@ -360,15 +372,15 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
     | ("OnInput", handler) => Attr.on_input(on_input(mvu, handler))
     | ("OnChange", handler) => Attr.on_change(on_input(mvu, handler))
 
-    // === Generic attributes (escape hatches) ===
+    // === Generic attributes (escape hatches; allowlisted) ===
     | ("Create", p) =>
       switch (of_pair(p)) {
-      | Some((k, v)) => Attr.create(k, v)
+      | Some((k, v)) => checked_attr(~tag, k, v)
       | None => attr_err(d)
       }
     | ("BoolAttr", p) =>
       switch (of_string_bool_pair(p)) {
-      | Some((k, true)) => Attr.create(k, k)
+      | Some((k, true)) => checked_attr(~tag, k, k)
       | Some((_, false)) => Attr.empty
       | None => attr_err(d)
       }
@@ -384,56 +396,9 @@ let of_error = (elide_errors: bool, mvu: t, d: DHExp.t): Node.t => {
   mvu.view_term(d);
 };
 
-/* Tags a generic Node(tag, attrs, children) creates in the SVG namespace.
-   createElement on these yields an inert HTMLUnknownElement that renders
-   nothing; createElementNS is required. Ambiguous names shared with HTML
-   (a, script, style) are deliberately absent and stay HTML. */
-let svg_tags = [
-  "svg",
-  "g",
-  "defs",
-  "symbol",
-  "use",
-  "circle",
-  "ellipse",
-  "rect",
-  "line",
-  "polyline",
-  "polygon",
-  "path",
-  "text",
-  "tspan",
-  "textPath",
-  "image",
-  "marker",
-  "pattern",
-  "mask",
-  "clipPath",
-  "linearGradient",
-  "radialGradient",
-  "stop",
-  "filter",
-  "feBlend",
-  "feColorMatrix",
-  "feComposite",
-  "feDropShadow",
-  "feFlood",
-  "feGaussianBlur",
-  "feMerge",
-  "feMergeNode",
-  "feMorphology",
-  "feOffset",
-  "feTurbulence",
-  "foreignObject",
-  "desc",
-  "title",
-  "animate",
-  "animateMotion",
-  "animateTransform",
-];
-
-let is_svg_tag = (tag: string): bool =>
-  List.mem(svg_tags, tag, ~equal=String.equal);
+/* Tags a generic Node(tag, attrs, children) creates in the SVG namespace;
+   see HtmlSanitize.svg_tags (which also decides which tags exist at all). */
+let is_svg_tag = HtmlSanitize.is_svg_tag;
 
 let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
   switch (of_constructor(d)) {
@@ -496,12 +461,25 @@ let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
       Node.img(~attrs, ());
 
     // === Node: custom element (tagName, attrs, children) ===
+    // Only allowlisted tags are built (HtmlSanitize.classify_tag); any
+    // other tag (script, style, iframe, object, ...) renders as its syntax,
+    // like any other value that isn't renderable HTML.
     | ("Node", body) =>
-      switch (node_body(mvu, body)) {
-      | Some((tag, attrs, children)) =>
-        is_svg_tag(tag)
-          ? Node.create_svg(tag, ~attrs, children)
-          : Node.create(tag, ~attrs, children)
+      switch (node_body(body)) {
+      | Some((tag, attrs, elems)) =>
+        switch (HtmlSanitize.classify_tag(tag)) {
+        | Some(kind) =>
+          let tag = HtmlSanitize.tag_name(kind);
+          let attrs = List.map(~f=render_attr(~tag, mvu), attrs);
+          let children = List.map(~f=render_elem(mvu), elems);
+          switch (kind) {
+          | Svg(_) => Node.create_svg(tag, ~attrs, children)
+          | Html(_) => Node.create(tag, ~attrs, children)
+          };
+        | None =>
+          prerr_endline("HazelDOM: refused element: " ++ tag);
+          of_error(elide_errors, mvu, d);
+        }
       | None => of_error(elide_errors, mvu, d)
       }
 
@@ -669,9 +647,10 @@ and attrs_and_string =
   };
 }
 
-// Extract (tagName, attrs, children) for custom Node element
+// Extract (tagName, attr values, child values) for custom Node element.
+// Unrendered: the tag decides whether (and how) they render at all.
 and node_body =
-    (mvu: t, body: DHExp.t): option((string, list(Attr.t), list(Node.t))) => {
+    (body: DHExp.t): option((string, list(DHExp.t), list(DHExp.t))) => {
   let body = strip_wrappers(body);
   switch (body.term) {
   | Tuple([tag_exp, attrs_exp, elems_exp]) =>
@@ -680,11 +659,7 @@ and node_body =
     let elems_exp = strip_wrappers(elems_exp);
     switch (tag_exp.term, attrs_exp.term, elems_exp.term) {
     | (Atom(String(tag)), ListLit(attrs), ListLit(elems)) =>
-      Some((
-        tag,
-        List.map(~f=render_attr(mvu), attrs),
-        List.map(~f=render_elem(mvu), elems),
-      ))
+      Some((tag, attrs, elems))
     | _ => None
     };
   | _ => None

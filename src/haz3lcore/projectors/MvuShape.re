@@ -269,6 +269,74 @@ let is_html = (d: DHExp.t): bool =>
   | None => false
   };
 
+// === Cmd values ===
+
+// All Cmd constructor names, derived from BuiltinsADT.Cmd.t like the HTML set.
+let cmd_constructor_names: list(string) = variant_names(BuiltinsADT.Cmd.t);
+
+let is_cmd_constructor = (name: string): bool =>
+  List.mem(cmd_constructor_names, name, ~equal=String.equal);
+
+// Does a constructor's elaborated type annotation allow it to be a Cmd?
+// After elaboration a constructor carries its type (Some(Some(t))): a Cmd
+// constructor's is Cmd itself (as the alias, or the unrolled Rec/Sum), or an
+// arrow into it. A user type reusing a Cmd constructor name (say
+// `+ Log(String)`) carries its own type and is NOT a Cmd. Without a type
+// (unelaborated, or free), the name alone decides.
+let rec typ_may_be_cmd = (t: Typ.t): bool =>
+  switch (t.term) {
+  | Parens(t) => typ_may_be_cmd(t)
+  | Arrow(_, ret) => typ_may_be_cmd(ret)
+  | Var(name) => String.equal(TyVar.written(name), "Cmd")
+  | Rec(_, {term: Sum(variants), _})
+  | Sum(variants) =>
+    variant_names({
+      ...t,
+      term: Sum(variants),
+    })
+    |> List.for_all(~f=is_cmd_constructor)
+  | Unknown(_) => true
+  | _ => false
+  };
+
+// Is this value a Cmd? Checked by constructor (name AND, when present, the
+// elaborated type), never by shape, so a tuple-valued model is never
+// mistaken for a (model, cmd) pair.
+let is_cmd = (d: DHExp.t): bool => {
+  let rec ctor = (d: DHExp.t) =>
+    switch (d.term) {
+    | Asc(inner, _)
+    | Closure(_, inner)
+    | Parens(inner) => ctor(inner)
+    | Ap(Forward, fn, _) => ctor(fn)
+    | Constructor(name, typ) => Some((name, typ))
+    | _ => None
+    };
+  switch (ctor(d)) {
+  | Some((name, Some(Some(t)))) =>
+    is_cmd_constructor(name) && typ_may_be_cmd(t)
+  | Some((name, _)) => is_cmd_constructor(name)
+  | None => false
+  };
+};
+
+let cmd_none: DHExp.t =
+  IdTagged.FreshGrammar.Exp.constructor("CmdNone", None);
+
+// The empty subscription: reconciling to it stops every live subscription.
+let sub_none: DHExp.t =
+  IdTagged.FreshGrammar.Exp.constructor("SubNone", None);
+
+// Split what `update` returned into (model', cmd): a pair counts as
+// (model', cmd) only if its second component is a Cmd value; anything else,
+// including a tuple-valued model like (180, 180), is the bare new model and
+// runs no command.
+let split_update_result = (result: DHExp.t): (DHExp.t, DHExp.t) =>
+  switch (strip_wrappers(result).term) {
+  | Tuple([model, cmd]) when is_cmd(cmd) => (model, cmd)
+  | _ => (result, cmd_none)
+  };
+
 // === Checkpoints ===
 //
 // Rejects terms carrying a captured environment. Functions are fine:

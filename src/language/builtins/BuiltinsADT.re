@@ -268,7 +268,9 @@ module HTML = {
         ("Br", None),
         ("Hr", Some(attrs_only())),
         // === Generic element (escape hatch) ===
-        // Node(tagName, attrs, children)
+        // Node(tagName, attrs, children). Only allowlisted HTML/SVG tags
+        // render (no script, style, iframe, object, embed, ...); see
+        // Haz3lcore.HtmlSanitize, the DOM security boundary.
         ("Node", Some(prod([string(), attrs_only(), list(var("HTML"))]))),
       ]),
     );
@@ -353,6 +355,8 @@ module HTML = {
       ("OnInput", Some(arrow(string(), unknown(Internal)))),
       ("OnChange", Some(arrow(string(), unknown(Internal)))),
       // === Generic attribute escape hatches ===
+      // Names (and URL values, also for Href/Src) are allowlisted by
+      // Haz3lcore.HtmlSanitize: no on* handlers, srcdoc, javascript: URLs...
       ("Create", Some(prod([string(), string()]))), // generic attr(name, value)
       ("BoolAttr", Some(prod([string(), bool()]))) // generic bool attr
     ]);

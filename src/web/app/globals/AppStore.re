@@ -9,8 +9,14 @@ open IdTagged.FreshGrammar;
  * re-derived whenever the program re-evaluates (see `init` rebind).
  *
  * `sub_handles` are live DOM/timer subscriptions owned by the entry: every
- * operation that changes `model` reconciles them, so subscription lifecycle
- * lives in this update path and never at render time. */
+ * operation that changes `model` reconciles them (SubManager.reconcile:
+ * unchanged subscriptions keep running with refreshed handlers), so
+ * subscription lifecycle lives in this update path and never at render time.
+ * An entry whose projector is deleted is reclaimed by `sweep`, which stops
+ * its subscriptions.
+ *
+ * `start_sub` (optional throughout) overrides how a subscription is started;
+ * tests use it to observe the lifecycle without touching the DOM. */
 
 /* Live DOM/timer handles: opaque to (de)serialization. */
 module Handles = {
@@ -63,11 +69,12 @@ let mk_inject =
   Ui_effect.Ignore;
 };
 
-// Tear down old handles, then subscribe subs_fn(model). The model snapshot
-// captured in the handler context stays fresh because every model change
-// goes through an operation that re-subscribes.
+// Reconcile the live handles with subs_fn(model). Handlers that close over
+// the model stay fresh because every model change goes through here, and
+// SubManager swaps the fresh handler into each kept subscription.
 let resubscribe =
     (
+      ~start_sub: option(Haz3lcore.SubManager.starter)=?,
       ~schedule_msg: (Id.t, DHExp.t) => unit,
       id: Id.t,
       ~model: DHExp.t,
@@ -75,19 +82,19 @@ let resubscribe =
       old_handles: list(Haz3lcore.SubManager.sub_handle),
     )
     : list(Haz3lcore.SubManager.sub_handle) => {
-  Haz3lcore.SubManager.cleanup(old_handles);
+  let ctx: Haz3lcore.SubManager.context = {
+    inject: mk_inject(~schedule_msg, id),
+  };
+  let reconcile = sub =>
+    Haz3lcore.SubManager.reconcile(~start=?start_sub, ctx, old_handles, sub);
   switch (subs_fn) {
-  | None => []
+  | None => reconcile(Haz3lcore.MvuShape.sub_none)
   | Some(subs_fn) =>
     switch (safe_eval(Exp.ap(Forward, subs_fn, model))) {
     | Error(err) =>
       prerr_endline("AppStore: subscriptions eval error: " ++ err);
-      [];
-    | Ok(sub) =>
-      let ctx: Haz3lcore.SubManager.context = {
-        inject: mk_inject(~schedule_msg, id),
-      };
-      Haz3lcore.SubManager.subscribe(ctx, sub);
+      reconcile(Haz3lcore.MvuShape.sub_none);
+    | Ok(sub) => reconcile(sub)
     }
   };
 };
@@ -98,6 +105,7 @@ let resubscribe =
 // it (live-edit keeps app state); otherwise reset to the incoming init model.
 let init =
     (
+      ~start_sub: option(Haz3lcore.SubManager.starter)=?,
       ~schedule_msg: (Id.t, DHExp.t) => unit,
       id: Id.t,
       ~source_result: DHExp.t,
@@ -136,7 +144,14 @@ let init =
     | None => []
     };
   let sub_handles =
-    resubscribe(~schedule_msg, id, ~model, ~subs_fn, old_handles);
+    resubscribe(
+      ~start_sub?,
+      ~schedule_msg,
+      id,
+      ~model,
+      ~subs_fn,
+      old_handles,
+    );
   Id.Map.set(
     store,
     ~key=id,
@@ -154,10 +169,17 @@ let init =
 };
 
 // Route a msg through the entry's update_fn: eval update(model, msg), accept
-// both `model'` and `(model', cmd)` results, run the cmd, re-derive html,
-// and reconcile subscriptions.
+// both `model'` and `(model', cmd)` results (a pair only counts as the
+// latter when its second half is a Cmd: MvuShape.split_update_result), run
+// the cmd, re-derive html, and reconcile subscriptions.
+//
+// `on_transition(id)` runs after every successful transition, whatever sent
+// the msg (DOM event, subscription, Delay/Random cmd): that is where
+// checkpoint persistence is scheduled (HTMLProj.Checkpoint.schedule).
 let dispatch =
     (
+      ~start_sub: option(Haz3lcore.SubManager.starter)=?,
+      ~on_transition: Id.t => unit=_ => (),
       ~schedule_msg: (Id.t, DHExp.t) => unit,
       ~run_cmd: (Haz3lcore.CmdRunner.context, DHExp.t) => unit,
       id: Id.t,
@@ -169,23 +191,12 @@ let dispatch =
   | None => store
   | Some(entry) =>
     try({
-      let result =
+      let (new_model, cmd) =
         eval(
           /* Model first: `update(model, action)`. */
           Exp.ap(Forward, entry.update_fn, Exp.tuple([entry.model, msg])),
         )
-        |> Haz3lcore.MvuShape.strip_wrappers;
-      let (new_model, cmd) =
-        switch (result.term) {
-        | Tuple([m, c]) => (m, c)
-        | _ =>
-          Js_of_ocaml.Firebug.console##warn(
-            Js_of_ocaml.Js.string(
-              "AppStore.dispatch: update result is not a tuple, using fallback",
-            ),
-          );
-          (result, Exp.constructor("CmdNone", None));
-        };
+        |> Haz3lcore.MvuShape.split_update_result;
       let html = eval(Exp.ap(Forward, entry.view_fn, new_model));
       // Run cmd (CmdRunner handles CmdNone as a no-op)
       let cmd_ctx: Haz3lcore.CmdRunner.context = {
@@ -194,23 +205,27 @@ let dispatch =
       run_cmd(cmd_ctx, cmd);
       let sub_handles =
         resubscribe(
+          ~start_sub?,
           ~schedule_msg,
           id,
           ~model=new_model,
           ~subs_fn=entry.subs_fn,
           entry.sub_handles,
         );
-      Id.Map.set(
-        store,
-        ~key=id,
-        ~data=
-          Entry.{
-            ...entry,
-            model: new_model,
-            html,
-            sub_handles,
-          },
-      );
+      let store =
+        Id.Map.set(
+          store,
+          ~key=id,
+          ~data=
+            Entry.{
+              ...entry,
+              model: new_model,
+              html,
+              sub_handles,
+            },
+        );
+      on_transition(id);
+      store;
     }) {
     | exn =>
       Js_of_ocaml.Firebug.console##error(
@@ -244,3 +259,56 @@ let gc = (live: Id.t => bool, store: t): t =>
   Id.Map.fold(store, ~init=store, ~f=(~key as id, ~data as _, acc) =>
     live(id) ? acc : remove(id, acc)
   );
+
+/* === Reclaiming deleted apps ===
+ *
+ * Liveness is judged from the HTML projectors of the editors on screen
+ * (`view`: which page they belong to, and the projector ids found there).
+ * Comparing consecutive views of the SAME page, a projector id that was
+ * there and no longer is has been deleted (or turned into another kind):
+ * its entry is reclaimed and its subscriptions stopped. An undo that brings
+ * the projector back simply re-creates the entry (from its checkpoint).
+ *
+ * Only disappearance is evidence: ids never seen on screen are left alone,
+ * so an app rendered somewhere `view` doesn't cover is never thrashed.
+ * Moving to another page is not deletion either: those entries stay (and
+ * keep their live state) and are only reported as `hidden`. */
+module Liveness = {
+  type view = {
+    page: string,
+    projectors: list(Id.t),
+  };
+
+  type change = {
+    /* Projectors deleted from the page: reclaim. */
+    deleted: list(Id.t),
+    /* Projectors no longer on screen because the page changed. */
+    hidden: list(Id.t),
+  };
+
+  let no_change = {
+    deleted: [],
+    hidden: [],
+  };
+
+  let diff = (~prev: option(view), ~next: view): change =>
+    switch (prev) {
+    | None => no_change
+    | Some(prev) =>
+      let now = Id.Map.of_list(List.map(next.projectors, ~f=id => (id, ())));
+      let gone = List.filter(prev.projectors, ~f=id => !Id.Map.mem(now, id));
+      String.equal(prev.page, next.page)
+        ? {
+          deleted: gone,
+          hidden: [],
+        }
+        : {
+          deleted: [],
+          hidden: gone,
+        };
+    };
+};
+
+// Reclaim the entries of deleted projectors (see Liveness).
+let sweep = (~deleted: list(Id.t), store: t): t =>
+  List.fold(deleted, ~init=store, ~f=(acc, id) => remove(id, acc));
