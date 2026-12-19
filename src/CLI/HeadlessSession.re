@@ -112,15 +112,25 @@ let open_let_holes = zipper => {
 
 /* `open_holes`: true iff the program has a structural hole — convex
  * grout (empty holes) or concave grout (operator holes) anywhere in
- * the zipped segment.  Grout is syntax, so hole markers inside string
+ * the zipped segment, or an explicit `?` hole tile, which FastParse
+ * keeps as a tile (and MakeTerm maps to a hole) rather than grout.
+ * Grout and the explicit tile are syntax, so hole markers inside string
  * literals or comments never count. */
-let has_open_holes = zipper =>
-  !
-    List.is_empty(
-      Haz3lcore.Segment.holes(
-        Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper),
-      ),
-    );
+let rec segment_has_explicit_hole = segment =>
+  List.exists(segment, ~f=piece =>
+    switch (piece) {
+    | Haz3lcore.Piece.Tile(t) =>
+      Haz3lcore.Tile.is_explicit_hole(t)
+      || List.exists(t.children, ~f=segment_has_explicit_hole)
+    | _ => false
+    }
+  );
+
+let has_open_holes = zipper => {
+  let segment = Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
+  !List.is_empty(Haz3lcore.Segment.holes(segment))
+  || segment_has_explicit_hole(segment);
+};
 
 /* Observations are bounded: an interactive session must keep answering even
  * when the program does not terminate.  Uses Hazel's own bound,

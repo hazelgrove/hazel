@@ -99,3 +99,12 @@ session "$DIR/room_shadow.hz" "$DIR/shadow_fill.ndjson"
 
 echo "== case 18: a shadowed name with only the inner binding open lists its occurrence path =="
 session "$DIR/room_shadow_inner.hz" "$DIR/shadow_inner_fill.ndjson"
+
+echo "== case 19: an explicit ? hole counts as open =="
+session "$DIR/room_qhole.hz" "$DIR/look.ndjson"
+
+echo "== case 20: a named let whose right-hand side is an explicit ? hole =="
+session "$DIR/room_qlet.hz" "$DIR/look.ndjson"
+
+echo "== case 21: a question mark inside a string literal is not an open hole =="
+session "$DIR/room_qstring.hz" "$DIR/look.ndjson"

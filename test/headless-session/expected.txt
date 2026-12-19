@@ -45,3 +45,9 @@ streaming: look + multibyte fill answered line by line; EOF exits 0
 == case 18: a shadowed name with only the inner binding open lists its occurrence path ==
 {"status":"looked","revision":0,"program":"let x = 1 in let x = ¿ in x","value":"?","open":["x#2"],"open_holes":true}
 {"status":"accepted","revision":1,"program":"let x = 1 in let x = 2 in x","value":"2","open":[],"open_holes":false}
+== case 19: an explicit ? hole counts as open ==
+{"status":"looked","revision":0,"program":"?","value":"?","open":[],"open_holes":true}
+== case 20: a named let whose right-hand side is an explicit ? hole ==
+{"status":"looked","revision":0,"program":"let x = ? in x","value":"?","open":["x"],"open_holes":true}
+== case 21: a question mark inside a string literal is not an open hole ==
+{"status":"looked","revision":0,"program":"\"?\"","value":"\"?\"","open":[],"open_holes":false}
