@@ -325,6 +325,17 @@ and resend = latest =>
     start_ack_timeout(~cold_start=false, latest);
   };
 
+/* drop the worker's resident caches for [keys] (a deleted scratchpad's),
+   and its request in flight if that evaluates one. no worker yet: none
+   are resident */
+let evict = (keys: list(key)): unit =>
+  switch (worker_ref.contents, keys) {
+  | (Some(w), [_, ..._]) =>
+    w##postMessage(Active.encode_request(ClientMessage.Evict(keys)))
+  | (None, _)
+  | (_, []) => ()
+  };
+
 /* Wall-clock cap for the whole request (including ACK wait). On expiry the
  * worker is terminated so a runaway eval cannot keep a core busy after the
  * UI has already shown Timeout. */

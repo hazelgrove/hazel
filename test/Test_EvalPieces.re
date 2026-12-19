@@ -142,6 +142,7 @@ let post =
     )
   ) {
   | Evaluate(posted) => posted
+  | Evict(_) => fail("an evaluation was posted")
   };
 };
 

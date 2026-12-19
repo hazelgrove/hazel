@@ -26,7 +26,25 @@ module Scratchpad = {
     name: string,
     kind,
     dormant: bool,
+    /* the slide's identity this session, which its name isn't (a rename
+       changes it; integrate_share can repeat it): keys its
+       worker-resident evaluation cache (worker_key). not persisted, so
+       a reload gives every slide a new one */
+    uid: int,
   };
+
+  let next_uid = ref(0);
+  let fresh_uid = (): int => {
+    next_uid := next_uid^ + 1;
+    next_uid^;
+  };
+
+  /* the worker's key for [sp]'s evaluations and their cache: stable
+     across renames, so a rename mid-evaluation neither leaves the old
+     request's callbacks riding along under an obsolete key
+     (WorkerClient.supersede) nor strands a cache under it */
+  let worker_key = (sp: t): WorkerServer.key =>
+    "scratch:" ++ string_of_int(sp.uid);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type code_persistent = {
@@ -103,6 +121,7 @@ module Scratchpad = {
         agent: Agent.Utils.init(),
       }),
     dormant: false,
+    uid: fresh_uid(),
   };
 
   let blank_code = (name: string): t =>
@@ -128,6 +147,13 @@ module Scratchpad = {
         ),
       ),
     dormant: false,
+    uid: fresh_uid(),
+  };
+
+  /* [sp] renamed: the same slide, so the same uid */
+  let rename = (name: string, sp: t): t => {
+    ...sp,
+    name,
   };
 };
 
@@ -410,6 +436,7 @@ module Persist = {
             agent: Agent.Persistent.unpersist(agent),
           }),
         dormant: false,
+        uid: Scratchpad.fresh_uid(),
       };
     | Some(DrvPersist(p)) =>
       Scratchpad.{
@@ -424,6 +451,7 @@ module Persist = {
             ),
           ),
         dormant: false,
+        uid: Scratchpad.fresh_uid(),
       }
     | None =>
       /* No persisted data for this slide. If the name matches a Drv
@@ -443,6 +471,7 @@ module Persist = {
               ),
             ),
           dormant: false,
+          uid: Scratchpad.fresh_uid(),
         }
       | None =>
         let agent =
@@ -460,10 +489,38 @@ module Persist = {
               agent,
             }),
           dormant: false,
+          uid: Scratchpad.fresh_uid(),
         };
       }
     };
   };
+
+  /* each stored slide's uid (Scratchpad.uid) this session, by prefix and
+     name: a mode switch reloads the mode from storage, and its slides
+     keep their worker caches. a rename moves the entry, a delete drops
+     it */
+  let uids: Stdlib.Hashtbl.t((string, string), int) =
+    Stdlib.Hashtbl.create(16);
+
+  let claim_uid = (prefix: string, sp: Scratchpad.t): unit =>
+    Stdlib.Hashtbl.replace(uids, (prefix, sp.name), sp.uid);
+
+  let forget_uid = (prefix: string, sp: Scratchpad.t): unit =>
+    switch (Stdlib.Hashtbl.find_opt(uids, (prefix, sp.name))) {
+    | Some(uid) when uid == sp.uid =>
+      Stdlib.Hashtbl.remove(uids, (prefix, sp.name))
+    | Some(_)
+    | None => ()
+    };
+
+  let uid_for = (prefix: string, name: string): int =>
+    switch (Stdlib.Hashtbl.find_opt(uids, (prefix, name))) {
+    | Some(uid) => uid
+    | None =>
+      let uid = Scratchpad.fresh_uid();
+      Stdlib.Hashtbl.replace(uids, (prefix, name), uid);
+      uid;
+    };
 
   let load_all =
       (
@@ -483,10 +540,19 @@ module Persist = {
       scratchpads:
         List.mapi(
           ~f=
-            (i, name) =>
-              i == current
-                ? load_scratchpad(~settings, prefix, name)
-                : Scratchpad.dormant_code(name),
+            (i, name) => {
+              let sp =
+                i == current
+                  ? load_scratchpad(~settings, prefix, name)
+                  : Scratchpad.dormant_code(name);
+              /* a repeated name (integrate_share) is another slide */
+              List.mem(List.take(names, i), name, ~equal=String.equal)
+                ? sp
+                : {
+                  ...sp,
+                  uid: uid_for(prefix, name),
+                };
+            },
           names,
         ),
     };
@@ -501,7 +567,10 @@ module Persist = {
         scratchpads:
           Util.ListUtil.put_nth(
             model.current,
-            load_scratchpad(~settings, prefix, sp.name),
+            {
+              ...load_scratchpad(~settings, prefix, sp.name),
+              uid: sp.uid,
+            },
             model.scratchpads,
           ),
       };
@@ -649,6 +718,9 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    /* the worker's word on the evaluation of the slide with this uid:
+       applied only while that slide is current */
+    | WorkerResult(int, EvalResult.Update.t)
     | RefreshStatics
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
@@ -747,8 +819,12 @@ module Update = {
       | NewDrv => Scratchpad.blank_drv(~settings, name)
       };
     let add_empty_slide = (name): Model.t => {
-      current: List.length(model.scratchpads),
-      scratchpads: model.scratchpads @ [blank(name)],
+      let sp = blank(name);
+      Persist.claim_uid(is_documentation ? "doc" : "scratch", sp);
+      {
+        current: List.length(model.scratchpads),
+        scratchpads: model.scratchpads @ [sp],
+      };
     };
     switch (is_documentation) {
     | false =>
@@ -793,15 +869,25 @@ module Update = {
     };
   };
 
-  let update =
-      (
-        ~schedule_action,
-        ~settings: Settings.t,
-        ~is_documentation: bool,
-        action: t,
-        model: Model.t,
-      ) => {
+  let rec update =
+          (
+            ~schedule_action,
+            ~settings: Settings.t,
+            ~is_documentation: bool,
+            action: t,
+            model: Model.t,
+          ) => {
     switch (action) {
+    | WorkerResult(uid, a) =>
+      List.nth_exn(model.scratchpads, model.current).uid == uid
+        ? update(
+            ~schedule_action,
+            ~settings,
+            ~is_documentation,
+            CellAction(ResultAction(a)),
+            model,
+          )
+        : model |> return_quiet
     | AgentAction(a) =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
@@ -933,15 +1019,14 @@ module Update = {
       switch (new_name) {
       | None => model |> return_quiet
       | Some(new_name) =>
+        /* the slide keeps its uid, and so its worker key: an evaluation
+           in flight is still this slide's */
+        let renamed = Scratchpad.rename(new_name, current);
+        let prefix = is_documentation ? "doc" : "scratch";
+        Persist.forget_uid(prefix, current);
+        Persist.claim_uid(prefix, renamed);
         let new_sp =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...current,
-              name: new_name,
-            },
-            model.scratchpads,
-          );
+          ListUtil.put_nth(model.current, renamed, model.scratchpads);
         Updated.return({
           ...model,
           scratchpads: new_sp,
@@ -954,6 +1039,11 @@ module Update = {
         );
       if (confirmed) {
         WorkerClient.cancel();
+        /* its evaluation cache would otherwise stay resident until the
+           worker's cap pushed it out */
+        let deleted = List.nth_exn(model.scratchpads, model.current);
+        WorkerClient.evict([Scratchpad.worker_key(deleted)]);
+        Persist.forget_uid(is_documentation ? "doc" : "scratch", deleted);
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
@@ -1011,8 +1101,10 @@ module Update = {
             ),
         };
       | Drv(_) =>
-        let new_sp =
-          Scratchpad.blank_drv(~settings=settings.core, scratchpad.name);
+        let new_sp = {
+          ...Scratchpad.blank_drv(~settings=settings.core, scratchpad.name),
+          uid: scratchpad.uid,
+        };
         {
           ...model,
           scratchpads:
@@ -1089,7 +1181,7 @@ module Update = {
     | Code({editor, agent}) =>
       let worker_request = ref([]);
       /* the worker keeps an incremental cache per key: one per scratchpad */
-      let key = "scratch:" ++ scratchpad.name;
+      let key = Scratchpad.worker_key(scratchpad);
       let queue_worker =
         Some(
           (req_value: WorkerServer.Request.value) => {
@@ -1107,8 +1199,9 @@ module Update = {
           ~stitch=x => x,
           editor,
         );
+      /* to this slide, whatever is current when the reply lands */
       let dispatch = (_key, action) =>
-        schedule_action(CellAction(ResultAction(action)));
+        schedule_action(WorkerResult(scratchpad.uid, action));
       EvalRequest.request(
         worker_request^,
         ~pos_of_key=key => key,

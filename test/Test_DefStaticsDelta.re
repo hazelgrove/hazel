@@ -323,8 +323,9 @@ let clean_heads = () => {
   );
 };
 
-/* co_union is CoCtx.union([a, b]) on the corpus's co_ctxs, order and
-   uses included */
+/* co_union is CoCtx.union([a, b]) on the corpus's co_ctxs, each name's
+   uses in order included; only the order of the names differs (co_union
+   keeps b's tail rather than rebuilding it) */
 let co_union_is_union = () => {
   let ds =
     DefStatics.calc(
@@ -353,7 +354,7 @@ let co_union_is_union = () => {
                  ~sep=",",
                  List.map(~f=(e: CoCtx.entry) => Id.str8(e.id), es),
                ),
-        co,
+        List.sort(~compare=((a, _), (b, _)) => String.compare(a, b), co),
       ),
     );
   let n = ref(0);
@@ -379,11 +380,128 @@ let co_union_is_union = () => {
   check(bool, "pairs checked", true, n^ > 100);
 };
 
+/* co_union shares b: whole when a's names are b's others, else past the
+   last of a's names that b has */
+let co_union_shares = () => {
+  let co = names =>
+    CoCtx.union(
+      List.map(
+        ~f=n => CoCtx.singleton(n, Id.mk(), Typ.fresh(Unknown(Internal))),
+        names,
+      ),
+    );
+  let b = co(["e", "d", "c", "b", "a"]);
+  let tail_shared = (r: CoCtx.t, k) =>
+    phys_equal(List.drop(r, List.length(r) - k), List.drop(b, 5 - k));
+  let disjoint = DefStatics.co_union(co(["x", "y"]), b);
+  check(bool, "disjoint: b is the tail", true, tail_shared(disjoint, 5));
+  let overlap = DefStatics.co_union(co(["x", "b"]), b);
+  check(int, "overlap: names", 6, List.length(overlap));
+  check(
+    int,
+    "overlap: b's uses of b follow a's",
+    2,
+    List.length(Option.value_exn(CoCtx.lookup(overlap, "b"))),
+  );
+  check(
+    bool,
+    "overlap: b's tail past b kept",
+    true,
+    tail_shared(overlap, 3),
+  );
+};
+
+/* n definitions, each with its own unresolved name: every suffix's free
+   names and co_ctx differ from the next one's by a name. a tail edit
+   re-sums every item, each step sharing all but O(log n) of the sum
+   below's free-name sets and all of its co_ctx (a list per sum once held
+   n(n+1)/2 names), and the result is a cold calc's and monolithic
+   statics' */
+let distinct_free_names = () => {
+  let n = 500;
+  let src =
+    String.concat(
+      List.init(n, ~f=i => Printf.sprintf("let x%d = u%d in\n", i, i)),
+    )
+    ++ "12345";
+  let calc = (~prev=?, seg) =>
+    DefStatics.calc(
+      ~settings,
+      ~prev?,
+      MakeTerm.Incr.term_of_root(~root=Exp, seg),
+    );
+  let seg0 = CorpusUtil.seg_of(src);
+  let ds0 = calc(seg0);
+  let seg1 =
+    switch (CorpusUtil.edit_token(~needle="12345", ~repl="54321", seg0)) {
+    | (seg, true) => seg
+    | (_, false) => fail("no tail literal")
+    };
+  let t0 = Stdlib.Sys.time();
+  let ds1 = calc(~prev=ds0, seg1);
+  let elapsed = Stdlib.Sys.time() -. t0;
+  check(int, "every item re-summed", n + 1, DefStatics.summed^);
+  check(
+    bool,
+    Printf.sprintf("tail edit took %.2fs", elapsed),
+    true,
+    Float.(elapsed < 10.),
+  );
+  let top = Option.value_exn(List.hd(ds1.sums));
+  check(
+    list(string),
+    "the top's free names",
+    List.sort(
+      ~compare=String.compare,
+      List.init(n, ~f=i => "u" ++ string_of_int(i)),
+    ),
+    DefStatics.SSet.elements(top.s_free),
+  );
+  /* each sum's co_ctx is its own uses over the one below's, shared */
+  let rec shares = (sums: list(DefStatics.sum)) =>
+    switch (sums) {
+    | [a, b, ...rest] =>
+      let k = List.length(b.s_co);
+      List.length(a.s_co) >= k
+      && phys_equal(List.drop(a.s_co, List.length(a.s_co) - k), b.s_co)
+      && shares([b, ...rest]);
+    | [_]
+    | [] => true
+    };
+  check(bool, "co_ctx tails shared", true, shares(ds1.sums));
+  check(
+    bool,
+    "co_names index is co_ctx's names",
+    true,
+    List.for_all(ds1.sums, ~f=(s: DefStatics.sum) =>
+      DefStatics.SSet.equal(s.s_co_names, DefStatics.co_names(s.s_co))
+    ),
+  );
+  check(
+    list(string),
+    "a cold calc's",
+    [],
+    DefStaticsCheck.delta_diffs(~settings, ~prev=ds0, ds1),
+  );
+  check(
+    list(string),
+    "monolithic statics'",
+    [],
+    DefStaticsCheck.divergences(~settings, ~cold=false, ds1),
+  );
+};
+
 let tests = (
   "DefStaticsDelta",
   [
     test_case("clean members compare in O(1)", `Quick, clean_heads),
     test_case("co_union is CoCtx.union", `Quick, co_union_is_union),
+    test_case("co_union shares its right side", `Quick, co_union_shares),
+    test_case(
+      "500 distinct free names: a tail edit shares the suffix sums",
+      `Quick,
+      distinct_free_names,
+    ),
     test_case(
       "a lib-like module's edits",
       `Slow,

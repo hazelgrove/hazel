@@ -122,10 +122,13 @@ let record_request = (id: int, msg: WorkerServer.ClientMessage.t): unit =>
           },
         active_encodings(),
       );
-    let WorkerServer.ClientMessage.Evaluate({batch, _}) = msg;
     push({
       id,
-      entries: List.length(batch),
+      entries:
+        switch (msg) {
+        | Evaluate({batch, _}) => List.length(batch)
+        | Evict(keys) => List.length(keys)
+        },
       request,
       response: [],
     });

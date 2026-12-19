@@ -501,7 +501,7 @@ let request = (exp: Exp.t): (WorkerServer.key, WorkerServer.Evaluation.value) =>
  * leaves, with [prev] as the worker's resident cache. */
 let run = (~prev=IncrEval.empty, exp: Exp.t) => {
   let (key, value) as item = request(exp);
-  Stdlib.Hashtbl.replace(WorkerServer.resident, key, prev);
+  WorkerServer.put_resident(key, prev);
   let (_, plan) = WorkerServer.predict_reuse_for_request(item);
   switch (
     Evaluator.evaluate(
@@ -662,6 +662,187 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
+/* #2941: a scratchpad's worker key was its name, so renaming one while it
+ * evaluated and then editing it sent the edit under a new key: supersede
+ * carried the obsolete request along (its replies landing on the editor,
+ * its runaway eval eating the new request's timeout). The key is the
+ * slide's uid now, which a rename keeps; and a reply for a slide that is no
+ * longer current is dropped. */
+let test_rename_mid_evaluation = () =>
+  test_case(
+    "renaming a scratchpad mid-evaluation, then editing it, supersedes the old request",
+    `Quick,
+    () => {
+      let sp = Web.ScratchMode.Scratchpad.blank_code("A");
+      let key = Web.ScratchMode.Scratchpad.worker_key(sp);
+      let log = ref([]);
+      /* the evaluation in flight when the rename happens */
+      let in_flight = latest_of(1, [key], logging_callbacks(log, "old"));
+      let renamed = Web.ScratchMode.Scratchpad.rename("B", sp);
+      check(
+        string,
+        "the rename keeps the worker key",
+        key,
+        Web.ScratchMode.Scratchpad.worker_key(renamed),
+      );
+      check(
+        bool,
+        "another slide's key differs",
+        false,
+        String.equal(
+          key,
+          Web.ScratchMode.Scratchpad.worker_key(
+            Web.ScratchMode.Scratchpad.blank_code("A"),
+          ),
+        ),
+      );
+      /* the edit after the rename requests the renamed slide */
+      let (batch, merged) =
+        Web.WorkerClient.supersede(
+          Some(in_flight),
+          [
+            (
+              Web.ScratchMode.Scratchpad.worker_key(renamed),
+              supersede_value(),
+            ),
+          ],
+          logging_callbacks(log, "new"),
+        );
+      check(
+        list(string),
+        "nothing obsolete rides along",
+        [key],
+        List.map(batch, ~f=fst),
+      );
+      fire_all(merged, [key]);
+      check(
+        bool,
+        "the old request's callbacks never fire",
+        true,
+        List.for_all(log^, ~f=((who, _, _)) => String.equal(who, "new")),
+      );
+      /* a reply lands on the slide that asked, not on whichever is current */
+      let other = Web.ScratchMode.Scratchpad.blank_code("C");
+      let model: Web.ScratchMode.Model.t = {
+        current: 0,
+        scratchpads: [renamed, other],
+      };
+      let reply = (uid, model) =>
+        Web.ScratchMode.Update.update(
+          ~schedule_action=_ => (),
+          ~settings=Web.Globals.Model.init().settings,
+          ~is_documentation=false,
+          WorkerResult(
+            uid,
+            UpdateResult(ProgramResult.ResultFail(Timeout)),
+          ),
+          model,
+        ).
+          model;
+      let result = (m: Web.ScratchMode.Model.t) =>
+        switch (List.nth_exn(m.scratchpads, 0).kind) {
+        | Code({editor, _}) => editor.result.result
+        | Drv(_) => fail("a code slide")
+        };
+      check(
+        bool,
+        "another slide's reply is dropped",
+        true,
+        phys_equal(model, reply(other.uid, model)),
+      );
+      check(
+        bool,
+        "the current slide's reply is applied",
+        false,
+        phys_equal(result(model), result(reply(renamed.uid, model))),
+      );
+    },
+  );
+
+/* #2941: the worker's resident caches are bounded, least recently used out */
+let resident_value = (steps: int): WorkerServer.Response.value =>
+  Ok((
+    parse("1"),
+    {
+      ...EvaluatorState.empty,
+      incr_eval: {
+        ...IncrEval.empty,
+        steps,
+      },
+    },
+  ));
+
+let resident_steps = key =>
+  WorkerServer.resolve_prev(~key, UseResident).steps;
+
+let test_resident_lru = () =>
+  test_case(
+    "resident caches keep only the most recently used keys",
+    `Quick,
+    () => {
+      Stdlib.Hashtbl.reset(WorkerServer.resident);
+      let cap = WorkerServer.resident_capacity;
+      let key = i => "k" ++ string_of_int(i);
+      /* many distinct keys: a scratchpad per slide, over a long session */
+      for (i in 0 to 3 * cap - 1) {
+        WorkerServer.store_resident(key(i), resident_value(i + 1));
+      };
+      check(
+        int,
+        "bounded",
+        cap,
+        Stdlib.Hashtbl.length(WorkerServer.resident),
+      );
+      check(
+        list(string),
+        "the newest stay, newest first",
+        List.init(cap, ~f=j => key(3 * cap - 1 - j)),
+        WorkerServer.resident_keys(),
+      );
+      check(
+        int,
+        "an evicted key evaluates cold",
+        0,
+        resident_steps(key(0)),
+      );
+      /* reading a key makes it recent: the next store evicts another */
+      let oldest = key(2 * cap);
+      check(
+        int,
+        "the oldest is resident",
+        2 * cap + 1,
+        resident_steps(oldest),
+      );
+      WorkerServer.store_resident("fresh", resident_value(7));
+      check(int, "the read one stays", 2 * cap + 1, resident_steps(oldest));
+      check(
+        int,
+        "the least recently used went",
+        0,
+        resident_steps(key(2 * cap + 1)),
+      );
+      check(
+        int,
+        "still bounded",
+        cap,
+        Stdlib.Hashtbl.length(WorkerServer.resident),
+      );
+      /* a failed evaluation stores nothing */
+      WorkerServer.store_resident("failed", Error(ProgramResult.Timeout));
+      check(int, "no cache for a failure", 0, resident_steps("failed"));
+      /* a deleted scratchpad's cache goes at once */
+      WorkerServer.evict_resident(["fresh", oldest]);
+      check(int, "evicted", 0, resident_steps("fresh"));
+      check(
+        int,
+        "evicted keys free their slots",
+        cap - 2,
+        Stdlib.Hashtbl.length(WorkerServer.resident),
+      );
+      Stdlib.Hashtbl.reset(WorkerServer.resident);
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -671,8 +852,10 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
+      test_rename_mid_evaluation(),
     ],
   ),
+  ("WorkerServer resident caches", [test_resident_lru()]),
   (
     "WorkerServer cost gate",
     [

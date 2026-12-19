@@ -76,6 +76,66 @@ let tests = (
         /* idempotent: hydrating again is a no-op */
         let m3 = ScratchMode.Persist.hydrate_current(~settings, "doc", m2);
         check(bool, "second hydration is a no-op", true, m3 == m2);
+        check(
+          int,
+          "hydration keeps the slide's uid",
+          List.nth_exn(m.scratchpads, 5).uid,
+          List.nth_exn(m2.scratchpads, 5).uid,
+        );
+      },
+    ),
+    test_case(
+      "a slide keeps its uid (worker key) across reloads and renames",
+      `Quick,
+      () => {
+        let settings = Language.CoreSettings.on;
+        let names =
+          List.map(~f=fst, snd(Lazy.force(Init.startup).documentation));
+        let load = () =>
+          ScratchMode.Persist.load_all(
+            "doc",
+            ~settings,
+            ~default_names=names,
+            ~default_current=0,
+          );
+        let uids = (m: ScratchMode.Model.t) =>
+          List.map(
+            ~f=(sp: ScratchMode.Scratchpad.t) => sp.uid,
+            m.scratchpads,
+          );
+        let m = load();
+        /* a mode switch reloads the mode from storage */
+        check(
+          list(int),
+          "a reload keeps every uid",
+          uids(m),
+          uids(load()),
+        );
+        check(
+          int,
+          "uids are distinct",
+          List.length(names),
+          List.length(List.dedup_and_sort(~compare=Int.compare, uids(m))),
+        );
+        let sp = List.nth_exn(m.scratchpads, 1);
+        let renamed = ScratchMode.Scratchpad.rename("Renamed Slide", sp);
+        ScratchMode.Persist.forget_uid("doc", sp);
+        ScratchMode.Persist.claim_uid("doc", renamed);
+        check(
+          int,
+          "the new name loads as the same slide",
+          sp.uid,
+          ScratchMode.Persist.uid_for("doc", "Renamed Slide"),
+        );
+        check(
+          bool,
+          "the old name is another slide's",
+          false,
+          ScratchMode.Persist.uid_for("doc", sp.name) == sp.uid,
+        );
+        /* as it was, for the tests after */
+        ScratchMode.Persist.forget_uid("doc", renamed);
+        ScratchMode.Persist.claim_uid("doc", sp);
       },
     ),
   ],

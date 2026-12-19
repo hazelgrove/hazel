@@ -98,6 +98,7 @@ let receive_pieces = (encoded: WorkerServer.Active.request): unit =>
     WorkerServer.receive(
       switch (WorkerServer.Active.decode_request(encoded)) {
       | Evaluate(p) => p
+      | Evict(_) => fail("an evaluation was posted")
       },
     )
   ) {

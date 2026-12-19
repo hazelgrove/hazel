@@ -54,11 +54,17 @@ and sum = {
   s_parent: list(Id.t),
   s_wit: SubexpProbeTargets.t,
   s_co: CoCtx.t,
+  /* s_co's names: co_union's index, so it shares s_co's tail with the
+     sum below rather than rebuilding it */
+  s_co_names: SSet.t,
   s_elab: option(Exp.t), /* None on an unexpected elab shape */
   /* the root's synthesized types (elab_syn_ty, syn_ty), a member's None */
   s_syn: option((Typ.t, Typ.t)),
-  s_free: list(string),
-  s_tfree: list(string),
+  /* persistent sets, each sharing all but O(log n) of its structure with
+     the sum below's: a list per sum retained n(n+1)/2 names over n items
+     with distinct free names */
+  s_free: SSet.t,
+  s_tfree: SSet.t,
   s_holes: bool, /* a real hole at or below */
   s_errors: list(Id.t),
   s_warnings: list(Id.t),
@@ -478,21 +484,22 @@ let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
   List.dedup_and_sort(~compare=Poly.compare, acc^);
 };
 
+/* the type-side names [exports] rebind: an alias shadows a type's
+   written name (not its site), a constructor a constructor */
+let tbound = (exports: list(Ctx.entry)): list(string) =>
+  List.filter_map(
+    ~f=
+      fun
+      | Ctx.TVarEntry({name, _}) => Some(TyVar.written(name))
+      | ConstructorEntry({name, _}) => Some(ctor_key(TyVar.written(name)))
+      | VarEntry(_)
+      | LivelitEntry(_) => None,
+    exports,
+  );
 /* drop dirty type-side names this item's exports rebind in the same
-   namespace: an alias shadows a type's written name (not its site), a
-   constructor a constructor */
+   namespace */
 let tshadow = (exports: list(Ctx.entry), dirty: list(string)) => {
-  let bound =
-    List.filter_map(
-      ~f=
-        fun
-        | Ctx.TVarEntry({name, _}) => Some(TyVar.written(name))
-        | ConstructorEntry({name, _}) =>
-          Some(ctor_key(TyVar.written(name)))
-        | VarEntry(_)
-        | LivelitEntry(_) => None,
-      exports,
-    );
+  let bound = tbound(exports);
   List.filter(~f=n => !List.mem(bound, n, ~equal=Poly.equal), dirty);
 };
 
@@ -730,46 +737,91 @@ let hollow_binders =
     }
   );
 
-/* CoCtx.union([a, b]) in a pass over each, where its name lookups are
-   linear: b's names a lacks (newest first), then a's (b's uses after
-   their own). [b] is a union's or a filter of one, so its names are
-   unique; a repeated name in [a] takes CoCtx.union */
-let co_union = (a: CoCtx.t, b: CoCtx.t): CoCtx.t => {
+/* [co] without the names in [drop] ([co_names]: co's names, which are
+   unique): [co] itself when none is there, else a copy of just the part
+   up to the last one dropped, the rest shared */
+let drop_names =
+    (drop: list(string), co: CoCtx.t, co_names: SSet.t): (CoCtx.t, SSet.t) =>
+  switch (List.filter(~f=n => SSet.mem(n, co_names), drop)) {
+  | [] => (co, co_names)
+  | present =>
+    let drop = SSet.of_list(present);
+    let rec go = (left, kept, co) =>
+      switch (co) {
+      | _ when left == 0 => List.rev_append(kept, co)
+      | [] => List.rev(kept)
+      | [(n, _) as b, ...co] =>
+        SSet.mem(n, drop)
+          ? go(left - 1, kept, co) : go(left, [b, ...kept], co)
+      };
+    (
+      go(SSet.cardinal(drop), [], CoCtx.to_list(co)),
+      SSet.diff(co_names, drop),
+    );
+  };
+
+/* CoCtx.union([a, b]) up to the order of names, [b_names] being b's
+   (unique) names: a's names first, each with b's uses after its own,
+   then b's other names in b's order. a's names b lacks leave b whole, as
+   the result's tail; else just the part of b up to the last of them is
+   copied. so a chain's suffix co_ctxs share structure and a step costs
+   about a's size, where CoCtx.union rebuilds (and reverses) all of b.
+   also returns the result's names */
+let co_union_names =
+    (a: CoCtx.t, b: CoCtx.t, b_names: SSet.t): (CoCtx.t, SSet.t) => {
   let a = CoCtx.to_list(a);
-  let names =
+  let a_names =
     List.fold_left(~f=(s, (n, _)) => SSet.add(n, s), ~init=SSet.empty, a);
-  if (SSet.cardinal(names) < List.length(a)) {
-    CoCtx.union([a, b]);
-  } else {
-    let (fresh, shared) =
+  /* a repeated name in [a]: its uses merged first, as CoCtx.union would */
+  let a = SSet.cardinal(a_names) < List.length(a) ? CoCtx.union([a]) : a;
+  let names = SSet.union(a_names, b_names);
+  switch (List.filter(~f=((n, _)) => SSet.mem(n, b_names), a)) {
+  | [] => (a @ b, names)
+  | shared =>
+    let shared =
       List.fold_left(
-        ~f=
-          ((fresh, shared), (n, es)) =>
-            SSet.mem(n, names)
-              ? (fresh, SMap.add(n, es, shared))
-              : ([(n, es), ...fresh], shared),
-        ~init=([], SMap.empty),
-        CoCtx.to_list(b),
+        ~f=(s, (n, _)) => SSet.add(n, s),
+        ~init=SSet.empty,
+        shared,
       );
-    fresh
-    @ List.fold_left(
+    /* b's uses of the shared names, and b without them */
+    let rec go = (left, more, kept, b) =>
+      switch (b) {
+      | _ when left == 0 => (more, List.rev_append(kept, b))
+      | [] => (more, List.rev(kept))
+      | [(n, es) as e, ...b] =>
+        SSet.mem(n, shared)
+          ? go(left - 1, SMap.add(n, es, more), kept, b)
+          : go(left, more, [e, ...kept], b)
+      };
+    let (more, rest) =
+      go(SSet.cardinal(shared), SMap.empty, [], CoCtx.to_list(b));
+    (
+      List.map(
         ~f=
-          (acc, (n, es)) =>
-            [
-              (
-                n,
-                switch (SMap.find_opt(n, shared)) {
-                | Some(more) => es @ more
-                | None => es
-                },
-              ),
-              ...acc,
-            ],
-        ~init=[],
+          ((n, es)) =>
+            switch (SMap.find_opt(n, more)) {
+            | Some(more) => (n, es @ more)
+            | None => (n, es)
+            },
         a,
-      );
+      )
+      @ rest,
+      names,
+    );
   };
 };
+
+let co_names = (co: CoCtx.t): SSet.t =>
+  List.fold_left(
+    ~f=(s, (n, _)) => SSet.add(n, s),
+    ~init=SSet.empty,
+    CoCtx.to_list(co),
+  );
+
+/* co_union_names for a [b] whose names aren't at hand */
+let co_union = (a: CoCtx.t, b: CoCtx.t): CoCtx.t =>
+  fst(co_union_names(a, b, co_names(b)));
 
 let probes_in = (~probe_ids, it: item): SubexpProbeTargets.t =>
   Id.Map.fold(
@@ -811,7 +863,7 @@ let fun_wrapper_ids = (node: Exp.t, name_id: Id.t): list(Id.t) => {
    its module exports it, or a hole below could ([holes]: "$hole" in a
    d_free below, real holes only, since synthetic body holes aren't in
    any def) */
-let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
+let own_unused = (it: item, ~used: SSet.t, ~holes: bool): list(Id.t) =>
   holes
     ? []
     : List.concat_map(
@@ -819,7 +871,7 @@ let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
           fun
           | Ctx.VarEntry({name, id, _}) => {
               let name = TyVar.written(name);
-              List.exists(~f=String.equal(name), used)
+              SSet.mem(name, used)
               || List.exists(~f=String.equal(name), it.d_used)
               || String.length(name) > 0
               && name.[0] == '_'
@@ -867,6 +919,16 @@ let alias_escape = (ctx: Ctx.t, tp: TPat.t, utyp: Typ.t, ty: Typ.t): Typ.t =>
   | None => ty
   };
 
+/* [below] without [bound], with [own]: O((own + bound) log n), sharing
+   the rest of [below] */
+let shadow_set = (~own: list(string), ~bound: list(string), below: SSet.t) =>
+  List.fold_left(
+    ~f=(s, n) => SSet.add(n, s),
+    ~init=
+      List.fold_left(~f=(s, n) => SSet.remove(n, s), ~init=below, bound),
+    own,
+  );
+
 /* [it] summed over the sum below. item statics hollows the continuation,
    so a spine root's info misses later items. the evaluator's reuse
    gating reads a root's elab_term, probe_targets and co_ctx, so each
@@ -886,11 +948,21 @@ let summarize =
     )
     : sum => {
   incr(summed);
-  let (wit, co, elab, free, tfree, holes, errors, warnings, unused) =
+  let (
+    wit,
+    (co, co_names),
+    elab,
+    free,
+    tfree,
+    holes,
+    errors,
+    warnings,
+    unused,
+  ) =
     switch (below) {
     | Some(s) => (
         s.s_wit,
-        s.s_co,
+        (s.s_co, s.s_co_names),
         s.s_elab,
         s.s_free,
         s.s_tfree,
@@ -901,10 +973,10 @@ let summarize =
       )
     | None => (
         SubexpProbeTargets.empty,
-        CoCtx.empty,
+        (CoCtx.empty, SSet.empty),
         None,
-        [],
-        [],
+        SSet.empty,
+        SSet.empty,
         false,
         [],
         [],
@@ -957,16 +1029,10 @@ let summarize =
       without_uses(Option.to_list(it.d_hole), co_ctx)
     | _ => CoCtx.empty
     };
-  let s_co =
-    co_union(
-      raw_co,
-      bound == []
-        ? co
-        : CoCtx.filter_names(
-            name => !List.exists(~f=String.equal(name), bound),
-            co,
-          ),
-    );
+  let (s_co, s_co_names) = {
+    let (scope, scope_names) = drop_names(bound, co, co_names);
+    co_union_names(raw_co, scope, scope_names);
+  };
   let split = split_body(it.d_node);
   /* the item's node over the item below, as the program holds it */
   let node =
@@ -1010,7 +1076,7 @@ let summarize =
         id =>
           switch (Id.Map.find(it.d_map, id)) {
           | Some(InfoPat(i)) =>
-            let co_ctx = co_union(i.co_ctx, co);
+            let (co_ctx, _) = co_union_names(i.co_ctx, co, co_names);
             Some((
               id,
               Info.InfoPat({
@@ -1054,7 +1120,8 @@ let summarize =
               Info.InfoMod({
                 ...i,
                 co_ctx: s_co,
-                scope_co_ctx: co_union(i.scope_co_ctx, co),
+                scope_co_ctx:
+                  fst(co_union_names(i.scope_co_ctx, co, co_names)),
               }),
             ),
         IdTagged.ids(item),
@@ -1117,18 +1184,12 @@ let summarize =
     s_parent: parent,
     s_wit: SubexpProbeTargets.union(probes_in(~probe_ids, it), wit),
     s_co,
+    s_co_names,
     s_elab,
     s_syn,
-    s_free:
-      List.dedup_and_sort(
-        ~compare=String.compare,
-        it.d_free @ shadow_filter(it.d_exports, free),
-      ),
-    s_tfree:
-      List.dedup_and_sort(
-        ~compare=String.compare,
-        it.d_tfree @ tshadow(it.d_exports, tfree),
-      ),
+    /* the item's own names over those below it doesn't bind */
+    s_free: shadow_set(~own=it.d_free, ~bound, free),
+    s_tfree: shadow_set(~own=it.d_tfree, ~bound=tbound(it.d_exports), tfree),
     s_holes: holes || List.mem(it.d_free, "$hole", ~equal=Poly.equal),
     s_errors: it.d_error_ids @ errors,
     s_warnings: it.d_warning_ids @ warnings,
@@ -2358,7 +2419,7 @@ and calc_module_item =
       switch (top) {
       | Some(s) => {
           ...raw,
-          co_ctx: co_union(co, s.s_co),
+          co_ctx: fst(co_union_names(co, s.s_co, s.s_co_names)),
           probe_targets: SubexpProbeTargets.union(raw.probe_targets, s.s_wit),
         }
       | None => {
@@ -2399,8 +2460,10 @@ and calc_module_item =
           ~data=Info.InfoExp(with_members(raw)),
         )
       | Some(InfoMod(raw)) =>
-        let below =
-          Option.value_map(top, ~default=CoCtx.empty, ~f=s => s.s_co);
+        let (below, below_names) =
+          Option.value_map(top, ~default=(CoCtx.empty, SSet.empty), ~f=s =>
+            (s.s_co, s.s_co_names)
+          );
         Statics.Map.add_info(
           IdTagged.ids(node),
           InfoMod({
@@ -2412,7 +2475,13 @@ and calc_module_item =
               | Top(_) => raw.user_term
               },
             co_ctx:
-              co_union(without_uses(sur.u_scaffold, raw.co_ctx), below),
+              fst(
+                co_union_names(
+                  without_uses(sur.u_scaffold, raw.co_ctx),
+                  below,
+                  below_names,
+                ),
+              ),
             scope_co_ctx: without_uses(sur.u_scaffold, raw.scope_co_ctx),
           }),
           wrap,
@@ -2423,7 +2492,13 @@ and calc_module_item =
       nest_map(~prev=prev_nest, ~touched, chain_map, wrap);
     let (errors, warnings, unused, free, tfree) =
       switch (top) {
-      | Some(s) => (s.s_errors, s.s_warnings, s.s_unused, s.s_free, s.s_tfree)
+      | Some(s) => (
+          s.s_errors,
+          s.s_warnings,
+          s.s_unused,
+          SSet.elements(s.s_free),
+          SSet.elements(s.s_tfree),
+        )
       | None => ([], [], [], [], [])
       };
     /* the binder's ascription is an input too, as calc_plain_item reads
@@ -2589,8 +2664,8 @@ and calc_member_chain =
         /* the links' binders are own_unused's call, as the top chain's */
         d_warning_ids: s.s_warnings @ s.s_unused,
         d_exports: [],
-        d_free: s.s_free,
-        d_tfree: s.s_tfree,
+        d_free: SSet.elements(s.s_free),
+        d_tfree: SSet.elements(s.s_tfree),
         d_ctx_out: ctx_in,
         d_elab: {
           ...mc.mc_module,

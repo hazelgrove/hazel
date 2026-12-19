@@ -88,7 +88,11 @@ module Response = {
 module ClientMessage = {
   [@deriving (show, sexp, yojson)]
   type t =
-    | Evaluate(Posted.t);
+    | Evaluate(Posted.t)
+    /* forget these keys (a deleted scratchpad): their resident caches,
+       and the request in flight if it evaluates one (its client has
+       abandoned it) */
+    | Evict(list(key));
 };
 
 module ServerMessage = {
@@ -286,28 +290,97 @@ let error_response = exn =>
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
-/* the worker's own per-key incremental caches (async path) */
-let resident: Stdlib.Hashtbl.t(key, Language.EvaluatorState.incr_eval) =
-  Stdlib.Hashtbl.create(4);
+/* the worker's own per-key incremental caches (async path): each holds a
+   whole program's evaluation state, and keys come and go (one per
+   scratchpad), so only the [resident_capacity] most recently used stay.
+   an evicted key's next evaluation is just cold (resolve_prev). a
+   deleted scratchpad's goes at once (ClientMessage.Evict). the cap
+   exceeds any one mode's keys (an exercise's cells, hidden bugs and
+   all), so a mode's own batch never evicts itself */
+let resident_capacity = 32;
+
+type resident_entry = {
+  state: Language.EvaluatorState.incr_eval,
+  /* resident_clock when last stored or read */
+  used: int,
+};
+
+let resident: Stdlib.Hashtbl.t(key, resident_entry) =
+  Stdlib.Hashtbl.create(resident_capacity);
+let resident_clock = ref(0);
+
+let tick = (): int => {
+  resident_clock := resident_clock^ + 1;
+  resident_clock^;
+};
+
+/* the least recently used key, if any */
+let lru_key = (): option(key) =>
+  Stdlib.Hashtbl.fold(
+    (key, {used, _}, acc) =>
+      switch (acc) {
+      | Some((_, u)) when u <= used => acc
+      | Some(_)
+      | None => Some((key, used))
+      },
+    resident,
+    None,
+  )
+  |> Option.map(~f=fst);
+
+let find_resident = (key: key): option(Language.EvaluatorState.incr_eval) =>
+  switch (Stdlib.Hashtbl.find_opt(resident, key)) {
+  | Some(e) =>
+    Stdlib.Hashtbl.replace(
+      resident,
+      key,
+      {
+        ...e,
+        used: tick(),
+      },
+    );
+    Some(e.state);
+  | None => None
+  };
+
+let put_resident = (key: key, state: Language.EvaluatorState.incr_eval) => {
+  Stdlib.Hashtbl.replace(
+    resident,
+    key,
+    {
+      state,
+      used: tick(),
+    },
+  );
+  while (Stdlib.Hashtbl.length(resident) > resident_capacity) {
+    Option.iter(lru_key(), ~f=Stdlib.Hashtbl.remove(resident));
+  };
+};
+
+let evict_resident = (keys: list(key)): unit =>
+  List.iter(~f=Stdlib.Hashtbl.remove(resident), keys);
+
+/* the resident keys, most recently used first */
+let resident_keys = (): list(key) =>
+  Stdlib.Hashtbl.fold(
+    (key, {used, _}, acc) => [(used, key), ...acc],
+    resident,
+    [],
+  )
+  |> List.sort(~compare=(a, b) => Int.compare(fst(b), fst(a)))
+  |> List.map(~f=snd);
 
 let resolve_prev =
     (~key: key, prev: Request.prev_source): Language.EvaluatorState.incr_eval =>
   switch (prev) {
   | UseResident =>
-    Option.value(
-      Stdlib.Hashtbl.find_opt(resident, key),
-      ~default=Language.IncrEval.empty,
-    )
+    Option.value(find_resident(key), ~default=Language.IncrEval.empty)
   };
 
 let store_resident = (key: key, response: Response.value): unit =>
   switch (response) {
   | Ok((_, state)) =>
-    Stdlib.Hashtbl.replace(
-      resident,
-      key,
-      state.Language.EvaluatorState.incr_eval,
-    )
+    put_resident(key, state.Language.EvaluatorState.incr_eval)
   | Error(_) => ()
   };
 
@@ -931,8 +1004,25 @@ let install_message_handler = () => {
     };
   };
 
-  let on_request = (req: Active.request): unit => {
-    let ClientMessage.Evaluate(posted) = Active.decode_request(req);
+  let on_evict = (keys: list(key)): unit => {
+    evict_resident(keys);
+    switch (model^.latest_request) {
+    | Some({batch, _})
+        when
+          List.exists(batch, ~f=((key, _)) =>
+            List.mem(keys, key, ~equal=String.equal)
+          ) =>
+      /* a running slice sees it isn't the latest and goes idle */
+      commit({
+        ...model^,
+        latest_request: None,
+      })
+    | Some(_)
+    | None => ()
+    };
+  };
+
+  let on_evaluate = (posted: Posted.t): unit => {
     post_ack(posted.request_id);
     switch (receive(posted)) {
     | Composed(request) =>
@@ -977,6 +1067,12 @@ let install_message_handler = () => {
       });
     };
   };
+
+  let on_request = (req: Active.request): unit =>
+    switch (Active.decode_request(req)) {
+    | ClientMessage.Evaluate(posted) => on_evaluate(posted)
+    | Evict(keys) => on_evict(keys)
+    };
 
   Js_of_ocaml.Worker.set_onmessage(on_request);
 };
