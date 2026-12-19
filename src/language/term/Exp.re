@@ -592,10 +592,23 @@ let (replace_all_ids, replace_all_ids_typ) = {
   );
 };
 
+/* Only a function (or matching tuple of functions) can be read back as
+   an implicitly recursive let. In particular, get_num_of_functions sees
+   through casts, but a stuck cast can give a function a non-arrow type. */
+let recursive_let_shape = (p: Pat.t, body: t) =>
+  switch (Pat.get_num_of_vars(p), get_num_of_functions(body)) {
+  | (Some(n), Some(m)) when n > 0 && n == m =>
+    switch (strip_wrappers(body).term) {
+    | Asc(_, t) => Typ.is_arrow_like(t)
+    | _ => true
+    }
+  | _ => false
+  };
+
 let unfix = (e: t, p: Pat.t) => {
   switch (e.term) {
   | FixF(p1, e1, _) =>
-    if (Pat.fast_equal(p, p1)) {
+    if (Pat.fast_equal(p, p1) && recursive_let_shape(p, e1)) {
       e1;
     } else {
       e;

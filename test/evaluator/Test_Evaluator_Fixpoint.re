@@ -16,6 +16,24 @@ let tests = (
         {|(fix f -> fun i -> if i > 2 then i else f(i+1))(1)|},
       )
     ),
+    test_case("Recursive calls retain the definition environment", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let a = 1 in
+          let f = fun n -> if n == 0 then a else let a = 2 in f(n - 1) in
+          f(1)|},
+      )
+    ),
+    test_case(
+      "Mutual recursion retains the definition environment", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let a = 1 in
+          let (f, g) = (fun n -> if n == 0 then a else g(n - 1),
+                        fun n -> let a = 2 in f(n)) in
+          g(0)|},
+      )
+    ),
     test_case("Mutual recursion", `Quick, () =>
       parse_and_evaluate_test(
         "false",

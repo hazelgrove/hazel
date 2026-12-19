@@ -233,6 +233,15 @@ module type EV_MODE = {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 
+/* A reference to a member of a mutually recursive group selects that
+   member from the closed fixpoint. The result view uses the same bindings
+   when opening a member without evaluating the group again. */
+let fix_projections = (p, fix) => {
+  IdTagged.FreshGrammar.Exp.(
+    List.map(Pat.bound_vars(p), ~f=x => (x, let_(p, fix, var(x))))
+  );
+};
+
 module Transition = (EV: EV_MODE) => {
   open EV;
   open DHExp;
@@ -256,8 +265,8 @@ module Transition = (EV: EV_MODE) => {
         kind: WrapClosure,
         is_value: true,
       })
-    | (Some(f), Constructor | Indet | Value) =>
-      f();
+    | (Some(needs_closure), Constructor | Indet | Value) =>
+      needs_closure := true;
       r;
     };
 
@@ -453,7 +462,7 @@ module Transition = (EV: EV_MODE) => {
   let transition =
       (
         req:
-          (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
+          (~in_closure: ref(bool)=?, Environment.t(Exp.t), DHExp.t) =>
           EV.inner_result,
         ~mode: [
            | `Substitution
@@ -621,16 +630,12 @@ module Transition = (EV: EV_MODE) => {
         | Some(v) => [
             (v, FixF(Var(v) |> Pat.fresh, d1, fix_env) |> rewrap),
           ]
-        | None =>
-          // If the pattern is not a single variable, we need to unpack the results of inner evaulations
-          List.map(
-            ~f=
-              (Binding.{name: v, id: _}) =>
-                (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
-            Pat.bindings(dp),
-          )
+        | None => fix_projections(dp, d)
         };
-      let env'' = Environment.add_bindings(env, env');
+      /* Recursive references close over the definition site. Only the
+         substitution stepper unrolls a fixpoint without an environment. */
+      let env'' =
+        Environment.add_bindings(Option.value(fix_env, ~default=env), env');
       Step({
         expr: subst_env(env'', d1),
         side_effects: [
@@ -1211,15 +1216,13 @@ module Transition = (EV: EV_MODE) => {
         Indet;
       };
     | Closure(env', d) =>
-      // HACK [Matt] This ref is a hack to ensure that we don't get into an infinite loop
-      // where we keep deleting and re-adding closures around forms that need closures
-      // e.g. functions.
+      /* The child (including any cache hit) signals whether its final
+         value still needs this wrapper. Nested closures get their own flag. */
       let needs_closure = ref(false);
-      let in_closure = () => needs_closure := true;
       let. _ = otherwise(env, d => Closure(env', d) |> rewrap)
       and. d' =
         req_final(
-          req(~in_closure, env'),
+          req(~in_closure=needs_closure, env'),
           d1 => Closure(env', d1) |> wrap_ctx,
           d,
         );

@@ -407,7 +407,17 @@ let rec evaluate =
               state^.incr_eval,
             ),
         };
-      Trampoline.return(entry.value);
+      /* Replay wrap_closure_when_done. An edit can also move the same
+         expression out of its enclosing Closure. */
+      let value =
+        switch (entry.needs_closure, in_closure) {
+        | (false, _) => entry.value
+        | (true, Some(flag)) =>
+          flag := true;
+          entry.value;
+        | (true, None) => Exp.fresh(Closure(env, entry.value))
+        };
+      Trampoline.return(value);
     | None =>
       // Evaluation cache miss: evaluate the expression from scratch
       let.trampoline final_value =
@@ -443,6 +453,8 @@ let rec evaluate =
             ),
           prev_probe_targets,
           value: final_value,
+          needs_closure:
+            Option.value_map(in_closure, ~default=false, ~f=flag => flag^),
           state: replay_state(state^),
         };
 

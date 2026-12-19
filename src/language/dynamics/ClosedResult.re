@@ -26,10 +26,29 @@ module SSet = Stdlib.Set.Make(Stdlib.String);
 
    The stepper keeps substitution semantics and does not use this. */
 
+/* A folded value may contain a shared tree of data before its first
+   function. Cache the branching nodes by identity for one rendering.
+   Runtime values can share an id, especially temporary literals. */
+module ValueMemo =
+  Stdlib.Hashtbl.Make({
+    type t = Exp.t;
+    let equal = phys_equal;
+    let hash = v => Stdlib.Hashtbl.hash(Exp.rep_id(v));
+  });
+
+let memoized = (memo, v, compute) =>
+  switch (ValueMemo.find_opt(memo, v)) {
+  | Some(result) => result
+  | None =>
+    let result = compute();
+    ValueMemo.add(memo, v, result);
+    result;
+  };
+
 /* Whether a value is first-order data, and so is inlined where a closure's
    body names it rather than bound once. Anything else, including stuck
    computations, which may hold functions, is bound to its name once. */
-let rec first_order = (v: Exp.t): bool =>
+let rec first_order = (~memo=ValueMemo.create(16), v: Exp.t): bool =>
   switch (v.term) {
   | Invalid(_)
   | EmptyHole
@@ -40,19 +59,19 @@ let rec first_order = (v: Exp.t): bool =>
   | Label(_)
   | ExplicitNonlabel
   | LivelitName(_)
-  /* A builtin prints as its own name, which is bound wherever the result
-     is read back. */
   | BuiltinFun(_)
   | Var(_) => true
   | DynamicErrorHole(v, _)
   | TupLabel(_, v)
   | Parens(v)
   | Projector(_, v)
-  | Asc(v, _) => first_order(v)
-  | Ap(_, {term: Constructor(_), _}, v) => first_order(v)
-  | Cons(v1, v2) => first_order(v1) && first_order(v2)
+  | Asc(v, _)
+  | Ap(_, {term: Constructor(_), _}, v) => first_order(~memo, v)
+  | Cons(v1, v2) =>
+    memoized(memo, v, () => first_order(~memo, v1) && first_order(~memo, v2))
   | Tuple(vs)
-  | ListLit(vs) => List.for_all(vs, ~f=first_order)
+  | ListLit(vs) =>
+    memoized(memo, v, () => List.for_all(vs, ~f=first_order(~memo)))
   | Fun(_)
   | FixF(_)
   | TypFun(_)
@@ -109,10 +128,8 @@ let rec resolve = (scope: scope, x: Var.t): resolved =>
     }
   };
 
-/* A value's head, past parentheses and ascriptions: a fixpoint, a
-   closure, or anything else. `FixF` binds its pattern in its own body;
-   read back, it is a recursive let (`let f = fun x -> ... f ... in`), which
-   is how the program wrote it: Statics turns such a let into a FixF. */
+/* Look through parentheses only. A stuck ascription is part of the
+   value, even when two ascriptions wrap the very same closure. */
 type head =
   | Fix(Pat.t, Exp.t, option(Environment.t(Exp.t)))
   | Closure(Environment.t(Exp.t), Exp.t)
@@ -120,10 +137,10 @@ type head =
 
 let rec head = (e: Exp.t): head =>
   switch (e.term) {
-  | Parens(e)
-  | Asc(e, _) => head(e)
+  | Parens(e) => head(e)
   | FixF(p, body, env) => Fix(p, body, env)
   | Closure(env, body) => Closure(env, body)
+  | Asc(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -169,9 +186,6 @@ let rec head = (e: Exp.t): head =>
   | ModuleExp(_) => Other
   };
 
-let same_binders = (p1: Pat.t, p2: Pat.t): bool =>
-  List.equal(String.equal, Pat.bound_vars(p1), Pat.bound_vars(p2));
-
 /* The printer works in two passes over the same traversal. `Collect` finds
    the environment entries the result needs (in dependency order) and every
    name it mentions; `Emit` builds the term, knowing every entry's printed
@@ -187,18 +201,21 @@ type state = {
   mutable order: list((Id.t, Var.t, Exp.t)),
   /* Collect: every name in the result */
   mutable names: SSet.t,
-  /* Emit: each entry's printed name, and the set of them */
+  /* Collect reserves free names and printed builtins. Emit adds the
+     printed names of the hoisted entries to the same set. */
   mutable entry_names: Id.Map.t(Var.t),
   mutable global_names: SSet.t,
+  memo: ValueMemo.t(bool),
   /* Emit: names taken so far (the result's names, entries', renamings) */
   mutable taken: SSet.t,
   /* Both passes: entries holding the same closure (see `canonical`) */
   same: Stdlib.Hashtbl.t((Id.t, Id.t), list((Exp.t, Id.t))),
 };
 
-let mk_state = (~same=Stdlib.Hashtbl.create(16), mode) => {
-  mode,
-  same,
+let mk_state = () => {
+  mode: Collect,
+  same: Stdlib.Hashtbl.create(16),
+  memo: ValueMemo.create(16),
   seen: Id.Set.empty,
   order: [],
   names: SSet.empty,
@@ -255,8 +272,12 @@ let rec canonical = (st: state, id: Id.t, v: Exp.t): Id.t => {
   };
 };
 
-/* The name a binder is printed as: its own, unless an entry is printed
-   under that name, which the binder would capture. */
+let reserve = (st, x) =>
+  if (Poly.equal(st.mode, Collect)) {
+    st.global_names = SSet.add(x, st.global_names);
+  };
+
+/* Rename a binder that would capture a global name. */
 let binder_name = (st: state, x: Var.t): Var.t =>
   switch (st.mode) {
   | Collect =>
@@ -278,10 +299,20 @@ let rec go = (st: state, scope: scope, exp: Exp.t): Exp.t =>
           };
           switch (resolve(scope, x)) {
           | Bound(out) => String.equal(out, x) ? e : Var(out) |> rewrap
-          | Free => e
-          | Entry(_, v) when first_order(v) => v
+          | Free =>
+            reserve(st, x);
+            e;
+          | Entry(_, v) when first_order(~memo=st.memo, v) =>
+            /* Inline data can itself contain free names and builtins. */
+            switch (st.mode) {
+            | Collect => go(st, Top, v)
+            | Emit => v
+            }
           | Entry(id, v) => entry(st, id, x, v, e, rewrap)
           };
+        | BuiltinFun(x) =>
+          reserve(st, x);
+          e;
         /* A closure's body sees its environment and nothing else */
         | Closure(env, e) => go(st, Env(env, Top), e)
         | Fun(p, body, t, n) =>
@@ -300,9 +331,13 @@ let rec go = (st: state, scope: scope, exp: Exp.t): Exp.t =>
           let (scope', p') = go_pat(st, scope, scope, p);
           let def' =
             switch (head(def)) {
-            /* A recursive let, already closed or not: print it as the
-               recursive let it came from */
-            | Fix(p_fix, fix_body, fix_env) when same_binders(p, p_fix) =>
+            /* Statics reuses the let's pattern for implicit recursion.
+               An explicit fix has its own binder even if spelled alike. */
+            | Fix(p_fix, fix_body, fix_env)
+                when
+                  Id.equal(Pat.rep_id(p), Pat.rep_id(p_fix))
+                  && Pat.fast_equal(p, p_fix)
+                  && Exp.recursive_let_shape(p, fix_body) =>
               let fix_scope =
                 switch (fix_env) {
                 | Some(env) => rebind(p, scope', Env(env, Top))
@@ -364,7 +399,6 @@ let rec go = (st: state, scope: scope, exp: Exp.t): Exp.t =>
         | ListConcat(_)
         | UnOp(_)
         | BinOp(_)
-        | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
         | ProofObject(_)
@@ -403,15 +437,15 @@ and entry = (st, id, x, v, e, rewrap) => {
 and definition = (st: state, out: Var.t, v: Exp.t): Exp.t =>
   switch (head(v)) {
   | Fix(p, body, env) =>
-    switch (Pat.is_var(p)) {
-    | Some(self) =>
+    switch (p.term) {
+    | Var(self) when Exp.recursive_let_shape(p, body) =>
       let base =
         switch (env) {
         | Some(env) => Env(env, Top)
         | None => Top
         };
       go(st, Local(self, out, base), body);
-    | None => go(st, Top, v)
+    | _ => go(st, Top, v)
     }
   | Closure(_)
   | Other => go(st, Top, v)
@@ -497,14 +531,15 @@ and go_typ = (st: state, scope: scope, t: Typ.t): Typ.t =>
    first-order data, bound once by a let at the top, in dependency order,
    under its own name unless two entries share one. Fresh ids throughout. */
 let close = (result: Exp.t): Exp.t => {
-  let collect = mk_state(Collect);
+  let collect = mk_state();
   let _: Exp.t = go(collect, Top, result);
   let order = List.rev(collect.order);
   let emit = {
-    ...mk_state(~same=collect.same, Emit),
-    taken: collect.names,
+    ...collect,
+    mode: Emit,
+    taken: SSet.union(collect.names, collect.global_names),
   };
-  /* Each entry keeps its own name unless an earlier entry has it */
+  /* Keep an entry's name unless it shadows another global name. */
   List.iter(
     order,
     ~f=((id, x, _)) => {

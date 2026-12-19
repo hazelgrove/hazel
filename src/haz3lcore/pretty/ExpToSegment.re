@@ -2451,9 +2451,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     failwith(
       "ExpToSegment: UnOp(Float(Minus)) should have been rewritten by parenthesize",
     )
-  /* TODO: this isn't actually correct because we could the builtin
-     could have been overriden in this scope; worth fixing when we fix
-     closures. */
+  /* ClosedResult reserves this name before choosing result binders. */
   | BuiltinFun(f) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, f))
   | Asc(e, t) =>

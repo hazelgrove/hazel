@@ -41,6 +41,8 @@ type entry('state) = {
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
+  /* This value was left bare for an enclosing Closure to wrap. */
+  needs_closure: bool,
   state: 'state,
 };
 

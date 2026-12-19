@@ -140,7 +140,36 @@ type ctx = {
   unfolded: list(path),
   path,
   count: ref(int),
+  memo: ClosedResult.ValueMemo.t(bool),
 };
+
+/* An environment entry for a mutual call is `let (f, g) = fix ... in g`.
+   Select just the requested member, keeping the defining environment
+   and the projections for subsequent calls in the group. */
+let mutual_member = (v: Exp.t) =>
+  switch (v.term) {
+  | Let(p, {term: FixF(q, body, Some(env)), _} as fix, {term: Var(x), _})
+      when Pat.fast_equal(p, q) && Pat.is_tuple_of_vars(p) =>
+    switch (
+      PatternMatch.matches(Sample.no_targets, p, Exp.strip_wrappers(body)).
+        matches
+    ) {
+    | Matches(entries) =>
+      List.Assoc.find(entries, x, ~equal=String.equal)
+      |> Option.map(~f=member =>
+           (
+             Environment.add_bindings(
+               env,
+               Transition.fix_projections(p, fix),
+             ),
+             member,
+           )
+         )
+    | IndetMatch
+    | DoesNotMatch => None
+    }
+  | _ => None
+  };
 
 let rec go = (ctx: ctx, scope: ClosedResult.scope, exp: Exp.t): Exp.t =>
   Exp.map_term(
@@ -156,7 +185,7 @@ let rec go = (ctx: ctx, scope: ClosedResult.scope, exp: Exp.t): Exp.t =>
           switch (ClosedResult.resolve(scope, x)) {
           | Bound(_)
           | Free => e
-          | Entry(_, v) when ClosedResult.first_order(v) => v
+          | Entry(_, v) when ClosedResult.first_order(~memo=ctx.memo, v) => v
           | Entry(_, v) => fold(ctx, x, v)
           }
         | Closure(env, body) =>
@@ -168,14 +197,8 @@ let rec go = (ctx: ctx, scope: ClosedResult.scope, exp: Exp.t): Exp.t =>
         | FixF(p, body, None) =>
           FixF(p, go(ctx, bind(scope, p), body), None) |> rewrap
         | Let(p, def, body) =>
-          let scope' = bind(scope, p);
-          let def_scope =
-            switch (ClosedResult.head(def)) {
-            | Fix(_) => scope'
-            | Closure(_)
-            | Other => scope
-            };
-          Let(p, go(ctx, def_scope, def), go(ctx, scope', body)) |> rewrap;
+          Let(p, go(ctx, scope, def), go(ctx, bind(scope, p), body))
+          |> rewrap
         | Match(scrut, cases) =>
           Match(
             go(ctx, scope, scrut),
@@ -259,11 +282,16 @@ and unfold = (ctx: ctx, v: Exp.t): Exp.t =>
     let env =
       switch (Pat.is_var(p)) {
       | Some(self) => Environment.extend(env, (self, v))
-      | None => env
+      | None =>
+        Environment.add_bindings(env, Transition.fix_projections(p, v))
       };
     go(ctx, Env(env, Top), body);
   | Fix(_, _, None)
-  | Other => go(ctx, Top, v)
+  | Other =>
+    switch (mutual_member(v)) {
+    | Some((env, member)) => go(ctx, Env(env, Top), member)
+    | None => go(ctx, Top, v)
+    }
   };
 
 let render = (~unfolded: list(path), result: Exp.t): Exp.t =>
@@ -272,6 +300,7 @@ let render = (~unfolded: list(path), result: Exp.t): Exp.t =>
       unfolded,
       path: [],
       count: ref(0),
+      memo: ClosedResult.ValueMemo.create(16),
     },
     Top,
     result,

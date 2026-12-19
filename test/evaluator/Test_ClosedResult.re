@@ -108,6 +108,22 @@ let squash = (s: string): string =>
 let printed = (expected: string, program: string) =>
   check(string, program, squash(expected), squash(text(program)));
 
+/* Reparse the text so a printed builtin is looked up just like any other
+   name. Bound the evaluation since an accidental recursive let can loop. */
+let apply_printed = (program, arg) =>
+  Evaluator.evaluate_and_limit(
+    ~step_limit=1000,
+    ~env=Builtins.env_init,
+    elaborate(parse_exp("(" ++ text(program) ++ ")(" ++ arg ++ ")")),
+  );
+
+let check_printed_application = (program, arg, expected) =>
+  switch (apply_printed(program, arg)) {
+  | StepLimitExceeded => fail("application diverged: " ++ text(program))
+  | LimitedCompleted((v, _)) =>
+    check(dhexp_typ, program, parse_exp(expected), ClosedResult.close(v))
+  };
+
 /* The display: every fold in a shown term, as (label, path) */
 let folds = (shown: Exp.t): list((string, list(string))) => {
   let acc = ref([]);
@@ -337,6 +353,105 @@ let tests = (
           k|},
       )
     ),
+    test_case("a hoisted binding cannot shadow a builtin", `Quick, () =>
+      check_printed_application(
+        {|let len = string_length in
+          let string_length = fun x -> len(x) in fun s -> string_length(s)|},
+        {|"abc"|},
+        "3",
+      )
+    ),
+    test_case("a hoisted binding cannot capture a free name", `Quick, () =>
+      printed(
+        {|let f' = fun x:(?) -> x in (f, fun y:(?) -> f'(y))|},
+        {|(f, (let f = fun x -> x in fun y -> f(y)))|},
+      )
+    ),
+    test_case("parameter cannot capture a builtin in inlined data", `Quick, () =>
+      check_printed_application(
+        {|let ops = (string_length, 0) in
+          fun string_length -> let (len, _) = ops in len(string_length)|},
+        {|"abc"|},
+        "3",
+      )
+    ),
+    test_case("explicit self-reference still diverges", `Quick, () =>
+      switch (apply_printed("fun x -> let x = fix x -> x in x", "42")) {
+      | StepLimitExceeded => ()
+      | LimitedCompleted(_) => fail("fix x -> x returned")
+      }
+    ),
+    test_case(
+      "a non-function fixpoint binds its own name",
+      `Quick,
+      () => {
+        let program = "fun u -> let f = fix f -> true || f in f";
+        let back = parse_exp(text(program));
+        let (info, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), back);
+        check(
+          int,
+          "no free f",
+          0,
+          List.length(Statics.Map.error_ids(info)),
+        );
+        check_printed_application(program, "()", "true");
+      },
+    ),
+    test_case(
+      "ascriptions around a fixpoint survive closing",
+      `Quick,
+      () => {
+        let term = parse_exp("let f = ((fix f -> fun y -> y) : Bool) in f");
+        check(dhexp_typ, "outer cast", term, ClosedResult.close(term));
+      },
+    ),
+    test_case(
+      "a hoisted fix with a non-function body stays explicit",
+      `Quick,
+      () => {
+        let src = {|fix f -> if true then fun x -> f(x) else fun x -> x|};
+        let closed = ClosedResult.close(raw_result(src));
+        check(
+          int,
+          "hoisted fix",
+          1,
+          count_exps(
+            e =>
+              switch (e.term) {
+              | FixF(_) => true
+              | _ => false
+              },
+            closed,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "hiding implicit recursion preserves a non-function fix",
+      `Quick,
+      () => {
+        let fix = parse_exp("fix f -> true || f");
+        check(
+          dhexp_typ,
+          "still a fix",
+          fix,
+          Exp.unfix(fix, Pat.fresh(Var("f"))),
+        );
+      },
+    ),
+    test_case(
+      "distinct stuck ascriptions of one closure",
+      `Quick,
+      () => {
+        let src = {|let id = fun x -> x in
+                   let a = (id : Int) in let b = (id : Bool) in
+                   fun u -> (a, b)|};
+        let closed = ClosedResult.close(raw_result(src));
+        check(int, "bind a", 1, count_exps(binds("a"), closed));
+        check(int, "bind b", 1, count_exps(binds("b"), closed));
+      },
+    ),
     /* A let whose definition names itself is recursive, so the inner `f`
        is this let's own; printed back, it means the same. */
     test_case("a recursive callee prints as its recursive let", `Quick, () =>
@@ -425,6 +540,49 @@ let tests = (
             ("<f9>", ["0:go", "1:f10", "0:f9"]),
             ("<f9>", ["0:go", "1:f10", "1:f9"]),
           ],
+          folds(shown),
+        );
+      },
+    ),
+    test_case(
+      "mutual calls unfold one function at a time",
+      `Quick,
+      () => {
+        let result =
+          raw_result({|let (f, g) = (fun x -> g(x), fun y -> f(y)) in f|});
+        let show = unfolded =>
+          folds(Haz3lcore.ResultDisplay.render(~unfolded, result));
+        let (_, root) = List.hd_exn(show([]));
+        let g = root @ ["0:g"];
+        let f = g @ ["0:f"];
+        let check_folds = check(list(pair(string, list(string))));
+        check_folds("f calls g", [("<g>", g)], show([root]));
+        check_folds("g calls f", [("<f>", f)], show([root, g]));
+        check_folds(
+          "back to g",
+          [("<g>", f @ ["0:g"])],
+          show([root, g, f]),
+        );
+      },
+    ),
+    test_case(
+      "classifying shared data behind a fold",
+      `Quick,
+      () => {
+        /* Only 40 distinct pairs, but a tree walk would visit 2^40 leaves
+           before finding the function. All these nodes share a temp id. */
+        let rec pairs = (n, v) =>
+          n == 0 ? v : pairs(n - 1, Exp.temp(Tuple([v, v])));
+        let data = pairs(40, Exp.temp(Atom(Bool(true))));
+        let value = Exp.temp(Tuple([data, raw_result("fun x -> x")]));
+        let env = Environment.of_bindings([("v", value)]);
+        let result = Exp.fresh(Closure(env, parse_exp("fun u -> v")));
+        let shown =
+          Haz3lcore.ResultDisplay.render(~unfolded=[["0:fun"]], result);
+        check(
+          list(pair(string, list(string))),
+          "only the outer fold is opened",
+          [("<v>", ["0:fun", "0:v"])],
           folds(shown),
         );
       },

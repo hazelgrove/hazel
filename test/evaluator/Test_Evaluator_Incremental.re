@@ -152,6 +152,29 @@ let eval_incr_with_plan = (~prev, exp) => {
   (result, state, incr, plan);
 };
 
+/* The Fun is evaluated inside a Closure. Reusing it after an edit must
+ * still tell the enclosing Closure to retain its environment. */
+let check_cached_function =
+    (~edit=exp => replace_int_lit(~from=0, ~to_=1, exp), src, expected, ()) => {
+  let exp = parse_exp(src);
+  let (_, _, prev) = eval_incr(exp);
+  let edited = edit(exp);
+  let (result, _, _, plan) = eval_incr_with_plan(~prev, edited);
+  check(
+    bool,
+    "the function itself was reused",
+    true,
+    Id.Map.to_alist(plan.entries)
+    |> List.exists(~f=((_, entry: IncrEval.entry(_))) =>
+         switch (entry.prev_elab.term) {
+         | Fun(_) => true
+         | _ => false
+         }
+       ),
+  );
+  check(dhexp_typ, src, parse_exp(expected), ClosedResult.close(result));
+};
+
 /* Running twice with the SAME Exp.t (so ids are identical): the second run
  * should reuse lots of entries. Without replace_int_lit / id preservation
  * this works for the wrong reason (parse_exp twice on the same string
@@ -1951,6 +1974,31 @@ let tests = (
     lexeme_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
+    test_case(
+      "Reused function keeps its captured variable",
+      `Quick,
+      check_cached_function(
+        "let x = 7 in let unused = 0 in fun y -> x + y",
+        "fun y -> 7 + y",
+      ),
+    ),
+    test_case(
+      "Reused identity function remains callable",
+      `Quick,
+      check_cached_function(
+        "let h = (let unused = 0 in fun y -> y) in h(1)",
+        "1",
+      ),
+    ),
+    test_case(
+      "Reused function remains callable when the enclosing let is removed",
+      `Quick,
+      check_cached_function(
+        ~edit=strip_let_with_int_rhs(~rhs_val=0),
+        "let h = (let unused = 0 in fun y -> y) in h(1)",
+        "1",
+      ),
+    ),
     test_case(
       "Top-level cast call: incremental reuse preserves result",
       `Quick,
