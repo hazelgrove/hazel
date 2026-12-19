@@ -93,11 +93,43 @@ let has_open_holes = zipper =>
       ),
     );
 
+/* Observations are bounded: an interactive session must keep answering even
+ * when the program does not terminate.  Uses Hazel's own bound,
+ * Evaluator.evaluate_and_limit (a trampoline step budget), as Grade.re and
+ * GradeExercise.re do; the web worker's runaway backstop lands on the same
+ * StepLimitExceeded constructor.  1M steps matches the grading bound;
+ * HAZEL_SESSION_STEP_LIMIT overrides it. */
+let default_step_limit = 1000000;
+
+let step_limit = () =>
+  switch (Sys.getenv("HAZEL_SESSION_STEP_LIMIT")) {
+  | Some(s) =>
+    try(int_of_string(s)) {
+    | _ => default_step_limit
+    }
+  | None => default_step_limit
+  };
+
+/* The marker the web UI shows for the same condition (EvalResult.re). */
+let timeout_marker = "Evaluation timed out";
+
+let bounded_value = term =>
+  switch (
+    Language.Evaluator.evaluate_and_limit(
+      ~step_limit=step_limit(),
+      ~env=Language.Builtins.env_init,
+      Run.elaborate(term),
+    )
+  ) {
+  | StepLimitExceeded => timeout_marker
+  | LimitedCompleted((value, _)) => Print.print(value)
+  };
+
 let observation = (~revision, ~status, zipper) => {
   let program = program_of(zipper);
   let open_names = open_let_holes(zipper);
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-  let value = Run.evaluate(term) |> Print.print;
+  let value = bounded_value(term);
   `Assoc([
     ("status", `String(status)),
     ("revision", `Int(revision)),

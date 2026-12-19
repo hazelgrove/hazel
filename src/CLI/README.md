@@ -143,6 +143,15 @@ Accepted edits increment the revision. A later edit must send that new value
 as an integer `expected_revision`, or use `"next"`. A mismatched integer is
 refused with `revision_conflict`.
 
+Observation `value` fields are computed under a step bound, so a
+non-terminating program cannot wedge an interactive session: evaluation uses
+Hazel's own `Evaluator.evaluate_and_limit` trampoline budget (default
+1,000,000 steps, the same bound the CLI's grading uses; override with the
+`HAZEL_SESSION_STEP_LIMIT` environment variable). When the budget is exhausted
+the observation is still emitted and `value` is the string
+`"Evaluation timed out"` — the marker Hazel's web UI shows for the same
+condition — and later commands are answered as usual.
+
 Every observation includes `open` and `open_holes`, both computed from
 Hazel's syntax rather than the printed text. `open` lists the name paths of
 let bindings whose right-hand side is an empty hole, at any nesting

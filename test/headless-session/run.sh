@@ -36,7 +36,15 @@ for i, line in enumerate(sys.stdin, 1):
 }
 
 session() {
-  node -r "$POLYFILL" "$CLI_JS" headless-session "$1" "$2" | json_guard
+  # Backstop: if evaluation ever runs away (e.g. the step bound is
+  # removed), the run fails here within a bounded time instead of
+  # hanging the build.  Falls back to no limit when timeout is absent,
+  # like the ./hazel launcher.
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 90 node -r "$POLYFILL" "$CLI_JS" headless-session "$1" "$2" | json_guard
+  else
+    node -r "$POLYFILL" "$CLI_JS" headless-session "$1" "$2" | json_guard
+  fi
 }
 
 echo "== case 1: tools lists the structural tools =="
@@ -75,3 +83,6 @@ session "$DIR/room_comment.hz" "$DIR/look.ndjson"
 
 echo "== case 13: stdin is answered line by line (streaming) =="
 python3 "$DIR/stream_test.py" "$CLI_JS" "$POLYFILL"
+
+echo "== case 14: a non-terminating program is bounded, the session continues =="
+session "$DIR/room_loop.hz" "$DIR/loop.ndjson"

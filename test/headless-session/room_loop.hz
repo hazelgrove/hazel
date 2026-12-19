@@ -1,0 +1,1 @@
+let loop = fun x -> loop(x) in loop(1)

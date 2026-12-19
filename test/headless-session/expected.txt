@@ -28,3 +28,6 @@
 {"status":"looked","revision":0,"program":"# ¿ #\n1","value":"1","open":[],"open_holes":false}
 == case 13: stdin is answered line by line (streaming) ==
 streaming: look + multibyte fill answered line by line; EOF exits 0
+== case 14: a non-terminating program is bounded, the session continues ==
+{"status":"looked","revision":0,"program":"let loop = fun x -> loop(x) in loop(1)","value":"Evaluation timed out","open":[],"open_holes":false}
+{"status":"accepted","revision":1,"program":"let loop = fun x -> x in loop(1)","value":"1","open":[],"open_holes":false}
