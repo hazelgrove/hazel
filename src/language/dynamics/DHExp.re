@@ -368,7 +368,9 @@ let carries_evidence = {
       | Ap(_, { term: Constructor(_), _ }, _)
       | Asc(_) => true
       | Tuple(entries) =>
-        List.exists(entries, ~f=e => has(TupleEntry.value(e)))
+        List.exists(entries, ~f=e =>
+          TupleEntry.label_unknown(e) || has(TupleEntry.value(e))
+        )
       /* Only the parts of data values can be compared. */
       | _ => false
       }

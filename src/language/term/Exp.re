@@ -341,11 +341,67 @@ let info_ids = (e: t): list(Id.t) =>
   | ModuleExp(_) => IdTagged.ids(e)
   };
 
-/* The entry of tuple e named by the label l */
-let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
+/* Projection evaluates the entire receiver before selecting a field.
+   A FixF around it is safe only if looking up a recursive binding is
+   delayed until a function is called, even in the discarded fields. */
+let rec guarded = (e: t): bool =>
+  switch (strip_wrappers(e).term) {
+  | Fun(_)
+  | TypFun(_)
+  | BuiltinFun(_)
+  | Atom(_)
+  | LabelLit(_) => true
+  | Asc(e, _)
+  | Dot(e, _) => guarded(e)
+  | Tuple(entries) =>
+    List.for_all(entries, ~f=entry => guarded(TupleEntry.value(entry)))
+  | ListLit((es, _)) => List.for_all(es, ~f=guarded)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | DrvQuote(_)
+  | TupleExtension(_)
+  | Parens(_)
+  | Projector(_)
+  | Closure(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | Module(_)
+  | ModuleExp(_) => false
+  };
+
+/* The entry of tuple e named by the label l, when e is safe to wrap in FixF */
+let guarded_dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   switch (strip_wrappers(e).term) {
   | Tuple(entries) =>
-    Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
+    guarded(e)
+      ? Option.bind(Label.name(l), ~f=name =>
+          TupleEntry.find(name, entries)
+        )
+      : None
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -401,7 +457,7 @@ let rec is_fun = (e: t) => {
   | TypFun(_)
   | Fun(_)
   | BuiltinFun(_) => true
-  | Dot(e, l) => Option.exists(dot_entry(e, l), ~f=is_fun)
+  | Dot(e, l) => Option.exists(guarded_dot_entry(e, l), ~f=is_fun)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -504,7 +560,8 @@ let rec is_tuple_of_functions = (e: t) =>
     | Projector(_, e) => is_tuple_of_functions(e)
     | Tuple(es) =>
       es |> List.for_all(~f=entry => is_fun(TupleEntry.value(entry)))
-    | Dot(e, l) => Option.exists(dot_entry(e, l), ~f=is_tuple_of_functions)
+    | Dot(e, l) =>
+      Option.exists(guarded_dot_entry(e, l), ~f=is_tuple_of_functions)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -640,7 +697,7 @@ let rec get_num_of_functions = (e: t) =>
     /* the functions of the projected entry, as is_tuple_of_functions
        looks through it */
     | Dot(e, l) =>
-      switch (dot_entry(e, l)) {
+      switch (guarded_dot_entry(e, l)) {
       | Some(exp) => get_num_of_functions(exp)
       | None => None
       }

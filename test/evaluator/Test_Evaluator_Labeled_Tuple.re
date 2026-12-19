@@ -1005,6 +1005,24 @@ in fn("hello")|},
     test_case("Explicitly unlabeled tuple entry", `Quick, () =>
       parse_and_evaluate_test("1", {|let (_=x) = (_=1) in x|})
     ),
+    test_case(
+      "Projecting functions leaves strict siblings in the outer scope",
+      `Quick,
+      () => {
+        let src = "let f = 0 in let (f, g) = (a=(fun x -> x, fun y -> y), b=f).a in g(2)";
+        switch (
+          Evaluator.evaluate_and_limit(
+            ~step_limit=1000,
+            ~env=Builtins.env_init,
+            elaborate(parse_exp(src)),
+          )
+        ) {
+        | LimitedCompleted((result, _)) =>
+          check(dhexp_typ, "g(2)", parse_exp("2"), result)
+        | StepLimitExceeded => fail("the projection recursed")
+        };
+      },
+    ),
   ]
   @ singleton_lift_tests,
 );
