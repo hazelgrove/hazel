@@ -399,6 +399,21 @@ let gen_string_literal: QCheck.Gen.t(string) =
 
 let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
 
+/* Both F(A, B) and e@<A, B> pack two or more arguments in TypTuple.
+   Keep it out of the generator for standalone types. */
+let gen_typ_application = (n, gen_fn, gen_typ) =>
+  QCheck.Gen.(
+    let* arity = int_range(1, Int.min(4, n));
+    let size = (n - 1) / (arity + 1);
+    let* fn = gen_fn(size);
+    let+ args = list_size(return(arity), gen_typ(size));
+    switch (args) {
+    | [] => invalid_arg("a type application requires at least one argument")
+    | [arg] => (fn, arg)
+    | [_, _, ..._] => (fn, TypTuple(args))
+    }
+  );
+
 /**
  * Generates an expression of a given size.
  *
@@ -568,8 +583,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             TypFun(tp, e);
           },
           {
-            let* t = gen_typ_sized((n - 1) / 2);
-            let+ e = self((n - 1) / 2);
+            let+ (e, t) = gen_typ_application(n, self, gen_typ_sized);
             TypAp(e, t);
           },
           {
@@ -644,6 +658,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
           return(VoidType),
           return(TupleType([])),
           return(UnknownType(EmptyHole)), // Only doing emptyhole because internal doesn't have a distinct representation in ExpToSegment
+          map(x => TypVar(x), gen_constructor_ident),
           map(x => SumTyp([Variant(x, None)]), gen_constructor_ident),
         ]);
       fix(
@@ -697,18 +712,8 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                 TypAbsType(tp, t);
               },
               {
-                /* TypTuple is only concrete syntax inside an application. */
-                let* arity = int_range(1, Int.min(4, n));
-                let size = (n - 1) / (arity + 1);
-                let* fn = self(size);
-                let+ args = list_size(return(arity), self(size));
-                TypParamAp(
-                  fn,
-                  switch (args) {
-                  | [arg] => arg
-                  | _ => TypTuple(args)
-                  },
-                );
+                let+ (fn, arg) = gen_typ_application(n, self, self);
+                TypParamAp(fn, arg);
               },
               {
                 /* `Rec` doesn't accept tuple binders surface-side
@@ -1430,8 +1435,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | TupleType(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
           switch (shrunk) {
+          /* A label cannot stand alone, e.g. as an argument of @<>. */
+          | [TupLabelType(_, t)] => return(t)
           | [x] => Iter.return(x)
-          | _ => return(TupleType(shrunk))
+          | []
+          | [_, _, ..._] => return(TupleType(shrunk))
           };
         | ArrayType(t) =>
           return(t)
@@ -1453,7 +1461,34 @@ and shrink_typ: QCheck.Shrink.t(typ) =
           of_list(
             switch (t2) {
             | TypTuple(args) => [t1, ...args]
-            | _ => [t1, t2]
+            | ParenTyp(_)
+            | IntType
+            | SIntType
+            | StringType
+            | FloatType
+            | BoolType
+            | NatType
+            | VoidType
+            | SumTyp(_)
+            | UnknownType(_)
+            | TupleType(_)
+            | ArrayType(_)
+            | ArrowType(_)
+            | TypParamAp(_)
+            | BinHoleTyp(_)
+            | TypVar(_)
+            | InvalidTyp(_)
+            | PolyType(_)
+            | TypAbsType(_)
+            | RecType(_)
+            | ProofOfType(_)
+            | LabelType(_)
+            | ExplicitNonlabel
+            | TupLabelType(_)
+            | IndicationTyp(_)
+            | ProdProjection(_)
+            | ProdExtension(_)
+            | Sig(_) => [t1, t2]
             },
           )
           <+> {
@@ -1469,7 +1504,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
           switch (shrunk) {
           | [] => Iter.empty
           | [x] => Iter.return(x)
-          | _ => return(TypTuple(shrunk))
+          | [_, _, ..._] => return(TypTuple(shrunk))
           };
         | TypVar(x) => shrink_ident(x) >|= ((x: string) => TypVar(x))
         | PolyType(tpat, t) =>

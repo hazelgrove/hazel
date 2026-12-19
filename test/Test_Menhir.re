@@ -1381,9 +1381,100 @@ let shrink_and_convert_group = {
     shrink(x, y => shrunk := [y, ...shrunk^]);
     List.rev(shrunk^);
   };
+  let roundtrip = e => {
+    let exp = Conversion.Exp.of_menhir_ast(e);
+    menhir_matches(
+      Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp(), exp),
+      print_exp(exp),
+    );
+  };
   (
     "MenhirParser.ShrinkAndConvert",
     [
+      test_case(
+        "A right-nested extension keeps its grouping inside abs",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let body =
+            ProdExtension(TypVar("a"), ProdExtension(BoolType, FloatType));
+          roundtrip(TypAp(Var("f"), TypAbsType(VarTPat("a"), body)));
+        },
+      ),
+      test_case(
+        "Generated type abstractions and applications round-trip",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let rand = Stdlib.Random.State.make([|2254|]);
+          let sample = gen => QCheck.Gen.generate(~rand, ~n=512, gen);
+          let types = sample(gen_typ_sized(~minimal_idents=false, 7));
+          let exprs = sample(gen_exp_sized(~minimal_idents=false, 7));
+          let example = (name, xs, matches) =>
+            switch (List.find(xs, ~f=matches)) {
+            | Some(x) => x
+            | None => failf("generator missed %s", name)
+            };
+          let check_type = (name, matches) =>
+            roundtrip(TypAp(Var("f"), example(name, types, matches)));
+          check_type(
+            "abs a -> t",
+            fun
+            | TypAbsType(VarTPat(_), _) => true
+            | _ => false,
+          );
+          check_type(
+            "F(A)",
+            fun
+            | TypParamAp(_, TypTuple(_)) => false
+            | TypParamAp(_) => true
+            | _ => false,
+          );
+          check_type(
+            "F(A, B)",
+            fun
+            | TypParamAp(_, TypTuple([_, _, ..._])) => true
+            | _ => false,
+          );
+          roundtrip(
+            example(
+              "e@<A, B>",
+              exprs,
+              fun
+              | TypAp(_, TypTuple([_, _, ..._])) => true
+              | _ => false,
+            ),
+          );
+        },
+      ),
+      test_case(
+        "Shrinking @<> can drop an argument or simplify its abstraction",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let apply = arg => TypAp(Var("f"), arg);
+          let abs = TypAbsType(VarTPat("a"), TypVar("a"));
+          let pair =
+            TupleType([TupLabelType(LabelType("a"), IntType), BoolType]);
+          let candidates =
+            shrinks(shrink_exp, apply(TypTuple([abs, pair])));
+          List.iter(
+            [
+              pair,
+              TypTuple([TypVar("a"), pair]),
+              TypTuple([abs, IntType]),
+            ],
+            ~f=arg =>
+            check(
+              bool,
+              show_typ(arg),
+              true,
+              List.mem(candidates, apply(arg), ~equal=equal_exp),
+            )
+          );
+          List.iter(candidates, ~f=roundtrip);
+        },
+      ),
       test_case(
         "Shrinking a type application keeps argument tuples in place",
         `Quick,
