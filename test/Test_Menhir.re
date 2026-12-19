@@ -1282,6 +1282,69 @@ let mpat_hole_test =
     )
   );
 
+let mpat_roundtrip_test = (name, expected, mp) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let cycle = mp => {
+        let p = Conversion.Exp.pat_of_mpat(mp);
+        check(
+          testable(Fmt.using(AST.show_pat, Fmt.string), AST.equal_pat),
+          "Menhir pattern",
+          expected,
+          p,
+        );
+        let mp' = Conversion.mpat_of_pat(Conversion.Pat.of_menhir_ast(p));
+        check(
+          bool,
+          "module pattern",
+          true,
+          Grammar.equal_mpat_t(Bool.equal, mp, mp'),
+        );
+        mp';
+      };
+      mp |> cycle |> cycle |> ignore;
+    },
+  );
+
+let mpat_conversion_tests = {
+  Conversion.IndicatedG.MPat.[
+    mpat_roundtrip_test(
+      "invalid module name",
+      InvalidPat("@@"),
+      invalid("@@"),
+    ),
+    mpat_roundtrip_test(
+      "module pattern hole chain",
+      BinHolePat(BinHolePat(VarPat("M"), InvalidPat("@@")), EmptyHolePat),
+      multi_hole([
+        MPat(var("M")),
+        MPat(invalid("@@")),
+        MPat(empty_hole()),
+      ]),
+    ),
+    test_case("unrepresentable module patterns stay holes", `Quick, () =>
+      List.iter(
+        [
+          multi_hole([MPat(var("M"))]),
+          multi_hole([
+            MPat(var("M")),
+            Exp(Conversion.IndicatedG.Exp.var("x")),
+          ]),
+        ],
+        ~f=mp =>
+        check(
+          string,
+          "pattern hole",
+          AST.show_pat(EmptyHolePat),
+          AST.show_pat(Conversion.Exp.pat_of_mpat(mp)),
+        )
+      )
+    ),
+  ];
+};
+
 /* An invalid pattern or expression keeps its text when converted to
    the menhir AST (it used to become the fixed string "Invalid"). */
 let invalid_text_test =
@@ -1372,6 +1435,7 @@ let labeled_singleton_shrink_test =
 let tests = (
   fst(tests),
   snd(tests)
+  @ mpat_conversion_tests
   @ [mpat_hole_test, invalid_text_test, labeled_singleton_shrink_test],
 );
 

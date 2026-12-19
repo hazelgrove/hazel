@@ -201,6 +201,17 @@ module Operators = {
 let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
   switch (p.term) {
   | Var(name) => IndicatedG.MPat.var(name)
+  | Invalid(s) => IndicatedG.MPat.invalid(s)
+  | MultiHole(items) =>
+    IndicatedG.MPat.multi_hole(
+      List.map(
+        items,
+        ~f=
+          fun
+          | Language.Grammar.Pat(p) => Language.Grammar.MPat(mpat_of_pat(p))
+          | item => item,
+      ),
+    )
   | Asc(inner, typ) => IndicatedG.MPat.asc(mpat_of_pat(inner), typ)
   | Parens(inner) => mpat_of_pat(inner)
   | _ => IndicatedG.MPat.empty_hole()
@@ -234,6 +245,7 @@ module BinHoleChain = {
      AST chain */
   let of_items =
       (
+        ~unsupported=() => raise(Failure("MultiHole not supported")),
         ~project: Language.Grammar.any_t('a) => option('term),
         ~conv: 'term => 'ast,
         ~mk: ('ast, 'ast) => 'ast,
@@ -247,7 +259,7 @@ module BinHoleChain = {
         ~init=mk(conv(x1), conv(x2)),
         rest,
       )
-    | _ => raise(Failure("MultiHole not supported"))
+    | _ => unsupported()
     };
 };
 
@@ -414,7 +426,19 @@ module rec Exp: {
        invalid pattern's text; as Pat.of_core */
     | EmptyHole => EmptyHolePat
     | Invalid(s) => InvalidPat(s)
-    | MultiHole(_) => raise(Failure("MultiHole not supported"))
+    | MultiHole(items) =>
+      /* A singleton or mixed-sort hole has no pattern chain. Keep it
+         nonbinding even if it contains a valid module name. */
+      BinHoleChain.of_items(
+        ~unsupported=() => AST.EmptyHolePat,
+        ~project=
+          fun
+          | Language.Grammar.MPat(mp) => Some(mp)
+          | _ => None,
+        ~conv=pat_of_mpat,
+        ~mk=(l, r) => AST.BinHolePat(l, r),
+        items,
+      )
     };
   };
 

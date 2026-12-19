@@ -660,6 +660,18 @@ let tuple_label_names = (e: Language.Exp.t): list(string) =>
   };
 
 let folded_label_tests = [
+  no_static_errors(
+    "folding an empty expression projection preserves a hole",
+    "let t = (x=1) in t.^^fold(?)",
+  ),
+  no_static_errors(
+    "folding an empty type projection preserves a hole",
+    "type T = (x=Bool).^^fold(?) in ?",
+  ),
+  no_static_errors(
+    "folded quoted type projection is a label",
+    {|type T = (`Int`=Bool).^^fold(`Int`) in ?|},
+  ),
   test_case("folded exp tuple label is a label", `Quick, () =>
     check(
       list(string),
@@ -688,6 +700,15 @@ let folded_label_tests = [
   ),
 ];
 
+let malformed_module_test =
+  test_case("parenthesized module name binds nothing", `Quick, () =>
+    switch (parse_term("module (m) = 1 in m").term) {
+    | ModuleExp({term: MultiHole(_), _} as mp, _, _) =>
+      check(list(string), "bound names", [], Language.MPat.names(mp))
+    | _ => Alcotest.fail("expected a malformed module pattern")
+    }
+  );
+
 /* Derivation `f()` / `L()`: ApEmpty had a Drv(Exp) row but no arm */
 let drv_ap_empty_tests = [
   test_case("drv f() parses as an application", `Quick, () =>
@@ -707,7 +728,7 @@ let drv_ap_empty_tests = [
 
 let tests = (
   "MakeTerm.FormCoverage",
-  [form_coverage_test]
+  [form_coverage_test, malformed_module_test]
   @ folded_ctor_tests
   @ folded_neg_literal_tests
   @ folded_label_tests

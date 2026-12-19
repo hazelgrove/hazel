@@ -702,18 +702,122 @@ let roundtrip_ids_test = (name: string, input: string) =>
     }
   });
 
+/* These folds are absorbed by MakeTerm. A single label/hole takes the
+   projector's id, while a whole constructor application keeps the ids
+   of both tiles inside the fold. Read the expected ids from the source
+   segment, independently of the parsed term. */
+let unfold_for_roundtrip =
+  Segment.map_deep(
+    List.concat_map(~f=(p: Piece.t) =>
+      switch (p) {
+      | Projector({kind: Fold, id, syntax, _}) =>
+        switch (Piece.unparenthesize(syntax)) {
+        | [Tile(t)] => [
+            Piece.Tile({
+              ...t,
+              id,
+            }),
+          ]
+        | seg => seg
+        }
+      | _ => [p]
+      }
+    ),
+  );
+
+let two_cycle_test = (input: string) =>
+  test_case(
+    "Two cycles: " ++ input,
+    `Quick,
+    () => {
+      let seg = Parser.to_segment(input, ~root=Exp) |> Option.value_exn;
+      let expected = unfold_for_roundtrip(seg);
+      let original = MakeTerm.go_impl(seg).term;
+      let cycle = term => {
+        let printed = exp_to_segment_roundtrip(term);
+        /* Bypass MakeTerm.go's memo even on an exact round trip. */
+        let reparsed = MakeTerm.go_impl(printed).term;
+        check(
+          testable(
+            Fmt.using(Exp.show, Fmt.string),
+            Equality.syntactic_with_annotations.exp,
+          ),
+          "reparsed syntax and lexemes",
+          original,
+          reparsed,
+        );
+        check(
+          string,
+          "printed text",
+          print_seg(expected),
+          print_seg(printed),
+        );
+        check(
+          list(string),
+          "tile ids",
+          tile_ids(expected),
+          tile_ids(printed),
+        );
+        check(
+          testable(
+            Fmt.using(Segment.show, Fmt.string),
+            Segment.equiv_mod_grout(~mold_sorts=true),
+          ),
+          "segment structure",
+          expected,
+          printed,
+        );
+        reparsed;
+      };
+      original |> cycle |> cycle |> ignore;
+    },
+  );
+
 let roundtrip_tests = (
   "Secondary Round-Trip",
   [
+    two_cycle_test({|module (m) = 1 in m|}),
+    two_cycle_test({|module ( #name# m ) = 1 in m|}),
+    two_cycle_test({|module ? = 1 in ?|}),
+    two_cycle_test({|module M N = 1 in ?|}),
+    two_cycle_test({|module M.N = 1 in ?|}),
+    two_cycle_test({|a.b.c|}),
+    two_cycle_test({|a.(b)|}),
+    two_cycle_test({|a.?|}),
+    two_cycle_test({|a.^^fold(`b`)|}),
+    two_cycle_test({|fun (^^fold(`x`)=a) -> a|}),
+    two_cycle_test({|let t = (x=1) in t.^^fold(?)|}),
+    two_cycle_test({|type T = (x=Bool).^^fold(?) in ?|}),
+    two_cycle_test({|type T = (`Int`=Bool).^^fold(`Int`) in ?|}),
+    two_cycle_test({|type T = (x=Bool).^^fold(`x`) in ?|}),
+    two_cycle_test({|type T = (^^fold(`Int`)=Bool).`Int` in ?|}),
+    two_cycle_test({|type T = ^^fold(A(Int)) + B in ?|}),
+    test_case(
+      "Base type names need quotes even in canonical output",
+      `Quick,
+      () => {
+        let term =
+          Parser.to_term(
+            {|type T = (`Int`=Bool).^^fold(`Int`) in ?|},
+            ~root=Exp,
+          )
+          |> Option.value_exn;
+        let settings = {
+          ...exp_to_segment_roundtrip_settings,
+          use_literal_lexemes: false,
+        };
+        check(
+          string,
+          "quoted type label",
+          {|type T = (`Int`=Bool).`Int` in ?|},
+          print_seg(ExpToSegment.exp_to_segment(~settings, term)),
+        );
+      },
+    ),
     /* Module patterns print their holes and stranded operators instead
        of `?` (which also dropped a MultiHole's kids, ids and comments) */
     roundtrip_test({|Invalid module pattern|}, {|module 1 = 2 in 3|}),
-    /* text only: the kids reprint at Exp (the sort MakeTerm parsed them
-       at), not the MPat sort the editor's tiles carry */
-    roundtrip_text_test(
-      {|Module pattern with stranded operator|},
-      {|module M :: N = 2 in 3|},
-    ),
+    two_cycle_test({|module M :: N = 2 in 3|}),
     roundtrip_test({|Invalid module item pattern|}, {|{ module 1 = 2 }|}),
     /* Simple atoms */
     roundtrip_test({|Integer literal|}, {|42|}),

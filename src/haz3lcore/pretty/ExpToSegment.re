@@ -2619,11 +2619,13 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
     | Invalid(s) => invalid_to_pretty(mp |> MPat.rep_id, Sort.MPat, s)
     | EmptyHole =>
       let id = mp |> MPat.rep_id;
+      /* Hole tokens have no MPat row. Use the same fallback mold as
+         the editor, just as for other wrong-sort tokens. */
       switch (hole_lexeme(mp.annotation)) {
-      | Some(tok) => text_to_pretty(id, Sort.MPat, tok)
+      | Some(tok) => invalid_to_pretty(id, Sort.MPat, tok)
       | None =>
         settings.hole_tiles
-          ? text_to_pretty(id, Sort.MPat, "?")
+          ? invalid_to_pretty(id, Sort.MPat, "?")
           : [
             Grout({
               id,
@@ -2632,7 +2634,24 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
           ]
       };
     | MultiHole(es) =>
+      /* Misplaced operators and parens parse their operands as Exp,
+         but the editor molds names in this slot as MPat. Restore only
+         the names, leaving the unsupported forms themselves intact. */
+      let restore_names =
+        Base.map_piece(~f_piece=(descend, piece: Piece.t) =>
+          switch (piece) {
+          | Tile({form: Compound(Parens), _}) => descend(piece)
+          | Tile({form: Tok(name), sort: Exp, _} as t)
+              when Token.is_var(name) || Token.is_ctr(name) =>
+            Piece.Tile({
+              ...t,
+              sort: MPat,
+            })
+          | _ => piece
+          }
+        );
       multihole_to_pretty(~settings, ~sort=Sort.MPat, mp.annotation, es)
+      |> List.map(~f=restore_names);
     };
   wrap(mp, content);
 }
@@ -2847,24 +2866,19 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         wrap_variant_secondary(ann, seg);
       }
     | Variant(c, ann, Some(x)) => {
-        /* MakeTerm.parse_sum_term builds ids as ids_ctr @ ids_ap:
-           hd is the constructor tile, nth 1 the ap tile */
-        let+ constructor =
-          text_to_pretty(
-            OptUtil.get(() => Id.mk(), ListUtil.hd_opt(ann.ids)),
-            Sort.Typ,
-            c,
-          );
+        /* parse_sum_term prefixes the constructor and application ids
+           with the ids of any projectors around the whole entry. Those
+           ids are for statics, not for either printed tile. */
+        let (ctr_id, ap_id) =
+          switch (List.rev(ann.ids)) {
+          | [ap, ctr, ..._] => (ctr, ap)
+          | [ctr] => (ctr, Id.mk())
+          | [] => (Id.mk(), Id.mk())
+          };
+        let+ constructor = text_to_pretty(ctr_id, Sort.Typ, c);
         wrap_variant_secondary(
           ann,
-          constructor
-          @ [
-            mk_form(
-              Ap,
-              OptUtil.get(() => Id.mk(), List.nth(ann.ids, 1)),
-              [go(x)],
-            ),
-          ],
+          constructor @ [mk_form(Ap, ap_id, [go(x)])],
         );
       }
     | BadEntry(x) => go(x);
@@ -3407,6 +3421,8 @@ and label_to_pretty =
     | None =>
       if (label_only_position) {
         switch (label_format) {
+        | QuoteWhenNecessary when sort == Sort.Typ && Token.is_base_typ(label) =>
+          Token.label_quote(label)
         | QuoteWhenNecessary => Token.quote_label_when_necessary(label)
         | AlwaysQuote => Token.label_quote(label)
         };

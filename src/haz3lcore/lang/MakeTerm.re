@@ -546,23 +546,35 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
   | heads => List.for_all(~f=is_exp_only_head(~host), heads)
   };
 
-/* The name in a tuple-label (`x = 1`) or dot-projection (`t.x`) name
- * position, looking through a projector: folding the `x` must keep it
- * a label, not demote it to a MultiHole. The label is stored under the
- * visible piece's annotation (the projector's, when folded); like any
- * label it has nowhere to keep the projector itself. */
-let rec exp_label_name = (e: Exp.t): option(string) =>
+/* Tuple labels and projection names absorb projectors. Keep the visible
+ * piece's identity and spacing, but take the spelling from the label or
+ * hole inside it: e.g. a quoted `Int` would otherwise reparse as a type. */
+let adopt_label =
+    (outer: IdTagged.t('a), inner: IdTagged.t('a)): IdTagged.t('a) => {
+  term: inner.term,
+  annotation: {
+    ...outer.annotation,
+    lexeme: inner.annotation.lexeme,
+  },
+};
+
+let rec exp_label = (e: Exp.t): option(Exp.t) =>
   switch (e.term) {
   | Var(name)
-  | Constructor(name, None)
-  | Label(name) => Some(name)
-  | Projector(_, e) => exp_label_name(e)
+  | Constructor(name, None) =>
+    Some({
+      ...e,
+      term: Label(name),
+    })
+  | Label(_)
+  | EmptyHole => Some(e)
+  | Projector(_, inner) =>
+    exp_label(inner) |> Option.map(~f=adopt_label(e))
   /* Typed constructors are built only by elaboration, never by
      MakeTerm, so leaving them out (where the Dot arm used to accept
      `Constructor(name, _)`) changes no parse. */
   | Constructor(_, Some(_))
   | Invalid(_)
-  | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Deferral(_)
@@ -605,15 +617,32 @@ let rec exp_label_name = (e: Exp.t): option(string) =>
   | Module(_)
   | ModuleExp(_) => None
   };
-let rec pat_label_name = (p: Pat.t): option(string) =>
+let exp_label_or_hole = (e: Exp.t): Exp.t =>
+  switch (exp_label(e)) {
+  | Some(label) => label
+  | None =>
+    /* The inner term emits its own secondary. Share its ids so repeated
+       printing and parsing of a malformed label never churns them. */
+    {
+      annotation: IdTagged.IdTag.mk_internal(IdTagged.ids(e)),
+      term: MultiHole([Exp(e)]),
+    }
+  };
+
+let rec pat_label = (p: Pat.t): option(Pat.t) =>
   switch (p.term) {
   | Var(name)
-  | Constructor(name, None)
-  | Label(name) => Some(name)
-  | Projector(_, p) => pat_label_name(p)
+  | Constructor(name, None) =>
+    Some({
+      ...p,
+      term: Label(name),
+    })
+  | Label(_)
+  | EmptyHole => Some(p)
+  | Projector(_, inner) =>
+    pat_label(inner) |> Option.map(~f=adopt_label(p))
   | Constructor(_, Some(_))
   | Invalid(_)
-  | EmptyHole
   | MultiHole(_)
   | Wild
   | ExplicitNonlabel
@@ -657,11 +686,17 @@ let rec pat_neg_literal = (p: Pat.t): option((Atom.t, list(Id.t))) =>
   | Ap(_)
   | Asc(_) => None
   };
-let rec typ_label_name = (t: Typ.t): option(string) =>
+let rec typ_label = (t: Typ.t): option(Typ.t) =>
   switch (t.term) {
-  | Var(name) => Some(TyVar.written(name))
-  | Label(name) => Some(name)
-  | Projector(_, t) => typ_label_name(t)
+  | Var(name) =>
+    Some({
+      ...t,
+      term: Label(TyVar.written(name)),
+    })
+  | Label(_)
+  | Unknown(Hole(EmptyHole)) => Some(t)
+  | Projector(_, inner) =>
+    typ_label(inner) |> Option.map(~f=adopt_label(t))
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -1316,8 +1351,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           | F(Compound(StringConcat)) => BinOp(String(Concat), l, r)
           | F(Compound(TupleExtension)) => TupleExtension(l, r)
           | F(Compound(TupleLabeled)) =>
-            switch (l.term, exp_label_name(l)) {
-            | (Deferral(_), _) =>
+            switch (l.term) {
+            | Deferral(_) =>
               TupLabel(
                 {
                   annotation: l.annotation,
@@ -1325,50 +1360,9 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
                 },
                 r,
               ) // Unlabeled tuple using deferred ap in tuplabel
-            | (Label(_) | EmptyHole, _) => TupLabel(l, r)
-            /* a name, possibly folded */
-            | (_, Some(name)) =>
-              TupLabel(
-                {
-                  annotation: l.annotation,
-                  term: Label(name),
-                },
-                r,
-              )
-            | (_, None) =>
-              /* Wrapper shares the inner term's ids but no secondary
-                 (the inner term's own wrap emits it); a fresh inner
-                 would churn ids and drop secondary on every roundtrip */
-              TupLabel(
-                {
-                  annotation: IdTagged.IdTag.mk_internal(IdTagged.ids(l)),
-                  term: MultiHole([Exp(l)]),
-                },
-                r,
-              )
+            | _ => TupLabel(exp_label_or_hole(l), r)
             }
-          | F(Compound(Dot)) =>
-            switch (r.term, exp_label_name(r)) {
-            | (Label(_) | EmptyHole, _) => Dot(l, r)
-            /* a name, possibly folded */
-            | (_, Some(name)) =>
-              Dot(
-                l,
-                {
-                  annotation: r.annotation,
-                  term: Label(name),
-                },
-              )
-            | (_, None) =>
-              /* See the TupLabel case above */
-              Dot(
-                l,
-                {
-                  annotation: IdTagged.IdTag.mk_internal(IdTagged.ids(r)),
-                  term: MultiHole([Exp(r)]),
-                },
-              )
-            }
+          | F(Compound(Dot)) => Dot(l, exp_label_or_hole(r))
           | F(Compound(Pipeline)) => Ap(Reverse, r, l)
           | F(Compound(ListConcat)) => ListConcat(l, r)
           | _ =>
@@ -1500,7 +1494,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     | None =>
       switch (tiles) {
       | ([(_id, (F(Compound(TupleLabeled)), []))], []) =>
-        switch (l.term, pat_label_name(l)) {
+        switch (l.term, pat_label(l)) {
         | (Wild, _) =>
           ret(
             TupLabel(
@@ -1511,18 +1505,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
               r,
             ),
           ) // Unlabeled tuple using deferred ap in tuplabel
-        | (Label(_) | EmptyHole, _) => ret(TupLabel(l, r))
-        /* a name, possibly folded */
-        | (_, Some(name)) =>
-          ret(
-            TupLabel(
-              {
-                annotation: l.annotation,
-                term: Label(name),
-              },
-              r,
-            ),
-          )
+        | (_, Some(label)) => ret(TupLabel(label, r))
         | (_, None) =>
           let (e_term, rewrap) = IdTagged.unwrap(l);
           ret(
@@ -1708,37 +1691,9 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       switch (tiles) {
       | ([(_id, (F(Compound(TypeArrow)), []))], []) => ret(Arrow(l, r))
       | ([(_id, (F(Compound(TupleLabeled)), []))], []) =>
-        switch (l.term, typ_label_name(l)) {
-        | (Label(_), _)
-        | (_, None) => ret(TupLabel(l, r))
-        /* a name, possibly folded */
-        | (_, Some(name)) =>
-          ret(
-            TupLabel(
-              {
-                annotation: l.annotation,
-                term: Label(name),
-              },
-              r,
-            ),
-          )
-        }
+        ret(TupLabel(Option.value(typ_label(l), ~default=l), r))
       | ([(_id, (F(Compound(Dot)), []))], []) =>
-        switch (r.term, typ_label_name(r)) {
-        | (Label(_), _)
-        | (_, None) => ret(ProdProjection(l, r))
-        /* a name, possibly folded */
-        | (_, Some(name)) =>
-          ret(
-            ProdProjection(
-              l,
-              {
-                annotation: r.annotation,
-                term: Label(name),
-              },
-            ),
-          )
-        }
+        ret(ProdProjection(l, Option.value(typ_label(r), ~default=r)))
       | ([(_id, (F(Compound(TupleExtension)), []))], []) =>
         ret(ProdExtension(l, r))
       | _ => ret(op_hole(hole, tm))
@@ -1900,6 +1855,12 @@ and mpat_term: unsorted => TermBase.MPat.term = {
       set_lexeme(t);
       ret(hole(tm));
     | ([(_id, (F(Tok(t)), []))], []) => ret(Invalid(t))
+    | ([(id, (F(Compound(Parens)), [_]))], []) =>
+      /* MPat has no Parens. Keep the entire parenthesized expression
+         inside the hole: printing its child alone could create a binder.
+         The hole already owns the outer secondary and shard mask. */
+      let (parens, _) = exp_term(tm);
+      ret(MultiHole([Exp(IdTagged.mk_internal([id], parens))]));
     /* see the mod_term ProjWrap case */
     | ([(_id, (ProjWrap, [MPat(body)]))], []) => ret(body.term)
     | _ => ret(hole(tm))
