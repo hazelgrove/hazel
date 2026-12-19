@@ -9,8 +9,8 @@ module Model = ScratchModel.Model;
    data is stored as separate HazelDB KV keys, so autosave only writes
    the current slide.
 
-   Key layout, with <k> = <prefix>:<name>:
-     <prefix>:_meta  → slide_meta (current_index, names)
+   Key layout, with <k> given by content_key:
+     <prefix>/meta  → slide_meta (current_index, names)
      <k>             → CellEditor.Model.persistent
      <k>:agent       → Agent.Persistent.t
      <k>:side        → what the slide shows beyond its text
@@ -19,7 +19,13 @@ module Model = ScratchModel.Model;
 /* per-slide tables below key on this, never the bare name: a Scratch
    and a Documentation slide may share a name */
 let content_key = (prefix: string, name: string): string =>
-  prefix ++ ":" ++ name;
+  /* Keep ordinary keys readable. The length delimits even names that
+     contain suffixes, and "/" keeps these keys outside all legacy keys. */
+  if (name == "_meta" || String.contains(name, ':')) {
+    prefix ++ "/slides/" ++ string_of_int(String.length(name)) ++ ":" ++ name;
+  } else {
+    prefix ++ ":" ++ name;
+  };
 
 /* the outline's folds per slide, by occurrence-qualified label path;
    modeled because <details> DOM state bleeds across slides and resets
@@ -39,7 +45,7 @@ type slide_meta = {
   names: list(string),
 };
 
-let meta_key = (prefix: string): string => prefix ++ ":_meta";
+let meta_key = (prefix: string): string => prefix ++ "/meta";
 let agent_key = (prefix: string, name: string): string =>
   content_key(prefix, name) ++ ":agent";
 
@@ -176,9 +182,6 @@ let write_folds = (prefix: string, name: string): unit =>
 let save_meta = (prefix: string, m: slide_meta): unit =>
   HazelDB.kv_save_sexp(meta_key(prefix), sexp_of_slide_meta, m);
 
-let load_meta = (prefix: string): option(slide_meta) =>
-  HazelDB.kv_get_sexp(meta_key(prefix), slide_meta_of_sexp);
-
 let save_slide_kind =
     (prefix: string, name: string, kind: Scratchpad.kind_persistent): unit =>
   HazelDB.kv_save_sexp(
@@ -189,27 +192,19 @@ let save_slide_kind =
 
 /* Load a slide blob. Tries the new schema first; on parse failure,
    falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
-let load_slide_kind =
-    (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
-  switch (HazelDB.kv_get(content_key(prefix, name))) {
-  | None => None
-  | Some(data) =>
-    let sexp = Sexplib.Sexp.of_string(data);
-    switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-    | k => Some(k)
-    | exception _ =>
-      switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-      | e =>
-        Some(
-          Scratchpad.CodePersist({
-            editor: Some(e),
-            agent: Agent.Persistent.persist(Agent.Utils.init()),
-          }),
-        )
-      | exception _ => None
-      }
-    };
-  };
+let read_kind = (key: string): option(Scratchpad.kind_persistent) =>
+  HazelDB.kv_get_sexp(key, sexp =>
+    try(Scratchpad.kind_persistent_of_sexp(sexp)) {
+    | _ =>
+      Scratchpad.CodePersist({
+        editor: Some(CellEditor.Model.persistent_of_sexp(sexp)),
+        agent: Agent.Persistent.persist(Agent.Utils.init()),
+      })
+    }
+  );
+
+let load_slide_kind = (prefix: string, name: string) =>
+  read_kind(content_key(prefix, name));
 
 let save_agent =
     (prefix: string, name: string, agent: Agent.Persistent.t): unit =>
@@ -285,6 +280,45 @@ let slide_suffix = (ck: string, k: string): option(string) => {
     None;
   };
 };
+
+/* Move legacy keys once, together with the deck index. Match longer
+   names first. A shared key like Example:side may contain either a slide
+   or the shorter slide's side record. Only move a surviving slide blob. */
+let load_meta = (prefix: string): option(slide_meta) =>
+  switch (HazelDB.kv_get_sexp(meta_key(prefix), slide_meta_of_sexp)) {
+  | Some(_) as meta => meta
+  | None =>
+    let legacy = prefix ++ ":_meta";
+    let meta = HazelDB.kv_get_sexp(legacy, slide_meta_of_sexp);
+    Option.iter(meta, ~f=m =>
+      HazelDB.kv_batch(() => {
+        let moves =
+          List.filter_map(
+            m.names,
+            ~f=name => {
+              let old_key = prefix ++ ":" ++ name;
+              let key = content_key(prefix, name);
+              old_key == key ? None : Some((old_key, key));
+            },
+          )
+          |> List.sort(~compare=((a, _), (b, _)) =>
+               Int.compare(String.length(b), String.length(a))
+             );
+        HazelDB.kv_remove(legacy);
+        HazelDB.kv_rekey(k =>
+          List.find_map(moves, ~f=((old_key, key)) =>
+            switch (slide_suffix(old_key, k)) {
+            | Some("") when Option.is_none(read_kind(k)) => None
+            | Some(rest) => Some(key ++ rest)
+            | None => None
+            }
+          )
+        );
+        save_meta(prefix, m);
+      })
+    );
+    meta;
+  };
 
 /* the save gates under a slide's keys: once its keys move or go, the next
    autosave (or an undo bringing the slide back) must write everything */

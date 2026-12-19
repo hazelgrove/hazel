@@ -197,9 +197,120 @@ let failed_batch_writes_nothing = () => {
   Web.HazelDB.kv_remove(key);
 };
 
+let slide_namespaces = rename => {
+  let prefix = rename ? "renametest" : "deletetest";
+  let others = [
+    "Example:items:backup",
+    "Example:side",
+    "Example:agent",
+    "_meta",
+  ];
+  let names = ["Example", ...others];
+  let scratchpads =
+    List.mapi(names, ~f=(i, name) =>
+      Web.ScratchModel.Scratchpad.mk_code(
+        ~name,
+        ~editor=
+          Web.ScratchFocus.cell_of_seg(CorpusUtil.seg_of(string_of_int(i))),
+        (),
+      )
+    );
+  let save = current =>
+    Persist.save_current(
+      prefix,
+      Model.{
+        current,
+        scratchpads,
+      },
+    );
+  let records = name => {
+    let key = Persist.content_key(prefix, name);
+    Util.Maps.StringMap.bindings(Web.HazelDB.cache^)
+    |> List.filter_map(~f=((k, v)) =>
+         Option.map(Persist.slide_suffix(key, k), ~f=suffix => (suffix, v))
+       );
+  };
+  save(0);
+  let original = records("Example");
+  let saved =
+    List.mapi(
+      others,
+      ~f=(i, name) => {
+        save(i + 1);
+        let data = records(name);
+        check(
+          bool,
+          name ++ " has content, side, agent and items",
+          true,
+          List.length(data) >= 5,
+        );
+        (name, data);
+      },
+    );
+  let compare = (name, expected) =>
+    check(list(pair(string, string)), name, expected, records(name));
+  compare("Example", original);
+  if (rename) {
+    Persist.rename_slide(prefix, "Example", "New:items:slide");
+    compare("New:items:slide", original);
+  } else {
+    Persist.forget_slide(prefix, "Example");
+  };
+  compare("Example", []);
+  List.iter(saved, ~f=((name, data)) => compare(name, data));
+  check(
+    list(string),
+    "deck index",
+    names,
+    Option.value_exn(Persist.load_meta(prefix)).names,
+  );
+};
+
+let legacy_namespace = () => {
+  let prefix = "legacytest";
+  let name = "Example:side";
+  let meta: Persist.slide_meta = {
+    current: 0,
+    names: ["Example", name],
+  };
+  Web.HazelDB.kv_save_sexp(
+    prefix ++ ":_meta",
+    Persist.sexp_of_slide_meta,
+    meta,
+  );
+  Persist.write_side(prefix, "Example", s =>
+    {
+      ...s,
+      parked: true,
+    }
+  );
+  Web.HazelDB.kv_save(prefix ++ ":" ++ name ++ ":items:roster", "saved");
+  ignore(Persist.load_meta(prefix));
+  check(
+    bool,
+    "shared key held the parent's side",
+    true,
+    Persist.read_side(prefix, "Example").parked,
+  );
+  Persist.forget_slide(prefix, "Example");
+  check(
+    option(string),
+    "migrated roster",
+    Some("saved"),
+    Persist.item_store(prefix, name).get("roster"),
+  );
+};
+
 let tests = (
   "ProbePersist",
   [
+    test_case("delete preserves sibling records", `Quick, () =>
+      slide_namespaces(false)
+    ),
+    test_case("rename preserves sibling records", `Quick, () =>
+      slide_namespaces(true)
+    ),
+    test_case("legacy slide namespace", `Quick, legacy_namespace),
     test_case("probes key round trip", `Quick, key_roundtrip),
     test_case("save then load keeps probes", `Quick, save_then_load),
     test_case(

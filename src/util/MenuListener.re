@@ -1,4 +1,5 @@
 open Js_of_ocaml;
+open Poly;
 
 /* Document-level listener shared by transient menus (context menu, column
  * menu). Each instance is functorized over its menu-class string and a
@@ -58,7 +59,7 @@ module Make = (C: Config) => {
    * defer it to when the menu actually closes, not every sync. */
   let close_effect: ref(option(unit => Effect.t(unit))) = ref(None);
   let on_key: ref(option(string => option(Effect.t(unit)))) = ref(None);
-  let is_active: ref(bool) = ref(false);
+  let owner: ref(option(string)) = ref(None);
   /* Grace period after open so the same click that opened the menu
    * doesn't immediately close it via the document listener. */
   let opened_at: ref(float) = ref(0.0);
@@ -150,7 +151,7 @@ module Make = (C: Config) => {
       if (C.supports_keys) {
         let key_handler =
           Js.wrap_callback((evt: Js.t(Dom_html.keyboardEvent)) =>
-            if (is_active^) {
+            if (Option.is_some(owner^)) {
               let key =
                 evt##.key
                 |> Js.Optdef.to_option
@@ -199,31 +200,27 @@ module Make = (C: Config) => {
   let sync =
       (
         ~menu_open: bool,
+        ~editor_id="",
         ~on_close: unit => Effect.t(unit),
         ~handle_key: option(string => option(Effect.t(unit)))=?,
         (),
       )
       : unit => {
     setup();
-    if (menu_open && ! is_active^) {
+    if (menu_open) {
+      if (owner^ != Some(editor_id)) {
+        opened_at := Js.Unsafe.global##.performance##now();
+      };
+      owner := Some(editor_id);
       close_effect := Some(on_close);
       on_key := handle_key;
-      is_active := true;
-      opened_at := Js.Unsafe.global##.performance##now();
       if (C.scroll_into_view) {
         scroll_selected_into_view();
       };
-    } else if (!menu_open && is_active^) {
+    } else if (owner^ == Some(editor_id)) {
       close_effect := None;
       on_key := None;
-      is_active := false;
-    } else if (menu_open) {
-      /* Still open — refresh closures in case inject changed. */
-      close_effect := Some(on_close);
-      on_key := handle_key;
-      if (C.scroll_into_view) {
-        scroll_selected_into_view();
-      };
+      owner := None;
     };
   };
 };

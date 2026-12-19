@@ -245,6 +245,29 @@ let tests = (
       },
     ),
     test_case(
+      "late clipboard paste leaves the new pane focused",
+      `Quick,
+      () => {
+        let m = Cells.run(Cells.mk(), Refresh);
+        let (a, b) = (Cells.row(m, "a"), Cells.row(m, "b"));
+        let m = Cells.run(m, Cells.workspace(FocusToggle(a)));
+        let m = Cells.run(m, Cells.workspace(FocusToggle(b)));
+        let paste =
+          Cells.workspace(
+            Stack(a, Body, MainEditor(Perform(Paste("9")))),
+          );
+        let after = Cells.run(m, paste);
+        check(bool, "b still focused", true, focused(after, b, Body));
+        check(
+          string,
+          "a unchanged",
+          Cells.body(m, a),
+          Cells.body(after, a),
+        );
+        check(int, "no undo entry", undo_len(m), undo_len(after));
+      },
+    ),
+    test_case(
       "outline opens focus their cell, closes leave the focus",
       `Quick,
       () => {

@@ -550,6 +550,7 @@ module View = {
 
   let view =
       (
+        ~editor_id=?,
         ~globals: Globals.t,
         ~signal: event => Ui_effect.t(unit),
         ~edit_mode: EditMode.t(Update.t, unit),
@@ -652,6 +653,7 @@ module View = {
      * context menu. Keys are dispatched at capture phase so the editor's
      * window-level handler doesn't see them while the menu is open. */
     ContextMenuListener.sync(
+      ~editor_id?,
       ~menu_open=selected && Model.context_menu_is_open(model),
       ~on_close=() => inject(ContextMenu(ContextMenu.Model.Close)),
       ~handle_key=

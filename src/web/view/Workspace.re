@@ -582,6 +582,18 @@ let update_code =
       };
     | Divided(_) => code |> return_quiet
     };
+  /* A clipboard read may finish after focus moved. Discard that paste
+     before it can edit or reactivate the previous pane. */
+  | Stack(id, side, MainEditor(Perform(Paste(_))) as a) =>
+    switch (code.program) {
+    | Divided(d) =>
+      switch (Divided.focused(d)) {
+      | Some((e, s)) when Id.equal(e.e_id, id) && s == side =>
+        cell_update(id, side, a)
+      | _ => return_quiet(code)
+      }
+    | Whole(_) => return_quiet(code)
+    }
   | Stack(id, side, a) => cell_update(id, side, a)
   | CellAction(a) =>
     let* program = program_action(~settings, a, code.program);

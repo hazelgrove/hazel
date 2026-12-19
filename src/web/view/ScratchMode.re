@@ -824,6 +824,9 @@ module View = {
                           (),
                         ) =>
                       CellEditor.View.view(
+                        ~editor_id=
+                          Id.to_string(e.e_id)
+                          ++ (side == Header ? ":header" : ":body"),
                         ~globals,
                         /* the pane's own action (a click's caret move)
                            gives it the focus */

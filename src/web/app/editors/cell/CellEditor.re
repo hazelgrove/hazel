@@ -340,6 +340,7 @@ module View = {
 
   let view =
       (
+        ~editor_id=?,
         ~globals: Globals.t,
         ~signal: event => Ui_effect.t(unit),
         ~inject: Update.t => Ui_effect.t(unit),
@@ -462,6 +463,7 @@ module View = {
       Option.to_list(caption)
       @ [
         CodeEditable.View.view(
+          ~editor_id?,
           ~globals,
           ~signal=
             locked

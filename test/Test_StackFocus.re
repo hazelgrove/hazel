@@ -353,6 +353,41 @@ let header_symbols = () => {
   };
 };
 
+module Listener =
+  Util.MenuListener.Make({
+    let menu_class = "test-menu";
+    let supports_keys = true;
+    let scroll_into_view = false;
+    let close_on_scroll = false;
+  });
+
+let menu_owner = () => {
+  /* Exercise sync without installing browser listeners in Node. */
+  Listener.listener_attached := true;
+  let sync = (editor_id, menu_open) =>
+    Listener.sync(
+      ~editor_id,
+      ~menu_open,
+      ~on_close=() => Ui_effect.Ignore,
+      ~handle_key=_ => Some(Ui_effect.Ignore),
+      (),
+    );
+  sync("body", true);
+  sync("header", false);
+  check(
+    bool,
+    "outside clicks still handled",
+    true,
+    Option.is_some(Listener.close_effect^),
+  );
+  check(bool, "keys still handled", true, Option.is_some(Listener.on_key^));
+  sync("header", true);
+  sync("body", false);
+  check(option(string), "new owner", Some("header"), Listener.owner^);
+  sync("header", false);
+  check(bool, "owner closed", true, Option.is_none(Listener.on_key^));
+};
+
 let tests = (
   "StackFocus",
   [
@@ -459,6 +494,7 @@ let tests = (
         (),
       )
     ),
+    test_case("context menu owner", `Quick, menu_owner),
     test_case("header symbols", `Quick, header_symbols),
     test_case("names, run sizes and slide keys", `Quick, names_and_keys),
     test_case("unfinished let stays closed", `Quick, unfinished_let),
