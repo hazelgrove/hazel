@@ -83,7 +83,7 @@ let to_zipper =
         ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
     ) {
     | exn =>
-      print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
+      prerr_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
       None;
     };
   };
@@ -159,7 +159,7 @@ let to_segment = (str: string, ~root): option(Segment.t) => {
         ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
     ) {
     | exn =>
-      print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
+      prerr_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
       None;
     };
   };

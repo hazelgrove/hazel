@@ -879,7 +879,7 @@ module Local = {
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
              pushed us onto the quadratic path, and roughly how bad */
-          print_endline(
+          prerr_endline(
             "FastParse fallback ("
             ++ string_of_int(String.length(code))
             ++ " chars): "
