@@ -3,6 +3,37 @@ open FTemp;
 open Typ;
 open Util;
 
+let lowercase_constructor_error = (name, source) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let exp = parse_exp(source);
+      switch (exp.term) {
+      | TyAlias(_, {term: Sum([Variant("notvalid", {ids, _}, _)]), _}, _) =>
+        let constructor_id = List.hd_exn(ids);
+        let has_definition_error =
+          List.exists(errors(statics(exp)), ~f=((id, marks)) =>
+            Id.equal(constructor_id, id)
+            && List.exists(
+                 ~f=
+                   fun
+                   | Language.Mark.TypWantConstructorFoundType(_) => true
+                   | _ => false,
+                 marks,
+               )
+          );
+        Alcotest.check(
+          Alcotest.bool,
+          "expected a constructor diagnostic on the lowercase name",
+          true,
+          has_definition_error,
+        );
+      | _ => Alcotest.fail("expected a sum with one lowercase constructor")
+      };
+    },
+  );
+
 let tests = (
   "Statics.Sums",
   [
@@ -469,6 +500,66 @@ end
       {|let s : +A({let x : Int}) = A({let x = 42}) in 0|},
       Some(int()),
     ),
+    lowercase_constructor_error(
+      "lowercase constructor reports an error at its definition",
+      "type BadCons = + notvalid in ?",
+    ),
+    lowercase_constructor_error(
+      "lowercase constructor with a payload reports an error on its name",
+      "type BadCons = + notvalid(Int) in ?",
+    ),
+    Alcotest.test_case(
+      "lowercase constructor is excluded from scope and match coverage",
+      `Quick,
+      () => {
+        open Language;
+        let exp =
+          parse_exp(
+            "type BadCons = + Valid + notvalid in fun (x: BadCons) -> case x | Valid => 1 end",
+          );
+        let map = statics(exp);
+        switch (exp.term) {
+        | TyAlias(_, _, body) =>
+          let info =
+            Option.value_exn(Statics.Map.lookup(Exp.rep_id(body), map));
+          let ctx = Info.ctx_of(info);
+          Alcotest.(
+            check(
+              bool,
+              "valid constructor in scope",
+              true,
+              Option.is_some(Ctx.lookup_ctr(ctx, "Valid")),
+            )
+          );
+          Alcotest.(
+            check(
+              bool,
+              "lowercase constructor in scope",
+              false,
+              Option.is_some(Ctx.lookup_ctr(ctx, "notvalid")),
+            )
+          );
+        | _ => Alcotest.fail("expected a type alias")
+        };
+        let is_inexhaustive = (mark: Mark.t) =>
+          switch (mark) {
+          | InexhaustiveMatch(_) => true
+          | _ => false
+          };
+        let has_inexhaustive_match =
+          List.exists(errors(map), ~f=((_, marks)) =>
+            List.exists(marks, ~f=is_inexhaustive)
+          );
+        Alcotest.(
+          check(
+            bool,
+            "match covering Valid is inexhaustive",
+            false,
+            has_inexhaustive_match,
+          )
+        );
+      },
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
@@ -476,18 +567,6 @@ end
       // #err: invalid type name#
       {|
     type badTypeName = ? in ?
-    |},
-      // |> parse_exp,
-    ),
-    // Issue #1609
-    skip_known_bug(
-      // inconsistent_typecheck(
-      "invalid constructor",
-      // #err: invalid#
-      {|
-    type BadCons =
-      + notvalid
-    in ?
     |},
       // |> parse_exp,
     ),

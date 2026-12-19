@@ -336,7 +336,7 @@ let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
     List.filter_map(
       ~f=
         fun
-        | ConstructorMap.Variant(ctr, ann, typ) => {
+        | ConstructorMap.Variant(ctr, ann, typ) when Token.is_ctr(ctr) => {
             let ctr_id = List.hd_exn(ann.ids);
             Some(
               ConstructorEntry({
@@ -358,6 +358,7 @@ let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
               }),
             );
           }
+        | ConstructorMap.Variant(_)
         | ConstructorMap.BadEntry(_) => None,
       ctrs,
     )
