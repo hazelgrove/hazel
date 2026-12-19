@@ -201,13 +201,15 @@ and sig_item =
  * of a multi-byte character, so `Ć…` lexes as an identifier there while the
  * editor calls it a constructor — a known divergence, not worth generating. */
 let nonascii_name_chars = [
-  "\xc3\xa9", /* é */
-  "\xc3\x9f", /* ß */
-  "\xce\xbb", /* λ */
-  "\xe6\x97\xa5", /* 日 */
-  "\xc2\xa9", /* ©, a symbol rather than a letter -- still a name */
-  "\xf0\x9f\x98\x80", /* 😀 */
-  "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7" /* 👨‍👩‍👧 */
+  "é",
+  "ß",
+  "λ",
+  "日",
+  "©" /* a symbol rather than a letter -- still a name */,
+  "😀",
+  /* man, ZWJ, woman, ZWJ, girl: one grapheme. Escaped so the invisible
+     joiners, which are what this entry tests, can't be lost in an edit. */
+  "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7",
 ];
 
 /* Usually empty, so most generated names stay ASCII and shrink well. */
@@ -397,6 +399,21 @@ let gen_string_literal: QCheck.Gen.t(string) =
 
 let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
 
+/* Both F(A, B) and e@<A, B> pack two or more arguments in TypTuple.
+   Keep it out of the generator for standalone types. */
+let gen_typ_application = (n, gen_fn, gen_typ) =>
+  QCheck.Gen.(
+    let* arity = int_range(1, Int.min(4, n));
+    let size = (n - 1) / (arity + 1);
+    let* fn = gen_fn(size);
+    let+ args = list_size(return(arity), gen_typ(size));
+    switch (args) {
+    | [] => invalid_arg("a type application requires at least one argument")
+    | [arg] => (fn, arg)
+    | [_, _, ..._] => (fn, TypTuple(args))
+    }
+  );
+
 /**
  * Generates an expression of a given size.
  *
@@ -566,8 +583,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             TypFun(tp, e);
           },
           {
-            let* t = gen_typ_sized((n - 1) / 2);
-            let+ e = self((n - 1) / 2);
+            let+ (e, t) = gen_typ_application(n, self, gen_typ_sized);
             TypAp(e, t);
           },
           {
@@ -642,6 +658,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
           return(VoidType),
           return(TupleType([])),
           return(UnknownType(EmptyHole)), // Only doing emptyhole because internal doesn't have a distinct representation in ExpToSegment
+          map(x => TypVar(x), gen_constructor_ident),
           map(x => SumTyp([Variant(x, None)]), gen_constructor_ident),
         ]);
       fix(
@@ -688,6 +705,15 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                 let* tp = gen_tpat_binder;
                 let+ t = self(n - 1);
                 PolyType(tp, t);
+              },
+              {
+                let* tp = gen_tpat_binder;
+                let+ t = self(n - 1);
+                TypAbsType(tp, t);
+              },
+              {
+                let+ (fn, arg) = gen_typ_application(n, self, self);
+                TypParamAp(fn, arg);
               },
               {
                 /* `Rec` doesn't accept tuple binders surface-side
@@ -824,8 +850,19 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
       )
     );
 
-let shrink_non_empty_string: QCheck.Shrink.t(string) =
-  x => QCheck.Shrink.(filter(x => String.length(x) != 0, string, x));
+/* Shrinks a string by dropping whole grapheme clusters, so a shrink never
+   splits what a user sees as one character (an emoji ZWJ sequence, say). */
+let shrink_string_literal: QCheck.Shrink.t(string) =
+  s =>
+    QCheck.Iter.map(
+      String.concat,
+      QCheck.Shrink.list(Util.Unicode.to_list(s)),
+    );
+
+/* A generated name is a single character (see gen_ident), so the one shrink
+   worth trying is the plainest valid name. */
+let shrink_ident: QCheck.Shrink.t(string) =
+  x => String.equal(x, "x") ? QCheck.Iter.empty : QCheck.Iter.return("x");
 
 let pat_typ_opt = (p: pat): option(typ) =>
   switch (p) {
@@ -851,7 +888,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
               | None => Iter.empty
               }
             | String(s) =>
-              Shrink.string(s) >|= ((s: string) => Atom(String(s)))
+              shrink_string_literal(s) >|= ((s: string) => Atom(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => Atom(Bool(b)))
             | Nat(n) =>
               if (Bigint.(<)(n, Bigint.of_int(2))) {
@@ -865,7 +902,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           )
         | Var(x) =>
           return(TupleExp([]))
-          <+> (shrink_non_empty_string(x) >|= ((x: string) => Var(x))) // TODO This isn't great for vars
+          <+> (shrink_ident(x) >|= ((x: string) => Var(x)))
         | Constructor(_, _) => return(TupleExp([])) // Constructor ident format is preserved; only allow collapse to unit
         | ListExp(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_exp);
@@ -1007,9 +1044,8 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = Shrink.list(cases, ~shrink=shrink_case);
             return(CaseExp(e, shrunk));
           }
-        | Label(l) =>
-          shrink_non_empty_string(l) >|= ((l: string) => Label(l))
-        | ExplicitNonlabel => return(ExplicitNonlabel: exp)
+        | Label(l) => shrink_ident(l) >|= ((l: string) => Label(l))
+        | ExplicitNonlabel => Iter.empty
         | TupLabel(e1, e2) =>
           {
             return(
@@ -1270,7 +1306,8 @@ and shrink_pat: QCheck.Shrink.t(pat) =
               | None => Iter.empty
               }
             | String(s) =>
-              Shrink.string(s) >|= ((s: string) => AtomPat(String(s)))
+              shrink_string_literal(s)
+              >|= ((s: string) => AtomPat(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => AtomPat(Bool(b)))
             | Nat(n) =>
               if (Bigint.(<)(n, Bigint.of_int(2))) {
@@ -1284,7 +1321,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
           )
         | VarPat(x) =>
           return(WildPat)
-          <+> (shrink_non_empty_string(x) >|= ((x: string) => VarPat(x)))
+          <+> (shrink_ident(x) >|= ((x: string) => VarPat(x)))
         | ConstructorPat(_) => return(WildPat) // Constructor ident format is preserved; only allow collapse to wild
         | ListPat(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_pat);
@@ -1347,9 +1384,8 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             let* shrunk = shrink_pat(p2);
             return(TupLabelPat(p1, shrunk));
           }
-        | LabelPat(l) =>
-          shrink_non_empty_string(l) >|= ((l: string) => LabelPat(l))
-        | ExplicitNonlabel => return(ExplicitNonlabel: pat)
+        | LabelPat(l) => shrink_ident(l) >|= ((l: string) => LabelPat(l))
+        | ExplicitNonlabel
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
@@ -1399,8 +1435,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | TupleType(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
           switch (shrunk) {
+          /* A label cannot stand alone, e.g. as an argument of @<>. */
+          | [TupLabelType(_, t)] => return(t)
           | [x] => Iter.return(x)
-          | _ => return(TupleType(shrunk))
+          | []
+          | [_, _, ..._] => return(TupleType(shrunk))
           };
         | ArrayType(t) =>
           return(t)
@@ -1419,7 +1458,39 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(ArrowType(t1, shrunk2));
           }
         | TypParamAp(t1, t2) =>
-          of_list([t1, t2])
+          of_list(
+            switch (t2) {
+            | TypTuple(args) => [t1, ...args]
+            | ParenTyp(_)
+            | IntType
+            | SIntType
+            | StringType
+            | FloatType
+            | BoolType
+            | NatType
+            | VoidType
+            | SumTyp(_)
+            | UnknownType(_)
+            | TupleType(_)
+            | ArrayType(_)
+            | ArrowType(_)
+            | TypParamAp(_)
+            | BinHoleTyp(_)
+            | TypVar(_)
+            | InvalidTyp(_)
+            | PolyType(_)
+            | TypAbsType(_)
+            | RecType(_)
+            | ProofOfType(_)
+            | LabelType(_)
+            | ExplicitNonlabel
+            | TupLabelType(_)
+            | IndicationTyp(_)
+            | ProdProjection(_)
+            | ProdExtension(_)
+            | Sig(_) => [t1, t2]
+            },
+          )
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(TypParamAp(shrunk1, t2));
@@ -1431,10 +1502,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | TypTuple(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
           switch (shrunk) {
+          | [] => Iter.empty
           | [x] => Iter.return(x)
-          | _ => return(TypTuple(shrunk))
+          | [_, _, ..._] => return(TypTuple(shrunk))
           };
-        | TypVar(x) => Shrink.string(x) >|= ((x: string) => TypVar(x))
+        | TypVar(x) => shrink_ident(x) >|= ((x: string) => TypVar(x))
         | PolyType(tpat, t) =>
           return(t)
           <+> {
@@ -1453,12 +1525,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk = shrink_typ(t);
             return(RecType(tpat, shrunk));
           }
-        | ExplicitNonlabel => return(ExplicitNonlabel: typ)
+        | ExplicitNonlabel => Iter.empty
         | ProofOfType(e) =>
           let* shrunk = shrink_exp(e);
           return(ProofOfType(shrunk));
-        | LabelType(x) =>
-          shrink_non_empty_string(x) >|= ((x: string) => LabelType(x))
+        | LabelType(x) => shrink_ident(x) >|= ((x: string) => LabelType(x))
         | TupLabelType(t1, t2) =>
           return(t2)
           <+> {

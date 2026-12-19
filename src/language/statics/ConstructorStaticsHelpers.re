@@ -65,64 +65,6 @@ let ctr_ana_typ =
   );
 };
 
-type ana_ctr_decl =
-  | NotInAna
-  | DeclaredInAna(option(Id.t));
-
-/* Whether the sum that the expected type [ana] (or its result, for
-   `C(arg)`) denotes declares a constructor named [name], and if so,
-   that variant's declaration id (when valid). */
-let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl => {
-  let rec result = (ty: Typ.t): Typ.t => {
-    let ty = Typ.weak_head_normalize(ctx, ty);
-    switch (Typ.term_of(ty)) {
-    | Arrow(_, out) => result(out)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Sig(_) => ty
-    };
-  };
-  switch (Typ.get_sum_constructors(ctx, result(ana))) {
-  | None => NotInAna
-  | Some(ctrs) =>
-    switch (
-      List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
-        switch (v) {
-        | Variant(ctr, {ids, _}, _) when String.equal(ctr, name) =>
-          switch (ids) {
-          | [id, ..._] when !Id.equal(id, Id.invalid) => Some(Some(id))
-          | []
-          | [_, ..._] => Some(None)
-          }
-        | Variant(_)
-        | BadEntry(_) => None
-        }
-      )
-    ) {
-    | None => NotInAna
-    | Some(id_opt) => DeclaredInAna(id_opt)
-    }
-  };
-};
-
 /* The constructor entry named [name] that the expected type [ana]
    selects. When [ana] denotes a sum that declares [name], return only
    the ctx entry matching that declaration's id — returning [None] if
@@ -134,7 +76,7 @@ let lookup_ctr_for_ana =
   switch (Ctx.lookup_ctrs(ctx, name)) {
   | [] => None
   | [innermost, ..._] as entries =>
-    switch (ana_ctr_decl(ctx, name, ana)) {
+    switch (MatchedTyp.ana_ctr_decl(ctx, name, ana)) {
     | NotInAna => Some(innermost)
     | DeclaredInAna(Some(id)) =>
       List.find(entries, ~f=(entry: Ctx.var_entry) => Id.equal(entry.id, id))
@@ -340,8 +282,8 @@ let rec unfold_to_owner =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
-    | ProdExtension(_)
     | Sig(_) => ty
+    | ProdExtension(_, _) => Typ.weak_head_normalize(ctx, ty)
     };
   };
 
@@ -409,17 +351,19 @@ let is_poly = (ty: Typ.t): bool =>
    otherwise falls back to `Unknown(Internal)` for each argument without
    stealing arguments from unrelated expected types. */
 let instantiation_args_for =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): list(Typ.t) =>
+    (~allow_poly=true, ctx: Ctx.t, name: Constructor.t, ana: Typ.t)
+    : list(Typ.t) =>
   switch (lookup_ctr_for_ana(ctx, name, ana)) {
   | Some({typ, _}) when schema_arity(typ) > 0 =>
     let arity = schema_arity(typ);
     let fallback = () =>
       List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
     switch (Ctx.result_head_name_of(typ)) {
-    | None => is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
+    | None =>
+      allow_poly && is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
     | Some(owner) =>
       let ana_head = unfold_to_owner(ctx, ~owner, ana);
-      if (is_poly(ana_head)) {
+      if (allow_poly && is_poly(ana_head)) {
         [];
       } else {
         let target = result_of_arrow_to_owner(ctx, ~owner, ana_head);

@@ -103,7 +103,7 @@ let corpus_types =
 
 /* Same hash, the same type up to ids and provenance (Typ.fast_equal). */
 let census = () => {
-  let groups = Stdlib.Hashtbl.create(4096);
+  let groups = Hashtbl.Poly.create(~size=4096, ());
   let collisions = ref([]);
   let tys = Lazy.force(corpus_types);
   tys
@@ -111,8 +111,8 @@ let census = () => {
        switch (TypHash.hash(ty)) {
        | None => ()
        | Some(h) =>
-         switch (Stdlib.Hashtbl.find_opt(groups, h)) {
-         | None => Stdlib.Hashtbl.add(groups, h, ty)
+         switch (Hashtbl.find(groups, h)) {
+         | None => Hashtbl.set(groups, ~key=h, ~data=ty)
          | Some(first) =>
            if (!Typ.fast_equal(first, ty)) {
              collisions := [Typ.show(ty), ...collisions^];
@@ -125,7 +125,7 @@ let census = () => {
     Printf.sprintf(
       "the corpus's types hashed: %d, %d distinct",
       List.length(tys),
-      Stdlib.Hashtbl.length(groups),
+      Hashtbl.length(groups),
     ),
     true,
     List.length(tys) > 1000,
@@ -165,7 +165,7 @@ let remembered_is_direct =
       ((a, b)) => {
         /* consistent_by_hash's question, asked with no memo */
         let direct = (x, y) =>
-          switch (Typ.unroll(y)) {
+          switch (Ascriptions.unroll(y)) {
           | Some(y) => Ascriptions.unrolled_consistent(x, y)
           | None => false
           };
@@ -178,9 +178,68 @@ let remembered_is_direct =
     ),
   );
 
+let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
+let variable = name => t(Var(TyVar.of_written(name)));
+let abs = p => t(TypAbs(p, variable("a")));
+let applied = arg => t(TypParamAp(variable("R"), arg));
+let family = arg => {
+  let body =
+    sum([
+      ("Nil", None),
+      ("Cons", Some(t(Prod([variable("a"), applied(variable("a"))])))),
+    ]);
+  let head = t(Rec(binder("R"), t(TypAbs(binder("a"), body))));
+  t(TypParamAp(head, arg));
+};
+
 let tests = (
   "TypHash",
   [
+    same("type abstraction", abs(binder("a")), abs(binder("a"))),
+    differ("application argument", applied(ty_int()), applied(ty_bool())),
+    differ(
+      "type argument order",
+      applied(t(TypTuple([ty_bool(), ty_int()]))),
+      applied(t(TypTuple([ty_int(), ty_bool()]))),
+    ),
+    differ(
+      "parameterized binder",
+      abs(TPat.fresh(Param(binder("R"), [binder("a")]))),
+      abs(TPat.fresh(Param(binder("R"), [binder("b")]))),
+    ),
+    differ(
+      "binder tuple",
+      abs(TPat.fresh(Tuple([binder("a"), binder("b")]))),
+      abs(TPat.fresh(Tuple([binder("b"), binder("a")]))),
+    ),
+    differ(
+      "parenthesized binder",
+      abs(TPat.fresh(Parens(binder("a")))),
+      abs(binder("a")),
+    ),
+    test_case(
+      "recursive family cache preserves argument distinctions", `Quick, () => {
+      for (_i in 1 to 2) {
+        check(
+          bool,
+          "same",
+          true,
+          Ascriptions.consistent_by_hash(
+            family(ty_int()),
+            family(ty_int()),
+          ),
+        );
+        check(
+          bool,
+          "different",
+          false,
+          Ascriptions.consistent_by_hash(
+            family(ty_int()),
+            family(ty_bool()),
+          ),
+        );
+      }
+    }),
     test_case("the corpus: one hash, one type", `Slow, census),
     /* (Cyrus's review of #2661) names interned: one name, one number; two
        names, two */

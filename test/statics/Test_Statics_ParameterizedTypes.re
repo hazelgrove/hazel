@@ -107,7 +107,92 @@ let has_mark = (expected: Mark.t, marks: list(Mark.t)): bool =>
 
 let tests = (
   "Statics.ParameterizedTypes",
-  [
+  List.map(RecursiveFamilyEquality.cases, ~f=((name, src, expected)) =>
+    test_case("recursive equality: " ++ name, `Quick, () =>
+      switch (static_errors(src), expected) {
+      | ([], Some(_))
+      | ([CompareFun(_)], None) => ()
+      | (marks, _) =>
+        failf("Unexpected static errors for %s: %d", src, List.length(marks))
+      }
+    )
+  )
+  @ [
+    test_case(
+      "function checks visit linearly many nodes in nested families",
+      `Quick,
+      () => {
+        let levels = 12;
+        let check_leaf = (leaf, expected) => {
+          let map =
+            RecursiveFamilyEquality.nested(levels, leaf)
+            |> parse_menhir_exp
+            |> statics;
+          let info =
+            info_where(
+              map,
+              fun
+              | Var("x") => true
+              | _ => false,
+            );
+          let visits = ref(0);
+          let actual =
+            Typ.has_fun_up_to_aliases(
+              ~on_visit=_ => incr(visits),
+              info.ctx,
+              info.syn_ty,
+            );
+          check(bool, leaf, expected, actual);
+          /* Previously the Int leaf alone was visited 3^levels times. */
+          check(
+            bool,
+            Printf.sprintf("%d visits", visits^),
+            true,
+            visits^ <= 8 * levels + 1,
+          );
+        };
+        check_leaf("Int", false);
+        check_leaf("Int -> Int", true);
+      },
+    ),
+    test_case("growing recursive record stops implicit wrapping", `Quick, () =>
+      check(
+        bool,
+        "mismatch",
+        false,
+        List.is_empty(
+          static_errors(
+            {|type R(a) = (x=R([a])) in let r : R(Int) = 1 in r|},
+          ),
+        ),
+      )
+    ),
+    test_case(
+      "constructor patterns cannot match polymorphic values", `Quick, () =>
+      check(
+        bool,
+        "mismatch",
+        false,
+        List.is_empty(
+          static_errors(
+            {|let x : poly a -> Option(a) = typfun a -> None in case x | None => 1 | _ => 0 end|},
+          ),
+        ),
+      )
+    ),
+    test_case("curried recursive family is exhaustively matched", `Quick, () =>
+      check(
+        list(testable_issue),
+        "Static Errors",
+        [],
+        List.map(
+          ~f=ms => Marks([ms]),
+          static_errors(
+            {|type R = abs a -> abs b -> + Nil + Cons(a, b, R(a)(b)) in let r : R(Int)(Bool) = Cons(1, true, Nil) in case r | Nil => 0 | Cons(n, _, _) => n end|},
+          ),
+        ),
+      )
+    ),
     /* A constructor pattern on an unannotated scrutinee is used at unknown
        type arguments, as `Some` was before `Option` was parameterized. */
     test_case(

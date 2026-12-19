@@ -485,61 +485,16 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
    return `None` there so the `var_highlight_ids` fallback uses the
    declaration's own id as the binding site. */
 let get_binding_site = (info: t): option(Id.t) => {
-  /* Recover a constructor reference's binding-site id in order of
-     preference:
-       1. Type-directed `lookup_ctr_for_ana` — picks the right binding
-          when multiple sum types in scope share a constructor name.
-       2. If no `ConstructorEntry` is in scope (e.g. constructor
-          declared inside a module), find it on the analysis target's
-          sum constructors via `Typ.get_sum_constructors`.
-       3. Last-resort `VarEntry` lookup (capitalized module names
-          parse as `Constructor` but bind as variables). */
-  /* For a constructor used as a function (`C(arg)`) the analysis
-     target is `Arrow(_, result)`; peel arrows to get the underlying
-     sum type. */
-  let rec result_of_ana = (ty: Typ.t): Typ.t =>
-    switch (ty.term) {
-    | Arrow(_, out) => result_of_ana(out)
-    | Parens(inner)
-    | Projector(_, inner) => result_of_ana(inner)
-    | _ => ty
-    };
-  let ctr_id_from_ana =
-      (~ctx: Ctx.t, ~ana: Typ.t, name: string): option(Id.t) => {
-    let* sum = Typ.get_sum_constructors(ctx, result_of_ana(ana));
-    let* variant =
-      List.find(
-        ~f=
-          (v: ConstructorMap.variant(Typ.t)) =>
-            switch (v) {
-            | Variant(ctr, _, _) => String.equal(ctr, name)
-            | BadEntry(_) => false
-            },
-        sum,
-      );
-    switch (variant) {
-    | Variant(_, ann, _) =>
-      switch (ann.ids) {
-      | [id, ..._] when !Id.equal(id, Id.invalid) => Some(id)
-      | _ => None
-      }
-    | BadEntry(_) => None
-    };
-  };
-  let ctr_binding_id =
-      (~ctx: Ctx.t, ~ana: option(Typ.t), name: string): option(Id.t) =>
-    switch (Ctx.lookup_ctr_for_ana(ctx, name, ana)) {
-    | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-    | _ =>
-      switch (ana) {
-      | Some(ana) =>
-        switch (ctr_id_from_ana(~ctx, ~ana, name)) {
-        | Some(_) as id => id
-        | None =>
-          let* entry = Ctx.lookup_var(ctx, name);
-          Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-        }
-      | None =>
+  /* Use the declaration selected by statics, including through aliases
+     and module projections. Capitalized module names bind as variables. */
+  let ctr_binding_id = (~ctx, ~ana, name) =>
+    switch (MatchedTyp.ana_ctr_decl(ctx, name, ana)) {
+    | DeclaredInAna(id) => id
+    | NotInAna =>
+      switch (Ctx.lookup_ctr(ctx, name)) {
+      | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
+      | None
+      | Some(_) =>
         let* entry = Ctx.lookup_var(ctx, name);
         Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
       }
@@ -549,9 +504,9 @@ let get_binding_site = (info: t): option(Id.t) => {
     let* entry = Ctx.lookup_var(ctx, name);
     Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
   | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, ana, _}) =>
-    ctr_binding_id(~ctx, ~ana=Some(ana), name)
+    ctr_binding_id(~ctx, ~ana, name)
   | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, ana, _}) =>
-    ctr_binding_id(~ctx, ~ana=Some(ana), name)
+    ctr_binding_id(~ctx, ~ana, name)
   | InfoTyp({
       user_term: {term: Var(_), _},
       expects:

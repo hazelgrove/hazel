@@ -383,6 +383,21 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
       },
     ),
     test_case(
+      "an arity mismatch does not expose the expected poly binders", `Quick, () =>
+      List.iter(
+        ["a", "c"],
+        ~f=name => {
+          let src = "let f : poly a, b -> a = typfun " ++ name ++ " -> 1 in f";
+          check(
+            list(string),
+            src,
+            ["ExpectationMismatch"],
+            List.map(static_errors(src), ~f=Mark.Variants.to_name),
+          );
+        },
+      )
+    ),
+    test_case(
       "multi-hole poly binder enforces arity",
       `Quick,
       () => {

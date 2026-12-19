@@ -69,12 +69,12 @@ let rec id_shard_pairs = (seg: Segment.t): list((Id.t, int)) =>
 
 let duplicate_pairs = (seg: Segment.t): list((Id.t, int)) => {
   let pairs = id_shard_pairs(seg);
-  let tbl = Stdlib.Hashtbl.create(64);
+  let tbl = Hash_set.Poly.create(~size=64, ());
   List.filter(
     ~f=
       pair => {
-        let seen = Stdlib.Hashtbl.mem(tbl, pair);
-        Stdlib.Hashtbl.replace(tbl, pair, ());
+        let seen = Hash_set.mem(tbl, pair);
+        Hash_set.add(tbl, pair);
         seen;
       },
     pairs,
@@ -120,6 +120,37 @@ let eval_print_reassemble = (msg: string, program: string) => {
 let tests = (
   "ShardCrashRepro",
   [
+    test_case(
+      "duplicate implicit tiles keep their marker",
+      `Quick,
+      () => {
+        let id = Id.mk_implicit();
+        let tile =
+          exp_to_segment(parse_and_evaluate("1"))
+          |> List.find_map(
+               ~f=
+                 fun
+                 | Piece.Tile(t) =>
+                   Some(
+                     Piece.Tile({
+                       ...t,
+                       id,
+                     }),
+                   )
+                 | Projector(_)
+                 | Grout(_)
+                 | Secondary(_) => None,
+             )
+          |> Option.value_exn;
+        switch (ExpToSegment.uniquify_repeated_tiles([tile, tile])) {
+        | [Tile(first), Tile(second)] =>
+          check(bool, "original id", true, Id.equal(first.id, id));
+          check(bool, "fresh copy", false, Id.equal(second.id, id));
+          check(bool, "implicit copy", true, Id.is_implicit(second.id));
+        | _ => fail("expected two tiles")
+        };
+      },
+    ),
     /* Minimal shape of the field crash: a lambda whose body contains a
      * free variable (`col` — exactly the transient state after deleting
      * `row` and typing `col` in task 30 before the rename is complete),
@@ -445,12 +476,12 @@ let zipper_pairs = (z: Zipper.t): list((Id.t, int)) =>
 
 let zipper_dups = (z: Zipper.t): list((Id.t, int)) => {
   let pairs = zipper_pairs(z);
-  let tbl = Stdlib.Hashtbl.create(256);
+  let tbl = Hash_set.Poly.create(~size=256, ());
   List.filter(
     ~f=
       pair => {
-        let seen = Stdlib.Hashtbl.mem(tbl, pair);
-        Stdlib.Hashtbl.replace(tbl, pair, ());
+        let seen = Hash_set.mem(tbl, pair);
+        Hash_set.add(tbl, pair);
         seen;
       },
     pairs,

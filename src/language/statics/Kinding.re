@@ -69,31 +69,7 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     TypKind.arrows(List.init(n, ~f=_ => type_), kind_of_typ(body_ctx, body));
   | TypParamAp(fn, arg) =>
     let fn_kind = kind_of_typ(ctx, fn);
-    let arg_kinds =
-      switch (arg.term) {
-      | TypTuple(ts) => List.map(~f=kind_of_typ(ctx), ts)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Label(_)
-      | ExplicitNonlabel
-      | Var(_)
-      | Parens(_)
-      | Projector(_)
-      | ProdProjection(_)
-      | List(_)
-      | Arrow(_)
-      | TupLabel(_)
-      | ProdExtension(_)
-      | Prod(_)
-      | Sum(_)
-      | Poly(_)
-      | ProofOf(_)
-      | Sig(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | Rec(_) => [kind_of_typ(ctx, arg)]
-      };
+    let arg_kinds = argument_kinds(ctx, arg);
     switch (TypKind.apply_all(fn_kind, arg_kinds)) {
     | Some(result) => result
     | None => type_
@@ -102,7 +78,32 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     let body_ctx = Typ.bind_apart(ctx, param);
     kind_of_typ(body_ctx, body);
   };
-};
+}
+and argument_kinds = (ctx, arg: Typ.t) =>
+  switch (arg.term) {
+  | TypTuple(ts) => List.map(~f=kind_of_typ(ctx), ts)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Var(_)
+  | Parens(_)
+  | Projector(_)
+  | ProdProjection(_)
+  | List(_)
+  | Arrow(_)
+  | TupLabel(_)
+  | ProdExtension(_)
+  | Prod(_)
+  | Sum(_)
+  | Poly(_)
+  | ProofOf(_)
+  | Sig(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | Rec(_) => [kind_of_typ(ctx, arg)]
+  };
 
 /* Whether the type application `fn(arg)` is well kinded: the callee is a
    type function (or of unknown kind, already marked as free) and takes as
@@ -110,31 +111,7 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
    also return a proper type. */
 let well_kinded_ap =
     (~any_kind=false, ctx: Ctx.t, fn: Typ.t, arg: Typ.t): bool => {
-  let arg_kinds =
-    switch (arg.term) {
-    | TypTuple(ts) => List.map(~f=kind_of_typ(ctx), ts)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | Var(_)
-    | Parens(_)
-    | Projector(_)
-    | ProdProjection(_)
-    | List(_)
-    | Arrow(_)
-    | TupLabel(_)
-    | ProdExtension(_)
-    | Prod(_)
-    | Sum(_)
-    | Poly(_)
-    | ProofOf(_)
-    | Sig(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | Rec(_) => [kind_of_typ(ctx, arg)]
-    };
+  let arg_kinds = argument_kinds(ctx, arg);
   switch (kind_of_typ(ctx, fn)) {
   | TypKind.Unknown => true
   | TypKind.Type => false

@@ -99,21 +99,19 @@ let extend_alias =
  * call index_tail again with the new list. */
 type tail_index = {
   tail: list(entry),
-  tvars: Stdlib.Hashtbl.t(TyVar.t, kind),
-  vars: Stdlib.Hashtbl.t(string, var_entry),
-  ctrs: Stdlib.Hashtbl.t(string, var_entry),
+  tvars: Hashtbl.t(TyVar.t, kind),
+  vars: Hashtbl.t(string, var_entry),
+  ctrs: Hashtbl.t(string, var_entry),
 };
 
 let tail_index: ref(option(tail_index)) = ref(None);
 
 let index_tail = (tail: list(entry)): unit => {
-  let tvars = Stdlib.Hashtbl.create(64);
-  let vars = Stdlib.Hashtbl.create(256);
-  let ctrs = Stdlib.Hashtbl.create(256);
-  let first = (tbl, name, v) =>
-    if (!Stdlib.Hashtbl.mem(tbl, name)) {
-      Stdlib.Hashtbl.add(tbl, name, v);
-    };
+  let tvars = Hashtbl.create(~size=64, (module TyVar));
+  let vars = Hashtbl.create(~size=256, (module String));
+  let ctrs = Hashtbl.create(~size=256, (module String));
+  /* Core's add keeps an existing binding, so the first (newest) wins. */
+  let first = (tbl, key, data) => ignore(Hashtbl.add(tbl, ~key, ~data));
   List.iter(
     ~f=
       fun
@@ -162,7 +160,7 @@ let lookup_first =
     | (_, [e, ...rest]) =>
       switch (entry(e)) {
       | None => go(rest)
-      | found => found
+      | Some(_) as found => found
       }
     };
   go(ctx.entries);
@@ -174,9 +172,12 @@ let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
     ~entry=
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ~index=ix =>
-    Stdlib.Hashtbl.find_opt(ix.tvars, name)
+    Hashtbl.find(ix.tvars, name)
   );
 
 let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
@@ -193,7 +194,10 @@ let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
     ~f=
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.id)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -202,7 +206,10 @@ let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
     ~f=
       fun
       | LivelitEntry(v) when String.equal(v.name, name) => Some(v)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -219,9 +226,12 @@ let lookup_var = (ctx: t, name: string): option(var_entry) =>
     ~entry=
       fun
       | VarEntry(v) when String.equal(v.name, name) => Some(v)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ~index=ix =>
-    Stdlib.Hashtbl.find_opt(ix.vars, name)
+    Hashtbl.find(ix.vars, name)
   );
 
 /* the NEWEST binding of a capitalized name, whichever kind: a module (or
@@ -240,7 +250,10 @@ let newest_var_or_ctr =
       fun
       | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
       | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -250,9 +263,12 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
     ~entry=
       fun
       | ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ~index=ix =>
-    Stdlib.Hashtbl.find_opt(ix.ctrs, name)
+    Hashtbl.find(ix.ctrs, name)
   );
 
 /* All constructor entries with a given name, innermost first.
@@ -304,48 +320,9 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | Sig(_) => None
   };
 
-/* Type-directed constructor lookup. When two sum types in scope both
-   declare a constructor `B`, plain `lookup_ctr` returns the innermost,
-   but the user-visible meaning is determined by the analysis type
-   (`ana`): a `B(true) : OneOfThree(_, _, _)` should resolve to
-   `OneOfThree`'s `B` even if a more recent `Either`'s `B` is in
-   scope. We pick the entry whose schema result-type head matches
-   `ana`'s head; if no candidate matches we fall back to the
-   innermost. */
-let lookup_ctr_for_ana =
-    (ctx: t, name: string, ana: option(TermBase.Typ.t)): option(var_entry) => {
-  let candidates = lookup_ctrs(ctx, name);
-  let target = Option.bind(ana, ~f=result_head_name_of);
-  switch (target) {
-  | None =>
-    switch (candidates) {
-    | [hd, ..._] => Some(hd)
-    | [] => None
-    }
-  | Some(target) =>
-    let matching =
-      List.find(
-        ~f=
-          (e: var_entry) =>
-            Option.equal(
-              TyVar.equal,
-              result_head_name_of(e.typ),
-              Some(target),
-            ),
-        candidates,
-      );
-    switch (matching) {
-    | Some(_) => matching
-    | None =>
-      switch (candidates) {
-      | [hd, ..._] => Some(hd)
-      | [] => None
-      }
-    };
-  };
-};
-
-/* Physical identity of entry lists, for memo tables keyed by list cells. */
+/* Physical identity of entry lists, for memo tables keyed by list cells.
+   This stays a Stdlib functor table on purpose: Core's Hashtbl keys need a
+   total-order compare, and physical equality has none. */
 module PhysEntries =
   Stdlib.Hashtbl.Make({
     type t = list(entry);
@@ -359,8 +336,8 @@ module PhysEntries =
           VarEntry({id, _}) | ConstructorEntry({id, _}) | TVarEntry({id, _}),
           ..._,
         ] =>
-        Stdlib.Hashtbl.hash(id)
-      | [LivelitEntry({name, _}), ..._] => Stdlib.Hashtbl.hash(name);
+        Id.hash(id)
+      | [LivelitEntry({name, _}), ..._] => String.hash(name);
   });
 
 /* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
@@ -538,7 +515,7 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
       ...ctx_after,
       entries: ctx,
     }
-  | _ => {
+  | None => {
       ...ctx_after,
       entries: [],
     }
@@ -619,7 +596,7 @@ let binding_of = (ctx: t, name: Var.t): Binding.t =>
       id,
       name,
     }
-  | _ => {
+  | None => {
       id: Id.invalid,
       name,
     }
@@ -630,6 +607,8 @@ let get_var_entries = (ctx: t): list(var_entry) =>
     ~f=
       fun
       | VarEntry(v) => Some(v)
-      | _ => None,
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );

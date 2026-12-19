@@ -451,6 +451,38 @@ let up_to_aliases_tests = {
   (
     "Typ.up_to_aliases",
     [
+      test_case(
+        "type abstractions inspect their body under the binder",
+        `Quick,
+        () => {
+          let binder = F.TPat.var("F");
+          let identity = F.Typ.typ_abs(binder, F.Typ.var("F"));
+          let constant = F.Typ.typ_abs(binder, int_to_int);
+          check(bool, "bound variable", false, Typ.has_fun(identity));
+          check(
+            bool,
+            "shadowed alias",
+            false,
+            Typ.has_fun_up_to_aliases(ctx, identity),
+          );
+          check(bool, "arrow body", true, Typ.has_fun(constant));
+          check(
+            bool,
+            "alias in body",
+            true,
+            Typ.has_fun_up_to_aliases(
+              ctx,
+              F.Typ.typ_abs(binder, F.Typ.var("G")),
+            ),
+          );
+          check(
+            bool,
+            "runtime polymorphism",
+            true,
+            Typ.has_fun(F.Typ.poly(binder, F.Typ.int())),
+          );
+        },
+      ),
       has_fun("has_fun: a function type", int_to_int, true),
       has_fun("has_fun: an alias of a function type", F.Typ.var("G"), true),
       has_fun("has_fun: an alias of Int", F.Typ.var("I"), false),

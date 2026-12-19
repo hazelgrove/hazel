@@ -191,39 +191,6 @@ let rec is_arrow = (typ: t) => {
   };
 };
 
-let rec has_fun = (typ: t) =>
-  switch (typ.term) {
-  | Parens(typ)
-  | Projector(_, typ)
-  | TupLabel(_, typ)
-  | ProdProjection(typ, _) => has_fun(typ)
-  | Arrow(_)
-  | Poly(_)
-  | TypAbs(_)
-  | ProofOf(_) => true
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | Var(_) => false
-  | TypParamAp(t1, t2) => has_fun(t1) || has_fun(t2)
-  | TypTuple(ts) => List.exists(~f=has_fun, ts)
-  | List(t) => has_fun(t)
-  | Rec(_, t) => has_fun(t)
-  | Sum(sm) =>
-    List.exists(
-      ~f=
-        fun
-        | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
-        | _ => false,
-      sm,
-    )
-  | Prod(tys) => List.exists(~f=has_fun, tys)
-  | ProdExtension(t1, t2) => has_fun(t1) || has_fun(t2)
-  | Sig(_) => false
-  };
-
 /* Whether the type is itself a signature (not looking through parens). */
 let is_sig = (typ: t): bool =>
   switch (typ.term) {
@@ -1876,21 +1843,66 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | _ => None
   };
 
-/* One unfolding of a higher-kinded recursive family at an argument:
-   `(rec L -> abs a -> body)(arg)` becomes `body[(rec L -> …)/L][arg/a]`.
-   Exactly one step, so a non-uniformly recursive family (`L((Int, a))` in
-   its own body) is never expanded further. None when `ty` is not such an
-   application or the family is non-contractive. */
-let unfold_family = (ty: t): option(t) =>
-  switch (term_of(ty)) {
-  | TypParamAp(fn, arg) =>
-    switch (term_of(fn)) {
-    | Rec(tp, body) when Option.is_none(non_contractive(fn)) =>
-      beta(subst(fn, tp, body), arg)
-    | _ => None
-    }
-  | _ => None
+/* Keep argument groups intact: R(a, b)(c) has two beta steps. */
+type recursive_spine = {
+  head: t,
+  binder: TPat.t,
+  body: t,
+  args: list(t),
+};
+
+let recursive_spine = (ty: t) => {
+  let rec go = (ty, args) =>
+    switch (term_of(ty)) {
+    | TypParamAp(fn, arg) => go(fn, [arg, ...args])
+    | Rec(binder, body) =>
+      Some({
+        head: ty,
+        binder,
+        body,
+        args,
+      })
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | Sig(_) => None
+    };
+  go(ty, []);
+};
+
+let recursive_head = ty => Option.map(recursive_spine(ty), ~f=s => s.head);
+
+/* Unroll the head just once, even when the body is non-uniformly
+   recursive. Only consume the arguments already present on the spine. */
+let unfold_spine = ({head, binder, body, args}: recursive_spine): option(t) =>
+  switch (args) {
+  | [] => None
+  | [_, ..._] when Option.is_some(non_contractive(head)) => None
+  | [_, ..._] =>
+    List.fold(args, ~init=Some(subst(head, binder, body)), ~f=(acc, arg) =>
+      Option.bind(acc, ~f=fn => beta(fn, arg))
+    )
   };
+
+let unfold_family = (ty: t): option(t) =>
+  Option.bind(recursive_spine(ty), ~f=unfold_spine);
+
 let fast_equal = Equality.semantic.typ;
 let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
@@ -2231,58 +2243,148 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown. */
 
-let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
-  let rec go = (~depth, ctx: Ctx.t, ty: t): bool =>
-    depth > 256
-      ? false
-      : (
-        switch (term_of(ty)) {
-        | Parens(t)
-        | Projector(_, t)
-        | TupLabel(_, t)
-        | ProdProjection(t, _) => go(~depth=depth + 1, ctx, t)
-        | Arrow(_)
-        | Poly(_)
-        | TypAbs(_)
-        | ProofOf(_) => true
-        | Var(x) =>
-          switch (Ctx.lookup_alias(ctx, x)) {
-          | Some(t) => go(~depth=depth + 1, ctx, t)
-          | None => false
-          }
-        | TypParamAp(fn, arg) =>
-          switch (term_of(weak_head_normalize(ctx, ty))) {
-          | TypParamAp(_) =>
-            go(~depth=depth + 1, ctx, fn) || go(~depth=depth + 1, ctx, arg)
-          | _ => go(~depth=depth + 1, ctx, weak_head_normalize(ctx, ty))
-          }
-        | TypTuple(tys) => List.exists(~f=go(~depth=depth + 1, ctx), tys)
-        | Unknown(_)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Label(_)
-        | Sig(_)
-        | ExplicitNonlabel => false
-        | List(t) => go(~depth=depth + 1, ctx, t)
-        | Rec(tp, t) =>
-          let (ctx, _, t) = under_binder(ctx, tp, t);
-          go(~depth=depth + 1, ctx, t);
-        | Sum(sm) =>
-          List.exists(
-            ~f=
-              fun
-              | ConstructorMap.Variant(_, _, Some(t)) =>
-                go(~depth=depth + 1, ctx, t)
-              | _ => false,
-            sm,
-          )
-        | Prod(tys) => List.exists(~f=go(~depth=depth + 1, ctx), tys)
-        | ProdExtension(t1, t2) =>
-          go(~depth=depth + 1, ctx, t1) || go(~depth=depth + 1, ctx, t2)
-        }
-      );
-  go(~depth=0, ctx, ty);
+/* An argument group contributes one flag per parameter, including when
+   the parameters are split over several applications of a curried family. */
+let family_parameters = (arg: t) =>
+  switch (term_of(arg)) {
+  | TypTuple(ts) => ts
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | Sig(_) => [arg]
+  };
+
+let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
+  /* Substitution shares the argument. Later beta steps may rebuild it,
+     preserving its annotation even if its contents changed. */
+  let same_arg = (x: t, y: t) =>
+    phys_equal(x, y)
+    || phys_equal(x.annotation, y.annotation)
+    && equal(x, y);
+  let rec go = (~depth, ~seen, ~known, ctx: Ctx.t, ty: t): bool =>
+    if (depth > 256) {
+      false;
+    } else {
+      on_visit(ty);
+      switch (List.Assoc.find(known, ty, ~equal=same_arg)) {
+      | Some(flag) => flag
+      | None => inspect(~depth, ~seen, ~known, ctx, ty)
+      };
+    }
+  and inspect = (~depth, ~seen, ~known, ctx, ty) => {
+    let visit = go(~depth=depth + 1, ~seen, ~known, ctx);
+    switch (term_of(ty)) {
+    | Parens(t)
+    | Projector(_, t)
+    | TupLabel(_, t)
+    | ProdProjection(t, _)
+    | List(t) => visit(t)
+    | Arrow(_)
+    | Poly(_)
+    | ProofOf(_) => true
+    | Rec(tp, t)
+    | TypAbs(tp, t) =>
+      let (ctx, _, t) = under_binder(ctx, tp, t);
+      go(~depth=depth + 1, ~seen, ~known=[], ctx, t);
+    | Var(x) => Option.exists(Ctx.lookup_alias(ctx, x), ~f=visit)
+    | TypParamAp(_) =>
+      let app = weak_head_normalize(ctx, ty);
+      switch (term_of(app)) {
+      | TypParamAp(fn, arg) =>
+        let stuck = () => visit(fn) || visit(arg);
+        switch (recursive_spine(app)) {
+        | None => stuck()
+        | Some({head, args, _} as spine) =>
+          /* R([a]) can grow forever without changing these flags,
+             while R(a -> a) can expose a function on the next unfolding. */
+          let params = List.concat_map(args, ~f=family_parameters);
+          let flags = List.map(params, ~f=visit);
+          if (List.exists(seen, ~f=((r, previous)) =>
+                fast_equal(head, r)
+                && List.equal(Bool.equal, flags, previous)
+              )) {
+            false;
+          } else {
+            switch (unfold_spine(spine)) {
+            | Some(body) =>
+              /* Reuse the flags wherever substitution puts the arguments,
+                 both in payloads and in recursive calls. Only an occurrence
+                 in the body counts, so phantom parameters stay harmless.
+                 Entering a binder above clears these context-local facts. */
+              go(
+                ~depth=depth + 1,
+                ~seen=[(head, flags), ...seen],
+                ~known=List.zip_exn(params, flags) @ known,
+                ctx,
+                body,
+              )
+            | None => stuck()
+            };
+          };
+        };
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | TypAbs(_)
+      | TypTuple(_)
+      | Sig(_) => visit(app)
+      };
+    | TypTuple(tys)
+    | Prod(tys) => List.exists(tys, ~f=visit)
+    | Sum(sm) =>
+      List.exists(
+        sm,
+        ~f=
+          fun
+          | ConstructorMap.Variant(_, _, Some(t)) => visit(t)
+          | Variant(_, _, None)
+          | BadEntry(_) => false,
+      )
+    | ProdExtension(t1, t2) => visit(t1) || visit(t2)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Sig(_)
+    | ExplicitNonlabel => false
+    };
+  };
+  go(~depth=0, ~seen=[], ~known=[], ctx, ty);
 };
+
+let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   let rec go = (~depth, ctx: Ctx.t, a: t, b: t): bool =>
@@ -2382,6 +2484,17 @@ let rec meet =
       let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
       equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
     };
+  let same_family = (fn1, fn2) =>
+    switch (recursive_head(fn1), recursive_head(fn2)) {
+    | (Some(r1), Some(r2)) => fast_equal(r1, r2)
+    | (None, None)
+    | (Some(_), None)
+    | (None, Some(_)) => false
+    };
+  let through_family = (family, other, continue) =>
+    List.length(seen) > max_family_unfoldings
+      ? None
+      : through_unrolling(~unroll=unfold_family, family, other, continue);
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
   | (_, Projector(_, ty2)) => meet'(ty1, ty2)
@@ -2426,25 +2539,14 @@ let rec meet =
      both sides would never stop for a non-uniform family); against
      anything else it meets through one unfolding, like a `Rec`, with a
      depth bound for the same reason. */
-  | (
-      TypParamAp({term: Rec(_), _} as r1, a1),
-      TypParamAp({term: Rec(_), _} as r2, a2),
-    )
-      when fast_equal(r1, r2) =>
+  | (TypParamAp(f1, a1), TypParamAp(f2, a2)) when same_family(f1, f2) =>
+    let* f = meet'(f1, f2);
     let+ a = meet'(a1, a2);
-    TypParamAp(r1, a) |> temp;
-  | (TypParamAp({term: Rec(_), _}, _), _)
-  | (_, TypParamAp({term: Rec(_), _}, _))
-      when List.length(seen) > max_family_unfoldings =>
-    None
-  | (TypParamAp({term: Rec(_), _}, _), _) =>
-    through_unrolling(~unroll=unfold_family, ty1, ty2, (~seen, ty1') =>
-      meet(~seen, ctx, ty1', ty2)
-    )
-  | (_, TypParamAp({term: Rec(_), _}, _)) =>
-    through_unrolling(~unroll=unfold_family, ty2, ty1, (~seen, ty2') =>
-      meet(~seen, ctx, ty1, ty2')
-    )
+    TypParamAp(f, a) |> temp;
+  | (TypParamAp(_), _) when Option.is_some(recursive_head(ty1)) =>
+    through_family(ty1, ty2, (~seen, ty1') => meet(~seen, ctx, ty1', ty2))
+  | (_, TypParamAp(_)) when Option.is_some(recursive_head(ty2)) =>
+    through_family(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
   /* Any other application reduces by beta (`weak_head_normalize`), a
      hole applied to arguments to a hole; one that is stuck (its callee a
      type variable) meets only an application of the same shape. */
@@ -2622,7 +2724,7 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   /* A higher-kinded recursive family at an argument: one unfolding
      exposes its sum, whose payloads refer back to the family at their
      own (possibly different, for non-uniform recursion) arguments. */
-  | TypParamAp({term: Rec(_), _}, _) =>
+  | TypParamAp(_) =>
     let rec sum_of = (ty: t) =>
       switch (term_of(ty)) {
       | Parens(ty) => sum_of(ty)

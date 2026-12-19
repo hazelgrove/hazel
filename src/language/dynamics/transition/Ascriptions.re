@@ -57,8 +57,8 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
    hashes. The memo holds answers to this one question, so the question is
    fixed here rather than passed in. Past 4096 pairs the table is dropped
    whole and refilled. */
-let consistent_memo: Stdlib.Hashtbl.t((TypHash.t, TypHash.t), bool) =
-  Stdlib.Hashtbl.create(64);
+let consistent_memo: Hashtbl.t((TypHash.t, TypHash.t), bool) =
+  Hashtbl.Poly.create(~size=64, ());
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   let compute = () =>
     switch (unroll(ty)) {
@@ -68,14 +68,14 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
   | (Some(ha), Some(hb)) =>
     let key = (ha, hb);
-    switch (Stdlib.Hashtbl.find_opt(consistent_memo, key)) {
+    switch (Hashtbl.find(consistent_memo, key)) {
     | Some(r) => r
     | None =>
       let r = compute();
-      if (Stdlib.Hashtbl.length(consistent_memo) > 4096) {
-        Stdlib.Hashtbl.reset(consistent_memo);
+      if (Hashtbl.length(consistent_memo) > 4096) {
+        Hashtbl.clear(consistent_memo);
       };
-      Stdlib.Hashtbl.replace(consistent_memo, key, r);
+      Hashtbl.set(consistent_memo, ~key, ~data=r);
       r;
     };
   | (None, _)
