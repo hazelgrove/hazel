@@ -52,8 +52,8 @@ session "$DIR/room.hz" "$DIR/conflict.ndjson"
 echo "== case 5: expected_revision \"next\" follows the live revision (r0, then r1) =="
 session "$DIR/room.hz" "$DIR/next.ndjson"
 
-echo "== case 6: a nested hole is open but not addressable by name =="
-session "$DIR/room_nested.hz" "$DIR/look.ndjson"
+echo "== case 6: a nested hole is open by its structural path, fillable by update_definition =="
+session "$DIR/room_nested.hz" "$DIR/nested_fill.ndjson"
 
 echo "== case 7: a malformed JSON line is refused and the session continues =="
 session "$DIR/room.hz" "$DIR/malformed.ndjson"
@@ -63,3 +63,12 @@ session "$DIR/room_paren.hz" "$DIR/look.ndjson"
 
 echo "== case 9: an operator hole is preserved in the printed program =="
 session "$DIR/room_operator.hz" "$DIR/look.ndjson"
+
+echo "== case 10: two named let holes on one line are both listed =="
+session "$DIR/room_two.hz" "$DIR/look.ndjson"
+
+echo "== case 11: a hole marker inside a string literal is not an open hole =="
+session "$DIR/room_string.hz" "$DIR/look.ndjson"
+
+echo "== case 12: a hole marker inside a comment is not an open hole =="
+session "$DIR/room_comment.hz" "$DIR/look.ndjson"

@@ -10,12 +10,19 @@
 == case 5: expected_revision "next" follows the live revision (r0, then r1) ==
 {"status":"accepted","revision":1,"program":"let certificate_id = \"cert-id\" in certificate_id","value":"\"cert-id\"","open":[],"open_holes":false}
 {"status":"accepted","revision":2,"program":"let certificate_id = \"cert-id\" in 1","value":"1","open":[],"open_holes":false}
-== case 6: a nested hole is open but not addressable by name ==
-{"status":"looked","revision":0,"program":"let nested = let inner = ¿ in inner in nested","value":"?","open":[],"open_holes":true}
+== case 6: a nested hole is open by its structural path, fillable by update_definition ==
+{"status":"looked","revision":0,"program":"let nested = let inner = ¿ in inner in nested","value":"?","open":["nested/inner"],"open_holes":true}
+{"status":"accepted","revision":1,"program":"let nested = let inner = 42 in inner in nested","value":"42","open":[],"open_holes":false}
 == case 7: a malformed JSON line is refused and the session continues ==
 {"status":"refused","revision":0,"code":"invalid_json","message":"Could not decode command"}
 {"status":"looked","revision":0,"program":"let certificate_id = ¿ in certificate_id","value":"?","open":["certificate_id"],"open_holes":true}
 == case 8: a source needing parser recovery yields one JSON row, clean stdout ==
 {"status":"looked","revision":0,"program":"(¿","value":"?","open":[],"open_holes":true}
 == case 9: an operator hole is preserved in the printed program ==
-{"status":"looked","revision":0,"program":"1 ⧖ 2","value":"2","open":[],"open_holes":false}
+{"status":"looked","revision":0,"program":"1 ⧖ 2","value":"2","open":[],"open_holes":true}
+== case 10: two named let holes on one line are both listed ==
+{"status":"looked","revision":0,"program":"let first = ¿ in let second = ¿ in second","value":"?","open":["first","second"],"open_holes":true}
+== case 11: a hole marker inside a string literal is not an open hole ==
+{"status":"looked","revision":0,"program":"\"¿\"","value":"\"¿\"","open":[],"open_holes":false}
+== case 12: a hole marker inside a comment is not an open hole ==
+{"status":"looked","revision":0,"program":"# ¿ #\n1","value":"1","open":[],"open_holes":false}

@@ -27,34 +27,69 @@ let program_of = zipper =>
     zipper,
   );
 
-/* Programs written for a driver often name holes as `let hole_id = ¿ in ...`.  Keep the
- * protocol's list grounded in the printed program rather than maintaining a
- * second editor-state model.  Unnamed/nested holes still make open_holes true,
- * but only named let holes can be addressed by update_definition. */
-let named_open_holes = program =>
-  String.split_lines(program)
-  |> List.filter_map(~f=line => {
-       let line = String.strip(line);
-       if (!String.is_prefix(line, ~prefix="let ")) {
-         None;
-       } else {
-         let binding = String.drop_prefix(line, 4);
-         switch (String.lsplit2(binding, ~on='=')) {
-         | Some((name, rhs))
-             when
-               String.is_prefix(
-                 String.strip(rhs),
-                 ~prefix=Haz3lcore.MarkerParse.default_implicit_hole,
-               ) =>
-           Some(String.strip(name))
-         | _ => None
-         };
-       };
-     });
+/* `open`: the name paths of let bindings whose right-hand side is an
+ * empty hole, at any nesting the structural tools can address (a hole
+ * in a nested let is reported as `outer/inner`, the path
+ * update_definition resolves).  Computed from the HighLevelNodeMap —
+ * the same binding tree CompositionGo resolves tool paths against —
+ * never from the printed text. */
+let open_let_holes = zipper => {
+  Haz3lcore.(
+    Language.(
+      switch (
+        HighLevelNodeMap.Public.build(
+          zipper,
+          CompositionGo.Public.mk_statics(zipper),
+        )
+      ) {
+      | None => []
+      | Some(node_map) =>
+        Util.Id.Map.fold(
+          node_map,
+          ~init=[],
+          ~f=(~key as _, ~data as node: HighLevelNodeMap.node, acc) =>
+          switch (node.info) {
+          | Statics.Info.InfoExp({user_term, _}) =>
+            switch (Exp.term_of(user_term)) {
+            | Let(_, def, _) =>
+              switch (Exp.term_of(def)) {
+              | EmptyHole =>
+                let names =
+                  List.map(node.path, ~f=id =>
+                    switch (Util.Id.Map.find(node_map, id)) {
+                    | Some(n) => n.name
+                    | None => "?"
+                    }
+                  );
+                [String.concat(~sep="/", names), ...acc];
+              | _ => acc
+              }
+            | _ => acc
+            }
+          | _ => acc
+          }
+        )
+        |> List.dedup_and_sort(~compare=String.compare)
+      }
+    )
+  );
+};
+
+/* `open_holes`: true iff the program has a structural hole — convex
+ * grout (empty holes) or concave grout (operator holes) anywhere in
+ * the zipped segment.  Grout is syntax, so hole markers inside string
+ * literals or comments never count. */
+let has_open_holes = zipper =>
+  !
+    List.is_empty(
+      Haz3lcore.Segment.holes(
+        Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper),
+      ),
+    );
 
 let observation = (~revision, ~status, zipper) => {
   let program = program_of(zipper);
-  let open_names = named_open_holes(program);
+  let open_names = open_let_holes(zipper);
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
   let value = Run.evaluate(term) |> Print.print;
   `Assoc([
@@ -63,15 +98,7 @@ let observation = (~revision, ~status, zipper) => {
     ("program", `String(program)),
     ("value", `String(value)),
     ("open", `List(List.map(open_names, ~f=name => `String(name)))),
-    (
-      "open_holes",
-      `Bool(
-        String.is_substring(
-          program,
-          ~substring=Haz3lcore.MarkerParse.default_implicit_hole,
-        ),
-      ),
-    ),
+    ("open_holes", `Bool(has_open_holes(zipper))),
   ]);
 };
 
