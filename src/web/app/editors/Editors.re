@@ -241,6 +241,12 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
+    /* A mode switch discards the outgoing editors before the next autosave.
+       HazelDB updates its cache synchronously, even on a quick return. */
+    let leave_mode = () => {
+      WorkerClient.cancel();
+      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+    };
     switch (action, model) {
     | (Scratch(action), Scratch(m)) =>
       let* scratch =
@@ -311,7 +317,7 @@ module Update = {
        hold the other page, which undo refuses to restore
        (History.same_slide), and it would block the entries below it. */
     | (SwitchMode(mode), _) =>
-      WorkerClient.cancel();
+      leave_mode();
       (
         switch (mode) {
         | Scratch =>
@@ -354,7 +360,7 @@ module Update = {
       };
       Model.Config(next) |> return(~historic=false);
     | (ShowConfig(config_type), _) =>
-      WorkerClient.cancel();
+      leave_mode();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),

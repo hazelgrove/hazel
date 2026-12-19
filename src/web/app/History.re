@@ -9,6 +9,7 @@ module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type entry = {
     state,
+    editor_key: string,
     focus: option(Haz3lcore.FocusEffect.snapshot),
   };
 
@@ -37,31 +38,17 @@ module Model = {
 module Update = {
   open Updated;
 
-  /* Undo and redo stay in the current mode, and on the current lesson
-     (tutorial or exercise slide). Scratch and documentation slides are
-     parts of one document: adding or deleting one stays undoable. */
-  let same_slide = (a: Model.state, b: Model.state): bool =>
-    switch (a.editors, b.editors) {
-    | (Tutorial(_), Tutorial(_))
-    | (Exercises(_), Exercises(_)) =>
-      String.equal(
-        Editors.Model.editor_key(a.editors),
-        Editors.Model.editor_key(b.editors),
-      )
-    | (Scratch(_), Scratch(_))
-    | (Documentation(_), Documentation(_))
-    | (Config(_), Config(_)) => true
-    /* Different modes: a mode's entries are never restored from another */
-    | (
-        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
-        _,
-      ) =>
-      false
-    };
+  /* Match the editor where the action ended. For add/delete this can
+     differ from the editor in the snapshot that the action restores. */
+  let same_slide = (entry: Model.entry, current: Model.state): bool =>
+    String.equal(
+      entry.editor_key,
+      Editors.Model.editor_key(current.editors),
+    );
 
   /* Entries are whole pages, so restoring one would also roll back the
-     other slides' carets and evaluation results (their ✔). Both states are
-     on the same slide (same_slide), so s.current is in range for f. */
+     other slides' carets and evaluation results (their ✔). Tutorial and exercise
+     actions keep the slide index, so s.current is in range for f. */
   let keep_other_slides =
       (~from: Model.state, state: Model.state): Model.state =>
     switch (from.editors, state.editors) {
@@ -152,7 +139,7 @@ module Update = {
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {
-      | [x, ...rest] when same_slide(x.model.state, model.current) =>
+      | [x, ...rest] when same_slide(x.model, model.current) =>
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
           ...x,
@@ -168,6 +155,8 @@ module Update = {
                 model:
                   Model.{
                     state: model.current,
+                    editor_key:
+                      Editors.Model.editor_key(x.model.state.editors),
                     focus,
                   },
               },
@@ -179,7 +168,7 @@ module Update = {
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
-      | [x, ...rest] when same_slide(x.model.state, model.current) =>
+      | [x, ...rest] when same_slide(x.model, model.current) =>
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
           ...x,
@@ -194,6 +183,8 @@ module Update = {
                 model:
                   Model.{
                     state: model.current,
+                    editor_key:
+                      Editors.Model.editor_key(x.model.state.editors),
                     focus,
                   },
               },
@@ -220,6 +211,7 @@ module Update = {
             model:
               Model.{
                 state: model.current,
+                editor_key: Editors.Model.editor_key(current.model.editors),
                 focus,
               },
           },

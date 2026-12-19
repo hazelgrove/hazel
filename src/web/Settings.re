@@ -549,6 +549,8 @@ module Update = {
               (History.keep_environment keeps them on undo) */
            | Sidebar(_)
            | Evaluation(ShowSettings)
+           | ExplainThis(_)
+           | SetShortcutOverrides(_)
            | SetAutoprobeQuiet(_) => false
            | Evaluation(
                ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
@@ -577,7 +579,6 @@ module Update = {
            | InstructorMode
            | ShowLogPanel
            | ShowDebugPanel
-           | ExplainThis(_)
            | DisplayWarnings
            | FlipAnimations
            | CompletionDisplay(_)
@@ -589,7 +590,6 @@ module Update = {
            | CapUndoStack
            | ShowRowLines
            | ShowIncrementalDeco
-           | SetShortcutOverrides(_)
            | SimpleIndication => true
            },
        );

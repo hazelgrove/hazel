@@ -288,6 +288,26 @@ let model_step_historic =
   ).
     historic;
 
+/* Switching modes writes through to HazelDB. Keep those writes local to
+   each test (the Node IndexedDB stub never commits pending writes). */
+let mode_test_case = (name, speed, run) =>
+  test_case(
+    name,
+    speed,
+    () => {
+      let cache = HazelDB.cache^;
+      let pending = HazelDB.pending^;
+      Fun.protect(
+        ~finally=
+          () => {
+            HazelDB.cache := cache;
+            HazelDB.pending := pending;
+          },
+        run,
+      );
+    },
+  );
+
 let tests = (
   "Undo",
   [
@@ -411,6 +431,68 @@ let tests = (
       },
     ),
     test_case(
+      "hover and shortcut refresh preserve redo",
+      `Quick,
+      () => {
+        let edited = apply(mk_model(), insert("1"));
+        let undone = apply(edited, undo);
+        let hovered =
+          apply(
+            undone,
+            Globals(Set(ExplainThis(SetHighlight(Hover(Util.Id.mk()))))),
+          );
+        check(int, "hover kept redo", 1, redo_len(hovered));
+        let overrides = hovered.current.globals.settings.shortcut_overrides;
+        let refreshed =
+          apply(hovered, Globals(Set(SetShortcutOverrides(overrides))));
+        check(int, "shortcut refresh kept redo", 1, redo_len(refreshed));
+        check(
+          string,
+          "redo restores edit",
+          text_of(edited),
+          text_of(apply(refreshed, redo)),
+        );
+      },
+    ),
+    mode_test_case(
+      "scratch and documentation undo and redo stay on the edited slide",
+      `Quick,
+      () => {
+        let visit = (m, i) => apply(m, Editors(Scratch(SwitchSlide(i))));
+        let check_boundary = first => {
+          let edited = apply(first, insert("1"));
+          let away = visit(edited, 1);
+          rejected("undo from another slide", away, undo);
+          let back = visit(away, 0);
+          check(
+            string,
+            "first slide kept its edit",
+            text_of(edited),
+            text_of(back),
+          );
+          let undone = apply(back, undo);
+          check(
+            string,
+            "undo on first slide",
+            text_of(first),
+            text_of(undone),
+          );
+          rejected("redo from another slide", visit(undone, 1), redo);
+          check(
+            string,
+            "redo on first slide",
+            text_of(edited),
+            text_of(apply(undone, redo)),
+          );
+        };
+        let scratch = apply(mk_model(), Editors(Scratch(AddSlide)));
+        check_boundary(visit(scratch, 0));
+        check_boundary(
+          apply(mk_model(), Editors(SwitchMode(Documentation))),
+        );
+      },
+    ),
+    test_case(
       "adding a scratch slide stays undoable",
       `Quick,
       () => {
@@ -422,7 +504,9 @@ let tests = (
           };
         let added = apply(m, Editors(Scratch(AddSlide)));
         check(int, "one more slide", n(m) + 1, n(added));
-        check(int, "undo removes it", n(m), n(apply(added, undo)));
+        let undone = apply(added, undo);
+        check(int, "undo removes it", n(m), n(undone));
+        check(int, "redo restores it", n(added), n(apply(undone, redo)));
       },
     ),
     test_case("undo and redo never leave the slide", `Quick, () =>
@@ -469,7 +553,7 @@ let tests = (
         );
       })
     ),
-    test_case(
+    mode_test_case(
       "an edit stays undoable after visiting another mode and coming back",
       `Quick,
       () => {
@@ -478,6 +562,12 @@ let tests = (
         let m1 = apply(m0, insert("1"));
         let m2 = apply(m1, Editors(SwitchMode(Documentation)));
         let m3 = apply(m2, Editors(SwitchMode(Scratch)));
+        check(
+          string,
+          "edit survived before autosave",
+          text_of(m1),
+          text_of(m3),
+        );
         check(int, "mode switches pushed no entries", 1, undo_len(m3));
         let m4 = apply(m3, undo);
         check(int, "undo reached the edit", 0, undo_len(m4));
@@ -487,7 +577,7 @@ let tests = (
         check(int, "ShowConfig pushed no entry", 0, undo_len(m5));
       },
     ),
-    test_case(
+    mode_test_case(
       "an edit stays undoable after a Tutorial visit from the mode menu",
       `Quick,
       () =>
@@ -605,7 +695,7 @@ let tests = (
         );
       })
     ),
-    test_case(
+    mode_test_case(
       "undo and redo work in Configuration mode",
       `Quick,
       () => {
