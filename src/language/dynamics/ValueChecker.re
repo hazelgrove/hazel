@@ -38,6 +38,7 @@ module ValueCheckerEVMode: {
     | (_, Constructor) => r
     | (Expr, Indet) => Expr
     | (_, Indet) => Indet
+    | (Expr, Value) => Expr
     | (_, Value) => Value
     | (_, Step(_) | ModuleStep(_)) => Expr
     };

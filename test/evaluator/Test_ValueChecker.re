@@ -157,4 +157,59 @@ let examples = [
   ("(1, case ? | 1 => 2 end)", false),
 ];
 
-let tests = ("ValueChecker", List.map(examples, ~f=example) @ sample_laws);
+let deferred_ap_classification =
+  test_case(
+    "DeferredAp with an unevaluated argument is Expr, not Value",
+    `Quick,
+    () => {
+      let (uneval, evaled) = {
+        open IdTagged.FreshGrammar.Exp;
+        let fn = builtin_fun("string_concat");
+        (
+          deferred_ap(fn, [deferral(InAp), parse_exp({|"a" ++ "b"|})]),
+          deferred_ap(fn, [deferral(InAp), string("a")]),
+        );
+      };
+      check(
+        bool,
+        "unevaluated deferred ap classify is Expr",
+        true,
+        Poly.equal(ValueChecker.classify(uneval), ValueChecker.Expr),
+      );
+      check(
+        bool,
+        "unevaluated deferred ap is not a value",
+        false,
+        ValueChecker.is_value(uneval),
+      );
+      check(
+        bool,
+        "unevaluated deferred ap check_value is Expr",
+        true,
+        Poly.equal(
+          ValueChecker.check_value(Environment.empty, uneval),
+          ValueChecker.Expr,
+        ),
+      );
+      check(
+        bool,
+        "evaluated deferred ap classify is Value",
+        true,
+        Poly.equal(ValueChecker.classify(evaled), ValueChecker.Value),
+      );
+      check(
+        bool,
+        "evaluated deferred ap check_value is Value",
+        true,
+        Poly.equal(
+          ValueChecker.check_value(Environment.empty, evaled),
+          ValueChecker.Value,
+        ),
+      );
+    },
+  );
+
+let tests = (
+  "ValueChecker",
+  [deferred_ap_classification] @ List.map(examples, ~f=example) @ sample_laws,
+);
