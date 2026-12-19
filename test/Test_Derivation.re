@@ -578,6 +578,84 @@ let test_subst_stops_at_parenthesized_binder = () => {
   );
 };
 
+let d_fun = (x, body) => Drv.Exp.fresh(Fun(p_var(x), body));
+let d_pair = (a, b) => Drv.Exp.fresh(Pair(a, b));
+
+let test_e_let_avoids_capture = () => {
+  let value = d_fun("u", d_var("y"));
+  let body = d_fun("y", d_var("x"));
+  let e = Drv.Exp.fresh(Let(p_var("x"), value, body));
+  let result = d_fun("y'", value);
+  check_correct(
+    ~msg="let x = (fun u -> y) in fun y -> x keeps y free",
+    E_Let,
+    d_eval(e, result),
+    [d_eval(value, value), d_eval(result, result)],
+  );
+  let captured = d_fun("y", value);
+  check_incorrect(
+    ~msg="the captured result is rejected",
+    E_Let,
+    d_eval(e, captured),
+    [d_eval(value, value), d_eval(captured, captured)],
+  );
+};
+
+let test_subst_avoids_capture = () => {
+  let subst = (~msg, body, expected) =>
+    check(
+      bool,
+      msg,
+      true,
+      Drv.Exp.eq(
+        Drv.Exp.subst(d_var("y"), "x", body),
+        expected,
+        ~skip_hole=false,
+      ),
+    );
+  let pair = (x, y) => d_pair(d_var(x), d_var(y));
+  let fix = (x, body) => Drv.Exp.fresh(Fix(p_var(x), body));
+  subst(
+    ~msg="fix renames its uses and avoids an existing inner binder",
+    fix("y", d_fun("y'", pair("x", "y"))),
+    fix("y''", d_fun("y'", pair("y", "y''"))),
+  );
+  let let_pair = (y, def, body) =>
+    Drv.Exp.fresh(
+      Let(
+        IdTagged.fresh(Pair(p_var(y), p_var("z")): Drv.Pat.term),
+        def,
+        body,
+      ),
+    );
+  subst(
+    ~msg="a pair-let binds only in its body",
+    let_pair("y", pair("x", "y"), pair("x", "y")),
+    let_pair("y'", pair("y", "y"), pair("y", "y'")),
+  );
+  subst(
+    ~msg="each case branch has its own scope",
+    d_case(d_var("x"), "y", pair("y", "x"), "x", pair("x", "y")),
+    d_case(d_var("y"), "y'", pair("y'", "y"), "x", pair("x", "y")),
+  );
+  subst(
+    ~msg="only the branch with a free x needs renaming",
+    d_case(d_var("x"), "y", d_var("y"), "y", pair("x", "y")),
+    d_case(d_var("y"), "y", d_var("y"), "y'", pair("y", "y'")),
+  );
+  let closed = d_fun("y", d_var("y"));
+  check(
+    bool,
+    "a bound name in the replacement cannot be captured",
+    true,
+    Drv.Exp.eq(
+      Drv.Exp.subst(closed, "x", d_fun("y", d_var("x"))),
+      d_fun("y", closed),
+      ~skip_hole=false,
+    ),
+  );
+};
+
 /* ----------------------- glb on recursive types ----------------------- */
 
 let t_fresh = (t: Drv.Typ.term): Drv.Typ.t => Drv.Typ.fresh(t);
@@ -698,6 +776,18 @@ let test_glb_parens = () => {
   let parens = t => t_fresh(Parens(t));
   check_glb(~msg="glb((Num), Num) = Num", parens(t_num), t_num, t_num);
   check_glb(~msg="glb(Num, (?)) = Num", t_num, parens(t_hole), t_num);
+  check_glb(
+    ~msg="glb((?), (Num)) = Num",
+    parens(t_hole),
+    parens(t_num),
+    t_num,
+  );
+  check_glb(
+    ~msg="glb((Num), (?)) = Num",
+    parens(t_num),
+    parens(t_hole),
+    t_num,
+  );
 };
 
 /* Parens are stripped before verification in the editor, but the checks
@@ -722,6 +812,37 @@ let test_t_var_parenthesized_var = () => {
       Drv.Exp.fresh(HasType(Drv.Exp.fresh(Parens(d_var("x"))), num)),
     ),
     [],
+  );
+};
+
+let test_s_let_pair_gt = () => {
+  let gamma = d_ctx([]);
+  let syn = (ctx, e, t) => d_entail(ctx, Drv.Exp.fresh(Syn(e, t)));
+  let binding = (x, t) => Drv.Exp.fresh(HasType(d_var(x), t));
+  let t_bool = t_fresh(Bool);
+  let product = t_fresh(Prod(t_num, t_bool));
+  let gamma' =
+    d_ctx(Drv.Exp.cons_ctx([binding("x", t_num)], binding("y", t_bool)));
+  let pat = IdTagged.fresh(Pair(p_var("x"), p_var("y")): Drv.Pat.term);
+  let def = d_pair(d_num(1), Drv.Exp.fresh(True));
+  let body = d_var("y");
+  let e = Drv.Exp.fresh(Let(pat, def, body));
+  let prems = [
+    syn(gamma, def, product),
+    Drv.Exp.fresh(MatchedProd(product, product)),
+    syn(gamma', body, t_bool),
+  ];
+  check_correct(
+    ~msg="let (x, y) = (1, true) in y synthesizes Bool",
+    S_LetPair_GT,
+    syn(gamma, e, t_bool),
+    prems,
+  );
+  check_incorrect(
+    ~msg="the conclusion must agree with the body",
+    S_LetPair_GT,
+    syn(gamma, e, t_num),
+    prems,
   );
 };
 
@@ -975,6 +1096,16 @@ let tests = (
       `Quick,
       test_subst_stops_at_parenthesized_binder,
     ),
+    test_case(
+      "E_Let preserves free variables",
+      `Quick,
+      test_e_let_avoids_capture,
+    ),
+    test_case(
+      "subst avoids capture under binders",
+      `Quick,
+      test_subst_avoids_capture,
+    ),
     test_case("glb rec, same binder", `Quick, test_glb_rec_same_binder),
     test_case(
       "glb rec, different binders",
@@ -998,6 +1129,7 @@ let tests = (
       `Quick,
       test_t_var_parenthesized_var,
     ),
+    test_case("S_LetPair_GT uses the body type", `Quick, test_s_let_pair_gt),
     test_case(
       "S_If_GT with rec branch types",
       `Quick,

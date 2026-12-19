@@ -183,7 +183,8 @@ let equality =
     let rec spine = (~seen_ap: bool, p: Pat.t): option(string) =>
       switch (strip(p) |> Annotated.term_of) {
       | Ap(fn, _) => spine(~seen_ap=true, fn)
-      | Var(f) => seen_ap ? Some(f) : None
+      | Var(f)
+      | Asc({term: Var(f), _}, _) => seen_ap ? Some(f) : None
       | EmptyHole
       | Invalid(_)
       | MultiHole(_)
@@ -524,7 +525,7 @@ let equality =
     | (DrvQuote(_, _), _) => false
     };
   }
-  /* ModLet and SigLet names become labels, so they compare literally:
+  /* Ordinary ModLet and SigLet names become labels, so they compare literally:
      `pat` without alpha-renaming. Returns the names bound, each paired
      with itself. */
   and pat_names_equal =
@@ -585,7 +586,6 @@ let equality =
       )
       : option((Alphas.t(string), Alphas.t(TyVar.t))) => {
     let exp' = exp(alphas_exp, alphas_typ);
-    let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     let nothing_bound = Some((Alphas.empty, Alphas.empty));
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
@@ -598,20 +598,30 @@ let equality =
           List.length(xs1) == List.length(xs2)
           && List.for_all2_exn(xs1, xs2, ~f=any') => nothing_bound
     | (MultiHole(_), _) => None
-    | (ModLet(p1, e1), ModLet(p2, e2)) when exp'(e1, e2) =>
-      pat_names_equal(alphas_exp, alphas_typ, p1, p2)
-      |> Option.map(~f=bound => {
-           let bound =
-             switch (funlet_head(p1)) {
-             | Some(f) => Alphas.singleton(f, f)
-             | None => bound
-             };
-           (bound, Alphas.empty);
-         })
+    | (ModLet(p1, e1), ModLet(p2, e2)) =>
+      switch (funlet_head(p1), funlet_head(p2)) {
+      | (Some(f), Some(g)) when String.equal(f, g) =>
+        /* The parameters can rename and shadow outer bindings in the
+           definition. Only the literal function name is exported. */
+        pat(alphas_exp, alphas_typ, p1, p2)
+        |> Option.filter(~f=bound =>
+             exp(Alphas.combine(bound, alphas_exp), alphas_typ, e1, e2)
+           )
+        |> Option.map(~f=_ => (Alphas.singleton(f, f), Alphas.empty))
+      | (None, None) =>
+        pat_names_equal(alphas_exp, alphas_typ, p1, p2)
+        |> Option.filter(~f=_ => exp'(e1, e2))
+        |> Option.map(~f=bound => (bound, Alphas.empty))
+      | (Some(_), _)
+      | (None, Some(_)) => None
+      }
     | (ModLet(_, _), _) => None
-    | (ModType(tp1, t1), ModType(tp2, t2)) when typ'(t1, t2) =>
+    | (ModType(tp1, t1), ModType(tp2, t2)) =>
       tpat(tp1, tp2)
       |> Option.filter(~f=Alphas.is_literal(~equal=TyVar.equal))
+      |> Option.filter(~f=bound =>
+           typ(alphas_exp, Alphas.combine(bound, alphas_typ), t1, t2)
+         )
       |> Option.map(~f=bound => (Alphas.empty, bound))
     | (ModType(_, _), _) => None
     | (ModExp(e1), ModExp(e2)) when exp'(e1, e2) => nothing_bound

@@ -727,6 +727,82 @@ let tests = (
       },
     ),
     test_case(
+      "a recursive module type shadows the outer alias in its definition",
+      `Quick,
+      () => {
+        let alias = (outer, use) =>
+          Exp.ty_alias(
+            TPat.var(outer),
+            Typ.int(),
+            Exp.module_([
+              Mod.mod_type(TPat.var("T"), Typ.list(Typ.var(use))),
+            ]),
+          );
+        check(
+          bool,
+          "recursive T differs from a reference to outer U",
+          false,
+          Equality.semantic.exp(alias("T", "T"), alias("U", "U")),
+        );
+        check(
+          bool,
+          "recursive T is independent of the outer alias",
+          true,
+          Equality.semantic.exp(alias("T", "T"), alias("U", "T")),
+        );
+      },
+    ),
+    test_case(
+      "module funlet parameters bind in the function body",
+      `Quick,
+      () => {
+        let member = (outer, name, arg, use) =>
+          Exp.fn(
+            Pat.var(outer),
+            Exp.module_([
+              Mod.mod_let(
+                Pat.ap(Pat.var(name), Pat.var(arg)),
+                Exp.var(use),
+              ),
+            ]),
+            None,
+            None,
+          );
+        let left = member("a", "f", "a", "a");
+        let renamed = member("b", "f", "c", "c");
+        check(
+          bool,
+          "f's argument differs from the outer b",
+          false,
+          Equality.semantic.exp(left, member("b", "f", "a", "b")),
+        );
+        check(
+          bool,
+          "f's argument shadows the outer a",
+          true,
+          Equality.semantic.exp(left, member("b", "f", "a", "a")),
+        );
+        check(
+          bool,
+          "local arguments may rename",
+          true,
+          Equality.semantic.exp(left, renamed),
+        );
+        check(
+          bool,
+          "syntactic equality keeps argument names",
+          false,
+          Equality.syntactic.exp(left, member("a", "f", "c", "c")),
+        );
+        check(
+          bool,
+          "the exported name stays literal",
+          false,
+          Equality.semantic.exp(left, member("b", "g", "c", "c")),
+        );
+      },
+    ),
+    test_case(
       "module funlet does not leak parameter names to later items",
       `Quick,
       () => {
@@ -810,6 +886,30 @@ let tests = (
           Equality.ignoring_ascriptions.exp(
             with_funlet(Pat.asc(f_a(), Typ.int()), "a", "a"),
             with_funlet(f_a(), "b", "b"),
+          ),
+        );
+        /* Module lowering can put a signature on the head itself. */
+        let ascribed_head = () =>
+          Pat.ap(
+            Pat.asc(Pat.var("f"), Typ.arrow(Typ.int(), Typ.int())),
+            Pat.var("a"),
+          );
+        check(
+          bool,
+          "an ascribed head still leaves a local to f",
+          true,
+          Equality.semantic.exp(
+            with_funlet(ascribed_head(), "a", "a"),
+            with_funlet(ascribed_head(), "b", "b"),
+          ),
+        );
+        check(
+          bool,
+          "a remains free after the ascribed f in the second module",
+          false,
+          Equality.semantic.exp(
+            with_funlet(ascribed_head(), "a", "a"),
+            with_funlet(ascribed_head(), "b", "a"),
           ),
         );
         /* Constructor pattern `let C(a) = v` still binds `a` in later items. */

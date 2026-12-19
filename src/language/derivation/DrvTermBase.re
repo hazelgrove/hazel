@@ -224,45 +224,63 @@ and Exp: {
     x |> f_exp(rec_call);
   };
 
-  /* [subst(v, x, e)] replaces the free occurrences of [x] in [e] with [v]. It
-     stops at binders that shadow [x], but it does not rename binders to avoid
-     capturing [v]'s free variables, so it is only correct when [v] is closed.
-     That holds for every current use: the values substituted by evaluation
-     rules are closed. */
-  let rec subst = (v: t, x: string, e: t) => {
+  let rec bound_vars = (p: pat_t): String.Set.t =>
+    switch (IdTagged.term_of(p)) {
+    | Var(x) => String.Set.singleton(x)
+    | Parens(p)
+    | Cast(p, _)
+    | InjL(p)
+    | InjR(p) => bound_vars(p)
+    | Pair(p, q) => Set.union(bound_vars(p), bound_vars(q))
+    | Hole(_)
+    | Quote(_) => String.Set.empty
+    };
+
+  /* Keep the scope of each pattern the same for variable collection,
+     renaming and substitution. Judgments, contexts and holes are opaque. */
+  let rec map_vars = (~var, ~under, e: t): t => {
+    let go = map_vars(~var, ~under);
     let (term, rewrap: term => t) = IdTagged.unwrap(e);
-    let subst = subst(v, x);
-    let rec is_shadow = (p: pat_t) =>
-      switch (IdTagged.term_of(p)) {
-      | Var(x') => String.equal(x', x)
-      | Parens(p)
-      | Cast(p, _)
-      | InjL(p)
-      | InjR(p) => is_shadow(p)
-      | Pair(p1, p2) => is_shadow(p1) || is_shadow(p2)
-      | Hole(_)
-      | Quote(_) => false
-      };
-    let subst' = p => is_shadow(p) ? Fn.id : subst;
     switch (term) {
-    | Hole(_) => e
-    | Var(x') => String.equal(x', x) ? v : e
-    | Quote(_) => e
-    | Parens(e) => Parens(subst(e)) |> rewrap
-    | Tuple(es) => Tuple(List.map(~f=subst, es)) |> rewrap
-    // Jdmt
+    | Var(y) => var(y, e)
+    | Parens(e) => Parens(go(e)) |> rewrap
+    | Tuple(es) => Tuple(List.map(~f=go, es)) |> rewrap
+    | Neg(e) => Neg(go(e)) |> rewrap
+    | BinOp(op, a, b) => BinOp(op, go(a), go(b)) |> rewrap
+    | If(c, a, b) => If(go(c), go(a), go(b)) |> rewrap
+    | Let(p, def, body) =>
+      let (p, body) = under(p, body);
+      Let(p, go(def), body) |> rewrap;
+    | Fix(p, body) =>
+      let (p, body) = under(p, body);
+      Fix(p, body) |> rewrap;
+    | Fun(p, body) =>
+      let (p, body) = under(p, body);
+      Fun(p, body) |> rewrap;
+    | Ap(a, b) => Ap(go(a), go(b)) |> rewrap
+    | Pair(a, b) => Pair(go(a), go(b)) |> rewrap
+    | PrjL(e) => PrjL(go(e)) |> rewrap
+    | PrjR(e) => PrjR(go(e)) |> rewrap
+    | InjL(e) => InjL(go(e)) |> rewrap
+    | InjR(e) => InjR(go(e)) |> rewrap
+    | Case(e, p, a, q, b) =>
+      let (p, a) = under(p, a);
+      let (q, b) = under(q, b);
+      Case(go(e), p, a, q, b) |> rewrap;
+    | Roll(e) => Roll(go(e)) |> rewrap
+    | Unroll(e) => Unroll(go(e)) |> rewrap
+    | Hole(_)
+    | Quote(_)
     | Val(_)
     | Eval(_)
     | Entail(_)
     | Consistent(_)
     | MatchedArrow(_)
     | MatchedProd(_)
-    | MatchedSum(_) => e
-    // Ctx
+    | MatchedSum(_)
     | Ctx(_)
     | Cons(_)
-    | Concat(_) => e
-    // Prop
+    | Concat(_)
     | Type(_)
     | HasType(_)
     | Syn(_)
@@ -271,30 +289,101 @@ and Exp: {
     | Or(_)
     | Impl(_)
     | Truth
-    | Falsity => e
-    // Typ
-    | NumLit(_) => e
-    | Neg(e) => Neg(subst(e)) |> rewrap
-    | BinOp(op, e1, e2) => BinOp(op, subst(e1), subst(e2)) |> rewrap
+    | Falsity
+    | NumLit(_)
     | True
-    | False => e
-    | If(e1, e2, e3) => If(subst(e1), subst(e2), subst(e3)) |> rewrap
-    | Let(x, e1, e2) => Let(x, subst(e1), subst'(x, e2)) |> rewrap
-    | Fix(x, e) => Fix(x, subst'(x, e)) |> rewrap
-    | Fun(x, e) => Fun(x, subst'(x, e)) |> rewrap
-    | Ap(e1, e2) => Ap(subst(e1), subst(e2)) |> rewrap
-    | Pair(e1, e2) => Pair(subst(e1), subst(e2)) |> rewrap
-    | Triv => e
-    | PrjL(e) => PrjL(subst(e)) |> rewrap
-    | PrjR(e) => PrjR(subst(e)) |> rewrap
-    | InjL(e) => InjL(subst(e)) |> rewrap
-    | InjR(e) => InjR(subst(e)) |> rewrap
-    | Case(e, x, e1, y, e2) =>
-      Case(subst(e), x, subst'(x, e1), y, subst'(y, e2)) |> rewrap
-    | Roll(e) => Roll(subst(e)) |> rewrap
-    | Unroll(e) => Unroll(subst(e)) |> rewrap
+    | False
+    | Triv
     | ExpHole => e
     };
+  };
+
+  /* Include bound names when choosing a name fresh even under nested
+     binders. Otherwise collect only free variables. */
+  let rec vars = (~include_bound=false, e) => {
+    let names = ref(String.Set.empty);
+    let var = (x, e) => {
+      names := Set.add(names^, x);
+      e;
+    };
+    let under = (p, body) => {
+      let inner = vars(~include_bound, body);
+      let bound = bound_vars(p);
+      let scoped =
+        include_bound ? Set.union(inner, bound) : Set.diff(inner, bound);
+      names := Set.union(names^, scoped);
+      (p, body);
+    };
+    let _ = map_vars(~var, ~under, e);
+    names^;
+  };
+
+  let rename_pat = (p, x, name) =>
+    Pat.map_term(
+      ~f_pat=
+        (continue, p: pat_t) =>
+          switch (IdTagged.term_of(p)) {
+          | Var(y) when String.equal(x, y) => {
+              ...p,
+              term: Var(name),
+            }
+          | Hole(_) => p
+          | Var(_)
+          | Quote(_)
+          | Parens(_)
+          | Cast(_)
+          | InjL(_)
+          | InjR(_)
+          | Pair(_) => continue(p)
+          },
+      ~f_typ=(_, t) => t,
+      p,
+    );
+
+  /* [subst(v, x, e)] replaces free occurrences of [x] in [e] with [v].
+     Rename a conflicting binder only if substitution reaches its body.
+     Derivation checking compares expression binder names literally. */
+  let subst = (v: t, x: string, e: t) => {
+    let rec replace = (x, by: t => t, free, e) => {
+      let go = replace(x, by, free);
+      let var = (y, e) => String.equal(x, y) ? by(e) : e;
+      let under = (p, body) => {
+        let bound = bound_vars(p);
+        let conflicts = Set.inter(bound, free);
+        if (Set.mem(bound, x)) {
+          (p, body);
+        } else if (Set.is_empty(conflicts)) {
+          (p, go(body));
+        } else if (!Set.mem(vars(body), x)) {
+          (p, body);
+        } else {
+          let taken =
+            Set.union(
+              bound,
+              Set.union(free, vars(~include_bound=true, body)),
+            );
+          let rename = ((p, body, taken), y) => {
+            let name = Var.free_name(y, taken);
+            /* A fresh name cannot be captured. Keep the original ids. */
+            let by = (e: t): t => {
+              ...e,
+              term: Var(name),
+            };
+            let body = replace(y, by, String.Set.empty, body);
+            (rename_pat(p, y, name), body, [name, ...taken]);
+          };
+          let (p, body, _) =
+            Set.fold(
+              conflicts,
+              ~init=(p, body, Set.to_list(taken)),
+              ~f=rename,
+            );
+          (p, go(body));
+        };
+      };
+      map_vars(~var, ~under, e);
+    };
+    replace(x, _ => v, vars(v), e);
   };
 
   let rec eq = (x: t, y: t, ~skip_hole: bool) => {
@@ -743,10 +832,10 @@ and Typ: {
   let rec glb = (t1: t, t2: t): t => {
     switch (t1 |> IdTagged.term_of, t2 |> IdTagged.term_of) {
     | _ when eq(t1, t2, ~skip_hole=false) => t1
-    | (TypHole, _) => t2
-    | (_, TypHole) => t1
     | (Parens(t1), _) => glb(t1, t2)
     | (_, Parens(t2)) => glb(t1, t2)
+    | (TypHole, _) => t2
+    | (_, TypHole) => t1
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       Arrow(glb(t11, t21), glb(t12, t22)) |> fresh
     | (Prod(t11, t12), Prod(t21, t22)) =>
