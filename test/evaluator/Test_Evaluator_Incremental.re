@@ -1973,6 +1973,98 @@ let one_walk_corners_test =
     },
   );
 
+let sum_annotations_test =
+  test_case(
+    "sum annotations follow variant order and multiplicity",
+    `Quick,
+    () => {
+      let variant = (name, payload) =>
+        ConstructorMap.Variant(
+          name,
+          ConstructorMap.empty_variant_ann,
+          Some(payload),
+        );
+      let ints = Typ.fresh(List(Typ.fresh(Atom(Atom.Int))));
+      let incomplete = (t: Typ.t): Typ.t => {
+        ...t,
+        annotation: {
+          ...t.annotation,
+          incomplete: [
+            (
+              Typ.rep_id(t),
+              {
+                present: [0],
+                prefixes: [],
+              },
+            ),
+          ],
+        },
+      };
+      let a = variant("A", ints);
+      let b =
+        variant(
+          "B",
+          incomplete(Typ.fresh(List(Typ.fresh(Atom(Atom.Bool))))),
+        );
+      let duplicate =
+        variant(
+          "A",
+          incomplete(Typ.fresh(List(Typ.fresh(Atom(Atom.String))))),
+        );
+      let ascribe = variants =>
+        Exp.fresh(Asc(Exp.fresh(EmptyHole), Typ.fresh(Sum(variants))));
+      let compare = (msg, left, right) => {
+        let (x, y) = (ascribe(left), ascribe(right));
+        let expected = Exp.fast_equal_with_annotations(x, y);
+        check(bool, "trace detects the difference", false, expected);
+        check(
+          bool,
+          msg,
+          expected,
+          Exp.fast_equal_hashed_with_annotations(x, y),
+        );
+      };
+      compare("reordered payloads", [a, b], [b, a]);
+      compare("extra duplicate", [a], [a, duplicate]);
+      compare(
+        "changed second occurrence",
+        [a, a],
+        [a, variant("A", incomplete(ints))],
+      );
+    },
+  );
+
+let probe_all_new_id_test =
+  test_case(
+    "ProbeAll samples the replacement literal under its new ID",
+    `Quick,
+    () => {
+      let run = (~prev, term) => {
+        let (info_map, elab) = statics_and_elab(term);
+        let targets = Id.Map.map(info_map, ~f=_ => Sample.empty_capture_spec);
+        let eval_info =
+          EvalInfo.of_info_map(~probe_all=true, ~targets, info_map);
+        let (_, state) =
+          Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+        state;
+      };
+      let term = parse_exp("let x = 1 + 2 in x");
+      let replace = tag => replace_int_lit(~from=2, ~to_=2, ~to_id=tag, term);
+      let old_tag = IdTagged.IdTag.fresh();
+      let new_tag = IdTagged.IdTag.fresh();
+      let first = run(~prev=IncrEval.empty, replace(old_tag));
+      let second = run(~prev=first.incr_eval, replace(new_tag));
+      let sampled = (state, tag) =>
+        Id.Map.mem(
+          EvaluatorState.get_probes(state),
+          Option.value_exn(IdTagged.IdTag.rep_id(tag)),
+        );
+      check(bool, "initial literal sampled", true, sampled(first, old_tag));
+      check(bool, "replacement sampled", true, sampled(second, new_tag));
+      check(bool, "old sample gone", false, sampled(second, old_tag));
+    },
+  );
+
 /* A slider (a projector) around a let's literal, with the let's
  * definition under new ids, as when a livelit's cell is elaborated again:
  * elaboration keeps the projector, and the reuse check must see through it
@@ -2195,6 +2287,8 @@ let tests = (
     lexeme_edit_test,
     one_walk_lexemes_test,
     one_walk_corners_test,
+    sum_annotations_test,
+    probe_all_new_id_test,
     slider_new_ids_test,
     completion_edit_test,
     paren_completion_edit_test,

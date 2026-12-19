@@ -990,8 +990,15 @@ let equality =
       typ'(t11, t21) && typ'(t12, t22)
     | (Arrow(_, _), _) => false
     | (Sum(variants1), Sum(variants2)) =>
-      /* Does not normalize the types. */
-      ConstructorMap.equal(typ', variants1, variants2)
+      /* Display annotations follow source order. Matching by name can
+         move a payload to another position or skip a duplicate entirely. */
+      annotations
+        ? List.equal(
+            ConstructorMap.equal_constructor(typ'),
+            variants1,
+            variants2,
+          )
+        : ConstructorMap.equal(typ', variants1, variants2)
     | (Sum(_), _) => false
     | (TupLabel(label1, t1'), TupLabel(label2, t2')) =>
       typ'(label1, label2) && typ'(t1', t2')

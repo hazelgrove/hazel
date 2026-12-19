@@ -366,7 +366,14 @@ let reuse_check =
      of a slider change with the picture's cell open; performance analysis
      issue 008). */
   let elab_same =
-    Exp.fast_equal_hashed_with_annotations(entry.prev_elab, info.elab_term);
+    switch (info.probe_targets) {
+    | ProbeAll =>
+      /* Replayed samples are keyed by descendant IDs. Only the full
+         build match includes them. A miss requires fresh observations. */
+      ValueHash.same(entry.prev_elab, info.elab_term)
+    | ProbeTargets(_) =>
+      Exp.fast_equal_hashed_with_annotations(entry.prev_elab, info.elab_term)
+    };
   let* () = OptUtil.some_if(elab_same, ());
 
   let* () =
