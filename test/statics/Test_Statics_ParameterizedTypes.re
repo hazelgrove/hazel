@@ -118,6 +118,43 @@ let tests = (
     )
   )
   @ [
+    test_case(
+      "function checks visit linearly many nodes in nested families",
+      `Quick,
+      () => {
+        let levels = 12;
+        let check_leaf = (leaf, expected) => {
+          let map =
+            RecursiveFamilyEquality.nested(levels, leaf)
+            |> parse_menhir_exp
+            |> statics;
+          let info =
+            info_where(
+              map,
+              fun
+              | Var("x") => true
+              | _ => false,
+            );
+          let visits = ref(0);
+          let actual =
+            Typ.has_fun_up_to_aliases(
+              ~on_visit=_ => incr(visits),
+              info.ctx,
+              info.syn_ty,
+            );
+          check(bool, leaf, expected, actual);
+          /* Previously the Int leaf alone was visited 3^levels times. */
+          check(
+            bool,
+            Printf.sprintf("%d visits", visits^),
+            true,
+            visits^ <= 8 * levels + 1,
+          );
+        };
+        check_leaf("Int", false);
+        check_leaf("Int -> Int", true);
+      },
+    ),
     test_case("growing recursive record stops implicit wrapping", `Quick, () =>
       check(
         bool,

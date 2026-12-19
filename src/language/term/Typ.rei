@@ -307,7 +307,7 @@ let desugar_sig: (Ctx.t, t) => t;
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
    instead of pre-normalizing the whole type. Rec binders shadow their
    name, so bound occurrences don't re-expand through the outer context. */
-let has_fun_up_to_aliases: (Ctx.t, t) => bool;
+let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
 
 /* Equality up to alias expansion, WITHOUT deep normalization: the decision
    procedure for `fast_equal(normalize(ctx, a), normalize(ctx, b))` that
