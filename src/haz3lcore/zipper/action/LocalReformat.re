@@ -112,12 +112,14 @@ let keep_inner_caret = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
 
 /* Re-indenting moves rows: carry each multiline comment's continuation
    rows along with the row its `#` is on (Indentation.follow_comments) */
-let follow_comments_seg = (~before_seg: Segment.t, z: Zipper.t): Zipper.t => {
+let follow_comments_seg =
+    (~shift=?, ~before_seg: Segment.t, z: Zipper.t): Zipper.t => {
   let cols = Indentation.comment_columns(before_seg);
   let texts =
     Id.Map.is_empty(cols)
       ? Id.Map.empty
       : Indentation.realigned_comments(
+          ~shift?,
           ~before=cols,
           Zipper.unselect_and_zip(z),
         );
@@ -247,28 +249,26 @@ let rec collect_lb_indents = (seg: Segment.t): list((Id.t, int)) =>
   | [_, ...rest] => collect_lb_indents(rest)
   };
 
-let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t => {
-  let rec level = (seg: Segment.t): Segment.t =>
-    switch (seg) {
-    | [] => []
-    | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-      let (spaces, rest) = Segment.split_space_run(rest);
-      let spaces =
-        switch (Id.Map.find(targets, w.id)) {
-        | None => spaces
-        | Some(n) =>
-          List.length(spaces) >= n
-            ? spaces |> List.filteri(~f=(i, _) => i < n)
-            : spaces
-              @ List.init(n - List.length(spaces), ~f=_ =>
-                  Piece.Secondary(Secondary.mk_space(Id.mk()))
-                )
-        };
-      [p] @ spaces @ level(rest);
-    | [p, ...rest] => [p, ...level(rest)]
-    };
-  Segment.map_deep(level, seg);
-};
+/* MapSegment already descends into each tile child. */
+let rec set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
+  switch (seg) {
+  | [] => []
+  | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
+    let (spaces, rest) = Segment.split_space_run(rest);
+    let spaces =
+      switch (Id.Map.find(targets, w.id)) {
+      | None => spaces
+      | Some(n) =>
+        List.length(spaces) >= n
+          ? spaces |> List.filteri(~f=(i, _) => i < n)
+          : spaces
+            @ List.init(n - List.length(spaces), ~f=_ =>
+                Piece.Secondary(Secondary.mk_space(Id.mk()))
+              )
+      };
+    [p] @ spaces @ set_lb_indents(targets, rest);
+  | [p, ...rest] => [p, ...set_lb_indents(targets, rest)]
+  };
 
 /* Pasted text holds its comments' continuation rows in the clipboard's
    frame, where the first pasted row starts at column 0: a new comment
@@ -332,6 +332,7 @@ let go_region =
     };
   };
 
+/* Callers follow comments once, after any leading delimiter moves too. */
 let go_with_seg =
     (
       ~before: option(Id.Map.t(unit)),
@@ -339,9 +340,9 @@ let go_with_seg =
       ~levels: Lazy.t(Id.Map.t(int)),
       z: Zipper.t,
     )
-    : (Zipper.t, Segment.t) =>
+    : Zipper.t =>
   switch (before) {
-  | None => (z, full)
+  | None => z
   | Some(before) =>
     let after = incomplete_ids(full);
     let completed =
@@ -349,7 +350,7 @@ let go_with_seg =
         !Id.Map.mem(after, id)
       );
     if (Id.Map.is_empty(completed)) {
-      (z, full);
+      z;
     } else {
       let plans =
         find_tiles(completed, full)
@@ -367,12 +368,9 @@ let go_with_seg =
            })
         |> Id.Map.of_list;
       if (Id.Map.is_empty(plans)) {
-        (z, full);
+        z;
       } else {
-        let z =
-          ZipperBase.MapSegment.go(apply_plans(~indent_map=levels, plans), z)
-          |> follow_comments_seg(~before_seg=full);
-        (z, Zipper.unselect_and_zip(z));
+        ZipperBase.MapSegment.go(apply_plans(~indent_map=levels, plans), z);
       };
     };
   };
@@ -383,7 +381,9 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
   | Some(_) =>
     let full = Zipper.unselect_and_zip(z);
     let levels = lazy(Indentation.level_map(full));
-    fst(go_with_seg(~before, ~full, ~levels, z));
+    let updated = go_with_seg(~before, ~full, ~levels, z);
+    phys_equal(updated, z)
+      ? z : follow_comments_seg(~before_seg=full, updated);
   };
 
 /* Bracket an edit with the completion trigger: snapshot incomplete

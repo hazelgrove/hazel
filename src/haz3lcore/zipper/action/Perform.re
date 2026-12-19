@@ -366,6 +366,8 @@ let rec go =
      anywhere in the pasted region, so it gets the thorough (full-relatives)
      reassociation guard rather than the cheap caret-local one. */
   let maybe_reassoc_thorough = Reassociate.go_thorough;
+  let after_edit =
+    LeadingDelimiter.after_edit(~enabled=settings.auto_reindent);
   switch (a) {
   | Introduce =>
     Select.current_term(
@@ -403,7 +405,7 @@ let rec go =
     /* pasted material can complete enclosing tiles (the completion
        trigger) AND carries its source indentation (the region
        trigger re-indents the pasted lines themselves) */
-    let before = LocalReformat.snapshot(~enabled=settings.auto_reindent, z);
+    let finish_delimiters = after_edit(~edit=Paste, ~before=z);
     let before_pieces =
       LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
     let comment_pieces =
@@ -418,7 +420,7 @@ let rec go =
       z
       |> LocalReformat.follow_pasted_comments(~before_pieces=comment_pieces)
       |> maybe_reassoc_thorough
-      |> LocalReformat.go(~before)
+      |> finish_delimiters
       |> LocalReformat.go_region(~before_pieces);
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
     | Some(z) => Ok(finish(z))
@@ -522,9 +524,14 @@ let rec go =
       |> LocalReformat.keep_inner_caret(~before=z),
     )
     |> return(CantReparse);
+  | Buffer(Accept) =>
+    Buffer.go(
+      ~ci=Indicated.ci_for_completion(z, statics.info_map),
+      Accept,
+      z,
+    )
+    |> Result.map(~f=after_edit(~edit=Completion, ~before=z))
   | Buffer(a) =>
-    /* accepting a TyDi suggestion inserts delimiter text like typing
-       it, but via a separate path from the Insert arm */
     LocalReformat.around_res(~enabled=settings.auto_reindent, z, z =>
       Buffer.go(~ci=Indicated.ci_for_completion(z, statics.info_map), a, z)
     )
@@ -754,33 +761,18 @@ let rec go =
       switch (comment_join) {
       | Some(z) => Ok(z)
       | None =>
-        LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-          Destruct.go(d, z, ~root) |> Option.map(~f=maybe_reassoc)
-        )
+        Destruct.go(d, z, ~root)
+        |> Option.map(~f=maybe_reassoc)
+        |> Option.map(~f=after_edit(~edit=Deletion, ~before=z))
         |> return(Cant_destruct)
       };
     };
   | Insert(char) =>
-    let before_seg = Zipper.unselect_and_zip(z);
-    let leading = LeadingDelimiter.snapshot(before_seg);
-    let before_reformat =
-      LocalReformat.snapshot_seg(~enabled=settings.auto_reindent, before_seg);
     z
     |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
-    |> Option.map(~f=z => {
-         let z = maybe_reassoc(z);
-         let full = Zipper.unselect_and_zip(z);
-         let levels = lazy(Indentation.level_map(full));
-         let (z, full) =
-           LocalReformat.go_with_seg(
-             ~before=before_reformat,
-             ~full,
-             ~levels,
-             z,
-           );
-         LeadingDelimiter.go(~before=leading, ~full, ~levels, z);
-       })
-    |> return(Cant_insert);
+    |> Option.map(~f=maybe_reassoc)
+    |> Option.map(~f=after_edit(~edit=Typing, ~before=z))
+    |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (
       CompletionQuery.chip_at_caret(z)
@@ -823,50 +815,48 @@ let rec go =
               })
             | p => p,
         );
-      LocalReformat.around(
-        ~enabled=settings.auto_reindent,
-        z,
-        z => {
-          let (l, r) = z.relatives.siblings;
-          let z = {
-            ...z,
-            relatives: {
-              ...z.relatives,
-              siblings: (protect(l), protect_right ? protect(r) : r),
-            },
-          };
-          Parser.to_zipper(~root, ~zipper_init=z, text)
-          |> Option.map(
-               ~f=
-                 ZipperBase.MapPiece.go(p =>
-                   switch (p) {
-                   | Tile({id, form: Tok(marker), _})
-                       when
-                         String.equal(marker, Token.implicit_hole_marker)
-                         && !List.mem(old_markers^, id, ~equal=Id.equal) => [
-                       Piece.Grout({
-                         id,
-                         shape: Convex,
-                       }),
-                     ]
-                   | p => [p]
-                   }
-                 ),
-             );
-        },
-      )
+      {
+        let (l, r) = z.relatives.siblings;
+        let z = {
+          ...z,
+          relatives: {
+            ...z.relatives,
+            siblings: (protect(l), protect_right ? protect(r) : r),
+          },
+        };
+        Parser.to_zipper(~root, ~zipper_init=z, text)
+        |> Option.map(
+             ~f=
+               ZipperBase.MapPiece.go(p =>
+                 switch (p) {
+                 | Tile({id, form: Tok(marker), _})
+                     when
+                       String.equal(marker, Token.implicit_hole_marker)
+                       && !List.mem(old_markers^, id, ~equal=Id.equal) => [
+                     Piece.Grout({
+                       id,
+                       shape: Convex,
+                     }),
+                   ]
+                 | p => [p]
+                 }
+               ),
+           );
+      }
+      |> Option.map(~f=after_edit(~edit=Completion, ~before=z))
       |> return(Cant_put_down);
     }
-  | ApplyCompletion(All) => Ok(Materialize.all(z, ~root))
+  | ApplyCompletion(All) =>
+    Ok(Materialize.all(z, ~root) |> after_edit(~edit=Completion, ~before=z))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id)
+    |> Option.map(~f=after_edit(~edit=Completion, ~before=z))
     |> Result.of_option(~error=Action.Failure.Cant_put_down)
   | Put_down =>
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-      Zipper.put_down(z, ~root)
-      |> Option.map(~f=space_put_down_boundary)
-      |> Option.map(~f=maybe_reassoc)
-    )
+    Zipper.put_down(z, ~root)
+    |> Option.map(~f=space_put_down_boundary)
+    |> Option.map(~f=maybe_reassoc)
+    |> Option.map(~f=after_edit(~edit=Completion, ~before=z))
     |> return(Cant_put_down)
   | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
   | Format(Indent) => Ok(reindent_zipper(z))

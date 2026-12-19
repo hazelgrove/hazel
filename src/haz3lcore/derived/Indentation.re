@@ -61,6 +61,11 @@ let compute_context =
   go([], seg, None);
 };
 
+/* Until the arrow is present, a leading bar may still become `|>`.
+   Shallow completion synthesizes arrows, so remember which are pending. */
+let is_rule_delimiter = (~pending=Id.Set.empty, t: Tile.t) =>
+  Tile.is_case_rule(t) && Tile.is_complete(t) && !Id.Set.mem(pending, t.id);
+
 /* A case rule belongs to the nearest enclosing case, so it ends the
  * pending child of any other open tile before it, along with the
  * linebreaks and spaces just before it (a typed leading delimiter starts
@@ -84,12 +89,13 @@ let split_at_rule = (rest: Segment.t): (Segment.t, Segment.t) => {
   let rec scan = (acc: Segment.t, xs: Segment.t) =>
     switch (xs) {
     | [] => (rest, [])
-    | [Piece.Tile(t), ..._] when Tile.is_case(t) && !Tile.is_complete(t) => (
+    | [Piece.Tile(t), ..._] when Tile.is_case(t) && !Tile.has_end(Right, t) => (
         rest,
         [],
       )
-    | [Tile(t), ..._] when Tile.is_case_rule(t) => back_off(acc, xs)
-    | [p, ...xs] => scan([p, ...acc], xs)
+    | [Tile(t), ..._] when is_rule_delimiter(t) => back_off(acc, xs)
+    | [(Tile(_) | Secondary(_) | Grout(_) | Projector(_)) as p, ...xs] =>
+      scan([p, ...acc], xs)
     };
   scan([], rest);
 };
@@ -132,7 +138,8 @@ let rec shallow_complete_segment' =
   let rec go = (acc, seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => List.rev(acc)
-    | [Tile(t), ...rest] when !Tile.is_complete(t) =>
+    /* Missing middle shards (e.g. `let x in`) don't open a new child. */
+    | [Tile(t), ...rest] when !Tile.has_end(Right, t) =>
       completed := [t.id, ...completed^];
       let (child, after) =
         Tile.is_case(t) ? (rest, []) : split_at_rule(rest);
@@ -220,31 +227,6 @@ let complete_segment =
 let is_incomplete_case_rule = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) when Tile.is_case_rule(t) => t.shards == [0]
-  | _ => false
-  };
-
-/* Check if a segment has any contentful pieces (not just whitespace/grout) */
-let has_content = (seg: Segment.t): bool =>
-  List.exists(
-    ~f=
-      fun
-      | Piece.Secondary(s) =>
-        !Secondary.is_space(s) && !Secondary.is_linebreak(s)
-      | Piece.Grout(_) => false
-      | _ => true,
-    seg,
-  );
-
-/* A complete case rule with a non-empty body. After such a rule,
- * we expect the next rule at the same level, not more body content. */
-let is_complete_case_rule_with_body = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile({shards, children, _} as t) when Tile.is_case_rule(t) =>
-    /* Complete = has both shards [0, 1] */
-    shards == [0, 1]
-    /* Body is children[1], check if it has content */
-    && List.length(children) >= 2
-    && has_content(List.nth_exn(children, 1))
   | _ => false
   };
 
@@ -367,20 +349,23 @@ let rec go =
                  whatever precedes it (even a rule with no body yet) */
               | _
                   when
-                    Option.map(~f=Piece.is_case_rule, effective_next)
-                    == Some(true) => base
+                    Option.exists(effective_next, ~f=p =>
+                      Option.exists(
+                        Piece.is_tile(p),
+                        ~f=is_rule_delimiter(~pending),
+                      )
+                    ) => base
               /* Incomplete case rules (just `|`) shouldn't increment.
                * An incomplete `|` is Concave on right, so would match
                * is_incrementor without this check. */
               | (Some(prev), _) when is_incomplete_case_rule(prev) => base
-              /* After a complete case rule WITH a body, we expect the next
-               * rule at the same level. Don't indent for "next rule" position. */
-              | (Some(prev), _) when is_complete_case_rule_with_body(prev) => base
               /* only the FIRST linebreak after an incrementor takes
                  the +2; consecutive linebreaks inherit its level */
               | (Some(prev), _) when is_incrementor(prev) =>
                 prev_is_lb ? level : level + 2
               | (None, _) when not_top => base + 2
+              /* A bar without an arrow keeps Enter's running level. */
+              | (_, Some(p)) when Piece.is_case_rule(p) => level
               /* The last line of a child. With its closer typed, this
                  is the closer's line, at the tile's level (a typed
                  leading delimiter dedents its line). With the closer
@@ -469,13 +454,17 @@ let rec go =
    walk keeps its shallow absorb-reading rather than the completed
    geometry: an owed closer's position is flexible, so it is not a
    wall for next-line typing. */
-let partitions = (seg: Segment.t): list(Segment.t) =>
-  CanonicalCompletion.partition_segment(~absorb_empty_lines=true, seg)
+let partitions = (~ignore_indent=?, seg: Segment.t): list(Segment.t) =>
+  CanonicalCompletion.partition_segment(
+    ~absorb_empty_lines=true,
+    ~ignore_indent?,
+    seg,
+  )
   |> List.map(~f=fst);
 
-let level_map = (seg: Segment.t): Id.Map.t(int) =>
+let level_map = (~ignore_indent=?, seg: Segment.t): Id.Map.t(int) =>
   seg
-  |> partitions
+  |> partitions(~ignore_indent?)
   |> List.fold_left(
        ~f=(into, part) => go(~not_top=false, ~into, 0, part),
        ~init=Id.Map.empty,
@@ -625,7 +614,16 @@ let comment_columns =
    column than in `before`. Later rows see earlier comments already moved,
    so a comment opening on another's continuation row moves with it. */
 let realigned_comments =
-    (~before: Id.Map.t(int), seg: Segment.t): Id.Map.t(string) => {
+    (
+      ~shift: (Id.t, int, string) => string=(_, delta, text) =>
+                                              Token.shift_continuation_rows(
+                                                delta,
+                                                text,
+                                              ),
+      ~before: Id.Map.t(int),
+      seg: Segment.t,
+    )
+    : Id.Map.t(string) => {
   let texts = ref(Id.Map.empty);
   walk_columns(
     seg,
@@ -633,7 +631,7 @@ let realigned_comments =
       let text = Secondary.get_string(w.content);
       switch (Id.Map.find(before, w.id)) {
       | Some(old) when old != col =>
-        let text = Token.shift_continuation_rows(col - old, text);
+        let text = shift(w.id, col - old, text);
         texts := Id.Map.set(texts^, ~key=w.id, ~data=text);
         text;
       | _ => text
@@ -644,33 +642,30 @@ let realigned_comments =
 };
 
 let set_comment_texts = (texts: Id.Map.t(string), seg: Segment.t): Segment.t =>
-  Id.Map.is_empty(texts)
-    ? seg
-    : Segment.map_deep(
-        List.map(~f=(p: Piece.t) =>
-          switch (p) {
-          | Secondary(w) =>
-            switch (Id.Map.find(texts, w.id)) {
-            | Some(text) =>
-              Piece.Secondary({
-                ...w,
-                content: Comment(text),
-              })
-            | None => p
-            }
-          | Tile(_)
-          | Grout(_)
-          | Projector(_) => p
-          }
-        ),
-        seg,
-      );
+  List.map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Secondary(w) =>
+      switch (Id.Map.find(texts, w.id)) {
+      | Some(text) =>
+        Piece.Secondary({
+          ...w,
+          content: Comment(text),
+        })
+      | None => p
+      }
+    | Tile(_)
+    | Grout(_)
+    | Projector(_) => p
+    }
+  );
 
 /* Move each multiline comment's continuation rows by how far its `#`
    moved since `before` (columns from comment_columns) */
-let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t =>
-  Id.Map.is_empty(before)
-    ? seg : set_comment_texts(realigned_comments(~before, seg), seg);
+let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t => {
+  let texts = realigned_comments(~before, seg);
+  Id.Map.is_empty(texts)
+    ? seg : Segment.map_deep(set_comment_texts(texts), seg);
+};
 
 /* Fix indentation in a segment using the provided indent map.
    Also strips trailing spaces before linebreaks. */

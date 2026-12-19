@@ -1244,6 +1244,24 @@ let reindent_on = {
   Language.CoreSettings.auto_reindent: true,
 };
 
+let first_expression = (~typed, ~expected, ~completed) =>
+  test_case("first expression: " ++ String.escaped(typed), `Quick, () =>
+    List.iter(
+      [default_settings, reindent_on],
+      ~f=settings => {
+        let z =
+          perform(~settings, Zipper.init(), string_to_ltr_actions(typed));
+        check(string, "typed indentation", expected, printer(z));
+        check(
+          string,
+          "completion closes after the identifier",
+          completed,
+          Test_TabDispatch.completed_text(z),
+        );
+      },
+    )
+  );
+
 let pending_delimiter_tests = [
   /* Cyrus's example: the second Enter used to land at column 0, as if
      the pending `in` sat right after `+ A` */
@@ -1288,6 +1306,12 @@ let pending_delimiter_tests = [
     ~init="¦",
     ~typed="let x = 1\n",
     ~expected="let x = 1\n¦",
+  ),
+  typed(
+    ~name="let: missing equals with in already present has no pending closer",
+    ~init="¦",
+    ~typed="let x in\n1\n",
+    ~expected="let x in\n1\n¦",
   ),
   typed(
     ~name="nested lets: inner `in` dedents to the inner let",
@@ -1380,6 +1404,67 @@ let pending_delimiter_tests = [
     ~typed="\n|",
     ~expected="case x\n| A =>\n  1\n  |¦?\nend",
   ),
+  test_case(
+    "Format leaves a pending bar at body level",
+    `Quick,
+    () => {
+      let z = parse_with_caret("case x\n| A =>\n  1¦\nend");
+      let z = perform(z, string_to_ltr_actions("\n|"));
+      check(
+        string,
+        "after Format",
+        printer(z),
+        printer(perform(z, [Format(Indent)])),
+      );
+    },
+  ),
+  test_case(
+    "pasting a rule dedents its existing line",
+    `Quick,
+    () => {
+      let z = parse_with_caret("case x\n| A =>\n  1\n  ¦\nend");
+      check(
+        string,
+        "pasted header and body",
+        "case x\n| A =>\n  1\n| B =>\n  2¦\nend",
+        perform(~settings=reindent_on, z, [Paste("| B =>\n2")]) |> printer,
+      );
+    },
+  ),
+  test_case(
+    "accepting a rule arrow dedents the bar",
+    `Quick,
+    () => {
+      /* Typing leaves the caret immediately after the equals, before
+         the implicit operand hole. */
+      let z =
+        perform(
+          parse_with_caret("case x\n| A =>\n  1\n  ¦\nend"),
+          string_to_ltr_actions("| B ="),
+        );
+      let expected = "case x\n| A =>\n  1\n| B =>¦?\nend";
+      let tab = CompletionQuery.tab_action(z) |> Option.value_exn;
+      check(string, "Tab", expected, perform(z, [tab]) |> printer);
+      check(
+        string,
+        "ApplyCompletion",
+        expected,
+        perform(z, [ApplyCompletion(Next)]) |> printer,
+      );
+      let z =
+        Zipper.set_buffer(
+          z,
+          ~mode=Unparsed,
+          ~content=TyDi.mk_unparsed_buffer(">"),
+        );
+      check(
+        string,
+        "accepted buffer",
+        expected,
+        perform(~settings=reindent_on, z, [Buffer(Accept)]) |> printer,
+      );
+    },
+  ),
   typed(
     ~name="case: Enter after a one-line arm stays at arm level",
     ~init="case x\n| A => 1¦\nend",
@@ -1440,6 +1525,16 @@ let pending_delimiter_tests = [
   ),
   /* a keyword that turns out to start an identifier: the line moves to
      column 0 at `in`, and back to the block's level at `inp` */
+  first_expression(
+    ~typed="let x =\ninput",
+    ~expected="let x =\n  input¦",
+    ~completed="letx=inputin",
+  ),
+  first_expression(
+    ~typed="if c then\nelsewhere",
+    ~expected="if c then\n  elsewhere¦",
+    ~completed="ifcthenelsewhereelse",
+  ),
   typed(
     ~name="let: an identifier starting with `in` stays in the block",
     ~init="¦",
@@ -1640,8 +1735,41 @@ let pending_delimiter_tests = [
       |> Printer.of_zipper(~holes="", ~concave_holes=""),
     )
   ),
-  /* F2 (current behaviour): only Insert triggers LeadingDelimiter, so
-     Backspace leaving `in` at line start does not dedent it */
+  test_case(
+    "Backspace reopens a paren at continuation level",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), string_to_ltr_actions("(\n1\n)"));
+      check(string, "closed", "(\n  1\n)¦", printer(z));
+      check(
+        string,
+        "reopened",
+        "(\n  1\n  ¦",
+        perform(z, [bsp]) |> printer,
+      );
+    },
+  ),
+  test_case(
+    "Undo restores the line before the closing paren",
+    `Quick,
+    () => {
+      let m = Test_Undo.mk_model();
+      let closed =
+        List.fold_left(Token.to_list("(\n1\n)"), ~init=m, ~f=(m, s) =>
+          Test_Undo.apply(m, Test_Undo.insert(s))
+        );
+      let show = (m: Web.History.Model.t) =>
+        printer(Web.Page.Update.get_editor(m.current).editor.state.zipper);
+      check(string, "closed", "(\n  1\n)¦", show(closed));
+      check(
+        string,
+        "undone",
+        "(\n  1\n  ¦",
+        Test_Undo.apply(closed, Test_Undo.undo) |> show,
+      );
+    },
+  ),
+  /* Merely exposing an existing delimiter leaves its line alone. */
   test_case(
     "Backspace leaving `in` at line start does not dedent it", `Quick, () =>
     check(
@@ -1693,6 +1821,19 @@ let pending_delimiter_tests = [
     ~init="let x =\n  1\nin¦ # a\n    b #",
     ~typed="p",
     ~expected="let x =\n  1\n  ~inp¦ # a\n      b #",
+  ),
+  typed(
+    ~name="temporary keyword preserves a comment at the left margin",
+    ~init="let x =\n  1\n  i¦ # a\nb #",
+    ~typed="np",
+    ~expected="let x =\n  1\n  ~inp¦ # a\nb #",
+  ),
+  typed_with(
+    ~settings=reindent_on,
+    ~name="temporary keyword preserves each comment row's indentation",
+    ~init="let x =\n  1\n  i¦ # a\n b\n  c\n    d #",
+    ~typed="np",
+    ~expected="let x =\n  1\n  ~inp¦ # a\n b\n  c\n    d #",
   ),
   typed_with(
     ~settings=reindent_on,

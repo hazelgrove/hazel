@@ -31,7 +31,7 @@ let is_first_shard_delimiter = (t: Tile.t): bool =>
     | Comma => true
     /* a rule's `|` is its first shard; it counts once `=>` makes the
        rule (a bare `|` may yet become `|>`) */
-    | Rule => Tile.is_complete(t)
+    | Rule => Indentation.is_rule_delimiter(t)
     /* operators, openers, and `;` (CellJoin) do not dedent as a first
        shard; later shards of multi-shard forms are handled above */
     | TypeArrow
@@ -178,66 +178,119 @@ let first_tokens = (seg: Segment.t): Id.Map.t(key) => {
   map^;
 };
 
-let snapshot = (seg: Segment.t): Id.Map.t(key) => first_tokens(seg);
+/* Normal typing inside a token cannot change a leading delimiter.
+   Inspect both sides of the edit: an opener or a completed rule can
+   change a delimiter on a distant line. At a child boundary the
+   neighboring shard is in the parent, outside the siblings. */
+let touches_delimiter = (z: Zipper.t) => {
+  let candidate = (p: option(Piece.t)) =>
+    switch (p) {
+    | Some(Tile(t)) => Tile.is_multidelimiter(t) || Tile.is_comma(t)
+    | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+    | None => !List.is_empty(z.relatives.ancestors)
+    };
+  !Selection.is_empty(z.selection)
+  || candidate(Siblings.neighbor(Left, z.relatives.siblings))
+  || candidate(Siblings.neighbor(Right, z.relatives.siblings));
+};
 
-/* Each linebreak's line's indentation paired with the previous line's
-   (0 for the first line). */
-let previous_indents = (seg: Segment.t): Id.Map.t(int) =>
-  LocalReformat.collect_lb_indents(seg)
-  |> List.fold_left(
-       ~f=((prev, acc), (id, n)) => (n, [(id, prev), ...acc]),
-       ~init=(0, []),
-     )
-  |> snd
-  |> Id.Map.of_alist_reduce(~f=(a, _) => a);
+/* Undo a clamped shift only if the same comment is moving back and
+   its contents have not been edited in the meantime. */
+let follow_comments = (~before_seg, z: Zipper.t) => {
+  let clamped = ref([]);
+  let shift = (id, delta, text) => {
+    let move = Token.shift_continuation_rows;
+    if (delta < 0) {
+      let shifted = move(delta, text);
+      if (!String.equal(move(- delta, shifted), text)) {
+        clamped := [(id, delta, text), ...clamped^];
+      };
+      shifted;
+    } else {
+      switch (
+        List.find(z.clamped_comments, ~f=((other, _, _)) =>
+          Id.equal(id, other)
+        )
+      ) {
+      | Some((_, d, original))
+          when d == - delta && String.equal(move(d, original), text) => original
+      | _ => move(delta, text)
+      };
+    };
+  };
+  let z = LocalReformat.follow_comments_seg(~shift, ~before_seg, z);
+  {
+    ...z,
+    clamped_comments: clamped^,
+  };
+};
 
-let go =
-    (
-      ~before: Id.Map.t(key),
-      ~full: Segment.t,
-      ~levels: Lazy.t(Id.Map.t(int)),
-      z: Zipper.t,
-    )
-    : Zipper.t => {
-  let changed =
-    first_tokens(full)
-    |> Id.Map.filteri(~f=(~key as lb, ~data as k) =>
-         switch (k, Id.Map.find(before, lb)) {
-         | (Some(_), was) => !Poly.equal(was, Some(k))
-         | (None, Some(Some(_))) => true
-         | (None, Some(None) | None) => false
-         }
-       );
-  if (Id.Map.is_empty(changed)) {
+type edit =
+  | Typing
+  | Deletion
+  | Paste
+  | Completion;
+
+/* Share one level map with the optional completion reformat. Only the
+   region trigger owns new lines in a paste; its first line often starts
+   at a linebreak already in the buffer. Deletion can reopen a tile but
+   merely exposing an existing delimiter should not move it. */
+let after_edit =
+    (~enabled: bool, ~edit: edit, ~before: Zipper.t, z: Zipper.t): Zipper.t => {
+  let check_leading =
+    switch (edit) {
+    | Completion
+    | Paste => true
+    | Typing => touches_delimiter(before) || touches_delimiter(z)
+    | Deletion => touches_delimiter(before)
+    };
+  if (!enabled && !check_leading) {
     z;
   } else {
-    /* A line that lost its delimiter sits where that delimiter put it,
-       and Indentation.re reads its layout (a flush line under an open
-       tile is a sibling of it). Start it from the previous line's
-       indentation, as Enter would have, before reading its level. */
-    let lost_keys = Id.Map.filter(changed, ~f=Option.is_none);
-    let (z, levels) =
-      if (Id.Map.is_empty(lost_keys)) {
-        (z, Lazy.force(levels));
+    let before = Zipper.unselect_and_zip(before);
+    let full = Zipper.unselect_and_zip(z);
+    let changed =
+      if (!check_leading) {
+        Id.Map.empty;
       } else {
-        let prev = previous_indents(full);
-        let lost =
-          Id.Map.filter_mapi(lost_keys, ~f=(~key as lb, ~data as _) =>
-            Id.Map.find(prev, lb)
-          );
-        if (Id.Map.is_empty(lost)) {
-          (z, Lazy.force(levels));
-        } else {
-          let z =
-            ZipperBase.MapSegment.go(LocalReformat.set_lb_indents(lost), z);
-          (z, Indentation.level_map(Zipper.unselect_and_zip(z)));
-        };
+        let old = first_tokens(before);
+        first_tokens(full)
+        |> Id.Map.filteri(~f=(~key as lb, ~data as k) =>
+             switch (edit, k, Id.Map.find(old, lb)) {
+             | (Deletion, Some(_), _)
+             | (Paste, Some(_), None) => false
+             | (_, Some(_), was) => !Poly.equal(was, Some(k))
+             | (_, None, Some(Some(_))) => true
+             | (_, None, Some(None) | None) => false
+             }
+           );
       };
-    let targets =
-      Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
-        Id.Map.find(levels, lb)
+    /* A lost delimiter left its line at the enclosing level. That
+       temporary indentation cannot be evidence of a sibling partition,
+       even when the previous line was the opener itself. */
+    let lost = Id.Map.filter(changed, ~f=Option.is_none);
+    let levels =
+      lazy(Indentation.level_map(~ignore_indent=Id.Map.mem(lost), full));
+    let updated =
+      LocalReformat.go_with_seg(
+        ~before=LocalReformat.snapshot_seg(~enabled, before),
+        ~full,
+        ~levels,
+        z,
       );
-    ZipperBase.MapSegment.go(LocalReformat.set_lb_indents(targets), z)
-    |> LocalReformat.follow_comments_seg(~before_seg=full);
+    if (Id.Map.is_empty(changed)) {
+      phys_equal(updated, z)
+        ? z : LocalReformat.follow_comments_seg(~before_seg=full, updated);
+    } else {
+      let targets =
+        Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
+          Id.Map.find(Lazy.force(levels), lb)
+        );
+      ZipperBase.MapSegment.go(
+        LocalReformat.set_lb_indents(targets),
+        updated,
+      )
+      |> follow_comments(~before_seg=full);
+    };
   };
 };

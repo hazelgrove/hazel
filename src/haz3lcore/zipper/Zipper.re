@@ -20,6 +20,7 @@ let init: unit => t =
     },
     caret: Outer,
     refractors: Refractor.init,
+    clamped_comments: [],
   };
 
 let zip = (z: t): Segment.t =>
@@ -37,6 +38,7 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   },
   caret: Outer,
   refractors: Refractor.init,
+  clamped_comments: [],
 };
 
 /* caret-to-start via a single structural rebuild: preserves refractors and

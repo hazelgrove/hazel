@@ -1155,7 +1155,12 @@ let line_has_content = (rest: Segment.t): bool => {
 };
 
 let partition_segment =
-    (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
+    (
+      ~use_indent_heuristic=true,
+      ~absorb_empty_lines=false,
+      ~ignore_indent: Id.t => bool=_ => false,
+      seg: Segment.t,
+    )
     : list((Segment.t, list(Tile.t))) => {
   let rec go =
           (
@@ -1201,6 +1206,7 @@ let partition_segment =
           when
             incomplete_before
             && spaces_after <= inc_ind
+            && !ignore_indent(w.id)
             && (!absorb_empty_lines || line_has_content(rest))
             && !continuation_line(incomplete_acc, rest) =>
         let current = List.rev(acc);
