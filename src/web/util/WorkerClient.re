@@ -145,6 +145,8 @@ let cancel = (): unit => {
   latest_request := None;
 };
 
+let is_idle = () => Option.is_none(latest_request^);
+
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {

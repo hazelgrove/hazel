@@ -6,11 +6,19 @@ module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type state = Page.Model.t;
 
+  /* The import replaces even settings that normally follow the live UI.
+     Keep that distinction on the entry as it moves between both stacks. */
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type entry = {
+    snapshot: Updated.t(state),
+    full_import: bool,
+  };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
     current: state,
-    undo_stack: list(Updated.t(state)),
-    redo_stack: list(Updated.t(state)),
+    undo_stack: list(entry),
+    redo_stack: list(entry),
   };
 
   let equal = phys_equal;
@@ -37,35 +45,22 @@ module Update = {
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
      Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. Panel state that only non-undoable settings
-     actions write (sidebar, ExplainThis highlight, ...) is kept too, so a
-     stale hover highlight is not restored and a panel toggled after an
-     edit is not rolled back with it. */
-  let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
-    let state =
-      switch (
-        Settings.Model.keep_non_undoable(
-          ~from=from.globals.settings,
-          state.globals.settings,
-        )
-      ) {
-      | settings when phys_equal(settings, state.globals.settings) => state
-      | settings => {
-          ...state,
-          globals: {
-            ...state.globals,
-            settings,
-          },
-        }
-      };
+     slide or mode switch. Ordinary edits also keep live panel choices. */
+  let keep_environment =
+      (~from: Model.state, ~full_import, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
+    let settings =
+      full_import
+        ? Settings.Model.without_hover(g.settings)
+        : Settings.Model.keep_non_undoable(~from=f.settings, g.settings);
     let visible_rows =
       String.equal(
         Editors.Model.editor_key(from.editors),
         Editors.Model.editor_key(state.editors),
       )
         ? f.visible_rows : None;
-    FontMetrics.equal(f.font_metrics, g.font_metrics)
+    phys_equal(settings, g.settings)
+    && FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
       ? state
@@ -73,6 +68,7 @@ module Update = {
         ...state,
         globals: {
           ...g,
+          settings,
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
           visible_rows,
@@ -82,6 +78,48 @@ module Update = {
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = Page.Update.t;
+
+  let navigate = (~schedule_action, ~undo, model: Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [] =>
+      print_endline(undo ? "Cannot undo" : "Cannot redo");
+      model |> Updated.raise_invalid_action;
+    | [{snapshot, full_import}, ...rest] =>
+      /* A cached result on the restored slide means no replacement worker
+         request. Drop the outgoing config's callbacks even in that case. */
+      switch (model.current.editors, snapshot.model.editors) {
+      | (Config(_), _)
+      | (_, Config(_)) => WorkerClient.cancel()
+      | _ => ()
+      };
+      let current =
+        keep_environment(~from=model.current, ~full_import, snapshot.model);
+      Page.Update.sync_tutorial_settings(~schedule_action, current);
+      let destination = [
+        Model.{
+          snapshot: {
+            ...snapshot,
+            model: model.current,
+          },
+          full_import,
+        },
+        ...destination,
+      ];
+      {
+        ...snapshot,
+        model:
+          Model.{
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+          },
+      };
+    };
+  };
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   let update =
@@ -94,46 +132,8 @@ module Update = {
       )
       : Updated.t(Model.t) =>
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model),
-            undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model: model.current,
-              },
-              ...model.redo_stack,
-            ],
-          },
-        }
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model),
-            undo_stack: [
-              {
-                ...x,
-                model: model.current,
-              },
-              ...model.undo_stack,
-            ],
-            redo_stack: rest,
-          },
-        }
-      }
+    | Globals(Undo) => navigate(~schedule_action, ~undo=true, model)
+    | Globals(Redo) => navigate(~schedule_action, ~undo=false, model)
     | action =>
       let current =
         Page.Update.update(
@@ -145,9 +145,16 @@ module Update = {
         );
       if (current.historic) {
         let new_stack = [
-          {
-            ...current,
-            model: model.current,
+          Model.{
+            snapshot: {
+              ...current,
+              model: model.current,
+            },
+            full_import:
+              switch (action) {
+              | Globals(FinishImportAll(Some(_))) => true
+              | _ => false
+              },
           },
           ...model.undo_stack,
         ];

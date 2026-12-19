@@ -196,7 +196,7 @@ let update =
         ...model,
         chat_system,
       },
-      editor |> Updated.return,
+      editor |> Updated.return(~historic=false, ~scroll=Never),
     );
   | ApiErrorResponse(chat_id, api_error_message, origin) =>
     AgentSend.handle_api_error_response(

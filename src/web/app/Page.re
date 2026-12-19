@@ -224,7 +224,10 @@ module Update = {
           },
         },
       }
-      |> Updated.return(~scroll=Never);
+      |> Updated.return(
+           ~scroll=Never,
+           ~historic=AgentGlobals.Update.is_historic(agent_globals_action),
+         );
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -471,17 +474,9 @@ module Update = {
     };
   };
 
-  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
-    let* model =
-      update_model(
-        ~import_log,
-        ~get_log_and,
-        ~schedule_action,
-        action,
-        model,
-      );
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
+  /* History restores whole pages without going through update_model. Both
+     paths must observe lesson changes, including leaving the Probes folder. */
+  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
     let lesson =
       switch (model.editors) {
       | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
@@ -492,6 +487,18 @@ module Update = {
       ~set_autoprobe=m => schedule_action(Globals(Set(ApplyAutoprobe(m)))),
       lesson,
     );
+  };
+
+  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
+    let* model =
+      update_model(
+        ~import_log,
+        ~get_log_and,
+        ~schedule_action,
+        action,
+        model,
+      );
+    sync_tutorial_settings(~schedule_action, model);
     model;
   };
 

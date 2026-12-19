@@ -225,14 +225,14 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return_quiet(
+      Updated.return(
+        ~scroll=Never,
         {
           ...model,
           editors:
             CodeExercise.update_exercise_title({eds: model.editors}, title).
               eds,
         },
-        ~is_edit=true,
       )
     | AddBuggyImplementation =>
       Updated.return({

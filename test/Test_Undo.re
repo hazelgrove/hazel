@@ -87,6 +87,84 @@ let unset_hover: Page.Update.t = set(ExplainThis(SetHighlight(UnsetHover)));
 
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
+let settings_of = (m: History.Model.t) => m.current.globals.settings;
+let check_highlight =
+  check(
+    testable(
+      ExplainThisModel.Settings.pp_highlight,
+      ExplainThisModel.Settings.equal_highlight,
+    ),
+  );
+
+let with_editors = (m: History.Model.t, editors): History.Model.t => {
+  ...m,
+  current: {
+    ...m.current,
+    editors,
+    selection: Editors.Selection.default_selection(editors),
+  },
+};
+
+let shortcuts_value = (binding: Language.BuiltinsADT.Shortcut.binding) =>
+  Language.IdTagged.FreshGrammar.Exp.(
+    tuple([
+      tup_label(
+        label("Edit"),
+        tuple([
+          tup_label(
+            label("Undo"),
+            Language.BuiltinsADT.Shortcut.exp_of_binding(binding),
+          ),
+        ]),
+      ),
+    ])
+  );
+
+let title_case = (label, spec, rename) =>
+  test_case(
+    label,
+    `Quick,
+    () => {
+      let title = (m: History.Model.t) =>
+        switch (m.current.editors) {
+        | Exercises(exercises) =>
+          switch (ExercisesMode.Model.get_current(exercises)) {
+          | Code(ex) => ex.editors.title
+          | Derivation(ex) => ex.editors.title
+          | Theorem(_) => fail("expected a code or derivation exercise")
+          }
+        | _ => fail("expected exercise mode")
+        };
+      let m = apply(mk_model(), set(InstructorMode));
+      let exercise =
+        ExercisesMode.Model.exercise_of_spec(
+          ~settings=m.current.globals.settings,
+          ~instructor_mode=true,
+          spec,
+        );
+      let m =
+        with_editors(
+          m,
+          Exercises({
+            current: 0,
+            exercises: [exercise],
+          }),
+        );
+      let renamed = apply(m, rename("New title"));
+      check(string, "renamed", "New title", title(renamed));
+      check(int, "one entry", undo_len(m) + 1, undo_len(renamed));
+      let restored = apply(renamed, undo);
+      check(string, "original title", title(m), title(restored));
+      check(
+        string,
+        "redo rename",
+        "New title",
+        title(apply(restored, redo)),
+      );
+      let replacement = apply(restored, rename("Other title"));
+      check(int, "new rename clears redo", 0, redo_len(replacement));
+    },
+  );
 
 let tests = (
   "Undo",
@@ -215,6 +293,98 @@ let tests = (
           text_of(m4),
         );
       },
+    ),
+    test_case(
+      "agent model responses, filters and navigation preserve redo",
+      `Quick,
+      () => {
+        let m = apply(mk_model(), insert("1"));
+        let after =
+          List.fold(
+            ~init=apply(m, undo),
+            ~f=(m, a) => apply(m, Globals(SetAgentGlobals(a))),
+            [
+              AgentGlobals.Update.SetAvailableLLMs([]),
+              SetModelFilter("test"),
+              SetOnlyFreeModels(true),
+              SwitchInterface(AgentChatInterface),
+              ToggleShowThinking,
+              ToggleCollapseTopBar,
+            ],
+          );
+        check(
+          string,
+          "filter applied",
+          "test",
+          after.current.globals.settings.agent_globals.model_filter,
+        );
+        check(int, "no agent undo entries", 0, undo_len(after));
+        check(int, "edit still on redo stack", 1, redo_len(after));
+        check(
+          string,
+          "redo edit",
+          text_of(m),
+          text_of(apply(after, redo)),
+        );
+        let changed =
+          apply(after, Globals(SetAgentGlobals(CycleSessionMode)));
+        check(
+          int,
+          "session mode is a deliberate change",
+          1,
+          undo_len(changed),
+        );
+        check(int, "deliberate change clears redo", 0, redo_len(changed));
+      },
+    ),
+    test_case(
+      "a generated chat title leaves a real edit on the redo stack",
+      `Quick,
+      () => {
+        let chats = (m: History.Model.t) =>
+          switch (m.current.editors) {
+          | Scratch(s) =>
+            switch (List.nth_exn(s.scratchpads, s.current).kind) {
+            | Code({agent, _}) => agent.chat_system
+            | Drv(_) => fail("expected code")
+            }
+          | _ => fail("expected scratch mode")
+          };
+        let m = apply(mk_model(), insert("1"));
+        let id = chats(m).current;
+        let after =
+          apply(
+            apply(m, undo),
+            Editors(
+              Scratch(AgentAction(HandleChatNamingResponse("Sum", id))),
+            ),
+          );
+        check(
+          string,
+          "title applied",
+          "Sum",
+          ChatSystem.Utils.find_chat(id, chats(after)).title,
+        );
+        check(int, "no undo entry", 0, undo_len(after));
+        check(
+          string,
+          "redo edit",
+          text_of(m),
+          text_of(apply(after, redo)),
+        );
+      },
+    ),
+    title_case(
+      "instructor code exercise renames are undoable",
+      Ex_OddlyRecursive.exercise,
+      title =>
+      Editors(Exercises(Exercise(Instructor(UpdateTitle(title)))))
+    ),
+    title_case(
+      "instructor derivation exercise renames are undoable",
+      Ex_EvaluationDerivation.exercise,
+      title =>
+      Editors(Exercises(Derivation(Instructor(UpdateTitle(title)))))
     ),
     test_case(
       "ExplainThis hover leaves undo and redo untouched",
@@ -403,6 +573,50 @@ let tests = (
       },
     ),
     test_case(
+      "undo and redo reapply Probes defaults when the lesson changes",
+      `Quick,
+      () => {
+        module Probes = Test_TutorialProbeSettings;
+        Probes.with_settings((_, _) => {
+          let m = mk_model();
+          let make_lesson = name =>
+            TutorialMode.Model.of_spec(
+              ~settings=m.current.globals.settings.core,
+              ~instructor_mode=false,
+              Probes.lesson(name),
+            );
+          let m =
+            with_editors(
+              m,
+              Tutorial({
+                current: 0,
+                exercises: [
+                  make_lesson("Probes / Arithmetic and Holes"),
+                  make_lesson("Probes / Bonus - Sample Colors"),
+                ],
+              }),
+            );
+          let auto = m => ref(settings_of(m).autoprobe_mode);
+          let m = apply_with_scheduled(m, Start);
+          let edited = apply_with_scheduled(m, set(Statics));
+          /* Lesson navigation is non-historic. Undoing the edit will also
+             take us back to the first lesson. */
+          let bonus =
+            apply_with_scheduled(
+              edited,
+              Editors(Tutorial(SwitchExercise(1))),
+            );
+          Probes.check_settings("bonus", auto(bonus), All, Many, Hybrid);
+          let restored = apply_with_scheduled(bonus, undo);
+          Probes.check_settings("undo", auto(restored), Off, Single, Simple);
+          check(int, "defaults preserve redo", 1, redo_len(restored));
+          let redone = apply_with_scheduled(restored, redo);
+          Probes.check_settings("redo", auto(redone), All, Many, Hybrid);
+          check(int, "defaults add no history", 1, undo_len(redone));
+        });
+      },
+    ),
+    test_case(
       "hover is not an edit and is not logged",
       `Quick,
       () => {
@@ -460,6 +674,85 @@ let tests = (
       },
     ),
     test_case(
+      "full import undo and redo restore panel, probe, cap and core settings together",
+      `Quick,
+      () => {
+        let saved = HazelDB.cache^;
+        Exn.protect(
+          ~finally=() => HazelDB.cache := saved,
+          ~f=
+            () => {
+              Editors.StoreMode.save(Scratch);
+              let m = mk_model();
+              let imported =
+                List.fold(
+                  ~init=m,
+                  ~f=apply,
+                  [
+                    set(Statics),
+                    set(Sidebar(ToggleShow)),
+                    set(SetAutoprobe(All)),
+                    set(CapUndoStack),
+                  ],
+                )
+                |> settings_of;
+              /* Exercise the real import path with one scratchpad and no
+                 saved work for exercises or tutorials. */
+              let data: Export.all = {
+                settings: Settings.Store.serialize(imported),
+                explainThisModel:
+                  ExplainThisModel.Store.serialize(ExplainThisModel.init),
+                scratch:
+                  ScratchMode.Persist.export_all(
+                    "scratch",
+                    ~default_current=0,
+                    ~default_names=["Scratch"],
+                  ),
+                documentation: "",
+                exercise:
+                  ExercisesMode.Store.sexp_of_exercise_export({
+                    cur_exercise: ExercisesMode.StoreExerciseKey.default(),
+                    exercise_data: [],
+                  })
+                  |> Sexplib.Sexp.to_string,
+                tutorial:
+                  TutorialsMode.Store.sexp_of_exercise_export({
+                    cur_exercise: TutorialsMode.StoreTutorialKey.default(),
+                    exercise_data: [],
+                  })
+                  |> Sexplib.Sexp.to_string,
+                log: "",
+              };
+              let json = data |> Export.yojson_of_all |> Yojson.Safe.to_string;
+              let after =
+                apply_with_scheduled(
+                  m,
+                  Globals(FinishImportAll(Some(json))),
+                );
+              let check_settings = (label, expected, m) =>
+                check(
+                  string,
+                  label,
+                  Settings.Store.serialize(expected),
+                  Settings.Store.serialize(settings_of(m)),
+                );
+              check_settings("import took effect", imported, after);
+              let restored = apply_with_scheduled(after, undo);
+              check_settings(
+                "undo restores all settings",
+                settings_of(m),
+                restored,
+              );
+              check_settings(
+                "redo restores all settings",
+                imported,
+                apply_with_scheduled(restored, redo),
+              );
+            },
+        );
+      },
+    ),
+    test_case(
       "undo and redo keep stepper settings popover state",
       `Quick,
       () => {
@@ -489,24 +782,95 @@ let tests = (
       },
     ),
     test_case(
+      "a Shortcuts worker result arriving after undo cannot overwrite the restored bindings",
+      `Quick,
+      () => {
+        /* Keep the real request, callbacks and request-id check. Only stub
+           the browser transport so we control when each reply arrives. */
+        let saved = WorkerClient.worker_ref^;
+        module Js = Js_of_ocaml.Js;
+        WorkerClient.worker_ref :=
+          Some(
+            Js.Unsafe.obj([|
+              ("postMessage", Js.Unsafe.inject(Js.wrap_callback(_ => ()))),
+            |]),
+          );
+        Exn.protect(
+          ~finally=
+            () => {
+              WorkerClient.cancel();
+              WorkerClient.worker_ref := saved;
+            },
+          ~f=
+            () => {
+              let queue = ref([]);
+              let calculate =
+                History.Update.calculate(
+                  ~schedule_action=a => queue := [a, ...queue^],
+                  ~is_edited=false,
+                  ~dynamics=true,
+                );
+              let request_id = () =>
+                Option.value_exn(WorkerClient.latest_request^).request.
+                  request_id;
+              let reply = (m, id, value) => {
+                WorkerClient.with_latest(
+                  id,
+                  latest => {
+                    WorkerClient.cancel();
+                    latest.callbacks.on_result([
+                      ("", Ok((value, Language.EvaluatorState.empty))),
+                    ]);
+                  },
+                );
+                let actions = List.rev(queue^);
+                queue := [];
+                List.fold(actions, ~init=m, ~f=apply_with_scheduled);
+              };
+              let v0 = shortcuts_value(Bound([Meta], "z"));
+              let v1 = shortcuts_value(Unbound);
+              let check_bindings = (label, value, m: History.Model.t) =>
+                check(
+                  list(pair(string, option(string))),
+                  label,
+                  ShortcutConfiguration.overrides_of_value(value),
+                  m.current.globals.settings.shortcut_overrides,
+                );
+              let first =
+                apply(mk_model(), Editors(ShowConfig(Shortcuts)))
+                |> calculate;
+              let first = reply(first, request_id(), v0);
+              check_bindings("first evaluation", v0, first);
+              let reset =
+                apply(first, Editors(Configuration(ResetCurrent)))
+                |> calculate;
+              let stale = request_id();
+              let restored = apply(reset, undo) |> calculate;
+              let after = reply(restored, stale, v1);
+              check_bindings("late reply ignored", v0, after);
+              check(int, "redo remains available", 1, redo_len(after));
+              let redone = apply(after, redo) |> calculate;
+              let fresh = request_id();
+              check(
+                bool,
+                "redo restarted pending evaluation",
+                true,
+                fresh != stale,
+              );
+              check_bindings(
+                "fresh reply accepted",
+                v1,
+                reply(redone, fresh, v1),
+              );
+            },
+        );
+      },
+    ),
+    test_case(
       "undo and redo on the Shortcuts config slide restore shortcut_overrides",
       `Quick,
       () => {
         let overrides_t = list(pair(string, option(string)));
-        let shortcuts_value = (binding: Language.BuiltinsADT.Shortcut.binding) =>
-          Language.IdTagged.FreshGrammar.Exp.(
-            tuple([
-              tup_label(
-                label("Edit"),
-                tuple([
-                  tup_label(
-                    label("Undo"),
-                    Language.BuiltinsADT.Shortcut.exp_of_binding(binding),
-                  ),
-                ]),
-              ),
-            ])
-          );
         let deliver_result = (result: Language.Exp.t): Page.Update.t =>
           Editors(
             Configuration(
@@ -607,6 +971,62 @@ let tests = (
           "undo of ResetCurrent restores pre-reset shortcut_overrides",
           o0,
           m5.current.globals.settings.shortcut_overrides,
+        );
+      },
+    ),
+    test_case(
+      "settings persistence drops a hovered id and retains Highlight All",
+      `Quick,
+      () => {
+        let hovered = settings_of(apply(mk_model(), hover));
+        let saved = Settings.Store.serialize(hovered);
+        check(
+          string,
+          "no hover id serialized",
+          Settings.Store.serialize(Settings.Model.init),
+          saved,
+        );
+        let old = Settings.Model.sexp_of_t(hovered) |> Sexplib.Sexp.to_string;
+        let read = blob =>
+          Settings.Store.deserialize(blob, Settings.Model.init).explainThis.
+            highlight;
+        check_highlight("old hover ids cleared", NoHighlight, read(old));
+        let all =
+          apply(mk_model(), set(ExplainThis(SetHighlight(Toggle))));
+        check_highlight(
+          "All persists",
+          All,
+          read(Settings.Store.serialize(settings_of(all))),
+        );
+      },
+    ),
+    test_case(
+      "a live hover cannot follow undo or redo to another slide",
+      `Quick,
+      () => {
+        let highlight = m => settings_of(m).explainThis.highlight;
+        let id = Haz3lcore.Id.mk();
+        let hover = set(ExplainThis(SetHighlight(Hover(id))));
+        let m =
+          apply(apply(mk_model(), Editors(Scratch(AddSlide))), hover);
+        check_highlight("hover active on new slide", One(id), highlight(m));
+        let restored = apply(m, undo);
+        check_highlight(
+          "undo cleared hover",
+          NoHighlight,
+          highlight(restored),
+        );
+        let redone = apply(apply(restored, hover), redo);
+        check_highlight(
+          "redo cleared hover",
+          NoHighlight,
+          highlight(redone),
+        );
+        let all = apply(redone, set(ExplainThis(SetHighlight(Toggle))));
+        check_highlight(
+          "undo preserves Highlight All",
+          All,
+          highlight(apply(all, undo)),
         );
       },
     ),

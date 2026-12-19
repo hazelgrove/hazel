@@ -234,12 +234,12 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return_quiet(
+      Updated.return(
+        ~scroll=Never,
         {
           ...model,
           editors: DerivationExercise.update_title(model.editors, title),
         },
-        ~is_edit=true,
       )
     | UpdateModuleName(module_name) =>
       Updated.return(

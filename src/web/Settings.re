@@ -119,6 +119,21 @@ module Model = {
   let completion_display = (settings: t): CompletionDisplay.t =>
     !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 
+  /* A hovered span belongs to the current rendering. Its id can disappear
+     on a history restore, and has no meaning across sessions. */
+  let without_hover = (settings: t): t =>
+    switch (settings.explainThis.highlight) {
+    | One(_) => {
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight: NoHighlight,
+        },
+      }
+    | NoHighlight
+    | All => settings
+    };
+
   /* Fields written only by non-undoable actions (see Update.kind_of):
      panel, navigation, and view state (including autoprobe_mode). Undo and
      redo restore a whole-page snapshot, so without this a panel or view
@@ -128,6 +143,7 @@ module Model = {
      it is derived from the Shortcuts config slide (which is undoable), so
      undo/redo must restore it with the slide. */
   let keep_non_undoable = (~from: t, settings: t): t => {
+    let from = without_hover(from);
     let same = (eq, a, b) => phys_equal(a, b) || eq(a, b);
     let show_settings_same =
       Bool.equal(
@@ -172,8 +188,15 @@ module Model = {
       };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving show({with_path: false})]
   type persistent = t;
+
+  /* Also discard hover ids in saves from older versions. */
+  let sexp_of_persistent = settings => sexp_of_t(without_hover(settings));
+  let persistent_of_sexp = sexp => without_hover(t_of_sexp(sexp));
+  let yojson_of_persistent = settings =>
+    yojson_of_t(without_hover(settings));
+  let persistent_of_yojson = json => without_hover(t_of_yojson(json));
 };
 
 module Store =
