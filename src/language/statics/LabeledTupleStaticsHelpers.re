@@ -121,7 +121,7 @@ let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
 let shape_mismatch_message =
     (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
   let labels = (ty: Typ.t) =>
-    switch (MatchedTyp.head(ctx, ty).term) {
+    switch (ty.term) {
     | Prod([_, ..._] as tys) =>
       Some(
         List.map(tys, ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst)),
@@ -146,7 +146,14 @@ let shape_mismatch_message =
     | ProdExtension(_)
     | Sig(_) => None
     };
-  switch (labels(ana), labels(syn)) {
+  /* Normalization removes repeated labels. A direct product on the
+     mismatch mark still carries the actual number of written entries. */
+  let actual =
+    switch (syn.term) {
+    | Prod(_) => syn
+    | _ => MatchedTyp.head(ctx, syn)
+    };
+  switch (labels(MatchedTyp.head(ctx, ana)), labels(actual)) {
   | (Some(expected), Some(actual)) =>
     let expected_names = List.filter_opt(expected);
     let actual_names = List.filter_opt(actual);
@@ -377,30 +384,45 @@ let collect_malformed_labels =
     infos,
   );
 
-/* The syn type of a Tuple node, given its entries' syn types, and the
-   TupleLabelError mark its labels earn. An unexpected label is not among
-   them: match_entries leaves it to be marked on its own entry. */
+/* The tuple's syn type, its own marks, and whether to also report a
+   mismatch from the rule type. Unexpected labels are marked on their
+   entries by match_entries. */
 let tuple_syn_type =
     (
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ~fits_without_unexpected: bool,
       ~duplicate_labels: list(string),
       ~malformed_labels: list(Any.t),
       ty_list: list(Typ.t),
     )
-    : (Typ.t, list(Mark.t)) => {
-  let ty_list = Typ.remove_duplicate_labels(~duplicate_labels, ty_list);
-  let prod_ty = Prod(ty_list) |> Typ.temp;
-  let marks =
-    List.is_empty(malformed_labels) && List.is_empty(duplicate_labels)
-      ? []
-      : [
-        Mark.TupleLabelError({
-          malformed_labels,
-          duplicate_labels,
-          invalid_labels: [],
-          typ: prod_ty,
-        }),
-      ];
-  (prod_ty, marks);
+    : (Typ.t, list(Mark.t), bool) => {
+  let typ =
+    Prod(Typ.remove_duplicate_labels(~duplicate_labels, ty_list)) |> Typ.temp;
+  if (List.is_empty(malformed_labels) && List.is_empty(duplicate_labels)) {
+    (typ, [], !fits_without_unexpected);
+  } else {
+    let label_error =
+      Mark.TupleLabelError({
+        malformed_labels,
+        duplicate_labels,
+        invalid_labels: [],
+        typ,
+      });
+    switch (MatchedTyp.head(ctx, ana).term) {
+    | Prod(expected) when List.length(expected) != List.length(ty_list) =>
+      /* Typ.meet drops duplicate labels, which can hide an extra entry
+         or undercount a short tuple. Report the written shape directly. */
+      let mismatch =
+        Mark.ExpectationMismatch({
+          ana,
+          syn: Prod(ty_list) |> Typ.temp,
+        });
+      (typ, [label_error, mismatch], false);
+    | Prod(_) => (typ, [label_error], false)
+    | _ => (typ, [label_error], true)
+    };
+  };
 };
 
 /* Apply inferred_label to an info record and update the map if needed.

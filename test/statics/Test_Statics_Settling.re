@@ -964,6 +964,70 @@ let tests = (
       ["Pat: Constructor is not defined"],
     ),
     marks_anywhere(
+      "A duplicate label leaves a short tuple pattern's arity error visible",
+      "let (a=x, a=y) : (a=Int, b=Int, c=Bool) = (a=1, b=2, c=true) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Expecting a tuple of 3 elements but got 2 elements; missing labels b, c",
+      ],
+    ),
+    marks_anywhere(
+      "A duplicate label leaves a short tuple expression's arity error visible",
+      "let x : (a=Int, b=Int, c=Bool) = (a=1, a=2) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Expecting a tuple of 3 elements but got 2 elements; missing labels b, c",
+      ],
+    ),
+    marks_anywhere(
+      "A malformed label leaves a short tuple pattern's arity error visible",
+      "let (1=x, y) : (Int, Int, Bool) = (1, 2, true) in y",
+      [
+        "Invalid label",
+        "Invalid tuple label",
+        "Expecting a tuple of 3 elements but got 2 elements",
+      ],
+    ),
+    marks_anywhere(
+      "A pattern with a duplicate label is too short for a module's exported record",
+      "module M = { let r = (a=1, b=2, c=true) } in let (a=x, a=y) = M.r in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Expecting a tuple of 3 elements but got 2 elements; missing labels b, c",
+      ],
+    ),
+    marks_anywhere(
+      "An extra duplicate entry still counts toward the tuple pattern's arity",
+      "let (a=x, a=y, b=z) : (a=Int, b=Int) = (a=1, b=2) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Expecting a tuple of 2 elements but got 3 elements",
+      ],
+    ),
+    marks_anywhere(
+      "A duplicate label alone explains a pattern mismatch with an exported record of the same size",
+      "module M = { let r = (a=1, b=2) } in let (a=x, a=y) = M.r in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
+    marks_anywhere(
       "A repeated label in a tuple pattern is marked as a duplicate, not as a mismatch",
       "let (a=x, a=y) : (a=Int, b=Int) = (a=1, b=2) in x",
       [
