@@ -18,6 +18,45 @@ let steps_to = (expected: string, src: string) =>
 let tests = (
   "Evaluator.ImplicitQuantification",
   [
+    test_case("a quantified module definition can be instantiated", `Quick, () =>
+      parse_and_evaluate_test("[]", {|module m : [a] = [] in m@<Int>|})
+    ),
+    test_case("a specialized inline sum matches its concrete type", `Quick, () =>
+      parse_and_evaluate_test(
+        "0",
+        {|let c : (+ Nil + Cons(a)) = Nil in
+let d : (+ Nil + Cons(Int)) = c@<Int> in
+case d | Nil => 0 | Cons(_) => 1 end|},
+      )
+    ),
+    test_case(
+      "different specializations of an inline sum are incomparable", `Quick, () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        "Nil == Nil",
+        {|let c : (+ Nil + Cons(a)) = Nil in (c@<Int> : ?) == (c@<Bool> : ?)|},
+      )
+    ),
+    test_case(
+      "a function in either constructor type prevents equality",
+      `Quick,
+      () => {
+        let prefix = {|type F = Int -> Int in let n : Option(a) = None in |};
+        List.iter(
+          [{|(None : ?) == (n@<F> : ?)|}, {|(n@<F> : ?) == (None : ?)|}],
+          ~f=comparison =>
+          parse_and_evaluate_test(
+            ~ignore_constructor_types=true,
+            "None == None",
+            prefix ++ comparison,
+          )
+        );
+        parse_and_evaluate_test(
+          "true",
+          prefix ++ {|(None : ?) == (n@<Int> : ?)|},
+        );
+      },
+    ),
     test_case("an implicitly quantified id applied at Int", `Quick, () =>
       parse_and_evaluate_test(
         "1",

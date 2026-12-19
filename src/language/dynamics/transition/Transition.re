@@ -729,7 +729,11 @@ module Transition = (EV: EV_MODE) => {
                   name,
                 ),
               ),
-            side_effects: [],
+            /* Like a value call, the body depends on this invocation.
+               Its source ids alone cannot key the specialized values. */
+            side_effects: [
+              RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
+            ],
             kind: TypFunAp,
             is_value: false,
           })

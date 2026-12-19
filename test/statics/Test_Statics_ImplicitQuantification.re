@@ -133,6 +133,105 @@ let tests = (
   "Statics.ImplicitQuantification",
   [
     test_case(
+      "a recursive poly stops after one unfolding",
+      `Quick,
+      () => {
+        let src = {|let x : rec t -> poly a -> t = ? in x|};
+        no_errors(src);
+        check(
+          binders,
+          "one typfun",
+          [("a", true)],
+          fst(elab_binders(src)),
+        );
+      },
+    ),
+    test_case(
+      "a recursive family stops even when the argument grows",
+      `Quick,
+      () => {
+        let src = {|type R(t) = poly a -> R([t]) in let x : R(Int) = ? in x|};
+        no_errors(src);
+        check(
+          binders,
+          "one typfun",
+          [("a", true)],
+          fst(elab_binders(src)),
+        );
+      },
+    ),
+    test_case(
+      "a child expression starts a fresh chain of implicit typfuns",
+      `Quick,
+      () => {
+        let src = {|let x : rec t -> poly a -> [t] = [?] in x|};
+        no_errors(src);
+        check(
+          int,
+          "list and element",
+          2,
+          List.length(fst(elab_binders(src))),
+        );
+      },
+    ),
+    test_case(
+      "finite applications of the same poly alias keep both binders",
+      `Quick,
+      () => {
+        let src = {|type P(t) = poly a -> t in let x : P(P(Int)) = 1 in x|};
+        no_errors(src);
+        check(int, "both typfuns", 2, List.length(fst(elab_binders(src))));
+      },
+    ),
+    test_case(
+      "signature fields contribute free variables in declaration order",
+      `Quick,
+      () => {
+        let src = {|let get = fun (m : { let x : b; let y : a }) -> m.x in get|};
+        no_errors(src);
+        check(
+          binders,
+          "signature",
+          [("b, a", true)],
+          fst(elab_binders(src)),
+        );
+      },
+    ),
+    test_case(
+      "signature type members scope over later fields, parameters stay local",
+      `Quick,
+      () => {
+        let var = name => Typ.temp(Var(TyVar.of_written(name)));
+        let binder = name => TPat.temp(Var(TyVar.of_written(name)));
+        let field =
+          Pat.fresh(
+            Asc(
+              Pat.fresh(Var("x")),
+              Typ.temp(Prod([var("t"), var("a")])),
+            ),
+          );
+        let signature =
+          Typ.temp(
+            Sig([
+              Sig.temp(SigType(binder("t"), var("b"))),
+              Sig.temp(
+                SigType(
+                  TPat.temp(Param(binder("Box"), [binder("a")])),
+                  Typ.temp(Prod([var("a"), var("c")])),
+                ),
+              ),
+              Sig.temp(SigLet(field)),
+            ]),
+          );
+        check(
+          list(string),
+          "free variables",
+          ["b", "c", "a"],
+          ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [signature]),
+        );
+      },
+    ),
+    test_case(
       "a let annotation is quantified",
       `Quick,
       () => {

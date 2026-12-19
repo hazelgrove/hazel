@@ -634,7 +634,8 @@ let (replace_all_ids, replace_all_ids_typ) = {
       let id =
         switch (exp.annotation.ids) {
         | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-        | _ => Id.mk()
+        | [_, ..._]
+        | [] => Id.mk()
         };
       {
         ...exp,

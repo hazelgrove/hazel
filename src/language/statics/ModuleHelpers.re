@@ -578,12 +578,13 @@ let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
   |> strip_module_sig_pats
   |> restore_module_body_id(~id=module_exp_id);
 
-/* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
-let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
+/* Strip the module pattern's signature, keeping the definition checked
+   by Let. Its expected type may include an implicit quantifier. */
+let moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
   let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
   switch (expanded_term) {
-  | Let(p_elab, _, body_elab) =>
-    Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
+  | Let(p_elab, def_elab, body_elab) =>
+    Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
     |> expanded_rewrap
   | _ => strip_module_sig_pats(expanded_elab)
   };

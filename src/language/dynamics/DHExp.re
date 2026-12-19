@@ -82,6 +82,12 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
             } else {
               continue(exp);
             }
+          /* Exp.map_term treats constructors as leaves. The elaborated
+             type is used by casts and equality after instantiation. */
+          | Constructor(name, Some(Some(ty))) => {
+              ...exp,
+              term: Constructor(name, Some(Some(Typ.subst(s, tpat, ty)))),
+            }
           | Asc(_)
           | FixF(_)
           | Fun(_)
@@ -114,7 +120,7 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           | EmptyHole
           | Invalid(_)
           | Undefined
-          | Constructor(_)
+          | Constructor(_, None | Some(None))
           | Var(_)
           | Atom(_)
           | DrvQuote(_)
@@ -313,7 +319,9 @@ let rec ty_comparable = (d1, d2) => {
         _,
       ),
     ) =>
-    Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2) && !Typ.has_fun(t1)
+    !Typ.has_fun(t1)
+    && !Typ.has_fun(t2)
+    && Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2)
   | (Constructor(_), _) => false
   | (Ap(_), _) => false
   | (Module(_), _) => false

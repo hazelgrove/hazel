@@ -1019,15 +1019,13 @@ let test_let_of_variable_aliases_shadowed_type =
     },
   );
 
-/* [M]'s signature names the [T] in scope, Bool, so [M] matches it, but
-   [M]'s definition is checked a second time against the signature as
-   written, unresolved, which reports a false error (fixed by #2493 /
-   Modules II part 1). */
-let test_module_sig_rechecked_unresolved =
-  skip_known_bug(
-    ~fixed_errors=0,
+/* The expanded let resolves T to Bool. Rechecking the definition against
+   the unresolved signature used to report a false error. */
+let test_module_sig_resolved =
+  fully_consistent_typecheck(
     "A module's signature names the type in scope where it is written",
     {|type T = Int in type T = Bool in module M : { let x : T } = { let x = true } in !M.x|},
+    Some(bool()),
   );
 
 /* The signature's [T] is the outer one, Int, but it is read in the
@@ -1196,7 +1194,7 @@ let tests = (
     test_module_recursive_type_keeps_earlier_item,
     test_let_of_variable_is_not_a_type_alias,
     test_let_of_variable_aliases_shadowed_type,
-    test_module_sig_rechecked_unresolved,
+    test_module_sig_resolved,
     test_sig_annotation_not_captured_by_module_item,
     test_module_param_base_typ_not_bound,
   ],

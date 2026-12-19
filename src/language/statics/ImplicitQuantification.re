@@ -191,6 +191,28 @@ let rec names_type_function = (f: Typ.t): bool =>
   | Sig(_) => false
   };
 
+/* The annotations of a pattern, left to right. */
+let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
+  switch (p.term) {
+  | Asc(p, t) => pat_annotations(p) @ [t]
+  | Parens(p)
+  | Projector(_, p)
+  | TupLabel(_, p) => pat_annotations(p)
+  | Tuple(ps)
+  | ListLit(ps) => List.concat_map(~f=pat_annotations, ps)
+  | Cons(p1, p2)
+  | Ap(p1, p2) => pat_annotations(p1) @ pat_annotations(p2)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | Constructor(_)
+  | Var(_)
+  | Label(_) => []
+  };
+
 /* The free quantifiable type variables of [tys], in order of first
    occurrence, that neither [ctx] nor a binder inside the types binds. The
    head of a type application (`f` in `f(Int)`) names a type function, not
@@ -217,8 +239,8 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
     | DrvQuoteTy(_)
     | Label(_)
     | ExplicitNonlabel
-    | ProofOf(_)
-    | Sig(_) => ()
+    | ProofOf(_) => ()
+    | Sig(items) => go_sig(bound, items)
     | List(t)
     | Parens(t)
     | Projector(_, t)
@@ -248,6 +270,33 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
     | TypAbs(tp, t)
     | Rec(tp, t) =>
       go(List.map(~f=TyVar.written, TPat.tyvars_of(tp)) @ bound, t)
+    }
+  /* As in Typ.resolve_vars_in_sig, a type member binds its name in its
+     definition and subsequent items, and its parameters only in the RHS. */
+  and go_sig = (bound, items: list(Sig.t)) =>
+    switch (items) {
+    | [] => ()
+    | [item, ...rest] =>
+      switch (item.term) {
+      | SigLet(p) =>
+        List.iter(~f=go(bound), pat_annotations(p));
+        go_sig(bound, rest);
+      | SigType(tp, ty) =>
+        let (bound, params) =
+          switch (TPat.alias_head(tp)) {
+          | Some((name, params)) => (
+              [TyVar.written(name), ...bound],
+              params,
+            )
+          | None => (bound, [])
+          };
+        let locals = List.concat_map(params, ~f=TPat.tyvars_of);
+        go(List.map(locals, ~f=TyVar.written) @ bound, ty);
+        go_sig(bound, rest);
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => go_sig(bound, rest)
+      }
     };
   List.iter(~f=go([]), tys);
   List.rev(found^);
@@ -265,7 +314,8 @@ let mk_tpat = (~seed: Id.t, names: list(TyVar.t)): TPat.t => {
     );
   switch (names) {
   | [name] => var(name)
-  | _ =>
+  | []
+  | [_, _, ..._] =>
     IdTagged.mk_internal(
       [Id.derive_implicit(~salt="implicit-tpat", seed)],
       Tuple(List.map(~f=var, names)): TPat.term,
@@ -348,28 +398,6 @@ let rec quantify_let_pat = (~ctx: Ctx.t, p: Pat.t): Pat.t =>
    the whole value and is unannotated (an annotated one is quantified by
    [quantify_let_pat] instead). */
 let generalizes = (p: Pat.t): bool => binds_whole(p);
-
-/* The annotations of a pattern, left to right. */
-let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
-  switch (p.term) {
-  | Asc(p, t) => pat_annotations(p) @ [t]
-  | Parens(p)
-  | Projector(_, p)
-  | TupLabel(_, p) => pat_annotations(p)
-  | Tuple(ps)
-  | ListLit(ps) => List.concat_map(~f=pat_annotations, ps)
-  | Cons(p1, p2)
-  | Ap(p1, p2) => pat_annotations(p1) @ pat_annotations(p2)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | ExplicitNonlabel
-  | Atom(_)
-  | Constructor(_)
-  | Var(_)
-  | Label(_) => []
-  };
 
 /* The function literal [e] is, looking through parentheses and
    projectors: its parameter pattern and body. */
@@ -596,6 +624,47 @@ let is_unknown = (ctx: Ctx.t, ty: Typ.t): bool =>
   | Sig(_) => false
   };
 
+/* Only consecutive implicit wrappers around the same expression share a
+   chain. Remember the recursive binder that exposed each poly. Unrolling
+   preserves its id even when a family changes its argument on each step
+   (e.g. R(t) = poly a -> R([t])). A plain alias like P(P(Int)) can expose
+   the same poly twice without unfolding a recursive binder. */
+type chain = {
+  depth: int,
+  unfolded: list(Id.t),
+};
+let empty_chain = {
+  depth: 0,
+  unfolded: [],
+};
+
+let recursive_binder = (ctx, ana) =>
+  switch (Typ.weak_head_normalize(ctx, ana).term) {
+  | Rec(tp, _)
+  | TypParamAp({term: Rec(tp, _), _}, _) => Some(TPat.rep_id(tp))
+  | TypParamAp(_)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
 /* The implicit `typfun` to wrap [e] in, checked against [ana] in [ctx]:
    - rule 2, when [ana] is a `poly` over named binders;
    - rule 1, when [generalize] ([e] is the definition of a let whose
@@ -605,11 +674,18 @@ let is_unknown = (ctx: Ctx.t, ty: Typ.t): bool =>
    against `?` (say, the argument of a function whose parameter is
    unannotated) quantifies nothing, just as an expected `?` inserts
    nothing in rule 2. Quantifying there would hand a `poly` to code that
-   can't instantiate it: no static error, and a stuck program.
-   [depth] is the number of implicit `typfun`s already around [e]. */
+   can't instantiate it: no static error, and a stuck program. */
 let wrap_exp =
-    (~ctx: Ctx.t, ~ana: Typ.t, ~generalize: bool, ~depth: int, e: Exp.t)
-    : option(Exp.t) => {
+    (~ctx: Ctx.t, ~ana: Typ.t, ~generalize: bool, ~chain: chain, e: Exp.t)
+    : option((Exp.t, chain)) => {
+  let wrap = (unfolded, names) =>
+    Some((
+      mk_typfun(~depth=chain.depth, names, e),
+      {
+        depth: chain.depth + 1,
+        unfolded,
+      },
+    ));
   /* Binders that are all names, and distinct: a `poly a, a` is marked
      where it is written, and its implicit `typfun` would be marked again. */
   let named = (tp: TPat.t) => {
@@ -622,8 +698,7 @@ let wrap_exp =
     | Some((p, body)) when generalize && is_unknown(ctx, ana) =>
       switch (free_tvars(~ctx, fun_signature(p, body))) {
       | [] => None
-      | names =>
-        Some(mk_typfun(~depth, List.map(~f=TyVar.of_written, names), e))
+      | names => wrap(chain.unfolded, List.map(~f=TyVar.of_written, names))
       }
     | Some(_)
     | None => None
@@ -634,9 +709,14 @@ let wrap_exp =
     ? None
     : (
       switch (MatchedTyp.poly_pair(ctx, ana)) {
-      | Some((Some(tp), body)) =>
-        introduces(~ctx, e) && named(tp) && !Typ.is_syn(body)
-          ? Some(mk_typfun(~depth, TPat.tyvars_of(tp), e)) : None
+      | Some((Some(tp), body))
+          when introduces(~ctx, e) && named(tp) && !Typ.is_syn(body) =>
+        switch (recursive_binder(ctx, ana)) {
+        | Some(id) when List.mem(chain.unfolded, id, ~equal=Id.equal) => None
+        | Some(id) => wrap([id, ...chain.unfolded], TPat.tyvars_of(tp))
+        | None => wrap(chain.unfolded, TPat.tyvars_of(tp))
+        }
+      | Some((Some(_), _)) => None
       /* a synthetic expected type, which poly_pair reads as `poly ? -> ?` */
       | Some((None, _))
       | None => rule1()
@@ -698,7 +778,53 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
         ...fn,
         annotation: e.annotation,
       };
-  | _ => continue(e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => continue(e)
   }
 /* At the root of a type in a term: its insides are left alone. */
 and strip_typ_f = (_continue, ty: Typ.t): Typ.t => strip_typ(ty);

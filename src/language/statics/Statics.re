@@ -201,25 +201,22 @@ and uexp_to_info_map =
       /* [uexp] is the definition of a let whose pattern may be
          generalized (ImplicitQuantification.generalizes) */
       ~generalize=false,
+      ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
   let go = uexp_to_info_map_core(~is_in_filter, ~ancestors, ~probe_ids);
-  /* The implicit `typfun`s already around [uexp]: a wrapper's only child
-     is the term it wraps, so they are the implicit ids at the head of
-     [ancestors]. */
-  let depth = List.take_while(ancestors, ~f=Id.is_implicit) |> List.length;
   switch (
-    ImplicitQuantification.wrap_exp(~ctx, ~ana, ~generalize, ~depth, uexp)
+    ImplicitQuantification.wrap_exp(~ctx, ~ana, ~generalize, ~chain, uexp)
   ) {
   | None => go(~ctx, ~ana, uexp, m)
-  | Some(wrapped) =>
+  | Some((wrapped, chain)) =>
     /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
        whose body is [uexp]. The user's term stands for the wrapper, so its
        info reports the wrapper's types; the rest (marks, context, its own
        elaboration) stays the body's. */
-    let (info, elab, m) = go(~ctx, ~ana, wrapped, m);
+    let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
     /* A mismatch is the body's, and marked there: the wrapper, which
        nothing shows, keeps none. */
     let m =
@@ -231,21 +228,14 @@ and uexp_to_info_map =
         }),
         m,
       );
-    switch (Map.lookup(Exp.rep_id(uexp), m)) {
-    | Some(InfoExp(inner)) =>
+    switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
+    | Some(inner) =>
       let shown: Info.exp = {
         ...inner,
         ana: info.ana,
         syn_ty: info.syn_ty,
         elab_syn_ty: info.elab_syn_ty,
-        message:
-          switch (info.ana) {
-          | {term: Unknown(SynSwitch), _} => Message.Exp(Default)
-          | _ =>
-            Message.Exp(
-              Common(syn_ana_ok_common(info.ctx, info.ana, info.syn_ty)),
-            )
-          },
+        message: info.message,
       };
       let m = add_info(IdTagged.ids(uexp), InfoExp(shown), m);
       (
@@ -256,7 +246,7 @@ and uexp_to_info_map =
         elab,
         m,
       );
-    | _ => (info, elab, m)
+    | None => (info, elab, m)
     };
   };
 }
@@ -265,8 +255,10 @@ and uexp_to_info_map_core =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
+      ~is_module_binding=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
     )
@@ -369,6 +361,7 @@ and uexp_to_info_map_core =
         ~is_in_filter=is_in_filter,
         ~ancestors=ancestors_inclusive,
         ~generalize=false,
+        ~chain=ImplicitQuantification.empty_chain,
         uexp: Exp.t,
         m: Map.t,
       )
@@ -380,6 +373,7 @@ and uexp_to_info_map_core =
       ~ancestors,
       ~probe_ids,
       ~generalize,
+      ~chain,
       uexp,
       m,
     );
@@ -2398,7 +2392,10 @@ and uexp_to_info_map_core =
           };
         | None => item
         };
-      let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
+      /* Only an inserted TypFun passes its chain through to the same
+         source expression. A written TypFun starts with an empty chain. */
+      let (body, body_elab, m) =
+        go(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,
@@ -2722,16 +2719,23 @@ and uexp_to_info_map_core =
              ]),
              Pat.bound_vars(p),
            );
+      /* A module binding takes its definition directly as checked. In
+         particular a module literal lowers to lets returning a labeled
+         tuple. Aligning those lets as a singleton field wraps it twice. */
+      let def_elab =
+        is_module_binding
+          ? def_elab
+          : LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab);
       let (elab_term, m) =
         if (!requires_fixf) {
-          let def_elab =
-            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
-            |> Exp.add_name(Pat.get_var(p));
+          let def_elab = Exp.add_name(Pat.get_var(p), def_elab);
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
-            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
-            |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
+            Exp.add_name(
+              Option.map(~f=s => s ++ "+", Pat.get_var(p)),
+              def_elab,
+            );
           /* Give the fixpoint the function's surface id (which IS in
            * info_map, so it gets a cache entry), and give the inner Fun a
            * derived id (which isn't in info_map, but that's fine — the
@@ -3465,7 +3469,17 @@ and uexp_to_info_map_core =
           Exp.rep_id(uexp),
           Exp.fresh(Let(pat, def, body)),
         );
-      let (expanded_info, expanded_elab, m) = go(~ana, expanded, m);
+      let (expanded_info, expanded_elab, m) =
+        uexp_to_info_map_core(
+          ~ctx,
+          ~ana,
+          ~is_in_filter,
+          ~is_module_binding=true,
+          ~ancestors=ancestors_inclusive,
+          ~probe_ids,
+          expanded,
+          m,
+        );
       /* Override cls to show "Module binding" */
       let m =
         switch (Id.Map.find(m, Exp.rep_id(uexp))) {
@@ -3480,16 +3494,8 @@ and uexp_to_info_map_core =
           )
         | _ => m
         };
-      let def_ana =
-        switch (pat.term) {
-        | Asc(_, typ) => typ
-        | _ => syn
-        };
-      let (_, def_elab_direct, m) = go(~ana=def_ana, def, m);
-      let moduleexp_elab =
-        ModuleHelpers.moduleexp_elab(~def_elab_direct, expanded_elab);
       add(
-        ~elab_term=moduleexp_elab,
+        ~elab_term=ModuleHelpers.moduleexp_elab(expanded_elab),
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
         ~marks=[],
