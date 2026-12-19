@@ -13,8 +13,7 @@ let tuple_tpat = (~binder_ids: list(Id.t)): form => {
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "Binds the %d type variables %s at once. The form they bind takes all %d type arguments together, in one application.",
-        n,
+        "Binds %s together; all %d type arguments are passed in one application.",
         links("type variable", binder_ids),
         n,
       ),

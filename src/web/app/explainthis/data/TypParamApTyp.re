@@ -28,12 +28,10 @@ let typ_param_ap = (~callee_id: Id.t, ~arg_ids: list(Id.t)): form => {
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "Applies the [*type function*](%s) to the type %s %s, giving the type its definition describes with %s for its parameter%s.",
+        "Applies the [*type function*](%s) to %s%s.",
         Id.to_string(callee_id),
-        n == 1 ? "argument" : "arguments",
-        links("argument", arg_ids),
-        n == 1 ? "the argument substituted" : "the arguments substituted",
-        n == 1 ? "" : "s",
+        n == 1 ? "the " : "",
+        links("type argument", arg_ids),
       ),
     examples: n == 1 ? [option_ex] : [either_ex],
   };
@@ -53,8 +51,7 @@ let typ_args = (~arg_ids: list(Id.t)): form => {
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "The %d type arguments %s of a type application, supplied together: the type function applied must take exactly %d.",
-        n,
+        "Supplies %s together as %d type arguments.",
         links("argument", arg_ids),
         n,
       ),

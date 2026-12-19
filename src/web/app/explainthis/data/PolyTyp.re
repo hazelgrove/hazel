@@ -22,9 +22,15 @@ let poly_typ = (~binders: list((string, Id.t)), ~tbody_id: Id.t): form => {
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "A polymorphic type: the type of values that work at every choice of %s, with type [*body*](%s). It is an ordinary type (kind `Type`) whose values are type abstractions (`typfun`), used by applying them to types, `e@<T>`. Compare `abs`, which is not the type of any value but a function from types to types.",
+        "A polymorphic type (kind `Type`) over %s with [*body*](%s). Its values are `typfun` expressions, instantiated with `e@<%s>`.",
         named_links(binders),
         Id.to_string(tbody_id),
+        n == 1
+          ? "T"
+          : String.concat(
+              ~sep=", ",
+              List.init(n, ~f=i => Printf.sprintf("T%d", i + 1)),
+            ),
       ),
     examples: [],
   };

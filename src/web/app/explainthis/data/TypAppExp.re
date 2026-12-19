@@ -33,12 +33,10 @@ let typfunap_exp = (~f_id: Id.t, ~typ_ids: list(Id.t)): form => {
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "Instantiates the [*polymorphic value*](%s) at the %s %s: the type %s substituted for the type variable%s its `poly` type binds, which must be as many as are given here.",
+        "Instantiates the [*polymorphic value*](%s) at %s%s.",
         Id.to_string(f_id),
-        n == 1 ? "type" : "types",
-        links("type", typ_ids),
-        n == 1 ? "is" : "are",
-        n == 1 ? "" : "s",
+        n == 1 ? "the " : "",
+        links("type argument", typ_ids),
       ),
     examples: n == 1 ? [typfunap_exp_ex] : [typfunap2_exp_ex],
   };

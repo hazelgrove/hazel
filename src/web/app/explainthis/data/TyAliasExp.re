@@ -74,11 +74,16 @@ let param_tyalias_exp =
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "Defines the parameterized type [*T*](%s) in the body: a type function of the %s that gives the [*type*](%s) with arguments substituted for them, so `T(%s)` is a type. Constructors of a sum type defined this way are polymorphic in the parameters.",
+        "Defines parameterized type [*T*](%s) over %s as [*type*](%s) in the body. Apply it as `T(%s)`.",
         Id.to_string(head_id),
         links("parameter", param_ids),
         Id.to_string(def_id),
-        String.concat(~sep=", ", List.init(n, ~f=_ => "X")),
+        n == 1
+          ? "X"
+          : String.concat(
+              ~sep=", ",
+              List.init(n, ~f=i => Printf.sprintf("X%d", i + 1)),
+            ),
       ),
     examples: [option_ex, list_ex],
   };

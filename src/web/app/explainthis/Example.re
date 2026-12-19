@@ -149,14 +149,6 @@ let rec zip_colorings =
   | _ => []
   };
 
-/* `[*label*](id)` links, comma separated */
-let links = (label: string, ids: list(Id.t)): string =>
-  ids
-  |> List.map(~f=id =>
-       Printf.sprintf("[*%s*](%s)", label, Id.to_string(id))
-     )
-  |> String.concat(~sep=", ");
-
 /* Links labelled with the names they stand for, `a` and `b` */
 let named_links = (named: list((string, Id.t))): string => {
   let link = ((name, id)) =>
@@ -170,3 +162,16 @@ let named_links = (named: list((string, Id.t))): string => {
     ++ link(last)
   };
 };
+
+/* `[*label*](id)` for one item, or `[*label 1*](id1) and [*label 2*](id2)` for several */
+let links = (label: string, ids: list(Id.t)): string =>
+  switch (ids) {
+  | [] => ""
+  | [id] => named_links([(label, id)])
+  | [_, _, ..._] =>
+    named_links(
+      List.mapi(ids, ~f=(i, id) =>
+        (Printf.sprintf("%s %d", label, i + 1), id)
+      ),
+    )
+  };
