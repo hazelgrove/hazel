@@ -220,6 +220,52 @@ let has_mismatch = (~expected, ~actual, pm, proof) =>
        })
   );
 
+/* An unfinished subproof may still have made a one-way step. A
+ * surrounding prefix cannot turn it into an equation. */
+let check_bad_relation = (~expected, ~actual, src, ()) => {
+  let (pm, proof) = run_named("t", src);
+  check_status("unsupported relation", Incomplete, pm, proof);
+  check(
+    bool,
+    "the step is marked",
+    true,
+    has_mismatch(~expected, ~actual, pm, proof),
+  );
+};
+
+let check_bad_domain = (src, ()) => {
+  let (pm, proof) = run_named("t", src);
+  check_status("different domains", Incomplete, pm, proof);
+  check(
+    bool,
+    "the rule doesn't apply",
+    true,
+    has_mark_kind(
+      pm,
+      proof,
+      fun
+      | RuleDoesNotApply(_) => true
+      | _ => false,
+    ),
+  );
+};
+
+let ff = {|theorem ff = false ==> true proof step in
+|};
+
+/* All pairs of unit values are equal, but not all pairs of Booleans.
+ * The round trip through `and_true` gives the goal fresh ids. */
+let fresh_goal = domain =>
+  {|theorem t = (forall u: () -> forall v: () -> u == v)
+  ==> (forall x: |}
+  ++ domain
+  ++ {| -> forall y: |}
+  ++ domain
+  ++ {| -> x == y) proof
+  assume h = forall u: () -> forall v: () -> u == v =>
+  rewriteleft and_true end; rewrite and_true end;
+  forall a => forall b => <== rewrite h end in t|};
+
 /* In `0 < x * x + 1`, `x * x >= 0` lifts through `+ 1` and `0 < _` to
  * `0 < 0 + 1` implying the goal. */
 let test_order_step_lifts_out_of_focus = () => {
@@ -478,6 +524,108 @@ let test_rows_mark_a_wrong_relation = () => {
 let tests = (
   "Evaluator.Relations",
   [
+    test_case(
+      "a hole cannot turn <== into equality",
+      `Quick,
+      check_bad_relation(
+        ~expected=Equal,
+        ~actual=ImpliedBy,
+        ff
+        ++ {|theorem t = true == false proof
+  at true do == (alias h = ff => <== rewrite h end; ?) end;
+  rewrite refl end in t|},
+      ),
+    ),
+    test_case(
+      "a hole cannot turn ==> under ! into equality",
+      `Quick,
+      check_bad_relation(
+        ~expected=Equal,
+        ~actual=ImpliedBy,
+        ff
+        ++ {|theorem t = !false == !true proof
+  at !false do == (alias h = ff => at false do ==> rewrite h end end; ?) end;
+  rewrite refl end in t|},
+      ),
+    ),
+    test_case(
+      "a hole cannot turn a lifted order step into equality",
+      `Quick,
+      check_bad_relation(
+        ~expected=Equal,
+        ~actual=ImpliedBy,
+        {|theorem lt = 0 < 1 proof step in
+theorem t = (0 < 1) == (1 < 1) proof
+  at 0 < 1 do == (alias h = lt => at 0 do < rewrite h end end; ?) end;
+  rewrite refl end in t|},
+      ),
+    ),
+    test_case(
+      "a hole does not supply a strict step",
+      `Quick,
+      check_bad_relation(
+        ~expected=Gt,
+        ~actual=Equal,
+        {|theorem t = 0 < 1 + 1 proof at 1 + 1 do > (?; step) end; step in t|},
+      ),
+    ),
+    test_case(
+      "a hole cannot reverse an implication under !",
+      `Quick,
+      check_bad_relation(
+        ~expected=Implies,
+        ~actual=ImpliedBy,
+        ff
+        ++ {|theorem t = !true proof
+  at true do ==> (alias h = ff => <== rewrite h end; ?) end; step in t|},
+      ),
+    ),
+    test_case(
+      "forward implication checks quantified domains",
+      `Quick,
+      check_bad_domain(
+        {|theorem t = ((forall x: Bool -> forall y: Bool -> x == y) ==> false)
+  ==> (forall a: () -> forall b: () -> a == b) ==> false proof
+  assume h = (forall x: Bool -> forall y: Bool -> x == y) ==> false =>
+  at (forall a: () -> forall b: () -> a == b) do ==> rewrite h end end;
+  step in t|},
+      ),
+    ),
+    test_case(
+      "forward implication checks existential domains under negation",
+      `Quick,
+      check_bad_domain(
+        {|theorem t = (!(forall a: () -> forall b: () -> a == b) ==> false)
+  ==> !(forall x: Bool -> forall y: Bool -> x == y) ==> false proof
+  assume h = !(forall a: () -> forall b: () -> a == b) ==> false =>
+  at !(forall x: Bool -> forall y: Bool -> x == y) do ==> rewrite h end end;
+  step in t|},
+      ),
+    ),
+    test_case(
+      "forward implication checks the predicate's domain in exists",
+      `Quick,
+      check_bad_domain(
+        {|theorem t = (exists(([], fun (x: Int) -> x == x)) ==> false)
+  ==> exists(([], fun (b: Bool) -> b == b)) ==> false proof
+  assume h = exists(([], fun (x: Int) -> x == x)) ==> false =>
+  at exists(([], fun (b: Bool) -> b == b)) do ==> rewrite h end end;
+  step in t|},
+      ),
+    ),
+    test_case(
+      "fresh rewrite results retain binder types",
+      `Quick,
+      check_bad_domain(fresh_goal("Bool")),
+    ),
+    test_case(
+      "fresh binders in the same domain still match",
+      `Quick,
+      () => {
+        let (pm, proof) = run_named("t", fresh_goal("()"));
+        check_proven("same domain", pm, proof);
+      },
+    ),
     test_case(
       "<== rewrite turns an implication's conclusion into its premise",
       `Quick,

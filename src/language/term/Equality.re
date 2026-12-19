@@ -144,6 +144,10 @@ let equality =
           ) => {
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
+    /* Quantifiers and predicates range over the domain specified by
+     * their binders, even when expression ascriptions are transparent. */
+    let binder =
+      pat_with(~exp_alpha, ~ignore_ascriptions=false, alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
@@ -277,7 +281,7 @@ let equality =
     | (_, FixF(_, e, _)) when ignore_fixpoints => exp'(e1, e)
     | (FixF(_, _, _), _) => false
     | (Fun(p1, e1, t1, f1), Fun(p2, e2, t2, f2)) =>
-      switch (pat'(p1, p2)) {
+      switch (binder(p1, p2)) {
       | Some(alphas_exp') =>
         exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
         && (ignore_function_types || Option.equal(typ', t1, t2))
@@ -317,7 +321,7 @@ let equality =
       }
     | (TyAlias(_, _, _), _) => false
     | (Forall(p1, e1), Forall(p2, e2)) =>
-      switch (pat'(p1, p2)) {
+      switch (binder(p1, p2)) {
       | Some(alphas_exp') =>
         exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
       | None => false
@@ -469,7 +473,14 @@ let equality =
       )
       : bool =>
     Option.is_some(
-      pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p2),
+      pat_with(
+        ~exp_alpha=false,
+        ~ignore_ascriptions,
+        alphas_exp,
+        alphas_typ,
+        p1,
+        p2,
+      ),
     )
   and mod_ =
       (
@@ -517,18 +528,21 @@ let equality =
         p2: Pat.t,
       )
       : option(Alphas.t(string)) =>
-    pat_with(~exp_alpha, alphas_exp, alphas_typ, p1, p2)
-  /* `pat`, with alpha-renaming of variables on or off. */
+    pat_with(~exp_alpha, ~ignore_ascriptions, alphas_exp, alphas_typ, p1, p2)
+  /* `pat`, choosing how to compare names and ascriptions throughout
+   * this pattern. */
   and pat_with =
       (
         ~exp_alpha: bool,
+        ~ignore_ascriptions: bool,
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         p1: Pat.t,
         p2: Pat.t,
       )
       : option(Alphas.t(string)) => {
-    let pat' = pat_with(~exp_alpha, alphas_exp, alphas_typ);
+    let pat' =
+      pat_with(~exp_alpha, ~ignore_ascriptions, alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {

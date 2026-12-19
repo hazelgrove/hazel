@@ -485,9 +485,65 @@ let test_exits_wait_for_the_check = () => {
   };
 };
 
+/* A new name or an implication in the goal must not discharge the
+ * citation that put the fact there. */
+let check_unfinished_citation = (statement, steps, ()) => {
+  open Test_ProofMap.Harness;
+  let (pm, proof) =
+    run_named(
+      "t",
+      "theorem lemma = "
+      ++ statement
+      ++ " proof ? in theorem t = false proof "
+      ++ steps
+      ++ " in t",
+    );
+  switch (ProofMap.full_status_of_proof(pm, proof)) {
+  | ProvenModulo([{kind: Citation, goal, _}]) =>
+    check_exp("the original theorem statement", statement, goal);
+    bool_check(
+      "the header names the source theorem",
+      true,
+      Status.of_proof(pm, proof) == Status.Relying(["lemma"]),
+    );
+  | _ => fail("expected one pending citation\n" ++ dump(pm, proof))
+  };
+};
+
 let tests = (
   "Obligations",
   [
+    test_case(
+      "alias retains an unfinished theorem's citation",
+      `Quick,
+      check_unfinished_citation("false", "alias h = lemma => rewrite h end"),
+    ),
+    test_case(
+      "alias by proposition retains the citation across aliases",
+      `Quick,
+      check_unfinished_citation(
+        "false == true",
+        "alias h = false => alias k = h => revert k => step",
+      ),
+    ),
+    test_case(
+      "revert by name retains an unfinished theorem's citation",
+      `Quick,
+      check_unfinished_citation("false", "revert lemma => step"),
+    ),
+    test_case(
+      "revert by proposition retains the citation",
+      `Quick,
+      check_unfinished_citation("false", "revert false => step"),
+    ),
+    test_case(
+      "revert with cites the whole unfinished theorem",
+      `Quick,
+      check_unfinished_citation(
+        "forall x: Int -> x != x",
+        "revert lemma with x = 1 => at 1 != 1 do step end; step",
+      ),
+    ),
     test_case(
       "every exit enabled writes a proof the checker accepts",
       `Quick,

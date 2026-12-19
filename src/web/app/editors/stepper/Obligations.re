@@ -22,30 +22,18 @@ module Status = {
       |> List.partition_tf(~f=(ob: Obligation.t) =>
            Poly.equal(ob.kind, Citation)
          );
-    /* A citation's origin is the `rewrite` step naming the theorem. */
-    let rec find = (id, p: Proof.t) =>
-      Id.equal(Proof.rep_id(p), id)
-        ? Some(p) : List.find_map(~f=find(id), Proof.children(p));
+    /* A citation always carries the original statement, even for an
+     * alias or revert that spells out the fact instead of naming it. */
     let cited = (ob: Obligation.t) =>
-      switch (Option.map(~f=(p: Proof.t) => p.term, find(ob.origin, proof))) {
-      | Some(AxiomStep({equality, _})) => ProofSyntax.exp_to_name(equality)
-      | Some(
-          Invalid(_) | EmptyHole | MultiHole(_) | Seq(_) | Parens(_) |
-          Related(_) |
-          AlgebriteStep(_) |
-          EvalStep |
-          Focus(_) |
-          Cases(_) |
-          Induction(_) |
-          Forall(_) |
-          Assume(_) |
-          Alias(_) |
-          Generalize(_) |
-          Revert(_) |
-          Have(_),
-        )
-      | None => None
-      };
+      List.find_map(
+        ob.bindings,
+        ~f=
+          fun
+          | Ctx.TheoremEntry({name, prop: Some(statement), _})
+              when Id.equal(Exp.rep_id(statement), Exp.rep_id(ob.goal)) =>
+            Some(name)
+          | _ => None,
+      );
     switch (ProofMap.full_status_of_proof(pm, proof), gaps) {
     | (Proven, _) => Proven
     | (ProvenModulo(_), []) =>

@@ -101,24 +101,27 @@ let order = (rule: t): option((Relation.t, t)) =>
  *
  *   `forall x -> B`            ↦  `B[x := e]`
  *
- * Binders quantified outside `x` stay in place. `None` when no binder in
- * the prefix is named `x`. */
-let rec instantiate_binder = (x: Var.t, e: Exp.t, prop: Exp.t): option(Exp.t) => {
-  let subst = (body: Exp.t) =>
-    Substitution.in_exp(Environment.of_bindings([(x, e)]), body);
-  switch (prop |> Exp.term_of) {
-  | Parens(inner) => instantiate_binder(x, e, inner)
-  | Forall(pat, body) =>
-    switch (ProofSyntax.pat_to_name(pat)) {
-    | Some(actual) when String.equal(actual, x) => Some(subst(body))
-    | Some(_)
-    | None =>
-      instantiate_binder(x, e, body)
-      |> Option.map(~f=b => Exp.fresh(Forall(pat, b)))
-    }
-  | TypFun(_, body, _) => instantiate_binder(x, e, body)
-  | _ => None
-  };
+ * Remove the binder first so capture-avoiding substitution sees the
+ * preceding quantifiers too. In `forall y -> forall x -> P(x, y)` at
+ * `x = y`, the result is `forall y' -> P(y, y')`. */
+let instantiate_binder = (x: Var.t, e: Exp.t, prop: Exp.t): option(Exp.t) => {
+  let rec remove = prop =>
+    switch (ProofSyntax.shape(prop)) {
+    | Forall(pat, body) =>
+      switch (ProofSyntax.pat_to_name(pat)) {
+      | Some(actual) when String.equal(actual, x) => Some(body)
+      | None when List.mem(Pat.bound_vars(pat), x, ~equal=String.equal) =>
+        None
+      | Some(_)
+      | None =>
+        remove(body) |> Option.map(~f=b => Exp.fresh(Forall(pat, b)))
+      }
+    | TypFun(_, body, _) => remove(body)
+    | _ => None
+    };
+
+  remove(prop)
+  |> Option.map(~f=Substitution.in_exp(Environment.of_bindings([(x, e)])));
 };
 
 /* The boolean reading.
@@ -354,7 +357,15 @@ module Rewrite = {
    * unassigned binders. `~bindings` overrides the initial (all
    * unassigned) match context, which is how a `with` clause is seeded. */
   let matches =
-      (~statics, ~env, ~bindings=?, ~reverse=false, rule: t, exp: Exp.t)
+      (
+        ~statics,
+        ~env,
+        ~type_of=?,
+        ~bindings=?,
+        ~reverse=false,
+        rule: t,
+        exp: Exp.t,
+      )
       : (
           option((Exp.t, MatchExp.match_ctx)),
           option((Exp.t, MatchExp.match_ctx)),
@@ -365,7 +376,14 @@ module Rewrite = {
       | None => empty_bindings(rule.bindings)
       };
     let via = (from, to_) =>
-      MatchExp.match_exp(~statics, ~defs=env, ~exp_r_ctx=bindings, from, exp)
+      MatchExp.match_exp(
+        ~statics,
+        ~type_of?,
+        ~defs=env,
+        ~exp_r_ctx=bindings,
+        from,
+        exp,
+      )
       |> Option.map(~f=mctx => (MatchExp.substitute_exp(mctx, to_), mctx));
     switch (rule.conclusion) {
     /* Right matches the LHS and rewrites to the RHS. */

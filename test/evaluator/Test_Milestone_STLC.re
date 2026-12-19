@@ -488,7 +488,7 @@ let test_ih_exists_quantified = () => {
     run_named(
       "ihprobe",
       ih_probe_src(
-        "revert forall t0 -> infer(([], x0)) == SomeTy(t0) ==> is_value(x0) || is_some_tm(step(x0)) => ?",
+        "revert forall t0: Ty -> infer(([], x0)) == SomeTy(t0) ==> is_value(x0) || is_some_tm(step(x0)) => ?",
       ),
     );
   if (has_mark_kind(
@@ -511,7 +511,7 @@ let test_ih_not_at_scrutinee = () => {
     run_named(
       "ihprobe",
       ih_probe_src(
-        "revert forall t0 -> infer(([], TmAp(x0, y0))) == SomeTy(t0) ==> is_value(TmAp(x0, y0)) || is_some_tm(step(TmAp(x0, y0))) => ?",
+        "revert forall t0: Ty -> infer(([], TmAp(x0, y0))) == SomeTy(t0) ==> is_value(TmAp(x0, y0)) || is_some_tm(step(TmAp(x0, y0))) => ?",
       ),
     );
   if (!

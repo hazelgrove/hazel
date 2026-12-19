@@ -203,15 +203,27 @@ module Discharge = {
       goal,
       discharge: find(~step, ~ctx, goal),
     };
+
+  /* Check the original statement in the citing scope, before an alias
+   * or a reverted antecedent can supply it as a local hypothesis. */
+  let citation = (~step, ~ctx, ~origin, (id, statement)) =>
+    switch (SemanticCtx.verdict(ctx, id)) {
+    | Some(Unfinished) => [
+        obligation(~step, ~ctx, ~origin, ~kind=Citation, statement),
+      ]
+    | Some(Proven)
+    | None => []
+    };
 };
 
-/* The statement of the fact a step cites by `name`, if a fact has that
+/* The id and statement of the fact a step cites by `name`, if a fact has that
  * name. A captured theorem is refused, with the variables it mentions
  * that the program has rebound since. */
 let cited_name =
-    (~ctx: SemanticCtx.t, name: Var.t): result(option(Exp.t), ProofMark.t) =>
+    (~ctx: SemanticCtx.t, name: Var.t)
+    : result(option((Id.t, Exp.t)), ProofMark.t) =>
   switch (SemanticCtx.lookup_fact(ctx, name)) {
-  | Some(Ok(prop)) => Ok(Some(prop))
+  | Some(Ok(fact)) => Ok(Some(fact))
   | Some(Error(rebound)) =>
     Error(
       ProofMark.CitesCaptured({
@@ -225,31 +237,37 @@ let cited_name =
 /* The fact a `revert` or `alias` step cites, found in scope: a hypothesis
  * or theorem by name, looked up in the theorem namespace so that
  * `revert h` names the same thing `rewrite h` does, or else the
- * proposition as spelled out. A spelled-out proposition that only a
+ * proposition as spelled out. Keep both the spelling (for `with`) and
+ * the source (for its verdict). A spelled-out proposition that only a
  * captured theorem states gets that theorem's mark, which says why it
  * can't be used. */
-let cited_fact = (~ctx: SemanticCtx.t, e: Exp.t): result(Exp.t, ProofMark.t) => {
+let cited_fact =
+    (~ctx: SemanticCtx.t, e: Exp.t)
+    : result((Exp.t, (Id.t, Exp.t)), ProofMark.t) => {
   open Result.Syntax;
   let* named =
     switch (ProofSyntax.exp_to_name(e)) {
     | Some(name) => cited_name(~ctx, name)
     | None => Ok(None)
     };
-  let fact = Option.value(named, ~default=e);
-  switch (Discharge.lookup(ctx, fact)) {
-  | Some(_) => Ok(fact)
+  switch (named) {
+  | Some((_, statement) as source) => Ok((statement, source))
   | None =>
-    switch (
-      Discharge.lookup(~among=SemanticCtx.captured_facts(ctx), ctx, fact)
-    ) {
-    | Some((theorem, id, _)) =>
-      Error(
-        ProofMark.CitesCaptured({
-          theorem,
-          rebound: SemanticCtx.rebound(ctx, id),
-        }),
-      )
-    | None => Error(ProofMark.UnknownFactReverted)
+    switch (Discharge.lookup(ctx, e)) {
+    | Some((_, id, statement)) => Ok((e, (id, statement)))
+    | None =>
+      switch (
+        Discharge.lookup(~among=SemanticCtx.captured_facts(ctx), ctx, e)
+      ) {
+      | Some((theorem, id, _)) =>
+        Error(
+          ProofMark.CitesCaptured({
+            theorem,
+            rebound: SemanticCtx.rebound(ctx, id),
+          }),
+        )
+      | None => Error(ProofMark.UnknownFactReverted)
+      }
     }
   };
 };
@@ -540,6 +558,17 @@ module Axiom = {
                }),
            )
       };
+    /* Rewrites give their results fresh ids. For terms the original
+     * statics no longer type, check the assignment in the current scope,
+     * including the binders a focus or a forall step opened. */
+    let routine =
+      lazy(
+        Standardness.in_context(
+          ~ctx=SemanticCtx.get_ctx(ctx),
+          ~env,
+          ~is_standard=SemanticCtx.is_standard(ctx),
+        )
+      );
     /* An explicit citation names the direction, so the boolean reading's
      * `true |-> P` direction is offered here although rule discovery
      * suppresses it. */
@@ -548,6 +577,7 @@ module Axiom = {
         ProofRule.Rewrite.matches(
           ~statics,
           ~env,
+          ~type_of=e => Lazy.force(routine).type_of(e),
           ~bindings?,
           ~reverse=true,
           rule,
@@ -663,7 +693,7 @@ module Axiom = {
     let* equality =
       ProofSyntax.exp_to_name(equality)
       |> Result.of_option(~error=ProofMark.MalformedEqualityName);
-    let* _ = cited_name(~ctx, equality);
+    let* cited = cited_name(~ctx, equality);
     /* A non-variable `with <var>` slot is reported like an unknown binder
      * name. */
     let* instantiation =
@@ -692,11 +722,9 @@ module Axiom = {
         ~instantiation,
         goal,
       );
-    let cited = Ctx.lookup_theorem(SemanticCtx.get_ctx(ctx), equality);
     let holds_at_every_term =
       switch (cited) {
-      | Some({prop: Some(_), _}) => false
-      | Some({prop: None, _})
+      | Some(_) => false
       | None =>
         List.mem(Axioms.hold_at_every_term, equality, ~equal=String.equal)
       };
@@ -712,20 +740,11 @@ module Axiom = {
         domain_conditions,
       );
     let citation =
-      switch (cited) {
-      | Some({id, prop: Some(statement), _})
-          when Poly.equal(SemanticCtx.verdict(ctx, id), Some(Unfinished)) => [
-          Discharge.obligation(
-            ~step,
-            ~ctx,
-            ~origin,
-            ~kind=Citation,
-            statement,
-          ),
-        ]
-      | Some(_)
-      | None => []
-      };
+      Option.value_map(
+        cited,
+        ~default=[],
+        ~f=Discharge.citation(~step, ~ctx, ~origin),
+      );
     Ok((
       rewritten(out),
       List.map(
@@ -1596,9 +1615,8 @@ let rec check =
     let (out, m) =
       check(~step, ~statics, ~ctx, ~expected, ~reading, incoming, p);
     (out, record(~ctx, ~relation=relation_of(m, p), id, incoming, out, m));
-  /* A body with a hole or an error of its own hasn't settled its
-   * relation, so only a written relation `expected` doesn't allow is
-   * marked. */
+  /* A hole passes its goal through by equality. It doesn't change the
+   * relation established by the other steps in the body. */
   | Related(written, p) =>
     let (out, m) =
       check(
@@ -1611,9 +1629,8 @@ let rec check =
         p,
       );
     let actual = relation_of(m, p);
-    let settled = !Proof.has_hole(p) && ProofMap.proof_is_clean(m, p);
     let mismatch =
-      if (settled && !Laws.fits(actual, written)) {
+      if (!Laws.fits(actual, written) && ProofMap.proof_is_clean(m, p)) {
         Some(
           ProofMark.RelationMismatch({
             expected: written,
@@ -1692,13 +1709,36 @@ let rec check =
       record(~ctx, id, incoming, incoming, ProofMap.union(m_sub, m_body)),
     );
   | Have(e, name, sub, body) =>
-    check_have(~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body)
+    check_have(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~expected,
+      ~reading,
+      ~id,
+      incoming,
+      e,
+      name,
+      sub,
+      body,
+    )
   | Generalize(e, body) =>
     check_generalize(~step, ~statics, ~ctx, ~id, incoming, e, body)
   | Revert(e, instantiation, body) =>
     check_revert(~step, ~statics, ~ctx, ~id, incoming, e, instantiation, body)
   | Alias(x, e, body) =>
-    check_alias(~step, ~statics, ~ctx, ~id, incoming, x, e, body)
+    check_alias(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~expected,
+      ~reading,
+      ~id,
+      incoming,
+      x,
+      e,
+      body,
+    )
   | Cases(scrut, cases) =>
     check_split(
       ~step,
@@ -1760,8 +1800,8 @@ and check_subgoal =
 /* `at <selector> index <n> do <body> end`: the body is a chain of its
  * own whose incoming goal is the selected occurrence, and the focus's
  * outgoing is the goal with that occurrence replaced by the body's
- * outgoing. The body has to relate its goals by `==`: by congruence the
- * replaced goal then equals the incoming one. A `<==` body is marked. The body's
+ * outgoing. Equality lifts by congruence. Other relations must lift
+ * through every enclosing operation and fit the expected relation. The body's
  * outgoing keeps its ids in the result; its ids are the occurrence's own
  * or fresh, since every rewrite step freshens what it writes.
  *
@@ -2125,7 +2165,20 @@ and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
  * premise never reads as ProvenModulo. The one shape this misreports is
  * `Seq(Have(...), tail)` with the goal closed in the tail, which is
  * outside the have's scope anyway and which the stepper never writes. */
-and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
+and check_have =
+    (
+      ~step,
+      ~statics,
+      ~ctx,
+      ~expected,
+      ~reading,
+      ~id,
+      incoming,
+      e,
+      name,
+      sub,
+      body,
+    ) => {
   let proves = (out, m, p) =>
     is_true(out)
     && ProofMap.proof_is_clean(m, p)
@@ -2143,7 +2196,15 @@ and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
     | None => ctx
     };
   let (out_body, m_body) =
-    check(~step, ~statics, ~ctx=body_ctx, incoming, body);
+    check(
+      ~step,
+      ~statics,
+      ~ctx=body_ctx,
+      ~expected,
+      ~reading,
+      incoming,
+      body,
+    );
   /* In the extended scope, so the panel's local context for this row
    * shows the `have` hypothesis. */
   let body_obligations =
@@ -2294,7 +2355,7 @@ and check_revert =
   | (Some(_), Error(_)) when is_hole(e) =>
     pass_through(~step, ~statics, ~ctx, ~id, ~marks=[], incoming, body)
   | (Some(_), Error(mark)) => fail(mark)
-  | (Some(goal), Ok(fact)) =>
+  | (Some(goal), Ok((fact, source))) =>
     let antecedent =
       switch (instantiation) {
       | None => Ok((fact, []))
@@ -2308,7 +2369,8 @@ and check_revert =
         ~statics,
         ~ctx,
         ~id,
-        ~obligations,
+        ~obligations=
+          Discharge.citation(~step, ~ctx, ~origin=id, source) @ obligations,
         incoming,
         Some(Exp.fresh(BinOp(Bool(Implies), antecedent, goal))),
         body,
@@ -2323,27 +2385,40 @@ and check_revert =
  * does and installs the same proposition again under `<name>` for the
  * body's scope.
  *
- * Nothing new is assumed, so there is no obligation, and the outgoing is
- * the body's. An unresolvable fact gets the mark `revert` would give it,
+ * Any citation is incurred here, once, before the new name is in scope.
+ * An unresolvable fact gets the mark `revert` would give it,
  * and the body is checked against the unchanged goal. A hole in the name
  * slot names nothing, so the step is then a no-op rather than a broken
  * one. */
-and check_alias = (~step, ~statics, ~ctx, ~id, incoming, x, e, body) => {
+and check_alias =
+    (~step, ~statics, ~ctx, ~expected, ~reading, ~id, incoming, x, e, body) => {
   switch (cited_fact(~ctx, e), Hyp.name(x)) {
   | (Error(mark), _) =>
     pass_through(~step, ~statics, ~ctx, ~id, ~marks=[mark], incoming, body)
-  | (Ok(fact), name) =>
-    let body_ctx =
+  | (Ok((fact, source)), name) =>
+    let (body_ctx, obligations) =
       switch (name) {
-      | Some(h) => SemanticCtx.add_hypothesis(ctx, h, fact) |> fst
-      | None => ctx
+      | Some(h) => (
+          SemanticCtx.add_hypothesis(ctx, h, fact) |> fst,
+          Discharge.citation(~step, ~ctx, ~origin=id, source),
+        )
+      | None => (ctx, [])
       };
     let (out_body, m) =
-      check(~step, ~statics, ~ctx=body_ctx, incoming, body);
+      check(
+        ~step,
+        ~statics,
+        ~ctx=body_ctx,
+        ~expected,
+        ~reading,
+        incoming,
+        body,
+      );
     (
       out_body,
       record(
         ~ctx,
+        ~obligations,
         ~relation=relation_of(m, body),
         id,
         incoming,

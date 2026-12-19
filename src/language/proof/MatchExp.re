@@ -17,6 +17,7 @@ let match_ctx_has = (ctx: match_ctx, name: string): bool =>
 let equality =
     (
       ~statics: ProofStatics.t,
+      ~type_of=?,
       ~use_expr_wildcards=None,
       ~defs: Environment.t(Exp.t),
       ctx: ref(match_ctx),
@@ -26,15 +27,27 @@ let equality =
     /* The binder's type is as the rule writes it, and an alias in it can't
      * be resolved here, so only a type without one is compared. The term
      * fits it if both its type and what it is expected to be do. */
-    let fits = exp_typ =>
-      switch (exp_typ) {
-      | Some(exp_typ) when List.is_empty(Typ.free_vars(typ)) =>
-        Typ.is_consistent(Ctx.empty, exp_typ, typ)
-      | Some(_)
-      | None => true
-      };
     let id = Exp.rep_id(exp);
-    let consistent = fits(statics.typ(id)) && fits(statics.ana(id));
+    let consistent =
+      switch (Typ.term_of(typ)) {
+      | Unknown(_) => true
+      | _ when !List.is_empty(Typ.free_vars(typ)) => true
+      | _ =>
+        let fits = t => Typ.is_consistent(Ctx.empty, t, typ);
+        let actual = statics.typ(id);
+        let expected = statics.ana(id);
+        /* A rewrite freshens its result, so even a typed variable may
+         * have no entry in the original statics. The checker can recover
+         * its type from the binders in scope at this occurrence. */
+        Option.for_all(expected, ~f=fits)
+        && (
+          switch (type_of, Option.map(actual, ~f=Typ.term_of)) {
+          | (Some(in_scope), None | Some(Unknown(_))) =>
+            Option.exists(in_scope(exp), ~f=fits)
+          | _ => Option.for_all(actual, ~f=fits)
+          }
+        );
+      };
     let assign = ((n, (t, e))) =>
       String.equal(n, x) ? (n, (t, Some(exp))) : (n, (t, e));
     consistent
@@ -108,6 +121,7 @@ let matches_pattern =
 let match_exp =
     (
       ~statics,
+      ~type_of=?,
       ~defs: Environment.t(Exp.t),
       ~exp_r_ctx: match_ctx,
       exp_r: Exp.t,
@@ -115,7 +129,8 @@ let match_exp =
     )
     : option(match_ctx) => {
   let ctx = ref(exp_r_ctx);
-  equality(~statics, ~defs, ctx).exp(exp_r, exp) ? Some(ctx^) : None;
+  equality(~statics, ~type_of?, ~defs, ctx).exp(exp_r, exp)
+    ? Some(ctx^) : None;
 };
 
 /* Whether `a` and `b` are the same term once the definitions in `defs`

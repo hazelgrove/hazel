@@ -280,15 +280,16 @@ let facts_by_capture =
 let facts = (t: t) => fst(facts_by_capture(t));
 let captured_facts = (t: t) => snd(facts_by_capture(t));
 
-/* The statement of the fact `name` cites, the nearest theorem-namespace
+/* The id and statement of the fact `name` cites, the nearest theorem-namespace
    entry of that name, or the variables it mentions that the program has
    rebound since, if it is captured. A captured entry still hides the
    outer ones of its name. */
-let lookup_fact = (t: t, name: Var.t): option(result(Exp.t, list(Var.t))) =>
+let lookup_fact =
+    (t: t, name: Var.t): option(result((Id.t, Exp.t), list(Var.t))) =>
   switch (Ctx.lookup_theorem(t.ctx, name)) {
   | Some({id, prop: Some(prop), _}) =>
     switch (rebound(t, id)) {
-    | [] => Some(Ok(prop))
+    | [] => Some(Ok((id, prop)))
     | names => Some(Error(names))
     }
   | Some({prop: None, _})

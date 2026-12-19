@@ -184,7 +184,22 @@ let test_axiom_with_domain_condition = () => {
 
 /* `p` is a quantified fact in scope. `revert p with n = 5` moves the
    instance `5 + 0 == 5` into the goal, not the quantified statement. */
-let quantified = "theorem p = forall n: Int -> n + 0 == n proof ? in ";
+let quantified = "theorem p = forall n: Int -> n + 0 == n proof algebra true end in ";
+
+let test_revert_with_avoids_capture = () => {
+  let revert = assumption =>
+    run_named(
+      "g",
+      {|theorem p = forall x: Int -> forall y: Int -> x + y == x + y proof rewrite refl end in
+theorem g = forall x: Int -> true proof revert p with y = x => assume h = |}
+      ++ assumption
+      ++ " => ? in g",
+    );
+  let (pm, proof) = revert("forall x: Int -> x + x == x + x");
+  check_status("captured instance", Incomplete, pm, proof);
+  let (pm, proof) = revert("forall z: Int -> z + x == z + x");
+  check_proven("the outer x is still free in the instance", pm, proof);
+};
 
 let test_revert_with_instantiates = () => {
   let (pm, proof) =
@@ -377,6 +392,11 @@ let tests = (
       "gate: domain condition becomes an obligation",
       `Quick,
       test_axiom_with_domain_condition,
+    ),
+    test_case(
+      "revert+with avoids capture by a preceding quantifier",
+      `Quick,
+      test_revert_with_avoids_capture,
     ),
     test_case(
       "revert+with cashes in the instance",
