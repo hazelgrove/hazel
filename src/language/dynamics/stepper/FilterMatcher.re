@@ -4,11 +4,7 @@ let matches_exp = (~denv, d, ~fenv, f) => {
       ...semantic_settings,
       ignore_fixpoints: true,
       ignore_ascriptions: true,
-      use_expr_wildcards:
-        Some(
-          (env, exp) =>
-            !Poly.equal(ValueChecker.check_value(env, exp), Expr),
-        ),
+      use_expr_wildcards: Some(ValueChecker.is_stepper_value),
       env1: Some(fenv),
       env2: Some(denv),
     })
@@ -33,13 +29,16 @@ let matches =
       ~env: Environment.t(Exp.t),
       ~exp: DHExp.t,
       ~act: FilterAction.t,
-      flt_env,
+      ~at_step=true,
+      flt_env: list(TermBase.filter),
     )
     : (FilterAction.t, int) => {
   let len = List.length(flt_env);
-  let rec matches' = (~env, ~exp, ~act, flt_env, idx) => {
+  let rec matches' = (~env, ~exp, ~act, flt_env: list(TermBase.filter), idx) => {
     switch (flt_env) {
     | [] => (act, idx)
+    | [{act: (_, One), _}, ...tl] when !at_step =>
+      matches'(~env, ~exp, ~act, tl, idx + 1)
     | [hd, ...tl] =>
       switch (matches(~env, ~exp, ~flt=hd)) {
       | Some(act) => (act, idx)

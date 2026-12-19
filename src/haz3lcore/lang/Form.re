@@ -494,6 +494,7 @@ let is_ambiguous_polymorph: Token.t => bool = {
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
+  | FilterWildcard => (Token.is_filter_wildcard, [op(Exp)])
   | Var => (Token.is_var, [op(Exp), op(Pat), op(Hyp)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,

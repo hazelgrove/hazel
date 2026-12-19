@@ -14,6 +14,7 @@
 [@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
 type atomic_form =
   | Var
+  | FilterWildcard
   | DrvVar
   | ExplicitHole
   | ImplicitHoleMarker

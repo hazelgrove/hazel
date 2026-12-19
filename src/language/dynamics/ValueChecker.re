@@ -38,6 +38,7 @@ module ValueCheckerEVMode: {
     | (_, Constructor) => r
     | (Expr, Indet) => Expr
     | (_, Indet) => Indet
+    | (Expr, Value) => Expr
     | (_, Value) => Value
     | (_, Step(_)) => Expr
     };
@@ -55,3 +56,22 @@ let rec check_value = (~in_closure=?, env, d) =>
 /* Check if an expression is a fully-evaluated value */
 let is_value = (exp: Exp.t): bool =>
   Poly.equal(check_value(Environment.empty, exp), Value);
+
+/* Filter patterns see substitution-mode values. Ignore annotations on
+   each required child just as equality does at the wildcard itself. */
+let rec check_stepper_value = (~in_closure=?, env, d: Exp.t) =>
+  switch (d.term) {
+  | Asc(inner, _)
+  | Parens(inner) => check_stepper_value(~in_closure?, env, inner)
+  | _ =>
+    CV.transition(
+      check_stepper_value,
+      ~mode=`Substitution,
+      ~in_closure?,
+      env,
+      d,
+    )
+  };
+
+let is_stepper_value = (env, exp) =>
+  Poly.equal(check_stepper_value(env, exp), Value);

@@ -435,8 +435,10 @@ let var_regexp =
     ++ var_rest_class
     ++ "*$)",
   );
+let is_filter_wildcard = t => equal(t, "$e") || equal(t, "$v");
 let is_var = str =>
-  !is_bool(str)
+  !is_filter_wildcard(str)
+  && !is_bool(str)
   && !is_undefined(str)
   && !is_livelit(str)
   && !is_wild(str)

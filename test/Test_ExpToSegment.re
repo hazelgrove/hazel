@@ -267,6 +267,23 @@ let tests = (
     test_case("Labels in  patterns with single quotes", `Quick, () => {
       equivalent_to_make_term({|fun (``=a, ab=_) -> 3|})
     }),
+    test_case("quoted wildcard labels round trip", `Quick, () => {
+      List.iter(
+        ["r.`$v`", "(`$e`=1)"],
+        ~f=source => {
+          let parse = s => Parser.to_term(s, ~root=Exp) |> Option.value_exn;
+          let original = parse(source);
+          let printed = print_seg(exp_to_segment(original));
+          check(string, "preserves quotes", source, printed);
+          check(
+            bool,
+            "reparses",
+            true,
+            Exp.fast_equal(original, parse(printed)),
+          );
+        },
+      )
+    }),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),

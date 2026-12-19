@@ -49,7 +49,15 @@ let rec matches =
         : (FilterAction.t, int, EvalCtx.t) => {
   let composed = EvalCtx.compose(ctx, exp);
   let (pact, pidx) = (act, idx);
-  let (mact, midx) = FilterMatcher.matches(~env, ~exp=composed, ~act, flt);
+  /* Single-step actions apply only at the redex. Only All can be
+     inherited from a matching enclosing expression. */
+  let at_step =
+    switch (ctx) {
+    | Mark => true
+    | Term(_) => false
+    };
+  let (mact, midx) =
+    FilterMatcher.matches(~env, ~exp=composed, ~act, ~at_step, flt);
   let (act, idx) =
     switch (ctx) {
     | Term({term: Filter(_, _), _}) => (pact, pidx)

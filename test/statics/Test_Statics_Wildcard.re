@@ -16,6 +16,11 @@ let tests = (
   [
     expects_mark("$e outside a filter is marked", "$e + 1", is_wildcard),
     expects_mark("$v outside a filter is marked", "$v", is_wildcard),
+    expects_mark(
+      "filter body rejects wildcards",
+      "pause $e in $v",
+      is_wildcard,
+    ),
     expects_no_mark(
       "$e and $v in a filter pattern are not marked",
       "pause $e + $v in 1 + 2",

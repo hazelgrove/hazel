@@ -50,6 +50,25 @@ let tests =
       test_case("Floating operation", `Quick, () =>
         exp_check(bin_op(Float(Plus), float(1.0), float(2.0)), "1. +. 2.")
       ),
+      test_case(
+        "expression wildcards cannot bind",
+        `Quick,
+        () => {
+          Base.List.iter(["$e", "$v"], ~f=name =>
+            switch (parse_exp("let " ++ name ++ " = 1 in 2").term) {
+            | Let({term: Invalid(_) | MultiHole(_) | EmptyHole, _}, _, _) =>
+              ()
+            | _ => fail("expected invalid binder " ++ name)
+            }
+          );
+          Base.List.iter(["$e1", "$value"], ~f=name =>
+            exp_check(
+              let_(Pat.var(name), int(1), var(name)),
+              "let " ++ name ++ " = 1 in " ++ name,
+            )
+          );
+        },
+      ),
       test_case("Let Expression", `Quick, () =>
         exp_check(let_(Pat.var("x"), int(1), var("x")), "let x = 1 in x")
       ),

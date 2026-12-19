@@ -6,6 +6,15 @@ exception Found(Exp.t);
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
+/* A filter and its body occupy distinct step locations, even when the
+   filter is transparent to semantic equality. */
+let location_equality =
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_ascriptions: true,
+    ignore_filters: false,
+  });
+
 // Given an expression e1 that appears in e2, count how many
 // times e1 appears with a different id before e1 in e2.
 let exp_idx = (e1: Exp.t, e2: Exp.t) => {
@@ -16,7 +25,7 @@ let exp_idx = (e1: Exp.t, e2: Exp.t) => {
         (cont, exp) =>
           if (Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))) {
             raise(Found(exp));
-          } else if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+          } else if (location_equality.exp(exp, e1)) {
             n := n^ + 1;
             exp;
           } else {
@@ -42,7 +51,7 @@ let nth_exp = (e1: Exp.t, n: int, e2: Exp.t) => {
     Exp.map_term(
       ~f_exp=
         (cont, exp) =>
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+          if (location_equality.exp(exp, e1)) {
             if (count^ == n) {
               raise(Found(exp));
             } else {
