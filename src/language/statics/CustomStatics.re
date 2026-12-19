@@ -325,7 +325,7 @@ let handle_tuple_operation =
       let labs = [lab, ...labs];
       /* Ensure all source tuple nodes get baseline info entries before
          specialized builtin tuple/label analysis rewrites parts of the arg. */
-      let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
+      let (arg_info, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (labeled_tup_info: option(tuple_type), tup_info, m: Map.t) =
         analyze_tuple_argument((module S), ~ctx, m, tup);
 
@@ -342,21 +342,10 @@ let handle_tuple_operation =
         Map.add_info(
           Exp.info_ids(arg),
           InfoExp({
-            cls: Cls.Exp(Exp.cls_of_term(arg.term)),
+            ...arg_info,
             elab_syn_ty: args_typ,
             syn_ty: args_typ,
-            marks: [],
-            ana: syn,
-            message: Message.Exp(Message.Default),
-            warnings: [],
-            ctx,
-            co_ctx: CoCtx.empty,
-            probe_targets: SubexpProbeTargets.empty,
             ancestors,
-            user_term: arg,
-            elab_term: arg,
-            label_inference: None,
-            inferred_label: None,
           }),
           m,
         );
@@ -366,7 +355,12 @@ let handle_tuple_operation =
         ~elab_term=mk_builtin_ap_elab(~annotation, fn_info, arg_elab),
         ~elab_syn_ty=result_type,
         ~marks=[],
-        ~co_ctx=CoCtx.union([fn_info.co_ctx, tup_info.co_ctx]),
+        ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([
+            fn_info.probe_targets,
+            arg_info.probe_targets,
+          ]),
         m,
       );
     | Some([])
@@ -512,7 +506,7 @@ let group_by_label_statics =
     let entries = argument_entries(arg);
     switch (Option.map(~f=positional_arguments, entries)) {
     | Some([table, pivot_label]) =>
-      let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
+      let (arg_info, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (row_info: option(tuple_type), table_info, m) =
         analyze_table_argument((module S), ~ctx, m, table);
 
@@ -532,25 +526,14 @@ let group_by_label_statics =
         Map.add_info(
           Exp.info_ids(arg),
           InfoExp({
-            cls: Cls.Exp(Exp.cls_of_term(arg.term)),
+            ...arg_info,
             elab_syn_ty:
               Prod([Unlabeled(table_info.elab_syn_ty), Unlabeled(unknown)])
               |> Typ.temp,
             syn_ty:
               Prod([Unlabeled(table_info.syn_ty), Unlabeled(unknown)])
               |> Typ.temp,
-            marks: [],
-            ana: syn,
-            message: Message.Exp(Message.Default),
-            warnings: [],
-            ctx,
-            co_ctx: CoCtx.empty,
-            probe_targets: SubexpProbeTargets.empty,
             ancestors,
-            user_term: arg,
-            elab_term: arg,
-            label_inference: None,
-            inferred_label: None,
           }),
           m,
         );
@@ -580,7 +563,12 @@ let group_by_label_statics =
         ~elab_term=mk_builtin_ap_elab(~annotation, fn_info, arg_elab),
         ~elab_syn_ty=unknown,
         ~marks=[],
-        ~co_ctx=CoCtx.union([fn_info.co_ctx, table_info.co_ctx]),
+        ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([
+            fn_info.probe_targets,
+            arg_info.probe_targets,
+          ]),
         m,
       );
     | _ =>

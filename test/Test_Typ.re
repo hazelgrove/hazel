@@ -2527,6 +2527,39 @@ let explicit_unlabel_tests = {
     "Typ explicit _ entries",
     [
       test_case(
+        "Positional holes stay positional through meet and normalization",
+        `Quick,
+        () => {
+          let hole = F.Typ.unknown(Internal);
+          let bare = F.Typ.prod([hole]);
+          let named = entry(F.Label.label("a"), F.Typ.int());
+          List.iter(
+            [
+              F.Typ.prod([F.Typ.parens(hole)]),
+              entry(F.Label.explicit_non_label(), hole),
+            ],
+            ~f=positional => {
+              let reject_label = ty =>
+                check(
+                  option(written),
+                  "cannot acquire a label",
+                  None,
+                  Typ.meet(Ctx.empty, ty, named),
+                );
+              reject_label(Typ.normalize(Ctx.empty, positional));
+              List.iter(
+                [(positional, bare), (bare, positional)],
+                ~f=((a, b)) => {
+                  let ty = Option.value_exn(Typ.meet(Ctx.empty, a, b));
+                  reject_label(ty);
+                  reject_label(Typ.normalize(Ctx.empty, ty));
+                },
+              );
+            },
+          );
+        },
+      ),
+      test_case(
         "match_synswitch lines an explicit _ up with an unlabeled entry",
         `Quick,
         () =>

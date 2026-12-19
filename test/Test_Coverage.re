@@ -1351,9 +1351,47 @@ let regression_2074_tuplabel_emptyhole_label =
     }
   );
 
+let inexhaustive_labels = (name, src) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(string),
+      "messages",
+      ["Match is not exhaustive"],
+      messages(statics(parse_exp(src))),
+    )
+  );
+
 let tests = (
   "Pattern Coverage Checker",
   [
+    no_errors_editor_parse(
+      "A wildcard covers a field with a singleton label type",
+      "fun (t : (a=`k`, b=Int)) -> case t | (a=_, b=_) => 0 end",
+    ),
+    inexhaustive_labels(
+      "A missing Boolean case beside a singleton label has a witness",
+      "fun (t : (a=`k`, b=Bool)) -> case t | (a=_, b=true) => 0 end",
+    ),
+    inexhaustive_labels(
+      "Open fields need a fallback for other labels",
+      "let f = fun (t : (?, ?)) -> case t | (a=_, b=_) => 1 end in f(c=2, d=3)",
+    ),
+    inexhaustive_labels(
+      "An unknown field label cannot guarantee a named pattern matches",
+      "fun (t : (?=Int, b=Int)) -> case t | (a=_, b=_) => 0 end",
+    ),
+    inexhaustive_labels(
+      "An unknown pattern label cannot guarantee a match",
+      "case (a=1, b=2) | (?=_, b=_) => 1 end",
+    ),
+    inexhaustive_labels(
+      "A label check cannot complete a partial fallback",
+      "fun (t : (?, Bool)) -> case t | (a=_, _) => 0 | (_, true) => 1 end",
+    ),
+    no_errors_editor_parse(
+      "Other labels can reach the fallback",
+      "fun (t : (?, ?)) -> case t | (a=_, b=_) => 1 | _ => 0 end",
+    ),
     bare_let,
     bare_fun,
     annotated_let,

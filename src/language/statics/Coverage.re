@@ -11,6 +11,7 @@ module Constraint = {
   type t =
     | Truth
     | Hole(option(t))
+    | LabelGuard(option(string), t)
     | BigInt(Bigint.t)
     | SInt(int)
     | Float(float)
@@ -153,6 +154,7 @@ module Ctr = {
       )
     | Atom(Bool) =>
       Finite(Map.of_alist_exn([(true_ctr, []), (false_ctr, [])]))
+    | Label(name) => Finite(Map.singleton(mk("`" ++ name, 0), []))
     | Unknown(_) => Unknown
     | Atom(Int)
     | Atom(SInt) // technically sint and float are finite, but ya know
@@ -167,7 +169,6 @@ module Ctr = {
     | Var(_) => Infinite
     | Parens(_)
     | Projector(_)
-    | Label(_)
     | Sig(_) =>
       failwith(
         "all_ctrs_of_type called with a non-normalized type: " ++ Typ.show(ty),
@@ -390,6 +391,9 @@ module UnseenPatternList: UnseenPatternList = {
         | _ => wild()
         };
       cons_pat_t(boolTyp, unseen_pattern);
+    /* Label literals are not surface patterns. A wildcard covers the
+       single value of a label type. */
+    | Label(_)
     | Unknown(_) => cons_pat_t(wild(), unseen_pattern)
     | Atom(Int) =>
       cons_pat_t(
@@ -443,7 +447,6 @@ module UnseenPatternList: UnseenPatternList = {
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Label(_)
     | Sig(_) =>
       failwith(
         "prepend_ctr called with a non-normalized type: "
@@ -570,6 +573,7 @@ module UnseenPatternList: UnseenPatternList = {
       };
 
       cons_ctr(first_unused_str(""), col_type, unseen_pattern);
+    | Label(_)
     | Arrow(_)
     | Poly(_)
     | ProofOf(_)
@@ -579,7 +583,6 @@ module UnseenPatternList: UnseenPatternList = {
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Label(_)
     | Sig(_) =>
       failwith(
         "cons_from_type called with a non-normalized type: "
@@ -633,6 +636,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Atom(SInt) => cons_wild(unseen_pattern)
     | Atom(Float) => cons_wild(unseen_pattern)
     | Atom(String) => cons_wild(unseen_pattern)
+    | Label(_)
     | Arrow(_)
     | Poly(_)
     | ProofOf(_)
@@ -642,7 +646,6 @@ module UnseenPatternList: UnseenPatternList = {
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Label(_)
     | Sig(_) =>
       failwith(
         "prepend_from_type called with a non-normalized type: "
@@ -696,6 +699,7 @@ module Submatrices = {
     let seen' = (seen: Seen.t, row: Matrix.row) => {
       switch (row.cols) {
       | [] => seen
+      | [LabelGuard(_), ..._] => seen
       | [BigInt(n), ..._] => {
           ...seen,
           seen_ints: Set.add(seen.seen_ints, n),
@@ -840,7 +844,22 @@ module Submatrices = {
     Ctr.Map.change(ctrs, ctr, ~f=add_row(idx, cols));
   };
 
-  let of_matrix = (m: Matrix.t, all_ctrs: Ctr.all_ctrs): t => {
+  /* A binder's type can be more precise than the annotation against
+     which its pattern was checked. A known positional value also passes
+     a named pattern (PatternMatch.match_entry). Keep checking the value
+     pattern whenever the field now guarantees the label match. */
+  let resolve_label = (field, constraint_: Constraint.t) =>
+    switch (constraint_) {
+    | LabelGuard(Some(name), inner) =>
+      switch (Typ.match_tup_optional_label(field)) {
+      | None => inner
+      | Some((Some(actual), _)) when String.equal(name, actual) => inner
+      | Some(_) => constraint_
+      }
+    | _ => constraint_
+    };
+
+  let of_matrix = (m: Matrix.t, ty: Typ.t, all_ctrs: Ctr.all_ctrs): t => {
     let seen_data = seen(m, all_ctrs);
     let {
       seen_ints,
@@ -871,6 +890,10 @@ module Submatrices = {
       let submatrix = (submatrices, row: Matrix.row) => {
         switch (row.cols) {
         | [] => submatrices
+        /* For any finite set of required labels, an open field can have
+           a different label. Only rows without this guard can guarantee
+           coverage or make a later fallback redundant. */
+        | [LabelGuard(_), ..._] => submatrices
         | [SInt(n), ...cols] => {
             ...submatrices,
             ctrs:
@@ -892,7 +915,13 @@ module Submatrices = {
               update_ctrs(Ctr.of_string(s), row.idx, cols, submatrices.ctrs),
           }
         | [Tuple(xis), ...cols] =>
-          let cols' = List.map(~f=cons => {cons}, xis) @ cols;
+          let xis =
+            switch (ty.term) {
+            | Prod(fields) when List.length(fields) == List.length(xis) =>
+              List.map2_exn(fields, xis, ~f=resolve_label)
+            | _ => xis
+            };
+          let cols' = xis @ cols;
           {
             ...submatrices,
             ctrs:
@@ -974,7 +1003,7 @@ module Submatrices = {
 
     let first_col_exhaustive =
       switch (all_ctrs) {
-      | Unknown => true
+      | Unknown => !Ctr.Map.is_empty(submatrices.ctrs)
       | Infinite => seen_truth || seen_hole
       | Finite(_) => seen_truth || seen_hole || seen_all_ctrs
       };
@@ -1109,14 +1138,21 @@ module CheckMatrix: CheckMatrix = {
           first_col_redundant_rows,
           seen_data,
         } =
-          Submatrices.of_matrix(m, all_ctrs);
+          Submatrices.of_matrix(m, first_col_ty, all_ctrs);
 
         let (is_exhaustive, unseen_pattern, redundant_rows) =
           Ctr.Map.fold(
             ctrs,
             ~init=(
               true, // fold initialized to true regardless of current column so unseen checks work.
-              UnseenPatternList.empty,
+              /* With only refutable labels there is no submatrix from
+                 which to recover a witness for the remaining fields. */
+              Ctr.Map.is_empty(ctrs)
+                ? List.fold(
+                    col_tys, ~init=UnseenPatternList.empty, ~f=(ps, _) =>
+                    UnseenPatternList.cons_wild(ps)
+                  )
+                : UnseenPatternList.empty,
               first_col_redundant_rows,
             ),
             ~f=(

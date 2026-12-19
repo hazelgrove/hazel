@@ -6,6 +6,23 @@ open Exp;
 let tests = (
   "Evaluator.Poly_Equal",
   [
+    test_case(
+      "A nested unknown label precludes inequality in either field order",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "Some((a=0, b=(?=2))) == Some((a=1, b=(?=2)))",
+          "Some((b=(?=2), a=0)) == Some((b=(?=2), a=1))",
+        ],
+        ~f=expr =>
+        parse_and_evaluate_test(
+          ~ignore_constructor_types=true,
+          expr,
+          "type T = + Some(?) in " ++ expr,
+        )
+      )
+    ),
     test_case("Unknown tuple labels keep equality indeterminate", `Quick, () =>
       parse_and_evaluate_test("(?=1) == (?=1)", "(?=1) == (?=1)")
     ),

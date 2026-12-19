@@ -50,6 +50,37 @@ let tests = (
   finality_tests
   @ [
     test_case(
+      "Projecting functions leaves strict siblings in the outer scope",
+      `Quick,
+      () => {
+        let src = "let f = 0 in let (f, g) = (a=(fun x -> x, fun y -> y), b=f).a in g(2)";
+        switch (
+          Evaluator.evaluate_and_limit(
+            ~step_limit=1000,
+            ~env=Builtins.env_init,
+            elaborate(parse_exp(src)),
+          )
+        ) {
+        | LimitedCompleted((result, _)) =>
+          check(dhexp_typ, "g(2)", parse_exp("2"), result)
+        | StepLimitExceeded => fail("the projection recursed")
+        };
+      },
+    ),
+    test_case("A lifted singleton pattern keeps its field order", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        "case (box=(a=1, b=2)) | (b=y, a=x) => x end",
+      )
+    ),
+    test_case(
+      "An unknown cast cannot give a positional parameter a label", `Quick, () =>
+      parse_and_evaluate_test(
+        "(a=1, 2) : (_=?, Int)",
+        "let f = fun (x : ((?), Int)) -> x in f((a=1, 2) : ?)",
+      )
+    ),
+    test_case(
       "Unknown label keeps a named let pattern indeterminate",
       `Quick,
       () => {

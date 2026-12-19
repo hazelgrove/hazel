@@ -1651,6 +1651,14 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
+/* A bare ? may stand for a whole entry. If stripping parentheses or
+   expanding an alias exposes ? in a positional entry, keep the position
+   explicit so a later meet or cast cannot give it a label. */
+let unlabeled_entry = (~positional, ty: t): TupleEntry.t(t) =>
+  positional && Option.is_some(entry_unknown(ty))
+    ? Labeled(IdTagged.IdTag.temp(), Label.temp(ExplicitNonlabel), ty)
+    : Unlabeled(ty);
+
 let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
   let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
   let (term, rewrap) = unwrap(ty);
@@ -1673,19 +1681,23 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | Prod(ts) =>
-    /* an explicitly unlabeled entry is an unlabeled one */
     let ts =
       List.map(
         ~f=
           fun
           | Grammar.Labeled(_, {term: ExplicitNonlabel, _}, t) =>
-            Grammar.Unlabeled(normalize(ctx, t))
+            unlabeled_entry(~positional=true, normalize(ctx, t))
+          | Unlabeled(t) =>
+            unlabeled_entry(
+              ~positional=Option.is_none(entry_unknown(t)),
+              normalize(ctx, t),
+            )
           | Labeled(
               _,
               {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
               _,
-            ) as entry
-          | Unlabeled(_) as entry => TupleEntry.map(normalize(ctx), entry),
+            ) as entry =>
+            TupleEntry.map(normalize(ctx), entry),
         ts,
       );
     let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
@@ -1988,7 +2000,12 @@ let rec meet =
       Grammar.Labeled(eq, l, t);
     | (Unlabeled(t1), Unlabeled(t2)) =>
       let+ t = meet'(t1, t2);
-      Grammar.Unlabeled(t);
+      unlabeled_entry(
+        ~positional=
+          Option.is_none(entry_unknown(t1))
+          || Option.is_none(entry_unknown(t2)),
+        t,
+      );
     /* an explicit _ lines up with an unlabeled entry, and is kept: unlike
        an unknown entry, it takes no label */
     | (Labeled(eq, {term: ExplicitNonlabel, _} as l, t1), Unlabeled(t2))

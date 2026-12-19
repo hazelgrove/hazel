@@ -1488,6 +1488,56 @@ module PositionalArguments = {
           },
         )
       ),
+      test_case(
+        "Tuple builtins keep elaborated arguments and their probes", `Quick, () => {
+        Language.(
+          List.iter(
+            [
+              "select_labels(_=(a=1, b=2), _=`a`)",
+              {|group_by_label(_=[(k="x", a=1)], _=`k`)|},
+            ],
+            ~f=src => {
+              let call = parse_exp(src);
+              let (args, target) =
+                switch (call.term) {
+                | Ap(_, _, {term: Tuple([first, ..._]), _} as args) => (
+                    args,
+                    Exp.rep_id(TupleEntry.value(first)),
+                  )
+                | _ => fail("expected a tuple argument")
+                };
+              let (map, _) =
+                Statics.mk(
+                  ~probe_ids=Id.Map.singleton(target, ()),
+                  CoreSettings.on,
+                  Builtins.ctx_init(Some(Int)),
+                  call,
+                );
+              let info = e =>
+                Statics.Map.lookup_exp(Exp.rep_id(e), map)
+                |> Option.value_exn;
+              switch (info(args).elab_term.term) {
+              | Tuple([Unlabeled(_), Unlabeled(_)]) => ()
+              | _ => fail("the positional markers survived elaboration")
+              };
+              let expected =
+                SubexpProbeTargets.add_self(
+                  ~is_probed=true,
+                  target,
+                  SubexpProbeTargets.empty,
+                );
+              List.iter([args, call], ~f=e =>
+                check(
+                  Alcotest.bool,
+                  src,
+                  true,
+                  SubexpProbeTargets.equal(expected, info(e).probe_targets),
+                )
+              );
+            },
+          )
+        )
+      }),
       test_case("group_by_label reports a named argument's label", `Quick, () =>
         reports(
           "group_by_label([(a=\"x\", b=1)], pivot=`a`)",

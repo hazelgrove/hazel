@@ -1987,9 +1987,36 @@ let test_reuse_keeps_function_env = () =>
 let test_reuse_keeps_type_function_env = () =>
   check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
 
+let tuple_builtin_edit = (name, src, before, after) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let exp = parse_exp(src);
+      let edited = replace_int_lit(~from=1, ~to_=2, exp);
+      let (initial, _, prev) = eval_incr(exp);
+      let (result, _, _, plan) = eval_incr_with_plan(~prev, edited);
+      check(dhexp_typ, "before edit", parse_exp(before), initial);
+      check(bool, "unchanged subterms reused", true, has_reuse(plan));
+      check(dhexp_typ, "after edit", parse_exp(after), result);
+    },
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
+    tuple_builtin_edit(
+      "select_labels sees an edit to the input tuple",
+      "let t = (a=1, b=0) in select_labels(_=t, _=`a`).a",
+      "1",
+      "2",
+    ),
+    tuple_builtin_edit(
+      "group_by_label sees an edit to the input table",
+      {|let t = [(k="x", a=1)] in group_by_label(_=t, _=`k`).x.a|},
+      "[1]",
+      "[2]",
+    ),
     lexeme_edit_test,
     completion_edit_test,
     partial_completion_edit_test,

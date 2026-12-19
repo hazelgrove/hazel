@@ -313,11 +313,32 @@ let info_ids = (e: t): list(Id.t) =>
   | ModuleExp(_) => IdTagged.ids(e)
   };
 
-/* The entry of tuple e named by the label l */
-let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
+/* Projection evaluates the entire receiver before selecting a field.
+   A FixF around it is safe only if looking up a recursive binding is
+   delayed until a function is called, even in the discarded fields. */
+let rec guarded = (e: t): bool =>
+  switch (strip_wrappers(e).term) {
+  | Fun(_)
+  | TypFun(_)
+  | BuiltinFun(_)
+  | Atom(_)
+  | LabelLit(_) => true
+  | Asc(e, _)
+  | Dot(e, _) => guarded(e)
+  | Tuple(entries) =>
+    List.for_all(entries, ~f=entry => guarded(TupleEntry.value(entry)))
+  | ListLit(es) => List.for_all(es, ~f=guarded)
+  | _ => false
+  };
+
+let guarded_dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   switch (strip_wrappers(e).term) {
   | Tuple(entries) =>
-    Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
+    guarded(e)
+      ? Option.bind(Label.name(l), ~f=name =>
+          TupleEntry.find(name, entries)
+        )
+      : None
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -375,7 +396,7 @@ let rec is_fun = (e: t) => {
   | Fun(_)
   | BuiltinFun(_) => true
   | Dot(e, l) =>
-    switch (dot_entry(e, l)) {
+    switch (guarded_dot_entry(e, l)) {
     | Some(exp) => is_fun(exp)
     | None => false
     }
@@ -480,7 +501,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | Tuple(es) =>
       es |> List.for_all(~f=entry => is_fun(TupleEntry.value(entry)))
     | Dot(e, l) =>
-      switch (dot_entry(e, l)) {
+      switch (guarded_dot_entry(e, l)) {
       | Some(exp) => is_tuple_of_functions(exp)
       | None => false
       }
@@ -593,7 +614,7 @@ let rec get_num_of_functions = (e: t) =>
     /* the functions of the projected entry, as is_tuple_of_functions
        looks through it */
     | Dot(e, l) =>
-      switch (dot_entry(e, l)) {
+      switch (guarded_dot_entry(e, l)) {
       | Some(exp) => get_num_of_functions(exp)
       | None => None
       }

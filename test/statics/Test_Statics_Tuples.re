@@ -140,6 +140,15 @@ module LetPatternLabels = {
 module ExplicitNonlabelSlots = {
   let tests = [
     LetPatternLabels.marks(
+      "A parenthesized unknown parameter entry rejects a label",
+      "let f = fun (x : ((?), Int)) -> x in f(a=1, 2)",
+      ["Unexpected label a; no labels were expected"],
+    ),
+    LetPatternLabels.no_marks(
+      "A bare unknown parameter entry still accepts a label",
+      "let f = fun (x : (?, Int)) -> x in f(a=1, 2)",
+    ),
+    LetPatternLabels.marks(
       "A labeled definition misfits an explicitly unlabeled pattern",
       "let (_=a, b) = (a=1, 2) in a",
       ["Expecting type (_=?, ?) but got inconsistent type (a=Int, Int)"],

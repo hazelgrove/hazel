@@ -3508,12 +3508,17 @@ and upat_to_info_map =
                   Unlabeled(info.syn_ty),
                 )
               };
-            /* While either label is unknown the entry may not match its
-               field at all, as a hole may not */
+            /* Check the label after inference. A required label on an
+               open field can fail even when the value pattern is a wildcard. */
             let constraint_ =
-              switch (TupleEntry.labels_agree(entry, ana)) {
-              | None => Coverage.Constraint.Hole(Some(info.constraint_))
-              | Some(true | false) => info.constraint_
+              switch (TupleEntry.labels_agree(elab, ana)) {
+              | Some(true) => info.constraint_
+              | Some(false)
+              | None =>
+                Coverage.Constraint.LabelGuard(
+                  TupleEntry.known_label_name(elab),
+                  info.constraint_,
+                )
               };
             (
               info.ctx,
@@ -3527,11 +3532,17 @@ and upat_to_info_map =
         );
       let prod_of = tys =>
         Prod(Typ.remove_duplicate_labels(~duplicate_labels, tys)) |> Typ.temp;
+      /* Duplicate labels collapse in the type, so the marked tuple as a
+         whole has the wrong arity for coverage. */
+      let tuple = Coverage.Constraint.Tuple(cons);
+      let constraint_ =
+        List.is_empty(duplicate_labels)
+          ? tuple : Coverage.Constraint.Hole(Some(tuple));
       add(
         ~elab_syn_ty=prod_of(List.map(~f=fst, tys)),
         ~syn_ty=prod_of(List.map(~f=snd, tys)),
         ~ctx,
-        ~constraint_=Coverage.Constraint.Tuple(cons),
+        ~constraint_,
         ~probe_targets=
           SubexpProbeTargets.union_all(
             List.map(~f=Info.pat_probe_targets, info_pats),

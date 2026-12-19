@@ -225,7 +225,18 @@ let rec ty_comparable = (d1, d2) => {
         _,
       ),
     ) =>
-    Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2) && !Typ.has_fun(t1)
+    /* A constructor's type may hide unknown labels inside its argument.
+       Check the whole payload before equality can stop at a difference. */
+    Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2)
+    && !Typ.has_fun(t1)
+    && (
+      switch (term_of(d1), term_of(d2)) {
+      | (Ap(_, _, arg1), Ap(_, _, arg2)) => ty_comparable(arg1, arg2)
+      | (Ap(_, _, arg), _)
+      | (_, Ap(_, _, arg)) => ty_comparable(arg, arg)
+      | _ => true
+      }
+    )
   | (Constructor(_), _) => false
   | (Ap(_), _) => false
   | (Module(_), _) => false

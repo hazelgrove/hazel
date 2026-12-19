@@ -176,9 +176,10 @@ let autolabel_singleton_pat =
   let original_pattern = Pat.fresh(term);
   let (original_info: Info.pat, _, m) =
     analyze_original(~ana=inner_ty, original_pattern, m);
-  let elaborated_pat =
+  let lifted_pat =
     rewrap(Tuple([TupleEntry.labeled(label, original_pattern)]));
-  let (info: Info.pat, _, m) = analyze_elaborated(~ana, elaborated_pat, m);
+  let (info: Info.pat, elaborated_pat, m) =
+    analyze_elaborated(~ana, lifted_pat, m);
   let info = {
     ...info,
     message: original_info.message,
