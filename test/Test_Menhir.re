@@ -1500,6 +1500,49 @@ let shrink_and_convert_group = {
           );
         },
       ),
+      test_case(
+        "Shrinking unwraps labeled arguments in type-application groups",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let fn = TypVar("F");
+          let labeled = TupLabelType(LabelType("a"), IntType);
+          let candidates =
+            shrinks(
+              shrink_typ,
+              TypParamAp(fn, TypTuple([labeled, BoolType])),
+            );
+          check(
+            bool,
+            "drops application to unwrapped label value",
+            true,
+            List.mem(candidates, IntType, ~equal=equal_typ),
+          );
+          check(
+            bool,
+            "shrinks group singleton to unwrapped label value",
+            true,
+            List.mem(candidates, TypParamAp(fn, IntType), ~equal=equal_typ),
+          );
+          List.iter(
+            candidates,
+            ~f=candidate => {
+              check(
+                bool,
+                "no bare labeled type",
+                false,
+                equal_typ(candidate, labeled),
+              );
+              check(
+                bool,
+                "no bare labeled application argument",
+                false,
+                equal_typ(candidate, TypParamAp(fn, labeled)),
+              );
+            },
+          );
+        },
+      ),
       /* A shrinker that yields its own input never stops shrinking. */
       test_case(
         "Shrinking ExplicitNonlabel ends",
