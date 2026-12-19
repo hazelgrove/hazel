@@ -441,7 +441,7 @@ let obtain =
     ),
     explanation:
       sprintf(
-        "Uses an `exists y -> P` [*fact*](%s): the [*rest of the proof*](%s) has a new [*variable*](%s) for a value the fact says exists, and the [*fact*](%s) that `P` holds of it. The variable stands for no particular value, so it can't already appear in the goal or the fact. The fact is given as for `revert`: by name, or written out.",
+        "Uses an `exists y -> P` [*fact*](%s): the [*rest of the proof*](%s) has a new [*variable*](%s) for a value the fact says exists, and the [*fact*](%s) that `P` holds of it. The variable stands for no particular value, so it must be a new name: not one already bound, nor one in the goal or the fact. Written with a type, it must have the type the fact's binder is written with. The fact is given as for `revert`: by name, or written out; an unfinished theorem cited this way is an obligation.",
         exp_id |> Id.to_string,
         body_id |> Id.to_string,
         var_id |> Id.to_string,

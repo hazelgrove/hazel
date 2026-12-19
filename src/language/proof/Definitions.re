@@ -139,6 +139,7 @@ let fold = (env: Environment.t(Exp.t), e: Exp.t): Exp.t => {
       | Fun(p, body, t, n) => Fun(p, under(p, body), t, n) |> rewrap
       | FixF(p, body, env) => FixF(p, under(p, body), env) |> rewrap
       | Forall(p, body) => Forall(p, under(p, body)) |> rewrap
+      | Exists(p, body) => Exists(p, under(p, body)) |> rewrap
       | Let(p, def, body) =>
         Let(p, go(bound, def), under(p, body)) |> rewrap
       | Match(scrut, rules) =>

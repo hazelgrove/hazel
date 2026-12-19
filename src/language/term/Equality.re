@@ -320,14 +320,34 @@ let equality =
       | None => false
       }
     | (TyAlias(_, _, _), _) => false
-    | (Forall(p1, e1), Forall(p2, e2))
-    | (Exists(p1, e1), Exists(p2, e2)) =>
+    | (Forall(p1, e1), Forall(p2, e2)) =>
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
         exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
       | None => false
       }
-    | (Forall(_, _), _)
+    | (Forall(_, _), _) => false
+    /* An `exists` binder's type is its domain, part of what the
+       proposition says, so it is compared even where ascriptions are
+       otherwise ignored: `exists (x : Int) -> P` and
+       `exists (x : Bool) -> P` are different propositions, and so are
+       `exists x -> P` and `exists (x : Int) -> P`, whose `x` the statics
+       may type otherwise. */
+    | (Exists(p1, e1), Exists(p2, e2)) =>
+      switch (
+        pat_with(
+          ~exp_alpha,
+          ~ignore_ascriptions=false,
+          alphas_exp,
+          alphas_typ,
+          p1,
+          p2,
+        )
+      ) {
+      | Some(alphas_exp') =>
+        exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
+      | None => false
+      }
     | (Exists(_, _), _) => false
 
     // Forms with environments. (Note fix also has an environment and is handled above.)
@@ -524,17 +544,20 @@ let equality =
       )
       : option(Alphas.t(string)) =>
     pat_with(~exp_alpha, alphas_exp, alphas_typ, p1, p2)
-  /* `pat`, with alpha-renaming of variables on or off. */
+  /* `pat`, with alpha-renaming of variables on or off, and ascriptions
+     ignored or not (by default as the settings say). */
   and pat_with =
       (
         ~exp_alpha: bool,
+        ~ignore_ascriptions: bool=ignore_ascriptions,
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         p1: Pat.t,
         p2: Pat.t,
       )
       : option(Alphas.t(string)) => {
-    let pat' = pat_with(~exp_alpha, alphas_exp, alphas_typ);
+    let pat' =
+      pat_with(~exp_alpha, ~ignore_ascriptions, alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {

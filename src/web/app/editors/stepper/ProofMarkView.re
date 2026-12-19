@@ -139,6 +139,20 @@ let message =
       view_exp_box(assumption),
       text(" ==> …. Use `have` to add a fact to any goal."),
     ]
+  | ObtainTypeMismatch({var}) => [
+      text(
+        "`"
+        ++ var
+        ++ "` is written with a type other than the type the fact's `exists` binder is written with.",
+      ),
+    ]
+  | ObtainRebinds({var}) => [
+      text(
+        "`"
+        ++ var
+        ++ "` is already bound here. `obtain` needs a fresh name for the witness.",
+      ),
+    ]
   | BinderCaptures({var}) => [
       text(
         "`" ++ var ++ "` is already used in the goal. Choose another name.",

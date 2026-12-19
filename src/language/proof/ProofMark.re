@@ -86,6 +86,13 @@ type t =
    * also free in the goal it would be put around, so it would capture
    * that use. */
   | BinderCaptures({var: string})
+  /* Obtain: the variable is written with a type that isn't the cited
+   * fact's binder type as written there, or the fact's binder has no
+   * written type to compare it with. */
+  | ObtainTypeMismatch({var: string})
+  /* Obtain: the variable is one the proof has already bound, so it isn't
+   * fresh for the witness. */
+  | ObtainRebinds({var: string})
   /* Generalize: the argument isn't a bare in-scope variable (a peeled
    * binder that can be re-quantified). */
   | MalformedGeneralize

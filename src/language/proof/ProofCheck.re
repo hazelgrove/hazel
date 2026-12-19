@@ -435,22 +435,27 @@ let peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
   | _ => None
   };
 
+/* The type a binder `(x : T)` is written with, if any. */
+let rec written_typ = (p: Pat.t): option(Typ.t) =>
+  switch (Pat.term_of(p)) {
+  | Parens(inner) => written_typ(inner)
+  | Asc(_, t) => Some(t)
+  | _ => None
+  };
+
 /* The variable, its type and the body of `exists x -> P` or
  * `exists (x : T) -> P`. */
-let rec peel_exists = (prop: Exp.t): option((Var.t, Typ.t, Exp.t)) => {
-  let rec typ = (p: Pat.t) =>
-    switch (Pat.term_of(p)) {
-    | Parens(inner) => typ(inner)
-    | Asc(_, t) => t
-    | _ => Typ.fresh(Unknown(Internal))
-    };
+let rec peel_exists = (prop: Exp.t): option((Var.t, Typ.t, Exp.t)) =>
   switch (prop |> Exp.term_of) {
   | Parens(inner) => peel_exists(inner)
   | Exists(p, body) =>
-    ProofSyntax.pat_to_name(p) |> Option.map(~f=x => (x, typ(p), body))
+    let typ =
+      Option.value_or_thunk(written_typ(p), ~default=() =>
+        Typ.fresh(Unknown(Internal))
+      );
+    ProofSyntax.pat_to_name(p) |> Option.map(~f=x => (x, typ, body));
   | _ => None
   };
-};
 
 /* Introduce a theorem statement's outer binders: extend the semantic ctx
  * with each binder's variables, and return the remaining core goal,
@@ -2153,10 +2158,57 @@ and check_witness = (~step, ~statics, ~ctx, ~id, incoming, v, body) =>
  * `x` stands for a value the fact says exists, so it is standard. It
  * must not occur in the goal or the fact, and the body's result reaches the goal
  * only as `true`, so nothing about `x` leaks out. The fact is found as
- * `revert` finds it. */
+ * `revert` finds it.
+ *
+ * The fact is used as it stands in scope, not as the step spells it: a
+ * spelled-out fact is found up to the comparison `Discharge.lookup` makes,
+ * and `x` ranges over the binder type of the fact that holds. A theorem
+ * whose proof isn't finished is cited last, after any proven fact or
+ * hypothesis of the same statement, and citing it is an obligation, as a
+ * rewrite's citation is: the body rests on its statement.
+ *
+ * `x` must be fresh in the whole scope, not only in the goal and the
+ * fact: a variable the proof has already bound (a quantified variable, an
+ * earlier `obtain`'s witness) is marked rather than rebound, so a nested
+ * `obtain` can't silently give a name in use another type.
+ *
+ * `x` may be written with a type, `obtain (x : T) with ...`, which must be
+ * the fact's binder type as written there: a binder whose type isn't
+ * written, or is written otherwise, is marked, since `x` would then stand
+ * for a value of a type the fact says nothing about. */
 and check_obtain = (~step, ~statics, ~ctx, ~id, incoming, x, h, e, body) => {
   let fail = mark =>
     pass_through(~step, ~statics, ~ctx, ~id, ~marks=[mark], incoming, body);
+  /* A variable the proof binds is bound to itself (`bind`). */
+  let is_proof_variable = (x: Var.t): bool =>
+    switch (Environment.lookup(SemanticCtx.get_env(ctx), x)) {
+    | Some({term: Var(y), _}) => String.equal(x, y)
+    | Some(_)
+    | None => false
+    };
+  /* The cited fact as it stands in scope, with the citation obligation an
+     unfinished theorem's statement incurs. `cited_fact` has found it, so
+     the lookup finds it too. */
+  let in_scope = (fact: Exp.t): (Exp.t, list(Obligation.t)) =>
+    switch (Discharge.lookup(~proven=true, ctx, fact)) {
+    | Some((_, _, stated)) => (stated, [])
+    | None =>
+      switch (Discharge.lookup(ctx, fact)) {
+      | Some((_, _, stated)) => (
+          stated,
+          [
+            Discharge.obligation(
+              ~step,
+              ~ctx,
+              ~origin=id,
+              ~kind=Citation,
+              stated,
+            ),
+          ],
+        )
+      | None => (fact, [])
+      }
+    };
   switch (
     incoming,
     cited_fact(~ctx, e),
@@ -2170,35 +2222,54 @@ and check_obtain = (~step, ~statics, ~ctx, ~id, incoming, x, h, e, body) => {
   | (Some(_), Error(_), _, _) when is_hole(e) =>
     pass_through(~step, ~statics, ~ctx, ~id, ~marks=[], incoming, body)
   | (Some(_), Error(mark), _, _) => fail(mark)
-  | (Some(goal), Ok(fact), Some(x), Some(h)) =>
+  | (Some(goal), Ok(fact), Some(x_name), Some(h)) =>
+    let (fact, obligations) = in_scope(fact);
     switch (peel_exists(fact)) {
     | None => fail(ProofMark.ExpectedExistsFact)
     | Some(_)
         when
-          Exp.occurs_free_any([x], goal) || Exp.occurs_free_any([x], fact) =>
-      fail(ProofMark.BinderCaptures({var: x}))
+          Exp.occurs_free_any([x_name], goal)
+          || Exp.occurs_free_any([x_name], fact) =>
+      fail(ProofMark.BinderCaptures({var: x_name}))
+    | Some(_) when is_proof_variable(x_name) =>
+      fail(ProofMark.ObtainRebinds({var: x_name}))
     | Some((y, ty, inner)) =>
-      let instance =
-        Substitution.in_exp(
-          Environment.of_bindings([
-            (x, Exp.fresh(Var(x))),
-            (y, Exp.fresh(Var(x))),
-          ]),
-          inner,
+      let same_type =
+        switch (written_typ(x)) {
+        | None => true
+        | Some(x_ty) =>
+          switch (Typ.term_of(ty)) {
+          | Unknown(_) => false
+          | _ => Equality.semantic.typ(x_ty, ty)
+          }
+        };
+      if (!same_type) {
+        fail(ProofMark.ObtainTypeMismatch({var: x_name}));
+      } else {
+        let instance =
+          Substitution.in_exp(
+            Environment.of_bindings([
+              (x_name, Exp.fresh(Var(x_name))),
+              (y, Exp.fresh(Var(x_name))),
+            ]),
+            inner,
+          );
+        let body_ctx = bind(ctx, Pat.fresh(Var(x_name)), ty);
+        let body_ctx =
+          SemanticCtx.add_hypothesis(body_ctx, h, instance) |> fst;
+        check_subgoal(
+          ~step,
+          ~statics,
+          ~ctx,
+          ~body_ctx,
+          ~id,
+          ~obligations,
+          incoming,
+          incoming,
+          body,
         );
-      let body_ctx = bind(ctx, Pat.fresh(Var(x)), ty);
-      let body_ctx = SemanticCtx.add_hypothesis(body_ctx, h, instance) |> fst;
-      check_subgoal(
-        ~step,
-        ~statics,
-        ~ctx,
-        ~body_ctx,
-        ~id,
-        incoming,
-        incoming,
-        body,
-      );
-    }
+      };
+    };
   };
 }
 

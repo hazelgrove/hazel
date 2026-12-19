@@ -5099,6 +5099,28 @@ and proof_to_info_map =
       p,
       m,
     );
+  /* The type of an `exists` binder pattern, as the walk of the statement
+     that wrote it recorded it. A fact an earlier `obtain` built is a
+     substitution instance, whose pattern wrappers have fresh ids, so the
+     variable inside is looked up too, and failing that the type the
+     binder is written with is taken. Without this, the binder of a
+     nested `obtain` would get no expected type, and the witness whatever
+     type it is written with. */
+  let rec exists_binder_ty = (gp: Pat.t, m: Map.t): option(Typ.t) =>
+    switch (Map.lookup_pat(IdTagged.rep_id(gp), m)) {
+    | Some(info: Info.pat) => Some(info.ty)
+    | None =>
+      switch (Pat.term_of(gp)) {
+      | Parens(p)
+      | Projector(_, p) => exists_binder_ty(p, m)
+      | Asc(p, t) =>
+        switch (exists_binder_ty(p, m)) {
+        | Some(_) as ty => ty
+        | None => Some(t)
+        }
+      | _ => None
+      }
+    };
   let go_prop = (e: Exp.t, m: Map.t): (Exp.t, Map.t) => {
     let (_, e, m) = go_exp(~ana=Atom(Bool) |> Typ.temp, e, m);
     (e, m);
@@ -5606,7 +5628,8 @@ and proof_to_info_map =
     add(Generalize(e, body), m);
   | Witness(v, body) =>
     /* `v` stands for the goal's binder, so it is analysed at that
-       binder's type, recorded when the statement was walked. */
+       binder's type, recorded when the statement was walked
+       (`exists_binder_ty`). */
     let rec peel = (g: Exp.t) =>
       switch (Exp.term_of(g)) {
       | Parens(inner) => peel(inner)
@@ -5614,11 +5637,7 @@ and proof_to_info_map =
       | _ => None
       };
     let peeled = Option.bind(goal, ~f=peel);
-    let ana =
-      Option.bind(peeled, ~f=((gp, _)) =>
-        Map.lookup_pat(IdTagged.rep_id(gp), m)
-        |> Option.map(~f=(info: Info.pat) => info.ty)
-      );
+    let ana = Option.bind(peeled, ~f=((gp, _)) => exists_binder_ty(gp, m));
     let (_, v, m) = go_exp(~ana?, v, m);
     let (body, m) = go(~goal=?Option.map(~f=snd, peeled), body, m);
     add(Witness(v, body), m);
@@ -5641,11 +5660,7 @@ and proof_to_info_map =
       | _ => None
       };
     let peeled = peel(fact);
-    let ana =
-      Option.bind(peeled, ~f=((gp, _)) =>
-        Map.lookup_pat(IdTagged.rep_id(gp), m)
-        |> Option.map(~f=(info: Info.pat) => info.ty)
-      );
+    let ana = Option.bind(peeled, ~f=((gp, _)) => exists_binder_ty(gp, m));
     let (x_info, x, m) = go_binder(~ana?, x, m);
     let m = go_name(h, m);
     let instance =
