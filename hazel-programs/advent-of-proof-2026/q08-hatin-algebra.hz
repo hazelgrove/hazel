@@ -1,0 +1,150 @@
+# ADVENT OF PROOF 2026, Q8: HATIN' ALGEBRA #
+# Problem by Izzy Gupta, University of Edinburgh, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# Intuitionistic logic in a Heyting algebra: a partial order below with #
+# greatest lower bounds meet, least upper bounds join, a least element #
+# bot and an implication imp right adjoint to meet. #
+
+# Hazel can't name a structure, so each theorem quantifies the #
+# operations and assumes the laws its proof uses. #
+
+# Meet is commutative #
+theorem meet_comm =
+  forall below: ((?, ?) -> Bool) -> forall meet: ((?, ?) -> ?) ->
+  (forall x -> forall y -> below(x, y) ==> below(y, x) ==> x == y) ==>
+  (forall x -> forall y -> below(meet(x, y), x)) ==>
+  (forall x -> forall y -> below(meet(x, y), y)) ==>
+  (forall x -> forall y -> forall z -> below(z, x) ==> below(z, y) ==> below(z, meet(x, y))) ==>
+  forall p -> forall q -> meet(p, q) == meet(q, p) proof
+  assume antisym = forall x -> forall y -> below(x, y) ==> below(y, x) ==> x == y =>
+  assume lb1 = forall x -> forall y -> below(meet(x, y), x) =>
+  assume lb2 = forall x -> forall y -> below(meet(x, y), y) =>
+  assume glb = forall x -> forall y -> forall z -> below(z, x) ==> below(z, y) ==> below(z, meet(x, y)) =>
+  forall p => forall q =>
+  have swap = forall x -> forall y -> below(meet(x, y), meet(y, x)) proof
+    forall x => forall y =>
+    have right = below(meet(x, y), y) proof rewrite lb2 end =>
+    have left = below(meet(x, y), x) proof rewrite lb1 end =>
+    rewrite glb end =>
+  have pq = below(meet(p, q), meet(q, p)) proof rewrite swap end =>
+  have qp = below(meet(q, p), meet(p, q)) proof rewrite swap end =>
+  at meet(p, q) do rewrite antisym with y = meet(q, p) end end;
+  rewrite refl end
+in
+
+# Triple negation elimination: not not not p entails not p, where not p #
+# is imp(p, bot) #
+theorem triple_negation =
+  forall below: ((?, ?) -> Bool) -> forall meet: ((?, ?) -> ?) ->
+  forall bot -> forall imp: ((?, ?) -> ?) ->
+  (forall x -> forall y -> forall z -> below(x, y) ==> below(y, z) ==> below(x, z)) ==>
+  (forall x -> forall y -> below(meet(x, y), x)) ==>
+  (forall x -> forall y -> below(meet(x, y), y)) ==>
+  (forall x -> forall y -> forall z -> below(z, x) ==> below(z, y) ==> below(z, meet(x, y))) ==>
+  (forall x -> forall y -> below(meet(imp(x, y), x), y)) ==>
+  (forall z -> forall x -> forall y -> below(meet(z, x), y) ==> below(z, imp(x, y))) ==>
+  forall p -> below(imp(imp(imp(p, bot), bot), bot), imp(p, bot)) proof
+  assume trans = forall x -> forall y -> forall z -> below(x, y) ==> below(y, z) ==> below(x, z) =>
+  assume lb1 = forall x -> forall y -> below(meet(x, y), x) =>
+  assume lb2 = forall x -> forall y -> below(meet(x, y), y) =>
+  assume glb = forall x -> forall y -> forall z -> below(z, x) ==> below(z, y) ==> below(z, meet(x, y)) =>
+  assume app = forall x -> forall y -> below(meet(imp(x, y), x), y) =>
+  assume curry = forall z -> forall x -> forall y -> below(meet(z, x), y) ==> below(z, imp(x, y)) =>
+  forall p =>
+  have swap = forall x -> forall y -> below(meet(x, y), meet(y, x)) proof
+    forall x => forall y =>
+    have right = below(meet(x, y), y) proof rewrite lb2 end =>
+    have left = below(meet(x, y), x) proof rewrite lb1 end =>
+    rewrite glb end =>
+  # p entails not not p #
+  have contra = below(meet(p, imp(p, bot)), bot) proof
+    have swapped = below(meet(p, imp(p, bot)), meet(imp(p, bot), p)) proof rewrite swap end =>
+    have applied = below(meet(imp(p, bot), p), bot) proof rewrite app end =>
+    rewrite trans with y = meet(imp(p, bot), p) end =>
+  have double = below(p, imp(imp(p, bot), bot)) proof rewrite curry end =>
+  # so not not not p and p entail not not p and not not not p, hence bot #
+  have to_p = below(meet(imp(imp(imp(p, bot), bot), bot), p), p) proof rewrite lb2 end =>
+  have to_double = below(meet(imp(imp(imp(p, bot), bot), bot), p), imp(imp(p, bot), bot)) proof
+    rewrite trans with y = p end =>
+  have to_triple = below(meet(imp(imp(imp(p, bot), bot), bot), p), imp(imp(imp(p, bot), bot), bot)) proof
+    rewrite lb1 end =>
+  have to_both = below(meet(imp(imp(imp(p, bot), bot), bot), p), meet(imp(imp(imp(p, bot), bot), bot), imp(imp(p, bot), bot))) proof
+    rewrite glb end =>
+  have both_bot = below(meet(imp(imp(imp(p, bot), bot), bot), imp(imp(p, bot), bot)), bot) proof
+    rewrite app end =>
+  have to_bot = below(meet(imp(imp(imp(p, bot), bot), bot), p), bot) proof
+    rewrite trans with y = meet(imp(imp(imp(p, bot), bot), bot), imp(imp(p, bot), bot)) end =>
+  rewrite curry end
+in
+
+# Meet distributes over join #
+theorem meet_distrib_join =
+  forall below: ((?, ?) -> Bool) -> forall meet: ((?, ?) -> ?) ->
+  forall join: ((?, ?) -> ?) -> forall imp: ((?, ?) -> ?) ->
+  (forall x -> forall y -> below(x, y) ==> below(y, x) ==> x == y) ==>
+  (forall x -> forall y -> forall z -> below(x, y) ==> below(y, z) ==> below(x, z)) ==>
+  (forall x -> forall y -> below(meet(x, y), x)) ==>
+  (forall x -> forall y -> below(meet(x, y), y)) ==>
+  (forall x -> forall y -> forall z -> below(z, x) ==> below(z, y) ==> below(z, meet(x, y))) ==>
+  (forall x -> forall y -> below(x, join(x, y))) ==>
+  (forall x -> forall y -> below(y, join(x, y))) ==>
+  (forall x -> forall y -> forall z -> below(x, z) ==> below(y, z) ==> below(join(x, y), z)) ==>
+  (forall x -> forall y -> below(meet(imp(x, y), x), y)) ==>
+  (forall z -> forall x -> forall y -> below(meet(z, x), y) ==> below(z, imp(x, y))) ==>
+  forall p -> forall q -> forall r ->
+  meet(p, join(q, r)) == join(meet(p, q), meet(p, r)) proof
+  assume antisym = forall x -> forall y -> below(x, y) ==> below(y, x) ==> x == y =>
+  assume trans = forall x -> forall y -> forall z -> below(x, y) ==> below(y, z) ==> below(x, z) =>
+  assume lb1 = forall x -> forall y -> below(meet(x, y), x) =>
+  assume lb2 = forall x -> forall y -> below(meet(x, y), y) =>
+  assume glb = forall x -> forall y -> forall z -> below(z, x) ==> below(z, y) ==> below(z, meet(x, y)) =>
+  assume ub1 = forall x -> forall y -> below(x, join(x, y)) =>
+  assume ub2 = forall x -> forall y -> below(y, join(x, y)) =>
+  assume lub = forall x -> forall y -> forall z -> below(x, z) ==> below(y, z) ==> below(join(x, y), z) =>
+  assume app = forall x -> forall y -> below(meet(imp(x, y), x), y) =>
+  assume curry = forall z -> forall x -> forall y -> below(meet(z, x), y) ==> below(z, imp(x, y)) =>
+  forall p => forall q => forall r =>
+  have swap = forall x -> forall y -> below(meet(x, y), meet(y, x)) proof
+    forall x => forall y =>
+    have right = below(meet(x, y), y) proof rewrite lb2 end =>
+    have left = below(meet(x, y), x) proof rewrite lb1 end =>
+    rewrite glb end =>
+  # Each side of the join is below the left-hand side #
+  have pq_p = below(meet(p, q), p) proof rewrite lb1 end =>
+  have pq_q = below(meet(p, q), q) proof rewrite lb2 end =>
+  have q_qr = below(q, join(q, r)) proof rewrite ub1 end =>
+  have pq_qr = below(meet(p, q), join(q, r)) proof rewrite trans with y = q end =>
+  have pq_lhs = below(meet(p, q), meet(p, join(q, r))) proof rewrite glb end =>
+  have pr_p = below(meet(p, r), p) proof rewrite lb1 end =>
+  have pr_r = below(meet(p, r), r) proof rewrite lb2 end =>
+  have r_qr = below(r, join(q, r)) proof rewrite ub2 end =>
+  have pr_qr = below(meet(p, r), join(q, r)) proof rewrite trans with y = r end =>
+  have pr_lhs = below(meet(p, r), meet(p, join(q, r))) proof rewrite glb end =>
+  have rhs_lhs = below(join(meet(p, q), meet(p, r)), meet(p, join(q, r))) proof rewrite lub end =>
+  # q and r each entail p implies the right-hand side #
+  have qp_pq = below(meet(q, p), meet(p, q)) proof rewrite swap end =>
+  have pq_rhs = below(meet(p, q), join(meet(p, q), meet(p, r))) proof rewrite ub1 end =>
+  have qp_rhs = below(meet(q, p), join(meet(p, q), meet(p, r))) proof rewrite trans with y = meet(p, q) end =>
+  have q_imp = below(q, imp(p, join(meet(p, q), meet(p, r)))) proof rewrite curry end =>
+  have rp_pr = below(meet(r, p), meet(p, r)) proof rewrite swap end =>
+  have pr_rhs = below(meet(p, r), join(meet(p, q), meet(p, r))) proof rewrite ub2 end =>
+  have rp_rhs = below(meet(r, p), join(meet(p, q), meet(p, r))) proof rewrite trans with y = meet(p, r) end =>
+  have r_imp = below(r, imp(p, join(meet(p, q), meet(p, r)))) proof rewrite curry end =>
+  have qr_imp = below(join(q, r), imp(p, join(meet(p, q), meet(p, r)))) proof rewrite lub end =>
+  # so the left-hand side entails the implication and p, hence the right-hand side #
+  have lhs_qr = below(meet(p, join(q, r)), join(q, r)) proof rewrite lb2 end =>
+  have lhs_imp = below(meet(p, join(q, r)), imp(p, join(meet(p, q), meet(p, r)))) proof
+    rewrite trans with y = join(q, r) end =>
+  have lhs_p = below(meet(p, join(q, r)), p) proof rewrite lb1 end =>
+  have lhs_both = below(meet(p, join(q, r)), meet(imp(p, join(meet(p, q), meet(p, r))), p)) proof
+    rewrite glb end =>
+  have both_rhs = below(meet(imp(p, join(meet(p, q), meet(p, r))), p), join(meet(p, q), meet(p, r))) proof
+    rewrite app end =>
+  have lhs_rhs = below(meet(p, join(q, r)), join(meet(p, q), meet(p, r))) proof
+    rewrite trans with y = meet(imp(p, join(meet(p, q), meet(p, r))), p) end =>
+  at meet(p, join(q, r)) do rewrite antisym with y = join(meet(p, q), meet(p, r)) end end;
+  rewrite refl end
+in
+
+meet_distrib_join
