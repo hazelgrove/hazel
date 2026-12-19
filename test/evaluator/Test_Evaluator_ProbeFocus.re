@@ -393,6 +393,55 @@ let resolves_on_rerun = (~queued, probe_id, cell) => {
   );
 };
 
+/* The cell with its editor's zipper replaced, keeping its statics, as
+   typing does until they refresh. */
+let with_zipper = (cell: Web.CellEditor.Model.t, z: Haz3lcore.Zipper.t) => {
+  let editor = cell.editor;
+  {
+    ...cell,
+    editor: {
+      ...editor,
+      editor: {
+        ...editor.editor,
+        state: {
+          ...editor.editor.state,
+          zipper: z,
+        },
+      },
+    },
+  };
+};
+
+/* The application ids of a cell's calls to named functions. */
+let call_ids = (cell: Web.CellEditor.Model.t): list(Id.t) =>
+  Id.Map.data(cell.editor.statics.info_map)
+  |> List.filter_map(~f=Sample.Focus.cur_var_ap)
+  |> List.dedup_and_sort(~compare=Id.compare);
+
+/* Apply what a probe's pointer pin produces, as the editor does. */
+let apply_pin =
+    (
+      z: Haz3lcore.Zipper.t,
+      pin: option(Haz3lcore.ProjectorBase.external_action),
+    )
+    : Haz3lcore.Zipper.t =>
+  switch (pin) {
+  | Some(Probe(Pin(call_stack, _))) =>
+    Haz3lcore.SampleFocusPerform.toggle_pin_call(z, call_stack, None)
+  | Some(SampleFocus(a)) => Haz3lcore.SampleFocusPerform.go(z, a)
+  | Some(_) => fail("not a pin")
+  | None => fail("no pin offered")
+  };
+
+/* The step interval the current pin resolves to, if any. */
+let pinned_interval = (ed: editor, z: Haz3lcore.Zipper.t) =>
+  Haz3lcore.ProjectorInfo.pinned_interval(
+    ~sample_focus=z.refractors.sample_focus,
+    ed.dynamics,
+  );
+
+let interval_testable = option(pair(int, int));
+
 let tests = (
   "Evaluator.ProbeFocus",
   [
@@ -989,6 +1038,305 @@ let tests = (
               request_waits("while the re-run runs", cell);
               resolves_on_rerun(~queued, probe_id, cell);
             },
+        );
+      },
+    ),
+    /* UpdateResult stores the worker's result at once; its samples are
+       materialized only by the next calculate. A request must not resolve
+       (nor a pin be judged) in that calculate's first pass, which still
+       sees the previous run's samples beside a result that is not
+       pending. */
+    test_case(
+      "A delivered result's request resolves on that result's samples",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let z =
+          switch (
+            Haz3lcore.Parser.to_zipper(
+              ~root=Exp,
+              "let f = fun x -> ^^probe(x * 10) in\nf(1)",
+            )
+          ) {
+          | Some(z) => z
+          | None => fail("Failed to parse")
+          };
+        let probe_id =
+          switch (z.refractors.manuals) {
+          | [(id, _)] => id
+          | _ => fail("expected one probe")
+          };
+        let cell =
+          Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+          |> cell_calculate(~is_edited=true, ~queued)
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        /* call f(2) before f(1): the re-run's first sample is f(2)'s,
+           where the previous run's only one is f(1)'s */
+        let before_call =
+          switch (call_ids(cell)) {
+          | [ap_id] =>
+            Option.bind(
+              Haz3lcore.Move.jump_to_side_of_id(
+                Left,
+                cell_zipper(cell),
+                ap_id,
+              ),
+              ~f=Haz3lcore.Move.by_char_left,
+            )
+          | _ => None
+          };
+        let edited =
+          switch (
+            Option.bind(before_call, ~f=zipper_init =>
+              Haz3lcore.Parser.to_zipper(~root=Exp, ~zipper_init, " f(2) +")
+            )
+          ) {
+          | Some(z) =>
+            Haz3lcore.ProbePerform.set_pending_probe([probe_id], z)
+          | None => fail("Failed to edit")
+          };
+        let cell = with_zipper(cell, edited);
+        let text =
+          Web.CellEditor.Model.to_string(cell)
+          |> String.filter(~f=c => !Char.is_whitespace(c));
+        check(
+          bool,
+          "edited: " ++ text,
+          true,
+          String.is_substring(~substring="f(2)+f(1)", text),
+        );
+        let cell = cell_calculate(~is_edited=true, ~queued, cell);
+        request_waits("while the re-run runs", cell);
+        let cell = deliver(~queued, cell);
+        check(
+          bool,
+          "a delivered result is not current before its samples are",
+          false,
+          Web.CellEditor.Update.dynamics_current(
+            ~statics_mode=Normal,
+            cell.result,
+          ),
+        );
+        let cell = cell_calculate(~is_edited=false, ~queued, cell);
+        let samples =
+          Id.Map.find(Web.EvalResult.Model.dynamics(cell.result), probe_id)
+          |> Option.value(~default=[]);
+        let first =
+          switch (samples) {
+          | [first, _] => first
+          | _ => fail("expected the re-run's two samples")
+          };
+        check(
+          string,
+          "the re-run's first sample is f(2)'s",
+          "20",
+          Test_Evaluator_Probes.format_sample_value(first.value),
+        );
+        check(
+          option(testable(Sample.pp_span_ref, Sample.equal_span_ref)),
+          "the focus is on it",
+          Some(Sample.ref_of_sample(first)),
+          cell_zipper(cell).refractors.sample_focus.anchor,
+        );
+      },
+    ),
+    test_case(
+      "A dropped dead pin takes its span: a restored call stays unpinned",
+      `Quick,
+      () => {
+        let ed = load(clamp);
+        /* pin clamp(150), which a sample's span names */
+        let z = click(ed, ed.z, 1, 0);
+        let z =
+          apply_pin(
+            z,
+            Haz3lcore.ProbeProj.sample_pin(
+              ~ap_id=None,
+              List.hd_exn(samples_of(ed, probe_on_row(ed, 1))),
+            ),
+          );
+        check(
+          bool,
+          "pinned, with a span",
+          true,
+          Option.is_some(z.refractors.sample_focus.pinned_stack)
+          && Option.is_some(z.refractors.sample_focus.pinned_span),
+        );
+        let call_id =
+          switch (z.refractors.sample_focus.pinned_stack) {
+          | Some([{id, _}, ..._]) => id
+          | _ => fail("expected a call pin")
+          };
+        /* an edit removes the call: none of its samples remain */
+        let removed =
+          Id.Map.map(
+            ed.dynamics,
+            ~f=
+              List.filter(~f=(s: Sample.t) =>
+                !Id.equal(s.syntax_id, call_id)
+                && !
+                     List.mem(
+                       CallStack.ids_of_stack(s.call_stack),
+                       call_id,
+                       ~equal=Id.equal,
+                     )
+              ),
+          );
+        let z = effects(~is_edited=false, ~dynamics=removed, ed, z);
+        let unpinned = (what, z: Haz3lcore.Zipper.t) => {
+          check(
+            bool,
+            what ++ ": no pinned stack",
+            true,
+            Option.is_none(z.refractors.sample_focus.pinned_stack),
+          );
+          check(
+            bool,
+            what ++ ": no pinned span",
+            true,
+            Option.is_none(z.refractors.sample_focus.pinned_span),
+          );
+        };
+        unpinned("dead pin dropped", z);
+        /* undo brings the call back: nothing pinned matches it */
+        let z = effects(~is_edited=false, ~dynamics=ed.dynamics, ed, z);
+        unpinned("call restored", z);
+        check(
+          interval_testable,
+          "no pinned span resolves",
+          None,
+          pinned_interval(ed, z),
+        );
+      },
+    ),
+    test_case(
+      "Removing a pinned call's probe clears its span too",
+      `Quick,
+      () => {
+        let ed = load(clamp);
+        let call = probe_on_row(ed, 7);
+        let z =
+          apply_pin(
+            ed.z,
+            Haz3lcore.ProbeProj.sample_pin(
+              ~ap_id=ap_id_of(ed, call),
+              List.hd_exn(samples_of(ed, call)),
+            ),
+          );
+        check(
+          bool,
+          "pinned, with a span",
+          true,
+          Option.is_some(z.refractors.sample_focus.pinned_span),
+        );
+        let call_id =
+          switch (z.refractors.sample_focus.pinned_stack) {
+          | Some([{id, _}, ..._]) => id
+          | _ => fail("expected a call pin")
+          };
+        /* the call's probe is removed */
+        let z =
+          Haz3lcore.ProbePerform.maybe_rm_pin(
+            [call_id],
+            Haz3lcore.Zipper.update_refractors(z, r =>
+              {
+                ...r,
+                multis: {
+                  ...r.multis,
+                  ephemerals: Id.Map.remove(r.multis.ephemerals, call_id),
+                },
+              }
+            ),
+          );
+        check(
+          bool,
+          "unpinned, span and all",
+          true,
+          Option.is_none(z.refractors.sample_focus.pinned_stack)
+          && Option.is_none(z.refractors.sample_focus.pinned_span),
+        );
+      },
+    ),
+    /* Many mode shows a probe's every sample: Cmd-click pins the clicked
+       one's call, not that of the sample under the focus. */
+    test_case(
+      "Cmd-click on an application's sample pins that sample's call",
+      `Quick,
+      () => {
+        let ed = load(timer);
+        let call = probe_on_row(ed, 7);
+        let ap_id = ap_id_of(ed, call);
+        check(bool, "an application probe", true, Option.is_some(ap_id));
+        let samples = samples_of(ed, call);
+        /* the focus is on format(20); format(100) is clicked */
+        let z = click(ed, ed.z, 7, 0);
+        let clicked = List.nth_exn(samples, 2);
+        let info: Dynamics.Info.t = {
+          samples,
+          sample_focus: z.refractors.sample_focus,
+          pinned_interval: None,
+          below: PerLine,
+        };
+        check(
+          bool,
+          "the focus's sample is another",
+          true,
+          switch (Dynamics.Info.is_in(info)) {
+          | Some(s) => s.id != clicked.id
+          | None => false
+          },
+        );
+        let z =
+          apply_pin(z, Haz3lcore.ProbeProj.sample_pin(~ap_id, clicked));
+        check(
+          interval_testable,
+          "format(100) is pinned",
+          Some((clicked.step_start, clicked.step_end)),
+          pinned_interval(ed, z),
+        );
+      },
+    ),
+    test_case(
+      "Cmd-click on a function body's sample pins its enclosing call",
+      `Quick,
+      () => {
+        let ed = load(timer);
+        let line = probe_on_row(ed, 1);
+        check(
+          bool,
+          "not an application probe",
+          true,
+          Option.is_none(ap_id_of(ed, line)),
+        );
+        let samples = samples_of(ed, line);
+        /* the focus is on format(20); minutes > 60 for 100 is clicked */
+        let z = click(ed, ed.z, 1, 0);
+        let clicked = List.nth_exn(samples, 2);
+        let info: Dynamics.Info.t = {
+          samples,
+          sample_focus: z.refractors.sample_focus,
+          pinned_interval: None,
+          below: PerLine,
+        };
+        check(
+          bool,
+          "the focus's sample is another",
+          true,
+          switch (Dynamics.Info.is_in(info)) {
+          | Some(s) => s.id != clicked.id
+          | None => false
+          },
+        );
+        let z =
+          apply_pin(z, Haz3lcore.ProbeProj.sample_pin(~ap_id=None, clicked));
+        let format_100 =
+          List.nth_exn(samples_of(ed, probe_on_row(ed, 7)), 2);
+        check(
+          interval_testable,
+          "format(100) is pinned",
+          Some((format_100.step_start, format_100.step_end)),
+          pinned_interval(ed, z),
         );
       },
     ),

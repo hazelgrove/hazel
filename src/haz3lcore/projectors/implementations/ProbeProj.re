@@ -613,15 +613,6 @@ module Debug = {
     ++ Printf.sprintf("%.0f", sample.time);
 };
 
-let pin_call = (ctx: probe_ctx) =>
-  switch (ctx.ap_id, Dynamics.Info.is_in(ctx.dynamics)) {
-  | (Some(ap_id), Some(sample)) =>
-    let call_stack =
-      CallStack.extend(~callee=sample.frame, ap_id, sample.call_stack);
-    ctx.parent(Probe(Pin(call_stack, ap_id)));
-  | _ => Effect.Ignore
-  };
-
 /* Pin enclosing call: pin the call that produced the sample, the head of
  * its stack. toggle_pin_call takes the pin's span from that call; giving
  * it the sample's own span would pin just the sample's evaluation and hide
@@ -632,11 +623,34 @@ let enclosing_call_pin = (sample: Sample.t): option(Action.sample_focus) =>
   | call_stack => Some(TogglePin(call_stack, None))
   };
 
-let focus_call = (ctx: probe_ctx) =>
-  switch (
-    Option.bind(Dynamics.Info.is_in(ctx.dynamics), ~f=enclosing_call_pin)
-  ) {
-  | Some(pin) => ctx.parent(SampleFocus(pin))
+/* The pin a probe offers for one of its samples: an application probe pins
+ * the call the sample is the result of (its stack extended by the
+ * application), any other probe the call enclosing the sample. */
+let sample_pin =
+    (~ap_id: option(Id.t), sample: Sample.t): option(external_action) =>
+  switch (ap_id) {
+  | Some(ap_id) =>
+    let call_stack =
+      CallStack.extend(~callee=sample.frame, ap_id, sample.call_stack);
+    Some(Probe(Pin(call_stack, ap_id)));
+  | None =>
+    enclosing_call_pin(sample) |> Option.map(~f=pin => SampleFocus(pin))
+  };
+
+/* Pin (or unpin) [sample]'s call. Pointer actions on a sample pass that
+ * sample: in Many mode a probe shows several, and the clicked one need not
+ * be the one under the focus. */
+let pin_sample = (ctx: probe_ctx, sample: Sample.t) =>
+  switch (sample_pin(~ap_id=ctx.ap_id, sample)) {
+  | Some(pin) => ctx.parent(pin)
+  | None => Effect.Ignore
+  };
+
+/* Keyboard pin: no sample is clicked, so the probe's sample under the
+ * focus (exactly on its path) is the one pinned. */
+let pin_focused = (ctx: probe_ctx) =>
+  switch (Dynamics.Info.is_in(ctx.dynamics)) {
+  | Some(sample) => pin_sample(ctx, sample)
   | None => Effect.Ignore
   };
 
@@ -875,8 +889,7 @@ let value_view =
                      invalidating the wrapper's render-time Focus idx. */
                   ? Effect.Many([
                       Effect.Stop_propagation,
-                      Option.is_some(ctx.ap_id)
-                        ? pin_call(ctx) : focus_call(ctx),
+                      pin_sample(ctx, sample),
                     ])
                   : val_pointerdown(evt);
       }),
@@ -1101,7 +1114,7 @@ let pin_action = (ctx: probe_ctx, sample: Sample.t) => {
       Attr.on_pointerdown(_
         /* Stop propagation: Pin can reorder the refractor list, invalidating
            the wrapper's render-time Focus idx. */
-        => Effect.Many([Effect.Stop_propagation, pin_call(ctx)])),
+        => Effect.Many([Effect.Stop_propagation, pin_sample(ctx, sample)])),
     ],
     [
       text(is_pinned ? "Unpin this call" : "Pin this call"),
@@ -1119,7 +1132,7 @@ let focus_action = (ctx: probe_ctx, sample: Sample.t) => {
       ),
       Attr.on_pointerdown(_
         /* Stop propagation: see pin_action above */
-        => Effect.Many([Effect.Stop_propagation, focus_call(ctx)])),
+        => Effect.Many([Effect.Stop_propagation, pin_sample(ctx, sample)])),
     ],
     [
       text(is_focused ? "Unpin enclosing call" : "Pin enclosing call"),
@@ -1929,12 +1942,9 @@ let key_handler =
   | D("k" | "K") when key.meta == Down || key.ctrl == Down => Ignore /* Command palette (document-level hotkey) */
   | D("p") =>
     /* Pin/Unpin the indicated sample, or Focus/Unfocus for non-ap probes */
-    switch (indicated_sample(ctx), ap_id) {
-    | (Some(_), Some(_)) =>
-      Many([pin_call(ctx), Stop_propagation, Prevent_default])
-    | (Some(_), None) =>
-      Many([focus_call(ctx), Stop_propagation, Prevent_default])
-    | _ => Many([Stop_propagation, Prevent_default])
+    switch (indicated_sample(ctx)) {
+    | Some(_) => Many([pin_focused(ctx), Stop_propagation, Prevent_default])
+    | None => Many([Stop_propagation, Prevent_default])
     }
   | D("Enter") =>
     /* Step into the indicated sample */

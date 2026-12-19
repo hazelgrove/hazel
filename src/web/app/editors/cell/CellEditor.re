@@ -96,10 +96,12 @@ module Update = {
   };
 
   /* Whether the result's dynamics are the current program's, so a focus
-     request can resolve on them: no re-run is pending or streaming (with the
-     worker, the result stays pending until it answers, keeping the old
-     dynamics), and no deferred statics refresh, which would start one, is
-     waiting. */
+     request can resolve, and a pin be judged, on them: no re-run is pending
+     or streaming (with the worker, the result stays pending until it
+     answers, keeping the old dynamics), a delivered result's samples have
+     been materialized (until `calculate` does so, the dynamics are still the
+     previous evaluation's even though the result is no longer pending), and
+     no deferred statics refresh, which would start a re-run, is waiting. */
   let dynamics_current = (~statics_mode: StaticsMode.t, result): bool => {
     let statics_waiting =
       switch (statics_mode) {
@@ -107,7 +109,9 @@ module Update = {
       | Normal
       | Force => CodeWithStatics.StaticsDebounce.pending()
       };
-    !statics_waiting && !EvalResult.Model.eval_is_pending(result);
+    !statics_waiting
+    && EvalResult.Model.dynamics_materialized(result)
+    && !EvalResult.Model.eval_is_pending(result);
   };
 
   let calculate =

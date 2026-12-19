@@ -319,26 +319,29 @@ let align_to_indicated_probe =
  * library (builtin) frame ids absent from UI statics, and samples+pins both
  * come from the worker. Skipped on empty dynamics. */
 let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
-  SampleFocusPerform.update_pinned_call(z, p =>
-    switch (p) {
-    | Some(stack) when !Id.Map.is_empty(dynamics) =>
-      let pinned_ids = CallStack.ids_of_stack(stack);
-      let (head_id, tail_ids) =
-        switch (pinned_ids) {
-        | [hd, ...tl] => (Some(hd), tl)
-        | [] => (None, [])
-        };
-      let alive = (s: Sample.t) => {
-        let s_ids = CallStack.ids_of_stack(s.call_stack);
-        ListUtil.is_suffix_of(pinned_ids, s_ids)
-        || Option.equal(Id.equal, Some(s.syntax_id), head_id)
-        && List.equal(Id.equal, s_ids, tail_ids);
-      };
-      Id.Map.exists(dynamics, ~f=samples => List.exists(~f=alive, samples))
-        ? Some(stack) : None;
-    | x => x
-    }
-  );
+  Id.Map.is_empty(dynamics)
+    ? z
+    : SampleFocusPerform.drop_pin_when(
+        z,
+        stack => {
+          let pinned_ids = CallStack.ids_of_stack(stack);
+          let (head_id, tail_ids) =
+            switch (pinned_ids) {
+            | [hd, ...tl] => (Some(hd), tl)
+            | [] => (None, [])
+            };
+          let alive = (s: Sample.t) => {
+            let s_ids = CallStack.ids_of_stack(s.call_stack);
+            ListUtil.is_suffix_of(pinned_ids, s_ids)
+            || Option.equal(Id.equal, Some(s.syntax_id), head_id)
+            && List.equal(Id.equal, s_ids, tail_ids);
+          };
+          !
+            Id.Map.exists(dynamics, ~f=samples =>
+              List.exists(~f=alive, samples)
+            );
+        },
+      );
 
 /* Focus requests resolve only on dynamics of the program as it now is: not
  * in an edit's pass, which runs on the dynamics from before the edit, and not
@@ -357,6 +360,20 @@ let resolve_when_current =
   is_edited || !dynamics_current
     ? z : resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map, z);
 
+/* A pin is judged dead on the same dynamics a request resolves on: stale or
+ * partial samples (an edit's pass, a re-run still pending or streaming, a
+ * result whose samples are not yet materialized) can lack a call the
+ * program still makes. */
+let drop_dead_pin_when_current =
+    (
+      ~is_edited: bool,
+      ~dynamics_current: bool,
+      ~dynamics: Dynamics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
+  is_edited || !dynamics_current ? z : drop_dead_pin(~dynamics, z);
+
 let editor_effects =
     (
       ~is_edited: bool,
@@ -369,7 +386,7 @@ let editor_effects =
     : Zipper.t =>
   z
   |> ProbePerform.remove_colliding_probes(~syntax)
-  |> drop_dead_pin(~dynamics)
+  |> drop_dead_pin_when_current(~is_edited, ~dynamics_current, ~dynamics)
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
   |> align_to_indicated_probe(~is_edited, ~syntax)
   |> resolve_pending_focus(~dynamics)

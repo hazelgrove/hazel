@@ -114,6 +114,12 @@ module Model = {
     | ProgramResult.ResultFail(_) => false
     };
 
+  /* Whether `dynamics` are the samples of `result`. `update` stores a
+     delivered result (UpdateResult, UpdateStreamingEval) as a NewValue and
+     leaves its samples to `calculate`, which materializes them and marks the
+     result old; until then `dynamics` still hold the previous evaluation's. */
+  let dynamics_materialized = (model: t): bool => !Calc.is_new(model.result);
+
   let pending_eval_ids = (model: t): list(Id.t) =>
     eval_is_pending(model) ? model.pending_eval_ids : [];
 
