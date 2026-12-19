@@ -90,6 +90,9 @@ let is_split_point = (c: string, z: Zipper.t): bool =>
   Token.is_secondary(c)
   && z.caret == Outer
   && z.relatives.ancestors == []
+  /* A newline can split an unclosed string or quoted label. Keep the
+     fragment on the right editable until the caret has passed it. */
+  && List.for_all(snd(z.relatives.siblings), ~f=Piece.is_grout)
   && Zipper.local_missing_shards(z) == [];
 
 /* Strip trailing convex grout from a segment. This grout is the

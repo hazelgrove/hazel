@@ -192,6 +192,24 @@ let fallback_case = text =>
     },
   );
 
+let unclosed_case = (name, input) =>
+  test_case(
+    "newline in an unclosed " ++ name,
+    `Quick,
+    () => {
+      let show = Option.map(~f=Haz3lcore.MarkerParse.to_text);
+      for (pad in 0 to 99) {
+        let text = String.make(pad, ' ') ++ input;
+        let by_char = Haz3lcore.Parser.to_zipper(~root=Exp, text);
+        let segmented = Haz3lcore.Parser.to_zipper_segmented(~root=Exp, text);
+        let context = Printf.sprintf("%s with %d leading spaces", name, pad);
+        check(bool, context, true, Option.is_some(by_char));
+        check(option(string), context, show(by_char), show(segmented));
+        same_terms(context, by_char, segmented);
+      };
+    },
+  );
+
 /* Every split position: the segmented parser splits at a top-level space,
    so 0 to 99 spaces of padding in front move every top-level space of a
    program through a split. Each program is parsed once by to_zipper (it is
@@ -309,6 +327,8 @@ let tests = (
   )
   @ List.map(~f=fallback_case, fallback_shaped)
   @ [
+    unclosed_case("string", "\"abc\nx\"s\" + 1"),
+    unclosed_case("quoted label", "`abc\nx`s` = 1"),
     test_case("fresh prose", `Quick, fresh_prose),
     split_case("a binary minus", "- b"),
     split_case("an application's parentheses", "(b)"),
