@@ -9,7 +9,9 @@ module CompletionDisplay = {
 };
 
 module Model = {
+  /* Older settings include cap_undo_stack. Keep the remaining preferences. */
   [@deriving (show({with_path: false}), sexp, yojson)]
+  [@sexp.allow_extra_fields]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -149,6 +151,7 @@ module Update = {
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
+    | CapUndoStack /* Legacy log action, history is always capped. */
     | Captions
     | SecondaryIcons
     | Statics
@@ -181,8 +184,9 @@ module Update = {
     | SimpleIndication;
 
   let update = (~action, ~settings: Model.t): Updated.t(Model.t) => {
-    (
+    let next =
       switch (action) {
+      | CapUndoStack => settings
       | Statics => {
           ...settings,
           core: {
@@ -520,6 +524,8 @@ module Update = {
           ...settings,
           show_incremental_deco: !settings.show_incremental_deco,
         }
+      | SetShortcutOverrides(overrides)
+          when Poly.equal(overrides, settings.shortcut_overrides) => settings
       | SetShortcutOverrides(overrides) => {
           ...settings,
           shortcut_overrides: overrides,
@@ -528,16 +534,14 @@ module Update = {
           ...settings,
           simple_indication: !settings.simple_indication,
         }
-      }
-    )
-    |> Updated.return(
-         ~scroll=Never,
-         ~historic=
-           switch (action) {
-           | Evaluation(ShowSettings) => false
-           | _ => true
-           },
-       );
+      };
+    switch (action) {
+    | _ when phys_equal(next, settings) => Updated.return_quiet(settings)
+    | SetShortcutOverrides(_)
+    | Evaluation(ShowSettings) =>
+      Updated.return(~scroll=Never, ~historic=false, next)
+    | _ => Updated.return(~scroll=Never, next)
+    };
   };
 };
 

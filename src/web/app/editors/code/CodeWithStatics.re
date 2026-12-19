@@ -201,6 +201,9 @@ module Update = {
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      /* Inactive cells compacted by History still have the placeholder
+         when activated, after the one-shot force flag has been consumed. */
+      || phys_equal(statics, CachedStatics.empty)
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;

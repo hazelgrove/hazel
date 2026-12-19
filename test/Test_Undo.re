@@ -186,9 +186,201 @@ let model_step_historic =
   ).
     historic;
 
+let scratch = (m: History.Model.t) =>
+  switch (m.current.editors) {
+  | Scratch(s) => s
+  | _ => fail("expected Scratch")
+  };
+
+let current_cell = m => {
+  let s = scratch(m);
+  switch (List.nth_exn(s.scratchpads, s.current).kind) {
+  | Code({editor, _}) => editor
+  | Drv(_) => fail("expected a code slide")
+  };
+};
+
 let tests = (
   "Undo",
   [
+    test_case(
+      "derived shortcut overrides preserve deep redo",
+      `Quick,
+      () => {
+        let depth = History.entries_with_results + 1;
+        let m = mk_model();
+        let editors: Editors.Model.t =
+          Config({
+            current: 0,
+            configs: [(Shortcuts, current_cell(m))],
+          });
+        let page = {
+          ...m.current,
+          editors,
+          selection: Configuration(Cell(MainEditor)),
+        };
+        let edited =
+          edits(
+            {
+              ...m,
+              current: page,
+            },
+            depth,
+          );
+        let restored = repeat(edited, undo, depth);
+        let overrides = [("Undo", Some("ctrl+z"))];
+        let action: Page.Update.t =
+          Globals(Set(SetShortcutOverrides(overrides)));
+        let updated = apply(restored, action);
+        let duplicate =
+          Settings.Update.update(
+            ~settings=updated.current.globals.settings,
+            ~action=SetShortcutOverrides(overrides),
+          );
+        check(
+          bool,
+          "duplicate is quiet",
+          false,
+          duplicate.is_edit || duplicate.recalculate || duplicate.historic,
+        );
+        let updated = apply(updated, action);
+        check(
+          bool,
+          "applied overrides",
+          true,
+          Poly.equal(
+            overrides,
+            updated.current.globals.settings.shortcut_overrides,
+          ),
+        );
+        check(int, "no extra undo", 0, undo_len(updated));
+        check(int, "redo retained", depth, redo_len(updated));
+        check(
+          string,
+          "redo reaches last edit",
+          text_of(edited),
+          text_of(repeat(updated, redo, depth)),
+        );
+      },
+    ),
+    test_case(
+      "history navigation invalidates worker callbacks",
+      `Quick,
+      () => {
+        let navigate = (m, action) => {
+          WorkerClient.latest_request :=
+            Some({
+              request: {
+                request_id: 42,
+                batch: [],
+              },
+              callbacks: {
+                on_result: _ => (),
+                on_timeout: _ => (),
+                on_ack: _ => (),
+                on_stream: (_, _) => (),
+              },
+              ack_retries: 0,
+            });
+          let next = apply(m, action);
+          WorkerClient.with_latest(42, _ =>
+            fail("stale worker request survived navigation")
+          );
+          next;
+        };
+        let m = apply(mk_model(), insert("1"));
+        let _ = navigate(navigate(m, undo), redo);
+        ();
+      },
+    ),
+    test_case(
+      "a restored pending cell requests evaluation again",
+      `Quick,
+      () => {
+        let sent = ref(0);
+        let calculate = cell =>
+          CellEditor.Update.calculate(
+            ~settings=Language.CoreSettings.on,
+            ~is_edited=false,
+            ~statics_mode=Force,
+            ~queue_worker=Some(_ => incr(sent)),
+            ~stitch=Fn.id,
+            cell,
+          );
+        let pending =
+          calculate(current_cell(apply(mk_model(), insert("1"))));
+        let pending = calculate(pending);
+        check(int, "one live request", 1, sent^);
+        let _ = calculate(History.slim_cell(~drop_results=false, pending));
+        check(int, "restored request", 2, sent^);
+      },
+    ),
+    test_case(
+      "switching to an inactive compacted slide keeps its steps",
+      `Quick,
+      () => {
+        let calculate =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=false,
+            ~dynamics=false,
+          );
+        let result = (m, a) =>
+          calculate(
+            apply(m, Editors(Scratch(CellAction(ResultAction(a))))),
+          );
+        let root = m =>
+          switch (current_cell(m).result.display) {
+          | Stepper(s) => s.root
+          | Evaluation(_) => fail("expected stepper")
+          };
+        let rec forward = (s: StepperBase.step_model): StepperBase.step_action =>
+          switch (s.next_step) {
+          | Some(next) => NextStep(forward(next))
+          | None => StepForward(0)
+          };
+        let rec count = (s: StepperBase.step_model) =>
+          switch (s.next_step) {
+          | Some(next) => 1 + count(next)
+          | None => 0
+          };
+        let editor =
+          Haz3lcore.FastParse.of_text(~root=Exp, "(1 + 2) + (3 + 4)")
+          |> Option.value_exn
+          |> Haz3lcore.Zipper.unzip
+          |> Haz3lcore.Editor.Model.mk(~root=Exp)
+          |> CellEditor.Model.mk;
+        let slide =
+          ScratchMode.Scratchpad.mk_code(~name="Steps", ~editor, ());
+        /* Keep elaboration enabled while the test runs without a worker. */
+        let m = apply(mk_model(), Globals(Set(Elaborate)));
+        let m = {
+          ...m,
+          current: {
+            ...m.current,
+            editors:
+              Scratch({
+                current: 0,
+                scratchpads: [slide],
+              }),
+          },
+        };
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+        let m = result(m, ToggleStepper);
+        let m = result(m, StepperAction(forward(root(m))));
+        let steps = count(root(m));
+        check(bool, "took a step", true, steps > 0);
+        let index = scratch(m).current;
+        let other = apply(m, Editors(Scratch(AddSlide)));
+        let depth = History.entries_with_results + 1;
+        let restored = calculate(repeat(edits(other, depth), undo, depth));
+        let back =
+          calculate(
+            apply(restored, Editors(Scratch(SwitchSlide(index)))),
+          );
+        check(int, "step count after switch", steps, count(root(back)));
+      },
+    ),
     test_case(
       "undo entries don't keep syntax; it is rebuilt on restore",
       `Quick,
@@ -858,8 +1050,8 @@ let tests = (
         };
         check(
           bool,
-          "without the flag, an unedited calculate keeps the empty statics",
-          true,
+          "compacted cells also rebuild without the flag",
+          false,
           Language.Id.Map.is_empty(setup_info_map(false)),
         );
         check(

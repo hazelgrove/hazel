@@ -38,7 +38,17 @@ let slim_cell =
     statics: Haz3lcore.CachedStatics.empty,
     dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
   },
-  result: drop_results ? EvalResult.Model.drop_results(c.result) : c.result,
+  /* A pending result belongs to the live worker request. Invalidate one
+     input so calculate queues it again when this cell is restored. */
+  result:
+    drop_results
+      ? EvalResult.Model.drop_results(c.result)
+      : EvalResult.Model.eval_is_pending(c.result)
+          ? {
+            ...c.result,
+            cached_settings: Calc.Pending,
+          }
+          : c.result,
 };
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.
@@ -60,6 +70,8 @@ let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
 /* Restored entries have no statics: compute them now, not after the typing
    debounce, so types and errors don't blink off. */
 let restore = (m: Page.Model.t): Page.Model.t => {
+  /* Even a restore with fully cached results supersedes the live request. */
+  WorkerClient.cancel();
   CodeWithStatics.StaticsDebounce.force_on_next := true;
   m;
 };

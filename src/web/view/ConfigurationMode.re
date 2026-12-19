@@ -363,6 +363,7 @@ let apply_color_theme = (model: Model.t, value: Language.Exp.t): unit => {
 let perform_side_effect =
     (
       ~schedule_global: Globals.Update.t => unit,
+      ~settings: Settings.t,
       model: Model.t,
       config_type: Model.config_type,
       value: Language.Exp.t,
@@ -371,13 +372,10 @@ let perform_side_effect =
   switch (config_type) {
   | ColorScheme => apply_color_theme(model, value)
   | Shortcuts =>
-    schedule_global(
-      Set(
-        SetShortcutOverrides(
-          ShortcutConfiguration.overrides_of_value(value),
-        ),
-      ),
-    )
+    let overrides = ShortcutConfiguration.overrides_of_value(value);
+    if (!Poly.equal(overrides, settings.shortcut_overrides)) {
+      schedule_global(Set(SetShortcutOverrides(overrides)));
+    };
   };
 };
 
@@ -405,7 +403,13 @@ module Update = {
       switch (a) {
       | CellEditor.Update.ResultAction(UpdateResult(ResultOk({result, _}))) =>
         let (config_type, _) = Model.get_current_config(model);
-        perform_side_effect(~schedule_global, model, config_type, result);
+        perform_side_effect(
+          ~schedule_global,
+          ~settings,
+          model,
+          config_type,
+          result,
+        );
       // Continue with normal cell update
       | _ => ()
       };

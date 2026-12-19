@@ -44,5 +44,40 @@ let old_blob = () => {
 
 let tests = (
   "SettingsPanel",
-  [test_case("settings saved before the panel load", `Quick, old_blob)],
+  [
+    test_case("settings saved before the panel load", `Quick, old_blob),
+    test_case(
+      "legacy undo preference preserves instructor settings",
+      `Quick,
+      () => {
+        let saved = {
+          ...Settings.Model.init,
+          instructor_mode: true,
+          captions: false,
+        };
+        let legacy: Sexplib.Sexp.t =
+          switch (Settings.Model.sexp_of_persistent(saved)) {
+          | List(fields) =>
+            List([List([Atom("cap_undo_stack"), Atom("true")]), ...fields])
+          | Atom(_) => fail("expected a settings record")
+          };
+        let loaded =
+          Settings.Store.deserialize(
+            Sexplib.Sexp.to_string(legacy),
+            Settings.Model.init,
+          );
+        check(bool, "instructor mode", true, loaded.instructor_mode);
+        check(bool, "captions", false, loaded.captions);
+        let action = Settings.Update.t_of_sexp(Atom("CapUndoStack"));
+        let replay = Settings.Update.update(~action, ~settings=loaded);
+        check(
+          bool,
+          "obsolete toggle ignored",
+          true,
+          phys_equal(replay.model, loaded),
+        );
+        check(bool, "no history entry", false, replay.historic);
+      },
+    ),
+  ],
 );
