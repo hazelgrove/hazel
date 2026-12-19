@@ -49,7 +49,7 @@ echo "== case 3: update_definition at revision 0 fills the hole =="
 echo "== case 4: stale expected_revision 0 is refused; look shows revision 1 unchanged =="
 session "$DIR/room.hz" "$DIR/conflict.ndjson"
 
-echo "== case 5: expected_revision \"next\" is accepted without counting =="
+echo "== case 5: expected_revision \"next\" follows the live revision (r0, then r1) =="
 session "$DIR/room.hz" "$DIR/next.ndjson"
 
 echo "== case 6: a nested hole is open but not addressable by name =="
