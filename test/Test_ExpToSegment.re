@@ -1159,9 +1159,47 @@ let defensive_idempotence_test = (name: string, input: string) =>
     }
   });
 
+let singleton_parameter_test = input =>
+  test_case(
+    input,
+    `Quick,
+    () => {
+      let parse = MenhirParser.Interface.parse_program;
+      let ast = parse(input);
+      let printed =
+        MenhirParser.Conversion.Exp.of_menhir_ast(ast)
+        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+        |> editable_print;
+      check(
+        bool,
+        "same Menhir AST",
+        true,
+        MenhirParser.AST.equal_exp(ast, parse(printed)),
+      );
+    },
+  );
+
 let defensive_idempotence_tests = (
   "Defensive Print Idempotence",
   [
+    singleton_parameter_test("fun x : (a=Int,) -> x"),
+    singleton_parameter_test("fun x : (_=Int,) -> x"),
+    test_case(
+      "Recovered dot operand",
+      `Quick,
+      () => {
+        let print = input =>
+          Parser.to_term(input, ~root=Exp)
+          |> Option.value_exn
+          |> editable_print;
+        let input = "x.(y)";
+        let once = print(input);
+        let twice = print(once);
+        check(string, "single parens", "x. (y)", once);
+        check(string, "second", once, twice);
+        check(string, "third", once, print(twice));
+      },
+    ),
     defensive_idempotence_test(
       {|Forall with list-type ascription|},
       {|forall x:[Int] -> x == x|},

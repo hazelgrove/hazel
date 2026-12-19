@@ -95,7 +95,7 @@ let rec cats = (docs: list(doc)): doc =>
 
 /* === Width computation === */
 
-let rec piece_width = (p: Piece.t): int =>
+let rec piece_width = (~ignore_whitespace=false, p: Piece.t): int =>
   switch (p) {
   | Tile(t) =>
     /* Use effective_label to only count tokens for present shards.
@@ -109,17 +109,29 @@ let rec piece_width = (p: Piece.t): int =>
       );
     let children_w =
       List.fold_left(
-        ~f=(acc, child) => acc + segment_flat_width(child),
+        ~f=
+          (acc, child) =>
+            acc + segment_flat_width(~ignore_whitespace, child),
         ~init=0,
         t.children,
       );
     label_w + children_w;
   | Grout(_) => 1
+  /* Nested children still contain the input indentation. Only content
+     contributes to the packing estimate, just as at the outer level. */
+  | Secondary(s)
+      when
+        ignore_whitespace
+        && (Secondary.is_space(s) || Secondary.is_linebreak(s)) => 0
   | Secondary(s) => Secondary.length(s)
   | Projector(_) => 10
   }
-and segment_flat_width = (seg: Segment.t): int =>
-  List.fold_left(~f=(acc, p) => acc + piece_width(p), ~init=0, seg);
+and segment_flat_width = (~ignore_whitespace=false, seg: Segment.t): int =>
+  List.fold_left(
+    ~f=(acc, p) => acc + piece_width(~ignore_whitespace, p),
+    ~init=0,
+    seg,
+  );
 
 /* === Greedy layout algorithm (Lindig-style for strict evaluation) === */
 
@@ -534,13 +546,26 @@ let is_right_convex = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Split pieces at the next case rule tile */
-let split_at_next_rule =
-    (pieces: list(Piece.t)): (list(Piece.t), list(Piece.t)) => {
+let would_glom = (left, right) =>
+  switch (
+    SpaceNormalize.last_token(left),
+    SpaceNormalize.first_token(right),
+  ) {
+  | (Some(l), Some(r)) => SpaceNormalize.would_glom(l, r)
+  | _ => false
+  };
+
+/* Standalone comments immediately before a rule belong on their own
+   lines, outside the scrutinee or the preceding rule's body group. */
+let split_at_next_rule = (pieces: list(Piece.t)) => {
   let rec go = (body_rev, pieces) =>
     switch (pieces) {
-    | [] => (List.rev(body_rev), [])
-    | [p, ..._] when Piece.is_case_rule(p) => (List.rev(body_rev), pieces)
+    | [] => (List.rev(body_rev), [], [])
+    | [p, ..._] when Piece.is_case_rule(p) =>
+      let (comments_rev, body_rev) =
+        List.split_while(body_rev, ~f=is_comment);
+      let (trailing, standalone) = absorb_comments(List.rev(comments_rev));
+      (List.rev_append(body_rev, trailing), standalone, pieces);
     | [p, ...rest] => go([p, ...body_rev], rest)
     };
   go([], pieces);
@@ -566,6 +591,11 @@ let split_at_comma =
 /* === Doc construction from segment content === */
 
 let piece_doc = (p: Piece.t): doc => Piece(p, piece_width(p));
+
+let before_rule = comments =>
+  List.fold_left(comments, ~init=HardBreak, ~f=(acc, c) =>
+    cats([acc, piece_doc(c), HardBreak])
+  );
 
 /* Build doc for a piece followed by trailing comments (Space-separated) */
 let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
@@ -710,11 +740,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
      on its keyword's line and every rule starts a line. */
   let rules_doc = (rules: Segment.t): doc =>
     switch (split_at_next_rule(strip_whitespace(rules))) {
-    | (_, []) => child_doc(s, rules)
-    | (scrut, rules) =>
+    | (_, _, []) => child_doc(s, rules)
+    | (scrut, comments, rules) =>
       cats([
         Group(segment_to_doc(s, scrut)),
-        HardBreak,
+        before_rule(comments),
         segment_to_doc(s, rules),
       ])
     };
@@ -1191,25 +1221,53 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
       when !List.is_empty(t.children) && Piece.is_semi(semi) =>
     seg_finish(acc_rev, build_tile_doc(s, t, [semi, ...rest]))
 
+  /* Case rule (|...=>): group rule with its body, HardBreak between rules
+     so case rules always appear on separate lines */
+  | [p, ...rest] when Piece.is_case_rule(p) =>
+    let (body, comments, remaining) = split_at_next_rule(rest);
+    let body_doc =
+      switch (body) {
+      | [] => Empty
+      | _ =>
+        Nest(indent_unit, cats([Break, Group(segment_to_doc(s, body))]))
+      };
+    let rule_doc = Group(cats([piece_doc(p), body_doc]));
+    switch (remaining) {
+    | [] => seg_finish(acc_rev, rule_doc)
+    | _ =>
+      seg_loop(
+        s,
+        [Cat(rule_doc, before_rule(comments)), ...acc_rev],
+        remaining,
+      )
+    };
+
   /* Semicolon sequence with a multi-piece item: the item is an
      independent layout group, so hard breaks after later semis can't
      force it to explode. (Without this, the first tile's body-doc
      swallows the whole remaining item list.) */
-  | _ when Option.is_some(split_at_semi_multi(pieces)) =>
-    let (item, semi, after) = Option.value_exn(split_at_semi_multi(pieces));
-    seg_finish(
-      acc_rev,
-      cats([
-        Group(segment_to_doc(s, item)),
-        piece_doc(semi),
-        switch (after) {
-        | [] => Empty
-        | _ =>
-          cats([s.soft_semis ? Break : HardBreak, semi_tail_doc(s, after)])
-        },
-      ]),
-    );
+  | _ =>
+    switch (split_at_semi_multi(pieces)) {
+    | None => seg_item(s, acc_rev, pieces)
+    | Some((item, semi, after)) =>
+      seg_finish(
+        acc_rev,
+        cats([
+          Group(segment_to_doc(s, item)),
+          piece_doc(semi),
+          switch (after) {
+          | [] => Empty
+          | _ =>
+            cats([s.soft_semis ? Break : HardBreak, semi_tail_doc(s, after)])
+          },
+        ]),
+      )
+    }
+  }
 
+and seg_item = (s, acc_rev, pieces) =>
+  switch (pieces) {
+  | [] => seg_finish(acc_rev, Empty)
   /* Piece followed by semicolon: keep semi with left operand; break is
      soft inside braces (soft_semis), hard at top level. A final semi-less
      tail gets its own Group (semi_tail_doc, inlined to keep the semi
@@ -1253,25 +1311,11 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     | _ => seg_loop(s, [Cat(left, Break), ...acc_rev], rest_after)
     };
 
-  /* Case rule (|...=>): group rule with its body, HardBreak between rules
-     so case rules always appear on separate lines */
-  | [p, ...rest] when Piece.is_case_rule(p) =>
-    let (body, remaining) = split_at_next_rule(rest);
-    let body_doc =
-      switch (body) {
-      | [] => Empty
-      | _ =>
-        Nest(indent_unit, cats([Break, Group(segment_to_doc(s, body))]))
-      };
-    let rule_doc = Group(cats([piece_doc(p), body_doc]));
-    switch (remaining) {
-    | [] => seg_finish(acc_rev, rule_doc)
-    | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
-    };
-
-  /* Dot accessor: keep tight, no space or break */
+  /* Keep dot access tight unless the lexer would merge the tokens. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
-    seg_loop(s, [Cat(piece_doc(p), piece_doc(op)), ...acc_rev], rest)
+    let gap = would_glom(p, op) ? Space : Empty;
+    let left = cats([segment_to_doc(s, [p]), gap, piece_doc(op)]);
+    seg_loop(s, [left, ...acc_rev], rest);
 
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,
@@ -1377,9 +1421,11 @@ and build_infix_chain_doc =
         }
       );
     let is_comma_chain = List.exists(~f=no_fill, operators);
+    let operand_width = seg =>
+      segment_flat_width(~ignore_whitespace=true, seg);
     let chain_w =
       List.fold_left(
-        ~f=(acc, seg) => acc + segment_flat_width(seg) + 1,
+        ~f=(acc, seg) => acc + operand_width(seg) + 1,
         ~init=
           List.fold_left(
             ~f=(acc, op) => acc + piece_width(op) + 1,
@@ -1395,7 +1441,7 @@ and build_infix_chain_doc =
         List.fold_left(
           ~f=
             ((acc, line_w), (op, operand)) => {
-              let step_w = piece_width(op) + segment_flat_width(operand) + 2;
+              let step_w = piece_width(op) + operand_width(operand) + 2;
               let operand_doc = Group(segment_to_doc(s, operand));
               line_w + step_w > budget
                 ? (
@@ -1407,7 +1453,7 @@ and build_infix_chain_doc =
                   line_w + step_w,
                 );
             },
-          ~init=(first_doc, segment_flat_width(first)),
+          ~init=(first_doc, operand_width(first)),
           steps,
         );
       doc;
@@ -1493,10 +1539,12 @@ let tighten_applications = (outputs: list(output)): list(output) => {
         when is_right_convex(prev) && is_paren_or_bracket(next) =>
       go([OPiece(prev), ...acc], [OPiece(next), ...rest])
     /* Remove space before dot */
-    | [OPiece(prev), OSpace, OPiece(dot), ...rest] when Piece.is_dot(dot) =>
+    | [OPiece(prev), OSpace, OPiece(dot), ...rest]
+        when Piece.is_dot(dot) && !would_glom(prev, dot) =>
       go([OPiece(prev), ...acc], [OPiece(dot), ...rest])
     /* Remove space after dot */
-    | [OPiece(dot), OSpace, OPiece(next), ...rest] when Piece.is_dot(dot) =>
+    | [OPiece(dot), OSpace, OPiece(next), ...rest]
+        when Piece.is_dot(dot) && !would_glom(dot, next) =>
       go([OPiece(dot), ...acc], [OPiece(next), ...rest])
     | [out, ...rest] => go([out, ...acc], rest)
     | [] => List.rev(acc)

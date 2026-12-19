@@ -235,6 +235,84 @@ let delimiter_tests = [
 /* === Case expressions === */
 
 let case_tests = [
+  test_case(
+    "Infix fill ignores incoming case indentation",
+    `Quick,
+    () => {
+      let format = format_seg(~width=36);
+      let once = format("x + case s | _ => a; b end + y");
+      check(string, "full format fixed point", once, format(once));
+    },
+  ),
+  test_case(
+    "Dot after type application",
+    `Quick,
+    () => {
+      let input = "f@<Int> . x";
+      let printed = format_seg(input);
+      check(string, "keep tokens separate", "f@<Int> .x", printed);
+      let parse = MenhirParser.Interface.parse_program;
+      check(
+        bool,
+        "same Menhir AST",
+        true,
+        MenhirParser.AST.equal_exp(parse(input), parse(printed)),
+      );
+    },
+  ),
+  test_format_seg(
+    ~name="Standalone comments before and between rules",
+    ~input={|case s
+# next #
+| 0 => 0
+# fallback #
+| _ => 1 end|},
+    ~expected={|case s
+  # next #
+| 0 => 0
+  # fallback #
+| _ => 1
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Case before dot still breaks rules",
+    ~input="case s | _ => r end.x",
+    ~expected={|case s
+| _ => r
+end.x|},
+    (),
+  ),
+  test_case(
+    "Long case rule list",
+    `Quick,
+    () => {
+      /* Exercise the rule loop without making the parser build a huge case. */
+      open PrettySegment;
+      let input =
+        Parser.to_segment("case s | _ => x end", ~root=Exp)
+        |> Option.value_exn;
+      let rule =
+        switch (strip_whitespace(input)) {
+        | [Tile({children: [child], _})] =>
+          let (_, _, rules) = split_at_next_rule(strip_whitespace(child));
+          rules;
+        | _ => Alcotest.fail("Expected a case tile")
+        };
+      let rules = List.init(2000, ~f=_ => rule) |> List.concat;
+      let doc = segment_to_doc(default_settings, rules);
+      let output = layout(80, 0, [(0, Breaking, doc)]);
+      let breaks =
+        List.count(
+          output,
+          ~f=
+            fun
+            | ONewline => true
+            | _ => false,
+        );
+      check(int, "one line per rule", 1999, breaks);
+    },
+  ),
   test_format(
     ~name="Case always breaks rules",
     ~input={|case x | 0 => "zero" | 1 => "one" end|},

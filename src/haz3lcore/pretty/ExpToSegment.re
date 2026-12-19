@@ -376,9 +376,12 @@ let external_precedence_typ = (tp: Typ.t) =>
    With Structural: never add parens here; only explicit Parens nodes in the term are emitted.
    A term that is already Parens is never wrapped again, even at
    Precedence.max, or every parse/print round trip would add a layer. */
-let is_parens = (exp: Exp.t): bool =>
+let rec is_parens = (exp: Exp.t): bool =>
   switch (Exp.term_of(exp)) {
   | Parens(_) => true
+  /* A recovered operand prints transparently unless it carries an operator. */
+  | MultiHole([Exp(e)]) when op_lexeme(exp.annotation) == None =>
+    is_parens(e)
   | _ => false
   };
 
