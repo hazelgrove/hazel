@@ -211,6 +211,12 @@ let len : L(Int) -> Int =
 len(Cons(1, Cons(2, Nil)))|},
       )
     ),
+    test_case("case on a curried recursive family", `Quick, () =>
+      parse_and_evaluate_test(
+        {|1|},
+        {|type R = abs a -> abs b -> + Nil + Cons(a, b, R(a)(b)) in let r : R(Int)(Bool) = Cons(1, true, Nil) in case r | Nil => 0 | Cons(n, _, _) => n end|},
+      )
+    ),
     test_case("case on a non-uniform recursive type", `Quick, () =>
       parse_and_evaluate_test(
         {|(true, 1)|},
@@ -545,6 +551,11 @@ let g = fun (y : T) -> y in
           "IntEither(MyFn) partial alias (2254/F36)",
           {|type IntEither(b) = Either(Int, b) in type MyFn = Int -> Int in let x : IntEither(MyFn) = L(1) in (x : ?) == (L(1) : ?)|},
           {|let x : Either(Int, Int -> Int) = L(1) in (x : ?) == (L(1) : ?)|},
+        );
+        check_matches_unaliased(
+          "Flip through extended modules",
+          {|module M1 = { type Flip(a, b) = Either(b, a) } in module M2 = { type Foo = Int } in type MyFn = Int -> Int in let x : (M1 ... M2).Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
+          {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
         );
         check_matches_unaliased(
           "Flip(Int, MyFn) reordering alias (2254/F36)",

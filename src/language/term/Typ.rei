@@ -257,6 +257,9 @@ let typabs_binders: t => (list(list(TPat.t)), t);
    function (looking through parens). */
 let beta: (t, t) => option(t);
 
+/* The Rec at the head of zero or more type applications. */
+let recursive_head: t => option(t);
+
 /* One unfolding of a higher-kinded recursive family at an argument. */
 let unfold_family: t => option(t);
 

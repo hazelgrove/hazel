@@ -16,12 +16,11 @@ let head_of_whnf = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
     | None => ty
     }
   /* likewise a recursive family at an argument, one unfolding at a time */
-  | TypParamAp({term: Rec(_), _}, _) =>
+  | TypParamAp(_) =>
     switch (unfold_family(ty)) {
     | Some(ty) => weak_head_normalize(ctx, ty)
     | None => ty
     }
-  | TypParamAp(_)
   | TypAbs(_)
   | TypTuple(_)
   | Unknown(_)

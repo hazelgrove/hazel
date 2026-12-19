@@ -337,8 +337,8 @@ let rec unfold_to_owner =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
-    | ProdExtension(_)
     | Sig(_) => ty
+    | ProdExtension(_, _) => Typ.weak_head_normalize(ctx, ty)
     };
   };
 
@@ -406,17 +406,19 @@ let is_poly = (ty: Typ.t): bool =>
    otherwise falls back to `Unknown(Internal)` for each argument without
    stealing arguments from unrelated expected types. */
 let instantiation_args_for =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): list(Typ.t) =>
+    (~allow_poly=true, ctx: Ctx.t, name: Constructor.t, ana: Typ.t)
+    : list(Typ.t) =>
   switch (lookup_ctr_for_ana(ctx, name, ana)) {
   | Some({typ, _}) when schema_arity(typ) > 0 =>
     let arity = schema_arity(typ);
     let fallback = () =>
       List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
     switch (Ctx.result_head_name_of(typ)) {
-    | None => is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
+    | None =>
+      allow_poly && is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
     | Some(owner) =>
       let ana_head = unfold_to_owner(ctx, ~owner, ana);
-      if (is_poly(ana_head)) {
+      if (allow_poly && is_poly(ana_head)) {
         [];
       } else {
         let target = result_of_arrow_to_owner(ctx, ~owner, ana_head);

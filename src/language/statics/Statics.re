@@ -4295,7 +4295,12 @@ and upat_to_info_map =
         | (None, Poly(binder, body)) =>
           let binders = TPat.binders_of(binder);
           let args =
-            ConstructorStaticsHelpers.instantiation_args_for(ctx, ctr, ana);
+            ConstructorStaticsHelpers.instantiation_args_for(
+              ~allow_poly=false,
+              ctx,
+              ctr,
+              ana,
+            );
           List.length(args) == List.length(binders)
             ? Typ.subst_many(args, binders, body) : syn_ctr;
         | _ => syn_ctr

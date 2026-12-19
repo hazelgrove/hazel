@@ -108,6 +108,44 @@ let has_mark = (expected: Mark.t, marks: list(Mark.t)): bool =>
 let tests = (
   "Statics.ParameterizedTypes",
   [
+    test_case("growing recursive record stops implicit wrapping", `Quick, () =>
+      check(
+        bool,
+        "mismatch",
+        false,
+        List.is_empty(
+          static_errors(
+            {|type R(a) = (x=R([a])) in let r : R(Int) = 1 in r|},
+          ),
+        ),
+      )
+    ),
+    test_case(
+      "constructor patterns cannot match polymorphic values", `Quick, () =>
+      check(
+        bool,
+        "mismatch",
+        false,
+        List.is_empty(
+          static_errors(
+            {|let x : poly a -> Option(a) = typfun a -> None in case x | None => 1 | _ => 0 end|},
+          ),
+        ),
+      )
+    ),
+    test_case("curried recursive family is exhaustively matched", `Quick, () =>
+      check(
+        list(testable_issue),
+        "Static Errors",
+        [],
+        List.map(
+          ~f=ms => Marks([ms]),
+          static_errors(
+            {|type R = abs a -> abs b -> + Nil + Cons(a, b, R(a)(b)) in let r : R(Int)(Bool) = Cons(1, true, Nil) in case r | Nil => 0 | Cons(n, _, _) => n end|},
+          ),
+        ),
+      )
+    ),
     /* A constructor pattern on an unannotated scrutinee is used at unknown
        type arguments, as `Some` was before `Option` was parameterized. */
     test_case(

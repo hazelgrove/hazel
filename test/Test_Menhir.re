@@ -1384,6 +1384,31 @@ let shrink_and_convert_group = {
   (
     "MenhirParser.ShrinkAndConvert",
     [
+      test_case(
+        "Shrinking a type application keeps argument tuples in place",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let fn = TypVar("F");
+          let args = TypTuple([BoolType, StringType, FloatType]);
+          let candidates = shrinks(shrink_typ, TypParamAp(fn, args));
+          check(
+            bool,
+            "can drop the application",
+            true,
+            List.mem(candidates, fn, ~equal=equal_typ),
+          );
+          List.iter(
+            candidates,
+            ~f=
+              fun
+              | TypTuple(_) => fail("bare argument tuple")
+              | TypParamAp(_, TypTuple([] | [_])) =>
+                fail("short argument tuple")
+              | _ => (),
+          );
+        },
+      ),
       /* A shrinker that yields its own input never stops shrinking. */
       test_case(
         "Shrinking ExplicitNonlabel ends",

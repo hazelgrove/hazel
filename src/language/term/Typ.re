@@ -1860,19 +1860,28 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | _ => None
   };
 
-/* One unfolding of a higher-kinded recursive family at an argument:
-   `(rec L -> abs a -> body)(arg)` becomes `body[(rec L -> …)/L][arg/a]`.
-   Exactly one step, so a non-uniformly recursive family (`L((Int, a))` in
-   its own body) is never expanded further. None when `ty` is not such an
-   application or the family is non-contractive. */
-let unfold_family = (ty: t): option(t) =>
-  switch (term_of(ty)) {
-  | TypParamAp(fn, arg) =>
-    switch (term_of(fn)) {
-    | Rec(tp, body) when Option.is_none(non_contractive(fn)) =>
-      beta(subst(fn, tp, body), arg)
+/* Keep argument groups intact: R(a, b)(c) has two beta steps. */
+let recursive_spine = (ty: t) => {
+  let rec go = (ty, args) =>
+    switch (term_of(ty)) {
+    | TypParamAp(fn, arg) => go(fn, [arg, ...args])
+    | Rec(_) => Some((ty, args))
     | _ => None
-    }
+    };
+  go(ty, []);
+};
+
+let recursive_head = ty => Option.map(recursive_spine(ty), ~f=fst);
+
+/* Unroll the head just once, even when the body is non-uniformly
+   recursive. Only consume the arguments already present on the spine. */
+let unfold_family = (ty: t): option(t) =>
+  switch (recursive_spine(ty)) {
+  | Some(({term: Rec(tp, body), _} as fn, [_, ..._] as args))
+      when Option.is_none(non_contractive(fn)) =>
+    List.fold(args, ~init=Some(subst(fn, tp, body)), ~f=(acc, arg) =>
+      Option.bind(acc, ~f=fn => beta(fn, arg))
+    )
   | _ => None
   };
 let fast_equal = Equality.semantic.typ;
@@ -2366,6 +2375,15 @@ let rec meet =
       let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
       equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
     };
+  let same_family = (fn1, fn2) =>
+    switch (recursive_head(fn1), recursive_head(fn2)) {
+    | (Some(r1), Some(r2)) => fast_equal(r1, r2)
+    | _ => false
+    };
+  let through_family = (family, other, continue) =>
+    List.length(seen) > max_family_unfoldings
+      ? None
+      : through_unrolling(~unroll=unfold_family, family, other, continue);
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
   | (_, Projector(_, ty2)) => meet'(ty1, ty2)
@@ -2410,25 +2428,14 @@ let rec meet =
      both sides would never stop for a non-uniform family); against
      anything else it meets through one unfolding, like a `Rec`, with a
      depth bound for the same reason. */
-  | (
-      TypParamAp({term: Rec(_), _} as r1, a1),
-      TypParamAp({term: Rec(_), _} as r2, a2),
-    )
-      when fast_equal(r1, r2) =>
+  | (TypParamAp(f1, a1), TypParamAp(f2, a2)) when same_family(f1, f2) =>
+    let* f = meet'(f1, f2);
     let+ a = meet'(a1, a2);
-    TypParamAp(r1, a) |> temp;
-  | (TypParamAp({term: Rec(_), _}, _), _)
-  | (_, TypParamAp({term: Rec(_), _}, _))
-      when List.length(seen) > max_family_unfoldings =>
-    None
-  | (TypParamAp({term: Rec(_), _}, _), _) =>
-    through_unrolling(~unroll=unfold_family, ty1, ty2, (~seen, ty1') =>
-      meet(~seen, ctx, ty1', ty2)
-    )
-  | (_, TypParamAp({term: Rec(_), _}, _)) =>
-    through_unrolling(~unroll=unfold_family, ty2, ty1, (~seen, ty2') =>
-      meet(~seen, ctx, ty1, ty2')
-    )
+    TypParamAp(f, a) |> temp;
+  | (TypParamAp(_), _) when Option.is_some(recursive_head(ty1)) =>
+    through_family(ty1, ty2, (~seen, ty1') => meet(~seen, ctx, ty1', ty2))
+  | (_, TypParamAp(_)) when Option.is_some(recursive_head(ty2)) =>
+    through_family(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
   /* Any other application reduces by beta (`weak_head_normalize`), a
      hole applied to arguments to a hole; one that is stuck (its callee a
      type variable) meets only an application of the same shape. */
@@ -2606,7 +2613,7 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   /* A higher-kinded recursive family at an argument: one unfolding
      exposes its sum, whose payloads refer back to the family at their
      own (possibly different, for non-uniform recursion) arguments. */
-  | TypParamAp({term: Rec(_), _}, _) =>
+  | TypParamAp(_) =>
     let rec sum_of = (ty: t) =>
       switch (term_of(ty)) {
       | Parens(ty) => sum_of(ty)

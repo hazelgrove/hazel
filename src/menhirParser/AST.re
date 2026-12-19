@@ -692,6 +692,25 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                 PolyType(tp, t);
               },
               {
+                let* tp = gen_tpat_binder;
+                let+ t = self(n - 1);
+                TypAbsType(tp, t);
+              },
+              {
+                /* TypTuple is only concrete syntax inside an application. */
+                let* arity = int_range(1, Int.min(4, n));
+                let size = (n - 1) / (arity + 1);
+                let* fn = self(size);
+                let+ args = list_size(return(arity), self(size));
+                TypParamAp(
+                  fn,
+                  switch (args) {
+                  | [arg] => arg
+                  | _ => TypTuple(args)
+                  },
+                );
+              },
+              {
                 /* `Rec` doesn't accept tuple binders surface-side
                    (it's an internal-only form for recursive type
                    bodies). Stick with plain Var/hole binders. */
@@ -1431,7 +1450,12 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(ArrowType(t1, shrunk2));
           }
         | TypParamAp(t1, t2) =>
-          of_list([t1, t2])
+          of_list(
+            switch (t2) {
+            | TypTuple(args) => [t1, ...args]
+            | _ => [t1, t2]
+            },
+          )
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(TypParamAp(shrunk1, t2));
@@ -1443,6 +1467,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | TypTuple(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
           switch (shrunk) {
+          | [] => Iter.empty
           | [x] => Iter.return(x)
           | _ => return(TypTuple(shrunk))
           };
