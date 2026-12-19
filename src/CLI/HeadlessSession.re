@@ -203,17 +203,15 @@ let tool_catalog = revision =>
         ),
         tool(
           ~name="insert_before",
-          ~args=["code", "path?"],
-          ~effect=
-            "Insert code before a path, or at the program boundary when path is omitted.",
-          ~example="step with code and optional path",
+          ~args=["path", "code"],
+          ~effect="Insert code before the binding at a path.",
+          ~example="step with path and code",
         ),
         tool(
           ~name="insert_after",
-          ~args=["code", "path?"],
-          ~effect=
-            "Insert code after a path, or at the program boundary when path is omitted.",
-          ~example="step with code and optional path",
+          ~args=["path", "code"],
+          ~effect="Insert code after the binding at a path.",
+          ~example="step with path and code",
         ),
         tool(
           ~name="delete_body",
@@ -256,6 +254,20 @@ let apply_tool = (~revision, ~tool, ~args, zipper) => {
             ),
           )
         };
+      | Action(InsertAtProgramBoundary(_, _)) =>
+        /* CompositionUtils maps a missing path to this action, whose only
+           implementation lives in the web agent handler (caret to the
+           program boundary, then paste); CompositionGo — the headless
+           path — has no boundary insertion.  Refuse it explicitly instead
+           of falling into unsupported_action. */
+        `Refused(
+          refusal(
+            ~revision,
+            ~code="invalid_tool_call",
+            ~message=
+              "insert_before and insert_after require a `path` (a binding's name path); the headless session has no program-boundary insertion",
+          ),
+        )
       | Failure(message) =>
         `Refused(refusal(~revision, ~code="invalid_tool_call", ~message))
       | _ =>

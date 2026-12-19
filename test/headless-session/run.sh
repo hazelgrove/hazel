@@ -86,3 +86,6 @@ python3 "$DIR/stream_test.py" "$CLI_JS" "$POLYFILL"
 
 echo "== case 14: a non-terminating program is bounded, the session continues =="
 session "$DIR/room_loop.hz" "$DIR/loop.ndjson"
+
+echo "== case 15: insert_before/insert_after without a path are refused with invalid_tool_call =="
+session "$DIR/room.hz" "$DIR/insert.ndjson"
