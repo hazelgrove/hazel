@@ -145,12 +145,61 @@ let cancel = (): unit => {
   latest_request := None;
 };
 
+/* Main starts the worker at page load (see there); get_worker also creates
+   it on first use if nothing has yet. Not at module init: the test binary
+   links this module (via ScratchMode) under node, where Worker doesn't
+   exist. */
+let worker_ref:
+  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
+  ref(None);
+
+let retire_worker = () =>
+  switch (worker_ref.contents) {
+  | None => ()
+  | Some(w) =>
+    w##terminate;
+    worker_ref.contents = None;
+    retired_coverage := worker_coverage();
+    live_coverage := None;
+    EvalMetrics.incr_restarts();
+  };
+
+/* Without a decoded request_id the channel is unusable. Stop its timers and
+ * deliver an error to every waiting cell. The next request gets a new worker. */
+let fail_worker = message => {
+  retire_worker();
+  switch (latest_request^) {
+  | None => Firebug.console##error(Js.string(message))
+  | Some(latest) =>
+    cancel();
+    EvalMetrics.record_failure(~id=latest.request.request_id);
+    let error = Error(Language.ProgramResult.UnknownException(message));
+    latest.callbacks.on_result(
+      List.map(latest.request.batch, ~f=((key, _)) => (key, error)),
+    );
+  };
+};
+
 let setup_worker_message_handler = worker => {
+  /* A queued error from a retired worker must not fail its successor. */
+  let fail = message =>
+    if (Option.exists(worker_ref^, ~f=phys_equal(worker))) {
+      fail_worker(message);
+    };
+  /* Older workers may throw on an unfamiliar encoding before sending an Ack.
+   * A script load failure can also fire this event without a message field. */
+  worker##.onerror :=
+    Dom.handler(_ => {
+      fail("Evaluation worker failed. Try reloading the page.");
+      Js._true;
+    });
   worker##.onmessage :=
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
+      | exception exn => fail(decode_error("response", exn))
+      | ServerMessage.DecodeError(message) => fail(message)
       | ServerMessage.Ack({request_id}) =>
         /* Liveness only — reuse tinting arrives next via ReusePlan. */
         with_latest(request_id, _ => clear_timer(ack_timeout_id))
@@ -186,14 +235,6 @@ let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
     worker;
   };
 
-/* Main starts the worker at page load (see there); get_worker also creates
-   it on first use if nothing has yet. Not at module init: the test binary
-   links this module (via ScratchMode) under node, where Worker doesn't
-   exist. */
-let worker_ref:
-  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
-  ref(None);
-
 let get_worker = () =>
   switch (worker_ref.contents) {
   | Some(w) => w
@@ -204,13 +245,7 @@ let get_worker = () =>
   };
 
 let restart_worker = (): unit => {
-  EvalMetrics.incr_restarts();
-  switch (worker_ref.contents) {
-  | Some(w) => w##terminate
-  | None => ()
-  };
-  retired_coverage := worker_coverage();
-  live_coverage := None;
+  retire_worker();
   worker_ref.contents = Some(init_worker());
 };
 

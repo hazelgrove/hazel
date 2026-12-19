@@ -88,7 +88,9 @@ module ServerMessage = {
     | Result(result)
     /* The worker's coverage counters so far, after each Result; see
      * CoverageHook. */
-    | Coverage(string);
+    | Coverage(string)
+    /* A malformed request has no trustworthy request_id. */
+    | DecodeError(string);
 };
 
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
@@ -174,10 +176,11 @@ module DirectEncoding: ENCODING = {
  *
  * jsoo's `caml_output_val` checks `v !== (v | 0)` to decide whether a JS number
  * needs `CODE_DOUBLE_LITTLE`. Because `-0.0 | 0 === 0` and `-0.0 === 0`, `-0.0`
- * takes the `PREFIX_SMALL_INT` branch and unmarshals as `+0.0`. Every other JS
- * number already round-trips bit-identically (nonzero int32s have identical
- * binary64 bits as int or float; non-int32s, subnormals, infinities, and NaN
- * take `CODE_DOUBLE_LITTLE` via `caml_int64_bits_of_float`/`float_of_bits`).
+ * takes the `PREFIX_SMALL_INT` branch and unmarshals as `+0.0`. With the fix
+ * below, all finite numbers (including both signed zeros and subnormals) and
+ * both infinities round-trip bit-for-bit. NaNs remain NaNs. jsoo 5.9.1's
+ * `Int64.float_of_bits` and `Int64.bits_of_float` canonicalize NaN signs and
+ * payloads, so those bits can already be lost before encoding.
  *
  * To preserve `-0.0` in every float anywhere in the transferred structures
  * (expressions, patterns, coverage constraints, probe samples, float arrays,
@@ -187,7 +190,7 @@ module DirectEncoding: ENCODING = {
  *   temporarily replace each `-0.0` field with `[253]` (a 0-field block with
  *   `Obj.double_tag`, which cannot exist in live jsoo values because floats are
  *   unboxed JS numbers).
- * - Restore every patched slot in a `finally` block even if Marshal raises.
+ * - Restore every patched slot in `finally` even if traversal or Marshal raises.
  * - Prefix the marshaled string with `\001` iff at least one `-0.0` was patched
  *   (OCaml Marshal headers always start with magic byte `0x84`).
  * - On decode, when the `\001` prefix is present, unmarshal from offset 1 and
@@ -218,39 +221,41 @@ module MarshalNegZero: {
     Js.Unsafe.pure_js_expr(
       {|(function (root, marshal_fn, skip_double_array) {
            var sentinel = [253];
-           if (root === 0 && 1 / root < 0) {
-             return [0, 1, marshal_fn(sentinel)];
-           }
-           var patches = [];
-           if (
-             Array.isArray(root) &&
-             !(skip_double_array && typeof root[0] === 'number' && (root[0] & 0xff) === 254)
-           ) {
-             var seen = new Set();
-             var stack = [root];
-             seen.add(root);
-             while (stack.length) {
-               var arr = stack.pop();
-               for (var i = 1; i < arr.length; i++) {
-                 var v = arr[i];
-                 if (v === 0 && 1 / v < 0) {
-                   patches.push(arr, i);
-                   arr[i] = sentinel;
-                 } else if (Array.isArray(v) && !seen.has(v)) {
-                   seen.add(v);
-                   if (
-                     !(skip_double_array && typeof v[0] === 'number' && (v[0] & 0xff) === 254)
-                   ) {
-                     stack.push(v);
+           var patches = [], applied = 0;
+           try {
+             if (root === 0 && 1 / root < 0) {
+               return [0, 1, marshal_fn(sentinel)];
+             }
+             if (
+               Array.isArray(root) &&
+               !(skip_double_array && typeof root[0] === 'number' && (root[0] & 0xff) === 254)
+             ) {
+               var seen = new Set();
+               var stack = [root];
+               seen.add(root);
+               while (stack.length) {
+                 var arr = stack.pop();
+                 for (var i = 1; i < arr.length; i++) {
+                   var v = arr[i];
+                   if (v === 0 && 1 / v < 0) {
+                     // Reserve space before writing. Only undo successful writes.
+                     patches.push(arr, i);
+                     arr[i] = sentinel;
+                     applied = patches.length;
+                   } else if (Array.isArray(v) && !seen.has(v)) {
+                     seen.add(v);
+                     if (
+                       !(skip_double_array && typeof v[0] === 'number' && (v[0] & 0xff) === 254)
+                     ) {
+                       stack.push(v);
+                     }
                    }
                  }
                }
              }
-           }
-           try {
-             return [0, patches.length > 0 ? 1 : 0, marshal_fn(root)];
+             return [0, applied > 0 ? 1 : 0, marshal_fn(root)];
            } finally {
-             for (var k = patches.length - 2; k >= 0; k -= 2) {
+             for (var k = applied - 2; k >= 0; k -= 2) {
                patches[k][patches[k + 1]] = -0;
              }
            }
@@ -384,6 +389,12 @@ let module_of_encoding = (e: encoding): (module ENCODING) =>
 /* The active encoding on the boundary (WorkerClient / on_request); swap to
  * change it. */
 module Active = MarshalEncoding;
+
+let decode_error = (direction, exn) =>
+  "Could not decode the evaluation worker "
+  ++ direction
+  ++ ". The page and worker may be running different versions. Reload the page. "
+  ++ Exn.to_string(exn);
 
 let error_response = exn =>
   switch (exn) {
@@ -736,6 +747,13 @@ and run_scheduled_slice = model => {
   };
 };
 
+let handle_request = (~on_evaluate, ~post, req: Active.request) =>
+  switch (Active.decode_request(req)) {
+  | exception exn =>
+    post(ServerMessage.DecodeError(decode_error("request", exn)))
+  | ClientMessage.Evaluate(request) => on_evaluate(request)
+  };
+
 let install_message_handler = () => {
   let model = ref(initial_model);
 
@@ -759,8 +777,7 @@ let install_message_handler = () => {
     };
   };
 
-  let on_request = (req: Active.request): unit => {
-    let ClientMessage.Evaluate(request) = Active.decode_request(req);
+  let on_evaluate = request => {
     post_ack(request);
     eval_total := Core.Time_ns.Span.zero;
     commit({
@@ -770,5 +787,7 @@ let install_message_handler = () => {
     });
   };
 
-  Js_of_ocaml.Worker.set_onmessage(on_request);
+  Js_of_ocaml.Worker.set_onmessage(
+    handle_request(~on_evaluate, ~post=post_message),
+  );
 };

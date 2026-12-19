@@ -96,13 +96,16 @@ let record_done =
       },
   );
 
-/* Mark a request as timed out (no response arrived). */
-let record_timeout = (~id: int): unit =>
+/* A deadline or worker failure ended the request without a usable Result. */
+let record_incomplete = (~id: int, status): unit =>
   update(
     (r: record) => r.id == id,
     (r: record) =>
       {
         ...r,
-        status: Timeout,
+        status,
       },
   );
+
+let record_timeout = (~id) => record_incomplete(~id, Timeout);
+let record_failure = (~id) => record_incomplete(~id, Failure);

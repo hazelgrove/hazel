@@ -41,5 +41,6 @@ let record_done:
   unit;
 
 let record_timeout: (~id: int) => unit;
+let record_failure: (~id: int) => unit;
 
 let incr_restarts: unit => unit;

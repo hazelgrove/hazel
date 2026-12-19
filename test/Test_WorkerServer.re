@@ -99,6 +99,7 @@ let response_of_message =
   | WorkerServer.ServerMessage.Ack(_)
   | WorkerServer.ServerMessage.ReusePlan(_)
   | WorkerServer.ServerMessage.Stream(_)
+  | WorkerServer.ServerMessage.DecodeError(_)
   | WorkerServer.ServerMessage.Coverage(_) =>
     fail("expected a Result message")
   };
@@ -175,6 +176,7 @@ let test_eval_time_round_trips = (): test_case(_) =>
       | WorkerServer.ServerMessage.Ack(_)
       | WorkerServer.ServerMessage.ReusePlan(_)
       | WorkerServer.ServerMessage.Stream(_)
+      | WorkerServer.ServerMessage.DecodeError(_)
       | WorkerServer.ServerMessage.Coverage(_) =>
         fail("round-trip did not preserve response shape")
       };
@@ -209,19 +211,18 @@ let test_span_yojson = (): test_case(_) =>
     },
   );
 
-let check_float_bits = (label: string, expected: float, actual: float): unit => {
-  let exp_bits = Int64.bits_of_float(expected);
-  let act_bits = Int64.bits_of_float(actual);
+/* jsoo canonicalizes NaN signs and payloads in both Int64 conversions. */
+let check_float_bits = (label: string, expected: float, actual: float): unit =>
   if (Float.is_nan(expected)) {
     check(bool, label ++ " is_nan", true, Float.is_nan(actual));
+  } else {
+    check(
+      string,
+      label ++ " bits",
+      Printf.sprintf("0x%016Lx", Int64.bits_of_float(expected)),
+      Printf.sprintf("0x%016Lx", Int64.bits_of_float(actual)),
+    );
   };
-  check(
-    string,
-    label ++ " bits",
-    Printf.sprintf("0x%016Lx", exp_bits),
-    Printf.sprintf("0x%016Lx", act_bits),
-  );
-};
 
 let extract_float_exp = (e: Exp.t): float =>
   switch (e.term) {
@@ -244,11 +245,10 @@ let extract_tuple_exps = (e: Exp.t): list(Exp.t) =>
 let extract_float_tuple = (e: Exp.t): list(float) =>
   List.map(extract_tuple_exps(e), ~f=extract_float_exp);
 
-/* Every float edge case must cross the active worker encoding losslessly in
- * both request and response directions (including through structuredClone). */
+/* Exercise both directions through structuredClone. */
 let test_marshal_float_round_trip = (): test_case(_) =>
   test_case(
-    "Marshal: floats round-trip bit-identically in both directions",
+    "Marshal: preserve non-NaN bits and NaN-ness in both directions",
     `Quick,
     () => {
       let rt_req = rt_request_of_encoding((module WorkerServer.Active));
@@ -259,10 +259,6 @@ let test_marshal_float_round_trip = (): test_case(_) =>
         ("nan", Float.nan),
         ("-nan", Float.neg(Float.nan)),
         ("0.0 /. 0.0", 0.0 /. 0.0),
-        ("qnan payload 1", Int64.float_of_bits(0x7ff8_0000_0000_0001L)),
-        ("qnan payload 0x1234", Int64.float_of_bits(0x7ff8_0000_0000_1234L)),
-        ("neg qnan", Int64.float_of_bits(0xfff8_0000_0000_0000L)),
-        ("snan pattern", Int64.float_of_bits(0x7ff0_0000_0000_0001L)),
         ("infinity", Float.infinity),
         ("-infinity", Float.neg_infinity),
         ("1e-310 (subnormal)", 1e-310),
@@ -342,6 +338,38 @@ let test_marshal_float_round_trip = (): test_case(_) =>
         "-0.000000",
         Atom.to_literal(Float(extract_float_exp(e'))),
       );
+    },
+  );
+
+let test_marshal_traversal_rollback = (): test_case(_) =>
+  test_case(
+    "Marshal: restore earlier -0.0 fields when traversal raises",
+    `Quick,
+    () => {
+      module Js = Js_of_ocaml.Js;
+      /* A tuple whose third field raises on the first read, before Marshal
+       * can run. Use a regular block so jsoo 6 also walks its fields. */
+      let input: (float, float, unit) =
+        Js.Unsafe.fun_call(
+          Js.Unsafe.pure_js_expr(
+            {|(function (raise) {
+                 var block = [0, -0, -0];
+                 Object.defineProperty(block, 3, {get: raise});
+                 return block;
+               })|},
+          ),
+          [|
+            Js.Unsafe.inject(Js.wrap_callback(() => failwith("traversal"))),
+          |],
+        );
+      switch (WorkerServer.MarshalNegZero.to_string(input)) {
+      | exception (Failure(msg)) =>
+        check(string, "getter raised", "traversal", msg)
+      | _ => fail("expected the traversal to raise")
+      };
+      let (first, second, _) = input;
+      check_float_bits("first field restored", -0.0, first);
+      check_float_bits("second field restored", -0.0, second);
     },
   );
 
@@ -456,28 +484,25 @@ let test_marshal_neg_zero_edge_cases = (): test_case(_) =>
         Stdlib.Obj.double_array_tag,
         Stdlib.Obj.tag(Stdlib.Obj.repr(farr)),
       );
-      let farr': array(float) = rt_val(farr);
-      check(
-        int,
-        "float array length preserved",
-        Array.length(farr),
-        Array.length(farr'),
-      );
-      Array.iteri(
-        farr,
-        ~f=(i, expected) => {
+      let original_bits = Array.map(farr, ~f=Int64.bits_of_float);
+      let check_array = (label, values) => {
+        check(
+          int,
+          label ++ " length",
+          Array.length(original_bits),
+          Array.length(values),
+        );
+        Array.iteri(original_bits, ~f=(i, bits) =>
           check_float_bits(
-            Printf.sprintf("float array[%d]", i),
-            expected,
-            farr'[i],
-          );
-          check_float_bits(
-            Printf.sprintf("float array input[%d] unmutated", i),
-            expected,
-            farr[i],
-          );
-        },
-      );
+            Printf.sprintf("%s[%d]", label, i),
+            Int64.float_of_bits(bits),
+            values[i],
+          )
+        );
+      };
+      let farr' = rt_val(farr);
+      check_array("decoded float array", farr');
+      check_array("original float array", farr);
 
       let frec: all_float_record = {
         neg_zero: (-0.0),
@@ -698,6 +723,82 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
   callbacks,
   ack_retries: 0,
 };
+
+let test_worker_decode_failures = () =>
+  test_case(
+    "Worker decode failures reach every waiting cell without a timeout",
+    `Quick,
+    () => {
+      module Client = Web.WorkerClient;
+      module Js = Js_of_ocaml.Js;
+      /* Simulate the browser event boundary, including malformed wire data
+       * that cannot be produced by the typed encoders. */
+      let event = data =>
+        Js.Unsafe.obj([|("data", Js.Unsafe.inject(data))|]);
+      let dispatch = (worker, handler, evt) =>
+        ignore(
+          Js.Unsafe.meth_call(worker, handler, [|Js.Unsafe.inject(evt)|]),
+        );
+      let deliver = (worker, data) =>
+        dispatch(worker, "onmessage", event(data));
+      let check_failure = (expected, send) => {
+        let terminated = ref(false);
+        let worker =
+          Js.Unsafe.obj([|
+            (
+              "terminate",
+              Js.Unsafe.inject(Js.wrap_callback(() => terminated := true)),
+            ),
+          |]);
+        Client.setup_worker_message_handler(worker);
+        Client.worker_ref := Some(worker);
+        let replies = ref([]);
+        let callbacks: Client.callbacks = {
+          on_result: results => replies := replies^ @ results,
+          on_timeout: _ => fail("unexpected timeout"),
+          on_ack: _ => fail("unexpected reuse plan"),
+          on_stream: (_, _) => fail("unexpected stream"),
+        };
+        let keys = ["a", "b"];
+        Client.latest_request := Some(latest_of(1, keys, callbacks));
+        send(worker);
+        check(bool, "worker terminated", true, terminated^);
+        check(
+          bool,
+          "request cleared",
+          true,
+          Option.is_none(Client.latest_request^),
+        );
+        check(list(string), "all cells", keys, List.map(replies^, ~f=fst));
+        List.iter(replies^, ~f=((_, result)) =>
+          switch (result) {
+          | Error(ProgramResult.UnknownException(message)) =>
+            check(
+              bool,
+              "diagnostic contains " ++ expected,
+              true,
+              String.is_substring(message, ~substring=expected),
+            )
+          | _ => fail("expected a decode error")
+          }
+        );
+      };
+      check_failure("decode the evaluation worker request", worker =>
+        WorkerServer.handle_request(
+          ~on_evaluate=_ => fail("evaluated a malformed request"),
+          ~post=
+            msg => deliver(worker, WorkerServer.Active.encode_response(msg)),
+          Js.Unsafe.get(event("\001truncated"), "data"),
+        )
+      );
+      check_failure("decode the evaluation worker response", worker =>
+        deliver(worker, "truncated")
+      );
+      check_failure("Evaluation worker failed", worker =>
+        dispatch(worker, "onerror", Js.Unsafe.obj([||]))
+      );
+    },
+  );
 
 /* Fire every callback for [keys], in a fixed order. */
 let fire_all = (callbacks: Web.WorkerClient.callbacks, keys) => {
@@ -1134,6 +1235,7 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
+      test_worker_decode_failures(),
     ],
   ),
   (
@@ -1148,6 +1250,7 @@ let tests = [
     [
       test_marshal_depth_proof(),
       test_marshal_float_round_trip(),
+      test_marshal_traversal_rollback(),
       test_marshal_neg_zero_edge_cases(),
       test_marshal_float_in_state_and_program(),
       test_marshal_deep_neg_zero(),
