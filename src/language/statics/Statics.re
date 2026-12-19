@@ -2307,7 +2307,14 @@ and uexp_to_info_map =
         | Some(expected_tpat) =>
           let expected_binders = TPat.binders_of(expected_tpat);
           if (List.length(expected_binders) != List.length(user_binders)) {
-            item;
+            /* The abstraction reports the arity mismatch. Keep the rest of
+               the expected type for its body, but no expected binder is in
+               scope there. A same-named typfun binder could capture it. */
+            let args =
+              List.map(expected_binders, ~f=_ =>
+                Unknown(Internal) |> Typ.temp
+              );
+            Typ.subst_many(args, expected_binders, item);
           } else {
             /* A binder the user did not name (or named after a base
                type, an error) keeps the expected name. */
