@@ -107,7 +107,17 @@ let has_mark = (expected: Mark.t, marks: list(Mark.t)): bool =>
 
 let tests = (
   "Statics.ParameterizedTypes",
-  [
+  List.map(RecursiveFamilyEquality.cases, ~f=((name, src, expected)) =>
+    test_case("recursive equality: " ++ name, `Quick, () =>
+      switch (static_errors(src), expected) {
+      | ([], Some(_))
+      | ([CompareFun(_)], None) => ()
+      | (marks, _) =>
+        failf("Unexpected static errors for %s: %d", src, List.length(marks))
+      }
+    )
+  )
+  @ [
     test_case("growing recursive record stops implicit wrapping", `Quick, () =>
       check(
         bool,

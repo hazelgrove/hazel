@@ -191,39 +191,6 @@ let rec is_arrow = (typ: t) => {
   };
 };
 
-let rec has_fun = (typ: t) =>
-  switch (typ.term) {
-  | Parens(typ)
-  | Projector(_, typ)
-  | TupLabel(_, typ)
-  | ProdProjection(typ, _) => has_fun(typ)
-  | Arrow(_)
-  | Poly(_)
-  | TypAbs(_)
-  | ProofOf(_) => true
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | Var(_) => false
-  | TypParamAp(t1, t2) => has_fun(t1) || has_fun(t2)
-  | TypTuple(ts) => List.exists(~f=has_fun, ts)
-  | List(t) => has_fun(t)
-  | Rec(_, t) => has_fun(t)
-  | Sum(sm) =>
-    List.exists(
-      ~f=
-        fun
-        | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
-        | _ => false,
-      sm,
-    )
-  | Prod(tys) => List.exists(~f=has_fun, tys)
-  | ProdExtension(t1, t2) => has_fun(t1) || has_fun(t2)
-  | Sig(_) => false
-  };
-
 /* Whether the type is itself a signature (not looking through parens). */
 let is_sig = (typ: t): bool =>
   switch (typ.term) {
@@ -2225,57 +2192,83 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
    (least precise) element in the precision ordering: specific types dominate Unknown. */
 
 let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
-  let rec go = (~depth, ctx: Ctx.t, ty: t): bool =>
-    depth > 256
-      ? false
-      : (
-        switch (term_of(ty)) {
-        | Parens(t)
-        | Projector(_, t)
-        | TupLabel(_, t)
-        | ProdProjection(t, _) => go(~depth=depth + 1, ctx, t)
-        | Arrow(_)
-        | Poly(_)
-        | TypAbs(_)
-        | ProofOf(_) => true
-        | Var(x) =>
-          switch (Ctx.lookup_alias(ctx, x)) {
-          | Some(t) => go(~depth=depth + 1, ctx, t)
-          | None => false
-          }
-        | TypParamAp(fn, arg) =>
-          switch (term_of(weak_head_normalize(ctx, ty))) {
-          | TypParamAp(_) =>
-            go(~depth=depth + 1, ctx, fn) || go(~depth=depth + 1, ctx, arg)
-          | _ => go(~depth=depth + 1, ctx, weak_head_normalize(ctx, ty))
-          }
-        | TypTuple(tys) => List.exists(~f=go(~depth=depth + 1, ctx), tys)
-        | Unknown(_)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Label(_)
-        | Sig(_)
-        | ExplicitNonlabel => false
-        | List(t) => go(~depth=depth + 1, ctx, t)
-        | Rec(tp, t) =>
-          let (ctx, _, t) = under_binder(ctx, tp, t);
-          go(~depth=depth + 1, ctx, t);
-        | Sum(sm) =>
-          List.exists(
-            ~f=
-              fun
-              | ConstructorMap.Variant(_, _, Some(t)) =>
-                go(~depth=depth + 1, ctx, t)
-              | _ => false,
-            sm,
-          )
-        | Prod(tys) => List.exists(~f=go(~depth=depth + 1, ctx), tys)
-        | ProdExtension(t1, t2) =>
-          go(~depth=depth + 1, ctx, t1) || go(~depth=depth + 1, ctx, t2)
-        }
-      );
-  go(~depth=0, ctx, ty);
+  let rec go = (~depth, ~seen, ctx: Ctx.t, ty: t): bool =>
+    if (depth > 256) {
+      false;
+    } else {
+      let visit = go(~depth=depth + 1, ~seen, ctx);
+      switch (term_of(ty)) {
+      | Parens(t)
+      | Projector(_, t)
+      | TupLabel(_, t)
+      | ProdProjection(t, _)
+      | List(t) => visit(t)
+      | Arrow(_)
+      | Poly(_)
+      | ProofOf(_) => true
+      | Rec(tp, t)
+      | TypAbs(tp, t) =>
+        let (ctx, _, t) = under_binder(ctx, tp, t);
+        go(~depth=depth + 1, ~seen, ctx, t);
+      | Var(x) => Option.exists(Ctx.lookup_alias(ctx, x), ~f=visit)
+      | TypParamAp(_) =>
+        let app = weak_head_normalize(ctx, ty);
+        switch (term_of(app), recursive_spine(app)) {
+        | (TypParamAp(fn, arg), Some((head, args))) =>
+          /* Compare each parameter separately. R([a]) can grow forever
+             without changing these flags, while R(a -> a) can expose a
+             function on the next unfolding. Only the unfolded body counts
+             as evidence, since a parameter can be phantom. */
+          let flags =
+            List.concat_map(args, ~f=arg =>
+              switch (term_of(arg)) {
+              | TypTuple(ts) => List.map(ts, ~f=visit)
+              | _ => [visit(arg)]
+              }
+            );
+          if (List.exists(seen, ~f=((r, previous)) =>
+                fast_equal(head, r)
+                && List.equal(Bool.equal, flags, previous)
+              )) {
+            false;
+          } else {
+            switch (unfold_family(app)) {
+            | Some(body) =>
+              go(
+                ~depth=depth + 1,
+                ~seen=[(head, flags), ...seen],
+                ctx,
+                body,
+              )
+            | None => visit(fn) || visit(arg)
+            };
+          };
+        | (TypParamAp(fn, arg), None) => visit(fn) || visit(arg)
+        | _ => visit(app)
+        };
+      | TypTuple(tys)
+      | Prod(tys) => List.exists(tys, ~f=visit)
+      | Sum(sm) =>
+        List.exists(
+          sm,
+          ~f=
+            fun
+            | ConstructorMap.Variant(_, _, Some(t)) => visit(t)
+            | _ => false,
+        )
+      | ProdExtension(t1, t2) => visit(t1) || visit(t2)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Label(_)
+      | Sig(_)
+      | ExplicitNonlabel => false
+      };
+    };
+  go(~depth=0, ~seen=[], ctx, ty);
 };
+
+let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   let rec go = (~depth, ctx: Ctx.t, a: t, b: t): bool =>

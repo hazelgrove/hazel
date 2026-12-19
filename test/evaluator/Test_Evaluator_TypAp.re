@@ -71,7 +71,17 @@ let printed_with_ascriptions = (exp: Language.Exp.t): string =>
 
 let tests = (
   "Evaluator.TypAp",
-  [
+  List.map(RecursiveFamilyEquality.cases, ~f=((name, src, expected)) =>
+    test_case("recursive equality: " ++ name, `Quick, () =>
+      switch (parse_and_evaluate(src).term, expected) {
+      | (Atom(Bool(actual)), Some(value)) =>
+        check(bool, src, value, actual)
+      | (BinOp(_), None) => ()
+      | _ => fail("Unexpected equality result for " ++ src)
+      }
+    )
+  )
+  @ [
     test_case("Explicit polymorphism with type alias", `Quick, () =>
       parse_and_evaluate_test(
         "[5, 3]",
