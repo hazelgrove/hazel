@@ -113,6 +113,36 @@ let tests = (
       [(Some("a"), 1), (Some("a"), 2)],
       [(Some("a"), 1), (Some("b"), 2)],
     ),
+    test_rearrange(
+      "Duplicate fields become positional after their last match",
+      [Some("a"), None, Some("a"), None],
+      [(Some("a"), 1), (Some("a"), 2), (Some("a"), 3), (None, 4)],
+      [(Some("a"), 1), (None, 4), (Some("a"), 2), (None, 3)],
+    ),
+    test_rearrange(
+      "No positional match leaves reserved fields in source order",
+      [None, Some("a"), Some("b")],
+      [(Some("b"), 1), (Some("a"), 2)],
+      [(Some("b"), 1), (Some("a"), 2)],
+    ),
+    test_case(
+      "Wide record in reverse order",
+      `Quick,
+      () => {
+        let fields = List.init(50_000, ~f=i => (Some(string_of_int(i)), i));
+        let result =
+          LabeledTuple.rearrange_base(
+            List.map(fields, ~f=fst),
+            List.rev(fields),
+          );
+        check(
+          bool,
+          "all fields in expected order",
+          true,
+          List.equal(Poly.equal, fields, result),
+        );
+      },
+    ),
     test_case(
       "extension: repeated label in e2, last binding wins",
       `Quick,

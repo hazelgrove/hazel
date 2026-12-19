@@ -284,6 +284,40 @@ let tests = (
   "Statics.Tuples",
   [
     test_case(
+      "Wide tuple elaborates in the order of its ascribed type",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let n = 2500;
+        let last = F.Exp.tup_label(F.Exp.label("last"), F.Exp.int(n));
+        let fields = List.init(n, ~f=i => F.Exp.int(i));
+        let types = List.init(n, ~f=_ => F.Typ.int());
+        let last_ty = F.Typ.tup_label(F.Typ.label("last"), F.Typ.int());
+        let tuple = F.Exp.tuple([last, ...fields]);
+        let map = statics(F.Exp.asc(tuple, F.Typ.prod(types @ [last_ty])));
+        check(
+          Alcotest.bool,
+          "no type errors",
+          true,
+          List.is_empty(errors(map)),
+        );
+        let info =
+          Option.value_exn(
+            Statics.Map.lookup_exp(Language.Exp.rep_id(tuple), map),
+          );
+        switch (info.elab_term.term) {
+        | Tuple(es) =>
+          check(
+            Alcotest.bool,
+            "label moved, positional entries in order",
+            true,
+            List.equal(Language.Exp.fast_equal, fields @ [last], es),
+          )
+        | _ => Alcotest.fail("expected an elaborated tuple")
+        };
+      },
+    ),
+    test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",
       `Quick,
       () => {

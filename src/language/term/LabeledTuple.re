@@ -36,11 +36,6 @@ let separate_and_keep_labels:
     (List.rev(ls), List.rev(ns));
   };
 
-// Keeps the labels in x that exist in y. Maintains the order from x.
-let intersect = (xs: list(label), ys: list(label)) => {
-  List.filter_map(~f=x => List.find(~f=equal_label(x), ys), xs);
-};
-
 // Takes a list of strings and returns a list of duplicates
 // Can also be modified to get unique labels.
 let get_duplicate_labels_base: list(label) => list(label) =
@@ -75,12 +70,11 @@ let get_duplicate_labels:
   };
 
 /**
- * Assumes all labels are unique.
  * Rearranges all the labels in `l2` to match the order of the labels in `l1`.
  * Labels are optional and should be reordered for all present labels first and then unlabeled fields matched up pairwise.
  * So labeled fields can be reordered and unlabeled ones can't. Also, add labels to the unlabeled.
  */
-let rec rearrange_base:
+let rearrange_base:
   'b.
   (
     ~show_b: 'b => string=?,
@@ -89,71 +83,70 @@ let rec rearrange_base:
   ) =>
   list((option(label), 'b))
  =
-  (~show_b=?, l1: list(option(label)), l2: list((option(label), 'b))) => {
-    let l1_labels = List.filter_map(~f=Fn.id, l1);
-    let l2_labels = List.filter_map(~f=fst, l2);
-    let common_labels = intersect(l1_labels, l2_labels);
-
-    switch (l1, l2) {
-    | ([], _) => l2
-    | (_, []) => []
-    | ([Some(expected_label), ...remaining_expectations], remaining) =>
-      let maybe_found =
-        ListUtil.find_with_rest(
-          ((label, b)) =>
-            Option.some_if(
-              Option.equal(String.equal, label, Some(expected_label)),
-              b,
-            ),
-          remaining,
-        );
-
-      switch (maybe_found) {
-      | Some((found, rest)) =>
-        [(Some(expected_label), found)]
-        @ rearrange_base(~show_b?, remaining_expectations, rest)
-      | None =>
-        let (
-          pre: list((option(label), 'b)),
-          current: option((option(label), 'b)),
-          post: list((option(label), 'b)),
-        ) =
-          ListUtil.split(remaining, ((label: option(label), _)) => {
-            switch (label) {
-            | Some(label) =>
-              !List.mem(common_labels, label, ~equal=String.equal)
-            | None => true
-            }
-          });
-
-        switch (current) {
-        | Some((_existing_label, b)) =>
-          [(Some(expected_label), b)]
-          @ rearrange_base(~show_b?, remaining_expectations, pre @ post)
-        | None => remaining
-        };
-      };
-    | ([None, ...remaining_expectations], remaining) =>
-      // Pick the first one that's not in common labels and then keep the rest in remaining
-      let (
-        pre: list((option(label), 'b)),
-        current: option((option(label), 'b)),
-        post: list((option(label), 'b)),
-      ) =
-        ListUtil.split(remaining, ((label: option(label), _)) => {
-          switch (label) {
-          | Some(label) =>
-            !List.mem(common_labels, label, ~equal=String.equal)
-          | None => true
+  (
+    ~show_b as _=?,
+    l1: list(option(label)),
+    l2: list((option(label), 'b)),
+  ) => {
+    /* Reserve labeled fields for their matches. The other fields are
+       available in source order, including any duplicates left over
+       after the last expectation for their label. */
+    let last_expected =
+      List.foldi(l1, ~init=String.Map.empty, ~f=(i, acc, label) =>
+        switch (label) {
+        | Some(key) => Map.set(acc, ~key, ~data=i)
+        | None => acc
+        }
+      );
+    let (reserved, available) =
+      List.rev_mapi(l2, ~f=(i, entry) => (i, entry))
+      |> List.fold_left(
+           ~init=(String.Map.empty, Int.Map.empty),
+           ~f=((reserved, available), (i, entry)) =>
+           switch (fst(entry)) {
+           | Some(key) when Map.mem(last_expected, key) => (
+               Map.add_multi(reserved, ~key, ~data=(i, entry)),
+               available,
+             )
+           | _ => (reserved, Map.set(available, ~key=i, ~data=entry))
+           }
+         );
+    let release = (available, entries) =>
+      List.fold_left(entries, ~init=available, ~f=(acc, (key, data)) =>
+        Map.set(acc, ~key, ~data)
+      );
+    let rec go = (acc, i, expectations, reserved, available) =>
+      switch (expectations) {
+      | [] => List.rev_append(acc, Map.data(available))
+      | [expected, ...rest] =>
+        switch (expected, Option.bind(expected, ~f=Map.find(reserved))) {
+        | (Some(key), Some([(_, (_, b)), ...extras])) =>
+          let (reserved, available) =
+            Map.find_exn(last_expected, key) == i
+              ? (Map.remove(reserved, key), release(available, extras))
+              : (Map.remove_multi(reserved, key), available);
+          go([(expected, b), ...acc], i + 1, rest, reserved, available);
+        | _ =>
+          switch (Map.min_elt(available)) {
+          | Some((key, (_, b))) =>
+            go(
+              [(expected, b), ...acc],
+              i + 1,
+              rest,
+              reserved,
+              Map.remove(available, key),
+            )
+          | None =>
+            /* No positional match. Leave all remaining fields untouched. */
+            let remaining =
+              Map.fold(reserved, ~init=available, ~f=(~key as _, ~data, acc) =>
+                release(acc, data)
+              );
+            List.rev_append(acc, Map.data(remaining));
           }
-        });
-      switch (current) {
-      | Some((_existing_label, b)) =>
-        [(None, b)]
-        @ rearrange_base(~show_b?, remaining_expectations, pre @ post)
-      | None => remaining
+        }
       };
-    };
+    go([], 0, l1, reserved, available);
   };
 
 /**

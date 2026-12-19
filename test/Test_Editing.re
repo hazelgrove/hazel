@@ -6388,7 +6388,213 @@ let long_segment_tests = {
     };
   let same = (msg, expected, actual) =>
     check(bool, msg, true, Segment.equal(expected, actual));
+  let fast_parse = text =>
+    switch (FastParse.parsed_of_text(~root=Exp, text)) {
+    | Ok({segment, _}) => segment
+    | Error(why) => Alcotest.fail("FastParse bailed: " ++ why)
+    };
+  let numbers = count => List.init(count, ~f=string_of_int);
+  let paste = (~settings=default_settings, z, text) =>
+    switch (perform_one(~settings, Paste(text), z)) {
+    | Ok(z) => z
+    | Error(err) => Alcotest.fail(Action.Failure.show(err))
+    };
+  let check_list = (count, seg) =>
+    switch (MakeTerm.go(seg).term.term) {
+    | ListLit(es) =>
+      check(int, "list length", count, List.length(es));
+      List.iteri(es, ~f=(i, e: Language.Exp.t) =>
+        switch (e.term) {
+        | Atom(Int(v)) when Bigint.equal(v, Bigint.of_int(i)) => ()
+        | _ => Alcotest.failf("wrong list element at index %d", i)
+        }
+      );
+    | _ => Alcotest.fail("expected a list literal")
+    };
   [
+    test_case(
+      "FastParse preserves every token and gap in a long list",
+      `Quick,
+      () => {
+        let src = "[" ++ String.concat(~sep=", ", numbers(n)) ++ "]";
+        let seg = fast_parse(src);
+        check(
+          bool,
+          "exact source",
+          true,
+          String.equal(src, Printer.of_segment(seg)),
+        );
+      },
+    ),
+    test_case(
+      "Paste into an open list, close and build the term",
+      `Quick,
+      () => {
+        let count = 2500;
+        let text = String.concat(~sep=", ", numbers(count));
+        /* Copy the comma-separated fragment as syntax. With an unmatched [
+           the editor can splice the cached segment directly. */
+        let items =
+          switch (fast_parse("[" ++ text ++ "]")) {
+          | [Tile({children: [items], _})] => items
+          | _ => Alcotest.fail("expected a list tile")
+          };
+        let z = perform(Zipper.init(), [Insert("[")]);
+        let pasted =
+          Ref.set_temporarily(
+            Parser.segment_cache, Some((text, items)), ~f=() =>
+            paste(z, text)
+          );
+        let closed = Zipper.put_down(pasted, ~root=Exp) |> Option.value_exn;
+        check_list(count, Zipper.zip(closed));
+      },
+    ),
+    test_case(
+      "Multiline text paste reindents every list element",
+      `Quick,
+      () => {
+        let count = 2500;
+        let rows = numbers(count);
+        let src = "[\n" ++ String.concat(~sep=",\n", rows) ++ "\n]";
+        let expected = "[\n  " ++ String.concat(~sep=",\n  ", rows) ++ "\n]";
+        let settings = {
+          ...default_settings,
+          auto_reindent: true,
+        };
+        let z = paste(~settings, Zipper.init(), src);
+        let seg = Zipper.zip(z);
+        check(
+          bool,
+          "reindented text",
+          true,
+          String.equal(expected, Printer.of_segment(seg)),
+        );
+        check_list(count, seg);
+      },
+    ),
+    test_case(
+      "Reassemble sibling singleton lists",
+      `Quick,
+      () => {
+        let src = "[[" ++ String.concat(~sep="], [", numbers(n)) ++ "]]";
+        switch (fast_parse(src)) {
+        | [Tile({children: [items], _})] =>
+          let shards =
+            List.concat_map(items, ~f=(p: Piece.t) =>
+              switch (p) {
+              | Tile(t) => Tile.disassemble(t)
+              | _ => [p]
+              }
+            );
+          same(
+            "same tiles, children and separators",
+            items,
+            Segment.reassemble(shards),
+          );
+        | _ => Alcotest.fail("expected nested lists")
+        };
+      },
+    ),
+    test_case(
+      "Adjacent triples on a long comma chain",
+      `Quick,
+      () => {
+        let count = 3 * n;
+        let chain =
+          Aba.mk(
+            List.init(count + 1, ~f=i => 2 * i),
+            List.init(count, ~f=i => 2 * i + 1),
+          );
+        let triples = Aba.aba_triples(chain);
+        check(int, "one triple per separator", count, List.length(triples));
+        List.iteri(triples, ~f=(i, triple) =>
+          if (!Poly.equal(triple, (2 * i, 2 * i + 1, 2 * i + 2))) {
+            Alcotest.failf("wrong triple at %d", i);
+          }
+        );
+      },
+    ),
+    test_case(
+      "Shift and reset many linebreaks",
+      `Quick,
+      () => {
+        let lines =
+          List.init(3 * n, ~f=_ =>
+            Piece.Secondary(Secondary.mk_newline(Id.mk()))
+          );
+        let shifted = LocalReformat.shift(1, lines);
+        check(
+          option(int),
+          "shifted indent",
+          Some(1),
+          LocalReformat.min_indent(shifted),
+        );
+        let targets = Id.Map.singleton(Piece.id(List.hd_exn(lines)), 0);
+        let changed = LocalReformat.set_lb_indents(targets, shifted);
+        check(
+          option(int),
+          "minimum indent",
+          Some(0),
+          LocalReformat.min_indent(changed),
+        );
+        same(
+          "preserved linebreaks",
+          lines,
+          LocalReformat.shift(-1, changed),
+        );
+      },
+    ),
+    test_case(
+      "Caret near the end of many rows",
+      `Quick,
+      () => {
+        let rows = numbers(3 * n);
+        let row = 3 * n - 2;
+        let result =
+          Printer.insert_string(
+            "|",
+            {
+              row,
+              col: 0,
+            },
+            rows,
+          );
+        check(int, "row count", List.length(rows), List.length(result));
+        List.iteri(result, ~f=(i, text) =>
+          if (!String.equal(text, (i == row ? "|" : "") ++ string_of_int(i))) {
+            Alcotest.failf("wrong row at %d", i);
+          }
+        );
+      },
+    ),
+    test_case(
+      "A long remolded prefix stops at its parent separator",
+      `Quick,
+      () => {
+        let item = Zipper.zip(parse_text("1 : Int"));
+        let comma = Piece.mk_tile((Form.Compound(Comma), Exp), []);
+        let prefix =
+          List.concat(List.init(20_000, ~f=_ => item @ [comma])) @ item;
+        let suffix = [
+          Piece.mk_tile((Form.Compound(CellJoin), Mod), []),
+          Piece.mk_tile((Form.Tok("2"), Exp), []),
+        ];
+        let (pieces, shape, rest) =
+          Segment.remold_exp_uni(
+            Nib.Shape.concave(),
+            prefix @ suffix,
+            [Mod],
+          );
+        same("remolded in order", prefix, pieces);
+        same("module separator and suffix", suffix, rest);
+        check(
+          testable(Nib.Shape.pp, Nib.Shape.equal),
+          "last shape",
+          Convex,
+          shape,
+        );
+      },
+    ),
     test_case(
       "Rescan after an unclosed [",
       `Quick,
