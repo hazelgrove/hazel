@@ -312,7 +312,8 @@ let float_op_family: Operators.op_bin_float => family =
 let bool_op_family: Operators.op_bin_bool => family =
   fun
   | And => LogicalAnd
-  | Or => LogicalOr;
+  | Or => LogicalOr
+  | Implies => Impl;
 
 let string_op_family: Operators.op_bin_string => family =
   fun
