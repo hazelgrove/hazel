@@ -148,3 +148,61 @@ let label = (ctx, ty): option((Typ.t, Typ.t)) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
   | _ => None
   };
+
+type ana_ctr_decl =
+  | NotInAna
+  | DeclaredInAna(option(Id.t));
+
+/* Whether the sum that the expected type [ana] (or its result, for
+   `C(arg)`) denotes declares a constructor named [name], and if so,
+   that variant's declaration id (when valid). */
+let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl => {
+  let rec result = (ty: Typ.t): Typ.t => {
+    let ty = Typ.weak_head_normalize(ctx, ty);
+    switch (Typ.term_of(ty)) {
+    | Arrow(_, out) => result(out)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_) => ty
+    };
+  };
+  switch (Typ.get_sum_constructors(ctx, result(ana))) {
+  | None => NotInAna
+  | Some(ctrs) =>
+    switch (
+      List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
+        switch (v) {
+        | Variant(ctr, {ids, _}, _) when String.equal(ctr, name) =>
+          switch (ids) {
+          | [id, ..._] when !Id.equal(id, Id.invalid) => Some(Some(id))
+          | []
+          | [_, ..._] => Some(None)
+          }
+        | Variant(_)
+        | BadEntry(_) => None
+        }
+      )
+    ) {
+    | None => NotInAna
+    | Some(id_opt) => DeclaredInAna(id_opt)
+    }
+  };
+};

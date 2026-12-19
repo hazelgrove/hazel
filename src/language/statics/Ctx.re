@@ -320,47 +320,6 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | Sig(_) => None
   };
 
-/* Type-directed constructor lookup. When two sum types in scope both
-   declare a constructor `B`, plain `lookup_ctr` returns the innermost,
-   but the user-visible meaning is determined by the analysis type
-   (`ana`): a `B(true) : OneOfThree(_, _, _)` should resolve to
-   `OneOfThree`'s `B` even if a more recent `Either`'s `B` is in
-   scope. We pick the entry whose schema result-type head matches
-   `ana`'s head; if no candidate matches we fall back to the
-   innermost. */
-let lookup_ctr_for_ana =
-    (ctx: t, name: string, ana: option(TermBase.Typ.t)): option(var_entry) => {
-  let candidates = lookup_ctrs(ctx, name);
-  let target = Option.bind(ana, ~f=result_head_name_of);
-  switch (target) {
-  | None =>
-    switch (candidates) {
-    | [hd, ..._] => Some(hd)
-    | [] => None
-    }
-  | Some(target) =>
-    let matching =
-      List.find(
-        ~f=
-          (e: var_entry) =>
-            Option.equal(
-              TyVar.equal,
-              result_head_name_of(e.typ),
-              Some(target),
-            ),
-        candidates,
-      );
-    switch (matching) {
-    | Some(_) => matching
-    | None =>
-      switch (candidates) {
-      | [hd, ..._] => Some(hd)
-      | [] => None
-      }
-    };
-  };
-};
-
 /* Physical identity of entry lists, for memo tables keyed by list cells.
    This stays a Stdlib functor table on purpose: Core's Hashtbl keys need a
    total-order compare, and physical equality has none. */
