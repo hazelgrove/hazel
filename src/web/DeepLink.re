@@ -117,17 +117,22 @@ let parse = (lookup: string => option(string)): request => {
     | None => None
     | Some(value) => Some(value)
     };
+  /* Query decoding can leave a malformed URI component (e.g. %25
+     becomes %). Treat a share that cannot be decoded as absent. */
+  let share = {
+    let* encoded = param("share");
+    Option.try_with(() => StringUtil.decompress(encoded));
+  };
   let target =
-    switch (param("share"), param("slide")) {
-    | (Some(share), _) =>
+    switch (share) {
+    | Some(text) =>
       Some(
         Scratchpad({
           name: Option.value(param("name"), ~default="Unknown Share"),
-          text: StringUtil.decompress(share),
+          text,
         }),
       )
-    | (None, Some(slide)) => Some(Documentation(slide))
-    | (None, None) => None
+    | None => param("slide") |> Option.map(~f=slide => Documentation(slide))
     };
   /* a selection that does not read falls back to a caret that does */
   let caret = () =>

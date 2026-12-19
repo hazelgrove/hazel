@@ -132,6 +132,25 @@ let parsing = [
       ]),
     )
   ),
+  test_case("a malformed share is ignored", `Quick, () => {
+    /* ?share=%25&name=Broken after query decoding, then invalid UTF-8. */
+    List.iter(["%", "%FF", "%E2%82"], ~f=share =>
+      check(
+        request,
+        share,
+        DeepLink.none,
+        parse([("share", share), ("name", "Broken")]),
+      )
+    )
+  }),
+  test_case("an invalid share leaves a valid slide available", `Quick, () =>
+    check(
+      request,
+      "slide",
+      on_slide("intro"),
+      parse([("share", "%"), ("slide", "intro")]),
+    )
+  ),
   test_case("a share: a new scratchpad with this text", `Quick, () =>
     check(
       request,
@@ -597,7 +616,65 @@ let copying = {
   ];
 };
 
+let importing = [
+  test_case(
+    "autosaving imports preserves existing scratchpads and roster",
+    `Quick,
+    () => {
+      open ScratchMode;
+      let prefix = "test-share";
+      let import = (model, name) => {
+        let model =
+          integrate_share(
+            ~settings=Settings.Model.init.core,
+            ~name,
+            ~text="123",
+            model,
+          );
+        Persist.save_current(prefix, model);
+        model;
+      };
+      let original: Model.t = {
+        current: 0,
+        scratchpads: [
+          Scratchpad.blank_code("Work"),
+          Scratchpad.dormant_code("Work (2)"),
+        ],
+      };
+      Persist.save_current(prefix, original);
+      let read = key => HazelDB.kv_get(key) |> Option.value_exn;
+      let work = Persist.slide_key(prefix, "Work");
+      let before = read(work);
+      let imported = import(original, "Work");
+      check(int, "opened import", 2, imported.current);
+      check(string, "existing editor", before, read(work));
+      let imported = import(imported, "_meta");
+      let names = ["Work", "Work (2)", "Work (3)", "_meta (2)"];
+      check(
+        list(string),
+        "local names",
+        names,
+        Model.scratchpad_names(imported),
+      );
+      let meta = Persist.load_meta(prefix) |> Option.value_exn;
+      check(list(string), "saved roster", names, meta.names);
+      check(
+        string,
+        "agent key",
+        "Work:agent (2)",
+        Persist.share_name(original, "Work:agent"),
+      );
+      check(
+        string,
+        "free name",
+        "Demo",
+        Persist.share_name(original, "Demo"),
+      );
+    },
+  ),
+];
+
 let tests = (
   "DeepLink",
-  parsing @ round_trips @ applying @ landing @ copying,
+  parsing @ importing @ round_trips @ applying @ landing @ copying,
 );

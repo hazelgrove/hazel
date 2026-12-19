@@ -168,6 +168,25 @@ module Persist = {
   let agent_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name ++ ":agent";
 
+  /* A share must leave both the editor and agent keys of every local
+     scratchpad free from writes, including those of dormant tabs. */
+  let share_name = (model: Model.t, name: string): string => {
+    let keys = name => [
+      slide_key("scratch", name),
+      agent_key("scratch", name),
+    ];
+    let used =
+      String.Set.of_list([
+        meta_key("scratch"),
+        ...List.concat_map(Model.scratchpad_names(model), ~f=keys),
+      ]);
+    let rec choose = (candidate, next) =>
+      List.exists(keys(candidate), ~f=Set.mem(used))
+        ? choose(name ++ " (" ++ Int.to_string(next) ++ ")", next + 1)
+        : candidate;
+    choose(name, 2);
+  };
+
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
     let serialized = m |> sexp_of_slide_meta |> Sexplib.Sexp.to_string;
@@ -561,7 +580,7 @@ let integrate_share =
   };
   let new_sp =
     Scratchpad.mk_code(
-      ~name,
+      ~name=Persist.share_name(model, name),
       ~editor=CellEditor.Model.unpersist(~settings, shared),
       (),
     );
