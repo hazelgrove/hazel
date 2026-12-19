@@ -560,6 +560,27 @@ end
         );
       },
     ),
+    fully_consistent_typecheck(
+      "variable pattern over the builtin meta type is reachable",
+      {|let f = fun (m: $Meta) -> case m | y => 0 end in 0|},
+      Some(int()),
+    ),
+    Alcotest.test_case(
+      "builtin meta constructors are in scope",
+      `Quick,
+      () => {
+        open Language;
+        let ctx = Builtins.ctx_init(Some(Int));
+        List.iter(["$e", "$v"], ~f=name =>
+          Alcotest.check(
+            Alcotest.bool,
+            name ++ " is in scope",
+            true,
+            Option.is_some(Ctx.lookup_ctr(ctx, name)),
+          )
+        );
+      },
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(

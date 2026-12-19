@@ -117,7 +117,7 @@ module Ctr = {
              ~f=
                fun
                | ConstructorMap.Variant(ctr, _, arg_ty)
-                   when Token.is_ctr(ctr) => {
+                   when Token.is_semantic_ctr(ctr) => {
                    let args = Option.to_list(arg_ty);
                    Some((mk(ctr, List.length(args)), args));
                  }
