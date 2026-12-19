@@ -19,6 +19,9 @@ type cls =
   | List
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
+  /* `_` in a type application's argument slot, `T(String, _)`; like
+     Constructor, a cls of ExplicitNonlabel by its position */
+  | Deferral
   | Parens
   | Projector
   | Rec
@@ -145,6 +148,7 @@ let show_cls: cls => string =
   | DrvQuoteTy => "Derivation-Mode Quotation Type"
   | Var => "Type variable"
   | Constructor => "Sum constructor"
+  | Deferral => "Deferred type argument"
   | List => "List type"
   | Arrow => "Function type"
   | Prod => "Tuple type"
@@ -1810,12 +1814,14 @@ let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
    an applied expression hole `?(1)` is: a hole may stand for a type
    function of any kind. None when `fn` is not a type function or the
    arity does not match (an ill-kinded application, which statics marks,
-   stays stuck). */
+   stays stuck). An application with deferred slots (`T(String, _)`) is a
+   type function of those slots, so it steps to that function
+   (`TypDeferral.expand`) whatever its callee. */
 let rec beta = (fn: t, arg: t): option(t) =>
   switch (term_of(fn)) {
   | Parens(fn) => beta(fn, arg)
   | Unknown(_) => Some(fn)
-  | TypAbs(p, body) =>
+  | TypAbs(p, body) when !TypDeferral.has_deferral(arg) =>
     switch (TPat.binders_of(p), term_of(arg)) {
     | ([_], TypTuple(_)) => None
     | ([_], _) => Some(subst(arg, p, body))
@@ -1824,7 +1830,26 @@ let rec beta = (fn: t, arg: t): option(t) =>
       Some(subst_many(args, binders, body))
     | _ => None
     }
-  | _ => None
+  | TypAbs(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), fn, arg)
   };
 
 /* Keep argument groups intact: R(a, b)(c) has two beta steps. */
@@ -1838,6 +1863,8 @@ type recursive_spine = {
 let recursive_spine = (ty: t) => {
   let rec go = (ty, args) =>
     switch (term_of(ty)) {
+    /* Deferred slots make a type function, not a family instance. */
+    | TypParamAp(_, arg) when TypDeferral.has_deferral(arg) => None
     | TypParamAp(fn, arg) => go(fn, [arg, ...args])
     | Rec(binder, body) =>
       Some({
@@ -1974,12 +2001,44 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     }
   | TypParamAp(fn, arg) =>
     let (_, rewrap) = unwrap(ty);
-    let fn = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, fn);
-    switch (beta(fn, arg)) {
-    | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
-    /* Stuck, or a recursive family at an argument: that is a normal form,
-       peered into one step at a time by `unfold_family`. */
-    | None => TypParamAp(fn, arg) |> rewrap
+    let fn_whnf = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, fn);
+    /* `T(String, _)` is the type function `abs d -> T(String, d)`, a weak
+       head normal form, kept over its callee as written. A hole applied
+       to arguments, deferred or not, is a hole (`beta`). */
+    let expansion =
+      switch (term_of(fn_whnf)) {
+      | Unknown(_) => None
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => TypDeferral.expand(~annotation=ty.annotation, fn, arg)
+      };
+    switch (expansion) {
+    | Some(abs) => abs
+    | None =>
+      switch (beta(fn_whnf, arg)) {
+      | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+      /* Stuck, or a recursive family at an argument: that is a normal
+         form, peered into one step at a time by `unfold_family`. */
+      | None => TypParamAp(fn_whnf, arg) |> rewrap
+      }
     };
   | TupLabel({term: ExplicitNonlabel, _}, ty) =>
     weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
@@ -2089,7 +2148,8 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | List(t) => List(normalize(ctx, t)) |> rewrap
   | TypParamAp(t1, t2) =>
     /* With `expand` off for the callee's alias, `Option(Int)` stays
-       compact; a recursive family's application is left as is. */
+       compact; a recursive family's application is left as is.
+       `T(String, _)` normalizes as `abs d -> T(String, d)` (`beta`). */
     let t1 = normalize(ctx, t1);
     let t2 = normalize(ctx, t2);
     switch (beta(t1, t2)) {
@@ -2523,7 +2583,11 @@ let rec meet =
      both sides would never stop for a non-uniform family); against
      anything else it meets through one unfolding, like a `Rec`, with a
      depth bound for the same reason. */
-  | (TypParamAp(f1, a1), TypParamAp(f2, a2)) when same_family(f1, f2) =>
+  | (TypParamAp(f1, a1), TypParamAp(f2, a2))
+      when
+        same_family(f1, f2)
+        && !TypDeferral.has_deferral(a1)
+        && !TypDeferral.has_deferral(a2) =>
     let* f = meet'(f1, f2);
     let+ a = meet'(a1, a2);
     TypParamAp(f, a) |> temp;
@@ -2532,7 +2596,8 @@ let rec meet =
   | (_, TypParamAp(_)) when Option.is_some(recursive_head(ty2)) =>
     through_family(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
   /* Any other application reduces by beta (`weak_head_normalize`), a
-     hole applied to arguments to a hole; one that is stuck (its callee a
+     hole applied to arguments to a hole, and one with deferred slots to
+     the type function of those slots; one that is stuck (its callee a
      type variable) meets only an application of the same shape. */
   | (TypParamAp(_), _)
   | (_, TypParamAp(_)) =>

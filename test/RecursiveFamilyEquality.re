@@ -62,5 +62,27 @@ let cases = {
       "type RP(a) = + A + B(RP(a)) in let x : RP(Int -> Int) = A in x == x",
       Some(true),
     ),
+    /* A family partially applied with a deferred slot, `L2(Int, _)`, is
+       applied later; the function check sees through the deferral. */
+    (
+      "deferred slot of a family",
+      "type L2(a, b) = + Nil + Cons(a, b, L2(a, b)) in type LI = L2(Int, _) in let x : LI(Bool) = Nil in x == x",
+      Some(true),
+    ),
+    (
+      "deferred slot filled with a function",
+      "type L2(a, b) = + Nil + Cons(a, b, L2(a, b)) in type LI = L2(Int, _) in let x : LI(Int -> Int) = Nil in x == x",
+      None,
+    ),
+    (
+      "function supplied beside a deferred slot",
+      "type L2(a, b) = + Nil + Cons(a, b, L2(a, b)) in type LF = L2(Int -> Int, _) in let x : LF(Bool) = Nil in x == x",
+      None,
+    ),
+    (
+      "deferred slot of a family applied inline",
+      "type L2(a, b) = + Nil + Cons(a, b, L2(a, b)) in let x : L2(_, Bool)(Int) = Cons(1, true, Nil) in x == x",
+      Some(true),
+    ),
   ];
 };

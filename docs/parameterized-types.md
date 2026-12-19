@@ -31,8 +31,10 @@ let x : Either(Int, Bool) = A(3) in
 Each parameter has kind `Type`. A declaration with `n` parameters introduces
 a type constructor of *tuple-arrow* kind `(Type, ..., Type) -> Type`.
 Applying that constructor to its `n` type arguments at once produces an
-ordinary type. Tuple-arrow kinds are atomic: they admit neither partial
-application nor over-application of a multi-param constructor.
+ordinary type. Tuple-arrow kinds are atomic: they admit neither implicit
+partial application nor over-application of a multi-param constructor; a
+partial application defers its missing arguments explicitly with `_` (see
+*Deferred type arguments* below).
 
 - `Either(Int, Bool)` — well-kinded, becomes a regular `Type`.
 - `Either(Int)` — rejected as `expects 2 type arguments, got 1`.
@@ -151,6 +153,55 @@ let r : StringResult(Int) = Ok(1) in
 Higher-kinded type parameters (`type Functor(f : Type -> Type) = …`) are not
 supported; the parameters of `abs` and of `type T(…)` have kind `Type`.
 
+### Deferred type arguments
+
+An uncurried type function is partially applied by writing `_` for the
+arguments to supply later, just as `f(1, _)` partially applies a function:
+
+```hazel
+type Result(err, ok) = + Error(err) + Ok(ok) in
+type StringResult = Result(String, _) in   # kind Type -> Type #
+let r : StringResult(Int) = Ok(1) in
+...
+```
+
+An application with `k` deferred slots is a type function of those slots,
+taken in the order they are written: `Result(String, _)` has kind
+`Type -> Type` and means `abs ok -> Result(String, ok)`, and
+`Triple(_, Int, _)` has kind `(Type, Type) -> Type`. The deferred
+application may be named by an alias, applied inline
+(`Result(String, _)(Int)`), or deferred again
+(`type Step1 = Triple(Int, _, _) in type Step2 = Step1(_, String) in
+Step2(Bool)`). Constructors instantiate through it as through the full
+application, so `Ok(1) : StringResult(Int)` is `Ok@<String, Int>(1)`, and
+`case` exhaustiveness sees the same sum.
+
+- Supplied and deferred slots together must match the callee's arity:
+  `Result(_)` is `expects 2 type arguments, got 1`.
+- Only a type function has slots to defer: `Int(_)` and
+  `(poly a -> a)(_)` are marked as for any other argument. A hole callee
+  stays gradual: `?(Int, _)` is a hole.
+- Unapplied, a deferred application is a type function, so
+  `let x : Result(String, _) = …` is a kind error (`Type -> Type` where
+  `Type` is expected), marked once on the annotation.
+- `_` defers only as a bare argument slot. Parenthesized (`T((_))`) or
+  anywhere else (`[_]`, `(Int, _)`) it is still an error, and the
+  explicitly unlabeled tuple item `(_ = Int, a = Bool)` is unchanged.
+
+Statics keeps the application as written (`Info.typ.user_term`, printing,
+the cursor inspector and ExplainThis show `Result(String, _)`; the `_`
+has cls `Deferral` and kind `Type`). `TypDeferral.expand` turns it into its
+type function, `abs d -> Result(String, d)`, binding fresh renamings that
+neither the callee nor the supplied arguments mention, so the expansion
+captures nothing: `abs a -> F(a, _)` applied to `Int` is
+`abs d -> F(Int, d)`, which applied to `Bool` is `F(Int, Bool)`. `Typ.beta`,
+`weak_head_normalize` and `normalize` step a deferred application to its
+expansion (a type function is a weak head normal form), so `meet`,
+constructor lookup and the recursive-family checks see through it, and
+semantic equality (`Typ.fast_equal`) compares it as its expansion, so
+`Result(String, _)` equals `abs ok -> Result(String, ok)`. A deferred
+application is never a recursive family instance (`Typ.recursive_spine`).
+
 ### Telling them apart
 
 `poly` and `abs` look alike but mean different things:
@@ -186,6 +237,7 @@ integer absolute-value builtin is called `abs_int` (next to `abs_float`).
 |---|---|---|
 | Type-level: parameterized type applied to args — `Either(Int, Bool)` | `Typ.TypParamAp(typ_t, typ_t)` | "Type parameter application" |
 | Multi-arg bundle inside a `TypParamAp` | `Typ.TypTuple(list(typ_t))` | "Type parameter argument tuple" |
+| Deferred argument slot — `_` in `Result(String, _)` | `Typ.ExplicitNonlabel` in a `TypParamAp` argument | "Deferred type argument" |
 | Type-level type function — `abs a -> body` | `Typ.TypAbs(tpat_t, typ_t)` | "Type-level function" |
 | Value-level type abstraction — `typfun a -> e` | `Exp.TypFun(tpat_t, exp_t, option(Var.t))` | "Type Function Literal" |
 | Binder list — `a, b` in `poly a, b -> t` | `TPat.Tuple(list(tpat_t))` | "Type binder tuple" |
@@ -241,8 +293,11 @@ type variables and unknown types — it propagates consistently like
 (the free-variable mark on `L`) instead of also erroring on the surrounding
 application.
 
-`TypKind.apply_all` consumes an entire argument list at once against a
+`TypKind.apply_slots` consumes an entire argument list at once against a
 single `Arrow`, so a multi-binder `T : (k1, …, kN) -> R` is atomic. A
+deferred slot (`None`) counts toward the arity, and the application then
+has the arrow kind of its deferred slots, `Type -> R` for one and
+`(Type, Type) -> R` for two. A
 *curried* arrow `T : Type -> Type -> Type = Arrow([Type], Arrow([Type],
 Type))` consumes one argument per `TypParamAp` node, with the partial
 application's residual kind exposed to the next outer site. Both helpers
@@ -466,6 +521,10 @@ Focused coverage lives in:
 - `test/evaluator/Test_Evaluator_TypAp.re` for the runtime reduction of
   parameterized constructor applications, including non-uniform recursion.
 - `test/Test_Typ.re` for β-normalization and recursive family lookup.
+- `test/statics/Test_Statics_DeferredTypAp.re` for deferred type
+  arguments: kinds, arity and kind errors, constructor instantiation,
+  exhaustiveness, chained partial application, capture avoidance and
+  equality with the expanded type function.
 - `test/Test_VarHighlight.re` for var-highlighting of constructors declared
   inside modules.
 
@@ -474,6 +533,7 @@ Useful targeted commands while iterating:
 ```sh
 ./run_tests test 'MenhirParser' -q
 ./run_tests test 'Statics.ParameterizedTypes' -q
+./run_tests test 'Statics.DeferredTypAp' -q
 ./run_tests test 'Evaluator.TypAp' -q
 ./run_tests test 'Typ.normalize' -q
 ```

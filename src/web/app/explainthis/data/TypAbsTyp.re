@@ -42,12 +42,11 @@ let typabs_typ =
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "A type function (kind `%s`) taking %s and returning [*body*](%s). Apply it as `T(%s)` to produce a type; unlike `poly`, it is not the type of a value.",
+        "A type function (kind `%s`) mapping %s to [*body*](%s). Apply it to %s to get a type; unlike `poly`, it is not the type of a value.",
         kind,
         named_links(binders),
         Id.to_string(tbody_id),
-        n == 1
-          ? "Int" : String.concat(~sep=", ", List.init(n, ~f=_ => "Int")),
+        n == 1 ? "a type argument" : Printf.sprintf("%d type arguments", n),
       ),
     examples: [option_ex, curried_ex],
   };

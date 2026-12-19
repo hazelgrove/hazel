@@ -274,6 +274,9 @@ tupTypeEntry:
     | t = typ {t}
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(LabelType(l), t) }
     | WILD; SINGLE_EQUAL; t = typ { TupLabelType(ExplicitNonlabel, t) }
+    (* A bare `_`: a deferred slot of a type application, `T(String, _)`.
+       Statics marks it anywhere else, as MakeTerm reads it there too. *)
+    | WILD { ExplicitNonlabel }
 
 %inline tupleType:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
@@ -315,10 +318,13 @@ typ:
        `Ctor(args) + …`, so the two part ways on the lookahead after `)`;
        the low precedence lets a following `+` continue the sum. *)
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN { TypParamAp(TypVar(c), t) } %prec SUM_TYP
+    (* `T(_)`: the single argument slot deferred. *)
+    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(TypVar(c), ExplicitNonlabel) }
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
         TypParamAp(TypVar(c), TypTuple(hd :: ts))
       } %prec SUM_TYP
     | t1 = typ; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
+    | t1 = typ; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabel) }
     | t1 = typ; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
         TypParamAp(t1, TypTuple(t2 :: ts))
       }

@@ -712,7 +712,13 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                 TypAbsType(tp, t);
               },
               {
-                let+ (fn, arg) = gen_typ_application(n, self, self);
+                /* An argument slot may be deferred, `T(String, _)`. */
+                let gen_slot = size =>
+                  frequency([
+                    (1, return(ExplicitNonlabel)),
+                    (4, self(size)),
+                  ]);
+                let+ (fn, arg) = gen_typ_application(n, self, gen_slot);
                 TypParamAp(fn, arg);
               },
               {
@@ -872,11 +878,13 @@ let pat_typ_opt = (p: pat): option(typ) =>
 
 /* Unwrap forms that cannot stand alone as a surface type (a labeled tuple
    entry or a multi-argument type-application group) when shrinking drops
-   their enclosing tuple or application. */
+   their enclosing tuple or application. A deferred argument slot `_` has
+   no standalone form at all. */
 let rec standalone_typs = (t: typ): list(typ) =>
   switch (t) {
   | TupLabelType(_, inner) => standalone_typs(inner)
   | TypTuple(args) => List.concat_map(args, ~f=standalone_typs)
+  | ExplicitNonlabel => []
   | ParenTyp(_)
   | IntType
   | SIntType
@@ -899,7 +907,6 @@ let rec standalone_typs = (t: typ): list(typ) =>
   | RecType(_)
   | ProofOfType(_)
   | LabelType(_)
-  | ExplicitNonlabel
   | IndicationTyp(_)
   | ProdProjection(_)
   | ProdExtension(_)

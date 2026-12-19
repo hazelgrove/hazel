@@ -82,6 +82,10 @@ type settings = {
   ignore_constructor_types: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
+  /* Compare a type application with deferred slots (`T(String, _)`) as
+     the type function it is (`abs d -> T(String, d)`; see
+     `TypDeferral`). Only meaningful with [type_alpha]. */
+  expand_deferred_type_args: bool,
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
@@ -110,6 +114,7 @@ let equality =
         ignore_constructor_types,
         ignore_function_names,
         ignore_explicit_unlabelling,
+        expand_deferred_type_args,
         closures_by_id,
         ignore_filters,
         ignore_unknown_provenance,
@@ -643,7 +648,16 @@ let equality =
     let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let tpat' = tpat;
+    let expanded = (ty: Typ.t): Typ.t =>
+      Option.value(TypDeferral.expand_ap(ty), ~default=ty);
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
+    // Deferred type applications: compare the type functions they are.
+    | (TypParamAp(_, a1), _)
+        when expand_deferred_type_args && TypDeferral.has_deferral(a1) =>
+      typ'(expanded(t1), t2)
+    | (_, TypParamAp(_, a2))
+        when expand_deferred_type_args && TypDeferral.has_deferral(a2) =>
+      typ'(t1, expanded(t2))
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => typ'(x, t2)
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
@@ -989,6 +1003,7 @@ let syntactic_settings = {
   ignore_constructor_types: false,
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
+  expand_deferred_type_args: false,
   closures_by_id: true,
   ignore_filters: false,
   ignore_unknown_provenance: false,
@@ -1012,6 +1027,7 @@ let semantic_settings = {
   ignore_constructor_types: false,
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
+  expand_deferred_type_args: true,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
   ignore_filters: true,
   ignore_unknown_provenance: true,

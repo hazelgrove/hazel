@@ -719,6 +719,49 @@ let tests =
         ty_alias(TPat.var("x"), Typ.int(), int(1)),
         "type x = Int in 1",
       ),
+      /* A deferred argument slot, `R(String, _)`, is an
+         `ExplicitNonlabel` in the argument group. */
+      full_parser_test(
+        "Deferred type argument",
+        ty_alias(
+          TPat.var("S"),
+          Typ.typ_param_ap(
+            Typ.var("R"),
+            Typ.typ_tuple([Typ.string(), Typ.explicit_non_label()]),
+          ),
+          int(1),
+        ),
+        "type S = R(String, _) in 1",
+      ),
+      full_parser_test(
+        "Deferred single type argument",
+        ty_alias(
+          TPat.var("B"),
+          Typ.typ_param_ap(Typ.var("F"), Typ.explicit_non_label()),
+          int(1),
+        ),
+        "type B = F(_) in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Deferred middle type argument",
+        "type T = Triple(_, Int, _) in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Deferred type argument applied inline",
+        "let r : Result(String, _)(Int) = ? in r",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Deferred type argument beside a labeled one",
+        "type T = F(_ = Int, _) in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Explicitly unlabeled tuple type item",
+        "let x : (_ = Int, a = Bool) = ? in x",
+      ),
+      menhir_roundtrip_test(
+        "Deferred type arguments round-trip",
+        "type S = R(String, _) in type T = F(_)(Int) in 1",
+      ),
       full_parser_test(
         "Parameterized type alias",
         ty_alias(
@@ -1436,6 +1479,22 @@ let shrink_and_convert_group = {
             | TypParamAp(_, TypTuple([_, _, ..._])) => true
             | _ => false,
           );
+          check_type(
+            "F(_)",
+            fun
+            | TypParamAp(_, ExplicitNonlabel) => true
+            | _ => false,
+          );
+          check_type(
+            "F(A, _)",
+            fun
+            | TypParamAp(_, TypTuple(args)) =>
+              List.exists(args, ~f=equal_typ(ExplicitNonlabel))
+              && List.exists(args, ~f=arg =>
+                   !equal_typ(arg, ExplicitNonlabel)
+                 )
+            | _ => false,
+          );
           roundtrip(
             example(
               "e@<A, B>",
@@ -1540,6 +1599,40 @@ let shrink_and_convert_group = {
                 equal_typ(candidate, TypParamAp(fn, labeled)),
               );
             },
+          );
+        },
+      ),
+      test_case(
+        "Shrinking never leaves a deferred type argument outside a slot",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let fn = TypVar("F");
+          let candidates =
+            shrinks(
+              shrink_typ,
+              TypParamAp(fn, TypTuple([ExplicitNonlabel, BoolType])),
+            );
+          check(
+            bool,
+            "drops the application to the supplied argument",
+            true,
+            List.mem(candidates, BoolType, ~equal=equal_typ),
+          );
+          check(
+            bool,
+            "no bare deferral",
+            false,
+            List.mem(candidates, ExplicitNonlabel, ~equal=equal_typ),
+          );
+          check(
+            bool,
+            "no deferral from the shrunk group alone",
+            true,
+            List.is_empty(standalone_typs(TypTuple([ExplicitNonlabel]))),
+          );
+          List.iter(candidates, ~f=candidate =>
+            roundtrip(TypAp(Var("f"), candidate))
           );
         },
       ),

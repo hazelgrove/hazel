@@ -68,64 +68,39 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     let body_ctx = Typ.bind_apart(ctx, param);
     TypKind.arrows(List.init(n, ~f=_ => type_), kind_of_typ(body_ctx, body));
   | TypParamAp(fn, arg) =>
-    let fn_kind = kind_of_typ(ctx, fn);
-    let arg_kinds = argument_kinds(ctx, arg);
-    switch (TypKind.apply_all(fn_kind, arg_kinds)) {
+    switch (TypKind.apply_slots(kind_of_typ(ctx, fn), slot_kinds(ctx, arg))) {
     | Some(result) => result
     | None => type_
-    };
+    }
   | Rec(param, body) =>
     let body_ctx = Typ.bind_apart(ctx, param);
     kind_of_typ(body_ctx, body);
   };
 }
-and argument_kinds = (ctx, arg: Typ.t) =>
-  switch (arg.term) {
-  | TypTuple(ts) => List.map(~f=kind_of_typ(ctx), ts)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | Var(_)
-  | Parens(_)
-  | Projector(_)
-  | ProdProjection(_)
-  | List(_)
-  | Arrow(_)
-  | TupLabel(_)
-  | ProdExtension(_)
-  | Prod(_)
-  | Sum(_)
-  | Poly(_)
-  | ProofOf(_)
-  | Sig(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | Rec(_) => [kind_of_typ(ctx, arg)]
-  };
+/* The kinds of the argument slots of a type application's argument
+   [arg], None for a deferred slot (`_`). */
+and slot_kinds = (ctx, arg: Typ.t): list(option(TypKind.t)) =>
+  List.map(TypDeferral.slots(arg), ~f=slot =>
+    TypDeferral.is_deferral(slot) ? None : Some(kind_of_typ(ctx, slot))
+  );
 
 /* Whether the type application `fn(arg)` is well kinded: the callee is a
    type function (or of unknown kind, already marked as free) and takes as
-   many arguments as given, of matching kinds. Unless [any_kind], it must
-   also return a proper type. */
+   many arguments as given, supplied or deferred, of matching kinds. Unless
+   [any_kind], it must also return a proper type, so it defers no slot. */
 let well_kinded_ap =
-    (~any_kind=false, ctx: Ctx.t, fn: Typ.t, arg: Typ.t): bool => {
-  let arg_kinds = argument_kinds(ctx, arg);
-  switch (kind_of_typ(ctx, fn)) {
-  | TypKind.Unknown => true
-  | TypKind.Type => false
-  | TypKind.Arrow(expected, result) =>
-    List.length(expected) == List.length(arg_kinds)
-    && List.for_all2_exn(expected, arg_kinds, ~f=TypKind.consistent)
-    && (any_kind || TypKind.consistent(result, TypKind.Type))
+    (~any_kind=false, ctx: Ctx.t, fn: Typ.t, arg: Typ.t): bool =>
+  switch (TypKind.apply_slots(kind_of_typ(ctx, fn), slot_kinds(ctx, arg))) {
+  | Some(result) => any_kind || TypKind.consistent(result, TypKind.Type)
+  | None => false
   };
-};
 
 /* [ty], a type that must be a proper type, with each ill-kinded part
    replaced by `?`: an unapplied type function (`let x : Option`), a type
    application with the wrong number or kind of arguments (`Either(Int)`),
-   or one whose callee is not a type function (`Int(Bool)`). Those parts
+   or one whose callee is not a type function (`Int(Bool)`), and an
+   application with deferred slots (`Result(String, _)`), a type function
+   unless applied. Those parts
    already carry a kind mark, so analyzing against `?` there keeps that
    mark from cascading into a mismatch on the annotated term. With
    [any_kind], [ty] is an alias definition, which may itself be a type

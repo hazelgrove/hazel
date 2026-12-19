@@ -182,6 +182,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | ProdExtension =>
         prod_extension(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | Constructor => assert(false) // Excluded because there is no Typ constructor
+      | Deferral => explicit_non_label() // ExplicitNonlabel in an argument slot
       | Projector =>
         projector(
           {
@@ -272,6 +273,7 @@ let tests = (
             (cls: Typ.cls) => {
               switch (cls) {
               | Constructor
+              | Deferral
               | Sig => ()
               | _ =>
                 check(

@@ -25,24 +25,38 @@ let rec consistent = (k1: t, k2: t): bool =>
     && consistent(r1, r2)
   };
 
-/* Apply a kind to a tuple of argument kinds, consuming the entire
-   argument list of a tuple-arrow kind in one step. Fails on arity
-   mismatch or kind mismatch. `Unknown` callee absorbs any number of
-   arguments. `Type` is not callable. */
-let apply_all = (fn_kind: t, arg_kinds: list(t)): option(t) =>
+let arrows = (args: list(t), result: t): t =>
+  switch (args) {
+  | [] => result
+  | [_, ..._] => Arrow(args, result)
+  };
+
+/* Apply a kind to the argument slots of one application, consuming the
+   entire argument list of a tuple-arrow kind in one step. A slot is the
+   kind of a supplied argument, or None for a deferred one (`_` in
+   `T(String, _)`): the application then has the arrow kind of its
+   deferred slots, `Type -> r` for one and `(Type, Type) -> r` for two,
+   taking them in order. Fails on arity mismatch (supplied and deferred
+   slots together) or kind mismatch. `Unknown` callee absorbs any
+   number of arguments. `Type` is not callable. */
+let apply_slots = (fn_kind: t, slots: list(option(t))): option(t) =>
   switch (fn_kind) {
   | Unknown => Some(Unknown)
   | Type => None
   | Arrow(expected, result) =>
-    List.length(expected) == List.length(arg_kinds)
-    && List.for_all2_exn(expected, arg_kinds, ~f=consistent)
-      ? Some(result) : None
-  };
-
-let arrows = (args: list(t), result: t): t =>
-  switch (args) {
-  | [] => result
-  | _ => Arrow(args, result)
+    List.length(expected) == List.length(slots)
+    && List.for_all2_exn(expected, slots, ~f=(expected, slot) =>
+         Option.for_all(slot, ~f=consistent(expected))
+       )
+      ? Some(
+          arrows(
+            List.filter_map(slots, ~f=slot =>
+              Option.is_none(slot) ? Some(Type) : None
+            ),
+            result,
+          ),
+        )
+      : None
   };
 
 let of_param_count = (count: int): t =>

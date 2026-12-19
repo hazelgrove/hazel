@@ -21,6 +21,9 @@ type cls =
   | List
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
+  /* `_` in a type application's argument slot, `T(String, _)`; like
+     Constructor, a cls of ExplicitNonlabel by its position */
+  | Deferral
   | Parens
   | Projector
   | Rec

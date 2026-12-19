@@ -82,6 +82,51 @@ let tests = (
     )
   )
   @ [
+    /* A deferred type argument, `Result(String, _)`: the constructors
+       instantiate at the arguments supplied later, and evaluation sees
+       the same type as the full application. */
+    test_case(
+      "Deferred type argument: constructor value",
+      `Quick,
+      () => {
+        let result = "type Result = abs err, ok -> + Error(err) + Ok(ok) in ";
+        let (ok, _) =
+          evaluated_is_self_typed_ctr(
+            result
+            ++ "type StringResult = Result(String, _) in let r : StringResult(Int) = Ok(1) in r",
+            "Ok",
+          );
+        check(bool, "Ok specialized through the deferral", true, ok);
+        let (inline, _) =
+          evaluated_is_self_typed_ctr(
+            result ++ "let r : Result(String, _)(Int) = Error(\"bad\") in r",
+            "Error",
+          );
+        check(bool, "Error specialized inline", true, inline);
+      },
+    ),
+    test_case("Deferred type argument: case over the value", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        {|type Result(err, ok) = + Error(err) + Ok(ok) in
+type StringResult = Result(String, _) in
+let r : StringResult(Int) = Ok(1) in
+case r
+| Ok(n) => n + 1
+| Error(_) => 0
+end|},
+      )
+    ),
+    test_case("Deferred type argument: chained applications", `Quick, () =>
+      parse_and_evaluate_test(
+        "(1, true, \"s\")",
+        {|type Triple(a, b, c) = (a, b, c) in
+type Step1 = Triple(Int, _, _) in
+type Step2 = Step1(_, String) in
+let x : Step2(Bool) = (1, true, "s") in
+x|},
+      )
+    ),
     test_case("Explicit polymorphism with type alias", `Quick, () =>
       parse_and_evaluate_test(
         "[5, 3]",

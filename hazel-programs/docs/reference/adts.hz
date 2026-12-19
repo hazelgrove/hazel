@@ -148,6 +148,11 @@ type ResultP_curried = abs err -> abs ok ->
 type Result4 = ResultP_curried(String)(Exp) in
 let res1''' : Result4 = res1 in
 
+# Write _ for an argument to supply later: fixing one argument #
+# of ResultP gives a type function of the argument left out. #
+type StringResult = ResultP(String, _) in
+let res1'''' : StringResult(Exp) = res1 in # no error, Result == StringResult(Exp) #
+
 # A type function is not the type of any value; apply it first. #
 # Compare poly types (see the polymorphism docs), which are. #
 
