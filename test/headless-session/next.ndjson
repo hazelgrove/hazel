@@ -1,0 +1,1 @@
+{"op":"step","expected_revision":"next","tool":"update_definition","args":{"path":"certificate_id","code":"\"cert-id\""}}

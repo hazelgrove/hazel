@@ -1,0 +1,16 @@
+== case 1: tools lists the structural tools ==
+{"status":"tools","revision":0,"path_semantics":"A path may be a named let binding. update_definition replaces that binding's right-hand-side expression; update_body replaces its continuation after `in`. Use update_definition to fill `let hole_id = ¿ in ...`.","tools":[{"name":"update_definition","args":["path","code"],"effect":"Replace a named binding's definition/RHS; this is the supported way to fill a named let-hole.","example":"{\"op\":\"step\",\"expected_revision\":\"next\",\"tool\":\"update_definition\",\"args\":{\"path\":\"r2_certificate\",\"code\":\"\\\"cert-id\\\"\"}}"},{"name":"update_body","args":["path","code"],"effect":"Replace the continuation/body after the named binding; it does not fill that binding's RHS hole.","example":"{\"op\":\"step\",\"expected_revision\":0,\"tool\":\"update_body\",\"args\":{\"path\":\"binding_name\",\"code\":\"result\"}}"},{"name":"update_pattern","args":["path","code"],"effect":"Replace a structural pattern.","example":"step with path and code"},{"name":"update_binding_clause","args":["path","code"],"effect":"Replace a complete binding clause.","example":"step with path and code"},{"name":"insert_before","args":["code","path?"],"effect":"Insert code before a path, or at the program boundary when path is omitted.","example":"step with code and optional path"},{"name":"insert_after","args":["code","path?"],"effect":"Insert code after a path, or at the program boundary when path is omitted.","example":"step with code and optional path"},{"name":"delete_body","args":["path"],"effect":"Delete a structural body.","example":"step with path"},{"name":"delete_binding_clause","args":["path"],"effect":"Delete a complete binding clause.","example":"step with path"}]}
+== case 2: look reports the open named hole ==
+{"status":"looked","revision":0,"program":"let certificate_id = ¿ in certificate_id","value":"?","open":["certificate_id"],"open_holes":true}
+== case 3: update_definition at revision 0 fills the hole ==
+== case 4: stale expected_revision 0 is refused; look shows revision 1 unchanged ==
+{"status":"accepted","revision":1,"program":"let certificate_id = \"cert-id\" in certificate_id","value":"\"cert-id\"","open":[],"open_holes":false}
+{"status":"refused","revision":1,"code":"revision_conflict","message":"expected_revision does not match the live session"}
+{"status":"looked","revision":1,"program":"let certificate_id = \"cert-id\" in certificate_id","value":"\"cert-id\"","open":[],"open_holes":false}
+== case 5: expected_revision "next" is accepted without counting ==
+{"status":"accepted","revision":1,"program":"let certificate_id = \"cert-id\" in certificate_id","value":"\"cert-id\"","open":[],"open_holes":false}
+== case 6: a nested hole is open but not addressable by name ==
+{"status":"looked","revision":0,"program":"let nested = let inner = ¿ in inner in nested","value":"?","open":[],"open_holes":true}
+== case 7: a malformed JSON line is refused and the session continues ==
+{"status":"refused","revision":0,"code":"invalid_json","message":"Could not decode command"}
+{"status":"looked","revision":0,"program":"let certificate_id = ¿ in certificate_id","value":"?","open":["certificate_id"],"open_holes":true}

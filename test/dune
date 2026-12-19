@@ -153,3 +153,25 @@
  (name test-quick)
  (deps
   (alias test-run-node)))
+
+(rule
+ (aliases runtest headless-session)
+ (deps
+  (:cli ../src/CLI/cli.bc.js)
+  (:polyfill ../src/CLI/polyfill.js)
+  (glob_files headless-session/*.hz)
+  (glob_files headless-session/*.ndjson)
+  headless-session/run.sh
+  (:expected headless-session/expected.txt))
+ (action
+  (progn
+   (with-stdout-to
+    headless-session.actual
+    (setenv
+     CLI_JS
+     %{cli}
+     (setenv
+      POLYFILL
+      %{polyfill}
+      (run bash %{dep:headless-session/run.sh}))))
+   (diff %{expected} headless-session.actual))))
