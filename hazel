@@ -24,7 +24,15 @@ if [[ "${1:-}" == "--built" ]]; then
   fi
 else
   BUILD_TIMEOUT_SECONDS="${HAZEL_BUILD_TIMEOUT_SECONDS:-180}"
-  if (cd "$SCRIPT_DIR" && timeout "$BUILD_TIMEOUT_SECONDS" dune build ./src/CLI/cli.bc.js); then
+  # GNU timeout, or gtimeout from Homebrew coreutils on macOS; build
+  # without a limit when neither is installed.
+  TIMEOUT_CMD=()
+  if command -v timeout >/dev/null 2>&1; then
+    TIMEOUT_CMD=(timeout "$BUILD_TIMEOUT_SECONDS")
+  elif command -v gtimeout >/dev/null 2>&1; then
+    TIMEOUT_CMD=(gtimeout "$BUILD_TIMEOUT_SECONDS")
+  fi
+  if (cd "$SCRIPT_DIR" && ${TIMEOUT_CMD[@]+"${TIMEOUT_CMD[@]}"} dune build ./src/CLI/cli.bc.js); then
     :
   else
     status=$?
