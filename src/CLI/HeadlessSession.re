@@ -50,32 +50,61 @@ let open_let_holes = zipper => {
       ) {
       | None => []
       | Some(node_map) =>
-        Util.Id.Map.fold(
-          node_map,
-          ~init=[],
-          ~f=(~key as _, ~data as node: HighLevelNodeMap.node, acc) =>
-          switch (node.info) {
-          | Statics.Info.InfoExp({user_term, _}) =>
-            switch (Exp.term_of(user_term)) {
-            | Let(_, def, _) =>
-              switch (Exp.term_of(def)) {
-              | EmptyHole =>
-                let names =
-                  List.map(node.path, ~f=id =>
-                    switch (Util.Id.Map.find(node_map, id)) {
-                    | Some(n) => n.name
-                    | None => "?"
-                    }
-                  );
-                [String.concat(~sep="/", names), ...acc];
+        let open_bindings =
+          Util.Id.Map.fold(
+            node_map,
+            ~init=[],
+            ~f=(~key as id, ~data as node: HighLevelNodeMap.node, acc) =>
+            switch (node.info) {
+            | Statics.Info.InfoExp({user_term, _}) =>
+              switch (Exp.term_of(user_term)) {
+              | Let(_, def, _) =>
+                switch (Exp.term_of(def)) {
+                | EmptyHole =>
+                  let names =
+                    List.map(node.path, ~f=id =>
+                      switch (Util.Id.Map.find(node_map, id)) {
+                      | Some(n) => n.name
+                      | None => "?"
+                      }
+                    );
+                  [(id, String.concat(~sep="/", names)), ...acc];
+                | _ => acc
+                }
               | _ => acc
               }
             | _ => acc
             }
-          | _ => acc
+          );
+        /* Shadowed names need the resolver's occurrence form `base#k`
+           (split_disambiguator, k from 1), numbered over ALL bindings of
+           base in program order — open or not — or update_definition
+           refuses the bare name as ambiguous.  Probe path_to_id_opt with
+           `base#1`, `base#2`, ... so the numbering IS the resolver's. */
+        let occurrence_ids = base => {
+          let rec probe = k =>
+            switch (
+              HighLevelNodeMap.Public.path_to_id_opt(
+                node_map,
+                base ++ "#" ++ string_of_int(k),
+              )
+            ) {
+            | Some(id) => [id, ...probe(k + 1)]
+            | None => []
+            };
+          probe(1);
+        };
+        List.filter_map(open_bindings, ~f=((id, base)) =>
+          switch (occurrence_ids(base)) {
+          | [_] => Some(base)
+          | ids =>
+            List.findi(ids, ~f=(_, other) => Util.Id.equal(other, id))
+            |> Option.map(~f=((k, _)) =>
+                 base ++ "#" ++ string_of_int(k + 1)
+               )
           }
         )
-        |> List.dedup_and_sort(~compare=String.compare)
+        |> List.sort(~compare=String.compare);
       }
     )
   );

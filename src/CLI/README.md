@@ -159,9 +159,13 @@ Every observation includes `open` and `open_holes`, both computed from
 Hazel's syntax rather than the printed text. `open` lists the name paths of
 let bindings whose right-hand side is an empty hole, at any nesting
 `update_definition` can address: a top-level hole is `"certificate_id"`, a
-hole in a nested let is `"outer/inner"`. `open_holes` is the compatibility
-boolean: true iff the program contains any structural hole (an empty hole or
-an operator hole). Holes that are not named let right-hand sides — operator
-holes, unnamed holes, pattern or type holes — make `open_holes` true without
-appearing in `open`. Hole markers inside string literals or comments count as
-neither.
+hole in a nested let is `"outer/inner"`. When more than one binding shares a
+name path (shadowing), each listed hole carries the resolver's occurrence
+qualifier instead — `"x#1"`, `"x#2"` — numbered over all bindings of that
+name in program order, open or not, exactly as `update_definition` counts
+them; sending a listed path back fills that binding. `open_holes` is the
+compatibility boolean: true iff the program contains any structural hole (an
+empty hole or an operator hole). Holes that are not named let right-hand
+sides — operator holes, unnamed holes, pattern or type holes — make
+`open_holes` true without appearing in `open`. Hole markers inside string
+literals or comments count as neither.

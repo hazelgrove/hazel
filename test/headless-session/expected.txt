@@ -38,3 +38,10 @@ streaming: look + multibyte fill answered line by line; EOF exits 0
 == case 16: a non-positive HAZEL_SESSION_STEP_LIMIT falls back to the default budget ==
 {"status":"looked","revision":0,"program":"let certificate_id = ¿ in certificate_id","value":"?","open":["certificate_id"],"open_holes":true}
 {"status":"looked","revision":0,"program":"let certificate_id = ¿ in certificate_id","value":"?","open":["certificate_id"],"open_holes":true}
+== case 17: shadowed let holes are listed by occurrence-qualified paths, each fillable ==
+{"status":"looked","revision":0,"program":"let x = ¿ in let x = ¿ in x","value":"?","open":["x#1","x#2"],"open_holes":true}
+{"status":"accepted","revision":1,"program":"let x = 1 in let x = ¿ in x","value":"?","open":["x#2"],"open_holes":true}
+{"status":"accepted","revision":2,"program":"let x = 1 in let x = 2 in x","value":"2","open":[],"open_holes":false}
+== case 18: a shadowed name with only the inner binding open lists its occurrence path ==
+{"status":"looked","revision":0,"program":"let x = 1 in let x = ¿ in x","value":"?","open":["x#2"],"open_holes":true}
+{"status":"accepted","revision":1,"program":"let x = 1 in let x = 2 in x","value":"2","open":[],"open_holes":false}
