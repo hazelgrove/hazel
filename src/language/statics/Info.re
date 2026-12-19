@@ -89,6 +89,7 @@ type typ = {
   ancestors,
   ctx: Ctx.t,
   expects: TypExpectation.t,
+  typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
   message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
@@ -222,12 +223,19 @@ let cls_of: t => Cls.t =
 
 /* Display label for a term's cls. The parser always builds numeric
    negation as the Int op; statics may re-kind it (replace_un_op_cls),
-   so UnOp labels come from the elaborated op. */
+   so UnOp labels come from the elaborated op. A type variable pattern
+   is a parameter or an alias according to its statics. */
 let cls_label = (info: t): string =>
   switch (cls_of(info), info) {
   | (Exp(UnOp(_)) as cls, InfoExp({elab_term, _})) =>
     switch (Exp.term_of(elab_term)) {
     | UnOp(op, _) => Operators.show_unop(op)
+    | _ => Cls.show(cls)
+    }
+  | (TPat(Var) as cls, InfoTPat({message, _})) =>
+    switch (message) {
+    | Some(TPatOk(TypeParameter(_))) => "Type parameter"
+    | Some(TPatOk(TypeAlias(_))) => "Type alias"
     | _ => Cls.show(cls)
     }
   | (cls, _) => Cls.show(cls)
@@ -468,22 +476,44 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
   };
 
 /* If the info represents some kind of name binding which
-   exists in the context, return the id where the binding occurs */
+   exists in the context, return the id where the binding occurs.
+
+   `Var(name)` in `InfoTyp` is a type-variable reference only when the
+   typ is in `TypeExpected` position. In a constructor-declaration
+   position (`+ A(a)` / `+ B(b)` etc.) the `Var(name)` is the
+   constructor's name being introduced, not a tvar reference; we
+   return `None` there so the `var_highlight_ids` fallback uses the
+   declaration's own id as the binding site. */
 let get_binding_site = (info: t): option(Id.t) => {
+  /* Use the declaration selected by statics, including through aliases
+     and module projections. Capitalized module names bind as variables. */
+  let ctr_binding_id = (~ctx, ~ana, name) =>
+    switch (MatchedTyp.ana_ctr_decl(ctx, name, ana)) {
+    | DeclaredInAna(id) => id
+    | NotInAna =>
+      switch (Ctx.lookup_ctr(ctx, name)) {
+      | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
+      | _ =>
+        let* entry = Ctx.lookup_var(ctx, name);
+        Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+      }
+    };
   switch (info) {
   | InfoExp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* entry = Ctx.lookup_var(ctx, name);
     Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-  | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _})
-  | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
-    switch (Ctx.lookup_ctr(ctx, name)) {
-    | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-    | _ =>
-      /* Fallback: capitalized names (modules) parse as Constructor
-         but bind as VarEntry via the Constructor-to-Var fallback */
-      let* entry = Ctx.lookup_var(ctx, name);
-      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-    }
+  | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, ana, _}) =>
+    ctr_binding_id(~ctx, ~ana, name)
+  | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, ana, _}) =>
+    ctr_binding_id(~ctx, ~ana, name)
+  | InfoTyp({
+      user_term: {term: Var(_), _},
+      expects:
+        TypExpectation.ConstructorExpected(_) |
+        TypExpectation.VariantExpected(_),
+      _,
+    }) =>
+    None
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);

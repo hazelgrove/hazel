@@ -545,6 +545,68 @@ let test_qualified_type_lowercase =
     Some(int()),
   );
 
+/* Parameterized type alias inside a module — `M.T(Int)` resolves
+   through the module's type exports to the underlying parameterized
+   form. */
+let test_qualified_type_parameterized =
+  fully_consistent_typecheck(
+    "Qualified type access: parameterized type applied",
+    {|module M = { type T(a) = +A(a) +B } in let x : M.T(Int) = A(0) in 0|},
+    Some(int()),
+  );
+
+let test_qualified_type_parameterized_recursive =
+  fully_consistent_typecheck(
+    "Qualified type access: recursive parameterized type",
+    {|module M = { type L(a) = +Nil + Cons(a, L(a)) } in let x : M.L(Int) = Cons(0, Nil) in 0|},
+    Some(int()),
+  );
+
+let test_qualified_type_parameterized_recursive_local_alias =
+  fully_consistent_typecheck(
+    "Qualified type access: recursive parameterized type using module-local alias",
+    {|module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons(1, true, Nil) in 0|},
+    Some(int()),
+  );
+
+let test_error_qualified_type_parameterized_recursive_local_alias =
+  inconsistent_typecheck(
+    "Qualified type access: recursive parameterized type rejects wrong type for module-local alias",
+    {|module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons("WRONG", true, Nil) in x|}
+    |> parse_exp,
+  );
+
+let test_error_qualified_type_parameterized_recursive_shadowing_local_alias =
+  inconsistent_typecheck(
+    "Qualified type access: recursive parameterized type expands shadowing module-local alias",
+    {|type A = String in module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons("WRONG", true, Nil) in x|}
+    |> parse_exp,
+  );
+
+let test_error_qualified_type_recursive_local_alias =
+  inconsistent_typecheck(
+    "Qualified type access: recursive type expands module-local alias",
+    {|module M = { type A = Int; type L = + Nil + Cons(A, L) } in let x : M.L = Cons("WRONG", Nil) in x|}
+    |> parse_exp,
+  );
+
+let test_qualified_type_parameterized_shadowed_outer =
+  fully_consistent_typecheck(
+    "Qualified type access: parameterized export preserves shadowed outer alias",
+    {|type T = Int in module M = { type Box(a) = (T, a) } in type T = Bool in let x : M.Box(String) = (1, "ok") in let (n, _) = x in n + 0|},
+    Some(int()),
+  );
+
+/* Module-internal recursive (non-parameterized) type used outside the
+   module — constructors declared inside the module must resolve
+   through the analysis target. */
+let test_qualified_recursive_type =
+  fully_consistent_typecheck(
+    "Qualified type access: recursive type with constructors used outside",
+    {|module M = { type List = + Nil + Cons(Int, List) } in let y : M.List = Cons(0, Nil) in 0|},
+    Some(int()),
+  );
+
 /* Type shadowing in module (last wins) — has ShadowsType diagnostic */
 let test_qualified_type_shadowing =
   fully_consistent_typecheck(
@@ -910,12 +972,11 @@ let z : M.P.A = 1 in
 z + 1|},
   );
 
-/* [L]'s [A] is [M]'s item, Int. A recursive type item is exported without
-   its earlier items expanded, so the later alias [A], Bool, captures it:
-   false errors. */
+/* [L]'s [A] is [M]'s item, Int. Recursive type items expand earlier module
+   items on export, so the later alias [A], Bool, does not capture it. */
 let test_module_recursive_type_keeps_earlier_item =
-  skip_known_bug(
-    ~fixed_errors=0,
+  reports_errors(
+    0,
     "A module's recursive type naming an earlier item of the module is not captured by a later alias",
     {|module M = { type A = Int; type L = Nil + Cons(A, L) } in
 type A = Bool in
@@ -978,6 +1039,36 @@ let test_sig_annotation_not_captured_by_module_item =
     ~fixed_errors=1,
     "A signature annotation's type is not captured by the module's own type item",
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
+  );
+
+let test_module_param_base_typ_not_bound =
+  Alcotest.test_case(
+    "module parameterized alias with base-type parameter reports shadow cleanly",
+    `Quick,
+    () => {
+      let check_shadow = (name, src) => {
+        let marks =
+          src |> parse_exp |> statics |> errors |> List.concat_map(~f=snd);
+        Alcotest.check(
+          Alcotest.list(testable_issue),
+          name,
+          [Marks([Language.Mark.TPatShadowsType("Int", BaseTyp)])],
+          List.map(~f=m => Marks([m]), marks),
+        );
+      };
+      check_shadow(
+        "single base-type param in module sum",
+        {|module M = { type T(Int) = + Mk(Int) } in 1|},
+      );
+      check_shadow(
+        "base-type param alongside normal param in module",
+        {|module M = { type T(Int, a) = + Mk(Int, a) } in 1|},
+      );
+      check_shadow(
+        "base-type param in module alias does not corrupt body Int",
+        {|module M = { type T(Int, a) = (Int, a) } in let x : M.T(Bool, String) = (1, "hi") in x|},
+      );
+    },
   );
 
 let tests = (
@@ -1057,6 +1148,14 @@ let tests = (
     test_qualified_type_shadowing,
     test_error_qualified_type_unknown,
     /* Qualified type access aliasing tests (Phase 1b) */
+    test_qualified_type_parameterized,
+    test_qualified_type_parameterized_recursive,
+    test_qualified_type_parameterized_recursive_local_alias,
+    test_error_qualified_type_parameterized_recursive_local_alias,
+    test_error_qualified_type_parameterized_recursive_shadowing_local_alias,
+    test_error_qualified_type_recursive_local_alias,
+    test_qualified_type_parameterized_shadowed_outer,
+    test_qualified_recursive_type,
     test_qualified_type_var_alias,
     test_qualified_type_module_alias,
     test_qualified_type_chained_alias,
@@ -1099,5 +1198,6 @@ let tests = (
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
+    test_module_param_base_typ_not_bound,
   ],
 );

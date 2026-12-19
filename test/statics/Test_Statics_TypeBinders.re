@@ -79,5 +79,30 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a parameterized recursive alias's rec type is bound by the alias's head pattern",
+      `Quick,
+      () => {
+        let pairs =
+          rec_binder_ids(
+            "L",
+            "type L(a) = + Nil + Cons(a, L(a)) in fun (xs : L(Int)) -> xs",
+          );
+        check(
+          bool,
+          "the parameterized alias is in some context",
+          false,
+          List.is_empty(pairs),
+        );
+        List.iter(pairs, ~f=((rec_binder, alias)) =>
+          check(
+            string,
+            "the rec binder's id",
+            Id.to_string(alias),
+            Id.to_string(rec_binder),
+          )
+        );
+      },
+    ),
   ],
 );

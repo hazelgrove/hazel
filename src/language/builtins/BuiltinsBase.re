@@ -89,7 +89,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "abs",
+    name: "abs_int",
     arg: Atom(Int),
     ret: Atom(Int),
     imp: d => {

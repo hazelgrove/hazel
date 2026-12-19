@@ -220,6 +220,9 @@ and in_typ = (env: Environment.t(Exp.t), typ: Typ.t) =>
         | Var(_)
         | List(_)
         | Arrow(_, _)
+        | TypAbs(_, _)
+        | TypParamAp(_, _)
+        | TypTuple(_)
         | Sum(_)
         | Prod(_)
         | ExplicitNonlabel

@@ -221,8 +221,20 @@ let corpus = [
   ("let-annot-pat", "let x : Int = 1 in x"),
   /* Application patterns — reaches AppPat.funaps/conaps. */
   ("ap-pat", "let f(x) = x * 2 in f(3)"),
-  /* Type functions — reaches TypFunctionExp. */
+  /* Type abstractions — reaches TypFunctionExp. */
   ("typfun", "typfun a -> fun x : a -> x"),
+  /* Parameterized types, type functions, multi-binder poly and type
+     application — reach ParamTyAliasExp, ParamTPat, TypAbsTyp,
+     TypParamApTyp, TypArgsTyp, PolyTyp, TupleTPat and TypFunApExp. */
+  (
+    "param-alias",
+    "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
+  ),
+  ("abs", "type F = abs a -> [a] in let x : F(Int) = [1] in x"),
+  (
+    "poly2",
+    "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+  ),
   /* Labeled tuple pattern — reaches FunctionExp.functions_tuplabel. */
   ("fun-tuplabel", "fun (x=y) -> y"),
   /* Two-level cons pattern — reaches ListPat.cons2. */
@@ -469,6 +481,81 @@ x => VarPat colorings=[]
 x:(a) => TypAnnPat colorings=[a,x]|},
   ),
   (
+    "param-alias",
+    {|(1, true) => Tuple2Exp colorings=[1,true]
+(1, true) => TupleExp colorings=[]
+(a, b) => Tuple2Typ colorings=[a,b]
+(a, b) => TupleTyp colorings=[]
+1 => IntExp colorings=[]
+Bool => BoolTyp colorings=[]
+Int => IntTyp colorings=[]
+Int, Bool => TypArgsTyp colorings=[Bool,Int]
+T => VarTPat colorings=[]
+T => VarTyp colorings=[]
+T(Int, Bool) => TypParamApTyp colorings=[Bool,Int,T]
+T(a, b) => ParamTPat colorings=[T,a,b]
+a => VarTPat colorings=[]
+a => VarTyp colorings=[]
+b => VarTPat colorings=[]
+b => VarTyp colorings=[]
+let x:(T(Int, Bool)) = (1, true) in x => (LetExp Base) colorings=[(1, true),x]
+let x:(T(Int, Bool)) = (1, true) in x => (LetExp Var) colorings=[(1, true),x,x]
+true => BoolExp colorings=[]
+type T(a, b) = (a, b) in let x:(T(Int, Bool)) = (1, true) in x => ParamTyAliasExp colorings=[(a, b),T,a,b]
+x => VarExp colorings=[]
+x => VarPat colorings=[]
+x:(T(Int, Bool)) => TypAnnPat colorings=[T(Int, Bool),x]|},
+  ),
+  (
+    "abs",
+    {|1 => IntExp colorings=[]
+F => VarTPat colorings=[]
+F => VarTyp colorings=[]
+F(Int) => TypParamApTyp colorings=[F,Int]
+Int => IntTyp colorings=[]
+[1] => ListExp colorings=[]
+[a] => ListTyp colorings=[a]
+a => VarTPat colorings=[]
+a => VarTyp colorings=[]
+abs a -> [a] => TypAbsTyp colorings=[[a],a]
+let x:(F(Int)) = [1] in x => (LetExp Base) colorings=[[1],x]
+let x:(F(Int)) = [1] in x => (LetExp Var) colorings=[[1],x,x]
+type F = abs a -> [a] in let x:(F(Int)) = [1] in x => TyAliasExp colorings=[F,abs a -> [a]]
+x => VarExp colorings=[]
+x => VarPat colorings=[]
+x:(F(Int)) => TypAnnPat colorings=[F(Int),x]|},
+  ),
+  (
+    "poly2",
+    {|(a, b) -> a => ArrowTyp colorings=[(a, b),a]
+(a, b) => Tuple2Typ colorings=[a,b]
+(a, b) => TupleTyp colorings=[]
+(x, _) => Tuple2Pat colorings=[_,x]
+(x, _) => TuplePat colorings=[]
+Bool => BoolTyp colorings=[]
+Int => IntTyp colorings=[]
+Int, Bool => TypArgsTyp colorings=[Bool,Int]
+_ => WildPat colorings=[]
+a => VarTPat colorings=[]
+a => VarTyp colorings=[]
+a, b => TupleTPat colorings=[a,b]
+b => VarTPat colorings=[]
+b => VarTyp colorings=[]
+f => VarExp colorings=[]
+f => VarPat colorings=[]
+f @< Int, Bool > => TypFunApExp colorings=[Bool,Int,f]
+f:(poly a, b -> (a, b) -> a) => TypAnnPat colorings=[f,poly a, b -> (a, b) -> a]
+fun (x, _) -> x => (FunctionExp Base) colorings=[(x, _),x]
+fun (x, _) -> x => (FunctionExp Tuple) colorings=[(x, _),x]
+fun (x, _) -> x => (FunctionExp Tuple2) colorings=[_,x,x]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Base) colorings=[f,typfun a, b -> fun (x, _) -> x]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Var) colorings=[f,f @< Int, Bool >,typfun a, b -> fun (x, _) -> x]
+poly a, b -> (a, b) -> a => PolyTyp colorings=[(a, b) -> a,a,b]
+typfun a, b -> fun (x, _) -> x => TypFunctionExp colorings=[a,b,fun (x, _) -> x]
+x => VarExp colorings=[]
+x => VarPat colorings=[]|},
+  ),
+  (
     "fun-tuplabel",
     {|(x=y) => TuplePat colorings=[]
 `x` => Label colorings=[]
@@ -645,18 +732,28 @@ let expected_groups = [
   "LabeledPat",
   "ListConcatExp",
   "ListExp",
+  "ListTyp",
+  "ParamTPat",
+  "ParamTyAliasExp",
   "PipelineExp",
+  "PolyTyp",
   "SeqExp",
   "TestExp",
   "Tuple2Exp",
   "Tuple2Pat",
+  "Tuple2Typ",
   "Tuple3Exp",
   "Tuple3Pat",
   "TupleExp",
   "TuplePat",
+  "TupleTPat",
   "TyAliasExp",
+  "TypAbsTyp",
   "TypAnnPat",
+  "TypArgsTyp",
+  "TypFunApExp",
   "TypFunctionExp",
+  "TypParamApTyp",
   "VarExp",
   "VarPat",
   "VarTPat",
@@ -752,6 +849,137 @@ let golden_case = ((name, src)) =>
         | None => "<no golden recorded for " ++ name ++ ">"
         };
       Alcotest.check(Alcotest.string, name, expected, doc_fingerprint(src));
+    },
+  );
+
+let parameterized_types_vdom_case =
+  Alcotest.test_case(
+    "ExplainThis Vdom renders typfun, abs, and poly entries cleanly",
+    `Quick,
+    () => {
+      module H = Virtual_dom_test_helpers.Node_helpers;
+      let render_info = (info: Info.t): string =>
+        switch (ET.decide(~docs, Some(info))) {
+        | ET.Doc({group, form, explanation, _}) =>
+          let (node, _color_map) =
+            ET.mk_explanation(
+              ~globals,
+              ~inject=_ => Ui_effect.Ignore,
+              group.id,
+              form.id,
+              explanation,
+              docs,
+            );
+          node |> H.unsafe_convert_exn |> H.inner_text;
+        | _ => Alcotest.fail("expected ExplainThis Doc decision")
+        };
+      let find_info = (src: string, pred: Info.t => bool): Info.t => {
+        let info_map = info_map_of(src);
+        let found =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            Id.equal(id, Info.id_of(info)) && pred(info)
+              ? [info, ...acc] : acc
+          );
+        switch (found) {
+        | [info] => info
+        | _ =>
+          Alcotest.failf(
+            "expected 1 matching info in %s, found %d",
+            src,
+            List.length(found),
+          )
+        };
+      };
+      let typfun_text =
+        render_info(
+          find_info(
+            "let swap : poly a, b -> (a, b) -> (b, a) = typfun a, b -> fun (x, y) -> (y, x) in swap@<Int, Bool>",
+            fun
+            | InfoExp({user_term: {term: TypFun(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "typfun explanation mentions type abstraction and poly: "
+        ++ typfun_text,
+        true,
+        String.is_substring(typfun_text, ~substring="type abstraction")
+        && String.is_substring(typfun_text, ~substring="poly"),
+      );
+      let abs_text =
+        render_info(
+          find_info(
+            "type F = abs a -> [a] in let x : F(Int) = [1] in x",
+            fun
+            | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "abs explanation mentions type function and kind Type -> Type: "
+        ++ abs_text,
+        true,
+        String.is_substring(abs_text, ~substring="type function")
+        && String.is_substring(abs_text, ~substring="Type -> Type"),
+      );
+      let poly_text =
+        render_info(
+          find_info(
+            "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+            fun
+            | InfoTyp({user_term: {term: Poly(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "poly explanation mentions polymorphic type and typfun: " ++ poly_text,
+        true,
+        String.is_substring(poly_text, ~substring="polymorphic type")
+        && String.is_substring(poly_text, ~substring="typfun"),
+      );
+      /* Every embedded example on typfun/abs/poly forms analyzes error-free. */
+      let check_examples = (src: string, pred: Info.t => bool) => {
+        let info = find_info(src, pred);
+        switch (doc_of(~docs, info)) {
+        | None => Alcotest.fail("expected ExplainThis doc for " ++ src)
+        | Some(d) =>
+          List.iter(
+            d.form.examples,
+            ~f=(ex: Web.ExplainThisForm.example) => {
+              let exp = MakeTerm.go(Lazy.force(ex.term)).term;
+              let info_map = statics(exp);
+              let error_count =
+                Id.Map.fold(
+                  info_map, ~init=0, ~f=(~key as _, ~data as i, acc) =>
+                  Info.is_error(i) ? acc + 1 : acc
+                );
+              Alcotest.(check(int))(
+                "example has 0 static errors: " ++ ex.message,
+                0,
+                error_count,
+              );
+            },
+          )
+        };
+      };
+      check_examples(
+        "typfun a -> fun x : a -> x",
+        fun
+        | InfoExp({user_term: {term: TypFun(_), _}, _}) => true
+        | _ => false,
+      );
+      check_examples(
+        "type F = abs a -> [a] in 1",
+        fun
+        | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+        | _ => false,
+      );
+      check_examples(
+        "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
+        fun
+        | InfoExp({user_term: {term: TyAlias(_), _}, _}) => true
+        | _ => false,
+      );
     },
   );
 
@@ -856,6 +1084,7 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    parameterized_types_vdom_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );
