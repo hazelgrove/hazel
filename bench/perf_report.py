@@ -162,12 +162,10 @@ def compare_work(base, head):
 
 
 def incr_sides(incr_js, rounds, reps, programs, scratch, timeout):
-    """Both sides' incremental measurements: rounds alternating base and
-    head, like the timings. A program's samples are pooled over the rounds;
-    its counts are the same in every round. Run only if both sides have a
-    bundle; stops at the first run that fails, as a hang would only repeat."""
+    """Alternate rounds between base and head when both bundles exist.
+    Stop at the first failed harness run, as a hang would only repeat."""
     sides = {s: {"status": "ok" if incr_js[s] else "unbuilt", "programs": {},
-                 "rounds": 0, "round_medians": []}
+                 "rounds": 0}
              for s in ("base", "head")}
     if not (incr_js["base"] and incr_js["head"]):
         return sides["base"], sides["head"]
@@ -189,22 +187,50 @@ def incr_sides(incr_js, rounds, reps, programs, scratch, timeout):
     return sides["base"], sides["head"]
 
 
+INCR_COUNTS = ("statics", "prev_steps", "scratch_steps", "incr_steps",
+               "reused_entries", "reused_nodes")
+INCR_TIMES = ("scratch_ms", "incr_ms", "pass_ms")
+
+
+def incr_round_status(p, kept):
+    """Validate a run against the first successful round, before pooling."""
+    if p["status"] != "ok":
+        return p["status"]
+    if not p.get("scratch_ms") or len({len(p.get(k, [])) for k in INCR_TIMES}) != 1:
+        return "invalid timing samples"
+    if not all(isinstance(p.get(k), int) for k in INCR_COUNTS):
+        return "invalid counts"
+    if "literal" not in kept:
+        return "ok"
+    if kept["literal"] != p["literal"]:
+        return "edit mismatch"
+    changed = [f"{k} {kept[k]} → {p[k]}" for k in INCR_COUNTS if kept[k] != p[k]]
+    return "count mismatch (" + ", ".join(changed) + ")" if changed else "ok"
+
+
 def add_incr_round(side, programs):
-    """Pool one round's programs into side: a program's samples join those
-    of earlier rounds (its counts are the same in every round), and the
-    round's median time ratio is kept, so that the aggregate has a range."""
+    """A missing, failed or inconsistent round disqualifies the program
+    on this side. Keep the reasons even if a later round succeeds."""
+    current = {p["program"]: p for p in programs}
+    for name in sorted(side["programs"].keys() | current.keys()):
+        p = current.get(name, {"status": "absent"})
+        kept = side["programs"].setdefault(name, {
+            "program": name, "round_statuses": ["absent"] * side["rounds"],
+            "round_ratios": []})
+        statuses = kept["round_statuses"]
+        statuses.append(incr_round_status(p, kept))
+        if statuses[-1] == "ok" and "literal" not in kept:
+            kept.update({k: p[k] for k in ("literal", *INCR_COUNTS)})
+        if len(set(statuses)) == 1:
+            kept["status"] = statuses[0]
+        else:
+            kept["status"] = ", ".join(f"round {i} {s}" for i, s in enumerate(statuses, 1))
+        if kept["status"] != "ok":
+            continue
+        for k in INCR_TIMES:
+            kept.setdefault(k, []).extend(p[k])
+        kept["round_ratios"].append(time_ratio(p))
     side["rounds"] += 1
-    ratios = []
-    for p in programs:
-        kept = side["programs"].get(p["program"])
-        if kept is None:
-            side["programs"][p["program"]] = dict(p)
-        elif kept["status"] == "ok" and p["status"] == "ok":
-            for k in ("scratch_ms", "incr_ms", "pass_ms"):
-                kept[k] = kept[k] + p[k]
-        if p["status"] == "ok" and time_ratio(p) is not None:
-            ratios.append(time_ratio(p))
-    side["round_medians"].append(statistics.median(ratios) if ratios else None)
 
 
 def time_ratio(p):
@@ -258,12 +284,15 @@ def compare_incr(base, head):
                 "significant": head_failed_where_base_ran(base, head)
                 and base["rounds"] > 0}
     rows = []
-    skipped = {}  # status -> programs, on the head
-    for program in sorted(set(base["programs"]) | set(head["programs"])):
+    skipped = {}
+    names = sorted(set(base["programs"]) | set(head["programs"]))
+    for program in names:
         b = base["programs"].get(program, {"status": "absent"})
         h = head["programs"].get(program, {"status": "absent"})
         if b["status"] != "ok" and h["status"] != "ok":
-            skipped.setdefault(h["status"], []).append(program)
+            status = h["status"] if b["status"] == h["status"] else (
+                f"base {b['status']}, head {h['status']}")
+            skipped.setdefault(status, []).append(program)
             continue
         row = {"program": program, "base_status": b["status"],
                "head_status": h["status"],
@@ -292,8 +321,20 @@ def compare_incr(base, head):
     both = [r for r in rows if r["base"] and r["head"]]
     agg = {s: incr_aggregate(both, s) for s in ("base", "head")}
     rounds = min(base["rounds"], head["rounds"])
-    ranges = {s: [m for m in side["round_medians"] if m is not None]
-              for s, side in (("base", base), ("head", head))}
+    # Fix the population before computing any round's median. A zero
+    # scratch time in even one round makes that program's ratio undefined.
+    sides = {"base": base, "head": head}
+    paired = [r["program"] for r in both
+              if all(None not in side["programs"][r["program"]]["round_ratios"]
+                     for side in sides.values())]
+    ranges, round_statuses = {}, {}
+    for key, side in sides.items():
+        programs = side["programs"]
+        round_statuses[key] = {
+            name: programs[name]["round_statuses"] if name in programs
+            else ["absent"] * side["rounds"] for name in names}
+        ratios = [programs[name]["round_ratios"] for name in paired]
+        ranges[key] = [statistics.median(xs) for xs in zip(*ratios)]
     # The headline: the median of the rounds' medians, so that it lies in
     # the range shown beside it and flagged on.
     for side in ("base", "head"):
@@ -314,7 +355,9 @@ def compare_incr(base, head):
         "rounds": rounds,
         "programs": rows,
         "skipped": skipped,
+        "round_statuses": round_statuses,
         "aggregate": agg,
+        "ratio_programs": len(paired),
         "round_medians": ranges,
         "ratio_pct": ratio_pct,
         "ratio_disjoint": disjoint,
@@ -646,19 +689,22 @@ def render_incr(incr, lines, full, harness):
     agg, rows = incr["aggregate"], incr["programs"]
     b, h = agg["base"], agg["head"]
     lines.append(
-        f"Each program's last number or string literal is edited in place, "
-        f"ids kept, as a text edit keeps them; the edited program is then "
-        f"evaluated from scratch, and incrementally with the cache of a run "
-        f"of the unedited one (the reuse pre-pass, then the evaluation, as "
-        f"the eval worker does). {h['programs']} programs (`hazel-programs/`, "
-        f"tutorial lessons as their solution, `bench/eval-bench.hz`). Ratios "
-        f"are incremental over from scratch, so under 1× is incremental "
-        f"winning; *slower* means by more than {TIME_PCT:g}%. Times are "
-        f"medians over {incr['rounds']} rounds a side, alternating; the "
-        f"steps are counts. The eval worker itself only goes incremental "
-        f"past a size threshold (`WorkerServer.wants_incremental`); this "
-        f"measures both paths on every program.")
+        f"The harness edits the last number or string literal in source order, "
+        f"keeping ids. Both paths time evaluation after statics and elaboration. "
+        f"Incremental time includes the reuse pre-pass against the unedited "
+        f"program's cache. The comparison covers {h['programs']} programs "
+        f"measured in all {incr['rounds']} rounds on both sides "
+        f"(`hazel-programs/`, tutorial solutions, `bench/eval-bench.hz`). "
+        f"Ratios below 1× favor incremental evaluation. *Slower* means by "
+        f"more than {TIME_PCT:g}%. Steps are counted separately. The harness "
+        f"exercises both paths regardless of the eval worker's size threshold "
+        f"(`WorkerServer.wants_incremental`).")
     lines.append("")
+    if incr["ratio_programs"] != h["programs"]:
+        lines.append(f"The median time ratio uses the {incr['ratio_programs']} "
+                     "programs with a positive from-scratch time in every "
+                     "round on both sides.")
+        lines.append("")
     rng = incr["round_medians"]
 
     def rounds_range(side):
@@ -876,6 +922,13 @@ def render(report, full=True):
     return "\n".join(lines) + "\n"
 
 
+def positive_int(text):
+    n = int(text)
+    if n <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -894,10 +947,10 @@ def main():
     ap.add_argument("--programs", nargs="+", required=True,
                     help="programs or directories of .hz files to count work on")
     ap.add_argument("--eval-bench", help="program to time evaluation of")
-    ap.add_argument("--rounds", type=int, default=5)
-    ap.add_argument("--reps", type=int, default=5)
-    ap.add_argument("--incr-rounds", type=int, default=INCR_ROUNDS)
-    ap.add_argument("--incr-reps", type=int, default=INCR_REPS)
+    ap.add_argument("--rounds", type=positive_int, default=5)
+    ap.add_argument("--reps", type=positive_int, default=5)
+    ap.add_argument("--incr-rounds", type=positive_int, default=INCR_ROUNDS)
+    ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
     ap.add_argument("--timeout", type=float, default=RUN_TIMEOUT_S,
                     help="seconds per harness run before it counts as hung")
     ap.add_argument("--base-label", default="base")

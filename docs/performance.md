@@ -62,41 +62,48 @@ base.
 with the incremental cache after an edit beats evaluating from scratch, on
 every program in `hazel-programs/` (tutorial lessons, `.hzt`, as their
 `@solution`, or their `@code` if they have none) and `bench/eval-bench.hz`.
-Each program's last number or string literal is edited in place, keeping
-every id, as a text edit keeps them (an integer or float goes up by one, a
-string gains a `!`); a program with no such literal is not measured. The
-edited program is then evaluated two ways, as the eval worker would:
+The harness edits the last numeric or string expression literal in source
+order, keeping every id as a text edit would. It adds one to a number or
+appends `!` to a string. Programs without such a literal are skipped.
 
-- *from scratch*: with no cache (an empty `prev`);
-- *incremental*: with the cache a from-scratch run of the unedited program
-  left: the reuse pre-pass (`ReusePass.reuse_pass`), then the evaluation,
-  handed the pass's result (`Evaluator.start_yielding_evaluation`'s
-  `~reuse_stream`), as `WorkerServer` does.
+Each repetition evaluates the original program to seed the cache. The two
+timed runs use independent parses of the edited program, so memoized
+statics and object comparisons cannot carry over between them. The
+incremental run shares ids with the original. Both runs finish parsing,
+statics and elaboration before timing starts. Both use
+`Evaluator.start_yielding_evaluation` and `Evaluator.run_yielding_slice`
+with the same streaming bookkeeping as the eval worker.
 
-Each evaluation gets its own parse of the program (the unedited one and its
-edit sharing ids) and its own statics, untimed: `Statics.mk` is memoized on
-its input, so two evaluations of one parse would share objects, and a memo
-keyed on objects (a hash, a comparison) would carry over from one to the
-next, which the eval worker, whose requests arrive as new objects, never
-sees. Per program it records the wall time of both, the pre-pass's
-share of the incremental time (the reuse checks the evaluation itself makes
-at each node are part of the evaluation, and not separated), and counts
-that do not vary: the steps of each run (as the work counter counts them)
-and the nodes whose evaluation the cache skipped. Each round runs every
-program up to `INCR_REPS` times, fewer once it has taken `INCR_BUDGET_MS`
-of wall time (parsing and statics included); the report runs `INCR_ROUNDS` rounds a side, alternating
-like the timings, and pools each program's samples. The eval worker itself
-uses the incremental path only past a size threshold
-(`WorkerServer.wants_incremental`); this measures both paths on every
-program, so that the threshold can be checked against it.
+- The from-scratch run starts with an empty cache and reuse plan.
+- The incremental run starts with the original program's cache. Its time
+  includes `ReusePass.reuse_pass`, which the harness also times separately.
+  The evaluator receives that plan through `~reuse_stream`, as in
+  `WorkerServer`. The benchmark exercises both paths regardless of the
+  worker's size threshold (`WorkerServer.wants_incremental`).
 
-The report shows, a side: the median ratio of incremental to from-scratch
-time over the programs (the median of each round's, with their range); and
-over the programs measured on both sides, how many programs are slower incrementally (by more than
-`TIME_PCT` percent), the median step ratio, the median share of the
-pre-pass, and the ratio of the summed times; the programs whose counts
-changed; and, in the job summary only, the programs that crossed into or
-out of being slower, and every program.
+After both timers stop, the harness compares the final expressions with
+`Equality.semantic.exp` and checks the results of every test instance.
+Disagreement produces a `mismatch` status naming the differing result.
+Indeterminate results (including dynamic error holes) or unfinished tests
+produce `indet`. Matching failed assertions produce `failed-test`. These
+programs are excluded from the timing comparison. Separate untimed
+evaluations count trampoline steps on the prepared inputs.
+
+The report alternates `INCR_ROUNDS` rounds per side. Each round runs each
+program up to `INCR_REPS` times, stopping after at least one repetition
+once `INCR_BUDGET_MS` of wall time has elapsed, including setup and checks.
+The report keeps per-round statuses and pools only successful runs with
+the same edit and identical work and reuse counts on that side.
+
+The headline is the median of the per-round median ratios of incremental
+to from-scratch time, with the range across rounds. Every round on both
+sides uses the same programs, requiring a successful measurement and a
+positive median from-scratch time in every round. Over the programs
+measured on both sides the report also shows how often incremental
+evaluation is slower (by more than `TIME_PCT` percent), the median step
+ratio, the median share of time in the pre-pass and the ratio of summed
+times. It lists changes in counts. The job summary adds the full table
+and the programs that crossed into or out of being slower.
 
 *Significant:* a program's incremental step count moves by the work
 counts' rule; a program measured on the base is not on the head; the head's
@@ -105,11 +112,6 @@ harness crashes or hangs where the base's ran; or, with at least
 moves by more than `TIME_PCT` percent with the two sides' ranges of round
 medians apart. A change in reused nodes is shown, not flagged: it shows up
 in the steps when it matters.
-
-Most of a run is the untimed parsing and statics (three passes a rep): about
-a minute on an otherwise idle laptop, and three on one under heavy load. At
-the defaults (two rounds a side, three reps) it adds four such runs to the
-report, so a few minutes on a dedicated runner.
 
 **Timings** (noisy, `bench/hazel_bench.re`). Wall time of:
 
@@ -194,6 +196,9 @@ standard library only, which the workflow runs before measuring:
 python3 -m unittest discover -s bench -p 'test_*.py'
 node --test bench/test_perf_comment.js
 ```
+
+After building `bench/perf_incr.bc.js`, the same Python command also runs
+the harness smoke tests in `bench/test_perf_incr.py`.
 
 ### Running it locally
 

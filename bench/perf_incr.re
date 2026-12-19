@@ -8,25 +8,21 @@
    (StandaloneProgram.prepare), and parsed as perf_work.re parses it. A
    tutorial lesson (.hzt) is its @solution, or its @code if it has none.
 
-   Per program, each rep:
-   - evaluates the unedited program from scratch, untimed: its cache is
-     the `prev` an edit starts from;
-   - from scratch: evaluates the edited program with no cache, timed;
-   - incremental: evaluates the edited program with that cache, timed, as
-     the eval worker does: the reuse pre-pass (ReusePass.reuse_pass, also
-     timed on its own), then the evaluation, handed the pass's result.
-   Each evaluation gets a program of its own, parsed afresh (the unedited
-   program and its edit sharing ids, as an edit keeps them), and its own
-   statics, untimed. Statics.mk is memoized on its input, so evaluating one
-   parse twice would hand both runs the same objects, and a memo keyed on
-   them (a hash, a comparison) would carry over from one run to the next,
-   which never happens in the eval worker: its requests arrive
-   deserialized, as new objects. Reps stop at --reps, or once a
-   program has taken --budget-ms of wall time, parsing and statics
-   included (they cost more than the evaluations on most programs), with
-   at least one rep. The steps (the trampoline's,
-   as perf_work counts them) and the reused entries are counts: the same in
-   every rep and on every machine.
+   Each repetition first evaluates the original program to seed the cache.
+   Both timed evaluations use the worker's yielding evaluator and outbox.
+   The scratch run starts with an empty cache. The incremental run includes
+   the reuse pre-pass, which is also timed separately.
+
+   Both edited programs are parsed, checked and elaborated before timing.
+   The incremental edit shares ids with the original. The scratch run gets
+   a fresh parse so the two timed runs cannot share objects through the
+   Statics.mk memo table. This matches the worker, which deserializes each
+   request separately.
+
+   After both timers stop, check the results and count trampoline work in
+   separate runs on the prepared inputs. Stop at --reps or --budget-ms of
+   wall time per program, including setup, with at least one repetition.
+   The work and reuse counts must agree across repetitions.
 
    Usage: node --expose-gc --stack-size=8192 perf_incr.bc.js
             [--reps N] [--budget-ms MS] [--step-limit N] [--out FILE]
@@ -103,14 +99,18 @@ let lesson_program = (text: string): string => {
   String.trim(solution) == "" ? section("@code") : solution;
 };
 
-let parse = (path: string): option(Exp.t) => {
+let parse = (path: string): option((MakeTerm.t, list(Id.t))) => {
   let text = read_file(path);
   let text =
     Filename.check_suffix(path, ".hzt") ? lesson_program(text) : text;
   text
   |> Util.StringUtil.trim_leading
   |> PersistentZipper.parse_text(~source="perf_incr", ~root=Exp)
-  |> Option.map(z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+  |> Option.map(z => {
+       let (parsed, snapshot) =
+         MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+       (parsed, Segment.ids(snapshot.source));
+     });
 };
 
 /* --- The edit --- */
@@ -129,26 +129,20 @@ let bumped = (a: Atom.t): option(Atom.t) =>
   | Bool(_) => None
   };
 
-/* The last literal in source order (map_term visits a term before its
-   children, and children left to right) that bumped can change. */
-let last_literal = (exp: Exp.t): option((Id.t, Atom.t, Atom.t)) => {
-  let found = ref(None);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    switch (e.term) {
-    | Atom(a) =>
-      switch (bumped(a)) {
-      | Some(a') => found := Some((Exp.rep_id(e), a, a'))
-      | None => ()
-      }
-    /* every other form is, by definition, not a literal: one added later
-       is not either (and map_term still visits its children) */
-    | _ => ()
-    };
-    continue(e);
-  };
-  ignore(TermBase.Exp.map_term(~f_exp, exp));
-  found^;
-};
+/* Segment.ids visits sibling tiles and their children in source order.
+   Look up expression literals from the end, skipping e.g. patterns. */
+let last_literal =
+    ((parsed: MakeTerm.t, ids)): option((Id.t, Atom.t, Atom.t)) =>
+  List.find_map(
+    id =>
+      switch (Id.Map.find(parsed.terms, id)) {
+      | Some(Exp({term: Atom(a), _} as e)) =>
+        Option.map(a' => (Exp.rep_id(e), a, a'), bumped(a))
+      /* All tiles except expression atoms are ineligible for the edit. */
+      | _ => None
+      },
+    List.rev(ids),
+  );
 
 /* exp with the literal at target replaced, every id kept */
 let edit = (~target: Id.t, ~to_: Atom.t, exp: Exp.t): Exp.t => {
@@ -178,11 +172,43 @@ let describe = (a: Atom.t): string =>
 
 /* --- Measurement --- */
 
-exception Over_limit;
+type counts = {
+  scratch_steps: int,
+  incr_steps: int,
+  /* Top-level entries the pre-pass found reusable, and the nodes under them. */
+  reused_entries: int,
+  reused_nodes: int,
+  statics: int,
+  /* The unedited program's steps, as its cache records them. */
+  prev_steps: int,
+};
 
-/* From scratch, under the limit: the cache it leaves and its steps. */
-let evaluate = (~step_limit, ~prev=?, exp: Exp.t) => {
-  let (elab, eval_info) = StandaloneProgram.prepare(exp);
+type rep = {
+  scratch_ms: float,
+  /* The reuse pre-pass and the evaluation. */
+  incr_ms: float,
+  pass_ms: float,
+  counts,
+};
+
+type outcome =
+  | Measured({
+      literal: string,
+      reps: list(rep),
+      counts,
+    })
+  | NoLiteral
+  | OverLimit
+  | Unparsed
+  | Indeterminate
+  | FailedTest
+  | Mismatch(string)
+  | Failed(string);
+
+exception Unmeasured(outcome);
+
+/* Untimed. The work counter omits the worker's streaming outbox. */
+let count_work = (~step_limit, ~prev=?, (elab, eval_info)) =>
   switch (
     Evaluator.evaluate_counting_work_limited(
       ~step_limit,
@@ -192,48 +218,18 @@ let evaluate = (~step_limit, ~prev=?, exp: Exp.t) => {
       elab,
     )
   ) {
-  | None => raise(Over_limit)
+  | None => raise(Unmeasured(OverLimit))
   | Some(((_, state), steps)) => (state.incr_eval, steps)
   };
-};
 
-type rep = {
-  scratch_ms: float,
-  /* the reuse pre-pass and the evaluation */
-  incr_ms: float,
-  /* the pre-pass alone */
-  pass_ms: float,
-  scratch_steps: int,
-  /* top-level entries the pre-pass found reusable */
-  reused_entries: int,
-  /* the nodes under them, whose evaluation the cache skips */
-  reused_nodes: int,
-  statics: int,
-  /* the unedited program's from-scratch steps, as its cache records them */
-  prev_steps: int,
-};
-
-let timed = (f: unit => 'a): ('a, float) => {
+/* As in WorkerServer.start_evaluation, the scratch run has an empty
+   cache and plan. Charge the incremental run for computing its plan once. */
+let timed_evaluation = (~step_limit, ~prev, (elab, eval_info)) => {
   gc();
   let t0 = now();
-  let x = f();
-  (x, now() -. t0);
-};
-
-/* fresh() parses the program again: (the unedited program, its edit),
-   sharing ids, and new ones each time. */
-let rep = (~step_limit, ~fresh: unit => (Exp.t, Exp.t)): rep => {
-  let (original, edited) = fresh();
-  let (prev, _) = evaluate(~step_limit, original);
-  let (_, other_edited) = fresh();
-  let ((_, scratch_steps), scratch_ms) =
-    timed(() => evaluate(~step_limit, other_edited));
-  /* not evaluate: the pre-pass is timed on its own, and handed to the
-     evaluation as the worker hands it (WorkerServer.start_evaluation) */
-  let (elab, eval_info) = StandaloneProgram.prepare(edited);
-  gc();
-  let t0 = now();
-  let stream = ReusePass.reuse_pass(~prev, ~eval_info, ~env, elab);
+  let stream =
+    IncrEval.is_empty(prev)
+      ? IncrEval.empty : ReusePass.reuse_pass(~prev, ~eval_info, ~env, elab);
   let t1 = now();
   let evaluation =
     Evaluator.start_yielding_evaluation(
@@ -243,37 +239,90 @@ let rep = (~step_limit, ~fresh: unit => (Exp.t, Exp.t)): rep => {
       ~reuse_stream=stream,
       elab,
     );
-  let completed =
-    switch (Evaluator.run_yielding_slice(~step_budget=step_limit, evaluation)) {
-    | EvaluationCompleted(_) => true
-    | EvaluationYielded(_) => false
-    };
+  let result =
+    Evaluator.run_yielding_slice(~step_budget=step_limit, evaluation);
   let t2 = now();
-  if (!completed) {
-    raise(Over_limit);
-  };
-  {
-    scratch_ms,
-    incr_ms: t2 -. t0,
-    pass_ms: t1 -. t0,
-    scratch_steps,
-    reused_entries: Id.Map.length(stream.entries),
-    reused_nodes: List.length(IncrEval.visible_ids(stream)),
-    statics: Id.Map.length(eval_info.statics),
-    prev_steps: prev.steps,
+  switch (result) {
+  | EvaluationCompleted((exp, state)) => (
+      (exp, state.tests),
+      t2 -. t0,
+      t1 -. t0,
+      stream,
+    )
+  | EvaluationYielded(_) => raise(Unmeasured(OverLimit))
   };
 };
 
-type outcome =
-  | Measured({
-      literal: string,
-      reps: list(rep),
-      incr_steps: int,
-    })
-  | NoLiteral
-  | OverLimit
-  | Unparsed
-  | Failed(string);
+/* The parses have different ids. Match test sites by source position and
+   compare every instance, including repeated executions of the same test. */
+let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
+  let same_instance = (a: TestMap.instance_report, b: TestMap.instance_report) =>
+    a.status == b.status
+    && a.hint == b.hint
+    && Equality.semantic.exp(a.exp, b.exp);
+  List.equal(
+    ((id, reports), (other_id, other_reports)) =>
+      List.find_index(Id.equal(id), ids)
+      == List.find_index(Id.equal(other_id), other_ids)
+      && List.equal(same_instance, reports, other_reports),
+    tests,
+    other_tests,
+  );
+};
+
+let check_results =
+    (scratch_ids, incr_ids, (scratch, tests), (incr, incr_tests)) => {
+  let is_value = ValueChecker.is_value(scratch);
+  if (is_value != ValueChecker.is_value(incr)
+      || !Equality.semantic.exp(scratch, incr)) {
+    raise(Unmeasured(Mismatch("final result")));
+  };
+  if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
+    raise(Unmeasured(Mismatch("test results")));
+  };
+  let has_status = status =>
+    List.exists(
+      ((_, reports)) =>
+        List.exists(r => TestMap.get_status(r) == status, reports),
+      tests,
+    );
+  if (!is_value || has_status(Indet)) {
+    raise(Unmeasured(Indeterminate));
+  };
+  if (has_status(Fail)) {
+    raise(Unmeasured(FailedTest));
+  };
+};
+
+let rep = (~step_limit, ~fresh): rep => {
+  let (original, edited, incr_ids) = fresh();
+  let (prev, _) =
+    count_work(~step_limit, StandaloneProgram.prepare(original));
+  let (_, other_edited, scratch_ids) = fresh();
+  let scratch = StandaloneProgram.prepare(other_edited);
+  let incr = StandaloneProgram.prepare(edited);
+  let (scratch_result, scratch_ms, _, _) =
+    timed_evaluation(~step_limit, ~prev=IncrEval.empty, scratch);
+  let (incr_result, incr_ms, pass_ms, stream) =
+    timed_evaluation(~step_limit, ~prev, incr);
+  check_results(scratch_ids, incr_ids, scratch_result, incr_result);
+  let (_, scratch_steps) = count_work(~step_limit, scratch);
+  let (_, incr_steps) = count_work(~step_limit, ~prev, incr);
+  let (_, eval_info) = incr;
+  {
+    scratch_ms,
+    incr_ms,
+    pass_ms,
+    counts: {
+      scratch_steps,
+      incr_steps,
+      reused_entries: Id.Map.length(stream.entries),
+      reused_nodes: List.length(IncrEval.visible_ids(stream)),
+      statics: Id.Map.length(eval_info.statics),
+      prev_steps: prev.steps,
+    },
+  };
+};
 
 let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
   try(
@@ -284,97 +333,97 @@ let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
       | None => NoLiteral
       | Some((_, from, to_)) =>
         let fresh = () =>
-          switch (
-            Option.bind(parse(path), e =>
-              Option.map(l => (e, l), last_literal(e))
-            )
-          ) {
-          | Some((original, (target, _, to_))) => (
-              original,
-              edit(~target, ~to_, original),
-            )
-          | None => failwith("perf_incr: a second parse differs")
+          switch (parse(path)) {
+          | Some((parsed, ids) as input) =>
+            switch (last_literal(input)) {
+            | Some((target, _, to_)) => (
+                parsed.term,
+                edit(~target, ~to_, parsed.term),
+                ids,
+              )
+            | None => failwith("perf_incr: a second parse differs")
+            }
+          | None => failwith("perf_incr: a second parse failed")
           };
         let start = now();
-        let rec go = acc =>
-          if (List.length(acc) >= reps
-              || acc != []
-              && now()
-              -. start >= budget_ms) {
+        let first = rep(~step_limit, ~fresh);
+        let rec go = (remaining, acc) =>
+          if (remaining == 0 || now() -. start >= budget_ms) {
             List.rev(acc);
           } else {
-            go([rep(~step_limit, ~fresh), ...acc]);
+            let next = rep(~step_limit, ~fresh);
+            if (next.counts != first.counts) {
+              failwith("inconsistent counts across repetitions");
+            };
+            go(remaining - 1, [next, ...acc]);
           };
-        let measured = go([]);
-        /* The steps of the incremental run, untimed, on a parse of their
-           own: they need the counting evaluation, which runs its own
-           pre-pass. */
-        let (original, edited) = fresh();
-        let (prev, _) = evaluate(~step_limit, original);
-        let (_, incr_steps) = evaluate(~step_limit, ~prev, edited);
         Measured({
           literal: describe(from) ++ " -> " ++ describe(to_),
-          reps: measured,
-          incr_steps,
+          reps: go(reps - 1, [first]),
+          counts: first.counts,
         });
       }
     }
   ) {
-  | Over_limit => OverLimit
+  | Unmeasured(outcome) => outcome
   | e => Failed(Printexc.to_string(e))
+  };
+
+let status = outcome =>
+  switch (outcome) {
+  | Measured(_) => "ok"
+  | NoLiteral => "no-literal"
+  | OverLimit => "over-limit"
+  | Unparsed => "unparsed"
+  | Indeterminate => "indet"
+  | FailedTest => "failed-test"
+  | Mismatch(reason) => "mismatch: " ++ reason
+  | Failed(msg) => "error: " ++ msg
   };
 
 let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
   let floats = (f: rep => float, reps) =>
     `List(List.map(r => `Float(f(r)), reps));
-  let status =
-    switch (outcome) {
-    | Measured(_) => "ok"
-    | NoLiteral => "no-literal"
-    | OverLimit => "over-limit"
-    | Unparsed => "unparsed"
-    | Failed(msg) => "error: " ++ msg
-    };
   `Assoc(
-    [("program", `String(path)), ("status", `String(status))]
+    [("program", `String(path)), ("status", `String(status(outcome)))]
     @ (
       switch (outcome) {
-      | Measured({literal, reps, incr_steps}) =>
-        let r = List.hd(reps);
-        [
+      | Measured({literal, reps, counts: r}) => [
           ("literal", `String(literal)),
           ("statics", `Int(r.statics)),
           ("prev_steps", `Int(r.prev_steps)),
           ("scratch_steps", `Int(r.scratch_steps)),
-          ("incr_steps", `Int(incr_steps)),
+          ("incr_steps", `Int(r.incr_steps)),
           ("reused_entries", `Int(r.reused_entries)),
           ("reused_nodes", `Int(r.reused_nodes)),
           ("scratch_ms", floats(r => r.scratch_ms, reps)),
           ("incr_ms", floats(r => r.incr_ms, reps)),
           ("pass_ms", floats(r => r.pass_ms, reps)),
-        ];
-      | NoLiteral
-      | OverLimit
-      | Unparsed
-      | Failed(_) => []
+        ]
+      | _ => []
       }
     ),
   );
 };
 
-/* Under the work counter's limit (perf_work.re): every program in the
-   corpus finishes well inside it, and a run costs three evaluations a rep. */
+/* Same limit as the work counter (perf_work.re). */
 let default_step_limit = 20_000_000;
 
 let () = {
+  let invalid_reps = () => {
+    prerr_endline("perf_incr: --reps must be a positive integer");
+    exit(2);
+  };
   let rec parse_args = ((reps, budget_ms, step_limit, out, paths)) =>
     fun
     | [] => (reps, budget_ms, step_limit, out, List.rev(paths))
+    | ["--reps"] => invalid_reps()
     | ["--reps", n, ...rest] =>
-      parse_args(
-        (int_of_string(n), budget_ms, step_limit, out, paths),
-        rest,
-      )
+      switch (int_of_string_opt(n)) {
+      | Some(n) when n > 0 =>
+        parse_args((n, budget_ms, step_limit, out, paths), rest)
+      | _ => invalid_reps()
+      }
     | ["--budget-ms", n, ...rest] =>
       parse_args((reps, float_of_string(n), step_limit, out, paths), rest)
     | ["--step-limit", n, ...rest] =>
@@ -408,18 +457,14 @@ let () = {
          Printf.eprintf(
            "%s\n%!",
            switch (outcome) {
-           | Measured({reps, incr_steps, _}) =>
-             let r = List.hd(reps);
+           | Measured({reps, counts, _}) =>
              Printf.sprintf(
                "%d steps from scratch, %d incremental (%d reps)",
-               r.scratch_steps,
-               incr_steps,
+               counts.scratch_steps,
+               counts.incr_steps,
                List.length(reps),
-             );
-           | NoLiteral => "no literal to edit"
-           | OverLimit => "over the step limit"
-           | Unparsed => "did not parse"
-           | Failed(msg) => msg
+             )
+           | _ => status(outcome)
            },
          );
          json_of_outcome(path, outcome);
