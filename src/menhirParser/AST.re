@@ -870,6 +870,42 @@ let pat_typ_opt = (p: pat): option(typ) =>
   | _ => None
   };
 
+/* Unwrap forms that cannot stand alone as a surface type (a labeled tuple
+   entry or a multi-argument type-application group) when shrinking drops
+   their enclosing tuple or application. */
+let rec standalone_typs = (t: typ): list(typ) =>
+  switch (t) {
+  | TupLabelType(_, inner) => standalone_typs(inner)
+  | TypTuple(args) => List.concat_map(args, ~f=standalone_typs)
+  | ParenTyp(_)
+  | IntType
+  | SIntType
+  | StringType
+  | FloatType
+  | BoolType
+  | NatType
+  | VoidType
+  | SumTyp(_)
+  | UnknownType(_)
+  | TupleType(_)
+  | ArrayType(_)
+  | ArrowType(_)
+  | TypParamAp(_)
+  | BinHoleTyp(_)
+  | TypVar(_)
+  | InvalidTyp(_)
+  | PolyType(_)
+  | TypAbsType(_)
+  | RecType(_)
+  | ProofOfType(_)
+  | LabelType(_)
+  | ExplicitNonlabel
+  | IndicationTyp(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => [t]
+  };
+
 let rec shrink_exp: QCheck.Shrink.t(exp) =
   QCheck.(
     (exp: exp) =>
@@ -1435,9 +1471,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | TupleType(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
           switch (shrunk) {
-          /* A label cannot stand alone, e.g. as an argument of @<>. */
-          | [TupLabelType(_, t)] => return(t)
-          | [x] => Iter.return(x)
+          | [x] => of_list(standalone_typs(x))
           | []
           | [_, _, ..._] => return(TupleType(shrunk))
           };
@@ -1458,39 +1492,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(ArrowType(t1, shrunk2));
           }
         | TypParamAp(t1, t2) =>
-          of_list(
-            switch (t2) {
-            | TypTuple(args) => [t1, ...args]
-            | ParenTyp(_)
-            | IntType
-            | SIntType
-            | StringType
-            | FloatType
-            | BoolType
-            | NatType
-            | VoidType
-            | SumTyp(_)
-            | UnknownType(_)
-            | TupleType(_)
-            | ArrayType(_)
-            | ArrowType(_)
-            | TypParamAp(_)
-            | BinHoleTyp(_)
-            | TypVar(_)
-            | InvalidTyp(_)
-            | PolyType(_)
-            | TypAbsType(_)
-            | RecType(_)
-            | ProofOfType(_)
-            | LabelType(_)
-            | ExplicitNonlabel
-            | TupLabelType(_)
-            | IndicationTyp(_)
-            | ProdProjection(_)
-            | ProdExtension(_)
-            | Sig(_) => [t1, t2]
-            },
-          )
+          of_list([t1, ...standalone_typs(t2)])
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(TypParamAp(shrunk1, t2));
@@ -1503,7 +1505,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
           let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
           switch (shrunk) {
           | [] => Iter.empty
-          | [x] => Iter.return(x)
+          | [x] => of_list(standalone_typs(x))
           | [_, _, ..._] => return(TypTuple(shrunk))
           };
         | TypVar(x) => shrink_ident(x) >|= ((x: string) => TypVar(x))
