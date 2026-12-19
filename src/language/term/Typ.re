@@ -700,33 +700,80 @@ let close_over = (x: TyVar.t, body: t): t =>
     },
   );
 
+let project_type = (tys: list(t), label: string): option(t) =>
+  List.find_map(tys, ~f=ty =>
+    switch (match_tup_label(ty)) {
+    | Some((l, ty)) when String.equal(l, label) => Some(ty)
+    | _ => None
+    }
+  );
+
+/* Only an intermediate label can name a sub-module. The final label
+   of a type path always selects a type definition, even if the signature
+   also exports a module of that name. */
+let project_sig = (~intermediate, s, label) => {
+  let members = Sig.closed_members(s);
+  let sub =
+    intermediate
+      ? Option.filter(Sig.find_value(members, label), ~f=t =>
+          is_sig(strip_wrappers(t))
+        )
+      : None;
+  switch (sub) {
+  | Some(_) => sub
+  | None => Sig.find_type_def(members, label)
+  };
+};
+
 let non_contractive = (ty: t): option(TPat.t) => {
+  /* In an extension, the right-hand tuple overrides the left. */
+  let rec select = (~intermediate, ty, label) =>
+    switch (term_of(strip_wrappers(ty))) {
+    | Sig(Closed(_) as s) => project_sig(~intermediate, s, label)
+    | Prod(tys) => project_type(tys, label)
+    | ProdExtension(left, right) =>
+      switch (select(~intermediate, right, label)) {
+      | Some(_) as found => found
+      | None => select(~intermediate, left, label)
+      }
+    | _ => None
+    };
   /* [binders]: those of the recursive types this is the head of, the
-     innermost first, as a reference numbers them. */
-  let rec go = (binders: list(TPat.t), ty: t): option(TPat.t) =>
+     innermost first, as a reference numbers them. A projection consumes
+     its signature or tuple, so only the selected type can guard a
+     recursive reference. Follow the pending labels before stopping. */
+  let rec go = (binders: list(TPat.t), path, ty: t): option(TPat.t) =>
     switch (term_of(ty)) {
     | Parens(ty)
     | Projector(_, ty)
-    | TupLabel({term: ExplicitNonlabel, _}, ty) => go(binders, ty)
-    | Rec(tp, body) => go([tp, ...binders], body)
+    | TupLabel({term: ExplicitNonlabel, _}, ty) => go(binders, path, ty)
+    | Rec(tp, body) => go([tp, ...binders], path, body)
     | Var(x) => Option.bind(TyVar.index(x), ~f=List.nth(binders))
+    | ProdProjection(root, {term: Label(l), _}) =>
+      go(binders, [l, ...path], root)
+    | Sig(_)
+    | Prod(_)
+    | ProdExtension(_) =>
+      switch (path) {
+      | [] => None
+      | [l, ...rest] =>
+        let* ty = select(~intermediate=!List.is_empty(rest), ty, l);
+        go(binders, rest, ty);
+      }
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
     | Arrow(_)
     | Sum(_)
-    | Prod(_)
     | ExplicitNonlabel
     | Label(_)
     | TupLabel(_)
     | Poly(_)
     | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => None
+    | ProdProjection(_) => None
     };
-  go([], ty);
+  go([], [], ty);
 };
 
 /* Whether `name` is bound in ctx: as a type, or as a value, which roots
@@ -1722,14 +1769,6 @@ let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
-let project_type = (tys: list(t), label: string): option(t) =>
-  List.find_map(tys, ~f=ty =>
-    switch (match_tup_label(ty)) {
-    | Some((l, ty)) when String.equal(l, label) => Some(ty)
-    | _ => None
-    }
-  );
-
 let product_extension = (tys1: list(t), tys2: list(t)): term => {
   let get_lv = (t: t) => {
     switch (match_tup_label(t)) {
@@ -2168,106 +2207,31 @@ let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
    replaced by the member it names: a type member's definition, or a
    sub-module's signature to project further. A path to a member the
    signature does not define is left as it is. */
-let rec project_sigs = (ty: t): t =>
+let project_sigs = (ty: t): t =>
   map_term(
     ~f_typ=
       (continue, ty) => {
-        let (term, rewrap) = unwrap(ty);
-        switch (term) {
-        | ProdProjection(root, {term: Label(l), _} as label) =>
-          let root = project_sigs(root);
-          let member =
-            switch (term_of(strip_wrappers(root))) {
-            | Sig(s) =>
-              let members = Sig.closed_members(s);
-              switch (Sig.find_value(members, l)) {
-              | Some(sub) =>
-                switch (term_of(sub)) {
-                | Sig(_) => Some(sub)
-                | Unknown(_)
-                | Atom(_)
-                | DrvQuoteTy(_)
-                | Var(_)
-                | List(_)
-                | Arrow(_)
-                | Sum(_)
-                | Prod(_)
-                | ExplicitNonlabel
-                | Label(_)
-                | TupLabel(_)
-                | Parens(_)
-                | Projector(_)
-                | Rec(_)
-                | Poly(_)
-                | ProofOf(_)
-                | ProdProjection(_)
-                | ProdExtension(_) => Sig.find_type_def(members, l)
-                }
-              | None => Sig.find_type_def(members, l)
+        let rec project = (~intermediate, ty) => {
+          let (term, rewrap) = unwrap(ty);
+          switch (term) {
+          | ProdProjection(root, {term: Label(l), _} as label) =>
+            let root = project(~intermediate=true, root);
+            let member =
+              switch (term_of(strip_wrappers(root))) {
+              | Sig(s) => project_sig(~intermediate, s, l)
+              | _ => None
               };
-            | Unknown(_)
-            | Atom(_)
-            | DrvQuoteTy(_)
-            | Var(_)
-            | List(_)
-            | Arrow(_)
-            | Sum(_)
-            | Prod(_)
-            | ExplicitNonlabel
-            | Label(_)
-            | TupLabel(_)
-            | Parens(_)
-            | Projector(_)
-            | Rec(_)
-            | Poly(_)
-            | ProofOf(_)
-            | ProdProjection(_)
-            | ProdExtension(_) => None
+            switch (member) {
+            | Some(member) => member
+            | None => ProdProjection(root, label) |> rewrap
             };
-          switch (member) {
-          | Some(member) => member
-          | None => ProdProjection(root, label) |> rewrap
+          | Parens(t) => Parens(project(~intermediate, t)) |> rewrap
+          | Projector(d, t) =>
+            Projector(d, project(~intermediate, t)) |> rewrap
+          | _ => continue(ty)
           };
-        | Unknown(_)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Var(_)
-        | List(_)
-        | Arrow(_)
-        | Sum(_)
-        | Prod(_)
-        | ExplicitNonlabel
-        | Label(_)
-        | TupLabel(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_)
-        | Poly(_)
-        | ProofOf(_)
-        | ProdProjection(
-            _,
-            {
-              term:
-                Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |
-                Arrow(_) |
-                Sum(_) |
-                Prod(_) |
-                ExplicitNonlabel |
-                TupLabel(_) |
-                Parens(_) |
-                Projector(_) |
-                Rec(_) |
-                Poly(_) |
-                ProofOf(_) |
-                ProdProjection(_) |
-                ProdExtension(_) |
-                Sig(_),
-              _,
-            },
-          )
-        | ProdExtension(_)
-        | Sig(_) => continue(ty)
         };
+        project(~intermediate=false, ty);
       },
     ty,
   );

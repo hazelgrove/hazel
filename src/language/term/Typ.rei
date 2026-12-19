@@ -177,8 +177,8 @@ let open_binder: (~kind: Ctx.kind=?, Ctx.t, TPat.t) => opening;
    scope has that name; then it is a renaming of it (TyVar.fresh). */
 let named: t => t;
 
-/* A recursive type whose body, under any binders, parentheses, projectors
-   and non-labels, is one of its own bound variables: `rec x -> x`,
+/* A recursive type whose body under any binders, parentheses, projectors,
+   non-labels, and projections is one of its own bound variables: `rec x -> x`,
    `rec x -> (x)`, `rec x -> rec y -> x`. It has no unrolling and stands for
    no type. Some(binder) when [ty] is one, with [binder] the binder its body
    refers to: the innermost of that name, so the inner one in

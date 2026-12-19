@@ -688,9 +688,27 @@ in f(y)|};
     },
   );
 
+let test_module_item_does_not_capture_argument =
+  test_case(
+    "Renaming a function argument avoids the module's exported names",
+    `Quick,
+    () => {
+    List.iter(
+      [
+        {|let x = 2 in ((fun (x : Int) -> { let x' = true; let y = x })(x)).y|},
+        {|let x = 2 in ((fun (x : Int) -> { let x' = true; module N = { let x'' = false; let y = x } })(x)).N.y|},
+      ],
+      ~f=code => {
+        check_module_steps(code);
+        parse_and_evaluate_test("2", code);
+      },
+    )
+  });
+
 let tests = (
   "Evaluator.Modules",
   [
+    test_module_item_does_not_capture_argument,
     retained_type_stepper_regression,
     retained_type_visibility,
     QCheck_alcotest.to_alcotest(retained_module_property),

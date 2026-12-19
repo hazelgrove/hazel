@@ -644,6 +644,22 @@ let test_tuple_binder_mismatch_localized =
     String,
   );
 
+let test_singleton_destructuring_member_mismatch =
+  single_mark_test(
+    "A member destructured to Int cannot be sealed as the singleton tuple",
+    {|let m : { let x : (x = Int) } = { let x = (x = 1) } in m.x.x|},
+    fun
+    | Language.Mark.ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
+let test_annotated_singleton_member =
+  fully_consistent_typecheck(
+    "An explicitly annotated member can bind the whole singleton tuple",
+    {|let m : { let x : (x = Int) } = { let x : (x = Int) = (x = 1) } in m.x.x|},
+    Some(int()),
+  );
+
 let test_tuple_binder_ok =
   fully_consistent_typecheck(
     "A destructured definition matching its signature",
@@ -2358,6 +2374,42 @@ let test_path_continues_through_tuple_type_member =
     Some(int()),
   );
 
+let test_missing_tuple_label_through_type_member =
+  single_mark_test(
+    "A tuple reached through a type member reports its missing label",
+    {|module M = { type P = (x = Int) } in (true : M.P.bad) + 1|},
+    fun
+    | Language.Mark.InvalidLabel("bad", ["x"]) => true
+    | _ => false,
+  );
+
+let signature_extension_test = (name, source) =>
+  single_mark_test(
+    name,
+    source,
+    fun
+    | Language.Mark.TypWantProduct({term: Sig(_), _}) => true
+    | _ => false,
+  );
+
+let test_signature_alias_extension =
+  signature_extension_test(
+    "A signature alias cannot be extended as a tuple",
+    {|type S = {} in (true : S ... (x = Int)) + 1|},
+  );
+
+let test_signature_member_extension =
+  signature_extension_test(
+    "A projected signature cannot extend a tuple",
+    {|module M = { type S = {} } in (true : (x = Int) ... M.S) + 1|},
+  );
+
+let test_tuple_member_extension =
+  no_marks_test(
+    "A projected tuple can extend a tuple",
+    {|module M = { type P = (y = Bool) } in ((x = 1, y = true) : (x = Int) ... M.P)|},
+  );
+
 let test_path_continues_through_unascribed_sub_module =
   no_marks_test(
     "A sub-module declared without a signature continues a path",
@@ -2386,6 +2438,39 @@ let test_self_looping_type_member_is_a_mismatch =
     fun
     | Language.Mark.ExpectationMismatch(_) => true
     | _ => false,
+  );
+
+let test_self_looping_projection =
+  has_mark_test(
+    "Projecting a manifest type does not guard a recursive reference",
+    {|type T = { type A = T }.A in (true : T) + 1|},
+    fun
+    | Language.Mark.ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
+let test_self_looping_tuple_projection =
+  has_mark_test(
+    "Projecting a tuple field does not guard a recursive reference",
+    {|type T = (x = T).x in (true : T) + 1|},
+    fun
+    | Language.Mark.ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
+let test_self_looping_extension_projection =
+  has_mark_test(
+    "Extending a tuple before projecting its recursive field does not guard it",
+    {|type T = ((x = T) ... (y = Int)).x in (true : T) + 1|},
+    fun
+    | Language.Mark.ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
+let test_guarded_projection =
+  no_marks_test(
+    "A projected list still guards the recursive reference",
+    {|type T = { type A = [T] }.A in ([] : T)|},
   );
 
 let test_type_member_matches_through_alias =
@@ -3205,6 +3290,24 @@ let test_let_type_leaving_unshadowed_module_scope =
 y + 1|},
   );
 
+let test_terminal_type_member_leaving_scope =
+  single_mark_test(
+    "A type leaving scope keeps the manifest definition over a same-named sub-module",
+    {|let y = (let m = { type T = Int; module T = { let x = true } } in (1 : m.T)) in y.x|},
+    fun
+    | Language.Mark.DotOperatorRequiresTuple => true
+    | _ => false,
+  );
+
+let test_intermediate_module_leaving_scope =
+  single_mark_test(
+    "An intermediate projection leaving scope still follows the sub-module",
+    {|let y = (let m = { type T = Int; module T = { type U = Bool } } in (true : m.T.U)) in y + 1|},
+    fun
+    | Language.Mark.ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
 let test_fun_result_leaving_module_scope =
   reports_errors(
     1,
@@ -3759,6 +3862,8 @@ let tests = (
     test_nested_user_annotation_kept,
     test_error_nested_module_sealed,
     test_tuple_binder_mismatch_localized,
+    test_singleton_destructuring_member_mismatch,
+    test_annotated_singleton_member,
     test_tuple_binder_ok,
     test_labeled_tuple_binder_ok,
     test_nested_tuple_binder_mismatch_localized,
@@ -3886,6 +3991,10 @@ let tests = (
     test_error_sig_module_member_roots_path,
     test_sub_module_path_middle_is_a_module,
     test_self_looping_type_member_is_a_mismatch,
+    test_self_looping_projection,
+    test_self_looping_tuple_projection,
+    test_self_looping_extension_projection,
+    test_guarded_projection,
     test_type_member_named_like_outer_alias_keeps_earlier_paths,
     test_poly_binder_named_like_outer_alias_keeps_paths,
     test_poly_binder_named_like_outer_alias_keeps_bare_paths,
@@ -3911,6 +4020,10 @@ let tests = (
     test_hole_signature_declares_module_members,
     test_type_member_with_hole_is_consistent,
     test_path_continues_through_tuple_type_member,
+    test_missing_tuple_label_through_type_member,
+    test_signature_alias_extension,
+    test_signature_member_extension,
+    test_tuple_member_extension,
     test_path_continues_through_unascribed_sub_module,
     test_path_continues_through_unknown_member,
     test_renamed_alias_leaves_member_type,
@@ -3941,6 +4054,8 @@ let tests = (
     test_let_type_leaving_module_scope_is_member,
     test_let_type_leaving_module_scope_mismatch,
     test_let_type_leaving_unshadowed_module_scope,
+    test_terminal_type_member_leaving_scope,
+    test_intermediate_module_leaving_scope,
     test_fun_result_leaving_module_scope,
     test_case_rule_leaving_module_scope,
     test_type_item_does_not_capture_abstract_tvar,

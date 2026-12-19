@@ -20,7 +20,28 @@
   - Does not handle unbound variables correctly - these could get captured
  */
 
-let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
+/* A module item's binder is also its exported label, so in_mod_items
+   preserves it. An enclosing binder must not be renamed to that label. */
+let module_binders = (body: Exp.t) => {
+  let names = ref(String.Set.empty);
+  let _ =
+    Exp.map_term(
+      ~f_mod=
+        (continue, item) => {
+          names := List.fold(Mod.bound_names(item), ~init=names^, ~f=Set.add);
+          continue(item);
+        },
+      body,
+    );
+  names^;
+};
+
+let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
+  let enter_scope = (env, p, body) => {
+    /* Only scan the body if a variable actually needs renaming. */
+    let names = lazy(module_binders(body));
+    in_pat(~names, env, env, p);
+  };
   Exp.map_term(
     ~f_typ=_ => in_typ(env),
     ~f_exp=
@@ -44,10 +65,10 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
         | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(env), t);
-          let (env', p') = in_pat(env, env, p);
+          let (env', p') = enter_scope(env, p, e);
           Fun(p', in_exp(env', e), t', n) |> rewrap;
         | FixF(p, e, Some(env)) =>
-          let (env', p') = in_pat(env, env, p);
+          let (env', p') = enter_scope(env, p, e);
           FixF(p', in_exp(env', e), None) |> rewrap;
 
         // Cases with binders: remove binder from env
@@ -59,26 +80,26 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
            recursive let is no exception: its definition is elaborated to a
            FixF, which binds the name itself. */
         | Let(p, e1, e2) =>
-          let (env', p') = in_pat(env, env, p);
+          let (env', p') = enter_scope(env, p, e2);
           Let(p', in_exp(env, e1), in_exp(env', e2)) |> rewrap;
         | Match(e, cases) =>
           Match(
             in_exp(env, e),
             cases
             |> List.map(~f=((p, e)) => {
-                 let (env', p') = in_pat(env, env, p);
+                 let (env', p') = enter_scope(env, p, e);
                  (p', in_exp(env', e));
                }),
           )
           |> rewrap
         | FixF(p, e, None) =>
-          let (env', p') = in_pat(env, env, p);
+          let (env', p') = enter_scope(env, p, e);
           FixF(p', in_exp(env', e), None) |> rewrap;
         | Theorem(p, e1, e2) =>
-          let (env', p') = in_pat(env, env, p);
+          let (env', p') = enter_scope(env, p, e2);
           Theorem(p', in_exp(env, e1), in_exp(env', e2)) |> rewrap;
         | Forall(pat, e) =>
-          let (env', pat') = in_pat(env, env, pat);
+          let (env', pat') = enter_scope(env, pat, e);
           Forall(pat', in_exp(env', e)) |> rewrap;
         | Module(items) => Module(in_mod_items(env, items)) |> rewrap
 
@@ -124,7 +145,8 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
         };
       },
     exp,
-  )
+  );
+}
 
 /* A pending item shadows the substitution for the items after it; it is not
    renamed, since its name is a member label. An evaluated ModVal does not
@@ -183,15 +205,25 @@ and in_mod_items =
 // Updates a pattern to avoid variable capture
 and in_pat =
     (
+      ~names,
       env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in ProofOfs
       env_acc: Environment.t(Exp.t), // The environment being built up to avoid capture
       p: Pat.t,
     )
     : (Environment.t(Exp.t), Pat.t) => {
+  let in_pat = in_pat(~names);
   switch (p |> Pat.term_of) {
   // Variables: special case
   | Var(x) =>
-    let x' = Environment.free_name(x, env_acc);
+    let rec fresh = base => {
+      let name = Environment.free_name(base, env_acc);
+      if (String.equal(name, x) || !Set.mem(Lazy.force(names), name)) {
+        name;
+      } else {
+        fresh(Var.next_name(name));
+      };
+    };
+    let x' = fresh(x);
     if (String.equal(x, x')) {
       (env_acc |> Environment.extend(_, (x', Exp.fresh(Var(x')))), p);
     } else {

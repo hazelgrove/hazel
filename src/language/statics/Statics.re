@@ -3238,11 +3238,6 @@ and uexp_to_info_map =
             ~f=(e: ModuleHelpers.pat_expectation) => e.ty,
             expectation,
           );
-        let checked =
-          Option.value_map(
-            expectation, ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-            e.names
-          );
         let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
         let (c, m) = go_rest(~ctx=b.ctx_scope, m);
         let export_uses =
@@ -3262,6 +3257,15 @@ and uexp_to_info_map =
             ~scope_co_ctx=CoCtx.union([c.co_ctx, ...export_uses]),
             m,
           );
+        /* Checking a definition against a tuple type need not check the
+           variable at that type: an implicit singleton pattern binds its
+           field. Only suppress a disagreement already marked on the pattern. */
+        let checked =
+          switch (expectation) {
+          | Some(e) when !List.is_empty(f.p_ana.marks) => e.names
+          | Some(_)
+          | None => []
+          };
         let members =
           Pat.bound_vars(p)
           |> List.filter_map(~f=x =>
@@ -4683,7 +4687,9 @@ and resolved_utyp_to_info_map =
     | Sig(_) => false
     };
   let module_path = (t: Typ.t) =>
-    Option.is_some(Typ.path_sig(ctx, t)) || root_names_no_type(t);
+    Option.is_some(Typ.path_sig(ctx, t))
+    || root_names_no_type(t)
+    && Option.is_none(Typ.path_prod(ctx, t));
   /* On the closed type the node denotes, so that a signature literal in a
      path is read closed. */
   let rec status_for_node =
@@ -5094,24 +5100,6 @@ and resolved_utyp_to_info_map =
             },
           )
         };
-      | None when root_names_no_type(t.ty) =>
-        /* A module statics does not know: any member may be named, and
-           the root says what is wrong with it, if anything. */
-        ModuleMemberExpected(
-          switch (expects) {
-          | ProductExpected => SubModule
-          | TypeExpected
-          | LabelExpected(_)
-          | LabelProjectionExpected(_)
-          | ModuleMemberExpected(_)
-          | ConstructorExpected(_)
-          | VariantExpected(_) => TypeMember
-          },
-          {
-            listed: [],
-            hole: true,
-          },
-        )
       | None =>
         switch (Typ.path_prod(ctx, t.ty)) {
         | Some(ts) =>
@@ -5123,14 +5111,49 @@ and resolved_utyp_to_info_map =
               ),
             ),
           )
+        | None when root_names_no_type(t.ty) =>
+          /* An unknown module may have any member. A known tuple,
+             even one reached through a module, has only its own labels. */
+          ModuleMemberExpected(
+            switch (expects) {
+            | ProductExpected => SubModule
+            | TypeExpected
+            | LabelExpected(_)
+            | LabelProjectionExpected(_)
+            | ModuleMemberExpected(_)
+            | ConstructorExpected(_)
+            | VariantExpected(_) => TypeMember
+            },
+            {
+              listed: [],
+              hole: true,
+            },
+          )
         | None => LabelProjectionExpected(None)
         }
       };
     let (label, m) = go(~expects=label_expects, label, m);
     add(~ty=ProdProjection(t.ty, label.ty) |> rewrap, m);
   | ProdExtension(t1, t2) =>
-    let (t1, m) = go(~expects=ProductExpected, t1, m);
-    let (t2, m) = go(~expects=ProductExpected, t2, m);
+    /* An extension operand is a type, not a path prefix. Check its final
+       projection as a type member, then require a tuple. */
+    let operand = (t, m) => {
+      let (info, m) = go(t, m);
+      let ty = Typ.weak_head_normalize(ctx, info.ty);
+      switch (ty.term, info.marks) {
+      | (Prod(_) | Unknown(_), _)
+      | (_, [_, ..._]) => (info, m)
+      | _ =>
+        let info = {
+          ...info,
+          marks: [Mark.TypWantProduct(ty)],
+          message: None,
+        };
+        (info, add_info(IdTagged.ids(t), InfoTyp(info), m));
+      };
+    };
+    let (t1, m) = operand(t1, m);
+    let (t2, m) = operand(t2, m);
     add(~ty=ProdExtension(t1.ty, t2.ty) |> rewrap, m);
   | ExplicitNonlabel =>
     let ancestors = List.tl_exn(ancestors_inclusive); // Recover original ancestors
