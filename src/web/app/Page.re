@@ -626,6 +626,7 @@ module Update = {
     PerfMetrics.time_frame(() => {
       let editors =
         Editors.Update.calculate(
+          ~instructor_mode=model.globals.settings.instructor_mode,
           ~settings=
             dynamics
               ? model.globals.settings.core

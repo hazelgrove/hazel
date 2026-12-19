@@ -473,6 +473,7 @@ module Update = {
 
   let calculate =
       (
+        ~instructor_mode,
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
@@ -486,6 +487,7 @@ module Update = {
       | Code(ex) =>
         Model.Code(
           CodeExerciseMode.Update.calculate(
+            ~instructor_mode,
             ~settings,
             ~autoprobe_mode,
             ~is_edited,

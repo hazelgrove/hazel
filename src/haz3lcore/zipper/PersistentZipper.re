@@ -15,7 +15,29 @@ let to_string = z => MarkerParse.to_text(z);
    exactly that one (strip_final_newline in from_backup_text). Matches
    the POSIX final newline in committed .hz files, and keeps buffers
    that genuinely end in blank lines lossless across a round-trip. */
+let user_multi_anchors = (r: Refractors.t) =>
+  Id.Map.filteri(r.multis.ids, ~f=(~key, ~data as _) =>
+    !List.mem(r.autoprobe_target, key, ~equal=Id.equal)
+  );
+
+let persistent_refractors = (r: Refractors.t): Refractors.t => {
+  let ids = user_multi_anchors(r);
+  {
+    ...Refractors.init,
+    manuals: r.manuals,
+    multis: {
+      ids,
+      suppressed: Id.Map.is_empty(ids) ? Id.Map.empty : r.multis.suppressed,
+      ephemerals: Id.Map.empty,
+    },
+  };
+};
+
+let persistent_state = (z: Zipper.t) =>
+  Zipper.update_refractors(z, persistent_refractors);
+
 let persist = (zipper: Zipper.t) => {
+  let zipper = persistent_state(zipper);
   {
     zipper: Zipper.sexp_of_t(zipper) |> Sexplib.Sexp.to_string,
     backup_text: to_string(zipper) ++ "\n",
@@ -27,10 +49,7 @@ let persist = (zipper: Zipper.t) => {
    that follow the caret. Do no extra walk in the common case. */
 let multi_positions = (z: Zipper.t) => {
   let r = z.refractors;
-  let anchors =
-    Id.Map.filteri(r.multis.ids, ~f=(~key, ~data as _) =>
-      !List.mem(r.autoprobe_target, key, ~equal=Id.equal)
-    );
+  let anchors = user_multi_anchors(r);
   if (Id.Map.is_empty(anchors)) {
     [];
   } else {
@@ -183,7 +202,11 @@ let unpersist = (persisted: t, ~root) =>
   if (String.equal(persisted.zipper, "")) {
     from_backup_text(persisted.backup_text, ~root);
   } else {
-    try(Sexplib.Sexp.of_string(persisted.zipper) |> Zipper.t_of_sexp) {
+    try(
+      Sexplib.Sexp.of_string(persisted.zipper)
+      |> Zipper.t_of_sexp
+      |> persistent_state
+    ) {
     /* Exceptions are an open type, and whichever one decoding raises, the
        backup text is what there is left to load. */
     | _ =>
