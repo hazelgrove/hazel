@@ -72,3 +72,6 @@ session "$DIR/room_string.hz" "$DIR/look.ndjson"
 
 echo "== case 12: a hole marker inside a comment is not an open hole =="
 session "$DIR/room_comment.hz" "$DIR/look.ndjson"
+
+echo "== case 13: stdin is answered line by line (streaming) =="
+python3 "$DIR/stream_test.py" "$CLI_JS" "$POLYFILL"

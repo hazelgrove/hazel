@@ -26,3 +26,5 @@
 {"status":"looked","revision":0,"program":"\"¿\"","value":"\"¿\"","open":[],"open_holes":false}
 == case 12: a hole marker inside a comment is not an open hole ==
 {"status":"looked","revision":0,"program":"# ¿ #\n1","value":"1","open":[],"open_holes":false}
+== case 13: stdin is answered line by line (streaming) ==
+streaming: look + multibyte fill answered line by line; EOF exits 0

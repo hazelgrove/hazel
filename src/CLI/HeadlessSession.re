@@ -18,7 +18,13 @@ let int_field = (name, json) =>
   | _ => None
   };
 
-let emit = json => print_endline(Yojson.Safe.to_string(json));
+/* Flush after every row: an interactive client (commands on stdin) reads
+ * each reply before sending the next command, so a buffered stdout would
+ * deadlock the pair. */
+let emit = json => {
+  Stdlib.print_endline(Yojson.Safe.to_string(json));
+  Stdlib.flush(Stdlib.stdout);
+};
 
 let program_of = zipper =>
   Haz3lcore.Printer.of_zipper(
@@ -234,15 +240,107 @@ let apply_tool = (~revision, ~tool, ~args, zipper) => {
   );
 };
 
+let process_command_line = ((revision, zipper), line) =>
+  try({
+    let command = Yojson.Safe.from_string(line);
+    switch (string_field("op", command)) {
+    | Some("observe") =>
+      emit(observation(~revision, ~status="observed", zipper));
+      (revision, zipper);
+    | Some("look") =>
+      emit(observation(~revision, ~status="looked", zipper));
+      (revision, zipper);
+    | Some("snapshot") =>
+      emit(observation(~revision, ~status="snapshot", zipper));
+      (revision, zipper);
+    | Some("tools")
+    | Some("help") =>
+      emit(tool_catalog(revision));
+      (revision, zipper);
+    | Some("step") =>
+      let expected = field("expected_revision", command);
+      switch (expected) {
+      | Some(`Int(value)) when value != revision =>
+        emit(
+          refusal(
+            ~revision,
+            ~code="revision_conflict",
+            ~message="expected_revision does not match the live session",
+          ),
+        );
+        (revision, zipper);
+      | Some(`String("next"))
+      | Some(`Int(_)) =>
+        switch (string_field("tool", command), field("args", command)) {
+        | (Some(tool), Some(args)) =>
+          switch (apply_tool(~revision, ~tool, ~args, zipper)) {
+          | `Accepted(next) =>
+            let next_revision = revision + 1;
+            emit(
+              observation(~revision=next_revision, ~status="accepted", next),
+            );
+            (next_revision, next);
+          | `Refused(json) =>
+            emit(json);
+            (revision, zipper);
+          }
+        | _ =>
+          emit(
+            refusal(
+              ~revision,
+              ~code="invalid_command",
+              ~message="step requires tool and args",
+            ),
+          );
+          (revision, zipper);
+        }
+      | None =>
+        emit(
+          refusal(
+            ~revision,
+            ~code="invalid_command",
+            ~message=
+              "step requires expected_revision (an integer or \"next\")",
+          ),
+        );
+        (revision, zipper);
+      | Some(_) =>
+        emit(
+          refusal(
+            ~revision,
+            ~code="invalid_command",
+            ~message="expected_revision must be an integer or \"next\"",
+          ),
+        );
+        (revision, zipper);
+      };
+    | _ =>
+      emit(
+        refusal(
+          ~revision,
+          ~code="invalid_command",
+          ~message="op must be look, observe, snapshot, tools, help, or step",
+        ),
+      );
+      (revision, zipper);
+    };
+  }) {
+  | _ =>
+    emit(
+      refusal(
+        ~revision,
+        ~code="invalid_json",
+        ~message="Could not decode command",
+      ),
+    );
+    (revision, zipper);
+  };
+
 let run = (source_path, commands_path) => {
   let source =
     String.equal(source_path, "-")
       ? In_channel.input_all(In_channel.stdin)
       : In_channel.read_all(source_path);
-  let commands =
-    String.equal(commands_path, "-")
-      ? In_channel.input_all(In_channel.stdin)
-      : In_channel.read_all(commands_path);
   switch (
     Haz3lcore.PersistentZipper.parse_text(
       ~source=source_path,
@@ -259,112 +357,22 @@ let run = (source_path, commands_path) => {
       ),
     )
   | Some(initial) =>
-    let lines =
-      String.split_lines(commands)
-      |> List.filter(~f=line => !String.is_empty(String.strip(line)));
-    ignore(
-      List.fold_left(
-        lines, ~init=(0, initial), ~f=((revision, zipper), line) =>
-        try({
-          let command = Yojson.Safe.from_string(line);
-          switch (string_field("op", command)) {
-          | Some("observe") =>
-            emit(observation(~revision, ~status="observed", zipper));
-            (revision, zipper);
-          | Some("look") =>
-            emit(observation(~revision, ~status="looked", zipper));
-            (revision, zipper);
-          | Some("snapshot") =>
-            emit(observation(~revision, ~status="snapshot", zipper));
-            (revision, zipper);
-          | Some("tools")
-          | Some("help") =>
-            emit(tool_catalog(revision));
-            (revision, zipper);
-          | Some("step") =>
-            let expected = field("expected_revision", command);
-            switch (expected) {
-            | Some(`Int(value)) when value != revision =>
-              emit(
-                refusal(
-                  ~revision,
-                  ~code="revision_conflict",
-                  ~message="expected_revision does not match the live session",
-                ),
-              );
-              (revision, zipper);
-            | Some(`String("next"))
-            | Some(`Int(_)) =>
-              switch (string_field("tool", command), field("args", command)) {
-              | (Some(tool), Some(args)) =>
-                switch (apply_tool(~revision, ~tool, ~args, zipper)) {
-                | `Accepted(next) =>
-                  let next_revision = revision + 1;
-                  emit(
-                    observation(
-                      ~revision=next_revision,
-                      ~status="accepted",
-                      next,
-                    ),
-                  );
-                  (next_revision, next);
-                | `Refused(json) =>
-                  emit(json);
-                  (revision, zipper);
-                }
-              | _ =>
-                emit(
-                  refusal(
-                    ~revision,
-                    ~code="invalid_command",
-                    ~message="step requires tool and args",
-                  ),
-                );
-                (revision, zipper);
-              }
-            | None =>
-              emit(
-                refusal(
-                  ~revision,
-                  ~code="invalid_command",
-                  ~message=
-                    "step requires expected_revision (an integer or \"next\")",
-                ),
-              );
-              (revision, zipper);
-            | Some(_) =>
-              emit(
-                refusal(
-                  ~revision,
-                  ~code="invalid_command",
-                  ~message="expected_revision must be an integer or \"next\"",
-                ),
-              );
-              (revision, zipper);
-            };
-          | _ =>
-            emit(
-              refusal(
-                ~revision,
-                ~code="invalid_command",
-                ~message=
-                  "op must be look, observe, snapshot, tools, help, or step",
-              ),
-            );
-            (revision, zipper);
-          };
-        }) {
-        | _ =>
-          emit(
-            refusal(
-              ~revision,
-              ~code="invalid_json",
-              ~message="Could not decode command",
-            ),
-          );
-          (revision, zipper);
+    /* One command line at a time, for both stdin and a commands file: read
+       a line, write its JSON reply (emit flushes), read the next, until
+       EOF.  An editor can therefore keep one session open and converse. */
+    let commands_in =
+      String.equal(commands_path, "-")
+        ? In_channel.stdin : In_channel.create(commands_path);
+    let rec loop = state =>
+      switch (In_channel.input_line(commands_in)) {
+      | None => ()
+      | Some(line) =>
+        if (String.is_empty(String.strip(line))) {
+          loop(state);
+        } else {
+          loop(process_command_line(state, line));
         }
-      ),
-    );
+      };
+    loop((0, initial));
   };
 };

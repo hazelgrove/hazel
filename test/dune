@@ -162,6 +162,7 @@
   (glob_files headless-session/*.hz)
   (glob_files headless-session/*.ndjson)
   headless-session/run.sh
+  headless-session/stream_test.py
   (:expected headless-session/expected.txt))
  (action
   (progn

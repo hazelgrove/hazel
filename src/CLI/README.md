@@ -101,6 +101,12 @@ and a monotonically increasing revision **for that process invocation only**.
 Each new `headless-session` invocation reparses the program at revision 0. A durable
 client therefore keeps a cumulative operations file and replays it on every run.
 
+When the commands argument is `-` (stdin), the session is interactive: it
+reads one line, writes that command's JSON reply row and flushes stdout, then
+reads the next line, until EOF. An editor can therefore keep one session open
+and converse with it, sending one command at a time. (A commands file is
+consumed by the same line loop.)
+
 Start a session with a `tools` (or `help`) operation instead of discovering
 editor actions by trial and error:
 
