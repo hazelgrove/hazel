@@ -908,17 +908,12 @@ module View = {
       | [first, ..._] as content =>
         let measured = model.editor.syntax.measured;
         switch (
-          try(
-            Some((
-              Measured.find_p(first, measured),
-              Measured.find_p(ListUtil.last(content), measured),
-            ))
-          ) {
-          | _ => None
-          }
+          Measured.find_p_opt(first, measured),
+          Measured.find_p_opt(ListUtil.last(content), measured),
         ) {
-        | None => false
-        | Some((head, tail)) =>
+        | (None, _)
+        | (_, None) => false
+        | (Some(head), Some(tail)) =>
           Point.compare(click, head.origin) >= 0
           && Point.compare(click, tail.last) <= 0
         };

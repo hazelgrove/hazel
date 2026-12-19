@@ -196,7 +196,7 @@ let rows_of_segment =
   and of_projector = (~start_shape, p: Base.projector): list(option(_)) =>
     switch (Measured.find_pr_opt(p, measured)) {
     | None => failwith("Highlight.of_projector: missing measurement")
-    | Some(_m) =>
+    | Some(m) =>
       let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
       /* Handling this internal to ProjectorsView at the moment because the
        * commented-out strategy doesn't work well, since the inserted str8-
@@ -210,16 +210,7 @@ let rows_of_segment =
         | Block(num_lbs) => num_lbs
         };
       if (num_lb == 0) {
-        [
-          Some((
-            shard_svg(
-              ~start_shape,
-              Measured.find_pr(p, measured),
-              Projector(p),
-            ),
-            false,
-          )),
-        ];
+        [Some((shard_svg(~start_shape, m, Projector(p)), false))];
       } else {
         List.init(num_lb + 1, ~f=_ => None);
       };

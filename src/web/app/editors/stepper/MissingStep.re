@@ -150,21 +150,11 @@ module Update = {
       // hacky way to get a currently-selected id
       {
         let editor: CodeSelectable.Model.t = editor |> Calc.get_value;
-        try(
-          {
-            open OptUtil.Syntax;
-            let zipper = editor.editor.state.zipper;
-            let* id =
-              TermData.get_root_id_using_ranges(
-                zipper.selection.content,
-                editor.editor.syntax.term_data,
-                editor.editor.syntax.measured,
-              );
-            Some(id);
-          }
-        ) {
-        | _ => None
-        };
+        TermData.get_root_id_using_ranges(
+          editor.editor.state.zipper.selection.content,
+          editor.editor.syntax.term_data,
+          editor.editor.syntax.measured,
+        );
       }
       |> Calc.set(_, selected_id);
     let selected_exp =

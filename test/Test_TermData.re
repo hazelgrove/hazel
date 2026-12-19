@@ -2,6 +2,8 @@ open Alcotest;
 open Poly;
 
 module TermData = Haz3lcore.TermData;
+module Measured = Haz3lcore.Measured;
+module Id = Haz3lcore.Id;
 
 let syntax_from_string = (s: string): Haz3lcore.CachedSyntax.t =>
   switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
@@ -167,6 +169,105 @@ let extreme_measures_spliced_statics_id = () => {
   );
 };
 
+let sum_endpoints = () => {
+  let syntax = syntax_from_string("1 + 2");
+  let id = term_id_of_label(["+"], syntax);
+  let (left, right) =
+    TermData.extreme_ids(id, syntax.term_data) |> Option.value_exn;
+  (syntax, id, left, right);
+};
+
+let extreme_measures_one_missing = () => {
+  let (syntax, id, left, right) = sum_endpoints();
+  let measured = syntax.measured;
+  List.iter(
+    [left, right],
+    ~f=missing => {
+      let partial = {
+        ...measured,
+        tiles: Id.Map.remove(measured.tiles, missing),
+      };
+      check(
+        bool,
+        "either missing endpoint gives None",
+        true,
+        TermData.extreme_measures(id, syntax.term_data, partial) == None,
+      );
+    },
+  );
+};
+
+let extreme_measures_missing_and_inconsistent = () => {
+  let (syntax, id, left, right) = sum_endpoints();
+  let measured = syntax.measured;
+  List.iter(
+    [(left, right), (right, left)],
+    ~f=((missing, broken)) => {
+      let partial = {
+        ...measured,
+        tiles:
+          Id.Map.remove(measured.tiles, missing)
+          |> Id.Map.set(~key=broken, ~data=[]),
+      };
+      check_raises(
+        "a missing endpoint cannot mask an inconsistent shard",
+        Failure(
+          "find_t: inconsistent shard info between tile and map, id: "
+          ++ Id.to_string(broken),
+        ),
+        () =>
+        TermData.extreme_measures(id, syntax.term_data, partial) |> ignore
+      );
+    },
+  );
+};
+
+let multi_shard_span = () => {
+  let syntax = syntax_from_string("let x = 1 in x");
+  let id = term_id_of_label(["let", "=", "in"], syntax);
+  let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
+  let shards = Measured.find_shards(tile, syntax.measured);
+  let measured =
+    List.fold_left(List.rev(shards), ~init=Measured.empty, ~f=(map, (i, m)) =>
+      Measured.add_s(id, i, m, map)
+    );
+  let coords = (m: Measured.measurement) => (
+    (m.origin.row, m.origin.col),
+    (m.last.row, m.last.col),
+  );
+  let check_span = name =>
+    check(
+      option(pair(pair(int, int), pair(int, int))),
+      name,
+      Some(((0, 0), (0, 12))),
+    );
+  check_span(
+    "tile span",
+    Option.map(Measured.find_t_opt(tile, measured), ~f=coords),
+  );
+  check_span(
+    "id span",
+    Option.map(Measured.find_opt_by_id(id, measured), ~f=coords),
+  );
+};
+
+let duplicate_shard_raises = () => {
+  let syntax = syntax_from_string("let x = 1 in x");
+  let id = term_id_of_label(["let", "=", "in"], syntax);
+  let (i, m) = Id.Map.find_exn(syntax.measured.tiles, id) |> List.last_exn;
+  check_raises(
+    "reject a repeated final shard",
+    Failure(
+      "Measured.add_s: duplicate shard index "
+      ++ Int.to_string(i)
+      ++ " for tile "
+      ++ Id.to_string(id),
+    ),
+    () =>
+    Measured.add_s(id, i, m, syntax.measured) |> ignore
+  );
+};
+
 /* A tile whose measured shards lack one of its end shards is a bug, not a
    missing measurement: it raises rather than giving None. */
 let extreme_measures_inconsistent_shards_raises = () => {
@@ -207,6 +308,18 @@ let tests = (
       `Quick,
       extreme_measures_spliced_statics_id,
     ),
+    test_case(
+      "extreme_measures with one missing endpoint",
+      `Quick,
+      extreme_measures_one_missing,
+    ),
+    test_case(
+      "extreme_measures with missing and inconsistent endpoints",
+      `Quick,
+      extreme_measures_missing_and_inconsistent,
+    ),
+    test_case("multi-shard span coordinates", `Quick, multi_shard_span),
+    test_case("duplicate shard index raises", `Quick, duplicate_shard_raises),
     test_case(
       "extreme_measures raises on inconsistent shards",
       `Quick,

@@ -95,22 +95,28 @@ let empty = {
   piece_rows: [],
 };
 
+/* Keep each tile's shards strictly increasing so both span lookups agree. */
 let add_s = (id: Id.t, i: int, m, map) => {
-  ...map,
-  tiles:
-    map.tiles
-    |> Id.Map.change(
-         _,
-         id,
-         ~f=
-           fun
-           | None => Some([(i, m)])
-           | Some(ms) =>
-             Some(
-               [(i, m), ...ms]
-               |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j)),
-             ),
-       ),
+  let rec insert = shards =>
+    switch (shards) {
+    | [] => [(i, m)]
+    | [(j, _), ..._] when i < j => [(i, m), ...shards]
+    | [(j, _), ..._] when i == j =>
+      failwith(
+        "Measured.add_s: duplicate shard index "
+        ++ Int.to_string(i)
+        ++ " for tile "
+        ++ Id.to_string(id),
+      )
+    | [head, ...tail] => [head, ...insert(tail)]
+    };
+  {
+    ...map,
+    tiles:
+      Id.Map.update(map.tiles, id, ~f=ms =>
+        insert(Option.value(ms, ~default=[]))
+      ),
+  };
 };
 
 let add_g = (g: Grout.t, m, map) => {
