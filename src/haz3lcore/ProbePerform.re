@@ -436,6 +436,10 @@ let toggle_probe =
     | Manual(ids) => rm_manual(ids, z) |> add_suppression(ids)
     | Multi => rm_multi(~syntax, ~info_map, id, z)
     | Statics(ids) => rm_manual(ids, z) |> add_manual(~syntax, id, info_map)
+    | Ephemeral([target])
+        when Option.equal(Id.equal, z.refractors.tail_target, Some(target)) =>
+      add_manual(~syntax, id, info_map, z)
+      |> Zipper.update_ephemerals(m => Id.Map.remove(m, target))
     | Ephemeral(ids) => add_suppression(ids, z)
     | Suppressed(ids) => rm_suppression(ids, z)
     | Non => add_manual(~syntax, id, info_map, z)

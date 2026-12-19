@@ -165,12 +165,14 @@ module View = {
    * cycle */
   [@deriving (show({with_path: false}), sexp, yojson)]
   type drawers = {
+    focused: bool,
     steps: Id.t => option(Node.t),
     stopped: Id.t => option(Node.t),
     proof: Id.t => option(Node.t),
   };
 
   let no_drawers = {
+    focused: false,
     steps: _ => None,
     stopped: _ => None,
     proof: _ => None,

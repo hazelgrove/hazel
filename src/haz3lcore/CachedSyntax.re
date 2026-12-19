@@ -75,15 +75,19 @@ let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
    code view add a tile's rows at the linebreak after it, so they're keyed
    by the term's last top-level tile: the anchor (an infix operator, say)
    can sit lines above the term's end, where the drawer is drawn */
-let rows_key = (id: Id.t, term_data: TermData.t): Id.t =>
-  switch (
-    Option.bind(TermData.segment(id, term_data), ~f=seg =>
-      Util.ListUtil.last_opt(Segment.tiles(seg))
-    )
-  ) {
-  | Some(t) => t.id
-  | None => id
-  };
+let rows_key = (~proof=false, id: Id.t, term_data: TermData.t): Id.t =>
+  proof
+    ? id
+    : (
+      switch (
+        Option.bind(TermData.segment(id, term_data), ~f=seg =>
+          Util.ListUtil.last_opt(Segment.tiles(seg))
+        )
+      ) {
+      | Some(t) => t.id
+      | None => id
+      }
+    );
 
 /* every refractor by id: an ephemeral entry over a manual one, either
    over a proof */
@@ -120,7 +124,11 @@ let mk_refractor_rows =
       ~init=Id.Map.empty,
       ~f=(~key as id, ~data as n, acc) => {
         let key =
-          Id.Map.mem(z.refractors.proofs, id) ? id : rows_key(id, term_data);
+          rows_key(
+            ~proof=Id.Map.mem(z.refractors.proofs, id),
+            id,
+            term_data,
+          );
         Id.Map.update(
           acc,
           key,

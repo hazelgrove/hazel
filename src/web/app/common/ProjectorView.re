@@ -23,6 +23,7 @@ module ViewCache = {
     sample_focus: Language.Sample.Focus.t,
     stepping: option(Language.Sample.span_ref),
     program_value: bool,
+    drawer_focused: bool,
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
@@ -40,6 +41,7 @@ module ViewCache = {
         ~sample_focus,
         ~stepping,
         ~program_value,
+        ~drawer_focused,
         ~elaborated,
         ~core_settings,
         ~status,
@@ -58,6 +60,7 @@ module ViewCache = {
                stepping,
              )
           && e.program_value == program_value
+          && e.drawer_focused == drawer_focused
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
@@ -75,6 +78,7 @@ module ViewCache = {
         ~sample_focus,
         ~stepping,
         ~program_value,
+        ~drawer_focused,
         ~elaborated,
         ~core_settings,
         ~status,
@@ -90,6 +94,7 @@ module ViewCache = {
         sample_focus,
         stepping,
         program_value,
+        drawer_focused,
         elaborated,
         core_settings,
         settings_version: ProbeProj.Settings.version^,
@@ -494,6 +499,7 @@ let mk_view =
       ~sample_focus,
       ~stepping=info.stepping,
       ~program_value=info.program_value,
+      ~drawer_focused=drawers.focused,
       ~elaborated,
       ~core_settings,
       ~status,
@@ -551,6 +557,7 @@ let mk_view =
       ~sample_focus,
       ~stepping=info.stepping,
       ~program_value=info.program_value,
+      ~drawer_focused=drawers.focused,
       ~elaborated,
       ~core_settings,
       ~status,

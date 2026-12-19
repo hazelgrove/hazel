@@ -26,6 +26,7 @@ module Model = {
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
+    worker_epoch: int,
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
@@ -54,6 +55,7 @@ module Model = {
   };
 
   let init = {
+    worker_epoch: WorkerClient.cancellation_epoch^,
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
@@ -107,6 +109,7 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
+        worker_epoch: WorkerClient.cancellation_epoch^,
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
@@ -294,6 +297,10 @@ module Update = {
       Haz3lcore.ProbeProj.Settings.redraw();
       {
         ...model,
+        theorems: {
+          ...model.theorems,
+          focus: None,
+        },
         probe_steps:
           Some({
             ...ps,
@@ -312,11 +319,24 @@ module Update = {
         display: Evaluation(Calculated(Some((exp, editor)))),
       };
     | (EvalEditorAction(_), _) => model |> Updated.raise_invalid_action
+    | (TheoremsAction(_), _) when !settings.core.dynamics =>
+      model |> Updated.return_quiet
     | (TheoremsAction(action), _) =>
       let* theorems =
         Theorems.Update.update(~settings, action, model.theorems);
       {
         ...model,
+        probe_steps:
+          switch (action) {
+          | TheoremFocus(Some(_)) =>
+            Option.map(model.probe_steps, ~f=(ps: ProbeSteps.t) =>
+              {
+                ...ps,
+                focus: None,
+              }
+            )
+          | _ => model.probe_steps
+          },
         theorems,
       };
     | (UpdateResult(result), _) =>
@@ -370,6 +390,7 @@ module Update = {
         ~stepping: option(Sample.span_ref)=None,
         statics: Haz3lcore.CachedStatics.t,
         {
+          worker_epoch,
           cached_settings,
           elab,
           cached_targets,
@@ -386,6 +407,13 @@ module Update = {
           probe_steps,
         }: Model.t,
       ) => {
+    /* Navigation and history can restore a pending snapshot after the
+       worker callbacks for it have been discarded. Requeue it once. */
+    let cached_targets =
+      switch (Calc.get_value(result)) {
+      | ResultPending(_) when worker_epoch != WorkerClient.cancellation_epoch^ => Calc.Pending
+      | _ => cached_targets
+      };
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
@@ -527,9 +555,9 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
-        | (ProgramResult.ResultPending(_), None)
-        | (ProgramResult.ResultFail(_), _) =>
+        | (ProgramResult.ResultPending(_), None) =>
           dynamics |> Calc.get_saved(None)
+        | (ProgramResult.ResultFail(_), _) => None
         | (ProgramResult.ResultOk({state, _}), _) =>
           Some(dynamics_of_state(state))
         };
@@ -617,7 +645,10 @@ module Update = {
       Calc.get_value(settings).dynamics
         ? theorems
           |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
-        : theorems;
+        : {
+          ...theorems,
+          focus: None,
+        };
 
     /* only a new result of the program settles (not of the stand-in
        elaboration a load can briefly run); a change redraws the probe
@@ -645,6 +676,7 @@ module Update = {
       Haz3lcore.ProbeProj.Settings.redraw();
     };
     let model: Model.t = {
+      worker_epoch: WorkerClient.cancellation_epoch^,
       cached_settings: settings |> Calc.save,
       elab: elab |> Calc.save,
       cached_targets: targets |> Calc.save,

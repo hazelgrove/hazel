@@ -130,9 +130,76 @@ let step_focus = () => {
   check(bool, "kept", true, ce.result.theorems.focus == focus);
 };
 
+let disabled = () => {
+  let calc = (dynamics, ce) =>
+    Web.CellEditor.Update.calculate(
+      ~settings={
+        ...CoreSettings.on,
+        dynamics,
+      },
+      ~proofs=Theorems,
+      ~is_edited=true,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=x => x,
+      ce,
+    );
+  let ce =
+    Web.CellEditor.Model.mk(Editor.Model.mk(~root=Exp, zipper(src)))
+    |> calc(true)
+    |> calc(false);
+  check(
+    bool,
+    "no proof drawers",
+    true,
+    Id.Map.is_empty(ce.editor.editor.state.zipper.refractors.proofs),
+  );
+  let settings = Web.Settings.Model.init;
+  let updated =
+    Web.EvalResult.Update.update(
+      ~settings={
+        ...settings,
+        core: {
+          ...settings.core,
+          dynamics: false,
+        },
+      },
+      TheoremsAction(TheoremUpdate(0, RemoveStep)),
+      ce.result,
+    );
+  check(bool, "late step back ignored", true, updated.model === ce.result);
+};
+
+let long_proof = () => {
+  let z = zipper(src) |> update(~on=true);
+  let id = List.hd(AutoProbePerform.theorem_ids(syntax(z)));
+  let z =
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        drawer_rows: Id.Map.singleton(id, 80),
+      }
+    );
+  let syn = syntax(z);
+  let measurement =
+    Web.RefractorView.measurement_of_tile(id, syn.measured) |> Option.get;
+  let (first, last) =
+    Web.RefractorView.row_range(
+      ~proof=true,
+      ~program_value=false,
+      ~term_data=syn.term_data,
+      ~refractor_rows=syn.refractor_rows,
+      id,
+      measurement,
+    );
+  check(bool, "visible past the anchor", true, last - first >= 80);
+};
+
 let tests = (
   "ProofDrawers",
   [
+    test_case("step back with Dynamics off", `Quick, disabled),
+    test_case("long proof scroll range", `Quick, long_proof),
     test_case("a drawer under each theorem", `Quick, placed),
     test_case("a theorem's cell", `Quick, in_a_cell),
     test_case("a proof step takes focus", `Quick, step_focus),

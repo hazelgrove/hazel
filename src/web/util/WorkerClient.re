@@ -140,7 +140,9 @@ let fail_latest = latest => {
  * cannot land on the newly selected editor. The worker may still finish the
  * abandoned request; client-side with_latest ignores its messages. A
  * subsequent request() posts Evaluate and the server abandons stale slices. */
+let cancellation_epoch = ref(0);
 let cancel = (): unit => {
+  incr(cancellation_epoch);
   clear_timeouts();
   latest_request := None;
 };

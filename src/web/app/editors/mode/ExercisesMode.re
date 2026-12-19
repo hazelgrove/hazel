@@ -445,6 +445,7 @@ module Update = {
 
   let calculate =
       (
+        ~instructor_mode,
         ~settings,
         ~autoprobe_mode,
         ~measured_drawers=Id.Map.empty,
@@ -459,6 +460,7 @@ module Update = {
       | Code(ex) =>
         Model.Code(
           CodeExerciseMode.Update.calculate(
+            ~instructor_mode,
             ~settings,
             ~autoprobe_mode,
             ~measured_drawers,

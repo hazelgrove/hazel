@@ -318,9 +318,151 @@ let one_line = () => {
   );
 };
 
+let switch_capture = () => {
+  let z =
+    Parser.to_zipper(
+      ~root=Exp,
+      {|let f = fun x -> x + 1 in
+let y = ^^probe(f(2)) in
+^^probe(f(3))|},
+    )
+    |> Option.get;
+  let (a, b) =
+    switch (z.refractors.manuals) {
+    | [(a, _), (b, _)] => (a, b)
+    | _ => Alcotest.fail("expected two probes")
+    };
+  let (info_map, _) = statics(z);
+  let capture = id =>
+    CachedStatics.compute_targets(
+      ~settings=CoreSettings.on,
+      ~info_map,
+      ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
+      ~full_ids=Id.Map.singleton(id, ()),
+      (),
+    );
+  let (_, first) = eval(~targets=capture(a), z);
+  let (_, second) = eval(~prev=first.incr_eval, ~targets=capture(b), z);
+  let ready = (state, id) =>
+    Web.ProbeSteps.closed_exp(
+      ~info_map,
+      ~dynamics=EvaluatorState.get_probes(state),
+      {
+        probe_id: id,
+        stack: [],
+        opened: None,
+      },
+    )
+    |> Option.is_some;
+  check(bool, "first captured", true, ready(first, a));
+  check(bool, "switched directly to second", true, ready(second, b));
+  check(bool, "first elided again", false, ready(second, a));
+};
+
+let persistence = () => {
+  let z = parsed();
+  let id = probe_id(z);
+  let z =
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        stepping: Some(span(z)),
+        tail_target: Some(id),
+        proofs:
+          Id.Map.singleton(
+            id,
+            Refractors.mk_entry(~model=ProofProj.model_string(), Proof),
+          ),
+        drawer_rows: Id.Map.singleton(id, 30),
+      }
+    );
+  let saved = PersistentZipper.persist(z);
+  let verify = saved => {
+    let restored = PersistentZipper.unpersist(~root=Exp, saved);
+    check(
+      bool,
+      "only manual probes survive",
+      true,
+      Refractors.equal(
+        restored.refractors,
+        {
+          ...Refractors.init,
+          manuals: z.refractors.manuals,
+        },
+      ),
+    );
+  };
+  verify(saved);
+  verify({
+    ...saved,
+    zipper: Zipper.sexp_of_t(z) |> Sexplib.Sexp.to_string,
+  });
+};
+
+let validation = () => {
+  let z = parsed();
+  let ed =
+    Editor.Model.mk(z, ~root=Exp) |> act(Probe(ShowSteps(span(z))));
+  let calc = (pos, ce) =>
+    Web.CellEditor.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~allow_probes=
+        Web.CodeExerciseMode.Update.allow_probes(~instructor_mode=false, pos),
+      ~is_edited=true,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=x => x,
+      ce,
+    );
+  let ce = calc(YourTestsTesting, Web.CellEditor.Model.mk(ed));
+  check(
+    bool,
+    "student implementation can step",
+    true,
+    Option.is_some(ce.result.probe_steps),
+  );
+  check(
+    bool,
+    "read-only prelude isolated",
+    false,
+    Web.CodeExerciseMode.Update.allow_probes(~instructor_mode=false, Prelude),
+  );
+  check(
+    bool,
+    "instructor access",
+    true,
+    Web.CodeExerciseMode.Update.allow_probes(
+      ~instructor_mode=true,
+      YourTestsValidation,
+    ),
+  );
+  let ce = calc(YourTestsValidation, ce);
+  check(
+    bool,
+    "no validation targets",
+    true,
+    Id.Map.is_empty(Util.Calc.get_saved_exc(ce.result.cached_targets)),
+  );
+  check(
+    bool,
+    "no validation stepper",
+    true,
+    Option.is_none(ce.result.probe_steps),
+  );
+  check(
+    bool,
+    "no validation samples",
+    true,
+    Id.Map.is_empty(Web.EvalResult.Model.dynamics(ce.result)),
+  );
+};
+
 let tests = (
   "ProbeSteps",
   [
+    test_case("switch full capture directly", `Quick, switch_capture),
+    test_case("drawer persistence", `Quick, persistence),
+    test_case("validation isolates instructor code", `Quick, validation),
     test_case("show and hide", `Quick, show_hide),
     test_case("edits and probe loss close", `Quick, closes),
     test_case("the stepping probe keeps values", `Quick, full_targets),

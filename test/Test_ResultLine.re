@@ -90,9 +90,86 @@ let placeholder = () => {
   );
 };
 
+let cancelled = () => {
+  let calls = ref(0);
+  let statics =
+    Haz3lcore.CachedStatics.init_from_term(
+      ~settings=CoreSettings.on,
+      ~is_dynamic_term=false,
+      Exp.fresh(EmptyHole),
+    );
+  let calc = m =>
+    Web.EvalResult.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~is_edited=false,
+      ~queue_worker=Some(_ => incr(calls)),
+      statics,
+      m,
+    );
+  let pending = calc(M.init) |> calc;
+  check(int, "queued once", 1, calls^);
+  Web.WorkerClient.cancel();
+  ignore(calc(pending) |> calc);
+  check(int, "retried once after cancellation", 2, calls^);
+};
+
+let failed_run = () => {
+  let z =
+    Haz3lcore.Parser.to_zipper(~root=Exp, "^^probe(42)") |> Option.value_exn;
+  let id = fst(List.hd_exn(z.refractors.manuals));
+  let ce =
+    Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+    |> Web.CellEditor.Update.calculate(
+         ~settings=CoreSettings.on,
+         ~queue_worker=None,
+         ~is_edited=true,
+         ~statics_mode=Force,
+         ~stitch=x =>
+         x
+       );
+  let tail = Some(id);
+  check(
+    bool,
+    "prior sample",
+    true,
+    M.has_samples(id, M.dynamics(~tail, ce.result)),
+  );
+  let failed =
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      UpdateResult(ResultFail(Timeout)),
+      ce.result,
+    );
+  let result =
+    Web.EvalResult.Update.calculate(
+      ~settings={
+        ...CoreSettings.on,
+        assist: false,
+      },
+      ~queue_worker=None,
+      ~is_edited=false,
+      ce.editor.statics,
+      failed.model,
+    );
+  check(
+    bool,
+    "obsolete sample removed",
+    false,
+    M.has_samples(id, M.dynamics(~tail, result)),
+  );
+  check(
+    bool,
+    "failure shown",
+    true,
+    M.stopped(~tail, result) == Some(M.Failed(Timeout)),
+  );
+};
+
 let tests = (
   "ResultLine",
   [
+    test_case("return to cancelled evaluation", `Quick, cancelled),
+    test_case("failure replaces stale samples", `Quick, failed_run),
     test_case("the last finished run", `Quick, settles),
     test_case("the stand-in elaboration", `Quick, placeholder),
   ],

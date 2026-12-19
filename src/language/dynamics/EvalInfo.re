@@ -4,15 +4,16 @@ open Util;
  * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type probe_targets =
-  | ProbeAll
-  | ProbeTargets(SubexpProbeTargets.t);
+  | ProbeAll(list(Id.t))
+  | ProbeTargets(SubexpProbeTargets.t, list(Id.t));
 
 let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
   switch (a, b) {
-  | (ProbeAll, ProbeAll) => true
-  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
-  | (ProbeAll, ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll) => false
+  | (ProbeAll(a), ProbeAll(b)) => List.equal(Id.equal, a, b)
+  | (ProbeTargets(a, fa), ProbeTargets(b, fb)) =>
+    SubexpProbeTargets.equal(a, b) && List.equal(Id.equal, fa, fb)
+  | (ProbeAll(_), ProbeTargets(_))
+  | (ProbeTargets(_), ProbeAll(_)) => false
   };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -66,11 +67,12 @@ let of_info_map =
   /* a term holding a full-capture probe gets a witness of its own, so
      its samples are retaken rather than replayed with elided values */
   let witness = (pt: SubexpProbeTargets.t) =>
-    if (List.exists(full, ~f=id => MerkleSet.mem(id, pt.probe_ids))) {
-      ProbeTargets(SubexpProbeTargets.mark_full(pt));
-    } else {
-      probe_all ? ProbeAll : ProbeTargets(pt);
-    };
+    probe_all
+      ? ProbeAll(full)
+      : ProbeTargets(
+          pt,
+          List.filter(full, ~f=id => MerkleSet.mem(id, pt.probe_ids)),
+        );
   {
     statics:
       Id.Map.filter_map(info_map, ~f=info =>

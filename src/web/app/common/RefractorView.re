@@ -64,6 +64,7 @@ let row_range =
     (
       ~refractor_rows: Id.Map.t(int),
       ~term_data: TermData.t,
+      ~proof,
       ~program_value: bool,
       id: Id.t,
       measurement: Measured.measurement,
@@ -73,7 +74,10 @@ let row_range =
     (measurement.origin.row, Int.max_value);
   } else {
     let drawer_rows =
-      Id.Map.find(refractor_rows, CachedSyntax.rows_key(id, term_data))
+      Id.Map.find(
+        refractor_rows,
+        CachedSyntax.rows_key(~proof, id, term_data),
+      )
       |> Option.value(~default=0);
     (measurement.origin.row, measurement.last.row + drawer_rows);
   };
@@ -117,6 +121,7 @@ let mk_data =
        row_range(
          ~refractor_rows,
          ~term_data,
+         ~proof=Poly.equal(entry.kind, Proof),
          ~program_value=program_value(id, entry),
          id,
          measurement,
@@ -198,6 +203,7 @@ let all =
     row_range(
       ~refractor_rows,
       ~term_data,
+      ~proof=Poly.equal(d.p.kind, Proof),
       ~program_value=d.info.program_value,
       d.p.id,
       d.measurement,

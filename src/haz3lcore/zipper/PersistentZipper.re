@@ -15,7 +15,11 @@ let to_string = z => MarkerParse.to_text(z);
    exactly that one (strip_final_newline in from_backup_text). Matches
    the POSIX final newline in committed .hz files, and keeps buffers
    that genuinely end in blank lines lossless across a round-trip. */
+let persistent_state = (z: Zipper.t) =>
+  Zipper.update_refractors(z, Refractors.for_serialization);
+
 let persist = (zipper: Zipper.t) => {
+  let zipper = persistent_state(zipper);
   {
     zipper: Zipper.sexp_of_t(zipper) |> Sexplib.Sexp.to_string,
     backup_text: to_string(zipper) ++ "\n",
@@ -119,7 +123,11 @@ let unpersist = (persisted: t, ~root) =>
   if (String.equal(persisted.zipper, "")) {
     from_backup_text(persisted.backup_text, ~root);
   } else {
-    try(Sexplib.Sexp.of_string(persisted.zipper) |> Zipper.t_of_sexp) {
+    try(
+      Sexplib.Sexp.of_string(persisted.zipper)
+      |> Zipper.t_of_sexp
+      |> persistent_state
+    ) {
     | _ =>
       print_endline(
         "Warning: using backup text! Serialization may be for an older version of Hazel.",

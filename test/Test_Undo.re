@@ -80,23 +80,7 @@ let pinned = (model: History.Model.t) =>
 /* "1" with a manual probe on it; placing one needs statics. */
 let with_probe = (): History.Model.t => {
   CodeWithStatics.StaticsDebounce.force_on_next := true;
-  /* without the ⇓ tail probe: on "1" it would hold an ephemeral probe,
-     which ToggleManual suppresses instead of placing a manual one */
   let m = mk_model();
-  let globals = m.current.globals;
-  let m = {
-    ...m,
-    current: {
-      ...m.current,
-      globals: {
-        ...globals,
-        settings: {
-          ...globals.settings,
-          tail_probe: false,
-        },
-      },
-    },
-  };
   let m =
     apply(m, insert("1"))
     |> History.Update.calculate(
@@ -159,6 +143,56 @@ let model_step_historic =
 let tests = (
   "Undo",
   [
+    test_case(
+      "ToggleManual promotes the default tail probe",
+      `Quick,
+      () => {
+        let m = with_probe();
+        let r =
+          Page.Update.get_editor(m.current).editor.state.zipper.refractors;
+        let id = Option.value_exn(r.tail_target);
+        check(
+          bool,
+          "manual",
+          true,
+          List.Assoc.mem(r.manuals, id, ~equal=Haz3lcore.Id.equal),
+        );
+        check(
+          bool,
+          "no duplicate",
+          false,
+          Haz3lcore.Id.Map.mem(r.multis.ephemerals, id),
+        );
+        check(
+          bool,
+          "unsuppressed",
+          false,
+          Haz3lcore.Id.Map.mem(r.multis.suppressed, id),
+        );
+      },
+    ),
+    test_case(
+      "undo and redo invalidate pending worker snapshots",
+      `Quick,
+      () => {
+        let m = apply(mk_model(), insert("1"));
+        let epoch = WorkerClient.cancellation_epoch^;
+        let m = apply(m, undo);
+        check(
+          int,
+          "undo cancels",
+          epoch + 1,
+          WorkerClient.cancellation_epoch^,
+        );
+        ignore(apply(m, redo));
+        check(
+          int,
+          "redo cancels",
+          epoch + 2,
+          WorkerClient.cancellation_epoch^,
+        );
+      },
+    ),
     test_case(
       "edit then undo restores the original state",
       `Quick,

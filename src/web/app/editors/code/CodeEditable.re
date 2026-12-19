@@ -1106,7 +1106,11 @@ module View = {
                 && Option.is_none(
                      fst(Siblings.neighbors(z.relatives.siblings)),
                    ) =>
-            Effect.Many([Effect.Prevent_default, escape(Left)])
+            Effect.Many([
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              escape(Left),
+            ])
           | {
               key: D("ArrowRight" | "ArrowDown"),
               shift: Up,
@@ -1121,7 +1125,11 @@ module View = {
                 && Option.is_none(
                      snd(Siblings.neighbors(z.relatives.siblings)),
                    ) =>
-            Effect.Many([Effect.Prevent_default, escape(Right)])
+            Effect.Many([
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              escape(Right),
+            ])
           /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers above. */
           | {
               key: D("c" | "C"),

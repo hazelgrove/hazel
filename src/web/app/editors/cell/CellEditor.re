@@ -151,7 +151,8 @@ module Update = {
 
   let calculate =
       (
-        ~settings,
+        ~settings: Language.CoreSettings.t,
+        ~allow_probes=true,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~tail_probe=false,
         ~proofs=Haz3lcore.AutoProbePerform.NoProofs,
@@ -165,6 +166,45 @@ module Update = {
         {editor, result}: Model.t,
       )
       : Model.t => {
+    let proofs =
+      settings.dynamics ? proofs : Haz3lcore.AutoProbePerform.NoProofs;
+    /* Exercise cells may share source editors. Drop probes on this copy
+       only, including any captures retained across an instructor switch. */
+    let (editor, result, settings, autoprobe_mode) =
+      if (allow_probes) {
+        (editor, result, settings, autoprobe_mode);
+      } else {
+        let state = editor.editor.state;
+        let zipper =
+          Zipper.update_refractors(state.zipper, _ => Refractors.init);
+        let editor = {
+          ...editor,
+          editor: {
+            ...editor.editor,
+            state: {
+              ...state,
+              zipper,
+            },
+          },
+        };
+        let result =
+          Id.Map.is_empty(
+            Util.Calc.get_saved(
+              Language.Sample.no_targets,
+              result.cached_targets,
+            ),
+          )
+            ? result : EvalResult.Model.init;
+        (
+          editor,
+          result,
+          {
+            ...settings,
+            probe_all: false,
+          },
+          Haz3lcore.AutoProbe.Off,
+        );
+      };
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
@@ -343,9 +383,26 @@ module View = {
       model.result,
       a => inject(ResultAction(a)),
     );
+    let drawer_focused =
+      selected == Some(MainEditor)
+      && (
+        Option.is_some(steps_result.theorems.focus)
+        || Option.exists(steps_result.probe_steps, ~f=(ps: ProbeSteps.t) =>
+             Option.is_some(ps.focus)
+           )
+      );
+    /* A step can take focus directly from another cell. */
+    let drawer_action = (a: EvalResult.Update.t) =>
+      switch (a) {
+      | ProbeStepperFocus(Some(_))
+      | TheoremsAction(TheoremFocus(Some(_))) =>
+        Effect.Many([signal(MakeActive(MainEditor)), steps_inject(a)])
+      | _ => steps_inject(a)
+      };
     let tail = model.editor.editor.state.zipper.refractors.tail_target;
     let stop = EvalResult.Model.stopped(~tail, steps_result);
     let drawers: Haz3lcore.ProjectorBase.View.drawers = {
+      focused: drawer_focused,
       /* a stepping drawer renders its result's stepper */
       steps: id =>
         switch (steps_result.probe_steps) {
@@ -353,7 +410,7 @@ module View = {
           ProbeSteps.view(
             ~globals,
             ~inject=a => steps_inject(ProbeStepperAction(a)),
-            ~focus=f => steps_inject(ProbeStepperFocus(f)),
+            ~focus=f => drawer_action(ProbeStepperFocus(f)),
             ~close=inject(MainEditor(Perform(Probe(HideSteps)))),
             ~stepped=
               switch (
@@ -368,7 +425,12 @@ module View = {
                 )
               | None => ""
               },
-            ps,
+            drawer_focused
+              ? ps
+              : {
+                ...ps,
+                focus: None,
+              },
           )
         | _ => None
         },
@@ -378,12 +440,19 @@ module View = {
           ? Option.map(~f=EvalResult.View.stopped_view(~globals), stop)
           : None,
       proof: id =>
-        Theorems.View.view_one(
-          ~globals,
-          ~inject=a => steps_inject(TheoremsAction(a)),
-          steps_result.theorems,
-          id,
-        ),
+        !globals.settings.core.dynamics
+          ? None
+          : Theorems.View.view_one(
+              ~globals,
+              ~inject=a => drawer_action(TheoremsAction(a)),
+              drawer_focused
+                ? steps_result.theorems
+                : {
+                  ...steps_result.theorems,
+                  focus: None,
+                },
+              id,
+            ),
     };
     div(
       ~attrs=[
@@ -432,7 +501,9 @@ module View = {
                   inject: action => inject(MainEditor(action)),
                   escape: _ => Ui_effect.Ignore,
                   take_focus: _ => Ui_effect.Ignore,
-                  focus: selected == Some(MainEditor) ? Some() : None,
+                  focus:
+                    selected == Some(MainEditor) && !drawer_focused
+                      ? Some() : None,
                 }),
           ~overlays=overlays(model.editor.editor),
           ~lines,

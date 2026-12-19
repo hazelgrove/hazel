@@ -88,9 +88,11 @@ module Update = {
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
+        WorkerClient.cancel();
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
           ...x,
+          recalculate: true,
           model: {
             current: keep_environment(~from=model.current, x.model.state),
             undo_stack: rest,
@@ -114,9 +116,11 @@ module Update = {
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
+        WorkerClient.cancel();
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
           ...x,
+          recalculate: true,
           model: {
             current: keep_environment(~from=model.current, x.model.state),
             undo_stack: [

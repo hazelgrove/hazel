@@ -427,8 +427,26 @@ module Update = {
     };
   };
 
+  /* Only the implementation and its tests run entirely against student
+     code and the public prelude. Even the read-only Prelude cell uses
+     the instructor's stitched program for evaluation. */
+  let allow_probes = (~instructor_mode, pos: CodeExercise.pos) =>
+    instructor_mode
+    || (
+      switch (pos) {
+      | YourImpl
+      | YourTestsTesting => true
+      | Prelude
+      | YourTestsValidation
+      | CorrectImpl
+      | HiddenBugs(_)
+      | HiddenTests => false
+      }
+    );
+
   let calculate =
       (
+        ~instructor_mode,
         ~settings,
         ~autoprobe_mode,
         ~measured_drawers=Id.Map.empty,
@@ -466,6 +484,9 @@ module Update = {
           }
           |> CellEditor.Update.calculate(
                ~settings,
+               /* The validation cell shares the student's probe state with
+                  implementation testing, but evaluates against correct_impl. */
+               ~allow_probes=allow_probes(~instructor_mode, pos),
                ~autoprobe_mode,
                ~measured_drawers,
                ~is_edited,
@@ -853,7 +874,8 @@ module View = {
       editor_view(
         YourTestsValidation,
         // Remove probe data from this cell to prevent data leaks from correct implementation
-        rm_probe_data(test_validation),
+        globals.settings.instructor_mode
+          ? test_validation : rm_probe_data(test_validation),
         ~caption="Test Validation",
         ~subcaption,
         ~result_kind=() =>

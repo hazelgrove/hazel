@@ -362,6 +362,7 @@ module Update = {
 
   let calculate =
       (
+        ~instructor_mode,
         ~settings,
         ~autoprobe_mode,
         ~measured_drawers=Id.Map.empty,
@@ -419,6 +420,7 @@ module Update = {
     | Model.Exercises(m) =>
       Model.Exercises(
         ExercisesMode.Update.calculate(
+          ~instructor_mode,
           ~schedule_action=a => schedule_action(Exercises(a)),
           ~settings,
           ~autoprobe_mode,
