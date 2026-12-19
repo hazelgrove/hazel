@@ -8,6 +8,7 @@ The Hazel CLI is a command-line interface for working with Hazel programs. It pr
 - **Format Hazel Code**: Reconstruct Hazel code from its abstract syntax tree (AST), using tylr to ensure syntactic correctness. Comments and refractor trigger syntax are preserved; original whitespace is replaced with structured formatting.
 - **Static Analysis**: Perform static analysis on Hazel code to identify and report errors (with Rust-style source locations). Optionally also report warnings such as unused variables.
 - **Grade Submissions**: Grade an exported submission JSON and emit either the raw grading data as JSON (`grade-json`) or a human-readable text report (`grade-report`).
+- **Headless editing sessions**: Drive Hazel's structural editor from another program over NDJSON on stdin/stdout, with explicit revisions so a stale edit is refused rather than applied (`headless-session`).
 - **Slide tooling**: List, decode, and encode the documentation slides linked into the binary, so they can be edited as plaintext and re-emitted as `.ml` modules.
 
 ## Usage
@@ -79,3 +80,64 @@ You can also use `-` instead of a file path to read from standard input. For exa
 $ echo "let x = 5 in x + 3" | ./hazel analyze -
 No static errors found.
 ```
+
+### Headless Editing Sessions
+
+For an editor or other driver, run the already-built JS artifact without entering Dune or
+waiting for its build lock:
+
+```sh
+./hazel --built headless-session program.hz ops.ndjson
+```
+
+`--built` refuses with exit 66 when the artifact is absent. Developers omit
+it to build before running; that build is bounded to 180 seconds by default
+(`HAZEL_BUILD_TIMEOUT_SECONDS` overrides it) and recommends `--built` when it
+fails or times out. `HAZEL_CLI_JS_TARGET` can name a released/pinned artifact
+outside the working tree.
+
+The protocol consumes one NDJSON command per line while retaining editor state
+and a monotonically increasing revision **for that process invocation only**.
+Each new `headless-session` invocation reparses the program at revision 0. A durable
+client therefore keeps a cumulative operations file and replays it on every run.
+
+Start a session with a `tools` (or `help`) operation instead of discovering
+editor actions by trial and error:
+
+```json
+{"op":"tools"}
+```
+
+The response lists only the structural tools supported by the headless
+session, their arguments, effects, and examples. In particular, for:
+
+```hazel
+let certificate_id = ¿ in
+...
+```
+
+fill the named hole with `update_definition`:
+
+```json
+{"op":"step","expected_revision":0,"tool":"update_definition","args":{"path":"certificate_id","code":"\"cert-id\""}}
+```
+
+For a cumulative replay log, use `"expected_revision":"next"`. It accepts the
+current live revision, so appending a fill never requires hand-counting earlier
+accepted edits. An integer remains available when a caller wants optimistic
+concurrency checking.
+
+```json
+{"op":"step","expected_revision":"next","tool":"update_definition","args":{"path":"certificate_id","code":"\"cert-id\""}}
+```
+
+`update_body` has different semantics: for a named `let`, it replaces the
+continuation after `in`; it does not fill the binding's right-hand side.
+Accepted edits increment the revision. A later edit must send that new value
+as an integer `expected_revision`, or use `"next"`. A mismatched integer is
+refused with `revision_conflict`.
+
+Every observation includes `open`, the names of unresolved top-level let holes
+that can be filled with `update_definition`, as well as the compatibility
+boolean `open_holes`. Unnamed or nested holes can make `open_holes` true without
+appearing in `open`.

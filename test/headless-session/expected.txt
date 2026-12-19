@@ -7,8 +7,9 @@
 {"status":"accepted","revision":1,"program":"let certificate_id = \"cert-id\" in certificate_id","value":"\"cert-id\"","open":[],"open_holes":false}
 {"status":"refused","revision":1,"code":"revision_conflict","message":"expected_revision does not match the live session"}
 {"status":"looked","revision":1,"program":"let certificate_id = \"cert-id\" in certificate_id","value":"\"cert-id\"","open":[],"open_holes":false}
-== case 5: expected_revision "next" is accepted without counting ==
+== case 5: expected_revision "next" follows the live revision (r0, then r1) ==
 {"status":"accepted","revision":1,"program":"let certificate_id = \"cert-id\" in certificate_id","value":"\"cert-id\"","open":[],"open_holes":false}
+{"status":"accepted","revision":2,"program":"let certificate_id = \"cert-id\" in 1","value":"1","open":[],"open_holes":false}
 == case 6: a nested hole is open but not addressable by name ==
 {"status":"looked","revision":0,"program":"let nested = let inner = ¿ in inner in nested","value":"?","open":[],"open_holes":true}
 == case 7: a malformed JSON line is refused and the session continues ==

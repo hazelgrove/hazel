@@ -26,7 +26,7 @@ let program_of = zipper =>
     zipper,
   );
 
-/* Generated closure rooms name holes as `let hole_id = ¿ in ...`.  Keep the
+/* Programs written for a driver often name holes as `let hole_id = ¿ in ...`.  Keep the
  * protocol's list grounded in the printed program rather than maintaining a
  * second editor-state model.  Unnamed/nested holes still make open_holes true,
  * but only named let holes can be addressed by update_definition. */
