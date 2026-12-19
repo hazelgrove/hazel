@@ -493,7 +493,8 @@ let get_binding_site = (info: t): option(Id.t) => {
     | NotInAna =>
       switch (Ctx.lookup_ctr(ctx, name)) {
       | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-      | _ =>
+      | None
+      | Some(_) =>
         let* entry = Ctx.lookup_var(ctx, name);
         Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
       }
