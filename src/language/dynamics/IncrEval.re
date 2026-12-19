@@ -42,7 +42,12 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry('state) = {
+  /* A lowered module can share its id with a generated variable, so
+   * the full static elaboration still matters at that variable. */
   prev_elab: Exp.t,
+  /* The actual input also includes rewrites after statics recorded the
+   * node, notably a FixF around the definition or a distributed cast. */
+  prev_input: DHExp.t,
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
@@ -172,11 +177,53 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
 /* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
-let equal_projection = (a: projection, b: projection): bool =>
+/* A ProofOf cast compares its expressions with Exp.fast_equal, including
+ * binder names. Use those same settings for types and also keep the
+ * display annotations of casts that survive evaluation, e.g. [?] vs [??]. */
+let equal_cast_type = {
+  let trace = t => {
+    let annotations = Equality.annotation_trace(Typ(t));
+    /* Plain parentheses add nodes but no display information. If there
+     * are annotations, keep the entire trace, including their positions. */
+    List.exists(annotations, ~f=(a: IdTagged.annotation_entry) =>
+      Option.is_some(a.lexeme) || !List.is_empty(a.masks)
+    )
+      ? annotations : [];
+  };
+  IdTagged.with_annotation_trace(~trace, ~eq=Exp.fast_equal_eq.typ);
+};
+
+/* Every use of a binding shares the ascribed types in its provenance.
+ * Memoize only within one walk. Type ids alone are unsafe keys because
+ * an edit or substitution can preserve them. */
+module CastPairs =
+  Stdlib.Hashtbl.Make({
+    type t = (Typ.t, Typ.t);
+    let equal = ((a, b), (c, d)) => phys_equal(a, c) && phys_equal(b, d);
+    let hash = Stdlib.Hashtbl.hash;
+  });
+
+let memoize_cast_equality = equal => {
+  let memo = CastPairs.create(16);
+  (a, b) =>
+    phys_equal(a, b)
+    || (
+      switch (CastPairs.find_opt(memo, (a, b))) {
+      | Some(same) => same
+      | None =>
+        let same = equal(a, b);
+        CastPairs.add(memo, (a, b), same);
+        same;
+      }
+    );
+};
+
+let equal_projection =
+    (~equal_type=equal_cast_type, a: projection, b: projection): bool =>
   switch (a) {
   | Ascribed(t1) =>
     switch (b) {
-    | Ascribed(t2) => Typ.fast_equal(t1, t2)
+    | Ascribed(t2) => equal_type(t1, t2)
     | TupleIndex(_)
     | ListIndex(_)
     | ConsHead
@@ -192,10 +239,13 @@ let equal_projection = (a: projection, b: projection): bool =>
   | TupleLabel(_) => Poly.equal(a, b)
   };
 
-let equal_provenance = (a: provenance, b: provenance): bool =>
-  Id.equal(a.source, b.source)
-  && List.equal(equal_projection, a.path, b.path)
-  && Poly.equal(a.flag, b.flag);
+let equal_provenance = (~equal_type, a: provenance, b: provenance): bool =>
+  Poly.equal(a.flag, b.flag)
+  && Id.equal(a.source, b.source)
+  && (
+    phys_equal(a.path, b.path)
+    || List.equal(equal_projection(~equal_type), a.path, b.path)
+  );
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -205,8 +255,9 @@ let make_clean = (reuse_map: reuse_map): reuse_map =>
     }
   );
 
-let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
-  Maps.StringMap.equal(equal_provenance, a, b);
+let equal_reuse_map =
+    (~equal_type=equal_cast_type, a: reuse_map, b: reuse_map): bool =>
+  Maps.StringMap.equal(equal_provenance(~equal_type), a, b);
 
 /* `$hole` is a statics-only sentinel for unused-variable warnings. It is not
  * a runtime dependency, so it should not participate in reuse provenance. */
@@ -242,8 +293,11 @@ let reuse_map_for_co_ctx =
           | None => None
           | Some(projected) =>
             switch (Maps.StringMap.find(reuse_map, name)) {
-            | Some(prov) =>
+            | Some({flag: Clean, _} as prov) =>
               Some(Maps.StringMap.set(projected, ~key=name, ~data=prov))
+            /* Snapshots are always clean. Reject any dirty dependency
+             * before comparing even the other bindings' paths. */
+            | Some({flag: Dirty, _})
             | None => None
             }
           };
@@ -359,40 +413,44 @@ let update_maps_after_binding =
 let caches_here = (call_stack: CallStack.t): bool =>
   List.is_empty(call_stack);
 
-let reuse_check =
-    (
-      ~call_stack: CallStack.t,
-      ~prev: t('state),
-      ~reuse_map: reuse_map,
-      ~eval_info: EvalInfo.t,
-      ~id: Id.t,
-    )
-    : option(entry('state)) => {
-  open OptUtil.Syntax;
+let make_reuse_check = (~prev: t('state), ~eval_info: EvalInfo.t) => {
+  let equal_type = memoize_cast_equality(equal_cast_type);
+  (~call_stack: CallStack.t, ~reuse_map: reuse_map, ~id: Id.t, exp: DHExp.t) => {
+    open OptUtil.Syntax;
 
-  let* () = OptUtil.some_if(caches_here(call_stack) && !is_empty(prev), ());
-  let* entry = Id.Map.find(prev.entries, id);
-  let* info = EvalInfo.find_opt(id, eval_info);
+    let* () =
+      OptUtil.some_if(caches_here(call_stack) && !is_empty(prev), ());
+    let* entry = Id.Map.find(prev.entries, id);
+    let* info = EvalInfo.find_opt(id, eval_info);
 
-  let* current_reuse_map = reuse_map_for_co_ctx(reuse_map, info.co_ctx);
-  let* () =
-    OptUtil.some_if(
-      equal_reuse_map(entry.prev_reuse_map, current_reuse_map),
-      (),
-    );
+    let* current_reuse_map = reuse_map_for_co_ctx(reuse_map, info.co_ctx);
+    let* () =
+      OptUtil.some_if(
+        equal_reuse_map(~equal_type, entry.prev_reuse_map, current_reuse_map),
+        (),
+      );
 
-  let elab_same =
-    Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
-  let* () = OptUtil.some_if(elab_same, ());
+    let same = (a, b) =>
+      phys_equal(a, b) || Exp.fast_equal_with_annotations(a, b);
+    let* () = OptUtil.some_if(same(entry.prev_elab, info.elab_term), ());
+    /* Usually these are the same pair we just compared. */
+    let* () =
+      OptUtil.some_if(
+        phys_equal(entry.prev_input, entry.prev_elab)
+        && phys_equal(exp, info.elab_term)
+        || same(entry.prev_input, exp),
+        (),
+      );
 
-  let* () =
-    OptUtil.some_if(
-      EvalInfo.equal_probe_targets(
-        entry.prev_probe_targets,
-        info.probe_targets,
-      ),
-      (),
-    );
+    let* () =
+      OptUtil.some_if(
+        EvalInfo.equal_probe_targets(
+          entry.prev_probe_targets,
+          info.probe_targets,
+        ),
+        (),
+      );
 
-  Some(entry);
+    Some(entry);
+  };
 };

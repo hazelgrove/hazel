@@ -1,21 +1,5 @@
 open Transition;
 
-let reusable_entry =
-    (
-      ~prev: EvaluatorState.incr_eval,
-      ~eval_info: EvalInfo.t,
-      ~reuse_map: IncrEval.reuse_map,
-      d: DHExp.t,
-    )
-    : option(IncrEval.entry(EvaluatorState.t)) =>
-  IncrEval.reuse_check(
-    ~call_stack=CallStack.empty,
-    ~prev,
-    ~reuse_map,
-    ~eval_info,
-    ~id=DHExp.rep_id(d),
-  );
-
 module ReusePassEVMode =
   AccumulatingEVMode.Make({
     type t = IncrEval.t(EvaluatorState.t);
@@ -52,21 +36,24 @@ let update_reuse_map_after_effects =
 
 let rec reuse_pass_for =
         (
-          ~prev: EvaluatorState.incr_eval,
+          ~reuse_check,
           ~eval_info: EvalInfo.t,
           ~reuse_map: IncrEval.reuse_map,
           d: DHExp.t,
         )
         : IncrEval.t(EvaluatorState.t) => {
   let id = DHExp.rep_id(d);
-  switch (reusable_entry(~prev, ~eval_info, ~reuse_map, d)) {
+  switch (reuse_check(~reuse_map, ~id, d)) {
   | Some(entry) => IncrEval.add_entry(id, entry, IncrEval.empty)
   | None =>
     let (req_stream, rule) =
       ReusePassTransition.transition(
         (~in_closure=?, _env, child) => {
           ignore(in_closure);
-          (reuse_pass_for(~prev, ~eval_info, ~reuse_map, child), Indet);
+          (
+            reuse_pass_for(~reuse_check, ~eval_info, ~reuse_map, child),
+            Indet,
+          );
         },
         ~mode=`Environment,
         ~targets=eval_info.targets,
@@ -74,6 +61,9 @@ let rec reuse_pass_for =
         d,
       );
     switch (rule) {
+    /* A directly visible function can step even in this non-evaluating
+     * pass. As in the evaluator, its body is outside the cache. */
+    | Step({kind: TypFunAp | FunAp, _}) => req_stream
     | Step({expr, side_effects, is_value: false, _}) =>
       let reuse_map =
         update_reuse_map_after_effects(
@@ -83,7 +73,7 @@ let rec reuse_pass_for =
         );
       IncrEval.add_stream(
         req_stream,
-        reuse_pass_for(~prev, ~eval_info, ~reuse_map, expr),
+        reuse_pass_for(~reuse_check, ~eval_info, ~reuse_map, expr),
       );
     | Step({is_value: true, _})
     | Constructor
@@ -101,5 +91,8 @@ let reuse_pass =
       ~reuse_map: IncrEval.reuse_map=IncrEval.clean_reuse_map_of_env(env),
       d: DHExp.t,
     )
-    : IncrEval.t(EvaluatorState.t) =>
-  reuse_pass_for(~prev, ~eval_info, ~reuse_map, d);
+    : IncrEval.t(EvaluatorState.t) => {
+  let reuse_check =
+    IncrEval.make_reuse_check(~prev, ~eval_info, ~call_stack=CallStack.empty);
+  reuse_pass_for(~reuse_check, ~eval_info, ~reuse_map, d);
+};

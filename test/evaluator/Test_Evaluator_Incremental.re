@@ -2164,6 +2164,267 @@ let test_case_ascription_edit_changes_matching_rule = () => {
   );
 };
 
+/* Snapshotting a use cleans its flag, retaining the binding's path. Only
+ * the first clean use should need a structural comparison of the types. */
+let test_repeated_provenance = () => {
+  let source_id = Id.mk();
+  let ascribed = (flag, t) =>
+    IncrEval.pat_provenance(
+      ~source_id,
+      ~flag,
+      Pat.fresh(Asc(Pat.fresh(Var("x")), t)),
+    );
+  let old = ascribed(Clean, Typ.fresh_atom(Bool));
+  let t = Typ.fresh_atom(Bool);
+  let dirty = ascribed(Dirty, t);
+  let clean = IncrEval.make_clean(dirty);
+  let calls = ref(0);
+  let equal_type =
+    IncrEval.memoize_cast_equality((a, b) => {
+      incr(calls);
+      IncrEval.equal_cast_type(a, b);
+    });
+  let same = current => IncrEval.equal_reuse_map(~equal_type, old, current);
+  check(bool, "dirty use rejected", false, same(dirty));
+  check(int, "dirty use skipped comparison", 0, calls^);
+  check(bool, "clean uses accepted", true, same(clean) && same(clean));
+  check(int, "type pair compared only once", 1, calls^);
+  let edited =
+    ascribed(
+      Clean,
+      {
+        ...t,
+        term: Atom(Int),
+      },
+    );
+  check(bool, "same type id with new contents", false, same(edited));
+};
+
+/* Keep the original ids and check the *displayed* result too. In particular,
+ * dhexp_typ alone cannot distinguish the two spellings of a type hole. */
+let check_cast_edit = (~edit=replace_typ_atom(~from=Bool, ~to_=Int), src) => {
+  let before = parse_exp(src);
+  let after = edit(before);
+  let (original, _, prev) = eval_incr(before);
+  let (cold, _, _) = eval_incr(after);
+  let (seeded, _, _) = eval_incr(~prev, after);
+  check(
+    bool,
+    "edit changes the cold result of " ++ src,
+    false,
+    Exp.fast_equal_with_annotations(original, cold),
+  );
+  check(
+    testable(
+      Fmt.using(Exp.show, Fmt.string),
+      Exp.fast_equal_with_annotations,
+    ),
+    "seeded result agrees with cold for " ++ src,
+    cold,
+    seeded,
+  );
+  let (elab, eval_info) = StandaloneProgram.prepare(after);
+  let plan_for = root =>
+    ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, root);
+  (elab, prev, plan_for);
+};
+
+let check_binder_edit = (~edit=?, ~name="x", src) => {
+  let (elab, prev, plan_for) = check_cast_edit(~edit?, src);
+  let plan = plan_for(elab);
+  let use = find_exp_id(~what=name, is_var(name), elab);
+  let rhs = Exp.rep_id(nth_top_level_rhs(0, elab));
+  check(bool, "use was cached", true, directly_reused(use, prev));
+  check(bool, "unchanged RHS reused", true, directly_reused(rhs, plan));
+  check(bool, "cast use invalidated", false, directly_reused(use, plan));
+};
+
+let test_proof_cast_binder_edit = () => {
+  let edit = exp =>
+    Exp.map_term(
+      ~f_typ=
+        (continue, t: Typ.t) =>
+          switch (t.term) {
+          | ProofOf(e) =>
+            let f_pat = (continue, p: Pat.t): Pat.t =>
+              switch (p.term) {
+              | Var("x") => {
+                  ...p,
+                  term: Var("y"),
+                }
+              | _ => continue(p)
+              };
+            {
+              ...t,
+              term: ProofOf(Exp.map_term(~f_pat, e)),
+            };
+          | _ => continue(t)
+          },
+      exp,
+    );
+  check_binder_edit(
+    ~edit,
+    ~name="p",
+    "let p : proof_of let x = true in true end = proof_object let x = true in true end in p",
+  );
+};
+
+let test_type_hole_lexeme_edit = () => {
+  let edit = exp =>
+    Exp.map_term(
+      ~f_typ=
+        (continue, t: Typ.t) =>
+          switch (t.annotation.lexeme) {
+          | Some("?") => {
+              ...t,
+              annotation: {
+                ...t.annotation,
+                lexeme: Some("??"),
+              },
+            }
+          | _ => continue(t)
+          },
+      exp,
+    );
+  check_binder_edit(~edit, ~name="r", "let r : [?] = ? in r");
+};
+
+let test_recursive_tuple_cast_edit = () => {
+  let (elab, prev, plan_for) =
+    check_cast_edit(
+      "let (f, g) : (Int -> ?, Int -> Bool) = (fun x -> g(x), fun y -> (true : ?)) in f(0)",
+    );
+  let plan = plan_for(elab);
+  let fix_id =
+    switch (elab.term) {
+    | Let(_, {term: FixF(_), _} as fix, _) => Exp.rep_id(fix)
+    | _ => fail("expected a recursive tuple binding")
+    };
+  check(bool, "fixpoint was cached", true, directly_reused(fix_id, prev));
+  check(bool, "fixpoint invalidated", false, directly_reused(fix_id, plan));
+  let f = find_exp_id(~what="f", is_var("f"), elab);
+  check(bool, "closure use invalidated", false, directly_reused(f, plan));
+};
+
+let test_type_application_edit = () => {
+  let (elab, prev, plan_for) =
+    check_cast_edit(
+      "type A = Bool in let f = typfun X -> let x : X = (true : ?) in x in f@<A>",
+    );
+  let plan = plan_for(elab);
+  let (fn, body, app) =
+    switch (elab.term) {
+    | Let(
+        _,
+        {term: TypFun(_, body, _), _} as fn,
+        {term: TypAp(_), _} as app,
+      ) => (
+        Exp.rep_id(fn),
+        Exp.rep_id(body),
+        Exp.rep_id(app),
+      )
+    | _ => fail("expected a type function and its application")
+    };
+  check(bool, "application was cached", true, directly_reused(app, prev));
+  check(bool, "application invalidated", false, directly_reused(app, plan));
+  check(
+    bool,
+    "instantiated body never cached",
+    false,
+    directly_reused(body, prev),
+  );
+  check(
+    bool,
+    "instantiated body not reused",
+    false,
+    directly_reused(body, plan),
+  );
+  check(
+    bool,
+    "unchanged type function reused",
+    true,
+    directly_reused(fn, plan),
+  );
+};
+
+let test_case_distributed_cast_edit = () => {
+  let (elab, prev, plan_for) =
+    check_cast_edit(
+      "case (true : ?) | true => [(true : ?)] | (x : Bool) => [x] end",
+    );
+  let plan = plan_for(elab);
+  let (scrut, arm, list_id) =
+    switch (elab.term) {
+    | Match(
+        scrut,
+        [
+          (_, {term: Asc({term: ListLit(_), _} as list, _), _} as arm),
+          ..._,
+        ],
+      ) => (
+        Exp.rep_id(scrut),
+        arm,
+        Exp.rep_id(list),
+      )
+    | _ => fail("expected a cast around the first arm's list")
+    };
+  check(bool, "taken list was cached", true, directly_reused(list_id, prev));
+  check(
+    bool,
+    "changed meet invalidates list",
+    false,
+    directly_reused(list_id, plan),
+  );
+  check(bool, "scrutinee reused", true, directly_reused(scrut, plan));
+  /* The pre-pass can stop at an unevaluated scrutinee. Start it at
+   * the taken arm too so it must distribute the new cast. */
+  check(
+    bool,
+    "distributed list invalidated",
+    false,
+    directly_reused(list_id, plan_for(arm)),
+  );
+};
+
+let test_parameter_cast_edit = () => {
+  let (elab, prev, plan_for) =
+    check_cast_edit("let f = fun (x : Bool) -> x in f((true : ?))");
+  let plan = plan_for(elab);
+  let (fn, call) =
+    switch (elab.term) {
+    | Let(_, fn, {term: Ap(_), _} as call) => (
+        Exp.rep_id(fn),
+        Exp.rep_id(call),
+      )
+    | _ => fail("expected a function and its application")
+    };
+  check(bool, "function was cached", true, directly_reused(fn, prev));
+  check(bool, "function invalidated", false, directly_reused(fn, plan));
+  check(bool, "call was cached", true, directly_reused(call, prev));
+  check(bool, "call invalidated", false, directly_reused(call, plan));
+};
+
+let binder_edit_tests =
+  List.map(
+    [
+      (
+        "constructor payload",
+        "type T = + Box(?) in let Box(x : Bool) = Box((true : ?)) in x",
+      ),
+      ("list literal", "let [x : Bool] = [(true : ?)] in x"),
+      ("cons head", "let (x : Bool) :: _ = [(true : ?)] in x"),
+      ("cons tail", "let _ :: (x : [Bool]) = [(true : ?), (true : ?)] in x"),
+      ("labeled tuple", "let (a=(x : Bool), b=_) = (a=(true : ?), b=0) in x"),
+      ("nested ascriptions", "let ((x : Bool) : ?) = (true : ?) in x"),
+      (
+        "chained aliases",
+        "type A = Bool in type B = A in let x : B = (true : ?) in x",
+      ),
+    ],
+    ~f=((name, src)) =>
+    test_case("Cast edit in " ++ name, `Quick, () => check_binder_edit(src))
+  );
+
 /* Regression (#2462): directly under a `Closure`, a function value is left
  * unwrapped, since the enclosing `Closure` supplies its environment. Here
  * the `fun` is the body of `let b`, so it is evaluated under `let b`'s
@@ -2192,7 +2453,43 @@ let test_reuse_keeps_type_function_env = () =>
 
 let tests = (
   "Evaluator.Incremental",
-  [
+  binder_edit_tests
+  @ [
+    test_case(
+      "Repeated uses share cast comparisons",
+      `Quick,
+      test_repeated_provenance,
+    ),
+    test_case(
+      "Proof cast checks binder names",
+      `Quick,
+      test_proof_cast_binder_edit,
+    ),
+    test_case(
+      "Type hole spelling changes from ? to ??",
+      `Quick,
+      test_type_hole_lexeme_edit,
+    ),
+    test_case(
+      "Recursive tuple captures the new pattern",
+      `Quick,
+      test_recursive_tuple_cast_edit,
+    ),
+    test_case(
+      "Type application uses the new argument",
+      `Quick,
+      test_type_application_edit,
+    ),
+    test_case(
+      "Case meet cast reaches the taken list",
+      `Quick,
+      test_case_distributed_cast_edit,
+    ),
+    test_case(
+      "Cast edit in function parameter",
+      `Quick,
+      test_parameter_cast_edit,
+    ),
     lexeme_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
