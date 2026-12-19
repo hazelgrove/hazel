@@ -5,7 +5,7 @@ let stamp_of = TypSourceId.of_id;
 let unstamped = (ty: Typ.t): bool =>
   switch (Typ.term_of(ty)) {
   | Unknown(SynSwitch) => false
-  | _ => List.is_empty(Typ.valid_ids(IdTagged.ids(ty)))
+  | _ => List.for_all(IdTagged.ids(ty), ~f=Id.equal(Id.invalid))
   };
 
 let parts = (ty: Typ.t): list(Typ.t) =>
@@ -132,10 +132,10 @@ let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
     |> List.filter_map(~f=id =>
          Option.map(Id.Map.find(map, id), ~f=StaticsBase.Info.id_of)
        )
-    |> List.fold_right(~init=[], ~f=(id, acc) =>
-         List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
-       )
-    |> Typ.valid_ids;
+    /* Keep the last occurrence when several stamps resolve to one tile. */
+    |> List.rev
+    |> Typ.valid_ids
+    |> List.rev;
 };
 
 let marks = (sources: list(Id.t)): Id.Set.t =>

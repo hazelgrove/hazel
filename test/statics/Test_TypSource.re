@@ -154,6 +154,100 @@ let is_label = (name, e: Exp.t) =>
 
 let unit_tests = [
   test_case(
+    "a long integer list retains every source",
+    `Quick,
+    () => {
+      let elements =
+        List.init(2000, ~f=i =>
+          Exp.fresh(Atom(Int(Util.Bigint.of_int(i))))
+        );
+      let e = Exp.fresh(ListLit(elements));
+      let start = Stdlib.Sys.time();
+      let map = Test_Statics_Prelude.statics(e);
+      let elapsed = Stdlib.Sys.time() -. start;
+      check(
+        bool,
+        Printf.sprintf("statics took %.3fs", elapsed),
+        true,
+        elapsed < 1.0,
+      );
+      let sources = sources_at(map, Exp.rep_id(e), [0]);
+      check(
+        int,
+        "source count",
+        List.length(elements),
+        List.length(sources),
+      );
+      let found = Id.Set.of_list(sources);
+      check(
+        bool,
+        "every integer",
+        true,
+        List.for_all(elements, ~f=lit => Id.Set.mem(found, Exp.rep_id(lit))),
+      );
+    },
+  ),
+  test_case(
+    "a recursive meet keeps the sources of its unrolling",
+    `Quick,
+    () => {
+      let name = TyVar.of_written("X");
+      let body = Typ.fresh(List(Typ.fresh(Var(name))));
+      let folded = Typ.fresh(Rec(TPat.fresh(Var(name)), body));
+      let expanded = Typ.fresh(List(folded));
+      List.iter(
+        [(folded, expanded), (expanded, folded)],
+        ~f=((a, b)) => {
+          let result = Option.value_exn(Typ.meet(Ctx.empty, a, b));
+          check(bool, "folded", true, Typ.fast_equal(folded, result));
+          check(
+            ids,
+            "all sources",
+            List.map([folded, body, expanded], ~f=Typ.rep_id),
+            IdTagged.ids(result),
+          );
+        },
+      );
+    },
+  ),
+  test_case(
+    "meeting an alias with its expansion retains both branches", `Quick, () =>
+    List.iter(
+      [
+        "type T = Int in if true then (1 : T) else 2",
+        "type T = Int in if true then 2 else (1 : T)",
+      ],
+      ~f=s => {
+        let (e, map) = check_exp(s);
+        switch (e.term) {
+        | TyAlias(_, _, {term: If(_, left, right), _} as body) =>
+          let id = Exp.rep_id(body);
+          switch (strip(Option.value_exn(ty_at(map, id))).term) {
+          | Var(name) => check(string, s, "T", TyVar.written(name))
+          | _ => Alcotest.fail("lost the alias")
+          };
+          let sources = sources_at(map, id, []);
+          List.iter(
+            [left, right],
+            ~f=branch => {
+              let expected = sources_at(map, Exp.rep_id(branch), []);
+              check(
+                bool,
+                s,
+                true,
+                !List.is_empty(expected)
+                && List.for_all(expected, ~f=source =>
+                     List.mem(sources, source, ~equal=Id.equal)
+                   ),
+              );
+            },
+          );
+        | _ => Alcotest.fail(s)
+        };
+      },
+    )
+  ),
+  test_case(
     "the editor menu deselects a held nullary sugar argument",
     `Quick,
     () => {

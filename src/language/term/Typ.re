@@ -42,27 +42,34 @@ let temp: term => t =
     annotation: IdTagged.IdTag.temp(),
   };
 
-let valid_ids = (ids: list(Id.t)): list(Id.t) =>
-  List.fold(ids, ~init=[], ~f=(acc, id) =>
-    Id.equal(id, Id.invalid) || List.mem(acc, id, ~equal=Id.equal)
-      ? acc : [id, ...acc]
-  )
-  |> List.rev;
+let valid_ids = (ids: list(Id.t)): list(Id.t) => {
+  let seen = ref(Id.Set.empty);
+  List.filter(ids, ~f=id =>
+    if (Id.equal(id, Id.invalid) || Id.Set.mem(seen^, id)) {
+      false;
+    } else {
+      seen := Id.Set.add(seen^, id);
+      true;
+    }
+  );
+};
 
-let with_sources_of = (other: t, ty: t): t =>
-  switch (valid_ids(IdTagged.ids(ty) @ IdTagged.ids(other))) {
+let with_ids = (ty: t, ids: list(Id.t)): t =>
+  switch (ids) {
   | [] => ty
-  | ids =>
-    List.equal(Id.equal, ids, IdTagged.ids(ty))
-      ? ty
-      : {
-        ...ty,
-        annotation: {
-          ...ty.annotation,
-          ids,
-        },
-      }
+  | _ => {
+      ...ty,
+      annotation: {
+        ...ty.annotation,
+        ids,
+      },
+    }
   };
+
+let with_sources_of = (other: t, ty: t): t => {
+  let ids = valid_ids(IdTagged.ids(ty) @ IdTagged.ids(other));
+  List.equal(Id.equal, ids, IdTagged.ids(ty)) ? ty : with_ids(ty, ids);
+};
 
 let all_ids_temp = {
   let f:
@@ -1856,11 +1863,12 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
-let rec meet =
-        (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
+let rec meet_with =
+        (merge_sources, ~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t)
+        : option(t) => {
+  let meet = meet_with(merge_sources);
   let meet' = meet(~seen, ctx);
-  let met = term =>
-    temp(term) |> with_sources_of(ty1) |> with_sources_of(ty2);
+  let met = term => temp(term) |> merge_sources(ty1) |> merge_sources(ty2);
   /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
      meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
      only way back to it is through heads that matched (Amadio and Cardelli),
@@ -1878,7 +1886,7 @@ let rec meet =
     } else {
       let* ty_rec' = unroll(ty_rec);
       let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
-      equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
+      equal(ty_rec', ty_meet) ? merge_sources(ty_meet, ty_rec) : ty_meet;
     };
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
@@ -1893,7 +1901,7 @@ let rec meet =
   | (_, Unknown(_)) => Some(ty1)
   | (Var(n1), Var(n2)) =>
     if (TyVar.equal(n1, n2)) {
-      Some(ty1 |> with_sources_of(ty2));
+      Some(ty1 |> merge_sources(ty2));
     } else {
       let ty1' = Ctx.lookup_alias(ctx, n1);
       let ty2' = Ctx.lookup_alias(ctx, n2);
@@ -1907,11 +1915,11 @@ let rec meet =
   | (Var(name), _) =>
     let* ty_name = Ctx.lookup_alias(ctx, name);
     let+ ty_meet = meet'(ty_name, ty2);
-    equal(ty_name, ty_meet) ? ty1 : ty_meet;
+    equal(ty_name, ty_meet) ? merge_sources(ty_meet, ty1) : ty_meet;
   | (_, Var(name)) =>
     let* ty_name = Ctx.lookup_alias(ctx, name);
     let+ ty_meet = meet'(ty_name, ty1);
-    equal(ty_name, ty_meet) ? ty2 : ty_meet;
+    equal(ty_name, ty_meet) ? merge_sources(ty_meet, ty2) : ty_meet;
   /* Note: Ordering of Unknown, Var, and Rec above is load-bearing! */
   | (ProdProjection(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdProjection(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
@@ -1933,14 +1941,14 @@ let rec meet =
     Poly(tp, ty_body) |> met;
   | (Poly(_), _) => None
   | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) =>
-    Some(ty1 |> with_sources_of(ty2))
+    Some(ty1 |> merge_sources(ty2))
   | (Atom(_), _) => None
   | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) =>
-    Some(ty1 |> with_sources_of(ty2))
+    Some(ty1 |> merge_sources(ty2))
   | (DrvQuoteTy(_), _) => None
   | (Label(name1), Label(name2))
       when LabeledTuple.equal_label(name1, name2) =>
-    Some(ty1 |> with_sources_of(ty2))
+    Some(ty1 |> merge_sources(ty2))
   | (Label(_), _) => None
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
     let* ty1 = meet'(ty1, ty1');
@@ -1983,7 +1991,7 @@ let rec meet =
     List(ty) |> met;
   | (List(_), _) => None
   | (ProofOf(e1), ProofOf(e2)) =>
-    Equality.semantic.exp(e1, e2) ? Some(ty1 |> with_sources_of(ty2)) : None
+    Equality.semantic.exp(e1, e2) ? Some(ty1 |> merge_sources(ty2)) : None
   | (ProofOf(_), _) => None
   // We would prefer for this to be a sort difference and never appear in a meet.
   // These get marked in statics but that does not remove them from the utyp's propagated on parents.
@@ -1991,6 +1999,8 @@ let rec meet =
   | (Sig(_), _) => None
   };
 };
+
+let meet = meet_with(with_sources_of);
 
 let rec match_synswitch = (t1: t, t2: t) => {
   let (term1, rewrap1) = unwrap(t1);
@@ -2036,12 +2046,38 @@ let rec match_synswitch = (t1: t, t2: t) => {
   };
 };
 
-let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
-  List.fold_left(
-    ~f=(acc, ty) => OptUtil.and_then(meet(ctx, ty), acc),
-    ~init=Some(empty),
-    ts,
+let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) => {
+  /* Each new operand is on the left. Share the accumulated right-hand
+     tail and deduplicate once per result node, preserving first occurrence
+     and the order of meets (which matters for aliases). */
+  let prepend = (other: t, ty: t) => {
+    let ids = IdTagged.ids(ty);
+    let tail = IdTagged.ids(other);
+    switch (ids, tail) {
+    | (_, [id]) when Id.equal(id, Id.invalid) => ty
+    | ([id], _) when Id.equal(id, Id.invalid) => with_ids(ty, tail)
+    | _ => phys_equal(ids, tail) ? ty : with_ids(ty, ids @ tail)
+    };
+  };
+  let+ result =
+    List.fold_left(
+      ~f=(acc, ty) => OptUtil.and_then(meet_with(prepend, ctx, ty), acc),
+      ~init=Some(empty),
+      ts,
+    );
+  map_term(
+    ~f_typ=
+      (continue, node) =>
+        continue(
+          switch (IdTagged.ids(node)) {
+          | []
+          | [_] => node
+          | ids => with_ids(node, valid_ids(ids))
+          },
+        ),
+    result,
   );
+};
 
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
