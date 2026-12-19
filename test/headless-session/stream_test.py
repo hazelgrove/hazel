@@ -65,7 +65,7 @@ def main():
         "tool": "update_definition",
         "args": {"path": "certificate_id", "code": '"¿"'},
     }
-    write(json.dumps(fill) + "\n")
+    write(json.dumps(fill, ensure_ascii=False) + "\n")
     row = read_reply()
     if row.get("status") != "accepted" or row.get("revision") != 1:
         fail("unexpected second reply: %r" % row)
