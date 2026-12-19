@@ -91,9 +91,11 @@ waiting for its build lock:
 ```
 
 `--built` refuses with exit 66 when the artifact is absent. Developers omit
-it to build before running; that build is bounded to 180 seconds by default
-(`HAZEL_BUILD_TIMEOUT_SECONDS` overrides it) and recommends `--built` when it
-fails or times out. `HAZEL_CLI_JS_TARGET` can name a released/pinned artifact
+it to build before running. When `timeout` (GNU coreutils) or `gtimeout`
+(Homebrew coreutils on macOS) is installed, that build is bounded to 180
+seconds by default (`HAZEL_BUILD_TIMEOUT_SECONDS` overrides it); without
+either utility the build runs with no time limit. The launcher recommends
+`--built` when the build fails or times out. `HAZEL_CLI_JS_TARGET` can name a released/pinned artifact
 outside the working tree.
 
 The protocol consumes one NDJSON command per line while retaining editor state
@@ -147,7 +149,8 @@ Observation `value` fields are computed under a step bound, so a
 non-terminating program cannot wedge an interactive session: evaluation uses
 Hazel's own `Evaluator.evaluate_and_limit` trampoline budget (default
 1,000,000 steps, the same bound the CLI's grading uses; override with the
-`HAZEL_SESSION_STEP_LIMIT` environment variable). When the budget is exhausted
+`HAZEL_SESSION_STEP_LIMIT` environment variable, which must be a positive
+integer; other values are ignored). When the budget is exhausted
 the observation is still emitted and `value` is the string
 `"Evaluation timed out"` — the marker Hazel's web UI shows for the same
 condition — and later commands are answered as usual.

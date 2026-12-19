@@ -89,3 +89,7 @@ session "$DIR/room_loop.hz" "$DIR/loop.ndjson"
 
 echo "== case 15: insert_before/insert_after without a path are refused with invalid_tool_call =="
 session "$DIR/room.hz" "$DIR/insert.ndjson"
+
+echo "== case 16: a non-positive HAZEL_SESSION_STEP_LIMIT falls back to the default budget =="
+HAZEL_SESSION_STEP_LIMIT=0 session "$DIR/room.hz" "$DIR/look.ndjson"
+HAZEL_SESSION_STEP_LIMIT=-1 session "$DIR/room.hz" "$DIR/look.ndjson"

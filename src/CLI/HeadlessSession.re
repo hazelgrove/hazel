@@ -98,13 +98,15 @@ let has_open_holes = zipper =>
  * Evaluator.evaluate_and_limit (a trampoline step budget), as Grade.re and
  * GradeExercise.re do; the web worker's runaway backstop lands on the same
  * StepLimitExceeded constructor.  1M steps matches the grading bound;
- * HAZEL_SESSION_STEP_LIMIT overrides it. */
+ * a positive HAZEL_SESSION_STEP_LIMIT overrides it; anything else (zero,
+ * negative, not a number) falls back to the default. */
 let default_step_limit = 1000000;
 
 let step_limit = () =>
   switch (Sys.getenv("HAZEL_SESSION_STEP_LIMIT")) {
   | Some(s) =>
-    try(int_of_string(s)) {
+    switch (int_of_string_opt(s)) {
+    | Some(n) when n > 0 => n
     | _ => default_step_limit
     }
   | None => default_step_limit

@@ -35,3 +35,6 @@ streaming: look + multibyte fill answered line by line; EOF exits 0
 {"status":"refused","revision":0,"code":"invalid_tool_call","message":"insert_before and insert_after require a `path` (a binding's name path); the headless session has no program-boundary insertion"}
 {"status":"refused","revision":0,"code":"invalid_tool_call","message":"insert_before and insert_after require a `path` (a binding's name path); the headless session has no program-boundary insertion"}
 {"status":"looked","revision":0,"program":"let certificate_id = ¿ in certificate_id","value":"?","open":["certificate_id"],"open_holes":true}
+== case 16: a non-positive HAZEL_SESSION_STEP_LIMIT falls back to the default budget ==
+{"status":"looked","revision":0,"program":"let certificate_id = ¿ in certificate_id","value":"?","open":["certificate_id"],"open_holes":true}
+{"status":"looked","revision":0,"program":"let certificate_id = ¿ in certificate_id","value":"?","open":["certificate_id"],"open_holes":true}
