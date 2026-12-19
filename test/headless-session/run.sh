@@ -6,17 +6,37 @@
 # node exactly like ./hazel --built does and prints one section per behaviour.
 # Dune compares the output against expected.txt.
 #
-# Only protocol rows (lines starting with `{`) are kept: the CLI also prints
-# SLOW PARSE diagnostics from tutorial initialisation, which are not part of
-# the session protocol.
-set -u
+# stdout of the session must be PURE NDJSON: one JSON object per line,
+# nothing else.  Diagnostics (e.g. SLOW PARSE from parser recovery and
+# tutorial initialisation) belong on stderr; json_guard below fails loudly
+# if any stdout line is not a JSON object.
+set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${CLI_JS:?set by dune}"
 : "${POLYFILL:?set by dune}"
 
+json_guard() {
+  python3 -c '
+import json, sys
+for i, line in enumerate(sys.stdin, 1):
+    text = line.rstrip("\n")
+    try:
+        row = json.loads(text)
+    except json.JSONDecodeError:
+        print("headless-session: non-JSON line %d on stdout: %r" % (i, text),
+              file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(row, dict):
+        print("headless-session: line %d is not a JSON object: %r" % (i, text),
+              file=sys.stderr)
+        sys.exit(1)
+    print(text)
+'
+}
+
 session() {
-  node -r "$POLYFILL" "$CLI_JS" headless-session "$1" "$2" | grep '^{'
+  node -r "$POLYFILL" "$CLI_JS" headless-session "$1" "$2" | json_guard
 }
 
 echo "== case 1: tools lists the structural tools =="
@@ -29,7 +49,7 @@ echo "== case 3: update_definition at revision 0 fills the hole =="
 echo "== case 4: stale expected_revision 0 is refused; look shows revision 1 unchanged =="
 session "$DIR/room.hz" "$DIR/conflict.ndjson"
 
-echo "== case 5: expected_revision \"next\" follows the live revision (r0, then r1) =="
+echo "== case 5: expected_revision \"next\" is accepted without counting =="
 session "$DIR/room.hz" "$DIR/next.ndjson"
 
 echo "== case 6: a nested hole is open but not addressable by name =="
@@ -37,3 +57,9 @@ session "$DIR/room_nested.hz" "$DIR/look.ndjson"
 
 echo "== case 7: a malformed JSON line is refused and the session continues =="
 session "$DIR/room.hz" "$DIR/malformed.ndjson"
+
+echo "== case 8: a source needing parser recovery yields one JSON row, clean stdout =="
+session "$DIR/room_paren.hz" "$DIR/look.ndjson"
+
+echo "== case 9: an operator hole is preserved in the printed program =="
+session "$DIR/room_operator.hz" "$DIR/look.ndjson"

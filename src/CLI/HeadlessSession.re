@@ -23,6 +23,7 @@ let emit = json => print_endline(Yojson.Safe.to_string(json));
 let program_of = zipper =>
   Haz3lcore.Printer.of_zipper(
     ~holes=Haz3lcore.MarkerParse.default_implicit_hole,
+    ~concave_holes=Haz3lcore.Token.concave_hole_marker,
     zipper,
   );
 
