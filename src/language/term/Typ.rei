@@ -70,6 +70,8 @@ let is_arrow: t => bool;
 
 let has_fun: t => bool;
 
+let is_sig: t => bool;
+
 let is_void: t => bool;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -331,6 +333,8 @@ let is_more_precise: (Ctx.t, t, t) => bool;
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;
+/* Exactly Unknown(SynSwitch), without is_syn's look-through. */
+let is_syn_switch: t => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 

@@ -257,6 +257,97 @@ let ctx_of: t => Ctx.t =
   | InfoMPat({ctx, _})
   | Secondary({ctx, _}) => ctx;
 
+/* Replace every ctx an info holds, including those of the pre-labeled
+   infos kept for label inference. None from F means the info cannot be
+   mapped, and so neither can the whole. InfoDrv holds no ctx. */
+let map_label_inference_ctx =
+    (go: 'a => option('a), li: option(label_inference('a)))
+    : option(option(label_inference('a))) =>
+  switch (li) {
+  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    let+ pre_labeled_info = go(pre_labeled_info);
+    Some(
+      SingletonLabelInference({
+        label,
+        pre_labeled_info,
+      }),
+    );
+  | Some(MultiLabelInference(_))
+  | None => Some(li)
+  };
+
+let rec map_exp_ctx = (f: Ctx.t => option(Ctx.t), i: exp): option(exp) => {
+  let* ctx = f(i.ctx);
+  let+ label_inference =
+    map_label_inference_ctx(map_exp_ctx(f), i.label_inference);
+  {
+    ...i,
+    ctx,
+    label_inference,
+  };
+};
+
+let rec map_pat_ctx = (f: Ctx.t => option(Ctx.t), i: pat): option(pat) => {
+  let* ctx = f(i.ctx);
+  let+ label_inference =
+    map_label_inference_ctx(map_pat_ctx(f), i.label_inference);
+  {
+    ...i,
+    ctx,
+    label_inference,
+  };
+};
+
+let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
+  let exp = map_exp_ctx(f);
+  let pat = map_pat_ctx(f);
+  switch (info) {
+  | InfoDrv(_) => Some(info)
+  | InfoExp(i) =>
+    let+ i = exp(i);
+    InfoExp(i);
+  | InfoPat(i) =>
+    let+ i = pat(i);
+    InfoPat(i);
+  | InfoTyp(i) =>
+    let+ ctx = f(i.ctx);
+    InfoTyp({
+      ...i,
+      ctx,
+    });
+  | InfoTPat(i) =>
+    let+ ctx = f(i.ctx);
+    InfoTPat({
+      ...i,
+      ctx,
+    });
+  | InfoMod(i) =>
+    let+ ctx = f(i.ctx);
+    InfoMod({
+      ...i,
+      ctx,
+    });
+  | InfoSig(i) =>
+    let+ ctx = f(i.ctx);
+    InfoSig({
+      ...i,
+      ctx,
+    });
+  | InfoMPat(i) =>
+    let+ ctx = f(i.ctx);
+    InfoMPat({
+      ...i,
+      ctx,
+    });
+  | Secondary(i) =>
+    let+ ctx = f(i.ctx);
+    Secondary({
+      ...i,
+      ctx,
+    });
+  };
+};
+
 let ancestors_of: t => ancestors =
   fun
   | InfoDrv(drv) => DrvInfo.ancestors_of(drv)
@@ -269,8 +360,7 @@ let ancestors_of: t => ancestors =
   | InfoMPat({ancestors, _}) => ancestors
   | Secondary(_) => []; //TODO
 
-let parent_id_of: t => option(Id.t) =
-  info => info |> ancestors_of |> ListUtil.hd_opt;
+let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
 
 let id_of: t => Id.t =
   fun
@@ -376,6 +466,18 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
   | _ => None
   };
 
+let typ_is_constructor_expected = t =>
+  switch (t) {
+  | {
+      expects:
+        TypExpectation.ConstructorExpected(_) |
+        TypExpectation.VariantExpected(_),
+      _,
+    } =>
+    true
+  | _ => false
+  };
+
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs */
 let get_binding_site = (info: t): option(Id.t) => {
@@ -393,24 +495,17 @@ let get_binding_site = (info: t): option(Id.t) => {
       let* entry = Ctx.lookup_var(ctx, name);
       Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     }
+  /* A Var where a constructor is expected is that constructor's own
+     binding site in a sum, not a reference to a type variable */
+  | InfoTyp({user_term: {term: Var(_), _}, _} as typ_info)
+      when typ_is_constructor_expected(typ_info) =>
+    None
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | _ => None
   };
 };
-
-let typ_is_constructor_expected = t =>
-  switch (t) {
-  | {
-      expects:
-        TypExpectation.ConstructorExpected(_) |
-        TypExpectation.VariantExpected(_),
-      _,
-    } =>
-    true
-  | _ => false
-  };
 
 let rec pre_labeled_info = (info: t): t =>
   switch (info) {

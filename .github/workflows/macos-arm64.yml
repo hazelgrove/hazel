@@ -1,0 +1,127 @@
+# Builds and tests Hazel on an arm64 macOS runner (issue #1366). Every other
+# job runs on ubuntu-latest (x86_64 Linux), so nothing else notices when an
+# x86_64- or Linux-only entry makes its way into hazel.opam.locked -- which has
+# caused portability problems before (discussed on #1341). The setup action's
+# `opam install --locked` is the step that catches that; the release build and
+# the quick suite after it catch anything platform-specific further on.
+#
+# Four triggers:
+#
+#   pull_request       PRs into dev, but only those touching the lock file,
+#                      opam/dune package metadata, the opam repositories the
+#                      switch is installed from (opam-overlay/, the pins and
+#                      the scripts that select them), the toolchain setup
+#                      action or this file: the changes most likely to break
+#                      arm64, checked before they merge.
+#   merge_group        Every merge group, with no path filter.
+#   push to dev        Every push, with no path filter: the post-merge safety
+#                      net for whatever the two above did not cover.
+#   workflow_dispatch  By hand (or by a landing queue) on any branch head.
+#
+# macOS runners are scarcer than Linux ones, hence the path filter on pull
+# requests. It gates nothing by itself: ci.yml stays the merge gate, and the
+# merge queue only waits for checks the dev ruleset marks as required. A
+# path-filtered workflow should not be made a required check, since PRs that
+# the filter skips would wait on it forever.
+#
+# Fork pull requests run here too: the job needs no secrets and only reads the
+# repository.
+#
+# setup-hazel-toolchain keys its _opam cache on runner.os, so this job's macOS
+# switch is cached separately from the Linux one. On an exact-key miss it
+# warm-starts from the newest macOS switch it can restore (restore-keys
+# `macOS-opam-5.4.1-`), so `opam install` is incremental; it is cold only when
+# there is none. Only runs on dev or bot-update-deps save the switch, so a PR
+# that changes the key repeats that install on every run.
+name: macOS arm64
+
+on:
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - hazel.opam.locked
+      - hazel.opam
+      - dune-project
+      - opam-overlay/**
+      - scripts/opam-repos.sh
+      - .github/opam-repositories.yml
+      - scripts/fetch-opam-repositories.sh
+      - .github/actions/setup-hazel-toolchain/**
+      - .github/workflows/macos-arm64.yml
+  merge_group:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+# A new push to a PR cancels that PR's superseded run, so rapid pushes don't
+# tie up macOS runners. Every other run gets a group of its own and is never
+# cancelled or evicted by a later one: each push to dev and each merge group is
+# checked, so a red run points at the commit that broke it, and a manual run
+# finishes.
+concurrency:
+  group: >-
+    ${{
+    github.event_name == 'pull_request' && format('macos-arm64-pr-{0}', github.event.pull_request.number) ||
+    format('macos-arm64-{0}', github.run_id)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  Build:
+    name: Build and quick tests (macOS arm64)
+    # macos-14 and later are Apple silicon; pinned rather than macos-latest so
+    # the architecture under test cannot change underneath us.
+    runs-on: macos-15
+    # Without this, GitHub's 360-min default applies. Longer than the Linux
+    # jobs': with no earlier macOS switch to restore, opam installs from cold.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the hazel repo
+        uses: actions/checkout@v4
+
+      # First, so a runner image that stops being arm64 fails at once rather
+      # than silently testing the architecture the Linux jobs already cover.
+      - name: Check the runner is arm64
+        run: |
+          arch="$(uname -m)"
+          echo "Running on $arch"
+          [ "$arch" = arm64 ] || { echo "::error::expected an arm64 runner, got $arch"; exit 1; }
+
+      # async_ssl v0.16.1-2 does not compile against OpenSSL 4, which is what
+      # Homebrew's `openssl` now means on this image. Put openssl@3 first on
+      # PKG_CONFIG_PATH: dune-configurator appends Homebrew's `opt/openssl`
+      # after it. Done here, not in the setup action, because editing the
+      # action changes the Linux switch cache key too. Needed on cache hits as
+      # well, since the dune steps below use the same environment.
+      - name: Select OpenSSL 3
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew list --versions openssl@3 >/dev/null || brew install openssl@3
+          prefix="$(brew --prefix openssl@3)"
+          export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+          version="$(pkg-config --modversion openssl)"
+          cflags="$(pkg-config --cflags openssl)"
+          echo "openssl $version: $cflags"
+          [[ "$version" == 3.* && "$cflags" == *openssl@3* ]] \
+            || { echo "::error::pkg-config did not select openssl@3"; exit 1; }
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      # The release build of src, as Deploy does: the only build that links the
+      # web `main` and `worker` executables.
+      - name: Build release
+        run: |
+          export DUNE_CACHE=enabled
+          dune build src --profile release
+
+      - name: Run quick tests
+        run: |
+          export DUNE_CACHE=enabled
+          dune build @test-quick --profile dev --force
+        timeout-minutes: 30

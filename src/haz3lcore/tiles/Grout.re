@@ -53,14 +53,6 @@ let fits_shape = (g: t, s: Nib.Shape.t) =>
   | (Concave, Convex) => true
   };
 
-let fits = (g: t, g': t) =>
-  switch (g.shape, g'.shape) {
-  | (Convex, Convex)
-  | (Concave, Concave) => false
-  | (Convex, Concave)
-  | (Concave, Convex) => true
-  };
-
 /* Tracks a grout inserted in lieu of a user-typed space.
  * When consumed, a space should be emitted in its place. */
 let suppressed_space: ref(option(Id.t)) = ref(None);
