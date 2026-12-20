@@ -185,46 +185,11 @@ let for_decoration = indicated(~no_ws=true, ~ign=Piece.is_secondary);
    whitespace. Ignores secondary but returns them as fallback. */
 let for_index = indicated(~no_ws=false, ~ign=Piece.is_secondary);
 
-let shard_index = (z: ZipperBase.t): option(int) =>
-  switch (for_decoration(z)) {
-  | None => None
-  | Some({piece: p, side, relation}) =>
-    switch (relation) {
-    | Parent =>
-      switch (Ancestors.parent(z.relatives.ancestors)) {
-      | None => failwith("indicated_shard_index impossible")
-      | Some({children: (before, _), _}) =>
-        let before = List.length(before);
-        switch (Siblings.neighbors(z.relatives.siblings)) {
-        | (_, None) => Some(before + 1)
-        | _ => Some(before)
-        };
-      }
-    | Sibling =>
-      switch (p) {
-      | Secondary(_)
-      | Grout(_)
-      | Projector(_) => Some(0)
-      | Tile(t) =>
-        switch (side) {
-        | Left => Some(List.length(t.children))
-        | Right => Some(0)
-        }
-      }
-    }
-  };
-
 let direction = (z: ZipperBase.t): option(Direction.t) =>
-  switch (for_index(z)) {
-  | None => None
-  | Some({side, _}) => Some(side)
-  };
+  Option.map(for_index(z), ~f=({ side, _ }) => side);
 
 let index = (z: ZipperBase.t): option(Id.t) =>
-  switch (for_index(z)) {
-  | None => None
-  | Some({piece, _}) => Some(Piece.id(piece))
-  };
+  Option.map(for_index(z), ~f=({ piece, _ }) => Piece.id(piece));
 
 let ci_of =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
@@ -234,7 +199,7 @@ let ci_of =
    * create a 'virtual' info map entry for the secondary notation,
    * borrowing semantic context from a nearby 'proxy' term. */
   switch (for_decoration(z)) {
-  | Some({piece, _}) => Id.Map.find(info_map, Piece.id(piece))
+  | Some({ piece, _ }) => Id.Map.find(info_map, Piece.id(piece))
   | None =>
     let sibs = ZipperBase.sibs_with_sel(z);
     let* cls =
@@ -263,6 +228,23 @@ let ci_of =
       sort: Language.Statics.Info.sort_of(ci),
       ctx: Language.Statics.Info.ctx_of(ci),
     });
+  };
+
+/* The ci of what the indicated term presents: its own, except that the
+   parentheses around a tuple present the tuple, as they are part of its
+   syntax. */
+let presented_ci =
+    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    : option(Language.Statics.Info.t) =>
+  switch (ci_of(z, info_map)) {
+  | Some(
+      InfoExp({
+        user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
+        _,
+      }),
+    ) =>
+    Id.Map.find(info_map, Language.Exp.rep_id(tuple))
+  | ci => ci
   };
 
 /* For type-directed completion (TyDi): returns the ci of the

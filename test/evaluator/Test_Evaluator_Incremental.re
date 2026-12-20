@@ -54,7 +54,7 @@ let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
     | Atom(Int(n))
-        when String.equal(Bigint.to_string(n), Stdlib.string_of_int(from)) =>
+        when String.equal(Bigint.to_string(n), Int.to_string(from)) =>
       let new_term: Exp.term = Atom(Int(Bigint.of_int(to_)));
       {
         annotation: Option.value(~default=e.annotation, to_id),
@@ -86,10 +86,7 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
           when
             switch (def.term) {
             | Atom(Int(n)) =>
-              String.equal(
-                Bigint.to_string(n),
-                Stdlib.string_of_int(rhs_val),
-              )
+              String.equal(Bigint.to_string(n), Int.to_string(rhs_val))
             | _ => false
             } =>
         go(body)
@@ -298,7 +295,7 @@ let check_probe_samples_survive_edit =
   switch (Parser.to_zipper(~root=Exp, src)) {
   | None => failwith(parse_fail)
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map1, _) = statics_and_elab(term);
     let targets1 = targets_of_zipper(z, info_map1);
     let (_, state1) = eval_with_targets(~term, ~targets=targets1, ());
@@ -1118,8 +1115,10 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   let rhs_tuple_elts =
     switch (elab.term) {
     | Let(_, rhs, _) =>
+      /* The tuple does not fit the pattern, so it is ascribed with it. */
       switch (rhs.term) {
-      | Tuple(elts) => elts
+      | Tuple(elts)
+      | Asc({ term: Tuple(elts), _ }, _) => elts
       | _ => []
       }
     | _ => []
@@ -2189,6 +2188,32 @@ let partial_completion_edit_test =
     },
   );
 
+/* Regression (#2462): directly under a `Closure`, a function value is left
+ * unwrapped, since the enclosing `Closure` supplies its environment. Here
+ * the `fun` is the body of `let b`, so it is evaluated under `let b`'s
+ * `Closure`. Editing `b` invalidates the lets but not the `fun`, whose free
+ * variables are unchanged, so the second run reuses its cached value. That
+ * value must carry its environment: replayed without it, the enclosing
+ * `Closure` has nothing to add and the result diverges from a fresh run
+ * (the value is left without its bindings and evaluation gets stuck). */
+let check_reuse_keeps_env = (src: string) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=2, ~to_=3, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (fresh, _, _) = eval_incr(exp2);
+  check(bool, "second run reused entries", true, has_reuse(plan2));
+  check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+};
+
+let test_reuse_keeps_function_env = () =>
+  check_reuse_keeps_env("let a = 1 in let b = 2 in fun x -> a + x");
+
+/* The same for a type function, which is likewise left unwrapped under a
+ * `Closure`. */
+let test_reuse_keeps_type_function_env = () =>
+  check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -2413,6 +2438,16 @@ let tests = (
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "Reuse keeps a function value's environment",
+      `Quick,
+      test_reuse_keeps_function_env,
+    ),
+    test_case(
+      "Reused type function value keeps its environment (#2462)",
+      `Quick,
+      test_reuse_keeps_type_function_env,
     ),
   ],
 );

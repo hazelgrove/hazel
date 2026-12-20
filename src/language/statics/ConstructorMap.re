@@ -3,13 +3,13 @@ open Util;
 
 /* Secondary runs type - duplicated here from IdTagged to avoid dependency cycle.
    Stores (before, after) pairs for round-tripping whitespace/comments. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary_runs = (list(Secondary.t), list(Secondary.t));
 
 let empty_secondary: secondary_runs = ([], []);
 
 /* Annotation for variants - stores ids and secondary for round-tripping. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant_ann = {
   ids: list(Id.t),
   secondary: secondary_runs,
@@ -26,12 +26,12 @@ let mk_variant_ann = (~ids, ~secondary=empty_secondary, ()): variant_ann => {
 
 /* Variant now stores full annotation to preserve secondary for round-tripping.
    Previously stored only list(Id.t), losing whitespace information. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant('a) =
   | Variant(Constructor.t, variant_ann, option('a))
   | BadEntry('a);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = list(variant('a));
 
 let equal_constructor =
@@ -85,14 +85,14 @@ let has_good_entry = (x: t('a)): bool =>
   );
 
 let free_variables = (f, m) =>
-  m
-  |> List.map(
-       ~f=
-         fun
-         | Variant(_, _, Some(value)) => f(value)
-         | _ => [],
-     )
-  |> List.concat;
+  List.concat_map(
+    m,
+    ~f=
+      fun
+      | Variant(_, _, Some(value)) => f(value)
+      | Variant(_, _, None)
+      | BadEntry(_) => [],
+  );
 
 /* computes all three regions of a venn diagram of two sets represented as lists */
 let venn_regions =

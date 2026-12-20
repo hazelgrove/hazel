@@ -150,5 +150,60 @@ let tests = (
         check(list(string), "duplicates", ["a", "b"], duplicates);
       },
     ),
+    test_case(
+      "get_duplicate_labels_base: triple duplicate is reported once",
+      `Quick,
+      () =>
+      check(
+        list(string),
+        "duplicates",
+        ["a"],
+        LabeledTuple.get_duplicate_labels_base(["a", "a", "a"]),
+      )
+    ),
+    test_case(
+      "get_duplicate_labels_base: order of second occurrences", `Quick, () =>
+      check(
+        list(string),
+        "duplicates",
+        ["b", "a"],
+        LabeledTuple.get_duplicate_labels_base(["a", "b", "b", "a", "c"]),
+      )
+    ),
+    test_case("get_duplicate_labels skips unlabeled elements", `Quick, () =>
+      check(
+        list(string),
+        "duplicates",
+        ["a", "b"],
+        LabeledTuple.get_duplicate_labels(
+          fst,
+          [
+            (Some(("a", ())), 0),
+            (None, 1),
+            (Some(("b", ())), 2),
+            (Some(("a", ())), 3),
+            (None, 4),
+            (Some(("b", ())), 5),
+            (Some(("a", ())), 6),
+          ],
+        ),
+      )
+    ),
+    test_case("get_labels keeps order and alignment", `Quick, () =>
+      check(
+        list(option(string)),
+        "labels",
+        [Some("a"), None, Some("b"), Some("a")],
+        LabeledTuple.get_labels(
+          fst,
+          [
+            (Some(("a", ())), 0),
+            (None, 1),
+            (Some(("b", ())), 2),
+            (Some(("a", ())), 3),
+          ],
+        ),
+      )
+    ),
   ],
 );

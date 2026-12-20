@@ -219,7 +219,7 @@ let equality =
     | Projector(_) => ignore_projectors
     | Asc(_) => ignore_ascriptions
     | Filter(_) => ignore_filters
-    | TupLabel({term: ExplicitNonlabel, _}, _) => ignore_explicit_unlabelling
+    | TupLabel({ term: ExplicitNonlabel, _ }, _) => ignore_explicit_unlabelling
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -314,15 +314,15 @@ let equality =
     | (Filter(_, x), _) when ignore_filters => one_sided && exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => one_sided && exp'(e1, x)
     | (
-        TupLabel({term: ExplicitNonlabel, _}, x),
-        TupLabel({term: ExplicitNonlabel, _}, y),
+        TupLabel({ term: ExplicitNonlabel, _ }, x),
+        TupLabel({ term: ExplicitNonlabel, _ }, y),
       )
         when ignore_explicit_unlabelling =>
       lex(e1, e2) && exp'(x, y)
-    | (TupLabel({term: ExplicitNonlabel, _}, x), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, x), _)
         when ignore_explicit_unlabelling =>
       one_sided && exp'(x, e2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, x))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, x))
         when ignore_explicit_unlabelling =>
       one_sided && exp'(e1, x)
 
@@ -351,7 +351,7 @@ let equality =
             let* env1 = env1;
             let v = Environment.lookup(env1, x);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, x) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, x) => None
             | _ => v
             };
           };
@@ -359,7 +359,7 @@ let equality =
             let* env2 = env2;
             let v = Environment.lookup(env2, y);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, y) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, y) => None
             | _ => v
             };
           };
@@ -395,10 +395,7 @@ let equality =
         let* env2 = env2;
         Environment.lookup(env2, y);
       };
-      switch (lookup2) {
-      | Some(v2) => exp'(e1, v2)
-      | None => false
-      };
+      Option.exists(lookup2, ~f=v2 => exp'(e1, v2));
 
     // Wrappers otherwise: compare.
     | (DynamicErrorHole(x, err1), DynamicErrorHole(y, err2)) =>
@@ -811,19 +808,19 @@ let equality =
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (Tuple(_), _) => None
     | (ListLit(xs1), ListLit(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (ListLit(_), _) => None
     | (Cons(p1, p2), Cons(p3, p4)) =>
@@ -871,7 +868,7 @@ let equality =
     switch (t |> Annotated.term_of) {
     | Parens(_) => ignore_parens
     | Projector(_) => ignore_projectors
-    | TupLabel({term: ExplicitNonlabel, _}, _) => ignore_explicit_unlabelling
+    | TupLabel({ term: ExplicitNonlabel, _ }, _) => ignore_explicit_unlabelling
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -917,15 +914,15 @@ let equality =
     | (_, Projector(_, x)) when ignore_projectors =>
       one_sided && typ'(t1, x)
     | (
-        TupLabel({term: ExplicitNonlabel, _}, x),
-        TupLabel({term: ExplicitNonlabel, _}, y),
+        TupLabel({ term: ExplicitNonlabel, _ }, x),
+        TupLabel({ term: ExplicitNonlabel, _ }, y),
       )
         when ignore_explicit_unlabelling =>
       lex(t1, t2) && typ'(x, y)
-    | (TupLabel({term: ExplicitNonlabel, _}, x), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, x), _)
         when ignore_explicit_unlabelling =>
       one_sided && typ'(x, t2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, x))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, x))
         when ignore_explicit_unlabelling =>
       one_sided && typ'(t1, x)
 
@@ -1181,7 +1178,7 @@ let equality =
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     switch (f1, f2) {
-    | (Filter({pat: pat1, act: act1}), Filter({pat: pat2, act: act2})) =>
+    | (Filter({ pat: pat1, act: act1 }), Filter({ pat: pat2, act: act2 })) =>
       exp'(pat1, pat2) && act1 == act2
     | (Filter(_), _) => false
     | (Residue(_), Residue(_)) => f1 == f2
@@ -1342,13 +1339,13 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
    structural equality. */
 let with_annotations = (eq: equality): equality => {
   let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
-    (wrap, cmp, a, b) =>
-      IdTagged.with_annotation_trace(
-        ~trace=x => annotation_trace(wrap(x)),
-        ~eq=cmp,
-        a,
-        b,
-      );
+      (wrap, cmp, a, b) =>
+    IdTagged.with_annotation_trace(
+      ~trace=x => annotation_trace(wrap(x)),
+      ~eq=cmp,
+      a,
+      b,
+    );
   {
     exp: lift(e => Exp(e), eq.exp),
     pat: lift(p => Pat(p), eq.pat),

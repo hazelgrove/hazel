@@ -19,7 +19,20 @@ type callstack('a, 'b) =
 
 let return = x => Done(x);
 
-let bind = (t, f) => Bind(t, f);
+/* Binding a value that is already done calls the continuation now: no
+   Bind node, no frame on the machine's callstack, no trip through run
+   (about 4% of what evaluating the Scenes slide's woods allocated). It is
+   stack-safe for the evaluator because recursion in the program goes
+   through a Next, which run executes iteratively: Evaluator's req_final
+   wraps each child evaluation in one, and eval_2 each next step (either
+   alone is enough); only a chain of values already done is shortened.
+   Evaluator.Performance's deep-recursion tests guard it. */
+let bind = (t, f) =>
+  switch (t) {
+  | Done(x) => f(x)
+  | Bind(_)
+  | Next(_) => Bind(t, f)
+  };
 
 module Syntax = {
   let (let.trampoline) = (x, f) => bind(x, f);
@@ -28,17 +41,17 @@ module Syntax = {
 // Running the stack machine (without yielding).
 
 let rec run: type a b. (t(b), callstack(b, a)) => a =
-  (t: t(b), callstack: callstack(b, a)) => {
-    switch (t) {
-    | Bind(t, f) => run(t, Continue(f, callstack))
-    | Next(f) => run(f(), callstack)
-    | Done(x) =>
-      switch (callstack) {
-      | Finished => x
-      | Continue(f, callstack) => run(f(x), callstack)
-      }
-    };
+        (t: t(b), callstack: callstack(b, a)) => {
+  switch (t) {
+  | Bind(t, f) => run(t, Continue(f, callstack))
+  | Next(f) => run(f(), callstack)
+  | Done(x) =>
+    switch (callstack) {
+    | Finished => x
+    | Continue(f, callstack) => run(f(x), callstack)
+    }
   };
+};
 
 let run = t => run(t, Finished);
 
@@ -58,57 +71,57 @@ module Yielding = {
 
   let start = t => Continuation(t, Finished, 0);
 
-  let rec run_slice:
-    type a b.
-      (
-        ~step_budget: int,
-        ~step_counter: int,
-        ~slice_counter: int,
-        t(b),
-        callstack(b, a)
-      ) =>
-      slice(a) =
-    (
-      ~step_budget,
-      ~step_counter,
-      ~slice_counter,
-      t: t(b),
-      callstack: callstack(b, a),
-    ) =>
-      if (slice_counter >= step_budget) {
-        SliceYielded(Continuation(t, callstack, step_counter));
-      } else {
-        switch (t) {
-        | Bind(t, f) =>
+  let rec run_slice
+          : type a b.
+              (
+                ~step_budget: int,
+                ~step_counter: int,
+                ~slice_counter: int,
+                t(b),
+                callstack(b, a)
+              ) =>
+              slice(a) =
+          (
+            ~step_budget,
+            ~step_counter,
+            ~slice_counter,
+            t: t(b),
+            callstack: callstack(b, a),
+          ) =>
+    if (slice_counter >= step_budget) {
+      SliceYielded(Continuation(t, callstack, step_counter));
+    } else {
+      switch (t) {
+      | Bind(t, f) =>
+        run_slice(
+          ~step_budget,
+          ~step_counter=step_counter + 1,
+          ~slice_counter=slice_counter + 1,
+          t,
+          Continue(f, callstack),
+        )
+      | Next(f) =>
+        run_slice(
+          ~step_budget,
+          ~step_counter=step_counter + 1,
+          ~slice_counter=slice_counter + 1,
+          f(),
+          callstack,
+        )
+      | Done(x) =>
+        switch (callstack) {
+        | Finished => SliceDone(x, step_counter)
+        | Continue(f, callstack) =>
           run_slice(
             ~step_budget,
             ~step_counter=step_counter + 1,
             ~slice_counter=slice_counter + 1,
-            t,
-            Continue(f, callstack),
-          )
-        | Next(f) =>
-          run_slice(
-            ~step_budget,
-            ~step_counter=step_counter + 1,
-            ~slice_counter=slice_counter + 1,
-            f(),
+            f(x),
             callstack,
           )
-        | Done(x) =>
-          switch (callstack) {
-          | Finished => SliceDone(x, step_counter)
-          | Continue(f, callstack) =>
-            run_slice(
-              ~step_budget,
-              ~step_counter=step_counter + 1,
-              ~slice_counter=slice_counter + 1,
-              f(x),
-              callstack,
-            )
-          }
-        };
+        }
       };
+    };
 
   let run_slice = (~step_budget, continuation) => {
     let Continuation(t, callstack, step_counter) = continuation;

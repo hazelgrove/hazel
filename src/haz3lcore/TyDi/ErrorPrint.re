@@ -40,7 +40,7 @@ module Print = {
       fun
       | Tile(t) as piece =>
         switch (Id.Map.find(shown, t.id)) {
-        | Some({written, tag: Some(tag), _}) =>
+        | Some({ written, tag: Some(tag), _ }) =>
           let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
           [
             Tile({
@@ -49,7 +49,7 @@ module Print = {
               sort,
             }),
           ];
-        | Some({tag: None, _})
+        | Some({ tag: None, _ })
         | None => [piece]
         }
       | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
@@ -61,21 +61,44 @@ module Print = {
 
 let prn = sprintf;
 
-let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+let core_mark_string =
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let expectation = (ana: Typ.t, syn: Typ.t) => {
-    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
-    prn(
-      "Expecting type %s but got inconsistent type %s",
-      Print.typ_among(shown, ana),
-      Print.typ_among(shown, syn),
-    );
-  };
+  let expectation = (ana: Typ.t, syn: Typ.t) =>
+    switch (
+      LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
+    ) {
+    | Some(message) => message
+    | None =>
+      let shown = Typ.show_vars_in(~ctx, [ana, syn]);
+      prn(
+        "Expecting type %s but got inconsistent type %s",
+        Print.typ_among(shown, ana),
+        Print.typ_among(shown, syn),
+      );
+    };
   switch (m) {
-  | BadLabel(_)
-  | InvalidLabel(_, _) => "Invalid label"
+  | BadLabel(_) => "Invalid label"
+  | InvalidLabel(name, []) =>
+    prn(
+      "Unexpected label %s; no labels were expected",
+      Token.quote_label_when_necessary(name),
+    )
+  | InvalidLabel(name, expected) =>
+    prn(
+      "Unexpected label %s; expecting %s %s",
+      Token.quote_label_when_necessary(name),
+      List.length(expected) == 1 ? "label" : "labels",
+      String.concat(
+        ~sep=", ",
+        List.map(~f=Token.quote_label_when_necessary, expected),
+      ),
+    )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
+  | TupleLabelError({ malformed_labels: [], duplicate_labels: [], typ, _ }) =>
+    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn=typ)
+    |> Option.value(~default="Invalid tuple label")
   | TupleLabelError(_) => "Invalid tuple label"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
@@ -83,11 +106,14 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | CompareFun(ty) =>
     prn("values of type %s cannot be compared", Print.typ(ty))
   | FreeConstructor(_name) => prn("Constructor is not defined")
-  | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
+  | CtrPatMissingArg(name) =>
+    prn("Constructor %s needs an argument in a pattern", name)
+  | ExpectationMismatch({ ana, syn }) => expectation(ana, syn)
   | NoMeet(PolyEq, tys)
-  | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
+  | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
-      "Expecting branches to have consistent types but got types: %s",
+      "Expecting %s to have consistent types but got types: %s",
+      String.lowercase(Cls.elements_noun(cls)),
       {
         let tys = Typ.of_source(tys);
         List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
@@ -104,8 +130,36 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
       | _ => expectation(ana, syn)
       }
     };
-  | ExplicitNonlabel => "(static error)"
-  | _ => "(static error)"
+  /* Listed explicitly (no wildcard) so a new Mark.t constructor must be
+     given a message here. */
+  | ExplicitNonlabel
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | IsDeferral(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | Redundant
+  | ExpectedConstructor => "(static error)"
   };
 };
 
@@ -127,8 +181,9 @@ let drv_error: DrvInfo.error => string =
       List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
-let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
-  let common_from_core = () => core_mark_string(ctx, ana, m);
+let exp_mark_to_string =
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+  let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
@@ -157,7 +212,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
     prn("Pivot column must be a string, but got: %s", Print.typ(ty))
-  | InvalidUseMode({bad_typ, _}) =>
+  | InvalidUseMode({ bad_typ, _ }) =>
     prn(
       "Cannot use type %s for number operators and literals.",
       Print.typ(bad_typ),
@@ -171,7 +226,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | BadTheorem(typ) =>
     prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
   | LabelNotFound(_, _) => "Label not found"
-  | IsLivelitName({name, _}) =>
+  | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
@@ -188,7 +243,8 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | TPatShadowsType(_)
   | TPatNotAVar(_) => "(internal)"
   | Redundant
-  | ExpectedConstructor => "(internal)"
+  | ExpectedConstructor
+  | CtrPatMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -206,18 +262,19 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
 };
 
 let pat_marks_to_string =
-    (ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
   switch (marks) {
   | [Redundant, ...tl] =>
     switch (Mark.highest(tl)) {
     | None => "Redundant"
-    | Some(m) => core_mark_string(ctx, ana, m) ++ "; pattern is redundant"
+    | Some(m) =>
+      core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
     }
   | [ExpectedConstructor, ..._] => "Expected a constructor"
   | _ =>
     switch (Mark.highest(marks)) {
     | None => "(static error)"
-    | Some(m) => core_mark_string(ctx, ana, m)
+    | Some(m) => core_mark_string(~cls, ctx, ana, m)
     }
   };
 
@@ -263,12 +320,13 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ctx, ana, _}) =>
+  | InfoExp({ ctx, ana, cls, _ }) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(ctx, ana, m)
+    | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
     | None => "(static error)"
     }
-  | InfoPat({ctx, ana, _}) => pat_marks_to_string(ctx, ana, marks)
+  | InfoPat({ ctx, ana, cls, _ }) =>
+    pat_marks_to_string(~cls, ctx, ana, marks)
   | InfoTyp(_) =>
     switch (marks) {
     | [] => "(static error)"
@@ -295,14 +353,14 @@ let format_error = (term, error) =>
 
 let term_string_of: Info.t => string =
   fun
-  | InfoDrv({term, _}) => Print.term(Drv(term))
-  | InfoExp({user_term, _}) => Print.term(Exp(user_term))
-  | InfoPat({user_term, _}) => Print.term(Pat(user_term))
-  | InfoTyp({user_term, _}) => Print.term(Typ(user_term))
-  | InfoTPat({user_term, _}) => Print.term(TPat(user_term))
-  | InfoMod({user_term, _}) => Print.term(Mod(user_term))
-  | InfoSig({user_term, _}) => Print.term(Sig(user_term))
-  | InfoMPat({user_term, _}) => Print.term(MPat(user_term))
+  | InfoDrv({ term, _ }) => Print.term(Drv(term))
+  | InfoExp({ user_term, _ }) => Print.term(Exp(user_term))
+  | InfoPat({ user_term, _ }) => Print.term(Pat(user_term))
+  | InfoTyp({ user_term, _ }) => Print.term(Typ(user_term))
+  | InfoTPat({ user_term, _ }) => Print.term(TPat(user_term))
+  | InfoMod({ user_term, _ }) => Print.term(Mod(user_term))
+  | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
+  | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {
