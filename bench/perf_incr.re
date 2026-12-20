@@ -296,8 +296,9 @@ let without_nans = (exp: Exp.t): Exp.t => {
 };
 let same_exp = (a: Exp.t, b: Exp.t): bool =>
   Equality.semantic.exp(without_nans(a), without_nans(b));
-let same_result = (a: Exp.t, b: Exp.t): bool =>
-  is_value(a) == is_value(b) && same_exp(a, b);
+/* ~a_is_value: is_value(a), for a caller that has already computed it. */
+let same_result = (a: Exp.t, ~a_is_value=is_value(a), b: Exp.t): bool =>
+  a_is_value == is_value(b) && same_exp(a, b);
 
 /* The parses have different ids. Match test sites by source position and
    compare every instance, including repeated executions of the same test. */
@@ -317,7 +318,7 @@ let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
 let check_results =
     (scratch_ids, incr_ids, (scratch, tests), (incr, incr_tests)) => {
   let finished = is_value(scratch);
-  if (!same_result(scratch, incr)) {
+  if (!same_result(scratch, ~a_is_value=finished, incr)) {
     raise(Unmeasured(Mismatch("final result")));
   };
   if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
@@ -469,8 +470,10 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
 let default_step_limit = 20_000_000;
 
 /* For the smoke tests (test_perf_incr.py): evaluate two programs from
-   scratch and exit 0 if their final results agree as check_results
-   compares them, 1 if not. */
+   scratch and say whether their final results agree as check_results
+   compares them: "same" on stdout and exit 0 if so, "different" and exit
+   1 if not. The output, not just the code, is the verdict: an uncaught
+   exception exits nonzero too. */
 let same_result_of_files = (a: string, b: string) => {
   let result = path =>
     switch (parse(path)) {
@@ -485,7 +488,7 @@ let same_result_of_files = (a: string, b: string) => {
     | None => failwith("perf_incr: cannot parse " ++ path)
     };
   let same = same_result(result(a), result(b));
-  prerr_endline(same ? "same" : "different");
+  print_endline(same ? "same" : "different");
   exit(same ? 0 : 1);
 };
 

@@ -87,8 +87,12 @@ class PerfIncr(unittest.TestCase):
             (Path(tmp) / "b.hz").write_text(b)
             run = subprocess.run(COMMAND + ["--same-result", "a.hz", "b.hz"],
                                  cwd=tmp, capture_output=True, text=True)
-        self.assertIn(run.returncode, (0, 1), run.stderr)
-        return run.returncode == 0
+        # Both the verdict on stdout and the exit code, so that a crash
+        # (also nonzero) cannot pass for "different".
+        verdict = {"same": 0, "different": 1}
+        self.assertIn(run.stdout, [v + "\n" for v in verdict], run.stderr)
+        self.assertEqual(run.returncode, verdict[run.stdout.strip()], run.stderr)
+        return run.stdout == "same\n"
 
     def test_nan_agrees_only_with_nan(self):
         nan = "let n = 0.0 /. 0.0 in "
