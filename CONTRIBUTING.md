@@ -109,8 +109,8 @@ This can be combined with using `make hot` rather than `make serve` to add hot r
 - If that doesn't work, your opam switch may be out of sync. Remove and recreate it, then reinstall deps:
   
   ```sh
-  # Replace 5.2.0 with the name of your switch
-  opam switch remove 5.2.0
+  # Replace hazel with the name of your switch (INSTALL.md creates one named hazel)
+  opam switch remove hazel
   ```
   
   Then recreate the switch following the steps in this guide (see "Install OCaml" and "Install Library Dependencies"), run `eval $(opam env)`, `make deps`, and rebuild.

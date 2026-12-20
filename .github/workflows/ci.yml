@@ -86,7 +86,8 @@ jobs:
 
   # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
   # tests". Skipped whole when nothing is left, so no skipped entry of those
-  # names lands on the commit.
+  # names lands on the commit. pre-land-full-tests.yml runs `Full tests` on
+  # demand under the same name.
   checks:
     needs: plan
     if: needs.plan.outputs.any == 'true'
