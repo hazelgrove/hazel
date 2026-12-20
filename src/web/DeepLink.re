@@ -240,7 +240,9 @@ let to_params = (request: request): list((string, string)) => {
   let target =
     switch (request.place) {
     | None => []
-    | Some({ target: Documentation(slide), _ }) => [("slide", slug(slide))]
+    | Some({ target: Documentation(slide), _ }) => [
+        ("slide", slug(slide)),
+      ]
     | Some({ target: Scratchpad({ name, text }), _ }) => [
         ("name", name),
         ("share", StringUtil.compress(text)),

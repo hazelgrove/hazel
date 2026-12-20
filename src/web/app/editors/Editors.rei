@@ -36,7 +36,8 @@ module Store: {
   let load_documentation: (~settings: 'a) => ScratchMode.Model.t;
   let load_config: (~settings: 'a) => ConfigurationMode.Model.t;
   let linked_slide:
-    (~settings: Language.CoreSettings.t, string) => option(ScratchMode.Model.t);
+    (~settings: Language.CoreSettings.t, string) =>
+    option(ScratchMode.Model.t);
   let load:
     (
       ~settings: Language.CoreSettings.t,
