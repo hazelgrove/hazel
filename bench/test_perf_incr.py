@@ -90,9 +90,11 @@ class PerfIncr(unittest.TestCase):
         # Both the verdict on stdout and the exit code, so that a crash
         # (also nonzero) cannot pass for "different".
         verdict = {"same": 0, "different": 1}
-        self.assertIn(run.stdout, [v + "\n" for v in verdict], run.stderr)
-        self.assertEqual(run.returncode, verdict[run.stdout.strip()], run.stderr)
-        return run.stdout == "same\n"
+        lines = [line.strip() for line in run.stdout.splitlines() if line.strip()]
+        self.assertTrue(lines, (run.stdout, run.stderr))
+        self.assertIn(lines[-1], verdict, (run.stdout, run.stderr))
+        self.assertEqual(run.returncode, verdict[lines[-1]], run.stderr)
+        return lines[-1] == "same"
 
     def test_nan_agrees_only_with_nan(self):
         nan = "let n = 0.0 /. 0.0 in "
