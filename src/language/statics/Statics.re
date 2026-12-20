@@ -196,6 +196,8 @@ and uexp_to_info_map =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
+      /* Inside a theorem's statement, `forall` and function `==` are propositions. */
+      ~in_theorem=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       uexp: Exp.t,
@@ -298,6 +300,7 @@ and uexp_to_info_map =
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
+        ~in_theorem=in_theorem,
         ~ancestors=ancestors_inclusive,
         uexp: Exp.t,
         m: Map.t,
@@ -307,6 +310,7 @@ and uexp_to_info_map =
       ~ctx,
       ~ana,
       ~is_in_filter,
+      ~in_theorem,
       ~ancestors,
       ~probe_ids,
       uexp,
@@ -333,15 +337,7 @@ and uexp_to_info_map =
   let autolabel_singleton_tuple = (uexp: Exp.t, inner_ty, l, m) => {
     let (term, rewrap) = Exp.unwrap(uexp);
     let original_expression = Exp.fresh(term);
-    let (inner_info, _, m) =
-      uexp_to_info_map(
-        ~ctx,
-        ~ana=inner_ty,
-        ~is_in_filter,
-        ~ancestors=ancestors_inclusive,
-        original_expression,
-        m,
-      );
+    let (inner_info, _, m) = go(~ana=inner_ty, original_expression, m);
     /* SynSwitch pre-pass on uexp misses expectation errors; inner_ty analysis
        is on a fresh copy — mirror it onto source ids for cursor/tests. */
     let inner_for_source = {
@@ -356,8 +352,7 @@ and uexp_to_info_map =
         ]),
       );
 
-    let (info, elab, m) =
-      uexp_to_info_map(~ctx, ~ana, ~ancestors=ancestors_inclusive, lifted, m);
+    let (info, elab, m) = go(~ana, lifted, m);
     let info = {
       ...info,
       message: inner_info.message,
@@ -879,7 +874,7 @@ and uexp_to_info_map =
           add(
             ~elab_term=elab_poly,
             ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
-            ~marks=[CompareFun(ty)],
+            ~marks=in_theorem ? [] : [CompareFun(ty)],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
             m,
@@ -2177,6 +2172,7 @@ and uexp_to_info_map =
         ~elab_term=Forall(p_elab, e_elab) |> rewrap,
         ~elab_syn_ty=Atom(Bool) |> Typ.temp,
         ~marks=[],
+        ~warnings=in_theorem ? [] : [Warning.Exp(ForallOutsideTheorem)],
         ~co_ctx=CoCtx.mk(ctx, p.ctx, e.co_ctx),
         ~probe_targets=
           SubexpProbeTargets.union_all([p.probe_targets, e.probe_targets]),
@@ -2611,7 +2607,8 @@ and uexp_to_info_map =
       );
     | Theorem({term: Var(_), _} as p, e1, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (e1', e1_elab, m) =
+        go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (p', _, _) =
         go_pat(
           ~is_synswitch=false,
@@ -2651,7 +2648,8 @@ and uexp_to_info_map =
       );
     | Theorem(p, e1, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (e1', e1_elab, m) =
+        go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
@@ -2684,7 +2682,8 @@ and uexp_to_info_map =
         m,
       );
     | ProofObject(e) =>
-      let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+      let (_, e_elab, m) =
+        go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
         ~elab_syn_ty=Typ.temp(ProofOf(e)),
@@ -4460,6 +4459,7 @@ and resolved_utyp_to_info_map =
       uexp_to_info_map(
         ~ctx,
         ~ancestors=ancestors_inclusive,
+        ~in_theorem=true,
         ~ana=Atom(Bool) |> Typ.temp,
         e,
         m,
@@ -4784,13 +4784,14 @@ and mpat_to_info_map =
 let mk =
   Core.Memo.general(
     ~cache_size_bound=1000,
-    ((ana, ctx, e, probe_ids)) => {
+    ((ana, ctx, e, probe_ids, in_theorem)) => {
       let (_, elab, m) =
         uexp_to_info_map(
           ~ana,
           ~ctx,
           ~ancestors=[],
           ~probe_ids,
+          ~in_theorem,
           e,
           Id.Map.empty,
         );
@@ -4818,9 +4819,11 @@ let mk =
     (
       ~ana=Typ.temp(Unknown(SynSwitch)),
       ~probe_ids=Id.Map.empty,
+      ~in_theorem=false,
       core: CoreSettings.t,
       ctx,
       exp,
     ) =>
   core.statics
-    ? mk((ana, ctx, exp, probe_ids)) : (Id.Map.empty, Exp.fresh(Tuple([])));
+    ? mk((ana, ctx, exp, probe_ids, in_theorem))
+    : (Id.Map.empty, Exp.fresh(Tuple([])));

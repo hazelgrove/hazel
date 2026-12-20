@@ -375,6 +375,13 @@ let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
       code("rec " ++ name),
       text("is defined as itself."),
     ]
+  | Exp(ForallOutsideTheorem) => [
+      text("Warning:"),
+      code("forall"),
+      text(
+        "is a proposition, not a value; it only runs as part of a theorem statement.",
+      ),
+    ]
   };
 
 /* [warnings] when there are any and warnings are displayed, else [ok]. */
@@ -877,7 +884,7 @@ let exp_mark_err_view =
 
 let exp_view =
     (
-      ~globals,
+      ~globals: Globals.t,
       ~show_type_colon=true,
       cls: Cls.t,
       message: Message.t,
@@ -904,48 +911,48 @@ let exp_view =
   let marks = info.marks;
   switch (marks != []) {
   | false =>
-    switch (message) {
-    | Exp(Default) =>
-      div_ok(
-        common_ok_view(
-          ~globals,
-          ~ctx=info.ctx,
-          ~show_type_colon,
-          ~lifted_ty,
-          ~reordered,
-          ~introduced_labels,
-          ~inferred_label,
-          ~label_sort=info.label_sort,
-          cls,
-          Message.Syn(info.syn_ty),
-        ),
-      )
-    | Exp(AnaDeferralConsistent(ana)) =>
-      div_ok([
-        text("Expecting type"),
-        view_type(~globals, ~ctx=info.ctx, ana),
-      ])
-    | Exp(Common(ok)) =>
-      div_ok_or_neutral(
-        ok,
-        common_ok_view(
-          ~globals,
-          ~ctx=info.ctx,
-          ~show_type_colon,
-          ~lifted_ty,
-          ~reordered,
-          ~introduced_labels,
-          ~inferred_label,
-          ~label_sort=info.label_sort,
-          cls,
-          ok,
-        ),
-      )
-    | Pat(_)
-    | TypOk(_)
-    | TPatOk(_) =>
-      failwith("CursorInspector.exp_view: expected Message.Exp(...)")
-    }
+    let (ok_div, ok_view) =
+      switch (message) {
+      | Exp(Default) => (
+          div_ok,
+          common_ok_view(
+            ~globals,
+            ~ctx=info.ctx,
+            ~show_type_colon,
+            ~lifted_ty,
+            ~reordered,
+            ~introduced_labels,
+            ~inferred_label,
+            ~label_sort=info.label_sort,
+            cls,
+            Message.Syn(info.syn_ty),
+          ),
+        )
+      | Exp(AnaDeferralConsistent(ana)) => (
+          div_ok,
+          [text("Expecting type"), view_type(~globals, ~ctx=info.ctx, ana)],
+        )
+      | Exp(Common(ok)) => (
+          div_ok_or_neutral(ok),
+          common_ok_view(
+            ~globals,
+            ~ctx=info.ctx,
+            ~show_type_colon,
+            ~lifted_ty,
+            ~reordered,
+            ~introduced_labels,
+            ~inferred_label,
+            ~label_sort=info.label_sort,
+            cls,
+            ok,
+          ),
+        )
+      | Pat(_)
+      | TypOk(_)
+      | TPatOk(_) =>
+        failwith("CursorInspector.exp_view: expected Message.Exp(...)")
+      };
+    warn_or_ok_view(~globals, ~ok_div, info.warnings, ok_view);
   | true =>
     switch (Mark.highest(marks)) {
     | Some(m) => exp_mark_err_view(~globals, ~show_type_colon, cls, m, info)
