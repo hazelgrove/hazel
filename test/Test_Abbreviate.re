@@ -836,6 +836,42 @@ let typ_width_tests = {
     check(Alcotest.string, name, expected, rendered);
     check(Alcotest.int, name ++ " width", width(expected), consumed);
   };
+  /* `check_sweep` for an expression. */
+  let check_exp_sweep = (src: string): unit => {
+    let exp = parse(src);
+    let full = render_exp(exp);
+    for (budget in 0 to width(full) + 3) {
+      let (exp', consumed) =
+        Abbreviate.abbreviate_exp(~available=budget, exp);
+      let rendered = render_exp(exp');
+      if (width(rendered) > max(budget, 1) || width(rendered) != consumed) {
+        failf(
+          "%S at budget %d renders %S, %d columns, charged %d",
+          full,
+          budget,
+          rendered,
+          width(rendered),
+          consumed,
+        );
+      };
+      if (budget >= width(full)) {
+        check(Alcotest.string, "full rendering", full, rendered);
+      };
+    };
+  };
+  let check_exp_at =
+      (name: string, ~available: int, ~expected: string, src: string): unit => {
+    let (exp', consumed) =
+      Abbreviate.abbreviate_exp(~available, parse(src));
+    check(Alcotest.string, name, expected, render_exp(exp'));
+    check(Alcotest.int, name ++ " width", width(expected), consumed);
+  };
+  /* The type `src` as parsed. */
+  let parse_typ = (src: string): Typ.t =>
+    switch (parse("type T = " ++ src ++ " in 0").term) {
+    | TyAlias(_, ty, _) => ty
+    | _ => failwith("Failed to parse type: " ++ src)
+    };
   [
     /* 2254/F87 */
     test_case(
@@ -1100,29 +1136,6 @@ let typ_width_tests = {
       "expression type applications are charged their spacing",
       `Quick,
       () => {
-        let check_exp_sweep = (src: string): unit => {
-          let exp = parse(src);
-          let full = render_exp(exp);
-          for (budget in 0 to width(full) + 3) {
-            let (exp', consumed) =
-              Abbreviate.abbreviate_exp(~available=budget, exp);
-            let rendered = render_exp(exp');
-            if (width(rendered) > max(budget, 1)
-                || width(rendered) != consumed) {
-              failf(
-                "%S at budget %d renders %S, %d columns, charged %d",
-                full,
-                budget,
-                rendered,
-                width(rendered),
-                consumed,
-              );
-            };
-            if (budget >= width(full)) {
-              check(Alcotest.string, "full rendering", full, rendered);
-            };
-          };
-        };
         check(
           Alcotest.string,
           "auto-formatted",
@@ -1159,6 +1172,177 @@ let typ_width_tests = {
             "foo@<Int>@<Bool>",
             "longfunctionname@<Int>",
           ],
+        );
+      },
+    ),
+    /* 2254/F99 */
+    test_case(
+      "a collapsed one-field record is not printed as a one-tuple",
+      `Quick,
+      () => {
+        let field = (name: string) =>
+          t(TupLabel(t(Label(name)), atom(Int)));
+        check_full("one field", ~expected="(x=Int)", prod([field("x")]));
+        /* Not `(_=…)`, five columns for three. */
+        check_at(
+          "one field at 3",
+          ~available=3,
+          ~expected="?",
+          prod([field("x")]),
+        );
+        check_at(
+          "one field at 5",
+          ~available=5,
+          ~expected="(x=?)",
+          prod([field("x")]),
+        );
+        check_full(
+          "one long field",
+          ~expected="(abcdef=Int)",
+          prod([field("abcdef")]),
+        );
+        List.iter(
+          ~f=src => check_sweep(parse_typ(src)),
+          ["(x=Int)", "(abcdef=Int)", "(a=(b=Int))"],
+        );
+        check_exp_at("record at 3", ~available=3, ~expected="(…)", "(x=1)");
+        check_exp_at(
+          "record at 4",
+          ~available=4,
+          ~expected="(…)",
+          "(abcdef=1)",
+        );
+        List.iter(
+          ~f=check_exp_sweep,
+          ["(x=1)", "(abcdef=1)", "(abcdef=\"some text\")", "[(x=1), (y=2)]"],
+        );
+      },
+    ),
+    /* 2254/F100 */
+    test_case(
+      "signatures are charged braces, separators and ellipses",
+      `Quick,
+      () => {
+        let sig_ = parse_typ("{ let x : Int; type T = Bool }");
+        check_full(
+          "signature",
+          ~expected="{ let x:Int; type T = Bool }",
+          sig_,
+        );
+        check_at("signature at 3", ~available=3, ~expected="?", sig_);
+        /* ExpToSegment prints no space after a `…`. */
+        check_at("signature at 4", ~available=4, ~expected="{ …}", sig_);
+        check_at("signature at 12", ~available=12, ~expected="{ …}", sig_);
+        check_at(
+          "signature at 13",
+          ~available=13,
+          ~expected="{ let x:?; …}",
+          sig_,
+        );
+        check_at(
+          "signature at 24",
+          ~available=24,
+          ~expected="{ let x:Int; …}",
+          sig_,
+        );
+        check_at(
+          "signature at 25",
+          ~available=25,
+          ~expected="{ let x:Int; type T = ? }",
+          sig_,
+        );
+        /* A last item shortened to a `…` loses the space before `}`. */
+        check_at(
+          "shortened last item",
+          ~available=17,
+          ~expected="{ let f:t -> l…}",
+          parse_typ("{ let f : t -> list }"),
+        );
+        List.iter(
+          ~f=
+            ((expected, src)) =>
+              check_full(src, ~expected, parse_typ(src)),
+          [
+            ("{ let x:Int }", "{ let x : Int }"),
+            ("{ let f:t -> list }", "{ let f : t -> list }"),
+            ("{ type Element = Int }", "{ type Element = Int }"),
+            (
+              "{ let x:Int; let y:Bool; let z:String }",
+              "{ let x : Int; let y : Bool; let z : String }",
+            ),
+            (
+              "{ let value:t -> list; type Tree = Bool }",
+              "{ let value : t -> list; type Tree = Bool }",
+            ),
+            (
+              "{ type T = Int; let leaf:T -> (T, T) }",
+              "{ type T = Int; let leaf : T -> (T, T) }",
+            ),
+          ],
+        );
+      },
+    ),
+    /* 2254/F101 */
+    test_case(
+      "labels are charged the backticks they are printed with",
+      `Quick,
+      () => {
+        let field = (name: string) =>
+          t(TupLabel(t(Label(name)), atom(Int)));
+        check_full(
+          "quoted label",
+          ~expected="`my label`=Int",
+          field("my label"),
+        );
+        check_full("keyword label", ~expected="`rec`=Int", field("rec"));
+        check_full("plain label", ~expected="abc=Int", field("abc"));
+        /* Shortened, a label is printed unquoted. */
+        check_at(
+          "quoted label at 10",
+          ~available=10,
+          ~expected="my labe…=?",
+          field("my label"),
+        );
+        check_full("bare label", ~expected="`x`", t(Label("x")));
+        check_full(
+          "projection",
+          ~expected="t.`my label`",
+          t(ProdProjection(var("t"), t(Label("my label")))),
+        );
+        check_full(
+          "projection of a plain label",
+          ~expected="t.abcdef",
+          t(ProdProjection(var("t"), t(Label("abcdef")))),
+        );
+        check_full(
+          "record",
+          ~expected="(a=Int, `my b`=Bool)",
+          parse_typ("(a=Int, `my b`=Bool)"),
+        );
+        List.iter(
+          ~f=check_exp_sweep,
+          [
+            "(`my label`=1)",
+            "(`my label`=1, `my other`=2)",
+            "(`let`=1)",
+            "(`if`=1, `in`=2)",
+            "`let`",
+            "`my label`",
+          ],
+        );
+        check_exp_at(
+          "keyword label at 8",
+          ~available=8,
+          ~expected="(le…=1)",
+          "(`let`=1)",
+        );
+        /* The quotes recorded on a label are dropped, so it is printed
+           as charged whether or not the printer uses literal lexemes. */
+        check_exp_at(
+          "needlessly quoted label",
+          ~available=20,
+          ~expected="(a=1)",
+          "(`a`=1)",
         );
       },
     ),
