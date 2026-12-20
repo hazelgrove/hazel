@@ -231,10 +231,10 @@ let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
         let* tail = string_size(~gen=char_range('a', 'z'), int_range(1, 4));
         let+ suffix = nonascii_name_suffix;
         let ident = String.make(1, leading) ++ tail ++ suffix;
-        /* every capitalized token Lexer.mll reserves; a collision lexes
-           as a type keyword and fails the parse (seed-dependent flake) */
-        let reserved = Language.Token.base_typs @ ["Unknown", "Internal"];
-        if (List.mem(reserved, ident, ~equal=String.equal)) {
+        /* base-type names: the editor reads them as the builtin type,
+           not a constructor, in type and sum positions, so a generated
+           constructor with one of these names cannot roundtrip */
+        if (List.mem(Language.Token.base_typs, ident, ~equal=String.equal)) {
           "Keyword";
         } else {
           ident;
