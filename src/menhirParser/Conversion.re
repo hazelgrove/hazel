@@ -576,6 +576,14 @@ and Typ: {
           ),
         ),
       )
+    | ProdProjection(t1, TypParamAp(TypVar(s), args)) =>
+      /* `M.Box(Int)`: the constructor-headed application rule takes
+         `Box(Int)` whole, but the projection is the callee, as the editor
+         reads it: `(M.Box)(Int)`. */
+      typ_param_ap(
+        prod_projection(of_menhir_ast(t1), label(s)),
+        of_menhir_ast(args),
+      )
     | ProdProjection(t1, t2) =>
       let t2 =
         switch (t2) {

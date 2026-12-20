@@ -69,6 +69,45 @@ let printed_with_ascriptions = (exp: Language.Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
+/* The test results of a documentation slide, evaluated as the editor
+   runs it. */
+let slide_test_results = (name: string): TestResults.t => {
+  let slide =
+    List.Assoc.find_exn(
+      Docslides.Slides.all_slides,
+      name,
+      ~equal=String.equal,
+    );
+  let exp =
+    Haz3lcore.Parser.to_term(slide.backup_text, ~root=Exp) |> Option.value_exn;
+  let (_, elab) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Operators.default_mode)),
+      exp,
+    );
+  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  TestResults.mk_results(EvaluatorState.get_tests(state));
+};
+
+/* The slides documenting parameterized types (ADTs) and polymorphism
+   assert their claims with tests, all of which must pass. */
+let slide_tests_pass = (name: string) =>
+  test_case(
+    name ++ " slide passes all its tests",
+    `Quick,
+    () => {
+      let results = slide_test_results(name);
+      check(bool, "has tests", true, results.total > 0);
+      check(
+        int,
+        TestResults.test_summary_str(results),
+        results.total,
+        results.passing,
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.TypAp",
   List.map(RecursiveFamilyEquality.cases, ~f=((name, src, expected)) =>
@@ -689,5 +728,7 @@ let g = fun (y : T) -> y in
         );
       },
     ),
+    slide_tests_pass("ADTs"),
+    slide_tests_pass("Polymorphism"),
   ],
 );

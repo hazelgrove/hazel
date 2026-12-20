@@ -517,38 +517,93 @@ let tests = (
         );
       },
     ),
-    /* The ADTs documentation slide demonstrates `ResultP(String, _)`. */
+    /* A module's parameterized export applied in place: both parsers
+       read `M.Box(Int)` as `(M.Box)(Int)`. */
     test_case(
-      "the ADTs slide checks cleanly",
+      "a projected type function applies in place",
       `Quick,
       () => {
-        let slide =
-          List.Assoc.find_exn(
-            Docslides.Slides.all_slides,
-            "ADTs",
-            ~equal=String.equal,
-          );
-        let text = slide.backup_text;
+        let m = "module M = { type Box(a) = (a, a); type Res(e, o) = + Fail(e) + Done(o) } in ";
+        no_errors("full", m ++ "let x : M.Box(Int) = (1, 2) in x");
+        no_errors(
+          "deferred",
+          m
+          ++ "type IntRes = M.Res(_, Int) in let d : IntRes(String) = Done(3) in d",
+        );
+        no_errors(
+          "deferred, inline",
+          m ++ "let d : M.Res(String, _)(Int) = Done(3) in d",
+        );
+      },
+    ),
+    /* The reference slides: section E of ADTs documents parameterized
+       types (including `Result(String, _)`), and Polymorphism documents
+       poly/typfun. ADTs shows five errors on purpose: a mismatched
+       constructor, an inexhaustive and a redundant match, an unapplied
+       type function, and a type parameter applied as a type function.
+       Polymorphism shows none. */
+    test_case(
+      "the ADTs and Polymorphism slides show only their intended errors",
+      `Quick,
+      () => {
+        let names = List.map(~f=fst, Docslides.Slides.all_slides);
         check(
           bool,
-          "demonstrates a deferred argument",
+          "both slides are registered",
           true,
-          String.is_substring(text, ~substring="ResultP(String, _)"),
+          List.mem(names, "ADTs", ~equal=String.equal)
+          && List.mem(names, "Polymorphism", ~equal=String.equal),
         );
-        /* The slide exhibits two errors on purpose (a mismatched
-           constructor and a redundant pattern); the deferred example
-           adds none. */
-        let without_example =
-          String.split_lines(text)
-          |> List.filter(~f=line =>
-               !String.is_substring(line, ~substring="StringResult")
-             )
-          |> String.concat(~sep="\n");
+        let text = name =>
+          List.Assoc.find_exn(
+            Docslides.Slides.all_slides,
+            name,
+            ~equal=String.equal,
+          ).
+            backup_text;
         check(
-          int,
-          "no static errors from the example",
-          List.length(errors_of(parse_make_term(without_example))),
-          List.length(errors_of(parse_make_term(text))),
+          bool,
+          "ADTs demonstrates a deferred argument",
+          true,
+          String.is_substring(text("ADTs"), ~substring="Result(String, _)"),
+        );
+        /* Each term's marks once, though a term with several ids (a
+           `case` and its `|`s) is in the map once per id. */
+        let error_names = name =>
+          Id.Map.fold(
+            statics(parse_make_term(text(name))),
+            ~init=Id.Map.empty,
+            ~f=(~key as _, ~data as info, acc) =>
+            Id.Map.set(
+              acc,
+              ~key=Info.id_of(info),
+              ~data=Info.marks_of(info),
+            )
+          )
+          |> Id.Map.data
+          |> List.concat
+          |> List.map(~f=Mark.Variants.to_name)
+          |> List.sort(~compare=String.compare);
+        check(
+          list(string),
+          "ADTs",
+          List.sort(
+            ~compare=String.compare,
+            [
+              "ExpectationMismatch",
+              "InexhaustiveMatch",
+              "Redundant",
+              "TypKindMismatch",
+              "TypParamApplyNonArrowKind",
+            ],
+          ),
+          error_names("ADTs"),
+        );
+        check(
+          list(string),
+          "Polymorphism",
+          [],
+          error_names("Polymorphism"),
         );
       },
     ),
