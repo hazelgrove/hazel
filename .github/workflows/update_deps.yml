@@ -35,7 +35,7 @@ jobs:
         id: opam-repositories
         run: |
           scripts/bump-opam-repositories.sh
-          { echo 'repositories<<EOF'; cat .github/opam-repositories.yml; echo EOF; } >> "$GITHUB_OUTPUT"
+          { echo 'repositories<<EOF'; scripts/fetch-opam-repositories.sh "$RUNNER_TEMP/opam-repositories"; echo EOF; } >> "$GITHUB_OUTPUT"
 
       - name: Set-up OCaml
         uses: ocaml/setup-ocaml@v3
@@ -58,6 +58,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Run change-deps
+        env:
+          SKIP_OPAM_REPO_BUMP: 1  # keep the pins setup-ocaml solved against above
         run: |
            eval $(opam env)
            export OPAMYES=1

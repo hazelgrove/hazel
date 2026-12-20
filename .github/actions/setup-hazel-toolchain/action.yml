@@ -27,14 +27,14 @@ runs:
       shell: bash
       run: npm install
 
-    # The key covers this file and the repository pins as well as the lock
-    # file: a hit skips the whole install recipe below, so a change to the
+    # The key covers this file, the repository pins and the script that fetches
+    # them, as well as the lock file: a hit skips the whole install recipe below, so a change to the
     # recipe (flags, repositories, the compiler, what gets recorded) must miss
-    # and run it. Editing either file therefore costs one slow run on dev.
+    # and run it. Editing any of them therefore costs one slow run on dev.
     - name: Compute the switch cache key
       id: opam-key
       shell: bash
-      run: echo "key=${{ runner.os }}-opam-${{ hashFiles('hazel.opam.locked', '.github/opam-repositories.yml', '.github/actions/setup-hazel-toolchain/action.yml') }}" >> "$GITHUB_OUTPUT"
+      run: echo "key=${{ runner.os }}-opam-${{ hashFiles('hazel.opam.locked', '.github/opam-repositories.yml', 'scripts/fetch-opam-repositories.sh', '.github/actions/setup-hazel-toolchain/action.yml') }}" >> "$GITHUB_OUTPUT"
 
     # Exact key, no restore-keys: on a miss nothing is restored, and the path is
     # chosen by whether this restore actually succeeded, not by a lookup. A
@@ -56,12 +56,12 @@ runs:
       shell: bash
       run: rm -rf _opam
 
-    - name: Read the pinned opam repositories
+    - name: Fetch the pinned opam repositories
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
       id: opam-repositories
       shell: bash
       run: |
-        { echo 'repositories<<EOF'; cat .github/opam-repositories.yml; echo EOF; } >> "$GITHUB_OUTPUT"
+        { echo 'repositories<<EOF'; scripts/fetch-opam-repositories.sh "$RUNNER_TEMP/opam-repositories"; echo EOF; } >> "$GITHUB_OUTPUT"
 
     - name: Set-up OCaml
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
