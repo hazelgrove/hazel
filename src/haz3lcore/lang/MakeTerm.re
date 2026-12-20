@@ -2083,7 +2083,7 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
        braces */
     let completed =
       switch (result.completed_seg) {
-      | [Tile({children: [inner], _})] => inner
+      | [Tile({ children: [inner], _ })] => inner
       | completed => completed
       };
     let made = go_impl(~masks, result.completed_seg);

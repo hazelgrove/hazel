@@ -245,7 +245,7 @@ and to_js_data = (v: Exp.t): Js.Unsafe.any =>
       List.filter_map(
         (x: Exp.t) =>
           switch (x.term) {
-          | TupLabel({term: Label(l), _}, v) => Some((l, to_js(v)))
+          | TupLabel({ term: Label(l), _ }, v) => Some((l, to_js(v)))
           | _ => None
           },
         xs,
@@ -253,9 +253,9 @@ and to_js_data = (v: Exp.t): Js.Unsafe.any =>
     List.length(labeled) == List.length(xs)
       ? js_object(labeled) : js_array(List.map(to_js, xs));
   /* a labeled tuple of one field */
-  | TupLabel({term: Label(l), _}, x) => js_object([(l, to_js(x))])
+  | TupLabel({ term: Label(l), _ }, x) => js_object([(l, to_js(x))])
   | Constructor(name, _) => js_object([("tag", js_string(name))])
-  | Ap(_, {term: Constructor(name, _), _}, arg) =>
+  | Ap(_, { term: Constructor(name, _), _ }, arg) =>
     js_object([("tag", js_string(name)), ("value", to_js(arg))])
   | Parens(e) => to_js(e)
   /* A closure over anything but a function (a form the evaluator could not
