@@ -1198,5 +1198,52 @@ let tests = (
         );
       },
     ),
+    /* 2254/F70: a constructor's expected type gives up no more arrow
+       results than the constructor has arrows, so a family whose
+       argument grows with each arrow is not unrolled further. */
+    test_case(
+      "a constructor at a growing recursive arrow terminates",
+      `Quick,
+      () => {
+        let unknown = t(Unknown(Internal));
+        let at_int = ap(var("T"), [int_t]);
+        let grows = "type T(a) = Int -> T((a, a)) in ";
+        check_marks(
+          "a nullary constructor",
+          [mismatch(at_int, ap(var("Option"), [unknown]))],
+          grows ++ "let x : T(Int) = None in x",
+        );
+        check_marks(
+          "a unary constructor",
+          [mismatch(at_int, ap(var("Option"), [unknown]))],
+          grows ++ "let x : T(Int) = Some(1) in x",
+        );
+        check_marks(
+          "two arrows per unfolding",
+          [mismatch(at_int, ap(var("Option"), [unknown]))],
+          "type T(a) = Int -> Int -> T((a, a)) in let x : T(Int) = Some(1) in x",
+        );
+      },
+    ),
+    /* 2254/F72: the statics of the programs the evaluator runs for a
+       recursive alias of a recursive family. */
+    test_case(
+      "a recursive alias of a recursive family selects its constructors",
+      `Quick,
+      () => {
+        let f_rec = "type F(a, b) = + End(b) + More(a, F(a, b)) in type T = F(T(Int), _) in type Other = + End(String) in ";
+        no_errors(
+          "the family's End, not the later one",
+          f_rec
+          ++ "let x : T(Bool) = End(true) in case x | End(b) => b | More(_) => false end",
+        );
+        check_marks(
+          "the payload is checked",
+          [mismatch(bool_t, string_t)],
+          f_rec
+          ++ "let x : T(Bool) = End(\"wrong\") in case x | End(b) => b | More(_) => false end",
+        );
+      },
+    ),
   ],
 );

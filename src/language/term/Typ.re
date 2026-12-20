@@ -2794,10 +2794,12 @@ let unfold_recursive = (~normalize: t => t=ty => ty, ty: t): option(t) => {
     switch (term_of(ty)) {
     | Parens(ty)
     | Projector(_, ty) => go(~unfoldings, ty)
-    | TypParamAp(_) when Option.is_some(recursive_spine(ty)) =>
-      unfolded(unfold_family(ty))
+    | TypParamAp(_) =>
+      switch (recursive_spine(ty)) {
+      | Some(spine) => unfolded(unfold_spine(spine))
+      | None => Some(ty)
+      }
     | Rec(_) => unfolded(unroll(ty))
-    | TypParamAp(_)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

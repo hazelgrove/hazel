@@ -176,42 +176,35 @@ let wrap_typ_param_aps =
    wrapper, reordering, partial, and module aliases (`Flip(Int, Bool)`,
    `Id(Option(Int))`, `Box(Bool)`, `StringResult(MyFn)`,
    `IntEither(MyFn)`, `M.Opt(Int)`) reduce to the owning alias's spine
-   with its true arguments.
-   The steps taken so far, [rec_counter], come back with the result, so
-   a caller that keeps unfolding what it returns (the arrow results of
-   `type T = Int -> T`, each an unrolling of `T`) shares one budget. */
-let rec unfold_to_owner_counted =
-        (~rec_counter: int, ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t)
-        : (Typ.t, int) =>
+   with its true arguments. */
+let rec unfold_to_owner =
+        (~rec_counter=0, ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t): Typ.t =>
   if (rec_counter > 1000) {
-    (ty, rec_counter);
+    ty;
   } else {
-    let step = unfold_to_owner_counted(ctx, ~owner);
-    let stop = ty => (ty, rec_counter);
+    let step = unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner);
     switch (ty.term) {
     | Parens(inner)
-    | Projector(_, inner) => step(~rec_counter=rec_counter + 1, inner)
-    | TupLabel({term: ExplicitNonlabel, _}, inner) =>
-      step(~rec_counter=rec_counter + 1, inner)
+    | Projector(_, inner) => step(inner)
+    | TupLabel({term: ExplicitNonlabel, _}, inner) => step(inner)
     | Var(name) =>
       if (TyVar.equal(name, owner)) {
-        stop(ty);
+        ty;
       } else {
         switch (Ctx.lookup_tvar(ctx, name)) {
-        | Some(Singleton(aliased)) =>
-          step(~rec_counter=rec_counter + 1, aliased)
+        | Some(Singleton(aliased)) => step(aliased)
         | Some(Abstract)
-        | None => stop(ty)
+        | None => ty
         };
       }
     | TypParamAp(fn, arg) =>
-      let (fn', rec_counter) = step(~rec_counter=rec_counter + 1, fn);
+      let fn' = step(fn);
       switch (Typ.beta(fn', arg)) {
-      | Some(reduced) => step(~rec_counter=rec_counter + 1, reduced)
-      | None => (TypParamAp(fn', arg) |> Typ.temp, rec_counter)
+      | Some(reduced) => step(reduced)
+      | None => TypParamAp(fn', arg) |> Typ.temp
       };
     | ProdProjection(base, label) =>
-      let (base', rec_counter) = step(~rec_counter=rec_counter + 1, base);
+      let base' = step(base);
       let projected =
         switch (base'.term) {
         | Prod(tys) =>
@@ -262,8 +255,8 @@ let rec unfold_to_owner_counted =
         | Sig(_) => None
         };
       switch (projected) {
-      | Some(projected) => step(~rec_counter=rec_counter + 1, projected)
-      | None => (ty, rec_counter)
+      | Some(projected) => step(projected)
+      | None => ty
       };
     /* A recursive type that is not the owner's unrolls to its
        definition, which may be the owner's spine: `type T = Either(T, Int)`
@@ -273,8 +266,8 @@ let rec unfold_to_owner_counted =
        unrolling. */
     | Rec(_) =>
       switch (Typ.unroll(ty)) {
-      | Some(unrolled) => step(~rec_counter=rec_counter + 1, unrolled)
-      | None => stop(ty)
+      | Some(unrolled) => step(unrolled)
+      | None => ty
       }
     | Atom(_)
     | Unknown(_)
@@ -290,49 +283,72 @@ let rec unfold_to_owner_counted =
     | TupLabel(_)
     | Poly(_)
     | ProofOf(_)
-    | Sig(_) => stop(ty)
-    | ProdExtension(_, _) => stop(Typ.weak_head_normalize(ctx, ty))
-    };
-  };
-
-let unfold_to_owner = (ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t): Typ.t =>
-  fst(unfold_to_owner_counted(~rec_counter=0, ctx, ~owner, ty));
-
-/* The final result of the (possibly curried) arrow [ty], unfolded
-   toward [owner]. One budget covers every unfolding: a recursive arrow,
-   `type T = Int -> T`, has a result for each unrolling, and once the
-   budget is spent each further step only peels an arrow already in the
-   term, so the walk ends. */
-let result_of_arrow_to_owner = (ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t): Typ.t => {
-  let rec go = (~rec_counter, ty) => {
-    let (ty, rec_counter) =
-      unfold_to_owner_counted(~rec_counter, ctx, ~owner, ty);
-    switch (ty.term) {
-    | Arrow(_, out) => go(~rec_counter=rec_counter + 1, out)
-    | Atom(_)
-    | Unknown(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
     | Sig(_) => ty
+    | ProdExtension(_, _) => Typ.weak_head_normalize(ctx, ty)
     };
   };
-  go(~rec_counter=0, ty);
+
+/* The number of arrows in a constructor's schema: none for a nullary
+   constructor, one for a constructor with a payload. */
+let rec schema_arrows = (ty: Typ.t): int =>
+  switch (ty.term) {
+  | Poly(_, body) => schema_arrows(body)
+  | Arrow(_, out) => 1 + schema_arrows(out)
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => 0
+  };
+
+/* The result of the arrow [ty] after at most [arrows] arrows, unfolded
+   toward [owner]. The bound matters for a recursive arrow,
+   `type T(a) = Int -> T((a, a))`, which has a result for every
+   unrolling, each larger than the last. */
+let rec result_of_arrow_to_owner =
+        (ctx: Ctx.t, ~owner: TyVar.t, ~arrows: int, ty: Typ.t): Typ.t => {
+  let ty = unfold_to_owner(ctx, ~owner, ty);
+  switch (ty.term) {
+  | Arrow(_, out) when arrows > 0 =>
+    result_of_arrow_to_owner(ctx, ~owner, ~arrows=arrows - 1, out)
+  | Arrow(_)
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ty
+  };
 };
 
 let is_poly = (ty: Typ.t): bool =>
@@ -385,7 +401,13 @@ let instantiation_args_for =
       if (allow_poly && is_poly(ana_head)) {
         [];
       } else {
-        let target = result_of_arrow_to_owner(ctx, ~owner, ana_head);
+        let target =
+          result_of_arrow_to_owner(
+            ctx,
+            ~owner,
+            ~arrows=schema_arrows(typ),
+            ana_head,
+          );
         let (head, args) = typ_param_ap_head_and_spine(target);
         switch (Typ.var_of(head)) {
         | Some(head_name)
