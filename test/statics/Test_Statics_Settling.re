@@ -969,6 +969,11 @@ let tests = (
       ["Pat: Expecting type ? -> ? but got inconsistent type T"],
     ),
     marks_by_sort(
+      "A folded nullary constructor head is marked once and matches as a hole",
+      "type T = A(Int) + B in case B | ^^fold(B)(x) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+    ),
+    marks_by_sort(
       "A parenthesized free constructor head still matches as a hole",
       "case true | (Unk)(x) => 1 end",
       ["Pat: Constructor is not defined"],
