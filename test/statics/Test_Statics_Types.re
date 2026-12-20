@@ -59,7 +59,7 @@ let tvar_binder_ok =
   Id.Map.fold(
     (_, info: Info.t, acc) =>
       switch (info) {
-      | InfoTPat({user_term: {term: Var(n), _}, message, _})
+      | InfoTPat({ user_term: { term: Var(n), _ }, message, _ })
           when String.equal(TyVar.written(n), name) =>
         switch (message) {
         | Some(TPatOk(ok)) => Some(ok)
