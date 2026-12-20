@@ -78,7 +78,7 @@ let counter = (): counter => {
         variants,
         ~f=
           fun
-          | ConstructorMap.Variant(_, {secondary: ([], []), _}, _)
+          | ConstructorMap.Variant(_, { secondary: ([], []), _ }, _)
           | BadEntry(_) => ()
           | Variant(_) => incr(ctr),
       )
@@ -161,8 +161,8 @@ let map_with_secondary = (m: Statics.Map.t): counts => {
   let c = counter();
   Id.Map.fold(m, ~init=(), ~f=(~key as _, ~data as info: Info.t, ()) =>
     switch (info) {
-    | InfoExp({elab_term, _}) => c.see_exp(elab_term)
-    | InfoPat({elab_term, _}) => c.see_pat(elab_term)
+    | InfoExp({ elab_term, _ }) => c.see_exp(elab_term)
+    | InfoPat({ elab_term, _ }) => c.see_pat(elab_term)
     | _ => ()
     }
   );
