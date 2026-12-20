@@ -11,6 +11,7 @@ let tests =
     Test_Statics_TypeFunctions.tests,
     Test_Statics_DeferredTypAp.tests,
     Test_Statics_Void.tests,
+    Test_Statics_MultiHole.tests,
     Test_Statics_Types.tests,
     Test_Statics_Modules.tests,
     Test_Statics_TypeBinders.tests,

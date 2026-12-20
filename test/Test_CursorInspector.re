@@ -748,7 +748,7 @@ let tests = (
         let goto_def = (z: Zipper.t) =>
           Move.go(
             ~statics=info_map,
-            ~problem_ids=Stdlib.Seq.empty,
+            ~problem_ids=Sequence.empty,
             ~col_target=0,
             ~measured=syntax.measured,
             ~refractor_rows=Id.Map.empty,

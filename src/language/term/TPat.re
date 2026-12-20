@@ -12,7 +12,6 @@ include TermBase.TPat;
 
 let fast_equal = Equality.syntactic.tpat;
 let equal = fast_equal;
-let fast_equal_with_annotations = Equality.syntactic_with_annotations.tpat;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 
@@ -100,21 +99,6 @@ let rec head_name_of = (tpat: t): option(TyVar.t) =>
   | Var(name) => Some(name)
   | Param(head, _) => head_name_of(head)
   | Parens(inner) => head_name_of(inner)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Tuple(_) => None
-  };
-
-let rec alias_head = (tpat: t): option((TyVar.t, list(t))) =>
-  switch (tpat.term) {
-  | Var(name) => Some((name, []))
-  | Param(head, params) =>
-    switch (head_name_of(head)) {
-    | Some(name) => Some((name, params))
-    | None => None
-    }
-  | Parens(inner) => alias_head(inner)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)

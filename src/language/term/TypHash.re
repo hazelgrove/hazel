@@ -138,7 +138,7 @@ let rec hash = (ty: TermBase.Typ.t): option(t) =>
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
-    let+ hs = Util.OptUtil.sequence(List.map(tys, ~f=hash));
+    let+ hs = Option.all(List.map(tys, ~f=hash));
     combine(n, hs);
   };
   switch (ty.term) {
@@ -150,7 +150,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | Arrow(a, b) => all(6, [a, b])
   | Sum(m) =>
     let+ entries =
-      Util.OptUtil.sequence(
+      Option.all(
         List.map(
           ~f=
             (v: ConstructorMap.variant(TermBase.Typ.t)) =>
@@ -201,10 +201,10 @@ and tpat = (p: TermBase.TPat.t): option(t) => {
     | Invalid(s) => Some(combine(23, [of_string(s)]))
     | Param(head, ps) =>
       let* hh = tpat(head);
-      let+ hps = Util.OptUtil.sequence(List.map(ps, ~f=tpat));
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
       combine(24, [hh, ...hps]);
     | Tuple(ps) =>
-      let+ hps = Util.OptUtil.sequence(List.map(ps, ~f=tpat));
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
       combine(25, hps);
     | Parens(p) =>
       let+ hp = tpat(p);

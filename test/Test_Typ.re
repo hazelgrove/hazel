@@ -1687,13 +1687,12 @@ let diff_tests = (
           Typ.fresh(
             Sum([ConstructorMap.Variant("Some", ann, Some(some_int))]),
           );
-        let result = Typ.diff(static_typ, dynamic_typ);
         /* A constructor missing on the right makes the whole Sum different. */
         check(
-          bool,
+          slist(testable_id, Id.compare),
           "missing constructor marks all dynamic IDs",
-          true,
-          List.length(result) > 0,
+          [Typ.rep_id(dynamic_typ), Typ.rep_id(some_int)],
+          Typ.diff(static_typ, dynamic_typ),
         );
       },
     ),
@@ -1702,7 +1701,8 @@ let diff_tests = (
       `Quick,
       () => {
         let ann = ConstructorMap.empty_variant_ann;
-        let ann_with_id = ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ());
+        let b_id = Id.mk();
+        let ann_with_id = ConstructorMap.mk_variant_ann(~ids=[b_id], ());
         let static_typ =
           Typ.fresh(Sum([ConstructorMap.Variant("A", ann, None)]));
         let dynamic_typ =
@@ -1712,13 +1712,12 @@ let diff_tests = (
               ConstructorMap.Variant("B", ann_with_id, None),
             ]),
           );
-        let result = Typ.diff(static_typ, dynamic_typ);
         /* B is extra on the right, so its variant_ann id is in the diff. */
         check(
-          bool,
+          list(testable_id),
           "extra constructor produces diff",
-          true,
-          List.length(result) > 0,
+          [b_id],
+          Typ.diff(static_typ, dynamic_typ),
         );
       },
     ),
@@ -2478,6 +2477,42 @@ let type_function_tests = {
   );
 };
 
+/* Typ.is_syn_switch is true only for a bare Unknown(SynSwitch); unlike
+   Typ.is_syn it does not look through Parens, TupLabel or Projector. */
+let is_syn_switch_tests = {
+  let syn = Typ.temp(Unknown(SynSwitch): Typ.term);
+  let case = (name, ty: Typ.term, expected) =>
+    test_case(name, `Quick, () =>
+      check(bool, name, expected, Typ.is_syn_switch(Typ.temp(ty)))
+    );
+  (
+    "Typ.is_syn_switch",
+    [
+      case("bare SynSwitch", Unknown(SynSwitch), true),
+      case("hole", Unknown(Hole(EmptyHole)), false),
+      case("internal", Unknown(Internal), false),
+      case("int", Atom(Atom.Int), false),
+      case("parenthesized SynSwitch", Parens(syn), false),
+      case(
+        "labeled SynSwitch",
+        TupLabel(Typ.temp(Label("a"): Typ.term), syn),
+        false,
+      ),
+      case(
+        "SynSwitch under a projector",
+        Projector(
+          {
+            kind: ProjectorKind.Fold,
+            model: "",
+          },
+          syn,
+        ),
+        false,
+      ),
+    ],
+  );
+};
+
 let tests = [
   meet_tests,
   type_function_tests,
@@ -2495,4 +2530,5 @@ let tests = [
   diff_tests,
   recursive_def_tests,
   unroll_tests,
+  is_syn_switch_tests,
 ];

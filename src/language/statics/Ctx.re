@@ -478,9 +478,6 @@ let add_ctrs_with_params =
   };
 };
 
-let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t =>
-  add_ctrs_with_params(ctx, name, [], ctrs);
-
 let set_use_mode = (ctx: t, use_mode: option(Operators.mode)): t => {
   ...ctx,
   use_mode,
@@ -577,7 +574,7 @@ let filter_stepper_filter_variables = (ctx: t): t => {
 /* Whether a type variable is written as a base type's name. */
 let is_base_typ = (x: TyVar.t): bool =>
   Option.exists(TyVar.as_written(x), ~f=name =>
-    List.exists(~f=String.equal(name), Token.base_typs)
+    List.mem(Token.base_typs, name, ~equal=String.equal)
   );
 
 let empty_pre_elaboration = {

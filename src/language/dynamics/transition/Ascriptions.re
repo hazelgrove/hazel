@@ -41,10 +41,9 @@ let unroll = (ty: Typ.t): option(Typ.t) => Typ.unfold_recursive(ty);
 /* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
    unrolling and is consistent with nothing. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
-  switch (unroll(ty_rec)) {
-  | Some(ty_rec) => Typ.is_consistent(Ctx.empty, ty_rec, ty)
-  | None => false
-  };
+  Option.exists(unroll(ty_rec), ~f=ty_rec =>
+    Typ.is_consistent(Ctx.empty, ty_rec, ty)
+  );
 
 /* Whether a constructor's own type [ty_con], unrolled, is consistent with
    [ty], the type it is ascribed, unrolled: the question both constructor

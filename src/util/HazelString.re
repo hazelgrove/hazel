@@ -21,8 +21,7 @@ open Js_of_ocaml;
 
 let graphemes = Unicode.to_array;
 
-let concat_array = (a: array(string)): string =>
-  a |> Array.to_list |> String.concat(~sep="");
+let concat_array = (a: array(string)): string => String.concat_array(a);
 
 let length = Unicode.length;
 
@@ -107,8 +106,8 @@ let escaped = (s: string): string => {
     | '\t' => Buffer.add_string(buf, "\\t")
     | '\r' => Buffer.add_string(buf, "\\r")
     | '\b' => Buffer.add_string(buf, "\\b")
-    | c when Stdlib.Char.code(c) < 0x20 || Stdlib.Char.code(c) == 0x7F =>
-      Buffer.add_string(buf, sprintf("\\%03d", Stdlib.Char.code(c)))
+    | c when Char.to_int(c) < 0x20 || Char.to_int(c) == 0x7F =>
+      Buffer.add_string(buf, sprintf("\\%03d", Char.to_int(c)))
     | c => Buffer.add_char(buf, c)
     }
   );

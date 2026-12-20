@@ -8,7 +8,7 @@ open Util.WebUtil;
    shrinks to its single-line content; only the wrapper line as a
    whole is wrapped/expanded on hover. */
 let alias_view = (s: string): Node.t =>
-  span(~attrs=[clss(["typ-alias-view"])], [text(s)]);
+  span_c("typ-alias-view", [text(s)]);
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
@@ -42,12 +42,12 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
      Emit the `type` keyword and the alias name in a single
      `div_name` flex child so the parent's `gap: 0.5em` doesn't
      widen the gap between them. */
-  let typ_keyword = span(~attrs=[clss(["typ-keyword"])], [text("type ")]);
+  let typ_keyword = span_c("typ-keyword", [text("type ")]);
   let view_tvar_entry = (name: string, kind: Language.Ctx.kind): list(Node.t) =>
     switch (kind) {
     | Abstract => [
         div_name([alias_view(name)]),
-        div(~attrs=[clss(["seperator"])], [text("::")]),
+        div_c("seperator", [text("::")]),
         Kind.view(~globals, kind),
       ]
     | Singleton(ty) =>
@@ -64,12 +64,12 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
               name ++ "(" ++ Language.Typ.pretty_print_tvar(binder) ++ ")",
             ),
           ]),
-          div(~attrs=[clss(["seperator"])], [text("=")]),
+          div_c("seperator", [text("=")]),
           view_type(body),
         ]
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
-          div(~attrs=[clss(["seperator"])], [text("=")]),
+          div_c("seperator", [text("=")]),
           view_type(unwrapped),
         ]
       };
@@ -85,7 +85,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       ~attrs,
       [
         div_name([text(name)]),
-        div(~attrs=[clss(["seperator"])], [text(":")]),
+        div_c("seperator", [text(":")]),
         view_type(typ),
       ],
     )
@@ -99,7 +99,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       ],
       [
         div_name([text("^" ++ name)]),
-        div(~attrs=[clss(["seperator"])], [text(":")]),
+        div_c("seperator", [text(":")]),
         view_type(expansion_t),
       ],
     )
@@ -107,8 +107,8 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
 };
 
 let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
-  div(
-    ~attrs=[clss(["context-inspector"])],
+  div_c(
+    "context-inspector",
     List.map(
       ~f=context_entry_view(~globals),
       ctx

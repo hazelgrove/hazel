@@ -153,6 +153,61 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
+/* The marks that report malformed syntax rather than a static (type) error.
+   Exhaustive so that a new mark must be classified explicitly. */
+type syntax_mark =
+  | Token
+  | Multi
+  | TypParse;
+
+let syntax_mark: t => option(syntax_mark) =
+  fun
+  | BadToken(_) => Some(Token)
+  | IsMulti => Some(Multi)
+  | TypParseFailure => Some(TypParse)
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | ExpectationMismatch(_)
+  | BadLabel(_)
+  | InvalidLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
+  | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | DuplicateLabel(_)
+  | DuplicateVar(_) => None;
+
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
    Exp/Pat look at the highest-ranked mark, while Typ looks for any BadToken or
@@ -161,18 +216,27 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
   | Pat =>
-    switch (highest(marks)) {
-    | Some(BadToken(_) | IsMulti) => true
-    | _ => false
+    switch (Option.bind(highest(marks), ~f=syntax_mark)) {
+    | Some(Token | Multi) => true
+    | Some(TypParse)
+    | None => false
     }
   | Typ =>
     List.exists(
       ~f=
-        fun
-        | BadToken(_)
-        | TypParseFailure => true
-        | _ => false,
+        m =>
+          switch (syntax_mark(m)) {
+          | Some(Token | TypParse) => true
+          | Some(Multi)
+          | None => false
+          },
       marks,
     )
-  | _ => false
+  | Drv(_)
+  | Any
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | MPat => false
   };
