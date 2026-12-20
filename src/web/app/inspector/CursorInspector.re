@@ -1575,7 +1575,7 @@ let resize_grip = (): Node.t => {
     let h =
       max(60, min(int_of_float(bottom^ -. y), int_of_float(tallest^)));
     panel_height := Some(h);
-    switch (JsUtil.get_elem_by_id_opt("ci-expanded")) {
+    switch (Util.JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) =>
       elem##.style##.height := Js.string(string_of_int(h) ++ "px")
     | None => ()
@@ -1585,17 +1585,17 @@ let resize_grip = (): Node.t => {
   /* the editor is shorter now: keep the caret in it */
   let handle_mouseup = _ => {
     stop_listening();
-    JsUtil.scroll_cursor_into_view_if_needed();
+    Util.JsUtil.scroll_cursor_into_view_if_needed();
     Js._true;
   };
   let handle_mousedown = _ => {
-    switch (JsUtil.get_elem_by_id_opt("ci-expanded")) {
+    switch (Util.JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) => bottom :=  elem##getBoundingClientRect##.bottom
     | None => ()
     };
     tallest :=
       (
-        switch (JsUtil.get_elem_by_id_opt("main")) {
+        switch (Util.JsUtil.get_elem_by_id_opt("main")) {
         | Some(main) =>
           bottom^ -. main##getBoundingClientRect##.top -. editor_room
         | None => bottom^
