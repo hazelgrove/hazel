@@ -319,6 +319,36 @@ let view =
                         Effect.Stop_propagation,
                       ]);
                     };
+                    // Deleting the only chat first starts a fresh one, so there
+                    // is always a chat to return to.
+                    let delete_this_chat = _ => {
+                      let start_fresh_chat =
+                        if (List.length(chats_list) <= 1) {
+                          [
+                            agent_inject(
+                              Agent.Update.Action.ChatSystemAction(
+                                ChatSystem.Update.Action.NewChat(
+                                  agent_model.prompting.system_prompt,
+                                  agent_model.prompting.dev_notes,
+                                ),
+                              ),
+                            ),
+                          ];
+                        } else {
+                          [];
+                        };
+                      Effect.Many(
+                        start_fresh_chat
+                        @ [
+                          agent_inject(
+                            Agent.Update.Action.ChatSystemAction(
+                              ChatSystem.Update.Action.DeleteChat(chat.id),
+                            ),
+                          ),
+                          Effect.Stop_propagation,
+                        ],
+                      );
+                    };
                     let time_ago = TimeUtil.format_time_diff(chat.created_at);
                     div(
                       ~attrs=[
@@ -333,6 +363,16 @@ let view =
                         div(
                           ~attrs=[clss(["history-chat-item-time"])],
                           [text(time_ago)],
+                        ),
+                        div(
+                          ~attrs=[
+                            clss(["history-chat-item-delete"]),
+                            Attr.title("Delete chat"),
+                            Attr.create("role", "button"),
+                            Attr.create("aria-label", "Delete chat"),
+                            Attr.on_click(delete_this_chat),
+                          ],
+                          [text("×")],
                         ),
                       ],
                     );
