@@ -66,6 +66,27 @@ let cls_of_term: Grammar.typ_term('a) => cls;
 
 let show_cls: cls => string;
 
+/* The constructor a type is headed by once weak-head normalized, for display
+   keyed on type rather than syntax: base atoms by kind, the structural
+   constructors, and Unknown for every hole and synthetic type. Type variables
+   that do not resolve, binders, labels and the other forms that are not a
+   type in their own right have no head. */
+[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+type head =
+  | Int
+  | Float
+  | Bool
+  | String
+  | List
+  | Arrow
+  | Tuple
+  | Sum
+  | Unknown;
+
+let head_name: head => string;
+
+let head_of: (Ctx.t, t) => option(head);
+
 let is_arrow: t => bool;
 
 let has_fun: t => bool;
