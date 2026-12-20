@@ -81,6 +81,10 @@ jobs:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
 
+      # Offline and about a second, so it runs before the toolchain setup.
+      - name: Test opam repository pinning
+        run: bash scripts/test-opam-repositories.sh
+
       - uses: ./.github/actions/setup-hazel-toolchain
 
       # alcotest's -q filter drops the Slow-tagged cases, which dominate the

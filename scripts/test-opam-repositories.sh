@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Offline smoke test of bump-opam-repositories.sh and
-# fetch-opam-repositories.sh: `git ls-remote` and `curl` are stubbed.
+# Offline smoke test of bump-opam-repositories.sh,
+# fetch-opam-repositories.sh and when `make change-deps` runs the former:
+# `git ls-remote`, `curl`, `opam` and `dune` are stubbed.
 set -euo pipefail
 
 scripts=$(cd "$(dirname "$0")" && pwd)
@@ -53,5 +54,40 @@ done
 
 echo '# nothing' > $file
 ! "$scripts/bump-opam-repositories.sh" > /dev/null 2>&1 || fail "accepted an empty file"
+
+# `make change-deps` repins only if the lock file it writes differs from HEAD,
+# and never with SKIP_OPAM_REPO_BUMP set. The stub `opam lock` writes $LOCK
+# plus a host- line, which the target strips before comparing.
+cat > "$tmp/bin/opam" <<'STUB'
+#!/bin/sh
+[ "$1" != lock ] || printf '%s\nhost-arch\n' "$LOCK" > hazel.opam.locked
+STUB
+printf '#!/bin/sh\n' > "$tmp/bin/dune"
+chmod +x "$tmp/bin/opam" "$tmp/bin/dune"
+unset SKIP_OPAM_REPO_BUMP MAKEFLAGS MFLAGS MAKELEVEL
+
+mkdir -p "$tmp/make/scripts"
+cp "$scripts/../Makefile" "$tmp/make/"
+printf '#!/bin/sh\necho yes > bumped\n' > "$tmp/make/scripts/bump-opam-repositories.sh"
+chmod +x "$tmp/make/scripts/bump-opam-repositories.sh"
+cd "$tmp/make"
+git init -q
+echo old > hazel.opam.locked
+git add hazel.opam.locked
+git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false \
+  commit -q --no-verify -m lock
+
+# Prints whether `make change-deps` ran the bump script.
+change_deps() {
+  echo no > bumped
+  make change-deps > "$tmp/make.log" 2>&1 || { cat "$tmp/make.log" >&2; return 1; }
+  cat bumped
+}
+got=$(LOCK=old change_deps)
+[ "$got" = no ] || fail "bumped with an unchanged lock file"
+got=$(LOCK=new change_deps)
+[ "$got" = yes ] || fail "no bump with a changed lock file"
+got=$(LOCK=new SKIP_OPAM_REPO_BUMP=1 change_deps)
+[ "$got" = no ] || fail "bumped despite SKIP_OPAM_REPO_BUMP"
 
 echo OK
