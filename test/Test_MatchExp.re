@@ -59,6 +59,44 @@ let tests = [
     "MatchExp",
     [
       test_case(
+        "A term matches a variable only if what it is expected to be fits too",
+        `Quick,
+        () => {
+          let program = parse_exp("fun f -> (f : Int)");
+          let info_map = Test_Statics_Prelude.statics(program);
+          /* `f` is a ?, expected to be an Int. */
+          let f =
+            Test_Statics_Prelude.info_where(
+              info_map,
+              fun
+              | Var("f") => true
+              | _ => false,
+            ).
+              user_term;
+          let matches = typ =>
+            Language.MatchExp.match_exp(
+              ~info_map,
+              ~exp_env=Language.Environment.empty,
+              ~exp_r_ctx=[("x", (typ, None))],
+              var("x"),
+              f,
+            )
+            |> Option.is_some;
+          check(
+            Alcotest.bool,
+            "matches an Int variable",
+            true,
+            matches(Typ.int()),
+          );
+          check(
+            Alcotest.bool,
+            "matches a Bool variable",
+            false,
+            matches(Typ.bool()),
+          );
+        },
+      ),
+      test_case(
         "Match a variable",
         `Quick,
         match_check(

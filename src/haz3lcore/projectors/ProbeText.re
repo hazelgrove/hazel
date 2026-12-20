@@ -158,7 +158,6 @@ let of_segment =
     Printer.of_segment(
       ~holes=" ",
       ~concave_holes=Token.concave_hole_marker,
-      ~indent="  ",
       ~projector_to_segment,
       ~refractors,
       ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg_text,

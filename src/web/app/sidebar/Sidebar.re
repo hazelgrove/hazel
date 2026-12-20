@@ -213,14 +213,19 @@ let persistent_view =
       ~state: SidebarModel.Settings.panel_state,
       ~counts: list((SidebarModel.Settings.problem_category, int)),
       ~tutorial_reference: option(TutorialReferencePanel.context),
-    ) =>
+    ) => {
+  let available =
+    Settings.Model.panel_available(
+      ~tutorial_reference_available=Option.is_some(tutorial_reference),
+      globals.settings,
+    );
   div(
     ~attrs=[Attr.id("persistent")],
     [
       div(
         ~attrs=[clss(["tabs"])],
         (
-          Option.is_some(tutorial_reference)
+          available(TaskReference)
             ? [task_reference_tab(~globals, ~state)] : []
         )
         @ [
@@ -231,17 +236,14 @@ let persistent_view =
           settings_tab(~globals, ~state),
         ]
         @ (
-          globals.settings.show_log_panel
-            ? [log_control_tab(~globals, ~state)] : []
+          available(LogControl) ? [log_control_tab(~globals, ~state)] : []
         )
-        @ (
-          globals.settings.show_debug_panel
-            ? [debug_info_tab(~globals, ~state)] : []
-        )
+        @ (available(DebugInfo) ? [debug_info_tab(~globals, ~state)] : [])
         @ Option.to_list(coverage_tab),
       ),
     ],
   );
+};
 
 let updateElementStyles = (new_width: int) => {
   let elements = [
@@ -346,18 +348,22 @@ type resolved_panel =
 let resolve_panel =
     (
       ~state: SidebarModel.Settings.panel_state,
+      ~settings: Settings.Model.t,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     )
     : option(resolved_panel) =>
-  if (!state.show) {
+  if (!state.show
+      || !
+           Settings.Model.panel_available(
+             ~tutorial_reference_available=Option.is_some(tutorial_reference),
+             settings,
+             state.panel,
+           )) {
     None;
   } else {
     switch (state.panel) {
     | TaskReference =>
-      switch (tutorial_reference) {
-      | Some(context) => Some(TaskReference(context))
-      | None => None
-      }
+      Option.map(tutorial_reference, ~f=context => TaskReference(context))
     | LanguageDocumentation => Some(LanguageDocumentation)
     | HelpfulAssistant => Some(HelpfulAssistant)
     | Probes => Some(Probes)
@@ -369,18 +375,19 @@ let resolve_panel =
   };
 
 /* The panel to render, or None when the sidebar is closed or the selected
-   panel is TaskReference with no tutorial reference available (a lesson
-   without a reference panel). Never falls back to LanguageDocumentation. */
+   panel is unavailable (disabled, or a lesson without a reference panel).
+   Never falls back to LanguageDocumentation. */
 let active_panel =
     (
       ~mode: EditorMode.t,
-      ~sidebar: SidebarModel.Settings.t,
+      ~settings: Settings.Model.t,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     )
     : option(SidebarModel.Settings.panel) =>
   Option.map(
     resolve_panel(
-      ~state=SidebarModel.Settings.current(~mode, sidebar),
+      ~state=SidebarModel.Settings.current(~mode, settings.sidebar),
+      ~settings,
       ~tutorial_reference,
     ),
     ~f=
@@ -445,7 +452,9 @@ let view =
       globals.settings.sidebar,
     );
   let sub =
-    switch (resolve_panel(~state, ~tutorial_reference)) {
+    switch (
+      resolve_panel(~state, ~settings=globals.settings, ~tutorial_reference)
+    ) {
     | Some(panel) =>
       div(
         ~attrs=[Attr.id("side-bar"), Attr.tabindex(1)],

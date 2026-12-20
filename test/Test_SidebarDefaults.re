@@ -382,11 +382,7 @@ let active_panel_no_fallback = () => {
       },
     );
   let active = (~mode, ~tutorial_reference, settings: Settings.Model.t) =>
-    Sidebar.active_panel(
-      ~mode,
-      ~sidebar=settings.sidebar,
-      ~tutorial_reference,
-    );
+    Sidebar.active_panel(~mode, ~settings, ~tutorial_reference);
   let init = Settings.Model.init;
   check(
     option(panel_testable),
@@ -450,7 +446,7 @@ let toggle_show_on_referenceless_tutorial_slide = () =>
     let active_panel = (page: Page.Model.t) =>
       Sidebar.active_panel(
         ~mode=mode_of(page),
-        ~sidebar=page.globals.settings.sidebar,
+        ~settings=page.globals.settings,
         ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
       );
 
@@ -708,6 +704,240 @@ let leaked_task_reference_normalized_on_load = () =>
     );
   });
 
+/* Unavailable panels */
+
+let active_panel_of = (page: Page.Model.t) =>
+  Sidebar.active_panel(
+    ~mode=mode_of(page),
+    ~settings=page.globals.settings,
+    ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
+  );
+
+let with_settings =
+    (f: Settings.Model.t => Settings.Model.t, page: Page.Model.t)
+    : Page.Model.t => {
+  ...page,
+  globals: {
+    ...page.globals,
+    settings: f(page.globals.settings),
+  },
+};
+
+let disabled_panel_stays_hidden_across_modes = () =>
+  List.iter(
+    [
+      (
+        SidebarModel.Settings.DebugInfo,
+        (enabled, s: Settings.Model.t) => {
+          ...s,
+          show_debug_panel: enabled,
+        },
+      ),
+      (
+        LogControl,
+        (enabled, s: Settings.Model.t) => {
+          ...s,
+          show_log_panel: enabled,
+        },
+      ),
+    ],
+    ~f=((panel, set_enabled)) =>
+    with_clean_tutorial_state(() => {
+      let name = SidebarModel.Settings.show_panel(panel);
+      let check_active = (msg, expected, page) =>
+        check(
+          option(panel_testable),
+          name ++ ": " ++ msg,
+          expected,
+          active_panel_of(page),
+        );
+      let opened =
+        Page.Store.load()
+        |> with_settings(set_enabled(true))
+        |> switch_mode(Scratch)
+        |> sidebar(SwitchPanel(panel));
+      check_active("open in Scratch", Some(panel), opened);
+      let back =
+        opened
+        |> switch_mode(Documentation)
+        |> with_settings(set_enabled(false))
+        |> switch_mode(Scratch);
+      check_active("disabled, so not rendered back in Scratch", None, back);
+      let toggled = back |> sidebar(ToggleShow);
+      check_active(
+        "ToggleShow opens an available panel",
+        Some(LanguageDocumentation),
+        toggled,
+      );
+      check_page(
+        name ++ ": SwitchPanel to the disabled selected panel closes it",
+        ~mode=Scratch,
+        ~expected=state(panel, false),
+        back |> sidebar(SwitchPanel(panel)),
+      );
+      check_page(
+        name ++ ": SwitchPanel to a disabled panel does not select it",
+        ~mode=Scratch,
+        ~expected=state(LanguageDocumentation, true),
+        toggled |> sidebar(SwitchPanel(panel)),
+      );
+      check_active(
+        "re-enabling restores the selected panel",
+        Some(panel),
+        back |> with_settings(set_enabled(true)),
+      );
+    })
+  );
+
+/* Log import */
+
+let log_import_keeps_log_control_open = () =>
+  with_clean_tutorial_state(() => {
+    let page =
+      Page.Store.load()
+      |> with_settings(s =>
+           {
+             ...s,
+             show_log_panel: true,
+           }
+         )
+      |> switch_mode(Scratch)
+      |> sidebar(SwitchPanel(LogControl));
+    let data =
+      Export.yojson_of_all({
+        settings: "",
+        explainThisModel: "",
+        scratch: "",
+        tutorial: "",
+        exercise: "",
+        documentation: "",
+        log: "()",
+      })
+      |> Yojson.Safe.to_string;
+    let imported =
+      Logged.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        Globals(Log(FinishImport(Some(data)))),
+        {
+          current: {
+            current: page,
+            undo_stack: [],
+            redo_stack: [],
+          },
+          future_log: [],
+          past_log: [],
+          replay_messages: [],
+          replay_toggle: false,
+        },
+      ).
+        model.
+        current.
+        current;
+    check(
+      mode_testable,
+      "import resets to Tutorial",
+      Tutorial,
+      mode_of(imported),
+    );
+    check(
+      option(panel_testable),
+      "Log Control stays open after import",
+      Some(LogControl),
+      active_panel_of(imported),
+    );
+  });
+
+/* Highlighting */
+
+/* Recompute the color highlights the way a frame does. */
+let calculate = (page: Page.Model.t): Page.Model.t =>
+  Page.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited=false,
+    ~dynamics=false,
+    page,
+  );
+
+let highlighted = (page: Page.Model.t) =>
+  Option.is_some(calculate(page).globals.color_highlights);
+
+/* Add a derivation slide to the current Scratch or Documentation mode and
+   focus the conclusion of its tree. */
+let focus_derivation = (page: Page.Model.t): Page.Model.t => {
+  let add = m =>
+    ScratchMode.Update.add_new_slide(
+      ~kind=NewDrv,
+      ~settings=page.globals.settings.core,
+      m,
+      false,
+    );
+  let editors: Editors.Model.t =
+    switch (page.editors) {
+    | Scratch(m) => Scratch(add(m))
+    | Documentation(m) => Documentation(add(m))
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => fail("derivation slides live in Scratch and Documentation")
+    };
+  let selection: Editors.Selection.t =
+    Scratch(Drv(InCell(Trees(0, Value), MainEditor)));
+  check(
+    bool,
+    "a derivation cell is focused",
+    true,
+    Option.is_some(
+      Editors.Selection.get_derivation_info(~selection, editors),
+    ),
+  );
+  {
+    ...page,
+    editors,
+    selection,
+  };
+};
+
+let highlighting_follows_each_modes_sidebar = () =>
+  List.iter(
+    [("ordinary", Fun.id), ("derivation", focus_derivation)],
+    ~f=((kind, focus)) =>
+    with_clean_tutorial_state(() => {
+      let check_highlighted = (msg, expected, page) =>
+        check(
+          bool,
+          kind ++ " selection: " ++ msg,
+          expected,
+          highlighted(page),
+        );
+      let scratch =
+        Page.Store.load()
+        |> with_settings(s =>
+             {
+               ...s,
+               explainThis: {
+                 ...s.explainThis,
+                 highlight: All,
+               },
+             }
+           )
+        |> switch_mode(Scratch)
+        |> sidebar(ToggleShow);
+      check_highlighted("Scratch sidebar open", true, focus(scratch));
+      let documentation = scratch |> switch_mode(Documentation);
+      check_highlighted(
+        "suppressed in Documentation (closed)",
+        false,
+        focus(documentation),
+      );
+      check_highlighted(
+        "restored back in Scratch",
+        true,
+        focus(documentation |> switch_mode(Scratch)),
+      );
+    })
+  );
+
 let tests = (
   "SidebarDefaults",
   [
@@ -770,6 +1000,21 @@ let tests = (
       "TaskReference outside Tutorial is normalized on load",
       `Quick,
       leaked_task_reference_normalized_on_load,
+    ),
+    test_case(
+      "a disabled panel stays hidden across mode switches",
+      `Quick,
+      disabled_panel_stays_hidden_across_modes,
+    ),
+    test_case(
+      "importing a log keeps Log Control open",
+      `Quick,
+      log_import_keeps_log_control_open,
+    ),
+    test_case(
+      "highlighting follows each mode's sidebar",
+      `Quick,
+      highlighting_follows_each_modes_sidebar,
     ),
   ],
 );

@@ -589,7 +589,7 @@ let unshadow_tests = {
   let shown_at = (~ctx=?, ids, ty) => {
     let (_, shown) = Typ.show_vars_in(~ctx?, [ty], ty);
     List.map(ids, ~f=id =>
-      Id.Map.find_opt(id, shown)
+      Id.Map.find(shown, id)
       |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
            written ++ Option.value(tag, ~default="")
          )
@@ -599,7 +599,7 @@ let unshadow_tests = {
   let sites_at = (~ctx=?, ids, ty) => {
     let (_, shown) = Typ.show_vars_in(~ctx?, [ty], ty);
     List.map(ids, ~f=id =>
-      Option.bind(Id.Map.find_opt(id, shown), ~f=(var: Typ.shown_var) =>
+      Option.bind(Id.Map.find(shown, id), ~f=(var: Typ.shown_var) =>
         var.site
       )
     );
@@ -915,7 +915,7 @@ let unshadow_tests = {
           );
           let shown = (ty, use) => {
             let (_, shown) = Typ.show_vars_in(~ctx, [ty1, ty2], ty);
-            Option.bind(Id.Map.find_opt(use, shown), ~f=(var: Typ.shown_var) =>
+            Option.bind(Id.Map.find(shown, use), ~f=(var: Typ.shown_var) =>
               var.tag
             );
           };
@@ -1030,7 +1030,7 @@ let unshadow_tests = {
               list(testable_id),
               "sites",
               [],
-              Id.Map.bindings(shown)
+              Id.Map.to_alist(shown)
               |> List.filter_map(~f=((_, var: Typ.shown_var)) => var.site),
             );
           },
@@ -1237,7 +1237,7 @@ let show_vars_in_tests = {
   let tags = (ty: Typ.t): option(list((reference, option(string)))) => {
     let (ty, shown) = Typ.show_vars_in(~ctx, [ty], ty);
     List.map(references(ty), ~f=var =>
-      Id.Map.find_opt(var.id, shown)
+      Id.Map.find(shown, var.id)
       |> Option.map(~f=(shown: Typ.shown_var) => (var, shown.tag))
     )
     |> Option.all;

@@ -118,6 +118,27 @@ module Model = {
   let completion_display = (settings: t): CompletionDisplay.t =>
     !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 
+  /* Whether `panel` can be shown at all right now: Debug and Log Control can
+     be disabled in settings, and TaskReference needs a tutorial reference.
+     A mode may still have an unavailable panel selected. */
+  let panel_available =
+      (
+        ~tutorial_reference_available: bool,
+        settings: t,
+        panel: SidebarModel.Settings.panel,
+      )
+      : bool =>
+    switch (panel) {
+    | TaskReference => tutorial_reference_available
+    | LogControl => settings.show_log_panel
+    | DebugInfo => settings.show_debug_panel
+    | LanguageDocumentation
+    | HelpfulAssistant
+    | Probes
+    | Problems
+    | Settings => true
+    };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type persistent = t;
 };
@@ -342,28 +363,22 @@ module Update = {
         };
       | Sidebar(ToggleShow) =>
         let current = SidebarModel.Settings.current(~mode, settings.sidebar);
+        /* With an unavailable panel selected the sidebar is visually closed
+           regardless of `show`, so toggling opens LanguageDocumentation. */
         let toggled: SidebarModel.Settings.panel_state =
-          switch (current.panel) {
-          /* When TaskReference has no reference panel to display, the
-             sidebar is visually closed regardless of `show`; toggling
-             opens LanguageDocumentation instead of silently flipping an
-             invisible panel. */
-          | TaskReference when !tutorial_reference_available => {
-              panel: LanguageDocumentation,
-              show: true,
-            }
-          | TaskReference
-          | LanguageDocumentation
-          | HelpfulAssistant
-          | Probes
-          | LogControl
-          | Problems
-          | DebugInfo
-          | Settings => {
+          Model.panel_available(
+            ~tutorial_reference_available,
+            settings,
+            current.panel,
+          )
+            ? {
               ...current,
               show: !current.show,
             }
-          };
+            : {
+              panel: LanguageDocumentation,
+              show: true,
+            };
         {
           ...settings,
           sidebar:
@@ -375,16 +390,33 @@ module Update = {
         };
       | Sidebar(SwitchPanel(panel)) =>
         let current = SidebarModel.Settings.current(~mode, settings.sidebar);
+        let is_current =
+          SidebarModel.Settings.equal_panel(current.panel, panel);
+        let switched: SidebarModel.Settings.panel_state =
+          if (Model.panel_available(
+                ~tutorial_reference_available,
+                settings,
+                panel,
+              )) {
+            {
+              panel,
+              /* Clicking the open panel's tab closes the sidebar */
+              show: !current.show || !is_current,
+            };
+          } else if (is_current) {
+            {
+              ...current,
+              show: false,
+            };
+          } else {
+            current;
+          };
         {
           ...settings,
           sidebar:
             SidebarModel.Settings.set_current(
               ~mode,
-              {
-                panel,
-                /* Clicking the open panel's tab closes the sidebar */
-                show: !current.show || !Poly.equal(current.panel, panel),
-              },
+              switched,
               settings.sidebar,
             ),
         };
