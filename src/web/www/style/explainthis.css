@@ -213,3 +213,30 @@
 .highlight-code-f {
   fill: var(--text-doc-6);
 }
+.highlight-code-source-a {
+  fill: var(--text-doc-1);
+}
+
+.highlight-code-source-b {
+  fill: var(--text-doc-2);
+}
+
+.highlight-code-source-c {
+  fill: var(--text-doc-3);
+}
+
+.highlight-code-source-d {
+  fill: var(--text-doc-4);
+}
+
+.highlight-code-source-e {
+  fill: var(--text-doc-5);
+}
+
+.highlight-code-source-f {
+  fill: var(--text-doc-6);
+}
+
+svg.shard[class*="highlight-code-source-"] {
+  z-index: calc(var(--select-z) + 1);
+}

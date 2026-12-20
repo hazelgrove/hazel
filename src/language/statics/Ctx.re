@@ -324,10 +324,10 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   | Some(Singleton(ty)) => Some(ty)
   | Some(Abstract) => None
   | None =>
-    Some(
-      (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)
-      |> IdTagged.fresh,
-    )
+    Some({
+      term: Unknown(Hole(Invalid(TyVar.written(name)))),
+      annotation: IdTagged.IdTag.temp(),
+    })
   };
 
 let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
@@ -344,15 +344,18 @@ let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
                 id: ctr_id,
                 typ:
                   switch (typ) {
-                  | None => (Var(name): TermBase.typ_term) |> IdTagged.fresh
+                  | None =>
+                    (Var(name): TermBase.typ_term)
+                    |> TypSourceId.sourced(ctr_id)
                   | Some(typ) =>
                     (
                       Arrow(
                         typ,
-                        (Var(name): TermBase.typ_term) |> IdTagged.fresh,
+                        (Var(name): TermBase.typ_term)
+                        |> TypSourceId.sourced(ctr_id),
                       ): TermBase.typ_term
                     )
-                    |> IdTagged.fresh
+                    |> TypSourceId.sourced(ctr_id)
                   },
                 custom_statics: None,
               }),

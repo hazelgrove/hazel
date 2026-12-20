@@ -335,6 +335,15 @@ let dot_tuple_entry = (e1: t, e2: t): option(t) =>
   | _ => None
   };
 
+let rec tup_label_ids = (e: t): option((Id.t, Id.t)) =>
+  switch (e.term) {
+  | Parens(e)
+  | Projector(_, e)
+  | Asc(e, _) => tup_label_ids(e)
+  | TupLabel(elab, _) => Some((rep_id(e), rep_id(strip_wrappers(elab))))
+  | _ => None
+  };
+
 let get_label: t => option(LabeledTuple.label) = {
   e => match_tup_label(e) |> Option.map(~f=fst);
 };

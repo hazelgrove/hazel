@@ -40,7 +40,11 @@ let scroll_active_into_view: Attr.t =
 let jump_to = (~globals: Globals.t, id: Id.t, _) =>
   globals.inject_global(JumpToTile(id));
 
-let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
+let problem_status_view = (~globals: Globals.t, ci: Language.Info.t): Node.t => {
+  let globals = {
+    ...globals,
+    inert_type_sources: true,
+  };
   switch (ci) {
   | InfoExp({cls, message, _} as ie) =>
     CursorInspector.exp_view(
@@ -82,6 +86,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
     )
   | Secondary(_) => div([])
   };
+};
 
 let line_num_view =
     (

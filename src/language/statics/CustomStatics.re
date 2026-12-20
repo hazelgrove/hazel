@@ -4,7 +4,11 @@ open StaticsBase;
 
 type tuple_entry =
   | Unlabeled(Typ.t)
-  | Labeled(option(string), Typ.t);
+  | Labeled({
+      label: option(string),
+      value: Typ.t,
+      entry: Typ.t,
+    });
 type tuple_type = list(tuple_entry);
 
 // Constants and helper functions
@@ -25,36 +29,47 @@ let append_marks_for_term = append_mark_exp;
 
 let typ_entry_to_tuple_entry = (entry: Typ.t) => {
   switch (entry.term) {
-  | TupLabel({term: Label(l), _}, typ) => Labeled(Some(l), typ)
-  | TupLabel(_, typ) => Labeled(None, typ)
+  | TupLabel({term: Label(l), _}, value) =>
+    Labeled({
+      label: Some(l),
+      value,
+      entry,
+    })
+  | TupLabel(_, value) =>
+    Labeled({
+      label: None,
+      value,
+      entry,
+    })
   | _ => Unlabeled(entry)
   };
 };
 
 let extract_label = (entry: tuple_entry): option(string) =>
   switch (entry) {
-  | Labeled(Some(label), _) => Some(label)
+  | Labeled({label: Some(label), _}) => Some(label)
   | _ => None
   };
 
 let extract_type = (entry: tuple_entry): Typ.t =>
   switch (entry) {
   | Unlabeled(typ) => typ
-  | Labeled(_, typ) => typ
+  | Labeled({value, _}) => value
   };
 
 let extract_labels = (entries: tuple_type) =>
   List.filter_map(~f=(entry: tuple_entry) => extract_label(entry), entries);
 
+let find_labeled = (tuple: tuple_type, label: string): option(tuple_entry) =>
+  List.find(
+    ~f=
+      entry =>
+        Option.equal(String.equal, extract_label(entry), Some(label)),
+    tuple,
+  );
+
 let get_tuple_label = (tuple: tuple_type, label: string): Typ.t => {
-  switch (
-    List.find(
-      ~f=
-        entry =>
-          Option.equal(String.equal, extract_label(entry), Some(label)),
-      tuple,
-    )
-  ) {
+  switch (find_labeled(tuple, label)) {
   | Some(entry) => extract_type(entry)
   | None => unknown
   };
@@ -151,7 +166,12 @@ let analyze_label_to_info_map =
          clear the mark AND patch the synthesized type so the cursor inspector
          shows Label(name) rather than Unknown(Internal). */
       let m = set_marks_exp(m, label, []);
-      let m = patch_syn_tys_exp(m, label, Label(name) |> Typ.temp);
+      let m =
+        patch_syn_tys_exp(
+          m,
+          label,
+          TypSourceId.sourced(Exp.rep_id(label), Label(name): Typ.term),
+        );
       set_label_sort_exp(m, label, true);
     | EmptyHole => set_label_sort_exp(m, label, true)
     | _ =>
@@ -254,8 +274,17 @@ let handle_tuple_operation =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
 
       let args_typ =
-        Typ.to_product(
-          [tup_info.elab_syn_ty] @ List.map(~f=__ => unknown, labs),
+        TypSourceId.sourced(
+          Exp.rep_id(arg),
+          Prod(
+            [tup_info.elab_syn_ty]
+            @ List.map(labs, ~f=lab =>
+                TypSourceId.sourced(
+                  Exp.rep_id(lab),
+                  Unknown(Internal): Typ.term,
+                )
+              ),
+          ): Typ.term,
         );
 
       let m =
@@ -283,7 +312,7 @@ let handle_tuple_operation =
           m,
         );
 
-      let result_type = compute_result_type(labeled_tup_info, labels);
+      let result_type = compute_result_type(labeled_tup_info, labels, labs);
       add(
         ~elab_term=mk_builtin_ap_elab(~annotation, fn_info, arg_elab),
         ~elab_syn_ty=result_type,
@@ -322,7 +351,7 @@ let project_labels_statics =
     ~ancestors,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels) => {
+      (labeled_tup_info, labels, _) => {
         let val_types =
           List.map(
             ~f=
@@ -360,21 +389,23 @@ let select_labels_statics =
     ~ancestors,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels) => {
+      (labeled_tup_info, labels, labs) => {
         let val_types =
-          List.map(
-            ~f=
-              (optional_lab: option(string)) => {
-                Util.OptUtil.map2(
-                  (a, b) =>
-                    TupLabel(Label(b) |> Typ.temp, get_tuple_label(a, b))
-                    |> Typ.temp,
-                  labeled_tup_info,
-                  optional_lab,
+          List.map2_exn(labels, labs, ~f=(optional_lab, lab) =>
+            switch (labeled_tup_info, optional_lab) {
+            | (Some(tuple), Some(name)) =>
+              let label: Typ.t =
+                TypSourceId.sourced(Exp.rep_id(lab), Label(name): Typ.term);
+              switch (find_labeled(tuple, name)) {
+              | Some(Labeled({value, entry, _})) =>
+                IdTagged.mk_internal(
+                  IdTagged.ids(entry),
+                  TupLabel(label, value): Typ.term,
                 )
-                |> Option.value(~default=unknown)
-              },
-            labels,
+              | _ => TupLabel(label, unknown) |> Typ.temp
+              };
+            | _ => unknown
+            }
           );
         Typ.to_product(val_types);
       },
@@ -400,7 +431,7 @@ let omit_labels_statics =
     ~ancestors,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels) => {
+      (labeled_tup_info, labels, _) => {
         let labels_to_drop = List.filter_map(~f=Fn.id, labels);
         switch (labeled_tup_info) {
         | None => unknown
@@ -411,16 +442,16 @@ let omit_labels_statics =
                 entry => {
                   switch (entry) {
                   | Unlabeled(typ) => Some(typ)
-                  | Labeled(None, typ) =>
-                    Some(TupLabel(unknown, typ) |> Typ.temp)
-                  | Labeled(Some(lab), typ) =>
-                    if (List.mem(labels_to_drop, lab, ~equal=String.equal)) {
-                      None;
-                    } else {
-                      Some(
-                        TupLabel(Label(lab) |> Typ.temp, typ) |> Typ.temp,
-                      );
-                    }
+                  | Labeled({label: None, value, entry}) =>
+                    Some(
+                      IdTagged.mk_internal(
+                        IdTagged.ids(entry),
+                        TupLabel(unknown, value): Typ.term,
+                      ),
+                    )
+                  | Labeled({label: Some(lab), entry, _}) =>
+                    List.mem(labels_to_drop, lab, ~equal=String.equal)
+                      ? None : Some(entry)
                   }
                 },
               labeled_tup_info,
