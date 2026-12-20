@@ -434,16 +434,18 @@ let clearing_secondary = (changed: ref(bool)): walk => {
         secondary: IdTagged.IdTag.empty_secondary,
       };
     };
-  let on_node:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, x) => {
-      if (IdTagged.has_secondary(x)) {
-        changed := true;
-      };
-      continue(IdTagged.strip_secondary(x));
+  let on_node
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, x) => {
+    if (IdTagged.has_secondary(x)) {
+      changed := true;
     };
+    continue(IdTagged.strip_secondary(x));
+  };
   let rec on_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
     on_node(
       (e: Exp.t) => {
