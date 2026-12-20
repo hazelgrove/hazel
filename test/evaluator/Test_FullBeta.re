@@ -199,5 +199,28 @@ theorem t = forall z: Int -> second([1], [z + 1]) == z + 1 proof
 in t|},
       )
     ),
+    Alcotest.test_case(
+      "a step reads an equation of one constructor as its arguments'",
+      `Quick,
+      () =>
+      check_status(
+        "Proven",
+        {|type Ref = + Null + Ptr(Int) in
+theorem t = forall x: Int -> forall y: Int -> Ptr(x) == Ptr(y) ==> x == y proof
+  at Ptr(x) == Ptr(y) do step end;
+  assume h = x == y => rewrite h end
+in t|},
+      )
+    ),
+    Alcotest.test_case(
+      "a step reads an equation of two constructors as false", `Quick, () =>
+      check_status(
+        "Proven",
+        {|type Shape = + Circle(Int) + Square(Int) in
+theorem t = forall x: Int -> forall y: Int -> (Circle(x) == Square(y)) == false proof
+  at Circle(x) == Square(y) do step end; step
+in t|},
+      )
+    ),
   ],
 );

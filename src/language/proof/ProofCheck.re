@@ -1269,6 +1269,17 @@ module Beta = {
     | _ => e
     };
 
+  /* Constructors are injective and distinct: `C(a) == C(b)` is
+   * `a == b`, and `C(a) == D(b)` is `false`. */
+  let constructor_equation = (lhs: Exp.t, rhs: Exp.t): option(Exp.t) => {
+    open OptUtil.Syntax;
+    let* (c, a) = ProofSyntax.constructor_ap(lhs);
+    let+ (d, b) = ProofSyntax.constructor_ap(rhs);
+    String.equal(c, d)
+      ? Exp.fresh(BinOp(Poly(Equals), a, b))
+      : Exp.fresh(Atom(Bool(false)));
+  };
+
   /* The root of `e` contracted, if it is a redex. */
   let redex = (~env: Environment.t(Exp.t), e: Exp.t): option(Exp.t) => {
     open OptUtil.Syntax;
@@ -1289,6 +1300,7 @@ module Beta = {
         | _ => substitute(p, def, body)
         }
       | Match(scrut, rules) => choose(scrut, rules)
+      | BinOp(Poly(Equals), lhs, rhs) => constructor_equation(lhs, rhs)
       | Ap(Reverse, _, _)
       | Invalid(_)
       | EmptyHole

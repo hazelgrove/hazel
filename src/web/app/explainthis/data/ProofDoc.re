@@ -220,7 +220,7 @@ let eval_step: Simple.t = {
   group_id: ProofEvalStep,
   form_id: ProofEvalStep,
   abstract: ([mk_eval_step([])], []),
-  explanation: "Takes one evaluation step at the root of the goal, or of the focused part inside an `at`: unfolds a definition, applies a function, or takes a branch. A function or `let` there takes its argument as it is, value or not, so `(fun x -> x + 1)(2 + 3)` becomes `2 + 3 + 1`, and `len(x :: app(xs, ys))` becomes `1 + len(app(xs, ys))`. A `case` takes the arm its scrutinee shows enough of. Otherwise the step is refused: focus on a part that can. The step adds no side condition.",
+  explanation: "Takes one evaluation step at the root of the goal, or of the focused part inside an `at`: unfolds a definition, applies a function, or takes a branch. A function or `let` there takes its argument as it is, value or not, so `(fun x -> x + 1)(2 + 3)` becomes `2 + 3 + 1`, and `len(x :: app(xs, ys))` becomes `1 + len(app(xs, ys))`. A `case` takes the arm its scrutinee shows enough of. An equation of constructor applications compares them: `Ptr(x) == Ptr(y)` becomes `x == y`, and `Circle(x) == Square(y)` becomes `false`. Otherwise the step is refused: focus on a part that can. The step adds no side condition.",
   examples: [
     {
       sub_id: ProofEval1,
