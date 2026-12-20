@@ -1,7 +1,7 @@
 open Util;
 
 module CompletionDisplay = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Quiver
     | Flag
@@ -9,7 +9,7 @@ module CompletionDisplay = {
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -119,20 +119,20 @@ module Model = {
   let completion_display = (settings: t): CompletionDisplay.t =>
     !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
 };
 
 module Store =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Settings;
     let default = () => Model.init;
   });
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type evaluation =
     | ShowRecord
     | ForceShowRecord
@@ -149,7 +149,7 @@ module Update = {
     | ShowHiddenSteps
     | ProjectTables;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Captions
     | SecondaryIcons
@@ -346,7 +346,8 @@ module Update = {
             show:
               !settings.sidebar.show
                 ? true
-                : settings.sidebar.panel == windowToSwitchTo ? false : true,
+                : Poly.equal(settings.sidebar.panel, windowToSwitchTo)
+                    ? false : true,
             panel: windowToSwitchTo,
           },
         }
@@ -477,8 +478,8 @@ module Update = {
         }
       | CompletionDisplay(mode) => {
           ...settings,
-          quiver: mode != CompletionDisplay.Hidden,
-          quiver_flagpole: mode == CompletionDisplay.Flag,
+          quiver: !CompletionDisplay.equal(mode, Hidden),
+          quiver_flagpole: CompletionDisplay.equal(mode, Flag),
         }
       | AutoprobeMode =>
         /* User-facing controls cycle Off<->All; Caret remains an internal
@@ -537,7 +538,7 @@ module Update = {
       }
     )
     |> Updated.return(
-         ~scroll_active=false,
+         ~scroll=Never,
          ~historic=
            switch (action) {
            | Evaluation(ShowSettings) => false
@@ -547,5 +548,5 @@ module Update = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Model.t;

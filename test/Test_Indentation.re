@@ -28,6 +28,8 @@ let test_indent = (~name, ~init, ~goal): test_case(_) => {
   );
 };
 
+let slow = ((name, _, f): test_case(_)): test_case(_) => (name, `Slow, f);
+
 /* Test indentation after Format action (Cmd+S).
    Use this for cases where auto-indent at typing time can't know
    the correct indentation, but Format can fix it based on final structure. */
@@ -295,6 +297,9 @@ in 1|},
     end
 in 1|},
   ),
+  /* Slow: it types 284 characters, each keystroke rebuilding the term and
+     statics of the whole program with three cases open */
+  slow @@
   test_indent(
     ~name="Nested cases",
     ~init=
@@ -330,6 +335,9 @@ go(subst(arg, x, body)) end
           go(subst(arg, x, body)) end
       | _ => Error("Not a Function") end end in go|},
   ),
+  /* Slow: it types 147 characters, each keystroke rebuilding the term and
+     statics of the whole program */
+  slow @@
   test_indent(
     ~name="Even: commas, function literals, if expression",
     ~init=
@@ -1179,7 +1187,42 @@ let grout_indent_tests = [
   ),
 ];
 
+/* `level_map` threads one accumulator through nested tile children. Every
+   linebreak, in a nested child or not, must end up in the map exactly once
+   with its own level (children are visited after their parent's earlier
+   siblings, and ids are unique per linebreak, so nothing is overwritten). */
+let level_map_tests = [
+  test_case(
+    "level_map holds one entry per linebreak, nested children included",
+    `Quick,
+    () => {
+      let src = "let f =\nfun x ->\nlet y =\n1\nin\ny";
+      let seg =
+        src
+        |> string_to_ltr_actions
+        |> perform(Zipper.init())
+        |> Zipper.unselect_and_zip;
+      let levels = Indentation.level_map(seg);
+      let printed =
+        Printer.of_segment(
+          ~holes=convex_char,
+          ~concave_holes=concave_char,
+          seg,
+        );
+      let linebreaks = String.count(printed, ~f=Char.equal('\n'));
+      check(int, "entries", linebreaks, Id.Map.length(levels));
+      check(
+        list(int),
+        "levels, ascending",
+        [2, 4, 4, 4, 6],
+        List.sort(Id.Map.data(levels), ~compare=Int.compare),
+      );
+    },
+  ),
+];
+
 let tests = [
+  ("Editing.IndentationLevelMap", level_map_tests),
   ("Editing.Indentation", indentation_tests),
   ("Editing.IndentationUX", indent_ux_tests),
   ("Editing.GroutIndent", grout_indent_tests),

@@ -5,16 +5,16 @@ type model_state = {
   set: TermBase.Exp.t => unit,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model_exp = TermBase.Exp.t /* of type model_t */;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type expansion_exp = TermBase.Exp.t /* of type expansion_t */;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action_exp = TermBase.Exp.t /* of type action_t */;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type send_action = action_exp => Ui_effect.t(unit);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
   id: Id.t,
@@ -62,16 +62,14 @@ let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
   model_default: B.model_to_hazel(B.model_default),
   expansion_t: B.hazel_expansion_t,
   expand: (exp: model_exp) =>
-    switch (B.model_from_hazel(exp)) {
-    | Some(m) => Some(B.expand(m) |> B.expand_to_hazel)
-    | None => None
-    },
+    B.model_from_hazel(exp)
+    |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
   action_t: B.hazel_action_t,
   update: (action: action_exp, model: model_exp) =>
     B.model_to_hazel(
       B.update(
-        B.action_from_hazel(action) |> Option.get,
-        B.model_from_hazel(model) |> Option.get,
+        B.action_from_hazel(action) |> Option.value_exn,
+        B.model_from_hazel(model) |> Option.value_exn,
       ),
     ),
   view: (model: model_exp, send_action: send_action) => {

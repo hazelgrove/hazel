@@ -9,7 +9,7 @@ open Util;
  * your new construct's precedence is below the comment with
  * the example. (i.e. higher int)
  */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = int;
 
 let associativity_map: ref(list((t, Direction.t))) = ref([]);
@@ -124,7 +124,7 @@ let compare = (p1: t, p2: t): int =>
 // let min = (p1: t, p2: t): t => max(p1, p2);
 
 let associativity_map: IntMap.t(Direction.t) =
-  associativity_map^ |> List.to_seq |> IntMap.of_seq;
+  associativity_map^ |> IntMap.of_list;
 
 let associativity = (p: t): option(Direction.t) =>
   IntMap.find_opt(p, associativity_map);

@@ -2,18 +2,18 @@ open Util;
 open CompositionActions;
 open Language;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action_wrapper =
   | Action(action)
   | DocsRequest(string) /* read_docs: answered from DocPacks, no editor change */
   | Failure(string);
 
 module Local = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(API.Json.t);
 
   /* read_docs is offered only when the pack registry is non-empty */
-  let docs_tools = DocPacks.all == [] ? [] : [DocsTools.read_docs];
+  let docs_tools = List.is_empty(DocPacks.all) ? [] : [DocsTools.read_docs];
   let tools =
     [ViewTools.expand, ViewTools.collapse]
     @ docs_tools
@@ -66,7 +66,7 @@ module Local = {
   };
 
   let syntax_projector_kind_of_string = (s: string): ProjectorKind.t => {
-    let k = ProjectorKind.of_name(String.trim(s));
+    let k = ProjectorKind.of_name(String.strip(s));
     if (ProjectorKind.is_refractor(k)) {
       raise(
         Failure(
@@ -80,7 +80,7 @@ module Local = {
   let rec action_of = (~tool_name: string, ~args: API.Json.t): action_wrapper =>
     /* read_docs is answered from DocPacks without touching the editor, so
        it lives at the wrapper level rather than in the action type */
-    if (tool_name == "read_docs") {
+    if (String.equal(tool_name, "read_docs")) {
       switch (API.Json.dot("topic", args)) {
       | Some(`String(topic)) => DocsRequest(topic)
       | _ => Failure("read_docs requires a `topic` string argument")

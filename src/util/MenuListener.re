@@ -34,6 +34,17 @@ module type Config = {
   let close_on_scroll: bool;
 };
 
+module type S = {
+  let sync:
+    (
+      ~menu_open: bool,
+      ~on_close: unit => Effect.t(unit),
+      ~handle_key: string => option(Effect.t(unit))=?,
+      unit
+    ) =>
+    unit;
+};
+
 let has_ancestor_with_class =
     (elem: Js.t(Dom_html.element), class_name: string): bool => {
   let class_js = Js.string(class_name);
@@ -69,8 +80,8 @@ module Make = (C: Config) => {
     | None => ()
     | Some(on_close) =>
       let now = Js.Unsafe.global##.performance##now();
-      if (now -. opened_at^ > 50.0) {
-        Effect.Expert.handle(on_close());
+      if (Float.(now -. opened_at^ > 50.0)) {
+        Effect.Expert.handle(~on_exn=raise, on_close());
       };
     };
 
@@ -108,7 +119,7 @@ module Make = (C: Config) => {
             ();
           };
         }),
-        0.0,
+        Js.float(0.0),
       );
     ();
   };
@@ -124,7 +135,7 @@ module Make = (C: Config) => {
         Js.wrap_callback((evt: Js.t(Dom_html.mouseEvent)) => {
           let target =
             Js.Opt.to_option(evt##.target)
-            |> Option.map(t => Js.Unsafe.coerce(t));
+            |> Option.map(~f=t => Js.Unsafe.coerce(t));
           /* Clicks inside the menu, or on an element explicitly tagged
            * as a menu trigger (the ⋮ button), are handled by the menu
            * itself — skip the close-on-outside path so the trigger can
@@ -152,14 +163,16 @@ module Make = (C: Config) => {
           Js.wrap_callback((evt: Js.t(Dom_html.keyboardEvent)) =>
             if (is_active^) {
               let key =
-                evt##.key |> Js.Optdef.to_option |> Option.map(Js.to_string);
+                evt##.key
+                |> Js.Optdef.to_option
+                |> Option.map(~f=Js.to_string);
               switch (key, on_key^) {
               | (Some(k), Some(handle)) =>
                 switch (handle(k)) {
                 | Some(effect) =>
                   Dom.preventDefault(evt);
                   Dom_html.stopPropagation(evt);
-                  Effect.Expert.handle(effect);
+                  Effect.Expert.handle(~on_exn=raise, effect);
                 | None => ()
                 }
               | _ => ()

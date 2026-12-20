@@ -1,8 +1,9 @@
 open ExplainThisForm;
 open ExplainThisModel;
 open Util;
+open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type update =
   | SpecificityOpen(bool)
   | ToggleExplanationFeedback(group_id, form_id, feedback_option)

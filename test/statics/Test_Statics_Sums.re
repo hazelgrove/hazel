@@ -3,6 +3,28 @@ open FTemp;
 open Typ;
 open Util;
 
+/* Issue 1547: checks that the program reports CtrPatMissingArg("B"). */
+let ctr_pat_missing_arg = (name, code) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let marks =
+        errors(statics(parse_exp(code))) |> List.concat_map(~f=snd);
+      Alcotest.(
+        check(
+          bool,
+          "CtrPatMissingArg(B) reported",
+          true,
+          List.exists(
+            ~f=equal_mark(Language.Mark.CtrPatMissingArg("B")),
+            marks,
+          ),
+        )
+      );
+    },
+  );
+
 let tests = (
   "Statics.Sums",
   [
@@ -265,6 +287,58 @@ end
     |},
       Some(unknown(Internal)),
     ),
+    fully_consistent_typecheck(
+      "folded pattern constructor",
+      {|
+    type YoDawg = Yo(Int) + Dawg(Bool) in
+    case Yo(1) | ^^fold(Yo)(x) => x | _ => 0 end
+    |},
+      Some(int()),
+    ),
+    /* Issue 1547: a constructor that takes an argument cannot be used
+       as a pattern without one, whatever the scrutinee's type. */
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: arrow scrutinee",
+      {|
+    type T = +A + B(Int) in
+    let x : Int -> T = ? in
+    case x | B => 1 | _ => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: unknown scrutinee",
+      {|
+    type T = +A + B(Int) in
+    case ? | B => 1 | _ => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: sum scrutinee",
+      {|
+    type T = +A + B(Int) in
+    case (A : T) | B => 1 | _ => 2 end
+    |},
+    ),
+    /* An ascription is not an application head, so `(B : Int -> T)` as a
+       bare pattern is still missing its argument. */
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: ascribed head",
+      {|
+    type T = +A + B(Int) in
+    case (A : T) | (B : Int -> T) => 1 | _ => 2 end
+    |},
+    ),
+    fully_consistent_typecheck(
+      "applied and nullary constructor patterns on sum and arrow scrutinees",
+      {|
+    type T = +A + B(Int) in
+    let f : Int -> T = ? in
+    case f | g => 0 end +
+    case (A : T) | A => 1 | (B)(n) => n end +
+    case (A : T) | ^^fold(B)(n) => n | _ => 0 end
+    |},
+      Some(int()),
+    ),
     inconsistent_typecheck(
       "pattern constructor tests: errors",
       // #err: incons with arrow#
@@ -421,7 +495,9 @@ end
           );
 
         let error =
-          errors(statics(exp)) |> List.assoc(id2) |> (ms => Marks(ms));
+          errors(statics(exp))
+          |> (l => List.Assoc.find_exn(l, id2, ~equal=Poly.equal))
+          |> (ms => Marks(ms));
         Alcotest.(
           check(
             testable_issue,
@@ -431,6 +507,33 @@ end
           )
         );
       },
+    ),
+    /* Elaboration keeps Parens and Projector nodes, so a constructor
+       head wrapped in either must still be recognized as a constructor. */
+    fully_consistent_typecheck(
+      "parenthesized constructor head in analytic position",
+      {|let x : +Yo(Int) = (Yo)(1) in 0|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "folded constructor head in analytic position",
+      {|let x : +Yo(Int) = ^^fold(Yo)(1) in 0|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "parenthesized constructor head in deferred application",
+      {|let f : Int -> +Yo(Int, Int) = (Yo)(_, 2) in 0|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "constructor analyzed against an arrow alias",
+      {|type F = Int -> +Yo(Int) in let f : F = Yo in 0|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "signature nested in a sum type annotation",
+      {|let s : +A({let x : Int}) = A({let x = 42}) in 0|},
+      Some(int()),
     ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(

@@ -4,7 +4,7 @@ open Haz3lcore;
 open AgentResult;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type current_view =
     | Messages
     | Workbench
@@ -19,7 +19,7 @@ module Model = {
   // The current thread is made via linearizing the branch denoted by the current head
   // The user can always toggle between branches in this tree via changing the child pointer
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Id.t,
     title: string,
@@ -37,7 +37,7 @@ module Model = {
 
 module Utils = {
   let find_message_opt = (id: Id.t, chat: Model.t): option(Message.Model.t) => {
-    Id.Map.find_opt(id, chat.message_map);
+    Id.Map.find(chat.message_map, id);
   };
 
   let find_message = (id: Id.t, chat: Model.t): Message.Model.t => {
@@ -66,7 +66,7 @@ module Utils = {
 
   let api_messages_of_messages =
       (messages: list(Message.Model.t)): list(OpenRouter.Message.Model.t) => {
-    List.filter_map(Message.Utils.api_message_of_message, messages);
+    List.filter_map(~f=(m: Message.Model.t) => m.api_message, messages);
   };
 
   let json_of_messages =
@@ -81,7 +81,7 @@ module Utils = {
       ),
       (
         "messages",
-        `List(List.map(Message.Utils.json_of_message, messages)),
+        `List(List.map(~f=Message.Utils.json_of_message, messages)),
       ),
     ]);
   };
@@ -90,7 +90,7 @@ module Utils = {
     // Calling linearize makes this a little costly
     // but it also keeps code safer rather than storing a current tail pointer
     let linear = linearize(chat);
-    ListUtil.hd_opt(List.rev(linear))
+    List.last(linear)
     |> OptUtil.get_or_fail(
          "[Chat.Utils.current_tail] Failed to get current tail",
        );
@@ -102,12 +102,13 @@ module Utils = {
     // Note: It should hold that the caller knows the passed message id will have a parent
     let parent =
       List.find_map(
-        (message: Message.Model.t) =>
-          if (List.mem(message_id, message.children)) {
-            Some(message);
-          } else {
-            None;
-          },
+        ~f=
+          (message: Message.Model.t) =>
+            if (List.mem(message.children, message_id, ~equal=Poly.equal)) {
+              Some(message);
+            } else {
+              None;
+            },
         linearize(chat),
       );
     parent
@@ -120,7 +121,8 @@ module Utils = {
   let update_message = (message: Message.Model.t, chat: Model.t): Model.t => {
     {
       ...chat,
-      message_map: Id.Map.add(message.id, message, chat.message_map),
+      message_map:
+        Id.Map.set(chat.message_map, ~key=message.id, ~data=message),
     };
   };
 
@@ -141,7 +143,7 @@ module Utils = {
     // Like append, but instead of appending, simply overwrites the message with the new one
     // This is helpful, for example, if an api error occurs after we generate an agent response.
     let updated_message_map =
-      Id.Map.add(message_id, message, chat.message_map);
+      Id.Map.set(chat.message_map, ~key=message_id, ~data=message);
     {
       ...chat,
       message_map: updated_message_map,
@@ -240,7 +242,7 @@ module Utils = {
       | None => 2
       | Some(i) => i
       };
-    ListUtil.remove_first_n(start, linear);
+    List.drop(linear, start);
   };
 
   /** OpenRouter payload for the main agent: always prompt + dev notes + active suffix from latest compaction, then context. */
@@ -252,7 +254,7 @@ module Utils = {
       | Some(idx) =>
         switch (linear) {
         | [p, d, ..._] =>
-          let suffix = ListUtil.remove_first_n(idx, linear);
+          let suffix = List.drop(linear, idx);
           [p, d, ...suffix];
         | _ => linear
         }
@@ -277,13 +279,14 @@ module Utils = {
       msgs;
     } else {
       List.mapi(
-        (i, m: OpenRouter.Message.Model.t) =>
-          i == anchor_idx
-            ? {
-              ...m,
-              cache_anchor: true,
-            }
-            : m,
+        ~f=
+          (i, m: OpenRouter.Message.Model.t) =>
+            i == anchor_idx
+              ? {
+                ...m,
+                cache_anchor: true,
+              }
+              : m,
         msgs,
       );
     };
@@ -299,29 +302,35 @@ module Utils = {
     let messages = get(chat);
     let (_, last_agent_idx, last_agent_tokens, last_compaction_idx) =
       List.fold_left(
-        (
-          (i, last_agent_idx, last_agent_tokens, last_compaction_idx),
-          msg: Message.Model.t,
-        ) => {
-          let last_agent_idx' =
-            switch (msg.role) {
-            | Message.Model.Agent(Some(_)) => Some(i)
-            | _ => last_agent_idx
-            };
-          let last_agent_tokens' =
-            switch (msg.role) {
-            | Message.Model.Agent(Some(u)) => Some(u.prompt_tokens)
-            | _ => last_agent_tokens
-            };
-          let last_compaction_idx' =
-            switch (msg.role) {
-            | Message.Model.System(Message.Model.CompactionSummary(_)) =>
-              Some(i)
-            | _ => last_compaction_idx
-            };
-          (i + 1, last_agent_idx', last_agent_tokens', last_compaction_idx');
-        },
-        (0, None, None, None),
+        ~f=
+          (
+            (i, last_agent_idx, last_agent_tokens, last_compaction_idx),
+            msg: Message.Model.t,
+          ) => {
+            let last_agent_idx' =
+              switch (msg.role) {
+              | Message.Model.Agent(Some(_)) => Some(i)
+              | _ => last_agent_idx
+              };
+            let last_agent_tokens' =
+              switch (msg.role) {
+              | Message.Model.Agent(Some(u)) => Some(u.prompt_tokens)
+              | _ => last_agent_tokens
+              };
+            let last_compaction_idx' =
+              switch (msg.role) {
+              | Message.Model.System(Message.Model.CompactionSummary(_)) =>
+                Some(i)
+              | _ => last_compaction_idx
+              };
+            (
+              i + 1,
+              last_agent_idx',
+              last_agent_tokens',
+              last_compaction_idx',
+            );
+          },
+        ~init=(0, None, None, None),
         messages,
       );
     switch (last_compaction_idx, last_agent_idx, last_agent_tokens) {
@@ -354,7 +363,7 @@ module Utils = {
 
 module Update = {
   module Action = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t =
       | AppendMessage(Message.Model.t)
       | SwitchBranch(Id.t, Id.t)
