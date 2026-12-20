@@ -7,7 +7,7 @@
 open Util;
 
 module Constraint = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Truth
     | Hole(option(t))
@@ -30,13 +30,18 @@ module Constraint = {
     fun
     | Truth => true
     | Tuple(cs) => List.for_all(~f=is_irrefutable, cs)
-    | _ => false;
+    | Hole(_)
+    | BigInt(_)
+    | SInt(_)
+    | Float(_)
+    | String(_)
+    | Ap(_) => false;
 };
 
 module Ctr = {
   module M = {
     // Ctrs are Constructors equipped with arities and a status.
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       ctr: Constructor.t,
       num_args: int,
@@ -45,8 +50,8 @@ module Ctr = {
 
     let compare =
         (
-          {ctr: _, num_args: _, string_key: string_key1},
-          {ctr: _, num_args: _, string_key: string_key2},
+          { ctr: _, num_args: _, string_key: string_key1 },
+          { ctr: _, num_args: _, string_key: string_key2 },
         ) =>
       String.compare(string_key1, string_key2);
 
@@ -86,27 +91,26 @@ module Ctr = {
   // used when not all constructors have been seen to handle the unseen cases when a wildcard appears
   let default_ctr = mk("_", 0);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type arity = list(Typ.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type all_ctrs =
     | Unknown
     | Infinite
     | Finite(Map.t(arity));
 
-  let arity_of = (ctr, all_ctrs: all_ctrs): arity =>
+  let arity_of = (ctr, all_ctrs: all_ctrs): arity => {
+    let unknown_arity = () =>
+      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp);
     switch (all_ctrs) {
-    | Unknown =>
-      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
-    | Infinite =>
-      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
+    | Unknown
+    | Infinite => unknown_arity()
     | Finite(all_ctrs) =>
-      switch (Map.find(all_ctrs, ctr)) {
-      | Some(arity) => arity
-      | None => List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
-      }
+      Map.find(all_ctrs, ctr)
+      |> Option.value_or_thunk(~default=unknown_arity)
     };
+  };
 
   let rec all_ctrs_of_typ = (~rec_count=0, ty: Typ.t): all_ctrs => {
     if (rec_count > 1000) {
@@ -181,20 +185,20 @@ module Ctr = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type redundant_rows = list(int);
 
 module Matrix = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type col = Constraint.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type row = {
     idx: int, // retaining row index from original matrix when constructing submatrices
     cols: list(col),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(row);
 
   let of_constraints = (xis: list(Constraint.t)): t => {
@@ -245,9 +249,9 @@ module Seen = {
 };
 
 module type UnseenPatternList = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type pat_t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t;
 
   let empty: t;
@@ -280,13 +284,13 @@ module type UnseenPatternList = {
 module UnseenPatternList: UnseenPatternList = {
   open IdTagged.FreshGrammar.Pat;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type pat_t = Grammar.pat_t(IdTagged.IdTag.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {pat: list(pat_t)};
 
-  let empty = {pat: []};
+  let empty = { pat: [] };
 
   let is_empty = unseen_pat => {
     switch (unseen_pat.pat) {
@@ -325,7 +329,7 @@ module UnseenPatternList: UnseenPatternList = {
           cons_pat_t(
             // absorb the args of the constructor
             ap(pat_ctr, hd),
-            {pat: tl},
+            { pat: tl },
           )
         };
       };
@@ -345,7 +349,7 @@ module UnseenPatternList: UnseenPatternList = {
 
       let (first_n, tl) = partition_first_n(num_elts, pat_list, []);
 
-      cons_pat_t(tuple(List.rev(first_n)), {pat: tl});
+      cons_pat_t(tuple(List.rev(first_n)), { pat: tl });
     | TupLabel(label_pos, _) =>
       // associate the tuple's labels to element in the unseen list
       switch (IdTagged.term_of(label_pos)) {
@@ -354,7 +358,7 @@ module UnseenPatternList: UnseenPatternList = {
         | [] =>
           cons_pat_t(wild(), unseen_pattern) |> cons_pat_t(label(pat_label))
         | [hd, ...tl] =>
-          cons_pat_t(tup_label(label(pat_label), hd), {pat: tl})
+          cons_pat_t(tup_label(label(pat_label), hd), { pat: tl })
         }
       // No label (e.g. label_pos is EmptyHole) — skip this column.
       | _ => unseen_pattern
@@ -376,7 +380,7 @@ module UnseenPatternList: UnseenPatternList = {
             | _ => cons(wild(), hd)
             };
 
-          cons_pat_t(cons, {pat: tl});
+          cons_pat_t(cons, { pat: tl });
         }
       | _ => cons_pat_t(wild(), unseen_pattern)
       }
@@ -469,7 +473,7 @@ module UnseenPatternList: UnseenPatternList = {
     // be packaged into a tuple
     let unseen_pattern_list =
       switch (unseen_pattern.pat) {
-      | [_, ...tl] when Ctr.num_args_of(col_ctr) > 0 => {pat: tl}
+      | [_, ...tl] when Ctr.num_args_of(col_ctr) > 0 => { pat: tl }
       | _ => unseen_pattern
       };
 
@@ -531,7 +535,7 @@ module UnseenPatternList: UnseenPatternList = {
           // when the user is performing actions, unseen_pattern may be empty
           switch (pat_list) {
           | [] => cons_ctr(unseen_ctr, col_type, unseen_pattern)
-          | [_, ...tl] => cons_ctr(unseen_ctr, col_type, {pat: tl})
+          | [_, ...tl] => cons_ctr(unseen_ctr, col_type, { pat: tl })
           };
         } else {
           cons_ctr(unseen_ctr, col_type, unseen_pattern);
@@ -623,7 +627,7 @@ module UnseenPatternList: UnseenPatternList = {
           // a new argument. So, discard the existing arg
           switch (pat_list) {
           | [] => cons_wild(unseen_pattern)
-          | [_, ...tl] => cons_wild({pat: tl})
+          | [_, ...tl] => cons_wild({ pat: tl })
           };
         }
       }
@@ -991,7 +995,7 @@ module Submatrices = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type result = {
   is_exhaustive: bool,
   unseen_pattern: UnseenPatternList.t,
@@ -999,7 +1003,7 @@ type result = {
 };
 
 module type CheckMatrix = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exhaustiveness =
     | Exhaustive
     | Inexhaustive(Any.t);
@@ -1013,7 +1017,7 @@ module type CheckMatrix = {
 };
 
 module CheckMatrix: CheckMatrix = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exhaustiveness =
     | Exhaustive
     | Inexhaustive(Any.t);
@@ -1103,7 +1107,7 @@ module CheckMatrix: CheckMatrix = {
         {
           is_exhaustive: true,
           unseen_pattern: UnseenPatternList.empty,
-          redundant_rows: List.init(List.length(m), ~f=i => i),
+          redundant_rows: List.range(0, List.length(m)),
         }
       | all_ctrs =>
         let Submatrices.{
@@ -1193,7 +1197,7 @@ module CheckMatrix: CheckMatrix = {
 
   // IMPORTANT: ty should already be fully normalized.
   let check = (xis: list(Constraint.t), ty: Typ.t): t => {
-    let {is_exhaustive, unseen_pattern, redundant_rows} =
+    let { is_exhaustive, unseen_pattern, redundant_rows } =
       check_matrix(Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:
