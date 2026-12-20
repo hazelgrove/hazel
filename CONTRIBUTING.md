@@ -170,12 +170,14 @@ checks that run in parallel:
   via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so
   run `make test` locally for that signal earlier.
 
-Each check runs once per commit: one whose latest completed run on the commit
-passed is skipped, and the run's **Plan checks** job logs which. Only the latest
-completed run of each check counts, so an older pass never hides a newer
-failure. Only *completed* passes are reused: a run still in progress elsewhere
-(say, the merge queue's run of the commit that is about to land on `dev`) is
-neither waited for nor counted, so the check runs again here. "Re-run all jobs"
+Each check runs once per commit: one whose latest completed, non-skipped run on
+the commit passed is skipped, and the run's **Plan checks** job logs which. Only
+the latest completed, non-skipped run of each check counts, so an older pass
+never hides a newer failure, while a skipped run neither passes nor hides an
+earlier pass. Only *completed* passes are reused: a run still in progress
+elsewhere (say, the merge queue's run of the commit that is about to land on
+`dev`) is neither waited for nor counted, so unless the commit already has a
+latest completed pass, the check runs here too. "Re-run all jobs"
 runs everything again, for failures outside the code such as the network. The
 rules are in `.github/scripts/plan-checks.js`, tested by
 `node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
