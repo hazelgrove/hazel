@@ -221,6 +221,7 @@ module Active = MarshalEncoding;
 
 let error_response = exn =>
   switch (exn) {
+  | Stack_overflow => Error(Language.ProgramResult.StackOverflow)
   | Language.EvaluatorError.Exception(reason) =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));
