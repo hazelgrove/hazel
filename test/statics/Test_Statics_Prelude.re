@@ -126,7 +126,50 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
       String.equal(s1, s2) && src1 == src2
     | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
-    | _ => false
+    /* Mismatched constructors. Every constructor is listed on the left (no
+       wildcard) so a new Mark.t constructor must be compared above. */
+    | (
+        BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+        InvalidUseMode(_) |
+        BadTrivAp(_) |
+        DotOperatorRequiresTuple |
+        TupleExtensionRequiresTuples |
+        LabelNotFound(_) |
+        BadOperator(_) |
+        BadLivelitModel(_) |
+        BadTheorem(_) |
+        IsLivelitName(_) |
+        ExpectationMismatch(_) |
+        BadToken(_) |
+        BadLabel(_) |
+        InvalidLabel(_) |
+        UnexpectedLabelSort(_) |
+        ExplicitNonlabel |
+        TPatShadowsType(_) |
+        TPatNotAVar(_) |
+        TypFreeTypeVariable(_) |
+        TypDuplicateConstructor(_) |
+        TypDuplicateLabels(_) |
+        TypWantTypeFoundAp |
+        TypWantLabel |
+        TypWantProduct(_) |
+        TypWantConstructorFoundType(_) |
+        TypWantConstructorFoundAp |
+        TypParseFailure |
+        TupleLabelError(_) |
+        IsDeferral(_) |
+        FreeConstructor(_) |
+        CtrPatMissingArg(_) |
+        CompareFun(_) |
+        NoMeet(_) |
+        Redundant |
+        ExpectedConstructor |
+        IsMulti |
+        DuplicateLabel(_) |
+        DuplicateVar(_),
+        _,
+      ) =>
+      false
     };
 
 let equal_issue = (a: issue, b: issue): bool =>

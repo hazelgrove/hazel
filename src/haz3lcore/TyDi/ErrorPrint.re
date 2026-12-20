@@ -130,8 +130,36 @@ let core_mark_string =
       | _ => expectation(ana, syn)
       }
     };
-  | ExplicitNonlabel => "(static error)"
-  | _ => "(static error)"
+  /* Listed explicitly (no wildcard) so a new Mark.t constructor must be
+     given a message here. */
+  | ExplicitNonlabel
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | IsDeferral(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | Redundant
+  | ExpectedConstructor => "(static error)"
   };
 };
 

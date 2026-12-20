@@ -91,6 +91,46 @@ let juxtaposed_literals = () => {
   );
 };
 
+/* A constructor that needs an argument, used as a pattern without one
+   (issue 1547), is a static error, not a syntax error. */
+let ctr_pat_missing_arg = () => {
+  let (_, problems) =
+    from_string_exn(
+      "type T = +A + B(Int) in case (A : T) | B => 1 | _ => 2 end",
+    );
+  check(
+    bool,
+    "reports CtrPatMissingArg",
+    true,
+    List.exists(
+      ~f=
+        (p: ProblemCollection.problem) =>
+          switch (p.source) {
+          | FromInfo(ci) =>
+            List.exists(
+              ~f=
+                m =>
+                  switch (m) {
+                  | Language.Mark.CtrPatMissingArg("B") => true
+                  | _ => false
+                  },
+              Language.Info.marks_of(ci),
+            )
+          | Structural(_)
+          | FromProjector(_) => false
+          },
+      problems,
+    ),
+  );
+  check(int, "no syntax errors", 0, count_by_category(Syntax, problems));
+  check(
+    bool,
+    "has static errors",
+    true,
+    count_by_category(Static, problems) > 0,
+  );
+};
+
 let type_mismatch = () => {
   let (_, problems) = from_string_exn("1 + true");
   check(
@@ -782,6 +822,7 @@ let exp_pat_syntax_error = (sort: Language.Sort.t, ()) => {
   /* TypParseFailure outranks IsMulti, so it hides the multihole. */
   check_syntax_error(sort, [IsMulti, TypParseFailure], false);
   check_syntax_error(sort, [Redundant], false);
+  check_syntax_error(sort, [CtrPatMissingArg("B")], false);
   /* A higher-ranked static error hides the bad token. */
   check_syntax_error(sort, [BadToken("?"), Free("x")], false);
 };
@@ -828,6 +869,11 @@ let collect_cases = [
   test_case("Clean program has no errors", `Quick, clean_program),
   test_case("Juxtaposed literals", `Quick, juxtaposed_literals),
   test_case("Type mismatch", `Quick, type_mismatch),
+  test_case(
+    "Missing constructor argument in a pattern is a static error",
+    `Quick,
+    ctr_pat_missing_arg,
+  ),
   test_case("Incomplete tile", `Quick, incomplete_tile),
   test_case("Trailing unbound var", `Quick, trailing_unbound_var),
   test_case("Trailing var after let", `Quick, trailing_var_after_let),
