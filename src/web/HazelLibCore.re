@@ -391,11 +391,12 @@ and of_js_at =
   | Parens(t) => at(t, j)
   | Rec(tp, t) =>
     switch (tp.term) {
-    | Var(name) => of_js_at(~recs=[(name, ty), ...recs], t, j)
+    | Var(name) =>
+      of_js_at(~recs=[(TyVar.written(name), ty), ...recs], t, j)
     | _ => at(t, j)
     }
-  | Var(name) when List.mem_assoc(name, recs) =>
-    at(List.assoc(name, recs), j)
+  | Var(name) when List.mem_assoc(TyVar.written(name), recs) =>
+    at(List.assoc(TyVar.written(name), recs), j)
   | Atom(Float) when kind == "number" => Exp.fresh(Atom(Float(number())))
   | Atom(Int) when whole() =>
     Exp.fresh(

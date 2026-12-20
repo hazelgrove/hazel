@@ -243,7 +243,8 @@ module Outbox = {
   let after_display =
       (~height: int, model: Model.t, sent: sent): (list(message), sent) => {
     let size =
-      Option.equal(Int.equal, sent.size, Some(height)) ? [] : [Size(height)];
+      Option.equal(Int.equal, sent.size, Some(height))
+        ? [] : [Size(height)];
     let status =
       switch (model.status) {
       | Some(status) when !Poly.equal(sent.status, Some(status)) => [
