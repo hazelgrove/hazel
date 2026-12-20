@@ -132,7 +132,7 @@
  (libraries haz3lcore language)
  (js_of_ocaml)
  (preprocess
-  (pps js_of_ocaml-ppx)))
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
 
 (executable
  (name hazelLib)
@@ -140,7 +140,7 @@
  (libraries hazelLibCore)
  (modes js)
  (preprocess
-  (pps js_of_ocaml-ppx)))
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
 
 ; Example-module exporter (dev tool, not shipped): regenerates the example
 ; exercise modules' persistent literals. Run under node; see the header of
