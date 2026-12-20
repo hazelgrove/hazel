@@ -364,39 +364,53 @@ let start = default_model => {
 
 CoverageExport.install();
 
-switch (JsUtil.Fragment.get_current()) {
-| Some("debug") => DebugMode.go()
-| _ =>
-  /* Start the eval worker now, while the page is idle waiting on
-     IndexedDB, not on first use. First use comes in the middle of a
-     calculation, and a worker created while the main thread is busy does
-     not start running until that task ends, in Chrome as in Firefox
-     (Firefox even loads the worker's script through the main thread). On
-     the Livelit Playground's largest slides, statics held Firefox's main
-     thread for 20+ s, so the worker never acknowledged, the page reported
-     "Evaluation timed out", and the slide never drew. Created here, it is
-     loaded and listening before the first request. */
-  ignore(WorkerClient.get_worker());
-  /* Load all IndexedDB data, then construct model and start Bonsai.
-     The hazelnut loading spinner (in index.html) stays visible until
-     Bonsai renders its first frame. */
-  HazelDB.kv_load_all(_pairs => {
-    /* The user's theme, before the first frame and whatever mode they are
-       in. The inline script in index.html has already themed the loading
-       screen from the same cache; this validates it and fills a miss. */
-    ConfigurationMode.apply_theme_at_startup();
-    let model = CrashHandling.Model.load();
-    let default_model =
-      CrashHandling.Update.calculate(
-        ~schedule_action=_ => (),
-        ~is_edited=true,
-        ~dynamics=false,
-        model,
-        model,
+/* Boot Hazel only once the browser check in index.html allows it: at once
+   on a supported browser or once its warning was dismissed, otherwise when
+   the user clicks "Try Hazel anyway". Without the gate (e.g. a page that
+   lacks the check), boot at once. */
+let boot = (): unit =>
+  switch (JsUtil.Fragment.get_current()) {
+  | Some("debug") => DebugMode.go()
+  | _ =>
+    /* Start the eval worker now, while the page is idle waiting on
+       IndexedDB, not on first use. First use comes in the middle of a
+       calculation, and a worker created while the main thread is busy does
+       not start running until that task ends, in Chrome as in Firefox
+       (Firefox even loads the worker's script through the main thread). On
+       the Livelit Playground's largest slides, statics held Firefox's main
+       thread for 20+ s, so the worker never acknowledged, the page reported
+       "Evaluation timed out", and the slide never drew. Created here, it is
+       loaded and listening before the first request. */
+    ignore(WorkerClient.get_worker());
+    /* Load all IndexedDB data, then construct model and start Bonsai.
+       The hazelnut loading spinner (in index.html) stays visible until
+       Bonsai renders its first frame. */
+    HazelDB.kv_load_all(_pairs => {
+      /* The user's theme, before the first frame and whatever mode they are
+         in. The inline script in index.html has already themed the loading
+         screen from the same cache; this validates it and fills a miss. */
+      ConfigurationMode.apply_theme_at_startup();
+      let model = CrashHandling.Model.load();
+      let default_model =
+        CrashHandling.Update.calculate(
+          ~schedule_action=_ => (),
+          ~is_edited=true,
+          ~dynamics=false,
+          model,
+          model,
+        );
+      Bonsai_web.Start.start(
+        start(default_model),
+        ~bind_to_element_with_id="container",
       );
-    Bonsai_web.Start.start(
-      start(default_model),
-      ~bind_to_element_with_id="container",
-    );
-  });
+    });
+  };
+
+let gate = Js.Unsafe.get(Js.Unsafe.global, "__hazelWhenReady");
+if (String.equal(Js.to_string(Js.typeof(gate)), "function")) {
+  ignore(
+    Js.Unsafe.fun_call(gate, [|Js.Unsafe.inject(Js.wrap_callback(boot))|]),
+  );
+} else {
+  boot();
 };

@@ -43,13 +43,17 @@ let script_source = (): string => {
 
 /* A stubbed browser: which features it has, and what localStorage holds
    under the dismissal key. [css: false] leaves the CSS global undefined, so
-   the checks that use it throw. */
+   the checks that use it throw. [late] has hazel.js hand over its boot
+   function only after "Try Hazel anyway" is clicked, not (as usual) before
+   the page finishes loading. [broken] makes building the modal throw. */
 type browser = {
   has: bool,
   colors: bool,
   popover: bool,
   css: bool,
   dismissed: option(string),
+  late: bool,
+  broken: bool,
 };
 
 let modern = {
@@ -58,31 +62,41 @@ let modern = {
   popover: true,
   css: true,
   dismissed: None,
+  late: false,
+  broken: false,
 };
 
-/* What the script did: modals shown, window key listeners installed (and
-   whether all are capturing), all text in the first modal, whether it is a
-   labelled alertdialog showing the crash-screen picture, whether its
-   injected CSS avoids the gated features, whether its button had focus,
-   whether key events were stopped and outside focus redirected before
-   clicking "Try Hazel anyway" but not after, how many key listeners that
-   click left behind, whether it removed the modal and its style, and the
-   dismissal key afterwards. */
+/* What the script did: whether it defined the window.__hazelWhenReady gate,
+   modals shown, all text in the first modal, whether it is a labelled
+   alertdialog showing the crash-screen picture, whether its injected CSS
+   avoids the gated features, whether its button had focus, whether outside
+   focus was redirected before clicking "Try Hazel anyway" but not after,
+   whether that click removed the modal and its style, and the dismissal key
+   afterwards.
+
+   Boots counts calls of the boot function Main.re hands the gate (two
+   functions in the usual case, each counted): [booted_now] right after
+   handing them over, [booted_before] once the page has loaded but before
+   any click, [booted_after] after clicking, [booted_late] after a late
+   hand-over. [in_order] is whether queued boots ran in hand-over order,
+   [after_modal] whether every boot ran with no modal on the page. */
 type outcome = {
+  gate: bool,
   shown: int,
-  listening: int,
-  capturing: bool,
   text: option(string),
   dialog: bool,
   plain_css: bool,
   focused: bool,
-  keys_blocked: bool,
-  keys_freed: bool,
   focus_trapped: bool,
   focus_freed: bool,
-  left_listening: int,
   removed: bool,
   stored: option(string),
+  booted_now: int,
+  booted_before: int,
+  booted_after: int,
+  booted_late: int,
+  in_order: bool,
+  after_modal: bool,
 };
 
 let key = "HAZEL_BROWSER_WARNING_DISMISSED";
@@ -124,11 +138,7 @@ let harness =
       });
     };
   }
-  var windowListeners = {};
-  var window = {
-    addEventListener: on(windowListeners),
-    removeEventListener: off(windowListeners),
-  };
+  var window = {};
   var documentListeners = {};
   function node(tag) {
     var listeners = {};
@@ -153,7 +163,10 @@ let harness =
   var document = {
     addEventListener: on(documentListeners),
     removeEventListener: off(documentListeners),
-    createElement: node,
+    createElement: function (tag) {
+      if (env.broken) throw new Error("cannot create " + tag);
+      return node(tag);
+    },
     head: node("head"),
     body: node("body"),
     activeElement: null,
@@ -170,18 +183,6 @@ let harness =
   function fire(table, type, ev) {
     (table[type] || []).forEach(function (l) { l.f(ev); });
   }
-  var keyTypes = ["keydown", "keypress", "keyup"];
-  function keyStopped(type) {
-    var stopped = false;
-    fire(windowListeners, type,
-      { stopPropagation: function () { stopped = true; } });
-    return stopped;
-  }
-  function keyListeners() {
-    return [].concat.apply([], keyTypes.map(function (type) {
-      return windowListeners[type] || [];
-    }));
-  }
   /* Moves focus to an element outside the modal, then reports where it
      ends up once the focusin listeners have run. */
   function focusOutside() {
@@ -190,17 +191,36 @@ let harness =
     fire(documentListeners, "focusin", { target: outside });
     return { outside: outside, active: document.activeElement };
   }
+  /* Main.re's boot functions: count each call, its order, and whether a
+     modal was still on the page. */
+  var boots = 0;
+  var order = [];
+  var afterModal = true;
+  function booter(name) {
+    return function () {
+      boots++;
+      order.push(name);
+      if (document.body.children.length !== 0
+          || document.head.children.length !== 0) afterModal = false;
+    };
+  }
+  var gate = typeof window.__hazelWhenReady === "function";
+  /* hazel.js is a classic script at the end of the page, so it runs before
+     DOMContentLoaded. */
+  if (gate && !env.late) {
+    window.__hazelWhenReady(booter("first"));
+    window.__hazelWhenReady(booter("second"));
+  }
+  var out = {
+    gate: gate, bootedNow: boots,
+    text: null, dialog: false, plainCss: false, focused: false,
+    focusTrapped: false, focusFreed: false, removed: false,
+  };
   fire(documentListeners, "DOMContentLoaded");
+  out.bootedBefore = boots;
   var overlay = document.body.children[0];
   var style = document.head.children[0];
-  var out = {
-    shown: document.body.children.length,
-    listening: keyListeners().length,
-    capturing: keyListeners().every(function (l) { return l.capture; }),
-    text: null, dialog: false, plainCss: false, focused: false,
-    keysBlocked: false, keysFreed: false, focusTrapped: false,
-    focusFreed: false, leftListening: 0, removed: false,
-  };
+  out.shown = document.body.children.length;
   if (overlay) {
     var title = find(overlay, "h1");
     var button = find(overlay, "button");
@@ -215,18 +235,23 @@ let harness =
     out.plainCss = !!style && style.tagName === "style"
       && !/oklch|color-mix|:has\(|var\(|gap\s*:/.test(style.textContent);
     out.focused = !!button && document.activeElement === button;
-    out.keysBlocked = keyTypes.every(keyStopped);
     out.focusTrapped = !!button && focusOutside().active === button;
     if (button) {
       fire(button.listeners, "click");
       out.removed = document.body.children.length === 0
         && document.head.children.length === 0;
     }
-    out.keysFreed = !keyTypes.some(keyStopped);
     var after = focusOutside();
     out.focusFreed = after.active === after.outside;
-    out.leftListening = keyListeners().length;
   }
+  out.bootedAfter = boots;
+  if (gate && env.late) {
+    window.__hazelWhenReady(booter("first"));
+    window.__hazelWhenReady(booter("second"));
+  }
+  out.bootedLate = boots;
+  out.inOrder = order.join() === "first,second";
+  out.afterModal = afterModal;
   out.stored = key in store ? store[key] : null;
   return out;
 |};
@@ -237,8 +262,8 @@ let opt_string = (v): option(string) =>
 let bool_field = (o, name: string): bool =>
   Js.to_bool(Js.Unsafe.get(o, name));
 
-/* Runs the real script in [browser], then clicks "Try Hazel anyway" if a
-   modal shows. */
+/* Runs the real script in [browser], hands it Main.re's boot functions,
+   then clicks "Try Hazel anyway" if a modal shows. */
 let run = (browser: browser): outcome => {
   let full =
     switch (String.substr_index(harness, ~pattern=marker)) {
@@ -269,6 +294,8 @@ let run = (browser: browser): outcome => {
           Js.Opt.option(Option.map(~f=Js.string, browser.dismissed)),
         ),
       ),
+      ("late", Js.Unsafe.inject(Js.bool(browser.late))),
+      ("broken", Js.Unsafe.inject(Js.bool(browser.broken))),
     |]);
   let out =
     Js.Unsafe.fun_call(
@@ -276,20 +303,22 @@ let run = (browser: browser): outcome => {
       [|Js.Unsafe.inject(env), Js.Unsafe.inject(Js.string(key))|],
     );
   {
+    gate: bool_field(out, "gate"),
     shown: Js.Unsafe.get(out, "shown"),
-    listening: Js.Unsafe.get(out, "listening"),
-    capturing: bool_field(out, "capturing"),
     text: opt_string(Js.Unsafe.get(out, "text")),
     dialog: bool_field(out, "dialog"),
     plain_css: bool_field(out, "plainCss"),
     focused: bool_field(out, "focused"),
-    keys_blocked: bool_field(out, "keysBlocked"),
-    keys_freed: bool_field(out, "keysFreed"),
     focus_trapped: bool_field(out, "focusTrapped"),
     focus_freed: bool_field(out, "focusFreed"),
-    left_listening: Js.Unsafe.get(out, "leftListening"),
     removed: bool_field(out, "removed"),
     stored: opt_string(Js.Unsafe.get(out, "stored")),
+    booted_now: Js.Unsafe.get(out, "bootedNow"),
+    booted_before: Js.Unsafe.get(out, "bootedBefore"),
+    booted_after: Js.Unsafe.get(out, "bootedAfter"),
+    booted_late: Js.Unsafe.get(out, "bootedLate"),
+    in_order: bool_field(out, "inOrder"),
+    after_modal: bool_field(out, "afterModal"),
   };
 };
 
@@ -301,17 +330,26 @@ let mentions = (out: outcome, s: string): bool =>
 
 /* The checks every shown modal must pass: one modal, an accessible dialog
    with the crash-screen picture, CSS that works without the missing
-   features, focus on the button and kept in the modal, keys held back from
-   the app by capturing listeners, and the required browsers named. */
+   features, focus on the button and kept in the modal, Hazel's boot held
+   until the click and run exactly once after it, and the required browsers
+   named. */
 let check_modal = (what: string, out: outcome): unit => {
   check(int, what ++ ": one modal", 1, out.shown);
   check(bool, what ++ ": alertdialog labelled by heading", true, out.dialog);
   check(bool, what ++ ": CSS avoids gated features", true, out.plain_css);
   check(bool, what ++ ": button focused", true, out.focused);
-  check(bool, what ++ ": keys held from the app", true, out.keys_blocked);
-  check(int, what ++ ": one listener per key event", 3, out.listening);
-  check(bool, what ++ ": key listeners capture", true, out.capturing);
   check(bool, what ++ ": focus kept in the modal", true, out.focus_trapped);
+  check(bool, what ++ ": defines the boot gate", true, out.gate);
+  check(int, what ++ ": boot held on load", 0, out.booted_now);
+  check(int, what ++ ": boot held under the modal", 0, out.booted_before);
+  check(int, what ++ ": each boot runs once on click", 2, out.booted_after);
+  check(bool, what ++ ": boots run in order", true, out.in_order);
+  check(
+    bool,
+    what ++ ": boots run once the modal is gone",
+    true,
+    out.after_modal,
+  );
   List.iter(
     ~f=
       browser =>
@@ -351,11 +389,17 @@ let check_missing = (what: string, out: outcome, missing: list(string)) =>
     features,
   );
 
-let supported_shows_nothing = () => {
-  let out = run(modern);
-  check(int, "no modal on a supported browser", 0, out.shown);
-  check(int, "no key listeners on a supported browser", 0, out.listening);
+/* Hazel boots at once: on handing over its boot functions, each runs
+   exactly once, and nothing more happens on load. */
+let check_boots_now = (what: string, out: outcome): unit => {
+  check(int, what ++ ": no modal", 0, out.shown);
+  check(bool, what ++ ": defines the boot gate", true, out.gate);
+  check(int, what ++ ": each boot runs at once", 2, out.booted_now);
+  check(int, what ++ ": and only once", 2, out.booted_late);
+  check(bool, what ++ ": boots run in order", true, out.in_order);
 };
+
+let supported_boots_now = () => check_boots_now("supported", run(modern));
 
 let missing_has_shows_modal = () => {
   let out =
@@ -416,13 +460,6 @@ let try_anyway_removes_and_is_remembered = () => {
       popover: false,
     });
   check(bool, "Try Hazel anyway removes the modal", true, first.removed);
-  check(bool, "Try Hazel anyway frees the keys", true, first.keys_freed);
-  check(
-    int,
-    "Try Hazel anyway removes the key listeners",
-    0,
-    first.left_listening,
-  );
   check(bool, "Try Hazel anyway frees focus", true, first.focus_freed);
   check(
     bool,
@@ -430,14 +467,47 @@ let try_anyway_removes_and_is_remembered = () => {
     true,
     Option.is_some(first.stored),
   );
-  let again =
+  check(int, "Try Hazel anyway boots once", 2, first.booted_after);
+  check(int, "no boot after the click's", 2, first.booted_late);
+  check_boots_now(
+    "dismissed",
     run({
       ...modern,
       popover: false,
       dismissed: first.stored,
+    }),
+  );
+};
+
+/* hazel.js runs after the click: the gate is open, so its boot runs at
+   once, and only once. */
+let late_boot_after_click = () => {
+  let out =
+    run({
+      ...modern,
+      popover: false,
+      late: true,
     });
-  check(int, "no modal once dismissed", 0, again.shown);
-  check(int, "no key listeners once dismissed", 0, again.listening);
+  check(int, "late: one modal", 1, out.shown);
+  check(bool, "late: Try Hazel anyway removes the modal", true, out.removed);
+  check(int, "late: nothing boots before hand-over", 0, out.booted_after);
+  check(int, "late: each boot runs once on hand-over", 2, out.booted_late);
+  check(bool, "late: boots run in order", true, out.in_order);
+};
+
+/* If the modal cannot be built, Hazel must still boot, not hang on the
+   loading spinner. */
+let broken_modal_still_boots = () => {
+  let out =
+    run({
+      ...modern,
+      popover: false,
+      broken: true,
+    });
+  check(int, "broken: no modal", 0, out.shown);
+  check(int, "broken: boot held until load", 0, out.booted_now);
+  check(int, "broken: each boot runs once on load", 2, out.booted_before);
+  check(int, "broken: and only once", 2, out.booted_late);
 };
 
 /* A dismissal of different advice (an older minimum) must not hide the
@@ -456,7 +526,7 @@ let tests = [
   (
     "BrowserCheck",
     [
-      test_case("supported browser: silent", `Quick, supported_shows_nothing),
+      test_case("supported browser: boots now", `Quick, supported_boots_now),
       test_case("no :has(): modal", `Quick, missing_has_shows_modal),
       test_case("no color-mix(): modal", `Quick, missing_colors_shows_modal),
       test_case("no showPopover: modal", `Quick, missing_popover_shows_modal),
@@ -470,6 +540,16 @@ let tests = [
         "Try Hazel anyway removes and persists",
         `Quick,
         try_anyway_removes_and_is_remembered,
+      ),
+      test_case(
+        "hazel.js after the click: boots now",
+        `Quick,
+        late_boot_after_click,
+      ),
+      test_case(
+        "modal fails to build: boots anyway",
+        `Quick,
+        broken_modal_still_boots,
       ),
       test_case(
         "outdated dismissal: modal",

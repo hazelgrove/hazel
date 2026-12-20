@@ -44,6 +44,15 @@
          localStorage, so the modal comes back if the advice changes (i.e. the
          minimums rise).
 
+         hazel.js still downloads and runs in parallel, but Main.re does not
+         boot Hazel (eval worker, IndexedDB load, UI, keyboard shortcuts)
+         itself: it hands its boot function to window.__hazelWhenReady,
+         defined here. On a supported browser, or once the warning has been
+         dismissed, that calls the function at once. Otherwise it holds the
+         function until "Try Hazel anyway" is clicked, so no app is running
+         behind the modal to take keys or focus, and the user sees the normal
+         loading spinner once it goes.
+
          The modal is shown exactly on browsers that lack these features, so
          its styling must not use them: its own <style>, plain hex colours
          (the default light theme's oklch() values, converted), and no flex
@@ -99,6 +108,12 @@
           "display or work correctly in this browser. Please use Chrome or " +
           "Edge 114+, Safari 17+ (iOS 17+), or Firefox 125+.";
         var key = "HAZEL_BROWSER_WARNING_DISMISSED";
+        /* Boot at once unless the modal below takes over the gate. Set
+           first, so every early return (and any error before the modal
+           takes over) leaves Hazel free to boot. */
+        window.__hazelWhenReady = function (fn) {
+          fn();
+        };
         var missing = [];
         for (var i = 0; i < needs.length; i++) {
           var ok;
@@ -157,16 +172,24 @@
           ".hazel-bc h1{font-size:1.5em}" +
           ".hazel-bc-button{width:100%;text-align:center}}";
 
-        /* Until the user clicks through, keep keys away from the app's
-           listeners. Registered now, before the app's, at the first point
-           of dispatch; stopping propagation leaves the button's default
-           actions (Enter, Space, Tab) alone. */
-        var keyEvents = ["keydown", "keypress", "keyup"];
-        function swallowKey(e) {
-          e.stopPropagation();
-        }
-        for (var k = 0; k < keyEvents.length; k++) {
-          window.addEventListener(keyEvents[k], swallowKey, true);
+        /* Hold Hazel's boot until the user clicks through. */
+        var ready = false;
+        var waiters = [];
+        window.__hazelWhenReady = function (fn) {
+          if (ready) {
+            fn();
+          } else {
+            waiters.push(fn);
+          }
+        };
+        function release() {
+          if (ready) return;
+          ready = true;
+          var q = waiters;
+          waiters = [];
+          for (var w = 0; w < q.length; w++) {
+            q[w]();
+          }
         }
 
         function make(tag, className, text) {
@@ -177,6 +200,16 @@
         }
 
         document.addEventListener("DOMContentLoaded", function () {
+          try {
+            showModal();
+          } catch (e) {
+            /* A modal that cannot be shown must not leave the page stuck
+               on the loading spinner. */
+            release();
+          }
+        });
+
+        function showModal() {
           var style = make("style", "", css);
           var overlay = make("div", "hazel-bc");
           overlay.setAttribute("role", "alertdialog");
@@ -198,7 +231,7 @@
           var button = make("button", "hazel-bc-button", "Try Hazel anyway");
           button.setAttribute("type", "button");
 
-          /* Keep focus in the modal so typing cannot reach the app. */
+          /* Keep focus on the modal's button while it is open. */
           function keepFocus(e) {
             if (!overlay.contains(e.target)) button.focus();
           }
@@ -206,12 +239,11 @@
             try {
               localStorage.setItem(key, advice);
             } catch (e) {}
-            for (var k = 0; k < keyEvents.length; k++) {
-              window.removeEventListener(keyEvents[k], swallowKey, true);
-            }
             document.removeEventListener("focusin", keepFocus, true);
             overlay.parentNode.removeChild(overlay);
             style.parentNode.removeChild(style);
+            /* With the modal gone the loading spinner shows; boot. */
+            release();
           });
 
           picture.appendChild(img);
@@ -227,7 +259,7 @@
           document.body.appendChild(overlay);
           document.addEventListener("focusin", keepFocus, true);
           button.focus();
-        });
+        }
       })();
     </script>
     <link rel="icon" type="image/svg" href = "img/hazelnut.svg">
