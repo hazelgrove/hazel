@@ -34,6 +34,5 @@ let of_bindings: list(binding('a)) => t('a);
 let map: ('a => 'b, t('a)) => t('b);
 let fold: (((Var.t, 'a), 'b) => 'b, 'b, t('a)) => 'b;
 let lookup: (t('a), Var.t) => option('a);
-let free_name: (Var.t, t('a)) => Var.t;
 let of_list: list(binding('a)) => t('a);
 let to_list: t('a) => list(binding('a));

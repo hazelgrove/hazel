@@ -24,8 +24,9 @@ This directory contains the test suite for the Hazel project.
 ### 2. Using the run_tests Script
 
 The `run_tests` script builds with dune and then invokes the test runner,
-forwarding any CLI arguments. Use this when you need to filter tests by
-group or number:
+forwarding any CLI arguments. Skipped test (`[SKIP]`) lines are hidden by
+default; pass `--show-skips` or set `SHOW_SKIPS=1` to include them. Use this
+when you need to filter tests by group or number:
 
 - **Run all tests:**
     ```sh
@@ -40,6 +41,12 @@ group or number:
 - **Run only test 19 from the "Evaluator" group:**
     ```sh
     ./run_tests test 'Evaluator' 19
+    ```
+
+- **Include `[SKIP]` lines in the output:**
+    ```sh
+    ./run_tests --show-skips test 'Evaluator' 19
+    SHOW_SKIPS=1 ./run_tests test 'Evaluator' 19
     ```
 
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).

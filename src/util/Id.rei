@@ -13,6 +13,10 @@ let pp: (Format.formatter, t) => unit;
 let show: t => string;
 
 let mk: unit => t;
+/* An id source independent of mk's, its counter starting just after
+   (~hi, ~lo) (~lo in [0, 2^30), ~hi in [0, 2^28), else Invalid_argument).
+   For tests that need to reach the counter's wrap. */
+let minter: (~lo: int=?, ~hi: int=?, unit, unit) => t;
 let next: t => t;
 let mk_str: string => t;
 /* Deterministic derivation from a base id. Distinct salts give independent

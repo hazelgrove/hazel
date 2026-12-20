@@ -205,7 +205,8 @@ let gen_label: QCheck.Gen.t(string);
 let gen_exp_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(exp);
 let gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ);
 let gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat);
-let shrink_non_empty_string: QCheck.Shrink.t(string);
+/* A generated name is one character, so it shrinks only to "x". */
+let shrink_ident: QCheck.Shrink.t(string);
 let pat_typ_opt: pat => option(typ);
 let shrink_exp: QCheck.Shrink.t(exp);
 let shrink_pat: QCheck.Shrink.t(pat);
