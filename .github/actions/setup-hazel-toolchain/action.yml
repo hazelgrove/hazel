@@ -38,7 +38,7 @@ runs:
     - name: Compute the switch cache key
       id: opam-key
       shell: bash
-      run: echo "key=${{ runner.os }}-opam-5.4.1-${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml', '.github/opam-repositories.yml', 'scripts/fetch-opam-repositories.sh', 'scripts/opam-repos.sh', 'opam-overlay/**') }}" >> "$GITHUB_OUTPUT"
+      run: echo "key=${{ runner.os }}-${{ runner.arch }}-opam-5.4.1-${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml', '.github/opam-repositories.yml', 'scripts/fetch-opam-repositories.sh', 'scripts/opam-repos.sh', 'opam-overlay/**') }}" >> "$GITHUB_OUTPUT"
 
     # Exact key, no restore-keys: on a miss nothing is restored, and the path is
     # chosen by whether this restore actually succeeded, not by a lookup. A
@@ -87,7 +87,7 @@ runs:
         # Warm start from the newest entry: opam install is incremental.
         # The prefix names the compiler, so an older compiler's switch is never
         # restored over this one.
-        restore-keys: ${{ runner.os }}-opam-5.4.1-
+        restore-keys: ${{ runner.os }}-${{ runner.arch }}-opam-5.4.1-
 
     # On top of the pinned repositories setup-ocaml selected above: Jane
     # Street's repository (v0.18 previews) and opam-overlay/, as in
