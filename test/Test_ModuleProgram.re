@@ -564,7 +564,7 @@ let tests = (
           true,
           List.for_all(
             id =>
-              Id.Map.mem(id, statics.info_map)
+              Id.Map.mem(statics.info_map, id)
               && ModuleProgram.module_of(p, id) == Some("TrapRoom"),
             tile_ids,
           ),

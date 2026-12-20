@@ -503,18 +503,18 @@ let tests = (
         /* a module body whose last member is still being written: retried
            with a hole, which is stripped again */
         List.iter(
-          ((text, printed)) =>
-            check(
-              option(string),
-              text ++ " fast-paths at Mod root",
-              Some(printed),
-              FastParse.of_text(~root=Mod, text) |> Option.map(print_seg),
-            ),
           [
             ("let x = ", "let x ="),
             ("let a = 1;", "let a = 1;"),
             ("let a = 1; let b = ", "let a = 1; let b ="),
           ],
+          ~f=((text, printed)) =>
+          check(
+            option(string),
+            text ++ " fast-paths at Mod root",
+            Some(printed),
+            FastParse.of_text(~root=Mod, text) |> Option.map(~f=print_seg),
+          )
         );
         check(
           bool,
