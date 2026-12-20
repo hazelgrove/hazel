@@ -103,7 +103,13 @@ runs:
     - name: Clear any partial restore
       if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
-      run: rm -rf _opam
+      run: |
+        rm -rf _opam
+        # On persistent self-hosted runners, wipe the previous slow-path opam
+        # root so setup-ocaml and opam-repos.sh start from a clean state.
+        if [ "${{ runner.environment }}" = "self-hosted" ]; then
+          rm -rf "$HOME/.opam"
+        fi
 
     - name: Fetch the pinned opam repositories
       if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
@@ -182,34 +188,41 @@ runs:
     # Only dev and bot-update-deps write, so the daily branch runs cannot evict
     # the entry they all read. Explicit rather than actions/cache's post hook, so
     # only a cleanly installed switch is saved.
-    # Keep the 2 most recently used switches per workspace (touching on hit
-    # above) so a feature branch changing opam deps cannot evict dev's switch.
-    # Cache save errors are non-fatal: the freshly built _opam in $PWD is still
-    # valid for this job.
+    # Only dev and bot-update-deps write/prune the local self-hosted switch
+    # cache (matching actions/cache below), so feature branches can never evict
+    # dev's switch. Stale *.tmp.* directories from cancelled saves are removed
+    # before writing, and any copy error is non-fatal.
     - name: Save the switch environment to local self-hosted cache
       if: >-
         steps.opam-local-cache.outputs.cache-hit != 'true' &&
-        steps.opam-key.outputs.use-local-cache == 'true'
+        steps.opam-key.outputs.use-local-cache == 'true' &&
+        (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/bot-update-deps')
       shell: bash
       run: |
         set -uo pipefail
+        PREFIX="${{ steps.opam-key.outputs.prefix }}"
         DEST="/var/cache/hazel-ci/${{ steps.opam-key.outputs.key }}"
         TMP="${DEST}.tmp.$$"
-        rm -rf "$TMP"
+        trap 'rm -rf "$TMP" 2>/dev/null || true' EXIT
+        # Reap any abandoned *.tmp.* directories left by cancelled jobs for this workspace.
+        for stale in /var/cache/hazel-ci/${PREFIX}*.tmp.*; do
+          [ -e "$stale" ] || continue
+          pid="${stale##*.tmp.}"
+          if ! [[ "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid" 2>/dev/null; then
+            rm -rf "$stale" 2>/dev/null || true
+          fi
+        done
         if cp -a _opam "$TMP" && rm -rf "$DEST" && mv "$TMP" "$DEST"; then
           touch "$DEST" 2>/dev/null || true
-          kept=0
-          while IFS= read -r dir; do
-            [ -n "$dir" ] || continue
-            case "$dir" in *.tmp.*) continue ;; esac
-            kept=$((kept + 1))
-            if [ "$kept" -gt 2 ]; then
-              rm -rf "$dir" 2>/dev/null || true
+          for old in /var/cache/hazel-ci/${PREFIX}*; do
+            [ -e "$old" ] || continue
+            case "$old" in *.tmp.*) continue ;; esac
+            if [ "$old" != "$DEST" ]; then
+              rm -rf "$old" 2>/dev/null || true
             fi
-          done < <(ls -1dt /var/cache/hazel-ci/${{ steps.opam-key.outputs.prefix }}* 2>/dev/null || true)
+          done
         else
           echo "::warning::Failed to save local _opam cache $DEST; continuing with workspace _opam."
-          rm -rf "$TMP" 2>/dev/null || true
         fi
 
     - name: Save the switch environment to cache

@@ -95,12 +95,13 @@ jobs:
             }
 
   # Prefer online, idle self-hosted `batcat` Linux ARM64 runners for same-repo
-  # runs when enough idle runners exist to run every enabled check in parallel,
-  # automatically falling back to GitHub's `ubuntu-24.04-arm` whenever `batcat`
-  # is offline, busy, under-capacity (including `dev`/`merge_group` runs with
-  # Full tests enabled, which also keeps GitHub's fallback `_opam` cache warm),
-  # or when RUNNER_CHECK_TOKEN is unset or fails. Fork pull requests run via
-  # fork-ci.yml and never call this job.
+  # Static and Fast checks when enough idle runners exist to run them in
+  # parallel (1 for draft PRs, 2 otherwise), falling back to GitHub's
+  # `ubuntu-24.04-arm` whenever `batcat` is offline, busy, under-capacity, or
+  # RUNNER_CHECK_TOKEN is unset or fails. Full tests always stays on
+  # `ubuntu-24.04-arm` (keeping the hosted fallback cache warm on `dev`), while
+  # Static/Fast on `dev` keep `batcat`'s local switch caches warm. Fork PRs run
+  # via fork-ci.yml and never call this job.
   choose-runner:
     name: Choose runner
     needs: classify
@@ -119,16 +120,12 @@ jobs:
         env:
           RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
           RUN_STATIC: ${{ needs.classify.outputs.run-static != 'false' }}
-          RUN_FULL: ${{ github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
         with:
           script: |
             const fallback = JSON.stringify(['ubuntu-24.04-arm']);
             const requiredLabels = ['self-hosted', 'linux', 'arm64', 'batcat'];
             const selfHosted = JSON.stringify(['self-hosted', 'Linux', 'ARM64', 'batcat']);
-            const needed =
-              (process.env.RUN_STATIC === 'true' ? 1 : 0) +
-              1 +
-              (process.env.RUN_FULL === 'true' ? 1 : 0);
+            const needed = (process.env.RUN_STATIC === 'true' ? 1 : 0) + 1;
             const token = process.env.RUNNER_CHECK_TOKEN;
             if (!token) {
               core.info('RUNNER_CHECK_TOKEN is not set; using GitHub ubuntu-24.04-arm.');

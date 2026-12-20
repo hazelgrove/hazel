@@ -50,9 +50,11 @@ on:
         default: true
       runs-on:
         description: >
-          JSON array of runner labels for Static checks, Fast checks, and Full
-          tests. Defaults to GitHub's ubuntu-24.04-arm so fork-ci.yml and
-          pre-land-full-tests.yml never run on self-hosted runners.
+          JSON array of runner labels for Static checks and Fast checks.
+          Defaults to GitHub's ubuntu-24.04-arm so fork-ci.yml and
+          pre-land-full-tests.yml never run on self-hosted runners. Full tests
+          always runs on ubuntu-24.04-arm so dev keeps the hosted fallback
+          switch cache warm.
         type: string
         default: '["ubuntu-24.04-arm"]'
     secrets:
@@ -170,7 +172,7 @@ jobs:
   Full:
     name: Full tests
     if: ${{ inputs.run-full }}
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: ubuntu-24.04-arm
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 90
     permissions:
