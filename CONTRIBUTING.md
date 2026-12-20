@@ -153,35 +153,42 @@ Unit-test coverage can't see what a person exercises in the editor. To get cover
 
 ## Continuous Integration
 
-Five workflows run against `hazelgrove/hazel`. You can view them in the [Actions
-tab on Github](https://github.com/hazelgrove/hazel/actions).
+The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
+GitHub](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on **every branch push**, when a same-repo draft
-PR is marked ready for review, and in the merge queue. It calls
-`.github/workflows/checks.yml`, which defines three checks that run in parallel:
+`.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
+in the merge queue. It calls `.github/workflows/checks.yml`, which defines three
+checks that run in parallel:
 
-- **Static checks** — formatting and the strict-warning gate (`make ci-check`).
-  Skipped on draft PRs and run when a PR is marked ready for review.
-- **Fast checks** — the suite under alcotest's `-q` filter, which skips the
-  `Slow`-tagged cases, plus the Codecov upload of that run's coverage. Always
-  runs, including on draft PRs.
-- **Full tests** — the full suite including the `Slow` QCheck property tests.
-  Runs only in the merge queue (`merge_group`) and on `dev` so active feature
-  branches do not saturate the runner limit.
+- **Static checks** — `scripts/check-interfaces.sh`, formatting and
+  `make ci-check`, a `release`-profile build where unused variables and the like
+  are errors (under `dev` they are warnings).
+- **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
+  properties), plus the Codecov upload.
+- **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
+  queue didn't already pass the commit), to spare the runner limit, or on demand
+  via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so
+  run `make test` locally for that signal earlier.
 
-`Full tests` takes an order of magnitude longer than `Fast checks`, because the
-`Slow`-tagged cases are the large majority of the suite's runtime. If you want
-that signal before opening a PR, run `make test` locally.
+Each check runs once per commit: one whose latest completed, non-skipped run on
+the commit passed is skipped, and the run's **Plan checks** job logs which. Only
+the latest completed, non-skipped run of each check counts, so an older pass
+never hides a newer failure, while a skipped run neither passes nor hides an
+earlier pass. Only *completed* passes are reused: a run still in progress
+elsewhere (say, the merge queue's run of the commit that is about to land on
+`dev`) is neither waited for nor counted, so unless the commit already has a
+latest completed pass, the check runs here too. "Re-run all jobs"
+runs everything again, for failures outside the code such as the network. The
+rules are in `.github/scripts/plan-checks.js`, tested by
+`node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
+results are in each job's summary.
 
-`Fast checks` and `Full tests` render a table of results into their own job summary, reachable from
-the run page. They deliberately create no `Test Report` check of their own: a
-check run belongs to a commit rather than to a workflow, and GitHub picks which
-of the commit's check suites it joins, which used to file the test results under
-`Deploy branch preview`.
+Static and Fast checks run on the self-hosted `batcat` ARM64 runners when enough
+of them are idle, and otherwise on GitHub's `ubuntu-24.04-arm`; Full tests,
+fork PRs and pre-land runs always use `ubuntu-24.04-arm`.
 
-`.github/workflows/fork-ci.yml` runs the same checks for **pull requests
-from forks**, which push no branch here and so never reach `ci.yml`. It skips
-only the Codecov upload, since a fork gets no secrets.
+`.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
+forks**, without the Codecov upload (forks get no secrets).
 
 `.github/workflows/deploy.yml` runs on **every branch push** and builds in
 `release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
