@@ -55,5 +55,80 @@ let tests = (
         ),
       )
     ),
-  ],
+    test_case("sum constructors named like base types", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type V = + Int(Int) + Bool(Bool) + Nil in\nlet v : V = Int(3) in\ncase v\n| Int(n) => n\n| Bool(_) => 0\n| Nil => 0\nend",
+        ),
+      )
+    ),
+    test_case("bare base-type-named sum constructor", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count("type V = + Int + Nil in\nlet v : V = Int in\nv == Int"),
+      )
+    ),
+  ]
+  /* Every base-type token (atoms, Void, Drv quote types) goes through
+     the same BaseAtom path, so pin them all, bare and applied. */
+  @ List.map(
+      ~f=
+        tok =>
+          test_case(
+            "sum constructor named " ++ tok,
+            `Quick,
+            () => {
+              check(
+                int,
+                "bare: no static errors",
+                0,
+                error_count(
+                  Printf.sprintf(
+                    "type V = + %s + Nil in\nlet v : V = %s in\nv == %s",
+                    tok,
+                    tok,
+                    tok,
+                  ),
+                ),
+              );
+              check(
+                int,
+                "applied: no static errors",
+                0,
+                error_count(
+                  Printf.sprintf(
+                    "type V = + %s(Int) + Nil in\nlet v : V = %s(3) in\ncase v\n| %s(n) => n\n| Nil => 0\nend",
+                    tok,
+                    tok,
+                    tok,
+                  ),
+                ),
+              );
+            },
+          ),
+      Language.BaseAtom.base_typs,
+    )
+  /* Only a bare base-type token names a constructor: parenthesized or
+     compound types in a sum entry must stay BadEntry, not quietly become
+     constructor `Int`. */
+  @ List.map(
+      ~f=
+        entry =>
+          test_case(
+            "non-name sum entry " ++ entry ++ " is an error", `Quick, () =>
+            check(
+              bool,
+              "has static errors",
+              true,
+              error_count(Printf.sprintf("type V = + %s + Nil in\n?", entry))
+              > 0,
+            )
+          ),
+      ["(Int)", "[Int]", "(Int)(Bool)", "(Int, Bool)"],
+    ),
 );
