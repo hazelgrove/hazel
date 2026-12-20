@@ -34,7 +34,7 @@ module Model = {
 
   let equal = phys_equal;
 
-  let load = () => {model: Logged.Model.load()};
+  let load = () => { model: Logged.Model.load() };
 };
 
 module Update = {
@@ -65,7 +65,7 @@ module Update = {
       | Some(good_model) =>
         clear_last_exception();
         clear_current_exception();
-        Model.{model: good_model} |> Updated.return_quiet;
+        Model.{ model: good_model } |> Updated.return_quiet;
       | None =>
         /* No known-good state (e.g. first render crashed).
            Redirect to #debug so the user can reset. */
@@ -192,7 +192,7 @@ module View = {
                               "hsod-button",
                               "hsod-button-primary",
                             ]),
-                            Attr.on_click(_ => inject_backtrack),
+                            Attr.on_click_js_of_ocaml(_ => inject_backtrack),
                           ],
                           [Node.text("Revert to previous state")],
                         ),
@@ -200,7 +200,7 @@ module View = {
                           ~attrs=[
                             Attr.create("type", "button"),
                             Attr.class_("hsod-button"),
-                            Attr.on_click(_ => inject_rethrow),
+                            Attr.on_click_js_of_ocaml(_ => inject_rethrow),
                           ],
                           [Node.text("Rethrow exception")],
                         ),

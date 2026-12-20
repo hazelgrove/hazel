@@ -27,7 +27,7 @@ let tests = (
 
             let model_string =
               switch (model) {
-              | {term: Tuple(_), _} =>
+              | { term: Tuple(_), _ } =>
                 Printer.of_segment(exp_to_segment(model))
               | _ => "(" ++ Printer.of_segment(exp_to_segment(model)) ++ ")"
               };
