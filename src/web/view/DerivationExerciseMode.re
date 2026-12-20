@@ -48,6 +48,7 @@ module Model = {
     spec: DerivationExercise.spec,
     editors: DerivationExercise.p(Editor.t),
     cells: DerivationExercise.stitched(CellEditor.Model.t),
+    probe_edit: bool,
     verified_tree: DrvGrading.VerifiedTree.t,
     pos: DerivationExercise.pos,
     editing_flags,
@@ -72,6 +73,7 @@ module Model = {
       spec,
       editors,
       cells,
+      probe_edit: false,
       verified_tree,
       editing_flags: editing_flags_false,
     };
@@ -281,6 +283,16 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
+    | Editor(
+        pos,
+        MainEditor(Perform(Probe(ShowSteps(_) | HideSteps))) as action,
+      ) =>
+      let cell = DerivationExercise.get_stitched(pos, model.cells);
+      let* cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: DerivationExercise.put_stitched(pos, model.cells, cell),
+      };
     | Editor(pos, MainEditor(action))
         when Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model) =>
       let editor =
@@ -295,6 +307,7 @@ module Update = {
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
+        probe_edit: CellEditor.Model.is_probe_action(action),
         pos,
         editors:
           DerivationExercise.put_main_editor(
@@ -328,7 +341,12 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
-    | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
+    | Editor(
+        pos,
+        ResultAction(
+          UpdateResult(_) | ProbeStepperAction(_) | ProbeStepperFocus(_),
+        ) as action,
+      ) =>
       let cell = DerivationExercise.get_stitched(pos, model.cells);
       let* new_cell = CellEditor.Update.update(~settings, action, cell);
       {
@@ -387,15 +405,12 @@ module Update = {
           (
             try({
               let cell = DerivationExercise.get_stitched(pos, model.cells);
-              {
-                editor: {
-                  editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                },
-                result: cell.result,
-              };
+              CellEditor.Model.with_stitched_editor(
+                ~is_edited,
+                ~probe_edit=model.probe_edit,
+                editor,
+                cell,
+              );
             }) {
             | Invalid_argument(_)
             | Stdlib.Not_found =>
@@ -445,7 +460,12 @@ module Update = {
        statics to take */
     let editors: DerivationExercise.eds = {
       let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
+        Editor.Update.calculate(
+          ~settings,
+          ~autoprobe_mode,
+          ~test_drawers=true,
+          ~is_edited,
+        );
       {
         ...model.editors,
         prelude:
@@ -510,6 +530,7 @@ module Update = {
       ...model,
       editors,
       cells,
+      probe_edit: false,
       verified_tree,
     };
   };

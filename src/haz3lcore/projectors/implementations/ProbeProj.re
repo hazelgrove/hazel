@@ -24,6 +24,10 @@ type probe_model = {
   /* dbl-click toggles the auto rendering back to the text view */
   [@default false]
   rich_off: bool,
+  /* made by the ⇓ toggle: marks its probe through a pin, step-into or
+     reload (ProjectorInfo.is_program_value) */
+  [@default false]
+  bare: bool,
 };
 
 let init_probe_model: probe_model = {
@@ -32,7 +36,18 @@ let init_probe_model: probe_model = {
   dropdown_redraw: 0,
   auto_rich: false,
   rich_off: false,
+  bare: false,
 };
+
+/* the ⇓ probe: an open drawer, marked bare */
+let tail_model: string =
+  {
+    ...init_probe_model,
+    drawer_mode: true,
+    bare: true,
+  }
+  |> sexp_of_probe_model
+  |> Sexplib.Sexp.to_string;
 
 /* Any deserialization failure resets to defaults (transient UI state). */
 let probe_model_of_sexp = sexp =>
@@ -45,6 +60,13 @@ let probe_model_of_sexp = sexp =>
     print_endline("probe_model_of_sexp: malformed payload: " ++ msg);
     init_probe_model;
   | exception _ => init_probe_model
+  };
+
+/* the ⇓ probe's model, whatever local state it has picked up since */
+let is_bare = (model: string): bool =>
+  switch (Sexplib.Sexp.of_string(model)) {
+  | sexp => probe_model_of_sexp(sexp).bare
+  | exception _ => false
   };
 
 /* `^^probe@<rid>` trigger-option mapping: a pin whose model selects
@@ -232,6 +254,22 @@ module Settings = {
    * dispatch a global Settings update. */
   let on_sticky_toggle: ref(unit => Virtual_dom.Vdom.Effect.t(unit)) =
     ref(_ => Virtual_dom.Vdom.Effect.Ignore);
+
+  /* probe views are cached against [version]: a bump redraws them */
+  let redraw = () => version := version^ + 1;
+
+  /* drawers print values at the editor's visible width */
+  let set_drawer_width = (width: int) =>
+    if (width != s^.drawer.width) {
+      s :=
+        {
+          ...s^,
+          drawer: {
+            width: width,
+          },
+        };
+      redraw();
+    };
 
   let set_sticky = (b: bool) => {
     sticky := b;
@@ -746,6 +784,12 @@ let value_view =
       Attr.on_double_click(_ =>
         ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)
       ),
+      /* a drawer's value is selectable: a double click is still the
+         toggle above, not a word's selection */
+      Attr.on_mousedown(evt => {
+        let clicks: int = Js.Unsafe.coerce(evt)##.detail;
+        clicks > 1 ? Effect.Prevent_default : Effect.Ignore;
+      }),
       /* Suppress the native menu (Ctrl is the escape hatch to it). */
       Attr.on_contextmenu(evt =>
         Key.ctrl_held(evt)
@@ -1048,6 +1092,21 @@ let step_into_action = (ctx: probe_ctx, sample: Sample.t, ap_id: Id.t) =>
     ],
   );
 
+let show_steps_action = (ctx: probe_ctx, sample: Sample.t) =>
+  div(
+    ~attrs=[
+      Attr.classes(["action-item", "show-steps-action"]),
+      Attr.on_pointerdown(_ =>
+        Effect.Many([
+          Effect.Stop_propagation,
+          ctx.local(SetDropdown(None)),
+          ctx.parent(Probe(ShowSteps(Sample.ref_of_sample(sample)))),
+        ])
+      ),
+    ],
+    [text("Show steps")],
+  );
+
 let rich_probe_action =
     (ctx: probe_ctx, sample: Sample.t, r: packed_renderer): Node.t => {
   let is_active = ctx.active_renderer_id == Some(r.id);
@@ -1088,6 +1147,16 @@ let sample_primary_actions =
     )
     : list(Node.t) => {
   let rich_items = include_rich ? rich_probe_items(ctx, sample) : [];
+  /* a variable's or pattern's steps are just its value */
+  let steps =
+    switch (ctx.statics) {
+    | InfoExp({user_term: {term: Var(_), _}, _}) =>
+      Sample.equal_origin(sample.origin, FailedTest)
+    | InfoExp(_) => true
+    | _ => false
+    };
+  let rich_items =
+    steps ? rich_items @ [show_steps_action(ctx, sample)] : rich_items;
   switch (ctx.ap_id) {
   | Some(ap_id) =>
     [pin_action(ctx, sample)]
@@ -1318,17 +1387,19 @@ let sample_context_sections =
 };
 
 let sample_context_menu =
-    (~show_env, ~drawer, ctx: probe_ctx, view_seg, sample: Sample.t)
-    : list(Node.t) => {
+    (~show_env, ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) => {
   let (has_env, has_call, nodes) =
     sample_context_sections(ctx, view_seg, sample);
-  /* In drawer mode `.below-wrapper`'s overflow would clip the menu, so promote it to a FloatingElement (position:fixed, tracked to its anchor). */
-  let floating = drawer && show_env;
+  /* An open menu floats (FloatingElement: position:fixed, tracked to its
+     sample) so no container clips it, and flips above or left when
+     there's no room. */
+  let floating = show_env;
   let float_attrs =
     floating
       ? [
         Attr.create("data-float-anchor-class", "sample"),
         Attr.create("data-float-anchor-edge", "bottom"),
+        Attr.create("data-float-flip", ""),
         Attr.create("data-float-local-top", "0"),
         Attr.create("data-float-local-left", "3"),
         /* Start hidden; update_all() positions + reveals after measuring. */
@@ -1404,6 +1475,8 @@ let sample_view =
     ~attrs=[
       Attr.classes(sample_classes),
       Attr.create("data-sample-id", string_of_int(sample.id)),
+      ...Sample.equal_origin(sample.origin, FailedTest)
+           ? [Attr.title("Failed test. Right-click to show steps.")] : [],
     ],
     [
       value_view(
@@ -1419,14 +1492,7 @@ let sample_view =
     @ pin_view(ctx, sample)
     @ (
       render_dropdown
-        ? sample_context_menu(
-            ~show_env,
-            ~drawer=display == Block,
-            ctx,
-            view_seg,
-            sample,
-          )
-        : []
+        ? sample_context_menu(~show_env, ctx, view_seg, sample) : []
     ),
   );
 };
@@ -1729,7 +1795,9 @@ let key_handler =
   | D("Escape") when key.shift == Down =>
     blur_to_editor();
     Many([local(ResetSettings), parent(SampleFocus(Reset))]);
-  | D("Escape") when drawer_mode_active =>
+  | D("Escape") when Option.is_some(ctx.p_info.stepping) =>
+    Many([parent(Probe(HideSteps)), Stop_propagation, Prevent_default])
+  | D("Escape") when drawer_mode_active && !ctx.p_info.program_value =>
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
   | D("Escape") =>
     blur_to_editor();
@@ -1823,6 +1891,12 @@ let key_handler =
   | D("/") =>
     /* Toggle sticky mode (web/Settings owns it). */
     Many([Settings.on_sticky_toggle^(), Stop_propagation, Prevent_default])
+  /* text selected in the value: the browser copies it */
+  | D("c" | "C")
+      when
+        (Key.meta_held(evt) || Key.ctrl_held(evt))
+        && JsUtil.selection_in_focus() =>
+    Stop_propagation
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
@@ -2065,7 +2139,8 @@ let live_offside_view =
   let base_classes =
     ["live-offside", settings.window |> Sample.Window.show_mode]
     @ (Settings.sticky^ ? ["sticky"] : [])
-    @ (scrollable ? ["drawer-overflow"] : []);
+    @ (scrollable ? ["drawer-overflow"] : [])
+    @ (ctx.p_info.program_value ? ["program-value"] : []);
   /* on_close is a thunk: a bare local(SetDropdown(None)) would fire every render. */
   SampleMenuListener.sync(
     ~menu_open=Settings.open_dropdown^ != None,
@@ -2213,6 +2288,113 @@ let rich_drawer_view =
     @ [content],
   );
 
+/* A stepping drawer: the stepper in place of the samples. */
+/* a drawer the web layer fills keeps every click: the editor below would
+   take the pointer, or the probe's wrapper move the caret */
+let keep_clicks = [
+  Attr.on_pointerdown(_ => Effect.Stop_propagation),
+  Attr.on_mousedown(_ => Effect.Stop_propagation),
+  Attr.on_pointerup(_ => Effect.Stop_propagation),
+  Attr.on_mouseup(_ => Effect.Stop_propagation),
+  Attr.on_click(_ => Effect.Stop_propagation),
+  Attr.on_double_click(_ => Effect.Stop_propagation),
+  /* mouse state is global: a press on a step reads to the editor below as
+     its own drag, and the moves that follow would select there */
+  Attr.on_mousemove(_ => Effect.Stop_propagation),
+  Attr.on_contextmenu(_ =>
+    Effect.Many([Effect.Stop_propagation, Effect.Prevent_default])
+  ),
+];
+
+let steps_drawer_view = (~parent, ~drawers: View.drawers, info: info): Node.t =>
+  div(
+    ~attrs=
+      [
+        Attr.classes(["steps-drawer"]),
+        Attr.create("data-drawer-id", Id.to_string(info.id)),
+      ]
+      @ keep_clicks,
+    /* the stepper's own toggle closes it; until it's up, this does */
+    switch (drawers.steps(info.id)) {
+    | Some(stepper) => [stepper]
+    | None => [
+        div(
+          ~attrs=[
+            Attr.classes(["rich-drawer-close"]),
+            Attr.title("Close steps (Esc)"),
+            Attr.on_click(_ => parent(Probe(HideSteps))),
+          ],
+          [text("×")],
+        ),
+        div(
+          ~attrs=[Attr.classes(["steps-pending"])],
+          [text("Stepping…")],
+        ),
+      ]
+    },
+  );
+
+let failed_test_view = (~parent, ~drawers, info: info): View.t => {
+  let samples =
+    Option.value_map(info.dynamics, ~default=[], ~f=(d: Dynamics.Info.t) =>
+      d.samples
+    );
+  let open_ = Option.is_some(info.stepping);
+  let marker =
+    ListUtil.last_opt(samples)
+    |> Option.map(~f=latest => {
+         let count = List.length(samples);
+         let runs = count == 1 ? "run" : "runs";
+         let count_label =
+           string_of_int(count)
+           ++ (count >= Sample.Map.max_failed_runs ? "+" : "");
+         let label = "✗ failed (" ++ count_label ++ " " ++ runs ++ ")";
+         let toggle = () =>
+           parent(
+             Probe(
+               open_ ? HideSteps : ShowSteps(Sample.ref_of_sample(latest)),
+             ),
+           );
+         Node.button(
+           ~attrs=[
+             Attr.type_("button"),
+             Attr.classes(["failed-test-chip"]),
+             Attr.create("aria-expanded", string_of_bool(open_)),
+             Attr.title(
+               open_
+                 ? "Close failed test replay"
+                 : "Replay the latest recorded failure",
+             ),
+             Attr.on_pointerdown(_ => Effect.Stop_propagation),
+             Attr.on_mousedown(_ => Effect.Stop_propagation),
+             Attr.on_keydown(evt =>
+               switch (Key.mk(KeyDown, evt).key) {
+               | D("Enter" | " ") =>
+                 Effect.Many([
+                   Effect.Stop_propagation,
+                   Effect.Prevent_default,
+                   toggle(),
+                 ])
+               | D(_)
+               | U(_) => Effect.Ignore
+               }
+             ),
+             Attr.on_click(_ =>
+               Effect.Many([Effect.Stop_propagation, toggle()])
+             ),
+           ],
+           [text(label)],
+         );
+       });
+  {
+    inline: Node.div([]),
+    overlay: None,
+    offside: marker,
+    below: open_ ? Some(steps_drawer_view(~parent, ~drawers, info)) : None,
+    error: false,
+  };
+};
+
 /* Rows the active rich renderer wants in the drawer, when it applies to
  * the indicated value. */
 let rich_drawer_rows = (model: probe_model, info: info): option(int) => {
@@ -2304,7 +2486,7 @@ module M: Projector = {
       keyboard: None,
     };
 
-  let placeholder = (model: model, info) =>
+  let placeholder_samples = (model: model, info) =>
     if (model.drawer_mode) {
       let rows =
         switch (rich_drawer_rows(model, info)) {
@@ -2317,6 +2499,15 @@ module M: Projector = {
       };
     } else {
       ProjectorCore.Shape.default;
+    };
+
+  let placeholder = (model: model, info: info) =>
+    switch (info.stepping) {
+    /* uncapped: steps are worked through, so the drawer opens to the
+       whole trace instead of scrolling inside itself */
+    | Some(_) => DrawerFit.shape(info.drawer_rows, info.id)
+    | None when info.test_drawer => ProjectorCore.Shape.default
+    | None => placeholder_samples(model, info)
     };
 
   let update = (model: model, info: info, a: action): model => {
@@ -2458,9 +2649,9 @@ module M: Projector = {
 
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view =
+  let probe_view =
       (
-        {info, local, parent, view_seg, model, status, _}:
+        {info, local, parent, view_seg, drawers, model, status, _}:
           View.args(model, action),
       ) => {
     let settings = Settings.s^;
@@ -2470,9 +2661,11 @@ module M: Projector = {
      * The focusable .live-offside always goes wherever the samples live. */
     let data_opt =
       prepare_offside(info, local, parent, ~settings, ~sort, ~model);
-    let drawer = model.drawer_mode;
+    let stepping = Option.is_some(info.stepping);
+    let drawer = model.drawer_mode || stepping;
     let offside_main =
       switch (data_opt, drawer) {
+      | (_, true) when info.program_value => Node.div([])
       | (None, _) => empty_view(~id=info.id, ~settings)
       | (Some(data), false) =>
         /* rich content embeds inside each sample chip (value_view);
@@ -2491,44 +2684,50 @@ module M: Projector = {
     /* Content taller than the drawer cap → the drawer scrolls; gates the
      * wrapper's scroll-affordance fade and the rich view's overflow clip. */
     let drawer_overflow =
-      drawer
-      && (
-        switch (rich_drawer_rows(model, info)) {
-        | Some(n) => n > DrawerHeight.max_rows
-        | None => DrawerHeight.content_rows(info) > DrawerHeight.max_rows
-        }
-      );
+      switch (info.stepping) {
+      | Some(_) => false
+      | None =>
+        drawer
+        && (
+          switch (rich_drawer_rows(model, info)) {
+          | Some(n) => n > DrawerHeight.max_rows
+          | None => DrawerHeight.content_rows(info) > DrawerHeight.max_rows
+          }
+        )
+      };
     /* In drawer mode an active rich renderer replaces the sample view in
      * the drawer itself; the anchored modal overlay is inline-mode only
      * (anchored to the nav-bar stub, it renders detached/clipped). */
     let rich_drawer =
-      drawer
-      && (
-        switch (rich_drawer_rows(model, info)) {
-        | Some(n) => n > inline_rows_cap
-        | None => false
-        }
-      )
-        ? rich_content(
-            ~settings,
-            model,
-            info,
-            ~local,
-            ~parent,
-            ~view_seg,
-            ~sort,
+      stepping
+        ? Some(steps_drawer_view(~parent, ~drawers, info))
+        : drawer
+          && (
+            switch (rich_drawer_rows(model, info)) {
+            | Some(n) => n > inline_rows_cap
+            | None => false
+            }
           )
-          |> Option.map(~f=content =>
-               rich_drawer_view(
-                 ~local,
-                 ~overflowing=drawer_overflow,
-                 /* auto-rich (no explicit renderer) has nothing to close:
-                    dismissal would just re-trigger */
-                 ~closable=model.active_renderer != None,
-                 content,
-               )
-             )
-        : None;
+            ? rich_content(
+                ~settings,
+                model,
+                info,
+                ~local,
+                ~parent,
+                ~view_seg,
+                ~sort,
+              )
+              |> Option.map(~f=content =>
+                   rich_drawer_view(
+                     ~local,
+                     ~overflowing=drawer_overflow,
+                     /* auto-rich (no explicit renderer) has nothing to close:
+                        dismissal would just re-trigger */
+                     ~closable=model.active_renderer != None,
+                     content,
+                   )
+                 )
+            : None;
     /* the anchored modal is retired: small rich views replace the
        offside row, big ones live in the drawer */
     let modal_nodes = [];
@@ -2545,8 +2744,14 @@ module M: Projector = {
       overlay: None,
       offside: Some(offside_node),
       below:
-        switch (data_opt, drawer) {
-        | (Some(data), true) =>
+        switch (
+          data_opt,
+          drawer,
+          info.program_value ? drawers.stopped(info.id) : None,
+        ) {
+        /* the program stopped short of the ⇓ probe: how far it got */
+        | (_, true, Some(stopped)) => Some(stopped)
+        | (Some(data), true, _) =>
           Some(
             live_offside_view(
               ~display=Block,
@@ -2565,4 +2770,8 @@ module M: Projector = {
       error: false,
     };
   };
+
+  let view = ({info, parent, drawers, _} as args: View.args(model, action)) =>
+    info.test_drawer
+      ? failed_test_view(~parent, ~drawers, info) : probe_view(args);
 };

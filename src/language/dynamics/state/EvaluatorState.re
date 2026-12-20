@@ -46,7 +46,13 @@ type t = {
 and incr_eval = IncrEval.t(t);
 
 type effect =
-  | RecordTest(TestMap.instance_report)
+  | RecordTest({
+      exp: DHExp.t,
+      predicate: DHExp.t,
+      result: DHExp.t,
+      status: TestStatus.t,
+      hint: string,
+    })
   | RecordStackFrame(option(string), option(DHExp.t), option(Id.t)) /* (fn_name, arg_value, fn_def_id) */
   /* A pattern was matched against a value during evaluation. Carries the
    * pat and rhs so the incremental evaluator can decide which body-scoped
@@ -104,7 +110,11 @@ let append = (base: t, ext: t): t => {
           | Some(l) => l
           | None => []
           };
-        Id.Map.set(acc, ~key=id, ~data=samples @ existing);
+        Id.Map.set(
+          acc,
+          ~key=id,
+          ~data=Sample.Map.cap_failed_runs(samples @ existing),
+        );
       },
     );
   let tests =
@@ -200,15 +210,6 @@ let update =
       (env: Environment.t(Exp.t), d: DHExp.t): Sample.Env.elided_value =>
     Sample.Env.elide(env, d);
 
-  let add_test = (state: t, instance_report: TestMap.instance_report) => {
-    ...state,
-    tests:
-      TestMap.extend(
-        (DHExp.rep_id(instance_report.exp), instance_report),
-        state.tests,
-      ),
-  };
-
   let add_theorem = ({theorems, _} as es, id, name, env, goal) => {
     {
       ...es,
@@ -250,10 +251,43 @@ let update =
             | None => state
             };
           (CallStack.add_entry(call_stack, frame), state);
-        | RecordTest(instance_report) => (
+        | RecordTest({exp, predicate, result, status, hint}) =>
+          let id = DHExp.rep_id(exp);
+          let predicate_id = DHExp.rep_id(predicate);
+          let state =
+            switch (
+              status,
+              Id.Map.find(eval_info.failed_test_targets, predicate_id),
+            ) {
+            | (Fail, Some(spec)) =>
+              let step = state.step_count;
+              let sample =
+                Sample.mk(
+                  ~origin=FailedTest,
+                  ~step_start=step,
+                  ~step_end=step,
+                  predicate_id,
+                  result,
+                  env,
+                  call_stack,
+                  spec,
+                );
+              record_event(state, ObsTrace.Minted(sample));
+            | (Fail, None)
+            | (Pass | Indet, _) => state
+            };
+          let report: TestMap.instance_report = {
+            exp,
+            status,
+            hint,
+          };
+          (
             call_stack,
-            add_test(state, instance_report),
-          )
+            {
+              ...state,
+              tests: TestMap.extend((id, report), state.tests),
+            },
+          );
         | RecordPatMatch({samples: sample_closures, _}) =>
           /* Pattern probes are recorded at the current step, then we
            * increment to ensure patterns don't share step boundaries

@@ -3,7 +3,7 @@ open Virtual_dom.Vdom;
 open Node;
 open Poly;
 // open ExplainThisUpdate;
-// open Util;
+open Util;
 /* The exercises mode interface for a single exercise. Composed of multiple editors and results. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
@@ -16,6 +16,7 @@ module Model = {
          2. The editors need to be `stitched` together before any cell calculations can be done */
     editors: Tutorial.p(Editor.t),
     cells: Tutorial.stitched(CellEditor.Model.t),
+    probe_edit: bool,
   };
   let of_spec = (~settings as _, ~instructor_mode as _: bool, spec) => {
     let editors =
@@ -34,6 +35,7 @@ module Model = {
       spec,
       editors,
       cells,
+      probe_edit: false,
     };
   };
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -111,6 +113,16 @@ module Update = {
           show_report: model.editors.show_report,
         },
       })
+    | Editor(
+        pos,
+        MainEditor(Perform(Probe(ShowSteps(_) | HideSteps))) as action,
+      ) =>
+      let cell = Tutorial.get_stitched(pos, model.cells);
+      let* cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: Tutorial.put_stitched(pos, model.cells, cell),
+      };
     | Editor(pos, MainEditor(action))
         when Tutorial.is_editable(pos, ~instructor_mode) =>
       // Redirect to editors
@@ -130,6 +142,7 @@ module Update = {
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
+        probe_edit: CellEditor.Model.is_probe_action(action),
         editors:
           Tutorial.put_main_editor(
             ~selection=pos,
@@ -142,7 +155,11 @@ module Update = {
             model.cells,
             {
               ...cell,
-              editor: new_code_editor,
+              /* The source lives in editors. Keep the cell’s selection until stitching. */
+              editor: {
+                ...new_code_editor,
+                editor: cell.editor.editor,
+              },
             },
           ),
       };
@@ -217,6 +234,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~measured_drawers=Id.Map.empty,
         ~is_edited,
         ~schedule_action,
         model: Model.t,
@@ -236,18 +254,16 @@ module Update = {
     let cells =
       Tutorial.map2_stitched(
         (pos, {term, editor}: Tutorial.TermItem.t, cell: CellEditor.Model.t) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          CellEditor.Model.with_stitched_editor(
+            ~is_edited,
+            ~probe_edit=model.probe_edit,
+            editor,
+            cell,
+          )
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
+               ~measured_drawers,
                ~is_edited,
                ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
@@ -284,7 +300,12 @@ module Update = {
        statics to take */
     let editors: Tutorial.p('a) = {
       let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
+        Editor.Update.calculate(
+          ~settings,
+          ~autoprobe_mode,
+          ~test_drawers=true,
+          ~is_edited,
+        );
       {
         id: model.editors.id,
         title: model.editors.title,
@@ -318,6 +339,7 @@ module Update = {
       spec: model.spec,
       editors,
       cells,
+      probe_edit: false,
     };
   };
 };

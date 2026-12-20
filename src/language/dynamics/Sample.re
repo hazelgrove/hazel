@@ -1,11 +1,19 @@
 open Util;
 
 /* Specifies which environment bindings to capture for a sample.
- * This could be extended to specify other aspects of capture. */
+ * [full]: keep function values too, which a stepper needs; otherwise
+ * they are elided as opaque to keep samples small. */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
-type capture_spec = {refs: Binding.s};
+type capture_spec = {
+  refs: Binding.s,
+  [@default false]
+  full: bool,
+};
 
-let empty_capture_spec: capture_spec = {refs: []};
+let empty_capture_spec: capture_spec = {
+  refs: [],
+  full: false,
+};
 
 /* Maps expression/pattern IDs to their capture specifications.
  * Presence in this map means "collect a sample when evaluated". */
@@ -58,16 +66,74 @@ module Env = {
   /* Selectively elide dynamic information not currently
    * being used in the live probe UI, for (putative, unbenchmarked)
    * performance purposes for worker de/serialization */
-  let elide = (env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
-    switch ((d |> DHExp.strip_ascriptions).term) {
+  let elide =
+      (
+        ~full=false,
+        ~preserve_ascriptions=false,
+        env: Environment.t(Exp.t),
+        d: DHExp.t,
+      )
+      : elided_value => {
+    let visible = preserve_ascriptions ? d : DHExp.strip_ascriptions(d);
+    let capture = (): elided_value => Val(Substitution.in_exp(env, visible));
+    switch (visible.term) {
     | Fun(_)
     | FixF(_)
     | Closure(_)
-    | BuiltinFun(_) => Opaque
-    | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
+    | BuiltinFun(_) => full ? capture() : Opaque
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => capture()
     };
+  };
 
-  let mk_entry = (env: Environment.t(Exp.t), {name, id, _}: Binding.t) =>
+  let mk_entry =
+      (
+        ~full=false,
+        ~preserve_ascriptions=false,
+        env: Environment.t(Exp.t),
+        {name, id, _}: Binding.t,
+      ) =>
     switch (Environment.lookup(env, name)) {
     | Some(d) =>
       let binding =
@@ -77,13 +143,22 @@ module Env = {
         };
       Some({
         binding,
-        value: elide(env, d),
+        value: elide(~full, ~preserve_ascriptions, env, d),
       });
     | None => None
     };
 
-  let filter = (env: Environment.t(Exp.t), bound_in: Binding.s) =>
-    List.filter_map(~f=mk_entry(env), bound_in);
+  let filter =
+      (
+        ~full=false,
+        ~preserve_ascriptions=false,
+        env: Environment.t(Exp.t),
+        bound_in: Binding.s,
+      ) =>
+    List.filter_map(
+      ~f=mk_entry(~full, ~preserve_ascriptions, env),
+      bound_in,
+    );
 
   /* Remove opaque values (like function literals) from environment entries */
   let remove_opaques: list(entry) => list(entry) =
@@ -98,6 +173,7 @@ module Env = {
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type origin =
   | Probe
+  | FailedTest
   | Print; /* Print statements for probes study */
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -111,7 +187,7 @@ type t = {
   frame: option(CallStack.frame),
   time: float, /* Time of evaluation */
   seq: int, /* Sequence number: a count index of each sample taken */
-  origin, /* Is this sample from a probe or a print statement */
+  origin,
   step_start: int, /* Step count when expression began evaluation */
   step_end: int /* Step count when expression finished evaluation */
 };
@@ -137,7 +213,13 @@ let mk =
   id: Hashtbl.hash_param(64, 256, (List.length(stack), syntax_id, stack)),
   syntax_id,
   value,
-  env: Env.filter(env, spec.refs),
+  env:
+    Env.filter(
+      ~full=spec.full,
+      ~preserve_ascriptions=equal_origin(origin, FailedTest),
+      env,
+      spec.refs,
+    ),
   call_stack: stack,
   args,
   frame,
@@ -169,10 +251,40 @@ module Map = {
       f(id, List.rev(samples), acc)
     );
 
+  let max_early_failed_runs = 10;
+  let max_failed_runs = max_early_failed_runs + 1;
+
+  /* Raw samples are newest-first. Drop the middle failures without
+   * dropping ordinary probe samples on the same predicate. */
+  let cap_failed_runs = samples => {
+    let failures =
+      List.count(samples, ~f=(s: sample) =>
+        equal_origin(s.origin, FailedTest)
+      );
+    if (failures <= max_failed_runs) {
+      samples;
+    } else {
+      let seen = ref(0);
+      List.filter(samples, ~f=(s: sample) =>
+        if (!equal_origin(s.origin, FailedTest)) {
+          true;
+        } else {
+          seen := seen^ + 1;
+          seen^ == 1 || seen^ > failures - max_early_failed_runs;
+        }
+      );
+    };
+  };
+
   let extend = (id, report, map: t) =>
     Id.Map.change(map, id, ~f=opt =>
       switch (opt) {
-      | Some(a) => Some([report, ...a])
+      | Some(a) =>
+        let samples = [report, ...a];
+        Some(
+          equal_origin(report.origin, FailedTest)
+            ? cap_failed_runs(samples) : samples,
+        );
       | None => Some([report])
       }
     );
@@ -193,7 +305,9 @@ module Map = {
       List.exists(
         ~f=
           (s: sample) =>
-            !List.is_empty(sample.call_stack) && List.is_empty(s.call_stack),
+            !equal_origin(s.origin, FailedTest)
+            && !List.is_empty(sample.call_stack)
+            && List.is_empty(s.call_stack),
         existing,
       )
     | None => false

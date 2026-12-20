@@ -39,6 +39,7 @@ module Model = {
           2. The editors need to be `stitched` together before any cell calculations can be done */
     editors: CodeExercise.p(Editor.t),
     cells: CodeExercise.stitched(CellEditor.Model.t),
+    probe_edit: bool,
     editing_flags,
   };
 
@@ -60,6 +61,7 @@ module Model = {
       spec,
       editors,
       cells,
+      probe_edit: false,
       editing_flags: editing_flags_false,
     };
   };
@@ -84,6 +86,7 @@ module Model = {
       spec,
       editors,
       cells,
+      probe_edit: false,
       editing_flags: editing_flags_false,
     };
   };
@@ -327,6 +330,16 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
+    | Editor(
+        pos,
+        MainEditor(Perform(Probe(ShowSteps(_) | HideSteps))) as action,
+      ) =>
+      let cell = CodeExercise.get_stitched(pos, model.cells);
+      let* cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: CodeExercise.put_stitched(pos, model.cells, cell),
+      };
     | Editor(pos, MainEditor(action))
         when CodeExercise.is_editable(pos, ~instructor_mode) =>
       // Redirect to editors
@@ -346,6 +359,7 @@ module Update = {
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
+        probe_edit: CellEditor.Model.is_probe_action(action),
         editors:
           CodeExercise.put_main_editor(
             ~selection=pos,
@@ -358,7 +372,11 @@ module Update = {
             model.cells,
             {
               ...cell,
-              editor: new_code_editor,
+              /* The source lives in editors. Keep the cell’s selection until stitching. */
+              editor: {
+                ...new_code_editor,
+                editor: cell.editor.editor,
+              },
             },
           ),
       };
@@ -431,6 +449,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~measured_drawers=Id.Map.empty,
         ~is_edited,
         ~schedule_action,
         model: Model.t,
@@ -454,18 +473,16 @@ module Update = {
           {term, editor}: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          CellEditor.Model.with_stitched_editor(
+            ~is_edited,
+            ~probe_edit=model.probe_edit,
+            editor,
+            cell,
+          )
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
+               ~measured_drawers,
                ~is_edited,
                ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
@@ -507,6 +524,7 @@ module Update = {
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~test_drawers=true,
           statics,
           dynamics,
           ~is_edited,
@@ -581,6 +599,7 @@ module Update = {
       spec: model.spec,
       editors,
       cells,
+      probe_edit: false,
       editing_flags: model.editing_flags,
     };
   };
