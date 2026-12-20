@@ -4,9 +4,10 @@
    texts). */
 open Alcotest;
 open Poly;
-/* Written against Stdlib's lists and strings */
+/* Written against Stdlib's lists, strings and arrays */
 module List = Stdlib.List;
 module String = Stdlib.String;
+module Array = Stdlib.Array;
 open Haz3lcore;
 open Js_of_ocaml;
 open Web;
