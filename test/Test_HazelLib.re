@@ -562,9 +562,9 @@ let tests = (
           "a copy of a handle is no handle",
           "null",
           json(call(g, [copy])),
-          );
-        },
-      ),
+        );
+      },
+    ),
     /* (2808/F6) The same for a function inside a list or a tuple: to_js
        takes each element as it takes a value, so a function there is a JS
        function over the same closure, and what a call of it costs does not

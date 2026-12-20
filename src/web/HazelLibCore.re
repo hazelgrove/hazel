@@ -535,7 +535,7 @@ and js_at =
    (recs) the reading depends on more than ty, so it is not kept. */
 and handle_at =
     (~recs: list((string, Typ.t)), ty: Typ.t, j: Js.Unsafe.any): Exp.t => {
-  let {value, typed} = handle_entry(j);
+  let { value, typed } = handle_entry(j);
   switch (recs) {
   | [_, ..._] => exp_at(~recs, ty, value)
   | [] =>
@@ -599,7 +599,7 @@ and exp_at = (~recs: list((string, Typ.t)), ty: Typ.t, e: Exp.t): Exp.t => {
         List.find_map(
           (x: Exp.t) =>
             switch (x.term) {
-            | TupLabel({term: Label(l), _}, v) when l == name => Some(v)
+            | TupLabel({ term: Label(l), _ }, v) when l == name => Some(v)
             | _ => None
             },
           fields,
@@ -609,7 +609,7 @@ and exp_at = (~recs: list((string, Typ.t)), ty: Typ.t, e: Exp.t): Exp.t => {
     }
   | Sum(variants) =>
     switch (e.term) {
-    | Ap(_, {term: Constructor(name, _), _}, v) =>
+    | Ap(_, { term: Constructor(name, _), _ }, v) =>
       switch (variant_arg(variants, name)) {
       | Some(t) => constructor_of(name, Some(at(t, v)))
       | None => e
