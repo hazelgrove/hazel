@@ -63,7 +63,6 @@ let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
 type annotation_entry = IdTagged.annotation_entry;
-let equal_annotation_entry = IdTagged.equal_annotation_entry;
 
 let annotation_trace = (e: t): list(annotation_entry) =>
   Equality.annotation_trace(Exp(e));

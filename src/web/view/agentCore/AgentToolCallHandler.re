@@ -186,14 +186,12 @@ let update =
     /* the editor's statics for this program when it has them; the new
        program's statics computed once, the editor's way, and offered to it */
     let full_statics = (z: Zipper.t): CachedStatics.t =>
-      Util.PerfTimer.time("statics", () =>
-        CachedStatics.init(
-          ~settings=settings.core,
-          ~is_dynamic_term=false,
-          ~stitch=Fn.id,
-          ~root=Exp,
-          z,
-        )
+      CachedStatics.init(
+        ~settings=settings.core,
+        ~is_dynamic_term=false,
+        ~stitch=Fn.id,
+        ~root=Exp,
+        z,
       );
     let initial_info_map =
       switch (

@@ -12,7 +12,6 @@ module CsvUtil = CsvUtil;
 module Result = Result;
 module StateMonad = StateMonad;
 module StringUtil = StringUtil;
-module PerfTimer = PerfTimer;
 module AgentPulse = AgentPulse;
 module Tree = Tree;
 module TimeUtil = TimeUtil;

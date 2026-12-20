@@ -1,0 +1,19 @@
+[@deriving (show({with_path: false}), sexp, yojson)]
+type instance_report = {
+  exp: DHExp.t,
+  status: TestStatus.t,
+  hint: string,
+};
+let joint_status: list(instance_report) => TestStatus.t;
+[@deriving (show({with_path: false}), sexp, yojson)]
+type report = (Util.Id.t, list(instance_report));
+[@deriving (show({with_path: false}), sexp, yojson)]
+type t = list(report);
+let hints: list(report) => list(string);
+let empty: t;
+let lookup: (Util.Id.t, Core.List.Assoc.t(Util.Id.t, 'a)) => option('a);
+let extend:
+  ((Util.Id.t, 'a), Core.List.Assoc.t(Util.Id.t, list('a))) =>
+  list((Util.Id.t, list('a)));
+let count: list('a) => int;
+let count_status: (TestStatus.t, list(('a, list(instance_report)))) => int;

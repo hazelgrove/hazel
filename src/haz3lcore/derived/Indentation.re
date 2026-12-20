@@ -186,13 +186,6 @@ let is_module_semi = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Check if piece is convex grout (hole for missing expression/pattern) */
-let is_convex_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Grout({shape: Convex, _}) => true
-  | _ => false
-  };
-
 /* Linebreaks following these tiles should increment the indent. Basically
  * any non-infix-operator tiles which are concave on the right, except
  * for definition forms */

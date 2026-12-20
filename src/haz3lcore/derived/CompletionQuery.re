@@ -247,16 +247,6 @@ let accepts_right_hole = (z: Zipper.t): bool =>
   | _ => false
   };
 
-let obligation_at_caret = (z: Zipper.t): option(Id.t) =>
-  chip_at_caret(z)
-  |> Option.map(~f=(ins: CanonicalCompletion.insertion) =>
-       switch (ins.delimiters) {
-       | [{of_shard: Some((tid, _)), _}, ..._] => Some(tid)
-       | _ => None
-       }
-     )
-  |> Option.join;
-
 /* Padding is shared by Tab and the caret's preview. Existing whitespace
    belongs to the buffer; only missing padding belongs to the chip. The
    implicit-hole marker is converted to Grout by ApplyCompletion(Next). */
