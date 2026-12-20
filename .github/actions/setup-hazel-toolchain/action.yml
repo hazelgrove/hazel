@@ -6,8 +6,8 @@ description: >
 # Two paths. When the cached `_opam` switch was built from this lock file by
 # this recipe (almost every run), it is complete: restoring it and loading the
 # environment recorded with it is all a job needs, so the fast path skips
-# setup-ocaml (whose `opam init` alone took ~40 s), the archive repository
-# clone and the no-op `opam install` -- about 70 s per job. Anything else takes
+# setup-ocaml (whose `opam init` alone took ~40 s), its repository clones and
+# the no-op `opam install` -- about 70 s per job. Anything else takes
 # the slow path, the full install as before, and dev saves the result with its
 # environment recorded, so the next run is fast again.
 #
@@ -27,14 +27,14 @@ runs:
       shell: bash
       run: npm install
 
-    # The key covers this file as well as the lock file: a hit skips the whole
-    # install recipe below, so a change to the recipe (flags, repositories, the
-    # compiler, what gets recorded) must miss and run it. Editing this file
-    # therefore costs one slow run on dev.
+    # The key covers this file, the repository pins and the script that fetches
+    # them, as well as the lock file: a hit skips the whole install recipe below, so a change to the
+    # recipe (flags, repositories, the compiler, what gets recorded) must miss
+    # and run it. Editing any of them therefore costs one slow run on dev.
     - name: Compute the switch cache key
       id: opam-key
       shell: bash
-      run: echo "key=${{ runner.os }}-opam-${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml') }}" >> "$GITHUB_OUTPUT"
+      run: echo "key=${{ runner.os }}-opam-${{ hashFiles('hazel.opam.locked', '.github/opam-repositories.yml', 'scripts/fetch-opam-repositories.sh', '.github/actions/setup-hazel-toolchain/action.yml') }}" >> "$GITHUB_OUTPUT"
 
     # Exact key, no restore-keys: on a miss nothing is restored, and the path is
     # chosen by whether this restore actually succeeded, not by a lookup. A
@@ -56,11 +56,19 @@ runs:
       shell: bash
       run: rm -rf _opam
 
+    - name: Fetch the pinned opam repositories
+      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      id: opam-repositories
+      shell: bash
+      run: |
+        { echo 'repositories<<EOF'; scripts/fetch-opam-repositories.sh "$RUNNER_TEMP/opam-repositories"; echo EOF; } >> "$GITHUB_OUTPUT"
+
     - name: Set-up OCaml
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
       uses: ocaml/setup-ocaml@v3
       with:
         ocaml-compiler: 5.2.0
+        opam-repositories: ${{ steps.opam-repositories.outputs.repositories }}
         # Keyed on the run id, so never an exact hit, yet it uploads hundreds of
         # MB every run -- the churn that evicts the _opam entry below. In-run
         # caching is unaffected; DUNE_CACHE handles that.
@@ -74,14 +82,6 @@ runs:
         key: ${{ steps.opam-key.outputs.key }}
         # Warm start from the newest entry: opam install is incremental.
         restore-keys: ${{ runner.os }}-opam-
-
-    - name: Add opam repository archive
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        eval $(opam env)
-        export OPAMYES=1
-        opam repo add archive git+https://github.com/ocaml/opam-repository-archive
 
     - name: Install dependencies
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
