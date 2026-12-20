@@ -555,6 +555,94 @@ let tests = (
           "a copy of a handle is no handle",
           "null",
           json(call(g, [copy])),
+          );
+        },
+      ),
+    /* (2808/F6) The same for a function inside a list or a tuple: to_js
+       takes each element as it takes a value, so a function there is a JS
+       function over the same closure, and what a call of it costs does not
+       grow with what it holds. */
+    test_case(
+      "a function in a list or tuple keeps its closure, and its calls cost the same",
+      `Quick,
+      () => {
+        let build = "let build = fun (n, acc) -> if n == 0 then acc else build(n - 1, n :: acc) in ";
+        let f = "fun k -> let u = held in k + 1";
+        let in_list = n =>
+          Printf.sprintf("%slet held = build(%d, []) in [%s]", build, n, f);
+        let in_tuple = n =>
+          Printf.sprintf(
+            "%slet held = build(%d, []) in ((%s), 7)",
+            build,
+            n,
+            f,
+          );
+        /* Whether the first element is, or sits under, a closure binding
+           held: the closure may be the element's own or one around the
+           whole value. (The function is in its own parentheses in the tuple:
+           without them its body runs on past the comma.) */
+        let rec first_holds = (e: Language.Exp.t): bool =>
+          switch (e.term) {
+          | Parens(e) => first_holds(e)
+          | Closure(env, e) =>
+            Option.is_some(Language.Environment.lookup(env, "held"))
+            || first_holds(e)
+          | ListLit([x, ..._])
+          | Tuple([x, ..._]) => first_holds(x)
+          | _ => false
+          };
+        let first_js = (v: Js.Unsafe.any): Js.Unsafe.any =>
+          Js.Unsafe.get(v, 0);
+        let passes = fn => {
+          Language.Evaluator.passes := 0;
+          check(string, "the answer", "42", json(call(fn, [num(41.)])));
+          Language.Evaluator.passes^;
+        };
+        List.iter(
+          ((what, holding)) => {
+            let (small, large) = (
+              evaluated(holding(10)),
+              evaluated(holding(400)),
+            );
+            check(
+              int,
+              what ++ ": printed, 10 against 400",
+              printed(small),
+              printed(large),
+            );
+            check(
+              int,
+              what ++ ": passes, 100 against 10,000",
+              passes(first_js(value(holding(100)))),
+              passes(first_js(value(holding(10000)))),
+            );
+            check(
+              bool,
+              what ++ ": a closure holding the list",
+              true,
+              first_holds(large),
+            );
+          },
+          [("in a list", in_list), ("in a tuple", in_tuple)],
+        );
+        /* and inside what a JS call returns */
+        List.iter(
+          ((what, result)) => {
+            let hold =
+              value(
+                build ++ "fun n -> let held = build(n, []) in " ++ result,
+              );
+            check(
+              int,
+              what ++ ": passes, returned by a call, 100 against 10,000",
+              passes(first_js(call(hold, [num(100.)]))),
+              passes(first_js(call(hold, [num(10000.)]))),
+            );
+          },
+          [
+            ("in a list", "[" ++ f ++ "]"),
+            ("in a tuple", "((" ++ f ++ "), 7)"),
+          ],
         );
       },
     ),
