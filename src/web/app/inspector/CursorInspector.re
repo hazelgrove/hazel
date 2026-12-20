@@ -749,6 +749,7 @@ let exp_mark_err_view =
           TupleLabelError(_) |
           IsDeferral(_) |
           FreeConstructor(_) |
+          CtrPatMissingArg(_) |
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |

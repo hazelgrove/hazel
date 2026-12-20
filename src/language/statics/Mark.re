@@ -166,6 +166,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
+  | CtrPatMissingArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

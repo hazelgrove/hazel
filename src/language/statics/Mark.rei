@@ -78,6 +78,8 @@ type t =
     })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
+  /* A constructor that takes an argument, used as a pattern without one */
+  | CtrPatMissingArg(Constructor.t)
   | CompareFun(Typ.t)
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
