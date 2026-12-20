@@ -141,7 +141,9 @@
 (library
  (name buildStamp)
  (modules BuildStamp)
- (js_of_ocaml))
+ (js_of_ocaml)
+ (preprocess
+  (pps ppx_fuse_fun)))
 
 ; Hazel as a JS library (a draft): window.Hazel, to analyze and run programs
 ; from any page. Served as www/hazel-lib.js. See HazelLib.re.
