@@ -23,6 +23,12 @@ on:
           PRs; re-run when a PR is marked ready for review.
         type: boolean
         default: true
+      run-fast:
+        description: >
+          Run Fast checks (the quick test suite). On by default; turned off by
+          pre-land-full-tests.yml which only needs Full tests.
+        type: boolean
+        default: true
       run-full:
         description: >
           Run Full tests (including Slow-tagged QCheck tests). On for
@@ -72,6 +78,7 @@ jobs:
 
   Fast:
     name: Fast checks
+    if: ${{ inputs.run-fast }}
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
