@@ -11,9 +11,9 @@
    native build that never uses it, and an empty table costs nothing. */
 open Js_of_ocaml;
 
-type t('k, 'v) = {mutable map: option(Js.Unsafe.any)};
+type t('k, 'v) = { mutable map: option(Js.Unsafe.any) };
 
-let create = (): t('k, 'v) => {map: None};
+let create = (): t('k, 'v) => { map: None };
 
 let map = (table: t('k, 'v)): Js.Unsafe.any =>
   switch (table.map) {
