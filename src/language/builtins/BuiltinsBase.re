@@ -294,14 +294,15 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    /* round, float_min, float_max, and float_clamp deliberately stay on
-       Stdlib.Float (see #2727): round rounds half away from zero (matching
-       Stdlib.Float.round; Core's Float.round rounds halves toward +inf),
-       and Core's Float.min/max differ on signed zeros (-0. vs 0.). */
+    /* round, float_min, float_max, and float_clamp use Hazel's own
+       semantics from HazelFloat (see #2727) rather than any library's:
+       round rounds ties away from zero and keeps nan, the infinities and
+       signed zeros; min/max are IEEE 754-2019 minimum/maximum (nan
+       propagates, and -0. < 0. whatever the argument order). */
     name: "round",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(Stdlib.Float.round),
+    imp: float_op(HazelFloat.round),
     custom_statics: None,
   },
   {
@@ -312,7 +313,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
-        Some(Exp.float(Stdlib.Float.min(m, n)));
+        Some(Exp.float(HazelFloat.min(m, n)));
       }),
     custom_statics: None,
   },
@@ -324,7 +325,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
-        Some(Exp.float(Stdlib.Float.max(m, n)));
+        Some(Exp.float(HazelFloat.max(m, n)));
       }),
     custom_statics: None,
   },
@@ -339,8 +340,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox x = (Atom(Float), d1);
         let-unbox a = (Atom(Float), d2);
         let-unbox b = (Atom(Float), d3);
-        let (lo, hi) = (Stdlib.Float.min(a, b), Stdlib.Float.max(a, b));
-        Some(Exp.float(Stdlib.Float.min(hi, Stdlib.Float.max(lo, x))));
+        Some(Exp.float(HazelFloat.clamp(x, ~lo=a, ~hi=b)));
       }),
     custom_statics: None,
   },
