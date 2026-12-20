@@ -7,13 +7,19 @@ let error fmt =
       exit 1)
     fmt
 
-(* Each line is "path.re.ml: ModuleA ModuleB ...". Interface dependencies are
+(* Dune preprocesses foo.re to foo.re.pp.ml, and foo.ml to foo.pp.ml. *)
+let source_path path =
+  let stem = Filename.chop_suffix path ".pp.ml" in
+  if Filename.check_suffix stem ".re" then stem else stem ^ ".ml"
+
+(* Each line is "path.pp.ml: ModuleA ModuleB ...". Interface dependencies are
    needed for compilation but do not pull implementations into the runner. *)
 let add_module modules line =
   let colon = String.rindex line ':' in
-  let path = Filename.remove_extension (String.sub line 0 colon) in
-  if Filename.check_suffix path ".rei" then modules
+  let file = String.sub line 0 colon in
+  if Filename.check_suffix file ".mli" then modules
   else
+    let path = source_path file in
     let name =
       path |> Filename.basename |> Filename.remove_extension
       |> String.capitalize_ascii

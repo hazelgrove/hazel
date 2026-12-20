@@ -40,14 +40,13 @@
 
 ; Every module here compiles, but only those haz3ltest reaches get linked: a
 ; test file nobody references would never run (issue #2329).
-; Reuse Dune's cached refmt --print binary outputs instead of invoking refmt
-; again for every source on each change.
+; Read the post-PPX trees Dune compiles (foo.re.pp.ml), as expansion can add
+; references, e.g. [%show: Helper.t] becomes a use of Helper.
 
 (rule
  (alias test-linkage)
  (deps
-  (glob_files_rec *.re.ml)
-  (glob_files_rec *.rei.mli))
+  (glob_files_rec *.pp.ml))
  (action
   (pipe-stdout
    (run ocamldep -modules %{deps})
