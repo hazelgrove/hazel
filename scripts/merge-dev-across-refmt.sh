@@ -19,7 +19,16 @@
 #
 # A branch that already contains REFMT_SHA just gets step 4. If a merge stops
 # on conflicts, resolve them, commit, and run the script again: it carries on
-# from where it stopped.
+# from where it stopped. Commit step 1's merge with `git commit --no-verify`:
+# step 2 formats the whole branch with Reason 3.18 anyway, and Hazel's
+# pre-commit hook would do it first (`dune fmt` with refmt 3.18 rewrites the
+# files the merge didn't touch) and then refuse the commit over those unstaged
+# changes. The script's own commits up to step 3 skip the hooks too.
+#
+# Steps 2 and 3 need refmt 3.18 on PATH, i.e. the OCaml 5.4.1 opam switch with
+# #3124's dependencies. `make deps` on a branch that predates #3124 installs
+# that branch's (older) lock file instead, so set the switch up from a checkout
+# of TARGET; the script prints how if refmt is missing.
 set -euo pipefail
 
 # The "Reformat with Reason 3.18" commit of #3124 (pure `dune build @fmt
@@ -59,20 +68,40 @@ version="$(refmt --version 2> /dev/null || true)"
 case "$version" in
   *" 3.18."*) ;;
   *)
-    echo "error: this needs refmt 3.18 on PATH, but \`refmt --version\` says: '${version:-not found}'." >&2
-    echo "Activate the OCaml 5.4.1 opam switch Hazel now uses, e.g.:" >&2
-    echo "  eval \$(opam env --switch=hazel)" >&2
-    echo "or create one and install the dependencies (see INSTALL.md):" >&2
-    echo "  opam switch create hazel ocaml-base-compiler.5.4.1 && eval \$(opam env --switch=hazel) && make deps" >&2
+    wt="$(dirname "$PWD")/hazel-reason-3.18"
+    cat >&2 << EOF
+error: this needs refmt 3.18 on PATH, but \`refmt --version\` says: '${version:-not found}'.
+If you already have an opam switch with Hazel's OCaml 5.4.1 dependencies,
+activate it (e.g. \`eval \$(opam env --switch=SWITCH)\`) and re-run this script.
+
+Otherwise don't run \`make deps\` here: this branch's hazel.opam.locked predates
+#3124 (OCaml 5.2.0, Reason 3.15.0). Set up the switch from a checkout of
+$TARGET, e.g. a temporary worktree, then come back to this branch:
+  git worktree add --detach $(printf %q "$wt") $TARGET
+  cd $(printf %q "$wt")
+  opam switch create hazel-5.4.1 ocaml-base-compiler.5.4.1
+  eval \$(opam env --switch=hazel-5.4.1) && make deps
+  cd $(printf %q "$PWD")
+and re-run this script in that shell. Once the merge is done, run \`make deps\`
+here too (it points the switch's opam overlay back at this checkout) and
+remove the worktree (git worktree remove $(printf %q "$wt")).
+EOF
     exit 1
     ;;
 esac
 
 echo "==> Merging ${REFMT_SHA:0:10}~1 (dev just before the Reason 3.18 reformat)"
-if ! git merge --no-edit "${REFMT_SHA}~1"; then
-  echo >&2
-  echo "These conflicts are real ones, not formatting: resolve them, \`git add\` the" >&2
-  echo "files and \`git commit\`, then re-run this script to continue." >&2
+if ! git merge --no-edit --no-verify "${REFMT_SHA}~1"; then
+  cat >&2 << 'EOF'
+
+These conflicts are real ones, not formatting: resolve them, `git add` the
+files and `git commit --no-verify`, then re-run this script to continue.
+(--no-verify skips Hazel's pre-commit hook: with refmt 3.18 it would reformat
+the files this merge didn't touch and refuse the commit. The next step formats
+the whole branch with Reason 3.18 anyway. If a plain `git commit` already
+stopped that way, discard the hook's unstaged reformatting with
+`git restore .` before committing with --no-verify.)
+EOF
   exit 1
 fi
 
@@ -93,12 +122,12 @@ if [ "$formatted" = no ]; then
   die "\`dune build @fmt\` still fails after 4 passes; fix the error above, commit, and re-run this script."
 fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-  git commit -q -a -m "Reformat with Reason 3.18"
+  git commit -q -a --no-verify -m "Reformat with Reason 3.18"
   echo "Committed the reformat as $(git rev-parse --short HEAD)."
 fi
 
 echo "==> Merging ${REFMT_SHA:0:10} (the reformat itself) with -s ours"
-git merge -s ours --no-edit "$REFMT_SHA" \
+git merge -s ours --no-edit --no-verify "$REFMT_SHA" \
   -m "Merge Reason 3.18 reformat commit ($REFMT_SHA) via -s ours"
 
 echo "==> Merging $TARGET"
