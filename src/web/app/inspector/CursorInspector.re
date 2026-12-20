@@ -1630,7 +1630,7 @@ let resize_grip = (): Node.t => {
     ~attrs=[
       clss(["ci-expanded-grip"]),
       Attr.title("Drag to resize"),
-      Attr.on_mousedown(handle_mousedown),
+      Attr.on_mousedown_js_of_ocaml(handle_mousedown),
     ],
     [],
   );
