@@ -3,26 +3,6 @@ open Language;
 open OptUtil.Syntax;
 open CardTypes;
 
-let rec strip_wraps_exp = (e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | Parens(inner) =>
-    switch (inner.term) {
-    | Tuple(_) => e
-    | _ => strip_wraps_exp(inner)
-    }
-  | _ => e
-  };
-
-let rec strip_wraps_pat = (p: Pat.t): Pat.t =>
-  switch (p.term) {
-  | Parens(inner) =>
-    switch (inner.term) {
-    | Tuple(_) => p
-    | _ => strip_wraps_pat(inner)
-    }
-  | _ => p
-  };
-
 let string_to_suit = (s: string): option(suit) =>
   switch (s |> Sexplib.Sexp.of_string |> suit_of_sexp) {
   | s => Some(s)
@@ -35,11 +15,14 @@ let string_to_rank = (s: string): option(rank) =>
   | exception _ => None
   };
 
-let rec exp_to_card = (term: Exp.t): option(card) =>
-  switch (term.term) {
-  | Parens(inner) => exp_to_card(inner)
+/* Parens and projectors are transparent to the cards a term spells: at
+   every layer, so the hand itself, each card in it (a card projected inside
+   a projected hand, say) and each card's suit and rank are all read through
+   them. */
+let exp_to_card = (term: Exp.t): option(card) =>
+  switch (Exp.strip_wrappers(term).term) {
   | Tuple([t1, t2]) =>
-    switch (t1.term, t2.term) {
+    switch (Exp.strip_wrappers(t1).term, Exp.strip_wrappers(t2).term) {
     | (Constructor(suit, _), Constructor(rank, _)) =>
       switch (string_to_suit(suit), string_to_rank(rank)) {
       | (Some(s), Some(r)) => Some((s, r))
@@ -50,11 +33,10 @@ let rec exp_to_card = (term: Exp.t): option(card) =>
   | _ => None
   };
 
-let rec pat_to_card = (term: Pat.t): option(card) =>
-  switch (term.term) {
-  | Parens(p) => pat_to_card(p)
+let pat_to_card = (term: Pat.t): option(card) =>
+  switch (Pat.strip_wrappers(term).term) {
   | Tuple([p1, p2]) =>
-    switch (p1.term, p2.term) {
+    switch (Pat.strip_wrappers(p1).term, Pat.strip_wrappers(p2).term) {
     | (Constructor(suit, _), Constructor(rank, _)) =>
       let* s = string_to_suit(suit);
       let* r = string_to_rank(rank);
@@ -74,7 +56,7 @@ let rec pat_to_card = (term: Pat.t): option(card) =>
 let any_to_state = (term: Any.t): option(state) =>
   switch (term) {
   | Exp(term) =>
-    switch (strip_wraps_exp(term).term) {
+    switch (Exp.strip_wrappers(term).term) {
     | ListLit(terms) =>
       let+ cards = terms |> List.map(~f=exp_to_card) |> OptUtil.sequence;
       (Exp, Hand(cards));
@@ -83,7 +65,7 @@ let any_to_state = (term: Any.t): option(state) =>
       (Exp, Card(card));
     }
   | Pat(term) =>
-    switch (strip_wraps_pat(term).term) {
+    switch (Pat.strip_wrappers(term).term) {
     | ListLit(terms) =>
       let+ cards = terms |> List.map(~f=pat_to_card) |> OptUtil.sequence;
       (Pat, Hand(cards));
@@ -91,7 +73,14 @@ let any_to_state = (term: Any.t): option(state) =>
       let+ card = pat_to_card(term);
       (Pat, Card(card));
     }
-  | _ => None
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => None
   };
 
 open IdTagged.FreshGrammar;
