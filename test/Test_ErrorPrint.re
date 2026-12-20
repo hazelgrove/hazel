@@ -313,4 +313,24 @@ let tests = [
       ),
     ],
   ),
+  (
+    "ErrorPrint type application",
+    [
+      /* Matches the cursor inspector's message, without the dropped
+         `poly` / `e@<T>` hint. */
+      test_case(
+        "applying a non-function type prints only the short diagnostic",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "errors of let x : Int(Bool) = 1 in x",
+          [
+            "Error in term:\n  Int(Bool)\nNature of error: Only type functions take type arguments",
+          ],
+          errors_of("let x : Int(Bool) = 1 in x"),
+        )
+      ),
+    ],
+  ),
 ];

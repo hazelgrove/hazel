@@ -16,7 +16,9 @@ let wrap_typ_param_aps:
   (~rewrap: Exp.term => Exp.t=?, Exp.t, list(Typ.t)) => Exp.t;
 /* The implicit type arguments of a polymorphic constructor at [ana]:
    the owning alias's arguments when [ana] is that alias applied, else
-   unknowns; [] for a monomorphic constructor (and, unless [allow_poly],
-   when [ana] is itself `poly`). */
+   unknowns; [] for a monomorphic constructor. When [ana] is itself
+   `poly`, also [] by default ([allow_poly] = true), so the constructor
+   stays polymorphic; with [allow_poly] = false (patterns) it gets
+   unknowns instead. */
 let instantiation_args_for:
   (~allow_poly: bool=?, Ctx.t, Constructor.t, Typ.t) => list(Typ.t);

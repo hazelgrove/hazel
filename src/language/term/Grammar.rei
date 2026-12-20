@@ -95,8 +95,10 @@ and typ_term('a) =
   | Arrow(typ_t('a), typ_t('a))
   | TypAbs(tpat_t('a), typ_t('a))
   | TypParamAp(typ_t('a), typ_t('a))
-  /* The arguments of `T(a, b)`, only ever as a `TypParamAp` argument;
-     `T((a, b))` applies `T` to one argument, the tuple. */
+  /* The multiple type arguments of one application, only ever as the
+     argument of a `TypParamAp` (`T(a, b)`) or of a value-level `TypAp`
+     (`f@<Int, Bool>`); `T((a, b))` applies `T` to one argument, the
+     tuple. */
   | TypTuple(list(typ_t('a)))
   | Sum(ConstructorMap.t(typ_t('a)))
   | Prod(list(typ_t('a)))

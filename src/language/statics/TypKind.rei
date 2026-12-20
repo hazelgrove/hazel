@@ -12,9 +12,13 @@ let consistent: (t, t) => bool;
 /* `Arrow(args, result)`, or just [result] when there are no [args]. */
 let arrows: (list(t), t) => t;
 
-/* The kind of one application of a callee of kind [fn_kind] to argument
-   slots, each the kind of a supplied argument or None for a deferred one
-   (`_`); `Unknown` when the application is ill-kinded. */
+/* The result kind of one application of a callee of kind [fn_kind] to
+   argument slots, each the kind of a supplied argument or None for a
+   deferred one (`_`): `Unknown` for a callee of kind `Type` or `Unknown`
+   or an arity mismatch, else an arrow from the deferred slots to the
+   callee's result. Supplied argument kinds are not checked here (a
+   wrongly-kinded argument still yields that result kind); use
+   [apply_slots] to validate them. */
 let apply_slots_kind: (t, list(option(t))) => t;
 
 /* [apply_slots_kind] of a well-kinded application, None for an ill-kinded
