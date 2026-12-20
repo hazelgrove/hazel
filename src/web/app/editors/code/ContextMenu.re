@@ -166,7 +166,7 @@ let type_annotation_data =
 
 let jump_to_binding_data =
     (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (OptUtil.and_then(Language.Info.get_binding_site, ci)) {
+  switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -453,17 +453,10 @@ let get_sections =
 /* Flatten sections by interspersing `Menu.Divider` between non-empty ones. */
 let flatten_sections =
     (sections: list(list(Menu.item(command)))): list(Menu.item(command)) =>
-  List.fold_left(
-    ~f=
-      (acc, section) =>
-        switch (acc, section) {
-        | (_, []) => acc
-        | ([], items) => items
-        | (acc, items) => acc @ [Menu.divider] @ items
-        },
-    ~init=[],
-    sections,
-  );
+  sections
+  |> List.filter(~f=section => !List.is_empty(section))
+  |> List.intersperse(~sep=[Menu.divider])
+  |> List.concat;
 
 let get_all_items =
     (
@@ -537,9 +530,13 @@ let get_direction =
   | Some(container) =>
     let rect = container##getBoundingClientRect;
     let caret_left =
-      rect##.left +. Float.of_int(point.col) *. font_metrics.col_width;
+      Js_of_ocaml.Js.to_float(rect##.left)
+      +. Float.of_int(point.col)
+      *. font_metrics.col_width;
     let caret_top =
-      rect##.top +. Float.of_int(point.row + 1) *. font_metrics.row_height;
+      Js_of_ocaml.Js.to_float(rect##.top)
+      +. Float.of_int(point.row + 1)
+      *. font_metrics.row_height;
     let space =
       Menu.space_from(
         ~anchor_top=caret_top,

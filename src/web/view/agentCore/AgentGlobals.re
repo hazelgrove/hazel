@@ -64,27 +64,21 @@ let init = (): Model.t => {
   collapse_top_bar: false,
 };
 
-let get_active_llm_id = (model: Model.t): option(string) => {
-  switch (model.active_llm) {
-  | Some(llm) => Some(llm.id)
-  | None => None
-  };
-};
+let get_active_llm_id = (model: Model.t): option(string) =>
+  Option.map(model.active_llm, ~f=llm => llm.id);
 
 /** Context window from OpenRouter model metadata, or from [available_llms] if active llm omits it. */
 let context_length_for_active = (model: Model.t): option(int) => {
   let from_catalog = (id: string): option(int) =>
-    switch (
-      List.find(
-        ~f=
-          (m: OpenRouter.AvailableLLMs.Model.llm_info) =>
-            String.equal(m.id, id),
-        model.available_llms,
-      )
-    ) {
-    | Some(m) => m.context_length
-    | None => None
-    };
+    List.find(
+      ~f=
+        (m: OpenRouter.AvailableLLMs.Model.llm_info) =>
+          String.equal(m.id, id),
+      model.available_llms,
+    )
+    |> Option.bind(~f=(m: OpenRouter.AvailableLLMs.Model.llm_info) =>
+         m.context_length
+       );
   switch (model.active_llm) {
   | Some(llm) =>
     switch (llm.context_length) {
@@ -102,7 +96,7 @@ let default_context_meter_max_tokens = 100_000;
 let effective_context_meter_limit = (raw_context_length: int): int => {
   let scaled = float_of_int(raw_context_length) *. 0.8;
   let rounded =
-    max(1000, int_of_float(Stdlib.floor(scaled /. 1000.0)) * 1000);
+    max(1000, int_of_float(Float.round_down(scaled /. 1000.0)) * 1000);
   min(default_context_meter_max_tokens, rounded);
 };
 

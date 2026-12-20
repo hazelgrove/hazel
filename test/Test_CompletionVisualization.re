@@ -12,6 +12,8 @@ open Haz3lcore;
  *   let x = 1·    // in ?
  */
 
+/* Fmt.string, not Alcotest.string: failures print multi-line mockups
+   as-is instead of as one escaped line. */
 let string_testable = testable(Fmt.string, String.equal);
 
 /* Parse a string to a segment */
