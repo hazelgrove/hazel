@@ -37,6 +37,8 @@ let syn: Typ.t;
 let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 let pat_without_secondary: Pat.t => Pat.t;
 let exp_without_secondary: Exp.t => Exp.t;
+let elab_exp_node: Exp.t => Exp.t;
+let elab_pat_node: Pat.t => Pat.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
