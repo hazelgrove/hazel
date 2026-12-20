@@ -1,10 +1,10 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type warning_pat =
   | UnusedVar(string);
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type warning_typ =
   | NonContractive(string);
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type list_item =
   | Pat(warning_pat)
   | TPat(warning_typ)

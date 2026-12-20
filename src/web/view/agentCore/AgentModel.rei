@@ -1,16 +1,16 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type llm_error_origin =
   | MainRequest(int)
   | CompactionRequest(int);
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type prompting = {
     system_prompt: string,
     dev_notes: string,
     tools: list(Util.API.Json.t),
     disabled_tool_names: list(string),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     chat_system: ChatSystem.Model.t,
     prompting,
@@ -33,7 +33,7 @@ module Model: {
   let reset_transients: t => t;
 };
 module Persistent: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.t;
   let prompt_sentinel: string;
   let current_prompt: unit => string;

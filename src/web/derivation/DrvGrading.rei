@@ -1,5 +1,5 @@
 module ExternalError: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | NoRule
     | NotAvailable
@@ -34,7 +34,7 @@ module VerifiedTree: {
     | PartialCorrect(Language.RuleVerify.specced)
     | Incorrect(Language.RuleVerify.failure)
     | Pending(ExternalError.t)
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   and rule = {
     rule: Language.Rule.t,
     spec: Language.RuleSpec.t,

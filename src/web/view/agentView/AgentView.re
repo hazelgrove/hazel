@@ -24,7 +24,7 @@ let view =
     | Documentation(m) =>
       let scratchpad = List.nth_exn(m.scratchpads, m.current);
       switch (scratchpad.kind) {
-      | ScratchMode.Scratchpad.Code({editor, agent}) =>
+      | ScratchMode.Scratchpad.Code({ editor, agent }) =>
         let agent_inject = (action: Agent.Update.Action.t) =>
           editors_inject(
             Editors.Update.Scratch(ScratchMode.Update.AgentAction(action)),

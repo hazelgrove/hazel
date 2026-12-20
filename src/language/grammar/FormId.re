@@ -11,7 +11,7 @@
  * Form.get_atomic_form). Declaration order is classification and
  * remolding priority for tokens matching more than one class. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type atomic_form =
   | Var
   | DrvVar
@@ -48,7 +48,7 @@ type atomic_form =
  * prefix `+` = SumSingle). Within a family, (out sort -> mold) is a
  * function, so (family, sort) determines a mold; the family
  * invariants are machine-checked in test/Test_FormId.re. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type family =
   | TypeArrow
   | CellJoin
@@ -155,7 +155,7 @@ type family =
  *   solely for the InfixDelimiterPrefix mechanism (see Form.re's
  *   infix_delimiter_ops_prefixes rationale); never produced by
  *   classification, only by remold shape-fitting. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Compound(family)
   | Tok(Token.t)

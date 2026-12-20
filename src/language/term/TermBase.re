@@ -41,53 +41,53 @@ let continue = x => x;
      the id of the closure.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type any_t = Grammar.any_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp_t = Grammar.exp_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp_term = Grammar.exp_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat_t = Grammar.pat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat_term = Grammar.pat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_t = Grammar.typ_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_term = Grammar.typ_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_t = Grammar.tpat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_term = Grammar.tpat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type rul_t = Grammar.rul_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type rul_term = Grammar.rul_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_t = Grammar.mod_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_term = Grammar.mod_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_t = Grammar.sig_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_term = Grammar.sig_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat_t = Grammar.mpat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat_term = Grammar.mpat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stepper_filter_kind_t = Grammar.stepper_filter_kind_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = Grammar.type_hole(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type type_provenance = Grammar.type_provenance(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type filter = Grammar.filter(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
 module rec Any: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
 
   let map_term:
@@ -105,7 +105,7 @@ module rec Any: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
 
   let map_term =
@@ -252,11 +252,11 @@ module rec Any: {
   };
 }
 and Exp: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = exp_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = exp_t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
   let map_term:
     (
@@ -273,11 +273,11 @@ and Exp: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = exp_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = exp_t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
 
   let map_term =
@@ -377,7 +377,7 @@ and Exp: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
@@ -482,9 +482,9 @@ and Exp: {
   };
 }
 and Pat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = pat_term; // The second Typ.t field is only meaningful in dynamic patterns
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = pat_t;
 
   let map_term:
@@ -502,9 +502,9 @@ and Pat: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = pat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = pat_t;
 
   let map_term =
@@ -556,7 +556,7 @@ and Pat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
@@ -588,9 +588,9 @@ and Pat: {
   };
 }
 and Typ: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
@@ -610,9 +610,9 @@ and Typ: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
@@ -678,7 +678,7 @@ and Typ: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
@@ -715,7 +715,7 @@ and Typ: {
                         annotation: IdTagged.IdTag.mk_internal(ann.ids),
                       })
                     ) {
-                    | {term: Var(c), annotation: {ids, _}} =>
+                    | { term: Var(c), annotation: { ids, _ } } =>
                       ConstructorMap.Variant(
                         TyVar.written(c),
                         {
@@ -767,9 +767,9 @@ and Typ: {
   };
 }
 and TPat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = tpat_t;
 
   let map_term:
@@ -789,9 +789,9 @@ and TPat: {
 
   let tyvar_of_utpat: t => option(TyVar.t);
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = tpat_t;
 
   let map_term =
@@ -819,7 +819,7 @@ and TPat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
@@ -836,16 +836,16 @@ and TPat: {
     x |> f_tpat(rec_call);
   };
 
-  let tyvar_of_utpat = ({term, _}: t) =>
+  let tyvar_of_utpat = ({ term, _ }: t) =>
     switch (term) {
     | Var(x) => Some(x)
     | _ => None
     };
 }
 and Rul: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = rul_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = rul_t;
 
   let map_term:
@@ -863,9 +863,9 @@ and Rul: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = rul_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = rul_t;
 
   let map_term =
@@ -917,7 +917,7 @@ and Rul: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
@@ -941,9 +941,9 @@ and Rul: {
   };
 }
 and Mod: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mod_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = mod_t;
 
   let map_term:
@@ -961,9 +961,9 @@ and Mod: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mod_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = mod_t;
 
   let map_term =
@@ -1051,7 +1051,7 @@ and Mod: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as m: t) => {
+    let rec_call = ({ term, _ } as m: t) => {
       ...m,
       term:
         switch (term) {
@@ -1072,9 +1072,9 @@ and Mod: {
   };
 }
 and Sig: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = sig_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = sig_t;
 
   let map_term:
@@ -1092,9 +1092,9 @@ and Sig: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = sig_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = sig_t;
 
   let map_term =
@@ -1158,7 +1158,7 @@ and Sig: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as s: t) => {
+    let rec_call = ({ term, _ } as s: t) => {
       ...s,
       term:
         switch (term) {
@@ -1178,9 +1178,9 @@ and Sig: {
 }
 
 and MPat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = mpat_t;
 
   let map_term:
@@ -1198,9 +1198,9 @@ and MPat: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = mpat_t;
 
   let map_term =
@@ -1245,7 +1245,7 @@ and MPat: {
       incr(IdTagged.built);
       rebuild(node);
     }
-    and rebuild = ({term, _} as mp: t) => {
+    and rebuild = ({ term, _ } as mp: t) => {
       ...mp,
       term:
         switch (term) {
@@ -1260,7 +1260,7 @@ and MPat: {
   };
 }
 and StepperFilterKind: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = stepper_filter_kind_t;
 
   let map_term:
@@ -1280,12 +1280,12 @@ and StepperFilterKind: {
 
   let map: (Exp.t => Exp.t, t) => t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = stepper_filter_kind_t;
 
   let map = (mapper, filter: t): t => {
     switch (filter) {
-    | Filter({act, pat}) =>
+    | Filter({ act, pat }) =>
       Filter({
         act,
         pat: mapper(pat),
@@ -1320,7 +1320,7 @@ and StepperFilterKind: {
       );
     (
       fun
-      | Filter({pat: e, act}) =>
+      | Filter({ pat: e, act }) =>
         Filter({
           pat: exp_map_term(e),
           act,
