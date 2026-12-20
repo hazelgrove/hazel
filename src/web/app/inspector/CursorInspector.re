@@ -228,6 +228,10 @@ let core_mark_err_view =
       }
     | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
     | FreeConstructor(name) => [code(name), text("not found")]
+    | CtrPatMissingArg(name) => [
+        code(name),
+        text("needs an argument in a pattern"),
+      ]
 
     | InvalidLabel(name, expected_labels) =>
       switch (expected_labels) {
@@ -747,6 +751,7 @@ let exp_mark_err_view =
           TupleLabelError(_) |
           IsDeferral(_) |
           FreeConstructor(_) |
+          CtrPatMissingArg(_) |
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
@@ -889,7 +894,8 @@ let exp_mark_err_view =
   | TPatNotAVar(_) =>
     div_err([text("(internal) typ/tpat mark on expression")])
   | Redundant
-  | ExpectedConstructor =>
+  | ExpectedConstructor
+  | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
   | BadToken(_)

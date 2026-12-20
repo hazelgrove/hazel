@@ -491,6 +491,20 @@ let set_main_scroll_top = (top: float) =>
   | Assert_failure(_) => ()
   };
 
+let when_browser_ready = (boot: unit => unit): unit => {
+  let gate = Js.Unsafe.get(Js.Unsafe.global, "__hazelWhenReady");
+  if (String.equal(Js.to_string(Js.typeof(gate)), "function")) {
+    ignore(
+      Js.Unsafe.fun_call(
+        gate,
+        [|Js.Unsafe.inject(Js.wrap_callback(boot))|],
+      ),
+    );
+  } else {
+    boot();
+  };
+};
+
 module Fragment = {
   let get_current = () => {
     let fragment_of_url = (url: Url.url): string =>
