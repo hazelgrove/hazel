@@ -109,6 +109,7 @@ type example_id =
   | TypAbsTyp2
   | TypParamAp1
   | TypParamAp2
+  | DeferredTypParamAp
   | ParamTyAlias1
   | ParamTyAlias2
   | FunAp
@@ -280,6 +281,8 @@ type form_id =
   | PolyTyp
   | TypAbsTyp
   | TypParamApTyp
+  | DeferredTypParamApTyp
+  | DeferralTyp
   | TypArgsTyp
   | RecTyp
   | ArrowTyp

@@ -39,16 +39,14 @@ let typ_fun = (~binders: list((string, Id.t)), ~body_id: Id.t): form => {
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "A type abstraction: a value that takes %s as %s. Its type is a `poly` type. Apply it with `e@<%s>` to substitute types for %s in the [*body*](%s).",
+        "A type abstraction (of `poly` type) parameterized by %s. Apply it with `e@<%s>` to substitute into the [*body*](%s).",
         named_links(binders),
-        n == 1 ? "a type argument" : "type arguments",
         n == 1
           ? "T"
           : String.concat(
               ~sep=", ",
               List.init(n, ~f=i => Printf.sprintf("T%d", i + 1)),
             ),
-        n == 1 ? "it" : "them",
         Id.to_string(body_id),
       ),
     examples: n == 1 ? [poly_id_ex] : [poly_pair_ex],

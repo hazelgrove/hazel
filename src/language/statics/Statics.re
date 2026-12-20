@@ -4542,6 +4542,9 @@ and resolved_utyp_to_info_map =
     (
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
+      /* [utyp] is a type application's argument, or a slot of its
+         multi-argument group, where `_` defers the slot. */
+      ~deferrable=false,
       ~ancestors,
       utyp: Typ.t,
       m: Map.t,
@@ -4576,7 +4579,7 @@ and resolved_utyp_to_info_map =
       (
         ~expects=expects,
         ~typ_kind: TypKind.t,
-        ~ap_kinds: option((TypKind.t, list(TypKind.t)))=?,
+        ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         utyp: Typ.t,
       )
       : (list(Mark.t), option(Message.ok_typ)) => {
@@ -4732,15 +4735,19 @@ and resolved_utyp_to_info_map =
     | (TypeExpected | AnyKindExpected, TypParamAp(fn, _arg)) =>
       /* `T(a, …)` parses as `TypParamAp(T, TypTuple([a, …]))`;
          single-arg `T(a)` arrives as `TypParamAp(T, a)`. We treat
-         the latter as a length-1 list against the callee's kind.
+         the latter as a length-1 list against the callee's kind. A
+         deferred slot (`_`, None in `slot_kinds`) counts toward the
+         arity and makes the application a type function of the
+         deferred slots.
 
          The "result has kind `Type`" check is gated on the
          expectation: in `AnyKindExpected` (alias-body) position the
          result may legitimately have a higher kind (e.g. partial
-         application `T(String) :: Type -> Type`), and the alias
-         just inherits it. In `TypeExpected` position the result
-         must be `Type`. */
-      let (fn_kind, arg_kinds) =
+         application `T(String) :: Type -> Type`, or
+         `Result(String, _) :: Type -> Type`), and the alias just
+         inherits it. In `TypeExpected` position the result must be
+         `Type`. */
+      let (fn_kind, slot_kinds) =
         switch (ap_kinds) {
         | Some(kinds) => kinds
         | None => (TypKind.Unknown, [])
@@ -4752,9 +4759,12 @@ and resolved_utyp_to_info_map =
            already reported at the callee. */
         ok(Message.Type(utyp))
       | TypKind.Type => err(Mark.TypParamApplyNonArrowKind(fn_kind))
-      | TypKind.Arrow(expected, result) =>
+      | TypKind.Arrow(expected, _) =>
+        /* The callee's result, abstracted over any deferred slots,
+           whatever kinds the supplied arguments have (marked there). */
+        let applied = TypKind.apply_slots_kind(fn_kind, slot_kinds);
         let n_expected = List.length(expected);
-        let n_actual = List.length(arg_kinds);
+        let n_actual = List.length(slot_kinds);
         if (n_expected != n_actual) {
           err(
             Mark.TypParamApplyArityMismatch({
@@ -4764,40 +4774,45 @@ and resolved_utyp_to_info_map =
               actual: n_actual,
             }),
           );
-        } else if (/* Each argument was already visited under `TypeExpected`
-                      (including elements of `TypTuple`), so an ill-kinded
-                      argument where `Type` is expected already carries its own
-                      `TypKindMismatch`. Only flag on the application itself if
-                      a parameter expects a non-`Type` kind. */
-                   List.exists2_exn(expected, arg_kinds, ~f=(exp_k, act_k) =>
+        } else if (/* Each supplied argument was already visited under
+                      `TypeExpected` (including elements of `TypTuple`), so
+                      an ill-kinded argument where `Type` is expected
+                      already carries its own `TypKindMismatch`. Only flag
+                      on the application itself if a parameter expects a
+                      non-`Type` kind. */
+                   List.exists2_exn(expected, slot_kinds, ~f=(exp_k, slot) =>
                      !TypKind.equal(exp_k, TypKind.Type)
-                     && !TypKind.consistent(exp_k, act_k)
+                     && !Option.for_all(slot, ~f=TypKind.consistent(exp_k))
                    )) {
+          let arg_kinds =
+            List.map(slot_kinds, ~f=Option.value(~default=TypKind.Type));
           err(
             Mark.TypKindMismatch({
               expected:
                 switch (expected) {
                 | [k] => k
-                | _ => TypKind.Arrow(expected, TypKind.Type)
+                | [] => TypKind.Arrow(expected, TypKind.Type)
+                | [_, _, ..._] => TypKind.Arrow(expected, TypKind.Type)
                 },
               actual:
                 switch (arg_kinds) {
                 | [k] => k
-                | _ => TypKind.Arrow(arg_kinds, TypKind.Type)
+                | [] => TypKind.Arrow(arg_kinds, TypKind.Type)
+                | [_, _, ..._] => TypKind.Arrow(arg_kinds, TypKind.Type)
                 },
             }),
           );
         } else if (TypExpectation.equal(expects, TypeExpected)
-                   && !TypKind.consistent(result, TypKind.Type)) {
+                   && !TypKind.consistent(applied, TypKind.Type)) {
           err(
             Mark.TypKindMismatch({
               expected: TypKind.Type,
-              actual: result,
+              actual: applied,
             }),
           );
         } else {
-          switch (result) {
-          | Arrow(_) => ok(Message.TypeFunction(utyp, result))
+          switch (applied) {
+          | Arrow(_) => ok(Message.TypeFunction(utyp, applied))
           | Type
           | Unknown => ok(Message.Type(utyp))
           };
@@ -4852,7 +4867,7 @@ and resolved_utyp_to_info_map =
       (
         ~expects=expects,
         ~typ_kind: TypKind.t,
-        ~ap_kinds: option((TypKind.t, list(TypKind.t)))=?,
+        ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         ~warnings=[],
         m,
       ) => {
@@ -4871,11 +4886,18 @@ and resolved_utyp_to_info_map =
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
   let _ = ancestors;
   let go =
-      (~ctx=ctx, ~expects=TypExpectation.TypeExpected, t: Typ.t, m: Map.t) =>
+      (
+        ~ctx=ctx,
+        ~expects=TypExpectation.TypeExpected,
+        ~deferrable=false,
+        t: Typ.t,
+        m: Map.t,
+      ) =>
     resolved_utyp_to_info_map(
       ~ctx,
       ~ancestors=ancestors_inclusive,
       ~expects,
+      ~deferrable,
       t,
       m,
     );
@@ -4944,49 +4966,34 @@ and resolved_utyp_to_info_map =
             m,
           )
         : m;
-    let (arg_info, m) = go(t2, m);
-    let arg_kinds =
-      switch (t2.term) {
-      | TypTuple(ts) =>
-        List.map(ts, ~f=t =>
-          switch (Map.lookup_typ(Typ.rep_id(t), m)) {
-          | Some(info) => info.typ_kind
-          | None => TypKind.Unknown
-          }
-        )
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Label(_)
-      | ExplicitNonlabel
-      | Var(_)
-      | Parens(_)
-      | Projector(_)
-      | ProdProjection(_)
-      | List(_)
-      | Arrow(_)
-      | TupLabel(_)
-      | ProdExtension(_)
-      | Prod(_)
-      | Sum(_)
-      | Poly(_)
-      | ProofOf(_)
-      | Sig(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | Rec(_) => [arg_info.typ_kind]
+    let (arg_info, m) = go(~deferrable=true, t2, m);
+    /* A deferred slot (`_`) is None: it has no kind of its own to
+       check, and makes the application a type function. */
+    let slot_kind = (slot: Typ.t, info: option(Info.typ)) =>
+      TypDeferral.is_deferral(slot)
+        ? None
+        : Some(
+            Option.value_map(info, ~default=TypKind.Unknown, ~f=info =>
+              info.typ_kind
+            ),
+          );
+    let slot_kinds =
+      switch (TypDeferral.group(t2)) {
+      | Some(ts) =>
+        List.map(ts, ~f=t => slot_kind(t, Map.lookup_typ(Typ.rep_id(t), m)))
+      | None => [slot_kind(t2, Some(arg_info))]
       };
-    let typ_kind =
-      switch (TypKind.apply_all(fn_kind, arg_kinds)) {
-      | Some(result) => result
-      | None => TypKind.Type
-      };
-    add(~typ_kind, ~ap_kinds=(fn_kind, arg_kinds), m);
+    /* Even when ill-kinded, the application has the kind its callee and
+       arity give it, or an unknown kind: it or its argument carries the
+       mark, so `Result(Option, _)(Int)` is not marked again. */
+    let typ_kind = TypKind.apply_slots_kind(fn_kind, slot_kinds);
+    add(~typ_kind, ~ap_kinds=(fn_kind, slot_kinds), m);
   | TypTuple(ts) =>
     /* `TypTuple` is the multi-arg bundle in a `TypParamAp`; the
        node itself is checked at its parent's site. Recurse so each
-       element gets its own kind info. */
-    let m = map_m(go, ts, m) |> snd;
+       element gets its own kind info; as a type application's
+       argument, each element is a slot `_` may defer. */
+    let m = map_m(go(~deferrable), ts, m) |> snd;
     add(~typ_kind=TypKind.Type, m);
   | Prod(ts) =>
     let duplicate_labels =
@@ -5062,17 +5069,33 @@ and resolved_utyp_to_info_map =
   | ExplicitNonlabel =>
     let ancestors = List.tl_exn(ancestors_inclusive); // Recover original ancestors
 
-    let info: Info.typ = {
-      cls: Typ(ExplicitNonlabel),
-      ctx,
-      ancestors,
-      marks: [Mark.BadToken("_")],
-      message: None,
-      expects,
-      typ_kind: TypKind.Type,
-      user_term: utyp,
-      warnings: [],
-    };
+    /* In an argument slot, `_` defers the slot (`Result(String, _)`):
+       it stands for the type argument supplied later, of kind `Type`.
+       Anywhere else it is not a type. */
+    let info: Info.typ =
+      deferrable
+        ? {
+          cls: Typ(Deferral),
+          ctx,
+          ancestors,
+          marks: [],
+          message: Some(Message.TypOk(Message.Kind(TypKind.Type))),
+          expects,
+          typ_kind: TypKind.Type,
+          user_term: utyp,
+          warnings: [],
+        }
+        : {
+          cls: Typ(ExplicitNonlabel),
+          ctx,
+          ancestors,
+          marks: [Mark.BadToken("_")],
+          message: None,
+          expects,
+          typ_kind: TypKind.Type,
+          user_term: utyp,
+          warnings: [],
+        };
     (info, add_info(ids, InfoTyp(info), m));
   | TupLabel({term: ExplicitNonlabel, _} as label, t) =>
     let (t_info, m) = go(t, m);

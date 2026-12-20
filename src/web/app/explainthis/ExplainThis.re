@@ -1603,6 +1603,17 @@ let decide =
           ~kind=TypKind.to_string(typ_info.typ_kind),
         ),
       )
+    | TypParamAp(callee, arg) when TypDeferral.has_deferral(arg) =>
+      get_message(
+        TypParamApTyp.deferred_typ_param_aps(
+          ~callee_id=IdTagged.rep_id(callee),
+          ~slots=
+            List.map(TypDeferral.slots(arg), ~f=slot =>
+              (IdTagged.rep_id(slot), TypDeferral.is_deferral(slot))
+            ),
+          ~kind=TypKind.to_string(typ_info.typ_kind),
+        ),
+      )
     | TypParamAp(callee, arg) =>
       get_message(
         TypParamApTyp.typ_param_aps(
@@ -1681,7 +1692,20 @@ let decide =
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
-    | ExplicitNonlabel
+    | ExplicitNonlabel =>
+      switch (typ_info.cls) {
+      | Typ(Deferral) => get_message(TypParamApTyp.deferral_typs)
+      | Typ(_)
+      | Drv(_)
+      | Exp(_)
+      | Pat(_)
+      | TPat(_)
+      | Rul(_)
+      | Secondary(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_) => message_single(SigTyp.single)
+      }
     | ProdExtension(_)
     | Parens(_)
     | Sig(_) => message_single(SigTyp.single)

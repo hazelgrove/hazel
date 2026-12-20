@@ -25,24 +25,55 @@ let rec consistent = (k1: t, k2: t): bool =>
     && consistent(r1, r2)
   };
 
-/* Apply a kind to a tuple of argument kinds, consuming the entire
-   argument list of a tuple-arrow kind in one step. Fails on arity
-   mismatch or kind mismatch. `Unknown` callee absorbs any number of
-   arguments. `Type` is not callable. */
-let apply_all = (fn_kind: t, arg_kinds: list(t)): option(t) =>
-  switch (fn_kind) {
-  | Unknown => Some(Unknown)
-  | Type => None
-  | Arrow(expected, result) =>
-    List.length(expected) == List.length(arg_kinds)
-    && List.for_all2_exn(expected, arg_kinds, ~f=consistent)
-      ? Some(result) : None
-  };
-
 let arrows = (args: list(t), result: t): t =>
   switch (args) {
   | [] => result
-  | _ => Arrow(args, result)
+  | [_, ..._] => Arrow(args, result)
+  };
+
+/* The kind of one application of a callee of kind [fn_kind] to argument
+   slots [slots], consuming the entire argument list of a tuple-arrow kind
+   in one step. A slot is the kind of a supplied argument, or None for a
+   deferred one (`_` in `T(String, _)`): the application then has the
+   arrow kind of its deferred slots, `Type -> r` for one and
+   `(Type, Type) -> r` for two, taking them in order. The callee and the
+   arity alone determine it, whatever kinds the supplied arguments have:
+   an ill-kinded argument is marked where it is written, and the
+   application around it (`Result(Option, _) :: Type -> Type`) is no less
+   a type function for it. Where the callee is no type function or takes
+   another number of arguments, the application is marked itself and its
+   kind is unknown, so that nothing it is part of (`Int(_)(Bool)`, an
+   alias of it) is marked again for it. `Unknown` callee absorbs any
+   number of arguments. */
+let apply_slots_kind = (fn_kind: t, slots: list(option(t))): t =>
+  switch (fn_kind) {
+  | Unknown
+  | Type => Unknown
+  | Arrow(expected, result) =>
+    List.length(expected) == List.length(slots)
+      ? arrows(
+          List.filter_map(slots, ~f=slot =>
+            Option.is_none(slot) ? Some(Type) : None
+          ),
+          result,
+        )
+      : Unknown
+  };
+
+/* [apply_slots_kind] of a well-kinded application, None for an
+   ill-kinded one: an arity mismatch (supplied and deferred slots
+   together), a supplied argument of the wrong kind, or a callee of kind
+   `Type`, which is not callable. */
+let apply_slots = (fn_kind: t, slots: list(option(t))): option(t) =>
+  switch (fn_kind) {
+  | Unknown => Some(Unknown)
+  | Type => None
+  | Arrow(expected, _) =>
+    List.length(expected) == List.length(slots)
+    && List.for_all2_exn(expected, slots, ~f=(expected, slot) =>
+         Option.for_all(slot, ~f=consistent(expected))
+       )
+      ? Some(apply_slots_kind(fn_kind, slots)) : None
   };
 
 let of_param_count = (count: int): t =>

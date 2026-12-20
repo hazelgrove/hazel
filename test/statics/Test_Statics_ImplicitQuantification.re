@@ -642,5 +642,49 @@ y@<Int>|},
         );
       },
     ),
+    test_case(
+      "free variables are quantified around deferred type arguments",
+      `Quick,
+      () => {
+        let result = "type Result(err, ok) = + Error(err) + Ok(ok) in ";
+        /* A free variable beside a deferred slot, applied inline. */
+        let inline_src =
+          result
+          ++ {|let f : e -> Result(e, _)(Int) = fun x -> Error(x) in f@<Bool>(true)|};
+        no_errors(inline_src);
+        check(
+          binders,
+          "inline typfun",
+          [("e", true)],
+          fst(elab_binders(inline_src)),
+        );
+        /* A free variable passed to a deferred alias. */
+        let alias_src =
+          result
+          ++ {|type StringResult = Result(String, _) in
+let f : a -> StringResult(a) = fun x -> Ok(x) in f@<Int>(1)|};
+        no_errors(alias_src);
+        check(
+          binders,
+          "alias typfun",
+          [("a", true)],
+          fst(elab_binders(alias_src)),
+        );
+        has_error(
+          result
+          ++ {|type StringResult = Result(String, _) in
+let f : a -> StringResult(a) = fun x -> Ok(1) in f|},
+        );
+        /* A quantifier named like the deferral binder is not captured. */
+        let pair = "type Pair(a, b) = (a, b) in ";
+        no_errors(
+          pair
+          ++ {|let f : d -> Pair(d, _)(Int) = fun x -> (x, 1) in f@<Bool>(true)|},
+        );
+        has_error(
+          pair ++ {|let f : d -> Pair(d, _)(Int) = fun x -> (1, x) in f|},
+        );
+      },
+    ),
   ],
 );

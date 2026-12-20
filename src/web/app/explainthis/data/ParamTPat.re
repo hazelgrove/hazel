@@ -15,12 +15,15 @@ let param_tpat = (~head_id: Id.t, ~param_ids: list(Id.t)): form => {
     expandable_id: None,
     explanation:
       Printf.sprintf(
-        "Names a parameterized type [*%s*](%s) with the type %s %s. The alias is a type function: `T(%s)` stands for the definition with the arguments substituted for the parameters.",
-        "T",
+        "Names parameterized type [*T*](%s) with %s (applied as `T(%s)`).",
         Id.to_string(head_id),
-        n == 1 ? "parameter" : "parameters",
         links("parameter", param_ids),
-        String.concat(~sep=", ", List.init(n, ~f=_ => "X")),
+        n == 1
+          ? "X"
+          : String.concat(
+              ~sep=", ",
+              List.init(n, ~f=i => Printf.sprintf("X%d", i + 1)),
+            ),
       ),
     examples: [],
   };

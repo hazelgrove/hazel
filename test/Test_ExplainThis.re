@@ -231,6 +231,12 @@ let corpus = [
     "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
   ),
   ("abs", "type F = abs a -> [a] in let x : F(Int) = [1] in x"),
+  /* A deferred type argument — reaches DeferredTypParamApTyp and
+     DeferralTyp. */
+  (
+    "deferred-typ-ap",
+    "type P(a, b) = (a, b) in type S = P(Bool, _) in let r : S(Int) = (true, 1) in r",
+  ),
   (
     "poly2",
     "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
@@ -526,6 +532,37 @@ x => VarPat colorings=[]
 x:(F(Int)) => TypAnnPat colorings=[F(Int),x]|},
   ),
   (
+    "deferred-typ-ap",
+    {|(a, b) => Tuple2Typ colorings=[a,b]
+(a, b) => TupleTyp colorings=[]
+(true, 1) => Tuple2Exp colorings=[1,true]
+(true, 1) => TupleExp colorings=[]
+1 => IntExp colorings=[]
+Bool => BoolTyp colorings=[]
+Bool, _ => TypArgsTyp colorings=[Bool,_]
+Int => IntTyp colorings=[]
+P => VarTPat colorings=[]
+P => VarTyp colorings=[]
+P(Bool, _) => DeferredTypParamApTyp colorings=[Bool,P,_]
+P(a, b) => ParamTPat colorings=[P,a,b]
+S => VarTPat colorings=[]
+S => VarTyp colorings=[]
+S(Int) => TypParamApTyp colorings=[Int,S]
+_ => DeferralTyp colorings=[]
+a => VarTPat colorings=[]
+a => VarTyp colorings=[]
+b => VarTPat colorings=[]
+b => VarTyp colorings=[]
+let r:(S(Int)) = (true, 1) in r => (LetExp Base) colorings=[(true, 1),r]
+let r:(S(Int)) = (true, 1) in r => (LetExp Var) colorings=[(true, 1),r,r]
+r => VarExp colorings=[]
+r => VarPat colorings=[]
+r:(S(Int)) => TypAnnPat colorings=[S(Int),r]
+true => BoolExp colorings=[]
+type P(a, b) = (a, b) in type S = P(Bool, _) in let r:(S(Int)) = (true, 1) in r => ParamTyAliasExp colorings=[(a, b),P,a,b]
+type S = P(Bool, _) in let r:(S(Int)) = (true, 1) in r => TyAliasExp colorings=[P(Bool, _),S]|},
+  ),
+  (
     "poly2",
     {|(a, b) -> a => ArrowTyp colorings=[(a, b),a]
 (a, b) => Tuple2Typ colorings=[a,b]
@@ -720,7 +757,9 @@ let expected_groups = [
   "ConsExp",
   "ConsPat",
   "DeferralExp",
+  "DeferralTyp",
   "DeferredApExp",
+  "DeferredTypParamApTyp",
   "DotExp",
   "FunApExp",
   "IfExp",
@@ -921,6 +960,133 @@ let parameterized_types_vdom_case =
         true,
         String.is_substring(abs_text, ~substring="type function")
         && String.is_substring(abs_text, ~substring="Type -> Type"),
+      );
+      /* Multi-binder `abs`: one "and" between the binders, and the
+         arguments counted rather than spelled as an unexplained `T(…)`
+         (2254/F61, F62). */
+      let abs2_text =
+        render_info(
+          find_info(
+            "type F = abs a, b -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
+            fun
+            | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "two-binder abs explanation is concise: " ++ abs2_text,
+        true,
+        String.is_substring(abs2_text, ~substring="mapping a and b to body")
+        && String.is_substring(abs2_text, ~substring="2 type arguments")
+        && !String.is_substring(abs2_text, ~substring=" and returning")
+        && !String.is_substring(abs2_text, ~substring="`T("),
+      );
+      /* Multi-item `links` forms number their labels instead of doubling
+         the noun (2254/F63). */
+      let no_doubled_nouns = (name, text) =>
+        Alcotest.(check(bool))(
+          name ++ " has no doubled nouns: " ++ text,
+          false,
+          List.exists(
+            ["argument argument", "type type", "and and"], ~f=substring =>
+            String.is_substring(String.lowercase(text), ~substring)
+          ),
+        );
+      let numbered = (name, text) =>
+        Alcotest.(check(bool))(
+          name ++ " numbers its type arguments: " ++ text,
+          true,
+          String.is_substring(
+            text,
+            ~substring="type argument 1 and type argument 2",
+          ),
+        );
+      let param_ap_text =
+        render_info(
+          find_info(
+            "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
+            fun
+            | InfoTyp({user_term: {term: TypParamAp(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      numbered("T(Int, Bool)", param_ap_text);
+      no_doubled_nouns("T(Int, Bool)", param_ap_text);
+      let typ_fun_ap_text =
+        render_info(
+          find_info(
+            "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+            fun
+            | InfoExp({user_term: {term: TypAp(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      numbered("f@<Int, Bool>", typ_fun_ap_text);
+      no_doubled_nouns("f@<Int, Bool>", typ_fun_ap_text);
+      /* A deferred type argument, on the application and on the `_`. */
+      let deferred_src = "type R(e, o) = + E(e) + O(o) in type S = R(String, _) in 1";
+      let deferred_text =
+        render_info(
+          find_info(
+            deferred_src,
+            fun
+            | InfoTyp({user_term: {term: TypParamAp(_, arg), _}, _}) =>
+              TypDeferral.has_deferral(arg)
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "deferred application explanation: " ++ deferred_text,
+        true,
+        String.is_substring(
+          deferred_text,
+          ~substring="Applies the type function to type argument 1",
+        )
+        && String.is_substring(
+             deferred_text,
+             ~substring="deferring type argument 2",
+           )
+        && String.is_substring(deferred_text, ~substring="Type -> Type")
+        && String.is_substring(
+             deferred_text,
+             ~substring="of the deferred argument.",
+           ),
+      );
+      no_doubled_nouns("R(String, _)", deferred_text);
+      let deferral_text =
+        render_info(
+          find_info(
+            deferred_src,
+            fun
+            | InfoTyp({user_term: {term: ExplicitNonlabel, _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "deferral explanation: " ++ deferral_text,
+        true,
+        String.is_substring(
+          deferral_text,
+          ~substring="Defers this type argument",
+        ),
+      );
+      let all_deferred_text =
+        render_info(
+          find_info(
+            "type F(a) = [a] in type B = F(_) in 1",
+            fun
+            | InfoTyp({user_term: {term: TypParamAp(_, arg), _}, _}) =>
+              TypDeferral.has_deferral(arg)
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "single deferred slot explanation: " ++ all_deferred_text,
+        true,
+        String.is_substring(
+          all_deferred_text,
+          ~substring="Defers the type argument of the type function",
+        ),
       );
       let poly_text =
         render_info(

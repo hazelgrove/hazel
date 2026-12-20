@@ -82,6 +82,91 @@ let tests = (
     )
   )
   @ [
+    /* A deferred type argument, `Result(String, _)`: the constructors
+       instantiate at the arguments supplied later, and evaluation sees
+       the same type as the full application. */
+    test_case(
+      "Deferred type argument: constructor value",
+      `Quick,
+      () => {
+        let result = "type Result = abs err, ok -> + Error(err) + Ok(ok) in ";
+        let (ok, _) =
+          evaluated_is_self_typed_ctr(
+            result
+            ++ "type StringResult = Result(String, _) in let r : StringResult(Int) = Ok(1) in r",
+            "Ok",
+          );
+        check(bool, "Ok specialized through the deferral", true, ok);
+        let (inline, _) =
+          evaluated_is_self_typed_ctr(
+            result ++ "let r : Result(String, _)(Int) = Error(\"bad\") in r",
+            "Error",
+          );
+        check(bool, "Error specialized inline", true, inline);
+      },
+    ),
+    test_case("Deferred type argument: case over the value", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        {|type Result(err, ok) = + Error(err) + Ok(ok) in
+type StringResult = Result(String, _) in
+let r : StringResult(Int) = Ok(1) in
+case r
+| Ok(n) => n + 1
+| Error(_) => 0
+end|},
+      )
+    ),
+    test_case("Deferred type argument: chained applications", `Quick, () =>
+      parse_and_evaluate_test(
+        "(1, true, \"s\")",
+        {|type Triple(a, b, c) = (a, b, c) in
+type Step1 = Triple(Int, _, _) in
+type Step2 = Step1(_, String) in
+let x : Step2(Bool) = (1, true, "s") in
+x|},
+      )
+    ),
+    /* 2254/F65: recursive types and deferred applications. */
+    test_case(
+      "Deferred type argument: recursive alias of a deferred application",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "5",
+          {|type Either(a, b) = + L(a) + R(b) in
+type T = Either(T(Int), _) in
+let x : T(Bool) = L(L(R(5))) in
+case x
+| L(L(L(_))) => 0
+| L(L(R(n))) => n
+| L(R(n)) => n + 1
+| R(_) => 1
+end|},
+        );
+        let (specialized, _) =
+          evaluated_is_self_typed_ctr(
+            {|type Either(a, b) = + L(a) + R(b) in
+type T = Either(T(Int), _) in
+let x : T(Bool) = R(true) in x|},
+            "R",
+          );
+        check(bool, "R specialized", true, specialized);
+      },
+    ),
+    test_case("Deferred type argument: in a recursive occurrence", `Quick, () =>
+      parse_and_evaluate_test(
+        "\"a\"",
+        {|type Tree(a, b) = + Leaf(a) + Node(Tree(a, _)(b), b) in
+type IntTree = Tree(Int, _) in
+let x : IntTree(String) = Node(Node(Leaf(1), "a"), "hi") in
+case x
+| Node(Node(_, s), _) => s
+| Node(Leaf(_), s) => s
+| Leaf(_) => ""
+end|},
+      )
+    ),
     test_case("Explicit polymorphism with type alias", `Quick, () =>
       parse_and_evaluate_test(
         "[5, 3]",
@@ -234,6 +319,36 @@ len(Cons(1, Cons(2, Nil)))|},
 let x : N(Bool) = Cons(true, Cons((1, false), Nil)) in
 case x | Cons(b, Cons((n, _), _)) => (b, n) | _ => (false, 0) end|},
       )
+    ),
+    /* 2254/F68: `T(Bool)` unfolds to `F(T(Int), Bool)`, a recursive
+       family once more; a value ascribed it exposes the sum statics
+       checked the match against, not a stuck ascription. */
+    test_case(
+      "case on a recursive alias of a recursive family",
+      `Quick,
+      () => {
+        let f_rec = "type F(a, b) = + End(b) + More(a, F(a, b)) in type T = F(T(Int), _) in ";
+        parse_and_evaluate_test(
+          {|true|},
+          f_rec
+          ++ {|let x : T(Bool) = End(true) in case x | End(b) => b | More(_) => false end|},
+        );
+        parse_and_evaluate_test(
+          {|(1, false)|},
+          f_rec
+          ++ {|let x : T(Bool) = More(End(1), End(false)) in case x | More(End(n), End(b)) => (n, b) | _ => (0, true) end|},
+        );
+        parse_and_evaluate_test(
+          {|(5, true)|},
+          f_rec
+          ++ {|let x : T(Bool) = More(More(End(2), End(3)), End(true)) in case x | More(More(End(n), End(m)), End(b)) => (n + m, b) | _ => (0, false) end|},
+        );
+        parse_and_evaluate_test(
+          {|3|},
+          f_rec
+          ++ {|let count : T(Bool) -> Int = fun x -> case x | End(_) => 1 | More(_, rest) => 1 + count(rest) end in count(More(End(1), More(End(2), End(true))))|},
+        );
+      },
     ),
     /* A polymorphic constructor in synthetic position runs at unknown
        type arguments. */

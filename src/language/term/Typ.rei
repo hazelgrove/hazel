@@ -21,6 +21,9 @@ type cls =
   | List
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
+  /* `_` in a type application's argument slot, `T(String, _)`; like
+     Constructor, a cls of ExplicitNonlabel by its position */
+  | Deferral
   | Parens
   | Projector
   | Rec
@@ -368,6 +371,13 @@ let is_consistent: (Ctx.t, t, t) => bool;
    * @return - `true` if `ty1` is more precise than `ty2`, otherwise `false`.
    */
 let is_more_precise: (Ctx.t, t, t) => bool;
+
+/* [ty] with its head unrolled and recursive families unfolded, repeatedly,
+   until it is neither a recursive type nor a recursive family at
+   arguments, within a bound shared by statics and dynamics. [normalize]
+   reduces the head before each step. None for a self-loop or past the
+   bound. */
+let unfold_recursive: (~normalize: t => t=?, t) => option(t);
 
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
