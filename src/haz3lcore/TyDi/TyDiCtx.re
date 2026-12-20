@@ -21,7 +21,7 @@ let free_variables =
           };
         | Some(_) => None
         },
-    co_ctx,
+    co_ctx.uses,
   );
 };
 
