@@ -2474,15 +2474,17 @@ let derive_insertions =
       completed: Segment.t,
     )
     : list(insertion) => {
-  let orig_ids = Stdlib.Hashtbl.create(64);
+  let orig_ids = Hash_set.create((module Id.Key));
   let rec collect = (sg: Segment.t) =>
     List.iter(
       ~f=
         (p: Piece.t) => {
-          Hashtbl.replace(orig_ids, Piece.id(p), ());
+          Hash_set.add(orig_ids, Piece.id(p));
           switch (p) {
           | Tile(t) => List.iter(~f=collect, t.children)
-          | _ => ()
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => ()
           };
         },
       sg,
@@ -2491,7 +2493,7 @@ let derive_insertions =
   let rec_of = (tid: Id.t) =>
     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
-    Hashtbl.mem(orig_ids, t.id)
+    Hash_set.mem(orig_ids, t.id)
       ? switch (rec_of(t.id)) {
         | Some(r) => r.original_shards
         | None => t.shards
@@ -2528,7 +2530,9 @@ let derive_insertions =
                 @ weave(rest, chrest);
               };
             weave(t.shards, t.children);
-          | p => [(LPiece(p), Hashtbl.mem(orig_ids, Piece.id(p)))]
+          | (Grout(_) | Secondary(_) | Projector(_)) as p => [
+              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+            ]
           },
       sg,
     );
@@ -2541,7 +2545,7 @@ let derive_insertions =
       switch (l) {
       | LPiece(Secondary(_))
       | LPiece(Grout(_)) => None
-      | LPiece(p) => Some(Piece.id(p))
+      | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
       | LShard(t, i) =>
         let os = originals_of(t);
         let qualifies =
@@ -2561,7 +2565,8 @@ let derive_insertions =
     switch (l) {
     | LPiece(Secondary(_))
     | LPiece(Grout(_)) => true
-    | _ => !orig
+    | LPiece(Tile(_) | Projector(_))
+    | LShard(_) => !orig
     };
   /* a run separated from its left content by a LINEBREAK lives on a
      later line: anchor on the leaf immediately before it (the
@@ -2584,7 +2589,8 @@ let derive_insertions =
           | None =>
             switch (fst(arr[j])) {
             | LPiece(Secondary(w)) when Secondary.is_linebreak(w) => immediate
-            | _ => walkable(arr[j]) ? go(j - 1) : None
+            | LPiece(Secondary(_) | Grout(_) | Tile(_) | Projector(_))
+            | LShard(_) => walkable(arr[j]) ? go(j - 1) : None
             }
           }
         );
@@ -2621,7 +2627,8 @@ let derive_insertions =
                   j + 1 < b
                     ? switch (fst(arr[j + 1])) {
                       | LPiece(Grout({shape, _})) => Some(shape)
-                      | _ => None
+                      | LPiece(Secondary(_) | Tile(_) | Projector(_))
+                      | LShard(_) => None
                       }
                     : None;
                 Some({
@@ -2634,7 +2641,8 @@ let derive_insertions =
                            k =>
                              switch (fst(arr[k])) {
                              | LPiece(Grout(_)) => true
-                             | _ => false
+                             | LPiece(Secondary(_) | Tile(_) | Projector(_))
+                             | LShard(_) => false
                              },
                          List.init(j - a, ~f=k => a + k),
                        ),
@@ -2646,7 +2654,8 @@ let derive_insertions =
                        ),
                   of_shard: Some((t.id, i)),
                 });
-              | LPiece(_) => None
+              | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
+                None
               }
             );
        if (List.is_empty(delims)) {
@@ -2662,7 +2671,8 @@ let derive_insertions =
                   |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
                        sp.token_id
                      )
-                | _ => None
+                | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
+                  None
                 }
               );
          switch (witness_anchor, anchor_left(a), anchor_right(b)) {
