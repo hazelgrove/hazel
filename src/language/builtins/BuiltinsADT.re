@@ -13,6 +13,11 @@ let sum_type = (variants: list((string, option(Typ.t)))): Typ.t =>
      )
   |> sum;
 
+/* The binder of a builtin recursive type. Its temporary id says that no
+   program holds it, so the binder is never shown as a link to a site. */
+let builtin_binder = (name: string): TPat.t =>
+  Var(TyVar.of_written(name)) |> TPat.temp;
+
 let meta_type: Typ.t = sum_type([("$e", None), ("$v", None)]);
 
 module Ord = {
@@ -181,7 +186,7 @@ module JSON = {
      + Null */
   let t: Typ.t =
     rec_(
-      Fresh.TPat.var("JSON"),
+      builtin_binder("JSON"),
       sum_type([
         ("Assoc", Some(list(prod([string(), self])))),
         ("Bool", Some(bool())),
@@ -236,14 +241,14 @@ module Shortcut = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
     | Ctrl
     | Shift
     | Alt;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
@@ -373,7 +378,7 @@ module Color = {
      + Transparent */
   let typ: Typ.t =
     rec_(
-      Fresh.TPat.var("ColorValue"),
+      builtin_binder("ColorValue"),
       sum_type([
         ("Oklch", Some(prod([float(), float(), float()]))),
         ("Fade", Some(prod([self, float()]))),
@@ -389,7 +394,7 @@ module Color = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Oklch(float, float, float)
     | Fade(t, float)
@@ -556,9 +561,8 @@ module Color = {
     let (lc, mc, sc) = (l_ *. l_ *. l_, m_ *. m_ *. m_, s_ *. s_ *. s_);
     let byte = v =>
       int_of_float(
-        Stdlib.Float.round(
-          Stdlib.Float.min(1., Stdlib.Float.max(0., srgb_of_linear(v)))
-          *. 255.,
+        HazelFloat.round(
+          HazelFloat.clamp(srgb_of_linear(v), ~lo=0., ~hi=1.) *. 255.,
         ),
       );
     (
@@ -596,8 +600,8 @@ module Color = {
 
   let rgb_of_hsv = ((h, s, v): (float, float, float)): (int, int, int) => {
     let h = Float.mod_float(Float.mod_float(h, 360.) +. 360., 360.);
-    let s = Stdlib.Float.min(1., Stdlib.Float.max(0., s));
-    let v = Stdlib.Float.min(1., Stdlib.Float.max(0., v));
+    let s = HazelFloat.clamp(s, ~lo=0., ~hi=1.);
+    let v = HazelFloat.clamp(v, ~lo=0., ~hi=1.);
     let sector = h /. 60.;
     let i = int_of_float(Float.round_down(sector));
     let f = sector -. Float.round_down(sector);
@@ -615,7 +619,7 @@ module Color = {
       | 4 => (t, p, v)
       | _ => (v, p, q)
       };
-    let byte = x => int_of_float(Stdlib.Float.round(x *. 255.));
+    let byte = x => int_of_float(HazelFloat.round(x *. 255.));
     (byte(r), byte(g), byte(b));
   };
 
@@ -633,8 +637,8 @@ module Color = {
       float_of_int(g) /. 255.,
       float_of_int(b) /. 255.,
     );
-    let mx = Stdlib.Float.max(rf, Stdlib.Float.max(gf, bf));
-    let mn = Stdlib.Float.min(rf, Stdlib.Float.min(gf, bf));
+    let mx = HazelFloat.max(rf, HazelFloat.max(gf, bf));
+    let mn = HazelFloat.min(rf, HazelFloat.min(gf, bf));
     let d = mx -. mn;
     let h =
       if (Float.equal(d, 0.)) {
@@ -665,8 +669,8 @@ module Color = {
     let s = String.strip(String.lowercase(s));
     let hex_digit = c =>
       switch (c) {
-      | '0' .. '9' => Some(Stdlib.Char.code(c) - 48)
-      | 'a' .. 'f' => Some(Stdlib.Char.code(c) - 87)
+      | '0' .. '9' => Some(Char.to_int(c) - 48)
+      | 'a' .. 'f' => Some(Char.to_int(c) - 87)
       | _ => None
       };
     /* The length check has to gate the indexing, not sit beside it in a
@@ -733,7 +737,7 @@ let type_aliases: list((string, Typ.t)) = [
 
 let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
-    name,
+    name: TyVar.of_written(name),
     id: Id.invalid,
     kind: Ctx.Singleton(typ),
   });
@@ -757,7 +761,7 @@ let constructors: Ctx.t = {
             }
           | _ => failwith("Type alias must be a sum type")
           };
-        Ctx.add_ctrs(ctx, name, cons_map);
+        Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map);
       },
     ~init=Ctx.empty,
     type_aliases,

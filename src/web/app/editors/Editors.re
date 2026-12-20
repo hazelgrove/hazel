@@ -1,7 +1,7 @@
 open Util;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
     | Scratch
     | Documentation
@@ -9,7 +9,7 @@ module Model = {
     | Config
     | Tutorial;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Model.t)
     | Documentation(ScratchMode.Model.t)
@@ -35,14 +35,12 @@ module Model = {
     fun
     | Scratch(m)
     | Documentation(m) =>
-      switch (List.nth(m.scratchpads, m.current)) {
-      | Some(sp) =>
+      Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
         | Code(_) => true
         | Drv(_) => false
         }
-      | None => false
-      }
+      )
     | Tutorial(_) => true
     | Config(_)
     | Exercises(_) => false;
@@ -83,7 +81,7 @@ module Model = {
    may read as "Derivations"; we accept that during deserialization and
    coerce to Scratch. */
 module StoreMode = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.mode;
   let key_string = Store.key_to_string(Store.Mode);
   let default = (): Model.mode => Tutorial;
@@ -221,7 +219,7 @@ module Store = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchMode(Model.mode)
     /* Switch to Config mode showing a particular config slide. */
@@ -306,52 +304,57 @@ module Update = {
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
-    | (SwitchMode(Scratch), _) =>
-      Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
-      |> return
-    | (SwitchMode(Documentation), _) =>
-      Model.Documentation(
-        Store.load_documentation(~settings=globals.settings.core),
+    | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
+    | (SwitchMode(mode), _) =>
+      WorkerClient.cancel();
+      (
+        switch (mode) {
+        | Scratch =>
+          Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
+        | Documentation =>
+          Model.Documentation(
+            Store.load_documentation(~settings=globals.settings.core),
+          )
+        | Config =>
+          Model.Config(Store.load_config(~settings=globals.settings.core))
+        | Tutorial =>
+          Model.Tutorial(
+            TutorialsMode.Store.load(
+              ~settings=globals.settings.core,
+              ~instructor_mode=globals.settings.instructor_mode,
+            )
+            |> TutorialsMode.Model.unpersist(
+                 ~settings=globals.settings.core,
+                 ~instructor_mode=globals.settings.instructor_mode,
+               ),
+          )
+        | Exercises =>
+          Model.Exercises(
+            ExercisesMode.Store.load(
+              ~settings=globals.settings.core,
+              ~instructor_mode=globals.settings.instructor_mode,
+            )
+            |> ExercisesMode.Model.unpersist(
+                 ~settings=globals.settings,
+                 ~instructor_mode=globals.settings.instructor_mode,
+               ),
+          )
+        }
       )
-      |> return
-    | (SwitchMode(Config), _) =>
-      Model.Config(Store.load_config(~settings=globals.settings.core))
-      |> return
+      |> return;
+    | (ShowConfig(config_type), Config(m)) =>
+      let next = ConfigurationMode.Model.switch_config(config_type, m);
+      if (next.current != m.current) {
+        WorkerClient.cancel();
+      };
+      Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
-      let config =
-        switch (model) {
-        | Config(m) => m
-        | _ => Store.load_config(~settings=globals.settings.core)
-        };
+      WorkerClient.cancel();
+      let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
       |> return;
-    | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
-    | (SwitchMode(Tutorial), _) =>
-      Model.Tutorial(
-        TutorialsMode.Store.load(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-        )
-        |> TutorialsMode.Model.unpersist(
-             ~settings=globals.settings.core,
-             ~instructor_mode=globals.settings.instructor_mode,
-           ),
-      )
-      |> return
-    | (SwitchMode(Exercises), _) =>
-      Model.Exercises(
-        ExercisesMode.Store.load(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-        )
-        |> ExercisesMode.Model.unpersist(
-             ~settings=globals.settings,
-             ~instructor_mode=globals.settings.instructor_mode,
-           ),
-      )
-      |> return
     };
   };
 
@@ -414,7 +417,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Selection.t)
     | Exercises(ExercisesMode.Selection.t)
@@ -674,7 +677,7 @@ module View = {
         [
           select(
             ~attrs=[
-              Attr.on_change(_ =>
+              Attr.on_change_js_of_ocaml(_ =>
                 fun
                 | "Scratch" => inject(Update.SwitchMode(Scratch))
                 | "Documentation" => inject(Update.SwitchMode(Documentation))

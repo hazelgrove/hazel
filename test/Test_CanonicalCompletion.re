@@ -4,10 +4,12 @@ open Poly;
 
 /* Test helpers */
 
+/* Fmt.string, not Alcotest.string: failures print multi-line printer
+   output as-is instead of as one escaped line. */
+let string_testable = testable(Fmt.string, String.equal);
+
 let segment_testable =
   testable(Fmt.using(Segment.show, Fmt.string), Segment.equal);
-
-let string_testable = testable(Fmt.string, String.equal);
 
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
@@ -758,7 +760,7 @@ in x|},
 
 let run_baseline_tests =
   baseline_tests
-  |> List.map(~f=({name, input, expected, _}) =>
+  |> List.map(~f=({ name, input, expected, _ }) =>
        test_case(
          name,
          `Quick,
@@ -772,7 +774,7 @@ let run_baseline_tests =
 
 let run_completion_tests = (tests: list(completion_test)) =>
   tests
-  |> List.map(~f=({name, input, expected, expected_no_sep}) => {
+  |> List.map(~f=({ name, input, expected, expected_no_sep }) => {
        /* Use expected_no_sep if available, otherwise expected */
        let expected_output = Option.value(expected_no_sep, ~default=expected);
        test_case(
@@ -1047,6 +1049,163 @@ let edit_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
     check(string_testable, name, expected, edit_complete(acts))
   );
+
+/* `case fun in |` leaves an orphan `|` at a sort where Rule has no row.
+   With a childless mold there, completion's remold and MakeTerm indexed
+   past its inner sorts: Invalid_argument("List.nth_exn ...") (formerly
+   Failure("nth")). */
+let nth_crash_acts = () =>
+  Test_Editing.string_to_ltr_actions("case fun in ")
+  @ Test_Editing.string_to_ltr_actions("|");
+let nth_crash_tests = [
+  test_case(
+    "case fun in bar: completion does not crash",
+    `Quick,
+    () => {
+      let z = Test_Editing.perform(Zipper.init(), nth_crash_acts());
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      let out = print_seg(result.completed_seg);
+      /* concrete: the orphan `|` materializes a full case (fun body,
+         one rule), instead of crashing in remold. */
+      check(
+        string_testable,
+        "completed segment",
+        "case fun in->? |?=>?end",
+        out,
+      );
+    },
+  ),
+  test_case(
+    "case fun in bar: sem term (statics path) does not crash",
+    `Quick,
+    () => {
+      let z = Test_Editing.perform(Zipper.init(), nth_crash_acts());
+      /* the exact crash site: live statics calls MakeTerm.from_zip_for_sem
+         unguarded; before the fix this raised
+         Invalid_argument("List.nth_exn ...") (formerly Failure("nth")) */
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp).term;
+      let shown = Language.Exp.show(term);
+      /* pin the shape: a Match, not some other bad parse */
+      check(
+        Alcotest.bool,
+        "sem term is a Match",
+        true,
+        String.is_substring(shown, ~substring="Match"),
+      );
+    },
+  ),
+  test_case(
+    "case fun in bar: typing on through the rule does not crash",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Zipper.init(),
+          Test_Editing.string_to_ltr_actions("case fun in | x => 1 end"),
+        );
+      check(
+        string_testable,
+        "buffer",
+        "case fun in | x => 1 end¦",
+        Test_Editing.printer(z),
+      );
+    },
+  ),
+  test_case(
+    "stray rule at non-Exp sort: completion ignores it",
+    `Quick,
+    () => {
+      /* A misplaced Compound(Rule) tile carries stored sort Any while its
+         fallback mold has out = Rul. At a non-Exp sort (e.g. Mod),
+         completion leaves the stray rule untouched rather than wrapping
+         or crashing on it. */
+      let stray_rule =
+        Piece.mk_tile(
+          Form.classify_label(Sort.Mod, ["|", "=>"]),
+          [[Piece.mk_tile(Form.classify_label(Sort.Pat, ["x"]), [])]],
+        );
+      let seg = [
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["1"]), []),
+        stray_rule,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Mod, seg);
+      check(
+        Alcotest.int,
+        "no insertions",
+        0,
+        List.length(result.insertions),
+      );
+      check(
+        Alcotest.int,
+        "no shard records",
+        0,
+        List.length(result.shard_records),
+      );
+      check(
+        string_testable,
+        "segment unchanged (no case wrap)",
+        "1|x=>2",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
+  test_case(
+    "stray rule walls off an incomplete opener (Tile.is_case_rule)",
+    `Quick,
+    () => {
+      /* A misplaced rule tile (form = Compound(Rule), stored sort = Any)
+         is recognized by Tile.is_case_rule, so completion of a preceding
+         incomplete opener stops before the stray rule instead of
+         swallowing it. */
+      let stray_rule =
+        Piece.mk_tile(
+          Form.classify_label(Sort.Exp, ["|", "=>"]),
+          [[Piece.mk_tile(Form.classify_label(Sort.Pat, ["x"]), [])]],
+        );
+      let open_paren =
+        Piece.Tile({
+          id: Id.mk(),
+          form: Form.Compound(Parens),
+          sort: Sort.Exp,
+          shards: [0],
+          children: [],
+        });
+      let seg = [
+        open_paren,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["1"]), []),
+        stray_rule,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Rul, seg);
+      check(
+        string_testable,
+        "paren closes before stray rule",
+        "(1)|x=>2",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
+  test_case(
+    "stray rule inside if-without-else: else stops before rule",
+    `Quick,
+    () => {
+      let seg = must_parse("case 1 | 1 => if true then 2  3 | _ => 4 end");
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      check(
+        string_testable,
+        "if completes before stray rule",
+        "case 1 | 1 => if true then 2  ~3else? | _ => 4 end",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
+];
 
 let case_repair_tests = [
   test_sep(
@@ -1334,7 +1493,7 @@ let probe_raw = (acts: list(Action.t)): string => {
             Some(
               Printf.sprintf(
                 "%s[%s]",
-                String.concat(~sep="", Tile.effective_label(t)),
+                String.concat(Tile.effective_label(t)),
                 String.concat(
                   ~sep=",",
                   List.map(~f=string_of_int, t.shards),
@@ -1443,11 +1602,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
       term,
     );
   let ci = Indicated.ci_for_completion(z, statics.info_map);
-  let tok =
-    switch (TyDi.token_to_left(z)) {
-    | None => "tok:NONE"
-    | Some(t) => "tok:" ++ t
-    };
+  let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
     switch (ci) {
     | None => "ci:NONE"
@@ -1457,10 +1612,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
     switch (TyDi.set_buffer(~ci, z)) {
     | None => "buf:NONE"
     | Some(z') =>
-      switch (TyDi.get_unparsed_buffer(z')) {
-      | None => "buf:???"
-      | Some(t) => "buf:" ++ t
-      }
+      "buf:" ++ Option.value(TyDi.get_unparsed_buffer(z'), ~default="???")
     };
   String.concat(~sep=" | ", [tok, ci_s, buf]);
 };
@@ -1544,7 +1696,7 @@ let rule_selection_tests = [
 ];
 
 /* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via obligation_at_caret -> ApplyCompletion(One) — no
+   obligation via ApplyCompletion(One) — no
    inline buffer needed (buffers only appear on edits; Tab must work
    after pure movement too). */
 let move_l = Action.Move(Local(Left, ByChar));
@@ -1559,18 +1711,8 @@ let tab_once = (z: Zipper.t): option(Zipper.t) =>
 let tab_dispatch = (~tabs=1, acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
   let rec go = (z, k) =>
-    k <= 0
-      ? Some(z)
-      : (
-        switch (tab_once(z)) {
-        | Some(z) => go(z, k - 1)
-        | None => None
-        }
-      );
-  switch (go(z, tabs)) {
-  | None => "NONE"
-  | Some(z) => Test_Editing.printer(z)
-  };
+    k <= 0 ? Some(z) : Option.bind(tab_once(z), ~f=z => go(z, k - 1));
+  go(z, tabs) |> Option.value_map(~default="NONE", ~f=Test_Editing.printer);
 };
 
 let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
@@ -1639,9 +1781,7 @@ let tab_dispatch_tests = [
    program modulo whitespace. Guards the type-it-for-me / make-it-so
    split from semantic drift. */
 let strip_ws = (s: string): string =>
-  Stdlib.String.to_seq(s)
-  |> Seq.filter(c => c != ' ' && c != '\n')
-  |> Stdlib.String.of_seq;
+  String.filter(s, ~f=c => !Char.equal(c, ' ') && !Char.equal(c, '\n'));
 
 let tabs_vs_materialize = (~name, ~acts, ()) =>
   test_case(
@@ -1981,9 +2121,7 @@ let depth_count_tests = [
     `Slow,
     () => {
       let seg =
-        must_parse(
-          String.concat(~sep="", List.init(30, ~f=_ => "let x = ")) ++ "1",
-        );
+        must_parse(String.concat(List.init(30, ~f=_ => "let x = ")) ++ "1");
       let r = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       check(
         Alcotest.int,
@@ -2019,6 +2157,8 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
   ("CanonicalCompletion: tab-dispatch", tab_dispatch_tests),
   ("CanonicalCompletion: tab-materialize-equiv", tab_materialize_equiv_tests),
   ("CanonicalCompletion: joint-satisfiability", joint_tests),
+  /* Regression: List.nth_exn (formerly Failure("nth")) crash on keyword interleaves */
+  ("CanonicalCompletion: nth-crash-repro", nth_crash_tests),
   /* Debug test - run first to isolate crash */
   ("CanonicalCompletion: regrout-debug", regrout_debug_tests),
   /* Building block tests - verify Segment.reassemble and regrout behavior */

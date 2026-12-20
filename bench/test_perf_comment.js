@@ -1,0 +1,131 @@
+// Tests for bench/perf_comment.js against a mocked GitHub. Node's standard
+// library only:
+//
+//   node --test bench/test_perf_comment.js
+//
+// Run by the performance report's workflow before it measures anything.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const pc = require('./perf_comment.js');
+
+const BOT = { login: 'github-actions[bot]' };
+
+// A PR whose head is `head`, with comments; records what the script did.
+function mockGitHub({ head = 'a'.repeat(40), liveHead = head, comments = [] } = {}) {
+  let nextId = 100;
+  const calls = [];
+  const github = {
+    paginate: async (_fn, _params) => comments.slice(),
+    rest: {
+      pulls: { get: async () => ({ data: { head: { sha: liveHead } } }) },
+      issues: {
+        listComments: () => {},
+        createComment: async ({ body }) => {
+          const c = { id: nextId++, user: BOT, body, html_url: 'url' };
+          comments.push(c);
+          calls.push('create');
+          return { data: c };
+        },
+        updateComment: async ({ comment_id, body }) => {
+          comments.find(c => c.id === comment_id).body = body;
+          calls.push('update');
+        },
+        deleteComment: async ({ comment_id }) => {
+          comments.splice(comments.findIndex(c => c.id === comment_id), 1);
+          calls.push('delete');
+        },
+      },
+    },
+  };
+  const context = {
+    repo: { owner: 'o', repo: 'r' }, serverUrl: 'https://github.com', runId: 1,
+    payload: { pull_request: { number: 7, head: { sha: head } } },
+  };
+  const core = { info: () => {} };
+  return { github, context, core, comments, calls };
+}
+
+function reportDir(significant, comment = 'the report') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-comment-'));
+  fs.writeFileSync(path.join(dir, 'significant'), significant ? 'true\n' : 'false\n');
+  fs.writeFileSync(path.join(dir, 'comment.md'), comment);
+  return dir;
+}
+
+test('decide covers every transition', () => {
+  const shown = pc.reportBody('r', 'abc', 'u');
+  const resolved = pc.resolvedBody(shown, 'abc', 'u');
+  const stale = pc.staleBody(shown);
+  assert.strictEqual(pc.decide(true, null), 'create');
+  assert.strictEqual(pc.decide(false, null), 'nothing');
+  assert.strictEqual(pc.decide(true, shown), 'update');
+  assert.strictEqual(pc.decide(false, shown), 'resolve');
+  assert.strictEqual(pc.decide(true, resolved), 'recreate');
+  // already resolved: not edited again just to move its sha
+  assert.strictEqual(pc.decide(false, resolved), 'nothing');
+  assert.strictEqual(pc.decide(true, stale), 'update');
+  assert.strictEqual(pc.decide(false, stale), 'resolve');
+});
+
+test('decideDraft marks only a comment that shows a change', () => {
+  const shown = pc.reportBody('r', 'abc', 'u');
+  assert.strictEqual(pc.decideDraft(null), 'nothing');
+  assert.strictEqual(pc.decideDraft(shown), 'mark-stale');
+  assert.strictEqual(pc.decideDraft(pc.resolvedBody(shown, 'abc', 'u')), 'nothing');
+  assert.strictEqual(pc.decideDraft(pc.staleBody(shown)), 'nothing');
+});
+
+test('a significant change, then a quiet push, then another quiet push', async () => {
+  const gh = mockGitHub();
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(true, 'slower') }), 'create');
+  assert.match(gh.comments[0].body, /slower/);
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(false) }), 'resolve');
+  assert.match(gh.comments[0].body, /Resolved/);
+  assert.match(gh.comments[0].body, /slower/); // kept, collapsed
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(false) }), 'nothing');
+  assert.deepStrictEqual(gh.calls, ['create', 'update']);
+});
+
+test('significant again after resolved: a new comment, which notifies', async () => {
+  const resolved = pc.resolvedBody(pc.reportBody('old', 'abc', 'u'), 'abc', 'u');
+  const gh = mockGitHub({ comments: [{ id: 1, user: BOT, body: resolved, html_url: 'u' }] });
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(true, 'new') }), 'recreate');
+  assert.deepStrictEqual(gh.calls, ['delete', 'create']);
+  assert.strictEqual(gh.comments.length, 1);
+  assert.match(gh.comments[0].body, /new/);
+});
+
+test('a run whose commit is no longer the head does nothing', async () => {
+  const gh = mockGitHub({ liveHead: 'b'.repeat(40) });
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(true) }), 'superseded');
+  assert.deepStrictEqual(gh.calls, []);
+});
+
+test("other users' comments with the marker are ignored", async () => {
+  const gh = mockGitHub({
+    comments: [{ id: 1, user: { login: 'someone' }, body: pc.MARKER, html_url: 'u' }],
+  });
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(true) }), 'create');
+});
+
+test('draft: marked out of date, then a report on ready replaces the note', async () => {
+  const gh = mockGitHub();
+  await pc.run({ ...gh, reportDir: reportDir(true, 'slower') });
+  assert.strictEqual(await pc.onDraft(gh), 'mark-stale');
+  assert.match(gh.comments[0].body, /draft again/);
+  assert.match(gh.comments[0].body, /slower/);
+  assert.strictEqual(await pc.onDraft(gh), 'nothing');
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(true, 'still') }), 'update');
+  assert.doesNotMatch(gh.comments[0].body, /draft again/);
+});
+
+test('draft with no comment, or a resolved one: nothing', async () => {
+  assert.strictEqual(await pc.onDraft(mockGitHub()), 'nothing');
+  const resolved = pc.resolvedBody(pc.reportBody('old', 'abc', 'u'), 'abc', 'u');
+  const gh = mockGitHub({ comments: [{ id: 1, user: BOT, body: resolved, html_url: 'u' }] });
+  assert.strictEqual(await pc.onDraft(gh), 'nothing');
+});

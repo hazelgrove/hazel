@@ -4,7 +4,7 @@ module IdTag = {
   /* Secondary runs stored as (before, after) pairs.
      - before: secondary immediately before this term (after preceding delimiter or sibling)
      - after: secondary immediately after this term (before following delimiter or sibling) */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type secondary_runs = (list(Secondary.t), list(Secondary.t));
 
   let empty_secondary: secondary_runs = ([], []);
@@ -13,7 +13,7 @@ module IdTag = {
      `len` chars of the shard's text (`i` for `in`); token_id is the
      original token piece's id so printing reconstructs that exact
      piece (roundtrip). */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type shard_prefix = {
     shard: int,
     len: int,
@@ -29,13 +29,13 @@ module IdTag = {
      that was completed, the shard indices physically present in the visible
      segment (missing shards were synthesized). Empty for fully-typed terms.
      Printing emits only the listed shards; see ExpToSegment. */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type incomplete_mask = {
     present: list(int),
     prefixes: list(shard_prefix),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type incomplete_tiles = list((Id.t, incomplete_mask));
 
   /* Copy semantics: every field must declare what happens under the
@@ -49,8 +49,9 @@ module IdTag = {
        literal spellings are gated at display instead
        (ExpToSegment.Settings.use_literal_lexemes).
      Cache/recompute gates comparing terms must not use annotation-blind
-     equality — see Exp.fast_equal_with_lexemes. */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+     equality — see Equality.with_annotations and each sort's
+     fast_equal_with_annotations. */
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     [@show.opaque]
     ids: list(Id.t),
@@ -107,10 +108,35 @@ module IdTag = {
     lexeme,
   };
 
-  let rep_id = ({ids, _}: t) => List.hd(ids);
+  let rep_id = ({ ids, _ }: t) => List.hd(ids);
+
+  /* Display-significant, id-free projection of an annotation: lexemes
+     (editing an unknown operator @@ -> @@@ changes display and
+     stuck-application semantics) and shard-provenance masks (typing the
+     `)` of `f(5` completes the tile). Mask ids (tile id, prefix token_id,
+     debris) are omitted so comparison stays id-insensitive, matching
+     structural equality; aligned structure guarantees a mask cannot move
+     between nodes, and the per-node mask list is compared in order. */
+  [@deriving eq]
+  type annotation_entry = {
+    lexeme: option(string),
+    /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
+    masks: list((list(int), list((int, int)))),
+  };
+
+  let annotation_entry_of = (ann: t): annotation_entry => {
+    lexeme: ann.lexeme,
+    masks:
+      List.map(ann.incomplete, ~f=((_, m: incomplete_mask)) =>
+        (
+          m.present,
+          List.map(m.prefixes, ~f=(p: shard_prefix) => (p.shard, p.len)),
+        )
+      ),
+  };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
 
 // To be used if you want to remove the id from the debug output
@@ -130,6 +156,14 @@ let fresh = (term: 'a): t('a) => {
 let fresh_deterministic = (prev_id, term): t('a) => {
   term,
   annotation: IdTag.mk_internal([Id.next(prev_id)]),
+};
+
+/* Create a term whose id is derived from `base` under `salt`, for syntax
+   that statics generates: unlike a fresh id, it is the same on every run.
+   Distinct salts give independent ids from one base. */
+let derived = (~salt: string, base: Id.t, term: 'a): t('a) => {
+  term,
+  annotation: IdTag.mk_internal([Id.derive(~salt, base)]),
 };
 
 /* Create term with specific ids and empty secondary.
@@ -162,7 +196,7 @@ let unwrap = (x: t('a)) => (
     term: term',
   },
 );
-let rep_id = ({annotation: {ids, _}, _}: Annotated.t('a, IdTag.t)) =>
+let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
 /* Copy term with a new id, discarding secondary.
@@ -172,7 +206,7 @@ let rep_id = ({annotation: {ids, _}, _}: Annotated.t('a, IdTag.t)) =>
    like fast_copy_with_secondary(id, source, term).
    Also discards shard provenance: the new ids no longer reference the
    original tiles. */
-let fast_copy = (id, {term, annotation}: t('a)): t('a) => {
+let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
   term,
   annotation: {
     ids: [id],
@@ -182,11 +216,11 @@ let fast_copy = (id, {term, annotation}: t('a)): t('a) => {
   },
 };
 
-let ids = ({annotation: {ids, _}, _}: t('a)) => ids;
+let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
 /* Replace invalid temp ids with fresh ids, preserving secondary */
 let replace_temp =
-    ({term, annotation: {ids, secondary, incomplete, lexeme}}: t('a))
+    ({ term, annotation: { ids, secondary, incomplete, lexeme } }: t('a))
     : t('a) => {
   term,
   annotation: {
@@ -196,6 +230,23 @@ let replace_temp =
     lexeme,
   },
 };
+
+type annotation_entry = IdTag.annotation_entry;
+
+let annotation_entry_of = (t: t(_)): annotation_entry =>
+  IdTag.annotation_entry_of(t.annotation);
+
+/* Pair a structural equality with an in-order annotation trace check so
+   lexeme-only and tile-completion-only edits invalidate caches/reuse. */
+let with_annotation_trace =
+    (
+      ~trace: 'a => list(annotation_entry),
+      ~eq: ('a, 'a) => bool,
+      a: 'a,
+      b: 'a,
+    )
+    : bool =>
+  eq(a, b) && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
 
 module FreshGrammar =
   Grammar.Factory({
