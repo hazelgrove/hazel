@@ -1808,9 +1808,10 @@ let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
   };
 
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
-   function (looking through parens). A multi-binder `abs a, b -> body`
-   takes a `TypTuple` of matching arity in one step; a single binder takes
-   `arg` as is. A type hole applied to arguments (`?(Int)`) is a hole, as
+   function (looking through parens and projectors, so a folded callee
+   applies as a parenthesized one does). A multi-binder
+   `abs a, b -> body` takes a `TypTuple` of matching arity in one step; a
+   single binder takes `arg` as is. A type hole applied to arguments (`?(Int)`) is a hole, as
    an applied expression hole `?(1)` is: a hole may stand for a type
    function of any kind. None when `fn` is not a type function or the
    arity does not match (an ill-kinded application, which statics marks,
@@ -1821,7 +1822,8 @@ let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
    `Either(Int, Bool)`. */
 let rec beta = (fn: t, arg: t): option(t) =>
   switch (term_of(fn)) {
-  | Parens(fn) => beta(fn, arg)
+  | Parens(fn)
+  | Projector(_, fn) => beta(fn, arg)
   | Unknown(_) => Some(fn)
   | TypAbs(p, body) when !TypDeferral.has_deferral(arg) =>
     switch (TPat.binders_of(p), term_of(arg)) {
@@ -1850,7 +1852,6 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | ExplicitNonlabel
   | Label(_)
   | TupLabel(_)
-  | Projector(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -2772,6 +2773,54 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
   };
 };
 
+/* [ty] with its recursive structure exposed: a recursive type unrolled
+   and a higher-kinded recursive family at its arguments unfolded,
+   repeatedly, until the head is neither, at most [max_family_unfoldings]
+   times. One unfolding need not expose the structure:
+   `type T = F(T(Int), _)` with `F` itself recursive unfolds at `Bool` to
+   `F(T(Int), Bool)`, a family once more. [normalize] reduces the head
+   before each step (statics weak-head normalizes in its context; at run
+   time types are already normalized). None for a self-loop, which has no
+   unrolling, or when out of unfoldings. Statics
+   ([get_sum_constructors]) and dynamics (ascriptions) both use it, so a
+   value's type exposes at run time exactly the sum statics checked it
+   against. */
+let unfold_recursive = (~normalize: t => t=ty => ty, ty: t): option(t) => {
+  let rec go = (~unfoldings, ty: t) => {
+    let ty = normalize(ty);
+    let unfolded = (ty: option(t)) =>
+      unfoldings < max_family_unfoldings
+        ? Option.bind(ty, ~f=go(~unfoldings=unfoldings + 1)) : None;
+    switch (term_of(ty)) {
+    | Parens(ty)
+    | Projector(_, ty) => go(~unfoldings, ty)
+    | TypParamAp(_) when Option.is_some(recursive_spine(ty)) =>
+      unfolded(unfold_family(ty))
+    | Rec(_) => unfolded(unroll(ty))
+    | TypParamAp(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => Some(ty)
+    };
+  };
+  go(~unfoldings=0, ty);
+};
+
 /* The constructors of the sum [ty] denotes. A recursive type is unrolled,
    and a higher-kinded recursive family at an argument unfolded, so that
    the constructor types do not mention the rec parameter; their payloads
@@ -2781,17 +2830,11 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
    `Either(T(Int), Bool)`, a sum once reduced. A definition that only
    ever reduces back to a recursive type (`type T(a) = Id(T(a))`) has no
    constructors. */
-let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
-  let rec go = (~unfoldings, ty: t) => {
-    let ty = weak_head_normalize(ctx, ty);
-    let unfolded = (ty: option(t)) =>
-      unfoldings < max_family_unfoldings
-        ? Option.bind(ty, ~f=go(~unfoldings=unfoldings + 1)) : None;
+let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
+  Option.bind(
+    unfold_recursive(~normalize=weak_head_normalize(ctx), ty), ~f=ty =>
     switch (term_of(ty)) {
-    | Parens(ty) => go(~unfoldings, ty)
     | Sum(sm) => Some(sm)
-    | TypParamAp(_) => unfolded(unfold_family(ty))
-    | Rec(_) => unfolded(unroll(ty))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2802,18 +2845,19 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
     | ExplicitNonlabel
     | Label(_)
     | TupLabel(_)
+    | Parens(_)
     | Projector(_)
+    | Rec(_)
     | Poly(_)
     | TypAbs(_)
+    | TypParamAp(_)
     | TypTuple(_)
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => None
-    };
-  };
-  go(~unfoldings=0, ty);
-};
+    }
+  );
 
 let rec is_syn = (ty: t): bool =>
   switch (ty |> term_of) {

@@ -129,6 +129,8 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
         };
       rewrap(TypParamAp(erase_kind_errors(~any_kind=true, ctx, fn), arg));
     | Parens(t) => rewrap(Parens(erase_kind_errors(~any_kind, ctx, t)))
+    | Projector(p, t) =>
+      rewrap(Projector(p, erase_kind_errors(~any_kind, ctx, t)))
     | TypAbs(tp, body) =>
       rewrap(
         TypAbs(
@@ -158,7 +160,6 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | Label(_)
     | ExplicitNonlabel
     | Var(_)
-    | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | ProofOf(_)

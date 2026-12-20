@@ -367,6 +367,13 @@ let is_consistent: (Ctx.t, t, t) => bool;
    */
 let is_more_precise: (Ctx.t, t, t) => bool;
 
+/* [ty] with its head unrolled and recursive families unfolded, repeatedly,
+   until it is neither a recursive type nor a recursive family at
+   arguments, within a bound shared by statics and dynamics. [normalize]
+   reduces the head before each step. None for a self-loop or past the
+   bound. */
+let unfold_recursive: (~normalize: t => t=?, t) => option(t);
+
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;

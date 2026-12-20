@@ -155,13 +155,10 @@ let typ_marks = (src: string): list(string) =>
   |> List.sort(~compare=String.compare);
 
 /* [src]'s marks are on its types only, as [expected], each "type: mark". */
-let check_typ_marks = (name, expected: list((string, Mark.t)), src) => {
-  check(
-    int,
-    name ++ ": mark count",
-    List.length(expected),
-    List.length(errors_of(parse_menhir_exp(src))),
-  );
+/* As [check_typ_marks], parsed by MakeTerm only (see
+   [check_marks_make_term]). */
+let check_typ_marks_make_term =
+    (name, expected: list((string, Mark.t)), src) => {
   check(
     int,
     name ++ ": mark count (MakeTerm)",
@@ -180,6 +177,26 @@ let check_typ_marks = (name, expected: list((string, Mark.t)), src) => {
     typ_marks(src),
   );
 };
+
+let check_typ_marks = (name, expected: list((string, Mark.t)), src) => {
+  check(
+    int,
+    name ++ ": mark count",
+    List.length(expected),
+    List.length(errors_of(parse_menhir_exp(src))),
+  );
+  check_typ_marks_make_term(name, expected, src);
+};
+
+/* The marks of [src], parsed by MakeTerm only: the Menhir parser has
+   no projectors, so a folded (`^^fold(…)`) type is the editor's alone. */
+let check_marks_make_term = (name, expected: list(Mark.t), src) =>
+  check(
+    list(testable_issue),
+    name,
+    List.map(~f=m => Marks([m]), expected),
+    List.map(~f=m => Marks([m]), errors_of(parse_make_term(src))),
+  );
 
 let tests = (
   "Statics.DeferredTypAp",
@@ -1028,6 +1045,156 @@ let tests = (
           "an ill-formed application has an unknown kind",
           TypKind.Unknown,
           Kinding.kind_of_typ(Ctx.empty, ap(int_t, [deferred])),
+        );
+      },
+    ),
+    /* 2254/F67: the arrow results of a recursive function type are
+       unrollings of it without end; finding the type a constructor's
+       arguments are instantiated at shares one bound across them, so
+       analysis terminates, with the mismatch it reported before. */
+    test_case(
+      "a constructor at a recursive function type terminates",
+      `Quick,
+      () => {
+        /* The constructor is instantiated at `?`, as for any mismatch. */
+        let none = ap(var("Option"), [t(Unknown(Internal))]);
+        check_marks(
+          "an arrow to itself",
+          [mismatch(var("T"), none)],
+          "type T = Int -> T in let x : T = None in x",
+        );
+        check_marks(
+          "through another alias",
+          [mismatch(var("U"), none)],
+          "type T = Int -> T in type U = T in let x : U = None in x",
+        );
+        check_marks(
+          "a curried arrow",
+          [mismatch(var("T"), none)],
+          "type T = Int -> Bool -> T in let x : T = Some(1) in x",
+        );
+        check_marks(
+          "a recursive family",
+          [mismatch(ap(var("T"), [int_t]), none)],
+          "type T(a) = a -> T(a) in let x : T(Int) = None in x",
+        );
+        check_marks(
+          "through a type function",
+          [mismatch(var("T"), none)],
+          "type F(a) = Int -> a in type T = F(T) in let x : T = None in x",
+        );
+        check_marks(
+          "through a deferred application",
+          [mismatch(var("T"), none)],
+          "type F(a, b) = a -> b in type T = F(Int, _)(T) in let x : T = None in x",
+        );
+        check_marks(
+          "a tuple result",
+          [mismatch(var("T"), none)],
+          "type T = Int -> (T, T) in let x : T = None in x",
+        );
+        /* The body is checked against the unrolled type. */
+        let rec_t =
+          t(
+            Rec(
+              {
+                term: Var(TyVar.of_written("T")),
+                annotation: IdTagged.IdTag.temp(),
+              },
+              t(Arrow(int_t, var("T"))),
+            ),
+          );
+        check_marks(
+          "a function's body",
+          [mismatch(rec_t, none)],
+          "type T = Int -> T in let x : T = fun _ -> None in x",
+        );
+      },
+    ),
+    /* 2254/F69: a folded type is erased as a parenthesized one is, so
+       an ill-kinded argument under a fold is marked once and the
+       annotated term not again. */
+    test_case(
+      "a folded ill-kinded application is erased whole",
+      `Quick,
+      () => {
+        let at_option = ("Option", kind_mismatch(type_to_type));
+        check_typ_marks_make_term(
+          "a folded deferred callee",
+          [at_option],
+          result_param
+          ++ "let x : ^^fold(Result(Option, _))(Int) = Ok(true) in x",
+        );
+        check_typ_marks_make_term(
+          "parenthesized, the same",
+          [at_option],
+          result_param ++ "let x : (Result(Option, _))(Int) = Ok(true) in x",
+        );
+        check_typ_marks_make_term(
+          "a folded ill-kinded application",
+          [("Option", kind_mismatch(type_to_type))],
+          "let x : ^^fold(Option(Option)) = Some(true) in x",
+        );
+        check_typ_marks_make_term(
+          "a folded application in an arrow",
+          [at_option],
+          result_param
+          ++ "let f : Int -> ^^fold(Result(Option, _)(Int)) = fun _ -> Ok(true) in f",
+        );
+      },
+    ),
+    test_case(
+      "a folded application applies as a parenthesized one",
+      `Quick,
+      () => {
+        check_marks_make_term(
+          "a folded deferred callee",
+          [],
+          result_param
+          ++ "let x : ^^fold(Result(String, _))(Int) = Ok(1) in let y : ^^fold(Result(String, _))(Int) = Error(\"e\") in (x, y)",
+        );
+        check_marks_make_term(
+          "a folded deferred callee's payload is checked",
+          [mismatch(int_t, bool_t)],
+          result_param
+          ++ "let x : ^^fold(Result(String, _))(Int) = Ok(true) in x",
+        );
+        check_marks_make_term(
+          "a folded application",
+          [],
+          "let x : ^^fold(Option(Int)) = Some(1) in x",
+        );
+        check_marks_make_term(
+          "a folded application's payload is checked",
+          [mismatch(int_t, bool_t)],
+          "let x : ^^fold(Option(Int)) = Some(true) in x",
+        );
+        check_marks_make_term(
+          "a folded sum declares its constructors",
+          [],
+          "type T = ^^fold(+ A + B(Int)) in let x : T = B(1) in let y : T = A in (x, y)",
+        );
+        check_marks_make_term(
+          "a folded parameterized sum declares its constructors",
+          [],
+          "type T(a) = ^^fold(+ A + B(a)) in let x : T(Int) = B(1) in x",
+        );
+        check(
+          option(testable_typ_pp),
+          "a folded type function steps",
+          Some(ap(var("Either"), [int_t, bool_t])),
+          Typ.beta(
+            t(
+              Projector(
+                {
+                  kind: ProjectorKind.Fold,
+                  model: "",
+                }: Grammar.projector_data,
+                ap(var("Either"), [int_t, deferred]),
+              ),
+            ),
+            bool_t,
+          ),
         );
       },
     ),

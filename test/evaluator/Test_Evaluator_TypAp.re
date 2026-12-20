@@ -320,6 +320,36 @@ let x : N(Bool) = Cons(true, Cons((1, false), Nil)) in
 case x | Cons(b, Cons((n, _), _)) => (b, n) | _ => (false, 0) end|},
       )
     ),
+    /* 2254/F68: `T(Bool)` unfolds to `F(T(Int), Bool)`, a recursive
+       family once more; a value ascribed it exposes the sum statics
+       checked the match against, not a stuck ascription. */
+    test_case(
+      "case on a recursive alias of a recursive family",
+      `Quick,
+      () => {
+        let f_rec = "type F(a, b) = + End(b) + More(a, F(a, b)) in type T = F(T(Int), _) in ";
+        parse_and_evaluate_test(
+          {|true|},
+          f_rec
+          ++ {|let x : T(Bool) = End(true) in case x | End(b) => b | More(_) => false end|},
+        );
+        parse_and_evaluate_test(
+          {|(1, false)|},
+          f_rec
+          ++ {|let x : T(Bool) = More(End(1), End(false)) in case x | More(End(n), End(b)) => (n, b) | _ => (0, true) end|},
+        );
+        parse_and_evaluate_test(
+          {|(5, true)|},
+          f_rec
+          ++ {|let x : T(Bool) = More(More(End(2), End(3)), End(true)) in case x | More(More(End(n), End(m)), End(b)) => (n + m, b) | _ => (0, false) end|},
+        );
+        parse_and_evaluate_test(
+          {|3|},
+          f_rec
+          ++ {|let count : T(Bool) -> Int = fun x -> case x | End(_) => 1 | More(_, rest) => 1 + count(rest) end in count(More(End(1), More(End(2), End(true))))|},
+        );
+      },
+    ),
     /* A polymorphic constructor in synthetic position runs at unknown
        type arguments. */
     test_case("synthetic-position constructors evaluate", `Quick, () =>

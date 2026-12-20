@@ -28,15 +28,15 @@ open Util.OptUtil.Syntax;
 let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
-/* Unroll [ty] until its head is not a Rec, first unfolding one step of a
-   higher-kinded recursive family applied at an argument
-   (`(rec L -> abs a -> …)(Int)`), so a value of a parameterized
-   recursive type exposes its sum like any other recursive type. */
-let unroll = (ty: Typ.t): option(Typ.t) =>
-  switch (Typ.unfold_family(ty)) {
-  | Some(ty) => Typ.unroll(ty)
-  | None => Typ.unroll(ty)
-  };
+/* Unroll [ty] and unfold a higher-kinded recursive family applied at
+   arguments (`(rec L -> abs a -> …)(Int)`) until the head is neither, so
+   a value of a parameterized recursive type exposes its sum like any
+   other recursive type. As many unfoldings as statics takes to find the
+   sum (`Typ.get_sum_constructors`, through the same
+   `Typ.unfold_recursive`): `type T = F(T(Int), _)` with `F` recursive
+   unfolds at `Bool` to `F(T(Int), Bool)`, which unfolds again, so a match
+   statics accepts on a `T(Bool)` is not stuck. */
+let unroll = (ty: Typ.t): option(Typ.t) => Typ.unfold_recursive(ty);
 
 /* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
    unrolling and is consistent with nothing. */
