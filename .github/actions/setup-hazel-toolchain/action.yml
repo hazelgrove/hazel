@@ -72,7 +72,6 @@ runs:
         if [ -f "$SRC/.ci-env" ] && grep -qx "OPAM_SWITCH_PREFIX=$PWD/_opam" "$SRC/.ci-env"; then
           rm -rf _opam
           if cp -a "$SRC" _opam; then
-            touch "$SRC" 2>/dev/null || true
             echo "cache-hit=true" >> "$GITHUB_OUTPUT"
             echo "Restored _opam from local cache $SRC"
           else
@@ -103,13 +102,7 @@ runs:
     - name: Clear any partial restore
       if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
-      run: |
-        rm -rf _opam
-        # On persistent self-hosted runners, wipe the previous slow-path opam
-        # root so setup-ocaml and opam-repos.sh start from a clean state.
-        if [ "${{ runner.environment }}" = "self-hosted" ]; then
-          rm -rf "$HOME/.opam"
-        fi
+      run: rm -rf _opam
 
     - name: Fetch the pinned opam repositories
       if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
@@ -188,32 +181,26 @@ runs:
     # Only dev and bot-update-deps write, so the daily branch runs cannot evict
     # the entry they all read. Explicit rather than actions/cache's post hook, so
     # only a cleanly installed switch is saved.
-    # Only dev and bot-update-deps write/prune the local self-hosted switch
-    # cache (matching actions/cache below), so feature branches can never evict
-    # dev's switch. Stale *.tmp.* directories from cancelled saves are removed
-    # before writing, and any copy error is non-fatal.
+    # Only dev writes/prunes the local self-hosted switch cache, so neither
+    # feature branches nor bot-update-deps can ever evict dev's switch. Uses a
+    # fresh mktemp directory so cancelled saves can never collide or nest on PID
+    # reuse, reaps abandoned tmp directories older than 60 minutes, and treats
+    # copy failures as non-fatal warnings.
     - name: Save the switch environment to local self-hosted cache
       if: >-
         steps.opam-local-cache.outputs.cache-hit != 'true' &&
         steps.opam-key.outputs.use-local-cache == 'true' &&
-        (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/bot-update-deps')
+        github.ref == 'refs/heads/dev'
       shell: bash
       run: |
         set -uo pipefail
         PREFIX="${{ steps.opam-key.outputs.prefix }}"
         DEST="/var/cache/hazel-ci/${{ steps.opam-key.outputs.key }}"
-        TMP="${DEST}.tmp.$$"
-        trap 'rm -rf "$TMP" 2>/dev/null || true' EXIT
-        # Reap any abandoned *.tmp.* directories left by cancelled jobs for this workspace.
-        for stale in /var/cache/hazel-ci/${PREFIX}*.tmp.*; do
-          [ -e "$stale" ] || continue
-          pid="${stale##*.tmp.}"
-          if ! [[ "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid" 2>/dev/null; then
-            rm -rf "$stale" 2>/dev/null || true
-          fi
-        done
-        if cp -a _opam "$TMP" && rm -rf "$DEST" && mv "$TMP" "$DEST"; then
-          touch "$DEST" 2>/dev/null || true
+        TMP=""
+        trap '[ -n "$TMP" ] && rm -rf "$TMP" 2>/dev/null || true' EXIT
+        find /var/cache/hazel-ci -maxdepth 1 -mindepth 1 -name "${PREFIX}*.tmp.*" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+        if TMP=$(mktemp -d "/var/cache/hazel-ci/${PREFIX}save.tmp.XXXXXX") && cp -a _opam/. "$TMP" && rm -rf "$DEST" && mv "$TMP" "$DEST"; then
+          TMP=""
           for old in /var/cache/hazel-ci/${PREFIX}*; do
             [ -e "$old" ] || continue
             case "$old" in *.tmp.*) continue ;; esac
