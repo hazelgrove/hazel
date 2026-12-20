@@ -51,6 +51,7 @@ let (suite, exit_with_test_status) =
       Test_Equality.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
+      Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests

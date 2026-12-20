@@ -105,6 +105,39 @@ let get_data_string =
   |> Option.map(~f=Js.to_string);
 };
 
+/* Whether the viewport point (x, y) shows through every ancestor of el
+ * that clips its contents: an ancestor whose overflow on an axis isn't
+ * `visible` clips that axis to its box, a code scroller sideways to the
+ * code beside its line numbers. A floating element escapes these clips,
+ * so it hides itself once the point it hangs from is clipped: a menu
+ * whose sample scrolled out of its code box or under the top bar. With
+ * ~vertical=false, only the horizontal clips count. */
+let rec shows_through_clips =
+        (~vertical: bool, el: Js.t(Dom_html.element), x: float, y: float)
+        : bool =>
+  switch (
+    Js.Opt.to_option(el##.parentNode)
+    |> Option.bind(~f=p => Dom_html.CoerceTo.element(p) |> Js.Opt.to_option)
+  ) {
+  | None => true
+  | Some(parent) =>
+    /* 1px of slack: an edge-anchored point lies on its anchor's edge. */
+    let within = ((lo, hi), v) => Float.(lo - 1. <= v && v <= hi + 1.);
+    let rect = parent##getBoundingClientRect;
+    let clips = axis =>
+      !String.equal(JsUtil.computed_overflow(parent, axis), "visible");
+    let x_range =
+      Js.to_bool(
+        parent##.classList##contains(
+          Js.string(JsUtil.CodeScroll.class_name),
+        ),
+      )
+        ? JsUtil.CodeScroll.visible_x(parent) : (rect##.left, rect##.right);
+    (!clips("X") || within(x_range, x))
+    && (!vertical || !clips("Y") || within((rect##.top, rect##.bottom), y))
+    && shows_through_clips(~vertical, parent, x, y);
+  };
+
 /* Update position of a single floating element */
 let update_one = (el: Js.t(Dom_html.element)): unit => {
   switch (get_data_string(el, "anchor-class")) {
@@ -140,13 +173,29 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
           Js.string(sprintf("%fpx", shift)),
           Js.undefined,
         );
-      let visible =
-        switch (min_top, get_data_string(el, "local-bottom")) {
-        | (Some(y), Some(bottom)) =>
-          Float.(base_top + float_of_string(bottom) >= y)
-        | _ => true
+      /* `anchor-edge-x: right`: line up with the anchor's right edge. */
+      let base_left =
+        switch (get_data_string(el, "anchor-edge-x")) {
+        | Some("right") => rect##.right
+        | _ => rect##.left
         };
-      let viewport_left = rect##.left +. local_left;
+      let viewport_left = base_left +. local_left;
+      /* A min-top element rises past the vertical clips by design, and
+       * shows while its pole reaches below min-top. */
+      let visible =
+        (
+          switch (min_top, get_data_string(el, "local-bottom")) {
+          | (Some(y), Some(bottom)) =>
+            Float.(base_top + float_of_string(bottom) >= y)
+          | _ => true
+          }
+        )
+        && shows_through_clips(
+             ~vertical=Option.is_none(min_top),
+             anchor,
+             viewport_left,
+             raw_top,
+           );
       el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
       el##.style##.left := Js.string(sprintf("%fpx", viewport_left));
       el##.style##.visibility := Js.string(visible ? "visible" : "hidden");
@@ -168,7 +217,9 @@ let update_all = (): unit => {
 };
 
 /* Setup scroll listener on #main to update floating elements.
-   This ensures floating elements stay positioned correctly during scroll. */
+   This ensures floating elements stay positioned correctly during scroll.
+   Scroll events don't bubble, so the listener captures, to also hear the
+   scrollers inside #main (a cell's code scrolls sideways in its own box). */
 let scroll_listener_attached = ref(false);
 
 let setup_scroll_listener = (): unit =>
@@ -183,7 +234,7 @@ let setup_scroll_listener = (): unit =>
           update_all();
           ();
         });
-      let _ = main_coerced##addEventListener("scroll", handler);
+      let _ = main_coerced##addEventListener("scroll", handler, Js._true);
       ();
     };
   };
