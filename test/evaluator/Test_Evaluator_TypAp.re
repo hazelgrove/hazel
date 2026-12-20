@@ -127,6 +127,46 @@ let x : Step2(Bool) = (1, true, "s") in
 x|},
       )
     ),
+    /* 2254/F65: recursive types and deferred applications. */
+    test_case(
+      "Deferred type argument: recursive alias of a deferred application",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "5",
+          {|type Either(a, b) = + L(a) + R(b) in
+type T = Either(T(Int), _) in
+let x : T(Bool) = L(L(R(5))) in
+case x
+| L(L(L(_))) => 0
+| L(L(R(n))) => n
+| L(R(n)) => n + 1
+| R(_) => 1
+end|},
+        );
+        let (specialized, _) =
+          evaluated_is_self_typed_ctr(
+            {|type Either(a, b) = + L(a) + R(b) in
+type T = Either(T(Int), _) in
+let x : T(Bool) = R(true) in x|},
+            "R",
+          );
+        check(bool, "R specialized", true, specialized);
+      },
+    ),
+    test_case("Deferred type argument: in a recursive occurrence", `Quick, () =>
+      parse_and_evaluate_test(
+        "\"a\"",
+        {|type Tree(a, b) = + Leaf(a) + Node(Tree(a, _)(b), b) in
+type IntTree = Tree(Int, _) in
+let x : IntTree(String) = Node(Node(Leaf(1), "a"), "hi") in
+case x
+| Node(Node(_, s), _) => s
+| Node(Leaf(_), s) => s
+| Leaf(_) => ""
+end|},
+      )
+    ),
     test_case("Explicit polymorphism with type alias", `Quick, () =>
       parse_and_evaluate_test(
         "[5, 3]",

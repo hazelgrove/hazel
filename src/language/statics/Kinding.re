@@ -68,10 +68,7 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     let body_ctx = Typ.bind_apart(ctx, param);
     TypKind.arrows(List.init(n, ~f=_ => type_), kind_of_typ(body_ctx, body));
   | TypParamAp(fn, arg) =>
-    switch (TypKind.apply_slots(kind_of_typ(ctx, fn), slot_kinds(ctx, arg))) {
-    | Some(result) => result
-    | None => type_
-    }
+    TypKind.apply_slots_kind(kind_of_typ(ctx, fn), slot_kinds(ctx, arg))
   | Rec(param, body) =>
     let body_ctx = Typ.bind_apart(ctx, param);
     kind_of_typ(body_ctx, body);
@@ -97,10 +94,12 @@ let well_kinded_ap =
 
 /* [ty], a type that must be a proper type, with each ill-kinded part
    replaced by `?`: an unapplied type function (`let x : Option`), a type
-   application with the wrong number or kind of arguments (`Either(Int)`),
-   or one whose callee is not a type function (`Int(Bool)`), and an
-   application with deferred slots (`Result(String, _)`), a type function
-   unless applied. Those parts
+   application with the wrong number or kind of arguments (`Either(Int)`,
+   `Option(Option)`), or one whose callee is not a type function
+   (`Int(Bool)`), and an application with deferred slots
+   (`Result(String, _)`), a type function unless applied. The callee of
+   a well-kinded application is a type function, with ill-kinded parts of
+   its own: `Result(Option, _)(Int)` is `?(Int)`, which is `?`. Those parts
    already carry a kind mark, so analyzing against `?` there keeps that
    mark from cascading into a mismatch on the annotated term. With
    [any_kind], [ty] is an alias definition, which may itself be a type
@@ -119,17 +118,16 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   | TypKind.Unknown =>
     switch (ty.term) {
     | TypParamAp(fn, arg) when !well_kinded_ap(~any_kind, ctx, fn, arg) => unknown
-    | TypParamAp(fn, {term: TypTuple(args), _} as arg) =>
-      rewrap(
-        TypParamAp(
-          fn,
-          {
+    | TypParamAp(fn, arg) =>
+      let arg =
+        switch (TypDeferral.group(arg)) {
+        | Some(args) => {
             ...arg,
-            term: TypTuple(List.map(~f=go, args)),
-          },
-        ),
-      )
-    | TypParamAp(fn, arg) => rewrap(TypParamAp(fn, go(arg)))
+            term: (TypTuple(List.map(~f=go, args)): Typ.term),
+          }
+        | None => go(arg)
+        };
+      rewrap(TypParamAp(erase_kind_errors(~any_kind=true, ctx, fn), arg));
     | Parens(t) => rewrap(Parens(erase_kind_errors(~any_kind, ctx, t)))
     | TypAbs(tp, body) =>
       rewrap(

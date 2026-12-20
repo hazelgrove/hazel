@@ -170,7 +170,7 @@ let wrap_typ_param_aps =
 
 /* Weak-head reduce [ty] until its head is [Var(owner)] (or a
    `TypParamAp` spine whose head is [Var(owner)]) or no further
-   non-owner alias/projection/beta step applies. Unlike
+   non-owner alias/projection/beta/unrolling step applies. Unlike
    `Typ.weak_head_normalize`, this never expands `Var(owner)` itself,
    so `Option(MyFn)` stays `Option(MyFn)` (preserving `[MyFn]`), while
    wrapper, reordering, partial, and module aliases (`Flip(Int, Bool)`,
@@ -264,6 +264,18 @@ let rec unfold_to_owner =
         unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, projected)
       | None => ty
       };
+    /* A recursive type that is not the owner's unrolls to its
+       definition, which may be the owner's spine: `type T = Either(T, Int)`
+       unrolls to `Either(T, Int)`, and the family in
+       `type T = Either(T(Int), _)` to `abs d -> Either(T(Int), d)`, so
+       `T(Bool)` reduces to `Either(T(Int), Bool)`. A self-loop has no
+       unrolling. */
+    | Rec(_) =>
+      switch (Typ.unroll(ty)) {
+      | Some(unrolled) =>
+        unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner, unrolled)
+      | None => ty
+      }
     | Atom(_)
     | Unknown(_)
     | DrvQuoteTy(_)
@@ -276,7 +288,6 @@ let rec unfold_to_owner =
     | ExplicitNonlabel
     | Label(_)
     | TupLabel(_)
-    | Rec(_)
     | Poly(_)
     | ProofOf(_)
     | Sig(_) => ty

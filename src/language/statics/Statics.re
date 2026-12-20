@@ -4676,11 +4676,10 @@ and resolved_utyp_to_info_map =
            already reported at the callee. */
         ok(Message.Type(utyp))
       | TypKind.Type => err(Mark.TypParamApplyNonArrowKind(fn_kind))
-      | TypKind.Arrow(expected, result) =>
-        /* The callee's result, abstracted over any deferred slots. */
-        let applied =
-          TypKind.apply_slots(fn_kind, slot_kinds)
-          |> Option.value(~default=result);
+      | TypKind.Arrow(expected, _) =>
+        /* The callee's result, abstracted over any deferred slots,
+           whatever kinds the supplied arguments have (marked there). */
+        let applied = TypKind.apply_slots_kind(fn_kind, slot_kinds);
         let n_expected = List.length(expected);
         let n_actual = List.length(slot_kinds);
         if (n_expected != n_actual) {
@@ -4901,11 +4900,10 @@ and resolved_utyp_to_info_map =
         List.map(ts, ~f=t => slot_kind(t, Map.lookup_typ(Typ.rep_id(t), m)))
       | None => [slot_kind(t2, Some(arg_info))]
       };
-    let typ_kind =
-      switch (TypKind.apply_slots(fn_kind, slot_kinds)) {
-      | Some(result) => result
-      | None => TypKind.Type
-      };
+    /* Even when ill-kinded, the application has the kind its callee and
+       arity give it, or an unknown kind: it or its argument carries the
+       mark, so `Result(Option, _)(Int)` is not marked again. */
+    let typ_kind = TypKind.apply_slots_kind(fn_kind, slot_kinds);
     add(~typ_kind, ~ap_kinds=(fn_kind, slot_kinds), m);
   | TypTuple(ts) =>
     /* `TypTuple` is the multi-arg bundle in a `TypParamAp`; the

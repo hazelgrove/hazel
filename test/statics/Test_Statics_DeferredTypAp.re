@@ -124,6 +124,63 @@ let string_t = t(Atom(String));
 let testable_typ_pp =
   testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
 
+/* Recursive types for the deferred applications below (2254/F65). */
+let tree = "type Tree(a, b) = + Leaf(a) + Node(Tree(a, b), b) in ";
+/* The recursive occurrence is itself a deferred application. */
+let tree_deferred = "type Tree(a, b) = + Leaf(a) + Node(Tree(a, _)(b), b) in ";
+let either = "type Either(a, b) = + L(a) + R(b) in ";
+/* A recursive alias defined by a deferred application:
+   `T(b) = Either(T(Int), b)`. */
+let either_rec = either ++ "type T = Either(T(Int), _) in ";
+/* Declares `L` and `R` again, so the expected type must pick them. */
+let other = "type Other(a) = + L(a) + R(a) in ";
+
+let mismatch = (ana: Typ.t, syn: Typ.t): Mark.t =>
+  ExpectationMismatch({
+    ana,
+    syn,
+  });
+
+/* The marks on the types of [src] (MakeTerm), each with the type it is
+   on, printed; sorted, so the order statics visits them in is moot. */
+let typ_marks = (src: string): list(string) =>
+  typ_infos(src, (info: Info.typ) => !List.is_empty(info.marks))
+  |> List.concat_map(~f=(info: Info.typ) =>
+       List.map(info.marks, ~f=m =>
+         Typ.pretty_print(info.user_term)
+         ++ ": "
+         ++ (Mark.show(m) |> String.split_lines |> String.concat(~sep=" "))
+       )
+     )
+  |> List.sort(~compare=String.compare);
+
+/* [src]'s marks are on its types only, as [expected], each "type: mark". */
+let check_typ_marks = (name, expected: list((string, Mark.t)), src) => {
+  check(
+    int,
+    name ++ ": mark count",
+    List.length(expected),
+    List.length(errors_of(parse_menhir_exp(src))),
+  );
+  check(
+    int,
+    name ++ ": mark count (MakeTerm)",
+    List.length(expected),
+    List.length(errors_of(parse_make_term(src))),
+  );
+  check(
+    list(string),
+    name ++ ": marked types",
+    List.map(expected, ~f=((ty, m)) =>
+      ty
+      ++ ": "
+      ++ (Mark.show(m) |> String.split_lines |> String.concat(~sep=" "))
+    )
+    |> List.sort(~compare=String.compare),
+    typ_marks(src),
+  );
+};
+
 let tests = (
   "Statics.DeferredTypAp",
   [
@@ -577,6 +634,400 @@ let tests = (
           "F(_, _)(Int, Bool) in slot order",
           ap(f, [int_t, bool_t]),
           whnf(ap(ap(f, [deferred, deferred]), [int_t, bool_t])),
+        );
+      },
+    ),
+    /* 2254/F65: recursive types and deferred applications. */
+    test_case(
+      "a deferred application of a recursive family",
+      `Quick,
+      () => {
+        no_errors(
+          "both constructors through an alias",
+          tree
+          ++ "type IntTree = Tree(Int, _) in let x : IntTree(String) = Leaf(1) in let y : IntTree(String) = Node(Leaf(1), \"hi\") in (x, y)",
+        );
+        no_errors(
+          "nested constructors",
+          tree
+          ++ "type IntTree = Tree(Int, _) in let y : IntTree(String) = Node(Node(Leaf(1), \"a\"), \"hi\") in y",
+        );
+        no_errors(
+          "applied inline",
+          tree ++ "let y : Tree(Int, _)(String) = Node(Leaf(1), \"hi\") in y",
+        );
+        check_marks(
+          "a wrong payload, once",
+          [mismatch(string_t, int_t)],
+          tree
+          ++ "type IntTree = Tree(Int, _) in let y : IntTree(String) = Node(Leaf(1), 2) in y",
+        );
+      },
+    ),
+    test_case(
+      "a deferred application in a recursive occurrence",
+      `Quick,
+      () => {
+        no_errors(
+          "nested constructors",
+          tree_deferred
+          ++ "let x : Tree(Int, String) = Node(Node(Leaf(1), \"a\"), \"hi\") in x",
+        );
+        no_errors(
+          "through a deferred alias",
+          tree_deferred
+          ++ "type IntTree = Tree(Int, _) in let x : IntTree(String) = Node(Node(Leaf(1), \"a\"), \"hi\") in x",
+        );
+        no_errors(
+          "non-uniform",
+          "type NUList(a, b) = + Nil + Cons(a, NUList(b, _)(a)) in let x : NUList(Int, String) = Cons(1, Cons(\"s\", Cons(2, Nil))) in x",
+        );
+        no_errors(
+          "a single parameter",
+          "type T(a) = + Leaf(a) + Node(T(_)(a)) in let x : T(Int) = Node(Node(Leaf(1))) in x",
+        );
+        check_marks(
+          "a wrong non-uniform payload, once",
+          [mismatch(string_t, int_t)],
+          "type NUList(a, b) = + Nil + Cons(a, NUList(b, _)(a)) in let x : NUList(Int, String) = Cons(1, Cons(2, Nil)) in x",
+        );
+        check_marks(
+          "a wrong nested payload, once",
+          [mismatch(string_t, int_t)],
+          tree_deferred
+          ++ "let x : Tree(Int, String) = Node(Node(Leaf(1), 2), \"hi\") in x",
+        );
+      },
+    ),
+    test_case(
+      "a recursive alias defined by a deferred application",
+      `Quick,
+      () => {
+        no_errors(
+          "the deferred slot's constructor",
+          either_rec ++ "let x : T(Bool) = R(true) in x",
+        );
+        no_errors(
+          "the recursive slot",
+          either_rec ++ "let x : T(Bool) = L(R(1)) in x",
+        );
+        no_errors(
+          "two unfoldings",
+          either_rec ++ "let x : T(Bool) = L(L(R(1))) in x",
+        );
+        no_errors(
+          "through another alias",
+          either_rec ++ "type U = T in let x : U(Bool) = L(R(1)) in x",
+        );
+        no_errors(
+          "applied in its own definition",
+          either
+          ++ "type T(a) = Either(a, _)(T(a)) in let x : T(Int) = R(R(L(3))) in x",
+        );
+        no_errors(
+          "a tuple type",
+          "type Pair(a, b) = (a, b) in type Rose = Pair(_, [Rose(Int)]) in let x : Rose(Bool) = (true, [(1, [])]) in x",
+        );
+        check_marks(
+          "the deferred slot is checked",
+          [mismatch(bool_t, int_t)],
+          either_rec ++ "let x : T(Bool) = R(1) in x",
+        );
+        check_marks(
+          "the recursive slot is checked",
+          [mismatch(int_t, bool_t)],
+          either_rec ++ "let x : T(Bool) = L(R(true)) in x",
+        );
+        check_marks(
+          "applied in its own definition, checked",
+          [mismatch(int_t, bool_t)],
+          either
+          ++ "type T(a) = Either(a, _)(T(a)) in let x : T(Int) = R(L(true)) in x",
+        );
+        check_marks(
+          "the tuple type is checked",
+          [mismatch(int_t, bool_t)],
+          "type Pair(a, b) = (a, b) in type Rose = Pair(_, [Rose(Int)]) in let x : Rose(Bool) = (true, [(true, [])]) in x",
+        );
+      },
+    ),
+    /* Without a deferral, a recursive alias of another sum type's
+       application instantiates that type's constructors the same way. */
+    test_case(
+      "a recursive alias of an application",
+      `Quick,
+      () => {
+        no_errors(
+          "a family",
+          either
+          ++ "type T(a) = Either(a, T(a)) in let x : T(Int) = R(R(L(3))) in x",
+        );
+        no_errors(
+          "a recursive type",
+          either ++ "type T = Either(T, Int) in let x : T = L(L(R(1))) in x",
+        );
+        check_marks(
+          "a family's payload is checked",
+          [mismatch(int_t, bool_t)],
+          either
+          ++ "type T(a) = Either(a, T(a)) in let x : T(Int) = R(L(true)) in x",
+        );
+        check_marks(
+          "a recursive type's payload is checked",
+          [mismatch(int_t, bool_t)],
+          either ++ "type T = Either(T, Int) in let x : T = L(L(R(true))) in x",
+        );
+      },
+    ),
+    test_case(
+      "constructors shared by two types",
+      `Quick,
+      () => {
+        no_errors(
+          "the expected type's own, declared earlier",
+          either_rec ++ other ++ "let x : T(Bool) = L(R(1)) in x",
+        );
+        no_errors(
+          "the expected type's own, declared later",
+          either
+          ++ other
+          ++ "type T = Either(T(Int), _) in let x : T(Bool) = L(R(1)) in x",
+        );
+        check_marks(
+          "checked against the expected type's",
+          [mismatch(int_t, bool_t)],
+          either_rec ++ other ++ "let x : T(Bool) = L(R(true)) in x",
+        );
+        no_errors(
+          "a deferred recursive occurrence",
+          tree_deferred
+          ++ "type Other(a) = + Leaf(a) + Node(Other(a)) in type IntTree = Tree(Int, _) in let x : IntTree(String) = Node(Node(Leaf(1), \"a\"), \"hi\") in x",
+        );
+        no_errors(
+          "the shadowing type",
+          "type Other(a) = + Leaf(a) + Node(Other(a)) in "
+          ++ tree_deferred
+          ++ "let x : Other(Int) = Node(Leaf(1)) in x",
+        );
+      },
+    ),
+    test_case(
+      "matching on recursive deferred types",
+      `Quick,
+      () => {
+        no_errors(
+          "exhaustive nested arms",
+          tree_deferred
+          ++ "let x : Tree(Int, String) = Node(Leaf(1), \"hi\") in case x | Leaf(n) => n | Node(Leaf(n), _) => n | Node(Node(_, _), _) => 0 end",
+        );
+        no_errors(
+          "exhaustive through a deferred alias",
+          either_rec
+          ++ "let x : T(Bool) = L(L(R(1))) in case x | L(L(_)) => 0 | L(R(n)) => n | R(_) => 1 end",
+        );
+        let inexhaustive = src =>
+          errors_of(parse_menhir_exp(src))
+          |> List.exists(~f=(m: Mark.t) =>
+               switch (m) {
+               | InexhaustiveMatch(_) => true
+               | _ => false
+               }
+             );
+        check(
+          bool,
+          "a missing nested arm",
+          true,
+          inexhaustive(
+            either_rec
+            ++ "let x : T(Bool) = L(L(R(1))) in case x | L(R(n)) => n | R(_) => 1 end",
+          ),
+        );
+        check_marks(
+          "a pattern's payload is checked",
+          [mismatch(int_t, bool_t)],
+          either_rec
+          ++ "let x : T(Bool) = L(L(R(1))) in case x | L(R(true)) => 1 | _ => 1 end",
+        );
+      },
+    ),
+    test_case(
+      "a deferred application applies as its type function",
+      `Quick,
+      () => {
+        let either = var("Either");
+        check(
+          option(testable_typ_pp),
+          "Either(Int, _) at Bool",
+          Some(ap(either, [int_t, bool_t])),
+          Typ.beta(ap(either, [int_t, deferred]), bool_t),
+        );
+        check(
+          option(testable_typ_pp),
+          "Either(_, _) at Int, Bool",
+          Some(ap(either, [int_t, bool_t])),
+          Typ.beta(
+            ap(either, [deferred, deferred]),
+            t(TypTuple([int_t, bool_t])),
+          ),
+        );
+        check(
+          option(testable_typ_pp),
+          "a stuck callee stays stuck",
+          None,
+          Typ.beta(ap(either, [int_t, bool_t]), bool_t),
+        );
+      },
+    ),
+    /* 2254/F66: an ill-kinded argument is marked once, where it is
+       written; its application, a type function all the same, is not
+       marked again, nor is anything around it. */
+    test_case(
+      "an ill-kinded supplied argument does not cascade",
+      `Quick,
+      () => {
+        let at_option = ("Option", kind_mismatch(type_to_type));
+        check_typ_marks(
+          "applied inline",
+          [at_option],
+          result_param ++ "let x : Result(Option, _)(Int) = Ok(1) in x",
+        );
+        check_typ_marks(
+          "through an alias",
+          [at_option],
+          result_param
+          ++ "type Bad = Result(Option, _) in let x : Bad(Int) = Ok(1) in x",
+        );
+        check_typ_marks(
+          "through two aliases",
+          [at_option],
+          result_param
+          ++ "type Bad = Result(Option, _) in type Worse = Bad in let x : Worse(Int) = Ok(1) in x",
+        );
+        check_typ_marks(
+          "two deferred slots",
+          [at_option],
+          triple
+          ++ "let x : Triple(Option, _, _)(Int, Bool) = (1, 2, true) in x",
+        );
+        check_typ_marks(
+          "the later argument ill-kinded too",
+          [at_option, at_option],
+          result_param ++ "let x : Result(Option, _)(Option) = Ok(1) in x",
+        );
+        check_typ_marks(
+          "a curried type function",
+          [at_option],
+          "type C = abs a -> abs b -> (a, b) in let x : C(Option)(Int) = (1, 2) in x",
+        );
+        check_typ_marks(
+          "an ill-applied argument",
+          [
+            (
+              "Option(Int, Bool)",
+              TypParamApplyArityMismatch({
+                callee: Var(TyVar.of_written("Option")) |> Typ.temp,
+                callee_kind: type_to_type,
+                expected: 1,
+                actual: 2,
+              }),
+            ),
+          ],
+          result_param
+          ++ "let x : Result(Option(Int, Bool), _)(Int) = Ok(1) in x",
+        );
+      },
+    ),
+    test_case("an unapplied ill-kinded deferred application", `Quick, ()
+      /* Two errors, each fixable apart: `Option` is no type, and the
+         application is a type function where a type is expected. The
+         annotation is erased, so `Ok(1)` is not marked for either. */
+      =>
+        check_typ_marks(
+          "the argument and the application",
+          [
+            ("Option", kind_mismatch(type_to_type)),
+            ("Result(Option, _)", kind_mismatch(type_to_type)),
+          ],
+          result_param ++ "let x : Result(Option, _) = Ok(1) in x",
+        )
+      ),
+    test_case(
+      "an ill-kinded application is erased whole",
+      `Quick,
+      () => {
+        /* `Ok(true)` is not checked against `Int`: the annotation's
+           erroneous part is `?`, so the kind mark is the only one. */
+        check_typ_marks(
+          "inline",
+          [("Option", kind_mismatch(type_to_type))],
+          result_param ++ "let x : Result(Option, _)(Int) = Ok(true) in x",
+        );
+        check_typ_marks(
+          "an alias",
+          [("Option", kind_mismatch(type_to_type))],
+          result_param
+          ++ "type Bad = Result(Option, _) in let x : Bad(Int) = Ok(true) in x",
+        );
+      },
+    ),
+    test_case(
+      "an ill-formed deferred application is applied without a cascade",
+      `Quick,
+      () => {
+        check_marks(
+          "too few slots",
+          [
+            TypParamApplyArityMismatch({
+              callee: Var(TyVar.of_written("Result")) |> Typ.temp,
+              callee_kind: pair_to_type,
+              expected: 2,
+              actual: 1,
+            }),
+          ],
+          result_param ++ "let x : Result(_)(Int) = Ok(1) in x",
+        );
+        check_marks(
+          "a callee that is no type function",
+          [TypParamApplyNonArrowKind(TypKind.Type)],
+          "let x : Int(_)(Bool) = 1 in x",
+        );
+        check_marks(
+          "through an alias",
+          [TypParamApplyNonArrowKind(TypKind.Type)],
+          "type I = Int(_) in let x : I(Bool) = 1 in x",
+        );
+      },
+    ),
+    test_case(
+      "the kind of an ill-kinded deferred application",
+      `Quick,
+      () => {
+        let src =
+          result_param
+          ++ "type Bad = Result(Option, _) in let x : Bad(Int) = Ok(1) in x";
+        let app = the_info(src, is_deferred_ap);
+        check(testable_kind, "a type function", type_to_type, app.typ_kind);
+        check(int, "unmarked itself", 0, List.length(app.marks));
+        check(
+          testable_kind,
+          "Kinding agrees",
+          type_to_type,
+          Kinding.kind_of_typ(app.ctx, app.user_term),
+        );
+        let is_bad_ap = (info: Info.typ) =>
+          switch (info.user_term.term) {
+          | TypParamAp({term: Var(x), _}, _) =>
+            String.equal(TyVar.written(x), "Bad")
+          | _ => false
+          };
+        let bad_ap = the_info(src, is_bad_ap);
+        check(testable_kind, "Bad(Int)", TypKind.Type, bad_ap.typ_kind);
+        check(int, "Bad(Int) unmarked", 0, List.length(bad_ap.marks));
+        check(
+          testable_kind,
+          "an ill-formed application has an unknown kind",
+          TypKind.Unknown,
+          Kinding.kind_of_typ(Ctx.empty, ap(int_t, [deferred])),
         );
       },
     ),

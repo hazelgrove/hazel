@@ -1816,7 +1816,9 @@ let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
    arity does not match (an ill-kinded application, which statics marks,
    stays stuck). An application with deferred slots (`T(String, _)`) is a
    type function of those slots, so it steps to that function
-   (`TypDeferral.expand`) whatever its callee. */
+   (`TypDeferral.expand`) whatever its callee; and as a callee it applies
+   as that function, so `Either(Int, _)(Bool)` steps to
+   `Either(Int, Bool)`. */
 let rec beta = (fn: t, arg: t): option(t) =>
   switch (term_of(fn)) {
   | Parens(fn) => beta(fn, arg)
@@ -1830,13 +1832,18 @@ let rec beta = (fn: t, arg: t): option(t) =>
       Some(subst_many(args, binders, body))
     | _ => None
     }
+  | TypParamAp(f, a) when !TypDeferral.has_deferral(arg) =>
+    Option.bind(
+      TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), f, a), ~f=abs =>
+      beta(abs, arg)
+    )
   | TypAbs(_)
+  | TypParamAp(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
   | Arrow(_)
-  | TypParamAp(_)
   | TypTuple(_)
   | Sum(_)
   | Prod(_)
@@ -2765,55 +2772,47 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
   };
 };
 
-let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
-  let ty = weak_head_normalize(ctx, ty);
-  switch (term_of(ty)) {
-  | Parens(ty) => get_sum_constructors(ctx, ty)
-  | Sum(sm) => Some(sm)
-  /* A higher-kinded recursive family at an argument: one unfolding
-     exposes its sum, whose payloads refer back to the family at their
-     own (possibly different, for non-uniform recursion) arguments. */
-  | TypParamAp(_) =>
-    let rec sum_of = (ty: t) =>
-      switch (term_of(ty)) {
-      | Parens(ty) => sum_of(ty)
-      | Sum(sm) => Some(sm)
-      | _ => None
-      };
-    Option.bind(unfold_family(ty), ~f=sum_of);
-  | Rec(_) =>
-    /* Unrolled so that the constructor types do not mention the rec
-       parameter. */
-    switch (unroll(ty)) {
-    | None => None
-    | Some(ty) =>
-      switch (term_of(ty)) {
-      | Sum(sm) => Some(sm)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | List(_)
-      | Arrow(_)
-      | Prod(_)
-      | ExplicitNonlabel
-      | Label(_)
-      | TupLabel(_)
-      | Parens(_)
-      | Projector(_)
-      | Rec(_)
-      | Poly(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | ProofOf(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_) => None
-      }
-    }
-  | _ => None
+/* The constructors of the sum [ty] denotes. A recursive type is unrolled,
+   and a higher-kinded recursive family at an argument unfolded, so that
+   the constructor types do not mention the rec parameter; their payloads
+   refer back to the family at their own (possibly different, for
+   non-uniform recursion) arguments. The unrolling need not be a sum
+   itself: `type T = Either(T(Int), _)` unfolds at `Bool` to
+   `Either(T(Int), Bool)`, a sum once reduced. A definition that only
+   ever reduces back to a recursive type (`type T(a) = Id(T(a))`) has no
+   constructors. */
+let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
+  let rec go = (~unfoldings, ty: t) => {
+    let ty = weak_head_normalize(ctx, ty);
+    let unfolded = (ty: option(t)) =>
+      unfoldings < max_family_unfoldings
+        ? Option.bind(ty, ~f=go(~unfoldings=unfoldings + 1)) : None;
+    switch (term_of(ty)) {
+    | Parens(ty) => go(~unfoldings, ty)
+    | Sum(sm) => Some(sm)
+    | TypParamAp(_) => unfolded(unfold_family(ty))
+    | Rec(_) => unfolded(unroll(ty))
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Projector(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
+    };
   };
+  go(~unfoldings=0, ty);
 };
 
 let rec is_syn = (ty: t): bool =>
