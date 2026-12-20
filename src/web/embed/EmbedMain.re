@@ -114,7 +114,7 @@ let report = (~link, model: EmbedModel.Model.t): unit =>
       Js.Unsafe.meth_call(page, "getBoundingClientRect", [||]);
     let height =
       int_of_float(
-        Float.ceil(Js.float_of_number(Js.Unsafe.get(rect, "height"))),
+        Float.round_up(Js.float_of_number(Js.Unsafe.get(rect, "height"))),
       );
     EmbedLink.report(link, ~height, model);
   | None => ()
