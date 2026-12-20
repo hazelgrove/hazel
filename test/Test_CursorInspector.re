@@ -87,7 +87,7 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoExp({cls, message, _} as info) =>
+    | InfoExp({ cls, message, _ } as info) =>
       Web.CursorInspector.exp_view(~globals, cls, message, info)
     | InfoPat(_)
     | InfoDrv(_)
@@ -197,7 +197,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -231,7 +231,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -265,7 +265,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -366,7 +366,8 @@ let tests = (
             "let f : Int -> ^^fold(String) = fun x -> x in f",
             ["Int", "String"],
           ),
-          /* ...and in the position of the type found, which comes first. */
+          /* ...and in the position of the type found, which comes first.
+             Kept as a behavior guard there, though another path already strips folds. */
           (
             "let f : ^^fold(Bool) = true in (f : String)",
             ["Bool", "String"],
@@ -380,7 +381,7 @@ let tests = (
           find(infos(code), ~f=info =>
             switch (info) {
             | InfoExp(_) when Info.is_error(info) => true
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
