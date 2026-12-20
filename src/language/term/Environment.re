@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type binding('a) = (Var.t, 'a);
 
 type t('a) =
@@ -12,7 +12,7 @@ type t('a) =
       cached_search_tree: Maps.StringMap.t('a),
     });
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type serialized_t'('a, 'b) =
   | EmptyS
   | ES({
@@ -54,7 +54,7 @@ let serialized_t'_of_sexp = (f_a, f_b) =>
     serialized_t'_of_sexp(f_a, f_b),
   );
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type serialized_t('a) =
   | A(serialized_t'('a, serialized_t('a)));
 
@@ -113,20 +113,21 @@ let of_bindings = (type a, bindings: list(binding(a))): t(a) =>
 let rec map = (f: 'a => 'b, env: t('a)): t('b) =>
   switch (env) {
   | Empty => Empty
-  | E({id, binding: (name, value), prev_env, cached_search_tree: _}) =>
+  | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
     extend(~id, map(f, prev_env), (name, f(value)))
   };
 
 let rec fold = (f: ((Var.t, 'a), 'b) => 'b, init: 'b, env: t('a)): 'b =>
   switch (env) {
   | Empty => init
-  | E({binding, prev_env, _}) => fold(f, f(binding, init), prev_env)
+  | E({ binding, prev_env, _ }) => fold(f, f(binding, init), prev_env)
   };
 
 let lookup = (env: t('a), v: Var.t): option('a) => {
   switch (env) {
   | Empty => None
-  | E({cached_search_tree, _}) => Maps.StringMap.find(cached_search_tree, v)
+  | E({ cached_search_tree, _ }) =>
+    Maps.StringMap.find(cached_search_tree, v)
   };
 };
 

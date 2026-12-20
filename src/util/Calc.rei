@@ -3,7 +3,7 @@
    first computation. `let.calc` recomputes a saved result only when one of
    its inputs is new or nothing is saved yet. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) =
   | OldValue('a)
   | NewValue('a);
@@ -14,7 +14,7 @@ let make_new: t('a) => t('a);
 let get_value: t('a) => 'a;
 let map_if_new: ('a => 'a, t('a)) => t('a);
 let is_new: t('a) => bool;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type saved('a) =
   | Pending
   | Calculated('a);

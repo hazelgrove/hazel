@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   name: string,
   rule: ProofRule.t,
@@ -6,7 +6,7 @@ type entry = {
   exp: Exp.t,
   is_captured: bool,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = list(entry);
 let add_exp: (string, Exp.t, t) => list(entry);
 let of_env:
