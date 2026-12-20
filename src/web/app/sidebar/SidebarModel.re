@@ -2,7 +2,7 @@ open Util;
 open Poly;
 
 module Settings = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant
@@ -13,7 +13,7 @@ module Settings = {
     | DebugInfo
     | Settings;
 
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =
       | Syntax | Hole | Static | Warning | Projector;
@@ -83,7 +83,7 @@ module Settings = {
   let category_row_cls = category_cls;
   let category_section_cls = category_cls;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type problems_settings = {
     /* Collapsed category sections keyed by `(editor_label, category)` so
        each editor group has its own per-category collapse state.
@@ -149,7 +149,7 @@ module Settings = {
       };
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type problems_action =
     | ToggleCollapsed(string, problem_category)
     | ToggleEditorCollapsed(string)
@@ -160,7 +160,7 @@ module Settings = {
      (which stored the inverse, `debug_collapsed`) still loads instead of
      failing t_of_sexp and resetting every other setting. Persistence goes
      through sexp only — see Store.F. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   [@sexp.allow_extra_fields]
   type t = {
     show: bool,
@@ -241,7 +241,7 @@ module Settings = {
       };
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | ToggleShow
     | SwitchPanel(panel)

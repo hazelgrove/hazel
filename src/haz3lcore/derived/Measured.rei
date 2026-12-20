@@ -1,5 +1,5 @@
 module Point = Util.Point;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type measurement = {
   origin: Point.t,
   last: Point.t,
@@ -18,9 +18,9 @@ module Rows: {
   let max_content_end: (list(Util.Point.row), t) => int;
 };
 module Shards: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
   let split_by_row: t => list(t);
 };

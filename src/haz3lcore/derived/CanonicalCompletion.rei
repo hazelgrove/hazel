@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type shard_record = {
   prefixes: list(Language.IdTagged.IdTag.shard_prefix),
   tile_id: Util.Id.t,
@@ -7,7 +7,7 @@ type shard_record = {
 let masks_of_records:
   list(shard_record) =>
   Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type delimiter_info = {
   text: string,
   trailing_hole: option(Grout.shape),
@@ -15,14 +15,14 @@ type delimiter_info = {
   typed_len: option(int),
   of_shard: option((Util.Id.t, int)),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type insertion = {
   adjacent_id: Util.Id.t,
   side: Util.Direction.t,
   delimiters: list(delimiter_info),
 };
 let anchor_point: (Measured.t, insertion) => option(Util.Point.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_result = {
   completed_seg: Segment.t,
   shard_records: list(shard_record),

@@ -8,13 +8,13 @@
    `action`s through `update`, and passes the whole item tree to `render`
    and `handle_key`. A "← Back" row is added below the root. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type state;
 /* None is closed. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = option(state);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | Toggle
   | Open

@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Int
   | SInt
@@ -13,7 +13,7 @@ type kind('a) =
   | Float: kind(float)
   | Bool: kind(bool)
   | String: kind(string);
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Int(Util.Bigint.t)
   | SInt(int)

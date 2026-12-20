@@ -1,18 +1,18 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_elab_subst: Util.Calc.saved(Language.Exp.t),
     root: StepperBase.step_model,
   };
   let init: t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {root: StepperBase.persistent_step};
   let persist: t => persistent;
   let unpersist: persistent => t;
   let get_validity: t => option(bool);
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = StepperBase.step_action;
   let update:
     (~settings: Settings.t, StepperBase.Stepper.action, Model.t) =>
@@ -28,7 +28,7 @@ module Update: {
     Model.t;
 };
 module Focus: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = StepperBase.step_focus;
   let get_cursor_info:
     (
@@ -39,7 +39,7 @@ module Focus: {
     Cursor.cursor(Update.t);
 };
 module View: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type event =
     | MakeActive(Focus.t)
     | HideStepper;
