@@ -8,7 +8,7 @@ open Poly;
 
 let string_of = (any: Language.Any.t): option(string) =>
   switch (any) {
-  | Exp({term: Atom(String(s)), _}) =>
+  | Exp({ term: Atom(String(s)), _ }) =>
     Some(StringUtil.unescape_linebreaks(s))
   | _ => None
   };
@@ -183,9 +183,9 @@ let textarea =
   );
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let init = (any: Language.Any.t) => Option.map(string_of(any), ~f=ignore);
@@ -224,7 +224,7 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) =>
+  let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.div(
         ~attrs=[Attr.classes(["wrapper"])],

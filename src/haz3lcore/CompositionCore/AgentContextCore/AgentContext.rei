@@ -1,5 +1,5 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {expanded_paths: list(string)};
 };
 module Utils: {
@@ -9,7 +9,7 @@ module Utils: {
   let freshen_paths: (Model.t, HighLevelNodeMap.t) => Model.t;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Expand(list(string))
     | Collapse(list(string));

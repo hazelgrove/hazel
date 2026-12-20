@@ -1,14 +1,14 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type head =
   | F(Form.t)
   | ProjWrap
   | Sec;
 let head: Piece.t => head;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tile = (Language.Id.t, (head, list(Language.Any.t)));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tiles = Util.Aba.t(tile, Language.Any.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type unsorted =
   | Op(tiles)
   | Pre(tiles, Language.Any.t)
@@ -50,7 +50,7 @@ let for_projection:
     Segment.t,
     option(Language.Grammar.any_t(Language.IdTagged.IdTag.t)),
   );
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
   source: Segment.t,
   completed: Segment.t,
