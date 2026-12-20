@@ -117,9 +117,10 @@ let bad_entry_ignored = () => {
   );
 };
 
-/* ConstructorMap's pairwise matches over two variants: an entry pair that
-   venn_regions puts together (same constructor) can still differ in arity
-   or be a good entry against a bad one. */
+/* ConstructorMap's pairwise matches over two variants. venn_regions pairs
+   entries by same_constructor, which never pairs a good entry with a bad one
+   (in either order), so a paired match sees either two bad entries or two
+   variants of the same constructor, and those can still differ in arity. */
 let constructor_map_pairs = () => {
   let ann = ConstructorMap.empty_variant_ann;
   let a = (v): ConstructorMap.variant(int) =>
@@ -132,6 +133,15 @@ let constructor_map_pairs = () => {
     testable(Fmt.of_to_string(show), (x, y) =>
       String.equal(show(x), show(y))
     );
+  let same = ConstructorMap.same_constructor(Int.equal);
+  check(
+    bool,
+    "same_constructor: same ctr",
+    true,
+    same(a(Some(1)), a(None)),
+  );
+  check(bool, "same_constructor: good, bad", false, same(a(None), bad(1)));
+  check(bool, "same_constructor: bad, good", false, same(bad(1), a(None)));
   let eq = ConstructorMap.equal(Int.equal);
   check(
     bool,
@@ -232,10 +242,53 @@ let constructor_map_pairs = () => {
   );
 };
 
-/* Info.class_of and Info.is_error on every kind of info statics reaches
-   from an expression (Exp, Pat, Typ, TPat), plus a Secondary info, which
-   statics never puts in the map. Non-derivation infos are classed by their
-   sort and are errors exactly when they carry marks. */
+let info_kind: Info.t => string =
+  fun
+  | InfoExp(_) => "exp"
+  | InfoPat(_) => "pat"
+  | InfoTyp(_) => "typ"
+  | InfoTPat(_) => "tpat"
+  | InfoMod(_) => "mod"
+  | InfoSig(_) => "sig"
+  | InfoMPat(_) => "mpat"
+  | Secondary(_) => "secondary"
+  | InfoDrv(_) => "drv";
+
+let info_kinds = infos =>
+  List.map(infos, ~f=info_kind)
+  |> List.dedup_and_sort(~compare=String.compare);
+
+/* Non-derivation infos are classed by their sort and are errors exactly
+   when they carry marks. */
+let check_info_classifiers = infos =>
+  List.iter(
+    infos,
+    ~f=i => {
+      let kind = info_kind(i);
+      check(
+        string,
+        kind ++ ": class_of is the sort",
+        Sort.show(Info.sort_of(i)),
+        Info.class_of(i),
+      );
+      check(
+        bool,
+        kind ++ ": is_error iff marked",
+        !List.is_empty(Info.marks_of(i)),
+        Info.is_error(i),
+      );
+    },
+  );
+
+let infos_of = (term: Exp.t): list(Info.t) => {
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  Id.Map.data(info_map);
+};
+
+/* Info.class_of and Info.is_error on the kinds of info statics produces for
+   a parsed expression (Exp, Pat, Typ, TPat), plus a Secondary info, which
+   statics never puts in the map. */
 let info_classes = () => {
   let term =
     switch (
@@ -247,8 +300,34 @@ let info_classes = () => {
     | Some(e) => e
     | None => fail("parse")
     };
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let infos = infos_of(term);
+  check_info_classifiers(infos);
+  check(
+    list(string),
+    "kinds covered",
+    ["exp", "pat", "tpat", "typ"],
+    info_kinds(infos),
+  );
+  /* The free y is the program's only error. */
+  check(
+    list(string),
+    "only error is free y",
+    ["Free y"],
+    List.concat_map(infos, ~f=Info.marks_of)
+    |> List.map(
+         ~f=
+           fun
+           | Mark.Free(x) => "Free " ++ x
+           | m => Mark.show(m),
+       )
+    |> List.dedup_and_sort(~compare=String.compare),
+  );
+  check(
+    bool,
+    "some parsed infos are fine",
+    true,
+    List.exists(infos, ~f=i => !Info.is_error(i)),
+  );
   let secondary: Info.t =
     Secondary({
       id: Id.mk(),
@@ -256,57 +335,68 @@ let info_classes = () => {
       sort: Exp,
       ctx: Ctx.empty,
     });
-  let infos = [secondary, ...Id.Map.data(info_map)];
-  List.iter(
-    infos,
-    ~f=i => {
-      check(
-        string,
-        "class_of is the sort",
-        Sort.show(Info.sort_of(i)),
-        Info.class_of(i),
-      );
-      check(
-        bool,
-        "is_error iff marked",
-        !List.is_empty(Info.marks_of(i)),
-        Info.is_error(i),
-      );
-    },
+  check_info_classifiers([secondary]);
+  check(
+    bool,
+    "secondary is never an error",
+    false,
+    Info.is_error(secondary),
   );
-  let kinds =
-    List.map(
-      infos,
-      ~f=
-        fun
-        | Info.InfoExp(_) => "exp"
-        | InfoPat(_) => "pat"
-        | InfoTyp(_) => "typ"
-        | InfoTPat(_) => "tpat"
-        | InfoMod(_) => "mod"
-        | InfoSig(_) => "sig"
-        | InfoMPat(_) => "mpat"
-        | Secondary(_) => "secondary"
-        | InfoDrv(_) => "drv",
-    )
-    |> List.dedup_and_sort(~compare=String.compare);
+};
+
+/* Module, signature and module-pattern syntax outside its proper position
+   reaches statics as an operand of an expression multi-hole, which gives
+   it an InfoMod, InfoSig or InfoMPat entry. */
+let info_classes_modules = () => {
+  module F = IdTagged.FreshGrammar;
+  let x = () => F.Pat.var("x");
+  let t = () => F.Typ.int();
+  let term =
+    F.Exp.multi_hole([
+      Mod(F.Mod.mod_let(x(), F.Exp.int(1))),
+      Mod(F.Mod.module_mod(F.MPat.var("M"), F.Exp.int(2))),
+      Mod(F.Mod.empty_hole()),
+      Sig(F.Sig.sig_let(x())),
+      Sig(F.Sig.sig_type(F.TPat.var("T"), t())),
+      Sig(F.Sig.multi_hole([])),
+      MPat(F.MPat.asc(F.MPat.var("N"), t())),
+      MPat(F.MPat.empty_hole()),
+    ]);
+  let infos = infos_of(term);
+  check_info_classifiers(infos);
   check(
     list(string),
     "kinds covered",
-    ["exp", "pat", "secondary", "tpat", "typ"],
-    kinds,
+    ["exp", "mod", "mpat", "pat", "sig", "tpat", "typ"],
+    info_kinds(infos),
+  );
+  let module_infos =
+    List.filter(
+      infos,
+      ~f=
+        fun
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_) => true
+        | InfoExp(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | Secondary(_)
+        | InfoDrv(_) => false,
+    );
+  check(
+    list(string),
+    "module infos classed by sort",
+    ["MPat", "Mod", "Sig"],
+    List.map(module_infos, ~f=Info.class_of)
+    |> List.dedup_and_sort(~compare=String.compare),
   );
   check(
     bool,
-    "free y is an error",
-    true,
-    List.exists(infos, ~f=Info.is_error),
-  );
-  check(
-    bool,
-    "most infos are fine",
-    true,
-    List.exists(infos, ~f=i => !Info.is_error(i)),
+    "module infos are never errors",
+    false,
+    List.exists(module_infos, ~f=Info.is_error),
   );
 };
 
@@ -449,6 +539,11 @@ let tests = (
       constructor_map_pairs,
     ),
     test_case("Info.class_of/is_error", `Quick, info_classes),
+    test_case(
+      "Info.class_of/is_error on module syntax",
+      `Quick,
+      info_classes_modules,
+    ),
     test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
     test_case("ReusePass effect fold", `Quick, reuse_effects),
   ],
