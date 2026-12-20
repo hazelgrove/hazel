@@ -96,6 +96,7 @@ let rec evaluate =
         // Constants
         (
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+          ~reuse_check,
           ~track_reuse: bool,
           ~reused_ids: Id.Map.t(unit),
           ~eval_info: EvalInfo.t,
@@ -118,7 +119,14 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~prev, ~track_reuse, ~reused_ids, ~eval_info, ~outbox);
+    evaluate(
+      ~prev,
+      ~reuse_check,
+      ~track_reuse,
+      ~reused_ids,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -402,16 +410,8 @@ let rec evaluate =
         exp,
       );
     } else {
-      switch (
-        IncrEval.reuse_check(
-          ~call_stack,
-          ~prev,
-          ~reuse_map,
-          ~eval_info,
-          ~id=expr_id,
-        )
-      ) {
-      | Some(entry) =>
+      switch (reuse_check(~call_stack, ~reuse_map, ~id=expr_id, exp)) {
+      | Some(entry: IncrEval.entry(EvaluatorState.t)) =>
         // Evaluation cache hit: reuse previous result
         state := EvaluatorState.append(state^, entry.state);
         update_outbox_current(state^);
@@ -449,10 +449,10 @@ let rec evaluate =
             elab_term: prev_elab,
             co_ctx,
             probe_targets: prev_probe_targets,
-            _,
           }) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_elab,
+            prev_input: exp,
             prev_reuse_map:
               IncrEval.make_clean(
                 IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
@@ -584,6 +584,7 @@ let prepare_evaluation =
   let result =
     evaluate(
       ~prev,
+      ~reuse_check=IncrEval.make_reuse_check(~prev, ~eval_info),
       ~track_reuse,
       ~eval_info,
       ~call_stack=CallStack.empty,

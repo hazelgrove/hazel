@@ -707,7 +707,11 @@ module Transition = (EV: EV_MODE) => {
                 name,
               ),
             ),
-          side_effects: [],
+          /* Substitution preserves body ids across instantiations. Like
+           * a term call, a type call must evaluate outside the cache. */
+          side_effects: [
+            RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
+          ],
           kind: TypFunAp,
           is_value: false,
         })
