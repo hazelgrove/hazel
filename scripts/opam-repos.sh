@@ -36,7 +36,7 @@ if [ "$have" != "$OCAML_VERSION" ]; then
   switch="$(opam switch show 2>/dev/null || echo '?')"
   echo "error: Hazel needs OCaml $OCAML_VERSION, but the current opam switch ($switch) has '${have:-no OCaml}'." >&2
   echo "Create a switch for it first (see INSTALL.md), e.g.:" >&2
-  echo "  opam switch create hazel ocaml-base-compiler.$OCAML_VERSION && eval \$(opam env --switch=hazel)" >&2
+  echo "  opam switch create hazel ocaml-base-compiler.$OCAML_VERSION && eval \"\$(opam env --switch=hazel --set-switch)\"" >&2
   exit 1
 fi
 
@@ -50,10 +50,38 @@ esac
 overlay="hazel-overlay-$switch_id"
 janestreet="hazel-janestreet-$(echo "$JANESTREET_COMMIT" | cut -c1-12)"
 
-# Every configured repository, one per line: NAME URL [SELECTION...], where
-# each SELECTION is a switch (as `name(rank/count)` or `name`) or <default>.
-repos_table() {
-  opam repository list --all | awk '!/^#/ && NF >= 2'
+# Every configured repository's name. Past the name, `--all`'s rows don't
+# split into fields: they print URLs and local switches' paths (their names)
+# verbatim, spaces included, and the default selection as `<default>` or, with
+# several default repositories, `<default>(RANK/COUNT)`. So the default
+# selection is read by name instead.
+repositories() {
+  opam repository list --all | awk '!/^#/ { print $1 }'
+}
+
+# The repositories new switches get by default, one name per line.
+defaults="$(opam repository list --set-default --short)"
+
+# Every switch's selection: one "REPOSITORY<tab>SWITCH" line per repository a
+# switch selects.
+selections() {
+  switches="$(opam switch list --short)"
+  [ -n "$switches" ] || return 0
+  while IFS= read -r sw; do
+    names="$(opam repository list --switch="$sw" --short)"
+    [ -z "$names" ] || printf '%s\n' "$names" | while IFS= read -r r; do
+      printf '%s\t%s\n' "$r" "$sw"
+    done
+  done <<EOF
+$switches
+EOF
+}
+
+# The URL of repository $1, which switch $2 selects: the switch's rows are
+# RANK NAME URL, so the URL is all of the row after the name.
+url_of() {
+  opam repository list --switch="$2" | awk -v n="$1" '
+    $2 == n { sub(/^ *[^ ]+ +[^ ]+ +/, ""); print; exit }'
 }
 
 # Deselect, for this switch only, whatever this script selected before under
@@ -66,27 +94,25 @@ for r in $(opam repository list --this-switch --short); do
   esac
 done
 
-url="$(repos_table | awk -v n="$overlay" '$1 == n { print $2 }')"
-if [ -z "$url" ]; then
+repos="$(repositories)"
+if ! printf '%s\n' "$repos" | awk -v n="$overlay" '$1 == n { f = 1 } END { exit !f }'; then
   opam repository add "$overlay" "$OVERLAY_URL" --this-switch --rank=1
 else
+  sel="$(selections)"
+  users="$(printf '%s\n' "$sel" | awk -F '\t' -v n="$overlay" '$1 == n { print $2 }')"
+  url=""
+  [ -z "$users" ] || url="$(url_of "$overlay" "$(printf '%s\n' "$users" | head -n 1)")"
   if [ "$url" != "$OVERLAY_URL" ]; then
     # set-url is global, so first make sure the name really is this switch's
     # alone (a switch whose name collides with a local switch's checksum).
-    # (Matched as text: a local switch's name may contain spaces.)
-    others="$(repos_table | awk -v n="$overlay" -v s=" $switch(" '
-      $1 == n {
-        rest = substr($0, index($0, " " $2) + length($2) + 1)
-        while ((i = index(rest, s)) > 0) {
-          j = index(substr(rest, i), ")")
-          rest = substr(rest, 1, i - 1) substr(rest, i + j)
-        }
-        sub(/^ +/, "", rest)
-        if (rest != "") print rest
-      }')"
+    others="$(
+      printf '%s\n' "$defaults" | grep -qxF -e "$overlay" && echo '<default>'
+      printf '%s\n' "$users" | grep -vxF -e "$switch" -e '' || true
+    )"
     if [ -n "$others" ]; then
-      echo "error: opam repository $overlay is also selected by: $others" >&2
-      echo "Deselect it there (opam repository remove $overlay --on-switches=...) and re-run." >&2
+      echo "error: opam repository $overlay is also selected by:" >&2
+      printf '%s\n' "$others" | sed 's/^/  /' >&2
+      echo "Deselect it there (opam repository remove $overlay --on-switches=..., or --set-default for <default>) and re-run." >&2
       exit 1
     fi
     opam repository set-url "$overlay" "$OVERLAY_URL"
@@ -98,8 +124,10 @@ opam repository add "$janestreet" "$JANESTREET_URL" --this-switch --rank=-1
 # Remove the hazel-* repositories no switch (and not the default selection)
 # uses: with no selection left to change, --all-switches only drops the name
 # from the global configuration.
-for r in $(repos_table | awk 'NF == 2 && $1 ~ /^hazel-(overlay|janestreet)/ { print $1 }'); do
-  opam repository remove "$r" --all-switches
+used="$(selections)"
+for r in $(repositories | grep -E '^hazel-(overlay|janestreet)'); do
+  { printf '%s\n' "$used" | cut -f 1; printf '%s\n' "$defaults"; } | grep -qxF -e "$r" \
+    || opam repository remove "$r" --all-switches
 done
 
 opam repository list --this-switch
