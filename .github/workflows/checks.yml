@@ -60,6 +60,11 @@ jobs:
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
+      # Offline and instant: the rules ci.yml's `Plan checks` uses to reuse
+      # passes. Here because the toolchain setup provides node.
+      - name: Test the CI check planner
+        run: node --test .github/scripts/plan-checks.test.js
+
       # No --auto-promote: a misformatted commit should fail, not be rewritten
       # into a checkout that is then thrown away.
       - name: Check formatting
