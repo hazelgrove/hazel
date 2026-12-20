@@ -161,7 +161,7 @@ jobs:
                 const batch = Array.isArray(data.runners) ? data.runners : [];
                 runners.push(...batch);
                 const total = typeof data.total_count === 'number' ? data.total_count : runners.length;
-                if (batch.length < 100 || runners.length >= total || page >= 20) {
+                if (batch.length < 100 || runners.length >= total) {
                   break;
                 }
                 page += 1;

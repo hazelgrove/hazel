@@ -71,9 +71,15 @@ runs:
         SRC="/var/cache/hazel-ci/${{ steps.opam-key.outputs.key }}"
         if [ -f "$SRC/.ci-env" ] && grep -qx "OPAM_SWITCH_PREFIX=$PWD/_opam" "$SRC/.ci-env"; then
           rm -rf _opam
-          cp -a "$SRC" _opam
-          echo "cache-hit=true" >> "$GITHUB_OUTPUT"
-          echo "Restored _opam from local cache $SRC"
+          if cp -a "$SRC" _opam; then
+            touch "$SRC" 2>/dev/null || true
+            echo "cache-hit=true" >> "$GITHUB_OUTPUT"
+            echo "Restored _opam from local cache $SRC"
+          else
+            echo "::warning::Failed to copy local _opam cache $SRC; falling back to slow path."
+            rm -rf _opam
+            echo "cache-hit=false" >> "$GITHUB_OUTPUT"
+          fi
         else
           echo "cache-hit=false" >> "$GITHUB_OUTPUT"
         fi
@@ -176,25 +182,35 @@ runs:
     # Only dev and bot-update-deps write, so the daily branch runs cannot evict
     # the entry they all read. Explicit rather than actions/cache's post hook, so
     # only a cleanly installed switch is saved.
+    # Keep the 2 most recently used switches per workspace (touching on hit
+    # above) so a feature branch changing opam deps cannot evict dev's switch.
+    # Cache save errors are non-fatal: the freshly built _opam in $PWD is still
+    # valid for this job.
     - name: Save the switch environment to local self-hosted cache
       if: >-
         steps.opam-local-cache.outputs.cache-hit != 'true' &&
         steps.opam-key.outputs.use-local-cache == 'true'
       shell: bash
       run: |
-        set -euo pipefail
+        set -uo pipefail
         DEST="/var/cache/hazel-ci/${{ steps.opam-key.outputs.key }}"
         TMP="${DEST}.tmp.$$"
         rm -rf "$TMP"
-        cp -a _opam "$TMP"
-        rm -rf "$DEST"
-        mv "$TMP" "$DEST"
-        # Prune older switches for this runner workspace so local cache stays bounded.
-        for old in /var/cache/hazel-ci/${{ steps.opam-key.outputs.prefix }}*; do
-          if [ "$old" != "$DEST" ] && [ -d "$old" ]; then
-            rm -rf "$old"
-          fi
-        done
+        if cp -a _opam "$TMP" && rm -rf "$DEST" && mv "$TMP" "$DEST"; then
+          touch "$DEST" 2>/dev/null || true
+          kept=0
+          while IFS= read -r dir; do
+            [ -n "$dir" ] || continue
+            case "$dir" in *.tmp.*) continue ;; esac
+            kept=$((kept + 1))
+            if [ "$kept" -gt 2 ]; then
+              rm -rf "$dir" 2>/dev/null || true
+            fi
+          done < <(ls -1dt /var/cache/hazel-ci/${{ steps.opam-key.outputs.prefix }}* 2>/dev/null || true)
+        else
+          echo "::warning::Failed to save local _opam cache $DEST; continuing with workspace _opam."
+          rm -rf "$TMP" 2>/dev/null || true
+        fi
 
     - name: Save the switch environment to cache
       if: >-
