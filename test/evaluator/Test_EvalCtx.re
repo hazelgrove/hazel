@@ -26,8 +26,24 @@ let x = () => Pat.var("x");
 
 let plus: Operators.op_bin = Int(Plus);
 
-let check_compose = (msg, ctx, expected) =>
-  check(exp, msg, expected, EvalCtx.compose(ctx, hole_fill()));
+/* Also pins id preservation: a Term frame's ids must survive on the
+   rebuilt node, and Mark must leave the plugged expression's ids alone. */
+let check_compose = (msg, ctx: EvalCtx.t, expected) => {
+  let d = hole_fill();
+  let composed = EvalCtx.compose(ctx, d);
+  check(exp, msg, expected, composed);
+  let expected_ids =
+    switch (ctx) {
+    | Term({ ids, _ }) => ids
+    | Mark => IdTagged.ids(d)
+    };
+  check(
+    list(string),
+    msg ++ ": ids",
+    List.map(~f=Id.to_string, expected_ids),
+    List.map(~f=Id.to_string, IdTagged.ids(composed)),
+  );
+};
 
 let in_frame = term => frame(term(EvalCtx.Mark));
 
@@ -221,23 +237,17 @@ let unary_frame_tests = [
     `Quick,
     () => {
       let env = Environment.extend(Environment.Empty, ("y", a()));
-      let composed =
-        EvalCtx.compose(in_frame(m => Closure(env, m)), hole_fill());
-      switch (DHExp.term_of(composed)) {
-      | Closure(env', body) =>
-        check(bool, "same environment", true, phys_equal(env, env'));
-        check(exp, "body is the plugged expression", hole_fill(), body);
-      | _ => fail("expected a Closure")
-      };
+      check_compose(
+        "Closure",
+        in_frame(m => Closure(env, m)),
+        Exp.closure(env, hole_fill()),
+      );
       let flt: TermBase.StepperFilterKind.t = Residue(0, (Step, One));
-      let composed =
-        EvalCtx.compose(in_frame(m => Filter(flt, m)), hole_fill());
-      switch (DHExp.term_of(composed)) {
-      | Filter(flt', body) =>
-        check(bool, "same filter", true, phys_equal(flt, flt'));
-        check(exp, "body is the plugged expression", hole_fill(), body);
-      | _ => fail("expected a Filter")
-      };
+      check_compose(
+        "Filter",
+        in_frame(m => Filter(flt, m)),
+        Exp.filter(flt, hole_fill()),
+      );
     },
   ),
 ];
@@ -301,12 +311,12 @@ let zipper_frame_tests = [
             Exp.var("s"),
             Pat.int(2),
             m,
-            ([r(1, a())], [r(3, c())]),
+            ([r(1, a()), r(0, b())], [r(3, c())]),
           )
         ),
         Exp.match(
           Exp.var("s"),
-          [r(1, a()), r(2, hole_fill()), r(3, c())],
+          [r(0, b()), r(1, a()), r(2, hole_fill()), r(3, c())],
         ),
       );
     },
@@ -353,6 +363,7 @@ let structure_tests = [
           List.map(~f=Id.to_string, inner_ids),
           List.map(~f=Id.to_string, IdTagged.ids(inner)),
         )
+      /* Intentional wildcard: any other expression shape fails the test. */
       | _ => fail("expected a Seq")
       };
     },
@@ -365,6 +376,7 @@ let structure_tests = [
       let composed = EvalCtx.compose(in_frame(m => Test(m)), d);
       switch (DHExp.term_of(composed)) {
       | Test(d') => check(bool, "physically equal", true, phys_equal(d, d'))
+      /* Intentional wildcard: any other expression shape fails the test. */
       | _ => fail("expected a Test")
       };
     },
