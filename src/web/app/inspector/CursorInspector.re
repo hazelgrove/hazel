@@ -1555,7 +1555,7 @@ let resize_grip = (): Node.t => {
     grip_listeners := [];
   };
   let handle_mousemove = (event: Js.t(Dom_html.mouseEvent)) => {
-    let y = float_of_int(event##.clientY);
+    let y = Js.to_float(event##.clientY);
     let h =
       max(60, min(int_of_float(bottom^ -. y), int_of_float(tallest^)));
     panel_height := Some(h);
