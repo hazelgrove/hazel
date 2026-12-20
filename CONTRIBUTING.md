@@ -160,13 +160,15 @@ GitHub](https://github.com/hazelgrove/hazel/actions).
 in the merge queue. It calls `.github/workflows/checks.yml`, which defines three
 checks that run in parallel:
 
-- **Static checks** — formatting and `make ci-check`, a `release`-profile build
-  where unused variables and the like are errors (under `dev` they are warnings).
+- **Static checks** — `scripts/check-interfaces.sh`, formatting and
+  `make ci-check`, a `release`-profile build where unused variables and the like
+  are errors (under `dev` they are warnings).
 - **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
   properties), plus the Codecov upload.
 - **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
-  queue didn't already pass the commit), to spare the runner limit; it takes
-  about 20 minutes, so run `make test` locally for that signal earlier.
+  queue didn't already pass the commit), to spare the runner limit, or on demand
+  via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so
+  run `make test` locally for that signal earlier.
 
 Each check runs once per commit: one that already passed on the commit is
 skipped, and the run's **Plan checks** job logs which. "Re-run all jobs" runs
