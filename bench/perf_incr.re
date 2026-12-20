@@ -27,7 +27,9 @@
    Usage: node --expose-gc --stack-size=8192 perf_incr.bc.js
             [--reps N] [--budget-ms MS] [--step-limit N] [--out FILE]
             FILE_OR_DIR...
-   Directories are searched recursively for .hz and .hzt files. */
+   Directories are searched recursively for .hz and .hzt files.
+   perf_incr.bc.js --same-result A B is for the smoke tests: it compares
+   two programs' final results as a repetition compares its two. */
 
 open Haz3lcore;
 open Language;
@@ -274,15 +276,18 @@ let is_value = (exp: Exp.t): bool =>
 
 /* Equality.semantic compares literals with (==), under which nan is not
    nan. Both sides computing nan at the same place is agreement, so each
-   nan becomes the same token, one no parse can produce (it has a space),
-   before comparing. */
-let nan_token = "perf_incr nan";
+   nan becomes the same free variable before comparing. Not a hole: the
+   comparison takes every hole (Invalid too) as equal to every other, so a
+   nan would agree with a ?. No parse can produce this name (it has a
+   space), and a free variable without an environment equals only a
+   variable of the same name, so it matches nothing but another nan. */
+let nan_marker = "perf_incr nan";
 let without_nans = (exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
     | Atom(Float(f)) when Float.is_nan(f) => {
         ...e,
-        term: Invalid(nan_token),
+        term: Var(nan_marker),
       }
     /* not a nan, whatever form it is: keep it, and look inside */
     | _ => continue(e)
@@ -291,6 +296,8 @@ let without_nans = (exp: Exp.t): Exp.t => {
 };
 let same_exp = (a: Exp.t, b: Exp.t): bool =>
   Equality.semantic.exp(without_nans(a), without_nans(b));
+let same_result = (a: Exp.t, b: Exp.t): bool =>
+  is_value(a) == is_value(b) && same_exp(a, b);
 
 /* The parses have different ids. Match test sites by source position and
    compare every instance, including repeated executions of the same test. */
@@ -310,7 +317,7 @@ let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
 let check_results =
     (scratch_ids, incr_ids, (scratch, tests), (incr, incr_tests)) => {
   let finished = is_value(scratch);
-  if (finished != is_value(incr) || !same_exp(scratch, incr)) {
+  if (!same_result(scratch, incr)) {
     raise(Unmeasured(Mismatch("final result")));
   };
   if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
@@ -461,7 +468,32 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
 /* Same limit as the work counter (perf_work.re). */
 let default_step_limit = 20_000_000;
 
+/* For the smoke tests (test_perf_incr.py): evaluate two programs from
+   scratch and exit 0 if their final results agree as check_results
+   compares them, 1 if not. */
+let same_result_of_files = (a: string, b: string) => {
+  let result = path =>
+    switch (parse(path)) {
+    | Some((parsed, _)) =>
+      let ((exp, _), _, _, _) =
+        timed_evaluation(
+          ~step_limit=default_step_limit,
+          ~prev=IncrEval.empty,
+          StandaloneProgram.prepare(parsed.term),
+        );
+      exp;
+    | None => failwith("perf_incr: cannot parse " ++ path)
+    };
+  let same = same_result(result(a), result(b));
+  prerr_endline(same ? "same" : "different");
+  exit(same ? 0 : 1);
+};
+
 let () = {
+  switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--same-result", a, b] => same_result_of_files(a, b)
+  | _ => ()
+  };
   let invalid_reps = () => {
     prerr_endline("perf_incr: --reps must be a positive integer");
     exit(2);

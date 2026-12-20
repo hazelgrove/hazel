@@ -209,7 +209,10 @@ node --test bench/test_perf_comment.js
 After building `bench/perf_incr.bc.js`, the same Python command also runs
 the harness smoke tests in `bench/test_perf_incr.py` (skipped without the
 bundle). CI runs them after building the head's bundle, with
-`PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure.
+`PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure
+rather than a skip. If the head's harness did not build at all, CI skips
+these tests with a warning instead of failing: the report already says the
+build failed.
 
 ### Running it locally
 

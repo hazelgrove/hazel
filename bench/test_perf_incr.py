@@ -47,6 +47,9 @@ class PerfIncr(unittest.TestCase):
             "big.hz": "let a = 2.5 in (a, 100000000000000000000.0, infinity)",
             "nan.hz": "(nan, 2.5)",
             "lambda.hz": "let k = 5 in fun x -> x + k",
+            # The last literal is inside a projector: found only by a
+            # traversal that looks inside projectors' syntax.
+            "projector.hz": "let a = 2 in a + ^^fold(a * 7)",
         }
         with tempfile.TemporaryDirectory() as tmp:
             for name, source in programs.items():
@@ -63,8 +66,9 @@ class PerfIncr(unittest.TestCase):
         self.assertEqual(results["big.hz"]["literal"], "2.5 -> 3.5")
         self.assertEqual(results["nan.hz"]["literal"], "2.5 -> 3.5")
         self.assertEqual(results["lambda.hz"]["literal"], "5 -> 6")
+        self.assertEqual(results["projector.hz"]["literal"], "7 -> 8")
         for name in ("last.hz", "branch.hz", "string.hz", "tests.hz",
-                     "big.hz", "nan.hz", "lambda.hz"):
+                     "big.hz", "nan.hz", "lambda.hz", "projector.hz"):
             p = results[name]
             self.assertEqual(p["status"], "ok", name)
             for field in ("scratch_ms", "incr_ms", "pass_ms"):
@@ -76,6 +80,32 @@ class PerfIncr(unittest.TestCase):
                              ("zero.hz", "zero-steps")):
             self.assertEqual(results[name]["status"], status, name)
             self.assertNotIn("incr_ms", results[name])
+
+    def same_result(self, a, b):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.hz").write_text(a)
+            (Path(tmp) / "b.hz").write_text(b)
+            run = subprocess.run(COMMAND + ["--same-result", "a.hz", "b.hz"],
+                                 cwd=tmp, capture_output=True, text=True)
+        self.assertIn(run.returncode, (0, 1), run.stderr)
+        return run.returncode == 0
+
+    def test_nan_agrees_only_with_nan(self):
+        nan = "let n = 0.0 /. 0.0 in "
+        for a, b, same in (
+            (nan + "n", nan + "n", True),
+            (nan + "(n, 1.5)", nan + "(n, 1.5)", True),
+            (nan + "fun x -> n", nan + "fun y -> n", True),
+            (nan + "n", "?", False),
+            # Both indeterminate, so only the comparison tells them apart.
+            (nan + "(n, ?)", "(?, ?)", False),
+            # Both functions, so values alike.
+            (nan + "fun x -> n", "fun x -> ?", False),
+            (nan + "(n, ?)", nan + "(?, n)", False),
+            (nan + "n", "1.5", False),
+        ):
+            with self.subTest(a=a, b=b):
+                self.assertEqual(self.same_result(a, b), same)
 
 
 if __name__ == "__main__":
