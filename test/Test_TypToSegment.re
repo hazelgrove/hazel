@@ -491,11 +491,7 @@ let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
    typ_to_segment_shown. */
 let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
   let (segment, shown) =
-    TypToSegment.typ_to_segment_shown(
-      ~settings,
-      ~show=Typ.show_vars_in(~ctx?, [typ]),
-      typ,
-    );
+    TypToSegment.typ_to_segment_shown(~settings, ~ctx?, typ);
   List.filter_map(token_tiles(segment), ~f=((id, token)) =>
     Id.Map.find(shown, id)
     |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
@@ -598,9 +594,509 @@ let shown_var_tests = [
   ),
 ];
 
+let abstract_rec_tests = {
+  let typ_testable = testable(Typ.pp, Typ.fast_equal);
+  let inspector_settings: ExpToSegment.Settings.t = {
+    secondary: AutoFormat,
+    parenthesization: Defensive,
+    label_format: QuoteWhenNecessary,
+    inline: true,
+    fold_case_clauses: false,
+    fold_fn_bodies: `NoFold,
+    hide_fixpoints: false,
+    show_ascriptions: true,
+    show_filters: false,
+    show_unknown_as_hole: true,
+    use_literal_lexemes: false,
+    hole_tiles: false,
+    project_tables: false,
+  };
+  let print_shown_typ = (~ctx: Ctx.t, ~keep_outer_rec=false, t: Typ.t): string =>
+    TypToSegment.typ_to_segment_shown(
+      ~settings=inspector_settings,
+      ~ctx,
+      ~keep_outer_rec,
+      t,
+    )
+    |> fst
+    |> Printer.of_segment(~holes="?", ~refractors=[]);
+  let print_abstracted =
+      (~ctx: Ctx.t=Ctx.empty, ~keep_outer_rec=false, src: string): string =>
+    typ(src) |> print_shown_typ(~ctx, ~keep_outer_rec);
+  let info_map = (src: string): Statics.Map.t =>
+    switch (Parser.to_term(src, ~root=Exp)) {
+    | Some(e) =>
+      fst(
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Operators.default_mode)),
+          e,
+        ),
+      )
+    | None => Alcotest.failf("could not parse `%s`", src)
+    };
+  let exp_types = (~is_target: Exp.term => bool, src: string): list(string) =>
+    Id.Map.fold(
+      info_map(src), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoExp({user_term, elab_syn_ty: ty, ctx, _})
+          when Id.equal(id, Info.id_of(info)) && is_target(user_term.term) => [
+          print_shown_typ(~ctx, ty),
+          ...acc,
+        ]
+      | _ => acc
+      }
+    );
+  let exp_ana_types =
+      (~is_target: Exp.term => bool, src: string): list(string) =>
+    Id.Map.fold(
+      info_map(src), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoExp({user_term, ana, ctx, _})
+          when Id.equal(id, Info.id_of(info)) && is_target(user_term.term) => [
+          print_shown_typ(~ctx, ana),
+          ...acc,
+        ]
+      | _ => acc
+      }
+    );
+  let alias_definitions = (name: string, src: string): list(string) =>
+    Id.Map.fold(
+      info_map(src), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoTyp({message: Some(TypOk(TypeAlias(n, ty))), ctx, _})
+          when
+            Id.equal(id, Info.id_of(info))
+            && String.equal(TyVar.written(n), name) => [
+          print_shown_typ(~ctx, ~keep_outer_rec=true, ty),
+          ...acc,
+        ]
+      | _ => acc
+      }
+    );
+  let list_rec = () =>
+    Typ.fresh(
+      Rec(
+        TPat.fresh(Var(TyVar.of_written("List"))),
+        Typ.fresh(
+          Prod([
+            Typ.fresh(Atom(Int)),
+            Typ.fresh(Var(TyVar.of_written("List"))),
+          ]),
+        ),
+      ),
+    );
+  let ctx_with_alias = (name: string, def: Typ.t): Ctx.t =>
+    Ctx.extend_alias(Ctx.empty, TyVar.of_written(name), Id.mk(), def);
+  let ctx_list = ctx_with_alias("List", list_rec());
+  (
+    "TypToSegment.AbstractRec",
+    [
+      test_case("an in-scope rec alias prints as its alias name", `Quick, () =>
+        check(
+          typ_testable,
+          "abstracted",
+          Typ.fresh(Var(TyVar.of_written("List"))),
+          TypToSegment.abstract_rec_types(ctx_list, list_rec()),
+        )
+      ),
+      test_case(
+        "an out-of-scope rec type is kept in full",
+        `Quick,
+        () => {
+          let t = list_rec();
+          check(
+            typ_testable,
+            "unchanged",
+            t,
+            TypToSegment.abstract_rec_types(Ctx.empty, t),
+          );
+        },
+      ),
+      test_case(
+        "an in-scope alias matches an alpha-equivalent rec type", `Quick, () =>
+        check(
+          string,
+          "alpha-equivalent",
+          "List",
+          print_abstracted(~ctx=ctx_list, "rec A -> (Int, A)"),
+        )
+      ),
+      test_case(
+        "rec types inside an arrow are abstracted when in scope", `Quick, () =>
+        check(
+          typ_testable,
+          "abstracted",
+          Typ.fresh(
+            Arrow(
+              Typ.fresh(Var(TyVar.of_written("List"))),
+              Typ.fresh(Var(TyVar.of_written("List"))),
+            ),
+          ),
+          TypToSegment.abstract_rec_types(
+            ctx_list,
+            Typ.fresh(Arrow(list_rec(), list_rec())),
+          ),
+        )
+      ),
+      test_case(
+        "types without rec are unchanged",
+        `Quick,
+        () => {
+          let t =
+            Typ.fresh(
+              Arrow(Typ.fresh(Atom(Int)), Typ.fresh(Atom(Bool))),
+            );
+          check(
+            typ_testable,
+            "unchanged",
+            t,
+            TypToSegment.abstract_rec_types(ctx_list, t),
+          );
+        },
+      ),
+      test_case(
+        "a rec with a hole binder is kept",
+        `Quick,
+        () => {
+          let t =
+            Typ.fresh(Rec(TPat.fresh(EmptyHole), Typ.fresh(Atom(Int))));
+          check(
+            typ_testable,
+            "unchanged",
+            t,
+            TypToSegment.abstract_rec_types(ctx_list, t),
+          );
+        },
+      ),
+      test_case(
+        "in-scope rec aliases are abstracted wherever they occur",
+        `Quick,
+        () => {
+          let ctx_l = ctx_with_alias("L", typ("rec L -> (Int, L)"));
+          List.iter(
+            ~f=
+              ((src, expected)) =>
+                check(
+                  string,
+                  src,
+                  expected,
+                  print_abstracted(~ctx=ctx_l, src),
+                ),
+            [
+              ("[rec L -> (Int, L)]", "[L]"),
+              ("+ C(rec L -> (Int, L)) + D", "+ C(L) + D"),
+              ("poly A -> rec L -> (Int, L)", "poly A -> L"),
+            ],
+          );
+        },
+      ),
+      test_case(
+        "two different hand-written rec T types print in full, not both as T",
+        `Quick,
+        () =>
+        check(
+          string,
+          "same-name collision",
+          "((rec T -> (Int, T)), (rec T -> (Bool, T)))",
+          print_abstracted("(rec T -> (Int, T), rec T -> (Bool, T))"),
+        )
+      ),
+      test_case(
+        "a rec whose binder shadows an alias is not abbreviated to that alias inside its body",
+        `Quick,
+        () =>
+        check(
+          string,
+          "shadowed by enclosing rec binder",
+          "rec List -> (List, (rec A -> (Int, A)))",
+          print_abstracted(
+            ~ctx=ctx_list,
+            "rec List -> (List, rec A -> (Int, A))",
+          ),
+        )
+      ),
+      test_case("a tuple payload keeps one pair of parentheses", `Quick, () =>
+        check(
+          string,
+          "printed",
+          "+ A(Int, Bool) + B",
+          print_abstracted("+ A(Int, Bool) + B"),
+        )
+      ),
+      test_case(
+        "abstract_inner_rec_types keeps the outermost rec while abbreviating in-scope inner aliases",
+        `Quick,
+        () => {
+          let ctx_ab =
+            Ctx.extend_alias(
+              ctx_with_alias("A", typ("rec A -> (Int, A)")),
+              TyVar.of_written("B"),
+              Id.mk(),
+              typ("rec B -> (Bool, B)"),
+            );
+          List.iter(
+            ~f=
+              ((src, expected)) =>
+                check(
+                  string,
+                  src,
+                  expected,
+                  print_abstracted(~ctx=ctx_ab, ~keep_outer_rec=true, src),
+                ),
+            [
+              ("rec A -> (Int, A)", "rec A -> (Int, A)"),
+              ("(rec A -> (Int, A))", "(rec A -> (Int, A))"),
+              ("rec A -> (Int, rec B -> (Bool, B))", "rec A -> (Int, B)"),
+              ("Int -> rec A -> (Int, A)", "Int -> A"),
+            ],
+          );
+        },
+      ),
+      test_case(
+        "typ_to_segment abbreviates in-scope rec aliases (TypeProj path)",
+        `Quick,
+        () => {
+          let printed =
+            ProjectorInfo.utility.typ_to_seg(
+              ~inline=true,
+              ~ctx=ctx_list,
+              Typ.fresh(Arrow(Typ.fresh(Atom(Int)), list_rec())),
+            )
+            |> Printer.of_segment(~holes="?", ~refractors=[]);
+          check(string, "abbreviated", "Int -> List", printed);
+        },
+      ),
+      test_case(
+        "typ_to_segment_with_diff_ids abbreviates in-scope rec aliases",
+        `Quick,
+        () => {
+          check(
+            list(region),
+            "? vs rec List -> ... highlights List as dynamic",
+            [d("List")],
+            classify_regions(
+              ~ctx=ctx_list,
+              Typ.fresh(Unknown(Internal)),
+              list_rec(),
+            ),
+          );
+          check(
+            list(region),
+            "List vs rec List -> ... keeps List static",
+            [s("List")],
+            classify_regions(~ctx=ctx_list, typ("List"), list_rec()),
+          );
+        },
+      ),
+      test_case(
+        "Sig types abbreviate in-scope rec aliases and respect SigType shadowing",
+        `Quick,
+        () => {
+          let sig_ty =
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  SigLet(
+                    Pat.fresh(Asc(Pat.fresh(Var("xs")), list_rec())),
+                  ),
+                ),
+              ]),
+            );
+          check(
+            string,
+            "SigLet containing in-scope rec abbreviates",
+            "(xs=List)",
+            print_shown_typ(~ctx=ctx_list, sig_ty),
+          );
+          let shadowed_sig =
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  SigType(
+                    TPat.fresh(Var(TyVar.of_written("List"))),
+                    Typ.fresh(Atom(Bool)),
+                  ),
+                ),
+                Sig.fresh(
+                  SigLet(
+                    Pat.fresh(
+                      Asc(Pat.fresh(Var("xs")), typ("rec A -> (Int, A)")),
+                    ),
+                  ),
+                ),
+              ]),
+            );
+          check(
+            string,
+            "SigType shadowing outer List keeps alpha-equivalent rec expanded",
+            "(xs=(rec A -> (Int, A)))",
+            print_shown_typ(~ctx=ctx_list, shadowed_sig),
+          );
+        },
+      ),
+      test_case(
+        "typ_to_segment and typ_to_segment_with_diff_ids skip shadowed aliases when matching by fallback",
+        `Quick,
+        () => {
+          let src = "type List = (Int, List) in type List = Int in let p : rec A -> (Int, A) = ? in p";
+          let (ctx, ana) =
+            Id.Map.fold(
+              info_map(src),
+              ~init=None,
+              ~f=(~key as id, ~data as info: Info.t, acc) =>
+              switch (info) {
+              | InfoExp({user_term: {term: EmptyHole, _}, ana, ctx, _})
+                  when Id.equal(id, Info.id_of(info)) =>
+                Some((ctx, ana))
+              | _ => acc
+              }
+            )
+            |> Option.value_exn;
+          let printed =
+            ProjectorInfo.utility.typ_to_seg(~inline=true, ~ctx, ana)
+            |> Printer.of_segment(~holes="?", ~refractors=[]);
+          check(
+            string,
+            "TypeProj does not abbreviate to shadowed List",
+            "rec A -> (Int, A)",
+            printed,
+          );
+          check(
+            list(region),
+            "TypeProj diff_ids keeps rec expanded and dynamic against ?",
+            [d("rec A -> (Int, A)")],
+            classify_regions(~ctx, Typ.fresh(Unknown(Internal)), ana),
+          );
+          check(
+            list(region),
+            "TypeProj diff_ids keeps identical rec static",
+            [s("rec A -> (Int, A)")],
+            classify_regions(~ctx, ana, ana),
+          );
+        },
+      ),
+      /* Messages from statics */
+      test_case("a constructor's type names its recursive alias", `Quick, () =>
+        check(
+          list(string),
+          "types of Cons",
+          ["(Int, List) -> List"],
+          exp_types(
+            ~is_target=
+              fun
+              | Constructor("Cons", _) => true
+              | _ => false,
+            "type List = + Nil + Cons(Int, List) in Cons(1, Nil)",
+          ),
+        )
+      ),
+      test_case("a case-bound tail names its recursive alias", `Quick, () =>
+        check(
+          list(string),
+          "type of xs",
+          ["List"],
+          exp_types(
+            ~is_target=
+              fun
+              | Var("xs") => true
+              | _ => false,
+            "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(x, xs) => xs end",
+          ),
+        )
+      ),
+      test_case(
+        "a recursive alias is equal to its definition, not to itself",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "List is equal to",
+          /* The List in Cons's payload, and the one in the annotation */
+          [
+            "rec List -> (+ Nil + Cons(Int, List))",
+            "rec List -> (+ Nil + Cons(Int, List))",
+          ],
+          alias_definitions(
+            "List",
+            "type List = + Nil + Cons(Int, List) in let t : List = Cons(1, Nil) in t",
+          ),
+        )
+      ),
+      test_case(
+        "a hole with an anonymous rec expected type prints the full rec",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "expected type on ?",
+          ["rec A -> (Int, A)"],
+          exp_ana_types(
+            ~is_target=
+              fun
+              | EmptyHole => true
+              | _ => false,
+            "let p : rec A -> (Int, A) = ? in p",
+          ),
+        )
+      ),
+      test_case(
+        "an out-of-scope recursive alias prints the rec in full",
+        `Quick,
+        () => {
+          let prog_x = "let x = (type List = + Nil + Cons(Int, List) in Cons(1, Nil)) in x";
+          let prog_list = "let x = (type List = + Nil + Cons(Int, List) in Cons(1, Nil)) in [x]";
+          check(
+            list(string),
+            "type of x",
+            ["rec List -> (+ Nil + Cons(Int, List))"],
+            exp_types(
+              ~is_target=
+                fun
+                | Var("x") => true
+                | _ => false,
+              prog_x,
+            ),
+          );
+          check(
+            list(string),
+            "type of [x]",
+            ["[rec List -> (+ Nil + Cons(Int, List))]"],
+            exp_types(
+              ~is_target=
+                fun
+                | ListLit(_) => true
+                | _ => false,
+              prog_list,
+            ),
+          );
+        },
+      ),
+      test_case(
+        "a hand-written rec whose binder collides with an unrelated alias in scope prints in full",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "expected type on ?",
+          ["rec T -> (Int, T)"],
+          exp_ana_types(
+            ~is_target=
+              fun
+              | EmptyHole => true
+              | _ => false,
+            "type T = + A + B(T) in let p : rec T -> (Int, T) = ? in p",
+          ),
+        )
+      ),
+    ],
+  );
+};
+
 let tests = [
   ("TypToSegment.Regions", region_tests),
   ("TypToSegment.ShownVars", shown_var_tests),
+  abstract_rec_tests,
   (
     "TypToSegment.Ids",
     count_tests
