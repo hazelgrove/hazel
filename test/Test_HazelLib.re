@@ -355,7 +355,8 @@ let tests = (
           | None => fail("does not parse")
           };
         let steps = n => {
-          let items = List.init(n, string_of_int) |> String.concat(",");
+          let items =
+            List.init(n, ~f=Int.to_string) |> String.concat(~sep=",");
           let arg = HazelLibCore.of_js(as_js("[" ++ items ++ "]"));
           snd(HazelLibCore.apply_arg(f, arg)).step_count;
         };

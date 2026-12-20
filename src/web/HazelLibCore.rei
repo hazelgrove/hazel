@@ -11,6 +11,16 @@ let js_array: list(Js.Unsafe.any) => Js.Unsafe.any;
 let js_object: list((string, Js.Unsafe.any)) => Js.Unsafe.any;
 let js_is_object: Js.Unsafe.any => bool;
 
+/* The program's term, or None if it does not parse */
+let term_of: string => option(Language.Exp.t);
+let evaluate: Language.Exp.t => Language.Exp.t;
+
+/* A function applied to a JS call's argument, bound in the environment,
+   with the evaluator's state */
+let apply_arg:
+  (Language.Exp.t, Language.Exp.t) =>
+  (Language.Exp.t, Language.EvaluatorState.t);
+
 /* A JS value as a Hazel value */
 let of_js: Js.Unsafe.any => Language.Exp.t;
 
