@@ -1540,14 +1540,69 @@ let test_capitalized_dot_access =
     Some(int()),
   );
 
-/* A module name is checked as the pattern it binds (`MPat.to_pat`). */
-let test_invalid_module_name_is_a_bad_token =
-  single_mark_test(
-    "An invalid module name is marked as a bad token",
+/* A malformed module name is marked as the same malformed name in a let
+   pattern would be (#2966); an empty one is a hole, as in a let pattern. */
+let module_name_marks = (name, serialized, expected) =>
+  Alcotest.test_case(name, `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(testable_issue),
+      "Static Errors",
+      List.map(~f=ms => Marks(ms), expected),
+      serialized
+      |> parse_exp
+      |> statics
+      |> errors
+      |> List.map(~f=((_, ms)) => Marks(ms)),
+    )
+  );
+
+let test_error_module_name_invalid =
+  module_name_marks(
+    "Invalid module name is a bad token",
     {|module 1 = { let x = 1 } in 2|},
-    fun
-    | BadToken("1") => true
-    | _ => false,
+    [[BadToken("1")]],
+  );
+
+let test_error_module_name_multihole =
+  module_name_marks(
+    "Broken module name is a multi-hole",
+    {|module A B = { let x = 1 } in 2|},
+    [[IsMulti]],
+  );
+
+let test_error_module_item_name_invalid =
+  module_name_marks(
+    "Invalid module item name is a bad token",
+    {|{ module 1 = { let x = 1 } }|},
+    [[BadToken("1")]],
+  );
+
+let test_error_module_name_invalid_ascribed =
+  module_name_marks(
+    "Invalid module name under an ascription is a bad token",
+    {|module 1 : { let x : Int } = { let x = 1 } in 2|},
+    [[BadToken("1")]],
+  );
+
+let test_error_module_name_multihole_ascribed =
+  module_name_marks(
+    "Broken module name under an ascription is a multi-hole",
+    {|module A B : { let x : Int } = { let x = 1 } in 2|},
+    [[IsMulti]],
+  );
+
+let test_error_module_item_name_invalid_ascribed =
+  module_name_marks(
+    "Invalid module item name under an ascription is a bad token",
+    {|{ module 1 : { let x : Int } = { let x = 1 } }|},
+    [[BadToken("1")]],
+  );
+
+let test_module_name_empty_hole =
+  fully_consistent_typecheck(
+    "Empty module name is a hole, not an error",
+    {|module = { let x = 1 } in 2|},
+    Some(int()),
   );
 
 /* A capitalized name resolves to its newest binding: a module bound after
@@ -3795,7 +3850,13 @@ let tests = (
     test_module_keyword_returns_module,
     test_capitalized_dot_access,
     test_module_shadowing_a_constructor,
-    test_invalid_module_name_is_a_bad_token,
+    test_error_module_name_invalid,
+    test_error_module_name_multihole,
+    test_error_module_item_name_invalid,
+    test_error_module_name_invalid_ascribed,
+    test_error_module_name_multihole_ascribed,
+    test_error_module_item_name_invalid_ascribed,
+    test_module_name_empty_hole,
     /* Module keyword annotation tests */
     test_module_keyword_sig_annotation,
     test_error_module_keyword_sig_mismatch,
