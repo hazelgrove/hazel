@@ -72,7 +72,7 @@ case "$version" in
     cat >&2 << EOF
 error: this needs refmt 3.18 on PATH, but \`refmt --version\` says: '${version:-not found}'.
 If you already have an opam switch with Hazel's OCaml 5.4.1 dependencies,
-activate it (e.g. \`eval \$(opam env --switch=SWITCH)\`) and re-run this script.
+activate it (e.g. \`eval "\$(opam env --switch=SWITCH --set-switch)"\`) and re-run this script.
 
 Otherwise don't run \`make deps\` here: this branch's hazel.opam.locked predates
 #3124 (OCaml 5.2.0, Reason 3.15.0). Set up the switch from a checkout of
@@ -80,7 +80,7 @@ $TARGET, e.g. a temporary worktree, then come back to this branch:
   git worktree add --detach $(printf %q "$wt") $TARGET
   cd $(printf %q "$wt")
   opam switch create hazel-5.4.1 ocaml-base-compiler.5.4.1
-  eval \$(opam env --switch=hazel-5.4.1) && make deps
+  eval "\$(opam env --switch=hazel-5.4.1 --set-switch)" && make deps
   cd $(printf %q "$PWD")
 and re-run this script in that shell. Once the merge is done, run \`make deps\`
 here too (it points the switch's opam overlay back at this checkout) and

@@ -107,10 +107,11 @@ cat > "$tmp/opambin/opam" <<'STUB'
 #!/usr/bin/env bash
 # Global repositories: $OPAMSTATE/repos, "NAME URL" lines (URL may contain
 # spaces). A switch's selection: $OPAMSTATE/sel/<cksum of its name>, names in
-# rank order, with its name in .../<cksum>.name.
+# rank order, with its name in .../<cksum>.name. The default selection (for
+# new switches): $OPAMSTATE/default, names in rank order.
 set -euo pipefail
 st=$OPAMSTATE sw=${OPAMSWITCH:?}
-mkdir -p "$st/sel"; touch "$st/repos"
+mkdir -p "$st/sel"; touch "$st/repos" "$st/default"
 key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 sel="$st/sel/$(key "$sw")"; [ -f "$sel" ] || { : > "$sel"; echo "$sw" > "$sel.name"; }
 url_of() { awk -v n="$1" '$1 == n { print substr($0, length(n) + 2) }' "$st/repos"; }
@@ -133,17 +134,24 @@ case "$1 $2" in
     [ "${3:-}" = --short ] || exit 2
     for f in "$st"/sel/*.name; do cat "$f"; done | sort ;;
   "repository list")
-    all=no short=no target=$sw
+    all=no short=no dflt=no target=$sw
     for a in "${@:3}"; do
       case $a in
-        --all) all=yes ;; --short) short=yes ;; --this-switch) ;;
+        --all) all=yes ;; --short) short=yes ;; --this-switch) ;; --set-default) dflt=yes ;;
         --switch=*) target=${a#--switch=} ;; *) exit 2 ;;
       esac
     done
-    if [ $all = yes ]; then
+    if [ $dflt = yes ]; then
+      [ $short = yes ] || exit 2
+      cat "$st/default"
+    elif [ $all = yes ]; then
       { printf '# Repository\t# Url\t# Switches(rank)\n'
         while read -r name url; do
-          sels=""
+          # The default selection first: just `<default>` if it has one
+          # repository, `<default>(RANK/COUNT)` if more.
+          sels="" n=$(wc -l < "$st/default" | tr -d ' ')
+          r=$(grep -nx "$name" "$st/default" | cut -d: -f1 || true)
+          [ -z "$r" ] || { sels="<default>"; [ "$n" = 1 ] || sels="$sels($r/$n)"; }
           while IFS= read -r f; do  # switches in name order
             s=${f%.name}; r=$(grep -nx "$name" "$s" | cut -d: -f1 || true)
             [ -z "$r" ] || sels="${sels:+$sels }$(cat "$f")($r/$(wc -l < "$s" | tr -d ' '))"
@@ -186,6 +194,7 @@ case "$1 $2" in
       --this-switch) deselect "$sel" "$3" ;;
       --all-switches)
         for f in "$st"/sel/*.name; do deselect "${f%.name}" "$3"; done
+        deselect "$st/default" "$3"
         awk -v n="$3" '$1 != n' "$st/repos" > "$st/repos.tmp"; mv "$st/repos.tmp" "$st/repos" ;;
       *) exit 2 ;;
     esac ;;
@@ -288,5 +297,19 @@ echo "hazel-overlay-sw3 $B" >> "$OPAMSTATE/repos"
 before=$(repos)
 ! run A sw3 2> /dev/null || fail "repointed an overlay another switch selects"
 [ "$(repos)" = "$before" ] || fail "changed repositories on refusing"
+
+# The default selection (for new switches) counts as a switch: a name only it
+# selects is never repointed or pruned, whether opam prints it as `<default>`
+# (the only default repository) or `<default>(RANK/COUNT)` (one of several).
+echo "hazel-overlay-sw6 $B" >> "$OPAMSTATE/repos"
+for d in "hazel-overlay-sw6:<default>" "default hazel-overlay-sw6:<default>(2/2)"; do
+  printf '%s\n' ${d%:*} > "$OPAMSTATE/default"
+  repos | grep -qxF "hazel-overlay-sw6 $B ${d#*:}" || { repos >&2; fail "stub: ${d#*:}"; }
+  before=$(repos)
+  ! run A sw6 2> /dev/null || fail "repointed an overlay selected by ${d#*:}"
+  [ "$(repos)" = "$before" ] || fail "changed repositories on refusing (${d#*:})"
+  run A sw7 || fail "A in sw7 (${d#*:})"
+  repos | grep -qxF "hazel-overlay-sw6 $B ${d#*:}" || { repos >&2; fail "pruned an overlay selected by ${d#*:}"; }
+done
 
 echo OK
