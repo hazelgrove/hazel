@@ -127,7 +127,13 @@ let meet_entry =
       when Constructor.equal(ctr1, ctr2) =>
     Some(Variant(ctr1, ids1, None))
   | (BadEntry(x), BadEntry(_)) => Some(BadEntry(x))
-  | _ => None
+  /* Different constructors (the guards above failed), an arity mismatch, or
+     a good entry against a bad one. */
+  | (Variant(_, _, Some(_)), Variant(_, _, Some(_)))
+  | (Variant(_, _, None), Variant(_, _, None))
+  | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+  | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+  | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => None
   };
 
 let meet =
@@ -174,7 +180,11 @@ let match_synswitch =
         fun
         | (Variant(ctr, ids, Some(value1)), Variant(_, _, Some(value2))) =>
           Variant(ctr, ids, Some(match_synswitch(value1, value2)))
-        | (v, _) => v,
+        | (Variant(_, _, Some(_)) as v, Variant(_, _, None) | BadEntry(_))
+        | (
+            (Variant(_, _, None) | BadEntry(_)) as v,
+            Variant(_, _, Some(_)) | Variant(_, _, None) | BadEntry(_),
+          ) => v,
       inter,
     );
   inter' @ left;
@@ -191,7 +201,10 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
             eq(value1, value2)
           | (Variant(_, _, None), Variant(_, _, None)) => true
           | (BadEntry(x), BadEntry(y)) => eq(x, y)
-          | _ => false
+          | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+          | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+          | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
+            false
           },
       inter,
     )
