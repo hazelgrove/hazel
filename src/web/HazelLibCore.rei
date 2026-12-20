@@ -13,6 +13,9 @@ let js_is_object: Js.Unsafe.any => bool;
 
 /* The program's term, or None if it does not parse */
 let term_of: string => option(Language.Exp.t);
+/* The errors' printings, and the elaborated term */
+let analyze_term: Language.Exp.t => (list(string), Language.Exp.t);
+/* Unfinished: a closure keeps its environment (^ticket(547)) */
 let evaluate: Language.Exp.t => Language.Exp.t;
 
 /* A function applied to a JS call's argument, bound in the environment,
@@ -20,6 +23,9 @@ let evaluate: Language.Exp.t => Language.Exp.t;
 let apply_arg:
   (Language.Exp.t, Language.Exp.t) =>
   (Language.Exp.t, Language.EvaluatorState.t);
+
+/* A function applied to an argument, as a call from JS applies it */
+let apply: (Language.Exp.t, Language.Exp.t) => Language.Exp.t;
 
 /* A JS value as a Hazel value */
 let of_js: Js.Unsafe.any => Language.Exp.t;
