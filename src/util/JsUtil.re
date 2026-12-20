@@ -687,6 +687,33 @@ let on_dpr_change = (callback: unit => unit): unit => {
   listen();
 };
 
+/* Runs `f` when the page is hidden or unloaded (tab switch, close,
+   reload). */
+let on_page_leave = (f: unit => unit): unit => {
+  let listen = (target, event, run) =>
+    ignore(
+      Dom_html.addEventListener(
+        target,
+        Dom_html.Event.make(event),
+        Dom_html.handler(_ => {
+          run();
+          Js._true;
+        }),
+        Js._false,
+      ),
+    );
+  listen(Dom_html.window, "pagehide", f);
+  /* visibilityState is not in js_of_ocaml's Dom_html.document type */
+  listen(Dom_html.document, "visibilitychange", () =>
+    if (String.equal(
+          Js.to_string(Js.Unsafe.get(Dom_html.document, "visibilityState")),
+          "hidden",
+        )) {
+      f();
+    }
+  );
+};
+
 module QueryParams = {
   let get_arguments = (url: Url.url): list((string, string)) =>
     switch (url) {
@@ -826,10 +853,9 @@ let navigate_probes =
           let attr =
             el##getAttribute(Js.string("data-cursor-aligned"))
             |> Js.Opt.to_option;
-          switch (attr) {
-          | Some(s) => !String.equal(Js.to_string(s), "true")
-          | None => true
-          };
+          Option.for_all(attr, ~f=s =>
+            !String.equal(Js.to_string(s), "true")
+          );
         };
       dominated ? find_target(idx + offset) : Some(el);
     };
@@ -841,10 +867,7 @@ let navigate_probes =
     scroll_vertically_into_view_ancestors(Js.Unsafe.coerce(el));
     let probe_id_str =
       el##getAttribute(Js.string("data-probe-id")) |> Js.Opt.to_option;
-    switch (probe_id_str) {
-    | Some(s) => Id.of_string(Js.to_string(s))
-    | None => None
-    };
+    Option.bind(probe_id_str, ~f=s => Id.of_string(Js.to_string(s)));
   | None => None
   };
 };

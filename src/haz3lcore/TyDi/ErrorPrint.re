@@ -110,7 +110,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
   | NoMeet(PolyEq, tys)
-  | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
+  | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),

@@ -4326,6 +4326,27 @@ let char_selection_tests = [
     ~z=mk_zipper({|le§t x = tr¦ue|}),
     ~expected="t x = tr",
   ),
+  /* focus Left: the caret's offset is in the first piece, the anchor's
+     in the last */
+  test_case(
+    "Copy cross-token backward, both ends inside: t x = tr",
+    `Quick,
+    () => {
+      let z = mk_zipper({|le¦t x = tr§ue|});
+      check(
+        testable(Fmt.string, String.equal),
+        "focus",
+        "Left",
+        Direction.show(z.selection.focus),
+      );
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        "t x = tr",
+        Printer.selected_text(~holes=convex_char, z),
+      );
+    },
+  ),
   test_copy(
     ~name="Copy cross-token ending inside string: x ++ \"wo",
     ~z=mk_zipper({|§x ++ "wo¦rld"|}),
@@ -4497,9 +4518,9 @@ let char_selection_tests = [
 /* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
-  let segment = z.selection.content;
+  let segment = Printer.copied_segment(z);
   let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
-  let str = Zipper.trim_selected_text(z, full);
+  let str = Zipper.trim_selected_text(~printed=segment, z, full);
   if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
     Parser.set_segment_cache(Some(segment), str);
   };
@@ -4878,7 +4899,7 @@ let test_caret_and_backpack = (~name, ~acts, ~goal): test_case(_) =>
         "backpack empty (labels: "
         ++ String.concat(
              ~sep=",",
-             List.map(~f=t => String.concat(~sep="", Tile.label(t)), bp),
+             List.map(~f=t => String.concat(Tile.label(t)), bp),
            )
         ++ ")",
         0,
@@ -6088,7 +6109,7 @@ let grapheme_tests = [
         Zipper.unselect_and_zip(~erase_buffer=true, z)
         |> List.filter_map(~f=(p: Piece.t) =>
              switch (p) {
-             | Tile(t) => Some(String.concat(~sep="", Tile.label(t)))
+             | Tile(t) => Some(String.concat(Tile.label(t)))
              | _ => None
              }
            );
@@ -6231,23 +6252,14 @@ let pending_delim_tests = [
  * delimiter by its backup mold, so a `-` or `=` carrying a real infix mold
  * must not read as one. */
 let rec find_tile = (tok: string, seg: Segment.t): option(Tile.t) =>
-  List.fold_left(
-    ~f=
-      (acc, p: Piece.t) =>
-        switch (acc, p) {
-        | (Some(_), _) => acc
-        | (None, Tile(t)) when Tile.has_label(t, [tok]) => Some(t)
-        | (None, Tile(t)) =>
-          List.fold_left(
-            ~f=
-              (acc, kid) => Option.is_none(acc) ? find_tile(tok, kid) : acc,
-            ~init=None,
-            t.children,
-          )
-        | (None, _) => None
-        },
-    ~init=None,
-    seg,
+  List.find_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) when Tile.has_label(t, [tok]) => Some(t)
+    | Tile(t) => List.find_map(t.children, ~f=find_tile(tok))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    }
   );
 
 let test_delim_prefix = (~name, ~acts, ~tok, ~expect): test_case(_) =>
