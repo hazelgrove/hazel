@@ -5,24 +5,59 @@
 # `opam install --locked` is the step that catches that; the release build and
 # the quick suite after it catch anything platform-specific further on.
 #
-# Only on pushes to dev, as the issue asks: macOS runners are scarcer than
-# Linux ones, and an arch problem in the lock file is a property of dev, not of
-# any one feature branch. It gates nothing -- it is not a required check, and
-# ci.yml stays the merge gate. workflow_dispatch is for re-running it by hand
-# after a fix.
+# Four triggers:
+#
+#   pull_request       PRs into dev, but only those touching the lock file,
+#                      opam/dune package metadata, the toolchain setup action
+#                      or this file: the changes most likely to break arm64,
+#                      checked before they merge.
+#   merge_group        Every merge group, with no path filter.
+#   push to dev        Every push, with no path filter: the post-merge safety
+#                      net for whatever the two above did not cover.
+#   workflow_dispatch  By hand (or by a landing queue) on any branch head.
+#
+# macOS runners are scarcer than Linux ones, hence the path filter on pull
+# requests. It gates nothing by itself: ci.yml stays the merge gate, and the
+# merge queue only waits for checks the dev ruleset marks as required. A
+# path-filtered workflow should not be made a required check, since PRs that
+# the filter skips would wait on it forever.
+#
+# Fork pull requests run here too: the job needs no secrets and only reads the
+# repository.
 #
 # setup-hazel-toolchain keys its _opam cache on runner.os, so this job's macOS
-# switch is cached separately from the Linux one, and only dev writes it.
+# switch is cached separately from the Linux one. Of these runs, only those on
+# dev save it; a PR that changes the key installs from cold on every run.
 name: macOS arm64
 
 on:
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - hazel.opam.locked
+      - hazel.opam
+      - dune-project
+      - .github/actions/setup-hazel-toolchain/**
+      - .github/workflows/macos-arm64.yml
+  merge_group:
   push:
     branches:
       - dev
   workflow_dispatch:
 
-# No `concurrency:` block on purpose: each push to dev is checked on its own and
-# never cancelled by the next one, so a red run points at the commit that broke it.
+# A new push to a PR cancels that PR's superseded run, so rapid pushes don't
+# tie up macOS runners. Every other run gets a group of its own and is never
+# cancelled or evicted by a later one: each push to dev and each merge group is
+# checked, so a red run points at the commit that broke it, and a manual run
+# finishes.
+concurrency:
+  group: >-
+    ${{
+    github.event_name == 'pull_request' && format('macos-arm64-pr-{0}', github.event.pull_request.number) ||
+    format('macos-arm64-{0}', github.run_id)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   Build:
