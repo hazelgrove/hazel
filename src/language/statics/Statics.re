@@ -3825,6 +3825,7 @@ and upat_to_info_map =
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
         ~rule_ty=p.ty,
+        ~mark_mismatch=false,
         ~syn_ty=p.syn_ty,
         ~marks=[],
         ~ctx=p.ctx,
@@ -3837,6 +3838,7 @@ and upat_to_info_map =
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
         ~rule_ty=p.ty,
+        ~mark_mismatch=false,
         ~syn_ty=p.syn_ty,
         ~marks=[],
         ~ctx=p.ctx,
@@ -3896,14 +3898,18 @@ and upat_to_info_map =
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
       let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
-      /* A marked head makes the application ill-fitting, so it matches as
-         a hole even where its own type fits ana. */
+      /* Parentheses and projectors pass through the head's coverage hole,
+         even though the mark belongs only to the constructor inside. */
       let constraint_ =
-        switch (ctr, fn'.marks) {
-        | (Some(ctr), []) =>
+        switch (ctr, fn'.constraint_) {
+        | (Some(ctr), Coverage.Constraint.Ap(_)) =>
           Coverage.Constraint.Ap(ctr, Some(arg.constraint_))
-        | (Some(ctr), [_, ..._]) =>
+        | (Some(ctr), Hole(_)) =>
           Hole(Some(Ap(ctr, Some(arg.constraint_))))
+        | (
+            Some(_),
+            Truth | BigInt(_) | SInt(_) | Float(_) | String(_) | Tuple(_),
+          )
         | (None, _) => Hole(None)
         };
       add(

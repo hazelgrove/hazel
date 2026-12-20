@@ -963,6 +963,21 @@ let tests = (
       "case true | Unk(x) => 1 end",
       ["Pat: Constructor is not defined"],
     ),
+    marks_by_sort(
+      "Parentheses around a nullary constructor head do not repeat its mark",
+      "type T = A(Int) + B in case B | ((B))(x) => 1 | A(y) => y end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+    ),
+    marks_by_sort(
+      "A parenthesized free constructor head still matches as a hole",
+      "case true | (Unk)(x) => 1 end",
+      ["Pat: Constructor is not defined"],
+    ),
+    one_mark_anywhere(
+      "A parenthesized valid constructor head still requires the other cases",
+      "type T = A(Int) + B in case B | (A)(x) => 1 end",
+      "Match is not exhaustive",
+    ),
     marks_anywhere(
       "A repeated label in a tuple pattern is marked as a duplicate, not as a mismatch",
       "let (a=x, a=y) : (a=Int, b=Int) = (a=1, b=2) in x",
