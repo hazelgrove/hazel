@@ -109,6 +109,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
     | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
     | (Redundant, Redundant) => true
+    | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
     | (ExpectedConstructor, ExpectedConstructor) => true
     | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
     | (
@@ -143,7 +144,55 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         TypParamApplyArityMismatch({expected: e2, actual: a2, _}),
       ) =>
       e1 == e2 && a1 == a2
-    | _ => false
+    /* Mismatched constructors. Every constructor is listed on the left (no
+       wildcard) so a new Mark.t constructor must be compared above. */
+    | (
+        BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+        InvalidUseMode(_) |
+        BadTrivAp(_) |
+        DotOperatorRequiresTuple |
+        TupleExtensionRequiresTuples |
+        LabelNotFound(_) |
+        BadOperator(_) |
+        BadLivelitModel(_) |
+        BadTheorem(_) |
+        IsLivelitName(_) |
+        ExpectationMismatch(_) |
+        BadToken(_) |
+        BadLabel(_) |
+        InvalidLabel(_) |
+        UnexpectedLabelSort(_) |
+        ExplicitNonlabel |
+        TPatShadowsType(_) |
+        TPatNotAVar(_) |
+        TPatParamNotAtAliasHead(_) |
+        TypFreeTypeVariable(_) |
+        TypKindMismatch(_) |
+        TypParamApplyNonArrowKind(_) |
+        TypParamApplyArityMismatch(_) |
+        TypFunApplyArityMismatch(_) |
+        TypDuplicateConstructor(_) |
+        TypDuplicateLabels(_) |
+        TypWantTypeFoundAp |
+        TypWantLabel |
+        TypWantProduct(_) |
+        TypWantConstructorFoundType(_) |
+        TypWantConstructorFoundAp |
+        TypParseFailure |
+        TupleLabelError(_) |
+        IsDeferral(_) |
+        FreeConstructor(_) |
+        CtrPatMissingArg(_) |
+        CompareFun(_) |
+        NoMeet(_) |
+        Redundant |
+        ExpectedConstructor |
+        IsMulti |
+        DuplicateLabel(_) |
+        DuplicateVar(_),
+        _,
+      ) =>
+      false
     };
 
 let equal_issue = (a: issue, b: issue): bool =>

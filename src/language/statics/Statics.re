@@ -3441,6 +3441,9 @@ and upat_to_info_map =
       ~duplicate_bindings: list(string)=[],
       ~ana: Typ.t=Unknown(Internal) |> Typ.temp,
       ~under_ascription: bool=false,
+      /* Whether this pattern is the head of a constructor application
+         pattern, i.e. the `C` of `C(p)`, possibly in parens. */
+      ~is_ap_head: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       upat: Pat.t,
@@ -3542,6 +3545,7 @@ and upat_to_info_map =
         ~duplicate_bindings=[],
         ~ana=ana,
         ~under_ascription=false,
+        ~is_ap_head=false,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -3553,6 +3557,7 @@ and upat_to_info_map =
       ~duplicate_bindings,
       ~ana,
       ~under_ascription,
+      ~is_ap_head,
       ~probe_ids,
       ~warn_unused,
       upat,
@@ -4245,7 +4250,8 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
         ~elab_syn_ty=p.elab_syn_ty,
@@ -4257,7 +4263,8 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
         ~elab_syn_ty=p.elab_syn_ty,
@@ -4290,6 +4297,15 @@ and upat_to_info_map =
             ? Typ.subst_many(args, binders, body) : syn_ctr;
         | _ => syn_ctr
         };
+      /* Only the head of a constructor application pattern may have an
+         arrow type: a bare constructor pattern matches a value of the sum
+         type, so a constructor that takes an argument needs one here, even
+         when the scrutinee is itself a function (issue 1547). */
+      let cms_ctr =
+        !is_ap_head
+        && List.is_empty(cms_ctr)
+        && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ctr))
+          ? [Mark.CtrPatMissingArg(ctr)] : cms_ctr;
       let elab_ty =
         switch (
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
@@ -4312,7 +4328,7 @@ and upat_to_info_map =
     | Ap(fn, arg) =>
       let ctr = Pat.ctr_name(fn);
       let fn_ana = Arrow(syn, ana) |> Typ.temp;
-      let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, fn, m);
+      let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, ~is_ap_head=true, fn, m);
       let m = {
         switch (ctr) {
         | Some(_) => m
@@ -5700,6 +5716,7 @@ and mpat_to_info_map =
 
 let mk =
   Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
     ((ana, ctx, e, probe_ids)) => {
       let (_, elab, m) =

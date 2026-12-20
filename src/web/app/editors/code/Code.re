@@ -18,6 +18,7 @@ let is_ref = (token: string, sort: Sort.t) =>
    curried version cached only its partial application on the token. */
 let of_delim' =
   Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=10000,
     (
       (

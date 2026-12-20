@@ -75,7 +75,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       };
     };
   let attrs = [
-    Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+    Attr.on_click_js_of_ocaml(_ => globals.inject_global(jump_to(entry))),
     clss(["context-entry", "code"]),
   ];
   switch (entry) {
@@ -94,7 +94,9 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
   | LivelitEntry({name, expansion_t, _}) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code", "livelit-entry"]),
       ],
       [

@@ -98,7 +98,7 @@ let set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
             | Expire => on_expire()
             }
           ),
-          float_of_int(delay_ms),
+          Js.float(float_of_int(delay_ms)),
         ),
       );
   };

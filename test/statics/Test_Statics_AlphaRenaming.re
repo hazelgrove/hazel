@@ -214,7 +214,7 @@ type choice('a) = Stdlib.Random.State.t => option('a);
 
 /* One of [choices], or [leaf] where the one picked does not apply. */
 let pick = (rs, choices: list(choice('a)), ~leaf: Gen.t('a)): 'a =>
-  switch (Gen.oneofl(choices, rs, rs)) {
+  switch (Gen.oneof_list(choices, rs, rs)) {
   | Some(a) => a
   | None => leaf(rs)
   };
@@ -230,7 +230,7 @@ let binder_avoiding = (counter, sort, ~avoid_left, ~avoid_right, rs): bound => {
         !List.mem(avoid, n, ~equal=String.equal)
       );
     if (!List.is_empty(avail) && Gen.int_bound(2, rs) < 2) {
-      Gen.oneofl(avail, rs);
+      Gen.oneof_list(avail, rs);
     } else {
       incr(counter);
       "n" ++ string_of_int(counter^);
@@ -284,7 +284,7 @@ let reference = (sort, scope): choice(names) =>
       )
     ) {
     | [] => None
-    | bs => Some(Gen.oneofl(bs, rs))
+    | bs => Some(Gen.oneof_list(bs, rs))
     };
   };
 
@@ -294,7 +294,7 @@ let unbound = (sort, scope): choice(names) =>
   rs => {
     let seen = seen(sort, scope);
     let free = side =>
-      Gen.oneofl(
+      Gen.oneof_list(
         [
           "free",
           ...List.filter(pool(sort), ~f=n =>
@@ -311,7 +311,7 @@ let unbound = (sort, scope): choice(names) =>
   };
 
 let rec typ = (counter, scope, fuel, rs): typ => {
-  let leaf = Gen.oneofl([Int, Bool]);
+  let leaf = Gen.oneof_list([Int, Bool]);
   let sub = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);
   let var = rs =>
     Option.map(reference(Type, scope, rs), ~f=(a): typ => Var(a));
@@ -348,7 +348,7 @@ let rec typ = (counter, scope, fuel, rs): typ => {
    [var]. A binding's body continues it, so it is not shrunk as a part
    is: chains of bindings are where names are shadowed. */
 let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
-  let leaf = Gen.oneofl([One, True]);
+  let leaf = Gen.oneof_list([One, True]);
   let sub = (~scope=scope, ~fn=true, ~var=true, rs) =>
     exp(counter, scope, fuel / 2, ~fn, ~var, rs);
   let typ = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);

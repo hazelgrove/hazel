@@ -127,6 +127,8 @@ type t =
     })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
+  /* A constructor that takes an argument, used as a pattern without one */
+  | CtrPatMissingArg(Constructor.t)
   | CompareFun(Typ.t)
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
@@ -201,6 +203,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
+  | CtrPatMissingArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

@@ -219,10 +219,13 @@ let tests = (
       "syntax and+ with None",
       `Quick,
       () => {
+        /* Not `and+ y = (None: option(string))`: refmt 3.18 moves that
+         * annotation onto the pattern, which changes y's type. */
+        let none: option(string) = None;
         let result = {
           open OptUtil.Syntax;
           let+ x = Some(2)
-          and+ y: option(string) = None;
+          and+ y = none;
           (x, y);
         };
         check(option(pair(int, string)), "and+ with None", None, result);

@@ -106,6 +106,8 @@ let core_mark_string =
   | CompareFun(ty) =>
     prn("values of type %s cannot be compared", Print.typ(ty))
   | FreeConstructor(_name) => prn("Constructor is not defined")
+  | CtrPatMissingArg(name) =>
+    prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
@@ -128,8 +130,41 @@ let core_mark_string =
       | _ => expectation(ana, syn)
       }
     };
-  | ExplicitNonlabel => "(static error)"
-  | _ => "(static error)"
+  /* Listed explicitly (no wildcard) so a new Mark.t constructor must be
+     given a message here. */
+  | ExplicitNonlabel
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | IsDeferral(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
+  | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | Redundant
+  | ExpectedConstructor => "(static error)"
   };
 };
 
@@ -225,7 +260,8 @@ let exp_mark_to_string =
   | TPatNotAVar(_)
   | TPatParamNotAtAliasHead(_) => "(internal)"
   | Redundant
-  | ExpectedConstructor => "(internal)"
+  | ExpectedConstructor
+  | CtrPatMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)

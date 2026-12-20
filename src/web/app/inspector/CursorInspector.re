@@ -48,7 +48,9 @@ let cls_view = (ci: Info.t): Node.t => {
 let ctx_toggle = (~globals: Globals.t): Node.t =>
   div(
     ~attrs=[
-      Attr.on_click(_ => globals.inject_global(Set(ContextInspector))),
+      Attr.on_click_js_of_ocaml(_ =>
+        globals.inject_global(Set(ContextInspector))
+      ),
       clss(
         ["gamma"] @ (globals.settings.context_inspector ? ["visible"] : []),
       ),
@@ -226,6 +228,10 @@ let core_mark_err_view =
       }
     | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
     | FreeConstructor(name) => [code(name), text("not found")]
+    | CtrPatMissingArg(name) => [
+        code(name),
+        text("needs an argument in a pattern"),
+      ]
 
     | InvalidLabel(name, expected_labels) =>
       switch (expected_labels) {
@@ -796,6 +802,7 @@ let exp_mark_err_view =
           TupleLabelError(_) |
           IsDeferral(_) |
           FreeConstructor(_) |
+          CtrPatMissingArg(_) |
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
@@ -949,7 +956,8 @@ let exp_mark_err_view =
       code(string_of_int(actual)),
     ])
   | Redundant
-  | ExpectedConstructor =>
+  | ExpectedConstructor
+  | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
   | BadToken(_)
