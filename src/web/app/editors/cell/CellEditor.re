@@ -7,7 +7,7 @@ open Poly;
 // This file follows conventions in [docs/ui-architecture.md]
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     editor: CodeEditable.Model.t,
     result: EvalResult.Model.t,
@@ -22,7 +22,7 @@ module Model = {
     },
     result: EvalResult.Model.init,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
     result: EvalResult.Model.persistent,
@@ -33,7 +33,7 @@ module Model = {
     result: model.result |> EvalResult.Model.persist,
   };
 
-  let unpersist = (~settings as _=?, {editor, result}: persistent): t => {
+  let unpersist = (~settings as _=?, { editor, result }: persistent): t => {
     editor: CodeEditable.Model.unpersist(editor),
     result: EvalResult.Model.unpersist(result),
   };
@@ -51,7 +51,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
@@ -104,7 +104,7 @@ module Update = {
         ~queue_worker,
         ~stitch,
         ~ana=?,
-        {editor, result}: Model.t,
+        { editor, result }: Model.t,
       )
       : Model.t => {
     /* First pass: calculate editor with current dynamics (may be stale) */
@@ -180,7 +180,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | MainEditor
     | Result(EvalResult.Selection.t);
