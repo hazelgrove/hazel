@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 open Js_of_ocaml;
@@ -23,14 +26,14 @@ open WebUtil;
  * State
  * ============================================================ */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type state = {
   selected_idx: int,
   path: list(string),
 };
 
 /* None = closed; Some({selected_idx, path}) = open. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = option(state);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -51,15 +54,9 @@ let opened: t =
   });
 let is_open = (m: t): bool => Option.is_some(m);
 let path = (m: t): list(string) =>
-  switch (m) {
-  | None => []
-  | Some({path, _}) => path
-  };
+  Option.value_map(m, ~default=[], ~f=m => m.path);
 let selected = (m: t): int =>
-  switch (m) {
-  | None => 0
-  | Some({selected_idx, _}) => selected_idx
-  };
+  Option.value_map(m, ~default=0, ~f=m => m.selected_idx);
 
 let parent_of_path = (path: list(string)): list(string) =>
   switch (List.rev(path)) {
@@ -230,23 +227,19 @@ let update = (action: action, model: t): t => {
   | Open => opened
   | Close => None
   | Up =>
-    switch (model) {
-    | None => None
-    | Some({selected_idx, path}) =>
-      Some({
-        selected_idx: max(0, selected_idx - 1),
-        path,
-      })
-    }
+    Option.map(model, ~f=m =>
+      {
+        ...m,
+        selected_idx: max(0, m.selected_idx - 1),
+      }
+    )
   | Down =>
-    switch (model) {
-    | None => None
-    | Some({selected_idx, path}) =>
-      Some({
-        selected_idx: selected_idx + 1,
-        path,
-      })
-    }
+    Option.map(model, ~f=m =>
+      {
+        ...m,
+        selected_idx: m.selected_idx + 1,
+      }
+    )
   | EnterSubmenu(label) =>
     Some({
       selected_idx: 0,
@@ -258,14 +251,12 @@ let update = (action: action, model: t): t => {
       path: parent_of_path(cur_path),
     })
   | SetSelected(i) =>
-    switch (model) {
-    | None => None
-    | Some({path, _}) =>
-      Some({
+    Option.map(model, ~f=m =>
+      {
+        ...m,
         selected_idx: max(0, i),
-        path,
-      })
-    }
+      }
+    )
   };
 };
 
@@ -281,7 +272,7 @@ let divider_view = () => Node.div(~attrs=[clss(["menu-divider"])], []);
 /* `on_fire` is invoked at event-firing time, never at render time —
  * critical for callers whose actions carry side-effecting thunks. */
 let pointerdown_attr = (on_fire: unit => Ui_effect.t(unit)) =>
-  Attr.on_pointerdown(_ =>
+  Attr.on_pointerdown_js_of_ocaml(_ =>
     Effect.Many([Effect.Stop_propagation, Effect.Prevent_default, on_fire()])
   );
 
@@ -308,7 +299,7 @@ let row_view =
     };
   let hover_attrs =
     switch (on_hover) {
-    | Some(eff) => [Attr.on_mouseenter(_ => eff)]
+    | Some(eff) => [Attr.on_mouseenter_js_of_ocaml(_ => eff)]
     | None => []
     };
   let children =
@@ -514,10 +505,10 @@ let space_from =
     : available_space => {
   let main = main_viewport_rect();
   {
-    above: anchor_top -. main##.top,
-    below: main##.bottom -. anchor_bot,
-    left: anchor_right -. main##.left,
-    right: main##.right -. anchor_left,
+    above: anchor_top -. Js.to_float(main##.top),
+    below: Js.to_float(main##.bottom) -. anchor_bot,
+    left: anchor_right -. Js.to_float(main##.left),
+    right: Js.to_float(main##.right) -. anchor_left,
   };
 };
 
@@ -534,10 +525,10 @@ let direction_from_elem =
   let rect = elem##getBoundingClientRect;
   let space =
     space_from(
-      ~anchor_top=rect##.top,
-      ~anchor_bot=rect##.bottom,
-      ~anchor_left=rect##.left,
-      ~anchor_right=rect##.right,
+      ~anchor_top=Js.to_float(rect##.top),
+      ~anchor_bot=Js.to_float(rect##.bottom),
+      ~anchor_left=Js.to_float(rect##.left),
+      ~anchor_right=Js.to_float(rect##.right),
     );
   direction_of(~menu_height, ~menu_width, space);
 };
