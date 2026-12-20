@@ -86,6 +86,9 @@ type t =
   | SigDuplicateMember(Sig.member)
   /* A signature `let` whose pattern is not a name. */
   | SigLetNotAName
+  /* `module M = def` where def's type is not a signature: on the
+     definition. */
+  | ModuleDefNotModule(Typ.t)
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | BadTheorem(Typ.t)
@@ -125,6 +128,8 @@ type t =
     })
   /* `N.T` where nothing named N is bound. */
   | TypFreePathRoot(Var.t)
+  /* `module M : ty` where ty is not a signature: on the annotation. */
+  | TypWantSignature(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
