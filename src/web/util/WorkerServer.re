@@ -98,7 +98,7 @@ module ServerMessage = {
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
  * `Active`), the rest are benchmarked against it (WorkerMetrics). Strings and
  * `all_of_encoding` are ppx-derived — no hand-maintained name lists. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type encoding =
   | Direct
   | Marshal
@@ -164,11 +164,10 @@ module DirectEncoding: ENCODING = {
            return total;
          })|},
     );
-  let size: 'a. 'a => Core.Byte_units.t =
-    x =>
-      Core.Byte_units.of_bytes_int(
-        Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
-      );
+  let size: 'a. 'a => Core.Byte_units.t = x =>
+    Core.Byte_units.of_bytes_int(
+      Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
+    );
   let size_request = (r: request) => size(r);
   let size_response = (r: response) => size(r);
 };
@@ -236,7 +235,7 @@ let error_response = exn =>
 let evaluate_sync =
     (~prev: Language.EvaluatorState.incr_eval, req_value: Request.value)
     : Response.value => {
-  let Request.{expr, eval_info_map, _} = req_value;
+  let Request.{ expr, eval_info_map, _ } = req_value;
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -419,7 +418,7 @@ let predict_reuse_for_request =
       ~prev: Language.EvaluatorState.incr_eval,
       (key, req_value): (key, Request.value),
     ) => {
-  let Request.{expr, eval_info_map, _} = req_value;
+  let Request.{ expr, eval_info_map, _ } = req_value;
   let stream =
     if (!wants_incremental(~prev, req_value)) {
       Language.IncrEval.empty;
@@ -438,8 +437,7 @@ let predict_reuse_for_request =
     };
   /* a superseded request's plan is never taken: keep only the newest
      few so abandoned plans (whole reuse streams) don't accumulate */
-  planned_reuse :=
-    [(expr, stream), ...Util.ListUtil.take(3, planned_reuse^)];
+  planned_reuse := [(expr, stream), ...List.take(planned_reuse^, 3)];
   (key, stream);
 };
 
@@ -458,17 +456,16 @@ let take_planned_reuse =
  * against the slice itself. */
 let eval_total = ref(Core.Time_ns.Span.zero);
 
-let timed_eval: 'a. (unit => 'a) => 'a =
-  f => {
-    let (span, x) = TimeUtil.timed(f);
-    eval_total := Core.Time_ns.Span.(eval_total^ + span);
-    x;
-  };
+let timed_eval: 'a. (unit => 'a) => 'a = f => {
+  let (span, x) = TimeUtil.timed(f);
+  eval_total := Core.Time_ns.Span.(eval_total^ + span);
+  x;
+};
 
 let start_evaluation =
     (~prev: Language.EvaluatorState.incr_eval, req_value: Request.value)
     : evaluation_start => {
-  let Request.{expr, eval_info_map, _} = req_value;
+  let Request.{ expr, eval_info_map, _ } = req_value;
   let planned = take_planned_reuse(expr);
   switch (
     Language.Evaluator.start_yielding_evaluation(
@@ -487,7 +484,7 @@ let start_evaluation =
 
 let is_latest = (model, request_id) =>
   switch (model.latest_request) {
-  | Some({request_id: latest_request_id, _}) =>
+  | Some({ request_id: latest_request_id, _ }) =>
     request_id == latest_request_id
   | None => false
   };
@@ -540,7 +537,7 @@ let flush_stream_update = (model, request_id, key, evaluation) => {
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
 let post_ack = (request: Request.t) =>
-  post_message(ServerMessage.Ack({request_id: request.request_id}));
+  post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
 let post_reuse_plan = (model, request: Request.t) =>
   if (is_latest(model, request.request_id)) {
@@ -551,7 +548,7 @@ let post_reuse_plan = (model, request: Request.t) =>
           List.map(
             ~f=
               ((key, req_value) as item) => {
-                let Request.{doc, _} = req_value;
+                let Request.{ doc, _ } = req_value;
                 predict_reuse_for_request(~prev=Held.find(~doc, key), item);
               },
             request.batch,
@@ -563,7 +560,9 @@ let post_reuse_plan = (model, request: Request.t) =>
 /* Dom_html.window is unavailable in a worker, so go through the global
  * object for setTimeout. */
 let schedule_async = callback =>
-  ignore(Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), 0.));
+  ignore(
+    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
+  );
 
 let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
   switch (remaining) {
@@ -575,7 +574,7 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
     post_batch_result(model, request_id, completed);
     model;
   | [(key, req_value), ...remaining] =>
-    let Request.{doc, _} = req_value;
+    let Request.{ doc, _ } = req_value;
     let prev = Held.find(~doc, key);
     switch (timed_eval(() => start_evaluation(~prev, req_value))) {
     | CompletedImmediately(response) =>
@@ -607,7 +606,7 @@ and begin_latest_batch = model =>
       ...model,
       runtime: Idle,
     }
-  | Some({request_id, batch}) =>
+  | Some({ request_id, batch }) =>
     evaluate_next_batch_item(model, request_id, [], batch)
   }
 and finish_current_item = (model, running, response) =>

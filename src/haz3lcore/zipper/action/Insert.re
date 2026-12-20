@@ -14,7 +14,7 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
       ~f=
         (p: Piece.t) =>
           switch (p) {
-          | Tile({shards: [0], _} as t) when Tile.is_case(t) => true
+          | Tile({ shards: [0], _ } as t) when Tile.is_case(t) => true
           | _ => false
           },
       z.relatives.siblings |> fst,
@@ -90,7 +90,7 @@ let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
   let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
-  if (spaces == []) {
+  if (List.is_empty(spaces)) {
     z;
   } else {
     Zipper.put_down_seg(Left, spaces, z);
@@ -125,7 +125,7 @@ let insert_shard_core =
     let (form, sort) = Form.classify_label(sort, label);
     let shard =
       Tile.split_shards(id, form, sort, List.mapi(~f=(i, _) => i, label))
-      |> (Direction.equal(delim_d, Right) ? ListUtil.last : List.hd_exn);
+      |> (Direction.equal(delim_d, Right) ? List.last_exn : List.hd_exn);
     put_down([Tile(shard)], z);
   };
 };
@@ -141,7 +141,7 @@ let insert_shard =
       ~root,
     )
     : t =>
-  if (Zipper.find_missing_shard(t, z) != None) {
+  if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
     Zipper.put_down_target(d, target, z, ~root);
@@ -224,9 +224,9 @@ let replace_shard_inplace =
  * has an enclosing tile/form the caret must not escape. */
 let keep_caret_inside_on_append = (z: t): bool =>
   Option.is_some(Siblings.neighbor(Left, z.relatives.siblings))
-  || z.relatives.ancestors != [];
+  || !List.is_empty(z.relatives.ancestors);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type appendability = option((Direction.t, Token.t));
 
 /* This papers over an edge case which needs non-local rematching
@@ -627,14 +627,14 @@ let try_wrap_selection =
 let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
-    z.selection.content != []
+    !List.is_empty(z.selection.content)
       ? try_wrap_selection(~auto_indent, char, z, ~root) : None
   ) {
   | Some(z) => Some(z)
   | None =>
     /* Normal path: normalize char selection then delete (if any) */
     let z =
-      z.selection.content != []
+      !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z) : z;
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
@@ -664,7 +664,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
               | None => 0
               };
             } else {
-              Token.leading_spaces(Util.ListUtil.last(lines));
+              Token.leading_spaces(List.last_exn(lines));
             };
           "\n" ++ String.make(indent, ' ');
         } else {
