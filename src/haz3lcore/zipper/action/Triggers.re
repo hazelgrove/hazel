@@ -275,6 +275,9 @@ let destruct = (z: t): option(t) =>
     let last =
       switch (kind, syntax) {
       | (Livelit, Tile({ children: [[name, ..._]], _ })) => [name]
+      /* Wildcard is intentional: every projector kind is matched
+         explicitly in the arms below, and every non-livelit-tile syntax
+         shape delegates restoration to Piece.unparenthesize. */
       | (Livelit, _) => Piece.unparenthesize(syntax)
       | (Fold, _)
       | (Probe, _)
