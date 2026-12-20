@@ -316,16 +316,20 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | Sig(_) => 0
   };
 
-/* The result of the arrow [ty] after at most [arrows] arrows, unfolded
-   toward [owner]. The bound matters for a recursive arrow,
-   `type T(a) = Int -> T((a, a))`, which has a result for every
-   unrolling, each larger than the last. */
+/* The result of the arrow [ty] after at most [arrows] arrows. [ty] is
+   already unfolded toward [owner], as is the result. The bound matters
+   for a recursive arrow, `type T(a) = Int -> T((a, a))`, which has a
+   result for every unrolling, each larger than the last. */
 let rec result_of_arrow_to_owner =
-        (ctx: Ctx.t, ~owner: TyVar.t, ~arrows: int, ty: Typ.t): Typ.t => {
-  let ty = unfold_to_owner(ctx, ~owner, ty);
+        (ctx: Ctx.t, ~owner: TyVar.t, ~arrows: int, ty: Typ.t): Typ.t =>
   switch (ty.term) {
   | Arrow(_, out) when arrows > 0 =>
-    result_of_arrow_to_owner(ctx, ~owner, ~arrows=arrows - 1, out)
+    result_of_arrow_to_owner(
+      ctx,
+      ~owner,
+      ~arrows=arrows - 1,
+      unfold_to_owner(ctx, ~owner, out),
+    )
   | Arrow(_)
   | Atom(_)
   | Unknown(_)
@@ -349,7 +353,6 @@ let rec result_of_arrow_to_owner =
   | ProdExtension(_)
   | Sig(_) => ty
   };
-};
 
 let is_poly = (ty: Typ.t): bool =>
   switch (ty.term) {

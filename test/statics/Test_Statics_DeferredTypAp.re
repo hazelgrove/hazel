@@ -1225,6 +1225,31 @@ let tests = (
         );
       },
     ),
+    /* 2254/F73: with a finite arrow type, one arrow too many reaches the
+       owner and takes its argument, which the diagnostic then shows. */
+    test_case(
+      "a constructor takes arguments from no further than its own arrows",
+      `Quick,
+      () => {
+        let option_unknown = ap(var("Option"), [t(Unknown(Internal))]);
+        let option_int = ap(var("Option"), [int_t]);
+        let one_arrow = t(Arrow(int_t, option_int));
+        check_marks(
+          "a nullary constructor at an arrow",
+          [mismatch(one_arrow, option_unknown)],
+          "let x : Int -> Option(Int) = None in x",
+        );
+        check_marks(
+          "a unary constructor at two arrows",
+          [mismatch(t(Arrow(int_t, one_arrow)), option_unknown)],
+          "let x : Int -> Int -> Option(Int) = Some(1) in x",
+        );
+        no_errors(
+          "a unary constructor at its own arrow",
+          "let x : Int -> Option(Int) = Some in x",
+        );
+      },
+    ),
     /* 2254/F72: the statics of the programs the evaluator runs for a
        recursive alias of a recursive family. */
     test_case(
