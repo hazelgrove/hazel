@@ -66,7 +66,7 @@ jobs:
   choose-runner:
     name: Choose runner
     needs: plan
-    if: ${{ !cancelled() }}
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -166,7 +166,7 @@ jobs:
   # tests` on demand under the same name.
   checks:
     needs: [plan, choose-runner]
-    if: ${{ !cancelled() }}
+    if: ${{ always() && !cancelled() }}
     uses: ./.github/workflows/checks.yml
     with:
       run-static: ${{ needs.plan.outputs.run-static != 'false' }}
