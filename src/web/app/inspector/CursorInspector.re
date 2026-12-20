@@ -191,7 +191,7 @@ let view_any = (~globals, ~draw, any: Any.t) =>
 let type_text = (typ: Typ.t): string =>
   typ
   |> Haz3lcore.TypToSegment.typ_to_segment(~settings=code_view_settings)
-  |> Haz3lcore.Printer.of_segment(~is_single_line=true);
+  |> Haz3lcore.Printer.of_segment;
 
 /* In the full view, a type that names an alias also shows what it stands
    for, where ctx is in scope: each alias replaced by its definition, and

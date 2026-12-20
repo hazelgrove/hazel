@@ -751,7 +751,7 @@ let tests = (
           )
         ) {
         | Some({ update_action: Some(effect), _ }) =>
-          Ui_effect.Expert.handle(effect)
+          Ui_effect.Expert.handle(~on_exn=raise, effect)
         | Some({ update_action: None, _ })
         | None => fail("the palette has Toggle Full Type View")
         };

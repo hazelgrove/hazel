@@ -56,8 +56,7 @@ let typ_status_testable =
 /* The ok message of the type binder named `name` */
 let tvar_binder_ok =
     (m: Statics.Map.t, name: string): option(Message.ok_tpat) =>
-  Id.Map.fold(
-    (_, info: Info.t, acc) =>
+  Id.Map.fold(m, ~init=None, ~f=(~key as _, ~data as info: Info.t, acc) =>
       switch (info) {
       | InfoTPat({ user_term: { term: Var(n), _ }, message, _ })
           when String.equal(TyVar.written(n), name) =>
@@ -67,9 +66,7 @@ let tvar_binder_ok =
         | None => None
         }
       | _ => acc
-      },
-    m,
-    None,
+      }
   );
 
 let derive_typ_tests = [
