@@ -11,7 +11,7 @@ let local = (d: Direction.t, z: t): option(t) =>
     z
     |> Zipper.Caret.set(Outer)
     |> Zipper.move(Right)
-    |> OptUtil.and_then(Zipper.select(d));
+    |> Option.bind(~f=Zipper.select(d));
   } else {
     z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
   };
@@ -144,7 +144,7 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           },
         }
         |> Zipper.move(Right)
-        |> OptUtil.and_then(z => Zipper.grow_selection(z));
+        |> Option.bind(~f=z => Zipper.grow_selection(z));
       let z = {
         ...z,
         selection: {
@@ -178,7 +178,7 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         ? Zipper.grow_selection_raw(z) : Zipper.shrink_selection(z);
     let p =
       switch (d) {
-      | Right => ListUtil.last(z.selection.content)
+      | Right => List.last_exn(z.selection.content)
       | Left => List.hd_exn(z.selection.content)
       };
     switch (piece_max_idx(p)) {
@@ -230,7 +230,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         );
       | CaretBase.Inner(an) =>
         let locator =
-          Move.shard_locator(Selection.anchor_piece(z.selection));
+          Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
         let z = Zipper.directional_unselect(Left, z);
         Some(
           Move.canonicalize_inner_unselect(
@@ -290,7 +290,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           };
         if (crossover_at_edge) {
           let locator =
-            Move.shard_locator(Selection.anchor_piece(z.selection));
+            Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
           let z = Zipper.directional_unselect(Left, z);
           Some(
             Move.canonicalize_inner_unselect(
@@ -405,7 +405,7 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  * rules and the scrutinee, but we want to consider it to be
  * the whole case expression. */
 let current_term_id = (z: t): option(Id.t) => {
-  let* {piece: p, relation: rel, _} = Indicated.for_decoration(z);
+  let* { piece: p, relation: rel, _ } = Indicated.for_decoration(z);
   switch (p) {
   | Secondary(_) => None
   | Grout(_)
@@ -414,16 +414,16 @@ let current_term_id = (z: t): option(Id.t) => {
     switch (t.form, Zipper.parent(z)) {
     | (
         Form.Compound(Comma),
-        Some(Tile({form: Form.Compound(ListLit | Parens | Ap), id, _})),
+        Some(Tile({ form: Form.Compound(ListLit | Parens | Ap), id, _ })),
       ) =>
       Some(id)
     | (
         Form.Compound(Rule),
-        Some(Tile({form: Form.Compound(Case), id, _})),
+        Some(Tile({ form: Form.Compound(Case), id, _ })),
       )
         when rel == Sibling =>
       Some(id)
-    | (Form.Compound(Rule), Some(Tile({form: Form.Compound(Rule), _})))
+    | (Form.Compound(Rule), Some(Tile({ form: Form.Compound(Rule), _ })))
         when rel == Parent =>
       switch (z.relatives.ancestors) {
       | [_, (gp, _), ..._] => Some(gp.id)
@@ -483,14 +483,14 @@ let containing_rule = (z: t): option(t) => {
   let rule_or_end_of_seg_to_right =
     fun
     | (_, None) => true
-    | (_, Some(Piece.Tile({form: Form.Compound(Rule), _}))) => true
+    | (_, Some(Piece.Tile({ form: Form.Compound(Rule), _ }))) => true
     | _ => false;
   let grow_right_until_case_or_rule = z =>
     Zipper.do_until_piece(grow_left_by_piece, rule_or_end_of_seg_to_right, z);
   /* shrink while the selection still ENDS in secondaries: the grow
      pass swept up the trailing linebreak + next line's indentation */
   let rec shrink_past_secondary = (z: t): option(t) =>
-    switch (ListUtil.last_opt(z.selection.content)) {
+    switch (List.last(z.selection.content)) {
     | Some(Piece.Secondary(_)) =>
       switch (shrink_right_by_piece(z)) {
       | Some(z) => shrink_past_secondary(z)
@@ -550,12 +550,12 @@ let current_term =
       ~case_rules: bool,
       z: t,
     ) => {
-  let* {piece: p, _} = Indicated.for_decoration(z);
+  let* { piece: p, _ } = Indicated.for_decoration(z);
   switch (p) {
-  | Tile({form: Form.Compound(Let | TypeAlias | ModuleExp), _})
+  | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
       when defs_exclude_bodies =>
     current_tile(z)
-  | Tile({form: Form.Compound(Rule), _}) when case_rules =>
+  | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
   | _ =>
     let* id = current_term_id(z);
@@ -625,12 +625,9 @@ let containing_secondary_run = (z: t): option(t) => {
           not_comment_or_space_to_left,
           z,
         );
-  let z =
-    switch (move_left_until_not_comment_or_space(z)) {
-    | None => z
-    | Some(z) => z
-    };
-  grow_right_until_not_comment_or_space(z);
+  z
+  |> OptUtil.replace(move_left_until_not_comment_or_space)
+  |> grow_right_until_not_comment_or_space;
 };
 
 /* Select the indicated token. For the purposes of this function,
@@ -638,11 +635,11 @@ let containing_secondary_run = (z: t): option(t) => {
  * although technically this is not the case */
 let indicated_token = (z: t) =>
   switch (Indicated.for_index(z)) {
-  | Some({piece: Secondary(_), _}) =>
+  | Some({ piece: Secondary(_), _ }) =>
     /* If there is secondary on both sides, select the
      * largest contiguous run of non-linebreak secondary */
     containing_secondary_run(z)
-  | Some({side: Left, _}) when z.caret == Outer =>
+  | Some({ side: Left, _ }) when z.caret == Outer =>
     /* If we're on the far right side of a non-secondary piece, we
      * still prefer to select it over secondary to the right */
     let* z = Move.local(ByToken, Left, z);
@@ -655,11 +652,10 @@ let indicated_token = (z: t) =>
 let def_body_indicated =
     (z: t, info_map: Language.Statics.Map.t): option(Id.t) => {
   let* id = Indicated.index(z);
-  let* parent_id =
-    Language.Statics.Map.ancestors_of(id, info_map) |> ListUtil.hd_opt;
+  let* parent_id = Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
   let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
   switch (ci_parent) {
-  | {user_term: {term: Let(_, _, body) | TyAlias(_, _, body), _}, _} =>
+  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
     let body_id = Language.IdTagged.rep_id(body);
     id == body_id ? Some(body_id) : None;
   | _ => None
@@ -671,7 +667,7 @@ let def_body_indicated =
 let parent_is_rule = (z: t, info_map): option(Id.t) => {
   let is_case_or_rule = (p: Piece.t) =>
     switch (p) {
-    | Tile({form: Form.Compound(Case | Rule), _}) => true
+    | Tile({ form: Form.Compound(Case | Rule), _ }) => true
     | _ => false
     };
   let move_left_until_case_or_rule =
@@ -683,16 +679,16 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
     );
   let is_inside_rule = (z: t) => {
     let* z = move_left_until_case_or_rule(z);
-    let* {piece: p, _} = Indicated.for_decoration(z);
+    let* { piece: p, _ } = Indicated.for_decoration(z);
     switch (p) {
-    | Tile({form: Form.Compound(Rule), id, _}) => Some(id)
+    | Tile({ form: Form.Compound(Rule), id, _ }) => Some(id)
     | _ => None
     };
   };
   let parent_cls = (z: t, info_map) => {
     let* id = Indicated.index(z);
     let* parent_id =
-      Language.Statics.Map.ancestors_of(id, info_map) |> ListUtil.hd_opt;
+      Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
     let+ parent_statics = Language.Statics.Map.lookup(parent_id, info_map);
     Language.Statics.Info.cls_of(parent_statics);
   };
@@ -706,14 +702,13 @@ let parent_term_id = (z: t, info_map) => {
   let* base_id = Indicated.index(z);
   switch (parent_is_rule(z, info_map)) {
   | Some(id) => Some(id)
-  | None =>
-    Language.Statics.Map.ancestors_of(base_id, info_map) |> ListUtil.hd_opt
+  | None => Language.Statics.Map.ancestors_of(base_id, info_map) |> List.hd
   };
 };
 
 let is_rule_tile =
   fun
-  | Piece.Tile({form: Form.Compound(Rule), _}) => true
+  | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
   | _ => false;
 
 /* Check if id has a module item cls (ModLet, ModType, etc.).
@@ -754,7 +749,7 @@ let is_def_body = (from_id, parent_id, info_map) =>
     false
   | Some(
       Language.Statics.Info.InfoExp({
-        user_term: {term: Let(_, _, body) | TyAlias(_, _, body), _},
+        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
         _,
       }),
     ) =>
@@ -772,11 +767,7 @@ let is_def_body = (from_id, parent_id, info_map) =>
  * or def terms. */
 let select_as_parent =
     (parent_id: Id.t, z: t, term_data: TermData.t, info_map) => {
-  let defs_exclude_bodies =
-    switch (def_body_indicated(z, info_map)) {
-    | Some(_) => false
-    | None => true
-    };
+  let defs_exclude_bodies = Option.is_none(def_body_indicated(z, info_map));
   term(~defs_exclude_bodies, ~case_rules=true, term_data, parent_id, z);
 };
 
@@ -853,13 +844,12 @@ let select_enclosing_term =
           z0,
         );
       let sel_matches =
-        switch (root_sel) {
-        | Some(z') => z'.selection.content == sel
-        | None => false
-        };
+        Option.exists(root_sel, ~f=(z': Zipper.t) =>
+          z'.selection.content == sel
+        );
       if (sel_matches) {
         let* info = Id.Map.find(info_map, root_id);
-        let* parent_id = Language.Info.ancestors_of(info) |> ListUtil.hd_opt;
+        let* parent_id = Language.Info.ancestors_of(info) |> List.hd;
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {
         /* Selection is partial or matches only def header:
@@ -961,4 +951,9 @@ let to_end: t => t = Zipper.do_to_extreme(local(Right));
 let all = (z: t): t => z |> Move.to_start |> to_end;
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
-  Zipper.do_until_linebreak(local(d), d, z);
+  Zipper.do_until_text_linebreak(
+    (d, z) =>
+      Zipper.multiline_step(d, z) ? local_by_char(d, z) : local(d, z),
+    d,
+    z,
+  );
