@@ -23,7 +23,7 @@ module Program = {
   let text =
     fun
     | Text(text) => text
-    | Parts({preamble, modules, tail}) =>
+    | Parts({ preamble, modules, tail }) =>
       ModuleProgram.text_of_parts(~preamble, ~modules, ~tail);
 
   /* The modules whose holes the status counts: a program's parts name
@@ -31,7 +31,7 @@ module Program = {
   let names =
     fun
     | Text(_) => None
-    | Parts({modules, _}) => Some(List.map(fst, modules));
+    | Parts({ modules, _ }) => Some(List.map(modules, ~f=fst));
 };
 
 /* The program's errors, holes and incomplete tiles, each with its module
@@ -152,15 +152,15 @@ module Update = {
       (~bodies: list(body), program: Program.t): (Zipper.t, list(body)) =>
     switch (program) {
     | Text(text) => (zipper_of_text(text), [])
-    | Parts({preamble, modules, tail}) =>
+    | Parts({ preamble, modules, tail }) =>
       let bodies_read = ref([]);
       let read_body = (place, name, text) => {
         let body =
           switch (
-            List.find_opt(
-              (b: body) =>
-                b.place == place && b.name == name && b.text == text,
-              bodies,
+            List.find(bodies, ~f=(b: body) =>
+              b.place == place
+              && String.equal(b.name, name)
+              && String.equal(b.text, text)
             )
           ) {
           | Some(b) => b
@@ -184,9 +184,8 @@ module Update = {
           ~read_body,
           ~preamble=StringUtil.trim_leading(preamble),
           ~modules=
-            List.map(
-              ((name, text)) => (name, StringUtil.trim_leading(text)),
-              modules,
+            List.map(modules, ~f=((name, text)) =>
+              (name, StringUtil.trim_leading(text))
             ),
           ~tail=StringUtil.trim_leading(tail),
           (),
@@ -199,7 +198,7 @@ module Update = {
 
   let update = (action: t, model: Model.t): Model.t =>
     switch (action) {
-    | Set(program) when model.program == Some(program) => model
+    | Set(program) when Poly.equal(model.program, Some(program)) => model
     | Set(program) =>
       let (zipper, bodies) = read(~bodies=model.bodies, program);
       let cell = cell_of_zipper(zipper);
@@ -243,10 +242,13 @@ module Outbox = {
      been sent. No status before a program. */
   let after_display =
       (~height: int, model: Model.t, sent: sent): (list(message), sent) => {
-    let size = sent.size == Some(height) ? [] : [Size(height)];
+    let size =
+      Option.equal(Int.equal, sent.size, Some(height)) ? [] : [Size(height)];
     let status =
       switch (model.status) {
-      | Some(status) when sent.status != Some(status) => [Status(status)]
+      | Some(status) when !Poly.equal(sent.status, Some(status)) => [
+          Status(status),
+        ]
       | _ => []
       };
     (

@@ -380,4 +380,4 @@ let all_with_ids = (info_map: Statics.Map.t): list((Id.t, string)) => {
 };
 
 let all = (info_map: Statics.Map.t): list(string) =>
-  all_with_ids(info_map) |> List.map(snd);
+  all_with_ids(info_map) |> List.map(~f=snd);
