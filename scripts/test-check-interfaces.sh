@@ -84,9 +84,13 @@ printf '#!/bin/sh\necho %s\nexit 1\n' "$first_allowed" > "$tmp/bin/find"
 chmod +x "$tmp/bin/find"
 expect_failure env PATH="$tmp/bin:$PATH" bash "$check" "$root"
 
-# Exported CDPATH must not pollute $(cd ... && pwd) in either script.
-what="exported CDPATH"
+# Exported CDPATH must not pollute relative `cd` lookups (both the default
+# repo-root derivation and a relative ROOT argument).
+what="exported CDPATH (relative root and default root)"
 fixture
-CDPATH=".:$tmp" bash "$check" "$root" > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what: check failed"; }
+mkdir -p "$root/scripts"
+cp "$check" "$root/scripts/check-interfaces.sh"
+(cd "$tmp" && env CDPATH="$tmp" bash "$check" "$(basename "$root")") > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what (relative arg): check failed"; }
+(cd "$root" && env CDPATH="$root" bash scripts/check-interfaces.sh) > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what (default root): check failed"; }
 
 echo OK
