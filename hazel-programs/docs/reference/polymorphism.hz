@@ -1,8 +1,9 @@
 # POLYMORPHISM #
 
-# A polymorphic value works at every type. Both steps are explicit: #
-# typfun a -> e abstracts over a type a, and e@<T> instantiates it. #
-# Hazel never infers or inserts type arguments for you. #
+# A polymorphic value works at every type. Use typfun a -> e to #
+# abstract over a type a and supply type arguments explicitly with #
+# e@<T>. For constructors like Some, Hazel can supply the type #
+# arguments from the expected type (see example 15). #
 
 
 # A. TYPE ABSTRACTION AND INSTANTIATION #

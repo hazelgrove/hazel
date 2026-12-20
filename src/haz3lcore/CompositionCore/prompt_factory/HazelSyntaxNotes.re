@@ -178,7 +178,7 @@ let self = [
   "",
   "## Polymorphism",
   "",
-  "Polymorphism is fully explicit: `typfun a -> e` has type `poly a -> T`, and is instantiated with `e@<Type>`. Type arguments are NEVER inferred: `id(1)` on a poly `id` is a type error; write `id@<Int>(1)`.",
+  "A `typfun a -> e` value has type `poly a -> T` and takes explicit type arguments. For a polymorphic `id`, write `id@<Int>(1)`. Calling `id(1)` is a type error. For constructors like `Some`, Hazel can supply type arguments from the expected type.",
   "",
   "```",
   "# The poly annotation pushes a into the body, so x needs no annotation #",
