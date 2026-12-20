@@ -1,6 +1,6 @@
 module Info = Info;
 module Map: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(Info.t);
   let empty: Id.Map.t('c);
   let lookup: (Util.Id.Key.t, Id.Map.t('a)) => option('a);

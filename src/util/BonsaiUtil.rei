@@ -10,19 +10,26 @@ module Alarm: {
       | UnsetAlarm;
   };
   let alarm:
-    Bonsai.Computation.t(
-      (Core.Time_ns.Alternate_sexp.t, Action.t => Bonsai.Effect.t(unit)),
+    Bonsai_web_proc.Bonsai.Computation.t(
+      (
+        Core.Time_ns.Alternate_sexp.t,
+        Action.t => Bonsai_web_proc.Bonsai.Effect.t(unit),
+      ),
     );
   let listen:
     (
-      Bonsai.Value.t((Core.Time_ns.t, Action.t => Bonsai.Effect.t(unit))),
-      ~event: Bonsai.Value.t(Bonsai.Effect.t(unit))
+      Bonsai_web_proc.Bonsai.Value.t(
+        (Core.Time_ns.t, Action.t => Bonsai_web_proc.Bonsai.Effect.t(unit)),
+      ),
+      ~event:
+        Bonsai_web_proc.Bonsai.Value.t(Bonsai_web_proc.Bonsai.Effect.t(unit))
     ) =>
-    Bonsai.Computation.t(unit);
+    Bonsai_web_proc.Bonsai.Computation.t(unit);
 };
 module OnStartup: {
   let on_startup:
-    Bonsai.Value.t(Bonsai.Effect.t(unit)) => Bonsai.Computation.t(unit);
+    Bonsai_web_proc.Bonsai.Value.t(Bonsai_web_proc.Bonsai.Effect.t(unit)) =>
+    Bonsai_web_proc.Bonsai.Computation.t(unit);
 };
 module SizeObserver: {
   module Size: {
@@ -38,5 +45,5 @@ module SizeObserver: {
       unit => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
       ~default: Size.t
     ) =>
-    Bonsai.Computation.t(Size.t);
+    Bonsai_web_proc.Bonsai.Computation.t(Size.t);
 };

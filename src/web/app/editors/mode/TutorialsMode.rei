@@ -1,10 +1,10 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     exercises: list(TutorialMode.Model.t),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     cur_exercise: Haz3lcore.Id.t,
     exercise_data: list((Haz3lcore.Id.t, TutorialMode.Model.persistent)),
@@ -46,7 +46,7 @@ module Store: {
     ) =>
     TutorialMode.Model.persistent;
   let save: (Model.t, ~instructor_mode: bool) => unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
@@ -61,7 +61,7 @@ module Store: {
   let reset: (~settings: 'a, ~instructor_mode: bool) => unit;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchExercise(int)
     | Tutorial(TutorialMode.Update.t)
@@ -85,7 +85,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = TutorialMode.Selection.t;
   let get_cursor_info:
     (

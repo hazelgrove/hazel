@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type match_ctx = list((string, (Typ.t, option(Exp.t))));
 type alphas = list((string, string));
 let substitute_exp: (match_ctx, Exp.t) => Exp.t;

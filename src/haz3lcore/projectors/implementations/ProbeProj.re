@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Util;
 open ProjectorBase;
 open Poly;
@@ -10,7 +13,7 @@ open RichProbeRegistry;
 
 /* Global, UI-only probe display state (mutable refs). See ZipperBase.re. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(packed_model),
   drawer_mode: bool,
@@ -87,12 +90,12 @@ let same_for_history = (a: string, b: string): bool => {
 
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
-  | {active_renderer: Some(PModel(rid, _, _)), _} => Some(rid)
-  | {active_renderer: None, _} => None
+  | { active_renderer: Some(PModel(rid, _, _)), _ } => Some(rid)
+  | { active_renderer: None, _ } => None
   | exception _ => None
   };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
   | ToggleModal(option(packed_model))
@@ -110,17 +113,17 @@ type sample_display =
   | Block;
 
 module Settings = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type sample_base =
     | Calls
     | Hybrid
     | StepRange
     | Simple;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type drawer_settings = {width: int};
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type settings = {
     window: Sample.Window.mode,
     sample_base,
@@ -145,7 +148,7 @@ module Settings = {
     | ToggleCallerCutoff
     | ToggleCalleeCutoff;
 
-  let init_drawer: drawer_settings = {width: 80};
+  let init_drawer: drawer_settings = { width: 80 };
 
   let init: settings = {
     window: Single,
@@ -422,8 +425,12 @@ let pos_rel_to_target = (e: Js.t(Dom_html.mouseEvent)): option(Point.t) => {
   switch (text_box) {
   | None => None
   | Some(text_box) =>
-    let x_rel = of_int(e##.clientX) -. text_box##getBoundingClientRect##.left;
-    let y_rel = of_int(e##.clientY) -. text_box##getBoundingClientRect##.top;
+    let x_rel =
+      Js.to_float(e##.clientX)
+      -. Js.to_float(text_box##getBoundingClientRect##.left);
+    let y_rel =
+      Js.to_float(e##.clientY)
+      -. Js.to_float(text_box##getBoundingClientRect##.top);
     let row = to_int(y_rel /. row_height);
     let col = to_int(round(x_rel /. col_width));
     Some({
@@ -572,7 +579,7 @@ module Debug = {
     ++ "ap:"
     ++ (
       switch (Sample.Focus.cur_call(ap_id, sample)) {
-      | Some([{id: ap_id, _}, ..._]) => Id.str3(ap_id)
+      | Some([{ id: ap_id, _ }, ..._]) => Id.str3(ap_id)
       | _ => "None"
       }
     )
@@ -644,7 +651,7 @@ let value_view =
       local,
       sample: Sample.t,
     ) => {
-  let {settings, ap_id, utility, _} = ctx;
+  let { settings, ap_id, utility, _ } = ctx;
   let val_pointerdown = (e: Js.t(Dom_html.pointerEvent)) => {
     if (Js.to_bool(e##.shiftKey)) {
       let target =
@@ -723,16 +730,16 @@ let value_view =
         @ (Option.is_some(ap_id) ? ["ap"] : [])
         @ (!ValueChecker.is_value(sample.value) ? ["indet"] : []),
       ),
-      Attr.on_double_click(_ =>
+      Attr.on_double_click_js_of_ocaml(_ =>
         ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)
       ),
       /* Suppress the native menu (Ctrl is the escape hatch to it). */
-      Attr.on_contextmenu(evt =>
+      Attr.on_contextmenu_js_of_ocaml(evt =>
         Key.ctrl_held(evt)
           ? Effect.Ignore
           : Effect.Many([Effect.Stop_propagation, Effect.Prevent_default])
       ),
-      Attr.on_pointerdown(evt => {
+      Attr.on_pointerdown_js_of_ocaml(evt => {
         let button: int = Js.Unsafe.coerce(evt)##.button;
         let alt = Js.to_bool(Js.Unsafe.coerce(evt)##.altKey);
         let ctrl = Key.ctrl_held(evt);
@@ -760,8 +767,8 @@ let value_view =
                     ])
                   : val_pointerdown(evt);
       }),
-      Attr.on_pointerup(val_pointerup),
-      Attr.on_mousemove(val_mousemove),
+      Attr.on_pointerup_js_of_ocaml(val_pointerup),
+      Attr.on_mousemove_js_of_ocaml(val_mousemove),
     ],
     {
       /* rich content renders INSIDE the sample chip, inert
@@ -901,7 +908,10 @@ let step_into_sample =
 let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool => {
   let fn_var_name =
     switch (statics) {
-    | InfoExp({user_term: {term: Ap(_, {term: Var(name), _}, _), _}, _}) =>
+    | InfoExp({
+        user_term: { term: Ap(_, { term: Var(name), _ }, _), _ },
+        _,
+      }) =>
       Some(name)
     | _ => None
     };
@@ -924,7 +934,7 @@ let pin_action = (ctx: probe_ctx, sample: Sample.t) => {
       Attr.classes(
         ["action-item", "pin-action"] @ (is_pinned ? ["pinned"] : []),
       ),
-      Attr.on_pointerdown(_
+      Attr.on_pointerdown_js_of_ocaml(_
         /* Stop propagation: Pin can reorder the refractor list, invalidating
            the wrapper's render-time Focus idx. */
         => Effect.Many([Effect.Stop_propagation, pin_call(ctx)])),
@@ -943,7 +953,7 @@ let focus_action = (ctx: probe_ctx, sample: Sample.t) => {
       Attr.classes(
         ["action-item", "pin-action"] @ (is_focused ? ["pinned"] : []),
       ),
-      Attr.on_pointerdown(_
+      Attr.on_pointerdown_js_of_ocaml(_
         /* Stop propagation: see pin_action above */
         => Effect.Many([Effect.Stop_propagation, focus_call(ctx)])),
     ],
@@ -958,7 +968,7 @@ let step_into_action = (ctx: probe_ctx, sample: Sample.t, ap_id: Id.t) =>
   div(
     ~attrs=[
       Attr.classes(["action-item", "step-into-action"]),
-      Attr.on_pointerdown(_
+      Attr.on_pointerdown_js_of_ocaml(_
         /* Stop propagation so the wrapper's Focus doesn't move the cursor
            back after we jump. */
         =>
@@ -986,7 +996,7 @@ let rich_probe_action =
   div(
     ~attrs=[
       Attr.classes(["action-item", "rich-probe-action"]),
-      Attr.on_pointerdown(_
+      Attr.on_pointerdown_js_of_ocaml(_
         /* Stop propagation so the wrapper's Focus doesn't also fire. */
         =>
           Effect.Many([
@@ -1033,7 +1043,7 @@ let sample_primary_actions =
 let get_fn_name_from_statics =
     (statics: Language.Statics.Info.t): option(string) =>
   switch (statics) {
-  | InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _}) =>
+  | InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ }) =>
     switch (fn_exp.term) {
     | Var(name) => Some(name)
     | Constructor(name, _) => Some(name)
@@ -1053,7 +1063,7 @@ let get_arg_var_info =
     | _ => None
     };
   switch (statics) {
-  | InfoExp({user_term: {term: Ap(_, _, arg), _}, _}) =>
+  | InfoExp({ user_term: { term: Ap(_, _, arg), _ }, _ }) =>
     switch (arg.term) {
     | Var(name) => [Some(name)]
     | Parens(inner) => [extract_var(inner)]
@@ -1216,7 +1226,7 @@ let sample_environment =
 /* Don't redundantly show an env for variable references, patterns */
 let hide_env = (statics: Language.Statics.Info.t): bool =>
   switch (statics) {
-  | InfoExp({user_term: {term: Var(_), _}, _}) => true
+  | InfoExp({ user_term: { term: Var(_), _ }, _ }) => true
   | InfoPat(_) => true
   | _ => false
   };
@@ -1368,7 +1378,7 @@ let sample_view =
 /* Select a default sample by preferring the closest match to the current
  * sample focus. */
 let mv_least_distant_sample = (ctx: probe_ctx, _evt): Effect.t(unit) => {
-  let {ap_id, dynamics, parent, _} = ctx;
+  let { ap_id, dynamics, parent, _ } = ctx;
   let samples =
     Sample.Selection.filter_by_pin(
       ~ap_id,
@@ -1393,7 +1403,7 @@ let ellipsis_view = (local): Node.t =>
   div(
     ~attrs=[
       Attr.classes(["ellipsis"]),
-      Attr.on_double_click(_ => local(ToggleWindowMode)),
+      Attr.on_double_click_js_of_ocaml(_ => local(ToggleWindowMode)),
     ],
     [text("⋯")],
   );
@@ -1414,7 +1424,7 @@ let empty_status_view =
       ~attrs=[
         Attr.classes(["empty-status", "hidden-by-pin"]),
         Attr.title("Samples hidden by pin — click to unpin"),
-        Attr.on_pointerdown(_ => ctx.parent(SampleFocus(Reset))),
+        Attr.on_pointerdown_js_of_ocaml(_ => ctx.parent(SampleFocus(Reset))),
       ],
       [text("⍟")] //📌◌🔒
     )
@@ -1423,8 +1433,8 @@ let empty_status_view =
       ~attrs=[
         Attr.classes(["empty-status", "not-aligned"]),
         Attr.title("Samples not aligned with focus — click to align"),
-        Attr.on_pointerdown(mv_least_distant_sample(ctx)),
-        Attr.on_double_click(_ =>
+        Attr.on_pointerdown_js_of_ocaml(mv_least_distant_sample(ctx)),
+        Attr.on_double_click_js_of_ocaml(_ =>
           ctx.auto_rich_ready
             ? local(ToggleAutoRich) : local(ToggleWindowMode)
         ),
@@ -1442,7 +1452,7 @@ let empty_status_view =
   };
 
 let move_cursor = (ctx: probe_ctx, offset: int) => {
-  let {ap_id, dynamics, parent, _} = ctx;
+  let { ap_id, dynamics, parent, _ } = ctx;
   let samples =
     Sample.Selection.filter_by_pin(
       ~ap_id,
@@ -1523,8 +1533,8 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
      * doesn't fall through to the editor and move the caret. */
     let event_attrs =
       disabled
-        ? [Attr.on_pointerdown(_ => Effect.Stop_propagation)]
-        : [Attr.on_click(_ => move_cursor(ctx, offset))];
+        ? [Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation)]
+        : [Attr.on_click_js_of_ocaml(_ => move_cursor(ctx, offset))];
     Node.create_svg(
       "g",
       ~attrs=
@@ -1542,7 +1552,7 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
       "g",
       ~attrs=[
         Attr.classes(["drawer-mode-toggle"]),
-        Attr.on_pointerdown(_ =>
+        Attr.on_pointerdown_js_of_ocaml(_ =>
           Effect.Many([Effect.Stop_propagation, ctx.local(ToggleDrawerMode)])
         ),
       ],
@@ -1647,7 +1657,7 @@ let indicated_sample = (ctx: probe_ctx): option(Sample.t) =>
 
 let key_handler =
     (ctx: probe_ctx, ~id: Id.t, ~drawer_mode_active: bool, local, evt) => {
-  let {ap_id, parent, _} = ctx;
+  let { ap_id, parent, _ } = ctx;
   open Effect;
   let key = Key.mk(KeyDown, evt);
   /* expect_blur stops the focus keeper re-grabbing the probe; blur drops focus; schedule_editor restores it to .code-editor after render. */
@@ -1933,7 +1943,8 @@ let prepare_offside =
       );
     let (num_shown, groups) = Sample.Selection.collate(samples);
     let is_evaluating =
-      Option.exists(dynamics.sample_focus.pending_focus, ~f=({probe_id, _}) =>
+      Option.exists(
+        dynamics.sample_focus.pending_focus, ~f=({ probe_id, _ }) =>
         probe_id == id
       );
     let empty_status =
@@ -1995,7 +2006,15 @@ let live_offside_view =
       ~settings: settings,
     )
     : Node.t => {
-  let {ctx, id, num_total, num_shown, groups, is_cursor_aligned, empty_status} = data;
+  let {
+    ctx,
+    id,
+    num_total,
+    num_shown,
+    groups,
+    is_cursor_aligned,
+    empty_status,
+  } = data;
   let base_classes =
     ["live-offside", settings.window |> Sample.Window.show_mode]
     @ (Settings.sticky^ ? ["sticky"] : [])
@@ -2015,7 +2034,9 @@ let live_offside_view =
         is_cursor_aligned ? "true" : "false",
       ),
       Attr.tabindex(0),
-      Attr.on_keydown(key_handler(ctx, ~id, ~drawer_mode_active, local)),
+      Attr.on_keydown_js_of_ocaml(
+        key_handler(ctx, ~id, ~drawer_mode_active, local),
+      ),
       Attr.classes(
         base_classes @ (drawer_mode_active ? ["drawer-mode"] : []),
       ),
@@ -2137,7 +2158,7 @@ let rich_drawer_view =
             ~attrs=[
               Attr.classes(["rich-drawer-close"]),
               Attr.title("Close"),
-              Attr.on_click(_ => local(ToggleModal(None))),
+              Attr.on_click_js_of_ocaml(_ => local(ToggleModal(None))),
             ],
             [text("×")],
           ),
@@ -2197,11 +2218,11 @@ let set_drawer_mode =
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = probe_model;
   let init_model: model = init_probe_model;
   /* Fall back to defaults on any sexp parse failure (old serialized models). */
@@ -2209,7 +2230,7 @@ module M: Projector = {
     try(model_of_sexp(sexp)) {
     | _ => init_model
     };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = a;
 
   let init = (any: Any.t) => {
@@ -2362,7 +2383,7 @@ module M: Projector = {
             div(
               ~attrs=[
                 Attr.classes(["modal"]),
-                Attr.on_click(_ => Effect.Stop_propagation),
+                Attr.on_click_js_of_ocaml(_ => Effect.Stop_propagation),
               ],
               (
                 Option.is_some(model.active_renderer)
@@ -2371,7 +2392,9 @@ module M: Projector = {
                       ~attrs=[
                         Attr.classes(["modal-close-btn"]),
                         Attr.title("Close"),
-                        Attr.on_click(_ => local(ToggleModal(None))),
+                        Attr.on_click_js_of_ocaml(_ =>
+                          local(ToggleModal(None))
+                        ),
                       ],
                       [text("×")],
                     ),
@@ -2390,7 +2413,7 @@ module M: Projector = {
 
   let view =
       (
-        {info, local, parent, view_seg, model, status, _}:
+        { info, local, parent, view_seg, model, status, _ }:
           View.args(model, action),
       ) => {
     let settings = Settings.s^;

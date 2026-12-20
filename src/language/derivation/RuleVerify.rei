@@ -1,9 +1,9 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type specced = (Drv.Any.t, Drv.Any.t);
 let show_linked: specced => string;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type map = Core.String.Map.t(specced);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type failure =
   | Mismatch(int, int)
   | FailMatch(specced)

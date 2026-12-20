@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type atomic_form =
   | Var
   | DrvVar
@@ -26,7 +26,7 @@ type atomic_form =
   | MPatName
   | Type
   | InfixDelimiterPrefix;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type family =
   | TypeArrow
   | CellJoin
@@ -120,7 +120,7 @@ type family =
   | ModuleExp
   | ModuleMod
   | SigLet;
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Compound(family)
   | Tok(Token.t)

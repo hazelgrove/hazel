@@ -52,9 +52,9 @@ let table =
   );
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let init = (any: Any.t) => Option.map(table_of(any), ~f=ignore);
@@ -118,10 +118,11 @@ module M: Projector = {
   let error = (_, info) =>
     switch (get(info)) {
     | Some(_) => None
-    | None => Some(ProjectorBase.{message: error_message})
+    | None => Some(ProjectorBase.{ message: error_message })
     };
 
-  let view = ({info, parent, view_seg, _}: View.args(model, action)): View.t =>
+  let view =
+      ({ info, parent, view_seg, _ }: View.args(model, action)): View.t =>
     switch (get(info)) {
     | None =>
       let seg = Segment.unparenthesize(info.syntax);

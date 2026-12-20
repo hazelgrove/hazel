@@ -1,14 +1,14 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type mode =
   | Show
   | Choose(int)
   | Flipped;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model = {mode};
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | SetMode(mode);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type update =
   | ReplaceCard(CardTypes.card)
   | ReplaceCardInHand(int, CardTypes.card);
@@ -86,8 +86,8 @@ module Hand: {
     ) =>
     Virtual_dom.Vdom.Node.t;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type m = model;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 module M: ProjectorBase.Projector;

@@ -1,18 +1,18 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type cells = {
     prelude: CellEditor.Model.t,
     lemmas: CellEditor.Model.t,
     theorem: CellEditor.Model.t,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type editing_flags = {
     editing_title: bool,
     editing_module_name: bool,
     editing_prompt: bool,
   };
   let editing_flags_false: editing_flags;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Util.Id.t,
     title: string,
@@ -22,7 +22,7 @@ module Model: {
     cells,
     editing_flags,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     lemmas: CellEditor.Model.persistent,
     theorem: EvalResult.Model.persistent,
@@ -36,7 +36,7 @@ module Model: {
     t => list((option(string), list(CodeEditable.Model.t)));
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
     | EditingModuleName
@@ -44,7 +44,7 @@ module Update: {
     | UpdateTitle(string)
     | UpdateModuleName(string)
     | UpdatePrompt(string);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Instructor(instructor)
     | Prelude(CellEditor.Update.t)
@@ -65,7 +65,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | TextBox
     | Prelude(CellEditor.Selection.t)
