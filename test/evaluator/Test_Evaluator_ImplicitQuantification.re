@@ -21,6 +21,24 @@ let tests = (
     test_case("a quantified module definition can be instantiated", `Quick, () =>
       parse_and_evaluate_test("[]", {|module m : [a] = [] in m@<Int>|})
     ),
+    test_case(
+      "a quantified module literal can be instantiated (2955/F9)",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "[]",
+          {|module M : { let x : [a] } = { let x = [] } in (M@<Int>).x|},
+        );
+        parse_and_evaluate_test(
+          "1",
+          {|module M : { let x : [a]; let y : Int } = { let x = []; let y = 1 } in (M@<Bool>).y|},
+        );
+        parse_and_evaluate_test(
+          "3",
+          {|module M : { let f : a -> a } = { let f = fun x -> x } in (M@<Int>).f(3)|},
+        );
+      },
+    ),
     test_case("a specialized inline sum matches its concrete type", `Quick, () =>
       parse_and_evaluate_test(
         "0",

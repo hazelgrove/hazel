@@ -522,7 +522,8 @@ let is_bound_var =
 
 /* Rule 2: the introduction forms that are checked against a `poly` type's
    body under an implicit `typfun`, and the empty hole, which stands for
-   one (so `let x : a = ?` elaborates as `typfun a -> ?` would). Variables,
+   one (so `let x : a = ?` elaborates as `typfun a -> ?` would). A module
+   literal is one too, as its labeled tuple expansion is. Variables,
    applications, ascriptions and the like synthesize a type, which may
    itself be a `poly`; `let`, `if`, `case` and parentheses pass the
    expected type to their parts; a `typfun` is checked against the `poly`
@@ -534,6 +535,7 @@ let introduces = (~ctx: Ctx.t, e: Exp.t): bool =>
   | Cons(_)
   | Tuple(_)
   | Atom(_)
+  | Module(_)
   | EmptyHole => true
   | Constructor(ctr, ty) => !is_bound_var(ctx, ctr, ty)
   | Ap(_, fn, _) =>
@@ -578,7 +580,6 @@ let introduces = (~ctx: Ctx.t, e: Exp.t): bool =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
-  | Module(_)
   | ModuleExp(_) => false
   };
 
@@ -638,32 +639,13 @@ let empty_chain = {
   unfolded: [],
 };
 
+/* The recursive binder at the head of [ana], through all of its curried
+   argument groups (`R(Int)(Bool)`), not just the last one. */
 let recursive_binder = (ctx, ana) =>
-  switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Rec(tp, _)
-  | TypParamAp({term: Rec(tp, _), _}, _) => Some(TPat.rep_id(tp))
-  | TypParamAp(_)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | TypAbs(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => None
-  };
+  Option.map(
+    Typ.recursive_binder(Typ.weak_head_normalize(ctx, ana)),
+    ~f=TPat.rep_id,
+  );
 
 /* The implicit `typfun` to wrap [e] in, checked against [ana] in [ctx]:
    - rule 2, when [ana] is a `poly` over named binders;
@@ -698,7 +680,8 @@ let wrap_exp =
     | Some((p, body)) when generalize && is_unknown(ctx, ana) =>
       switch (free_tvars(~ctx, fun_signature(p, body))) {
       | [] => None
-      | names => wrap(chain.unfolded, List.map(~f=TyVar.of_written, names))
+      | [_, ..._] as names =>
+        wrap(chain.unfolded, List.map(~f=TyVar.of_written, names))
       }
     | Some(_)
     | None => None

@@ -268,6 +268,10 @@ let beta: (t, t) => option(t);
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);
 
+/* The binder of that Rec, across every curried argument group:
+   `(rec R -> abs t -> abs u -> ...)(Int)(Bool)` gives `R`. */
+let recursive_binder: t => option(TPat.t);
+
 /* One unfolding of a higher-kinded recursive family at an argument. */
 let unfold_family: t => option(t);
 

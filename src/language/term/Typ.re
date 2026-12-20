@@ -1923,6 +1923,9 @@ let recursive_spine = (ty: t) => {
 
 let recursive_head = ty => Option.map(recursive_spine(ty), ~f=s => s.head);
 
+let recursive_binder = ty =>
+  Option.map(recursive_spine(ty), ~f=s => s.binder);
+
 /* Unroll the head just once, even when the body is non-uniformly
    recursive. Only consume the arguments already present on the spine. */
 let unfold_spine = ({head, binder, body, args}: recursive_spine): option(t) =>

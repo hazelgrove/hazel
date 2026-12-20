@@ -161,6 +161,24 @@ let tests = (
       },
     ),
     test_case(
+      "a curried recursive family stops after one unfolding (2955/F8)",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          {|type R = abs t -> abs u -> poly a -> R(t)(u) in let x : R(Int)(Bool) = ? in x|},
+          {|type R = abs t -> abs u -> poly a -> R([t])([u]) in let x : R(Int)(Bool) = ? in x|},
+          {|type R = abs t -> abs u -> abs v -> poly a -> R(t)(u)(v) in let x : R(Int)(Bool)(String) = ? in x|},
+          {|type R(t) = abs u -> poly a -> R(t)(u) in let x : R(Int)(Bool) = ? in x|},
+          {|type R(t, u) = abs v -> poly a -> R(t, u)(v) in let x : R(Int, Bool)(String) = ? in x|},
+        ],
+        ~f=src => {
+          no_errors(src);
+          check(binders, src, [("a", true)], fst(elab_binders(src)));
+        },
+      )
+    ),
+    test_case(
       "a child expression starts a fresh chain of implicit typfuns",
       `Quick,
       () => {
@@ -640,6 +658,44 @@ y@<Int>|},
             ),
           ),
         );
+      },
+    ),
+    test_case(
+      "a module literal checked against a quantified signature gets an implicit typfun (2955/F9)",
+      `Quick,
+      () => {
+        let src = {|module M : { let x : [a] } = { let x = [] } in (M@<Int>).x|};
+        no_errors(src);
+        check(string, "type", "[Int]", typ_of(src));
+        check(binders, "typfun", [("a", true)], fst(elab_binders(src)));
+        /* Several fields, some not mentioning the variable. */
+        let several = {|module M : { let x : [a]; let y : Int } = { let x = []; let y = 1 } in (M@<Bool>).y|};
+        no_errors(several);
+        check(string, "several", "Int", typ_of(several));
+        check(
+          binders,
+          "several typfun",
+          [("a", true)],
+          fst(elab_binders(several)),
+        );
+        /* Agrees with the explicit typfun. */
+        no_errors(
+          {|module M : { let x : [a] } = typfun a -> { let x = [] } in (M@<Int>).x|},
+        );
+        /* A signature with no free variables inserts nothing. */
+        check(
+          binders,
+          "no free variables",
+          [],
+          fst(
+            elab_binders(
+              {|module M : { let x : Int } = { let x = 1 } in M.x|},
+            ),
+          ),
+        );
+        /* The definition must still be general. */
+        has_error({|module M : { let x : a } = { let x = 1 } in M|});
+        has_error({|module M : { let x : [a] } = { let x = [1] } in M|});
       },
     ),
     test_case(
