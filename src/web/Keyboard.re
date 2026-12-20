@@ -7,10 +7,18 @@ let is_f_key = s => StringUtil.(match(regexp("^F[0-9][0-9]*$"), s));
  * handle_key_event does not bind the key. */
 let debug_console_key = (k: Key.t): option(string) =>
   switch (k) {
-  | {key: D(key), sys: Mac | PC, shift: Down, meta: Up, ctrl: Up, alt: Up, _}
+  | {
+      key: D(key),
+      sys: Mac | PC,
+      shift: Down,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    }
       when is_f_key(key) =>
     Some(key)
-  | {key: D(_) | U(_), sys: Mac | PC, _} => None
+  | { key: D(_) | U(_), sys: Mac | PC, _ } => None
   };
 
 let meta = (): string => {

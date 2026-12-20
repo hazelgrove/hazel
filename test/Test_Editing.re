@@ -6291,7 +6291,7 @@ let goto_items_at = (init: string): list(string) => {
   )
   |> List.filter_map(~f=(item: Menu.item(_)) =>
        switch (item) {
-       | Action({label, _}) when String.is_prefix(label, ~prefix="Goto") =>
+       | Action({ label, _ }) when String.is_prefix(label, ~prefix="Goto") =>
          Some(label)
        | _ => None
        }
@@ -6546,7 +6546,7 @@ let goto_uses_tests = [
           )
           |> List.filter_map(~f=(item: Menu.item(_)) =>
                switch (item) {
-               | Action({label: l, action: Web.ContextMenu.Perform(a), _})
+               | Action({ label: l, action: Web.ContextMenu.Perform(a), _ })
                    when String.equal(l, label) =>
                  Some(a)
                | _ => None
@@ -6591,7 +6591,7 @@ let goto_uses_tests = [
           )
           |> List.filter_map(~f=(item: Menu.item(_)) =>
                switch (item) {
-               | Action({label: l, decoration, action, _}) =>
+               | Action({ label: l, decoration, action, _ }) =>
                  if (String.equal(l, label)) {
                    switch (action) {
                    | Web.ContextMenu.Perform(a) => Some((decoration, a))

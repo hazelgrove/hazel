@@ -195,7 +195,7 @@ let jump_to_uses_data =
   | Some(ci) =>
     /* (one scan for both items: this runs on every render and key while
        the menu is open) */
-    let {first, next, _}: Uses.around =
+    let { first, next, _ }: Uses.around =
       Uses.around(~order=Uses.order(z), info_map, ci);
     let item = (found, label, goal) =>
       Option.is_some(found)
