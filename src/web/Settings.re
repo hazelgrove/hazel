@@ -139,6 +139,18 @@ module Model = {
     | Settings => true
     };
 
+  /* Whether a sidebar in `state` is actually on screen. An unavailable panel
+     hides it even though `show` and the selected panel are remembered. */
+  let panel_visible =
+      (
+        ~tutorial_reference_available: bool,
+        settings: t,
+        state: SidebarModel.Settings.panel_state,
+      )
+      : bool =>
+    state.show
+    && panel_available(~tutorial_reference_available, settings, state.panel);
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type persistent = t;
 };

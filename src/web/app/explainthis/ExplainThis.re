@@ -729,17 +729,22 @@ let color_map_deduction = (~globals: Globals.t, d: decision_deduction) =>
 /* Both color-map entry points ask the same question of a different doc source:
    run it for its color map, then narrow to one id if the highlight setting says
    so. `harvest` is passed as a thunk so nothing is computed when highlighting is
-   off or the sidebar is collapsed. */
+   off or the sidebar is not visible. */
 let narrow_color_map =
     (
       ~globals: Globals.t,
       ~mode: EditorMode.t,
+      ~tutorial_reference_available: bool,
       harvest: unit => ColorSteps.colorMap,
     )
     : option(ColorSteps.colorMap) => {
-  let sidebar_shown =
-    SidebarModel.Settings.current(~mode, globals.settings.sidebar).show;
-  if (!sidebar_shown) {
+  let sidebar_visible =
+    Settings.Model.panel_visible(
+      ~tutorial_reference_available,
+      globals.settings,
+      SidebarModel.Settings.current(~mode, globals.settings.sidebar),
+    );
+  if (!sidebar_visible) {
     None;
   } else {
     switch (globals.settings.explainThis.highlight) {
@@ -754,18 +759,19 @@ let narrow_color_map =
   };
 };
 
-/* Keys on the current mode's sidebar `show` via `narrow_color_map`, the same
-   setting `get_color_map` uses, so collapsing the sidebar stops highlighting for derivation terms and
-   ordinary ones alike. Not `explainThis.show`: nothing toggles it and it defaults
+/* Keys on the current mode's sidebar visibility via `narrow_color_map`, as
+   `get_color_map` does, so hiding the sidebar stops highlighting for derivation
+   terms and ordinary ones alike. Not `explainThis.show`: nothing toggles it and it defaults
    to true, so keying on it would leave derivation highlighting on. */
 let get_color_map_deduction =
     (
       ~globals: Globals.t,
       ~mode: EditorMode.t,
+      ~tutorial_reference_available: bool,
       ~explainThisModel: ExplainThisModel.t,
       info_deduction: info_deduction,
     ) =>
-  narrow_color_map(~globals, ~mode, () =>
+  narrow_color_map(~globals, ~mode, ~tutorial_reference_available, () =>
     fst(
       color_map_deduction(
         ~globals,
@@ -1807,10 +1813,11 @@ let get_color_map =
     (
       ~globals: Globals.t,
       ~mode: EditorMode.t,
+      ~tutorial_reference_available: bool,
       ~explainThisModel: ExplainThisModel.t,
       info,
     ) =>
-  narrow_color_map(~globals, ~mode, () =>
+  narrow_color_map(~globals, ~mode, ~tutorial_reference_available, () =>
     fst(color_map_of(~globals, decide(~docs=explainThisModel, info)))
   );
 

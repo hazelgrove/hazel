@@ -787,6 +787,7 @@ let narrow_with = (~highlight, ~sidebar_show) => {
     ET.narrow_color_map(
       ~globals,
       ~mode=Scratch,
+      ~tutorial_reference_available=false,
       () => {
         harvested := true;
         Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);

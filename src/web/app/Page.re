@@ -580,6 +580,8 @@ module Update = {
           ~selection=model.selection,
           editors,
         );
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
         PerfMetrics.time_colors(() =>
           switch (derivation_info) {
@@ -587,6 +589,7 @@ module Update = {
             ExplainThis.get_color_map_deduction(
               ~globals=model.globals,
               ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               derivation_info,
             )
@@ -594,6 +597,7 @@ module Update = {
             ExplainThis.get_color_map(
               ~globals=model.globals,
               ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               cursor_info.info,
             )

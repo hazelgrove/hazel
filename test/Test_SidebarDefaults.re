@@ -938,6 +938,72 @@ let highlighting_follows_each_modes_sidebar = () =>
     })
   );
 
+let unavailable_panel_suppresses_highlighting = () =>
+  List.iter(
+    [
+      (
+        SidebarModel.Settings.DebugInfo,
+        (enabled, s: Settings.Model.t) => {
+          ...s,
+          show_debug_panel: enabled,
+        },
+      ),
+      (
+        LogControl,
+        (enabled, s: Settings.Model.t) => {
+          ...s,
+          show_log_panel: enabled,
+        },
+      ),
+    ],
+    ~f=((panel, set_enabled)) =>
+    List.iter(
+      [("ordinary", Fun.id), ("derivation", focus_derivation)],
+      ~f=((kind, focus)) =>
+      with_clean_tutorial_state(() => {
+        let name =
+          SidebarModel.Settings.show_panel(panel) ++ ", " ++ kind ++ ": ";
+        let check_highlighted = (msg, expected, page) =>
+          check(bool, name ++ msg, expected, highlighted(focus(page)));
+        let opened =
+          Page.Store.load()
+          |> with_settings(s =>
+               set_enabled(
+                 true,
+                 {
+                   ...s,
+                   explainThis: {
+                     ...s.explainThis,
+                     highlight: All,
+                   },
+                 },
+               )
+             )
+          |> switch_mode(Scratch)
+          |> sidebar(SwitchPanel(panel));
+        check_highlighted("enabled panel open", true, opened);
+
+        let disabled = opened |> with_settings(set_enabled(false));
+        check_highlighted("disabled panel", false, disabled);
+        check_page(
+          name ++ "disabling keeps the remembered state",
+          ~mode=Scratch,
+          ~expected=state(panel, true),
+          disabled,
+        );
+
+        let enabled = disabled |> with_settings(set_enabled(true));
+        check_highlighted("re-enabled panel", true, enabled);
+        check(
+          option(panel_testable),
+          name ++ "re-enabling shows the remembered panel",
+          Some(panel),
+          active_panel_of(enabled),
+        );
+      })
+    )
+  );
+
 let tests = (
   "SidebarDefaults",
   [
@@ -1015,6 +1081,11 @@ let tests = (
       "highlighting follows each mode's sidebar",
       `Quick,
       highlighting_follows_each_modes_sidebar,
+    ),
+    test_case(
+      "an unavailable panel suppresses highlighting",
+      `Quick,
+      unavailable_panel_suppresses_highlighting,
     ),
   ],
 );
