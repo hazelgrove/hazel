@@ -187,6 +187,14 @@ let tests = (
       "fun (x, y, w) -> (z, w)",
       "fun (x', y', w) -> ((x, y), w)",
     ),
+    /* Through nested tuple and list patterns, a later binder avoids both
+       the names earlier binders were renamed to and the body's free names. */
+    named_case(
+      "a nested pattern's binders avoid earlier renamings and free names",
+      [("z", "x")],
+      "fun (x, [x', y]) -> (x, x', y, x'', z)",
+      "fun (x', [x''', y]) -> (x', x''', y, x'', x)",
+    ),
     named_case(
       "a let's definition is outside its binder",
       [("y", "x")],

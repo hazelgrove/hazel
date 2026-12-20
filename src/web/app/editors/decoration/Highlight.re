@@ -322,7 +322,7 @@ let outline_path =
   switch (rows) {
   | [] => []
   | [first, ..._] =>
-    let last = ListUtil.last(rows);
+    let last = List.last_exn(rows);
     let n = List.length(rows);
 
     let lx = (row: row_data) => left_x(row) -. origin_col;
@@ -564,7 +564,7 @@ let clip_char_selection =
       let shards = Piece.disassemble(piece);
       let shard =
         Direction.equal(d, Left)
-          ? List.hd_exn(shards) : ListUtil.last(shards);
+          ? List.hd_exn(shards) : List.last_exn(shards);
       let m = Measured.find_p(shard, measured);
       switch (inner, Piece.token_of(shard)) {
       | (Some(n), Some(tok)) => Measured.point_in_token(m, tok, n + 1)
@@ -572,7 +572,7 @@ let clip_char_selection =
       };
     };
     let left = boundary(left_inner, List.hd_exn(content), Left);
-    let right = boundary(right_inner, ListUtil.last(content), Right);
+    let right = boundary(right_inner, List.last_exn(content), Right);
     let rows =
       rows
       |> List.filter(~f=r => r.row_num >= left.row && r.row_num <= right.row)
@@ -771,12 +771,8 @@ let incr_eval =
     ids
     |> List.dedup_and_sort(~compare=Id.compare)
     |> List.filter_map(~f=id =>
-         switch (
-           TermData.extreme_measures(id, syntax.term_data, syntax.measured)
-         ) {
-         | Some(range) => Some((id, range))
-         | None => None
-         }
+         TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+         |> Option.map(~f=range => (id, range))
        );
   let range_compare = ((_, (o1, l1)), (_, (o2, l2))) =>
     switch (Point.compare(o1, o2)) {
@@ -805,7 +801,7 @@ let incr_eval =
     pending_eval_ids |> ranged_ids_of |> List.sort(~compare=range_compare);
   let active_ids =
     if (show_active_eval) {
-      pending_eval_ranges |> ListUtil.hd_opt |> Option.to_list;
+      List.hd(pending_eval_ranges) |> Option.to_list;
     } else {
       [];
     };
