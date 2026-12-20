@@ -4,11 +4,15 @@
 # listed in ALLOWLIST below, and the allowlist is checked too, so an entry
 # that is deleted or gains a .rei has to come off it.
 #
+# Usage: check-interfaces.sh [REPO_ROOT]  (default: this script's repo; the
+# argument lets scripts/test-check-interfaces.sh run it on fixture trees).
+#
 # Offline, needs no toolchain, and portable to bash 3.2 (macOS's /bin/bash):
 # no associative arrays, no mapfile.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
+cd "$ROOT"
 
 # The .re files that deliberately have no .rei of their own, one per line.
 ALLOWLIST='
@@ -34,6 +38,12 @@ src/language/dynamics/DHPat.re
 src/language/term/TempGrammar.re
 '
 
+# Interfaces shared by allowlisted .re files above, rather than paired with
+# one. Nothing else notices if one is deleted, so check they exist.
+SHARED_INTERFACES='
+src/web/util/CoverageHook.rei
+'
+
 allowed=$(printf '%s\n' "$ALLOWLIST" | sed -e '/^#/d' -e '/^[[:space:]]*$/d')
 
 is_allowed() {
@@ -42,14 +52,19 @@ is_allowed() {
 
 status=0
 
+# A standalone assignment, so set -e/pipefail stop the script if find or sort
+# fails (inside a here-document their exit status would be ignored).
+re_files=$(find src -name '*.re' | LC_ALL=C sort)
+
 missing=''
 while IFS= read -r re; do
+  [ -n "$re" ] || continue
   if [ ! -f "${re}i" ] && ! is_allowed "$re"; then
     missing="$missing  $re
 "
   fi
 done <<EOF
-$(find src -name '*.re' | LC_ALL=C sort)
+$re_files
 EOF
 
 if [ -n "$missing" ]; then
@@ -84,6 +99,24 @@ if [ -n "$stale" ]; then
   echo "These ALLOWLIST entries in scripts/check-interfaces.sh are stale:" >&2
   printf '%s' "$stale" >&2
   echo "Remove them from ALLOWLIST." >&2
+fi
+
+shared_missing=''
+while IFS= read -r rei; do
+  [ -n "$rei" ] || continue
+  if [ ! -f "$rei" ]; then
+    shared_missing="$shared_missing  $rei
+"
+  fi
+done <<EOF
+$SHARED_INTERFACES
+EOF
+
+if [ -n "$shared_missing" ]; then
+  status=1
+  echo "These shared interfaces in SHARED_INTERFACES (scripts/check-interfaces.sh) are missing:" >&2
+  printf '%s' "$shared_missing" >&2
+  echo "Restore them, or if the allowlisted .re files sharing one are gone too, remove it." >&2
 fi
 
 if [ "$status" -eq 0 ]; then

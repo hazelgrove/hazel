@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Offline test of check-interfaces.sh against fixture trees: a valid tree
+# passes, and each kind of broken tree fails naming the culprit. The fixture
+# allowlist and shared interfaces are read from the script itself, so this
+# needs no update when they change.
+set -euo pipefail
+
+scripts=$(cd "$(dirname "$0")" && pwd)
+check="$scripts/check-interfaces.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# The non-comment, non-blank lines of the check script's NAME='...' list.
+list() {
+  sed -n "/^$1='\$/,/^'\$/p" "$check" |
+    sed -e "/^$1='\$/d" -e "/^'\$/d" -e '/^#/d' -e '/^[[:space:]]*$/d'
+}
+allowed=$(list ALLOWLIST)
+shared=$(list SHARED_INTERFACES)
+[ -n "$allowed" ] || fail "could not read ALLOWLIST from $check"
+[ -n "$shared" ] || fail "could not read SHARED_INTERFACES from $check"
+
+# A fresh valid tree, in $root: every allowlisted .re, every shared .rei,
+# and one ordinary module with its interface.
+n=0
+fixture() {
+  n=$((n + 1))
+  root="$tmp/tree$n"
+  for f in $allowed $shared src/foo/Bar.re src/foo/Bar.rei; do
+    mkdir -p "$root/$(dirname "$f")"
+    : > "$root/$f"
+  done
+}
+
+# Runs the given command, which must fail; expect_named then checks its output.
+expect_failure() {
+  if "$@" > "$tmp/out" 2>&1; then
+    cat "$tmp/out" >&2
+    fail "$what: check passed"
+  fi
+}
+expect_named() {
+  grep -Fq -- "$1" "$tmp/out" || { cat "$tmp/out" >&2; fail "$what: output does not name $1"; }
+}
+
+what="valid tree"
+fixture
+bash "$check" "$root" > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what: check failed"; }
+
+what="unpaired module"
+fixture
+: > "$root/src/foo/Orphan.re"
+expect_failure bash "$check" "$root"
+expect_named src/foo/Orphan.re
+
+what="missing shared interface"
+fixture
+rm "$root/src/web/util/CoverageHook.rei"
+expect_failure bash "$check" "$root"
+expect_named src/web/util/CoverageHook.rei
+
+what="allowlisted module deleted"
+fixture
+rm "$root/src/web/Main.re"
+expect_failure bash "$check" "$root"
+expect_named "src/web/Main.re (no such file)"
+
+what="allowlisted module gained an interface"
+fixture
+: > "$root/src/web/Main.rei"
+expect_failure bash "$check" "$root"
+expect_named "src/web/Main.re (has src/web/Main.rei)"
+
+# find lists a valid tree but fails: the check must not trust the partial list.
+what="failing find"
+fixture
+mkdir -p "$tmp/bin"
+printf '#!/bin/sh\necho src/web/Main.re\nexit 1\n' > "$tmp/bin/find"
+chmod +x "$tmp/bin/find"
+expect_failure env PATH="$tmp/bin:$PATH" bash "$check" "$root"
+
+echo OK
