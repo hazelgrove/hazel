@@ -14,4 +14,3 @@ jobs:
       run-fast: false
       run-full: true
       upload-coverage: false
-    secrets: inherit
