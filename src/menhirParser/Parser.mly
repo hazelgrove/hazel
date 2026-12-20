@@ -118,6 +118,8 @@ open AST
 
 %token SEMI_COLON
 
+%token IMPLIES
+
 
 
 (* Precedences *)
@@ -161,6 +163,11 @@ open AST
 %nonassoc PAT_ASC
 %left CONCAVE_HOLE
 %right DASH_ARROW
+
+/* Material implication: right-associative, one level looser than `||`
+   (Precedence.impl = 34 vs Precedence.or_ = 33), so `a == b ==> c == d`
+   is `(a == b) ==> (c == d)` and `a ==> b ==> c` is `a ==> (b ==> c)`. */
+%right IMPLIES
 
 %right L_OR
 %right L_AND
@@ -232,6 +239,7 @@ program:
 %inline boolOp:
     | L_AND { BoolOp(And) }
     | L_OR { BoolOp(Or) }
+    | IMPLIES { BoolOp(Implies) }
 
 %inline stringOp:
     | STRING_CONCAT { StringOp(Concat) }
