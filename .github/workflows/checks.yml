@@ -123,7 +123,10 @@ jobs:
           fail-on-error: true
           # A failed build leaves no report, and the job is already red for it.
           fail-on-empty: false
-          # Only failing cases; listing all ~3800 buries them.
+          # Only failing cases; listing all ~3800 buries them. list-suites
+          # stays at its `all` default: haz3ltest.re builds one testsuite, so
+          # its row is the summary carrying the totals, which keeps a green run
+          # showing how many tests ran rather than a blank report.
           list-tests: failed
           # use-actions-summary stays true: a check run would join whichever of
           # the commit's check suites GitHub picks, which used to be Deploy's.
@@ -155,6 +158,6 @@ jobs:
           path: ./_build/default/test/junit_tests*.xml
           reporter: java-junit
           fail-on-error: true
-          # As in Quick Test Report above.
+          # As in Quick Test Report above, list-suites included.
           fail-on-empty: false
           list-tests: failed
