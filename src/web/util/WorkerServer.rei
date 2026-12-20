@@ -99,6 +99,7 @@ type evaluation_start =
 type running = {
   request_id: int,
   key,
+  doc: string,
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
