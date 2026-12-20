@@ -49,6 +49,7 @@ type t =
   | RunBenchmark
   | ReparseCurrentEditor
   | ToggleStatics
+  | ToggleInspectorExpanded
   | ToggleCompletion
   | ToggleWarnings
   | CompletionDisplayQuiver
