@@ -116,10 +116,7 @@ let copy_color_map =
     | NotEqual(specced1, specced2) => [specced1, specced2]
     | FailUnbox(specced, _) => [specced]
     | FailTest(map, test) =>
-      test
-      |> RuleFormula.get_symbols
-      |> List.map(~f=Map.find(map, _))
-      |> List.filter_map(~f=Fn.id)
+      test |> RuleFormula.get_symbols |> List.filter_map(~f=Map.find(map, _))
     };
   copy_color_map_of_specceds(terms, color_map);
 };

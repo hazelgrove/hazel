@@ -298,10 +298,9 @@ module Persist = {
         || Option.is_some(agent.pending_dispatch_send);
       let now = JsUtil.timestamp();
       let recently =
-        switch (Hashtbl.find(last_agent_save_ts, agent_key_str)) {
-        | Some(t) => Float.(now -. t < 10000.)
-        | None => false
-        };
+        Option.exists(Hashtbl.find(last_agent_save_ts, agent_key_str), ~f=t =>
+          Float.(now -. t < 10000.)
+        );
       if (!unchanged && !(busy && recently)) {
         save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
         Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
@@ -319,11 +318,7 @@ module Persist = {
       (~settings, prefix: string, name: string): Scratchpad.t => {
     switch (load_slide_kind(prefix, name)) {
     | Some(CodePersist({editor: e, agent})) =>
-      let agent =
-        switch (load_agent(prefix, name)) {
-        | Some(p) => p
-        | None => agent
-        };
+      let agent = Option.value(load_agent(prefix, name), ~default=agent);
       Scratchpad.{
         name,
         kind:
@@ -455,10 +450,7 @@ module Persist = {
             switch (load_slide_kind(prefix, name)) {
             | Some(CodePersist({editor, agent})) =>
               let agent =
-                switch (load_agent(prefix, name)) {
-                | Some(a) => a
-                | None => agent
-                };
+                Option.value(load_agent(prefix, name), ~default=agent);
               Scratchpad.{
                 name,
                 kind:
@@ -538,10 +530,8 @@ module Persist = {
 let integrate_share =
     (~settings: Language.CoreSettings.t, model: Model.t): Model.t => {
   let share_name =
-    switch (JsUtil.QueryParams.get_param("name")) {
-    | None => "Unknown Share"
-    | Some(name) => name
-    };
+    JsUtil.QueryParams.get_param("name")
+    |> Option.value(~default="Unknown Share");
   switch (JsUtil.QueryParams.get_param("share")) {
   | None => model
   | Some(data) =>
@@ -625,7 +615,7 @@ module Update = {
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
-            ~existing_scratchpads: Stdlib.Seq.t(string),
+            ~existing_scratchpads: Sequence.t(string),
             default: string,
           )
           : Option.t(string) => {
@@ -642,7 +632,7 @@ module Update = {
       );
 
     if (existing_scratchpads
-        |> Stdlib.Seq.exists(name =>
+        |> Sequence.exists(~f=name =>
              Option.equal(String.equal, Some(name), new_name)
            )) {
       prompt_slide_name(
@@ -695,15 +685,12 @@ module Update = {
              | _ => None
              }
            });
-      let unused_ids =
-        Stdlib.Seq.filter(
-          i => !List.mem(used_numbers, i, ~equal=Int.equal),
-          Stdlib.Seq.ints(1),
-        );
+      /* find_exn cannot fail: the candidates are every positive int. */
       let new_number =
-        Stdlib.Seq.uncons(unused_ids)
-        |> Option.value_exn  // This is safe because unused_ids is infinite
-        |> fst;
+        Sequence.unfold(~init=1, ~f=i => Some((i, i + 1)))
+        |> Sequence.find_exn(~f=i =>
+             !List.mem(used_numbers, i, ~equal=Int.equal)
+           );
 
       add_empty_slide(prefix ++ " " ++ string_of_int(new_number));
     | true =>
@@ -711,8 +698,8 @@ module Update = {
         prompt_slide_name(
           ~existing_scratchpads=
             model.scratchpads
-            |> Stdlib.List.to_seq
-            |> Stdlib.Seq.map((s: Scratchpad.t) => s.name),
+            |> Sequence.of_list
+            |> Sequence.map(~f=(s: Scratchpad.t) => s.name),
           "New Slide Name",
         );
       switch (new_name) {
@@ -851,11 +838,9 @@ module Update = {
         prompt_slide_name(
           ~existing_scratchpads=
             model.scratchpads
-            |> Stdlib.List.to_seq
-            |> Stdlib.Seq.zip(Stdlib.Seq.ints(0))
-            |> Stdlib.Seq.filter(((idx, _)) => idx != model.current)
-            |> Stdlib.Seq.map(snd)
-            |> Stdlib.Seq.map((s: Scratchpad.t) => s.name),
+            |> Sequence.of_list
+            |> Sequence.filteri(~f=(idx, _) => idx != model.current)
+            |> Sequence.map(~f=(s: Scratchpad.t) => s.name),
           current.name,
         );
 
@@ -1030,14 +1015,14 @@ module Update = {
           ~is_edited,
           ~statics_mode,
           ~queue_worker,
-          ~stitch=x => x,
+          ~stitch=Fn.id,
           editor,
         );
       let dispatch = (_key, action) =>
         schedule_action(CellAction(ResultAction(action)));
       EvalRequest.request(
         worker_request^,
-        ~pos_of_key=key => key,
+        ~pos_of_key=Fn.id,
         ~dispatch,
         ~on_timeout=
           List.iter(~f=((key, _)) =>
