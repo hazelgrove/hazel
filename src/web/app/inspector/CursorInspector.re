@@ -1572,7 +1572,7 @@ let resize_grip = (): Node.t => {
     Util.JsUtil.scroll_cursor_into_view_if_needed();
     Js._true;
   };
-  let handle_mousedown = _ => {
+  let handle_mousedown = evt => {
     switch (Util.JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) =>
       bottom := Js.to_float(elem##getBoundingClientRect##.bottom)
@@ -1607,7 +1607,8 @@ let resize_grip = (): Node.t => {
         ),
       ];
     /* no text selection while dragging */
-    Effect.Prevent_default;
+    Js_of_ocaml.Dom.preventDefault(evt);
+    Effect.Ignore;
   };
   div(
     ~attrs=[
