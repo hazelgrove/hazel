@@ -106,17 +106,35 @@ module Stacks = {
     | _ => None
     };
 
+  /* Whether an operator of precedence `prec` leaves the shunted stack as is:
+     the chain on top binds less tightly, or as tightly and not
+     left-associatively. Only the right shape of the chain matters, and that
+     is the right shape of the stack's top piece (the chain's last). */
+  let stops_at = (~sort: Sort.t, prec: Precedence.t, top: Piece.t): bool =>
+    switch (shapes(~sort, top)) {
+    | (_, Concave(prec')) =>
+      Precedence.compare(prec', prec) < 0
+      || Precedence.compare(prec', prec) == 0
+      && Precedence.associativity(prec') != Some(Left)
+    | (_, Convex) => false
+    };
+
   let rec push_output =
-          (~sort: Sort.t, ~prec: option(Precedence.t)=?, stacks: t): t => {
+          (~sort: Sort.t, ~prec: option(Precedence.t)=?, stacks: t): t =>
+    switch (prec, stacks.shunted) {
+    | (_, []) => stacks
+    /* Checked before popping the chain: popping walks the whole chain, so
+       doing it for every operator of a long right-associative chain (a list
+       literal's commas) was quadratic in the chain's length (#2588). */
+    | (Some(prec), [(_, top), ..._]) when stops_at(~sort, prec, top) => stacks
+    | _ => pop_and_push_output(~sort, ~prec?, stacks)
+    }
+  and pop_and_push_output =
+      (~sort: Sort.t, ~prec: option(Precedence.t)=?, stacks: t): t => {
     let (chain, shunted) = pop_chain(stacks.shunted);
-    switch (prec, shapes_of_chain(~sort, chain)) {
-    | (Some(prec), Some((_, Concave(prec'))))
-        when
-          Precedence.compare(prec', prec) < 0
-          || Precedence.compare(prec', prec) == 0
-          && Precedence.associativity(prec') != Some(Left) => stacks
-    | (_, None) => stacks
-    | (_, Some((l, r))) =>
+    switch (shapes_of_chain(~sort, chain)) {
+    | None => stacks
+    | Some((l, r)) =>
       let is = List.map(~f=fst, chain);
       let chain_len = List.length(chain);
       let split_kids = (n: int): (list(skel), list(skel)) =>
