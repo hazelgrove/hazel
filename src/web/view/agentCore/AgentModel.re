@@ -2,13 +2,13 @@ open Util;
 open Haz3lcore;
 open Ppx_yojson_conv_lib.Yojson_conv;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type llm_error_origin =
   | MainRequest(int)
   | CompactionRequest(int);
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type prompting = {
     // Note: We allow the user/developer to edit these in-app
     // but the new changes will only appear when a new chat is created
@@ -19,7 +19,7 @@ module Model = {
     disabled_tool_names: list(string),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     chat_system: ChatSystem.Model.t,
     prompting,
@@ -75,7 +75,7 @@ module Model = {
 };
 
 module Persistent = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.t;
 
   /* The composed system prompt is ~47KB and a fresh agent carries THREE
@@ -87,37 +87,41 @@ module Persistent = {
      chats pick up prompt upgrades (same policy as tools). */
   let prompt_sentinel = "[[HAZEL:SYSTEM_PROMPT]]";
   let current_prompt = (): string =>
-    Haz3lcore.CompositionPrompt.self |> String.concat("\n");
+    Haz3lcore.CompositionPrompt.self |> String.concat(~sep="\n");
 
   let map_prompt_messages =
       (f: Message.Model.t => Message.Model.t, cs: ChatSystem.Model.t)
       : ChatSystem.Model.t => {
     ...cs,
     chat_map:
-      Id.Map.map(
-        (chat: Chat.Model.t) =>
-          {
-            ...chat,
-            message_map:
-              Id.Map.map(
-                (msg: Message.Model.t) =>
-                  switch (msg.role) {
-                  | System(Prompt) => f(msg)
-                  | _ => msg
-                  },
-                chat.message_map,
-              ),
-          },
-        cs.chat_map,
+      Id.Map.map(cs.chat_map, ~f=(chat: Chat.Model.t) =>
+        {
+          ...chat,
+          message_map:
+            Id.Map.map(chat.message_map, ~f=(msg: Message.Model.t) =>
+              switch (msg.role) {
+              | System(Prompt) => f(msg)
+              | System(
+                  ApiFailure | DeveloperNotes | Context | RetryNote |
+                  ResponseCancelled |
+                  SlashCommandOutput(_) |
+                  CompactionSummary(_),
+                )
+              | Agent(_)
+              | ToolResult(_)
+              | User => msg
+              }
+            ),
+        }
       ),
   };
 
   let persist = (model: Model.t): t => {
     let cur = current_prompt();
     /* chat root messages hold the TRIMMED prompt (mk_prompt_message) */
-    let cur_msg = String.trim(cur);
+    let cur_msg = String.strip(cur);
     let swap_out = (msg: Message.Model.t) =>
-      msg.content == cur_msg
+      String.equal(msg.content, cur_msg)
         ? {
           ...msg,
           content: prompt_sentinel,
@@ -130,7 +134,7 @@ module Persistent = {
       prompting: {
         ...model.prompting,
         system_prompt:
-          model.prompting.system_prompt == cur
+          String.equal(model.prompting.system_prompt, cur)
             ? prompt_sentinel : model.prompting.system_prompt,
         /* Never persist the tool registry: unpersist restamps it from
            code, and the JSON runs to ~40KB per slide of dead weight. */
@@ -141,9 +145,9 @@ module Persistent = {
 
   let unpersist = (p: t): Model.t => {
     let cur = current_prompt();
-    let cur_msg = String.trim(cur);
+    let cur_msg = String.strip(cur);
     let swap_in = (msg: Message.Model.t) =>
-      msg.content == prompt_sentinel
+      String.equal(msg.content, prompt_sentinel)
         ? {
           ...msg,
           content: cur_msg,
@@ -156,7 +160,7 @@ module Persistent = {
       prompting: {
         ...p.prompting,
         system_prompt:
-          p.prompting.system_prompt == prompt_sentinel
+          String.equal(p.prompting.system_prompt, prompt_sentinel)
             ? cur : p.prompting.system_prompt,
         /* Always use the in-code tool registry so new tools (probes, statics, …)
            appear after upgrades; disabled_tool_names still applies per name. */

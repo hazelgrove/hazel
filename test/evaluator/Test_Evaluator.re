@@ -9,6 +9,7 @@ let tests =
   @ [
     Test_Evaluator_Livelit.tests,
     Test_Evaluator_Builtins.tests,
+    Test_Evaluator_DynamicErrors.tests,
     Test_Evaluator_Builtins_Lists.tests,
     Test_Evaluator_Builtins_OptionType.tests,
     Test_Evaluator_Match.tests,
@@ -28,4 +29,5 @@ let tests =
     Test_Evaluator_Performance.tests,
     Test_Evaluator_Modules.tests,
     Test_Evaluator_Incremental.tests,
+    Test_Evaluator_IncrCorpus.tests,
   ];

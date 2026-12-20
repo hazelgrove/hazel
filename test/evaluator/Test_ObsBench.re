@@ -60,13 +60,11 @@ let run = fun (m, xs) -> fold_left(xs, fun (m, a) -> ^^probe(update(m, a)), m) i
 run(0, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])|};
 
 let all_exp_targets = (info_map: Statics.Map.t): Sample.targets =>
-  Id.Map.filter_map(
-    (_id, info) =>
-      switch (info) {
-      | Info.InfoExp(_) => Some(Sample.empty_capture_spec)
-      | _ => None
-      },
-    info_map,
+  Id.Map.filter_map(info_map, ~f=info =>
+    switch (info) {
+    | Info.InfoExp(_) => Some(Sample.empty_capture_spec)
+    | _ => None
+    }
   );
 
 let eval_n = (~probe_all=false, ~reps: int, code: string): unit => {
@@ -84,9 +82,9 @@ let eval_n = (~probe_all=false, ~reps: int, code: string): unit => {
 };
 
 let timed = (~reps: int, label: string, f: unit => unit): unit => {
-  let t0 = Sys.time();
+  let t0 = Stdlib.Sys.time();
   f();
-  let ms = (Sys.time() -. t0) *. 1000.;
+  let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
   Printf.printf(
     "BENCH %s: %.1f ms (%.1f ms/eval; cases are NOT cross-comparable)\n",
     label,
@@ -95,26 +93,27 @@ let timed = (~reps: int, label: string, f: unit => unit): unit => {
   );
 };
 
+/* Benchmarks, so Slow: they assert nothing beyond evaluating */
 let tests = (
   "ObsBench",
   [
-    test_case("bench: fib(16) probes-off x10", `Quick, () =>
+    test_case("bench: fib(16) probes-off x10", `Slow, () =>
       timed(~reps=10, "fib16-off-x10", () => eval_n(~reps=10, fib(16)))
     ),
-    test_case("bench: fib(14) one-probe x10", `Quick, () =>
+    test_case("bench: fib(14) one-probe x10", `Slow, () =>
       timed(~reps=10, "fib14-probed-x10", () =>
         eval_n(~reps=10, fib_probed(14))
       )
     ),
-    test_case("bench: fib(12) probe-all x3", `Quick, () =>
+    test_case("bench: fib(12) probe-all x3", `Slow, () =>
       timed(~reps=3, "fib12-all-x3", () =>
         eval_n(~probe_all=true, ~reps=3, fib(12))
       )
     ),
-    test_case("bench: 40-let chain + probed recursion x5", `Quick, () =>
+    test_case("bench: 40-let chain + probed recursion x5", `Slow, () =>
       timed(~reps=5, "letchain40-x5", () => eval_n(~reps=5, let_chain(40)))
     ),
-    test_case("bench: fold_left probed x20", `Quick, () =>
+    test_case("bench: fold_left probed x20", `Slow, () =>
       timed(~reps=20, "fold-probed-x20", () => eval_n(~reps=20, fold_prog))
     ),
   ],
